@@ -66,6 +66,72 @@ Därför finns samma paket inte i auto-merge-allowlisten — en Dependabot-patch
 
 Samma paket är dessutom **uteslutna ur Dependabots grupperingar** (`exclude-patterns` i `npm-production-patch` och `npm-low-risk-minor` i [`.github/dependabot.yml`](../.github/dependabot.yml)) så att deras bumpar kommer som **isolerade PR:ar** i stället för att dra en "ren" grupp-PR röd. Annars skapar Dependabot varje vecka en grupp-PR som alltid går rött på parity-testet — motsatsen till låg risk (t.ex. #401 där `lucide-react`-minorn låg i `npm-low-risk-minor`-gruppen).
 
+## Baslinjen, warm-lagret och deploy
+
+`PACKAGE_JSON` i `src/lib/gen/export/project-scaffold.ts` är den enda paketbasen.
+Preview, guest-imagens warm-lager och deploy använder samma träd:
+
+- `preview-host/guest/warm/package.json` genereras ur basen
+  (`npm run preview-warm:write`, kontroll `npm run preview-warm:check` och
+  `project-scaffold-warm-layer.test.ts`). Ändrad bas kräver ny guest-image.
+  Samma kommando genererar `preview-host/guest/warm/cache-packages.json`:
+  dossierpaketen utanför basen, som imagen lägger i sin npm-cache.
+- Deploy (`pre-deploy-fix.ts`) publicerar versionens sparade `package.json` och
+  kompletterar bara saknade importer via `completeProjectDependencies`; saknas
+  manifestet används basmergen. Det finns inget eget deploylager för paket.
+- En import av ett baspaket ändrar inte basens exakta pin, så ett projekt utan
+  extra paket får samma bytes och samma fingeravtryck som warm-lagret.
+
+## Baslinje och funktionsbundna paket
+
+Regeln för genererade sajter:
+
+- **Baslinjen** (`PACKAGE_JSON`) innehåller det varje sajt behöver. Varje nytt
+  baspaket gör alla installationer tyngre och kräver ny guest-image, så
+  baslinjen växer bara när i stort sett alla sajter använder paketet.
+- **Allt annat är bundet till en funktion.** Paketet följer med en dossier och
+  installeras först när kunden har beställt funktionen. Versionen kommer ur
+  `KNOWN_PACKAGES` i `src/lib/gen/autofix/dep-completer.ts`, och
+  `npm run dossiers:validate-all` kräver ett deterministiskt intervall för
+  varje dossierberoende.
+- Ett paket som bara en funktion använder flyttas inte in i baslinjen för att
+  spara en installation; förvärmningen (`preview-prewarm`) tar i stället med de
+  valda dossierernas paket.
+
+Fristående dossierer som tillkom den 3 december 2026:
+
+| Dossier | Funktion | Paket | Källa för versionen |
+|---|---|---|---|
+| `theme-toggle` | `theme-toggle` | `next-themes` | baslinjens pin |
+| `motion-reveal` | `motion` | `framer-motion` | baslinjens pin |
+| `data-table` | `data-table` | `@tanstack/react-table` | baslinjens pin |
+| `markdown-content` | `markdown-content` | `react-markdown`, `remark-gfm` | `KNOWN_PACKAGES` sedan tidigare |
+| `before-after-slider` | `before-after-slider` | `react-compare-slider` `^3.1.0` | ny, inte kontrollerad mot npm |
+| `qr-code` | `qr-code` | `qrcode.react` `^4.2.0` | ny, inte kontrollerad mot npm |
+
+Tillkom samma dag i en andra omgång (B5):
+
+| Dossier | Funktion | Paket | Källa för versionen |
+|---|---|---|---|
+| `cookie-consent` | `cookie-consent` | inga | – |
+| `animated-logo-svg` | `animated-logo` (default) | `framer-motion` | baslinjens pin |
+| `animated-logo-lottie` | `animated-logo` | `@lottiefiles/dotlottie-react` `^0.13.0` | ny, inte kontrollerad mot npm |
+| `animated-logo-rive` | `animated-logo` | `@rive-app/react-canvas` `^4.18.0` | ny, inte kontrollerad mot npm |
+
+`lenis` `^1` och `@number-flow/react` `^0.5` är rena paketpinnar utan dossier
+(inte kontrollerade mot npm). `gsap` får ingen dossier (ägarbeslut 2026-12-03);
+pinnen finns kvar så att en import inte ger ett trasigt bygge. När en form ska
+väljas gäller [principen i dossierkontraktet](contracts/dossier-system.md#dossier-block-eller-bara-paket).
+
+Dossierpaketen ligger också i guest-imagens npm-cache
+(`preview-host/guest/warm/cache-packages.json`, genererad av
+`npm run preview-warm:write`), så att de installeras från disk ovanpå baslagret.
+
+De nya intervallen skrevs i en miljö utan nät. Kör
+`npm run dossiers:check-dependencies:registry` och `npm run baseline-deps:verify`
+(gäller även baslinjens nya `tw-animate-css` 1.4.0) innan ändringen når
+produktion.
+
 ## Playwright — två spår
 
 `playwright` och `@playwright/test` måste ha exakt samma version; annars laddar

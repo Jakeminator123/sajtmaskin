@@ -11,6 +11,7 @@ import type { BuildSpec } from "@/lib/gen/build-spec";
 import type { GenerationFinalizeInput } from "@/lib/gen/generation-input-package";
 import type { OrchestrationContract } from "@/lib/gen/orchestration-contract";
 import { finalizeOrHandleEmptyGeneration } from "@/lib/gen/stream/shared-own-engine-helpers";
+import type { CustomerFormReplacementScopeError } from "@/lib/gen/stream/finalize-version/errors";
 import { applyPostMergeF3DetailCardEvidence } from "@/lib/gen/stream/f3-detail-card";
 import {
   buildF3AwaitingInputUiPart,
@@ -109,6 +110,8 @@ export interface GenerationStreamMeta extends Record<string, unknown> {
   thinking: boolean;
   removedCapabilities?: string[];
   readdedCapabilities?: string[];
+  /** Explicit instruction-only dossiers selected in this turn. */
+  instructionDossierIds?: string[];
   /**
    * Integration capabilities the F2 mute deferred this round. Persisted onto
    * the orchestration snapshot so the Byggblock panel and the chat's final
@@ -155,9 +158,13 @@ export interface GenerationStreamParams {
   orchestrationContract?: OrchestrationContract | null;
   resolvedScaffold: ScaffoldManifest | null;
   urlMap: UrlMap;
-  commitCredits: (target?: { chatId: string; versionId: string }) => Promise<void>;
+  commitCredits: (target?: { chatId: string; versionId: string; campaignGenerationEligible?: boolean }) => Promise<void>;
+  /** Durable receipt update, owned by execution rather than by delivery of SSE frames. */
+  onConfirmedNoArtifact?: () => Promise<void>;
+  onCompleted?: (versionId?: string) => Promise<void>;
   previousFiles?: CodeFile[];
   previousVersionId?: string | null;
+  previousFilesRevision?: string | null;
   previousSelectedDossierEnvKeys?: string[];
   /** SHA-256 of deterministic generation inputs (prompt lineage). */
   lineageHash?: string | null;
@@ -217,6 +224,7 @@ export function createOwnEngineGenerationStream(
     commitCredits,
     previousFiles,
     previousVersionId,
+    previousFilesRevision,
     previousSelectedDossierEnvKeys,
     lineageHash,
     targetVersionId,
@@ -252,6 +260,30 @@ export function createOwnEngineGenerationStream(
       let accumulatedContent = "";
       let didSendDone = false;
       let postFinalizeError: unknown = null;
+      let artifactMayExist = false;
+      let hadPipelineError = false;
+      let terminalMessagePersisted = false;
+      // An unknown finalization error can occur after persistence. Never turn
+      // that uncertainty (or a saved/recovered version) into permission to rebuild.
+      const finalizeGeneration = async (input: Parameters<typeof finalizeOrHandleEmptyGeneration>[0]) => {
+        try {
+          const result = await finalizeOrHandleEmptyGeneration(input);
+          if (result) artifactMayExist = true;
+          return result;
+        } catch (error) {
+          artifactMayExist = true;
+          throw error;
+        }
+      };
+      const confirmNoArtifact = async () => {
+        if (artifactMayExist) return false;
+        await params.onConfirmedNoArtifact?.();
+        return true;
+      };
+      const confirmCompletion = async (versionId?: string) => {
+        try { await params.onCompleted?.(versionId); }
+        catch { warnLog("engine", "Could not confirm build receipt completion", { chatId }); }
+      };
       let fallbackVerificationSummary =
         "Återställd ofullständig version efter streamavbrott. Automatisk verifiering hoppades över.";
       const toolSignaledProviders = new Set<string>();
@@ -385,7 +417,7 @@ export function createOwnEngineGenerationStream(
 
       const finishWithoutVersion = async (
         reason: string,
-        options?: { userMessage?: string; awaitingInput?: boolean; awaitingInputPrompt?: string },
+        options?: { userMessage?: string; awaitingInput?: boolean; awaitingInputPrompt?: string; confirmedFailure?: boolean },
       ) => {
         didSendDone = true;
         const toolCalls = Array.from(toolCallNames);
@@ -395,7 +427,8 @@ export function createOwnEngineGenerationStream(
         // persisterades (reason `stream_ended_without_version` från
         // finally-vägen) får varken progress-fasen eller devloggen kalla det
         // empty-output — användaren SER ju text i chatten.
-        const streamedWithoutVersion = !awaitingInput && reason === "stream_ended_without_version";
+        const streamedWithoutVersion = !awaitingInput &&
+          (reason === "stream_ended_without_version" || reason === "customer_form_scope_unresolved");
         emitProgress("generation", {
           phase: awaitingInput
             ? "awaiting-input"
@@ -408,6 +441,7 @@ export function createOwnEngineGenerationStream(
         if (options?.userMessage) {
           safeEnqueue(enc.encode(formatSSEEvent("content", options.userMessage)));
         }
+        const confirmedFailure = options?.confirmedFailure && !awaitingInput ? await confirmNoArtifact() : false;
 
         safeEnqueue(
           enc.encode(
@@ -422,6 +456,7 @@ export function createOwnEngineGenerationStream(
                 : {}),
               toolCalls,
               reason,
+              ...(confirmedFailure ? { buildRequestOutcome: "failed" } : artifactMayExist ? { buildRequestOutcome: "unknown" } : {}),
             }),
           ),
         );
@@ -440,6 +475,13 @@ export function createOwnEngineGenerationStream(
         });
         devLogFinalizeSite();
         await commitCreditsUnlessProviderFault({ endedAsDesigned: awaitingInput });
+        if (terminalMessagePersisted && !confirmedFailure && !artifactMayExist &&
+            (awaitingInput || reason === F3_TOOL_ONLY_EXHAUSTED_REASON)) await confirmCompletion();
+      };
+
+      const handleCustomerFormScopeError = async (error: CustomerFormReplacementScopeError) => {
+        safeEnqueue(enc.encode(formatSSEEvent("error", { message: error.message })));
+        await finishWithoutVersion("customer_form_scope_unresolved", { awaitingInput: false, confirmedFailure: true });
       };
 
       const handleEmptyGeneration = async (reason: string, error: EmptyGenerationError) => {
@@ -453,7 +495,7 @@ export function createOwnEngineGenerationStream(
 
         const hasOnlyIntegrationToolCalls =
           toolCalls.length > 0 && toolCalls.every((name) => toolOnlyIntegrationTools.has(name));
-        const isF3Round = buildSpec.previewPolicy === "fidelity3";
+        const isF3Round = buildSpec.stage === "integrations";
         // Bugbot HIGH (PR #383): a completely SILENT F3 round — zero tool
         // calls AND zero code (the prod "Model produced no text events"
         // case, and any approval round where the model answers empty even
@@ -481,6 +523,7 @@ export function createOwnEngineGenerationStream(
           if (isF3Round && noCodeRounds >= 3) {
             await chatRepo
               .addMessage(chatId, "assistant", F3_CONTINUATION_EXHAUSTED_MESSAGE)
+              .then(() => { terminalMessagePersisted = true; })
               .catch(() => null);
             await finishWithoutVersion(F3_TOOL_ONLY_EXHAUSTED_REASON, {
               awaitingInput: false,
@@ -559,6 +602,7 @@ export function createOwnEngineGenerationStream(
                   toolOnlyRounds: noCodeRounds,
                 }),
               ])
+              .then(() => { terminalMessagePersisted = true; })
               .catch(() => null);
           }
           await finishWithoutVersion(
@@ -574,7 +618,7 @@ export function createOwnEngineGenerationStream(
 
         // C1/C3 (empty-output tool feedback, prod chat e298da50): the F3
         // branch above already owns "zero surviving tool calls" via
-        // `isSilentF3NoCode`, so this only fires for F2 (or a `previewPolicy`
+        // `isSilentF3NoCode`, so this only fires for F2 (or a `stage`
         // that never entered F3 at all) — exactly the reported bug, where
         // free chat text like "Bygg integrationer nu" runs the default F2
         // lane and a malformed suggestIntegration call gets dropped silently.
@@ -596,6 +640,7 @@ export function createOwnEngineGenerationStream(
         }
 
         await finishWithoutVersion(reason, {
+          confirmedFailure: true,
           userMessage: "Ingen kod genererades i första försöket. Försök igen med samma prompt.",
         });
       };
@@ -611,6 +656,7 @@ export function createOwnEngineGenerationStream(
         });
 
         didSendDone = true;
+        const confirmedFailure = await confirmNoArtifact();
         emitProgress("generation", {
           phase: "partial-file-output",
           reason,
@@ -620,8 +666,9 @@ export function createOwnEngineGenerationStream(
         safeEnqueue(
           enc.encode(
             formatSSEEvent("error", {
-              message:
-                "Genereringen stoppades innan sparning eftersom minst en fil såg ut som en delsnutt i stället för en komplett fil.",
+              message: previousFiles?.length
+                ? "Minst en fil var ofullständig. Uppföljningen sparades inte och din tidigare version finns kvar."
+                : "Genereringen stoppades innan sparning eftersom minst en fil såg ut som en delsnutt i stället för en komplett fil.",
             }),
           ),
         );
@@ -635,6 +682,7 @@ export function createOwnEngineGenerationStream(
               awaitingInput: false,
               toolCalls,
               reason,
+              buildRequestOutcome: confirmedFailure ? "failed" : "unknown",
             }),
           ),
         );
@@ -696,6 +744,7 @@ export function createOwnEngineGenerationStream(
         },
         previousFiles,
         previousVersionId,
+        previousFilesRevision,
         previousSelectedDossierEnvKeys,
         onProgress: emitProgress,
         lineageHash,
@@ -751,9 +800,10 @@ export function createOwnEngineGenerationStream(
             requestDeadlineEpochMs,
             commitCredits,
             buildSpec,
-            onDoneEmitted: () => {
+            onDoneEmitted: async () => {
               doneEmitted = true;
               didSendDone = true;
+              await confirmCompletion(finalized.version.id);
             },
             recoveredAfterStreamAbort: options?.recoveredAfterStreamAbort === true,
             repairPassIndex: targetVersionId ? 1 : 0,
@@ -821,7 +871,7 @@ export function createOwnEngineGenerationStream(
                       malformedIntegrationToolCallCount += 1;
                     },
                     lifecycleStage:
-                      buildSpec.previewPolicy === "fidelity3" ? "integrations" : "design",
+                      buildSpec.stage === "integrations" ? "integrations" : "design",
                   },
                   toolData,
                 );
@@ -878,11 +928,12 @@ export function createOwnEngineGenerationStream(
                     reasoningTokens,
                   });
                 }
-                const finalized = await finalizeOrHandleEmptyGeneration({
+                const finalized = await finalizeGeneration({
                   finalizeParams: buildFinalizeParams(accumulatedContent, doneData),
                   emptyGenerationReason: "done_empty_output",
                   handleEmptyGeneration,
                   handlePartialFileOutput,
+                  handleCustomerFormScopeError,
                 });
                 if (!finalized) break;
 
@@ -891,6 +942,7 @@ export function createOwnEngineGenerationStream(
               }
 
               case "error": {
+                hadPipelineError = true;
                 const data = evt.data as Record<string, unknown> | undefined;
                 const rawMsg =
                   typeof data?.message === "string"
@@ -929,6 +981,7 @@ export function createOwnEngineGenerationStream(
           }
         }
       } catch (error) {
+        hadPipelineError = true;
         errorLog("engine", "Engine streaming error", error);
         const classified = classifyProviderError(error, "Engine streaming failed");
         if (classified.providerFault) {
@@ -983,13 +1036,14 @@ export function createOwnEngineGenerationStream(
               }
 
               const doneData = evt.data as Record<string, unknown> | null;
-              const bufFinalized = await finalizeOrHandleEmptyGeneration({
+              const bufFinalized = await finalizeGeneration({
                 finalizeParams: buildFinalizeParams(accumulatedContent, doneData, {
                   logNote: "Done from buffer flush",
                 }),
                 emptyGenerationReason: "buffer_flush_empty_output",
                 handleEmptyGeneration,
                 handlePartialFileOutput,
+                handleCustomerFormScopeError,
               });
               if (!bufFinalized) break;
 
@@ -1013,7 +1067,7 @@ export function createOwnEngineGenerationStream(
 
           if (accumulatedContent) {
             try {
-              const fallbackFinalized = await finalizeOrHandleEmptyGeneration({
+              const fallbackFinalized = await finalizeGeneration({
                 finalizeParams: buildFinalizeParams(accumulatedContent, null, {
                   runAutofix: false,
                   logNote: "Done from fallback flush",
@@ -1021,6 +1075,7 @@ export function createOwnEngineGenerationStream(
                 emptyGenerationReason: "fallback_flush_empty_output",
                 handleEmptyGeneration,
                 handlePartialFileOutput,
+                handleCustomerFormScopeError,
               });
               if (fallbackFinalized) {
                 // The saved row is not a recovered failure until the mark is
@@ -1046,6 +1101,7 @@ export function createOwnEngineGenerationStream(
                     await commitCredits({
                       chatId,
                       versionId: fallbackFinalized.version.id,
+                      campaignGenerationEligible: false,
                     });
                   } catch (markerError) {
                     postFinalizeError = markerError;
@@ -1083,7 +1139,7 @@ export function createOwnEngineGenerationStream(
             // input (den vägen skickar sitt eget done).
             await finishWithoutVersion(
               accumulatedContent ? "stream_ended_without_version" : "stream_ended_empty_output",
-              { awaitingInput: false },
+              { awaitingInput: false, confirmedFailure: !accumulatedContent || hadPipelineError },
             );
           }
         }

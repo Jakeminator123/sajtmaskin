@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { getInstructionOnlyCapabilities } from "./dossiers";
 import {
   enforceFollowUpCapabilityFloor,
   filterDossierCapabilitiesForPrompt,
@@ -20,6 +21,14 @@ import {
  *
  * Till skillnad från scaffold/variant/route är golvet INTE undantaget på
  * clear-redesign — en omdesign får inte tyst tappa en betald integration.
+ *
+ * Tre uttalade undantag, alla testade nedan:
+ *  - F2-mute: integrationer parkeras i designläget och återkommer i F3.
+ *  - Uttrycklig borttagning (Bugg B): användaren bad om det.
+ *  - Bara instruktioner: en förmåga vars alla byggblock saknar filer,
+ *    env-nycklar och beroenden har inget eget som kan tappas. Golvet
+ *    återställer den inte; annars följer instruktionerna med i varje senare
+ *    uppföljning (prodchatt 92c84c88, 2026-11-28..30).
  */
 
 describe("5-5 capabilities can-only-grow — enforceFollowUpCapabilityFloor (unit)", () => {
@@ -112,6 +121,66 @@ describe("5-5 capabilities can-only-grow — enforceFollowUpCapabilityFloor (uni
   });
 });
 
+describe("5-5 undantag — förmågor som bara är instruktioner hålls inte vid liv av golvet", () => {
+  it("pekar ut dem ur byggblockens egna kontrakt, inte ur en lista", () => {
+    const instructionOnly = getInstructionOnlyCapabilities();
+    expect(instructionOnly.has("interactive-game")).toBe(true);
+    expect(instructionOnly.has("video-embed")).toBe(true);
+    // En fil, en env-nyckel eller ett beroende räcker för att golvet ska
+    // fortsätta skydda förmågan.
+    expect(instructionOnly.has("gallery-lightbox")).toBe(false); // en fil
+    expect(instructionOnly.has("physics-3d")).toBe(false); // bara ett beroende
+    expect(instructionOnly.has("payments")).toBe(false);
+    expect(instructionOnly.has("contact-form")).toBe(false);
+  });
+
+  it("återställer inte spelförmågan på en uppföljning som inte handlar om spel", () => {
+    // Prodchatt 92c84c88: en slogan med ordet "game" satte förmågan, och fem
+    // senare uppföljningar om knappar och språkväljare fick spelinstruktioner.
+    const decision = enforceFollowUpCapabilityFloor({
+      resolvedMode: "followUp",
+      resolvedCapabilities: [],
+      contractCapabilities: ["interactive-game"],
+      stage: "design",
+    });
+    expect(decision.capabilities).toEqual([]);
+    expect(decision.restoredCapabilities).toEqual([]);
+    expect(decision.floorApplied).toBe(false);
+  });
+
+  it("släpper den i båda lägena — den parkeras inte som en F2-mutad integration", () => {
+    for (const stage of ["design", "integrations", undefined] as const) {
+      const decision = enforceFollowUpCapabilityFloor({
+        resolvedMode: "followUp",
+        resolvedCapabilities: ["hero"],
+        contractCapabilities: ["Interactive-Game", "video-embed"],
+        stage,
+      });
+      expect(decision.capabilities).toEqual(["hero"]);
+    }
+  });
+
+  it("låter den som faktiskt ber om ett spel få det", () => {
+    const decision = enforceFollowUpCapabilityFloor({
+      resolvedMode: "followUp",
+      resolvedCapabilities: ["interactive-game"],
+      contractCapabilities: ["interactive-game"],
+    });
+    expect(decision.capabilities).toEqual(["interactive-game"]);
+  });
+
+  it("fortsätter återställa etablerade förmågor bredvid", () => {
+    const decision = enforceFollowUpCapabilityFloor({
+      resolvedMode: "followUp",
+      resolvedCapabilities: [],
+      contractCapabilities: ["interactive-game", "gallery-lightbox", "payments"],
+    });
+    expect(decision.capabilities).toEqual(["gallery-lightbox", "payments"]);
+    expect(decision.restoredCapabilities).toEqual(["gallery-lightbox", "payments"]);
+    expect(decision.floorApplied).toBe(true);
+  });
+});
+
 describe("5-5 capabilities can-only-grow — filter + floor (proves the bug fix deterministically)", () => {
   it("parks a base contact-form in F2 (integration-mute) and restores it in F3", () => {
     // contact-form (resend) is an F3 integration via the server-file rule in
@@ -122,7 +191,7 @@ describe("5-5 capabilities can-only-grow — filter + floor (proves the bug fix 
     const filtered = filterDossierCapabilitiesForPrompt({
       capabilities: ["contact-form"],
       prompt: "Byt knappfärgen till blå.",
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(filtered).not.toContain("contact-form"); // proves the filter drops it
 
@@ -130,7 +199,7 @@ describe("5-5 capabilities can-only-grow — filter + floor (proves the bug fix 
       resolvedMode: "followUp",
       resolvedCapabilities: filtered,
       contractCapabilities: ["contact-form"],
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(f2Decision.capabilities).not.toContain("contact-form"); // parked in F2
     expect(f2Decision.floorApplied).toBe(false);
@@ -139,7 +208,7 @@ describe("5-5 capabilities can-only-grow — filter + floor (proves the bug fix 
       resolvedMode: "followUp",
       resolvedCapabilities: [],
       contractCapabilities: ["contact-form"],
-      previewPolicy: "fidelity3",
+      stage: "integrations",
     });
     expect(f3Decision.capabilities).toContain("contact-form"); // restored in F3
     expect(f3Decision.floorApplied).toBe(true);
@@ -149,7 +218,7 @@ describe("5-5 capabilities can-only-grow — filter + floor (proves the bug fix 
     const filtered = filterDossierCapabilitiesForPrompt({
       capabilities: ["payments"],
       prompt: "Gör hero-rubriken större.",
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(filtered).not.toContain("payments");
 

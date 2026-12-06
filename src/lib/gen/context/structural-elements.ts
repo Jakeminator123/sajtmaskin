@@ -1,62 +1,15 @@
 import type { CodeFile } from "../parser";
+import { extractMarkup, isAutofixStubContent, type StructuralElement } from "./structural-markup";
 
-/**
- * Identifies high-value UI elements in JSX/TSX source code.
- * Used by merge guards to detect accidental element loss during follow-ups,
- * and by file-context-builder to give the LLM a structural inventory of
- * files it cannot see in full.
- */
+export { detectDroppedElements } from "./structural-edits";
 
-export interface StructuralElement {
-  /** e.g. "video", "canvas", "iframe", "form", "map", "svg-block" */
-  kind: string;
-  /** Human-readable label for prompt injection */
-  label: string;
-}
-
+/** Structural inventory used to summarize previous files in follow-up prompts. */
 export interface FileStructuralInventory {
   path: string;
   elements: StructuralElement[];
 }
-
-export interface DroppedElementWarning {
-  file: string;
-  droppedElements: StructuralElement[];
-  /** All elements that existed in the previous version */
-  previousElements: StructuralElement[];
-}
-
-const JSX_MEDIA_ELEMENTS: ReadonlyArray<{
-  pattern: RegExp;
-  kind: string;
-  label: string;
-}> = [
-  { pattern: /<video[\s>]/i, kind: "video", label: "<video> element" },
-  { pattern: /<iframe[\s>]/i, kind: "iframe", label: "<iframe> embed" },
-  { pattern: /<canvas[\s>]/i, kind: "canvas", label: "<canvas> element" },
-  { pattern: /<audio[\s>]/i, kind: "audio", label: "<audio> element" },
-  { pattern: /<map[\s>]/i, kind: "map", label: "<map> element" },
-  { pattern: /<object[\s>]/i, kind: "object", label: "<object> embed" },
-  { pattern: /<embed[\s>]/i, kind: "embed", label: "<embed> element" },
-];
-
-const JSX_INTERACTIVE_PATTERNS: ReadonlyArray<{
-  pattern: RegExp;
-  kind: string;
-  label: string;
-}> = [
-  { pattern: /<form[\s>]/i, kind: "form", label: "form" },
-  { pattern: /<Canvas[\s>]/, kind: "r3f-canvas", label: "React Three Fiber <Canvas>" },
-  { pattern: /<Physics[\s>]/, kind: "rapier-physics", label: "Rapier <Physics>" },
-];
-
 const SECTION_LANDMARK_RE =
   /(?:className|class)=["'][^"']*?\b(hero|about|contact|gallery|pricing|testimonial|team|faq|feature|service|portfolio|cta|footer|header|banner|showcase|menu|reservation|booking|video|media|player)\b/gi;
-
-const COMPONENT_MEDIA_RE =
-  /(?:<(?:VideoPlayer|VideoSection|VideoEmbed|VideoPlaceholder|MediaPlayer|HeroVideo|VideoHero|PlayerOverlay|PlayButton)[\s>])/;
-
-const SVG_BLOCK_RE = /<svg[\s>][\s\S]{200,}?<\/svg>/i;
 
 /**
  * Play-control heuristic. The leading boundary is load-bearing: the previous
@@ -70,49 +23,17 @@ const SVG_BLOCK_RE = /<svg[\s>][\s\S]{200,}?<\/svg>/i;
 const PLAY_BUTTON_RE =
   /(?<![\p{L}\p{N}_])(?:play|playback|play_circle|play-button|playcircle|playicon|playbutton)(?![\p{L}\p{N}_])|[▶⏵]/iu;
 
-/**
- * True when a file is an auto-generated placeholder from the cross-file import
- * checker (`autofix/rules/cross-file-import-checker.ts`).
- *
- * Such a file has no content worth preserving — it exists only until the model
- * emits the real component. Treating it as structurally significant inverts
- * the guard's purpose: because the stub body carries inline styles, it used to
- * register as a structural element and then BLOCKED the real implementation
- * from replacing it, permanently freezing the placeholder into the site.
- */
-export function isAutofixStubContent(content: string): boolean {
-  return /autofix-stub:|data-autofix-stub/.test(content);
-}
-
-export function extractStructuralElements(content: string): StructuralElement[] {
-  // An autofix stub is a placeholder, not content to protect. Reporting no
-  // elements keeps it out of both the prompt inventory and the merge guard.
+export function extractStructuralElements(content: string, filePath = "component.tsx"): StructuralElement[] {
   if (isAutofixStubContent(content)) return [];
 
-  const found: StructuralElement[] = [];
-  const seen = new Set<string>();
-
+  const elements = extractMarkup(filePath, content).flatMap(({ element }) => element ? [element] : []);
+  const found = [...new Map(elements.map((element) => [element.kind, element])).values()];
+  const seen = new Set(found.map((element) => element.kind));
   const add = (kind: string, label: string) => {
     if (seen.has(kind)) return;
     seen.add(kind);
     found.push({ kind, label });
   };
-
-  for (const { pattern, kind, label } of JSX_MEDIA_ELEMENTS) {
-    if (pattern.test(content)) add(kind, label);
-  }
-
-  for (const { pattern, kind, label } of JSX_INTERACTIVE_PATTERNS) {
-    if (pattern.test(content)) add(kind, label);
-  }
-
-  if (COMPONENT_MEDIA_RE.test(content)) {
-    add("video-component", "video/media component");
-  }
-
-  if (SVG_BLOCK_RE.test(content)) {
-    add("svg-block", "inline SVG illustration");
-  }
 
   if (
     !seen.has("video") &&
@@ -139,46 +60,12 @@ export function buildFileStructuralInventory(
   const result: FileStructuralInventory[] = [];
   for (const file of files) {
     if (!file.path.match(/\.(tsx|jsx|ts|js|css)$/)) continue;
-    const elements = extractStructuralElements(file.content);
+    const elements = extractStructuralElements(file.content, file.path);
     if (elements.length > 0) {
       result.push({ path: file.path, elements });
     }
   }
   return result;
-}
-
-/**
- * Compares structural elements between previous and new file versions.
- * Returns warnings for elements that existed before but are missing now.
- */
-export function detectDroppedElements(
-  previousFiles: CodeFile[],
-  newFiles: CodeFile[],
-): DroppedElementWarning[] {
-  const newByPath = new Map(newFiles.map((f) => [f.path, f]));
-  const warnings: DroppedElementWarning[] = [];
-
-  for (const prev of previousFiles) {
-    const next = newByPath.get(prev.path);
-    if (!next) continue;
-
-    const prevElements = extractStructuralElements(prev.content);
-    if (prevElements.length === 0) continue;
-
-    const nextElements = extractStructuralElements(next.content);
-    const nextKinds = new Set(nextElements.map((e) => e.kind));
-
-    const dropped = prevElements.filter((e) => !nextKinds.has(e.kind));
-    if (dropped.length > 0) {
-      warnings.push({
-        file: prev.path,
-        droppedElements: dropped,
-        previousElements: prevElements,
-      });
-    }
-  }
-
-  return warnings;
 }
 
 /**

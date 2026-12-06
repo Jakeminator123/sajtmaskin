@@ -1,3 +1,4 @@
+import { Console } from "node:console";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -24,9 +25,11 @@ function loadDotEnvLocal(): void {
 async function main(): Promise<void> {
   loadDotEnvLocal();
   const args = parseCanonicalEvalArgs(process.argv.slice(2));
-  const print = args.json
-    ? (line: string) => console.error(line)
-    : (line: string) => console.log(line);
+  if (args.json) {
+    // The generator also logs from inside the eval lanes. Reserve stdout for Backoffice.
+    globalThis.console = new Console({ stdout: process.stderr, stderr: process.stderr });
+  }
+  const print = (line: string) => console.log(line);
 
   if (args.mode === "free") {
     print("Canonical eval (free lanes only — no OPENAI_API_KEY, no POSTGRES_URL).");
@@ -49,7 +52,7 @@ async function main(): Promise<void> {
 
   const json = toCanonicalJson(result);
   if (args.json) {
-    console.log(JSON.stringify(json, null, 2));
+    process.stdout.write(JSON.stringify(json, null, 2) + "\n");
   } else {
     const codegenLabel = [
       result.lanes.codegen.outcome.toUpperCase(),

@@ -167,9 +167,12 @@ PRESERVED_TABLES: Tuple[str, ...] = (
     "domain_orders",
     "kostnadsfri_pages",
     "kostnadsfri_mail_events",
+    "kostnadsfri_mail_feedback",
+    "kostnadsfri_mailbox_checks",
     "kostnadsfri_campaign_entitlements",
     "user_integrations",
     "media_library",
+    "video_generation_jobs",
     "prompt_logs",
     # D1: abonnemang per publicerad sajt och Stripe-läge. Betalningsdata —
     # abonnemangsraden är beviset för att en sajt får vara publicerad, och

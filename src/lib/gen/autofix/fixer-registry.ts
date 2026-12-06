@@ -175,7 +175,7 @@ export const FIXER_REGISTRY: readonly FixerRegistryEntry[] = [
     triggers: ["import from tier-3 SDK in F2"],
     status: "active",
     ownerPhase: "pre-syntax",
-    notes: "Active when previewPolicy !== 'fidelity3'.",
+    notes: "Active when stage !== 'integrations'.",
   },
   {
     id: "import-validator",
@@ -611,6 +611,16 @@ export const FIXER_REGISTRY: readonly FixerRegistryEntry[] = [
     notes:
       "SM-061. Bakes the year at fix time. Does not touch global-shadow-import-fixer " +
       "and does not rewrite other new Date() calls.",
+  },
+  {
+    id: "svg-seeded-noise-fixer",
+    category: "mechanical-jsx",
+    risk: "safe",
+    sourcePath: "src/lib/gen/autofix/rules/svg-seeded-noise-fixer.ts",
+    targetFailureMode: "Fractional sine noise serializes different SVG numbers during hydration",
+    triggers: ["Private fractional-sine helper used only by inline SVG"],
+    status: "active",
+    ownerPhase: "pre-syntax",
   },
   {
     id: "as-const-boolean-keys",

@@ -7,6 +7,7 @@ export {
   getDossierExposesByImportPath,
   getCapabilityMap,
   getF3RequiredCapabilities,
+  getInstructionOnlyCapabilities,
   clearDossierRegistryCache,
 } from "./registry";
 export type { DossierExposesInfo } from "./registry";
@@ -42,7 +43,7 @@ export { resolvePendingIntegrationDossiers } from "./pending-integrations";
 export { preferPendingIntegrationDossiers } from "./pending-integrations";
 export { isPlannedDossierCoveredByModelBuiltBlock } from "./pending-integrations";
 
-export { defaultInjectionMode, dossierRequiresF3 } from "./types";
+export { defaultInjectionMode, dossierIsInstructionOnly, dossierRequiresF3 } from "./types";
 export type {
   DossierClass,
   CodeFidelity,
@@ -55,7 +56,6 @@ export type {
   DossierFile,
   DossierExposes,
   DossierEntry,
-  DossierMockMode,
   SelectedDossier,
   DossierSelectionResult,
 } from "./types";

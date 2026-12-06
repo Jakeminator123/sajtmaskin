@@ -38,7 +38,7 @@ for agent_id in sajtagenten sajtagenten-balanced sajtagenten-fast; do
   mkdir -p "$agent_dir"
   cp "$SEED_DIR/IDENTITY.md" "$agent_dir/IDENTITY.md"
 done
-echo "[entrypoint] IDENTITY.md refreshed for all Sajtagenten model lanes"
+echo "[entrypoint] IDENTITY.md (Alina) refreshed for all sajtagenten model lanes"
 
 # Seeded workspace instructions are config-managed and refreshed on every boot.
 # Files created by the agent outside the seeded names remain on the persistent
@@ -47,6 +47,15 @@ if [ -d "$SEED_DIR/workspace" ]; then
   cp -rf "$SEED_DIR/workspace/." "$WORKSPACE_DIR/" 2>/dev/null || true
   echo "[entrypoint] Seeded workspace files refreshed from image"
 fi
+
+# The API agent receives its curated skill even in text-only gateway turns.
+# AGENTS.md is projected from the shipped skill so both entry points agree.
+alina_workspace="$OPENCLAW_DIR/workspace-alina-init"
+alina_agent="$OPENCLAW_DIR/agents/alina-init/agent"
+mkdir -p "$alina_workspace" "$alina_agent"
+cp -R "$SEED_DIR/alina-init/." "$alina_workspace/"
+cp "$alina_workspace/IDENTITY.md" "$alina_agent/IDENTITY.md"
+sed '1,/^---$/d' "$alina_workspace/skills/guida-sajtbygge/SKILL.md" > "$alina_workspace/AGENTS.md"
 
 # Keep shell interpolation out of JSON entirely. The Node generator validates
 # URLs/model refs, serializes every env value safely, and writes mode 0600. This

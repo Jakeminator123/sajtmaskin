@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef } from "react";
+import { ALINA_SPEECH_HEADER, splitAlinaSpeech } from "@/lib/openclaw/alina-speech";
 import {
   readActiveOpenClawPowerIds,
   readOpenClawPowers,
@@ -13,11 +14,13 @@ import {
   shouldEnforceCampaignAdviceQuota,
   shouldRecordCampaignFollowupInScope,
 } from "@/lib/kostnadsfri/agent-campaign-script";
+import { describeQuickEditReceipt } from "@/lib/openclaw/quick-edit-receipt";
 import { collectOpenClawClientContext } from "@/lib/openclaw/client-context";
 import {
   consumeGatewayStream,
   logOpenClawChatStreamEnd,
   OPENCLAW_DISPATCH_HEADER,
+  OPENCLAW_FAST_UNAVAILABLE,
   OPENCLAW_DISPATCH_NOT_STARTED,
   OPENCLAW_DISPATCH_STARTED,
   OPENCLAW_EMPTY_REPLY_COPY,
@@ -44,8 +47,16 @@ import {
   readBuilderAnchorIndex,
 } from "@/lib/openclaw/builder-target";
 import { normalizeOpenClawClientMessages } from "@/lib/openclaw/message-validation";
-import { composerAllowsAgentBuild, hasScopedComposerChangeRestriction, isReadOnlyComposerRequest } from "@/lib/builder/composer-route";
+import {
+  composerAllowsAgentBuild,
+  hasScopedComposerChangeRestriction,
+  isExplicitArmedFollowupOrder,
+  isReadOnlyComposerRequest,
+} from "@/lib/builder/composer-route";
 import { resolveAgentActionConsent } from "@/lib/openclaw/agent-action-consent";
+import { isPostBuildDigestTurn } from "@/lib/openclaw/agent-message-kind";
+import { describeRejectedPostBuildAction, rejectPostBuildAction } from "@/lib/openclaw/post-build-digest";
+import type { PostBuildRepairGrant } from "@/lib/openclaw/post-build-repair";
 import type { AgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { resolveOpenClawReadTask, type OpenClawReadTask } from "@/lib/openclaw/read-task-input";
 
@@ -54,7 +65,15 @@ function makeId() {
 }
 
 export interface OpenClawSendOptions {
+  /** Alina's stage is on in the chat panel. The server verifies access to hosted voice. */
+  alinaVoice?: boolean;
   readTask?: OpenClawReadTask;
+  /** Bind a builder send to the chat which owns its history and preferences. */
+  builderChatId?: string;
+  /** Snapshot from the builder that dispatched this turn, including automatic build summaries. */
+  builderAnchor?: { messageId: string | null; position: number };
+  fastMode?: boolean;
+  onFastModeUnavailable?: () => void;
   /**
    * Trusted local composer consent: the turn was sent in Auto or Bygg, so the
    * agent may act on it directly (`agent-action-consent.ts`). Missing metadata
@@ -66,15 +85,20 @@ export interface OpenClawSendOptions {
   restrictBuild?: boolean;
   /**
    * Internal turns only: the build this turn reports was started by the agent
-   * under the mission owned by `rootTurnId`, and the mission has budget left.
-   * The reply may then act directly. Set by `SajtagentProvider`, never by a
-   * turn the user typed.
+   * under the mission owned by `rootTurnId`. The reply can only repair the
+   * verified failure for the supplied version and files revision.
+   * Set by `SajtagentProvider` for an internal result.
    */
-  mission?: { rootTurnId: string };
+  mission?: { rootTurnId: string; repair: PostBuildRepairGrant };
+  /** Pin a machine turn to its actual file/build source, even if the UI moved. */
+  builderTarget?: import("@/lib/openclaw/builder-target").OpenClawBuilderTarget;
+  originatingTurnId?: string;
   /** Existing advice selected by the user, bound to its original chat/version. */
   proposalReference?: AgentProposalReference;
   /** Positive transport acceptance, independent of the eventual model reply. */
   onDispatchAccepted?: () => void;
+  /** Keep rejected automatic digests out of the conversation while their receipt is retried. */
+  hideUnacceptedResponse?: boolean;
   /**
    * Whether this turn may arm or disarm autonomy. Only a message the user
    * actually typed carries that consent — the machine-generated continuation
@@ -182,6 +206,23 @@ export function useOpenClawChat() {
         return;
       }
 
+      const target = options?.builderTarget;
+      const clientContext = target
+        ? {
+            page: "builder", chatId: target.chatId, activeVersionId: target.versionId,
+            ...(target.filesRevision !== undefined ? { expectedFilesRevision: target.filesRevision } : {}),
+          }
+        : collectOpenClawClientContext();
+      const builderChatId = options?.builderChatId;
+      if (builderChatId && (
+        !useOpenClawStore.getState().scopeKey.endsWith(`::${builderChatId}`) ||
+        (typeof clientContext?.chatId === "string" && clientContext.chatId !== builderChatId) ||
+        (options.fastMode && clientContext?.chatId !== builderChatId)
+      )) {
+        // The composer keeps the draft until dispatch is accepted.
+        reportDispatchOutcome();
+        return;
+      }
       const readTask = options?.internal ? options.readTask : resolveOpenClawReadTask(trimmed, options?.readTask);
       const buildRestricted = !options?.internal &&
         (Boolean(readTask) || options?.restrictBuild === true || isReadOnlyComposerRequest(trimmed));
@@ -189,13 +230,6 @@ export function useOpenClawChat() {
       // uppdrag, så nästa byggresultat inte för det vidare.
       const stopRequested = !options?.internal && options?.allowArming !== false &&
         Boolean(parseStopDirective(trimmed));
-      if (
-        !options?.internal &&
-        (buildRestricted || stopRequested || hasScopedComposerChangeRestriction(trimmed))
-      ) {
-        revokeOpenClawBuildConsent();
-      }
-
       // Read the live values rather than the render-time ones: the continuation
       // loop calls `send` from a timer, and a closure that has not caught up
       // with the store would drop that turn silently. The powers follow the
@@ -205,8 +239,18 @@ export function useOpenClawChat() {
       const powers = readOpenClawPowers();
       const armingDirective = !options?.internal && options?.allowArming !== false && !buildRestricted
         ? parseArmingDirective(trimmed) : null;
-      const explicitFollowupOrder = powers.armedAutonomy && armingDirective?.mode === "followups" &&
-        /^(?:gör|gora|kör|kor|skapa|starta|påbörja|utför|generera|do|run|create|start|launch)(?:\s|$)/iu.test(trimmed);
+      const explicitFollowupOrder = powers.armedAutonomy && Boolean(armingDirective) && isExplicitArmedFollowupOrder(trimmed);
+      const proposalInstruction = options?.proposalReference?.instruction;
+      const allowBuild = !buildRestricted && !stopRequested && (explicitFollowupOrder ||
+        (options?.allowBuild === true && composerAllowsAgentBuild({ mode: "auto", text: trimmed, proposalInstruction })));
+      // The builder composer marks every customer turn with a decision.
+      // Standalone arming/continuation callers may omit it.
+      const composerDeniedBuild = options?.allowBuild !== undefined && !allowBuild;
+      const customerRevokesBuild = options?.allowArming !== false &&
+        (buildRestricted || stopRequested || composerDeniedBuild || hasScopedComposerChangeRestriction(trimmed));
+      if (!options?.internal && (readTask || options?.restrictBuild === true || customerRevokesBuild)) {
+        revokeOpenClawBuildConsent();
+      }
 
       // Armed autonomy (Mode A): the user's own message is the consent. A stop
       // directive disarms IMMEDIATELY — handled before the streaming guard so
@@ -229,7 +273,6 @@ export function useOpenClawChat() {
         return;
       }
 
-      const clientContext = collectOpenClawClientContext();
       const campaignScript = useOpenClawStore.getState().campaignScript;
       const shouldChargeQuota =
         options?.countTowardCampaignQuota !== false &&
@@ -262,22 +305,25 @@ export function useOpenClawChat() {
 
       // Ett uppdrag förs bara vidare när dess ägartur fortfarande bär ett
       // levande medgivande; annars är den interna turen en vanlig väckning.
-      const missionRootTurnId = options?.internal && options.mission
+      const repairMission = options?.internal ? options.mission : undefined;
+      const missionRootTurnId = repairMission
         ? (useOpenClawStore.getState().messages.some(
             (message) =>
-              message.id === options.mission?.rootTurnId &&
+              message.id === repairMission.rootTurnId &&
               message.role === "user" &&
               message.allowBuild === true &&
               !message.hydrated,
           )
-            ? options.mission.rootTurnId
+            ? repairMission.rootTurnId
             : null)
         : null;
 
       // Samma ankare för frågan och svaret: båda hör hemma efter det
       // buildermeddelande som var senast när turen skickades.
-      const anchorBuilderMessageId = readBuilderAnchor();
-      const anchorBuilderMessageIndex = readBuilderAnchorIndex();
+      const anchorBuilderMessageId = options?.builderAnchor
+        ? options.builderAnchor.messageId
+        : readBuilderAnchor();
+      const anchorBuilderMessageIndex = options?.builderAnchor?.position ?? readBuilderAnchorIndex();
       const userMsg: OpenClawMessage = {
         id: makeId(),
         role: "user",
@@ -288,18 +334,10 @@ export function useOpenClawChat() {
         // det bara när providern bundit den till ett pågående uppdrag vars
         // ägartur fortfarande gäller.
         ...(options?.internal
-          ? missionRootTurnId
-            ? { allowBuild: true, missionTurnId: missionRootTurnId }
+          ? missionRootTurnId && repairMission
+            ? { allowBuild: true, missionTurnId: missionRootTurnId, postBuildRepair: repairMission.repair }
             : { allowBuild: false }
-          : {
-              // Försvar på djupet: även en uppringare som skickar `allowBuild`
-              // får textens egen spärr prövad en gång till här (frågeord,
-              // «ändra inget», stopp — `composerAllowsAgentBuild`).
-              allowBuild: !buildRestricted && !stopRequested &&
-                (explicitFollowupOrder ||
-                  (options?.allowBuild === true &&
-                    composerAllowsAgentBuild({ mode: "auto", text: trimmed }))),
-            }),
+          : { allowBuild, ...(allowBuild && proposalInstruction && { proposalInstruction }) }),
         anchorBuilderMessageId,
         anchorBuilderMessageIndex,
       };
@@ -334,7 +372,9 @@ export function useOpenClawChat() {
         // kontext som `collectOpenClawClientContext()` ger modellen. Quick-
         // edit-kortet använder detta så ett förslag appliceras mot versionen
         // modellen såg, inte mot vad som råkar vara aktivt vid godkännandet.
-        builderTarget: readActiveBuilderTarget(),
+        builderTarget: target ?? readActiveBuilderTarget(),
+        turnId: userMsg.id,
+        originatingTurnId: options?.internal ? (options.originatingTurnId ?? missionRootTurnId ?? undefined) : userMsg.id,
       });
       const turn: ActiveTurn = {
         scopeKey: live.scopeKey,
@@ -355,24 +395,37 @@ export function useOpenClawChat() {
         ? `\n\n[Valt agentförslag – underlag för den här turen]\n${JSON.stringify(reference)}\nUtgå enbart från denna valda del. Om något är oklart, fråga. Om åtgärden körs direkt eller visas som ett förslag står under [BYGGMEDGIVANDE].`
         : "";
       const apiMessages = normalizeOpenClawClientMessages(
-        nextConversation.map((m) => ({ role: m.role, content: m.content + (m.id === userMsg.id ? selectedContext : "") })),
+        nextConversation.map((m) => ({
+          role: m.role,
+          content: m.content + (m.id === userMsg.id ? selectedContext : "") +
+            (m.quickEditReceipt && m.quickEditReceipt.actionId === m.id
+              ? `\n\n[Utfall för åtgärd i den här turen] ${describeQuickEditReceipt(m.quickEditReceipt)}`
+              : ""),
+        })),
       );
 
       let accumulated = "";
       let streamSucceeded = false;
+      let dispatchAccepted = false;
       try {
         const responsePromise = fetch("/api/openclaw/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             messages: apiMessages,
+            // Only the chat panel asks for Alina's spoken summary, and only while
+            // her stage is on where `/api/alina/config` answered. The builder's
+            // avatar speaks from the full reply and keeps the ordinary routing.
+            ...(options?.alinaVoice ? { alinaVoice: true } : {}),
             context: clientContext,
             readTask,
+            ...(options?.fastMode && builderChatId && !options.internal && !readTask ? { fastMode: true } : {}),
             // Which extra powers the user granted for THIS turn. The server ANDs
             // the list with its own OC_EDIT, so it can only narrow the edit
             // instructions — never unlock anything the deployment forbids.
             powers: readActiveOpenClawPowerIds(),
             buildConsent,
+            ...(buildConsent && missionRootTurnId && { repairOnly: true }),
           }),
           signal: turn.controller.signal,
         });
@@ -393,7 +446,19 @@ export function useOpenClawChat() {
           return;
         }
 
-        if (res.ok && res.body && dispatchOutcome !== "not-started") options?.onDispatchAccepted?.();
+        if (res.ok && res.body && dispatchOutcome !== "not-started") {
+          const versionId = res.headers.get("x-sajtmaskin-version-id");
+          const filesRevision = res.headers.get("x-sajtmaskin-files-revision");
+          if (builderChatId && versionId) {
+            useOpenClawStore.setState((state) => ({
+              messages: state.messages.map((message) => message.id === placeholderId
+                ? { ...message, builderTarget: { chatId: builderChatId, versionId, filesRevision } }
+                : message),
+            }));
+          }
+          dispatchAccepted = true;
+          options?.onDispatchAccepted?.();
+        }
 
         if (!res.ok || !res.body) {
           const errText = await res.text().catch(() => "");
@@ -407,6 +472,11 @@ export function useOpenClawChat() {
           if (errText && !looksLikeHtml) {
             try {
               const parsed = JSON.parse(errText);
+              if (parsed?.code === OPENCLAW_FAST_UNAVAILABLE && typeof parsed.error === "string") {
+                options?.onFastModeUnavailable?.();
+                updateAssistantMessage(placeholderId, parsed.error.slice(0, 280));
+                return;
+              }
               const candidate =
                 (typeof parsed?.error === "string" && parsed.error) ||
                 (typeof parsed?.detail === "string" && parsed.detail) ||
@@ -419,12 +489,14 @@ export function useOpenClawChat() {
           }
           const friendly =
             res.status === 404
-              ? "Sajtagent-tjansten svarar inte just nu (404). Kontrollera att dev-servern och OpenClaw-gatewayen ar igang."
+              ? process.env.NODE_ENV === "development"
+                ? "Alina svarar inte just nu (404). Kontrollera att dev-servern och OpenClaw-gatewayen är igång."
+                : "Alina svarar inte just nu (404). Försök igen om en stund."
               : res.status === 503
-                ? "Sajtagenten ar tillfalligt avstangd (503)."
+                ? "Alina är tillfälligt avstängd (503)."
                 : res.status >= 500
-                  ? `Sajtagenten kunde inte svara (${res.status}). Forsok igen om en stund.`
-                  : `Hm, jag fick ett fel (${res.status}). Forsok igen om en stund.`;
+                  ? `Alina kunde inte svara (${res.status}). Försök igen om en stund.`
+                  : `Hm, jag fick ett fel (${res.status}). Försök igen om en stund.`;
           updateAssistantMessage(
             placeholderId,
             detail ? `${friendly}\n\n${detail}` : friendly,
@@ -432,6 +504,13 @@ export function useOpenClawChat() {
           return;
         }
 
+        const lane = res.headers.get("X-Alina-Lane");
+        const voice = Boolean(lane) || res.headers.get(ALINA_SPEECH_HEADER) === "1";
+        const patchVoice = (fields: Pick<OpenClawMessage, "alinaWait" | "alinaSpoken">) =>
+          useOpenClawStore.setState(s => ({messages: s.messages.map(m =>
+            m.id === placeholderId ? { ...m, ...fields } : m)}));
+        if (lane && lane !== "fast") patchVoice({alinaWait: true});
+        let voiceResponse = "";
         const reader = res.body.getReader();
         turn.reader = reader;
         const streamError: { current: GatewayErrorDescription | null } = {
@@ -444,11 +523,15 @@ export function useOpenClawChat() {
             streamError.current = event.description;
             return;
           }
-          accumulated += event.text;
+          if (voice) {
+            voiceResponse += event.text;
+            accumulated = splitAlinaSpeech(voiceResponse).full;
+          } else accumulated += event.text;
           updateAssistantMessage(placeholderId, accumulated);
         });
         if (!ownsTurn()) return;
         const gatewayError = streamError.current;
+        if (voice && !gatewayError) patchVoice({alinaSpoken: splitAlinaSpeech(voiceResponse).spoken});
 
         // The gateway answers 200 with a valid stream even when every model in
         // the fallback chain failed, so the reason lives in an error chunk
@@ -473,6 +556,12 @@ export function useOpenClawChat() {
           // not look like one and start a wake loop.
           updateAssistantMessage(placeholderId, OPENCLAW_EMPTY_REPLY_COPY);
         } else {
+          if (isPostBuildDigestTurn(userMsg) && rejectPostBuildAction(
+            parseOpenClawMessage(accumulated), buildConsent && Boolean(repairMission),
+          )) {
+            accumulated = describeRejectedPostBuildAction(target?.versionId);
+            updateAssistantMessage(placeholderId, accumulated);
+          }
           streamSucceeded = true;
         }
 
@@ -508,7 +597,7 @@ export function useOpenClawChat() {
         } else if (ownsTurn()) {
           updateAssistantMessage(
             placeholderId,
-            "Nagot gick fel. Kontrollera att Sajtagenten ar igaang.",
+            "Något gick fel och svaret kom inte fram. Försök igen om en stund.",
           );
         }
         const parsedEnd = parseOpenClawMessage(accumulated);
@@ -526,10 +615,13 @@ export function useOpenClawChat() {
       } finally {
         if (ownsTurn()) {
           activeTurnRef.current = null;
-          setAssistantDelivery(
-            placeholderId,
-            streamSucceeded ? "complete" : "interrupted",
-          );
+          if (options?.hideUnacceptedResponse && !dispatchAccepted) {
+            useOpenClawStore.setState((state) => ({
+              messages: state.messages.filter((message) => message.id !== userMsg.id && message.id !== placeholderId),
+            }));
+          } else {
+            setAssistantDelivery(placeholderId, streamSucceeded ? "complete" : "interrupted");
+          }
           turn.onSettled?.(useOpenClawStore.getState().messages);
           setStreaming(false);
         }

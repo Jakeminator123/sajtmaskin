@@ -32,11 +32,11 @@ describe("resolveAuditRun", () => {
     }
   });
 
-  it("makes Avancerad a fuller Sol run with research and Advanced-only fields", () => {
+  it("makes Avancerad a fuller Astra run with research and Advanced-only fields", () => {
     const run = resolveAuditRun({ promptKind: "product", auditMode: "advanced" });
     expect(run.mode).toBe("advanced");
     expect(run.primaryModel).toBe(AUDIT_STRUCTURED_DEFAULT_MODEL);
-    expect(run.primaryModel).toBe("openai/gpt-6.2-sol");
+    expect(run.primaryModel).toBe("openai/gpt-6.2-astra");
     expect(run.workloadId).toBe("audit_structured");
     expect(run.modelCandidates[0]).toBe(run.primaryModel);
     expect(run.maxPages).toBe(4);

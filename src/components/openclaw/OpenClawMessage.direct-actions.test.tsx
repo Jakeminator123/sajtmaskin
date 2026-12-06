@@ -143,7 +143,7 @@ describe("request_repair under ett uppdrag", () => {
 
     render(<OpenClawMessage msg={reply} />);
 
-    expect(await screen.findByText(/Reparation startad på den senaste versionen/)).toBeTruthy();
+    expect(await screen.findByText(/Reparation begärd för den senaste versionen/)).toBeTruthy();
     expect(screen.getByText("Reparation")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Godkänn och starta reparation" })).toBeNull();
     expect(autoFixEvents).toHaveLength(1);
@@ -152,6 +152,12 @@ describe("request_repair under ett uppdrag", () => {
       versionId: "v-1",
       manual: true,
       reasons: ["openclaw_requested_repair"],
+      meta: { agentActionId: "a-repair", agentCustomerTurnId: "u-repair" },
+      buildOrder: {
+        agentActionId: "a-repair",
+        agentCustomerTurnId: "u-repair",
+        originalCustomerPrompt: "Fixa felen i bygget",
+      },
     });
     expect(hasMissionAwaitingResult("/builder::builder::chat-1")).toBe(true);
   });
@@ -163,14 +169,14 @@ describe("request_repair under ett uppdrag", () => {
     seed(userTurn("u-repair-remount", "Fixa felen i bygget"), reply);
 
     const first = render(<OpenClawMessage msg={reply} />);
-    expect(await screen.findByText(/Reparation startad/)).toBeTruthy();
+    expect(await screen.findByText(/Reparation begärd/)).toBeTruthy();
     first.unmount();
     render(<OpenClawMessage msg={reply} />);
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
 
-    expect(screen.getByText(/Reparation startad/)).toBeTruthy();
+    expect(screen.getByText(/Reparation begärd/)).toBeTruthy();
     expect(autoFixEvents).toHaveLength(1);
   });
 
@@ -192,7 +198,7 @@ describe("request_repair under ett uppdrag", () => {
     expect(autoFixEvents).toHaveLength(0);
     expect(screen.getByText("Reparationsförslag")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Godkänn och starta reparation" }));
-    expect(await screen.findByText(/Reparation startad/)).toBeTruthy();
+    expect(await screen.findByText(/Reparation begärd/)).toBeTruthy();
     expect(autoFixEvents).toHaveLength(1);
   });
 
@@ -305,6 +311,32 @@ describe("apply_quick_edit under ett uppdrag", () => {
     );
     expect(applied).toHaveBeenCalledTimes(1);
     window.removeEventListener(QUICK_EDIT_APPLIED_EVENT_NAME, applied);
+  });
+
+  it("tries the same revision again after a verifier lock, then saves only once", async () => {
+    vi.useFakeTimers();
+    try {
+      grant("quick_edit");
+      quickEditMock.mockResolvedValueOnce({
+        ok: false, error: "Busy", reason: "base_busy", retryable: true, baseFilesRevision: "rev-v1",
+      }).mockResolvedValueOnce(QUICK_EDIT_OK);
+      const reply = actionReply("a-edit-retry", QUICK_EDIT_ACTION, {
+        turnId: "u-edit-retry", builderTarget: { chatId: "chat-1", versionId: "v-1" },
+      });
+      seed(userTurn("u-edit-retry", "Rätta stavfelet i rubriken"), reply);
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json({ persisted: true })));
+      render(<OpenClawMessage msg={reply} />);
+      await act(async () => vi.advanceTimersByTimeAsync(3_100));
+      expect(quickEditMock).toHaveBeenCalledTimes(2);
+      expect(quickEditMock).toHaveBeenLastCalledWith(expect.objectContaining({ baseVersionId: "v-1", baseFilesRevision: "rev-v1" }));
+      expect(screen.getByText(/Klart — ny version skapad \(v-2\)/)).toBeTruthy();
+      expect(useOpenClawStore.getState().messages.at(-1)?.quickEditReceipt).toMatchObject({
+        actionId: "a-edit-retry", turnId: "u-edit-retry", baseVersionId: "v-1", baseFilesRevision: "rev-v1",
+        outcome: { status: "saved", versionId: "v-2" },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("skriver inte samma ändring två gånger när kortet monteras om", async () => {

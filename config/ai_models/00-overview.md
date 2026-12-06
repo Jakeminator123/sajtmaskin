@@ -15,7 +15,7 @@ Alla **standardvärden** som går att styra centralt ligger i [`manifest.json`](
 | **Vissa admin/wizard/inspektor** | Analys, JSON | OpenAI **Responses** API | `OPENAI_API_KEY` |
 | **Projektanalys** | Gratis kodöversikt | OpenAI Responses API | `OPENAI_API_KEY` |
 
-Text och kod använder i regel `gpt-6.2-sol`. Klassificering, inspektörsmatchning, domänförslag, shadcn-sökning och wizardguiden använder låg effort. Bildgranskning använder `gpt-6.1-terra` på medium. Extra hög bygger planner/generator med GPT-6.2 Astra. Embeddings och transkribering använder sina specialmodeller.
+Planering och kodgenerering följer samma profil. Låg använder Sol high, Mellan Sol xhigh, Hög Astra xhigh och Extra hög Astra max. Extra hög reparerar och verifierar med Astra high. Skärmbilder av en byggversion granskas med Astra high, med Sol high som reserv. Deep Brief använder Sol high. Inspektörsmatchning, follow-up-klassificering och komponentrankning använder Sol medium. Domänförslag, shadcn-sökfrågor, promptputs och wizardguiden använder Sol low. Presentationsbilder och scaffoldguidens referensbild använder Terra medium. Embeddings och transkribering har egna specialmodeller.
 
 > **Plattformsberoende:** AI SDK (`ai` npm-paketet) är open-source (MIT) och provideragnostiskt — det är inte Vercel-låst.
 

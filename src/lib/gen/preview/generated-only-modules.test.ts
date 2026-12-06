@@ -2,9 +2,10 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { parseManifestDependencySpec } from "@/lib/gen/autofix/dep-completer";
+import { isBuiltinPackage, parseManifestDependencySpec } from "@/lib/gen/autofix/dep-completer";
+import { getAllDossiers } from "@/lib/gen/dossiers/registry";
 import {
-  getGeneratedOnlyPackages,
+  isGeneratedProjectPackage,
   partitionUndecidableModuleDiagnostics,
 } from "./generated-only-modules";
 
@@ -15,53 +16,32 @@ function unresolved(specifier: string) {
   };
 }
 
-describe("getGeneratedOnlyPackages", () => {
-  it("covers dossier-declared SDKs the platform does not install", () => {
-    const packages = getGeneratedOnlyPackages();
+describe("isGeneratedProjectPackage", () => {
+  it("covers dossier SDKs and allowlisted packages the platform does not install", () => {
     for (const pkg of [
       "@supabase/ssr",
-      "@supabase/supabase-js",
       "@clerk/nextjs",
-      // next-sanity left the set 2026-09-02 with the parked sanity-cms dossier.
       "@vercel/blob",
       "maplibre-gl",
-      "minisearch",
       "server-only",
+      // Allowlist-only (no dossier): the prompt advertises react-query.
+      "@tanstack/react-query",
+      "gsap",
+      "@radix-ui/react-dropdown-menu",
+      // Every live dossier dependency stays covered.
+      ...getAllDossiers().flatMap((dossier) =>
+        (dossier.dependencies ?? [])
+          .map((dep) => parseManifestDependencySpec(dep).pkg)
+          .filter((pkg) => pkg && !isBuiltinPackage(pkg)),
+      ),
     ]) {
-      expect(packages.has(pkg), `${pkg} missing from the generated-only set`).toBe(true);
+      expect(isGeneratedProjectPackage(pkg), pkg).toBe(true);
     }
   });
 
-  it("drops SDKs whose dossiers are parked (curation owns the set)", () => {
-    // ably-realtime / sentry-error-tracking (etapp 1) and mongodb-atlas /
-    // neon-postgres (etapp 3) were parked 2026-08-06, so their SDKs are no
-    // longer dossier-declared and their TS2307s are decidable (KEPT) again.
-    // The KNOWN_PACKAGES pins that remain in dep-completer serve legacy-
-    // version export, not this suppression set.
-    const packages = getGeneratedOnlyPackages();
-    expect(packages.has("ably")).toBe(false);
-    expect(packages.has("@sentry/nextjs")).toBe(false);
-    expect(packages.has("mongodb")).toBe(false);
-    expect(packages.has("@neondatabase/serverless")).toBe(false);
-  });
-
-  it("excludes packages the preview runtime already ships", () => {
-    const packages = getGeneratedOnlyPackages();
-    expect(packages.has("clsx")).toBe(false);
-    expect(packages.has("tailwind-merge")).toBe(false);
-    expect(packages.has("react")).toBe(false);
-  });
-
-  // The dossier schema allows a semver-pinned entry (`stripe@^14.0.0`). Keying
-  // the set on the raw entry would never match a diagnostic's module specifier,
-  // so the whole suppression would silently stop working for that dossier
-  // (bugbot on #610).
-  it("keys on the package name, never the raw manifest entry", () => {
-    for (const pkg of getGeneratedOnlyPackages()) {
-      expect(pkg, `"${pkg}" still carries a version suffix`).toBe(
-        parseManifestDependencySpec(pkg).pkg,
-      );
-      expect(pkg.replace(/^@[^/]+\//, "")).not.toContain("@");
+  it("excludes packages the preview runtime already ships and unknown names", () => {
+    for (const pkg of ["clsx", "tailwind-merge", "react", "totally-made-up-package"]) {
+      expect(isGeneratedProjectPackage(pkg), pkg).toBe(false);
     }
   });
 });
@@ -89,21 +69,25 @@ describe("partitionUndecidableModuleDiagnostics", () => {
     expect(suppressedModules).toEqual(["@supabase/ssr", "@vercel/blob"]);
   });
 
-  it("keeps TS2307 for parked dossier SDKs (mongodb / @neondatabase / next-sanity)", () => {
-    // Same pattern as the ably case after etapp 1: no live dossier declares
-    // these packages, so pre-VM typecheck must surface the unresolved import.
-    // next-sanity joined the list 2026-09-02 when sanity-cms was parked.
-    const diagnostics = [
-      unresolved("mongodb"),
-      unresolved("@neondatabase/serverless"),
-      unresolved("next-sanity"),
-    ];
+  it("drops allowlisted packages outside any dossier (export pins them)", () => {
+    // mongodb / @neondatabase / next-sanity lost their dossiers but keep a
+    // KNOWN_PACKAGES pin, so the VM installs them when code imports them.
     const { kept, suppressedModules } = partitionUndecidableModuleDiagnostics(
-      diagnostics,
+      [
+        unresolved("mongodb"),
+        unresolved("@neondatabase/serverless"),
+        unresolved("next-sanity"),
+        unresolved("@tanstack/react-query"),
+      ],
       cacheDir,
     );
-    expect(kept).toEqual(diagnostics);
-    expect(suppressedModules).toEqual([]);
+    expect(kept).toEqual([]);
+    expect(suppressedModules).toEqual([
+      "@neondatabase/serverless",
+      "@tanstack/react-query",
+      "mongodb",
+      "next-sanity",
+    ]);
   });
 
   it("normalizes subpath imports to the package name", () => {
@@ -115,14 +99,24 @@ describe("partitionUndecidableModuleDiagnostics", () => {
     expect(suppressedModules).toEqual(["@supabase/ssr", "maplibre-gl"]);
   });
 
-  it("keeps unresolved-module errors for packages no dossier declares", () => {
-    const diagnostics = [unresolved("totally-made-up-package"), unresolved("@acme/invented")];
+  it("keeps a misspelled or invented package as an explained error", () => {
+    const diagnostics = [unresolved("framer-motoin"), unresolved("@acme/invented")];
     const { kept, suppressedModules } = partitionUndecidableModuleDiagnostics(
       diagnostics,
       cacheDir,
     );
-    expect(kept).toEqual(diagnostics);
     expect(suppressedModules).toEqual([]);
+    expect(kept).toHaveLength(2);
+    expect(kept[0]!.code).toBe("TS2307");
+    expect(kept[0]!.message).toContain(diagnostics[0]!.message);
+    expect(kept[0]!.message).toContain('Package "framer-motoin" is not installed');
+    expect(kept[1]!.message).toContain('Package "@acme/invented"');
+  });
+
+  it("leaves relative and alias imports untouched", () => {
+    const diagnostics = [unresolved("./missing"), unresolved("@/components/ui/nope")];
+    const { kept } = partitionUndecidableModuleDiagnostics(diagnostics, cacheDir);
+    expect(kept).toEqual(diagnostics);
   });
 
   it("keeps a bad subpath of an INSTALLED dossier package (a real error)", () => {

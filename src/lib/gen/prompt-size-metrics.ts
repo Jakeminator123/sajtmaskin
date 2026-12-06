@@ -30,6 +30,7 @@ export interface PromptSizeMetrics {
     keptBlocks: number;
     droppedBlocks: number;
     droppedBlockKeys: string[];
+    truncatedBlockKeys?: string[];
   };
   blocks: {
     total: number;
@@ -87,6 +88,7 @@ export function buildPromptSizeMetrics(params: {
       keptBlocks,
       droppedBlocks,
       droppedBlockKeys: params.dynamicContextPruning.droppedBlockKeys,
+      truncatedBlockKeys: params.dynamicContextPruning.truncatedBlockKeys,
     },
     blocks: {
       total: params.dynamicContextBlocks.length,

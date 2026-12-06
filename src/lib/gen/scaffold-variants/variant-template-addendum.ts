@@ -278,6 +278,15 @@ const staticAddendumByTemplateId = staticRegistry.success
   : null;
 const staticRegistryError = staticRegistry.success ? null : z.prettifyError(staticRegistry.error);
 
+/** Curator metadata for the catalog, independent of the archive validity check. */
+export function getVariantTemplateReviewMetadata(templateId: string) {
+  const entry = staticAddendumByTemplateId?.get(templateId);
+  return {
+    reviewStatus: entry?.reviewStatus ?? null,
+    reviewNotes: entry?.reviewNotes ?? null,
+  };
+}
+
 export function resolveVariantTemplateAddendum(
   templateId: string,
 ): VariantTemplateAddendumResolution {

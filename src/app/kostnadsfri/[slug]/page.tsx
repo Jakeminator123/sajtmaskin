@@ -6,6 +6,9 @@ import {
   type KostnadsfriOpenClawConfig,
 } from "@/lib/kostnadsfri/openclaw-config";
 import { KostnadsfriPage } from "@/components/kostnadsfri/kostnadsfri-page";
+import { QuickDemoPage } from "@/components/kostnadsfri/quick-demo-page";
+import { acceptsQuickKey, QUICK_EDIT_LIMIT, readQuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { renderQuickSiteHtml } from "@/lib/kostnadsfri/quick-site";
 
 /**
  * /kostnadsfri/[slug] — Server-side rendered page
@@ -20,6 +23,7 @@ import { KostnadsfriPage } from "@/components/kostnadsfri/kostnadsfri-page";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<{ visa?: string | string[]; mail_id?: string | string[]; variant?: string | string[] }>;
 }
 
 export async function generateMetadata({ params }: PageProps) {
@@ -40,11 +44,13 @@ export async function generateMetadata({ params }: PageProps) {
     title: `${companyName} — Kostnadsfri webbsida`,
     description: "Skapa din kostnadsfria webbsida med Sajtmaskin.",
     robots: { index: false, follow: false },
+    referrer: "no-referrer",
   };
 }
 
-export default async function KostnadsfriSlugPage({ params }: PageProps) {
+export default async function KostnadsfriSlugPage({ params, searchParams }: PageProps) {
   const { slug } = await params;
+  const query = await searchParams;
 
   // Try to load from DB (for pre-created pages with extra data)
   let companyName = companyNameFromSlug(slug);
@@ -54,6 +60,15 @@ export default async function KostnadsfriSlugPage({ params }: PageProps) {
   try {
     const page = await getKostnadsfriPageBySlug(slug);
     if (page) {
+      if (typeof query?.visa === "string") {
+        const quick = readQuickDemo(page);
+        if (quick && acceptsQuickKey(page, quick, query.visa, "view")) {
+          const mailId = typeof query.mail_id === "string" && /^[a-f0-9]{32}$/.test(query.mail_id) ? query.mail_id : undefined;
+          return <QuickDemoPage slug={slug} companyName={quick.site.companyName} viewKey={query.visa}
+            mailId={mailId} variant={query.variant === "rent" || query.variant === "animated" ? query.variant : undefined}
+            initialHtml={renderQuickSiteHtml(quick.site)} initialRemaining={QUICK_EDIT_LIMIT - quick.completed.length} />;
+        }
+      }
       // Check if DB page is still accessible (expiry etc.)
       const access = isPageAccessible(page);
       if (!access.accessible) {

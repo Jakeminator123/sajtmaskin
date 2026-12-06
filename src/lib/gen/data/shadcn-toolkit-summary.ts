@@ -100,7 +100,7 @@ function resolveRelevantGroups(ctx?: ScaffoldToolkitContext): Set<string> {
 
 let localUiSubpathsCache: string[] | null = null;
 
-function readLocalUiSubpaths(): string[] {
+export function readLocalUiSubpaths(): readonly string[] {
   if (localUiSubpathsCache) return localUiSubpathsCache;
 
   const names = new Set<string>();

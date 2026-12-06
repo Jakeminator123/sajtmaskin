@@ -32,6 +32,7 @@ def _orch_ts_sources(ctx: BackofficeContext) -> dict[str, Path]:
         / "follow-up-capability-detection.ts",
         "SerializeMode": ctx.scaffolds_dir / "serialize.ts",
         "BuildSpec policies": ctx.repo_root / "src" / "lib" / "gen" / "build-spec" / "types.ts",
+        "Preview lifecycle": ctx.repo_root / "src" / "lib" / "gen" / "preview" / "env-local.ts",
     }
 
 
@@ -62,14 +63,14 @@ ORCH_UNION_SPECS: tuple[tuple[str, str, str], ...] = (
     (
         "BuildSpec policies",
         "BuildSpecQualityTarget",
-        "Kvalitetsmål (standard/premium/release-candidate). release-candidate sätts numera bara via explicit F3-trigger.",
+        "Kvalitetsmål (standard/premium). Ett integrationsbygge är alltid premium; läget bärs av BuildSpec.stage.",
     ),
     (
-        "BuildSpec policies",
-        "BuildSpecPreviewPolicy",
-        "F2 = `fidelity2` (design-loopen, typecheck). F3 = `fidelity3` (bygg integrationer, typecheck + build). `finalize-design` startar LLM bara vid riktiga build-nycklar; annars skapas en exakt F3-fork och ReleaseGate körs deterministiskt.",
+        "Preview lifecycle",
+        "PreviewLifecycleStage",
+        "`BuildSpec.stage`. F2 = `design` (design-loopen, typecheck). F3 = `integrations` (bygg integrationer, typecheck + build). `finalize-design` startar LLM bara vid riktiga build-nycklar; annars skapas en exakt F3-fork och ReleaseGate körs deterministiskt.",
     ),
-    ("BuildSpec policies", "BuildSpecVerificationPolicy", "Verifieringsnivå: fast / standard / strict"),
+    ("BuildSpec policies", "BuildSpecVerificationPolicy", "Verifieringsnivå: fast / standard. F3:s skärpta kontroller styrs av `stage`."),
 )
 
 

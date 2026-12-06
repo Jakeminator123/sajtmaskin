@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { db, dbConfigured } from "@/lib/db/client";
+import { getVersionHeroChoice } from "./version-hero-orders";
 import type {
   ProductPostcheckAttestation,
   ProductPostcheckResult,
@@ -63,6 +64,7 @@ export type ClaimedProductPostcheck =
     };
 
 type ClaimRow = {
+  has_hero_receipt?: boolean | null;
   run_id: string;
   owner: string;
   claim_generation: number;
@@ -107,10 +109,6 @@ export function normalizeProductPostcheckClaimKey(
   };
 }
 
-export function productPostcheckClaimExpiresAt(from: Date = new Date()): Date {
-  return new Date(from.getTime() + PRODUCT_POSTCHECK_CLAIM_LEASE_MS);
-}
-
 export function isProductPostcheckClaimExpired(
   expiresAt: Date | string,
   now: Date = new Date(),
@@ -128,9 +126,8 @@ export function isSettledProductPostcheckStatus(
 }
 
 /**
- * Takeover is only for a dead holder: expired `running`, or
- * `superseded` / `expired`. `passed` / `blocked` / `failed` are final for
- * the tuple — a later POST must return that verdict, not start Chromium.
+ * Normal lease expiry only reopens a dead holder. Repairing a historical
+ * pass without an ordered hero has its own compare-and-set below.
  */
 export function isTakeoverEligibleProductPostcheckRow(
   row: { status: string; expiresAt: Date | string },
@@ -278,22 +275,32 @@ export async function getRunningProductPostcheckClaimForVersion(
   return { status: "running", runId: row.run_id };
 }
 
-async function selectClaimRow(
-  key: NormalizedProductPostcheckClaimKey,
-  chatId?: string,
-): Promise<(ClaimRow & { expires_at: Date | string }) | null> {
+async function selectClaimRow(key: NormalizedProductPostcheckClaimKey, chatId: string): Promise<ClaimRow | null> {
   const result = await db.execute(sql`
-    SELECT run_id, owner, claim_generation, status, expires_at
-    FROM product_postcheck_runs
+    SELECT run_id, owner, claim_generation, status, expires_at,
+      CASE WHEN status = 'passed' THEN EXISTS (
+        SELECT 1 FROM engine_version_error_logs log
+        WHERE log.version_id = run.version_id AND log.chat_id = run.chat_id
+          AND log.category = 'product_postcheck.summary'
+          AND log.meta->>'verificationRunId' = run.run_id
+          AND log.meta->>'claimGeneration' = run.claim_generation::text
+          AND log.meta->>'attestedFilesRevision' = run.files_revision
+          AND jsonb_typeof(log.meta->'heroMediaCheck') = 'object'
+      ) END AS has_hero_receipt
+    FROM product_postcheck_runs run
     WHERE version_id = ${key.versionId}
       AND files_revision = ${key.filesRevision}
       AND preview_session = ${key.previewSession}
       AND lifecycle_token = ${key.lifecycleToken}
       AND mutation_revision = ${key.mutationRevision}
-      ${chatId === undefined ? sql`` : sql`AND chat_id = ${chatId}`}
+      AND chat_id = ${chatId}
     LIMIT 1
   `);
   return asRows(result)[0] ?? null;
+}
+
+function passedWithoutHero(row: ClaimRow): boolean {
+  return row.status === "passed" && row.has_hero_receipt !== true;
 }
 
 /** Peek only: wrappers can replay before acquiring the single versionslease. */
@@ -311,6 +318,10 @@ export async function lookupProductPostcheckRun(input: {
     }
     const existing = await selectClaimRow(key, input.chatId);
     if (!existing) return { kind: "unclaimed" };
+    // Only an order on the exact current files makes a historical pass incomplete.
+    if (passedWithoutHero(existing) && await getVersionHeroChoice(key.versionId, key.filesRevision)) {
+      return { kind: "unclaimed" };
+    }
     const row = mapClaimRow(existing);
     if (isSettledProductPostcheckStatus(row.status)) {
       return { kind: "settled", runId: row.runId, claimGeneration: row.claimGeneration, status: row.status };
@@ -334,6 +345,8 @@ export async function claimProductPostcheckRun(input: {
   chatId: string;
   owner: string;
   key: ProductPostcheckClaimKey;
+  /** Server-owned order read under the held versionslease. */
+  requireHeroReceipt?: boolean;
 }): Promise<ClaimedProductPostcheck> {
   if (!dbConfigured) return { kind: "unavailable", reason: "not_configured" };
 
@@ -384,11 +397,12 @@ export async function claimProductPostcheckRun(input: {
       };
     }
 
-    const existing = await selectClaimRow(key);
+    const existing = await selectClaimRow(key, input.chatId);
     if (!existing) return { kind: "unavailable", reason: "db_error" };
 
     const existingMapped = mapClaimRow(existing);
-    if (isSettledProductPostcheckStatus(existingMapped.status)) {
+    const repairMissingHero = input.requireHeroReceipt && passedWithoutHero(existing);
+    if (isSettledProductPostcheckStatus(existingMapped.status) && !repairMissingHero) {
       return {
         kind: "settled",
         runId: existingMapped.runId,
@@ -399,7 +413,8 @@ export async function claimProductPostcheckRun(input: {
 
     // Takeover authority is Postgres `now()`, not this process clock.
     // Running + unexpired → 0 rows → busy. Expired running or
-    // superseded/expired may be reclaimed. passed/blocked/failed never.
+    // superseded/expired may be reclaimed. A passed run can only be replaced
+    // when that exact completed run omitted a now-confirmed hero order.
     const taken = asRows(
       await db.execute(sql`
         UPDATE product_postcheck_runs
@@ -410,7 +425,8 @@ export async function claimProductPostcheckRun(input: {
             claimed_at = now(),
             expires_at = now() + ${leaseSeconds} * interval '1 second',
             completed_at = NULL
-        WHERE version_id = ${key.versionId}
+        WHERE chat_id = ${input.chatId}
+          AND version_id = ${key.versionId}
           AND files_revision = ${key.filesRevision}
           AND preview_session = ${key.previewSession}
           AND lifecycle_token = ${key.lifecycleToken}
@@ -419,6 +435,7 @@ export async function claimProductPostcheckRun(input: {
           AND (
             (status = 'running' AND expires_at <= now())
             OR status IN ('superseded', 'expired')
+            ${repairMissingHero ? sql`OR (status = 'passed' AND run_id = ${existing.run_id})` : sql``}
           )
         RETURNING run_id, owner, claim_generation, status, expires_at
       `),
@@ -433,7 +450,10 @@ export async function claimProductPostcheckRun(input: {
       };
     }
 
-    const raced = (await selectClaimRow(key)) ?? existing;
+    const raced = await selectClaimRow(key, input.chatId);
+    if (!raced || (input.requireHeroReceipt && passedWithoutHero(raced))) {
+      return { kind: "unavailable", reason: "db_error" };
+    }
     const row = mapClaimRow(raced);
     if (isSettledProductPostcheckStatus(row.status)) {
       return {

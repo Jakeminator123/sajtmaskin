@@ -20,6 +20,35 @@ const previousFiles: CodeFile[] = [
 ];
 
 describe("buildFollowUpFileContextDecision", () => {
+  it("pins the existing illustration files named only in the submitted edit", () => {
+    const path = "components/ink-art.tsx";
+    const decision = buildFollowUpFileContextDecision({
+      message: "Rätta texten. Vad gick snett?",
+      submittedOrder: "Ersätt titeln i components/ink-art.tsx. Kontrollera components/nonexistent.tsx.",
+      previousFiles: [...previousFiles, { path, language: "tsx", content: "export const title = 'Old illustration title';" }],
+      followUpIntent: "clear-refine",
+    });
+    expect(decision.pinnedFiles).toContain(path);
+    expect(decision.fileContext.summary).toContain("Old illustration title");
+    expect(decision.pinnedFiles).not.toContain("components/nonexistent.tsx");
+  });
+  it("pins the mounted illustration and its caller from a selected SVG path without a source line", () => {
+    const files: CodeFile[] = [
+      { path: "app/page.tsx", language: "tsx", content:
+        'import Print from "../components/print"; export default () => <section id="chosen-print"><Print /></section>;' },
+      { path: "components/print.tsx", language: "tsx", content:
+        'export default () => <svg><text>Old print</text><path d="M0 0h8v4H0z" /></svg>;' },
+      { path: "components/unused.tsx", language: "tsx", content:
+        'export default () => <section id="chosen-print"><svg><path d="M0 0h8v4H0z" /></svg></section>;' },
+    ];
+    const message = 'Gör om denna bild så det står "New print" istället.\n\n' +
+      'Användarens markerade fokuspunkter i preview:\n- CSS-selector: #chosen-print > svg > path:nth-of-type(3)';
+    const decision = buildFollowUpFileContextDecision({ message, previousFiles: files, followUpIntent: "clear-refine" });
+    expect(decision.pinnedFiles).toContain("components/print.tsx");
+    expect(decision.pinnedFiles).toContain("app/page.tsx");
+    expect(decision.pinnedFiles).not.toContain("components/unused.tsx");
+  });
+
   it("uses light context for short copy edits", () => {
     const decision = buildFollowUpFileContextDecision({
       message: "Byt rubriken i hero till Kaffe med hjärta.",
@@ -42,6 +71,36 @@ describe("buildFollowUpFileContextDecision", () => {
     expect(decision.pinnedFiles).toEqual(["app/globals.css", "app/layout.tsx"]);
     expect(decision.fileContext.summary).toContain("### app/globals.css");
     expect(decision.fileContext.summary).toContain("### app/layout.tsx");
+  });
+
+  it("includes the shared header and footer imported by a pinned layout ahead of secondary routes", () => {
+    const files: CodeFile[] = [
+      ...previousFiles.filter((file) => file.path !== "app/layout.tsx"),
+      {
+        path: "app/layout.tsx",
+        language: "tsx",
+        content: [
+          'import { SiteHeader } from "@/components/site-header";',
+          'import { Footer } from "@/components/footer";',
+          "export default function Layout({ children }) { return <><SiteHeader />{children}<Footer /></>; }",
+        ].join("\n"),
+      },
+      { path: "components/site-header.tsx", language: "tsx", content: "export function SiteHeader(){return <header>Nord</header>}" },
+      ...["about", "contact", "pricing"].map((slug) => ({
+        path: `app/${slug}/page.tsx`, language: "tsx", content: "export default function Page(){return <main/>}",
+      })),
+    ];
+    const decision = buildFollowUpFileContextDecision({
+      message: "Gör bakgrunden mörkare och ändra färgerna.",
+      previousFiles: files,
+      followUpIntent: "clear-refine",
+    });
+
+    expect(decision.pinnedFiles).toContain("app/layout.tsx");
+    const headings = [...decision.fileContext.summary.matchAll(/^### (.+)$/gm)].map((match) => match[1]);
+    expect(headings).toContain("components/site-header.tsx");
+    expect(headings).toContain("components/footer.tsx");
+    expect(headings).not.toContain("app/pricing/page.tsx");
   });
 
   it("pins the failing file when the message cites a typecheck target", () => {

@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ChatWithMessages } from "@/lib/db/chat-repository-pg";
+import { OPENCLAW } from "@/lib/config";
+import { OPENCLAW_PREPARED_PROMPT_SOURCE } from "@/lib/openclaw/prepared-prompt";
 import { buildFollowUpContract } from "@/lib/gen/orchestration-snapshot";
 import { resolveOrchestrationBase } from "@/lib/gen/orchestrate/resolve-base";
 import { shouldIgnorePersistedScaffoldForMatch } from "@/lib/providers/own-engine/follow-up-clarification";
@@ -10,7 +12,8 @@ import { parseChatRequestMeta, type ParsedChatRequestMeta } from "../parse-chat-
 
 // Delta-brief LLM pass: return a deterministic brief so the phase reaches the
 // write-back branch without any network/model dependency.
-vi.mock("@/lib/builder/site-brief-generation", () => ({
+vi.mock("@/lib/builder/site-brief-generation", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/builder/site-brief-generation")>(),
   tryGenerateServerAutoBrief: vi.fn(async () => ({
     brief: { projectTitle: "Fixture" },
     modelUsed: "fixture-model",
@@ -27,25 +30,14 @@ vi.mock("@/lib/gen/scaffolds/matcher", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/gen/scaffolds/matcher")>();
   return { ...actual, matchScaffold: vi.fn(actual.matchScaffold) };
 });
-vi.mock("@/lib/gen/scaffold-variants", () => ({
-  pickScaffoldVariant: vi.fn(() => ({
-    id: "variant-a",
-    scaffoldId: "landing-scaffold",
-    colorMode: "light",
-    signatureMotif: "gradient",
-    fontPairings: [],
-  })),
-}));
-vi.mock("@/lib/gen/scaffold-variants/variant-hints", () => ({
-  buildVariantHintsForBrief: vi.fn((scaffold, variant) =>
-    scaffold && variant ? { scaffoldLabel: "Landing" } : null,
-  ),
-  formatVariantHintsForPrompt: vi.fn(() => "VARIANT HINTS"),
-}));
+vi.mock("@/lib/gen/scaffold-variants/matcher", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/gen/scaffold-variants/matcher")>();
+  return { ...actual, shortlistDesignVariants: vi.fn(actual.shortlistDesignVariants) };
+});
 
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { matchScaffold } from "@/lib/gen/scaffolds/matcher";
-import { pickScaffoldVariant } from "@/lib/gen/scaffold-variants";
+import { shortlistDesignVariants } from "@/lib/gen/scaffold-variants/matcher";
 
 function engineChatFixture(overrides: Partial<ChatWithMessages> = {}): ChatWithMessages {
   return {
@@ -86,7 +78,26 @@ function basePhaseParams(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.mocked(tryGenerateServerAutoBrief).mockClear();
   vi.mocked(matchScaffold).mockClear();
-  vi.mocked(pickScaffoldVariant).mockClear();
+  vi.mocked(shortlistDesignVariants).mockClear();
+});
+
+it("runs a scoped delta brief for a named variant change on a legacy site", async () => {
+  const params = basePhaseParams({
+    engineChat: engineChatFixture({
+      orchestration_snapshot: { scaffoldId: "landing-page", variantId: "editorial-lux" },
+    }),
+    message: "Behåll texterna.",
+    followUpIntentMessage: "Behåll texterna.",
+    followUpIntent: "neutral",
+    parsedMeta: {
+      ...parsedMetaFixture(),
+      originalCustomerPrompt: "Byt från variant editorial-lux till variant hero-fullbleed-bg.",
+    },
+  });
+  const result = await runClearRedesignDeltaBriefPhase(params);
+  expect(result.brief).toEqual({ projectTitle: "Fixture" });
+  expect(shortlistDesignVariants).not.toHaveBeenCalled();
+  expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0]?.[0].variantHints).toContain("Signature motif");
 });
 
 describe("runClearRedesignDeltaBriefPhase — imported repo mode", () => {
@@ -126,7 +137,7 @@ describe("runClearRedesignDeltaBriefPhase — imported repo mode", () => {
           metaScaffoldId: parsedMeta.scaffoldId,
         }),
       );
-      const briefScaffoldId = vi.mocked(pickScaffoldVariant).mock.calls[0]?.[0].scaffoldId;
+      const briefScaffoldId = vi.mocked(shortlistDesignVariants).mock.calls[0]?.[0].scaffoldId;
       const ignorePersistedScaffoldForMatch = shouldIgnorePersistedScaffoldForMatch({
         hasPreviousFiles: true,
         followUpIntent: "clear-redesign",
@@ -191,7 +202,7 @@ describe("runClearRedesignDeltaBriefPhase — imported repo mode", () => {
     });
     expect(base.resolvedScaffold?.id).toBe("landing-page");
     expect(tryGenerateServerAutoBrief).not.toHaveBeenCalled();
-    expect(pickScaffoldVariant).not.toHaveBeenCalled();
+    expect(shortlistDesignVariants).not.toHaveBeenCalled();
     expect(parsedMeta.brief).toBeNull();
   });
 
@@ -231,15 +242,13 @@ describe("runClearRedesignDeltaBriefPhase — imported repo mode", () => {
       );
       expect(tryGenerateServerAutoBrief).toHaveBeenCalledTimes(1);
       if (expected) {
-        expect(pickScaffoldVariant).toHaveBeenCalledExactlyOnceWith({
+        expect(shortlistDesignVariants).toHaveBeenCalledExactlyOnceWith({
           prompt: message,
           scaffoldId: expected,
-        });
-        expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].variantHints).toBe(
-          "VARIANT HINTS",
-        );
+        }, null);
+        expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].variantHints).toContain("variant:");
       } else {
-        expect(pickScaffoldVariant).not.toHaveBeenCalled();
+        expect(shortlistDesignVariants).not.toHaveBeenCalled();
         expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].variantHints).toBeUndefined();
       }
       expect(parsedMeta.brief).toEqual({ projectTitle: "Fixture" });
@@ -255,7 +264,7 @@ describe("runClearRedesignDeltaBriefPhase — imported repo mode", () => {
     // The brief still runs — clear-redesign is the explicit rebuild signal —
     // but no Sajtmaskin scaffold is matched onto the imported repo.
     expect(matchScaffold).not.toHaveBeenCalled();
-    expect(pickScaffoldVariant).not.toHaveBeenCalled();
+    expect(shortlistDesignVariants).not.toHaveBeenCalled();
     expect(tryGenerateServerAutoBrief).toHaveBeenCalledTimes(1);
     expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0]).toMatchObject({
       variantHints: undefined,
@@ -274,9 +283,9 @@ describe("runClearRedesignDeltaBriefPhase — imported repo mode", () => {
     );
 
     expect(matchScaffold).toHaveBeenCalledTimes(1);
-    expect(pickScaffoldVariant).toHaveBeenCalledTimes(1);
+    expect(shortlistDesignVariants).toHaveBeenCalledTimes(1);
     expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0]).toMatchObject({
-      variantHints: "VARIANT HINTS",
+      variantHints: expect.stringContaining("Compare these design directions"),
     });
   });
 
@@ -291,5 +300,77 @@ describe("runClearRedesignDeltaBriefPhase — imported repo mode", () => {
 
     expect(tryGenerateServerAutoBrief).not.toHaveBeenCalled();
     expect(result.brief).toBeNull();
+  });
+});
+
+describe("runClearRedesignDeltaBriefPhase — prepared current-turn decisions", () => {
+  const freshBrief = {
+    projectTitle: "Mörk portfolio",
+    brandName: "Studio",
+    oneSentencePitch: "En portfolio med skyddad kundportal",
+    targetAudience: "Kunder",
+    primaryCallToAction: "Visa projekt",
+    toneAndVoice: ["personlig"],
+    domainProfile: "general",
+    motionLevel: "minimal",
+    qualityBar: "premium",
+    seasonalHints: [],
+    requestedCapabilities: ["auth"],
+    pages: [{ name: "Hem", path: "/", purpose: "Visa projekt", sections: [
+      { type: "hero", heading: "Studio", bullets: ["Utvalda projekt"] },
+    ] }],
+    visualDirection: {
+      styleKeywords: ["mörk", "editorial"],
+      colorPalette: { primary: "#45ccaa", secondary: "#556677", accent: "#ffcc44", background: "#121212", text: "#eeeeee" },
+      typography: { headings: "Instrument Serif", body: "Inter" },
+    },
+    imagery: { needsImages: true, styleKeywords: ["arkitektur", "natt"], suggestedSubjects: ["byggnad", "detalj"], altTextRules: ["Beskriv motivet", "Var konkret"] },
+    uiNotes: { components: ["hero", "gallery", "login"], interactions: ["focus", "hover"], accessibility: ["labels", "contrast", "keyboard"] },
+    seo: { titleTemplate: "{page} | Studio", metaDescription: "Utvalda projekt", keywords: ["studio", "design", "portfolio"] },
+  };
+
+  beforeEach(() => {
+    vi.spyOn(OPENCLAW, "editEnabled", "get").mockReturnValue(true);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each(["json", "fenced"])("routes validated %s decisions into the active brief without a model pass", async (format) => {
+    const json = JSON.stringify(freshBrief);
+    const message = format === "json" ? json : `Bygg om enligt dessa beslut.\n\n\`\`\`json\n${json}\n\`\`\``;
+    const params = basePhaseParams({ message, followUpIntentMessage: message, requestPromptSource: OPENCLAW_PREPARED_PROMPT_SOURCE });
+    const result = await runClearRedesignDeltaBriefPhase(params);
+    expect(tryGenerateServerAutoBrief).not.toHaveBeenCalled();
+    expect(result).toEqual({ brief: freshBrief, skipReason: "structured_prompt" });
+    expect(params.parsedMeta.brief).toEqual(freshBrief);
+  });
+
+  it.each([
+    "## Ny design\n- Bygg hela sajten mörk med nya typsnitt och en inloggning.\n- Visa bildgalleri.\n## Sidor\n- Hem och kundportal.\nEn sammanhållen genomarbetad upplevelse med typografi och layout anpassad för kunderna.",
+    '{"projectTitle":"Mörk portfolio","requestedCapabilities":["auth"]}',
+    '```json\n{"projectTitle":\n```',
+    `\`\`\`json\n${JSON.stringify(freshBrief)}\n\`\`\`\n\`\`\`json\n${JSON.stringify({ ...freshBrief, requestedCapabilities: [] })}\n\`\`\``,
+  ])("generates a typed delta brief for incomplete or ambiguous prepared text", async (message) => {
+    const params = basePhaseParams({ message, followUpIntentMessage: message, requestPromptSource: OPENCLAW_PREPARED_PROMPT_SOURCE });
+    expect(await runClearRedesignDeltaBriefPhase(params)).toEqual({ brief: { projectTitle: "Fixture" }, skipReason: null });
+    expect(tryGenerateServerAutoBrief).toHaveBeenCalledOnce();
+    expect(params.parsedMeta.brief).toEqual({ projectTitle: "Fixture" });
+  });
+
+  it.each(["disabled", "changed-message", "missing-tag"])("retains the normal delta path for %s", async (reason) => {
+    vi.spyOn(OPENCLAW, "editEnabled", "get").mockReturnValue(reason !== "disabled");
+    const message = JSON.stringify(freshBrief);
+    await runClearRedesignDeltaBriefPhase(basePhaseParams({
+      message,
+      followUpIntentMessage: reason === "changed-message" ? "Original contract-gated request" : message,
+      requestPromptSource: reason === "missing-tag" ? null : OPENCLAW_PREPARED_PROMPT_SOURCE,
+    }));
+    expect(tryGenerateServerAutoBrief).toHaveBeenCalledOnce();
+  });
+
+  it("keeps normal generation failure visible when prose cannot supply typed decisions", async () => {
+    vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(null);
+    const params = basePhaseParams({ requestPromptSource: OPENCLAW_PREPARED_PROMPT_SOURCE });
+    expect(await runClearRedesignDeltaBriefPhase(params)).toEqual({ brief: null, skipReason: null });
+    expect(params.parsedMeta.brief).toBeNull();
   });
 });

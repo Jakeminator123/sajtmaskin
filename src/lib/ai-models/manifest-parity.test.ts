@@ -80,7 +80,6 @@ describe("config/ai_models/manifest.json parity", () => {
     // Current defaults must remain present alongside the back-compat ones.
     for (const id of [
       "openai/gpt-6.2-sol",
-      "openai/gpt-6.1-sol",
       "openai/gpt-5.6-sol",
       "openai/gpt-5.6-terra",
       "openai/gpt-5.5",
@@ -93,7 +92,7 @@ describe("config/ai_models/manifest.json parity", () => {
 
     // Sonnet 4.6 was retired from the allow-list but persisted selections must
     // still pass via aliasRetiredModelId() — never 400 on /api/ai/brief.
-    for (const id of ["anthropic/claude-sonnet-4.6", "anthropic-direct/claude-sonnet-4-6"]) {
+    for (const id of ["openai/gpt-6.1-sol", "anthropic/claude-sonnet-4.6", "anthropic-direct/claude-sonnet-4-6"]) {
       expect(allowed.models).not.toContain(id);
       expect(isPromptAssistModelAllowed(id)).toBe(true);
     }
@@ -102,7 +101,7 @@ describe("config/ai_models/manifest.json parity", () => {
   it("build profile defaults in manifest match getters and the Sol ladder", () => {
     const m = getAiModelsManifest();
     expect(m.buildProfiles.defaults).toEqual({
-      premium: "gpt-6.2-sol",
+      premium: "gpt-6.2-astra",
       pro: "gpt-6.2-sol",
       max: "gpt-6.2-sol",
       codex: "gpt-6.2-sol",
@@ -152,7 +151,7 @@ describe("config/ai_models/manifest.json parity", () => {
       light: "gpt-6.2-sol",
       standard: "gpt-6.2-sol",
       pro: "gpt-6.2-sol",
-      premium: "gpt-6.2-sol",
+      premium: "gpt-6.2-astra",
       max: "gpt-6.2-sol",
     });
     const q = m.qualityToOwnEngineModel!;
@@ -244,13 +243,13 @@ describe("config/ai_models/manifest.json parity", () => {
     expect(briefing.anthropic.briefingModel).toBe("anthropic/claude-opus-4.8");
   });
 
-  it("routes product audit and public /analys to Sol 6.2", () => {
+  it("routes the advanced audit to Astra and the public audit to Sol", () => {
     const m = getAiModelsManifest();
     const product = m.workloads.find((w) => w.id === "audit_structured");
     const pub = m.workloads.find((w) => w.id === "audit_structured_public");
 
-    expect(product?.defaultModel).toBe("openai/gpt-6.2-sol");
-    expect(product?.fallbackModels).toEqual(["openai/gpt-5.6-sol"]);
+    expect(product?.defaultModel).toBe("openai/gpt-6.2-astra");
+    expect(product?.fallbackModels).toEqual(["openai/gpt-6.2-sol"]);
     expect(product?.codeEntry).toContain("src/app/api/audit/route.ts");
     expect(product?.codeEntry).not.toContain("src/app/api/analys/route.ts");
     expect(pub?.defaultModel).toBe("openai/gpt-6.2-sol");
@@ -337,10 +336,10 @@ describe("config/ai_models/manifest.json parity", () => {
     const m = getAiModelsManifest();
     const liveReview = m.workloads.find((w) => w.id === "live_review");
     expect(liveReview?.invocation).toBe("ai_generateObject");
-    expect(liveReview?.defaultModel).toBe("gpt-6.1-terra");
-    expect(liveReview?.reasoningEffort).toBe("medium");
-    expect(liveReview?.fallbackModels).toBeUndefined();
-    expect(liveReview?.visionModels).toEqual(["gpt-6.1-terra", "gpt-6.2-sol"]);
+    expect(liveReview?.defaultModel).toBe("gpt-6.2-astra");
+    expect(liveReview?.reasoningEffort).toBe("high");
+    expect(liveReview?.fallbackModels).toEqual(["gpt-6.2-sol"]);
+    expect(liveReview?.visionModels).toEqual(["gpt-6.2-sol", "gpt-6.2-astra"]);
     expect(liveReview?.visionModels).not.toContain("gpt-4o");
     expect(liveReview?.codeEntry).toContain("src/lib/gen/verify/live-review.ts");
   });
@@ -354,10 +353,8 @@ describe("config/ai_models/manifest.json parity", () => {
       ["wizard_enrich_competitors", "openai/gpt-6.2-sol", "medium"],
       ["company_lookup", "openai/gpt-6.2-sol", "medium"],
       ["domain_suggestions", "openai/gpt-6.2-sol", "low"],
-      ["match_classifier", "openai/gpt-6.2-sol", "low"],
+      ["match_classifier", "openai/gpt-6.2-sol", "medium"],
       ["qa_short_circuit", "gpt-6.2-sol", "medium"],
-      ["shadcn_describe_queries", "openai/gpt-6.2-sol", "low"],
-      ["shadcn_describe_ranking", "openai/gpt-6.2-sol", "low"],
     ] as const;
     for (const [id, model, effort] of textWorkloads) {
       expect(byId.get(id)?.defaultModel, id).toBe(model);
@@ -368,13 +365,6 @@ describe("config/ai_models/manifest.json parity", () => {
     expect(byId.get("qa_short_circuit")?.codeEntry).toEqual([
       "src/lib/api/engine/chats/chat-message-stream/qa-short-circuit.ts",
     ]);
-    expect(byId.get("shadcn_describe_queries")?.invocation).toBe("ai_generateObject");
-    expect(byId.get("shadcn_describe_queries")?.authEnv).toEqual([
-      "OPENAI_API_KEY",
-      "ANTHROPIC_API_KEY",
-    ]);
-    expect(byId.get("shadcn_describe_queries")?.codeEntry).toEqual(["src/lib/shadcn/describe.ts"]);
-    expect(byId.get("shadcn_describe_ranking")?.codeEntry).toEqual(["src/lib/shadcn/describe.ts"]);
     expect(byId.get("runtime_embeddings_query")?.defaultModel).toBeUndefined();
     expect(byId.get("transcribe")?.defaultModel).toBeUndefined();
     for (const workload of m.workloads) {
@@ -383,14 +373,19 @@ describe("config/ai_models/manifest.json parity", () => {
       }
     }
     const thinking = m.phaseRouting.thinkingByTier!;
-    for (const tier of ["premium", "pro", "max", "codex", "ultra"] as const) {
+    for (const tier of ["premium", "pro", "max", "codex"] as const) {
       expect(thinking[tier].verifier.reasoningEffort, tier).toBe("medium");
       expect(thinking[tier].verifier.thinking, tier).toBe(false);
     }
     expect(thinking.pro["deploy-assistant"].reasoningEffort).toBe("medium");
     expect(thinking.premium.generator.reasoningEffort).toBe("xhigh");
-    expect(thinking.pro.generator.reasoningEffort).toBe("medium");
-    expect(thinking.ultra.generator.reasoningEffort).toBe("high");
+    expect(thinking.pro.generator.reasoningEffort).toBe("high");
+    expect(thinking.ultra.generator.reasoningEffort).toBe("max");
+    expect(thinking.ultra.planner.reasoningEffort).toBe("max");
+    for (const phase of ["fixer", "verifier"] as const) {
+      expect(m.phaseRouting.defaultByTier.ultra[phase]).toBe("selected_build_model");
+      expect(thinking.ultra[phase]).toMatchObject({ thinking: true, reasoningEffort: "high" });
+    }
     expect(thinking.premium.fixer.reasoningEffort).toBe("high");
     expect(m.buildProfiles.defaults.ultra).toBe("gpt-6.2-astra");
   });

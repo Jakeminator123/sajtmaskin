@@ -181,10 +181,11 @@ export function LandingHero({
               <input
                 data-openclaw-text-target="landing.audit.url"
                 data-openclaw-text-label="Audit-URL på startsidan"
-                type="url"
+                type="text"
                 inputMode="url"
+                autoCapitalize="none"
                 autoComplete="url"
-                placeholder={activeCategory?.placeholder ?? "Klistra in din webbadress här, t.ex. https://mittforetag.se"}
+                placeholder={activeCategory?.placeholder ?? "Klistra in din webbadress här, t.ex. mittforetag.se"}
                 value={currentAuditUrl}
                 onChange={(e) => handleAuditUrlChange(e.target.value)}
                 onKeyDown={(event) => {

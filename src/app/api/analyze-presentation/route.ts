@@ -11,6 +11,7 @@
  * Text-only path also prefers direct provider calls.
  */
 
+import { resolveOwnEngineModelId } from "@/lib/models/catalog";
 import { NextResponse } from "next/server";
 import { generateText } from "ai";
 import { getCurrentUser } from "@/lib/auth/auth";
@@ -28,12 +29,14 @@ import {
   workloadOpenAIProviderOptions,
 } from "@/lib/ai-models/workload-reasoning";
 import { isOpenAIReasoningModelId } from "@/lib/models/openai-capabilities";
+import { createOpenAIClient } from "@/lib/openai/client";
+import { extractFirstJsonObject } from "@/lib/audit-prompts";
 
 export const runtime = "nodejs";
 export const maxDuration = 45;
 
 function toOpenAiDirectModelId(model: string): string {
-  return model.replace(/^openai\//, "");
+  return resolveOwnEngineModelId(model);
 }
 
 const TEXT_WORKLOAD_ID = "analyze_presentation";
@@ -103,40 +106,6 @@ Regler för visuell analys:
 - Alla texter på svenska, korta (1-2 meningar per fält)
 - suggestions: max 3`;
 
-
-/** First balanced `{ ... }` slice — avoids greedy `/\{[\s\S]*\}/` grabbing multiple JSON-like blocks. */
-function extractFirstJsonObject(text: string): string | null {
-  const start = text.indexOf("{");
-  if (start === -1) return null;
-  let depth = 0;
-  let inString = false;
-  let escape = false;
-  for (let i = start; i < text.length; i++) {
-    const c = text[i];
-    if (inString) {
-      if (escape) {
-        escape = false;
-        continue;
-      }
-      if (c === "\\") {
-        escape = true;
-        continue;
-      }
-      if (c === '"') inString = false;
-      continue;
-    }
-    if (c === '"') {
-      inString = true;
-      continue;
-    }
-    if (c === "{") depth++;
-    else if (c === "}") {
-      depth--;
-      if (depth === 0) return text.slice(start, i + 1);
-    }
-  }
-  return null;
-}
 
 function buildFallbackAnalysis(
   transcript: string,
@@ -276,14 +245,11 @@ async function handlePOST(req: Request) {
 
 /** Analyze with the vision workload model (gpt-6.1-terra default) -- reads images */
 async function analyzeWithVision(userText: string, frames: string[]): Promise<string> {
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey) {
+  const openai = createOpenAIClient();
+  if (!openai) {
     // Fall back to text-only if no OpenAI key
     return analyzeTextOnly(userText);
   }
-
-  const { default: OpenAI } = await import("openai");
-  const openai = new OpenAI({ apiKey });
 
   // Build messages with images
   const imageContents = frames.slice(0, 4).map((frame) => ({
@@ -339,11 +305,8 @@ async function analyzeTextOnly(userText: string): Promise<string> {
   }
 
   // Fallback: OpenAI direct
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey) throw new Error("OPENAI_API_KEY saknas för presentation-analys");
-
-  const { default: OpenAI } = await import("openai");
-  const openai = new OpenAI({ apiKey });
+  const openai = createOpenAIClient();
+  if (!openai) throw new Error("OPENAI_API_KEY saknas för presentation-analys");
 
   const fallbackModel = toOpenAiDirectModelId(
     ANALYZE_PRESENTATION_FALLBACK_MODELS[0] || ANALYZE_PRESENTATION_DEFAULT_MODEL,

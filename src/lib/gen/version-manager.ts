@@ -145,6 +145,8 @@ export async function resolveChatPreferredVersionId(
 
 export type FollowUpPreviousBase = {
   files: CodeFile[];
+  /** Revision of the exact files row, before any in-memory image heals. */
+  filesRevision?: string | null;
   /** Version that actually supplied `files` after explicit→preferred→latest. */
   versionId: string | null;
   /** `selected_dossier_env_keys` from that same row — never a different "latest". */
@@ -221,6 +223,7 @@ export async function resolveFollowUpPreviousBase(
         return {
           files,
           versionId: version.id,
+          filesRevision: version.files_revision,
           selectedDossierEnvKeys: readSelectedDossierEnvKeys(version),
         };
       }
@@ -258,6 +261,7 @@ export async function resolveFollowUpPreviousBase(
   return {
     files,
     versionId: version.id,
+    filesRevision: version.files_revision,
     selectedDossierEnvKeys: readSelectedDossierEnvKeys(version),
   };
 }

@@ -1,190 +1,169 @@
-/**
- * Loopia XML-RPC client for .se/.nu domain operations
- * ====================================================
- *
- * Loopia uses XML-RPC (not REST). We keep a minimal fetch-based
- * implementation to avoid external dependencies.
- *
- * Docs: https://www.loopia.com/api/
- * Endpoint: https://api.loopia.se/RPCSERV
- *
- * Rate limits: 60 calls/min, max 15 domain searches/min.
- */
+import { load, type CheerioAPI } from "cheerio";
+import type { Registrant } from "@/lib/domains/registrant";
 
-const LOOPIA_ENDPOINT = "https://api.loopia.se/RPCSERV";
-
-// ---------------------------------------------------------------------------
-// Configuration
-// ---------------------------------------------------------------------------
+const ENDPOINT = "https://api.loopia.se/RPCSERV";
 
 export function isLoopiaConfigured(): boolean {
-  return Boolean(
-    process.env.LOOPIA_API_USER?.trim() && process.env.LOOPIA_API_PASSWORD?.trim(),
-  );
+  return Boolean(process.env.LOOPIA_API_USER?.trim() && process.env.LOOPIA_API_PASSWORD?.trim());
 }
 
-function getCredentials(): { user: string; password: string } {
+type RpcValue = string | number | boolean | RpcValue[] | { [key: string]: RpcValue };
+
+function struct(value: RpcValue): Record<string, RpcValue> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("Invalid Loopia struct");
+  return value;
+}
+
+function xml(value: RpcValue): string {
+  if (typeof value === "string") {
+    return (
+      "<string>" +
+      value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;") +
+      "</string>"
+    );
+  }
+  if (typeof value === "number") return "<int>" + value + "</int>";
+  if (typeof value === "boolean") return "<boolean>" + Number(value) + "</boolean>";
+  if (Array.isArray(value)) throw new Error("Unexpected XML-RPC array parameter");
+  const members = Object.entries(value).map(
+    ([name, val]) => "<member><name>" + name + "</name><value>" + xml(val) + "</value></member>",
+  );
+  return "<struct>" + members.join("") + "</struct>";
+}
+
+function decode($: CheerioAPI, value: ReturnType<CheerioAPI>): RpcValue {
+  if (value.length !== 1) throw new Error("Invalid Loopia response");
+  const typed = value.children().first();
+  if (typed.is("struct")) {
+    const entries = typed
+      .children("member")
+      .toArray()
+      .map((element) => {
+        const member = $(element);
+        return [member.children("name").text(), decode($, member.children("value"))];
+      });
+    return Object.fromEntries(entries);
+  }
+  if (typed.is("array")) {
+    return typed
+      .children("data")
+      .children("value")
+      .toArray()
+      .map((element) => decode($, $(element)));
+  }
+  if (typed.is("int, i4")) return Number(typed.text());
+  if (typed.is("boolean")) return typed.text() === "1";
+  if (!typed.length || typed.is("string")) return value.text();
+  throw new Error("Unexpected Loopia type");
+}
+
+// Loopia documents these as rejections before an order can be accepted.
+const rejectedFaults: Readonly<Record<string, string>> = {
+  "401": "AUTH_ERROR",
+  "40001": "DOMAIN_OCCUPIED",
+  "40004": "BAD_INDATA",
+  "40011": "BAD_INDATA",
+  "40014": "BAD_INDATA",
+  "40015": "BAD_INDATA",
+  "50001": "BAD_INDATA",
+  "60001": "INSUFFICIENT_FUNDS",
+};
+
+export async function loopiaRpc(method: string, ...params: RpcValue[]): Promise<RpcValue> {
   const user = process.env.LOOPIA_API_USER?.trim();
   const password = process.env.LOOPIA_API_PASSWORD?.trim();
-  if (!user || !password) {
-    throw new Error("Missing LOOPIA_API_USER / LOOPIA_API_PASSWORD environment variables");
-  }
-  return { user, password };
-}
-
-// ---------------------------------------------------------------------------
-// XML-RPC helpers
-// ---------------------------------------------------------------------------
-
-function escapeXml(str: string): string {
-  return str
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function xmlRpcParam(value: string): string {
-  return `<param><value><string>${escapeXml(value)}</string></value></param>`;
-}
-
-function buildMethodCall(methodName: string, params: string[]): string {
-  const xmlParams = params.map(xmlRpcParam).join("\n    ");
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<methodCall>
-  <methodName>${escapeXml(methodName)}</methodName>
-  <params>
-    ${xmlParams}
-  </params>
-</methodCall>`;
-}
-
-function extractStringValue(xml: string): string | null {
-  const match = xml.match(/<value>\s*(?:<string>)?([\s\S]*?)(?:<\/string>)?\s*<\/value>/);
-  return match ? match[1].trim() : null;
-}
-
-async function callRpc(methodName: string, params: string[]): Promise<string> {
-  const body = buildMethodCall(methodName, params);
-
-  const res = await fetch(LOOPIA_ENDPOINT, {
+  if (!user || !password) throw new Error("Loopia credentials missing");
+  const encoded = [user, password, ...params].map(
+    (param) => "<param><value>" + xml(param) + "</value></param>",
+  );
+  const response = await fetch(ENDPOINT, {
     method: "POST",
     headers: { "Content-Type": "text/xml; charset=utf-8" },
-    body,
+    body:
+      '<?xml version="1.0" encoding="UTF-8"?><methodCall><methodName>' +
+      method +
+      "</methodName><params>" +
+      encoded.join("") +
+      "</params></methodCall>",
+    cache: "no-store",
+    redirect: "error",
     signal: AbortSignal.timeout(8000),
   });
-
-  if (!res.ok) {
-    throw new Error(`[Loopia] ${res.status} ${res.statusText}`);
+  if (!response.ok) throw new Error("Loopia HTTP " + response.status);
+  const $ = load(await response.text(), { xmlMode: true });
+  // Fault strings can contain submitted contact details. Never return or log them.
+  const fault = $("methodResponse > fault, methodresponse > fault");
+  if (fault.length) {
+    const code = fault.find("struct > member").filter((_, member) =>
+      $(member).children("name").text() === "faultCode",
+    ).children("value").children("int, i4").text().trim();
+    const reason = Object.hasOwn(rejectedFaults, code) ? rejectedFaults[code] : undefined;
+    if (reason && method === "createNewAccount") throw new LoopiaOrderRejected(reason);
+    if (reason && method === "domainIsFree") return reason;
+    throw new Error("Unconfirmed Loopia RPC fault");
   }
-
-  return await res.text();
+  return decode($, $("methodResponse > params > param > value"));
 }
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
-export type DomainFreeStatus =
-  | "OK" // Available
-  | "DOMAIN_OCCUPIED" // Taken
-  | "BAD_INDATA"
-  | "UNKNOWN_ERROR"
-  | "AUTH_ERROR"
-  | "RATE_LIMITED";
-
-/**
- * Check if a domain is free to register via Loopia.
- * Works for .se, .nu, and other TLDs Loopia supports.
- */
-export async function domainIsFree(domain: string): Promise<DomainFreeStatus> {
-  const { user, password } = getCredentials();
-
+export async function domainIsFree(domain: string) {
   try {
-    const xml = await callRpc("domainIsFree", [user, password, domain]);
-    const value = extractStringValue(xml);
-
-    if (value === "OK" || value === "DOMAIN_OCCUPIED") {
-      return value;
-    }
-
-    if (value?.includes("AUTH")) return "AUTH_ERROR";
-    if (value?.includes("RATE") || value?.includes("LIMIT")) return "RATE_LIMITED";
-
-    console.warn("[Loopia] Unexpected domainIsFree response:", value);
-    return "UNKNOWN_ERROR";
-  } catch (error) {
-    console.error("[Loopia] domainIsFree failed:", error);
-    return "UNKNOWN_ERROR";
+    const status = await loopiaRpc("domainIsFree", domain);
+    if (status === "OK" || status === "DOMAIN_OCCUPIED" || status === "AUTH_ERROR") return status;
+  } catch {
+    /* A timed-out lookup gives no availability verdict. */
   }
+  return "UNKNOWN_ERROR";
 }
 
-/**
- * Add a DNS zone record (e.g. CNAME for Vercel).
- * Used after purchasing a domain to point it to Vercel.
- */
-export async function addZoneRecord(
-  domain: string,
-  subdomain: string,
-  record: {
-    type: "CNAME" | "A" | "TXT";
-    data: string;
-    ttl?: number;
-    priority?: number;
-  },
-): Promise<"OK" | string> {
-  const { user, password } = getCredentials();
+/** Only explicit rejection proves a purchase was not accepted. */
+export class LoopiaOrderRejected extends Error {}
 
-  const ttl = record.ttl ?? 3600;
-  const priority = record.priority ?? 0;
-
-  // Loopia addZoneRecord takes: user, password, domain, subdomain, record_obj
-  // Record obj is an XML-RPC struct - we need custom XML for this
-  const body = `<?xml version="1.0" encoding="UTF-8"?>
-<methodCall>
-  <methodName>addZoneRecord</methodName>
-  <params>
-    ${xmlRpcParam(user)}
-    ${xmlRpcParam(password)}
-    ${xmlRpcParam(domain)}
-    ${xmlRpcParam(subdomain)}
-    <param>
-      <value>
-        <struct>
-          <member>
-            <name>type</name>
-            <value><string>${escapeXml(record.type)}</string></value>
-          </member>
-          <member>
-            <name>rdata</name>
-            <value><string>${escapeXml(record.data)}</string></value>
-          </member>
-          <member>
-            <name>ttl</name>
-            <value><int>${ttl}</int></value>
-          </member>
-          <member>
-            <name>priority</name>
-            <value><int>${priority}</int></value>
-          </member>
-        </struct>
-      </value>
-    </param>
-  </params>
-</methodCall>`;
-
-  const res = await fetch(LOOPIA_ENDPOINT, {
-    method: "POST",
-    headers: { "Content-Type": "text/xml; charset=utf-8" },
-    body,
-    signal: AbortSignal.timeout(8000),
-  });
-
-  if (!res.ok) {
-    throw new Error(`[Loopia] addZoneRecord: ${res.status} ${res.statusText}`);
+export async function submitLoopiaOrder(domain: string, holder: Registrant): Promise<string> {
+  const { acceptedTerms, ...contact } = holder;
+  const result = struct(
+    await loopiaRpc(
+      "createNewAccount",
+      domain,
+      {
+        ...contact,
+        country_iso2: "SE",
+        street2: "",
+        cell: "",
+        fax: "",
+      },
+      true,
+      true,
+      true,
+      "NO_CONFIG",
+      "LOOPIADNS",
+      acceptedTerms,
+    ),
+  );
+  if (["AUTH_ERROR", "BAD_INDATA", "DOMAIN_OCCUPIED", "INSUFFICIENT_FUNDS"].includes(String(result.status))) {
+    throw new LoopiaOrderRejected(String(result.status));
   }
+  if (
+    result.status !== "OK" ||
+    typeof result.order_reference !== "string" ||
+    !result.order_reference.trim()
+  ) {
+    throw new Error("Unconfirmed Loopia order");
+  }
+  return result.order_reference;
+}
 
-  const xml = await res.text();
-  const value = extractStringValue(xml);
-  return value === "OK" ? "OK" : (value ?? "UNKNOWN_ERROR");
+export async function observeLoopiaOrder(
+  reference: string,
+  domain: string,
+): Promise<{ status: "pending" | "deleted" } | { status: "registered"; customer: string }> {
+  const order = struct(await loopiaRpc("getOrderStatus", reference));
+  if (order.order_status === "DELETED") return { status: "deleted" };
+  const customer = order.customer_number;
+  if (order.order_status !== "PROCESSED" || typeof customer !== "string" || !customer.trim())
+    return { status: "pending" };
+  const entry = struct(await loopiaRpc("getDomain", customer, domain));
+  return entry.domain === domain && entry.registered === 1
+    ? { status: "registered", customer }
+    : { status: "pending" };
 }

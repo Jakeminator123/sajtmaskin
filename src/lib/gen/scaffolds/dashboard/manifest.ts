@@ -3,6 +3,7 @@ import { loadScaffoldFiles } from "../load-scaffold-files";
 
 export const dashboardManifest: ScaffoldManifest = {
   id: "dashboard",
+  optionalDossierIds: ["record-csv-export"],
   label: "Dashboard",
   description:
     "Demo analytics dashboard with sidebar, sample KPI cards, tables, and chart placeholders. Authentication, live data, and settings persistence require integration.",
@@ -25,14 +26,14 @@ export const dashboardManifest: ScaffoldManifest = {
   ],
   promptHints: [
     "Use this scaffold for analytics-heavy dashboards, KPI monitoring, admin overviews, and data operations.",
-    "Keep the sidebar navigation, stats cards, trend sections, and chart surfaces. Use domain-specific examples visibly labelled as demo until connected to verified data.",
-    "Treat this as an analytics cockpit rather than a CRUD workspace. Add deeper charts and reporting detail where needed.",
+    "Build the opening around the user's next decision. Choose a queue, a visual collection, a comparison view or a measured trend according to the work and supplied content.",
+    "Use the scaffold's chart and summary components when there is a relevant quantity to compare. For a workflow centered on individual items, lead with those items and their actions. Label demo data visibly.",
     "Preserve facts provided by the brief or verified sources; never invent live KPI results, customer activity, ratings, or certifications.",
     "Authentication, settings persistence, export, scheduling, and provider actions are not connected. Keep unavailable actions disabled and visibly explain the boundary until a real integration exists.",
   ],
   qualityChecklist: [
     "The layout should remain app-like, dense, and operational rather than turning into a marketing page.",
-    "Sidebar, top summary cards, and main data surfaces should match the user's actual domain and workflows.",
+    "The main item, its current state and its next action should be identifiable and reachable on desktop and mobile.",
     "Static tables, charts, users, and activity must remain visibly labelled as demo, including on secondary routes.",
     "Sample identity is not an authenticated session. Settings fields are previews, not saved preferences, until persistence is implemented.",
   ],

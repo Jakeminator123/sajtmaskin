@@ -82,15 +82,12 @@ _KEBAB_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
 
-# Svenska etiketter (klass/mock/F3) och mockless-undantag läses ur den
-# CI-grindade projektionen `capability-map.json` (`labelsSv` + `policy`) —
-# se `dossiers_lib/labels.py` och `_load_mockless_capability_exceptions`.
+# Svenska etiketter (klass/F3) läses ur den CI-grindade projektionen
+# `capability-map.json` (`labelsSv`) — se `dossiers_lib/labels.py`.
 # Inga Python-kopior av TS-ordlistor/regler här.
 
 _COMPLEXITY_FALLBACK = ("simple", "medium", "advanced")
 
-
-_MOCK_FALLBACK = ("canned", "seed", "success", "visual", "none")
 
 
 

@@ -8,6 +8,7 @@ import { normalizeRoutePath } from "../route-plan";
 import {
   normalizeDossierCapabilityIds,
   getF2MutedIntegrationCapabilities,
+  getInstructionOnlyCapabilities,
   normalizeCapabilityId,
 } from "../dossiers";
 import type { BuildSpec } from "../build-spec";
@@ -339,7 +340,7 @@ export interface FollowUpCapabilityFloorInput {
    */
   contractCapabilities: string[];
   /**
-   * Active preview policy for this generation. When it is NOT `"fidelity3"`
+   * Active preview policy for this generation. When it is NOT `"integrations"`
    * (i.e. F2 / design) the floor must not silently re-introduce F2-muted
    * integrations ({@link getF2MutedIntegrationCapabilities}) that
    * `filterDossierCapabilitiesForPrompt` just dropped — F2 is integration-mute.
@@ -347,7 +348,7 @@ export interface FollowUpCapabilityFloorInput {
    * is lifted to F3. Optional/back-compat: when absent the floor restores every
    * missing capability (legacy behaviour). See `.cursor/rules/env-flow-f2-mute.mdc`.
    */
-  previewPolicy?: BuildSpec["previewPolicy"];
+  stage?: BuildSpec["stage"];
   /**
    * Bugg B: integration capabilities the follow-up EXPLICITLY asked to remove
    * (`detectCapabilityRemoval`). Unlike the F2-mute park (which keeps the
@@ -401,13 +402,27 @@ function normalizeCapabilityList(capabilities: readonly unknown[]): string[] {
  * integration the user already has (can-only-grow holds across a redesign).
  * No-op on init (no contract floor) and whenever the floor is already covered.
  *
- * F2-mute exception: when `previewPolicy` is supplied and is NOT `"fidelity3"`
+ * F2-mute exception: when `stage` is supplied and is NOT `"integrations"`
  * the floor will not restore F2-muted integrations
  * ({@link getF2MutedIntegrationCapabilities}). They are integration wiring that the
  * F2 design pass must not emit; they remain frozen in the contract and the
- * floor restores them once the project is lifted to F3 (previewPolicy
- * `"fidelity3"`), so can-only-grow still holds across the lifecycle.
+ * floor restores them once the project is lifted to F3 (stage
+ * `"integrations"`), so can-only-grow still holds across the lifecycle.
  * See `.cursor/rules/env-flow-f2-mute.mdc`.
+ *
+ * Instruction-only exception: a capability whose every dossier is
+ * instruction-only ({@link getInstructionOnlyCapabilities}) is never restored.
+ * The floor exists so that something established cannot be dropped silently,
+ * and such a capability establishes nothing of its own — no file, env key or
+ * dependency; whatever the model built from the instructions is ordinary
+ * project code that the follow-up already carries. Restoring it only re-sent
+ * the instructions into unrelated turns: in prod chat 92c84c88 one pasted
+ * slogan ("...before the game begins") set `interactive-game`, and five later
+ * turns about buttons and a language switcher were each told to build a
+ * playable game. Unlike the F2-mute this is a real drop, not a park: the
+ * capability leaves the persisted floor, so an affected chat heals on its next
+ * follow-up. A turn that asks for the thing still gets it, through the
+ * resolved set. See `followup-capabilities.stability.test.ts`.
  */
 export function enforceFollowUpCapabilityFloor(
   input: FollowUpCapabilityFloorInput,
@@ -427,13 +442,20 @@ export function enforceFollowUpCapabilityFloor(
   let restoredCapabilities = floor.filter((capability) => !resolvedSet.has(capability));
   // F2 (design) is integration-mute: do not re-introduce F2-muted integrations
   // the prompt filter dropped for this preview policy. Parked in the contract;
-  // restored in F3 (when previewPolicy is "fidelity3" or absent/back-compat).
-  if (input.previewPolicy && input.previewPolicy !== "fidelity3") {
+  // restored in F3 (when stage is "integrations" or absent/back-compat).
+  if (input.stage && input.stage !== "integrations") {
     const f2MutedIntegrationCapabilities = getF2MutedIntegrationCapabilities();
     restoredCapabilities = restoredCapabilities.filter(
       (capability) => !f2MutedIntegrationCapabilities.has(capability),
     );
   }
+  // Nothing of its own to lose, so nothing to restore (see the exception in
+  // the doc comment). Alias-normalized like the prompt filter, so a legacy id
+  // cannot slip past the check.
+  const instructionOnlyCapabilities = getInstructionOnlyCapabilities();
+  restoredCapabilities = restoredCapabilities.filter(
+    (capability) => !instructionOnlyCapabilities.has(normalizeCapabilityId(capability)),
+  );
   if (restoredCapabilities.length === 0) {
     return { capabilities: resolved, restoredCapabilities: [], floorApplied: false };
   }

@@ -86,7 +86,7 @@ function baseParams(contentForVersion: string) {
     resolvedScaffold: null,
     repairPassIndex: 0,
     contentForVersion,
-    prepareCandidate: vi.fn(async (content: string) => content),
+    prepareCandidate: vi.fn(async (content: string) => ({ content, preflightRegressed: false, accept: () => content })),
     runAutoFix: vi.fn(async (content: string) => ({
       fixedContent: content,
       fixes: [],
@@ -443,7 +443,7 @@ export default function DashboardPage() {
 
     const result = await runVerifierPhase({
       ...baseParams(content),
-      buildSpec: { previewPolicy: "fidelity2" } as never,
+      buildSpec: { stage: "design" } as never,
     });
 
     expect(result.contentForVersion).toContain('import { toast } from "sonner"');
@@ -623,7 +623,7 @@ export default function Page() {
 
     const result = await runVerifierPhase({
       ...baseParams(route),
-      buildSpec: { previewPolicy: "fidelity2" } as never,
+      buildSpec: { stage: "design" } as never,
     });
 
     expect(result.contentForVersion).not.toContain('from "resend"');
@@ -857,7 +857,7 @@ describe("runVerifierPhase verifier-fixer RAG honesty (prod incident 2026-07-09)
 
     await runVerifierPhase({
       ...baseParams(PAGE),
-      buildSpec: { previewPolicy: "fidelity2" } as never,
+      buildSpec: { stage: "design" } as never,
       onProgress: (step, data) => progressEvents.push({ step, data }),
     });
 
@@ -933,7 +933,7 @@ describe("runVerifierPhase verifier-fixer RAG honesty (prod incident 2026-07-09)
 
     const result = await runVerifierPhase({
       ...baseParams(PAGE),
-      buildSpec: { previewPolicy: "fidelity2" } as never,
+      buildSpec: { stage: "design" } as never,
       runAutoFix: vi.fn().mockRejectedValueOnce(new Error("auto-fix unavailable")),
       onProgress: (step, data) => progressEvents.push({ step, data }),
     });
@@ -994,6 +994,94 @@ describe("runVerifierPhase verifier-fixer RAG honesty (prod incident 2026-07-09)
         fixText: "verifier-fixer rewrote the offending file(s)",
       }),
     );
+  });
+
+  // Prod chat 92c84c88 (2026-11-26..30): the finding cites a second file only
+  // as context. The fixer repaired the header and — as its prompt tells it —
+  // returned only that file. The gate reported `partial`, the phase required
+  // `success`, and the repair was dropped untested in 13 versions out of 13.
+  const HEADER = fencedFile(
+    "components/site-header.tsx",
+    `export function SiteHeader() {
+  return <header><NavigatorButton /></header>;
+}`,
+  );
+  const HEADER_FIXED = fencedFile(
+    "components/site-header.tsx",
+    `export function SiteHeader() {
+  return <header><NavigatorButton>Business Navigator</NavigatorButton></header>;
+}`,
+  );
+  const missingChildrenFinding = {
+    id: "missing-required-prop",
+    detail:
+      "components/site-header.tsx: <NavigatorButton /> omits the required `children` prop declared in components/business-navigator.tsx.",
+  };
+
+  it("uses a repair that leaves out a file the finding only cites, and lets the rerun judge it", async () => {
+    runVerifierPass
+      .mockResolvedValueOnce({ blocking: [missingChildrenFinding], quality: [] })
+      .mockResolvedValueOnce({ blocking: [], quality: [] });
+    runLlmRepairGate.mockResolvedValueOnce({
+      result: {
+        fixedContent: HEADER_FIXED,
+        fixedFiles: ["components/site-header.tsx"],
+        missingFiles: ["components/business-navigator.tsx"],
+        incompleteFiles: [],
+        partial: true,
+        success: false,
+        aborted: false,
+        durationMs: 5,
+      },
+      fixerModel: "gpt-5.5",
+      deduped: false,
+    });
+    const input = baseParams(HEADER);
+    const progressEvents: Array<{ step: string; data: Record<string, unknown> }> = [];
+
+    const result = await runVerifierPhase({
+      ...input,
+      onProgress: (step, data) => progressEvents.push({ step, data }),
+    });
+
+    expect(runLlmRepairGate.mock.calls[0][0].requiredFiles).toEqual([
+      "components/site-header.tsx",
+      "components/business-navigator.tsx",
+    ]);
+    expect(input.prepareCandidate).toHaveBeenCalledWith(HEADER_FIXED, "llm");
+    expect(runVerifierPass).toHaveBeenCalledTimes(2);
+    expect(result.contentForVersion).toBe(HEADER_FIXED);
+    expect(result.verifierBlockingFindings).toEqual([]);
+    expect(progressEvents).toContainEqual({
+      step: "verifier",
+      data: expect.objectContaining({ phase: "fixed", findingsBefore: 1, findingsAfter: 0 }),
+    });
+  });
+
+  it("does not use a repair whose returned files were truncated", async () => {
+    runVerifierPass.mockResolvedValueOnce({ blocking: [missingChildrenFinding], quality: [] });
+    runLlmRepairGate.mockResolvedValueOnce({
+      result: {
+        fixedContent: HEADER,
+        fixedFiles: [],
+        missingFiles: ["components/site-header.tsx", "components/business-navigator.tsx"],
+        incompleteFiles: [{ path: "components/site-header.tsx", reason: "unbalanced_delimiters" }],
+        partial: true,
+        success: false,
+        aborted: false,
+        durationMs: 5,
+      },
+      fixerModel: "gpt-5.5",
+      deduped: false,
+    });
+    const input = baseParams(HEADER);
+
+    const result = await runVerifierPhase(input);
+
+    expect(input.prepareCandidate).not.toHaveBeenCalled();
+    expect(runVerifierPass).toHaveBeenCalledTimes(1);
+    expect(result.contentForVersion).toBe(HEADER);
+    expect(result.verifierBlockingFindings).toEqual([missingChildrenFinding]);
   });
 });
 
@@ -1295,7 +1383,7 @@ describe("runVerifierPhase first-pass LLM availability (C1 residual)", () => {
 
     const result = await runVerifierPhase({
       ...baseParams(CLEAN_PAGE),
-      buildSpec: { previewPolicy: "fidelity2" } as never,
+      buildSpec: { stage: "design" } as never,
       onProgress: (step, data) => progressEvents.push({ step, data }),
     });
 
@@ -1320,10 +1408,10 @@ describe("runVerifierPhase first-pass LLM availability (C1 residual)", () => {
     });
     // F2: receipt is advisory (preview may start). F3: any finding gates.
     expect(
-      classifyVerifierFindingSeverity(result.verifierBlockingFindings, "fidelity2"),
+      classifyVerifierFindingSeverity(result.verifierBlockingFindings, "design"),
     ).toBe("advisory");
     expect(
-      classifyVerifierFindingSeverity(result.verifierBlockingFindings, "fidelity3"),
+      classifyVerifierFindingSeverity(result.verifierBlockingFindings, "integrations"),
     ).toBe("blocking");
   });
 
@@ -1393,16 +1481,122 @@ describe("runVerifierPhase keeps the full blocker list for gating (C2)", () => {
 
     const result = await runVerifierPhase({
       ...baseParams(fencedFile("app/page.tsx", "export default function Page(){return <main />}")),
-      buildSpec: { previewPolicy: "fidelity2" } as never,
+      buildSpec: { stage: "design" } as never,
     });
 
     expect(result.verifierBlockingFindings).toHaveLength(6);
     expect(result.verifierBlockingFindings[5]).toEqual(residualBuildBreaker);
     expect(
-      classifyVerifierFindingSeverity(result.verifierBlockingFindings, "fidelity2"),
+      classifyVerifierFindingSeverity(result.verifierBlockingFindings, "design"),
     ).toBe("blocking");
     expect(
-      classifyVerifierFindingSeverity(result.verifierBlockingFindings.slice(0, 5), "fidelity2"),
+      classifyVerifierFindingSeverity(result.verifierBlockingFindings.slice(0, 5), "design"),
     ).toBe("advisory");
+  });
+});
+
+describe("runVerifierPhase keeps built integrations in a Design follow-up", () => {
+  beforeEach(() => {
+    runVerifierPass.mockReset().mockResolvedValue({ blocking: [], quality: [] });
+    runLlmRepairGate.mockReset();
+    appendErrorLogEvent.mockReset();
+    devLogAppend.mockReset();
+  });
+
+  // The phase has no autofix of its own: the post-repair pass is the closure
+  // finalize hands in (`fast-path.ts`), which carries the stage and the base
+  // version's built SDK modules. This runs the real autofix through that
+  // closure shape, so a module-level `runAutoFix(content)` without the
+  // exemption inside the phase would strip the imports and fail here.
+  it("runs the LLM repair through the caller's autofix, so Stripe and Clerk survive", async () => {
+    const { runAutoFix } = await import("@/lib/gen/autofix/pipeline-steps/run-auto-fix");
+    const { collectBuiltTier3SdkModules } = await import("@/lib/integrations/tier3-sdk-deny");
+    const baseVersion = [
+      fencedFile(
+        "app/api/checkout/route.ts",
+        `import Stripe from "stripe";
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY ?? "");
+
+export async function POST() {
+  const session = await stripe.checkout.sessions.create({ mode: "payment" });
+  return Response.json({ url: session.url });
+}`,
+      ),
+      fencedFile(
+        "app/konto/page.tsx",
+        `import { auth } from "@clerk/nextjs/server";
+
+export default async function Konto() {
+  const { userId } = await auth();
+  return <main>{userId ? "Inloggad" : "Utloggad"}</main>;
+}`,
+      ),
+    ].join("\n\n");
+    const builtSdkModules = collectBuiltTier3SdkModules(parseCodeProject(baseVersion).files);
+    expect(builtSdkModules).toEqual(["@clerk/nextjs", "stripe"]);
+
+    const blocker = {
+      id: "navigation-placeholder-actions",
+      detail: "app/konto/page.tsx: rubriken saknas",
+    };
+    runVerifierPass
+      .mockResolvedValueOnce({ blocking: [blocker], quality: [], llmAvailability: "completed" })
+      .mockResolvedValueOnce({ blocking: [], quality: [], llmAvailability: "completed" });
+    // The fixer keeps the built wiring and adds an SDK the project never built.
+    const repaired = [
+      fencedFile(
+        "app/api/checkout/route.ts",
+        `import Stripe from "stripe";
+import { Resend } from "resend";
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY ?? "");
+
+export async function POST() {
+  const session = await stripe.checkout.sessions.create({ mode: "payment" });
+  return Response.json({ url: session.url });
+}`,
+      ),
+      fencedFile(
+        "app/konto/page.tsx",
+        `import { auth } from "@clerk/nextjs/server";
+
+export default async function Konto() {
+  const { userId } = await auth();
+  return <main><h1>Konto</h1>{userId ? "Inloggad" : "Utloggad"}</main>;
+}`,
+      ),
+    ].join("\n\n");
+    runLlmRepairGate.mockResolvedValueOnce({
+      result: {
+        fixedContent: repaired,
+        fixedFiles: ["app/api/checkout/route.ts", "app/konto/page.tsx"],
+        missingFiles: [],
+        incompleteFiles: [],
+        partial: false,
+        success: true,
+        aborted: false,
+        durationMs: 5,
+      },
+      fixerModel: "gpt-5.5",
+      deduped: false,
+    });
+
+    const prepared: string[] = [];
+    await runVerifierPhase({
+      ...baseParams(baseVersion),
+      buildSpec: { stage: "design" } as never,
+      runAutoFix: (content) => runAutoFix(content, { stage: "design", builtSdkModules }),
+      prepareCandidate: async (content) => {
+        prepared.push(content);
+        return { content, preflightRegressed: false, accept: () => content };
+      },
+    });
+
+    const candidate = prepared.at(-1) ?? "";
+    expect(candidate).toContain('import Stripe from "stripe"');
+    expect(candidate).toContain('from "@clerk/nextjs/server"');
+    expect(candidate).toContain("<h1>Konto</h1>");
+    expect(candidate).not.toContain('from "resend"');
   });
 });

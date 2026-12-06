@@ -153,6 +153,22 @@ describe("createCommitCreditsOnce", () => {
     );
   });
 
+  it("spends a quick builder slot only on a normal preview-ready full version", async () => {
+    const check = creditCheck({
+      campaignBenefit: { entitlementId: "campaign_1", phase: "quick_followup_1" },
+      campaignProject: true,
+    });
+    await createCommitCreditsOnce(check as never)();
+    await expect(createCommitCreditsOnce(check as never)({ chatId: "chat_1", versionId: "aborted", campaignGenerationEligible: false }))
+      .rejects.toThrow("Ingen gratistur har förbrukats");
+    expect(establishGenerationBilling).not.toHaveBeenCalled();
+
+    await createCommitCreditsOnce(check as never)({ chatId: "chat_1", versionId: "version_2", campaignGenerationEligible: true });
+    expect(establishGenerationBilling).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      campaignEntitlementId: "campaign_1", campaignPhase: "quick_followup_1", versionId: "version_2", freeGenerationEligible: false,
+    }));
+  });
+
   it("uses the existing fixed charge for non-version actions", async () => {
     const check = creditCheck();
     const commit = createCommitCreditsOnce(check as never);

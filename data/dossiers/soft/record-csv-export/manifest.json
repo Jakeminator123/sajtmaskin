@@ -1,0 +1,32 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "record-csv-export",
+  "label": "Exportera tabell till CSV",
+  "capability": "record-csv-export",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": true,
+  "summary": "Export the explicitly displayed or selected records from a workspace or dashboard as a downloadable CSV in the browser. The project supplies authorized headers and rows. The block serializes cells with spreadsheet formula escaping and does not fetch or upload records.",
+  "summarySv": "Låt användaren ladda ned den visade tabellen eller valda rader som en CSV-fil. Exporten använder uppgifterna användaren redan har tillgång till.",
+  "envVars": [],
+  "dependencies": [
+    "csv-stringify"
+  ],
+  "files": [
+    {
+      "path": "components/record-csv-export.tsx",
+      "role": "client",
+      "injectionMode": "verbatim"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "RecordCsvExport",
+      "type": "component",
+      "import": "@/components/record-csv-export"
+    }
+  ],
+  "lastVerified": "2026-12-01",
+  "verificationStatus": "accepted",
+  "sourceRepoUrl": "https://github.com/adaltas/node-csv"
+}

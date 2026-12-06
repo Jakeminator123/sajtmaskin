@@ -2,11 +2,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, ProjectSite } from "@/lib/projects/project-client";
+const location = vi.hoisted(() => ({ search: "" }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn() }),
   usePathname: () => "/projects",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(location.search),
 }));
 
 vi.mock("next/image", () => ({
@@ -79,6 +80,7 @@ function site(overrides: Partial<ProjectSite> = {}): ProjectSite {
 
 describe("ProjectsPage", () => {
   beforeEach(() => {
+    location.search = "";
     getProjects.mockReset();
     getProjectSite.mockReset();
     deleteProject.mockReset();
@@ -86,6 +88,17 @@ describe("ProjectsPage", () => {
 
   afterEach(() => {
     cleanup();
+  });
+
+  it("opens the regular project and builder from a legacy studio link", async () => {
+    location.search = "ui=studio";
+    getProjects.mockResolvedValue([project()]);
+    getProjectSite.mockResolvedValue(site());
+    render(<ProjectsPage />);
+    const manage = await screen.findByRole("link", { name: "Hantera sajt" });
+    expect(manage.getAttribute("href")).toBe("/projects/proj_live");
+    expect(screen.getByRole("link", { name: "Redigera" }).getAttribute("href"))
+      .toBe("/builder?project=proj_live");
   });
 
   it("shows no zero counters while loading and searches by name", async () => {

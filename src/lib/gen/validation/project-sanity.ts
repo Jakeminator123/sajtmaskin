@@ -1,12 +1,15 @@
 import type { PreflightIssueCategory } from "@/lib/gen/stream/preflight-contract";
 import type { CodeFile } from "@/lib/gen/parser";
 import { isSonnerBoilerplate } from "@/lib/gen/autofix/rules/layout-provider-fixer";
+import { collectDuplicateImportBindingNames } from "@/lib/gen/autofix/rules/import-binding-ast";
 import { isRuntimeProvidedImport } from "@/lib/gen/autofix/runtime-imports";
+import { findAppRouterRootFiles, resolveAppRouterRoot } from "@/lib/gen/route-plan/path-utils";
 import { isNodeCoreModule } from "@/lib/gen/validation/node-core-modules";
 import {
   findPackageTreeConflictsInFiles,
   formatPackageTreeConflictDetail,
 } from "@/lib/gen/validation/package-tree-compat";
+import { normalizeToProjectPath } from "@/lib/gen/autofix/rules/type-only-module-default-import-fixer";
 
 export interface SanityIssue {
   file: string;
@@ -62,7 +65,6 @@ const BUILTIN_PACKAGES = new Set([
   "next/dynamic",
   "tailwindcss",
   "postcss",
-  "autoprefixer",
   "typescript",
   "clsx",
   "tailwind-merge",
@@ -92,20 +94,6 @@ function fileExists(fileMap: Map<string, CodeFile>, basePath: string): boolean {
     if (fileMap.has(`src/${basePath}${ext}`)) return true;
   }
   return false;
-}
-
-function normalizeToProjectPath(source: string, importerPath: string): string {
-  if (source.startsWith("@/")) return source.slice(2);
-  const dir = importerPath.includes("/")
-    ? importerPath.slice(0, importerPath.lastIndexOf("/"))
-    : ".";
-  const parts = [...dir.split("/"), ...source.split("/")];
-  const resolved: string[] = [];
-  for (const part of parts) {
-    if (part === "..") resolved.pop();
-    else if (part !== ".") resolved.push(part);
-  }
-  return resolved.join("/");
 }
 
 function normalizePackageName(source: string): string {
@@ -520,6 +508,10 @@ export function runProjectSanityChecks(
   for (const file of files) {
     if (!file.path.match(/\.(tsx?|jsx?)$/)) continue;
 
+    for (const binding of collectDuplicateImportBindingNames(file.content, file.path)) {
+      issues.push(createSanityIssue(file.path, "error", `Duplicate import binding: ${binding}`, "code_structure_failure"));
+    }
+
     const suspiciousPartialSnippet = detectSuspiciousPartialFileSnippet(file.content);
     if (suspiciousPartialSnippet) {
       issues.push(
@@ -691,12 +683,12 @@ export function runProjectSanityChecks(
     );
   }
 
-  // 5. layout.tsx must exist and should wrap with providers when children need them
-  const layout = fileMap.get("app/layout.tsx") ?? fileMap.get("src/app/layout.tsx");
+  // 5. The root layout should wrap with providers when children need them.
+  const [layout] = findAppRouterRootFiles(files, "layout");
   if (!layout) {
     issues.push(
       createSanityIssue(
-        "app/layout.tsx",
+        `${resolveAppRouterRoot(files)}/layout.tsx`,
         "warning",
         "layout.tsx is missing from generated files",
         "code_structure_failure",
@@ -705,7 +697,7 @@ export function runProjectSanityChecks(
   } else {
     const layoutContent = layout.content;
     const nonLayoutFiles = files.filter(
-      (f) => /\.(tsx?|jsx?)$/.test(f.path) && !f.path.match(/(^|\/)layout\.(tsx|jsx)$/),
+      (f) => /\.(tsx?|jsx?)$/.test(f.path) && !/(^|\/)layout\.(tsx?|jsx?)$/.test(f.path),
     );
     const childrenUseTheme = nonLayoutFiles.some(
       (f) => !isSonnerBoilerplate(f.path) && /\buseTheme\b/.test(f.content),

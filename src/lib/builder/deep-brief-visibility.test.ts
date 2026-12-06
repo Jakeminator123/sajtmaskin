@@ -31,15 +31,15 @@ describe("supportsOpenAIReasoningSummary", () => {
 });
 
 describe("openai brief provider options", () => {
-  it("requests detailed summaries and canonical medium for the actual Sol model", () => {
+  it("requests detailed summaries and canonical high for the actual Sol model", () => {
     expect(openaiBriefReasoningProviderOptions()).toEqual({
-      openai: { reasoningSummary: "detailed", reasoningEffort: "medium" },
+      openai: { reasoningSummary: "detailed", reasoningEffort: "high" },
     });
   });
 
   it("keeps extra OpenAI options when merging", () => {
     expect(mergeOpenAIBriefProviderOptions({ openai: { strictJsonSchema: false } })).toEqual({
-      openai: { reasoningSummary: "detailed", reasoningEffort: "medium", strictJsonSchema: false },
+      openai: { reasoningSummary: "detailed", reasoningEffort: "high", strictJsonSchema: false },
     });
   });
 
@@ -55,7 +55,7 @@ describe("openai brief provider options", () => {
     });
   });
 
-  it("serializes the real brief helper as Responses medium plus detailed summary", async () => {
+  it("serializes the real brief helper as Responses high plus detailed summary", async () => {
     const captured: Record<string, unknown>[] = [];
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -63,7 +63,7 @@ describe("openai brief provider options", () => {
       captured.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
       return Response.json({
         id: "resp_brief_test", object: "response", created_at: 0,
-        status: "completed", model: "gpt-6.1-sol", incomplete_details: null,
+        status: "completed", model: "gpt-6.2-sol", incomplete_details: null,
         output: [{
           type: "message", id: "msg_brief_test", role: "assistant", status: "completed",
           content: [{ type: "output_text", text: "ok", annotations: [] }],
@@ -81,8 +81,8 @@ describe("openai brief provider options", () => {
         ...briefGenerateObjectProviderOptions("openai", "openai/gpt-6.1-sol", false),
       });
       expect(captured).toHaveLength(1);
-      expect(captured[0].model).toBe("gpt-6.1-sol");
-      expect(captured[0].reasoning).toEqual({ effort: "medium", summary: "detailed" });
+      expect(captured[0].model).toBe("gpt-6.2-sol");
+      expect(captured[0].reasoning).toEqual({ effort: "high", summary: "detailed" });
       expect(captured[0]).not.toHaveProperty("temperature");
       expect(captured[0]).not.toHaveProperty("top_p");
     } finally {

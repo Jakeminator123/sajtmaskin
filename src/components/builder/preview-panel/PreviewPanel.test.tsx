@@ -5,11 +5,7 @@ import { getPreviewPageNavigator } from "./pages/preview-page-navigator";
 import { PreviewCodeViewMenu } from "./code/PreviewCodeViewMenu";
 import { usePreviewSurfaceMode } from "./usePreviewSurfaceMode";
 import { PreviewPanelFrame } from "./runtime/PreviewPanelFrame";
-import {
-  SHADCN_ITEM_DND_TYPE,
-  serializeShadcnDragPayload,
-  type ShadcnInsertSelection,
-} from "@/lib/builder/shadcn-insert";
+import type { ShadcnInsertSelection } from "@/lib/builder/shadcn-insert";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import type { ComponentCategory } from "@/lib/shadcn/registry-service";
 
@@ -344,10 +340,10 @@ describe("PreviewPanel", () => {
     expect(getPreviewPageNavigator()).toBeNull();
   });
 
-  // Delat fetch-stub för drop-testerna: dossier-overviewn kräver sin riktiga
-  // svarsform (counts/dossiers), övriga anrop får 404 → komponenternas egna
-  // felvägar (aldrig en krasch som monterar ner drop-overlayn).
-  function stubDropTestFetch() {
+  // Delat fetch-stub för insättningstesterna: dossier-overviewn kräver sin
+  // riktiga svarsform (counts/dossiers), övriga anrop får 404 → komponenternas
+  // egna felvägar (aldrig en krasch som monterar ner panelen).
+  function stubInsertTestFetch() {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -378,89 +374,16 @@ describe("PreviewPanel", () => {
     );
   }
 
-  // Drop-vägen sätter placeringsankare via composer-overlay; klick-vägen
-  // (Bläddra-detaljvy) använder samma fält via befintligt placeringsläge.
-  it("forwards placement anchors to onShadcnItemInsert when a registry card drops on the composer overlay", async () => {
-    stubDropTestFetch();
-    const onShadcnItemInsert = vi.fn(
-      async (_selection: ShadcnInsertSelection): Promise<SendMessageOutcome> => ({
-        status: "started",
-        via: "stream",
-      }),
-    );
-    renderPreviewPanelWithTools({ onShadcnItemInsert });
-
-    // Iframen laddar klart → drop-guarden (iframeLoading) släpper.
-    fireEvent.load(screen.getByTitle("Preview"));
-    fireEvent.click(screen.getByRole("button", { name: /Lägg till block/i }));
-
-    const overlay = await screen.findByTestId("composer-drop-overlay");
-    fireEvent.drop(overlay, {
-      dataTransfer: {
-        getData: (type: string) =>
-          type === SHADCN_ITEM_DND_TYPE
-            ? serializeShadcnDragPayload({
-                name: "hero1",
-                registry: "@shadcnblocks",
-                title: "Hero 1",
-                origin: "browse",
-              })
-            : "",
-      },
-    });
-
-    await waitFor(() => {
-      expect(onShadcnItemInsert).toHaveBeenCalledTimes(1);
-    });
-    // jsdom ger nollstor overlay-rect (y → 0) och inga sectionZones →
-    // nearestInsertionPoint faller deterministiskt till "Längst upp".
-    expect(onShadcnItemInsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: "hero1",
-        registry: "@shadcnblocks",
-        origin: "browse",
-        placement: "top",
-        placementLabel: "Längst upp",
-      }),
-    );
-    expect(onShadcnItemInsert.mock.calls[0]?.[0]?.anchorSectionLabel).toBeUndefined();
-  });
-
-  it("ignores a drop with an unparsable registry payload without calling the insert lane", async () => {
-    stubDropTestFetch();
-    const onShadcnItemInsert = vi.fn(
-      async (): Promise<SendMessageOutcome> => ({ status: "started", via: "stream" }),
-    );
-    renderPreviewPanelWithTools({ onShadcnItemInsert });
-
-    fireEvent.load(screen.getByTitle("Preview"));
-    fireEvent.click(screen.getByRole("button", { name: /Lägg till block/i }));
-
-    const overlay = await screen.findByTestId("composer-drop-overlay");
-    fireEvent.drop(overlay, {
-      dataTransfer: {
-        getData: (type: string) => (type === SHADCN_ITEM_DND_TYPE ? "{not json" : ""),
-      },
-    });
-
-    await waitFor(() => {
-      expect(screen.getByTestId("composer-drop-overlay")).toBeTruthy();
-    });
-    expect(onShadcnItemInsert).not.toHaveBeenCalled();
-  });
-
   async function openBrowseDetailAndStartInsert(
     onShadcnItemInsert: (selection: ShadcnInsertSelection) => Promise<SendMessageOutcome>,
     overrides?: Partial<React.ComponentProps<typeof PreviewPanel>>,
   ) {
-    vi.stubEnv("NEXT_PUBLIC_SAJTMASKIN_ADD_PANEL", "true");
-    stubDropTestFetch();
+    stubInsertTestFetch();
     const view = renderPreviewPanelWithTools({ onShadcnItemInsert, ...overrides });
 
     fireEvent.load(screen.getByTitle("Preview"));
     fireEvent.click(screen.getByRole("button", { name: /Lägg till block/i }));
 
-    // Add-panelen läser flaggan efter mount.
     await waitFor(() => screen.getByRole("tab", { name: /Bläddra/i }));
     fireEvent.click(screen.getByRole("tab", { name: /Bläddra/i }));
     fireEvent.click(screen.getByRole("button", { name: /Öppna galleri/i }));

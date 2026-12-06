@@ -7,6 +7,17 @@ import type { CodeFile } from "@/lib/gen/parser";
 import { INCIDENT_V0_PACKAGE_JSON } from "./package-tree-compat";
 
 describe("runProjectSanityChecks", () => {
+  it("blocks duplicate local imports in a rendered layout", () => {
+    const layout: CodeFile = {
+      path: "app/layout.tsx", language: "tsx",
+      content: 'import { Toaster } from "sonner";\nimport { Toaster } from "@/components/ui/sonner";\nexport default function Layout(){return <html><body><Toaster /></body></html>}',
+    };
+    const sanity = runProjectSanityChecks([layout]);
+    expect(sanity.issues).toContainEqual(expect.objectContaining({
+      file: "app/layout.tsx", severity: "error", message: "Duplicate import binding: Toaster",
+    }));
+    expect(sanity.valid).toBe(false);
+  });
   afterEach(() => {
     delete process.env.SAJTMASKIN_SANITY_ALLOW_UNRESOLVED_IMPORT_WARNINGS;
   });
@@ -394,6 +405,30 @@ import { Button } from "@/components/ui/button"
 
     expect(subjectOf(many)).toBe("missing-dependency:recharts");
     expect(subjectOf(one)).toBe("missing-dependency:recharts");
+  });
+
+  // Baslinjen levererar ingen autoprefixer (Tailwind v4), så en import utan
+  // beroende är ett saknat paket precis som i dep-completern.
+  it("reports an autoprefixer import that package.json does not declare", () => {
+    const pkg = (dependencies: Record<string, string>) => ({
+      path: "package.json",
+      language: "json" as const,
+      content: JSON.stringify({ name: "site", dependencies }),
+    });
+    const config = {
+      path: "lib/css-pipeline.ts",
+      language: "ts" as const,
+      content: `import autoprefixer from "autoprefixer";\nexport const plugins = [autoprefixer];`,
+    };
+    const subjects = (result: { issues: Array<{ subject?: string }> }) =>
+      result.issues.map((issue) => issue.subject);
+
+    expect(subjects(runProjectSanityChecks([pkg({}), config]))).toContain(
+      "missing-dependency:autoprefixer",
+    );
+    expect(subjects(runProjectSanityChecks([pkg({ autoprefixer: "^10" }), config]))).not.toContain(
+      "missing-dependency:autoprefixer",
+    );
   });
 
   describe("dangling internal API references", () => {

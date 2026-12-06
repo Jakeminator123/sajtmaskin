@@ -1,6 +1,6 @@
 # When to use
 
-- The brief declares the `map-display` capability — the site should SHOW a map: a "hitta hit"/contact section, store locations, event venue, service area.
+- The brief declares the `map-display` capability — the site should SHOW a map: an explicit map request for a contact section, store locations, event venue or service area. An address or directions in text does not call for a map.
 - Works with zero configuration: MapLibre GL renders OpenFreeMap vector tiles without any API key or account, so the map is fully live in F2 preview and stays free in production.
 
 Do not use it for:
@@ -12,24 +12,19 @@ Do not use it for:
 
 1. Emit the verbatim `components/map-display.tsx` exactly as provided (its MapLibre v6 worker URL, SSR-safe lazy init, cleanup and fallback are load-bearing).
 2. Add `maplibre-gl` to `package.json` dependencies.
-3. Mount `MapDisplay` in the relevant section and pass real place data as props:
+3. Mount `MapDisplay` in the relevant section. Pass the same location records used for the site's shared business data. Apply location details supplied in the customer's order to those records.
 
 ```tsx
 import { MapDisplay } from "@/components/map-display";
 
-<MapDisplay
-  title="Hitta till oss"
-  zoom={14}
-  markers={[
-    { name: "Butiken på Söder", lng: 18.0649, lat: 59.3128, description: "Götgatan 22, Stockholm" },
-  ]}
-/>
+<MapDisplay title="Hitta till oss" markers={businessLocations} />
 ```
 
-- `markers` items are `[lng, lat]`-based: `lng` is longitude (18.x for Stockholm), `lat` is latitude (59.x). Do not swap them.
-- `center` defaults to the first marker — usually omit it.
+- Supply `address` with the customer's actual address. Supply `lng` (longitude) and `lat` (latitude) only when both values are verified for that place. `name` and `description` are optional.
+- Pass `{ address }` for a location without coordinates. The component shows the address as text and uses the same records if the map cannot load. It also accepts existing `{ name, lng, lat, description }` markers.
+- `center` defaults to the first location with coordinates. Usually omit it.
 - Props are read once on mount; pass a `key` if you must re-render with new markers.
-- Use plausible coordinates for the business's actual city. If the exact address is unknown, pick a central coordinate in the right city and keep the description generic.
+- Use only locations from shared business data or the actual customer order. Leave `markers` empty when no location was supplied.
 - If the site defines a strict CSP, allow `blob:` in `worker-src` and allow `https://cdn.jsdelivr.net` plus `https://tiles.openfreemap.org` in the relevant worker/connect directives. The exact-version worker is executable code; do not silently weaken an existing CSP.
 
 # UX rules
@@ -52,6 +47,7 @@ import { MapDisplay } from "@/components/map-display";
 - The section renders a skeleton, then real vector tiles, without any env keys set.
 - Network inspection shows successful `.pbf` tile requests after the worker starts; controls or markers alone are not proof that the map loaded.
 - Scroll the page over the map — the page scrolls (no scroll hijack); ctrl/cmd + scroll zooms the map.
-- Click a marker — a popup with the place name (and description) opens.
+- Click a marker. Its popup shows the supplied name, address and description when present.
+- Pass a confirmed address without coordinates. The address remains visible as text.
 - Simulate offline tiles (devtools network block) — the location list fallback renders instead of a broken gray box.
 - No console errors about `window is not defined` during SSR/build.

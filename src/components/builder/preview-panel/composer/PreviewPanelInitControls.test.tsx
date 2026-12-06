@@ -10,6 +10,7 @@ import {
   getCurrentInitBuildChoices,
   resetInitBuildChoices,
 } from "@/lib/builder/init-build-choices";
+import { DESIGN_LOOKS, DESIGN_LOOK_IDS } from "@/lib/builder/design-looks";
 import {
   THEME_CLUSTERS,
   getThemeColors,
@@ -30,6 +31,10 @@ function choiceRow(name: string): HTMLElement {
 
 function paletteGroup(): HTMLElement {
   return choiceRow("Färgpalett");
+}
+
+function lookGroup(): HTMLElement {
+  return choiceRow("Färdiga utseenden");
 }
 
 function openMoreChoices() {
@@ -111,6 +116,7 @@ describe("PreviewPanelInitControls — Sidans utseende", () => {
    */
   it("ritar varje kort med temats riktiga bakgrund, text och knapp", () => {
     render(<ControlledControls />);
+    fireEvent.click(within(choiceRow("Färgläge")).getByRole("radio", { name: "Ljust" }));
     const card = within(paletteGroup()).getByRole("radio", { name: /Varm & inbjudande, Bärnsten/ });
     expect(miniatureVars(card)).toEqual(expectedVars(THEME_CLUSTERS.orange.light));
     // Rubrik, brödtext och knapp läser just de variablerna.
@@ -200,6 +206,21 @@ describe("PreviewPanelInitControls — Sidans utseende", () => {
     fireEvent.click(within(choiceRow("Färgläge")).getByRole("radio", { name: "Mörkt" }));
     const card = within(paletteGroup()).getByRole("radio", { name: /Bärnsten/ });
     expect(miniatureVars(card)).toEqual(expectedVars(THEME_CLUSTERS.orange.dark));
+  });
+
+  it("visar båda möjliga färglägen i Auto och lämnar valet till bygget", () => {
+    render(<ControlledControls initialTheme="orange" />);
+    const card = within(paletteGroup()).getByRole("radio", { name: /Bärnsten/ });
+    const miniatureBackgrounds = Array.from(
+      card.querySelectorAll<HTMLElement>("[data-palette-miniature]"),
+      (miniature) => miniature.style.getPropertyValue("--mini-bg"),
+    );
+    expect(miniatureBackgrounds).toEqual([
+      THEME_CLUSTERS.orange.light.background,
+      THEME_CLUSTERS.orange.dark.background,
+    ]);
+    expect(getCurrentInitBuildChoices().colorMode).toBe("auto");
+    expect(screen.getByText(/Auto låter AI välja färgläge/)).toBeTruthy();
   });
 
   it("markerar ett läge som beskrivningen ber om utan att välja det", () => {
@@ -383,5 +404,91 @@ describe("PreviewPanelInitControls — tillgängliga namn", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     openMoreChoices();
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+describe("PreviewPanelInitControls — färdiga utseenden (looks)", () => {
+  it("visar fyra looks på första nivån och alla tolv under Fler utseenden", () => {
+    render(<ControlledControls />);
+    expect(within(lookGroup()).getAllByRole("radio")).toHaveLength(4);
+    const toggle = screen.getByRole("button", { name: /Fler utseenden/ });
+    expect(toggle.textContent).toContain(`Fler utseenden (${DESIGN_LOOK_IDS.length - 4})`);
+    fireEvent.click(toggle);
+    const radios = within(lookGroup()).getAllByRole("radio");
+    expect(radios).toHaveLength(DESIGN_LOOK_IDS.length);
+    for (const id of DESIGN_LOOK_IDS) {
+      expect(radios.some((radio) => radio.getAttribute("aria-label")?.startsWith(DESIGN_LOOKS[id].label))).toBe(true);
+    }
+    // Färgpaletten är opåverkad: fortfarande AI-kortet plus tre.
+    expect(within(paletteGroup()).getAllByRole("radio")).toHaveLength(4);
+  });
+
+  it("skriver ut stil, basfärg och typsnitt på kortet", () => {
+    render(<ControlledControls />);
+    expect(
+      within(lookGroup()).getByRole("radio", {
+        name: "Redaktionell & elegant, Sera · stone · Playfair Display + Inter",
+      }),
+    ).toBeTruthy();
+  });
+
+  it("väljer ett look i samma fält som färgen, och Låt AI välja nollställer det", () => {
+    const onThemeChange = vi.fn();
+    render(<ControlledControls onThemeChange={onThemeChange} />);
+    fireEvent.click(within(lookGroup()).getByRole("radio", { name: /Redaktionell & elegant/ }));
+    expect(onThemeChange).toHaveBeenLastCalledWith("look-sera");
+    expect(screen.getByTestId("theme").textContent).toBe("look-sera");
+    expect(within(lookGroup()).getByRole("radio", { name: /Redaktionell/ }).dataset.state).toBe("on");
+    // Exakt ett val åt gången: inget palettkort är markerat när ett look är valt.
+    for (const radio of within(paletteGroup()).getAllByRole("radio")) {
+      expect(radio.dataset.state).toBe("off");
+    }
+    fireEvent.click(within(paletteGroup()).getByRole("radio", { name: "Låt AI välja färger" }));
+    expect(screen.getByTestId("theme").textContent).toBe("off");
+    expect(within(lookGroup()).getByRole("radio", { name: /Redaktionell/ }).dataset.state).toBe("off");
+  });
+
+  it("släcker looket när en ren färg väljs", () => {
+    render(<ControlledControls initialTheme="look-lyra" />);
+    expect(within(lookGroup()).getByRole("radio", { name: /Kantig & grafisk/ }).dataset.state).toBe("on");
+    fireEvent.click(within(paletteGroup()).getAllByRole("radio")[1]!);
+    expect(screen.getByTestId("theme").textContent).not.toMatch(/^look-/);
+    expect(within(lookGroup()).getByRole("radio", { name: /Kantig & grafisk/ }).dataset.state).toBe("off");
+  });
+
+  it("håller ett val ur Fler utseenden synligt på första nivån", () => {
+    render(<ControlledControls initialTheme="look-maia-bageri" />);
+    const radios = within(lookGroup()).getAllByRole("radio");
+    expect(radios).toHaveLength(4);
+    const bakery = within(lookGroup()).getByRole("radio", { name: /Bageri & kafé/ });
+    expect(bakery.dataset.state).toBe("on");
+  });
+
+  it("ritar miniatyren med lookens egen palett och hörnradie", () => {
+    render(<ControlledControls />);
+    fireEvent.click(within(choiceRow("Färgläge")).getByRole("radio", { name: "Mörkt" }));
+    const card = within(lookGroup()).getByRole("radio", { name: /Kantig & grafisk/ });
+    expect(miniatureVars(card)).toEqual(expectedVars(DESIGN_LOOKS["look-lyra"].dark));
+    const root = card.querySelector<HTMLElement>("[data-palette-miniature]")!;
+    expect(root.style.getPropertyValue("--mini-radius")).toBe("0rem");
+    // Lyra har monospace-rubriker; miniatyren visar kategorin utan att ladda typsnittet.
+    expect(card.querySelector(".font-mono")).not.toBeNull();
+  });
+
+  it("låser looken under streaming", () => {
+    const onDesignThemeChange = vi.fn();
+    render(
+      <PreviewPanelInitControls designTheme="off" onDesignThemeChange={onDesignThemeChange} themeLocked />,
+    );
+    fireEvent.click(within(lookGroup()).getByRole("radio", { name: /Redaktionell/ }));
+    expect(onDesignThemeChange).not.toHaveBeenCalled();
+  });
+
+  it("skickar looket hela vägen: meta → parsat preset → palett och varumärkesfärger", () => {
+    const parsed = parseChatRequestMeta({ designTheme: "look-sera", colorModeHint: "dark" });
+    expect(parsed.designThemePreset).toBe("look-sera");
+    const theme = normalizeDesignTheme(parsed.designThemePreset);
+    expect(resolveThemePalette(theme, "dark")).toEqual(DESIGN_LOOKS["look-sera"].dark);
+    expect(getThemeColors(theme)).toEqual(DESIGN_LOOKS["look-sera"].colors);
   });
 });

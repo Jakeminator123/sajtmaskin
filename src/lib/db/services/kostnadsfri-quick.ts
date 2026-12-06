@@ -1,0 +1,47 @@
+import { and, eq, sql } from "drizzle-orm";
+import { db } from "@/lib/db/client";
+import { kostnadsfriPages, users } from "@/lib/db/schema";
+import { readQuickDemo, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
+import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
+import { kostnadsfriEventPath, type KostnadsfriAnalyticsEvent } from "@/lib/kostnadsfri/analytics-paths";
+import { recordPageView } from "./analytics";
+import { assertDbConfigured, type KostnadsfriPage } from "./shared";
+
+/** Patch this key under a row lock. Opt-outs and unrelated profile updates survive. */
+export async function withQuickDemo<T>(
+  slug: string,
+  change: (page: KostnadsfriPage, draft: QuickDemo) => {
+    result: T; next?: QuickDemo; event?: { kind: Exclude<KostnadsfriAnalyticsEvent, "besok">;
+      sessionId: string; userId?: string; userAgent?: string; correlation?: string };
+  },
+  ownerId?: string,
+  settlingLease?: string,
+): Promise<T | null> {
+  assertDbConfigured();
+  return db.transaction(async tx => {
+    const [page] = await tx.select().from(kostnadsfriPages).where(eq(kostnadsfriPages.slug, slug)).for("update");
+    const draft = page && readQuickDemo(page);
+    if (!draft) return null;
+    // The transfer path takes FOR UPDATE on this same user. A model response
+    // returning after ownership transfer must never overwrite the saved draft.
+    const [owner] = ownerId ? await tx.select({ provider: users.provider }).from(users)
+      .where(and(eq(users.id, ownerId), eq(users.email, kostnadsfriCampaignEmail(slug)))).for("share") : [];
+    const unavailable = Boolean(ownerId) && !isUnclaimedCampaignAccount(owner);
+    const { result, next, event } = unavailable
+      ? { result: null, next: settlingLease && draft.pending?.lease === settlingLease && draft.demoUserId === ownerId
+        ? { ...draft, pending: null } : undefined, event: undefined }
+      : change(page, draft);
+    if (next) {
+      await tx.update(kostnadsfriPages).set({
+        extra_data: sql`jsonb_set(coalesce(${kostnadsfriPages.extra_data}, '{}'::jsonb), '{quickDemo}', ${JSON.stringify(next)}::jsonb)`,
+        updated_at: new Date(),
+      }).where(eq(kostnadsfriPages.id, page.id));
+    }
+    if (event) {
+      await recordPageView(kostnadsfriEventPath(slug, event.kind), event.sessionId, event.userId,
+        undefined, event.userAgent, event.correlation, tx);
+    }
+    return result;
+  });
+}

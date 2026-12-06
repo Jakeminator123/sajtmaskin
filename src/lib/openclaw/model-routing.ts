@@ -8,10 +8,17 @@ export type OpenClawSurface = "chat" | "did" | "tips";
 
 export interface OpenClawModelRoute {
   lane: OpenClawModelLane;
-  agentId: "sajtagenten" | "sajtagenten-balanced" | "sajtagenten-fast";
-  model: "openclaw:sajtagenten" | "openclaw:sajtagenten-balanced" | "openclaw:sajtagenten-fast";
+  agentId: "alina-init" | "sajtagenten" | "sajtagenten-balanced" | "sajtagenten-fast";
+  model: "openclaw:alina-init" | "openclaw:sajtagenten" | "openclaw:sajtagenten-balanced" | "openclaw:sajtagenten-fast";
   reason: string;
 }
+
+export const ALINA_INIT_ROUTE: OpenClawModelRoute = {
+  lane: "strong",
+  agentId: "alina-init",
+  model: "openclaw:alina-init",
+  reason: "alina_profile",
+};
 
 export const OPENCLAW_STRONG_ROUTE: OpenClawModelRoute = {
   lane: "strong",
@@ -55,8 +62,10 @@ export function resolveOpenClawModelRoute(input: {
   hasActivePowers?: boolean;
 }): OpenClawModelRoute {
   if (!input.enabled) return route("strong", "routing_disabled");
+  if (input.routingIntent === "greeting") return route("fast", "greeting");
+  if (input.routingIntent === "complex_build") return route("strong", "complex_build");
   if (input.debug) return route("strong", "debug");
-  if (input.hasActivePowers) return route("strong", "active_powers");
+  if (input.hasActivePowers && input.routingIntent !== "explanation") return route("strong", "active_powers");
   if (input.routingIntent === "review") return route("strong", "review");
   if (input.codeContextMode === "full") return route("strong", "full_context");
   if (input.surface === "tips") return route("fast", "tips");

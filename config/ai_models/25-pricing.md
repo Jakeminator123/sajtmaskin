@@ -14,21 +14,21 @@ Kanonisk siffertabell för cost-scripts: [`pricing.json`](pricing.json).
 
 | Regel                                                                         | Varför                                                                                      |
 | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| **Låg / Mellan / Hög använder `gpt-6.2-sol`, inte ett separat `-pro`-modell-ID.** | Längre resonemang styrs med `reasoningEffort` (medium / high / xhigh) i `reasoningMode: "standard"`. |
+| Låg och Mellan bygger med Sol. Hög och Extra hög bygger med Astra. | Planering och generering använder respektive high, xhigh, xhigh och max i standardläget. |
 | **`reasoningMode: "pro"` är inte längre default.**                            | Valbart i backoffice. Prod `llm_usage` 28 jul–1 sep 2026 visade ~6× fakturerad input (142k vs 22k p50) när Premium körde pro-läge. |
 | **GPT-6.2 Sol och GPT-6.2 Astra saknar `none`.**                                | Runtime klampar begärd effort per modell (`openai-capabilities.ts`); Luna och GPT-5.6 har hela `none` … `max`. |
-| Små matchnings- och extraktionsuppgifter kör `gpt-6.2-sol` med `low`. | Bildarbetsflöden använder `gpt-6.1-terra` med `medium`. |
+| Sökfrågor och promptputs använder Sol low. Matchning av redigeringsmål och rankning av komponenter använder Sol medium. | Visuell versionsgranskning använder Astra high med Sol high i reserv. Presentationsanalys och scaffoldguidens bildtolkning använder `gpt-6.1-terra` med `medium`. |
 
 ## OpenAI (per 1M tokens, standardnivå)
 
 | Modell            | Input  | Cached input | Output | Status                                                                 |
 | ----------------- | ------ | ------------ | ------ | ---------------------------------------------------------------------- |
-| `gpt-6.2-sol`     | $2.00  | $0.10        | $10.00 | **Byggmodell** för Låg/Mellan/Hög + fixer, verifier, brief, SEO, wizard och små textflöden |
+| `gpt-6.2-sol`     | $2.00  | $0.10        | $10.00 | **Byggmodell** för Låg/Mellan + fixer, verifier, brief, SEO, wizard och små textflöden |
 | `gpt-6.1-terra` | $1.00 | $0.05 | $5.00 | Bildgranskning |
 | `gpt-6.1-sol` | $2.00 | $0.10 | $10.00 | Tidigare byggmodell |
 | `gpt-6-astra` | $10.00 | $1.00 | $50.00 | Tidigare Ultra-byggmodell |
 | `gpt-6-luna`      | $0.10  | $0.01        | $0.50  | Historisk prisrad   |
-| `gpt-6.2-astra`     | $8.00  | $0.40        | $40.00 | **Byggmodell** för Extra hög (`ultra`), planner + generator            |
+| `gpt-6.2-astra`     | $8.00  | $0.40        | $40.00 | **Byggmodell** för Hög och Extra hög. Reparerar och verifierar även på Extra hög            |
 | `gpt-5.6-sol`     | $4.00  | $0.40        | $20.00 | Tidigare byggmodell; audit Avancerad-reserv och persisterade rader     |
 | `gpt-5.6-terra`   | $2.00  | $0.20        | $12.00 | Persisterade rader / env-overrides           |
 | `gpt-5.6-luna`    | $0.20  | $0.02        | $1.20  | Historisk prisrad och persisterade rader; inte aktiv audit-reserv      |
@@ -59,19 +59,20 @@ Requests över 272k input debiteras 2× input / 1,5× output.
 
 | Yta (manifest)                                                                  | Modell                                 | Prisklass  |
 | ------------------------------------------------------------------------------- | -------------------------------------- | ---------- |
-| `buildProfiles.defaults.pro` / `.max` / `.premium` / `.codex`                   | `gpt-6.2-sol`                          | medel      |
-| `buildProfiles.defaults.ultra` (Extra hög)                                      | `gpt-6.2-astra`                          | hög        |
+| `buildProfiles.defaults.pro` / `.max` / `.codex`                   | `gpt-6.2-sol`                          | medel      |
+| `buildProfiles.defaults.premium` / `.ultra`                                      | `gpt-6.2-astra`                          | hög        |
 | Extra hög förhandsgrind (skapa / förfina)                                       | 50 / 30 krediter                       | grind      |
-| `qualityToOwnEngineModel.*`                                                     | `gpt-6.2-sol`                          | medel      |
-| `phaseRouting` fixer, deploy-assistant, verifier (alla OpenAI-nivåer; verifier och Låg deploy-assistant `medium`) | `gpt-6.2-sol` | medel |
+| `qualityToOwnEngineModel` | Premium använder Astra, övriga använder Sol | modellberoende |
+| `phaseRouting` fixer och verifier (Låg/Mellan/Hög), deploy-assistent (samtliga OpenAI-nivåer) | `gpt-6.2-sol` | medel |
 | `perTierBriefing` pro / max / premium / codex / ultra + `briefing.defaults.*`   | `openai/gpt-6.2-sol`                   | medel      |
 | `seo_publish_copy` (SEO-switchen vid publicering, `medium`)                     | `openai/gpt-6.2-sol`                   | medel      |
 | `wizard_enrich_competitors` / `company_lookup` (byggarens wizard, `medium`)     | `openai/gpt-6.2-sol`                   | medel      |
-| `analyze_presentation_vision` / `backoffice_scaffold_wizard_persona` / `live_review` (`medium`) | `gpt-6.1-terra` | medel |
+| `analyze_presentation_vision` / `backoffice_scaffold_wizard_persona` (`medium`) | `gpt-6.1-terra` | medel |
+| `live_review` (visuell kontroll, high) | `gpt-6.2-astra` med Sol high som reserv | hög |
 | `backoffice_scaffold_wizard_guide` (`low`)                                   | `gpt-6.2-sol`                          | medel      |
 | `backoffice_dossier_curation` (`medium`)                                        | `gpt-6.2-sol`                          | medel      |
 | `phaseRouting.anthropic`                                                        | `claude-opus-4.8`                      | hög        |
-| `audit_structured` (inloggad Avancerad)                                         | `openai/gpt-6.2-sol` (reserv `gpt-5.6-sol`) | medel |
+| `audit_structured` (inloggad Avancerad)                                         | `openai/gpt-6.2-astra` (reserv `gpt-6.2-sol`), båda high | hög |
 | `audit_structured_public` (gratis `/analys` + betald Vanlig, `medium`, ingen Luna-reserv) | `openai/gpt-6.2-sol` | medel |
 | utility (`project_analyze`, `text_analyze`, `inspector_ai_match`, `analyze_*`, `domain_suggestions`, `match_classifier`, `prompt_rewrite`, effort enligt arbetsuppgift) | `gpt-6.2-sol` | medel |
 | `prompt_rewrite` outputtak                                                      | 8192 tokens, inkl. reasoning           | maxgräns, inte uppmätt förbrukning |

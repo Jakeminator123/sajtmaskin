@@ -28,7 +28,7 @@
  *    instrument noun).
  *
  * **Parallel implementations — INTENTIONALLY SEPARATE:**
- * The 3D / game / physics / canvas signal families also live in two other
+ * The 3D / physics / canvas signal families also live in two other
  * files because each consumer has a different decision threshold. Do NOT
  * merge them blindly into one shared regex bank — they emit different
  * outputs:
@@ -48,7 +48,12 @@
  * "follow-up signal regression matrix") before merging.
  */
 
+import { PLAYABLE_GAME_ORDER_PATTERNS } from "./playable-game-intent";
+import { PLAYABLE_PIANO_PATTERN } from "./playable-piano-intent";
+
 export interface CapabilityVocabularyEntry {
+  /** Require the original customer order, a catalog choice, or saved project files. */
+  requiresOrderEvidence?: true;
   /** Must match a capability id declared by a dossier manifest in the runtime registry. */
   capability: string;
   /** At least one pattern must match the message for the capability to detect. */
@@ -88,11 +93,16 @@ const BOOKING_APPOINTMENT_ACTION_PATTERN = new RegExp(
   "iu",
 );
 
+export const GALLERY_LIGHTBOX_PATTERNS = [
+  /(?<![\p{L}\p{N}_])(?:lightbox|bild[-\s]?galleri|bildgalleri|foto[-\s]?galleri|fotogalleri|photo[-\s]?(?:wall|gallery)|image[-\s]?gallery|product[-\s]?gallery)(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:förstora\s+bilder(?:na)?|zooma\s+(?:in\s+)?(?:på\s+)?bilder(?:na)?|klickbara\s+bilder|klicka\s+för\s+att\s+förstora)(?![\p{L}\p{N}_])/iu,
+];
+
 export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
   {
     capability: "visual-3d",
     patterns: [
-      /(?<![\p{L}\p{N}_])(?:3d|tre\s+dimension(?:er|ell)?|three\.?js|@?react-three(?:\/(?:fiber|drei|rapier))?|webgl|r3f)(?![\p{L}\p{N}_])/iu,
+      /(?<![\p{L}\p{N}_])(?:3d|tre[-\s]*dimension(?:er|ell(?:a|t)?)?|three\.?js|@?react-three(?:\/(?:fiber|drei|rapier))?|webgl|r3f)(?![\p{L}\p{N}_])/iu,
       /(?<![\p{L}\p{N}_])3d-?[\p{L}\p{N}_]+/iu,
       // `interaktiv canvas` left this entry 2026-09-02: a bare canvas is not a
       // 3D ask (a pannable node canvas is `spatial-canvas`). 3D needs a 3D token.
@@ -158,49 +168,9 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
   // detected by `capability-inference.ts` (`needsParallax`) which now drives
   // freehand parallax guidance instead of dossier injection.
   {
-    // Interactive game / playable mechanic — distinct from decorative visual-3d.
-    // When the user asks for a playable thing (Pac-Man, Snake, Tetris, arcade,
-    // quiz-game, "spel", "playable canvas") the prompt MUST reach the
-    // interactive-game-loop dossier so the codegen LLM sees the
-    // state+loop+controls+collision+score+restart contract.
-    //
-    // Vetoes keep generic nouns that collide with non-game domains from
-    // over-triggering: "spelet i marknaden" / "spela upp musik" / gaming-news
-    // sites are NOT game builds.
     capability: "interactive-game",
-    patterns: [
-      // Narrow arcade/mechanic nouns — these are game-builds almost always.
-      /(?<![\p{L}\p{N}_])(?:pac-?man|pacman|snake(?:-?game)?|tetris|breakout|pong|arkanoid|space-?invaders|flappy(?:-?bird)?|asteroids|frogger|galaga)(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:platformer|shoot-?em-?up|shmup|bullet-?hell|roguelike|rogue-?like|idle-?clicker|idle-?game)(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:mini-?game|mini-?spel|quiz-?game|quiz-?spel|reaction-?game|reaktionsspel|memory-?game|minnesspel|puzzle-?game|pusselspel|typing-?game|skrivspel)(?![\p{L}\p{N}_])/iu,
-      // Explicit "playable" / "spelbar" / "interactive game" phrases.
-      /(?<![\p{L}\p{N}_])(?:playable|spelbar(?:t)?|interactive\s+game|interaktivt\s+spel|playable\s+canvas|game\s+loop|spelloop|game-?mekanik|game-?mechanic|arcade(?:-?game)?|spelhall)(?![\p{L}\p{N}_])/iu,
-      // Bare "spel" / "game" — widest trigger, so vetoes below must catch
-      // the common non-game uses ("tv-spel"-butik sales pitch, gaming news,
-      // "spelade upp musiken"). Veto-driven prompt domain disambiguation.
-      /(?<![\p{L}\p{N}_])(?:tv-?spel|video-?spel|dator-?spel|browser-?spel|webb-?spel)(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:bygg(?:a)?\s+(?:ett|en|mitt)?\s*spel|skapa(?:r)?\s+(?:ett|en|mitt)?\s*spel|build\s+(?:a|me|my)?\s*game|create\s+(?:a|me|my)?\s*game)(?![\p{L}\p{N}_])/iu,
-      // Game-mechanic verbs that imply actual play — score/collision/win/lose
-      // in active voice, not just "show scores on a page".
-      /(?<![\p{L}\p{N}_])(?:keyboard-?controls?|tangentbords-?kontroller|pil-?tangenter|arrow-?keys|wasd)(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:samla\s+poäng|score-?tracking|high-?score|poängjakt|win-?condition|lose-?condition|vinstvillkor|förlorar-villkor)(?![\p{L}\p{N}_])/iu,
-    ],
-    // Non-game usages of "spel" / "game" / "play" that must NOT activate the
-    // dossier. Vetoes are intentionally narrow: each matches a concrete
-    // non-game phrase, not a broad keyword family.
-    vetoes: [
-      // "spela upp musik/video/ljud" = media playback, not a game.
-      /(?<![\p{L}\p{N}_])spela\s+upp\s+(?:musik|en\s+video|en\s+låt|ljud|en\s+podcast)(?![\p{L}\p{N}_])/iu,
-      // Analytics / gaming-news sales pages mention "gaming" / "e-sport"
-      // without wanting a game build. Allow optional separator (bindestreck
-      // eller mellanslag) mellan "gaming"/"spel" och butiks-/nyhetsnomen
-      // så vi fångar både "gaming-news" och "gaming news".
-      /(?<![\p{L}\p{N}_])(?:spel[-\s]?butik|tv-?spel\s+butik|game[-\s]?store|gaming[-\s]?news|gaming[-\s]?blog|e-?sport(?:[-\s]?nyheter)?|esport[-\s]?site)(?![\p{L}\p{N}_])/iu,
-      // "spel" as part of a compound for something that is not a real game:
-      // "rollspel" (role-play) in team-building context, "skådespel"
-      // (theatrical performance).
-      /(?<![\p{L}\p{N}_])(?:skådespel|rollspel(?:sövning)?|teaterspel)(?![\p{L}\p{N}_])/iu,
-    ],
+    patterns: PLAYABLE_GAME_ORDER_PATTERNS,
+    requiresOrderEvidence: true,
   },
   {
     capability: "payments",
@@ -386,7 +356,38 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
     // the F2/F3 gate that still requires one of these words before injection.
     capability: "carousel",
     patterns: [
-      /(?<![\p{L}\p{N}_])(?:carousel|karusell|bild[-\s]?karusell|produkt[-\s]?karusell|slider|swipe|swipa|slideshow|bildspel|hero[-\s]?slider|embla)(?![\p{L}\p{N}_])/iu,
+      /(?<![\p{L}\p{N}_])(?:carousel|karusell(?:en)?|bild[-\s]?karusell(?:en)?|produkt[-\s]?karusell(?:en)?|slider|swipe|swipa|slideshow|bildspel(?:et)?|bildslinga(?:n)?|hero[-\s]?slider|embla)(?![\p{L}\p{N}_])/iu,
+      // Customer phrasing without the component name ("bläddra mellan bilderna",
+      // "rullande bilder"). Kept to image/case objects so plain navigation stays out.
+      /(?<![\p{L}\p{N}_])(?:bläddra\s+(?:mellan|bland|igenom|i)\s+(?:[\p{L}-]+\s+){0,2}(?:bilder(?:na)?|foton(?:a)?|fotografier(?:na)?|kundcase(?:n)?|case|projekt(?:en)?|referenser(?:na)?)|rullande\s+(?:bilder|foton|bildspel|kundcase|logotyper)|(?:scroll|swipe|flip)\s+through\s+(?:the\s+)?(?:images|photos|pictures|slides))(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "record-csv-export",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:csv[-\s]?export(?:en)?|(?:exportera|ladda\s+ned)\s+[^.!?]{1,60}\s+(?:som|till)\s+(?:en\s+)?csv|export\s+[^.!?]{1,60}\s+(?:as|to)\s+csv)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "password-requirements",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:(?:visa|förklara)\s+[^.!?]{0,40}lösenordskrav(?:en)?|(?:show|display)\s+[^.!?]{0,40}password\s+requirements)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "product-comparison",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:produktjämförelse(?:n)?|jämför(?:a)?\s+(?:(?:två|valda)\s+)?(?:produkter(?:na)?|varor(?:na)?)|product[-\s]?compar(?:e|ison)|compare\s+(?:two\s+)?products)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "local-text-draft",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:lokal(?:t|a)?\s+(?:text)?utkast(?:et)?|spara\s+[^.!?]{0,35}utkast\s+(?:lokalt|i\s+webbläsaren)|local(?:ly)?\s+text\s+draft|save\s+[^.!?]{0,35}draft\s+(?:locally|in\s+the\s+browser))(?![\p{L}\p{N}_])/iu,
     ],
   },
   {
@@ -422,7 +423,7 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
     // capability). New capability 2026-07-22.
     capability: "map-display",
     patterns: [
-      /(?<![\p{L}\p{N}_])(?:karta(?:n)?|kartor(?:na)?|kartvy(?:n)?|hitta\s+(?:hit|till\s+oss)|vägbeskrivning(?:en)?|maplibre|openfreemap|open[-\s]?street[-\s]?map|google\s+maps|mapbox)(?![\p{L}\p{N}_])/iu,
+      /(?<![\p{L}\p{N}_])(?:karta(?:n)?|kartor(?:na)?|kartvy(?:n)?|maplibre|openfreemap|open[-\s]?street[-\s]?map|google\s+maps|mapbox)(?![\p{L}\p{N}_])/iu,
       /(?<![\p{L}\p{N}_])(?:map|maps)(?![\p{L}\p{N}_])(?![-\s]?(?:reduce|filter))/iu,
       /(?<![\p{L}\p{N}_])(?:visa\s+(?:vår\s+|butikens\s+)?(?:adress|plats|läge)\s+på\s+(?:en\s+)?karta|show\s+(?:the\s+|our\s+)?(?:location|address|store)s?\s+on\s+(?:a\s+)?map|store\s+locator|butiks-?karta)(?![\p{L}\p{N}_])/iu,
     ],
@@ -437,6 +438,38 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
   // content sections the codegen LLM writes better freehand, so a follow-up
   // like "lägg till en FAQ" is now an ordinary content edit, not a dossier
   // injection.
+
+  {
+    capability: "content-comparison",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:jämförelsetabell(?:en)?|jämförelsematris(?:en)?|comparison[-\s](?:table|matrix))(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "reading-progress",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:läsförlopp(?:et)?|läsprogress(?:en)?|läsmätar(?:e|en)|reading[-\s]progress)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "playable-piano",
+    requiresOrderEvidence: true,
+    patterns: [PLAYABLE_PIANO_PATTERN],
+  },
+  {
+    capability: "video-embed",
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:native-video-embed|video[-\s]embed|videoinbäddning(?:en)?|videospelare(?:n)?|video[-\s]player|bakgrunds[-\s]?(?:video|film)(?:en|n)?|videobakgrund(?:en)?|hero[-\s](?:video|film)|background[-\s]video|video[-\s]background|videogalleri(?:et)?|video[-\s]gallery)(?![\p{L}\p{N}_])/iu,
+      /(?<![\p{L}\p{N}_])(?:bädda\s+in|spela\s+upp|lägg\s+(?:in|till|tillbaka)|infoga|visa|använd|generera|skapa)\s+(?:(?:en|ett|den|det|vår|våra|min|mina|egna|bifogad(?:e)?|uppladdad(?:e)?|sparad(?:e)?|befintlig(?:a)?|kort)\s+){0,4}(?:video(?:n|r|rna)?|videoklipp(?:et)?|film(?:en|er|erna)?|mp4(?:-fil(?:en)?)?)(?![\p{L}\p{N}_])/iu,
+      /(?<![\p{L}\p{N}_])(?:embed|play|add|insert|show|use|generate|create|restore)\s+(?:(?:a|an|the|our|my|own|uploaded|attached|saved|existing|short|promo|hero|background)\s+){0,4}(?:videos?|clips?|mp4)(?![\p{L}\p{N}_]|[-\s]+(?:games?|calls?|chat|conferencing|production|editing)(?![\p{L}\p{N}_]))/iu,
+      /https?:\/\/[^\s?#<>()"']+\.(?:mp4|webm|m4v|ogv|mov)(?=$|[?#\s<>()"'])/iu,
+    ],
+    vetoes: [
+      /(?<![\p{L}\p{N}_])(?:youtube|youtu\.be|vimeo|tiktok)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
   {
     // Hosted storage for the owner's OWN heavy media (vercel-blob-media,
     // 2026-09-02): their MP4s / growing photo library served from a Blob store
@@ -450,7 +483,7 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
       /(?<![\p{L}\p{N}_])ladda\s+upp\s+(?:(?:egna|våra|mina|nya)\s+)?(?:bilder(?:na)?|foton|filmer(?:na)?|videor(?:na)?|videos?|videoklipp|filer(?:na)?|mp4(?:-?filer)?)(?![\p{L}\p{N}_])/iu,
       /(?<![\p{L}\p{N}_])upload\s+(?:(?:our|my|their|own|new)\s+)?(?:photos|images|pictures|videos?|files|clips)(?![\p{L}\p{N}_])/iu,
       /(?<![\p{L}\p{N}_])(?:egna|våra|mina)\s+(?:video)?filmer(?:na)?(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])mp4(?:-?(?:filer|filmer|video(?:r|s)?))?(?![\p{L}\p{N}_])/iu,
+      /(?<![\p{L}\p{N}_])(?:egna|våra|mina|own)\s+mp4(?:-?(?:filer|filmer|video(?:r|s)?))?(?![\p{L}\p{N}_])/iu,
     ],
     // Embedding a third-party video/feed is page content, not storage; and
     // visitor uploads (UGC) are explicitly outside the dossier.
@@ -465,10 +498,7 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
     // tokens that used to live on `carousel`, so "ett bildgalleri där man kan
     // förstora bilder" reaches the lightbox dossier instead of a swipe slider.
     capability: "gallery-lightbox",
-    patterns: [
-      /(?<![\p{L}\p{N}_])(?:lightbox|bild[-\s]?galleri|bildgalleri|foto[-\s]?galleri|fotogalleri|photo[-\s]?(?:wall|gallery)|image[-\s]?gallery|product[-\s]?gallery)(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:förstora\s+bilder(?:na)?|zooma\s+(?:in\s+)?(?:på\s+)?bilder(?:na)?|klickbara\s+bilder|klicka\s+för\s+att\s+förstora)(?![\p{L}\p{N}_])/iu,
-    ],
+    patterns: GALLERY_LIGHTBOX_PATTERNS,
     // Codex P2: a gallery with a carousel/slider/swipe cue should route to
     // `carousel`, not the click-to-enlarge lightbox. Suppress on slider cues.
     vetoes: [
@@ -476,7 +506,7 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
     ],
   },
   {
-    // Client-side dashboard chart primitives (VisActor wrapper + chart card).
+    // Client-side dashboard chart primitives (Recharts wrapper + chart card).
     // Distinct from `analytics` (visitor tracking) and `stats-counter` (animated
     // KPI number band) — this is for actual data charts/graphs on the page.
     capability: "dashboard-charts",
@@ -493,9 +523,9 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
       /(?<![\p{L}\p{N}_])(?:visualisera\s+(?:data|siffror|statistik)|data-?visualisering|data-?visualization)(?![\p{L}\p{N}_])/iu,
     ],
     // Flow/org diagrams are structural drawings, not data charts. Analytics
-    // provider requests route to `analytics`, not a chart section. An explicit
-    // chart-library name (Chart.js, Recharts, …) means the user has chosen a
-    // stack — injecting the VisActor dossier would fight that choice.
+    // provider requests route to `analytics`, not a chart section. Another
+    // named chart library (Chart.js, Highcharts, …) means the user has chosen a
+    // stack — injecting the Recharts dossier would fight that choice.
     vetoes: [
       // Codex/VADE P2 (PR #422): also cover the space-separated English forms
       // ("flow chart", "org chart", "organizational chart"), which the bare
@@ -504,8 +534,56 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
       /(?<![\p{L}\p{N}_])(?:plausible|google[-\s]?analytics|posthog|mixpanel|fathom|matomo|statcounter|vercel[-\s]?analytics)(?![\p{L}\p{N}_])/iu,
       // Codex P2 round 2: cover spaced/hyphenated Chart.js spellings too
       // ("chart js", "chart-js") — the bare noun guard alone must not be the
-      // only thing standing between an explicit library choice and VisActor.
-      /(?<![\p{L}\p{N}_])(?:chart[-.\s]?js|react-?chartjs(?:-2)?|recharts|highcharts|apexcharts|plotly|nivo|d3(?:\.js)?)(?![\p{L}\p{N}_])/iu,
+      // only thing standing between an explicit library choice and the dossier.
+      /(?<![\p{L}\p{N}_])(?:chart[-.\s]?js|react-?chartjs(?:-2)?|highcharts|apexcharts|plotly|nivo|d3(?:\.js)?)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  // Capability-bound packages (2026-12-03): each id below is delivered by a soft
+  // dossier and only arrives when the customer's own order names it.
+  {
+    capability: "theme-toggle",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:dark[-\s]?mode|light[-\s]?(?:and|\/)[-\s]?dark|theme[-\s]?(?:toggle|switch(?:er)?)|(?:mörkt|mörka)\s+(?:läge(?:t)?|tema(?:t)?)|(?:ljust|ljusa)\s+(?:och|eller)\s+(?:mörkt|mörka)|tema[-\s]?(?:växlar(?:e|en)|knapp(?:en)?|val(?:et)?)|växla\s+(?:mellan\s+)?(?:ljust|mörkt|tema(?:t)?))(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "motion",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:animationer(?:na)?|animering(?:ar|arna)?|scroll[-\s]?(?:reveal|animation(?:er|s)?)|animate[-\s]on[-\s]scroll|fade[-\s]?in\s+on\s+scroll|(?:ton(?:a|ar)|fad(?:a|ar))\s+in\s+(?:vid|när|on)\s+(?:scroll(?:ning|a)?|besökaren\s+scrollar)|hover[-\s]?(?:effekt(?:er|erna)?|animation(?:er|s)?|effects?)|staggered?\s+(?:animations?|reveal|list)|animations?)(?![\p{L}\p{N}_])/iu,
+    ],
+    // Parallax and 3D motion are written freehand / by other dossiers.
+    vetoes: [
+      /(?<![\p{L}\p{N}_])(?:parallax|3d|webgl|three(?:\.js)?|lottie|gsap)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "data-table",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:data[-\s]?table|sorterbar(?:a|t)?\s+tabell(?:er|en)?|filtrerbar(?:a|t)?\s+tabell(?:er|en)?|tabell(?:en)?\s+med\s+(?:sortering|filter(?:ering)?|paginering)|(?:sortable|filterable|paginated)\s+tables?|table\s+with\s+(?:sorting|filter(?:ing|s)?|pagination))(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "before-after-slider",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:före[-\s/]*(?:och|&|\/)?[-\s]*efter[-\s]?(?:bild(?:er|erna)?|slider|reglage(?:t)?|jämförelse(?:n)?|visning)|före\s*[/&-]\s*efter|(?:bild)?jämförelse(?:reglage|slider)(?:n)?|before[-\s/]*(?:and|&|\/)?[-\s]*after[-\s]?(?:slider|images?|photos?|comparison|gallery)|image[-\s]?compar(?:e|ison)[-\s]?slider)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "markdown-content",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:markdown(?:[-\s]?(?:innehåll(?:et)?|text(?:er|erna)?|filer(?:na)?|content|files?|artiklar(?:na)?|articles?))?|md[-\s]?filer(?:na)?)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "qr-code",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:qr[-\s]?kod(?:en|er|erna)?|qr[-\s]?codes?)(?![\p{L}\p{N}_])/iu,
     ],
   },
   // `cms` left the vocabulary 2026-09-02 with the parked sanity-cms dossier

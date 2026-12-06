@@ -7,9 +7,13 @@ export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
+  /** Creation time from the builder stream or chat history, in ISO format. */
+  createdAt?: string;
   thinking?: string | null;
   isStreaming?: boolean;
   uiParts?: UiMessagePart[];
+  /** Client-only optimistic turn whose build receipt is still unknown. */
+  pendingBuildRequestId?: string;
 };
 
 /**

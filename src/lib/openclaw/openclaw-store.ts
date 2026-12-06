@@ -37,6 +37,8 @@ import {
 export type OpenClawPanelPresentation = "bubble" | "takeover";
 
 export interface OpenClawMessage {
+  alinaWait?: boolean;
+  alinaSpoken?: string;
   id: string;
   role: "user" | "assistant";
   content: string;
@@ -44,7 +46,12 @@ export interface OpenClawMessage {
   /** Builder-mål (chatt + version) som var aktivt när turen SKICKADES — dvs.
    * den kontext modellen faktiskt såg. Quick-edit-kortet binder sina ops hit
    * så ett förslag aldrig tyst appliceras mot en annan version (Bugbot). */
-  builderTarget?: { chatId: string; versionId: string } | null;
+  builderTarget?: { chatId: string; versionId: string; filesRevision?: string | null } | null;
+  /** User or internal turn this response answers. */
+  turnId?: string;
+  /** Original customer turn even when the response follows an internal turn. */
+  originatingTurnId?: string;
+  quickEditReceipt?: import("./quick-edit-receipt").QuickEditReceipt;
   /**
    * `internal` = maskinskapad tur (continuation, väckning, byggresultat) som
    * modellen ska se men som chatten visar som statusrad. Saknas → `chat`,
@@ -58,12 +65,16 @@ export interface OpenClawMessage {
    * vidare. Hydreras och persisteras aldrig.
    */
   allowBuild?: boolean;
+  /** Wording of the exact proposal selected by this live customer turn. */
+  proposalInstruction?: string;
   /**
    * Uppdragets ägartur för en intern tur som bär `allowBuild`: den riktiga
    * användartur vars budget turen räknas mot. Saknas på riktiga användarturer
    * (de äger sitt eget uppdrag). Hydreras och persisteras aldrig.
    */
   missionTurnId?: string | null;
+  /** Aktuell, verifierad filrevision som en intern byggtur får reparera. */
+  postBuildRepair?: import("./post-build-repair").PostBuildRepairGrant;
   /**
    * Builderns senaste meddelande-id när den här raden skapades. Ger den
    * gemensamma tidslinjen sin ordning (`unified-timeline.ts`). `null` = chatten
@@ -221,8 +232,8 @@ export const useOpenClawStore = create<OpenClawState>()((set) => ({
   isStreaming: false,
   scopeKey: "global",
   scopeRevision: 0,
-  // Text first: opening the chat must not synchronously load the D-ID SDK or
-  // start a video connection. The user can opt into the avatar from the panel.
+  // Text first: opening the chat must not start Alina's stage (talserver jobs)
+  // by itself. The user can opt into the avatar from the panel.
   avatarMode: false,
   panelPresentation: "bubble",
   debugEnabled: false,

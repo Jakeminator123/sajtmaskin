@@ -45,6 +45,15 @@ describe("getDossierStagingSpec", () => {
     }
   });
 
+  it("offers optional placement for the native video player", () => {
+    const spec = getDossierStagingSpec("native-video-embed");
+    expect(spec.kind).toBe("placement");
+    expect(buildDossierStagingLines(spec, defaultDossierStagingAnswer(spec))).toEqual([]);
+    expect(buildDossierStagingLines(spec, { kind: "placement", optionId: "home-section" })).toEqual([
+      "Placering: Sektion på startsidan",
+    ]);
+  });
+
   it("asks a content question for data blocks", () => {
     const db = getDossierStagingSpec("postgres-drizzle");
     expect(db.kind).toBe("content");
@@ -58,6 +67,19 @@ describe("getDossierStagingSpec", () => {
     expect(getDossierStagingSpec("vercel-analytics")).toEqual({ kind: "none" });
     expect(getDossierStagingSpec("cmdk-command-palette")).toEqual({ kind: "none" });
     expect(getDossierStagingSpec("brand-new-block")).toEqual({ kind: "none" });
+  });
+
+  it.each(["content-comparison", "playable-piano"])("offers optional placement for %s", (id) => {
+    const spec = getDossierStagingSpec(id);
+    expect(spec.kind).toBe("placement");
+    expect(buildDossierStagingLines(spec, defaultDossierStagingAnswer(spec))).toEqual([]);
+    expect(buildDossierStagingLines(spec, { kind: "placement", optionId: "own-page" })).toEqual([
+      "Placering: Egen sida",
+    ]);
+  });
+
+  it("does not ask for independent placement of article progress", () => {
+    expect(getDossierStagingSpec("reading-progress")).toEqual({ kind: "none" });
   });
 
   it("covers every runtime dossier id with an explicit row", () => {

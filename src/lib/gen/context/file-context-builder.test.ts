@@ -156,3 +156,100 @@ describe("buildFileContext binary / favicon exclusion", () => {
     expect(contentHeaders[0]).toBe("app/page.tsx");
   });
 });
+
+function shownFiles(summary: string): string[] {
+  const contentSection = summary.split("## Current File Contents")[1] ?? "";
+  return [...contentSection.matchAll(/^### (.+)$/gm)].map((m) => m[1]);
+}
+
+// Prod chat 92c84c88 (2026-11-28): "lägg en knapp bredvid … längst upp" reached
+// the model without components/site-header.tsx. The six slots held the page,
+// layout, globals, an API route, robots.ts and sitemap.ts, so the header was
+// rewritten blind and the owner's logo disappeared.
+describe("buildFileContext shows what the visitor sees before what renders nothing", () => {
+  const layout = [
+    `import { SiteHeader } from "@/components/site-header";`,
+    `import { SiteFooter } from "@/components/site-footer";`,
+    `import "./globals.css";`,
+    `export default function RootLayout({ children }) { return <body><SiteHeader />{children}<SiteFooter /></body>; }`,
+  ].join("\n");
+  const project: CodeFile[] = [
+    makeFile("app/api/placeholder/route.ts", "export async function GET() { return new Response('ok'); }"),
+    makeFile("app/globals.css", "body { margin: 0; }"),
+    makeFile("app/layout.tsx", layout),
+    makeFile("app/page.tsx", `import { Intro } from "../components/intro";\nexport default function Page() { return <Intro />; }`),
+    makeFile("app/robots.ts", "export default function robots() { return {}; }"),
+    makeFile("app/sitemap.ts", "export default function sitemap() { return []; }"),
+    makeFile("components/intro.tsx", "export function Intro() { return <h1>Hej</h1>; }"),
+    makeFile("components/site-footer.tsx", "export function SiteFooter() { return <footer />; }"),
+    makeFile("components/site-header.tsx", "export function SiteHeader() { return <header>LOGO_MARKER</header>; }"),
+    makeFile("components/unused-card.tsx", "export function UnusedCard() { return <div />; }"),
+  ];
+
+  it("gives the layout's header and footer a slot ahead of route handlers, robots and sitemap", () => {
+    const ctx = buildFileContext({
+      files: project,
+      includeContents: true,
+      maxFilesWithContent: 6,
+      maxChars: 20_000,
+    });
+
+    expect(shownFiles(ctx.summary)).toEqual([
+      "app/page.tsx",
+      "app/layout.tsx",
+      "app/globals.css",
+      "components/site-header.tsx",
+      "components/site-footer.tsx",
+      "components/intro.tsx",
+    ]);
+    expect(ctx.summary).toContain("LOGO_MARKER");
+  });
+
+  it("resolves the same imports in a src/ project", () => {
+    const ctx = buildFileContext({
+      files: project.map((file) => ({ ...file, path: `src/${file.path}` })),
+      includeContents: true,
+      maxFilesWithContent: 4,
+      maxChars: 20_000,
+    });
+
+    expect(shownFiles(ctx.summary)).toEqual([
+      "src/app/page.tsx",
+      "src/app/layout.tsx",
+      "src/app/globals.css",
+      "src/components/site-header.tsx",
+    ]);
+  });
+
+  it("puts files that render nothing last, after components and lib", () => {
+    const ctx = buildFileContext({
+      files: [...project, makeFile("lib/data.ts", "export const data = [];")],
+      includeContents: true,
+      maxFilesWithContent: 20,
+      maxChars: 20_000,
+    });
+
+    expect(shownFiles(ctx.summary).slice(-3)).toEqual([
+      "app/api/placeholder/route.ts",
+      "app/robots.ts",
+      "app/sitemap.ts",
+    ]);
+  });
+
+  it("skips a file that does not fit instead of hiding every file behind it", () => {
+    const files: CodeFile[] = [
+      makeFile("app/page.tsx", "/* PAGE */"),
+      makeFile("components/huge.tsx", "x".repeat(5_000)),
+      makeFile("components/small.tsx", "/* SMALL_MARKER */"),
+    ];
+
+    const ctx = buildFileContext({
+      files,
+      includeContents: true,
+      maxFilesWithContent: 6,
+      maxChars: 1_500,
+    });
+
+    expect(shownFiles(ctx.summary)).toEqual(["app/page.tsx", "components/small.tsx"]);
+  });
+});

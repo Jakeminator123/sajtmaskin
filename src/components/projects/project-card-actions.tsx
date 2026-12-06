@@ -2,6 +2,7 @@ import Link from "next/link";
 import { PencilLine, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ProjectSite } from "@/lib/projects/project-client";
+import type { BuilderUi } from "@/lib/builder/studio-ui";
 import {
   projectCardBuilderHref,
   projectCardManageHref,
@@ -10,14 +11,16 @@ import {
 
 export function ProjectCardActions({
   projectId,
+  builderUi,
   site,
 }: {
   projectId: string;
+  builderUi?: BuilderUi;
   site: ProjectSite | null | undefined;
 }) {
   const mode = projectCardMode(site);
-  const manageHref = projectCardManageHref(projectId);
-  const editHref = projectCardBuilderHref(projectId);
+  const manageHref = projectCardManageHref(projectId, builderUi);
+  const editHref = projectCardBuilderHref(projectId, builderUi);
   const manageIsPrimary = mode === "live" || mode === "progress" || mode === "problem";
 
   if (mode === "loading") {

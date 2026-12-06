@@ -9,6 +9,9 @@ const observeVercelDomain = vi.hoisted(() => vi.fn());
 const getProjectById = vi.hoisted(() => vi.fn());
 const setProjectCustomDomainCandidate = vi.hoisted(() => vi.fn());
 const setProjectVerifiedCustomDomain = vi.hoisted(() => vi.fn());
+const stopPurchasedDomainConnections = vi.hoisted(() => vi.fn());
+const guardProviderWrite = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/services/domain-orders", () => ({ stopPurchasedDomainConnections, withSelectedDomainWrite: guardProviderWrite }));
 const clearProjectCustomDomain = vi.hoisted(() => vi.fn());
 const clearProjectCustomDomainVerification = vi.hoisted(() => vi.fn());
 const setLatestDeploymentLiveUrlForChat = vi.hoisted(() => vi.fn());
@@ -33,7 +36,10 @@ vi.mock("@/lib/db/services/projects", () => ({
   clearProjectCustomDomainVerification,
 }));
 vi.mock("@/lib/deployment", () => ({ setLatestDeploymentLiveUrlForChat }));
-vi.mock("@/lib/vercel", () => ({ getVercelToken }));
+vi.mock("@/lib/vercel", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/vercel")>(),
+  getVercelToken,
+}));
 
 const {
   activateCustomerDomain,
@@ -385,6 +391,16 @@ describe("inspectCustomerDomain HTTPS", () => {
 });
 
 describe("linkCustomerDomain", () => {
+  it("checks the active purchased order separately for apex and www", async () => {
+    getProjectById.mockResolvedValue({ id: "proj_1", custom_domain: "exempel.se" });
+    guardProviderWrite.mockImplementationOnce((_scope, _domain, apply) => apply())
+      .mockRejectedValueOnce(new Error("connection stopped"));
+    const purchase = { userId: "owner", orderId: "order" };
+    await expect(linkCustomerDomain({ hosting: HOSTING, domain: "exempel.se", purchase })).rejects.toThrow("connection stopped");
+    expect(guardProviderWrite).toHaveBeenCalledTimes(2);
+    expect(guardProviderWrite).toHaveBeenCalledWith({ ...purchase, projectId: "proj_1" }, "exempel.se", expect.any(Function));
+    expect(addDomainToProject).toHaveBeenCalledTimes(1);
+  });
   it("rejects a reserved platform hostname before any provider write", async () => {
     const result = await linkCustomerDomain({ hosting: HOSTING, domain: "admin.sajtmaskin.se" });
     expect(result).toMatchObject({ ok: false, status: 400 });
@@ -645,6 +661,20 @@ describe("activateCustomerDomain", () => {
 });
 
 describe("unlinkCustomerDomain", () => {
+  it("waits for any in-flight automatic attach before it removes the Vercel hosts", async () => {
+    vi.stubEnv("LOOPIA_SE_RESELLER_TARIFF", "fixture");
+    getProjectById.mockResolvedValue({ id: "proj_1", custom_domain: "exempel.se" });
+    let release!: () => void;
+    stopPurchasedDomainConnections.mockReturnValueOnce(new Promise<void>((resolve) => { release = resolve; }));
+    const done = unlinkCustomerDomain({ hosting: HOSTING });
+    await vi.waitFor(() => expect(stopPurchasedDomainConnections).toHaveBeenCalledWith(
+      "proj_1", expect.arrayContaining(["exempel.se", "www.exempel.se"]),
+    ));
+    expect(removeDomainFromProject).not.toHaveBeenCalled();
+    release();
+    expect((await done).ok).toBe(true);
+    expect(removeDomainFromProject).toHaveBeenCalledTimes(2);
+  });
   it("removes the apex/www pair at the provider before clearing live advertising", async () => {
     getProjectById.mockResolvedValue({
       id: "proj_1",

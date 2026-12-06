@@ -5,7 +5,12 @@ const getMatchStrategyMock = vi.hoisted(() =>
   vi.fn<() => "keyword" | "embedding" | "small-llm">(),
 );
 const llmClassifyMock = vi.hoisted(() =>
-  vi.fn<(message: string) => Promise<FollowUpIntentMode>>(),
+  vi.fn<
+    (
+      message: string,
+      opts?: { keywordIntent?: FollowUpIntentMode },
+    ) => Promise<FollowUpIntentMode>
+  >(),
 );
 
 vi.mock("@/lib/ai-models/load-manifest", async (importOriginal) => {
@@ -84,7 +89,9 @@ describe("classifyFollowUpIntentWithStrategy", () => {
       llmClassifyMock.mockResolvedValue("capability-add");
       const result = await classifyFollowUpIntentWithStrategy(message);
 
-      expect(llmClassifyMock).toHaveBeenCalledWith(message);
+      // The keyword label rides along so the classifier can store both on its
+      // usage row; that row is what the disagreement rate is measured from.
+      expect(llmClassifyMock).toHaveBeenCalledWith(message, { keywordIntent: "clear-refine" });
       expect(result).toBe("capability-add");
     });
 

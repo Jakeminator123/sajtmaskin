@@ -83,6 +83,8 @@ export interface FinalizeParams {
    * Preflight uses this for env-key fallback — never `getLatestVersion(chatId)`.
    */
   previousVersionId?: string | null;
+  /** DB revision for the source snapshot used when building the follow-up. */
+  previousFilesRevision?: string | null;
   /**
    * `selected_dossier_env_keys` from that same base row. When set (including
    * `[]`), preflight must not read another version.
@@ -104,7 +106,7 @@ export interface FinalizeParams {
   /**
    * F3 only: id of the F2 design version this build is forked from.
    * Stored on the new `engine_versions` row as `parent_version_id`.
-   * Set by the `/finalize-design` flow; ignored when `buildSpec.previewPolicy`
+   * Set by the `/finalize-design` flow; ignored when `buildSpec.stage`
    * is not `fidelity3`.
    */
   lifecycleParentVersionId?: string | null;
@@ -143,10 +145,8 @@ export interface FinalizeResult {
   filesJson: string;
   contentForVersion: string;
   /**
-   * Plain-language account of the turn (`turn-summary.ts`), already appended
-   * to the persisted assistant message. Post-finalize streams it as the last
-   * `content` chunk so the live chat shows the same text the reload will.
-   * `null` when the model wrote its own prose or there was nothing to say.
+   * Full fallback or outcome-only suffix already appended to the persisted
+   * assistant message. Post-finalize emits the same text as `turn-summary`.
    */
   turnSummary?: string | null;
   preflight: PreviewPreflightSummary;
@@ -228,6 +228,7 @@ export interface FinalizePathPolicy {
     | "default"
     | "fast_path_disabled_by_flag"
     | "repair_pass"
+    | "high_quality_profile"
     | "light_followup_fast_policy";
 }
 

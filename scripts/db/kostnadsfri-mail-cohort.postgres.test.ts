@@ -103,6 +103,56 @@ describe.skipIf(!target.url)("kostnadsfri mail cohort mot riktig Postgres", () =
     await pool.end();
   });
 
+  it("matches mailbox evidence by id and both addresses and keeps the earliest reply on replay", async () => {
+    const { registerMailboxReport } = await import("@/lib/db/services/kostnadsfri-mail-feedback");
+    const id = messageId(981);
+    const accepted = {
+      ...baseEvent, slug: slug("mailbox"), pageId: null, messageId: id, step: "first", variant: "text",
+      smtpAcceptedAt: new Date("2026-10-03T08:01:00Z"), outcome: "accepted", source: textSource,
+    } as const;
+    const reply = { messageId: id, recipient: baseEvent.recipient, kind: "reply" as const, observedAt: "2026-10-03T10:00:00Z" };
+    const report = { mailbox: baseEvent.sender, scanComplete: false, observations: [reply] };
+    expect(await registerMailboxReport(report)).toBe(0);
+    await service.recordKostnadsfriMailEvent(accepted);
+    expect(await registerMailboxReport({ ...report, mailbox: "wrong@example.org" })).toBe(0);
+    expect(await registerMailboxReport({ ...report, observations: [{ ...reply, recipient: "wrong@example.org" }] })).toBe(0);
+    expect(await registerMailboxReport(report)).toBe(1);
+    await registerMailboxReport({ ...report, observations: [{ ...reply, observedAt: "2026-10-03T09:00:00Z" }] });
+    await registerMailboxReport(report);
+    await service.recordKostnadsfriMailEvent(accepted);
+    const { rows } = await pool.query("select replied_at, delivered_at from kostnadsfri_mail_events where message_id=$1", [id]);
+    expect(rows[0].replied_at.toISOString()).toBe("2026-10-03T09:00:00.000Z");
+    expect(rows[0].delivered_at).toBeNull();
+    expect((await pool.query("select kind from kostnadsfri_mail_feedback where message_id=$1", [id])).rows)
+      .toEqual([{ kind: "reply" }]);
+  });
+
+  it("includes every accepted sender in inbox coverage even when only one mailbox has reported", async () => {
+    const { getMailboxFeedback, registerMailboxReport } = await import("@/lib/db/services/kostnadsfri-mail-feedback");
+    const previous = `first-${run}@example.test`;
+    const current = `second-${run}@example.test`;
+    const unused = `unused-${run}@example.test`;
+    for (const [index, sender] of [previous.toUpperCase(), current].entries()) {
+      await service.recordKostnadsfriMailEvent({
+        ...baseEvent, sender, slug: slug("coverage"), pageId: null, messageId: messageId(982 + index),
+        step: "first", variant: "text", smtpAcceptedAt: new Date("2026-10-03T08:01:00Z"), outcome: "accepted", source: textSource,
+      });
+    }
+    try {
+      for (const mailbox of [current, unused]) {
+        await registerMailboxReport({ mailbox, scanComplete: true, observations: [] });
+      }
+      const { mailboxes } = await getMailboxFeedback();
+      expect(mailboxes.filter(row => [previous, current, unused].includes(row.mailbox))).toEqual([
+        { mailbox: previous, checked_at: null, hasAcceptedMail: true },
+        { mailbox: current, checked_at: expect.any(Date), hasAcceptedMail: true },
+        { mailbox: unused, checked_at: expect.any(Date), hasAcceptedMail: false },
+      ]);
+    } finally {
+      await pool.query("delete from kostnadsfri_mailbox_checks where mailbox = any($1::text[])", [[current, unused]]);
+    }
+  });
+
   it("counts a company once, in the cohort of its preserved source, after delayed acceptance and a variant switch", async () => {
     const before = await stats();
     const created = await service.createKostnadsfriPage({

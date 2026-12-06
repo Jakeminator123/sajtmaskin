@@ -29,6 +29,8 @@ function makeArgs(
     isCreatingChat: false,
     isAnyStreaming: false,
     selectedModelTier: "max",
+    enableImageGenerations: true,
+    onChatCreated: vi.fn(),
     appProjectId: "proj_1",
     applyAppProjectId: vi.fn(),
     searchParams: new URLSearchParams(
@@ -68,6 +70,29 @@ describe("useBuilderEffects template init", () => {
     vi.stubGlobal("fetch", vi.fn());
   });
 
+  it.each([true, false])("binder bara generationsval till en ny mallchatt (cached %s)", async (cached) => {
+    saveProjectData.mockResolvedValue(undefined);
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ success: true, chatId: "chat_template", cached }));
+    const setChatId = vi.fn();
+    const onChatCreated = vi.fn();
+    const args = makeArgs({ selectedModelTier: "ultra", enableImageGenerations: false, setChatId, onChatCreated });
+    renderHook(() => useBuilderEffects(args));
+    await waitFor(() => expect(setChatId).toHaveBeenCalledWith("chat_template"));
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toMatchObject({
+      modelTier: "ultra",
+      quality: "premium",
+    });
+
+    if (cached) {
+      expect(onChatCreated).not.toHaveBeenCalled();
+    } else {
+      expect(onChatCreated).toHaveBeenCalledWith("chat_template", {
+        modelTier: "ultra", imageGenerations: false,
+      });
+      expect(onChatCreated).toHaveBeenCalledBefore(setChatId);
+    }
+  });
+
   it("sätter explicit felläge när POST /api/template misslyckas", async () => {
     vi.mocked(fetch).mockResolvedValue({
       ok: false,
@@ -82,6 +107,25 @@ describe("useBuilderEffects template init", () => {
     });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(toastError).toHaveBeenCalled();
+  });
+
+  it("ignorerar ett äldre svar när modellvalet ändras under importen", async () => {
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    vi.mocked(fetch).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const args = makeArgs();
+    const { rerender } = renderHook((props) => useBuilderEffects(props), { initialProps: args });
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    rerender({ ...args, selectedModelTier: "ultra" });
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect((vi.mocked(fetch).mock.calls[0][1]?.signal as AbortSignal).aborted).toBe(true);
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[1][1]?.body)).modelTier).toBe("ultra");
+
+    await act(async () => first.resolve(jsonResponse({ success: true, chatId: "chat_template", cached: false })));
+    expect(args.setChatId).not.toHaveBeenCalled();
+    await act(async () => second.resolve(jsonResponse({ success: true, chatId: "chat_template", cached: true })));
+    await waitFor(() => expect(args.setChatId).toHaveBeenCalledWith("chat_template"));
+    expect(args.onChatCreated).not.toHaveBeenCalled();
   });
 
   it("retryar samma projectId+templateId och skapar inte en ny klientnyckel", async () => {
@@ -118,8 +162,8 @@ describe("useBuilderEffects template init", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     const bodies = vi.mocked(fetch).mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
     expect(bodies).toEqual([
-      { templateId: "tmpl_1", quality: "max", projectId: "proj_1" },
-      { templateId: "tmpl_1", quality: "max", projectId: "proj_1" },
+      { templateId: "tmpl_1", quality: "max", modelTier: "max", projectId: "proj_1" },
+      { templateId: "tmpl_1", quality: "max", modelTier: "max", projectId: "proj_1" },
     ]);
     expect(args.templateInitAttemptKeyRef.current).toBe(
       buildTemplateInitAttemptKey("proj_1", "tmpl_1", "max"),

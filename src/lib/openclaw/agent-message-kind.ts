@@ -18,12 +18,19 @@ export interface AgentMessageKindInput {
   kind?: AgentMessageKind | null;
 }
 
+export const POST_BUILD_DIGEST_PREFIX = "[Byggresultat]";
+
+export function isPostBuildDigestTurn(message: AgentMessageKindInput): boolean {
+  return message.role === "user" && classifyAgentMessage(message) === "internal" &&
+    message.content.trimStart().startsWith(POST_BUILD_DIGEST_PREFIX);
+}
+
 /** Prefix → statusrad. Ordningen spelar ingen roll; prefixen är disjunkta. */
 const INTERNAL_TURN_LABELS: ReadonlyArray<{ prefix: string; label: string }> = [
-  { prefix: "[Automatisk fortsättning]", label: "Sajtagenten läser byggresultatet" },
-  { prefix: "[Automatisk väckning]", label: "Sajtagenten förbereder nästa steg" },
-  { prefix: "[Byggresultat]", label: "Sajtagenten tittar på den nya versionen" },
-  { prefix: "[Filinnehåll]", label: "Sajtagenten läser filer" },
+  { prefix: "[Automatisk fortsättning]", label: "Alina läser byggresultatet" },
+  { prefix: "[Automatisk väckning]", label: "Alina förbereder nästa steg" },
+  { prefix: POST_BUILD_DIGEST_PREFIX, label: "Alina tittar på den nya versionen" },
+  { prefix: "[Filinnehåll]", label: "Alina läser filer" },
 ];
 
 export const AGENT_INTERNAL_TURN_PREFIXES: readonly string[] = INTERNAL_TURN_LABELS.map(
@@ -48,5 +55,5 @@ export function classifyAgentMessage(message: AgentMessageKindInput): AgentMessa
 
 /** Kort svensk statusrad för en intern tur. */
 export function describeInternalAgentTurn(content: string): string {
-  return matchInternalPrefix(content)?.label ?? "Sajtagenten arbetar vidare";
+  return matchInternalPrefix(content)?.label ?? "Alina arbetar vidare";
 }

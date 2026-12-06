@@ -3,7 +3,6 @@ import type { ShadcnRegistryItem } from "@/lib/shadcn/registry-types";
 import {
   buildShadcnBlockPrompt,
   buildShadcnComponentPrompt,
-  buildShadcnPreviewUrl,
   mapRegistryFilePath,
   rewriteRegistryImports,
 } from "./registry-utils";
@@ -32,32 +31,6 @@ describe("registry-utils", () => {
     expect(mapRegistryFilePath("registry/radix-vega/hooks/use-mobile.ts")).toBe(
       "src/lib/hooks/use-mobile.ts",
     );
-  });
-});
-
-describe("buildShadcnPreviewUrl (official registry /view/ URL)", () => {
-  it("defaults to new-york-v4", () => {
-    expect(buildShadcnPreviewUrl("login-01")).toBe(
-      "https://ui.shadcn.com/view/new-york-v4/login-01",
-    );
-  });
-
-  it("coerces the incomplete radix-vega alias to new-york-v4", () => {
-    expect(buildShadcnPreviewUrl("login-01", "radix-vega")).toBe(
-      "https://ui.shadcn.com/view/new-york-v4/login-01",
-    );
-  });
-
-  it("coerces the legacy new-york alias to new-york-v4", () => {
-    expect(buildShadcnPreviewUrl("dashboard-01", "new-york")).toBe(
-      "https://ui.shadcn.com/view/new-york-v4/dashboard-01",
-    );
-  });
-
-  it("keeps new-york-v4 as-is and never leaks radix-vega", () => {
-    const url = buildShadcnPreviewUrl("login-01", "new-york-v4");
-    expect(url).toBe("https://ui.shadcn.com/view/new-york-v4/login-01");
-    expect(url).not.toContain("radix-vega");
   });
 });
 

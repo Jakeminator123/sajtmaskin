@@ -26,7 +26,8 @@ vi.mock("@/lib/db/chat-repository-pg", () => ({
   logGeneration: logGenerationMock,
 }));
 
-vi.mock("@/lib/gen/stream/finalize-version", () => ({
+vi.mock("@/lib/gen/stream/finalize-version", async () => ({
+  PartialFileOutputError: (await import("@/lib/gen/stream/finalize-version/errors")).PartialFileOutputError,
   EmptyGenerationError: class EmptyGenerationError extends Error {
     readonly chatId: string;
     readonly scaffoldId: string | null;
@@ -51,6 +52,7 @@ vi.mock("@/lib/utils/debug", () => ({
   errorLog: vi.fn(),
 }));
 
+import { PartialFileOutputError } from "@/lib/gen/stream/finalize-version/errors";
 import { createOwnEngineGenerationStream } from "./generation-stream";
 import { runOwnEngineStreamPostFinalize } from "./generation-stream-post-finalize";
 import { devLogAppend } from "@/lib/logging/dev-log";
@@ -257,7 +259,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -341,7 +343,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -408,7 +410,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity3",
+        stage: "integrations",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -523,7 +525,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -595,7 +597,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -671,7 +673,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity3",
+        stage: "integrations",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -709,7 +711,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     routePlanSummary: "prompt:one-page:/",
     stylePack: "brand-led",
     qualityTarget: "standard",
-    previewPolicy: "fidelity3",
+    stage: "integrations",
     verificationPolicy: "standard",
     contextPolicy: "normal",
     referenceCategories: ["marketing-sites"],
@@ -758,6 +760,64 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       f3PriorToolOnlyRounds: priorRounds,
     };
   }
+
+  it.each(["question", "version"])("confirms the persisted %s with no original response reader", async ending => {
+    const onCompleted = vi.fn(async () => {});
+    if (ending === "question") {
+      const { EmptyGenerationError } = await import("@/lib/gen/stream/finalize-version");
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(new EmptyGenerationError("chat_receipt_terminal", null));
+    }
+    await runWithGenerationWork(async completion => {
+      const stream = createOwnEngineGenerationStream({
+        ...(ending === "question" ? f3ToolOnlyStreamParams("chat_receipt_terminal", 0) : {
+          ...providerFaultParams("chat_receipt_terminal", {}),
+          pipelineStream: pipelineStreamFromSsePayload(formatSSEEvent("content", { text: "generated output" }) + formatSSEEvent("done", {})),
+        }),
+        onCompleted,
+      });
+      await completion();
+      await stream.cancel();
+    });
+    expect(onCompleted).toHaveBeenCalledOnce();
+    if (ending === "question") {
+      expect(onCompleted).toHaveBeenCalledWith(undefined);
+      expect(addMessageMock.mock.invocationCallOrder[0]).toBeLessThan(onCompleted.mock.invocationCallOrder[0]);
+    } else {
+      const saved = await finalizeAndSaveVersionMock.mock.results[0].value;
+      expect(onCompleted).toHaveBeenCalledWith(saved.version.id);
+      expect(finalizeAndSaveVersionMock.mock.invocationCallOrder[0]).toBeLessThan(onCompleted.mock.invocationCallOrder[0]);
+    }
+  });
+
+  it.each(["question", "version"])("keeps a successful %s successful when receipt observation cannot be saved", async ending => {
+    const onCompleted = vi.fn(async () => { throw new Error("Receipt DB unavailable"); });
+    if (ending === "question") {
+      const { EmptyGenerationError } = await import("@/lib/gen/stream/finalize-version");
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(new EmptyGenerationError("chat_receipt_observer_failure", null));
+    }
+    const events = await collectSseEvents(createOwnEngineGenerationStream({
+      ...(ending === "question" ? f3ToolOnlyStreamParams("chat_receipt_observer_failure", 0) : {
+        ...providerFaultParams("chat_receipt_observer_failure", {}),
+        pipelineStream: pipelineStreamFromSsePayload(formatSSEEvent("content", { text: "generated output" }) + formatSSEEvent("done", {})),
+      }),
+      onCompleted,
+    }));
+    expect(onCompleted).toHaveBeenCalledOnce();
+    expect(events.filter(event => event.event === "done")).toHaveLength(1);
+    expect(events.filter(event => event.event === "error")).toHaveLength(0);
+    expect(events.find(event => event.event === "done")?.data).toMatchObject(ending === "question" ? { awaitingInput: true } : { versionId: "ver_golden_1" });
+    expect(finalizeAndSaveVersionMock).toHaveBeenCalledOnce();
+    expect(commitCredits).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a failed question write uncertain", async () => {
+    const onCompleted = vi.fn(async () => {});
+    const { EmptyGenerationError } = await import("@/lib/gen/stream/finalize-version");
+    finalizeAndSaveVersionMock.mockRejectedValueOnce(new EmptyGenerationError("chat_receipt_no_question", null));
+    addMessageMock.mockRejectedValueOnce(new Error("DB unavailable"));
+    await collectSseEvents(createOwnEngineGenerationStream({ ...f3ToolOnlyStreamParams("chat_receipt_no_question", 0), onCompleted }));
+    expect(onCompleted).not.toHaveBeenCalled();
+  });
 
   it("observes engine billing completion after reader cancellation", async () => {
     let finishBilling!: () => void;
@@ -1001,7 +1061,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -1018,6 +1078,49 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       commitCredits,
     };
   }
+
+  it.each([false, true])("confirms a no-artifact failure on the server when client cancellation is %s", async (cancelClient) => {
+    const onConfirmedNoArtifact = vi.fn(async () => {});
+    await runWithGenerationWork(async completion => {
+      const stream = createOwnEngineGenerationStream({
+        ...providerFaultParams("chat_receipt_failed", { message: "Provider failed", providerFault: true }),
+        onConfirmedNoArtifact,
+      });
+      if (cancelClient) await stream.cancel("connection dropped before done");
+      await completion();
+      if (!cancelClient) await stream.cancel();
+    });
+    expect(onConfirmedNoArtifact).toHaveBeenCalledOnce();
+  });
+
+  it("preserves unknown persistence outcomes instead of authorizing a second build", async () => {
+    const onConfirmedNoArtifact = vi.fn(async () => {});
+    const onCompleted = vi.fn(async () => {});
+    finalizeAndSaveVersionMock.mockRejectedValue(new Error("Persistence acknowledgement lost after write"));
+    const stream = createOwnEngineGenerationStream({
+      ...providerFaultParams("chat_receipt_unknown", {}),
+      onCompleted,
+      pipelineStream: pipelineStreamFromSsePayload(formatSSEEvent("content", { text: "generated output" }) + formatSSEEvent("done", {})),
+      onConfirmedNoArtifact,
+    });
+    const events = await collectSseEvents(stream);
+    expect(events.find(event => event.event === "done")?.data).toMatchObject({ buildRequestOutcome: "unknown" });
+    expect(onCompleted).not.toHaveBeenCalled();
+    expect(onConfirmedNoArtifact).not.toHaveBeenCalled();
+  });
+
+  it("preserves a recovered saved version after an upstream error", async () => {
+    const onConfirmedNoArtifact = vi.fn(async () => {});
+    const stream = createOwnEngineGenerationStream({
+      ...providerFaultParams("chat_receipt_recovered", {}),
+      pipelineStream: pipelineStreamFromSsePayload(formatSSEEvent("error", { message: "Connection ended" }) + formatSSEEvent("content", { text: "generated output" }) + formatSSEEvent("done", {})),
+      onConfirmedNoArtifact,
+    });
+    const events = await collectSseEvents(stream);
+    expect(events.find(event => event.event === "done")?.data).toMatchObject({ versionId: "ver_golden_1" });
+    expect(events.find(event => event.event === "done")?.data).not.toHaveProperty("buildRequestOutcome", "failed");
+    expect(onConfirmedNoArtifact).not.toHaveBeenCalled();
+  });
 
   it("settles one persisted version after multiple tool steps and one final completion", async () => {
     const chatId = "chat_multi_step_billing";
@@ -1048,7 +1151,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(1);
     expect(events.filter((event) => event.event === "done")).toHaveLength(1);
     expect(commitCredits).toHaveBeenCalledTimes(1);
-    expect(commitCredits).toHaveBeenCalledWith({ chatId, versionId: "ver_golden_1" });
+    expect(commitCredits).toHaveBeenCalledWith({ chatId, versionId: "ver_golden_1", campaignGenerationEligible: true });
   });
 
   it("a provider fault (revoked key) charges no credits and leaves a failed generation row", async () => {
@@ -1290,6 +1393,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     expect(commitCreditsWithMarker).toHaveBeenCalledWith({
       chatId: "chat_marker_failure",
       versionId: "ver_golden_1",
+      campaignGenerationEligible: false,
     });
     expect(failVersionVerificationMock).toHaveBeenCalledWith(
       "ver_golden_1",
@@ -1299,6 +1403,35 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     // marker failure; the version is already persisted and reconcilable only
     // after the marker succeeds on a later explicit retry.
     expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports incomplete follow-up files without creating a new version", async () => {
+    const chatId = "chat_incomplete_followup";
+    const params = providerFaultParams(chatId, {});
+    finalizeAndSaveVersionMock.mockRejectedValueOnce(
+      new PartialFileOutputError(chatId, null, ["components/new.tsx: invalid_syntax"]),
+    );
+    const stream = createOwnEngineGenerationStream({
+      ...params,
+      previousFiles: [{ path: "app/page.tsx", language: "tsx", content: "export default () => <main>Saved</main>" }],
+      previousVersionId: "ver_previous",
+      pipelineStream: pipelineStreamFromSsePayload(
+        formatSSEEvent("content", { text: '```tsx file="components/new.tsx"\nexport const New = () => <div>\n```' }) +
+          formatSSEEvent("done", {}),
+      ),
+    });
+
+    const events = await collectSseEvents(stream);
+
+    expect(events).toContainEqual({
+      event: "error",
+      data: expect.objectContaining({ message: expect.stringContaining("tidigare version finns kvar") }),
+    });
+    expect(events.filter(({ event }) => event === "done")).toEqual([{
+      event: "done",
+      data: expect.objectContaining({ versionId: null, reason: "partial_file_output" }),
+    }]);
+    expect(runOwnEngineStreamPostFinalize).not.toHaveBeenCalled();
   });
 
   it("stores a provider abort with partial files as a failed recovered version, never as site.done", async () => {
@@ -1436,6 +1569,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect(commitCredits).toHaveBeenCalledWith({
         chatId,
         versionId: "ver_stale_promoted",
+        campaignGenerationEligible: false,
       });
       expect(runOwnEngineStreamPostFinalize).not.toHaveBeenCalled();
       const logged = vi
@@ -1476,7 +1610,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     const events = await collectSseEvents(
       createOwnEngineGenerationStream({
         ...params,
-        buildSpec: { ...params.buildSpec, previewPolicy: "fidelity3" },
+        buildSpec: { ...params.buildSpec, stage: "integrations" },
         pipelineStream,
       }),
     );

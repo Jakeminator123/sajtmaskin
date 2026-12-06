@@ -215,6 +215,11 @@ try {
   const tokenA = started.body.lifecycleToken;
   const ready = await waitForStatus(psA, (s) => s?.httpReady === true || s?.status === "error");
   check(`boot A reaches httpReady (${ready?.status}/${ready?.readinessState}: ${ready?.readinessError ?? ""})`, ready?.httpReady === true);
+  check(
+    `boot A status reports install metrics (${JSON.stringify(ready?.installMetrics ?? null)})`,
+    ["skip", "warm-seed", "base-seed", "cold-install"].includes(ready?.installMetrics?.installType) &&
+      typeof ready?.installMetrics?.durationMs === "number",
+  );
 
   const creates = fake.callsFor("POST", /\/machines$/);
   check("exactly one machine was created for A", creates.length === 1);
@@ -298,6 +303,13 @@ try {
   const installCheck = verify.body.results?.find((r) => r.check === "install");
   const typecheck = verify.body.results?.find((r) => r.check === "typecheck");
   check("verify install passes in the guest", verify.status === 200 && installCheck?.passed === true);
+  check(
+    `verify install reports type and measured duration (${installCheck?.installType}, ${installCheck?.durationMs} ms)`,
+    ["skip", "warm-seed", "base-seed", "workspace-reuse", "cold-install"].includes(installCheck?.installType) &&
+      typeof installCheck?.durationMs === "number" &&
+      installCheck.durationMs >= 0 &&
+      (installCheck.installType !== "workspace-reuse" || installCheck.seededFrom === "live"),
+  );
   check("verify typecheck is a tooling failure (no typescript installed)", typecheck?.passed === false && typecheck?.failureKind === "tooling");
   const guestEntries = readdirSync(machineA.agentEnv.root);
   check("verify workspace removed from the guest afterwards", guestEntries.every((name) => !name.startsWith("verify-")));

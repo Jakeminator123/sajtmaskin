@@ -43,7 +43,7 @@ FIELD_LABELS: dict[str, str] = {
     "summarySv": "Svensk katalogtext",
     "codeFidelity": "Kodtrohet",
     "defaultForCapability": "Standardval",
-    "mock": "Demoläge",
+    "demoDescription": "Utan nyckel",
     "lastVerified": "Senast verifierad",
 }
 

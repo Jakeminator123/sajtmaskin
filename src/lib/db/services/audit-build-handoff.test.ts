@@ -1,15 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
 import type { SQL } from "drizzle-orm";
+import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 vi.mock("./project-owner", () => ({ lockProjectOwner: vi.fn(async () => undefined) }));
 const state = vi.hoisted(() => ({
   projects: [] as Record<string, unknown>[],
+  chats: [] as { id: string; projectId: string }[],
   handoffs: [] as Record<string, unknown>[],
   failPrompt: false,
   tail: Promise.resolve() as Promise<unknown>,
 }));
 const tables = vi.hoisted(() => ({
   appProjects: { id: "projects.id", user_id: "projects.user_id" },
+  engineChats: { id: "chats.id", projectId: "chats.projectId", updatedAt: "chats.updatedAt" },
   promptHandoffs: { id: "handoffs.id", user_id: "handoffs.user_id" },
 }));
 const canCreateProject = vi.hoisted(() =>
@@ -28,6 +31,21 @@ vi.mock("@/lib/db/client", () => ({
           execute,
           select: () => ({
             from: (table: unknown) => ({
+              leftJoin: (_joined: unknown, join: SQL) => ({
+                where: (clause: SQL) => ({
+                  orderBy: () => ({
+                    limit: async () => {
+                      const params = new PgDialect().sqlToQuery(clause).params;
+                      const project = state.projects.find((p) => p.id === params[1] && p.user_id === params[3]);
+                      const condition = new PgDialect().sqlToQuery(join);
+                      const bound = condition.params.at(-1);
+                      const chat = !condition.sql.includes("false") && state.chats.find((c) =>
+                        c.projectId === project?.id && (bound === "projects.id" || c.id === bound));
+                      return project ? [{ id: project.id, chatId: chat ? chat.id : null }] : [];
+                    },
+                  }),
+                }),
+              }),
               where: (clause: SQL) => ({
                 limit: async () => {
                   const params = new PgDialect().sqlToQuery(clause).params;
@@ -59,7 +77,7 @@ vi.mock("@/lib/db/client", () => ({
     },
   },
 }));
-import { createAuditProjectHandoff } from "./audit-build-handoff";
+import { createAuditProjectHandoff, createGuidedProjectHandoff } from "./audit-build-handoff";
 const input = {
   attemptId: "11111111-1111-4111-8111-111111111111",
   userId: "user_1",
@@ -74,11 +92,73 @@ const input = {
 describe("atomic audit build handoff (mock transaction, never live DB)", () => {
   beforeEach(() => {
     state.projects = [];
+    state.chats = [];
     state.handoffs = [];
     state.failPrompt = false;
     state.tail = Promise.resolve();
     vi.clearAllMocks();
     canCreateProject.mockResolvedValue({ allowed: true, limit: 8, current: 0, reason: "quota" });
+  });
+  it("stores one owner-bound guided order, checks quota once and reopens the bound chat", async () => {
+    const guided = {
+      attemptId: input.attemptId,
+      userId: input.userId,
+      isPaidUser: false,
+      prompt: "Mitt bageri",
+      choices: DEFAULT_INIT_BUILD_CHOICES,
+    };
+    const [first, replay] = await Promise.all([
+      createGuidedProjectHandoff(guided),
+      createGuidedProjectHandoff(guided),
+    ]);
+    expect(first).toEqual(replay);
+    expect(first.chatId).toBeNull();
+    expect(state.handoffs).toHaveLength(1);
+    expect(state.projects).toHaveLength(1);
+    expect(state.handoffs[0]).toMatchObject({
+      source: "guided-init",
+      user_id: input.userId,
+      prompt: guided.prompt,
+      payload: { guidedChoices: guided.choices },
+    });
+    expect(canCreateProject).toHaveBeenCalledExactlyOnceWith(
+      input.userId,
+      null,
+      false,
+      expect.anything(),
+    );
+    for (const changed of [
+      { prompt: "Annan text" },
+      { choices: { ...guided.choices, pageCount: 3 } },
+    ]) {
+      await expect(createGuidedProjectHandoff({ ...guided, ...changed })).rejects.toMatchObject({
+        status: 409,
+        code: "GUIDED_ATTEMPT_CONFLICT",
+      });
+    }
+    state.chats.push(
+      { id: "foreign", projectId: "another-project" },
+      { id: "mine", projectId: first.projectId },
+    );
+    // Only a chat bound by the guided init qualifies, even if the project has another chat.
+    expect((await createGuidedProjectHandoff(guided)).chatId).toBeNull();
+    state.handoffs[0].payload = { guidedChoices: guided.choices, guidedChatId: "mine" };
+    state.handoffs[0].consumed_at = new Date();
+    canCreateProject.mockResolvedValue({ allowed: false, limit: 8, current: 8, reason: "quota" });
+    expect(await createGuidedProjectHandoff(guided)).toEqual({
+      ...first,
+      chatId: "mine",
+      consumed: true,
+    });
+    await expect(createGuidedProjectHandoff({ ...guided, userId: "other" })).rejects.toMatchObject({
+      status: 403,
+      code: "GUIDED_PROJECT_LIMIT",
+    });
+    state.projects = [];
+    await expect(createGuidedProjectHandoff(guided)).rejects.toMatchObject({
+      status: 409,
+      code: "GUIDED_PROJECT_MISSING",
+    });
   });
   it("rolls back the project if prompt persistence fails, then retries once", async () => {
     state.failPrompt = true;

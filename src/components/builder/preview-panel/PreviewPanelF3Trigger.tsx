@@ -14,11 +14,15 @@ import { runF3FinalizeAction } from "@/lib/builder/f3-finalize-action";
 import {
   f3MayReleaseOnVerdict,
   interpretProductPostcheckLogs,
+  isRetryableProductPostcheckVerdict,
   type ProductPostcheckVerdict,
 } from "@/lib/gen/verify/product-postcheck-verdict";
+import type { ChatReadinessInfo } from "@/lib/chat-readiness";
 
 export interface PreviewPanelF3TriggerProps {
   chatId: string;
+  /** The builder already polls readiness for its selected version. */
+  readiness?: Pick<ChatReadinessInfo, "versionId" | "productPostcheckVerdict"> | null;
   versionId?: string | null;
   /**
    * Called after a successful F3 trigger with `{ parentVersionId }`.
@@ -100,6 +104,7 @@ function verdictFromErrorLog(data: DiagnosticsResponse | null): ProductPostcheck
  */
 export function PreviewPanelF3Trigger({
   chatId,
+  readiness,
   versionId,
   onReady,
   onMissingEnv,
@@ -111,14 +116,16 @@ export function PreviewPanelF3Trigger({
   requiresRealBuildKeys = null,
 }: PreviewPanelF3TriggerProps) {
   const [isLoading, setIsLoading] = useState(false);
-  const [verdict, setVerdict] = useState<ProductPostcheckVerdict>("pending");
+  const [status, setStatus] = useState<{ chatId: string; versionId: string; verdict: ProductPostcheckVerdict } | null>(null);
+  const hasReadiness = readiness !== undefined;
+  const legacyVerdict = status && status.chatId === chatId && status.versionId === versionId ? status.verdict : "pending";
+  const verdict = hasReadiness
+    ? (readiness?.versionId === versionId ? readiness?.productPostcheckVerdict : null) ?? "pending"
+    : legacyVerdict;
   const productBlocked = !f3MayReleaseOnVerdict(verdict);
 
   useEffect(() => {
-    if (!chatId || !versionId) {
-      setVerdict("pending");
-      return;
-    }
+    if (hasReadiness || !chatId || !versionId) return;
     let active = true;
     let controller: AbortController | null = null;
     const loadProductStatus = async () => {
@@ -136,14 +143,14 @@ export function PreviewPanelF3Trigger({
         const data = (await response.json().catch(() => null)) as DiagnosticsResponse | null;
         if (active && controller === requestController) {
           if (!response.ok) {
-            setVerdict("indeterminate");
+            setStatus({ chatId, versionId, verdict: "indeterminate" });
           } else {
-            setVerdict(verdictFromErrorLog(data));
+            setStatus({ chatId, versionId, verdict: verdictFromErrorLog(data) });
           }
         }
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") return;
-        if (active && controller === requestController) setVerdict("indeterminate");
+        if (active && controller === requestController) setStatus({ chatId, versionId, verdict: "indeterminate" });
       } finally {
         if (controller === requestController) controller = null;
       }
@@ -156,7 +163,7 @@ export function PreviewPanelF3Trigger({
       controller?.abort();
       window.removeEventListener(VERSION_STATUS_REFRESHED_EVENT, handleVersionStatusRefreshed);
     };
-  }, [chatId, versionId]);
+  }, [chatId, versionId, hasReadiness]);
 
   const runF3Flow = useCallback(async (requestedVersionId?: string | null) => {
     const targetVersionId = requestedVersionId ?? versionId;
@@ -189,10 +196,7 @@ export function PreviewPanelF3Trigger({
       return;
     }
     if (productBlocked) {
-      const retryable =
-        verdict === "pending" ||
-        verdict === "indeterminate" ||
-        verdict === "superseded";
+      const retryable = isRetryableProductPostcheckVerdict(verdict);
       reportStatus({
         tone: "warning",
         title: retryable

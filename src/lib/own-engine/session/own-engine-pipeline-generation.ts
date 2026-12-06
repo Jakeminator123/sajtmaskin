@@ -3,7 +3,8 @@
  * Kept separate from `own-engine-build-session.ts` so unit tests can import meta/contract helpers without loading `generation-stream` → DB-backed finalize chain.
  */
 import type { BuildIntent } from "@/lib/builder/build-intent";
-import type { GenerationFinalizeInput } from "@/lib/gen/generation-input-package";
+import type { GenerationFinalizeInput, GenerationInputPackage } from "@/lib/gen/generation-input-package";
+import { getCompositionRecipeTools } from "@/lib/gen/data/shadcn-composition-recipe-tools";
 import type { CodeFile } from "@/lib/gen/parser";
 import { createGenerationPipeline, type PipelineOptions } from "@/lib/gen/engine";
 import { getAgentTools } from "@/lib/gen/agent-tools";
@@ -37,11 +38,15 @@ export type OwnEnginePipelineAndGenerationInput = {
   optimizedMessage: string;
   rawPrompt?: string;
   engineIntent: BuildIntent;
-  generationInput: GenerationFinalizeInput;
+  generationInput: GenerationFinalizeInput & Pick<Partial<GenerationInputPackage>, "uiRecipes" | "sources">;
   urlMap: Record<string, string>;
   commitCredits: () => Promise<void>;
+  onGenerationStarted?: () => void;
+  onConfirmedNoArtifact?: () => Promise<void>;
+  onCompleted?: (versionId?: string) => Promise<void>;
   previousFiles?: CodeFile[];
   previousVersionId?: string | null;
+  previousFilesRevision?: string | null;
   previousSelectedDossierEnvKeys?: string[];
   targetVersionId?: string | null;
   includeIntegrationSignals?: boolean;
@@ -61,26 +66,22 @@ export type OwnEnginePipelineAndGenerationInput = {
 export function createOwnEnginePipelineAndGenerationStream(
   input: OwnEnginePipelineAndGenerationInput,
 ): ReadableStream<Uint8Array> {
-  const tools = getAgentTools({
-    includeIntegrationSignals: input.includeIntegrationSignals !== false,
-  });
+  const tools = {
+    ...getAgentTools({ includeIntegrationSignals: input.includeIntegrationSignals !== false }),
+    ...getCompositionRecipeTools(input.generationInput, { chatId: input.chatId }),
+  };
   const generatorThinking = resolvePhaseThinking(input.resolvedTier, "generator");
-  // Server-side enforcement: if the manifest declares the generator phase
-  // does not support reasoning for this tier, force `thinking=false`
-  // even when the client requested it. This prevents the provider from
-  // silently dropping reasoning deltas, leaving the UI to display an
-  // empty "thinking" panel forever.
-  const requestedThinking = input.pipeline.thinking ?? false;
-  const effectiveThinking = requestedThinking && generatorThinking.thinking;
-  // Captured at stream end via `onAccumulatedThinking`, then handed to
-  // `finalizeAndSaveVersion` so the chain-of-thought is persisted on the
-  // assistant message row alongside the final files.
+  // A saved display preference must not lower the reasoning effort of a build.
+  const showReasoningSummary = input.pipeline.thinking === true && generatorThinking.thinking;
+  // Finalization stores the summary the user opted to see.
   const accumulatedThinkingRef: { current: string | null } = { current: null };
+  input.onGenerationStarted?.();
   const pipelineStream = createGenerationPipeline({
     prompt: input.pipeline.prompt,
     systemPrompt: input.pipeline.systemPrompt,
     model: input.pipeline.model,
-    thinking: effectiveThinking,
+    thinking: generatorThinking.thinking,
+    showReasoningSummary,
     reasoningEffort: generatorThinking.reasoningEffort,
     reasoningMode: generatorThinking.reasoningMode,
     abortSignal: input.pipeline.abortSignal,
@@ -99,13 +100,13 @@ export function createOwnEnginePipelineAndGenerationStream(
     },
   });
   return createOwnEngineGenerationStream({
+    onConfirmedNoArtifact: input.onConfirmedNoArtifact,
+    onCompleted: input.onCompleted,
     requestDeadlineEpochMs: input.requestDeadlineEpochMs,
     chatId: input.chatId,
     pipelineStream,
     abortSignal: input.pipeline.abortSignal,
-    // Reflect the *effective* thinking flag in `meta` so the builder UI
-    // can grey out the reasoning toggle when the server downgraded it.
-    meta: { ...input.meta, thinking: effectiveThinking },
+    meta: { ...input.meta, thinking: showReasoningSummary },
     engineModel: input.engineModel,
     optimizedMessage: input.optimizedMessage,
     rawPrompt: input.rawPrompt,
@@ -119,6 +120,7 @@ export function createOwnEnginePipelineAndGenerationStream(
     commitCredits: input.commitCredits,
     previousFiles: input.previousFiles,
     previousVersionId: input.previousVersionId,
+    previousFilesRevision: input.previousFilesRevision,
     previousSelectedDossierEnvKeys: input.previousSelectedDossierEnvKeys,
     lineageHash: input.generationInput.lineageHash,
     targetVersionId: input.targetVersionId,

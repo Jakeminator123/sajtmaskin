@@ -3,6 +3,7 @@
  * `chat-message-stream-post.ts`.
  */
 import type { FollowUpCapabilityDetection } from "@/lib/builder/follow-up-capability-detection";
+import { agentBuildOrderPart } from "@/lib/openclaw/agent-build-order";
 import type { orchestratePromptMessage } from "@/lib/builder/prompt-orchestration";
 import type { ChatWithMessages } from "@/lib/db/chat-repository-pg";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
@@ -43,6 +44,8 @@ export async function runPlanModeTurn(params: {
   message: string;
   optimizedMessage: string;
   followUpIntentMessage: string;
+  originalCustomerPrompt?: string;
+  customerIntent?: import("@/lib/builder/customer-intent").CustomerIntent | null;
   metaBuildIntent: string | null;
   metaScaffoldMode: ScaffoldMode;
   parsedMeta: ParsedChatRequestMeta;
@@ -64,6 +67,7 @@ export async function runPlanModeTurn(params: {
   followUpIntent: FollowUpIntentMode;
   requestAttachments: ReturnType<typeof normalizeRequestAttachments>;
   commitCreditsOnce: ReturnType<typeof createCommitCreditsOnce>;
+  onCompleted?: () => Promise<void>;
   promptStartedAt: number;
   /** Ägare för spårraderna (`plan-mode-trace.ts`). */
   sessionId: string;
@@ -102,7 +106,8 @@ export async function runPlanModeTurn(params: {
     req,
     attachSessionCookie,
   } = params;
-  await chatRepo.addMessage(engineChat.id, "user", message);
+  await chatRepo.addMessage(engineChat.id, "user", message, undefined,
+    parsedMeta.buildOrder ? [agentBuildOrderPart(parsedMeta.buildOrder)] : undefined);
 
   // Same Företagsuppgifter as codegen, so the plan cannot promise other hours.
   const businessFacts = await loadBusinessFactsForProject(engineChat.project_id);
@@ -112,6 +117,8 @@ export async function runPlanModeTurn(params: {
       mode: "plan",
       optimizedMessage,
       message: followUpIntentMessage,
+      originalCustomerPrompt: params.originalCustomerPrompt,
+      customerIntent: params.customerIntent,
       buildIntent: parsedMeta.buildIntent,
       parsedMeta,
       resolvedImageGenerations,
@@ -133,6 +140,7 @@ export async function runPlanModeTurn(params: {
       engineModelId: resolveEngineModelId(resolvedModelTier),
       businessFacts,
     }),
+    { includeRemoteUiRecipes: false },
   );
   debugLog("orchestration", "Follow-up plan orchestration prepared", {
     chatId,
@@ -194,11 +202,13 @@ export async function runPlanModeTurn(params: {
     optimizedPromptChars: optimizedMessage.length,
   });
 
+  let resultPersisted = false;
   const planPipelineStream = createPlanModePipelineStream({
     optimizedMessage,
     planSystemPrompt,
     planModel,
     plannerThinking: plannerSettings.thinking,
+    showReasoningSummary: plannerSettings.showReasoningSummary,
     plannerReasoningEffort: plannerSettings.reasoningEffort,
     plannerReasoningMode: plannerSettings.reasoningMode,
     abortSignal: req.signal,
@@ -217,7 +227,7 @@ export async function runPlanModeTurn(params: {
         modelTier: resolvedModelTier,
         buildProfileId,
         buildProfileLabel: MODEL_LABELS[resolvedModelTier],
-        thinking: plannerSettings.thinking,
+        thinking: plannerSettings.showReasoningSummary,
         promptStrategyMeta: promptOrchestration.strategyMeta,
         buildSpec: planOrchestration.buildSpec,
         resolvedScaffold: planResolvedScaffold,
@@ -226,7 +236,7 @@ export async function runPlanModeTurn(params: {
         persistAssistantSummary: async (planData, hasBlockers, context) => {
           // Varje planner-tur ska lämna EN assistentrad efter sig, plan eller inte
           // (prod chat 785c8d7a): utan den försvinner svaret vid reload.
-          await persistPlanModeAssistantAndRecordExit({
+          resultPersisted = await persistPlanModeAssistantAndRecordExit({
             chatId,
             traceOwner,
             planData,
@@ -244,7 +254,11 @@ export async function runPlanModeTurn(params: {
           planArtifact: planData,
           planMode: true,
         }),
-        commitCredits: commitCreditsOnce,
+        commitCredits: async () => {
+          await commitCreditsOnce();
+          // Receipt observation cannot invalidate a saved plan or restart billing.
+          if (resultPersisted) await params.onCompleted?.().catch(() => {});
+        },
         commitCreditsPosition: "before-done",
         normalizeQuestionToolCallIds: true,
       }),

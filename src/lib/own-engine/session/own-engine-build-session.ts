@@ -8,6 +8,7 @@ import type { BuildSpec } from "@/lib/gen/build-spec";
 import { filterRemovedCapabilitiesFromBriefSummary } from "@/lib/gen/capability-removal";
 import { describeCapabilityLabels } from "@/lib/gen/dossiers/registry";
 import type { GenerationSource } from "@/lib/gen/generation-input-package";
+import type { DynamicContextPruning } from "@/lib/gen/system-prompt";
 import type { OrchestrationBase } from "@/lib/gen/orchestrate";
 import type { GenerationStreamMeta } from "@/lib/providers/own-engine/generation-stream";
 import type { CanonicalModelId } from "@/lib/models/catalog";
@@ -96,6 +97,7 @@ export type OwnEngineGenerationStreamMetaInput = {
   variantSelection?: import("@/lib/gen/scaffold-variants").VariantSelection;
   variantTemplateId?: string | null;
   sources?: GenerationSource[];
+  dynamicContextPruning?: DynamicContextPruning;
 } & (
   | { routeVariant: "new-chat"; chatPrivacy: string; scaffoldLabel: string | null }
   | { routeVariant: "follow-up" }
@@ -116,8 +118,9 @@ export function buildOwnEngineGenerationStreamMeta(
   const readdedCapabilities = orch.readdedCapabilities ?? [];
   const mutedCapabilities = orch.mutedCapabilities ?? [];
   const mutedDossierIds = orch.mutedDossierIds ?? [];
+  const effectiveBrief = orch.effectiveBrief ?? input.metaBrief;
   const briefSummary = filterRemovedCapabilitiesFromBriefSummary(
-    extractBriefSummary(input.metaBrief),
+    extractBriefSummary(effectiveBrief),
     removedCapabilities,
   );
   const meta: GenerationStreamMeta = {
@@ -154,8 +157,10 @@ export function buildOwnEngineGenerationStreamMeta(
     systemPromptLength: input.engineSystemPromptLength,
     briefApplied: input.metaBriefApplied,
     briefSummary,
+    customerIntent: orch.customerIntent ?? null,
     selectedDossierIds,
     requestedCapabilities,
+    instructionDossierIds: orch.instructionDossierIds ?? [],
     mutedCapabilities,
     mutedDossierIds,
     mutedCapabilityLabels: describeCapabilityLabels(mutedCapabilities),
@@ -173,8 +178,11 @@ export function buildOwnEngineGenerationStreamMeta(
   if (input.sources && input.sources.length > 0) {
     meta.sources = input.sources;
   }
+  if (input.dynamicContextPruning) {
+    meta.dynamicContextPruning = input.dynamicContextPruning;
+  }
   if (input.routeVariant === "new-chat") {
-    const visibility = buildDeepBriefVisibility(input.metaBrief);
+    const visibility = buildDeepBriefVisibility(effectiveBrief);
     if (visibility.reasoning) meta.deepBriefReasoning = visibility.reasoning;
     if (visibility.blueprint) meta.deepBriefBlueprint = visibility.blueprint;
     (meta as Record<string, unknown>).chatPrivacy = input.chatPrivacy;

@@ -14,12 +14,14 @@ export type {
   ScaffoldVariantThemeTokens,
   VariantSelection,
   VariantSelectionSource,
+  VariantTemplateDecisionReceipt,
 } from "./types";
 export { buildVariantHintsForBrief, formatVariantHintsForPrompt } from "./variant-hints";
 export type { VariantHints } from "./variant-hints";
 export {
   buildVariantTemplateReferenceAttachments,
   resolveVariantTemplateInspiration,
+  resolveVariantTemplateInspirationWithDecision,
   selectVariantTemplateReference,
   VARIANT_TEMPLATE_FULL_PROJECT_CATEGORIES,
 } from "./template-inspiration";

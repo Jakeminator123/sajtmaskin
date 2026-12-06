@@ -31,7 +31,6 @@ export type ProductPostcheckVerdict = (typeof PRODUCT_POSTCHECK_VERDICTS)[number
 
 export const PRODUCT_POSTCHECK_SUMMARY_CATEGORY = "product_postcheck.summary";
 export const PRODUCT_POSTCHECK_SKIPPED_CATEGORY = "product_postcheck.skipped";
-export const PRODUCT_POSTCHECK_VERDICT_META_KEY = "verdict";
 
 const F3_RELEASE_VERDICTS: ReadonlySet<ProductPostcheckVerdict> = new Set([
   "passed",
@@ -404,6 +403,8 @@ export function productPostcheckResultFromVerdict(params: {
 
 /** Readable live-review log line. Skip reasons must not claim screenshots were taken. */
 function formatLiveReviewLogMessage(result: ProductPostcheckResult): string | null {
+  const pilot = result.liveReview?.pilot;
+  if (pilot) return `Live review ${pilot.route}: funktion ${pilot.functionStatus}, design ${pilot.designStatus}.`;
   if (result.liveReview?.status === "completed") {
     return `Live review: ${result.liveReview.decision.verdict}.`;
   }
@@ -529,6 +530,9 @@ export function buildProductPostcheckLogItems(
         message: "F2 Product Postcheck skipped.",
         meta: {
           ...attestationMeta,
+          ...(result.heroMediaCheck ? { heroMediaCheck: result.heroMediaCheck } : {}),
+          ...(result.customerRender ? { customerRender: result.customerRender } : {}),
+          ...(result.liveReview?.pilot ? { liveReview: result.liveReview } : {}),
           skippedReason,
           durationMs: result.durationMs ?? null,
           checkedUrl: result.checkedUrl ?? null,
@@ -558,6 +562,8 @@ export function buildProductPostcheckLogItems(
         : "F2 Product Postcheck passed.",
     meta: {
       ...attestationMeta,
+      ...(result.heroMediaCheck ? { heroMediaCheck: result.heroMediaCheck } : {}),
+      ...(result.customerRender ? { customerRender: result.customerRender } : {}),
       warningCount: warnings.length,
       // Routens rapporterade antal vs vad som faktiskt persisteras här. En
       // diff mellan talen pekar direkt på var fynd försvann (9-vs-7-klassen).

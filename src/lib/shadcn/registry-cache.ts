@@ -4,11 +4,11 @@ import { registryCache } from "@/lib/db/schema";
 import type { RegistryIndex } from "@/lib/shadcn/registry-service";
 import {
   getRegistryBaseUrl,
-  LEGACY_STYLE_DEFAULT,
   resolveRegistryStyle,
 } from "@/lib/shadcn/registry-url";
 
-export type RegistrySource = "official" | "legacy";
+/** Only the official registry is cached; the column stays for the table key. */
+export type RegistrySource = "official";
 
 export type RegistryCacheScope = {
   baseUrl: string;
@@ -38,12 +38,7 @@ function normalizeBaseUrl(value: string): string {
 
 function normalizeScope(scope: RegistryCacheScope): Required<RegistryCacheScope> {
   const baseUrl = normalizeBaseUrl(scope.baseUrl || getRegistryBaseUrl());
-  const source = scope.source || "official";
-  const style =
-    source === "legacy"
-      ? (scope.style?.trim() || LEGACY_STYLE_DEFAULT)
-      : resolveRegistryStyle(scope.style, baseUrl);
-  return { baseUrl, style, source };
+  return { baseUrl, style: resolveRegistryStyle(scope.style, baseUrl), source: "official" };
 }
 
 function buildRegistryIndexUrl(scope: Required<RegistryCacheScope>): string {
@@ -148,10 +143,8 @@ export async function refreshRegistryCache(
 
 export async function getRegistryIndexWithCache(
   scope: RegistryCacheScope,
-  options: { force?: boolean } = {},
 ): Promise<RegistryCacheResult> {
   const normalized = normalizeScope(scope);
-  const force = Boolean(options.force);
 
   if (!dbConfigured) {
     const index = await fetchRegistryIndexRemote(normalized);
@@ -165,7 +158,7 @@ export async function getRegistryIndexWithCache(
   }
 
   const cached = await getRegistryCache(normalized);
-  if (!cached || force) {
+  if (!cached) {
     return refreshRegistryCache(normalized);
   }
 
@@ -180,10 +173,5 @@ export async function getRegistryIndexWithCache(
 
 export function getDefaultRegistryScopes(): Required<RegistryCacheScope>[] {
   const baseUrl = normalizeBaseUrl(getRegistryBaseUrl());
-  const official = normalizeScope({ baseUrl, source: "official" });
-  if (!baseUrl.includes("ui.shadcn.com")) {
-    return [official];
-  }
-  const legacy = normalizeScope({ baseUrl, source: "legacy" });
-  return [official, legacy];
+  return [normalizeScope({ baseUrl, source: "official" })];
 }

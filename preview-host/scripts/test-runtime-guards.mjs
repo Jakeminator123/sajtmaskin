@@ -1124,6 +1124,13 @@ writeFileSync(hangScript, "setTimeout(() => {}, 60000)\n");
       /regenerated: includes radix-ui/.test(outcome?.regeneratedLockfile?.content ?? ""),
     );
     check("repro(b): stale marker cleared flag set", outcome?.staleCleared === true);
+    check(
+      "repro(b): install outcome carries installType=cold-install and a measured duration",
+      outcome?.installType === "cold-install" &&
+        typeof outcome?.durationMs === "number" &&
+        outcome.durationMs >= 0 &&
+        outcome.seededFrom === null,
+    );
   }
 }
 

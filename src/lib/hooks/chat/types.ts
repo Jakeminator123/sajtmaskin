@@ -2,12 +2,13 @@
  * Chat hook types — shared by both the own engine and v0 fallback.
  */
 import type { ChatMessage } from "@/lib/builder/types";
+import type { UserVersionSelection } from "./build-request";
 import type { BuildIntent, BuildMethod } from "@/lib/builder/build-intent";
-import type { PaletteState } from "@/lib/builder/palette";
 import type { PromptSourceMeta } from "@/lib/builder/prompt-builder";
 import type { ScaffoldMode } from "@/lib/gen/scaffolds";
 import type { OpenClawPreparedPromptSource } from "@/lib/openclaw/prepared-prompt";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
+import type { ChatGenerationSettings } from "@/lib/builder/chat-generation-settings";
 import type { DesignTheme, ThemeColors } from "@/lib/builder/theme-presets";
 import type { MutableRefObject } from "react";
 
@@ -23,6 +24,9 @@ export type ChatAttachment = {
 };
 
 export type MessageOptions = {
+  buildOrder?: import("@/lib/openclaw/agent-build-order").AgentBuildOrder;
+  agentActionId?: string;
+  agentCustomerTurnId?: string;
   attachments?: ChatAttachment[];
   attachmentPrompt?: string;
   planMode?: boolean;
@@ -47,6 +51,12 @@ export type MessageOptions = {
   scaffoldIdOverride?: string | null;
   /** Override the follow-up base version instead of using current builder selection. */
   engineBaseVersionIdOverride?: string | null;
+  /** Explicit request to reapply the hero order stored for this exact base. */
+  heroCorrectionFilesRevision?: string;
+  /** Exact failed revision for an agent repair of its last result. */
+  postBuildRepairFilesRevision?: string;
+  postBuildRepairExecution?: import("@/lib/openclaw/post-build-repair").PostBuildRepairExecution;
+  heroCorrectionSource?: import("@/lib/builder/init-build-choices").HeroVersionRef;
   /**
    * F3 wiring: set on the auto-start that follows a successful
    * `/finalize-design` call. Forwarded as `meta.lifecycleStage` so the
@@ -58,6 +68,14 @@ export type MessageOptions = {
    * as `meta.parentVersionId` and persisted on the new engine version.
    */
   parentVersionIdOverride?: string | null;
+  /**
+   * Called once when the server has accepted this turn and the build stream is
+   * about to be read: from here the prompt lives in the thread. The send's
+   * promise resolves only when the whole build has finished, so a caller that
+   * holds a draft (the composer) uses this to release it right away. Never
+   * called for a refusal the server did not write down (`turnRecorded: false`).
+   */
+  onTurnAccepted?: () => void;
 };
 
 export type CreateChatLock = {
@@ -120,6 +138,14 @@ export type AutoFixPayload = {
   chatId: string;
   versionId: string;
   reasons: string[];
+  /** A customer's original order when the agent's first action is a repair. */
+  buildOrder?: import("@/lib/openclaw/agent-build-order").AgentBuildOrder;
+  postBuildRepair?: import("@/lib/openclaw/post-build-repair").PostBuildRepairEvidence & {
+    execution: import("@/lib/openclaw/post-build-repair").PostBuildRepairExecution;
+  };
+  /** Recheck a repair grant after async diagnostics and just before send. */
+  canDispatch?: () => boolean;
+  onComplete?: (outcome: SendMessageOutcome | null) => void;
   /** Structured repair context from quality gate / post-checks. */
   repair?: RepairContext;
   /**
@@ -244,11 +270,6 @@ export type IntegrationSseSignal = {
   sourceEvent?: string | null;
 };
 
-export type DesignTokenSummary = {
-  source: string;
-  tokens: Array<{ name: string; value: string }>;
-};
-
 export type PreviewBuildErrorPayload = {
   stage: string;
   message: string;
@@ -271,8 +292,11 @@ export type SetMessages = (next: ChatMessage[] | ((prev: ChatMessage[]) => ChatM
 
 export type ChatMessagingParams = {
   chatId: string | null;
+  builderUi?: import("@/lib/builder/studio-ui").BuilderUi;
   /** When set, follow-up stream sends `meta.engineBaseVersionId` so the server merges from that version. */
   activeVersionId?: string | null;
+  /** Only the UI's explicit version picker writes this; automatic sync does not. */
+  userVersionSelection?: UserVersionSelection;
   /**
    * 5-2 stale-base gate: the version the client currently believes is newest
    * for this chat (`derived.latestVersionId`). useSendMessage forwards it as
@@ -282,14 +306,20 @@ export type ChatMessagingParams = {
    */
   latestKnownVersionId?: string | null;
   setChatId: (id: string | null) => void;
+  onChatCreated?: (chatId: string, settings: ChatGenerationSettings) => void;
   chatIdParam: string | null;
   router: RouterLike;
   appProjectId?: string | null;
   /** Maps to API `projectId` / legacy `v0ProjectId` in responses. */
   linkedProjectId?: string | null;
   selectedModelTier: ModelTier;
+  isModelTierReady?: () => boolean;
   enableImageGenerations: boolean;
   enableImageMaterialization?: boolean;
+  /** Raw customer preference, before asynchronous server feature flags. */
+  blobMediaPreference?: boolean;
+  imageGenerationPreference?: boolean;
+  scaffoldSelectionChangedRef?: MutableRefObject<boolean>;
   enableThinking: boolean;
   chatPrivacy?: "private" | "unlisted";
   /** Internal Sajtmaskin theme preset used to derive theme colors. */
@@ -307,9 +337,8 @@ export type ChatMessagingParams = {
   scaffoldMode?: ScaffoldMode;
   scaffoldId?: string | null;
   themeColors?: ThemeColors | null;
-  paletteState?: PaletteState | null;
   pendingBriefRef?: MutableRefObject<Record<string, unknown> | null>;
-  /** Server-owned handoff; forwarded as `meta.promptHandoffId` for audit and kostnadsfri. */
+  /** Server-owned handoff; forwarded as `meta.promptHandoffId` for audit, kostnadsfri and guided orders. */
   promptHandoffId?: string | null;
   /** True only when GET /api/prompts returned payloadKind=audit. */
   isAuditHandoff?: boolean;
@@ -398,6 +427,7 @@ export type SendMessageRejectionReason =
   | "auth_required"
   | "create_chat_failed"
   | "stale_base_version"
+  | "hero_correction_unavailable"
   | "generation_in_progress"
   | "generation_lock_unavailable"
   | "tier3_env_not_ready"
@@ -428,7 +458,7 @@ export type SendMessageRejectionReason =
  * reported by the chat/version status UI, not here.
  */
 export type SendMessageOutcome =
-  | { status: "started"; via: "stream" | "new_chat" }
+  | { status: "started"; via: "stream" | "new_chat"; versionId?: string }
   | { status: "settled"; as: "f3_deterministic_release" }
   | {
       status: "rejected";

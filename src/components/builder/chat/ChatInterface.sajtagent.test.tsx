@@ -3,11 +3,17 @@
  * byggordrar till byggmotorn (`composer-route.ts`). Samma mock-harness som
  * ChatInterface.draft-retention.test.tsx.
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { act } from "react";
+import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useSendMessage } from "@/lib/hooks/chat/useSendMessage";
+import { DEFAULT_MODEL_TIER } from "@/lib/builder/defaults";
+import type { ChatMessage } from "@/lib/builder/types";
+import { usePersistedChatMessages } from "@/lib/hooks/usePersistedChatMessages";
 import type { MessageOptions } from "@/lib/hooks/chat/types";
+import type { UploadedFile } from "@/components/media/file-upload-zone";
 import type { SajtagentContextValue } from "./sajtagent/SajtagentProvider";
+import { toast } from "sonner";
 
 vi.mock("sonner", () => ({
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn() }),
@@ -15,30 +21,82 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/components/forms/voice-recorder", () => ({ VoiceRecorder: () => null }));
 
+const uploadZone = vi.hoisted(() => ({
+  snapshot: undefined as { files: UploadedFile[]; onFilesChange: (files: UploadedFile[]) => void } | undefined,
+}));
 vi.mock("@/components/media/file-upload-zone", async (original) => ({
   ...await original<typeof import("@/components/media/file-upload-zone")>(),
-  FileUploadZone: () => null,
+  FileUploadZone: ({ files, onFilesChange }: NonNullable<typeof uploadZone.snapshot>) => {
+    uploadZone.snapshot = { files, onFilesChange };
+    return null;
+  },
 }));
 
 vi.mock("@/components/media/media-drawer", () => ({ MediaDrawer: () => null }));
-vi.mock("@/components/media/text-uploader", () => ({ TextUploader: () => null }));
+const textUploader = vi.hoisted(() => ({
+  ready: undefined as undefined | ((content: string, filename: string) => void | Promise<void>),
+}));
+vi.mock("@/components/media/text-uploader", () => ({
+  TextUploader: ({ onContentReady }: { onContentReady: NonNullable<typeof textUploader.ready> }) => {
+    textUploader.ready = onContentReady;
+    return null;
+  },
+}));
 vi.mock("@/components/openclaw/OpenClawPowersControl", () => ({
   OpenClawPowersControl: () => null,
 }));
 
 const sajtagent = vi.hoisted(() => ({ value: null as SajtagentContextValue | null }));
+// Alinas scen frågar `/api/alina/config` vid montering; testerna här räknar
+// sina egna fetch-anrop och gäller inte scenen (`SajtagentAvatar.test.tsx`).
+vi.mock("@/lib/avatar/use-alina-config", () => ({ useAlinaAvatarEnabled: () => false }));
 vi.mock("./sajtagent/SajtagentProvider", () => ({
   useSajtagent: () => sajtagent.value,
 }));
 
 import { ChatInterface } from "./ChatInterface";
+import { BUILDER_VIDEO_DRAFT_EVENT, prepareGeneratedVideoInBuilder, type BuilderVideoDraft } from "@/lib/media/video-builder-action";
+import { useComposerMode } from "@/lib/builder/use-composer-mode";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
+import { INSPECT_CAPTURE_EVENT } from "@/lib/builder/inspect-events";
+import { toAIElementsFormat } from "@/lib/builder/message-adapter";
+import { getLatestPendingReply } from "./tooling/pending-replies";
 import {
   hasMissionAwaitingResult,
   markMissionAwaitingResult,
   resetAgentMissionLedgerForTests,
 } from "@/lib/openclaw/agent-action-consent";
-import type { OpenClawSendOptions } from "@/components/openclaw/useOpenClawChat";
+import { useOpenClawChat, type OpenClawSendOptions } from "@/components/openclaw/useOpenClawChat";
+
+function ComposerUnderTest(props: ComponentProps<typeof ChatInterface>) {
+  const { composerMode, handleComposerModeChange } = useComposerMode(props.chatId);
+  // Lägesväljaren bor i komposern intill Skicka; skalet äger bara läget.
+  return <ChatInterface {...props} composerMode={composerMode} onComposerModeChange={handleComposerModeChange} />;
+}
+
+function BuildReceiptComposer({ chatId, projectId }: { chatId: string; projectId: string }) {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const serverMessages: ChatMessage[] = chatId === "chat_1" ? [{
+    id: "awaiting-builder", role: "assistant", content: "Vill du fortsätta?",
+    uiParts: [{ type: "tool:awaiting-input", state: "input-available", output: { question: "Vill du fortsätta?" } }],
+  }] : [];
+  usePersistedChatMessages({
+    chatId, chatIdParam: chatId, appProjectId: projectId, messages, setMessages, serverMessages, serverMessagesChatId: chatId,
+    cancelActiveGeneration: () => {}, isCreatingChat: false, isAnyStreaming: messages.some((message) => message.isStreaming),
+  });
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const lastSentSystemPromptRef = useRef<string | null>(null);
+  const { sendMessage } = useSendMessage({
+    chatId, appProjectId: projectId, setChatId: () => {}, chatIdParam: null, router: { replace: () => {} },
+    selectedModelTier: DEFAULT_MODEL_TIER, enableImageGenerations: false, enableThinking: false,
+    mutateVersions: () => {}, setCurrentPreviewUrl: () => {}, setMessages, resetBeforeCreateChat: () => {},
+  }, {
+    createNewChat: async () => false, streamAbortRef, lastSentSystemPromptRef,
+    startStreamSafetyTimer: () => {}, touchStreamSafetyTimer: () => {}, clearStreamSafetyTimer: () => {},
+  });
+  return <ComposerUnderTest chatId={chatId} onSendMessage={sendMessage}
+    builderAwaitingReply={Boolean(getLatestPendingReply(messages.map(toAIElementsFormat)))} />;
+}
 
 function makeAgent(overrides: Partial<SajtagentContextValue> = {}): SajtagentContextValue {
   return {
@@ -56,6 +114,8 @@ function makeAgent(overrides: Partial<SajtagentContextValue> = {}): SajtagentCon
 
 afterEach(() => {
   sajtagent.value = null;
+  uploadZone.snapshot = undefined;
+  textUploader.ready = undefined;
   resetAgentMissionLedgerForTests();
   useOpenClawStore.setState({
     messages: [],
@@ -88,7 +148,7 @@ it("keeps a selected source outside route intent and sends its exact media URL t
       media: { id: 42, url: "https://blob.example/media/photo.png", filename: "photo.png", contentType: "image/png" },
     }));
   vi.stubGlobal("fetch", fetchMock);
-  render(<ChatInterface chatId="chat_1" mediaEnabled onSendMessage={build} />);
+  render(<ComposerUnderTest chatId="chat_1" mediaEnabled onSendMessage={build} />);
   const request = "Kan du gå till www.minbil.se och hämta bild X och textstycke Y?";
   await typeAndSend(request);
   expect(screen.getByTestId("composer-route-hint").textContent).toContain("Läser en webbsida");
@@ -115,6 +175,161 @@ it("keeps a selected source outside route intent and sends its exact media URL t
   expect(sajtagent.value.send).not.toHaveBeenCalled();
 });
 
+it("behåller ett uttryckligt valt läsuppdrag medan byggmotorn väntar på företagssvar", async () => {
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  const agent = makeAgent();
+  sajtagent.value = agent;
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    url: "https://example.org/source", title: "Vald sida", passages: ["Företagets beskrivning."], images: [],
+  })));
+  render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply />);
+  await typeAndSend("Läs https://example.org/source");
+  await screen.findByText("Vald sida");
+  fireEvent.change(screen.getByLabelText("Textstycke"), { target: { value: "Företagets beskrivning." } });
+  fireEvent.click(screen.getByRole("button", { name: "Använd i utkastet" }));
+  await screen.findByText("Vald källa https://example.org/source");
+  await typeAndSend("Solrosen AB");
+  expect(build).not.toHaveBeenCalled();
+  expect(agent.send).toHaveBeenCalledExactlyOnceWith("Solrosen AB", expect.objectContaining({
+    allowBuild: false, readTask: { source: expect.objectContaining({ url: "https://example.org/source" }) },
+  }));
+});
+
+it("orders an exact BIGINT start image and prepares the saved MP4 through the ordinary composer", async () => {
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  sajtagent.value = makeAgent();
+  const startId = "9007199254740993";
+  const start = {
+    id: startId, projectId: "project_1", fileType: "image", mimeType: "image/png",
+    url: "https://files.public.blob.vercel-storage.com/owner/start.png", filename: "start.png",
+  };
+  const output = {
+    id: "9223372036854775807", filename: "skogen.mp4", mimeType: "video/mp4",
+    url: "https://files.public.blob.vercel-storage.com/owner/skogen.mp4",
+  };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ success: true, projectId: "project_1", items: [start] }))
+    .mockResolvedValueOnce(Response.json({
+      enabled: true, quote: { model: "gen4_turbo", durationSeconds: 5, credits: 18 }, jobs: [],
+    }))
+    .mockResolvedValueOnce(Response.json({
+      job: { id: "job-1", projectId: "project_1", status: "succeeded", credits: 18, media: output },
+    }));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled onSendMessage={build} />);
+  act(() => uploadZone.snapshot?.onFilesChange([{ ...start, status: "success", size: 0, isPublicUrl: true }]));
+  await typeAndSend("Kan du skapa en video: panorera över skogen och lägg in den i heron?");
+  const purchase = await screen.findByRole("button", { name: "Beställ video för 18 krediter" });
+  expect(screen.getByLabelText<HTMLSelectElement>("Startbild från mediebanken").value).toBe(startId);
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    "/api/media/upload?projectId=project_1&chatId=chat_1",
+    "/api/media/video-generations?projectId=project_1",
+  ]);
+  expect(build).not.toHaveBeenCalled();
+  expect(sajtagent.value.send).not.toHaveBeenCalled();
+
+  fireEvent.click(purchase);
+  expect((await screen.findByRole("link", { name: "Öppna skogen.mp4" })).getAttribute("href")).toBe(output.url);
+  expect(fetchMock.mock.lastCall?.[0]).toBe("/api/media/video-generations");
+  expect(JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body))).toMatchObject({ sourceMediaId: startId });
+  fireEvent.click(screen.getByRole("button", { name: "Öppna i byggaren" }));
+  expect(uploadZone.snapshot?.files).toContainEqual(expect.objectContaining({ id: `media-${output.id}`, url: output.url }));
+  expect(build).not.toHaveBeenCalled();
+});
+
+it("keeps the exact saved MP4 in a free draft until the user uses the ordinary builder send", async () => {
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  const url = "https://files.public.blob.vercel-storage.com/owner/video.mp4";
+  const prompt = "Lägg in den färdiga bifogade MP4-videon på sajten.";
+  const view = render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled onSendMessage={build} />);
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" });
+  fireEvent.change(input, { target: { value: "Behåll rubriken." } });
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent<BuilderVideoDraft>(BUILDER_VIDEO_DRAFT_EVENT, {
+      cancelable: true,
+      detail: { chatId: "chat_1", projectId: "project_1", prompt, media: { id: "9007199254740993", url, filename: "video.mp4", mimeType: "video/mp4" } },
+    }));
+  });
+  view.rerender(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled avatarElsewhere onSendMessage={build} />);
+  expect(input.value).toBe(`Behåll rubriken.\n\n${prompt}`);
+  expect(uploadZone.snapshot?.files).toEqual([expect.objectContaining({ id: "media-9007199254740993", url })]);
+  expect(build).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  await typeAndSend(input.value);
+  expect(build).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(prompt),
+    expect.objectContaining({ attachments: [expect.objectContaining({ url, mimeType: "video/mp4" })] }));
+});
+
+it.each(["chat_2", "chat_1"])("keeps a prepared video out of another project's build with chat %s", async (nextChatId) => {
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  const textarea = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" });
+  const displayedBeforePassiveEffects: string[] = [];
+  function ScopedComposer({ chatId, projectId }: { chatId: string; projectId: string }) {
+    useLayoutEffect(() => {
+      displayedBeforePassiveEffects.push(textarea().value);
+    }, [chatId, projectId]);
+    return <ComposerUnderTest chatId={chatId} projectId={projectId} mediaEnabled onSendMessage={build} />;
+  }
+  const view = render(<ScopedComposer chatId="chat_1" projectId="project_1" />);
+  const draft: BuilderVideoDraft = {
+    chatId: "chat_1",
+    projectId: "project_1",
+    prompt: "Lägg in endast A:s video.",
+    media: { id: "42", url: "https://files.public.blob.vercel-storage.com/owner/a.mp4", filename: "a.mp4", mimeType: "video/mp4" },
+  };
+  const submitPreparedVideo = () => act(() => {
+    window.dispatchEvent(new CustomEvent<BuilderVideoDraft>(BUILDER_VIDEO_DRAFT_EVENT, { cancelable: true, detail: draft }));
+  });
+  submitPreparedVideo();
+  expect(textarea().value).toBe(draft.prompt);
+  fireEvent.change(textarea(), { target: { value: "Omskriven instruktion om A:s film." } });
+  const oldUploadZone = uploadZone.snapshot;
+  expect(oldUploadZone?.files.map((file) => file.url)).toEqual([draft.media.url]);
+
+  view.rerender(<ScopedComposer chatId={nextChatId} projectId="project_2" />);
+  expect(displayedBeforePassiveEffects.at(-1)).toBe("");
+  submitPreparedVideo(); // A's late handoff event cannot refill the new scope.
+  act(() => oldUploadZone?.onFilesChange(oldUploadZone.files)); // A's upload completion republishes its entire original list.
+  expect(textarea().value).toBe("");
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  await typeAndSend("Ändra rubriken för B.");
+  expect(build).toHaveBeenCalledExactlyOnceWith("Ändra rubriken för B.", expect.objectContaining({
+    attachments: undefined,
+    attachmentPrompt: "",
+  }));
+
+  view.rerender(<ScopedComposer chatId="chat_1" projectId="project_1" />);
+  act(() => oldUploadZone?.onFilesChange(oldUploadZone.files));
+  expect(textarea().value).toBe("");
+  expect(uploadZone.snapshot?.files).toEqual([]);
+});
+
+it("drops a late job response after the same composer switches site", async () => {
+  const target = { chatId: "chat_1", projectId: "project_1" };
+  const job = {
+    id: "job-a", projectId: target.projectId, status: "succeeded" as const, credits: 18,
+    media: { id: "42", url: "https://files.public.blob.vercel-storage.com/owner/a.mp4", filename: "a.mp4", mimeType: "video/mp4" },
+  };
+  const handoff = prepareGeneratedVideoInBuilder(job, target, new AbortController().signal, { allowHandoff: true });
+  if (handoff.kind !== "handoff") throw new Error("Fristående videohandoff saknas");
+  handoff.prepare();
+  let finish!: (response: Response) => void;
+  const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }));
+  vi.stubGlobal("fetch", fetchMock);
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  const view = render(<ComposerUnderTest {...target} mediaEnabled onSendMessage={build} />);
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+    "/api/media/video-generations/job-a?projectId=project_1",
+    { signal: expect.any(AbortSignal) },
+  );
+  view.rerender(<ComposerUnderTest chatId="chat_2" projectId="project_2" mediaEnabled onSendMessage={build} />);
+  await act(async () => finish(Response.json({ job })));
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" }).value).toBe("");
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  await typeAndSend("Ändra B.");
+  expect(build).toHaveBeenCalledExactlyOnceWith("Ändra B.", expect.objectContaining({ attachments: undefined }));
+});
+
 async function typeAndSend(text: string) {
   const textarea = screen.getByRole("textbox", { name: "Skriv en uppdatering" });
   await act(async () => {
@@ -125,7 +340,328 @@ async function typeAndSend(text: string) {
   });
 }
 
-describe("ChatInterface — Sajtagenten i samma input", () => {
+const SCREENSHOT_QUESTION = "Granska designen på sajten. Utgå från skärmbilderna för dator och mobil. " +
+  "Vad ser du i sidans topp på respektive bild? Beskriv rubriken, färgerna och vad som syns i bildytan. " +
+  "Nämn ett konkret problem om du ser något, och säg om något underlag saknas.";
+
+describe("ChatInterface — Alina i samma input", () => {
+  it("svarar före en första sajt utan att skapa ett bygge", async () => {
+    useOpenClawStore.setState({ scopeKey: "/builder::builder" });
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const create = vi.fn();
+    render(<ComposerUnderTest chatId={null} welcomeConversation onCreateChat={create} />);
+    const input = screen.getByRole("textbox", { name: "Beskriv vad du vill bygga" });
+    fireEvent.change(input, { target: { value: "Hur är läget?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Skicka" }));
+    await waitFor(() => expect(agent.send).toHaveBeenCalledWith("Hur är läget?", expect.objectContaining({
+      allowBuild: false, allowArming: false, restrictBuild: true,
+    })));
+    act(() => useOpenClawStore.setState({ messages: [
+      { id: "question", role: "user", content: "Hur kan jag planera min sajt?", timestamp: 1 },
+      { id: "answer", role: "assistant", content: "Vilken stad gäller det?", timestamp: 2, delivery: "complete" },
+    ] }));
+    fireEvent.change(input, { target: { value: "Stockholm" } });
+    fireEvent.click(screen.getByRole("button", { name: "Skicka" }));
+    await waitFor(() => expect(agent.send).toHaveBeenCalledWith("Stockholm", expect.objectContaining({ restrictBuild: true })));
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("kombinerar Bygg den med både samtalets projektidé och den bifogade Figma-referensen", async () => {
+    const design = "https://www.figma.com/design/ref/Kafe?node-id=1-2";
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => Response.json({ imageUrl: "https://assets.example.test/kafe.png", fileName: "Design" })));
+    useOpenClawStore.setState({ scopeKey: "/builder::builder", messages: [
+      { id: "q", role: "user", content: "Jag vill ha en kafésajt för Stockholm.", timestamp: 1 },
+      { id: "a", role: "assistant", content: "Förstasidan kan visa dagens meny.", timestamp: 2, delivery: "complete" },
+    ] });
+    sajtagent.value = makeAgent();
+    const create = vi.fn().mockResolvedValue(true);
+    render(<ComposerUnderTest chatId={null} welcomeConversation isFigmaInputOpen onCreateChat={create} />);
+    fireEvent.change(screen.getByPlaceholderText("Figma-länk (delningslänk)"), { target: { value: design } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Beskriv vad du vill bygga" }), { target: { value: "Bygg den" } });
+    fireEvent.click(screen.getByRole("button", { name: "Skicka" }));
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    const [prompt, options] = create.mock.calls[0];
+    expect(prompt).toContain("kafésajt för Stockholm");
+    expect(prompt).toContain("dagens meny");
+    expect(prompt).toContain(design);
+    expect(options.attachments).toEqual([expect.objectContaining({ purpose: "figma-reference" })]);
+  });
+
+  it("tar frågor och köar den uttryckliga ordern från samma fält medan bygget pågår", async () => {
+    sajtagent.value = makeAgent();
+    const queue = vi.fn(() => true);
+    const build = vi.fn();
+    render(<ComposerUnderTest chatId="chat_1" welcomeConversation isBusy queueUserBuild={queue} onSendMessage={build} />);
+    await typeAndSend("Hur är läget?");
+    expect(sajtagent.value.send).toHaveBeenCalledWith("Hur är läget?", expect.objectContaining({ allowBuild: false }));
+    await typeAndSend("Kan du lägga till en sektion för kundomdömen?");
+    expect(queue).toHaveBeenCalledExactlyOnceWith("chat_1", "Kan du lägga till en sektion för kundomdömen?", expect.any(Object));
+    expect(build).not.toHaveBeenCalled();
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" }).value).toBe("");
+  });
+
+  it("låser upp chatten vid första chatt-ID och bevarar nästa utkast när det ursprungliga bygget avslutas", async () => {
+    const pending = Promise.withResolvers<boolean>();
+    const create = vi.fn(() => pending.promise);
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const view = render(<ComposerUnderTest chatId={null} welcomeConversation onCreateChat={create} />);
+    const welcome = screen.getByRole("textbox", { name: "Beskriv vad du vill bygga" });
+    fireEvent.change(welcome, { target: { value: "Bygg en kaffesajt" } });
+    fireEvent.click(screen.getByRole("button", { name: "Skicka" }));
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    view.rerender(<ComposerUnderTest chatId="chat_1" welcomeConversation isBusy onCreateChat={create} />);
+    await typeAndSend("Hur går det?");
+    expect(agent.send).toHaveBeenCalledWith("Hur går det?", expect.objectContaining({ allowBuild: false }));
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" });
+    fireEvent.change(field, { target: { value: "Mitt nya utkast" } });
+    await act(async () => pending.resolve(true));
+    expect(field.value).toBe("Mitt nya utkast");
+  });
+
+  it("visar vilken godkänd ändring som byggs och ber om en punkt när det finns flera", async () => {
+    const target = { chatId: "chat_1", versionId: "v1" };
+    window.__SITEMASKIN_CONTEXT = { page: "builder", chatId: target.chatId, activeVersionId: target.versionId } as typeof window.__SITEMASKIN_CONTEXT;
+    const advice = { id: "advice", role: "assistant", timestamp: 1, delivery: "complete", builderTarget: target } as const;
+    useOpenClawStore.setState({ messages: [{ ...advice, content: "1. Byt rubriken.\n2. Flytta menyn." }] });
+    sajtagent.value = makeAgent();
+    const build = vi.fn().mockResolvedValue({ status: "settled" });
+    render(<ComposerUnderTest chatId="chat_1" welcomeConversation onSendMessage={build} />);
+    await typeAndSend("Gör det");
+    expect(await screen.findByText(/Vilken ändring menar du/)).toBeTruthy();
+    expect(build).not.toHaveBeenCalled();
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" });
+    fireEvent.change(field, { target: { value: "Gör punkt 2" } });
+    expect(screen.getByText("Ändring – skapar en ny version")).toBeTruthy();
+    await typeAndSend("Gör punkt 2");
+    expect(build).toHaveBeenCalledExactlyOnceWith("Flytta menyn.", expect.any(Object));
+    expect(sajtagent.value.send).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["Auto", SCREENSHOT_QUESTION],
+    ["Fråga", SCREENSHOT_QUESTION],
+    ["Auto", "Granska designen på sajten. Saknas kontrast i mobilvyn?"],
+    ["Auto", "Granska designen på sajten. Beskriv rubriken och skriv inte om den."],
+    ["Auto", "Granska designen på sajten. Kan du se vad som står på knappen?"],
+    ["Auto", "Granska designen på sajten. Ändra inte färgerna men skriv vad du ser på bilden."],
+    ["Auto", "Granska designen på sajten. Ändra inte färgerna men skriv en kort analys av designen."],
+    ["Auto", "Granska designen på sajten. Ändra inte färgerna men korta absolut inte rubriken."],
+    ["Auto", "Granska designen på sajten. Använd skärmbilderna som underlag för din bedömning."],
+    ["Auto", "Granska designen på sajten. Skriv om dina observationer kring sidans rubriker."],
+    ["Auto", "Granska designen på sajten. Skriv inte om sidans rubriker."],
+    ["Auto", "Granska designen på sajten. Gör en lista över de tre största problemen."],
+    ["Auto", "Granska designen på sajten. Gör den sammanfattningen."],
+    ["Auto", "Granska designen på sajten. Sätt ingen ny rubrik."],
+    ["Auto", "Granska designen på sajten. Sätt inga nya rubriker."],
+    ["Auto", "Granska designen på sajten. Sätt ingen bild till höger."],
+    ["Auto", "Granska designen på sajten. Ta inte bort bilden som inte laddas."],
+  ])("skickar bildfrågan till läsvägen i %s: %s", async (mode, text) => {
+    const context = { page: "builder", chatId: "chat_1", activeVersionId: "v1" };
+    window.__SITEMASKIN_CONTEXT = context as typeof window.__SITEMASKIN_CONTEXT;
+    useOpenClawStore.setState({ editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"] });
+    const answer = "Datorvyn har text och en bild bredvid varandra, mobilvyn staplar dem.";
+    const delta = JSON.stringify({ choices: [{ delta: { content: answer } }] });
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(
+      `data: ${delta}\n\ndata: [DONE]\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useOpenClawChat());
+    sajtagent.value = makeAgent({ send: result.current.send });
+    const build = vi.fn();
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
+    if (mode === "Fråga") fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
+
+    await typeAndSend(text);
+
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith("/api/openclaw/chat", expect.anything());
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      context,
+      messages: [{ role: "user", content: text }],
+      readTask: { reviewCurrentSite: true },
+      buildConsent: false,
+    });
+    expect(useOpenClawStore.getState().messages.at(-1)?.content).toBe(answer);
+    expect(build).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "Granska designen på sajten. Beskriv rubriken och byt den till Välkommen.",
+    "Granska designen på sajten. Beskriv rubriken och skriv om den till Välkommen.",
+    "Granska designen på sajten. Skriv om texterna på startsidan.",
+    "Granska designen på sajten. Skriv om sidans rubrik till Välkommen.",
+    "Granska designen på sajten. Sätt rubriken till Välkommen.",
+    "Granska designen på sajten. Gör den mörkare.",
+    "Granska designen på sajten. Gör den blå.",
+    "Granska designen på sajten. Gör den grön.",
+    "Granska designen på sajten. Gör den mer modern.",
+    "Granska designen på sajten. Gör den större så att texten inte klipps.",
+    "Granska designen på sajten. Gör den lite större.",
+    "Granska designen på sajten. Sätt rubriken till Ingen stress.",
+    "Granska designen på sajten. Ta bort bilden som inte laddas.",
+    "Granska designen på sajten. Beskriv rubriken och korta ner den till tre ord.",
+    "Granska sajten. Ändra inte färgerna men skriv om rubriken till Välkommen.",
+  ])("behåller ändringsmedgivandet när en granskning även beställer en ändring: %s", async text => {
+    useOpenClawStore.setState({ editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"] });
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response("data: [DONE]\n\n", {
+      headers: { "Content-Type": "text/event-stream" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useOpenClawChat());
+    sajtagent.value = makeAgent({ send: result.current.send });
+    const build = vi.fn();
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
+
+    await typeAndSend(text);
+
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith("/api/openclaw/chat", expect.anything());
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(body.readTask).toBeUndefined();
+    expect(body.buildConsent).toBe(true);
+    expect(build).not.toHaveBeenCalled();
+  });
+
+  it("bevarar hela ändringsordern på 8060 tecken via den vanliga Auto-inmatningen", async () => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    useOpenClawStore.setState({ editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"] });
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    const ending = " Sista krav: behåll kontaktformuläret.";
+    const prefix = "Ändra startsidans layout. ";
+    const text = prefix + "a".repeat(8060 - prefix.length - ending.length) + ending;
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
+
+    await typeAndSend(text);
+
+    expect(text).toHaveLength(8060);
+    expect(build).toHaveBeenCalledExactlyOnceWith(text, expect.anything());
+    expect(agent.send).not.toHaveBeenCalled();
+  });
+
+  it.each(["Fråga", "Auto"])("behåller långt utkast och visar längdgränsen i %s", async mode => {
+    const { toast } = await import("sonner");
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    useOpenClawStore.setState({ editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"] });
+    const build = vi.fn();
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
+    if (mode === "Fråga") fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
+    const text = (mode === "Fråga" ? "Ändra layouten. " : "Vad tycker du om sajten? ") + "a".repeat(8060);
+    const textarea = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" });
+    await act(async () => { fireEvent.change(textarea, { target: { value: text } }); });
+    expect(screen.getByTestId("composer-route-hint").textContent).toContain("8 000");
+    await act(async () => { fireEvent.keyDown(textarea, { key: "Enter" }); });
+
+    expect(textarea.value).toBe(text);
+    expect(vi.mocked(toast)).toHaveBeenCalledWith(expect.stringContaining("Utkastet finns kvar"));
+    expect(agent.send).not.toHaveBeenCalled();
+    expect(build).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    SCREENSHOT_QUESTION,
+    "Läs koden",
+    "Kan du granska projektet",
+    "Jag funderar på en mörkare startsida",
+    "Byt rubriken till Ny – vänta tills jag godkänner.",
+    "Byt rubriken till Ny först efter mitt godkännande.",
+    "Byt rubriken till Ny. Stopp!",
+  ])("tar emot en ny lästur i Auto medan en byggfråga väntar: %s", async (text) => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    useOpenClawStore.setState({ messages: [
+      { id: "prior", role: "user", content: "Byt rubriken till Sommaröppet", timestamp: 1, allowBuild: true },
+    ] });
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply />);
+
+    await typeAndSend(text);
+
+    expect(build).not.toHaveBeenCalled();
+    expect(agent.send).toHaveBeenCalledExactlyOnceWith(text, expect.objectContaining({ allowBuild: false }));
+    expect(useOpenClawStore.getState().messages.find((message) => message.id === "prior")?.allowBuild).toBe(false);
+  });
+
+  it.each([
+    ["Auto", "Byt rubriken till Sommar först när jag säger till."],
+    ["Bygg", "Lägg till bokning när jag ger dig klartecken."],
+    ["Auto", "Lägg till en ruta som visas när jag säger till kunden att ordern är klar, men bygg först när jag ger er klartecken."],
+    ["Bygg", "Lägg till en kolumn som visar priset (jag vill godkänna ändringen först)."],
+    ["Auto", "Add a column that shows the price (I need to approve the change first)."],
+  ])("skickar ändringen utan byggmedgivande i %s: %s", async (mode, text) => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply />);
+    fireEvent.click(screen.getByRole("radio", { name: mode }));
+
+    await typeAndSend(text);
+    expect(build).not.toHaveBeenCalled();
+    expect(agent.send).toHaveBeenCalledExactlyOnceWith(text, expect.objectContaining({ allowBuild: false, restrictBuild: true }));
+  });
+
+  it.each([
+    "Add a column that shows if I approved the booking.",
+    "Lägg till ett meddelande som visas när jag säger till kunden att ordern är klar.",
+  ])("skickar ordern att bygga ett villkor i sajten: %s", async (text) => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
+    fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+
+    await typeAndSend(text);
+    expect(build).toHaveBeenCalledExactlyOnceWith(text, expect.anything());
+    expect(agent.send).not.toHaveBeenCalled();
+  });
+
+  it.each(["Läs koden", "Ja", "Jag funderar på en mörkare startsida"])(
+    "behåller samtalsutkastet utan att bygga när agenten är nere: %s",
+    async (text) => {
+      sajtagent.value = makeAgent({ available: false, configured: true });
+      const build = vi.fn();
+      const queue = vi.fn();
+      render(<ComposerUnderTest chatId="chat_1" isBusy onSendMessage={build} queueUserBuild={queue} />);
+      await typeAndSend(text);
+      expect(build).not.toHaveBeenCalled();
+      expect(queue).not.toHaveBeenCalled();
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" }).value).toBe(text);
+    },
+  );
+
+  it.each(["Jag funderar på en mörkare startsida", "Jag vill diskutera min portfolio"])(
+    "diskuterar en första Studio-idé utan att skapa ett projekt: %s", async (text) => {
+      useOpenClawStore.setState({ scopeKey: "/builder::builder" });
+      const agent = makeAgent();
+      sajtagent.value = agent;
+      const create = vi.fn();
+      render(<ComposerUnderTest chatId={null} welcomeConversation onCreateChat={create} />);
+      fireEvent.change(screen.getByRole("textbox", { name: "Beskriv vad du vill bygga" }), { target: { value: text } });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Skicka" })); });
+      expect(agent.send).toHaveBeenCalledExactlyOnceWith(text, expect.objectContaining({ allowBuild: false }));
+      expect(create).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["Gör en sammanfattning av dokumentet", "Gör en bedömning av bilden"])(
+    "behandlar bilagan som läsunderlag när kunden ber om %s",
+    async (text) => {
+      const agent = makeAgent();
+      sajtagent.value = agent;
+      const build = vi.fn();
+      render(<ComposerUnderTest chatId="chat_1" projectId="p1" mediaEnabled onSendMessage={build} builderAwaitingReply />);
+      act(() => uploadZone.snapshot?.onFilesChange([{
+        id: "12", url: "https://cdn.example/logga.png", filename: "logga.png", mimeType: "image/png", size: 10, status: "success",
+      }]));
+      await typeAndSend(text);
+      expect(agent.send).toHaveBeenCalledExactlyOnceWith(text, expect.objectContaining({
+        allowBuild: false, readTask: { attachmentIds: [12] },
+      }));
+      expect(build).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     ["Gör punkt två och tre", "auto"], ["Gör punkt 2 och punkt 3", "auto"],
     ["Gör punkt två och tre", "build"], ["Gör punkt 2 och punkt 3", "build"],
@@ -143,7 +679,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const build = vi.fn();
-    render(<ChatInterface chatId="chat_1" onSendMessage={build} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
     if (mode === "build") fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
     await typeAndSend(text);
     expect(build).not.toHaveBeenCalled();
@@ -163,7 +699,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
-    render(<ChatInterface chatId="chat_1" onSendMessage={build} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
     await typeAndSend(text);
     expect(build).toHaveBeenCalledExactlyOnceWith(text, expect.anything());
     expect(agent.send).not.toHaveBeenCalled();
@@ -175,7 +711,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
-    render(<ChatInterface chatId="chat_1" onSendMessage={build} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
     const text = "Byt rubriken till Välkommen, ändra inget annat";
     await typeAndSend(text);
     expect(build).toHaveBeenCalledExactlyOnceWith(text, expect.anything());
@@ -189,7 +725,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     const agent = makeAgent({ available: false, configured: true, healthStatus: "unavailable" });
     sajtagent.value = agent;
     const build = vi.fn();
-    render(<ChatInterface chatId="chat_1" onSendMessage={build} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
     await typeAndSend("Vad tycker du? Ändra ingenting.");
     expect(build).not.toHaveBeenCalled();
     expect(agent.send).not.toHaveBeenCalled();
@@ -197,10 +733,92 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
       .toBe("Vad tycker du? Ändra ingenting.");
   });
 
+  // Beskedet «försök igen om en stund» gick förut bara att följa genom att
+  // ladda om sidan: inget frågade någonsin health på nytt.
+  it("låter användaren försöka nå en otillgänglig agent igen", async () => {
+    const recheckHealth = vi.fn();
+    sajtagent.value = makeAgent({ available: false, configured: true, healthStatus: "unavailable", recheckHealth });
+    const view = render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
+    const textarea = screen.getByRole("textbox", { name: "Skriv en uppdatering" });
+    expect(screen.queryByRole("button", { name: "Försök igen" })).toBeNull();
+    await act(async () => {
+      fireEvent.change(textarea, { target: { value: "Vad tycker du om startsidan?" } });
+    });
+    expect(screen.getByTestId("composer-route-hint").textContent).toContain("Alina svarar inte just nu");
+
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    expect(recheckHealth).toHaveBeenCalledTimes(1);
+    // Enter i rutan ger samma besked och samma nya koll.
+    await act(async () => { fireEvent.keyDown(textarea, { key: "Enter" }); });
+    expect(recheckHealth).toHaveBeenCalledTimes(2);
+    expect((textarea as HTMLTextAreaElement).value).toBe("Vad tycker du om startsidan?");
+
+    sajtagent.value = makeAgent({ available: false, configured: true, healthStatus: "checking", recheckHealth });
+    view.rerender(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Kontrollerar…" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  // Punkterna pekar på element i en viss chatts förhandsvisning. De följde
+  // med till nästa chatt och hade lagts till i den chattens byggprompt.
+  it("släpper markerade punkter när chatten byts, men behåller utkastet", () => {
+    sajtagent.value = makeAgent();
+    const view = render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} onCreateChat={vi.fn()} />);
+    const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "Gör den här knappen större" } });
+    act(() => {
+      window.dispatchEvent(new CustomEvent(INSPECT_CAPTURE_EVENT, { detail: {
+        id: "p1", demoUrl: "https://preview.example/chat_1", xPercent: 10, yPercent: 20,
+        viewportWidth: 1200, viewportHeight: 800, pointSummary: "Knappen Boka i chat_1",
+      } }));
+    });
+    expect(screen.getByText("Markerade punkter från preview")).toBeTruthy();
+
+    view.rerender(<ComposerUnderTest chatId="chat_2" onSendMessage={vi.fn()} onCreateChat={vi.fn()} />);
+    expect(screen.queryByText("Markerade punkter från preview")).toBeNull();
+    expect(input.value).toBe("Gör den här knappen större");
+  });
+
+  // Med en läsbar bilaga går turen ut som läsuppdrag utan byggmedgivande.
+  // Etiketten lovade ändå «kan ändra sajten».
+  it("lovar inte att agenten kan ändra sajten när turen är ett läsuppdrag med bilaga", () => {
+    sajtagent.value = makeAgent({ configured: true });
+    useOpenClawStore.setState({ editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy", "quick_edit"] });
+    render(<ComposerUnderTest chatId="chat_1" projectId="p1" mediaEnabled onSendMessage={vi.fn()} />);
+    const text = "Titta på loggan och lägg in den i sidhuvudet om den passar";
+    fireEvent.change(screen.getByRole("textbox", { name: "Skriv en uppdatering" }), { target: { value: text } });
+    expect(screen.getByTestId("composer-route-hint").textContent).toContain("kan ändra sajten");
+
+    act(() => uploadZone.snapshot?.onFilesChange([{
+      id: "12", url: "https://cdn.example/logga.png", filename: "logga.png", mimeType: "image/png", size: 10, status: "success",
+    }]));
+    const hint = screen.getByTestId("composer-route-hint").textContent ?? "";
+    expect(hint).not.toContain("kan ändra sajten");
+    expect(hint).toContain("Fråga – ändrar inget");
+  });
+
+  // Textuppladdningen skickar alltid till byggmotorn. I Fråga-läget, där
+  // etiketten lovar «ändrar inget», startade den ändå ett bygge.
+  it("kräver ett uttryckligt val av filbygget och stoppar det i Fråga", async () => {
+    sajtagent.value = makeAgent({ configured: true });
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    render(<ComposerUnderTest chatId="chat_1" projectId="p1" mediaEnabled onSendMessage={build} />);
+    const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
+    fireEvent.change(input, { target: { value: "Vad tycker du om tonen i texten?" } });
+    await act(async () => { await textUploader.ready?.("Vi öppnar kl 9.", "oppettider.txt"); });
+    expect(build).not.toHaveBeenCalled();
+    expect(input.value).toBe("Vad tycker du om tonen i texten?");
+
+    // TextUploader skickar innehållet först efter ”Bygg med filtexten”.
+    fireEvent.click(screen.getByRole("radio", { name: "Auto" }));
+    await act(async () => { await textUploader.ready?.("Vi öppnar kl 9.", "oppettider.txt"); });
+    await waitFor(() => expect(build).toHaveBeenCalledTimes(1));
+  });
+
   it("keeps real build orders working when the configured agent is down", async () => {
     sajtagent.value = makeAgent({ available: false, configured: true });
     const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
-    render(<ChatInterface chatId="chat_1" onSendMessage={build} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
     await typeAndSend("Byt rubriken till Välkommen");
     expect(build).toHaveBeenCalledWith("Byt rubriken till Välkommen", expect.anything());
   });
@@ -211,7 +829,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const build = vi.fn();
-    render(<ChatInterface chatId="chat_1" onSendMessage={build} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
     await typeAndSend(question);
     expect(build).not.toHaveBeenCalled();
     expect(agent.send).toHaveBeenCalledWith(question, expect.objectContaining({ allowBuild: false }));
@@ -221,7 +839,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     let accepted: (() => void) | undefined;
     const agent = makeAgent({ send: vi.fn(async (_text, options) => { accepted = options?.onDispatchAccepted; }) });
     sajtagent.value = agent;
-    render(<ChatInterface chatId="chat_1" onSendMessage={vi.fn()} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
     await typeAndSend("Vad tycker du om startsidan?");
     const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;
     expect(input.value).toBe("Vad tycker du om startsidan?");
@@ -229,10 +847,44 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(input.value).toBe("");
   });
 
+  // Frågan syns i tidslinjen direkt men ligger kvar i rutan tills agenten
+  // tagit emot den. Under väntan ska den synas som «skickas», inte som oskickad.
+  it("marks the draft as being sent while the agent has not yet accepted it", async () => {
+    let accepted: (() => void) | undefined;
+    let finish: () => void = () => {};
+    sajtagent.value = makeAgent({ send: vi.fn((_text, options) => {
+      accepted = options?.onDispatchAccepted;
+      return new Promise<void>((resolve) => { finish = resolve; });
+    }) });
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
+    const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;
+    expect(input.getAttribute("aria-busy")).toBeNull();
+    await typeAndSend("Vad tycker du om startsidan?");
+    expect(input.getAttribute("aria-busy")).toBe("true");
+    expect(input.value).toBe("Vad tycker du om startsidan?");
+    // Rutan är inte låst: man kan fortsätta skriva medan frågan är på väg.
+    expect(input.disabled).toBe(false);
+
+    act(() => accepted?.());
+    expect(input.getAttribute("aria-busy")).toBeNull();
+    expect(input.value).toBe("");
+    await act(async () => { finish(); });
+    expect(input.getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("returns the draft to an ordinary draft when the agent never accepts it", async () => {
+    sajtagent.value = makeAgent({ send: vi.fn(async () => {}) });
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
+    await typeAndSend("Vad tycker du om startsidan?");
+    const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(input.getAttribute("aria-busy")).toBeNull());
+    expect(input.value).toBe("Vad tycker du om startsidan?");
+  });
+
   it("does not erase a new draft when an earlier agent dispatch is accepted", async () => {
     let accepted: (() => void) | undefined;
     sajtagent.value = makeAgent({ send: vi.fn(async (_text, options) => { accepted = options?.onDispatchAccepted; }) });
-    render(<ChatInterface chatId="chat_1" onSendMessage={vi.fn()} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
     await typeAndSend("Vad tycker du om startsidan?");
     const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: "En ny fråga" } });
@@ -248,7 +900,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const build = vi.fn();
-    render(<ChatInterface chatId="chat_1" onSendMessage={build} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
     await typeAndSend("Gör punkt två");
     expect(build).not.toHaveBeenCalled();
     const options = vi.mocked(agent.send).mock.calls[0]?.[1] as OpenClawSendOptions;
@@ -266,7 +918,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const build = vi.fn();
-    render(<ChatInterface chatId="chat_1" onSendMessage={build} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
     await typeAndSend("Gör punkt två");
     expect(build).not.toHaveBeenCalled();
     expect(agent.send).not.toHaveBeenCalled();
@@ -278,7 +930,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
       messages: [{ id: "old-user", role: "user", content: "Byt rubriken", timestamp: 1, allowBuild: true }] });
     const agent = makeAgent({ isStreaming: true });
     sajtagent.value = agent;
-    render(<ChatInterface chatId="chat_1" onSendMessage={vi.fn()} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
     fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
     await typeAndSend("Ändra ingenting. Ge bara råd.");
     expect(useOpenClawStore.getState().armedMandate).toBeNull();
@@ -286,7 +938,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(agent.send).not.toHaveBeenCalled();
   });
 
-  it("skickar en fråga till Sajtagenten och lämnar byggmotorn orörd", async () => {
+  it("skickar en fråga till Alina och lämnar byggmotorn orörd", async () => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const onSendMessage = vi.fn(async (_m: string, _o?: MessageOptions) => ({
@@ -294,7 +946,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
       via: "stream" as const,
     }));
 
-    render(<ChatInterface chatId="chat_1" onSendMessage={onSendMessage} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} />);
     await typeAndSend("Vad tycker du om startsidan?");
 
     expect(agent.send).toHaveBeenCalledWith("Vad tycker du om startsidan?", expect.objectContaining({ allowBuild: false }));
@@ -312,7 +964,9 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
   it.each([
     "Kan du lägga till en karta på kontaktsidan?",
     "Jag vill ha en rosa knapp i headern",
-  ])("skickar en artig begäran till Sajtagenten med handlingsmedgivande: %s", async (text) => {
+    "Byt rubriken till Välkommen",
+    "Gör om hela sajten till en mörk portfolio",
+  ])("skickar en artig begäran till Alina med handlingsmedgivande: %s", async (text) => {
     act(() => {
       useOpenClawStore.setState({ editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"] });
     });
@@ -320,28 +974,28 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     sajtagent.value = agent;
     const onSendMessage = vi.fn();
 
-    render(<ChatInterface chatId="chat_1" onSendMessage={onSendMessage} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} />);
     await typeAndSend(text);
 
     expect(agent.send).toHaveBeenCalledWith(text, expect.objectContaining({ allowBuild: true, restrictBuild: false }));
     expect(onSendMessage).not.toHaveBeenCalled();
   });
 
-  it("säger före klicket om Sajtagenten kan ändra sajten på den här texten", () => {
+  it("säger före klicket om Alina kan ändra sajten på den här texten", () => {
     sajtagent.value = makeAgent();
-    render(<ChatInterface chatId="chat_1" onSendMessage={vi.fn()} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
     const hint = () => screen.getByTestId("composer-route-hint");
     const textarea = screen.getByRole("textbox", { name: "Skriv en uppdatering" });
     const polite = "Kan du lägga till en karta på kontaktsidan?";
 
     // Utan befogenhet: agenten kan bara svara.
     fireEvent.change(textarea, { target: { value: polite } });
-    expect(hint().textContent).toContain("Fråga – ändrar inget");
+    expect(hint().textContent).toContain("Ändring – skapar en ny version");
 
     act(() => {
       useOpenClawStore.setState({ editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"] });
     });
-    expect(hint().textContent).toContain("Till Sajtagenten – kan ändra sajten");
+    expect(hint().textContent).toContain("Till Alina – kan ändra sajten");
     expect(hint().textContent).not.toContain("ändrar inget");
 
     fireEvent.change(textarea, { target: { value: "Sök efter https://example.org/produkt?id=42&typ=1#bild på webben." } });
@@ -357,13 +1011,32 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(hint().textContent).toContain("Fråga – ändrar inget");
   });
 
+  it("sends the armed agent's prepared build to the builder without dispatching it back to the agent", async () => {
+    const text = "Gör om hela sajten till en mörk portfolio";
+    useOpenClawStore.setState({
+      editEnabled: true,
+      powersOn: true,
+      grantedPowers: ["armed_autonomy"],
+      preparedFill: { target: "builder.chat.primary", value: text },
+    });
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
+
+    await typeAndSend(text);
+
+    expect(agent.send).not.toHaveBeenCalled();
+    expect(build).toHaveBeenCalledExactlyOnceWith(text, expect.objectContaining({ promptSource: "openclaw-prepared" }));
+  });
+
   it("återkallar uppdraget när man skriver stopp i Bygg-läget", async () => {
     sajtagent.value = makeAgent();
     const onSendMessage = vi.fn(async (_m: string, _o?: MessageOptions) => ({
       status: "started" as const,
       via: "stream" as const,
     }));
-    render(<ChatInterface chatId="chat_1" onSendMessage={onSendMessage} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} />);
     fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
     act(() => {
       useOpenClawStore.setState({
@@ -387,7 +1060,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
       status: "started" as const,
       via: "stream" as const,
     }));
-    render(<ChatInterface chatId="chat_1" onSendMessage={onSendMessage} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} />);
 
     await typeAndSend("Byt rubriken till Välkommen");
 
@@ -401,7 +1074,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
       messages: [{ id: "mission", role: "user", content: "Gör om kontaktsidan", timestamp: 1, allowBuild: true }],
     });
     sajtagent.value = makeAgent();
-    render(<ChatInterface chatId="chat_1" onSendMessage={vi.fn()} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
     expect(useOpenClawStore.getState().messages[0].allowBuild).toBe(true);
@@ -419,7 +1092,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
       via: "stream" as const,
     }));
 
-    render(<ChatInterface chatId="chat_1" onSendMessage={onSendMessage} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} />);
     await typeAndSend("Byt rubriken till Välkommen");
 
     expect(onSendMessage).toHaveBeenCalledTimes(1);
@@ -435,7 +1108,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
       via: "stream" as const,
     }));
 
-    render(<ChatInterface chatId="chat_1" onSendMessage={onSendMessage} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} />);
     fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
     await typeAndSend("Byt rubriken till Välkommen");
 
@@ -447,15 +1120,15 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     const agent = makeAgent({ isStreaming: true });
     sajtagent.value = agent;
 
-    render(<ChatInterface chatId="chat_1" onSendMessage={vi.fn()} />);
-    expect(screen.getByTestId("composer-agent-streaming").textContent).toContain("Sajtagenten svarar");
-    fireEvent.click(screen.getByRole("button", { name: "Stoppa Sajtagenten" }));
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
+    expect(screen.getByTestId("composer-agent-streaming").textContent).toContain("Alina svarar");
+    fireEvent.click(screen.getByRole("button", { name: "Stoppa Alina" }));
     expect(agent.stop).toHaveBeenCalledTimes(1);
   });
 
   it("visar alltid vad Skicka gör, från samma beslut som utskicket", async () => {
     sajtagent.value = makeAgent();
-    render(<ChatInterface chatId="chat_1" onSendMessage={vi.fn()} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
     const hint = () => screen.getByTestId("composer-route-hint");
     const textarea = screen.getByRole("textbox", { name: "Skriv en uppdatering" });
     expect(hint().getAttribute("data-route-tone")).toBe("neutral");
@@ -472,18 +1145,18 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
-    const { rerender } = render(<ChatInterface chatId="chat_1" onSendMessage={build} />);
+    const { rerender } = render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
     fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
     expect(screen.getByRole("radio", { name: "Bygg" }).getAttribute("aria-checked")).toBe("true");
 
-    rerender(<ChatInterface chatId="chat_2" onSendMessage={build} />);
+    rerender(<ComposerUnderTest chatId="chat_2" onSendMessage={build} />);
     expect(screen.getByRole("radio", { name: "Auto" }).getAttribute("aria-checked")).toBe("true");
     await typeAndSend("Vad tycker du om startsidan?");
     expect(build).not.toHaveBeenCalled();
     expect(agent.send).toHaveBeenCalledWith("Vad tycker du om startsidan?", expect.anything());
 
     // Tillbaka i första chatten gäller dess eget val.
-    rerender(<ChatInterface chatId="chat_1" onSendMessage={build} />);
+    rerender(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
     await waitFor(() =>
       expect(screen.getByRole("radio", { name: "Bygg" }).getAttribute("aria-checked")).toBe("true"),
     );
@@ -494,7 +1167,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const build = vi.fn();
-    render(<ChatInterface chatId="chat_1" onSendMessage={build} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
     await typeAndSend("Vad tycker du om startsidan?");
     expect(build).not.toHaveBeenCalled();
     expect(sessionStorage.getItem("sajtmaskin:composerMode")).toBeNull();
@@ -505,7 +1178,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const build = vi.fn();
-    render(<ChatInterface chatId="chat_1" onSendMessage={build} isFigmaInputOpen />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} isFigmaInputOpen />);
     fireEvent.change(screen.getByPlaceholderText("Figma-länk (delningslänk)"), {
       target: { value: "https://example.com/logo.png" },
     });
@@ -530,7 +1203,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
-    render(<ChatInterface chatId="chat_1" onSendMessage={build} isFigmaInputOpen />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} isFigmaInputOpen />);
     fireEvent.change(screen.getByPlaceholderText("Figma-länk (delningslänk)"), {
       target: { value: "https://example.com/logo.png" },
     });
@@ -546,6 +1219,59 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(build).toHaveBeenCalledTimes(1);
   });
 
+  // Lägesväljaren låg under Mer → Inställningar → Chattläge. Den sitter nu
+  // intill Skicka, där etiketten under rutan säger vad nästa utskick gör.
+  it("kan välja Fråga mitt i ett bygge och återkallar automation direkt", () => {
+    sajtagent.value = makeAgent();
+    useOpenClawStore.setState({ armedMandate: { mode: "followups", reason: "Test", remaining: 1, createdAt: 1 } });
+    render(<ComposerUnderTest chatId="chat_1" isBusy />);
+    const group = screen.getByRole("radiogroup", { name: "Mottagare för nästa meddelande" });
+    expect(within(group).getByRole("radio", { name: "Auto" }).getAttribute("aria-checked")).toBe("true");
+    expect(within(group).getByRole("radio", { name: "Bygg" }).hasAttribute("disabled")).toBe(true);
+
+    fireEvent.click(within(group).getByRole("radio", { name: "Fråga" }));
+    expect(within(group).getByRole("radio", { name: "Fråga" }).getAttribute("aria-checked")).toBe("true");
+    expect(useOpenClawStore.getState().armedMandate).toBeNull();
+    expect(sessionStorage.getItem("sajtmaskin:composerMode:chat_1")).toBe("agent");
+  });
+
+  it("byter läge med piltangenterna och hoppar över ett spärrat läge", () => {
+    sajtagent.value = makeAgent();
+    render(<ComposerUnderTest chatId="chat_1" isBusy />);
+    const group = screen.getByRole("radiogroup", { name: "Mottagare för nästa meddelande" });
+    const checked = () => within(group).getAllByRole("radio").find((radio) => radio.getAttribute("aria-checked") === "true")?.textContent;
+
+    // Bygg är spärrat under ett bygge: höger från Fråga går runt till Auto.
+    fireEvent.keyDown(group, { key: "ArrowRight" });
+    expect(checked()).toBe("Fråga");
+    expect(document.activeElement?.textContent).toBe("Fråga");
+    fireEvent.keyDown(group, { key: "ArrowRight" });
+    expect(checked()).toBe("Auto");
+    // Bara det valda läget ligger i tabbordningen.
+    expect(within(group).getByRole("radio", { name: "Auto" }).getAttribute("tabindex")).toBe("0");
+    expect(within(group).getByRole("radio", { name: "Fråga" }).getAttribute("tabindex")).toBe("-1");
+  });
+
+  // I Bygg-läget under ett bygge är det valda läget spärrat. Då måste ett
+  // annat läge bära tabbstoppet, annars går väljaren inte att nå med
+  // tangentbordet just när man behöver byta till Auto eller Fråga.
+  it("behåller ett tabbstopp i lägesväljaren när det valda läget är spärrat", () => {
+    sajtagent.value = makeAgent();
+    const view = render(<ComposerUnderTest chatId="chat_1" />);
+    fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+    view.rerender(<ComposerUnderTest chatId="chat_1" isBusy />);
+    const group = screen.getByRole("radiogroup", { name: "Mottagare för nästa meddelande" });
+    const bygg = within(group).getByRole("radio", { name: "Bygg" });
+    expect(bygg.getAttribute("aria-checked")).toBe("true");
+    expect(bygg.hasAttribute("disabled")).toBe(true);
+    expect(bygg.getAttribute("tabindex")).toBe("-1");
+    expect(within(group).getByRole("radio", { name: "Auto" }).getAttribute("tabindex")).toBe("0");
+
+    // Pilarna byter härifrån till ett valbart läge.
+    fireEvent.keyDown(group, { key: "ArrowRight" });
+    expect(within(group).getByRole("radio", { name: "Auto" }).getAttribute("aria-checked")).toBe("true");
+  });
+
   it("håller inputen öppen under ett bygge för frågor, men spärrar byggvägen", async () => {
     const agent = makeAgent();
     sajtagent.value = agent;
@@ -554,7 +1280,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
       via: "stream" as const,
     }));
 
-    render(<ChatInterface chatId="chat_1" onSendMessage={onSendMessage} isBusy />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} isBusy />);
     expect(screen.getByRole("radio", { name: "Bygg" }).hasAttribute("disabled")).toBe(true);
 
     await typeAndSend("Byt rubriken till Välkommen");
@@ -567,17 +1293,17 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
   // Ändrat 2026-11-11 (UX-06): förut gick även en fråga till byggmotorn när
   // Sajtagenten saknades, och kostade en generation. Nu blockeras frågan och
   // Bygg-läget finns kvar som uttryckligt val.
-  it("utan Sajtagent: ändringar byggs, en fråga blockeras, Bygg skickar uttryckligen", async () => {
+  it("utan Alina: ändringar byggs, en fråga blockeras, Bygg skickar uttryckligen", async () => {
     const onSendMessage = vi.fn(async (_m: string, _o?: MessageOptions) => ({
       status: "started" as const,
       via: "stream" as const,
     }));
 
-    render(<ChatInterface chatId="chat_1" onSendMessage={onSendMessage} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} />);
     expect(screen.getByRole("radio", { name: "Fråga" }).hasAttribute("disabled")).toBe(true);
     await typeAndSend("Vad tycker du om startsidan?");
     expect(onSendMessage).not.toHaveBeenCalled();
-    expect(screen.getByTestId("composer-route-hint").textContent).toContain("Sajtagenten finns inte här");
+    expect(screen.getByTestId("composer-route-hint").textContent).toContain("Alina finns inte här");
 
     await typeAndSend("Byt rubriken till Välkommen");
     expect(onSendMessage).toHaveBeenCalledTimes(1);
@@ -587,9 +1313,9 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(onSendMessage).toHaveBeenCalledTimes(2);
   });
 
-  it("utan Sajtagent och utan chatt: första bygget går som förut", async () => {
+  it("utan Alina och utan chatt: första bygget går som förut", async () => {
     const onCreateChat = vi.fn(async () => true);
-    render(<ChatInterface chatId={null} onCreateChat={onCreateChat} />);
+    render(<ComposerUnderTest chatId={null} onCreateChat={onCreateChat} />);
     expect(screen.queryByRole("radiogroup")).toBeNull();
     const textarea = screen.getByRole("textbox", { name: "Beskriv vad du vill bygga" });
     await act(async () => {
@@ -602,27 +1328,124 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(onCreateChat).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["plan", "question"])("behåller ett svar på en väntande %s hos byggmotorn", async (kind) => {
+  it.each(["plan", "question"])("låter kunden besvara en väntande %s med valfri text i Auto", async (kind) => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const onSendMessage = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
-    render(<ChatInterface chatId="chat_1" onSendMessage={onSendMessage}
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage}
       continuePlanMode={kind === "plan"} builderAwaitingReply={kind === "question"} />);
-    await typeAndSend("Blått, fungerar det?");
+    const text = kind === "plan" ? "Mörkblå" : "Solrosen AB";
+    fireEvent.change(screen.getByRole("textbox", { name: "Skriv en uppdatering" }), { target: { value: text } });
+    expect(screen.getByTestId("composer-route-hint").textContent).toContain("Svar till bygget");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Skicka" })); });
     expect(agent.send).not.toHaveBeenCalled();
-    expect(onSendMessage).toHaveBeenCalledWith("Blått, fungerar det?", expect.objectContaining({
+    expect(onSendMessage).toHaveBeenCalledWith(text, expect.objectContaining({
       planMode: kind === "plan" ? true : undefined,
     }));
+  });
+
+  it("besvarar motorns väntande företagsfråga med Enter utan att gå via Alina", async () => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    const question = toAIElementsFormat({ id: "question", role: "assistant", content: "Vad heter företaget?",
+      uiParts: [{ type: "tool:awaiting-input", state: "input-available", output: { question: "Vad heter företaget?" } }],
+    });
+    const pending = getLatestPendingReply([question]);
+    expect(pending?.question).toBe("Vad heter företaget?");
+    const view = render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply={Boolean(pending)} />);
+    const textarea = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" });
+    fireEvent.change(textarea, { target: { value: "Vi heter Solrosen AB." } });
+    await act(async () => { fireEvent.keyDown(textarea, { key: "Enter" }); });
+    expect(build).toHaveBeenCalledExactlyOnceWith("Vi heter Solrosen AB.", expect.anything());
+    expect(agent.send).not.toHaveBeenCalled();
+    expect(textarea.value).toBe("");
+
+    const answered = getLatestPendingReply([question,
+      toAIElementsFormat({ id: "answer", role: "user", content: "Vi heter Solrosen AB." }),
+    ]);
+    expect(answered).toBeNull();
+    view.rerender(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply={Boolean(answered)} />);
+    await typeAndSend("Solrosen AB");
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(agent.send).toHaveBeenCalledExactlyOnceWith("Solrosen AB", expect.objectContaining({ allowBuild: false }));
+  });
+
+  it("behåller företagssvaret medan byggmotorn är låst och skickar först när den är ledig", async () => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    const queue = vi.fn(() => true);
+    const view = render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} queueUserBuild={queue} builderAwaitingReply isBusy />);
+    await typeAndSend("Solrosen AB");
+    expect(build).not.toHaveBeenCalled();
+    expect(queue).not.toHaveBeenCalled();
+    expect(agent.send).not.toHaveBeenCalled();
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" }).value).toBe("Solrosen AB");
+    view.rerender(<ComposerUnderTest chatId="chat_1" onSendMessage={build} queueUserBuild={queue} builderAwaitingReply />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Skicka" })); });
+    expect(build).toHaveBeenCalledExactlyOnceWith("Solrosen AB", expect.anything());
+    expect(queue).not.toHaveBeenCalled();
+  });
+
+  it.each(["chat_1", "chat_2"])("ärver ingen väntande byggfråga efter att den försvunnit i %s", async (nextChatId) => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    const view = render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Skriv en uppdatering" }), { target: { value: "Solrosen AB" } });
+    view.rerender(<ComposerUnderTest chatId={nextChatId} onSendMessage={build} />);
+    await typeAndSend("Solrosen AB");
+    expect(build).not.toHaveBeenCalled();
+    expect(agent.send).toHaveBeenCalledExactlyOnceWith("Solrosen AB", expect.objectContaining({ allowBuild: false }));
+  });
+
+  it.each(["Fråga", "Bygg"])("behåller det uttryckliga läget %s för ett fritt svar", async (mode) => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply />);
+    fireEvent.click(screen.getByRole("radio", { name: mode }));
+    await typeAndSend("Solrosen AB");
+    if (mode === "Fråga") {
+      expect(build).not.toHaveBeenCalled();
+      expect(agent.send).toHaveBeenCalledExactlyOnceWith("Solrosen AB", expect.objectContaining({ allowBuild: false }));
+    } else {
+      expect(build).toHaveBeenCalledExactlyOnceWith("Solrosen AB", expect.anything());
+      expect(agent.send).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([
+    ["Ja", "1. Byt CTA till Boka tid"],
+    ["Ja", "1. Byt CTA till Boka tid\n2. Ta bort sidfoten"],
+    ["Ja, gör det", "1. Byt CTA till Boka tid\n2. Ta bort sidfoten"],
+  ])("ber om mottagare för %s när både byggfråga och försvarbart förslag väntar", async (text, content) => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    window.__SITEMASKIN_CONTEXT = { page: "builder", chatId: "chat_1", activeVersionId: "v1" } as typeof window.__SITEMASKIN_CONTEXT;
+    useOpenClawStore.setState({ messages: [
+      { id: "advice", role: "assistant", content, timestamp: 1, builderTarget: { chatId: "chat_1", versionId: "v1" } },
+    ] });
+    const onSendMessage = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} builderAwaitingReply />);
+
+    await typeAndSend(text);
+    expect(screen.getByText(/Menar du frågan från byggmotorn/)).toBeTruthy();
+    expect(onSendMessage).not.toHaveBeenCalled();
+    expect(agent.send).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Svara på byggfrågan" })); });
+    expect(onSendMessage).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("ChatInterface — kvitto när ett utskick gått iväg (byggkuben)", () => {
-  it("says so once per sent turn, to Sajtagenten and to the build engine", async () => {
+  it("says so once per sent turn, to Alina and to the build engine", async () => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const onTurnSent = vi.fn();
     const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
-    render(<ChatInterface chatId="chat_1" onSendMessage={build} onTurnSent={onTurnSent} />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} onTurnSent={onTurnSent} />);
 
     await typeAndSend("Vad tycker du om startsidan?");
     expect(agent.send).toHaveBeenCalledTimes(1);
@@ -643,7 +1466,7 @@ describe("ChatInterface — kvitto när ett utskick gått iväg (byggkuben)", ()
       turnRecorded: false,
     }));
     render(
-      <ChatInterface chatId="chat_1" onSendMessage={build} onTurnSent={onTurnSent} onTurnKept={onTurnKept} />,
+      <ComposerUnderTest chatId="chat_1" onSendMessage={build} onTurnSent={onTurnSent} onTurnKept={onTurnKept} />,
     );
 
     await typeAndSend("Byt rubriken till Välkommen");
@@ -660,7 +1483,7 @@ describe("ChatInterface — kvitto när ett utskick gått iväg (byggkuben)", ()
     sajtagent.value = agent;
     const onTurnSent = vi.fn();
     const build = vi.fn();
-    render(<ChatInterface chatId="chat_1" onSendMessage={build} onTurnSent={onTurnSent} isBusy />);
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} onTurnSent={onTurnSent} isBusy />);
 
     // Sajtagenten is still answering, and a build is running.
     await typeAndSend("Vad tycker du om startsidan?");
@@ -669,4 +1492,236 @@ describe("ChatInterface — kvitto när ett utskick gått iväg (byggkuben)", ()
     expect(build).not.toHaveBeenCalled();
     expect(onTurnSent).not.toHaveBeenCalled();
   });
+});
+
+it("återhämtar byggfrågans kvitto via vanligt Skicka efter transportfel och bevarar nya frågor och chattbyte", async () => {
+  localStorage.clear();
+  const projectId = crypto.randomUUID();
+  const reply = "Ja";
+  const agent = makeAgent();
+  sajtagent.value = agent;
+  const fetchMock = vi.fn().mockResolvedValueOnce(new Response(new ReadableStream({
+    pull(controller) { controller.error(new TypeError("network error")); },
+  }), { headers: { "content-type": "text/event-stream" } }));
+  vi.stubGlobal("fetch", fetchMock);
+  let view = render(<BuildReceiptComposer key="chat_1" chatId="chat_1" projectId={projectId} />);
+
+  await typeAndSend(reply);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(agent.send).not.toHaveBeenCalled();
+  const first = fetchMock.mock.calls[0][1] as RequestInit;
+  await typeAndSend("Vad tycker du om färgerna?");
+  expect(agent.send).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  fetchMock.mockResolvedValueOnce(new Response('event: error\ndata: {"message":"Provider failed"}\n\nevent: done\ndata: {"buildRequestOutcome":"unknown"}\n\n', {
+    headers: { "content-type": "text/event-stream" },
+  }));
+  await typeAndSend(reply);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(agent.send).toHaveBeenCalledTimes(1);
+  const interruptedRetry = fetchMock.mock.calls[1][1] as RequestInit;
+  expect(interruptedRetry.headers).toEqual(first.headers);
+  expect(interruptedRetry.body).toEqual(first.body);
+  expect(JSON.parse(localStorage.getItem("sajtmaskin:messages:chat_1")!).find((message: ChatMessage) => message.role === "user")
+    .pendingBuildRequestId).toBe((first.headers as Record<string, string>)["x-build-request-id"]);
+  // A fresh mount starts empty and restores the real cache + session receipt.
+  view.unmount();
+  view = render(<BuildReceiptComposer key="chat_1" chatId="chat_1" projectId={projectId} />);
+
+  view.rerender(<BuildReceiptComposer key="chat_2" chatId="chat_2" projectId={projectId} />);
+  await typeAndSend(reply);
+  expect(agent.send).toHaveBeenCalledTimes(2);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+
+  view.rerender(<BuildReceiptComposer key="chat_1" chatId="chat_1" projectId={projectId} />);
+  fetchMock.mockResolvedValueOnce(Response.json({ id: "chat_1", reusedBuildRequest: true }));
+  fetchMock.mockResolvedValueOnce(Response.json({ state: "completed" }));
+  fetchMock.mockResolvedValueOnce(Response.json({ id: "chat_1", messages: [
+    { id: "awaiting-builder", role: "assistant", content: "Vill du fortsätta?",
+      uiParts: [{ type: "tool:awaiting-input", state: "input-available", output: { question: "Vill du fortsätta?" } }],
+    },
+    { id: "saved-user", role: "user", content: reply },
+    { id: "saved-answer", role: "assistant", content: "Klar" },
+  ] }));
+  await typeAndSend(reply);
+  expect(fetchMock).toHaveBeenCalledTimes(5);
+  expect(agent.send).toHaveBeenCalledTimes(2);
+  const recovered = fetchMock.mock.calls[2][1] as RequestInit;
+  expect(recovered.headers).toEqual(first.headers);
+  expect(recovered.body).toEqual(first.body);
+  expect(fetchMock.mock.calls[3][0]).toBe("/api/engine/chats/chat_1/build-request");
+  expect((fetchMock.mock.calls[3][1] as RequestInit).headers).toEqual({
+    "x-build-request-id": (first.headers as Record<string, string>)["x-build-request-id"],
+  });
+  expect(fetchMock.mock.calls[4][0]).toBe("/api/engine/chats/chat_1");
+  await typeAndSend(reply);
+  expect(agent.send).toHaveBeenCalledTimes(3);
+  expect(fetchMock).toHaveBeenCalledTimes(5);
+});
+
+
+const CAPTURE_PIXELS = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwyBNBAw/AcAR8oI+ItOQ4UAAAAASUVORK5CYII=";
+const CAPTURE_URL = "https://fixture.public.blob.vercel-storage.com/owner/capture.png";
+function completedCapture(id = "region-pixels", detail: Partial<import("@/lib/builder/inspect-events").InspectCaptureEventDetail> = {}) {
+  window.dispatchEvent(new CustomEvent(INSPECT_CAPTURE_EVENT, { detail: {
+    id, demoUrl: "https://preview.example/chat_1", xPercent: 50, yPercent: 50,
+    viewportWidth: 32, viewportHeight: 24, previewDataUrl: CAPTURE_PIXELS,
+    clip: { x: 8, y: 6, width: 16, height: 12 }, pointSummary: "Markerad yta", ...detail,
+  } }));
+}
+
+it.each(["Fråga", "Auto"])("sends a completed captured image as an owned read-only attachment in %s", async mode => {
+  const agent = makeAgent(); sajtagent.value = agent;
+  const build = vi.fn();
+  const upload = vi.fn(async (_url, init: RequestInit) => {
+    const file = (init.body as FormData).get("file") as File;
+    expect(file.type).toBe("image/png");
+    expect(file.size).toBe(atob(CAPTURE_PIXELS.split(",")[1]).length);
+    return Response.json({ success: true, media: { id: 42, url: CAPTURE_URL, mimeType: "image/png", storageType: "blob" } });
+  });
+  vi.stubGlobal("fetch", upload);
+  render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled onSendMessage={build} />);
+  fireEvent.click(screen.getByRole("radio", { name: mode }));
+  act(() => completedCapture());
+  await waitFor(() => expect(uploadZone.snapshot?.files).toContainEqual(expect.objectContaining({ id: "42", url: CAPTURE_URL, status: "success" })));
+  await typeAndSend("Vad visar den markerade ytan?");
+  expect(agent.send).toHaveBeenCalledExactlyOnceWith("Vad visar den markerade ytan?", expect.objectContaining({
+    allowBuild: false, restrictBuild: true, readTask: { attachmentIds: [42] },
+  }));
+  expect(build).not.toHaveBeenCalled();
+  expect(screen.queryByText("Markerade punkter från preview")).toBeNull();
+  expect(uploadZone.snapshot?.files).toEqual([]);
+  await typeAndSend("Vad tycker du om texten?");
+  expect(agent.send).toHaveBeenCalledTimes(2);
+});
+
+describe("capture uploads belong to the current composer and point instance", () => {
+  function uploads() {
+    const pending: Array<{ resolve: (response: Response) => void; reject: (error: Error) => void }> = [];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve, reject) => pending.push({ resolve, reject }))));
+    return pending;
+  }
+  const normal: UploadedFile = { id: "99", url: "https://files.example/normal.png", filename: "normal.png",
+    mimeType: "image/png", size: 12, status: "success", isPublicUrl: true };
+  function success(id: number) {
+    return Response.json({ success: true, media: { id, url: `${CAPTURE_URL}?id=${id}`, mimeType: "image/png", storageType: "blob" } });
+  }
+  async function settle(pending: ReturnType<typeof uploads>, index: number, outcome: string, id = 42) {
+    await act(async () => {
+      if (outcome === "network-error") pending[index].reject(new Error("Old upload failed"));
+      else pending[index].resolve(outcome === "success" ? success(id) : Response.json({ error: "Old upload failed" }, { status: 500 }));
+    });
+  }
+
+  it.each(["chat", "project", "A→B→A", "unmount"])("drops late upload success/error after %s while a new capture remains usable", async change => {
+    const pending = uploads();
+    const view = render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => uploadZone.snapshot?.onFilesChange([normal]));
+    act(() => completedCapture("same-id"));
+    expect(pending).toHaveLength(1);
+    if (change === "unmount") {
+      view.unmount();
+      await settle(pending, 0, "server-error");
+      expect(toast.error).not.toHaveBeenCalled();
+      return;
+    }
+    const next = change === "project" ? { chatId: "chat_1", projectId: "project_2" }
+      : { chatId: "chat_2", projectId: "project_1" };
+    view.rerender(<ComposerUnderTest {...next} mediaEnabled />);
+    if (change === "A→B→A") view.rerender(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    expect(screen.queryByText("Markerade punkter från preview")).toBeNull();
+    act(() => completedCapture("same-id", { pointSummary: "Ny markering" }));
+    await settle(pending, 0, "success");
+    expect(uploadZone.snapshot?.files).toEqual([normal]);
+    await settle(pending, 1, "success", 43);
+    expect(uploadZone.snapshot?.files?.map(file => file.id)).toEqual(["43", "99"]);
+    expect(screen.getByText("Ny markering")).toBeTruthy();
+  });
+
+  it.each(["server-error", "network-error"])("ignores a late %s after A→B→A without changing a new pending point", async outcome => {
+    const pending = uploads();
+    const view = render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => completedCapture("same-id"));
+    view.rerender(<ComposerUnderTest chatId="chat_2" projectId="project_2" mediaEnabled />);
+    view.rerender(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => completedCapture("same-id", { pointSummary: "Ny markering" }));
+    await settle(pending, 0, outcome);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(screen.queryByText("Old upload failed")).toBeNull();
+    expect(screen.getByText("Laddar upp punktbild...")).toBeTruthy();
+    await settle(pending, 1, "success", 43);
+    expect(uploadZone.snapshot?.files?.map(file => file.id)).toEqual(["43"]);
+  });
+
+  it.each(["success", "server-error", "network-error"])("ignores %s for a removed point and completes the other capture", async outcome => {
+    const pending = uploads();
+    render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => uploadZone.snapshot?.onFilesChange([normal]));
+    act(() => { completedCapture("removed", { xPercent: 10 }); completedCapture("kept", { xPercent: 70 }); });
+    const removed = screen.getByTitle("Punkt 2: x 10.0% y 50.0%").parentElement!;
+    fireEvent.click(within(removed).getByTitle("Ta bort punkt"));
+    await settle(pending, 0, outcome);
+    expect(uploadZone.snapshot?.files).toEqual([normal]);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(screen.getByText("Laddar upp punktbild...")).toBeTruthy();
+    await settle(pending, 1, "success", 43);
+    expect(uploadZone.snapshot?.files?.map(file => file.id)).toEqual(["43", "99"]);
+  });
+
+  it.each(["success", "server-error"])("keeps only the replacement when a repeated capture id gets a late %s", async outcome => {
+    const pending = uploads();
+    render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => completedCapture("same-id"));
+    act(() => completedCapture("same-id", { pointSummary: "Ersatt markering", xPercent: 70 }));
+    expect(screen.getByText("Ersatt markering")).toBeTruthy();
+    await settle(pending, 1, "success", 43);
+    await settle(pending, 0, outcome);
+    expect(uploadZone.snapshot?.files?.map(file => file.id)).toEqual(["43"]);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("does not resurrect the ninth capture's evicted point and keeps concurrent captures", async () => {
+    const pending = uploads();
+    render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => { for (let index = 0; index < 9; index++) completedCapture(`point-${index}`); });
+    expect(screen.getAllByTitle("Ta bort punkt")).toHaveLength(8);
+    await settle(pending, 0, "success", 40);
+    expect(uploadZone.snapshot?.files).toEqual([]);
+    for (let index = 8; index > 0; index--) await settle(pending, index, "success", 40 + index);
+    expect(uploadZone.snapshot?.files).toHaveLength(8);
+    expect(uploadZone.snapshot?.files?.some(file => file.id === "40")).toBe(false);
+  });
+});
+
+it("keeps the exact completed capture URL in an ordinary builder send", async () => {
+  sajtagent.value = makeAgent();
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, media: { id: 42, url: CAPTURE_URL, mimeType: "image/png", storageType: "blob" } })));
+  render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled onSendMessage={build} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  act(() => completedCapture());
+  await waitFor(() => expect(uploadZone.snapshot?.files).toHaveLength(1));
+  await typeAndSend("Gör den markerade ytan större");
+  expect(build).toHaveBeenCalledWith(expect.stringContaining("Gör den markerade ytan större"), expect.objectContaining({
+    attachments: [expect.objectContaining({ url: CAPTURE_URL, mimeType: "image/png", purpose: "inspect point x=50.0 y=50.0" })],
+  }));
+});
+
+it.each(["pending", "failed", "unowned"])("does not silently omit a %s capture when asking Alina", async state => {
+  const agent = makeAgent(); sajtagent.value = agent;
+  let release!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(() => state === "pending" ? new Promise<Response>(resolve => { release = resolve; }) : Promise.resolve(
+    state === "failed" ? Response.json({ error: "Upload failed" }, { status: 500 })
+      : Response.json({ success: true, media: { id: "capture-without-media-id", url: CAPTURE_URL, mimeType: "image/png", storageType: "blob" } }),
+  )));
+  const build = vi.fn();
+  render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled onSendMessage={build} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
+  act(() => completedCapture());
+  await act(async () => {});
+  fireEvent.change(screen.getByRole("textbox", { name: "Skriv en uppdatering" }), { target: { value: "Vad visar bilden?" } });
+  expect(screen.getByRole("button", { name: "Skicka" }).hasAttribute("disabled")).toBe(true);
+  expect(agent.send).not.toHaveBeenCalled();
+  expect(build).not.toHaveBeenCalled();
+  if (state === "pending") await act(async () => { release(Response.json({ error: "Fixture closed" }, { status: 500 })); });
 });

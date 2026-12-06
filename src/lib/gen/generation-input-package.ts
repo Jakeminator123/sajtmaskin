@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 
 import type { OrchestrationBase } from "./orchestrate";
 import type { BuildSpec } from "./build-spec";
+import type { LookFontPair } from "@/lib/builder/design-looks";
 import type { RequestAttachment } from "./request-metadata";
 import type { DynamicContextBlockTrace, DynamicContextPruning } from "./system-prompt";
 import { buildPromptSizeMetrics, type PromptSizeMetrics } from "./prompt-size-metrics";
@@ -48,11 +49,13 @@ export interface GenerationSource {
   stillImageSent?: boolean;
   /** `variant-reference` only: the inspiration text block survived budgeting. */
   inspirationBlockKept?: boolean;
-  /** `variant-reference` only: block survived AND the entry carried excerpts. */
+  /** `variant-reference` only: excerpt delivery. Unknown when a shortened block carried excerpts. */
   addendumTextSent?: boolean;
 }
 
 export interface GenerationInputPackage extends OrchestrationBase {
+  acceptedRegistryBlock?: import("@/lib/openclaw/registry-choice.server").AcceptedRegistryBlock;
+  confirmedHeroOrder?: import("@/lib/builder/init-build-choices").ConfirmedHeroOrder;
   /** Post-processing policy, not prompt/hash input. Legacy packages omit it (= off). */
   materializeImages?: boolean;
   /** User-turn text that shaped orchestration/system assembly for this run. */
@@ -75,6 +78,8 @@ export interface GenerationInputPackage extends OrchestrationBase {
   promptSize: PromptSizeMetrics;
   /** Chosen scaffold variant for this generation. */
   variantId: string | null;
+  /** Init look typography. Null defers to the customer's explicit type choice. */
+  lookFontPair?: LookFontPair | null;
   /** Why the final variant won, including the preliminary init hint. */
   variantSelection: import("./scaffold-variants").VariantSelection;
   /** The one complete-project Blob reference selected for the variant. */
@@ -102,9 +107,13 @@ export type GenerationFinalizeInput = Pick<
   | "resolvedScaffold"
   | "lineageHash"
   | "materializeImages"
+  | "confirmedHeroOrder"
+  | "acceptedRegistryBlock"
   | "variantId"
+  | "lookFontPair"
   | "dossierSelection"
   | "preGenerationContracts"
+  | "customerIntent"
   | "removedCapabilities"
   | "removedDossierIds"
 >;
@@ -131,10 +140,11 @@ export function computeLineageHash(pkg: {
   buildSpec?: BuildSpec | null;
   customInstructions?: string | null;
   themeColors?: unknown;
-  componentPalette?: unknown;
   designReferences?: unknown;
   variantId?: string | null;
+  lookFontPair?: LookFontPair | null;
   variantTemplateId?: string | null;
+  uiRecipeCandidates?: unknown;
   importedRepoMode?: boolean;
   importedRepoBaselineHash?: string | null;
   importedRepoCurrentHash?: string | null;
@@ -150,10 +160,11 @@ export function computeLineageHash(pkg: {
   h.update(JSON.stringify(pkg.buildSpec ?? null));
   h.update(pkg.customInstructions ?? "");
   h.update(JSON.stringify(pkg.themeColors ?? null));
-  h.update(JSON.stringify(pkg.componentPalette ?? null));
   h.update(JSON.stringify(pkg.designReferences ?? null));
   h.update(pkg.variantId ?? "");
+  if (pkg.lookFontPair !== undefined) h.update(JSON.stringify(pkg.lookFontPair));
   h.update(pkg.variantTemplateId ?? "");
+  if (pkg.uiRecipeCandidates) h.update(JSON.stringify(pkg.uiRecipeCandidates));
   h.update(pkg.importedRepoMode ? "imported-repo" : "standard-project");
   h.update(pkg.importedRepoBaselineHash ?? "");
   h.update(pkg.importedRepoCurrentHash ?? "");
@@ -186,6 +197,7 @@ export function serializePackageForDump(pkg: GenerationInputPackage): Record<str
     dynamicContextBlocks: pkg.dynamicContextBlocks,
     promptSize: pkg.promptSize,
     variantId: pkg.variantId,
+    lookFontPair: pkg.lookFontPair,
     variantSelection: pkg.variantSelection,
     variantTemplateId: pkg.variantTemplateId,
     sources: pkg.sources,

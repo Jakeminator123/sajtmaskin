@@ -72,6 +72,7 @@ export const MIGRATION_ORDER = [
   // Verified invitation pilot: one free init and one free follow-up, settled
   // on successful version markers without consuming the account entitlement.
   "add-kostnadsfri-campaign-entitlements.sql",
+  "add-kostnadsfri-quick-builder-billing.sql",
   "add-app-projects-vercel-project.sql",
   "add-branded-site-domains.sql",
   "drop-deployments-legacy-fks.sql",
@@ -105,6 +106,7 @@ export const MIGRATION_ORDER = [
   // ett eget CREATE TABLE IF NOT EXISTS så en databas som aldrig kört db-init
   // också får tabellen.
   "add-domain-purchase-orders.sql",
+  "add-loopia-domain-orders.sql",
   // Dossier-env rehydrering: valda dossiers env-nycklar persisteras per
   // version så force-restart/quick-edit-fallback bygger samma F2 mock-seedade
   // .env.local som första boot. Additiv nullable jsonb; basen skapas tidigare.
@@ -169,6 +171,9 @@ export const MIGRATION_ORDER = [
   // med FK mot users (skapas tidigare) + RLS. Bara återställningsrutterna läser
   // tabellen, så inget annat flöde väntar på apply.
   "add-password-reset-tokens.sql",
+  "add-video-generation-jobs.sql",
+  "add-kostnadsfri-mail-feedback.sql",
+  "restrict-kostnadsfri-mail-feedback-backend-grants.sql",
 ];
 
 /**

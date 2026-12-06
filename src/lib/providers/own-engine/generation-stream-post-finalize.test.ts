@@ -6,6 +6,7 @@ import {
 import type { BuildSpec } from "@/lib/gen/build-spec";
 import type { VersionPostchecksInput } from "@/lib/gen/verify/server-verify/verify-run";
 import type { VersionPreviewReceipt } from "@/lib/gen/preview/ensure-version-preview";
+import { buildTurnSummaryReceipt, composePersistedAssistantContent } from "@/lib/gen/stream/turn-summary";
 const emitBusEvent = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/logging/event-bus", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/logging/event-bus")>();
@@ -170,7 +171,7 @@ const billingOrderBuildSpec: BuildSpec = {
   routePlanSummary: "prompt:one-page:/",
   stylePack: "brand-led",
   qualityTarget: "standard",
-  previewPolicy: "fidelity2",
+  stage: "design",
   verificationPolicy: "fast",
   contextPolicy: "light",
   referenceCategories: [],
@@ -183,7 +184,7 @@ const billingOrderBuildSpec: BuildSpec = {
 };
 
 function storedPolicyForTest(): Parameters<NonNullable<NonNullable<VersionPostchecksInput["notifications"]>["policy"]>>[0] {
-  return { previewPolicy: "fidelity2", verificationPolicy: "standard",
+  return { stage: "design", verificationPolicy: "standard",
     serverVerify: { run: false, reason: "design_preview_skip_verify" },
     preview: { canStartPreview: true, hasBuildBreakingFindings: false },
     postChecks: { willRunQualityGate: true, qualityGatePlanned: true, materializeImages: false } };
@@ -217,7 +218,11 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
     formatSSEEventMock.mockClear();
   });
 
-  it("establishes durable billing before emitting done", async () => {
+  it.each([
+    { label: "ordinary generation", blocked: false, recovered: false, eligible: true },
+    { label: "preview blocker", blocked: true, recovered: false, eligible: false },
+    { label: "stream recovery", blocked: false, recovered: true, eligible: false },
+  ])("establishes durable billing before emitting done for $label", async ({ blocked, recovered, eligible }) => {
     const onDoneEmitted = vi.fn();
     const commitCredits = vi.fn(async () => {
       expect(formatSSEEventMock.mock.calls.some(([event]) => event === "done")).toBe(false);
@@ -227,7 +232,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
     await runOwnEngineStreamPostFinalize({
       sse: { enc: new TextEncoder(), safeEnqueue: () => {} },
       chatId: "chat_1",
-      finalized: finalized as never,
+      finalized: { ...finalized, preflight: { ...finalized.preflight, previewBlocked: blocked } } as never,
       accumulatedContent: "prefix",
       toolSignaledProviders: new Set(),
       engineStartedAt: Date.now(),
@@ -235,9 +240,10 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
       commitCredits,
       buildSpec: billingOrderBuildSpec,
       onDoneEmitted,
+      recoveredAfterStreamAbort: recovered,
     });
 
-    expect(commitCredits).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_1" });
+    expect(commitCredits).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_1", campaignGenerationEligible: eligible });
     expect(formatSSEEventMock.mock.calls.some(([event]) => event === "done")).toBe(true);
     expect(onDoneEmitted).toHaveBeenCalledTimes(1);
   });
@@ -265,6 +271,42 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
     expect(onDoneEmitted).not.toHaveBeenCalled();
   });
 
+  it("streams the same pending verifier notice as persistence before done", async () => {
+    const explanation = "Jag har byggt en landningssida med hero och tjänster för Acme.";
+    const detail = "Headerlänken till priser saknar fortfarande mål.";
+    const rebuilt = '```tsx file="app/page.tsx"\nexport default function Page() { return null; }\n```';
+    const message = composePersistedAssistantContent({
+      rawContent: `${explanation}\n\n${rebuilt}`,
+      rebuiltContent: rebuilt,
+      ...buildTurnSummaryReceipt({
+        generationMode: "init",
+        files: [{ path: "app/page.tsx", content: "export default function Page() { return null; }" }],
+        unresolvedFindings: [{ id: "navigation-placeholder-actions", detail }],
+      }),
+    });
+
+    await runOwnEngineStreamPostFinalize({
+      sse: { enc: new TextEncoder(), safeEnqueue: () => {} },
+      chatId: "chat_1",
+      finalized: { ...finalized, turnSummary: message.turnSummary } as never,
+      accumulatedContent: explanation,
+      toolSignaledProviders: new Set(),
+      engineStartedAt: Date.now(),
+      requestDeadlineEpochMs: 1_700_000_900_000,
+      commitCredits: async () => {},
+      buildSpec: billingOrderBuildSpec,
+    });
+
+    const events = formatSSEEventMock.mock.calls;
+    const index = events.findIndex(([name]) => name === "turn-summary");
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(events[index]).toEqual(["turn-summary", { text: message.turnSummary }]);
+    expect(index).toBeLessThan(events.findIndex(([name]) => name === "done"));
+    expect(message.turnSummary).toContain(detail);
+    expect(message.turnSummary).not.toContain(explanation);
+    expect(message.content.trimEnd().endsWith(message.turnSummary as string)).toBe(true);
+  });
+
   it("parses accumulatedContent when recovery flag is set and saved files are empty", async () => {
     const marker = "RECOVERY_PARSE_MARKER";
     parseCodeProjectMock.mockImplementation((src: string) =>
@@ -290,7 +332,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "fast",
         contextPolicy: "light",
         referenceCategories: [],
@@ -343,9 +385,9 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         scaffoldId: null,
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
-        qualityTarget: "release-candidate",
-        previewPolicy: "fidelity3",
-        verificationPolicy: "strict",
+        qualityTarget: "premium",
+        stage: "integrations",
+        verificationPolicy: "standard",
         contextPolicy: "heavy",
         referenceCategories: [],
         forbiddenPatterns: [],
@@ -374,8 +416,8 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         previewSessionId: "ps_1",
         previewMode: "dev_only",
         fidelityTier: 2,
-        previewPolicy: "fidelity3",
-        verificationPolicy: "strict",
+        lifecycleStage: "integrations",
+        verificationPolicy: "standard",
         startOutcome: "recreated",
         msSinceEngineStart: expect.any(Number),
       }),
@@ -420,7 +462,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "light",
         referenceCategories: [],
@@ -481,7 +523,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "light",
         referenceCategories: [],
@@ -565,7 +607,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "light",
           referenceCategories: [],
@@ -617,7 +659,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: [],
@@ -670,9 +712,9 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         scaffoldId: null,
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
-        qualityTarget: "release-candidate",
-        previewPolicy: "fidelity3",
-        verificationPolicy: "strict",
+        qualityTarget: "premium",
+        stage: "integrations",
+        verificationPolicy: "standard",
         contextPolicy: "heavy",
         referenceCategories: [],
         forbiddenPatterns: [],
@@ -721,7 +763,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: [],
@@ -773,7 +815,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: [],
@@ -841,7 +883,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "fast",
         contextPolicy: "light",
         referenceCategories: [],
@@ -934,7 +976,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "fast",
         contextPolicy: "light",
         referenceCategories: [],
@@ -989,7 +1031,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "fast",
         contextPolicy: "light",
         referenceCategories: [],
@@ -1041,7 +1083,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "fast",
         contextPolicy: "light",
         referenceCategories: [],
@@ -1076,7 +1118,7 @@ describe("shouldTriggerPostFinalizeServerVerify", () => {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "fast",
           contextPolicy: "light",
           referenceCategories: [],
@@ -1092,7 +1134,7 @@ describe("shouldTriggerPostFinalizeServerVerify", () => {
     ).toBe(false);
   });
 
-  it("allows verify when previewPolicy is fidelity3 (F3 lifecycle stage)", () => {
+  it("allows verify when stage is fidelity3 (F3 lifecycle stage)", () => {
     expect(
       shouldTriggerPostFinalizeServerVerify({
         buildSpec: {
@@ -1102,9 +1144,9 @@ describe("shouldTriggerPostFinalizeServerVerify", () => {
           scaffoldId: null,
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
-          qualityTarget: "release-candidate",
-          previewPolicy: "fidelity3",
-          verificationPolicy: "strict",
+          qualityTarget: "premium",
+          stage: "integrations",
+          verificationPolicy: "standard",
           contextPolicy: "normal",
           referenceCategories: [],
           forbiddenPatterns: [],
@@ -1130,7 +1172,7 @@ describe("shouldTriggerPostFinalizeServerVerify", () => {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "light",
           referenceCategories: [],
@@ -1174,7 +1216,7 @@ describe("shouldTriggerPostFinalizeServerVerify", () => {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "normal",
           referenceCategories: [],
@@ -1212,9 +1254,9 @@ describe("shouldTriggerPostFinalizeServerVerify", () => {
           scaffoldId: null,
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
-          qualityTarget: "release-candidate",
-          previewPolicy: "fidelity3",
-          verificationPolicy: "strict",
+          qualityTarget: "premium",
+          stage: "integrations",
+          verificationPolicy: "standard",
           contextPolicy: "normal",
           referenceCategories: [],
           forbiddenPatterns: [],
@@ -1243,7 +1285,7 @@ describe("shouldTriggerPostFinalizeServerVerify", () => {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "normal",
           referenceCategories: [],
@@ -1270,7 +1312,7 @@ describe("shouldTriggerPostFinalizeServerVerify", () => {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "normal",
           referenceCategories: [],
@@ -1312,7 +1354,7 @@ describe("shouldTriggerPostFinalizeServerVerify", () => {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "normal",
           referenceCategories: [],
@@ -1354,7 +1396,7 @@ describe("shouldTriggerPostFinalizeServerVerify", () => {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "light",
           referenceCategories: [],
@@ -1398,7 +1440,7 @@ describe("shouldTriggerPostFinalizeServerVerify", () => {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "light",
           referenceCategories: [],
@@ -1435,7 +1477,7 @@ describe("shouldTriggerPostFinalizeServerVerify", () => {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "light",
           referenceCategories: [],
@@ -1466,7 +1508,7 @@ describe("shouldTriggerPostFinalizeServerVerify", () => {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "light",
           referenceCategories: [],
@@ -1516,7 +1558,7 @@ describe("runOwnEngineStreamPostFinalize server verify policy logging", () => {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: [],
@@ -1554,7 +1596,7 @@ describe("runOwnEngineStreamPostFinalize preview_success runtime outcome (M#pv1)
     routePlanSummary: "prompt:one-page:/",
     stylePack: "brand-led",
     qualityTarget: "standard",
-    previewPolicy: "fidelity2",
+    stage: "design",
     verificationPolicy: "standard",
     contextPolicy: "normal",
     referenceCategories: [],
@@ -1674,7 +1716,7 @@ describe("runOwnEngineStreamPostFinalize keeps background jobs alive for lease r
     routePlanSummary: "prompt:one-page:/",
     stylePack: "brand-led",
     qualityTarget: "standard",
-    previewPolicy: "fidelity3",
+    stage: "integrations",
     verificationPolicy: "standard",
     contextPolicy: "normal",
     referenceCategories: [],
@@ -1755,7 +1797,7 @@ describe("runOwnEngineStreamPostFinalize keeps background jobs alive for lease r
       error: { stage: "preview-start", message: "host unreachable" },
     });
 
-    await run({ ...verifyBuildSpec, previewPolicy: "fidelity2" });
+    await run({ ...verifyBuildSpec, stage: "design" });
 
     expect(serverVerify.runVersionPostchecks).toHaveBeenCalledTimes(1);
     expect(serverVerify.triggerBuildErrorRepair).not.toHaveBeenCalled();
@@ -1782,7 +1824,7 @@ describe("runOwnEngineStreamPostFinalize keeps background jobs alive for lease r
       request.notifications?.policy?.(storedPolicyForTest());
       return gate as never;
     });
-    await run({ ...verifyBuildSpec, previewPolicy: "fidelity2" });
+    await run({ ...verifyBuildSpec, stage: "design" });
     expect(verifierDoneEmits()).toEqual([
       expect.objectContaining({ outcome: "pending", reason: "postchecks_pending", blocked: false }),
     ]);
@@ -1803,7 +1845,7 @@ describe("runOwnEngineStreamPostFinalize keeps background jobs alive for lease r
       });
       return { kind: "continue", filesRevision: "rev_1", vmGatePassed: false, promoted: false, advisory: false };
     });
-    await run({ ...verifyBuildSpec, previewPolicy: "fidelity2" });
+    await run({ ...verifyBuildSpec, stage: "design" });
     await runVersionPostchecksMock.mock.results[0]?.value;
     expect(verifierDoneEmits()).toEqual([
       expect.objectContaining({ outcome: "pending", reason: "postchecks_pending" }),
@@ -1822,7 +1864,7 @@ describe("runOwnEngineStreamPostFinalize keeps background jobs alive for lease r
       });
       return { kind: "stop", reason: "preview_blocked", retryable: false };
     });
-    await run({ ...verifyBuildSpec, previewPolicy: "fidelity2" });
+    await run({ ...verifyBuildSpec, stage: "design" });
     await runVersionPostchecksMock.mock.results[0]?.value;
     expect(verifierDoneEmits()).toEqual([
       expect.objectContaining({ outcome: "skipped", reason: "design_preview_skip_verify" }),

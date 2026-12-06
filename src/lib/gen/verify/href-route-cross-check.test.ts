@@ -106,7 +106,7 @@ describe("extractHrefsFromFiles", () => {
     expect(hrefs).toEqual([]);
   });
 
-  it("skips non-JSX/TSX files even if they contain href-looking strings", () => {
+  it("skips non-code files and route constants without a navigation use", () => {
     const hrefs = extractHrefsFromFiles([
       file("lib/site.ts", `export const latestPostPath = "/blog/foo";`),
       file("globals.css", `a[href="/foo"] { color: red; }`),

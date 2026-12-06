@@ -774,6 +774,38 @@ describe("PreviewPanelF3Trigger", () => {
     vi.unstubAllGlobals();
   });
 
+  it("follows the headless verdict supplied by the existing readiness poll, without a browser event or a duplicate request", () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const view = (versionId: string, judgedId: string, verdict: "pending" | "passed" | "blocked") =>
+      <PreviewPanelF3Trigger chatId="chat_1" versionId={versionId}
+        readiness={{ versionId: judgedId, productPostcheckVerdict: verdict }} />;
+    const { rerender } = render(view("v1", "v1", "pending"));
+    const button = screen.getByRole("button", { name: /bygg integrationer/i });
+    expect(button).toHaveProperty("disabled", true);
+    rerender(view("v1", "v1", "passed"));
+    expect(button).toHaveProperty("disabled", false);
+    rerender(view("v2", "v1", "passed"));
+    expect(button).toHaveProperty("disabled", true);
+    rerender(view("v2", "v2", "blocked"));
+    expect(button).toHaveProperty("disabled", true);
+    expect(fetchMock).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("requires the newly selected version's own verdict from its first render", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(PASSED_ERROR_LOG))
+      .mockResolvedValueOnce(Response.json({ logs: [] })));
+    const { rerender } = render(<PreviewPanelF3Trigger chatId="chat_1" versionId="old" />);
+    await waitForF3Enabled();
+    const observed = vi.fn();
+    buttonCommit.onCommit = observed;
+    rerender(<PreviewPanelF3Trigger chatId="chat_1" versionId="new" />);
+    expect(observed.mock.calls[0]).toEqual([true]);
+    buttonCommit.onCommit = null;
+    vi.unstubAllGlobals();
+  });
+
   it("(a) saknad summary håller knappen disabled (pending, aldrig pass)", async () => {
     const fetchMock = vi.fn(async () => Response.json({ logs: [] }));
     vi.stubGlobal("fetch", fetchMock);

@@ -9,6 +9,15 @@ describe("canonical domain inference", () => {
     );
   });
 
+  it.each([
+    ["A website for a pub", "restaurant"],
+    ["En sida för en tandläkare", "clinic"],
+    ["Visa varukorg", "ecommerce"],
+    ["A product gallery", "ecommerce"],
+  ] as const)("classifies shared domain vocabulary in %s", (prompt, expected) => {
+    expect(inferDomain(prompt)).toBe(expected);
+  });
+
   it("keeps Deep Brief site-type hints aligned with config/domain-rules.json", () => {
     expect(inferSiteTypeHintFromDomain("Skapa en sajt för ett boutiquehotell vid havet")).toBe(
       "hotel or hospitality site",

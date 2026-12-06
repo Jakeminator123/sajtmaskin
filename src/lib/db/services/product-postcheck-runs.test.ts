@@ -3,6 +3,8 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import type { SQL } from "drizzle-orm";
 
 const execute = vi.hoisted(() => vi.fn());
+const readOrder = vi.hoisted(() => vi.fn());
+vi.mock("./version-hero-orders", () => ({ getVersionHeroChoice: readOrder }));
 const dbConfigured = vi.hoisted(() => ({ value: true }));
 
 vi.mock("@/lib/db/client", () => ({
@@ -42,6 +44,7 @@ function row(overrides: Record<string, unknown> = {}) {
     owner: "user_1",
     claim_generation: 1,
     status: "running",
+    has_hero_receipt: true,
     expires_at: new Date(Date.now() + 60_000),
     ...overrides,
   };
@@ -254,6 +257,28 @@ describe("claimProductPostcheckRun", () => {
     });
   });
 
+  it("reclaims only the incomplete passed run and yields to a newer concurrent holder", async () => {
+    const incomplete = row({ status: "passed", run_id: "old", claim_generation: 3, has_hero_receipt: false });
+    const winner = row({ run_id: "new", claim_generation: 4 });
+    const claim = () => claimProductPostcheckRun({ chatId: "chat_1", owner: "owner", key: KEY, requireHeroReceipt: true });
+    execute.mockResolvedValueOnce(existsProbe()).mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [incomplete] }).mockResolvedValueOnce({ rows: [winner] });
+    expect(await claim()).toMatchObject({ kind: "acquired", runId: "new", claimGeneration: 4 });
+    const take = new PgDialect().sqlToQuery(execute.mock.calls[3][0] as SQL);
+    expect(take.sql).toContain("status = 'passed' AND run_id =");
+    expect(take.sql).toContain("AND claim_generation =");
+    expect(take.params).toContain("old");
+    execute.mockResolvedValueOnce(existsProbe()).mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [incomplete] }).mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [winner] });
+    expect(await claim()).toMatchObject({ kind: "busy", runId: "new", claimGeneration: 4 });
+  });
+  it.each([["passed", true], ["blocked", false], ["failed", false]] as const)("preserves a terminal %s with receipt flag %s", async (status, hasHero) => {
+    execute.mockResolvedValueOnce(existsProbe()).mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [row({ status, has_hero_receipt: hasHero })] });
+    expect(await claimProductPostcheckRun({ chatId: "chat_1", owner: "owner", key: KEY, requireHeroReceipt: true })).toMatchObject({ kind: "settled", status });
+    expect(execute).toHaveBeenCalledTimes(3);
+  });
+
   it("passed/blocked/failed återtas inte — settled utan ny Chromium-slot", async () => {
     const done = row({
       run_id: "run_done",
@@ -340,6 +365,21 @@ describe("read-only product claim lookup", () => {
   it.each(["running", "superseded", "expired"])("does not reclaim an expired/reclaimable %s row", async (status) => {
     execute.mockResolvedValueOnce(existsProbe()).mockResolvedValueOnce({ rows: [row({ status, expires_at: new Date(0) })] });
     await expect(lookup()).resolves.toEqual({ kind: "unclaimed" });
+    expectReadOnly();
+  });
+
+  it("replays a pass missing its hero only after confirming no order on that exact revision", async () => {
+    const old = row({ status: "passed", has_hero_receipt: false });
+    readOrder.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce({ kind: "none" }).mockResolvedValueOnce(undefined);
+    for (const expected of ["unavailable", "unclaimed", "settled"]) {
+      execute.mockResolvedValueOnce(existsProbe()).mockResolvedValueOnce({ rows: [old] });
+      expect(await lookup()).toMatchObject({ kind: expected });
+    }
+    expect(readOrder).toHaveBeenCalledWith(KEY.versionId, KEY.filesRevision);
+    const statement = queries()[1].sql;
+    expect(statement).toContain("log.meta->>'verificationRunId' = run.run_id");
+    expect(statement).toContain("log.meta->>'claimGeneration' = run.claim_generation::text");
+    expect(statement).toContain("log.meta->>'attestedFilesRevision' = run.files_revision");
     expectReadOnly();
   });
 

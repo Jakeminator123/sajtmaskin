@@ -11,6 +11,7 @@ import {
 } from "@/lib/builder/init-build-choices";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
 import { canAutoStartKostnadsfriGeneration } from "./auto-start-generation";
+import { takeGuidedStart } from "@/lib/builder/guided-build-handoff";
 
 type Params = {
   isAuthenticated: boolean;
@@ -20,6 +21,8 @@ type Params = {
   chatId: string | null;
   promptId: string | null;
   promptParam: string | null;
+  guidedProjectId?: string | null;
+  hydratedPromptId?: string | null;
   setSelectedModelTier: Dispatch<SetStateAction<ModelTier>>;
   promptActions: { requestCreateChat: (message: string) => unknown };
 };
@@ -47,6 +50,8 @@ export function useBuilderAutoStartGeneration({
   chatId,
   promptId,
   promptParam,
+  guidedProjectId,
+  hydratedPromptId,
   setSelectedModelTier,
   promptActions,
 }: Params) {
@@ -63,6 +68,16 @@ export function useBuilderAutoStartGeneration({
   useEffect(() => {
     promptActionsRef.current = promptActions;
   }, [promptActions]);
+
+  // A live click in the pink guide authorizes exactly one normal freeform submission.
+  // Restored prompts and links remain editable in the regular composer.
+  useEffect(() => {
+    if (!isAuthenticated || buildMethod !== "freeform" || templateId || chatId || promptParam || !resolvedPrompt?.trim()) return;
+    if (!guidedProjectId || !hydratedPromptId || promptId !== hydratedPromptId) return;
+    if (takeGuidedStart(guidedProjectId, hydratedPromptId)) {
+      void promptActionsRef.current.requestCreateChat(resolvedPrompt);
+    }
+  }, [isAuthenticated, buildMethod, templateId, chatId, promptParam, resolvedPrompt, guidedProjectId, hydratedPromptId, promptId]);
 
   useEffect(() => {
     if (
@@ -86,7 +101,7 @@ export function useBuilderAutoStartGeneration({
     // sitt eget tal och ska inte skrivas över av kampanjstandarden.
     const activeChoices = getCurrentInitBuildChoices();
     if (activeChoices.pageCount < 1) {
-      setCurrentInitBuildChoices({ ...activeChoices, pageCount: MAX_PAGE_COUNT_CHOICE });
+      setCurrentInitBuildChoices({ ...activeChoices, pageCount: MAX_PAGE_COUNT_CHOICE }, { source: "hydration" });
     }
 
     const prompt = resolvedPrompt!;

@@ -5,10 +5,10 @@ import { AUDIT_ADVANCED_ONLY_FIELDS, resolveAuditRun } from "@/lib/audit/audit-t
 const responsesCreate = vi.hoisted(() => vi.fn());
 const openAIConstructor = vi.hoisted(() => vi.fn());
 const scrapeWebsite = vi.hoisted(() => vi.fn());
-// Explicit historical fixture for fallback/usage mechanics, never product defaults.
+// Explicit two-model fixture for fallback/usage mechanics, never product defaults.
 const fallbackFixture = vi.hoisted(() => ({
   enabled: false,
-  models: ["openai/gpt-6-luna", "openai/gpt-5.6-luna"],
+  models: ["openai/gpt-6.2-astra", "openai/gpt-6.2-sol"],
 }));
 
 vi.mock("@/lib/audit/audit-tier", async (importOriginal) => {
@@ -325,10 +325,10 @@ describe("runWebsiteAudit Responses fallback", () => {
     expect(timeoutSpy).toHaveBeenCalledWith(266_500);
     await vi.advanceTimersByTimeAsync(220_000);
 
-    expect(await pending).toMatchObject({ ok: true, usedModel: "openai/gpt-6.2-sol" });
+    expect(await pending).toMatchObject({ ok: true, usedModel: "openai/gpt-6.2-astra" });
     expect(responsesCreate).toHaveBeenCalledTimes(1);
     expect(responsesCreate.mock.calls[0][0]).toMatchObject({
-      model: "gpt-6.2-sol", reasoning: { effort: "medium" },
+      model: "gpt-6.2-astra", reasoning: { effort: "high" },
     });
     vi.clearAllTimers();
   });
@@ -347,7 +347,7 @@ describe("runWebsiteAudit Responses fallback", () => {
     expect(responsesCreate).toHaveBeenCalledTimes(1);
     expect(responsesCreate.mock.calls[0][1].signal.aborted).toBe(false);
     expect(responsesCreate.mock.calls.map(([body]) => body.model)).toEqual([
-      "gpt-6.2-sol",
+      "gpt-6.2-astra",
     ]);
     expect(timeoutSpy.mock.calls.map(([timeoutMs]) => timeoutMs)).toEqual([266_500]);
     await vi.advanceTimersByTimeAsync(1);
@@ -416,7 +416,7 @@ describe("runWebsiteAudit Responses fallback", () => {
 
     await vi.advanceTimersByTimeAsync(220_000);
 
-    expect(await pending).toMatchObject({ ok: true, usedModel: "openai/gpt-5.6-sol" });
+    expect(await pending).toMatchObject({ ok: true, usedModel: "openai/gpt-6.2-sol" });
     expect(responsesCreate).toHaveBeenCalledTimes(2);
     expect(timeoutSpy.mock.calls.map(([timeoutMs]) => timeoutMs)).toEqual([270_000, 50_000]);
     expect(responsesCreate.mock.calls[1][1].timeout).toBe(50_000);
@@ -558,8 +558,21 @@ describe("runWebsiteAudit Responses fallback", () => {
     },
   );
 
-  describe("explicit historical two-candidate fixture, not public defaults", () => {
+  describe("explicit two-candidate fixture, not public defaults", () => {
   beforeEach(() => { fallbackFixture.enabled = true; });
+
+  it("deduplicates retired aliases before retrying or charging for an audit", async () => {
+    const original = fallbackFixture.models;
+    fallbackFixture.models = ["openai/gpt-6.1-sol", "gpt-6.2-sol", "openai/gpt-6.2-sol"];
+    responsesCreate.mockRejectedValueOnce(Object.assign(new Error("rate limited"), { status: 429 }));
+    try {
+      expect(await runPublic()).toMatchObject({ ok: false });
+      expect(responsesCreate).toHaveBeenCalledTimes(1);
+      expect(responsesCreate.mock.calls[0][0].model).toBe("gpt-6.2-sol");
+    } finally {
+      fallbackFixture.models = original;
+    }
+  });
 
   it("falls back across exactly the two declared fixture candidates for a transient error", async () => {
     responsesCreate
@@ -792,9 +805,8 @@ describe("runWebsiteAudit Responses fallback", () => {
     if (!result.ok) throw new Error("expected success");
 
     expect(result.usedModel).toBe(candidates[1]);
-    // GPT-6 Luna (100 in / 50 out) + GPT-5.6 Luna (200 in / 100 out) at the
-    // shared pricing.json rates: $0.000035 + $0.00016.
-    expect(result.result.cost).toEqual({ tokens: 450, usd: 0.0002, sek: 0 });
+    // 100 input + 50 output on Astra, then 200 input + 100 output on Sol.
+    expect(result.result.cost).toEqual({ tokens: 450, usd: 0.0042, sek: 0.05 });
     expect(result.result.scrape_summary?.web_search_calls).toBe(3);
     expect(responsesCreate).toHaveBeenCalledTimes(2);
   });

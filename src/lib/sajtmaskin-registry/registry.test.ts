@@ -1,12 +1,14 @@
 import Ajv from "ajv";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildRegistryIndex,
   buildRegistryItem,
   listRegistryItemNames,
 } from "./registry";
+import { REGISTRY_CHOICES } from "@/lib/openclaw/registry-choice";
+import { getRegistryDescriptor, seededItemNames } from "@/lib/shadcn/registry-descriptors";
 
 /**
  * Schema + self-containment guards for the @sajtmaskin registry (Fas 6).
@@ -73,7 +75,7 @@ describe("@sajtmaskin registry schema", () => {
     };
     expect(item.files.length).toBeGreaterThan(0);
     for (const file of item.files) {
-      expect(file.path.endsWith(".tsx")).toBe(true);
+      expect(file.path).toMatch(/\.(tsx|module\.css)$/);
       expect(file.target).toBeTruthy();
       expect((file.content ?? "").length).toBeGreaterThan(100);
     }
@@ -109,6 +111,11 @@ describe("@sajtmaskin registry schema", () => {
 describe("@sajtmaskin registry self-containment", () => {
   const FRAMEWORK_IMPORTS = new Set(["react", "react-dom"]);
 
+  function resolveTarget(moduleName: string, from?: string): string {
+    if (!moduleName.startsWith(".")) return moduleName.replace(/^@\//, "");
+    return posix.normalize(posix.join(posix.dirname(from ?? ""), moduleName));
+  }
+
   function extractImports(content: string): string[] {
     return [...content.matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
   }
@@ -135,12 +142,26 @@ describe("@sajtmaskin registry self-containment", () => {
             (dep) => specifier === dep || specifier.startsWith(`${dep}/`),
           ) ||
           (uiMatch !== null && registryDependencies.has(uiMatch[1])) ||
-          ownTargets.has(specifier.replace(/^@\//, ""));
+          ownTargets.has(resolveTarget(specifier, file.target));
         expect(
           covered,
           `${name}/${file.path}: import "${specifier}" is not covered by dependencies/registryDependencies/own files`,
         ).toBe(true);
       }
     }
+  });
+});
+
+describe("@sajtmaskin: register, val och deskriptor hålls ihop", () => {
+  it("varje egen post har ett registerval och en seed i deskriptorn, och tvärtom", () => {
+    const own = getRegistryDescriptor("@sajtmaskin");
+    expect(own).toBeDefined();
+    const items = [...listRegistryItemNames()].sort();
+    const choices = Object.keys(REGISTRY_CHOICES)
+      .map((id) => id.replace(/^@sajtmaskin\//, ""))
+      .sort();
+    const seeded = seededItemNames(own!).sort();
+    expect(choices).toEqual(items);
+    expect(seeded).toEqual(items);
   });
 });

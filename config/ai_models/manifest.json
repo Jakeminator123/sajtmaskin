@@ -49,14 +49,14 @@
   ],
   "buildProfiles": {
     "defaults": {
-      "premium": "gpt-6.2-sol",
+      "premium": "gpt-6.2-astra",
       "pro": "gpt-6.2-sol",
       "max": "gpt-6.2-sol",
       "codex": "gpt-6.2-sol",
       "anthropic": "claude-opus-4.8",
       "ultra": "gpt-6.2-astra"
     },
-    "notes": "Låg (pro), Mellan (max, standard) och Hög (premium) bygger med GPT-6.2 Sol med generator-effort medium, high respektive xhigh. Extra hög (ultra) använder GPT-6.2 Astra för planner och generator på high. Fixer, verifier, deploy-assistant och Deep Brief använder GPT-6.2 Sol på OpenAI-nivåerna. codex och anthropic är dolda kompatibilitetsprofiler.",
+    "notes": "Låg bygger med Sol high, Mellan med Sol xhigh, Hög med Astra xhigh och Extra hög med Astra max. Planläge följer samma trappa. Extra hög reparerar och verifierar med Astra high. Deep Brief och deploy-assistenten använder Sol på OpenAI-nivåerna.",
     "envKeys": {
       "premium": "SAJTMASKIN_MODEL_PREMIUM",
       "pro": "SAJTMASKIN_MODEL_PRO",
@@ -70,7 +70,7 @@
     "light": "gpt-6.2-sol",
     "standard": "gpt-6.2-sol",
     "pro": "gpt-6.2-sol",
-    "premium": "gpt-6.2-sol",
+    "premium": "gpt-6.2-astra",
     "max": "gpt-6.2-sol"
   },
   "briefing": {
@@ -89,7 +89,6 @@
     "allowed": {
       "gatewayClassModels": [
         "openai/gpt-6.2-sol",
-        "openai/gpt-6.1-sol",
         "openai/gpt-5.6-sol",
         "openai/gpt-5.6-terra",
         "openai/gpt-5.5",
@@ -105,7 +104,6 @@
       ],
       "models": [
         "openai/gpt-6.2-sol",
-        "openai/gpt-6.1-sol",
         "openai/gpt-5.6-sol",
         "openai/gpt-5.6-terra",
         "openai/gpt-5.5",
@@ -118,7 +116,7 @@
         "anthropic-direct/claude-opus-4-6"
       ]
     },
-    "notes": "assist is the client default; requestModel is the server default and serverAuto* control create-chat fallback. The OpenAI-class gateway route uses createDirectModel. Saved Luna selections resolve to GPT-6.2 Sol. Older explicit Sol, Terra and Anthropic selections remain supported."
+    "notes": "assist is the client default; requestModel is the server default and serverAuto* control create-chat fallback. The OpenAI-class gateway route uses createDirectModel. Saved GPT-6.1 Sol and Luna selections resolve to GPT-6.2 Sol before new calls."
   },
   "phaseRouting": {
     "defaultByTier": {
@@ -127,7 +125,7 @@
         "generator": "selected_build_model",
         "fixer": "gpt-6.2-sol",
         "verifier": "gpt-6.2-sol",
-        "deploy-assistant": "selected_build_model"
+        "deploy-assistant": "gpt-6.2-sol"
       },
       "pro": {
         "planner": "selected_build_model",
@@ -160,8 +158,8 @@
       "ultra": {
         "planner": "selected_build_model",
         "generator": "selected_build_model",
-        "fixer": "gpt-6.2-sol",
-        "verifier": "gpt-6.2-sol",
+        "fixer": "selected_build_model",
+        "verifier": "selected_build_model",
         "deploy-assistant": "gpt-6.2-sol"
       }
     },
@@ -169,7 +167,7 @@
       "premium": {
         "planner": {
           "thinking": true,
-          "reasoningEffort": "high",
+          "reasoningEffort": "xhigh",
           "reasoningMode": "standard"
         },
         "generator": {
@@ -193,12 +191,12 @@
       "pro": {
         "planner": {
           "thinking": true,
-          "reasoningEffort": "medium",
+          "reasoningEffort": "high",
           "reasoningMode": "standard"
         },
         "generator": {
           "thinking": true,
-          "reasoningEffort": "medium",
+          "reasoningEffort": "high",
           "reasoningMode": "standard"
         },
         "fixer": {
@@ -217,12 +215,12 @@
       "max": {
         "planner": {
           "thinking": true,
-          "reasoningEffort": "high",
+          "reasoningEffort": "xhigh",
           "reasoningMode": "standard"
         },
         "generator": {
           "thinking": true,
-          "reasoningEffort": "high",
+          "reasoningEffort": "xhigh",
           "reasoningMode": "standard"
         },
         "fixer": {
@@ -241,12 +239,12 @@
       "codex": {
         "planner": {
           "thinking": true,
-          "reasoningEffort": "high",
+          "reasoningEffort": "xhigh",
           "reasoningMode": "standard"
         },
         "generator": {
           "thinking": true,
-          "reasoningEffort": "high",
+          "reasoningEffort": "xhigh",
           "reasoningMode": "standard"
         },
         "fixer": {
@@ -287,21 +285,21 @@
       "ultra": {
         "planner": {
           "thinking": true,
-          "reasoningEffort": "high",
+          "reasoningEffort": "max",
           "reasoningMode": "standard"
         },
         "generator": {
           "thinking": true,
-          "reasoningEffort": "high",
+          "reasoningEffort": "max",
           "reasoningMode": "standard"
         },
         "fixer": {
-          "thinking": false,
+          "thinking": true,
           "reasoningEffort": "high"
         },
         "verifier": {
-          "thinking": false,
-          "reasoningEffort": "medium"
+          "thinking": true,
+          "reasoningEffort": "high"
         },
         "deploy-assistant": {
           "thinking": false,
@@ -309,7 +307,7 @@
         }
       }
     },
-    "notes": "selected_build_model follows the build profile or its env override. Keep the configured tier effort and standard reasoning mode. Fixer and verifier resolve separately so Ultra uses Astra for planning and generation only. Stored chat tier and per-phase telemetry support repair and background verification."
+    "notes": "selected_build_model follows the selected tier and its env override. Ultra applies it to planning, generation, repair and verification. Use the stored tier for follow-ups and background verification."
   },
   "perTierBriefing": {
     "premium": {
@@ -1009,7 +1007,7 @@
       "codeEntry": ["src/app/api/ai/brief/route.ts", "src/lib/builder/site-brief-generation.ts"],
       "authEnv": ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
       "defaultModel": "openai/gpt-6.2-sol",
-      "reasoningEffort": "medium",
+      "reasoningEffort": "high",
       "tokenBudget": {
         "envKey": "SAJTMASKIN_ASSIST_MAX_OUTPUT_TOKENS",
         "default": 82768,
@@ -1087,7 +1085,8 @@
       "provider": "openai_direct",
       "codeEntry": [
         "src/app/api/wizard/enrich/route.ts",
-        "src/app/api/wizard/competitors/route.ts"
+        "src/app/api/wizard/competitors/route.ts",
+        "src/lib/wizard/structured-llm.ts"
       ],
       "authEnv": ["OPENAI_API_KEY"],
       "defaultModel": "openai/gpt-6.2-sol",
@@ -1102,10 +1101,10 @@
       "provider": "openai_direct",
       "codeEntry": ["src/app/api/audit/route.ts"],
       "authEnv": ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
-      "defaultModel": "openai/gpt-6.2-sol",
-      "fallbackModels": ["openai/gpt-5.6-sol"],
-      "reasoningEffort": "medium",
-      "notes": "Inloggad produkt-audit. Responses path uses defaultModel (gpt-6.2-sol: structured outputs + optional web_search). gpt-5.6-sol is the proven fallback if GPT-6.2 Sol fails transiently."
+      "defaultModel": "openai/gpt-6.2-astra",
+      "fallbackModels": ["openai/gpt-6.2-sol"],
+      "reasoningEffort": "high",
+      "notes": "Advanced paid audit uses Astra high with optional web search. A transient failure can use Sol high within the original request deadline."
     },
     {
       "id": "audit_structured_public",
@@ -1148,7 +1147,7 @@
       "codeEntry": ["src/app/api/inspector-ai-match/route.ts"],
       "authEnv": ["OPENAI_API_KEY"],
       "defaultModel": "gpt-6.2-sol",
-      "reasoningEffort": "low"
+      "reasoningEffort": "medium"
     },
     {
       "id": "analyze_website",
@@ -1263,7 +1262,19 @@
       ],
       "authEnv": ["OPENAI_API_KEY"],
       "defaultModel": "openai/gpt-6.2-sol",
-      "reasoningEffort": "low"
+      "reasoningEffort": "medium"
+    },
+    {
+      "id": "kostnadsfri_demo_copy",
+      "title": "Textändring i kostnadsfri demo",
+      "description": "Skriver om företagets rubrik och ingress på en förberedd demosajt efter ett uttryckligt önskemål.",
+      "invocation": "ai_generateObject",
+      "provider": "openai_direct",
+      "codeEntry": ["src/lib/kostnadsfri/quick-edit.ts"],
+      "authEnv": ["OPENAI_API_KEY"],
+      "defaultModel": "openai/gpt-6.2-sol",
+      "reasoningEffort": "low",
+      "notes": "Tre slutförda textändringar per inbjudan. Öppning och nedladdning är modellfria."
     },
     {
       "id": "seo_publish_copy",
@@ -1288,10 +1299,13 @@
         "src/lib/gen/verify/product-postcheck.ts"
       ],
       "authEnv": ["OPENAI_API_KEY"],
-      "defaultModel": "gpt-6.1-terra",
-      "visionModels": ["gpt-6.1-terra", "gpt-6.2-sol"],
-      "reasoningEffort": "medium",
-      "notes": "Image input uses GPT-6.1 Terra at medium. GPT-6.2 Sol is also eligible for explicitly selected vision calls."
+      "defaultModel": "gpt-6.2-astra",
+      "visionModels": ["gpt-6.2-sol", "gpt-6.2-astra"],
+      "reasoningEffort": "high",
+      "notes": "Eligible desktop and mobile screenshots are reviewed with Astra high. Sol high can retry a failed review inside the same deadline. Product Postcheck records the verdict used by F3.",
+      "fallbackModels": [
+        "gpt-6.2-sol"
+      ]
     },
     {
       "id": "qa_short_circuit",
@@ -1306,28 +1320,22 @@
       "notes": "Read-only answer workload for follow-ups classified as qa-or-score, separate from code generation."
     },
     {
-      "id": "shadcn_describe_queries",
-      "title": "shadcn describe — search queries",
-      "description": "generateObject that turns a UI description into 1–3 registry search queries.",
-      "invocation": "ai_generateObject",
-      "provider": "openai_anthropic_direct",
-      "codeEntry": ["src/lib/shadcn/describe.ts"],
-      "authEnv": ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
-      "defaultModel": "openai/gpt-6.2-sol",
-      "reasoningEffort": "low",
-      "notes": "Explicit AUTO_BRIEF overrides and existing Anthropic failover share the original query deadline. No automatic Luna reserve."
-    },
-    {
-      "id": "shadcn_describe_ranking",
-      "title": "shadcn describe — candidate ranking",
-      "description": "generateObject that ranks real shadcn registry candidates against the description.",
-      "invocation": "ai_generateObject",
-      "provider": "openai_anthropic_direct",
-      "codeEntry": ["src/lib/shadcn/describe.ts"],
-      "authEnv": ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
-      "defaultModel": "openai/gpt-6.2-sol",
-      "reasoningEffort": "low",
-      "notes": "Same caller file as shadcn_describe_queries. Default is GPT-6.2 Sol at low. No automatic fallback is declared here."
+      "id": "openclaw_source_answer",
+      "title": "Sajtagentens källfrågor",
+      "description": "Answers ordinary explicit web, attachment and source-page questions in chat and voice.",
+      "invocation": "openai_responses_create",
+      "provider": "openai_direct",
+      "codeEntry": [
+        "src/lib/openclaw/read-task.ts"
+      ],
+      "authEnv": [
+        "OPENAI_API_KEY"
+      ],
+      "defaultModel": "gpt-6.2-sol",
+      "reasoningEffort": "medium",
+      "visionModels": [
+        "gpt-6.2-sol"
+      ]
     }
   ]
 }

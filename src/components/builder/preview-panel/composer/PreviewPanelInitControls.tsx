@@ -8,8 +8,8 @@ import {
   useContext,
   useId,
   useMemo,
-  useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   ArrowRight,
@@ -29,10 +29,12 @@ import {
 } from "lucide-react";
 
 import {
+  DEFAULT_INIT_BUILD_CHOICES,
   MAX_PAGE_COUNT_CHOICE,
   getCurrentInitBuildChoices,
   isSiteTypeAllowedForTarget,
   setCurrentInitBuildChoices,
+  subscribeInitBuildChoices,
   type BuildTargetChoice,
   type ColorModeChoice,
   type ComplexityChoice,
@@ -45,6 +47,14 @@ import {
   inferBuildTargetFromDescription,
   suggestSiteLook,
 } from "@/lib/builder/site-look-suggestion";
+import {
+  DESIGN_LOOKS,
+  DESIGN_LOOK_IDS,
+  describeDesignLook,
+  isDesignLookId,
+  type DesignLookId,
+} from "@/lib/builder/design-looks";
+import { GOOGLE_FONT_REGISTRY, resolveGoogleFontImportName } from "@/lib/gen/data/google-font-registry";
 import {
   DESIGN_THEME_MOODS,
   DESIGN_THEME_OPTIONS,
@@ -114,12 +124,31 @@ const COLOR_MODE_OPTIONS: Array<{
 ];
 
 /** Hela utbudet i spektrumordning (13 teman), utan "Auto". */
-const ALL_THEME_IDS: ThemeClusterId[] = DESIGN_THEME_OPTIONS.filter(
-  (option) => option.value !== "off" && option.value !== "custom",
-).map((option) => option.value as ThemeClusterId);
+const ALL_THEME_IDS: ThemeClusterId[] = DESIGN_THEME_OPTIONS.flatMap((option) =>
+  option.value === "off" ? [] : [option.value],
+);
 
 function isThemeClusterId(theme: DesignTheme): theme is ThemeClusterId {
-  return theme !== "off" && theme !== "custom";
+  return Object.hasOwn(THEME_CLUSTERS, theme);
+}
+
+/**
+ * Looks på första nivån: fyra som skiljer sig tydligt åt i form (redaktionell,
+ * mjuk, kantig, luftig). Resten ligger under "Fler utseenden".
+ */
+const FEATURED_LOOK_IDS: DesignLookId[] = ["look-sera", "look-maia", "look-lyra", "look-luma"];
+
+/**
+ * Rubriktypsnittets familj i miniatyren. Builderns egen sida laddar inte
+ * sajtens Google-typsnitt (inget nytt nätverksberoende), så kortet visar bara
+ * kategorin — serif, mono eller sans — och skriver ut typsnittsnamnet i texten.
+ */
+function headingFontClass(look: (typeof DESIGN_LOOKS)[DesignLookId]): string {
+  const importName = resolveGoogleFontImportName(look.fonts.heading);
+  const category = importName ? GOOGLE_FONT_REGISTRY[importName]?.category : undefined;
+  if (category === "mono") return "font-mono";
+  if (category === "serif" || category === "display") return "font-serif";
+  return "font-sans";
 }
 
 function labelFor<T extends string>(options: Array<{ value: T; label: string }>, value: T): string {
@@ -263,7 +292,18 @@ const PALETTE_CARD_CLASS = cn(
 
 const MINIATURE_CLASS = "flex min-h-[76px] w-full flex-col gap-1 rounded-lg border p-2";
 
-function PaletteMiniature({ palette }: { palette: ThemePalette }) {
+function PaletteMiniature({
+  palette,
+  compact = false,
+  radius,
+  headingClassName,
+}: {
+  palette: ThemePalette;
+  compact?: boolean;
+  /** Lookens `--radius`; färgkorten utelämnar den och behåller standardhörnen. */
+  radius?: string;
+  headingClassName?: string;
+}) {
   // Verklig bakgrund, rubrik, brödtext och knapp ur temats palett — samma
   // strängar som `renderLockedColorPaletteBlock` låser i sajtens globals.css.
   // Värdena går in som CSS-variabler på roten och läses av klasserna nedan.
@@ -276,7 +316,9 @@ function PaletteMiniature({ palette }: { palette: ThemePalette }) {
     "--mini-on-primary": palette.primaryForeground,
     "--mini-accent": palette.accent,
     "--mini-border": palette.border,
+    ...(radius ? { "--mini-radius": radius } : {}),
   } as CSSProperties;
+  const buttonRadius = radius ? "rounded-[var(--mini-radius)]" : "rounded";
   return (
     <span
       aria-hidden="true"
@@ -288,15 +330,35 @@ function PaletteMiniature({ palette }: { palette: ThemePalette }) {
         <span className="size-1.5 rounded-full bg-[color:var(--mini-accent)]" />
         <span className="h-1 w-6 rounded-full bg-[color:var(--mini-muted)]" />
       </span>
-      <span className="text-[11px] leading-tight font-semibold text-[color:var(--mini-fg)]">
-        Välkommen
-      </span>
-      <span className="text-[9px] leading-snug text-[color:var(--mini-muted-fg)]">
-        Lugn och läsbar.
-      </span>
-      <span className="mt-0.5 w-fit rounded bg-[color:var(--mini-primary)] px-1.5 py-0.5 text-[9px] leading-none font-semibold text-[color:var(--mini-on-primary)]">
-        Kontakt
-      </span>
+      {compact ? (
+        <>
+          <span className="mt-1 h-1.5 w-3/4 rounded bg-[color:var(--mini-fg)]" />
+          <span className="h-1 w-full rounded bg-[color:var(--mini-muted-fg)]" />
+          <span className={cn("mt-1 h-3 w-2/3 bg-[color:var(--mini-primary)]", buttonRadius)} />
+        </>
+      ) : (
+        <>
+          <span
+            className={cn(
+              "text-[11px] leading-tight font-semibold text-[color:var(--mini-fg)]",
+              headingClassName,
+            )}
+          >
+            Välkommen
+          </span>
+          <span className="text-[9px] leading-snug text-[color:var(--mini-muted-fg)]">
+            Lugn och läsbar.
+          </span>
+          <span
+            className={cn(
+              "mt-0.5 w-fit bg-[color:var(--mini-primary)] px-1.5 py-0.5 text-[9px] leading-none font-semibold text-[color:var(--mini-on-primary)]",
+              buttonRadius,
+            )}
+          >
+            Kontakt
+          </span>
+        </>
+      )}
     </span>
   );
 }
@@ -345,7 +407,7 @@ function PaletteCard({
   suggested,
 }: {
   id: ThemeClusterId;
-  mode: "light" | "dark";
+  mode: ColorModeChoice;
   suggested: boolean;
 }) {
   const mood = DESIGN_THEME_MOODS[id];
@@ -356,8 +418,44 @@ function PaletteCard({
       aria-label={`${mood}, ${hue}${suggested ? ", förslag" : ""}`}
       className={PALETTE_CARD_CLASS}
     >
-      <PaletteMiniature palette={THEME_CLUSTERS[id][mode]} />
+      {mode === "auto" ? (
+        <span className="grid w-full grid-cols-2 gap-1" aria-hidden="true">
+          <PaletteMiniature palette={THEME_CLUSTERS[id].light} compact />
+          <PaletteMiniature palette={THEME_CLUSTERS[id].dark} compact />
+        </span>
+      ) : (
+        <PaletteMiniature palette={THEME_CLUSTERS[id][mode]} />
+      )}
       <CardCaption title={mood} subtitle={hue} badge={suggested ? "Förslag" : null} />
+      <SelectedMark />
+    </ToggleGroupItem>
+  );
+}
+
+/**
+ * Ett look = stil + typsnitt + färg i ett kort. Miniatyren ritar lookens egen
+ * palett, hörnradie och rubrikfamilj; undertexten skriver ut shadcn-stilen,
+ * basfärgen och typsnittsparet som bygget faktiskt låser.
+ */
+function LookCard({ id, mode }: { id: DesignLookId; mode: ColorModeChoice }) {
+  const look = DESIGN_LOOKS[id];
+  const detail = describeDesignLook(look);
+  const headingClassName = headingFontClass(look);
+  return (
+    <ToggleGroupItem value={id} aria-label={`${look.label}, ${detail}`} className={PALETTE_CARD_CLASS}>
+      {mode === "auto" ? (
+        <span className="grid w-full grid-cols-2 gap-1" aria-hidden="true">
+          <PaletteMiniature palette={look.light} radius={look.radius} compact />
+          <PaletteMiniature palette={look.dark} radius={look.radius} compact />
+        </span>
+      ) : (
+        <PaletteMiniature
+          palette={look[mode]}
+          radius={look.radius}
+          headingClassName={headingClassName}
+        />
+      )}
+      <CardCaption title={look.label} subtitle={detail} />
       <SelectedMark />
     </ToggleGroupItem>
   );
@@ -447,23 +545,24 @@ export function PreviewPanelInitControls({
   description = "",
   onStart = null,
 }: PreviewPanelInitControlsProps) {
-  // State initieras från den delade storen: panelen av-/ommonteras när
-  // välkomstläget döljs under en skapning, och vid en MISSLYCKAD skapning
-  // ska den ommonterade panelen visa användarens tidigare val.
-  const [choices, setChoices] = useState<InitBuildChoices>(() => getCurrentInitBuildChoices());
-  // Senaste valen i en ref: två snabba ändringar i samma render-batch kan inte
-  // skriva över varandra via en stale render-scoped `choices`.
-  const latestChoicesRef = useRef<InitBuildChoices>(choices);
+  const choices = useSyncExternalStore(
+    subscribeInitBuildChoices,
+    getCurrentInitBuildChoices,
+    () => DEFAULT_INIT_BUILD_CHOICES,
+  );
   const [showAllColors, setShowAllColors] = useState(false);
+  const [showAllLooks, setShowAllLooks] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const lookTitleId = useId();
   const modeLabelId = useId();
   const allColorsId = useId();
+  const looksLabelId = useId();
+  const allLooksId = useId();
 
   const applyChoices = (partial: Partial<InitBuildChoices>) => {
-    const next = { ...latestChoicesRef.current, ...partial };
-    latestChoicesRef.current = next;
-    setChoices(next);
+    const current = getCurrentInitBuildChoices();
+    const next = { ...current, ...partial };
+    if (next.siteType !== current.siteType || next.style !== current.style) delete next.variantId;
     setCurrentInitBuildChoices(next);
   };
 
@@ -483,9 +582,16 @@ export function PreviewPanelInitControls({
     return trio;
   }, [suggestion.themes, showAllColors, selectedTheme]);
   const extraThemes = ALL_THEME_IDS.filter((id) => !featuredThemes.includes(id));
-  // Korten ritas i det läge bygget faktiskt får: Mörkt → mörk palett, annars
-  // ljus (Auto blir ljust om inte varianten är mörk, se resolveThemePalette).
-  const previewMode: "light" | "dark" = choices.colorMode === "dark" ? "dark" : "light";
+  // Samma regel som för färgerna: ett valt look utanför de fyra första tar
+  // sista platsen när listan är ihopfälld, så valet aldrig hamnar ur sikte.
+  const featuredLooks = useMemo(() => {
+    const row = [...FEATURED_LOOK_IDS];
+    if (!showAllLooks && isDesignLookId(selectedTheme) && !row.includes(selectedTheme)) {
+      row[row.length - 1] = selectedTheme;
+    }
+    return row;
+  }, [showAllLooks, selectedTheme]);
+  const extraLooks = DESIGN_LOOK_IDS.filter((id) => !featuredLooks.includes(id));
   const suggestedTheme = suggestion.matched ? suggestion.themes[0] : null;
   const suggestedMode =
     suggestion.colorMode && choices.colorMode === "auto" ? suggestion.colorMode : null;
@@ -541,8 +647,68 @@ export function PreviewPanelInitControls({
             </h3>
           </div>
           <p className="text-muted-foreground mt-1 text-xs leading-relaxed">
-            Färgerna gäller hemsidan du bygger, inte arbetsytan här.
+            Utseendet gäller hemsidan du bygger, inte arbetsytan här.
           </p>
+          {onDesignThemeChange ? (
+            <>
+              <p className="text-foreground mt-3 text-xs font-medium">
+                <span id={looksLabelId}>Färdiga utseenden</span>
+                <span className="text-muted-foreground font-normal">
+                  {" "}
+                  — stil, typsnitt och färg i ett val
+                </span>
+              </p>
+              <ToggleGroup
+                type="single"
+                aria-labelledby={looksLabelId}
+                value={selectedTheme}
+                onValueChange={(next) => {
+                  if (next) onDesignThemeChange(next as DesignTheme);
+                }}
+                disabled={themeLocked}
+                spacing={2}
+                className="mt-2 w-full flex-col items-stretch gap-2"
+              >
+                <div className="grid grid-cols-2 gap-2 @sm:grid-cols-4">
+                  {featuredLooks.map((id) => (
+                    <LookCard key={id} id={id} mode={choices.colorMode} />
+                  ))}
+                </div>
+                {showAllLooks ? (
+                  <div id={allLooksId} className="grid grid-cols-2 gap-2 @sm:grid-cols-4">
+                    {extraLooks.map((id) => (
+                      <LookCard key={id} id={id} mode={choices.colorMode} />
+                    ))}
+                  </div>
+                ) : null}
+              </ToggleGroup>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-expanded={showAllLooks}
+                aria-controls={showAllLooks ? allLooksId : undefined}
+                onClick={() => setShowAllLooks((open) => !open)}
+                className={cn(
+                  "text-muted-foreground hover:bg-secondary hover:text-foreground mt-1 -ml-2 h-8 px-2 text-xs",
+                  FOCUS_RING_CLASS,
+                )}
+              >
+                {showAllLooks ? "Färre utseenden" : `Fler utseenden (${extraLooks.length})`}
+                <ChevronDown
+                  className={cn("size-3.5 transition-transform", showAllLooks && "rotate-180")}
+                  aria-hidden="true"
+                />
+              </Button>
+              <p className="text-foreground mt-2 text-xs font-medium">
+                Bara färg
+                <span className="text-muted-foreground font-normal">
+                  {" "}
+                  — form och typsnitt väljs av AI
+                </span>
+              </p>
+            </>
+          ) : null}
           {suggestedTheme && onDesignThemeChange ? (
             <p className="text-foreground/90 mt-2 flex items-start gap-1.5 text-xs leading-relaxed">
               <Sparkles className="text-primary mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -576,7 +742,7 @@ export function PreviewPanelInitControls({
                   <PaletteCard
                     key={id}
                     id={id}
-                    mode={previewMode}
+                    mode={choices.colorMode}
                     suggested={id === suggestedTheme}
                   />
                 ))}
@@ -587,7 +753,7 @@ export function PreviewPanelInitControls({
                     <PaletteCard
                       key={id}
                       id={id}
-                      mode={previewMode}
+                      mode={choices.colorMode}
                       suggested={id === suggestedTheme}
                     />
                   ))}
@@ -658,7 +824,7 @@ export function PreviewPanelInitControls({
           </div>
           {choices.colorMode === "auto" ? (
             <p className="text-muted-foreground mt-2 text-[11px] leading-snug">
-              Auto blir ljust, om inte AI väljer en mörk stil.
+              Auto låter AI välja färgläge utifrån din beskrivning. Temakorten visar båda lägena.
             </p>
           ) : null}
         </section>

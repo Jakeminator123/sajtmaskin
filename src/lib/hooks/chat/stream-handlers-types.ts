@@ -72,13 +72,16 @@ export type StreamHandlerResult = {
    * plan/klargörande får behålla valen tills första riktiga versionen.
    */
   hasRecoveredArtifact: boolean;
-  /** Version id from the done event when a real build landed; otherwise null. */
+  /** Resolved version for the UI, including preview and compatibility hints. */
   versionIdFromStream: string | null;
+  /** Explicitly finalized by this turn's done event, independent of preview hints. */
+  savedVersionId?: string;
 };
 
 /** Mutable per-stream run state shared across event handlers. */
 export type StreamRunState = {
   chatIdFromStream: string | null;
+  savedVersionId?: string;
   versionIdFromStream: string | null;
   recoveredArtifactSignal: boolean;
   linkedProjectIdFromStream: string | null;

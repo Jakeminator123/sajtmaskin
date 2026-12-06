@@ -62,6 +62,13 @@
   background: color-mix(in srgb, hsl(var(--primary)) 10%, transparent);
 }
 
+/* Ett färdigt kort: mindre märke, så svaret under rubriken får väga tyngst. */
+.signal[data-compact="true"] {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.625rem;
+}
+
 .signal span {
   width: 3px;
   height: 12px;

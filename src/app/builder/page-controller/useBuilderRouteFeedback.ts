@@ -1,5 +1,6 @@
 "use client";
 
+import { builderResetHref } from "@/lib/builder/studio-ui";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { useEffect } from "react";
 import type { ReadonlyURLSearchParams } from "next/navigation";
@@ -143,6 +144,6 @@ export function useBuilderRouteFeedback({
     setChatId(null);
     setCurrentPreviewUrl(null);
     setMessages([]);
-    router.replace("/builder");
-  }, [chatId, isChatError, router, setChatId, setCurrentPreviewUrl, setMessages, pendingBriefRef, setIsIntentionalReset]);
+    router.replace(builderResetHref(searchParams));
+  }, [chatId, isChatError, router, searchParams, setChatId, setCurrentPreviewUrl, setMessages, pendingBriefRef, setIsIntentionalReset]);
 }

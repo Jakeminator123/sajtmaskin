@@ -105,6 +105,16 @@ function providerCodeCandidates(err: unknown): string[] {
   return codes;
 }
 
+/** Rejection of the schema supplied by the application, before model output. */
+export function isProviderOutputSchemaRejected(err: unknown): boolean {
+  if (providerCodeCandidates(err).includes("invalid_json_schema")) return true;
+  return errorChain(err).some(node => {
+    const failure = node as { statusCode?: number; message?: string };
+    return failure.statusCode === 400 && typeof failure.message === "string" &&
+      /^invalid schema for response_format\b/i.test(failure.message);
+  });
+}
+
 /** Same reasoning as {@link providerCodeCandidates}, for HTTP statuses. */
 function providerStatusCandidates(err: unknown): number[] {
   const statuses: number[] = [];

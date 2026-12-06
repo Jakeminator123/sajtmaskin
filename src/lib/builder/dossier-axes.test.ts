@@ -1,54 +1,43 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
   describeDossierClass,
-  describeDossierMockMode,
+  describeDossierDesignNextStep,
   describeF3Requirement,
 } from "./dossier-axes";
 
-/**
- * The demo-mode enum is owned by the strict manifest schema. Deriving the
- * coverage check from it (instead of a hand-listed array here) means a NEW
- * mock mode fails this test with its own name rather than silently rendering
- * as "Ingen demo-yta" in the builder — the same manifest-derived pattern as
- * `dossier-client-mount.test.tsx`.
- */
-function schemaMockModes(): string[] {
-  const path = join(process.cwd(), "docs", "schemas", "strict", "dossier.schema.json");
-  const schema = JSON.parse(readFileSync(path, "utf8")) as {
-    properties?: { mock?: { enum?: string[] } };
-  };
-  return schema.properties?.mock?.enum ?? [];
-}
-
 describe("dossier-axes", () => {
-  it("gives every mock mode in the strict schema its own label and hint", () => {
-    const modes = schemaMockModes();
-    expect(modes.length).toBeGreaterThan(0);
-
-    const labels = new Set<string>();
-    for (const mode of modes) {
-      const descriptor = describeDossierMockMode(mode as never);
-      expect({ mode, label: descriptor.label }).not.toEqual({ mode, label: "" });
-      expect(descriptor.hint.length).toBeGreaterThan(20);
-      if (mode !== "none") {
-        // A mode that silently reuses the "none" copy would tell the user the
-        // surface is dead when it actually renders something.
-        expect({ mode, label: descriptor.label }).not.toEqual({
-          mode,
-          label: describeDossierMockMode("none").label,
+  it("requires a demoDescription on every hard dossier that declares keys", () => {
+    const hardDir = join(process.cwd(), "data", "dossiers", "hard");
+    for (const id of readdirSync(hardDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("_"))
+      .map((entry) => entry.name)) {
+      const manifest = JSON.parse(readFileSync(join(hardDir, id, "manifest.json"), "utf8")) as {
+        envVars?: unknown[];
+        demoDescription?: string;
+        mock?: unknown;
+      };
+      expect({ id, legacyMock: manifest.mock }).toEqual({ id, legacyMock: undefined });
+      if ((manifest.envVars ?? []).length > 0) {
+        expect({ id, ok: (manifest.demoDescription ?? "").trim().length >= 20 }).toEqual({
+          id,
+          ok: true,
         });
       }
-      labels.add(descriptor.label);
     }
-    expect(labels.size).toBe(modes.length);
   });
 
-  it("treats an omitted mock field as 'none', exactly like runtime", () => {
-    expect(describeDossierMockMode(undefined)).toEqual(describeDossierMockMode("none"));
-    expect(describeDossierMockMode(null)).toEqual(describeDossierMockMode("none"));
+  it("gives the Design next step from the real requirement, never the class", () => {
+    expect(describeDossierDesignNextStep({ requiresF3: false, deferredInDesign: false }, "design")).toBeNull();
+    expect(describeDossierDesignNextStep({ requiresF3: true, deferredInDesign: true }, "design")).toMatch(
+      /I Design visas en demo/,
+    );
+    expect(describeDossierDesignNextStep({ requiresF3: false, deferredInDesign: true }, "design")).toMatch(
+      /Läggs in först/,
+    );
+    expect(describeDossierDesignNextStep({ requiresF3: true, deferredInDesign: true }, "integrations")).toBeNull();
   });
 
   it("uses the user-facing Kopplad/Fristående wording, never hård/mjuk", () => {

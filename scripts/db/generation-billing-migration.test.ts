@@ -24,6 +24,10 @@ const campaignMigration = readFileSync(
   join(REPO_ROOT, "src/lib/db/migrations/add-kostnadsfri-campaign-entitlements.sql"),
   "utf8",
 );
+const quickBuilderBillingMigration = readFileSync(
+  join(REPO_ROOT, "src/lib/db/migrations/add-kostnadsfri-quick-builder-billing.sql"),
+  "utf8",
+);
 const dbHealth = readFileSync(join(REPO_ROOT, "scripts/db/db-health-check.mjs"), "utf8");
 const dbInit = readFileSync(join(REPO_ROOT, "scripts/db/db-init.mjs"), "utf8");
 const drizzleSchema = readFileSync(join(REPO_ROOT, "src/lib/db/schema.ts"), "utf8");
@@ -80,6 +84,17 @@ describe("generation billing claim-key migration", () => {
 });
 
 describe("kostnadsfri campaign billing migration", () => {
+  it("extends the existing campaign check without replacing the unique slot index", () => {
+    const index = MIGRATION_ORDER.indexOf("add-kostnadsfri-campaign-entitlements.sql");
+    expect(MIGRATION_ORDER[index + 1]).toBe("add-kostnadsfri-quick-builder-billing.sql");
+    expect(quickBuilderBillingMigration).toMatch(/^ALTER TABLE public\.generation_billings\s+DROP CONSTRAINT IF EXISTS generation_billings_campaign_phase_check,\s+ADD CONSTRAINT generation_billings_campaign_phase_check CHECK/i);
+    expect(quickBuilderBillingMigration).toMatch(/campaign_entitlement_id IS NULL AND campaign_phase IS NULL/i);
+    expect(quickBuilderBillingMigration).toMatch(
+      /campaign_entitlement_id IS NOT NULL\s+AND campaign_phase IS NOT NULL\s+AND campaign_phase IN \('initial', 'followup', 'quick_followup_1', 'quick_followup_2', 'quick_followup_3'\)/i,
+    );
+    expect(quickBuilderBillingMigration).not.toMatch(/DROP INDEX|CREATE INDEX/i);
+  });
+
   it("reserves each invitation phase once and keeps the server-owned table private", () => {
     expect(campaignMigration).toMatch(
       /CREATE UNIQUE INDEX IF NOT EXISTS generation_billings_campaign_slot_unique[\s\S]*campaign_entitlement_id, campaign_phase/i,

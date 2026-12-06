@@ -314,8 +314,8 @@ export interface CreateCodeGenSSEStreamOptions {
   /**
    * Invoked when the stream finishes (success, abort, or error) with
    * the concatenated reasoning/`thinking-delta` text observed during the
-   * run, or `null` if no reasoning deltas were seen. Callers use this
-   * to persist the chain-of-thought alongside the final assistant
+   * run, or `null` when the summary is hidden or absent. Callers use this
+   * to persist the displayed summary alongside the final assistant
    * message (see `finalizeAndSaveVersion`).
    */
   onAccumulatedThinking?: (thinkingText: string | null) => void;
@@ -672,10 +672,8 @@ export function createCodeGenSSEStream(
               if (reasoningText && firstReasoningTokenAt === null) {
                 firstReasoningTokenAt = Date.now();
               }
-              if (reasoningText) {
-                accumulatedThinking += reasoningText;
-              }
               if (thinking && reasoningText) {
+                accumulatedThinking += reasoningText;
                 enqueue(createBuilderStreamEvent("thinking", { text: reasoningText }));
               }
               break;
@@ -860,8 +858,8 @@ export function createCodeGenSSEStream(
             enqueue(
               createBuilderStreamEvent("error", {
                 message: sawContentEvent
-                  ? "Provider avbröt strömmen innan svaret var klart — försök igen eller byt modell."
-                  : "Provider avbröt strömmen — försök igen eller byt modell.",
+                  ? "Modellens svar avbröts innan en färdig version kunde sparas. Försök igen med samma beställning."
+                  : "Modellens svar avbröts innan någon kod kom fram. Försök igen med samma beställning.",
               }),
             );
           }

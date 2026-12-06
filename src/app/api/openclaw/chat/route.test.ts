@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { alinaConversation } from "@/lib/openclaw/alina-scope";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -6,7 +7,23 @@ const mocks = vi.hoisted(() => ({
   surfaceStatus: { surfaceEnabled: true, surfaceStatus: "ready", blockers: [] as string[] },
   gateway: vi.fn(),
   answerReadTask: vi.fn(),
+  readProvider: vi.fn(),
+  lookupChat: vi.fn(),
+  lookupProject: vi.fn(),
+  latestVersion: vi.fn(),
+  buildContext: vi.fn(),
   validateMessages: vi.fn(),
+  routingIntent: vi.fn(() => "general"),
+  admin: vi.fn(),
+  studio: vi.fn(),
+  config: {
+    gatewayUrl: "https://gateway.example",
+    gatewayToken: "secret",
+    debugEnabled: false,
+    editEnabled: false,
+    modelRoutingEnabled: false,
+  },
+  resolvePowers: vi.fn(),
   powers: { any: false, armedAutonomy: false } as {
     any: boolean;
     armedAutonomy: boolean;
@@ -15,16 +32,15 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/openclaw/read-task", () => ({ answerOpenClawReadTask: mocks.answerReadTask }));
+vi.mock("openai", () => ({ default: class { responses = { create: mocks.readProvider }; } }));
+vi.mock("@/lib/auth/auth", () => ({ getCurrentUser: vi.fn(async () => ({ id: "reader" })) }));
+vi.mock("@/lib/db/services/media", () => ({ getMediaLibraryItemById: vi.fn() }));
+vi.mock("@/lib/db/services/live-review-runs", () => ({ getLiveReviewRunForVersion: vi.fn() }));
+vi.mock("@/lib/observability/llm-usage", () => ({ recordLlmUsage: vi.fn() }));
 
-vi.mock("@/lib/config", () => ({
-  OPENCLAW: {
-    gatewayUrl: "https://gateway.example",
-    gatewayToken: "secret",
-    debugEnabled: false,
-    editEnabled: false,
-    modelRoutingEnabled: false,
-  },
-}));
+vi.mock("@/lib/auth/admin", () => ({ requireAdminAccess: mocks.admin }));
+vi.mock("@/lib/avatar/alina-hosted", () => ({ hostedAlina: mocks.studio }));
+vi.mock("@/lib/config", () => ({ OPENCLAW: mocks.config, SECRETS: { openaiApiKey: "test-key" } }));
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (...args: unknown[]) => mocks.withRateLimit(...args),
 }));
@@ -32,20 +48,23 @@ vi.mock("@/lib/openclaw/status", () => ({
   getOpenClawSurfaceStatus: () => mocks.surfaceStatus,
 }));
 vi.mock("@/lib/openclaw/powers", () => ({
-  resolveOpenClawPowersFromRequest: () => mocks.powers,
+  resolveOpenClawPowersFromRequest: (input: { editEnabled: boolean }) => {
+    mocks.resolvePowers(input);
+    return mocks.powers;
+  },
 }));
 vi.mock("@/lib/openclaw/live-review-access", () => ({
   isLiveReviewAutoGrantEnabled: () => false,
   isLiveReviewEnabled: () => false,
   shouldAttachOpenClawLiveReviewContext: () => false,
 }));
-vi.mock("@/lib/db/services/live-review-grants", () => ({ readLiveReviewGrant: vi.fn() }));
+vi.mock("@/lib/db/services/live-review-grants", () => ({ readLiveReviewGrant: vi.fn().mockResolvedValue(null) }));
 vi.mock("@/lib/openclaw/edit-system-prompt", () => ({
   buildOpenClawEditSystemPrompt: (powers: { any: boolean }) => (powers.any ? "EDIT-PROMPT" : null),
   buildAgentActionConsentPrompt: (allowed: boolean) => (allowed ? "CONSENT-YES" : "CONSENT-NO"),
 }));
 vi.mock("@/lib/openclaw/server-context", () => ({
-  buildOpenClawContextSystemMessage: vi.fn(),
+  buildOpenClawContextSystemMessage: mocks.buildContext,
 }));
 vi.mock("@/lib/openclaw/review-context", () => ({ buildOpenClawReviewContext: vi.fn() }));
 vi.mock("@/lib/openclaw/preview-log-context", () => ({
@@ -54,7 +73,8 @@ vi.mock("@/lib/openclaw/preview-log-context", () => ({
 vi.mock("@/lib/openclaw/gateway-client", () => ({
   postOpenClawChatCompletion: (...args: unknown[]) => mocks.gateway(...args),
 }));
-vi.mock("@/lib/openclaw/model-routing", () => ({
+vi.mock("@/lib/openclaw/model-routing", async (original) => ({
+  ...await original<typeof import("@/lib/openclaw/model-routing")>(),
   resolveOpenClawModelRoute: () => ({ lane: "primary", model: "test" }),
 }));
 vi.mock("@/lib/openclaw/message-validation", async (importOriginal) => ({
@@ -64,7 +84,7 @@ vi.mock("@/lib/openclaw/message-validation", async (importOriginal) => ({
   validateOpenClawChatMessages: (...args: unknown[]) => mocks.validateMessages(...args),
 }));
 vi.mock("@/lib/openclaw/chat-context-policy", () => ({
-  decideOpenClawRoutingIntent: () => "general",
+  decideOpenClawRoutingIntent: mocks.routingIntent,
   getLatestOpenClawUserText: () => "hej",
   OPENCLAW_ROUTING_STRATEGY: "test",
 }));
@@ -77,9 +97,10 @@ vi.mock("@/lib/openclaw/debug/owner-token", () => ({
 }));
 vi.mock("@/lib/db/services/debug-findings", () => ({ queryDebugFindings: vi.fn() }));
 vi.mock("@/lib/tenant", () => ({
-  getEngineChatByIdForRequest: vi.fn(),
+  getAppProjectByIdForRequest: mocks.lookupProject,
+  getEngineChatByIdForRequest: mocks.lookupChat,
   getEngineVersionForChatByIdForRequest: vi.fn(),
-  getLatestEngineVersionForChatForRequest: vi.fn(),
+  getLatestEngineVersionForChatForRequest: mocks.latestVersion,
 }));
 
 import {
@@ -87,7 +108,10 @@ import {
   OPENCLAW_DISPATCH_NOT_STARTED,
   OPENCLAW_DISPATCH_STARTED,
 } from "@/lib/openclaw/gateway-response";
+import { getEngineVersionForChatByIdForRequest } from "@/lib/tenant";
 import { POST } from "./route";
+import { buildComponentProposalSystemPrompt } from "@/lib/openclaw/component-proposal-prompt";
+import { REGISTRY_DECLINE_PROMPT } from "@/lib/openclaw/registry-advice";
 
 it("answers a read-only attachment turn in chat without dispatching the gateway", async () => {
   mocks.answerReadTask.mockResolvedValue(Response.json({ answer: "En stol.", sources: [] }));
@@ -99,17 +123,267 @@ it("answers a read-only attachment turn in chat without dispatching the gateway"
   })));
   expect(result.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_STARTED);
   expect(await result.text()).toContain('"content":"En stol."');
-  expect(mocks.answerReadTask).toHaveBeenCalledWith(expect.any(Request), { attachmentIds: [42] }, "hej");
+  expect(mocks.answerReadTask).toHaveBeenCalledWith(expect.any(Request), { attachmentIds: [42] }, "hej", {
+    history: [], context: undefined, onProviderDispatch: expect.any(Function),
+  });
   expect(mocks.gateway).not.toHaveBeenCalled();
 });
 
-function request(body = JSON.stringify({ messages: [{ role: "user", content: "hej" }] })) {
-  return new NextRequest("http://localhost/api/openclaw/chat", { method: "POST", body });
+function request(body = JSON.stringify({ messages: [{ role: "user", content: "hej" }] }), signal?: AbortSignal) {
+  return new NextRequest("http://localhost/api/openclaw/chat", { method: "POST", body, signal });
 }
+
+describe("interactive answer cancellation", () => {
+  it.each(["stop", "provider failure"])("keeps a dispatched read-task receipt started after %s", async (failure) => {
+    const { answerOpenClawReadTask } = await vi.importActual<typeof import("@/lib/openclaw/read-task")>("@/lib/openclaw/read-task");
+    mocks.answerReadTask.mockImplementationOnce(answerOpenClawReadTask);
+    let rejectProvider!: (error: unknown) => void;
+    let providerSignal: AbortSignal | undefined;
+    mocks.readProvider.mockImplementationOnce((_body, options: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
+      rejectProvider = reject;
+      providerSignal = options.signal;
+      providerSignal.addEventListener("abort", () => reject(providerSignal!.reason), { once: true });
+    }));
+    const stop = new AbortController();
+    const pending = POST(request(JSON.stringify({ messages: [{ role: "user", content: "Sammanfatta källan." }],
+      readTask: { source: { url: "https://example.org", passage: "Underlag." } } }), stop.signal));
+    await vi.waitFor(() => expect(mocks.readProvider).toHaveBeenCalledOnce());
+    if (failure === "stop") stop.abort();
+    else rejectProvider(new Error("mock provider disconnected"));
+    const response = await pending;
+    expect(response.status).toBe(failure === "stop" ? 499 : 502);
+    expect(response.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_STARTED);
+    expect(providerSignal!.aborted).toBe(failure === "stop");
+    expect(mocks.gateway).not.toHaveBeenCalled();
+  });
+
+  it("keeps an already stopped read task not-started without invoking the provider", async () => {
+    const { answerOpenClawReadTask } = await vi.importActual<typeof import("@/lib/openclaw/read-task")>("@/lib/openclaw/read-task");
+    mocks.answerReadTask.mockImplementationOnce(answerOpenClawReadTask);
+    const stop = new AbortController();
+    stop.abort();
+    const response = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "Sammanfatta källan." }],
+      readTask: { source: { url: "https://example.org", passage: "Underlag." } } }), stop.signal));
+    expect(response.status).toBe(499);
+    expect(response.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_NOT_STARTED);
+    expect(mocks.readProvider).not.toHaveBeenCalled();
+    expect(mocks.gateway).not.toHaveBeenCalled();
+  });
+
+  it("does not dispatch an answer stopped before the gateway call", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    const response = await POST(request(undefined, stop.signal));
+    expect(response.status).toBe(499);
+    expect(response.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_NOT_STARTED);
+    expect(mocks.gateway).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("cancels the provider waiting for headers (Alina voice=%s)", async (alinaVoice) => {
+    const { postOpenClawChatCompletion } = await vi.importActual<typeof import("@/lib/openclaw/gateway-client")>("@/lib/openclaw/gateway-client");
+    mocks.gateway.mockImplementationOnce(postOpenClawChatCompletion);
+    mocks.studio.mockReturnValue(true);
+    mocks.admin.mockResolvedValue({ ok: true });
+    let providerSignal: AbortSignal | undefined;
+    const provider = vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) =>
+      new Promise((_resolve, reject) => {
+        providerSignal = init?.signal ?? undefined;
+        providerSignal!.addEventListener("abort", () => reject(providerSignal!.reason), { once: true });
+      }));
+    try {
+      const stop = new AbortController();
+      const pending = POST(request(JSON.stringify({ messages: [{ role: "user", content: "hej" }], alinaVoice }), stop.signal));
+      await vi.waitFor(() => expect(providerSignal).toBeDefined());
+      stop.abort();
+      const response = await pending;
+      expect(providerSignal!.aborted).toBe(true);
+      expect(response.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_STARTED);
+      if (alinaVoice) expect(await response.text()).not.toContain("Gateway error");
+      else expect(response.status).toBe(499);
+      expect(provider).toHaveBeenCalledTimes(1);
+    } finally { provider.mockRestore(); }
+  });
+
+  it("cancels Alina's provider when the response is cancelled before gateway headers", async () => {
+    const { postOpenClawChatCompletion } = await vi.importActual<typeof import("@/lib/openclaw/gateway-client")>("@/lib/openclaw/gateway-client");
+    mocks.gateway.mockImplementationOnce(postOpenClawChatCompletion);
+    mocks.studio.mockReturnValue(true);
+    mocks.admin.mockResolvedValue({ ok: true });
+    let providerSignal: AbortSignal | undefined;
+    const provider = vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) =>
+      new Promise((_resolve, reject) => {
+        providerSignal = init?.signal ?? undefined;
+        providerSignal!.addEventListener("abort", () => reject(providerSignal!.reason), { once: true });
+      }));
+    try {
+      const response = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "hej" }], alinaVoice: true })));
+      await response.body!.cancel("user stopped");
+      expect(providerSignal!.aborted).toBe(true);
+      expect(provider).toHaveBeenCalledTimes(1);
+    } finally { provider.mockRestore(); }
+  });
+
+  it("cancels an already streaming Alina provider without turning stop into a gateway error", async () => {
+    const { postOpenClawChatCompletion } = await vi.importActual<typeof import("@/lib/openclaw/gateway-client")>("@/lib/openclaw/gateway-client");
+    mocks.gateway.mockImplementationOnce(postOpenClawChatCompletion);
+    mocks.studio.mockReturnValue(true);
+    mocks.admin.mockResolvedValue({ ok: true });
+    const stop = new AbortController();
+    let providerSignal: AbortSignal | undefined;
+    const provider = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      providerSignal = init?.signal ?? undefined;
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"Hej"}}]}\n\n'));
+          providerSignal!.addEventListener("abort", () => controller.error(providerSignal!.reason), { once: true });
+        },
+      }));
+    });
+    try {
+      const response = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "hej" }], alinaVoice: true }), stop.signal));
+      const reader = response.body!.getReader();
+      await reader.read(); // Alina's initial heartbeat precedes provider bytes.
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain("Hej");
+      stop.abort();
+      expect(await reader.read()).toEqual({ value: undefined, done: true });
+      expect(providerSignal!.aborted).toBe(true);
+      expect(provider).toHaveBeenCalledTimes(1);
+      reader.releaseLock();
+    } finally { provider.mockRestore(); }
+  });
+});
+
+it("returns simple arithmetic through Alina's normal stream without a gateway call", async () => {
+  const messages = [{role: "user", content: "Vad är 2+2?"}];
+  mocks.studio.mockReturnValue(true);
+  mocks.admin.mockResolvedValue({ok: true});
+  mocks.validateMessages.mockReturnValue({ok: true, messages});
+  const response = await POST(request(JSON.stringify({messages, alinaVoice: true})));
+  expect(await response.text()).toBe('data: {"choices":[{"delta":{"content":"Det blir 4."}}]}\n\ndata: [DONE]\n\n');
+  expect(mocks.gateway).not.toHaveBeenCalled();
+  expect(response.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_NOT_STARTED);
+});
+
+it("signals the voice format on a source answer and keeps citations in the written section", async () => {
+  mocks.studio.mockReturnValueOnce(true);
+  mocks.admin.mockResolvedValueOnce({ok: true});
+  mocks.answerReadTask.mockResolvedValueOnce(Response.json({answer: "En lång text.\n[ALINA-TAL] Slutsatsen.", sources: ["https://example.org/"]}));
+  const response = await POST(request(JSON.stringify({messages: [{role: "user", content: "Sök på webben."}], alinaVoice: true, readTask: {search: true}})));
+  expect(response.headers.get("x-alina-speech")).toBe("1");
+  expect(response.headers.has("x-alina-lane")).toBe(false);
+  const line = (await response.text()).split("\n")[0].slice("data: ".length);
+  expect(JSON.parse(line).choices[0].delta.content).toBe("En lång text.\n\nKällor:\nhttps://example.org/\n\n[ALINA-TAL]\nSlutsatsen.");
+});
+
+it("sends the gateway an accurate Auto role and movable builder views", async () => {
+  const response = await POST(request());
+  expect(response.status).toBe(200);
+  const call = mocks.gateway.mock.calls[0]?.[0] as {
+    body: { messages: { role: string; content: string }[] };
+  };
+  const systemPrompt = call.body.messages.filter((message) => message.role === "system")
+    .map((message) => message.content).join("\n");
+  expect(systemPrompt).toContain("Agerar direkt");
+  expect(systemPrompt).toContain("snabbändring eller byggkommando");
+  expect(systemPrompt).toContain("fria kort");
+  expect(systemPrompt).toContain("Bygglogg");
+  expect(systemPrompt).not.toContain("rena byggordrar går direkt till byggmotorn");
+  expect(systemPrompt).not.toContain("Builder-vyn har tre kolumner");
+});
+
+function gatewaySystem(): string[] {
+  const call = mocks.gateway.mock.calls[0]?.[0] as {
+    body: { messages: { role: string; content: string }[] };
+  };
+  return call.body.messages.filter((message) => message.role === "system").map(({ content }) => content);
+}
+
+const ownedVersion = { chat: { id: "my-chat" }, version: { id: "v1", files_revision: "a".repeat(32) } };
+
+function ownedRequest(content: string, extra: Record<string, unknown> = {}, history: { role: string; content: string }[] = []) {
+  const messages = [...history, { role: "user", content }];
+  mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+  mocks.latestVersion.mockResolvedValueOnce(ownedVersion);
+  return request(JSON.stringify({ messages, context: { chatId: "my-chat", page: "builder" }, ...extra }));
+}
+
+it.each([
+  [{ any: false, armedAutonomy: false }],
+  [{ any: true, armedAutonomy: true }],
+])("describes propose_components to an owner-verified chat regardless of powers (%o)", async (powers) => {
+  mocks.powers = powers;
+  await POST(ownedRequest("Kan du göra prisdelen tydligare?", { powers: ["armed_autonomy"] }));
+  const system = gatewaySystem();
+  expect(system).toContain(buildComponentProposalSystemPrompt());
+  expect(system.includes("EDIT-PROMPT")).toBe(powers.any);
+});
+
+it("leaves propose_components out of a chat that is not owner-verified", async () => {
+  await POST(request(JSON.stringify({
+    messages: [{ role: "user", content: "hej" }], context: { chatId: "foreign-chat", page: "builder" },
+  })));
+  expect(gatewaySystem()).not.toContain(buildComponentProposalSystemPrompt());
+});
+
+it.each([
+  "Visa två menyblock för en kvällskrog",
+  "Jämför FAQ-alternativ för våra leveransvillkor.",
+  "Föreslå ett heroblock från registret för vår reseplattform.",
+])("runs a compare turn without edit powers and streams the gateway body through unchanged (%s)", async (content) => {
+  mocks.config.editEnabled = true;
+  const upstream = 'data: {"choices":[{"delta":{"content":"Här är förslag."}}]}\n\n' +
+    'data: {"choices":[{"delta":{"content":"<openclaw-action>{\\"type\\":\\"propose_components\\"}</openclaw-action>"}}]}\n\n';
+  mocks.gateway.mockResolvedValueOnce({ response: new Response(upstream), route: { lane: "primary" } });
+  const response = await POST(ownedRequest(content, { buildConsent: true, assistantMessageId: "assistant-1" }));
+  expect(response.status).toBe(200);
+  expect(mocks.resolvePowers).toHaveBeenCalledWith(expect.objectContaining({ editEnabled: false }));
+  expect(response.headers.has("x-sajtmaskin-registry-advice")).toBe(false);
+  // Inget [DONE] uppströms: ett buffrande lager skulle ha lagt till eller skrivit om ramar.
+  expect(await response.text()).toBe(upstream);
+  const system = gatewaySystem();
+  expect(system).toContain(buildComponentProposalSystemPrompt());
+  expect(system).not.toContain(REGISTRY_DECLINE_PROMPT);
+});
+
+it.each([
+  "Nej tack, jag avstår båda",
+  "Nej tack, jag vill inte ha något av förslagen.",
+])("answers a decline without edit powers and with the decline instruction (%s)", async (content) => {
+  mocks.config.editEnabled = true;
+  await POST(ownedRequest(content, { buildConsent: true }, [
+    { role: "user", content: "Visa två sätt att presentera menyn." },
+    { role: "assistant", content: "Här är två förslag." },
+  ]));
+  expect(mocks.resolvePowers).toHaveBeenCalledWith(expect.objectContaining({ editEnabled: false }));
+  expect(gatewaySystem()).toContain(REGISTRY_DECLINE_PROMPT);
+  expect(mocks.gateway.mock.calls[0]?.[0].body.messages.at(-1)).toEqual({ role: "user", content });
+});
+
+it.each([
+  "Visa två menyblock från registret och använd det första på startsidan.",
+  "Hitta två menyblock och använd det första på startsidan.",
+  "Hitta två menyblock och använd det första i menysektionen.",
+  "Hitta två menyblock och använd det första på /meny.",
+])("dispatches an explicit registry order to the gateway with build consent (%s)", async (content) => {
+  mocks.config.editEnabled = true;
+  mocks.powers = { any: true, armedAutonomy: true };
+  const response = await POST(ownedRequest(content, { powers: ["armed_autonomy"], buildConsent: true }));
+  expect(response.status).toBe(200);
+  expect(mocks.gateway).toHaveBeenCalledOnce();
+  expect(mocks.resolvePowers).toHaveBeenCalledWith(expect.objectContaining({ editEnabled: true }));
+  const system = gatewaySystem();
+  expect(system).toContain("CONSENT-YES");
+  expect(system).not.toContain(REGISTRY_DECLINE_PROMPT);
+  expect(mocks.gateway.mock.calls[0]?.[0].body.messages.at(-1)).toEqual({ role: "user", content });
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.powers = { any: false, armedAutonomy: false };
+  mocks.config.editEnabled = false;
+  mocks.lookupChat.mockResolvedValue(null);
+  mocks.latestVersion.mockResolvedValue(null);
+  mocks.buildContext.mockResolvedValue({ content: "Byggarkontext", codeContextMode: "none" });
   mocks.surfaceStatus.surfaceEnabled = true;
   mocks.withRateLimit.mockImplementation(
     async (_req: Request, _key: string, callback: () => Promise<Response>) => callback(),
@@ -124,7 +398,96 @@ beforeEach(() => {
   });
 });
 
+it("skips builder lookups for a greeting with the editor open", async () => {
+  mocks.routingIntent.mockReturnValueOnce("greeting");
+  const res = await POST(request(JSON.stringify({
+    messages: [{ role: "user", content: "Hur är läget?" }],
+    context: { chatId: "my-chat", page: "builder" },
+    powers: ["armed_autonomy"],
+  })));
+  expect(res.status).toBe(200);
+  expect(mocks.gateway).toHaveBeenCalledOnce();
+  expect(mocks.latestVersion).not.toHaveBeenCalled();
+  expect(mocks.buildContext).not.toHaveBeenCalled();
+});
+
+it("will neither dispatch stale file bytes nor rebind them to a newer file revision", async () => {
+  const filesRevision = "2".repeat(32);
+  const owned = { chat: { id: "my-chat" }, version: { id: "v1", files_revision: filesRevision } };
+  vi.mocked(getEngineVersionForChatByIdForRequest)
+    .mockResolvedValueOnce(owned as Awaited<ReturnType<typeof getEngineVersionForChatByIdForRequest>>)
+    .mockResolvedValueOnce(owned as Awaited<ReturnType<typeof getEngineVersionForChatByIdForRequest>>);
+  const sendReadFilesTurn = (expectedFilesRevision: string) => POST(request(JSON.stringify({
+    messages: [{ role: "user", content: "[Filinnehåll] från den lästa revisionen" }],
+    context: { chatId: "my-chat", activeVersionId: "v1", expectedFilesRevision },
+  })));
+
+  const stale = await sendReadFilesTurn("1".repeat(32));
+  expect(stale.status).toBe(409);
+  expect(stale.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_NOT_STARTED);
+  expect(await stale.json()).toMatchObject({ reason: "stale_base_revision" });
+  expect(mocks.gateway).not.toHaveBeenCalled();
+
+  const fresh = await sendReadFilesTurn(filesRevision);
+  expect(fresh.status).toBe(200);
+  expect(fresh.headers.get("x-sajtmaskin-files-revision")).toBe(filesRevision);
+  expect(mocks.gateway).toHaveBeenCalledOnce();
+});
+
+describe("OpenAI Fast", () => {
+  it.each([undefined, "another-chat"])("denies unowned chat %s before inference", async (chatId) => {
+    const res = await POST(request(JSON.stringify({
+      messages: [{ role: "user", content: "hej" }], context: { chatId }, fastMode: true,
+    })));
+    expect(res.status).toBe(403);
+    expect(res.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_NOT_STARTED);
+    expect(mocks.gateway).not.toHaveBeenCalled();
+  });
+
+  it("passes the opt-in for an owned builder chat, including before the first version exists", async () => {
+    mocks.lookupChat.mockResolvedValue({ id: "my-chat" });
+    const res = await POST(request(JSON.stringify({
+      messages: [{ role: "user", content: "hej" }], context: { chatId: "my-chat" }, fastMode: true,
+    })));
+    expect(res.status).toBe(200);
+    expect(mocks.lookupChat).toHaveBeenCalledTimes(1);
+    expect(mocks.gateway).toHaveBeenCalledWith(expect.objectContaining({ fastMode: true }));
+  });
+});
+
 describe("POST /api/openclaw/chat dispatch receipt", () => {
+  it.each([true, false])("adds hosted voice only for a lab administrator (admin=%s)", async ok => {
+    mocks.studio.mockReturnValueOnce({ origin: "https://studio.example" });
+    mocks.admin.mockResolvedValueOnce(ok ? { ok, user: { id: "owner-1", name: "Eva" } } : { ok, response: new Response(null, { status: 403 }) });
+    const response = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "hej" }], alinaVoice: true })));
+    expect(response.headers.has("x-alina-lane")).toBe(ok);
+    if (ok) {
+      expect(mocks.gateway.mock.calls[0][0].route.agentId).toBe("alina-init");
+      expect(JSON.stringify(mocks.gateway.mock.calls[0][0].body.messages)).toContain("[ALINA-TAL]");
+    } else {
+      expect(response.status).toBe(403);
+      expect(mocks.gateway).not.toHaveBeenCalled();
+    }
+    await response.text();
+  });
+  it("binds Alina to the verified owner, project, chat, and saved business", async () => {
+    mocks.studio.mockReturnValue(true);
+    mocks.admin.mockResolvedValue({ ok: true, user: { id: "owner-1", name: "Eva", email: "private@example.test" } });
+    mocks.routingIntent.mockReturnValueOnce("greeting");
+    mocks.lookupChat.mockResolvedValueOnce({ id: "chat-1", project_id: "p1", orchestration_snapshot: { briefSummary: { brandName: "Ateljén" } } });
+    mocks.lookupProject.mockResolvedValueOnce({ name: "Kunduppdrag" });
+    const response = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "Hej" }], alinaVoice: true, context: { chatId: "chat-1" } })));
+    await response.text();
+    const sent = mocks.gateway.mock.calls[0][0];
+    expect(sent.body.user).toMatch(/^alina-[a-f0-9]{64}$/);
+    expect(JSON.stringify(sent.body.messages)).toContain("Ateljén");
+    expect(JSON.stringify(sent.body.messages)).toContain("Eva");
+    expect(JSON.stringify(sent.body.messages)).not.toContain("private@example.test");
+    mocks.lookupChat.mockResolvedValueOnce(null);
+    const denied = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "Hej" }], alinaVoice: true, context: { chatId: "foreign" } })));
+    expect(denied.status).toBe(403);
+    expect(mocks.gateway).toHaveBeenCalledTimes(1);
+  });
   it.each([403, 429, 503])(
     "certifierar limiter-svar %s som not-started",
     async (status) => {
@@ -239,4 +602,47 @@ describe("POST /api/openclaw/chat byggmedgivande", () => {
     expect(system).not.toContain("EDIT-PROMPT");
     expect(system.some((content) => content.startsWith("CONSENT"))).toBe(false);
   });
+});
+
+it("visar deklarerade tabellfält från Alinas ägarverifierade byggarversion", async () => {
+  const messages = [
+    { role: "user", content: "Vilka databastabeller deklarerar den här versionen?" },
+  ];
+  mocks.studio.mockReturnValueOnce(true);
+  mocks.admin.mockResolvedValueOnce({ ok: true, user: { id: "owner", name: "Eva" } });
+  mocks.lookupChat.mockResolvedValue({ id: "chat", project_id: "project" });
+  mocks.lookupProject.mockResolvedValueOnce({ name: "Ateljén" });
+  mocks.routingIntent.mockReturnValueOnce("question");
+  mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+  mocks.latestVersion.mockResolvedValueOnce({
+    chat: { id: "chat", project_id: "project" },
+    version: {
+      id: "v3",
+      files_revision: "rev-3",
+      chat_id: "chat",
+      version_number: 3,
+      lifecycle_stage: "design",
+      verification_state: "pending",
+      files_json: JSON.stringify([
+        {
+          path: "lib/db/schema.ts",
+          content:
+            'import {pgTable,text} from "drizzle-orm/pg-core"; export const work=pgTable("work",{title:text("title").default("private-row")})',
+        },
+      ]),
+    },
+  });
+  const response = await POST(
+    request(JSON.stringify({ messages, alinaVoice: true, context: { chatId: "chat" } })),
+  );
+  expect(response.status).toBe(200);
+  expect(mocks.gateway.mock.calls[0][0].body.user).toBe(
+    alinaConversation("owner", "builder", "owned-project", "project", "chat", "v3", "rev-3"),
+  );
+  const prompt = mocks.gateway.mock.calls[0][0].body.messages
+    .map((m: { content: string }) => m.content)
+    .join("\n");
+  expect(prompt).toContain('"name":"work","modelFields":["title"]');
+  expect(prompt).toContain('"id":"v3"');
+  expect(prompt).not.toContain("private-row");
 });

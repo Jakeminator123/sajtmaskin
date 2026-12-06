@@ -3,6 +3,7 @@ import { loadScaffoldFiles } from "../load-scaffold-files";
 
 export const appShellManifest: ScaffoldManifest = {
   id: "app-shell",
+  optionalDossierIds: ["record-csv-export"],
   label: "App Shell",
   description:
     "Demo operational app shell with sidebar, sample workspace summaries, queues, and tasks. Authentication, live data, notifications, and settings persistence require integration.",
@@ -29,7 +30,7 @@ export const appShellManifest: ScaffoldManifest = {
   promptHints: [
     "Use this scaffold for operational apps, internal tools, and workflow-oriented SaaS backoffices.",
     "Keep the sidebar + main workspace pattern, but prioritize queues, tasks, and action states over analytics storytelling.",
-    "Use actionable tables, statuses, and task cards that map to real product workflows.",
+    "Choose a representation for the task: tables for row comparisons, previews for visual decisions and ordered steps for work in progress. Derive controls and status labels from the customer's workflow.",
     "Preserve the shell structure while adapting entities, labels, and actions to the user's domain.",
     "Sample KPIs, queues, users, activity, and provider status must be visibly labelled as demo until connected. Preserve facts provided by the brief or verified sources; never invent live results or trust claims.",
     "Authentication, settings persistence, notifications, billing, and provider actions are not connected. Keep unavailable actions disabled and visibly explain the boundary until a real integration exists.",

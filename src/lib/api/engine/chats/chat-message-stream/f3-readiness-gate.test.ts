@@ -15,7 +15,7 @@ vi.mock("@/lib/db/chat-repository-pg", () => ({
 vi.mock("@/lib/gen/version-manager", () => ({
   resolveChatPreferredVersionId: vi.fn(),
 }));
-vi.mock("@/lib/integrations/tier3-readiness-gate", () => ({
+vi.mock("@/lib/gen/verify/tier3-readiness", () => ({
   checkTier3ReadinessForVersion: vi.fn(),
 }));
 const logTier3MissingEnvBlockedDetached = vi.hoisted(() => vi.fn());
@@ -41,7 +41,7 @@ vi.mock("@/lib/utils/debug", () => ({ debugLog: vi.fn() }));
 
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { resolveChatPreferredVersionId } from "@/lib/gen/version-manager";
-import { checkTier3ReadinessForVersion } from "@/lib/integrations/tier3-readiness-gate";
+import { checkTier3ReadinessForVersion } from "@/lib/gen/verify/tier3-readiness";
 import type { ChatWithMessages } from "@/lib/db/chat-repository-pg";
 import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
 import { runF3ReadinessGate } from "./f3-readiness-gate";

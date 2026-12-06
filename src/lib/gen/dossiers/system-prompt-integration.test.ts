@@ -19,7 +19,7 @@ const TINY_BUILD_SPEC: BuildSpec = {
   routePlanSummary: "prompt:storefront:/",
   stylePack: "default",
   qualityTarget: "standard",
-  previewPolicy: "fidelity2",
+  stage: "design",
   verificationPolicy: "standard",
   contextPolicy: "normal",
   referenceCategories: [],

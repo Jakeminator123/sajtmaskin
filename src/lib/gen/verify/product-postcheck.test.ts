@@ -13,6 +13,9 @@ const isLiveReviewEnabledMock = vi.hoisted(() => vi.fn(() => false));
 const persistLiveReviewJpegMock = vi.hoisted(() =>
   vi.fn(async () => "https://blob.example/live-review.jpg"),
 );
+const probeCustomerControlMock = vi.hoisted(() => vi.fn());
+const probeCustomerMotionMock = vi.hoisted(() => vi.fn());
+const collectCustomerRenderObservationMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/capture/browser", () => ({
   launchCaptureBrowser: launchCaptureBrowserMock,
@@ -33,7 +36,14 @@ vi.mock("@/lib/gen/verify/live-review", async (importOriginal) => {
     persistLiveReviewJpeg: persistLiveReviewJpegMock,
   };
 });
+vi.mock("./customer-render-browser", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./customer-render-browser")>(),
+  probeCustomerControl: probeCustomerControlMock,
+  collectCustomerRenderObservation: collectCustomerRenderObservationMock,
+}));
+vi.mock("./customer-render-motion", () => ({ probeCustomerMotion: probeCustomerMotionMock }));
 
+import { createCustomerRenderPlan } from "./customer-render-evidence";
 import {
   detectNextErrorOverlayInBrowser,
   evaluateBrowserRuntimeIssues,
@@ -1050,6 +1060,242 @@ describe("runProductPostcheck browser-startpunkt", () => {
     expect(result.skippedReason).toBeNull();
   });
 
+  it.each([
+    ["changed", "changed", "unverified"],
+    ["unobserved", "unobserved", "unverified"],
+  ] as const)("binder kontrollbevis %s/%s till orderns kontroll i produktkvittot", async (pointer, keyboardReducedMotion, status) => {
+    const snapshot = {
+      anchors: [], images: [], forms: [],
+      ctas: ["Efter service", "Före service", "Annat filter"].map((text) => ({ text, tag: "button" })),
+    };
+    const desktop = fakePage([liveBootProbe, snapshot, false, []]);
+    const mobile = fakePage([{ status: "not_applicable" }, false]);
+    mobile.goto.mockImplementation(async () => ({ ok: () => true, text: async () => "" }) as never);
+    launchCaptureBrowserMock.mockResolvedValue({
+      newPage: vi.fn().mockResolvedValueOnce(desktop).mockResolvedValueOnce(mobile),
+      close: vi.fn(async () => {}),
+    });
+    collectCustomerRenderObservationMock.mockImplementation(async ({ expectedRoute, viewport }) =>
+      ({ route: expectedRoute, viewport, openingHours: false, present: [1] }));
+    probeCustomerControlMock.mockResolvedValueOnce({ route: "/", label: "Efter service", pointer, keyboardReducedMotion,
+      ...(pointer === "changed" && { handlerLabels: ["Före service", "Efter service"] }) });
+    const prompt = 'Lägg till två kontroller "Före service" och "Efter service" som byter kurva. Behåll kontakt via verkstad@tennochton.example.';
+    const result = await runProductPostcheck({ previewUrl: previewSession.previewUrl, chatId: "chat_1", versionId: "v1",
+      customerRenderPlan: createCustomerRenderPlan({ prompt, isFollowUp: true, knownRoutes: ["/"] }) });
+
+    expect(probeCustomerControlMock).toHaveBeenCalledWith(expect.objectContaining({
+      route: "/", labels: ["Före service", "Efter service"], result: "svg_curve",
+    }));
+    expect(result.customerRender).toMatchObject({ status, control: { pointer, keyboardReducedMotion } });
+    const warnedLabels = result.warnings.filter(({ code }) => code === "cta_no_handler").map(({ text }) => text);
+    expect(warnedLabels).toContain("Annat filter");
+    expect(warnedLabels.includes("Efter service")).toBe(pointer !== "changed");
+    expect(warnedLabels.includes("Före service")).toBe(pointer !== "changed");
+  });
+
+  it.each([
+    [null, "unverified"], ["no_change", "mismatch"], ["changed", "passed"],
+  ] as const)("keeps both ordinary customer behavior results when control evidence is %s", async (pointer, status) => {
+    collectCustomerRenderObservationMock.mockResolvedValue(null);
+    probeCustomerMotionMock.mockResolvedValueOnce({ route: "/", target: "brand", hover: "observed" });
+    probeCustomerControlMock.mockResolvedValueOnce(pointer && { route: "/", label: "Reparation", pointer,
+      keyboardReducedMotion: "changed" });
+    const prompt = 'Ge loggan skimmer vid hover. Lägg till ett filter med "Reparation".';
+    const result = await runProductPostcheck({ previewUrl: previewSession.previewUrl, chatId: "chat_1", versionId: "v1",
+      customerRenderPlan: createCustomerRenderPlan({ prompt, isFollowUp: true }) });
+
+    expect(probeCustomerMotionMock).toHaveBeenCalledTimes(1);
+    expect(probeCustomerControlMock).toHaveBeenCalledTimes(1);
+    expect(result.customerRender).toMatchObject({ status, behaviors: [
+      { kind: "motion", route: "/", status: "passed" }, { kind: "control", route: "/", status },
+    ] });
+    expect(result.productBlocked).toBe(status === "mismatch");
+    expect(result.warnings.find(({ detection }) => detection === "control")?.code).toBe(
+      status === "mismatch" ? "customer_order_mismatch" : status === "unverified" ? "customer_order_unverified" : undefined);
+  });
+
+  it("probes only the named project filters and rejects evidence from another control", async () => {
+    const prompt = "Ge loggan skimmer vid hover. Lägg till ett filter på /projekt för Service och Reparation.";
+    collectCustomerRenderObservationMock.mockResolvedValue(null);
+    probeCustomerMotionMock.mockResolvedValueOnce({ route: "/", target: "brand", hover: "observed" });
+    probeCustomerControlMock.mockResolvedValueOnce({ route: "/projekt", label: "Sortering", pointer: "changed", keyboardReducedMotion: "changed" });
+    const result = await runProductPostcheck({ previewUrl: previewSession.previewUrl, chatId: "chat_1", versionId: "v1",
+      customerRenderPlan: createCustomerRenderPlan({ prompt, isFollowUp: true }) });
+
+    expect(probeCustomerControlMock).toHaveBeenCalledWith(expect.objectContaining({ route: "/projekt", labels: ["Service", "Reparation"] }));
+    expect(result.customerRender).toMatchObject({ status: "unverified", control: { pointer: "unobserved" }, behaviors: [
+      { kind: "motion", status: "passed" }, { kind: "control", route: "/projekt", status: "unverified" },
+    ] });
+    expect(result.warnings).toContainEqual(expect.objectContaining({ code: "customer_order_unverified", detection: "control" }));
+  });
+
+  it.each(["no_change", "unobserved", "changed"] as const)(
+    "reruns pilot mobile controls without a new screenshot capture (%s)",
+    async (mobilePointer) => {
+      const desktop = fakePage([liveBootProbe, { anchors: [], images: [], forms: [], ctas: [] }, false, []]);
+      const mobile = fakePage([{ status: "not_applicable" }, false]);
+      mobile.goto.mockImplementation(async () => ({ ok: () => true, text: async () => "" }) as never);
+      launchCaptureBrowserMock.mockResolvedValue({
+        newPage: vi.fn().mockResolvedValueOnce(desktop).mockResolvedValueOnce(mobile),
+        close: vi.fn(async () => {}),
+      });
+      collectCustomerRenderObservationMock.mockImplementation(async ({ expectedRoute, viewport }) =>
+        ({ route: expectedRoute, viewport, openingHours: false, present: [1] }));
+      probeCustomerControlMock.mockResolvedValueOnce({
+        route: "/", label: "Efter service", pointer: "changed", keyboardReducedMotion: "changed",
+      }).mockResolvedValueOnce({
+        route: "/", label: "Efter service", pointer: mobilePointer, keyboardReducedMotion: "changed",
+      });
+      const prompt = 'Lägg till en kontroll "Efter service" som byter kurva. Behåll kontakt via verkstad@tennochton.example.';
+      const result = await runProductPostcheck({ previewUrl: previewSession.previewUrl, chatId: "chat_1", versionId: "v1",
+        captureEnabled: false, liveReviewAllowed: true, liveReviewPilotRoute: "/",
+        customerRenderPlan: createCustomerRenderPlan({ prompt, isFollowUp: true, knownRoutes: ["/"] }) });
+
+      expect(probeCustomerControlMock).toHaveBeenNthCalledWith(1, expect.objectContaining({ viewport: { width: 1280, height: 900 } }));
+      expect(probeCustomerControlMock).toHaveBeenNthCalledWith(2, expect.objectContaining({ viewport: { width: 375, height: 667 }, touch: true }));
+      expect(result).toMatchObject({
+        customerRender: { status: "passed" }, screenshots: null,
+        pilotFunctionStatus: { no_change: "mismatch", unobserved: "unverified", changed: "passed" }[mobilePointer],
+      });
+    },
+  );
+
+  it.each([
+    { scenario: "sen hydrering", startup: "hydrate", clicks: 2, blocked: false },
+    { scenario: "networkidle före färdig dokumentladdning", startup: "earlyIdle", clicks: 2, blocked: false },
+    { scenario: "fortsatt trasig meny", startup: "broken", clicks: 2, blocked: true },
+    { scenario: "etikettbyte och öppning efter 280 ms", startup: "delayed", clicks: 1, blocked: false },
+    { scenario: "modal meny öppnas i portal och döljer headern", startup: "modal", clicks: 1, blocked: false },
+    { scenario: "meny redo vid första klicket", startup: "healthy", clicks: 1, blocked: false },
+    { scenario: "orelaterad klocktext", startup: "noise", clicks: 2, blocked: true },
+    { scenario: "expanderad knapp med fortsatt dold panel", startup: "hidden", clicks: 1, blocked: true },
+    { scenario: "annan panel öppnas", startup: "wrongPanel", clicks: 1, blocked: true },
+    { scenario: "ersättningsknapp tar över under väntan", startup: "replacement", clicks: 1, blocked: true },
+    { scenario: "navigation i samma header utan aria-controls", startup: "unlinked", clicks: 1, blocked: false },
+  ])("kontrollerar mobilmeny vid $scenario", async ({ startup, clicks, blocked }) => {
+    const header = document.createElement("header");
+    header.innerHTML = '<button hidden>Meny</button><button aria-expanded="false" aria-label="Öppna meny" aria-controls="mobile-nav"></button>' +
+      '<nav id="mobile-nav" hidden><a href="/om">Om oss</a></nav><nav id="other-nav" hidden></nav><span></span>';
+    document.body.appendChild(header);
+    const [hiddenTrigger, trigger] = header.querySelectorAll("button");
+    const panel = header.querySelector<HTMLElement>("#mobile-nav")!;
+    const other = header.querySelector<HTMLElement>("#other-nav")!;
+    const clock = header.querySelector("span")!;
+    for (const element of header.querySelectorAll("*")) {
+      element.checkVisibility = () => !element.closest("[hidden]");
+      element.getBoundingClientRect = () => DOMRect.fromRect({ width: 80, height: 30 });
+    }
+    if (startup === "unlinked") trigger.removeAttribute("aria-controls");
+    const openMenu = () => {
+      trigger.setAttribute("aria-expanded", "true");
+      trigger.setAttribute("aria-label", "Stäng");
+      panel.hidden = false;
+    };
+    const click = vi.spyOn(trigger, "click");
+    const hiddenClick = vi.spyOn(hiddenTrigger, "click");
+    const desktop = fakePage([liveBootProbe, { anchors: [], images: [], ctas: [], forms: [] }, false]);
+    const mobile = fakePage([]);
+    mobile.evaluate.mockImplementation(async (pageFunction?: unknown, arg?: unknown) => {
+      if (typeof pageFunction !== "function" || pageFunction.name !== "probeMobileMenuInBrowser") return false;
+      vi.useFakeTimers();
+      let ready: DocumentReadyState = startup === "earlyIdle" ? "loading" : "complete";
+      const readyState = vi.spyOn(document, "readyState", "get").mockImplementation(() => ready);
+      try {
+        if (startup === "hydrate" || startup === "earlyIdle") {
+          window.setTimeout(() => { ready = "complete"; }, startup === "earlyIdle" ? 1_200 : 0);
+          window.setTimeout(() => trigger.addEventListener("click", openMenu), startup === "earlyIdle" ? 1_500 : 280);
+        } else {
+          trigger.addEventListener("click", () => {
+            if (startup === "healthy" || startup === "unlinked") openMenu();
+            if (startup === "modal") {
+              document.body.appendChild(panel);
+              header.setAttribute("aria-hidden", "true");
+              openMenu();
+            }
+            if (startup === "delayed") window.setTimeout(openMenu, 280);
+            if (startup === "noise") clock.textContent += "1";
+            if (startup === "hidden" || startup === "wrongPanel") {
+              trigger.setAttribute("aria-expanded", "true");
+              if (startup === "wrongPanel") other.hidden = false;
+            }
+            if (startup === "replacement") {
+              openMenu();
+              trigger.replaceWith(trigger.cloneNode(true));
+            }
+          });
+        }
+        const result = pageFunction(arg);
+        await vi.advanceTimersByTimeAsync(10_000);
+        return await result;
+      } finally {
+        readyState.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+    launchCaptureBrowserMock.mockResolvedValue({
+      newPage: vi.fn().mockResolvedValueOnce(desktop).mockResolvedValueOnce(mobile),
+      close: vi.fn(async () => {}),
+    });
+
+    try {
+      const result = await runProductPostcheck({
+        previewUrl: "https://vm-fly-jakem.fly.dev/chat_1",
+        chatId: "chat_1",
+        versionId: "v1",
+      });
+      expect(result.skipped).toBe(false);
+      expect(result.productBlocked).toBe(blocked);
+      expect(codes(result)).toEqual(blocked ? ["mobile_menu_failed"] : []);
+      expect(click).toHaveBeenCalledTimes(clicks);
+      expect(hiddenClick).not.toHaveBeenCalled();
+    } finally {
+      panel.remove();
+      header.remove();
+    }
+  });
+
+  it.each([
+    { name: "öppnar", wasOpen: false, hasLinks: true, delayed: false, blocked: false },
+    { name: "stänger", wasOpen: true, hasLinks: true, delayed: false, blocked: false },
+    { name: "saknar länkar", wasOpen: false, hasLinks: false, delayed: false, blocked: true },
+    { name: "öppen utan länkar", wasOpen: true, hasLinks: false, delayed: false, blocked: true },
+    { name: "animerar in länkar", wasOpen: false, hasLinks: true, delayed: true, blocked: false },
+    { name: "täcks av ett annat element", wasOpen: false, hasLinks: true, delayed: false, blocked: true, covered: true },
+  ])("verifierar första klicket på en inbyggd meny som $name", async ({ wasOpen, hasLinks, delayed, blocked, covered }) => {
+    const header = document.createElement("header");
+    header.innerHTML = `<details><summary>Meny</summary><nav>${hasLinks ? '<a href="#kontakt">Kontakt</a>' : ""}</nav></details>`;
+    document.body.appendChild(header);
+    const trigger = header.querySelector("summary")!;
+    const details = header.querySelector("details")!;
+    details.open = wasOpen;
+    const originalHitTest = document.elementFromPoint;
+    document.elementFromPoint = () => covered ? header : trigger;
+    let animationComplete = !delayed;
+    if (delayed) trigger.addEventListener("click", () => window.setTimeout(() => { animationComplete = true; }, 100));
+    const click = vi.spyOn(trigger, "click");
+    for (const element of header.querySelectorAll("*")) {
+      element.checkVisibility = () => element === trigger || (details.open && animationComplete);
+      element.getBoundingClientRect = () => DOMRect.fromRect({ width: 80, height: 30 });
+    }
+    const mobile = fakePage([]);
+    mobile.evaluate.mockImplementation(async (pageFunction?: unknown, arg?: unknown) =>
+      typeof pageFunction === "function" && pageFunction.name === "probeMobileMenuInBrowser"
+        ? pageFunction(arg) : false);
+    launchCaptureBrowserMock.mockResolvedValue({
+      newPage: vi.fn().mockResolvedValueOnce(fakePage([liveBootProbe, { anchors: [], images: [], ctas: [], forms: [] }, false])).mockResolvedValueOnce(mobile),
+      close: vi.fn(async () => {}),
+    });
+    try {
+      const result = await runProductPostcheck({ previewUrl: "https://vm-fly-jakem.fly.dev/chat_1", chatId: "chat_1", versionId: "v1" });
+      expect(click).toHaveBeenCalledTimes(covered ? 0 : 1);
+      expect(details.open).toBe(covered ? wasOpen : !wasOpen);
+      expect(result.productBlocked).toBe(blocked);
+    } finally {
+      document.elementFromPoint = originalHitTest;
+      header.remove();
+    }
+  });
+
   it("ytar en Chromium-core-dump under körningen som warning, inte bakom passed", async () => {
     // Preview 2026-09-08 (chat 4a2aa301): v1 loggade passed + live review pass
     // medan core.chromium.29 skrevs i samma lambda. Utan warning försvinner
@@ -1082,6 +1328,25 @@ describe("runProductPostcheck browser-startpunkt", () => {
       ]),
     );
     expect(result.warningCount).toBe(result.warnings.length);
+  });
+
+  it("measures the home hero on both existing pages and retains desktop evidence if mobile navigation fails", async () => {
+    const previewUrl = previewSession.previewUrl;
+    const textOnly = { hero: "marked", visibleHeading: { width: 300, height: 40 }, media: [], otherMedia: false, pageUrl: previewUrl, viewportWidth: 1280 };
+    const hasMedia = { ...textOnly, otherMedia: true };
+    for (const failsNavigation of [false, true]) {
+      const desktop = fakePage([liveBootProbe, { anchors: [], images: [], ctas: [], forms: [] }, failsNavigation ? hasMedia : textOnly, false]);
+      const mobile = fakePage([{ ...hasMedia, viewportWidth: 375 }, { status: "not_applicable" }, false]);
+      if (failsNavigation) mobile.goto.mockRejectedValueOnce(new Error("page.goto: navigation failed"));
+      const newPage = vi.fn().mockResolvedValueOnce(desktop).mockResolvedValueOnce(mobile);
+      launchCaptureBrowserMock.mockResolvedValue({ newPage, close: vi.fn() });
+      const result = await runProductPostcheck({ previewUrl, chatId: "chat_1", versionId: "v1", heroChoice: { kind: "none" } });
+      expect(newPage).toHaveBeenCalledTimes(2);
+      expect(result.heroMediaCheck).toMatchObject({
+        status: "mismatch", source: "responsive-browser",
+        viewports: { desktop: { status: failsNavigation ? "mismatch" : "verified" }, mobile: { status: failsNavigation ? "unverified" : "mismatch" } },
+      });
+    }
   });
 
   it("loggar close-fel med körnings-ID men fortsätter hela städningen utan att blockera produkten", async () => {
@@ -2486,6 +2751,13 @@ describe("outputFileTracingIncludes för browser-routes", () => {
       expect(entry, route).toContain("./node_modules/playwright-core/browsers.json");
       expect(entry, route).toContain("./node_modules/@sparticuz/chromium/bin/**");
     }
+  });
+
+  it("spårar registerblockens filpaket in i följdorderns separata funktion", () => {
+    const config = readFileSync(path.join(process.cwd(), "next.config.ts"), "utf8");
+    const start = config.indexOf('"/api/engine/chats/*/stream": [');
+    expect(start).toBeGreaterThan(-1);
+    expect(config.slice(start, config.indexOf("]", start))).toContain("./src/lib/sajtmaskin-registry/blocks/**");
   });
 });
 

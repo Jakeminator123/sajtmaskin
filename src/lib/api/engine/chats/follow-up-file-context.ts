@@ -14,6 +14,8 @@ import {
 import type { FollowUpIntentMode } from "@/lib/gen/follow-up-intent-types";
 import type { CodeFile } from "@/lib/gen/parser";
 import { hasDesignFollowUpSignal } from "@/lib/providers/own-engine/follow-up-clarification";
+import { findFocusedIllustration, readFocusedIllustration } from "@/lib/gen/context/focused-illustration";
+import { buildStructuralSnapshot } from "@/lib/gen/context/structural-markup";
 
 /**
  * File-path patterns emitted by typecheck/preflight/eslint/build error text
@@ -32,7 +34,7 @@ import { hasDesignFollowUpSignal } from "@/lib/providers/own-engine/follow-up-cl
 const PATH_EXTENSION = "(?:ts|tsx|js|jsx|mjs|cjs|css|scss|json|md)";
 const PATH_CHAR_CLASS = "[A-Za-z0-9_.\\-/@]";
 const PATH_EXTRACT_RE = new RegExp(
-  `(?:^|[\\s\`'"(\\[])(?:\\.\\/)?((?:${PATH_CHAR_CLASS}+\\/)+${PATH_CHAR_CLASS}+\\.${PATH_EXTENSION})(?=$|[\\s:,;)\\]'"\`(])`,
+  `(?:^|[\\s\`'"(\\[])(?:\\.\\/)?((?:${PATH_CHAR_CLASS}+\\/)+${PATH_CHAR_CLASS}+\\.${PATH_EXTENSION})(?=$|\\.(?=\\s|$)|[!?\\s:,;)\\]'"\`(])`,
   "gi",
 );
 
@@ -156,8 +158,19 @@ export function extractFocusPinnedPathsFromMessage(
   const fromLiteral = resolveFocusSourcePinsByLiteralSearch(message, previousFiles).filter(
     (path) => previousPaths.has(path),
   );
+  const illustration = readFocusedIllustration(message);
+  const marked = illustration && (illustration.anchor || illustration.path)
+    ? findFocusedIllustration(buildStructuralSnapshot(previousFiles), illustration) : undefined;
+  const fromSelector = marked?.context.chain.slice().reverse() ?? [];
+  if (!fromSelector.length && illustration?.anchor) {
+    // For a data-driven DOM ID, the literal data owner is useful context even
+    // when the JSX occurrence cannot be confirmed statically.
+    const owners = previousFiles.filter(({ content }) =>
+      ["\"", "'", "`"].some((quote) => content.includes(quote + illustration.anchor + quote)));
+    if (owners.length === 1) fromSelector.push(owners[0].path);
+  }
 
-  return Array.from(new Set([...fromFocus, ...fromLiteral]));
+  return Array.from(new Set([...fromFocus, ...fromSelector, ...fromLiteral]));
 }
 
 export interface FollowUpFileContextDecision {
@@ -171,6 +184,7 @@ export interface FollowUpFileContextDecision {
 
 export function buildFollowUpFileContextDecision(params: {
   message: string;
+  submittedOrder?: string;
   previousFiles: CodeFile[];
   followUpIntent: FollowUpIntentMode;
   skipIntentClassification?: boolean;
@@ -191,15 +205,18 @@ export function buildFollowUpFileContextDecision(params: {
   // so the LLM sees the full target file content, not just app/page.tsx.
   // We only pin paths that actually exist in the previous-files list so
   // typos or stale references don't crowd out real files.
-  const errorReferencedPaths = extractReferencedFilePathsFromMessage(params.message)
+  // The submitted build order can identify files the original conversational
+  // request did not name. Only existing paths are eligible for prompt context.
+  const fileReferences = [params.message, params.submittedOrder].filter(Boolean).join("\n");
+  const errorReferencedPaths = extractReferencedFilePathsFromMessage(fileReferences)
     .filter((path) => previousPaths.has(path));
   const designPinnedPaths = hasDesignFollowUpSignal(params.message)
     ? ["app/globals.css", "app/layout.tsx"].filter((path) => previousPaths.has(path))
     : [];
-  const focusPinnedPaths = extractFocusPinnedPathsFromMessage(
-    params.message,
-    params.previousFiles,
-  );
+  const focusPinnedPaths = extractFocusPinnedPathsFromMessage(params.message, params.previousFiles);
+  if (params.submittedOrder?.includes(FOCUS_POINT_MARKER) && params.submittedOrder !== params.message) {
+    focusPinnedPaths.push(...extractFocusPinnedPathsFromMessage(params.submittedOrder, params.previousFiles));
+  }
   const pinnedFiles = Array.from(
     new Set([...errorReferencedPaths, ...focusPinnedPaths, ...designPinnedPaths]),
   );

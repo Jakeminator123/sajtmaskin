@@ -76,14 +76,12 @@ export const CURATION_CLASS_RULE =
   "soft = no declared integration provider/secret. Public keyless resources are allowed " +
   "for soft dossiers and do not by themselves make a dossier hard.";
 
-/** Mock truth embedded in the curation prompt; key-neutral for hard dossiers without env. */
-export const CURATION_MOCK_RULE =
-  'declare how the VISUAL surface works in F2/preview WITHOUT live configuration — "canned" ' +
-  '(server route returns a believable fabricated response), "seed" (data layer falls back ' +
-  'to shipped seed data), "success" (mutation endpoints return a fake success + demo notice), ' +
-  '"visual" (the interactive surface renders but actions show an honest demo notice), or ' +
-  '"none" (no meaningful demo surface; a discreet config banner is shown or the feature ' +
-  "self-disables).";
+/** Key-less truth embedded in the curation prompt (manifest `demoDescription`). */
+export const CURATION_DEMO_DESCRIPTION_RULE =
+  "one or two Swedish sentences for a non-technical site owner describing what the block's own " +
+  "code does WITHOUT live configuration (for example a prepared demo reply, shipped sample " +
+  "data, a demo success notice, or an honest demo notice instead of the real action). Never " +
+  "claim a real operation happens.";
 
 /** Class-aware env truth embedded in the curation prompt. */
 export function curationEnvRule(klass: "hard" | "soft"): string {
@@ -163,7 +161,8 @@ export function resolveCurationModel(requested: string | undefined): string {
         "add a defaultModel there instead of hardcoding one here.",
     );
   }
-  const wanted = (requested ?? "").trim();
+  const input = (requested ?? "").trim();
+  const wanted = /^(?:openai\/)?gpt-6\.1-sol$/.test(input) ? "gpt-6.2-sol" : input;
   if (!wanted) return allowed[0];
   if (!allowed.includes(wanted)) {
     throw new Error(
@@ -276,7 +275,7 @@ interface DraftManifest {
   codeFidelity: "verbatim" | "rewritable";
   complexity: "simple" | "medium" | "advanced";
   defaultForCapability: boolean;
-  mock?: "canned" | "seed" | "success" | "visual" | "none";
+  demoDescription?: string;
   summary: string;
   envVars?: { key: string; required: boolean; purpose: string; setupUrl?: string }[];
   configInputs?: {
@@ -440,7 +439,7 @@ export function buildCurationChatRequest(
 ${args.class === "hard" ? '  "providers": ["<canonical kebab-case provider id, e.g. stripe or openai>"],\n' : ""}  "codeFidelity": "verbatim" | "rewritable",
   "complexity": "simple" | "medium" | "advanced",
   "defaultForCapability": false,
-  "mock": "canned" | "seed" | "success" | "visual" | "none",
+  "demoDescription": "<Swedish: what the block does without its keys>",
   "summary": "<1-3 sentences: what it does + when to use it>",
 ${curationEnvSchemaLine(args.class)}  "dependencies": ["..."],
 ${
@@ -462,7 +461,7 @@ Rules:
 - ${curationEnvRule(args.class)}
 - configInputs (hard only): optional NON-ENV project code values such as a price id passed via a component prop or exported code config. Never duplicate envVars and never add required, enforcement, configured, status, completed or default values.
 - providerSetup (hard only): optional ordered provider-side instructions. References must name existing envVars.key/configInputs.id values. Guidance only — never claim that a step is complete or accepted. OMIT both metadata fields for soft dossiers.
-- mock (hard dossiers): ${CURATION_MOCK_RULE} CI requires EVERY hard dossier to have mock != "none" unless the capability is on the documented exception list, so prefer a real mock mode. Omit for soft dossiers.
+- demoDescription (hard dossiers with envVars): ${CURATION_DEMO_DESCRIPTION_RULE} CI requires it for every hard dossier that declares envVars. Omit for soft and keyless dossiers.
 - files: list only files that should be injected into the user's project. Strip the upstream's "src/" prefix; output paths should start with "components/".
 - summary: write it for an LLM that needs to decide *when* to use this dossier. No marketing language.
 
@@ -533,10 +532,7 @@ ${sourcesBlock}`;
                 codeFidelity: { type: "string", enum: ["verbatim", "rewritable"] },
                 complexity: { type: "string", enum: ["simple", "medium", "advanced"] },
                 defaultForCapability: { type: "boolean" },
-                mock: {
-                  type: "string",
-                  enum: ["canned", "seed", "success", "visual", "none"],
-                },
+                demoDescription: { type: "string" },
                 summary: { type: "string" },
                 envVars: {
                   type: "array",

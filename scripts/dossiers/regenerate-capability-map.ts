@@ -29,15 +29,13 @@ import { pathToFileURL } from "node:url";
 
 import {
   describeDossierClass,
-  describeDossierMockMode,
   describeF3Requirement,
   type DossierAxisDescriptor,
 } from "../../src/lib/builder/dossier-axes";
 import { DOSSIER_GROUP_ORDER, resolveDossierGroup } from "../../src/lib/builder/dossier-groups";
 import { getF2MutedIntegrationCapabilities } from "../../src/lib/gen/dossiers/f2-mute";
 import { getAllDossiers } from "../../src/lib/gen/dossiers/registry";
-import { dossierRequiresF3, type DossierEntry, type DossierMockMode } from "../../src/lib/gen/dossiers/types";
-import { MOCKLESS_CAPABILITY_EXCEPTIONS } from "../../src/lib/gen/dossiers/validate-manifest";
+import { dossierRequiresF3, type DossierEntry } from "../../src/lib/gen/dossiers/types";
 
 const ROOT = resolve(process.cwd(), "data", "dossiers");
 const INDEX_DIR = join(ROOT, "_index");
@@ -66,8 +64,6 @@ export const FIXED_SOURCE_PATHS = [
   "src/lib/gen/security/path-validator.ts",
 ] as const;
 
-const MOCK_MODE_VALUES = ["canned", "seed", "success", "visual", "none"] as const satisfies readonly DossierMockMode[];
-
 type CapabilityGroupView = {
   label: string;
   capabilities: string[];
@@ -77,13 +73,11 @@ export type AxisLabelView = DossierAxisDescriptor;
 
 export type DossierLabelsSvView = {
   class: AxisLabelView;
-  mock: AxisLabelView;
   requiresF3: AxisLabelView;
 };
 
 export type LabelsSvVocabulary = {
   class: Record<"hard" | "soft", AxisLabelView>;
-  mock: Record<DossierMockMode, AxisLabelView>;
   requiresF3: Record<"true" | "false", AxisLabelView>;
 };
 
@@ -94,7 +88,8 @@ export type DossierTruthView = {
   capability: string;
   providers: string[];
   defaultForCapability: boolean;
-  mock: NonNullable<DossierEntry["mock"]> | "none";
+  /** Manifest `demoDescription` (Swedish key-less behaviour) or null. */
+  demoDescription: string | null;
   envVars: Array<{
     key: string;
     required: boolean;
@@ -121,11 +116,12 @@ export type CapabilityMap = {
   capabilities: Record<string, string[]>;
   groups: Record<string, CapabilityGroupView>;
   dossiers: DossierTruthView[];
-  /** Full vocabulary for every class/mock/F3 enum value — backoffice reads this instead of Python copies. */
+  /** Full vocabulary for every class/F3 value — backoffice reads this instead of Python copies. */
   labelsSv: LabelsSvVocabulary;
   /** Policy facts owned in TypeScript; Python must not re-parse validate-manifest.ts. */
   policy: {
-    mocklessCapabilityExceptions: string[];
+    /** `findMissingDemoDescriptions`: hard dossiers with env keys need a demoDescription. */
+    demoDescriptionRequiredFor: "hard-with-env-keys";
   };
   f2Policy: {
     mutedCapabilities: string[];
@@ -195,16 +191,11 @@ export function collectCapabilities(dossiers: readonly DossierEntry[]): Record<s
 }
 
 export function buildLabelsSvVocabulary(): LabelsSvVocabulary {
-  const mock = {} as LabelsSvVocabulary["mock"];
-  for (const mode of MOCK_MODE_VALUES) {
-    mock[mode] = describeDossierMockMode(mode);
-  }
   return {
     class: {
       hard: describeDossierClass("hard"),
       soft: describeDossierClass("soft"),
     },
-    mock,
     requiresF3: {
       true: describeF3Requirement(true),
       false: describeF3Requirement(false),
@@ -214,7 +205,7 @@ export function buildLabelsSvVocabulary(): LabelsSvVocabulary {
 
 export function buildPolicy(): CapabilityMap["policy"] {
   return {
-    mocklessCapabilityExceptions: Object.keys(MOCKLESS_CAPABILITY_EXCEPTIONS).sort(),
+    demoDescriptionRequiredFor: "hard-with-env-keys",
   };
 }
 
@@ -237,7 +228,6 @@ export function buildDossierTruth(
         buildServerReasons.push("server-file");
       }
       const f2Deferred = f2MutedCapabilities.has(dossier.capability);
-      const mock = dossier.mock ?? "none";
       return {
         id: dossier.id,
         label: dossier.label,
@@ -245,7 +235,7 @@ export function buildDossierTruth(
         capability: dossier.capability,
         providers: [...(dossier.providers ?? [])].sort(),
         defaultForCapability: dossier.defaultForCapability,
-        mock,
+        demoDescription: dossier.demoDescription ?? null,
         envVars: (dossier.envVars ?? [])
           .map((envVar) => ({
             key: envVar.key,
@@ -286,7 +276,6 @@ export function buildDossierTruth(
         buildServerReasons,
         labelsSv: {
           class: describeDossierClass(dossier.class),
-          mock: describeDossierMockMode(mock),
           requiresF3: describeF3Requirement(buildServerRequirement),
         },
       };
@@ -435,7 +424,7 @@ function main(): void {
       }
       if (!samePolicy(existing.policy, freshPolicy)) {
         console.error(
-          "  `policy` view is missing or stale vs MOCKLESS_CAPABILITY_EXCEPTIONS.",
+          "  `policy` view is missing or stale vs findMissingDemoDescriptions.",
         );
       }
       if (!sameF2Policy(existing.f2Policy, freshF2Policy)) {
@@ -458,7 +447,7 @@ function main(): void {
   }
   const next: CapabilityMap = {
     $comment:
-      "Generated tooling projection from the validated runtime registry: dossier facts, capability → dossier ids, presentation groups from src/lib/builder/dossier-groups.ts, Swedish labels from src/lib/builder/dossier-axes.ts, mockless policy from validate-manifest.ts, and the F2 integration-mute from src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities. Regenerated automatically by backoffice/pages/dossiers.py on source drift, explicitly with `npm run dossiers:capability-map:write`, and CI-gated by `npm run dossiers:capability-map:check`. Runtime walks data/dossiers/{hard,soft}/ directly; this file is not a runtime owner. Do not hand-edit.",
+      "Generated tooling projection from the validated runtime registry: dossier facts, capability → dossier ids, presentation groups from src/lib/builder/dossier-groups.ts, Swedish labels from src/lib/builder/dossier-axes.ts, the key-less description policy from validate-manifest.ts, and the F2 integration-mute from src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities. Regenerated automatically by backoffice/pages/dossiers.py on source drift, explicitly with `npm run dossiers:capability-map:write`, and CI-gated by `npm run dossiers:capability-map:check`. Runtime walks data/dossiers/{hard,soft}/ directly; this file is not a runtime owner. Do not hand-edit.",
     generatedAt: new Date().toISOString(),
     capabilities,
     groups: freshGroups,

@@ -11,8 +11,9 @@ import {
   getServerPostcheckTarget,
   renewVersionLease,
 } from "@/lib/db/chat-repository-pg";
-import { completeServerPostchecks, readServerRepairBudget, readServerResumeControl, recordServerResumeHold,
-  reserveServerResumeAttempt, settleServerResumeAttempt, type ServerResumeHold, type ServerRepairBudgetSnapshot } from "@/lib/db/services/server-repair-budget";
+import { completeServerPostchecks, isTerminalServerResumeFailureForRevision, readServerRepairBudget, readServerResumeControl, recordServerResumeHold,
+  reserveServerResumeAttempt, settleServerResumeAttempt, type ServerResumeControlSnapshot, type ServerResumeHold,
+  type ServerRepairBudgetSnapshot } from "@/lib/db/services/server-repair-budget";
 import { settleExistingGenerationBillingIfPresent } from "@/lib/db/services/generation-billing";
 import { flushPendingUsageWrites, runWithLlmUsageContext } from "@/lib/observability/llm-usage";
 import { prepareVersionImages } from "../version-image-validation";
@@ -29,7 +30,8 @@ import { lookupProductPostcheckRun, normalizeProductPostcheckMutationRevision } 
 import { repairBuildErrorUnderLease } from "./build-error-trigger";
 import { holdVersionForIntegrationMigration } from "@/lib/db/chat-repository/version-lifecycle";
 import { parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
-import type { BuildSpecPreviewPolicy } from "@/lib/gen/build-spec";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
+import type { PreviewLifecycleStage } from "@/lib/gen/build-spec";
 import {
   fullProjectProtectedDroppedPaths,
   missingProtectedPathsPersistBlock,
@@ -234,9 +236,16 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
   if (!lease.proceed) { inflight.delete(input.versionId); return stop(lease.reason); }
   const runId = lease.runId;
   let attemptId: number | undefined;
+  let quickBillingOwner: string | undefined;
+  const quickVerification: { terminalRevision?: string } = {};
   let failedProductClaim: Parameters<typeof reopenFailedProductPostcheckRun>[0] | null = null;
   let revision: string | null = null;
   const budgetTarget = () => ({ chatId: input.chatId, versionId: input.versionId, runId, filesRevision: revision! });
+  const observeResumeBudget = (snapshot?: ServerResumeControlSnapshot) => {
+    if (revision && snapshot?.disposition === "terminal" && isTerminalServerResumeFailureForRevision(snapshot, revision)) {
+      quickVerification.terminalRevision = revision;
+    }
+  };
   const notify = <T>(callback: ((value: T) => void) | undefined, value: T) => {
     try { callback?.(value); } catch (error) { warnLog("engine", "Postcheck notification failed", { error: String(error) }); }
   };
@@ -244,6 +253,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
     if (input.entry === "resume" && revision) {
       const recorded = attemptId === undefined ? await recordServerResumeHold(budgetTarget(), reason)
         : await settleServerResumeAttempt(budgetTarget(), attemptId, reason);
+      observeResumeBudget(recorded.snapshot);
       if (!["resume_held", "resume_settled"].includes(recorded.status)) return stop("resume_receipt_unavailable");
       attemptId = undefined;
     }
@@ -253,6 +263,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
     const target = await getServerPostcheckTarget(input.chatId, input.versionId);
     if (expired()) return stop("postchecks_deadline");
     if (!target) return stop("stored_owner_unavailable", false);
+    if (target.quickCampaign) quickBillingOwner = target.userId;
     if (!target.latest) return stop("newer_version", false);
     if (!target.imported && !target.hasBilling) return stop("billing_marker_missing", false);
     if (target.version.edit_kind !== null && target.version.edit_kind !== "imported_repo") return stop("edit_provenance", false);
@@ -279,12 +290,16 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
     if (!target.imported && paid.status !== "ready") return stop("history_unknown", true);
     // Import has a separate, non-paid, non-mutating F2 control contract.
     if (target.imported && snapshot.lifecycleStage !== "design") return stop("import_stage", false);
-    const policy = target.imported ? {
-      previewPolicy: "fidelity2" as const, verificationPolicy: "strict" as const,
+    const storedPolicy = target.imported ? {
+      stage: "design" as const, verificationPolicy: "standard" as const,
       preview: { canStartPreview: true, hasBuildBreakingFindings: false },
       postChecks: { materializeImages: false, willRunQualityGate: true, qualityGatePlanned: true },
       serverVerify: { run: false, reason: "import_postchecks_resume", diagnosticOnly: false },
     } : paid.status === "ready" ? paid.snapshot.startPolicy : null;
+    const policy = target.quickCampaign && storedPolicy ? {
+      ...storedPolicy,
+      postChecks: { ...storedPolicy.postChecks, willRunQualityGate: true, qualityGatePlanned: true },
+    } : storedPolicy;
     if (!policy) return stop("history_unknown", true);
     const savedPreviewBlocks = !policy.preview.canStartPreview || policy.preview.hasBuildBreakingFindings;
     if (savedPreviewBlocks && (target.imported || (paid.status === "ready" && paid.snapshot.filesRevision === revision))) {
@@ -305,6 +320,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
       try {
         if (input.entry === "resume") {
           const control = await readServerResumeControl(budgetTarget());
+          observeResumeBudget(control.snapshot);
           if (control.status !== "resume_control" || control.snapshot.disposition !== "eligible") return stop(`resume_${control.status}`, false);
           // Pure runtime/claim replay precedes reservation: no paid work or attempt on a wait tick.
           const probe = await readProductPostcheckPreviewProbe({ chatId: input.chatId,
@@ -339,6 +355,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
             }
           }
           const reserved = await reserveServerResumeAttempt(budgetTarget());
+          observeResumeBudget(reserved.snapshot);
           if (reserved.status !== "resume_reserved" || reserved.attemptId === undefined) return stop(`resume_${reserved.status}`, false);
           attemptId = reserved.attemptId;
         }
@@ -472,15 +489,20 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
           const result = await settleServerResumeAttempt(budgetTarget(), attemptId,
             outcome.kind === "superseded" ? "superseded" : outcome.kind === "continue" ? "completed" : outcome.retryable ? "retryable_failure" : "terminal");
           attemptId = undefined;
+          observeResumeBudget(result.snapshot);
           if (result.status !== "resume_settled") return stop("resume_receipt_unavailable");
         } else if (input.entry === "initial" && outcome.kind === "continue" && snapshot?.lifecycleStage === "design") {
           const result = await completeServerPostchecks(budgetTarget());
           if (result.status !== "resume_settled") return stop("resume_receipt_unavailable");
         }
+        if (revision && ((outcome.kind === "stop" && !outcome.retryable) ||
+          (outcome.kind === "superseded" && outcome.cause === "newer_version"))) {
+          quickVerification.terminalRevision = revision;
+        }
         return outcome;
       } finally {
         await flushPendingUsageWrites();
-        if (target.hasBilling) await settleExistingGenerationBillingIfPresent({ chatId: input.chatId, versionId: input.versionId, userId: target.userId }).catch(error => {
+        if (target.hasBilling && !target.quickCampaign) await settleExistingGenerationBillingIfPresent({ chatId: input.chatId, versionId: input.versionId, userId: target.userId }).catch(error => {
           warnLog("engine", "Postchecks billing settlement deferred", { error: String(error) });
         });
       }
@@ -490,8 +512,17 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
     // Unknown crashes never refund the durable reservation.
     return stop("postchecks_unavailable");
   } finally {
-    await releaseVerifyLease(input.versionId, runId);
-    inflight.delete(input.versionId);
+    try {
+      await releaseVerifyLease(input.versionId, runId);
+    } finally {
+      inflight.delete(input.versionId);
+      if (quickBillingOwner) await settleExistingGenerationBillingIfPresent({ chatId: input.chatId,
+        versionId: input.versionId, userId: quickBillingOwner,
+        quickVerificationTerminal: quickVerification.terminalRevision !== undefined,
+        quickVerificationRevision: quickVerification.terminalRevision }).catch(error => {
+        warnLog("engine", "Quick verification billing settlement deferred", { error: String(error) });
+      });
+    }
   }
 }
 
@@ -562,8 +593,8 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
     // + lint) and is never green-lit on the F2/design (typecheck-only) lane
     // (#291 Codex P1 — the first gate can `promoteVersion` before the repair
     // branch is ever reached).
-    const previewPolicy: BuildSpecPreviewPolicy =
-      snapshot.lifecycleStage === "integrations" ? "fidelity3" : "fidelity2";
+    const stage: PreviewLifecycleStage =
+      snapshot.lifecycleStage === "integrations" ? "integrations" : "design";
     const actualFilesRevision = snapshot.filesRevision;
     const filesRevision = resolveSnapshotFilesRevision({
       filesRevision: snapshot.filesRevision,
@@ -571,7 +602,7 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
     });
     const parentVersionId = snapshot.parentVersionId ?? null;
     let f3ReadinessContext: ServerVerifyF3ReadinessContext | null = null;
-    if (previewPolicy === "fidelity3") {
+    if (stage === "integrations") {
       {
         const loaded = await loadServerVerifyF3ReadinessContext(chatId);
         if ("error" in loaded) {
@@ -728,7 +759,7 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
       passed &&
       !advisoryPromoted &&
       !diagnosticOnly &&
-      previewPolicy === "fidelity3" &&
+      stage === "integrations" &&
       f3ReadinessContext
     ) {
       const readiness = await evaluateServerOwnedF3Readiness({
@@ -904,6 +935,10 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
         meta: { advisoryChecks: ["typecheck"] },
       });
     }
+    const repairDiagnostics = gateResult.results
+      .filter((result) => !result.passed && result.advisory !== true && result.repairable !== false && result.output?.trim())
+      .slice(0, 5)
+      .map((result) => `${result.check}: ${result.output!.slice(0, 600)}`);
     await createEngineVersionErrorLogs([
       {
         chatId,
@@ -924,8 +959,8 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
             ? "Designläge: typecheck-varning (advisory) — previewen renderar; server-verify promotade utan repair."
             : "Server verify failed.",
         meta: advisoryPromoted
-          ? { ...qualityGateMeta, advisory: true, failedChecks: ["typecheck"] }
-          : qualityGateMeta,
+          ? { ...qualityGateMeta, filesRevision, advisory: true, failedChecks: ["typecheck"] }
+          : { ...qualityGateMeta, filesRevision, ...(repairDiagnostics.length && { repairDiagnostics }) },
       },
     ]).catch((err) => {
       console.warn("[server-verify] Failed to persist quality gate summary log:", err);
@@ -1023,7 +1058,8 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
           const prepass = await runDeterministicRepairPrepass({
             initialContent,
             failedOutputs,
-            previewPolicy,
+            stage,
+            builtSdkModules: collectBuiltTier3SdkModules(codeFiles),
             chatId,
             verbatimRepo: repairVerbatimRepo,
           });
@@ -1151,7 +1187,7 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
       baseFilesJson,
       baseFilesRevision: actualFilesRevision,
       baseEditKind: snapshot.editKind,
-      previewPolicy,
+      stage,
       failedOutputs,
       verifyLaneDurationMs: gateResult.verifyLaneDurationMs,
       firstFailureCheck: gateResult.firstFailureCheck,
@@ -1175,7 +1211,7 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
       contextRetryUsed,
       repairAuthority: params.repairAuthority,
       f3Readiness:
-        previewPolicy === "fidelity3" && f3ReadinessContext
+        stage === "integrations" && f3ReadinessContext
           ? {
               parentVersionId,
               orchestrationSnapshot: f3ReadinessContext.orchestrationSnapshot,

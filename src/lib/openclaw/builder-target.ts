@@ -10,6 +10,7 @@ import type { BuilderTurnSnapshot } from "@/lib/openclaw/debug/armed-continuatio
 export interface OpenClawBuilderTarget {
   chatId: string;
   versionId: string;
+  filesRevision?: string | null;
 }
 
 export function readActiveBuilderChatId(): string | null {

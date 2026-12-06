@@ -10,7 +10,7 @@ import {
   getPreferredVersion,
   type Version,
 } from "@/lib/db/chat-repository-pg";
-import { getVersionFiles, parseCodeFilesFromFilesJson } from "@/lib/gen/version-manager";
+import { getVersionFilesSnapshot, parseCodeFilesFromFilesJson } from "@/lib/gen/version-manager";
 import { runQuickEdit } from "@/lib/gen/quick-edit";
 import type { QuickEditOp } from "@/lib/gen/quick-edit";
 import {
@@ -61,6 +61,7 @@ const opSchema = z.union([
 
 const bodySchema = z.object({
   baseVersionId: z.string().min(1).max(200).optional(),
+  baseFilesRevision: z.string().min(1).max(128).nullable().optional(),
   engineLatestKnownVersionId: z.string().min(1).max(200).optional(),
   summary: z.string().max(300).optional(),
   ops: z.array(opSchema).min(1).max(50),
@@ -81,6 +82,8 @@ function httpStatusForQuickEditFailure(reason: string): number {
       return 400;
     case "ambiguous_match":
     case "base_busy":
+    case "stale_base_version":
+    case "stale_base_revision":
       return 409;
     case "lease_unavailable":
       return 503;
@@ -159,6 +162,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
             {
               ok: false,
               error: "stale_base_version",
+              reason: "stale_base_version",
               serverPreferredVersionId: serverPreferredId,
             },
             { status: 409 },
@@ -166,10 +170,21 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
         }
       }
 
-      let baseFiles = (await getVersionFiles(baseVersion.id)) ?? [];
+      const snapshot = await getVersionFilesSnapshot(baseVersion.id);
+      let baseFiles = snapshot?.files ?? [];
+      let baseFilesRevision = snapshot?.filesRevision ?? null;
       if (baseFiles.length === 0 && baseVersion.files_json?.trim()) {
         const fromJson = parseCodeFilesFromFilesJson(baseVersion.files_json);
-        if (fromJson?.length) baseFiles = fromJson;
+        if (fromJson?.length) {
+          baseFiles = fromJson;
+          baseFilesRevision = baseVersion.files_revision ?? null;
+        }
+      }
+      if (parsed.data.baseFilesRevision !== undefined && parsed.data.baseFilesRevision !== baseFilesRevision) {
+        return NextResponse.json(
+          { ok: false, reason: "stale_base_revision", error: "stale_base_revision" },
+          { status: 409 },
+        );
       }
       if (baseFiles.length === 0) {
         return NextResponse.json(
@@ -187,6 +202,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
         chatId,
         baseVersion,
         baseFiles,
+        baseFilesRevision,
+        ...(parsed.data.engineLatestKnownVersionId === baseVersion.id ? { requirePreferredBase: true } : {}),
         ops: parsed.data.ops as QuickEditOp[],
         appProjectId,
         summary: parsed.data.summary,
@@ -195,23 +212,27 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
 
       if (!result.ok) {
         const status = httpStatusForQuickEditFailure(result.reason);
+        const retryable = result.reason === "base_busy" || result.reason === "lease_unavailable";
         return NextResponse.json(
           {
             ok: false,
             reason: result.reason,
             error: result.message,
-            retryable: status === 503,
+            retryable,
+            baseFilesRevision,
           },
           {
             status,
-            headers: status === 503 ? { "Retry-After": "3" } : undefined,
+            headers: retryable ? { "Retry-After": "3" } : undefined,
           },
         );
       }
 
       return NextResponse.json({
         ok: true,
+        baseFilesRevision,
         versionId: result.versionId,
+        filesRevision: result.filesRevision,
         messageId: result.messageId,
         changedFiles: result.changedPaths,
         structuralChange: result.structuralChange,

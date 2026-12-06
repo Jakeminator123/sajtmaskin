@@ -91,10 +91,13 @@ function resolveFilesRevision(record: {
   return sql<string | null>`(SELECT files_revision FROM engine_versions WHERE id = ${record.versionId})`;
 }
 
-export async function createGenerationTelemetryRecord(record: CreateTelemetryRecord) {
+export async function createGenerationTelemetryRecord(
+  record: CreateTelemetryRecord,
+  database: Pick<typeof db, "insert"> = db,
+) {
   assertDbConfigured();
   const id = nanoid();
-  const rows = await db
+  const rows = await database
     .insert(generationTelemetry)
     .values({
       id,
@@ -448,6 +451,9 @@ export async function recordPreviewRuntimeOutcomeForVersion(
     console.warn("[telemetry] Failed to record preview runtime outcome:", err);
   }
 }
+
+/** The generation order belongs to this version and file revision, independent of chat continuity. */
+export { getVersionHeroChoice } from "./version-hero-orders";
 
 export async function getTelemetryForVersion(versionId: string) {
   assertDbConfigured();

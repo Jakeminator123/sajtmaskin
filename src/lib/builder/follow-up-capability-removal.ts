@@ -18,8 +18,8 @@
  * (stripe/betalning/checkout, auth/inloggning, analytics, …) and returns the
  * dossier capability ids the user asked to remove.
  *
- * Deliberately narrow — removal only shrinks *integration* capabilities
- * (the ones the floor protects and that ship server files / env wiring).
+ * Deliberately narrow — removal shrinks established integrations and
+ * explicit instruction-only selections (e.g. game or native video).
  * Visual/section removals ("ta bort hero-sektionen") are handled elsewhere
  * (route clamp / element preservation) and must NOT shrink a capability here.
  *
@@ -28,6 +28,8 @@
  * Every pattern uses Unicode-aware look-arounds (never ASCII `\b`) so Swedish
  * `å/ä/ö` boundary correctly — see `.cursor/rules/unicode-regex.mdc`.
  */
+
+import { uniquePreservingOrder } from "./follow-up-capability-detection";
 
 /**
  * Removal verbs, Swedish + English. Presence is REQUIRED before any match.
@@ -68,28 +70,35 @@ const READD_VERB_RE =
 const NEGATION_RE =
   /(?<![\p{L}\p{N}_])(?:inte|icke|ingen|inga|inget|ej|utan|aldrig|not|no|without|never|don'?t|doesn'?t|won'?t|stop)(?![\p{L}\p{N}_])/iu;
 
-/**
- * UI-control guard: "ta bort checkout-knappen" / "betalningsknappen" is a
- * layout edit, not an integration removal (Codex P2 on #447). Tested against
- * the matched term plus a short tail of following characters. Selector/menu
- * nouns included so "Add a drop-down checkout selector" is layout work, not a
- * payments re-add (granska-svärm on the readd fix). Section/page nouns
- * included so "lägg tillbaka checkout-sektionen" / "restore the checkout
- * section" is a layout restore, not an integration re-add that would clear a
- * durable removal tombstone (Bugbot HIGH #3 on #497) — this also makes the
- * removal direction safer ("ta bort checkout-sektionen" no longer tombstones
- * payments). Branding nouns (logo/logga/favicon) included so "restore the
- * Stripe logo" / "lägg tillbaka Stripe-logotypen" is branding work, not a
- * payments re-add (Codex P1 + VADE on #497). Deliberately NOT including
- * form/formulär (contact-form's own integration vocabulary) or generic "del".
- */
-const UI_CONTROL_RE =
+// Integrations retain their existing veto for UI and branding edits.
+const INTEGRATION_UI_CONTROL_RE =
   /(?:knapp|button|länk|\blink\b|ikon|icon|selector|dropdown|drop-?down|väljare|meny|menu|sektion|section|sidan?\b|page|block\b|rubrik|heading|färg|colou?r|tema|theme|logo|logga|favicon)/iu;
+
+// A control can immediately modify a capability ("checkout-knappen",
+// "Stripe logo") or be the named target ("knappen för videon"). A location
+// phrase such as "från startsidan" says where to remove the capability.
+const UI_CONTROL_NOUN = String.raw`(?:knapp(?:en|ar|arna)?|buttons?|länk(?:en|ar|arna)?|links?|ikon(?:en|er|erna)?|icons?|selectors?|drop-?downs?|väljare(?:n)?|meny(?:n|er|erna)?|menus?|sektion(?:en|er|erna)?|sections?|sid(?:a|an|or|orna)|pages?|block(?:et|en)?|rubrik(?:en|er|erna)?|headings?|färg(?:en|er|erna)?|colou?rs?|tema(?:t|n)?|themes?|logo(?:typ(?:en|er|erna)?|s)?|logg(?:a|an|or|orna)|favicons?|bild(?:en|er|erna)?|images?|etikett(?:en|er|erna)?|labels?)`;
+const UI_CONTROL_SUFFIX_RE = new RegExp(
+  String.raw`^(?:['’]s)?[-\s]+(?:(?:checkout|payments?|billing|brand|accent)[-\s]+)?${UI_CONTROL_NOUN}(?![\p{L}\p{N}_])`,
+  "iu",
+);
+// Some capability patterns match an entire Swedish compound.
+const UI_CONTROL_COMPOUND_RE = new RegExp(String.raw`^\p{L}+${UI_CONTROL_NOUN}$`, "iu");
+const UI_CONTROL_PREFIX_RE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}_])${UI_CONTROL_NOUN}\s+(?:för|till|for|of)\s+(?:(?:the|den|det)\s+)?$`,
+  "iu",
+);
+
+// The instruction target must be the feature itself. A bare "game" in
+// copy such as "remove the tagline 'before the game begins'" is incidental.
+const COPY_REMOVAL_TARGET_RE =
+  /["'“”‘’]|(?<![\p{L}\p{N}_])(?:text(?:en)?|copy|slogan(?:en)?|tagline|rubrik(?:en)?|heading|title|cit(?:at|atet)|quote)(?![\p{L}\p{N}_])/iu;
 
 interface RemovalCapabilityEntry {
   /** Must match a capability id declared by a dossier manifest in the runtime registry. */
   capability: string;
   patterns: RegExp[];
+  rejectCopyTarget?: boolean;
   /**
    * Optional veto patterns. If any matches the message the whole entry is
    * suppressed — mirrors the veto mechanism in `follow-up-capability-vocabulary.ts`
@@ -101,10 +110,8 @@ interface RemovalCapabilityEntry {
 }
 
 /**
- * Integration capabilities that a follow-up may explicitly shrink. Mirrors the
- * F3/integration families in the capability map; intentionally excludes visual
- * section capabilities (hero/pricing/testimonials/…) — those are layout edits,
- * not integration removals.
+ * Capabilities that a follow-up may explicitly remove. Visual section
+ * capabilities (hero/pricing/testimonials/…) belong to the layout edit path.
  */
 const REMOVAL_CAPABILITY_TERMS: RemovalCapabilityEntry[] = [
   {
@@ -154,6 +161,21 @@ const REMOVAL_CAPABILITY_TERMS: RemovalCapabilityEntry[] = [
       /(?<![\p{L}\p{N}_])(?:kontaktform(?:ulär(?:et)?)?|contact[-\s]?form|resend)(?![\p{L}\p{N}_])/iu,
     ],
   },
+  {
+    capability: "interactive-game",
+    rejectCopyTarget: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:(?:webb-?|mini-?|quiz-?|minnes-?|interaktivt\s+)?spel(?:et|en)?|interactive-game(?:-loop)?|(?:mini-?)?games?)(?![\p{L}\p{N}_])/iu,
+      /(?<![\p{L}\p{N}_])(?:pac-?man|snake(?:-?game)?|tetris|breakout|pong|arkanoid|space-?invaders|flappy(?:-?bird)?|asteroids|frogger|galaga)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "video-embed",
+    rejectCopyTarget: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:video(?:n|r|rna|s)?|videoklipp(?:et)?|video-embed|native-video-embed|videoinbäddning(?:en)?|videospelare(?:n)?|video[-\s]players?|(?:background|hero)[-\s]videos?|(?:bakgrunds|hero[-\s]?)(?:video|film)(?:n|en)?|videobakgrund(?:en)?)(?![\p{L}\p{N}_]|[-\s]+(?:games?|calls?|chat|editing)(?![\p{L}\p{N}_]))/iu,
+    ],
+  },
 ];
 
 export interface CapabilityRemovalDetection {
@@ -170,17 +192,6 @@ export interface CapabilityRemovalDetection {
   readdedCapabilities: string[];
   /** Concrete substrings that triggered each match (debug + telemetry). */
   matchedKeywords: string[];
-}
-
-function uniquePreservingOrder<T>(values: Iterable<T>): T[] {
-  const seen = new Set<T>();
-  const out: T[] = [];
-  for (const value of values) {
-    if (seen.has(value)) continue;
-    seen.add(value);
-    out.push(value);
-  }
-  return out;
 }
 
 function verbStartPositions(text: string, re: RegExp): number[] {
@@ -272,10 +283,13 @@ export function detectCapabilityRemoval(message: string): CapabilityRemovalDetec
         ) {
           continue;
         }
-        // UI-control compound ("checkout-knappen", "betalningsknappen") —
-        // a layout edit, never an integration removal.
-        const tail = trimmed.slice(index, index + matchedText.length + 16);
-        if (UI_CONTROL_RE.test(tail)) continue;
+        const endOfMatch = index + matchedText.length;
+        const isControlEdit = entry.rejectCopyTarget
+          ? UI_CONTROL_COMPOUND_RE.test(matchedText) ||
+            UI_CONTROL_SUFFIX_RE.test(trimmed.slice(endOfMatch)) ||
+            UI_CONTROL_PREFIX_RE.test(trimmed.slice(0, index))
+          : INTEGRATION_UI_CONTROL_RE.test(trimmed.slice(index, endOfMatch + 16));
+        if (isControlEdit) continue;
         const removalVerb = nearestPreceding(removalPositions, index);
         const additiveVerb = nearestPreceding(additivePositions, index);
         if (
@@ -301,6 +315,9 @@ export function detectCapabilityRemoval(message: string): CapabilityRemovalDetec
           continue;
         }
         if (removalVerb === null) continue;
+        if (entry.rejectCopyTarget && COPY_REMOVAL_TARGET_RE.test(trimmed.slice(removalVerb, index))) {
+          continue;
+        }
         removalMatched = true;
         entryKeywords.push(matchedText);
       }

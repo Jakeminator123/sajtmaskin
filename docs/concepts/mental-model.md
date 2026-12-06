@@ -49,22 +49,24 @@ annan produktväg och ska inte blandas ihop med scaffold eller dossier.
 capabilities. **Follow-up** är ett delta på den befintliga graphen. Den ska
 bevara grunden om användaren inte tydligt ber om redesign eller borttagning.
 
-## Två fidelity-lägen
+## Två bygglägen
 
-**F2** är design och preview. UI ska kunna upplevas utan att riktiga
-integrationer är anslutna. **F3** är ett explicit integrations-, build- och
-deploysteg med riktiga env-värden och striktare verifiering.
+**Design** är design och preview. UI ska kunna upplevas utan att riktiga
+integrationer är anslutna. **Integrationer** är ett explicit integrations-,
+build- och deploysteg med riktiga env-värden och striktare verifiering. F2/F3
+är legacy-alias i kod; se [`f2-and-f3.md`](f2-and-f3.md).
 
-En **mock** är dossierns deklarerade F2-beteende, exempelvis seedad eller
-förutsägbar data. En **placeholder** är ett ofarligt tillfälligt värde som gör
-preview möjlig. Varken mock eller placeholder är bevis på att en integration är
-konfigurerad för F3.
+Varje Byggblock har en egen status: **Planerad**, **Demo** eller **Live**, och
+**Ingår direkt** när inget leverantörsbygge behövs. En **leverantörssimulering**
+är dossierkodens beskrivna beteende utan nyckel (`demoDescription`). En
+**placeholder** är ett ofarligt tillfälligt värde som gör preview möjlig. Ingen
+av dem är bevis på att en integration är konfigurerad.
 
 ## Bevis och leverans
 
 Finalize har kontroller före persist. Därefter avgör VM-gaten om den
-persisterade versionen uppfyller aktuell policy. RenderGate bedömer F2;
-ReleaseGate bedömer F3:s build- och releasekrav. Ett problem kan vara en synlig
+persisterade versionen uppfyller aktuell policy. RenderGate bedömer Design;
+ReleaseGate bedömer Integrationers build- och releasekrav. Ett problem kan vara en synlig
 Advisory eller en Blocker.
 
 **Repair** ändrar en kandidat för att lösa ett verifierat fel och måste sedan

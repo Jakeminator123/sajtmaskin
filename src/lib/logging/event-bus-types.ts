@@ -285,6 +285,8 @@ export interface VersionStatus {
   lastBuildError: VersionBuildErrorEvent["error"] | null;
   /** Number of events observed (for debugging / flush-bug detection). */
   eventCount: number;
+  /** The status API adds this durable signal even when the displayed phase stays failed. */
+  postBuildRepairPending?: boolean;
   /** Final `version.done` was seen. */
   done: boolean;
   /** Verifier outcome if one has landed. */

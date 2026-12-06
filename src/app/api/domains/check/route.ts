@@ -36,6 +36,7 @@ export interface DomainCheckResult {
   provider: "vercel" | "loopia" | "dns" | "none";
   /** True when `price` is a per-TLD reference figure, not a registrar quote. */
   priceEstimated: boolean;
+  renewalSek?: number | null;
   /** True when the name can be bought in-app right now. */
   purchasable: boolean;
   purchaseBlockedReason: string | null;
@@ -64,6 +65,7 @@ function toCheckResult(offer: DomainOffer): DomainCheckResult {
     currency: offer.quote.currency,
     provider: offer.availabilitySource,
     priceEstimated: !offer.quote.binding,
+    renewalSek: offer.quote.renewalSek ?? null,
     purchasable: offer.purchasable,
     purchaseBlockedReason: offer.purchaseBlockedReason,
     // Only point people elsewhere when we genuinely cannot complete the sale.

@@ -27,10 +27,11 @@ const calls = {
   fulfil: vi.fn<() => Promise<{ status: string; reason?: string }>>(async () => ({
     status: "registered",
   })),
+  reconcile: vi.fn(async () => ({ status: "registering" })),
   markPaid: vi.fn(async () => state.markPaidResult),
   markExpired: vi.fn(async () => undefined),
   refundOrder: vi.fn(async () => true),
-  refundCreate: vi.fn(async () => ({ id: "re_1" })),
+  refundCreate: vi.fn(async () => ({ id: "re_1", status: "succeeded" })),
   claimRegistration: vi.fn(async () => false),
   markRegistrationFailed: vi.fn(async () => undefined),
   register: vi.fn(async () => ({ registrarOrderId: "reg_1" })),
@@ -71,11 +72,13 @@ vi.mock("@/lib/db/services/users", () => ({
 }));
 
 vi.mock("@/lib/domains/fulfilment", () => ({
+  reconcileRegistration: () => calls.reconcile(),
   fulfilDomainOrder: (...args: unknown[]) => calls.fulfil(...(args as [])),
   refundDomainOrder: (...args: unknown[]) => calls.refundOrder(...(args as [])),
 }));
 
 vi.mock("@/lib/db/services/domain-orders", () => ({
+  getDomainOrderById: async () => ({ user_id: "usr_1", domain: "x.com", currency: "SEK", price_ore: 20000 }),
   markDomainOrderPaid: (...args: unknown[]) => calls.markPaid(...(args as [])),
   markDomainOrderExpired: (...args: unknown[]) => calls.markExpired(...(args as [])),
   claimDomainOrderForRegistration: () => calls.claimRegistration(),
@@ -127,9 +130,9 @@ function domainSessionEvent(type: string, sessionId = "cs_domain_1") {
     data: {
       object: {
         id: sessionId,
-        mode: "payment",
+        mode: "payment", livemode: true, payment_status: type === "checkout.session.expired" ? "unpaid" : "paid", currency: "sek", amount_total: 20000,
         payment_intent: "pi_1",
-        metadata: { kind: "domain_purchase", domainOrderId: "ord_1", userId: "usr_1" },
+        metadata: { kind: "domain_purchase", domainOrderId: "ord_1", userId: "usr_1", domain: "x.com" },
       },
     },
   };
@@ -142,7 +145,7 @@ beforeEach(() => {
   calls.markPaid.mockImplementation(async () => state.markPaidResult);
   calls.fulfil.mockImplementation(async () => ({ status: "registered" }));
   calls.refundOrder.mockImplementation(async () => true);
-  calls.refundCreate.mockImplementation(async () => ({ id: "re_1" }));
+  calls.refundCreate.mockImplementation(async () => ({ id: "re_1", status: "succeeded" }));
 });
 
 function expectNoCheckoutDispatch(): void {
@@ -249,7 +252,7 @@ describe("stripe webhook — domain purchase", () => {
   it("does not acknowledge a concurrent delivery that loses the registration claim", async () => {
     const { fulfilDomainOrder } = await vi.importActual<typeof import("@/lib/domains/fulfilment")>("@/lib/domains/fulfilment");
     calls.claimRegistration.mockResolvedValueOnce(false);
-    calls.fulfil.mockImplementationOnce(() => fulfilDomainOrder({ id: "ord_1" } as Parameters<typeof fulfilDomainOrder>[0]));
+    calls.fulfil.mockImplementationOnce(() => fulfilDomainOrder({ id: "ord_1", domain: "x.com" } as Parameters<typeof fulfilDomainOrder>[0]));
     constructedEvent = domainSessionEvent("checkout.session.completed");
 
     const response = await POST(webhookRequest() as never);
@@ -260,39 +263,26 @@ describe("stripe webhook — domain purchase", () => {
     expect(calls.refundCreate).not.toHaveBeenCalled();
   });
 
-  it("keeps an unresolved registration retryable after refund and failure-state persistence both fail", async () => {
-    const { fulfilDomainOrder } = await vi.importActual<typeof import("@/lib/domains/fulfilment")>("@/lib/domains/fulfilment");
-    const persisted = { id: "ord_1", domain: "x.com", registrar: "vercel", status: "paid",
-      stripe_payment_intent: "pi_1", price_ore: 50000, failure_reason: null };
-    calls.markPaid.mockImplementation(async () => ({ outcome: "already_handled", order: { ...persisted } }));
-    calls.claimRegistration.mockImplementationOnce(async () => { persisted.status = "registering"; return true; });
-    calls.refundCreate.mockRejectedValueOnce(new Error("refund transport unavailable"))
-      .mockRejectedValueOnce(new Error("refund transport unavailable"));
-    calls.markRegistrationFailed.mockRejectedValueOnce(new Error("database temporarily unavailable"))
-      .mockRejectedValueOnce(new Error("database temporarily unavailable"));
-    calls.fulfil.mockImplementationOnce(() => fulfilDomainOrder(persisted as Parameters<typeof fulfilDomainOrder>[0]));
+  it("polls an existing registration on redelivery without submitting or refunding it", async () => {
+    state.markPaidResult = { outcome: "already_handled", order: { id: "ord_1", status: "registering" } };
     constructedEvent = domainSessionEvent("checkout.session.completed");
-
-    expect((await POST(webhookRequest() as never)).status).toBe(500);
-    expect(persisted.status).toBe("registering");
-    const refundsAfterFirst = calls.refundCreate.mock.calls.length;
-    expect(refundsAfterFirst).toBeGreaterThan(0);
-    expect(calls.markRegistrationFailed).toHaveBeenCalled();
-    const retry = await POST(webhookRequest() as never);
-    expect(retry.status).toBe(500);
-    expect(await retry.json()).toEqual({ error: "domain_order_unresolved" });
-    expect(calls.refundCreate).toHaveBeenCalledTimes(refundsAfterFirst);
-    expect(calls.fulfil).toHaveBeenCalledTimes(1);
-    expect(calls.register).not.toHaveBeenCalled();
-
-    // Another worker/reconciliation may finish the existing attempt. Only the
-    // resulting terminal state allows acknowledgement on a later delivery.
-    persisted.status = "registered";
+    expect((await POST(webhookRequest() as never)).status).toBe(503);
+    expect(calls.reconcile).toHaveBeenCalledOnce();
+    expect(calls.fulfil).not.toHaveBeenCalled();
+    expect(calls.refundCreate).not.toHaveBeenCalled();
+    state.markPaidResult = { outcome: "already_handled", order: { id: "ord_1", status: "registered" } };
     expect((await POST(webhookRequest() as never)).status).toBe(200);
-    expect(calls.fulfil).toHaveBeenCalledTimes(1);
-    expect(calls.register).not.toHaveBeenCalled();
   });
 
+  it.each([{ livemode: false }, { payment_status: "unpaid" }, { amount_total: 1 }, { currency: "usd" }])(
+    "does not dispatch a mismatched domain payment %j", async (change) => {
+      const event = domainSessionEvent("checkout.session.completed");
+      Object.assign(event.data.object, change);
+      constructedEvent = event;
+      await POST(webhookRequest() as never);
+      expect(calls.fulfil).not.toHaveBeenCalled();
+      expect(calls.markPaid).not.toHaveBeenCalled();
+    });
   it.each([false, "throw"])("retries a late-payment refund on %s", async (failure) => {
     state.markPaidResult = { outcome: "domain_taken" };
     calls.refundOrder.mockImplementationOnce(async () => {
@@ -441,7 +431,7 @@ describe("stripe webhook — domain purchase", () => {
       data: {
         object: {
           id: "cs_domain_x",
-          mode: "payment",
+          mode: "payment", livemode: true, payment_status: "paid",
           payment_intent: "pi_x",
           metadata: { kind: "domain_purchase" },
         },
@@ -477,11 +467,11 @@ describe("stripe webhook — domain purchase", () => {
     const res = await POST(webhookRequest() as never);
 
     expect(res.status).toBe(200);
-    expect(calls.markExpired).toHaveBeenCalledWith("ord_1");
+    expect(calls.markExpired).toHaveBeenCalledWith("ord_1", "cs_domain_2");
     expect(calls.fulfil).not.toHaveBeenCalled();
   });
 
-  it("reports the fulfilment outcome verbatim instead of compensating itself", async () => {
+  it("keeps an ambiguous dispatch retryable without refunding it", async () => {
     // The webhook must NOT try to refund on its own: only `fulfilDomainOrder`
     // knows whether the registrar was already called, and refunding after a
     // successful purchase would hand the domain over for free.
@@ -493,8 +483,8 @@ describe("stripe webhook — domain purchase", () => {
 
     const res = await POST(webhookRequest() as never);
     const body = await res.json();
-    expect(res.status).toBe(200);
-    expect(body.outcome).toBe("needs_manual_handling");
+    expect(res.status).toBe(500);
+    expect(body.error).toBe("domain_order_unresolved");
     expect(calls.refundCreate).not.toHaveBeenCalled();
   });
 

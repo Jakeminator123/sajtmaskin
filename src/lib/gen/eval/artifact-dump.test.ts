@@ -49,6 +49,7 @@ function makeResult(passed: boolean): EvalResult {
     generatedSurfaceFiles: 1,
     scaffoldId: "base-nextjs",
     variantId: "clean",
+    templateDecision: { status: "abstained", templateId: null, reason: "Ingen positiv träff." },
     promptSize: {
       totalChars: 1000,
       totalEstimatedTokens: 250,
@@ -177,7 +178,10 @@ describe("writeEvalArtifacts", () => {
       });
 
       expect(artifact.filesDumped).toBe(false);
-      expect(existsSync(path.join(repoRoot, artifact.runDirRelative, "summary.json"))).toBe(true);
+      const summary = JSON.parse(
+        await readFile(path.join(repoRoot, artifact.runDirRelative, "summary.json"), "utf8"),
+      );
+      expect(summary.templateDecision).toEqual(makeResult(true).templateDecision);
       expect(existsSync(path.join(repoRoot, artifact.runDirRelative, "raw-files"))).toBe(false);
     });
   });
@@ -250,6 +254,7 @@ describe("writeEvalArtifacts", () => {
         await readFile(path.join(repoRoot, "data", "eval-runs", "latest", "summary.json"), "utf8"),
       );
       expect(summary.prompts[0].artifactDir).toBe("data/eval-runs/runs/x");
+      expect(summary.prompts[0].templateDecision).toEqual(result.templateDecision);
       expect(existsSync(path.join(repoRoot, "data", "eval-runs", "latest", "summary.md"))).toBe(true);
     });
   });

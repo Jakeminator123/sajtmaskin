@@ -1,18 +1,10 @@
+import { isPageFile } from "./shared";
+
 export type HeroContentDraft = {
   title: string;
   intro: string;
   ctaLabel: string;
 };
-
-function isPageFile(fileName: string): boolean {
-  const normalized = fileName.replace(/\\/g, "/");
-  return (
-    normalized === "page.tsx" ||
-    normalized.endsWith("/page.tsx") ||
-    normalized === "pages/index.tsx" ||
-    normalized.endsWith("/index.tsx")
-  );
-}
 
 function readFirstTextMatch(source: string, pattern: RegExp): string {
   const match = source.match(pattern);

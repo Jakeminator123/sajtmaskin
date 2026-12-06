@@ -10,7 +10,7 @@
  * 1. User uploads text/PDF file
  * 2. Content is extracted and previewed
  * 3. User sees suggested placement based on content type
- * 4. One-click send to chat (with optional save to library)
+ * 4. Explicit build with the previewed text (with optional save to library)
  * 5. Orchestrator + Code Crawler determines best placement
  *
  * UX Improvements in v2.0:
@@ -199,9 +199,8 @@ export function TextUploader({
     }
   };
 
-  // Unified action: send to chat (with optional save)
-  const handleSendToChat = async () => {
-    if (!pendingText) return;
+  const handleBuildWithText = async () => {
+    if (!pendingText || disabled || isSaving) return;
 
     // Save to library first if checkbox is checked
     if (saveToLibrary) {
@@ -219,17 +218,15 @@ export function TextUploader({
 
         if (!res.ok || !data.success) {
           console.warn("[TextUploader] Save to library failed:", data.error);
-          // Don't block - continue to send to chat
+          // A library failure does not invalidate the selected source text.
         }
       } catch (err) {
         console.warn("[TextUploader] Save to library error:", err);
-        // Don't block - continue to send to chat
       } finally {
         setIsSaving(false);
       }
     }
 
-    // Send to chat
     onContentReady(pendingText.content, pendingText.filename);
     setPendingText(null);
     setSaveToLibrary(false);
@@ -386,7 +383,7 @@ export function TextUploader({
 
                 {/* Single primary action */}
                 <button
-                  onClick={handleSendToChat}
+                  onClick={handleBuildWithText}
                   disabled={isSaving || disabled}
                   className={cn(
                     "bg-brand-teal hover:bg-brand-teal/90 flex w-full items-center justify-center gap-2 rounded-lg px-4 py-3 font-medium text-white transition-colors",
@@ -401,13 +398,13 @@ export function TextUploader({
                   ) : (
                     <>
                       <FileText className="h-4 w-4" />
-                      Använd i chatten
+                      Bygg med filtexten
                     </>
                   )}
                 </button>
 
                 <p className="text-center text-[11px] text-gray-600">
-                  Du kan ange var texten ska placeras i nästa meddelande
+                  Texten skickas till byggmotorn som underlag för bygget.
                 </p>
               </div>
             )}

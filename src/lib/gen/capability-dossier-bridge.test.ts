@@ -32,6 +32,17 @@ function capabilities(overrides: Partial<InferredCapabilities> = {}): InferredCa
 }
 
 describe("resolveDossierCapabilitiesFromInferredCapabilities", () => {
+  it("keeps form validation independent of contact delivery for auth forms", () => {
+    const authForm = capabilities({ needsAuth: true, needsForms: true });
+    expect(resolveDossierCapabilitiesFromInferredCapabilities(authForm, { formsAreAuthOnly: true }))
+      .toEqual(["auth"]);
+    expect(resolveDossierCapabilitiesFromInferredCapabilities(authForm, { formsAreAuthOnly: false }))
+      .toEqual(["auth", "contact-form"]);
+    expect(resolveDossierCapabilitiesFromInferredCapabilities(capabilities({ needsForms: true }), {
+      formsAreAuthOnly: true,
+    })).toEqual(["contact-form"]);
+  });
+
   it("returns no dossier capabilities when bridge flags are false", () => {
     expect(
       resolveDossierCapabilitiesFromInferredCapabilities(
@@ -154,7 +165,7 @@ describe("filterDossierCapabilitiesForPrompt", () => {
       filterDossierCapabilitiesForPrompt({
         capabilities: ["contact-form", "carousel"],
         prompt: "Create a portfolio website for a photographer with a gallery grid, about section, and contact form",
-        previewPolicy: "fidelity2",
+        stage: "design",
       }),
     ).toEqual([]);
   });
@@ -168,7 +179,7 @@ describe("filterDossierCapabilitiesForPrompt", () => {
       filterDossierCapabilitiesForPrompt({
         capabilities: ["contact-form", "carousel"],
         prompt: "Create a contact form that sends email with Resend and an Embla carousel",
-        previewPolicy: "fidelity2",
+        stage: "design",
       }),
     ).toEqual(["carousel"]);
   });
@@ -178,7 +189,7 @@ describe("filterDossierCapabilitiesForPrompt", () => {
       filterDossierCapabilitiesForPrompt({
         capabilities: ["contact-form"],
         prompt: "Bygg integrationer",
-        previewPolicy: "fidelity3",
+        stage: "integrations",
       }),
     ).toEqual(["contact-form"]);
   });
@@ -189,7 +200,7 @@ describe("filterDossierCapabilitiesForPrompt", () => {
         capabilities: ["visual-3d"],
         prompt:
           "A cinematic western cinema premiere landing page that feels immersive, dramatic, and moody",
-        previewPolicy: "fidelity2",
+        stage: "design",
       }),
     ).toEqual([]);
   });
@@ -199,7 +210,7 @@ describe("filterDossierCapabilitiesForPrompt", () => {
       filterDossierCapabilitiesForPrompt({
         capabilities: ["visual-3d"],
         prompt: "Build a hero with a rotating 3D model using WebGL / three.js",
-        previewPolicy: "fidelity2",
+        stage: "design",
       }),
     ).toEqual(["visual-3d"]);
   });

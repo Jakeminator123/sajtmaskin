@@ -13,39 +13,6 @@ import {
   type VariantSelection,
 } from "../scaffold-variants";
 
-export async function resolveScaffoldVariant(
-  scaffoldId: string | null | undefined,
-  prompt: string,
-  brief: Record<string, unknown> | null,
-  generationMode: "init" | "followUp",
-  sessionSeed?: string,
-  /**
-   * Byggval (init controls): structured style keywords from the client,
-   * merged after the brief-derived keywords (deduped, case-insensitive).
-   */
-  extraStyleKeywords?: string[],
-  /**
-   * Byggval (init controls): structured tone keywords, merged after the brief's
-   * `toneAndVoice` the same way. Before this existed the tone chips reached the
-   * model only as a Swedish copy directive, so they never touched the scorer.
-   */
-  extraToneKeywords?: string[],
-  rawPrompt?: string,
-): Promise<ScaffoldVariant | null> {
-  return (
-    await resolveScaffoldVariantWithReceipt(
-      scaffoldId,
-      prompt,
-      brief,
-      generationMode,
-      sessionSeed,
-      extraStyleKeywords,
-      extraToneKeywords,
-      rawPrompt,
-    )
-  ).variant;
-}
-
 export async function resolveScaffoldVariantWithReceipt(
   scaffoldId: string | null | undefined,
   prompt: string,
@@ -55,6 +22,7 @@ export async function resolveScaffoldVariantWithReceipt(
   extraStyleKeywords?: string[],
   extraToneKeywords?: string[],
   rawPrompt?: string,
+  hintId?: string,
 ): Promise<{ variant: ScaffoldVariant | null; selection: VariantSelection }> {
   const briefStyleKeywords = Array.isArray(
     (brief as { visualDirection?: { styleKeywords?: unknown } } | null)?.visualDirection
@@ -107,6 +75,7 @@ export async function resolveScaffoldVariantWithReceipt(
   return pickScaffoldVariantAsyncWithReceipt({
     prompt,
     rawPrompt,
+    hintId,
     scaffoldId: (scaffoldId as ScaffoldVariant["scaffoldId"] | null | undefined) ?? null,
     styleKeywords,
     toneKeywords,

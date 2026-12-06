@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { Page } from "playwright-core";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { getBuilderInspectorDisabledMessage, isBuilderInspectorEnabled } from "@/lib/builder/inspector-feature";
+import { describeInspectSvgTarget, type InspectSvgTarget } from "@/lib/builder/inspect-svg-target";
 import {
   isInspectorPreviewIdentityCurrent,
   parseInspectorPreviewIdentity,
@@ -84,6 +85,7 @@ type CapturedElement = {
   href: string | null;
   selector: string | null;
   nearestHeading: string | null;
+  svgTarget?: InspectSvgTarget;
 };
 
 type CapturePointDetails = {
@@ -91,6 +93,7 @@ type CapturePointDetails = {
   element?: CapturedElement;
   resolvedX: number;
   resolvedY: number;
+  hasSvgHit?: boolean;
 };
 
 function toNumber(value: unknown): number {
@@ -124,7 +127,7 @@ async function describePoint(
   x: number,
   y: number,
 ): Promise<CapturePointDetails> {
-  return page.evaluate(({ pointX, pointY }) => {
+  const details = await page.evaluate(({ pointX, pointY }) => {
     const cleanText = (value: string | null | undefined): string | null => {
       if (!value) return null;
       const normalized = value.replace(/\s+/g, " ").trim();
@@ -179,7 +182,10 @@ async function describePoint(
       return tag === "html" || tag === "body" || tag === "head" || tag === "style" || tag === "script";
     };
 
-    const pickAtPoint = (sampleX: number, sampleY: number): HTMLElement | null => {
+    type CaptureHit = HTMLElement | SVGElement;
+    const textOf = (value: Element) => value instanceof SVGElement ? null
+      : cleanText((value instanceof HTMLElement ? value.innerText : null) || value.textContent);
+    const pickHtmlAtPoint = (sampleX: number, sampleY: number): HTMLElement | null => {
       const stack = document.elementsFromPoint(sampleX, sampleY);
       const firstUseful = stack.find((entry) => !isRootLike(entry));
       if (firstUseful instanceof HTMLElement) return firstUseful;
@@ -211,22 +217,40 @@ async function describePoint(
 
     let best:
       | {
-          element: HTMLElement;
+          element: CaptureHit;
           x: number;
           y: number;
           score: number;
         }
       | null = null;
 
-    for (const [dx, dy] of offsets) {
+    const exactX = clampCoord(pointX, maxX);
+    const exactY = clampCoord(pointY, maxY);
+    const direct = document.elementFromPoint(exactX, exactY);
+    if (direct instanceof SVGElement && direct.closest("svg")?.getClientRects().length) {
+      let visible = true;
+      for (let element: Element | null = direct; element; element = element.parentElement) {
+        const style = getComputedStyle(element);
+        if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || style.opacity === "0") {
+          visible = false;
+          break;
+        }
+      }
+      if (visible) best = { element: direct, x: exactX, y: exactY, score: Infinity };
+    }
+    // Only the exact visible SVG hit is eligible for evidence. Offset scoring
+    // below keeps the established HTML behavior when another element was hit.
+    const hasSvgHit = best !== null;
+
+    for (const [dx, dy] of hasSvgHit ? [] : offsets) {
       const sampleX = clampCoord(pointX + dx, maxX);
       const sampleY = clampCoord(pointY + dy, maxY);
-      const candidate = pickAtPoint(sampleX, sampleY);
+      const candidate = pickHtmlAtPoint(sampleX, sampleY);
       if (!candidate) continue;
 
       const tag = candidate.tagName.toLowerCase();
       const role = (candidate.getAttribute("role") || "").toLowerCase();
-      const candidateText = cleanText(candidate.innerText || candidate.textContent || "");
+      const candidateText = textOf(candidate);
       const distance = Math.hypot(dx, dy);
 
       let score = 0;
@@ -235,7 +259,7 @@ async function describePoint(
       if (interactiveRoles.has(role)) score += 65;
       if (candidate.closest("button,a,[role='button'],[role='link']")) score += 42;
       if (candidate.id) score += 20;
-      if (String(candidate.className || "").trim()) score += 8;
+      if (candidate.getAttribute("class")?.trim()) score += 8;
       if (candidateText) score += Math.min(36, candidateText.length / 4);
       score -= distance * 0.9;
 
@@ -246,7 +270,7 @@ async function describePoint(
 
     const resolvedX = best?.x ?? clampCoord(pointX, maxX);
     const resolvedY = best?.y ?? clampCoord(pointY, maxY);
-    const target = best?.element ?? pickAtPoint(resolvedX, resolvedY);
+    const target = best?.element ?? pickHtmlAtPoint(resolvedX, resolvedY);
     if (!target) {
       return {
         pointSummary: `Ingen DOM-träff vid x=${Math.round(pointX)}, y=${Math.round(pointY)}.`,
@@ -255,10 +279,10 @@ async function describePoint(
       };
     }
 
-    const element = target as HTMLElement;
+    const element = target;
     const id = element.id || null;
-    const className = cleanText(element.className || null);
-    const text = cleanText(element.innerText || element.textContent || null);
+    const className = cleanText(element.getAttribute("class"));
+    const text = textOf(element);
     const ariaLabel = cleanText(element.getAttribute("aria-label"));
     const role = cleanText(element.getAttribute("role"));
     const href =
@@ -273,7 +297,7 @@ async function describePoint(
       headingCandidate = sectionRoot?.querySelector?.("h1,h2,h3,h4,h5,h6") || null;
     }
     if (headingCandidate) {
-      nearestHeading = cleanText((headingCandidate as HTMLElement).innerText || headingCandidate.textContent || "");
+      nearestHeading = textOf(headingCandidate);
     }
 
     const shortTag = element.tagName.toLowerCase();
@@ -289,6 +313,7 @@ async function describePoint(
       pointSummary: summary,
       resolvedX,
       resolvedY,
+      hasSvgHit,
       element: {
         tag: shortTag,
         id,
@@ -301,7 +326,15 @@ async function describePoint(
         nearestHeading,
       },
     };
-  }, { pointX: x, pointY: y }) as Promise<CapturePointDetails>;
+  }, { pointX: x, pointY: y }) as CapturePointDetails;
+  const element = details.element;
+  if (details.hasSvgHit && element?.selector) {
+    const svgTarget = await page.evaluate(describeInspectSvgTarget, {
+      selector: element.selector, x: details.resolvedX, y: details.resolvedY,
+    }).catch(() => null);
+    if (svgTarget) element.svgTarget = svgTarget;
+  }
+  return details;
 }
 
 async function drawCaptureOverlay(

@@ -3,11 +3,14 @@ import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyCampaignScript } from "@/lib/kostnadsfri/agent-campaign-script";
 import { OpenClawChatPanel } from "./OpenClawChatPanel";
-import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
+import { AlinaStage } from "@/components/avatar/alina-stage";
+import { useOpenClawStore, type OpenClawMessage } from "@/lib/openclaw/openclaw-store";
+
+const chat = vi.hoisted(() => ({ messages: [] as OpenClawMessage[] }));
 
 vi.mock("./useOpenClawChat", () => ({
   useOpenClawChat: () => ({
-    messages: [],
+    messages: chat.messages,
     isStreaming: false,
     send: vi.fn(),
     stop: vi.fn(),
@@ -16,6 +19,7 @@ vi.mock("./useOpenClawChat", () => ({
 }));
 
 beforeEach(() => {
+  chat.messages = [];
   // The panel's mount effect fetches /api/openclaw/health and writes the store.
   vi.stubGlobal(
     "fetch",
@@ -37,6 +41,51 @@ beforeEach(() => {
 });
 
 describe("OpenClawChatPanel", () => {
+  it("opens a previous draft and pending turn without warming, then forwards real input and the new answer", () => {
+    const { rerender } = render(<AlinaStage reply={null} draft="Sparat" userTurn="old" />);
+    const target = (screen.getByTitle("Alina i studion") as HTMLIFrameElement).contentWindow!;
+    const post = vi.spyOn(target, "postMessage");
+    fireEvent(window, new MessageEvent("message", {
+      origin: location.origin, source: target, data: { type: "alina:ready" },
+    }));
+    expect(post).not.toHaveBeenCalled();
+    rerender(<AlinaStage reply={null} draft="Sparat!" userTurn="old" />);
+    expect(post).toHaveBeenCalledOnce();
+    expect(post).toHaveBeenCalledWith({type: "alina:activity"}, location.origin);
+    const reply = {id: "new", text: "Ditt svar", summary: false};
+    rerender(<AlinaStage reply={reply} draft="Sparat!" userTurn="old" />);
+    expect(post.mock.calls.map(([message]) => message.type)).toEqual(["alina:activity", "alina:question", "alina:reply"]);
+  });
+
+  it("sends completed replies to Alina and keeps an interrupted stream silent", () => {
+    act(() => useOpenClawStore.setState({ avatarMode: true }));
+    const { rerender } = render(<OpenClawChatPanel onClose={vi.fn()} localAlina />);
+    const frame = screen.getByTitle("Alina i studion") as HTMLIFrameElement;
+    const target = frame.contentWindow!;
+    const post = vi.spyOn(target, "postMessage");
+    fireEvent(window, new MessageEvent("message", {
+      origin: location.origin,
+      source: target,
+      data: { type: "alina:ready" },
+    }));
+    const question: OpenClawMessage = { id: "question", role: "user", timestamp: 0, content: "Hej!" };
+    chat.messages = [question, {
+      id: "failed", role: "assistant", timestamp: 1,
+      delivery: "interrupted", content: "Tekniskt fel.",
+    }];
+    rerender(<OpenClawChatPanel onClose={vi.fn()} localAlina />);
+    expect(post.mock.calls.filter(([message]) => message.type === "alina:reply")).toHaveLength(0);
+    const nextQuestion = { ...question, id: "next-question" };
+    chat.messages = [question, nextQuestion, {
+      id: "done", role: "assistant", timestamp: 2,
+      delivery: "complete", content: "Hej Jakob!",
+    }];
+    rerender(<OpenClawChatPanel onClose={vi.fn()} localAlina />);
+    expect(post).toHaveBeenCalledWith({
+      type: "alina:reply", text: "Hej Jakob!", turn: "next-question", summary: false, readyAt: expect.any(Number),
+    }, location.origin);
+  });
+
   it("uses viewport-clamped sizing classes for narrow screens", () => {
     const { container } = render(<OpenClawChatPanel onClose={vi.fn()} />);
     const panel = container.firstElementChild as HTMLElement | null;
@@ -50,15 +99,15 @@ describe("OpenClawChatPanel", () => {
   it("starts as a clean text chat without canned question buttons", () => {
     render(<OpenClawChatPanel onClose={vi.fn()} />);
 
-    expect(screen.getByPlaceholderText("Fråga Sajtagenten...")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Fråga Alina...")).toBeTruthy();
     expect(
       screen.queryByRole("button", {
-        name: "Hur kan Sajtagenten hjälpa ett småföretag på sajten?",
+        name: "Hur kan Alina hjälpa ett småföretag på sajten?",
       }),
     ).toBeNull();
     expect(
       screen.queryByRole("button", {
-        name: "Hur fungerar Sajtagenten i buildern i dag?",
+        name: "Hur fungerar Alina i buildern i dag?",
       }),
     ).toBeNull();
   });

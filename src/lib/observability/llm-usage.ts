@@ -36,7 +36,6 @@ export const LLM_PHASES = [
   "classifier",
   "prompt_assist",
   "qa",
-  "describe",
   "wizard",
   "audit",
   "analyze",
@@ -250,6 +249,8 @@ export type RecordLlmUsageInput = {
   model: string | null | undefined;
   /** Rå usage från SDK:et — normaliseras här. */
   usage?: unknown;
+  /** Persist a successful call whose measurement matters even without token counts. */
+  retainWithoutTokens?: boolean;
   workload?: string | null;
   durationMs?: number | null;
   ok?: boolean;
@@ -288,10 +289,9 @@ function dbEnvPresent(): boolean {
 export function buildLlmUsageRecord(input: RecordLlmUsageInput): CreateLlmUsageRecord | null {
   const usage = normalizeUsage(input.usage);
   const failed = input.ok === false;
-  // Ett lyckat anrop utan tokensiffror säger ingenting — då är en rad bara brus.
-  // Ett MISSLYCKAT anrop är värt att spara även utan tokens (det förklarar en
-  // lucka i förbrukningen).
-  if (usageIsEmpty(usage) && !failed) return null;
+  // Failures explain missing usage. Successful calls without counts only need a
+  // row when the caller uses it to record another measurement.
+  if (usageIsEmpty(usage) && !failed && !input.retainWithoutTokens) return null;
 
   const context = getLlmUsageContext();
   const { provider, model } = splitModelId(input.model);

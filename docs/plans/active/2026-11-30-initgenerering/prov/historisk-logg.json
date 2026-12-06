@@ -1,0 +1,70 @@
+{
+  "scope": "DEV-databasen som delas av utveckling och Vercel Preview. Första sparade F2-versioner med versionstelemetri märkt init. Högst en rad per version. Oavslutade försök ingår inte.",
+  "start": "2026-11-01T00:00:00Z",
+  "end": "2026-11-29T22:55:00Z",
+  "count": 16,
+  "models": {
+    "gpt-6.1-sol": 10,
+    "gpt-6.2-sol": 5,
+    "gpt-6.2-astra": 1
+  },
+  "policies": {
+    "normal": 8,
+    "heavy": 8
+  },
+  "systemChars": {
+    "n": 16,
+    "min": 59650,
+    "median": 69122.5,
+    "max": 99310
+  },
+  "staticChars": {
+    "n": 16,
+    "min": 22543,
+    "median": 23700.5,
+    "max": 25171
+  },
+  "dynamicChars": {
+    "n": 16,
+    "min": 34757,
+    "median": 45842.5,
+    "max": 74417
+  },
+  "providerInputTokens": {
+    "n": 15,
+    "min": 15762,
+    "median": 17907,
+    "max": 26778
+  },
+  "providerOutputTokens": {
+    "n": 15,
+    "min": 6129,
+    "median": 15876,
+    "max": 29422
+  },
+  "receiptCount": 16,
+  "templateCounts": {
+    "XmzC9oi7g4m": 1,
+    "iBPsMqPGRTZ": 8,
+    "tnZGzubtsTc": 3,
+    "ZIHJBIvfeuW": 1,
+    "h4nibkqysVJ": 1,
+    "XhGK3naSZPB": 1,
+    "mA8N4h1POSv": 1
+  },
+  "templateImage": {
+    "ja": 16,
+    "nej": 0,
+    "okant": 0
+  },
+  "templateBlock": {
+    "ja": 16,
+    "nej": 0,
+    "okant": 0
+  },
+  "templateExcerpts": {
+    "ja": 16,
+    "nej": 0,
+    "okant": 0
+  }
+}

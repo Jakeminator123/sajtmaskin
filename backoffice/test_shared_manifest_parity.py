@@ -84,7 +84,9 @@ class SharedManifestParityTests(unittest.TestCase):
                     msg=f"{tier}/{phase} still has reasoningMode=pro",
                 )
         self.assertEqual(thinking["premium"]["planner"]["reasoningMode"], "standard")
-        self.assertEqual(thinking["premium"]["planner"]["reasoningEffort"], "high")
+        self.assertEqual(thinking["premium"]["planner"]["reasoningEffort"], "xhigh")
+        for tier in BUILD_PROFILE_ORDER:
+            self.assertEqual(phase_thinking_defaults({})[tier], thinking[tier])
         self.assertEqual(thinking["premium"]["generator"]["reasoningEffort"], "xhigh")
         self.assertEqual(thinking["premium"]["generator"]["reasoningMode"], "standard")
         self.assertEqual(thinking["premium"]["verifier"]["thinking"], False)

@@ -86,25 +86,24 @@ export function suppressRemovedInferredCapabilities(
 export function filterRemovedCapabilitiesFromContracts(
   context: PreGenerationContractContext,
   removedCapabilities: readonly string[],
+  excludedAtInit?: (capability: string | null, provider?: string) => boolean,
 ): PreGenerationContractContext {
   const removed = normalizeCapabilitySet(removedCapabilities);
-  if (removed.size === 0) return context;
+  if (removed.size === 0 && !excludedAtInit) return context;
   // (The former `retainedCapabilities` parameter and its subscriptions→
   // payments residue-sweep left 2026-08-06 with the parked paddle-billing
   // dossier — `subscriptions` is no longer a detectable capability.)
 
   const removedIntegrations = context.contracts.integrations.filter(
     (integration) => {
-      const methodCapability = integration.dossierCapability
-        ? null
-        : capabilityForIntegrationKind(integration.kind);
-      return (
-        (integration.dossierCapability
-          ? removed.has(integration.dossierCapability.toLowerCase())
-          : false) ||
-        (methodCapability ? removed.has(methodCapability) : false) ||
-        providerMatchesRemovedCapability(integration.providerKey ?? integration.provider, removed)
-      );
+      const capability = integration.dossierCapability ?? capabilityForIntegrationKind(integration.kind);
+      if (excludedAtInit?.(capability, integration.providerKey)) return true;
+      // A shared provider can still serve another capability, e.g. Supabase
+      // database after Supabase Auth is removed. Infer ownership only from a
+      // legacy record without a typed capability.
+      return capability
+        ? removed.has(capability.toLowerCase())
+        : providerMatchesRemovedCapability(integration.providerKey ?? integration.provider, removed);
     },
   );
   const retainedIntegrations = context.contracts.integrations.filter(
@@ -119,37 +118,41 @@ export function filterRemovedCapabilitiesFromContracts(
       .filter((key) => !retainedEnvKeys.has(key)),
   );
 
+  // Top-level fields retain their capability's chosen contract even when a
+  // different integration uses the same provider name.
+  function shouldClearProvider(capability: string, value?: string) {
+    if (removed.has(capability) || (capability === "auth" && removed.has("supabase-auth"))) return true;
+    if (!value) return false;
+    const matchesField = (integration: typeof retainedIntegrations[number]) =>
+      (integration.dossierCapability ?? capabilityForIntegrationKind(integration.kind)) === capability &&
+      [integration.providerKey, integration.provider, integration.name].includes(value);
+    if (retainedIntegrations.some(matchesField)) return false;
+    return removedIntegrations.some((integration) =>
+      matchesField(integration) && excludedAtInit?.(capability, integration.providerKey)) ||
+      providerMatchesRemovedCapability(value, removed);
+  }
   const contracts = {
     ...context.contracts,
     integrations: retainedIntegrations,
     envVars: context.contracts.envVars.filter(
       (envVar) => !removedOnlyEnvKeys.has(envVar.key),
     ),
-    databaseProvider: removed.has("database") || providerMatchesRemovedCapability(
-      context.contracts.databaseProvider,
-      removed,
-    )
+    databaseProvider: shouldClearProvider("database", context.contracts.databaseProvider)
       ? undefined
       : context.contracts.databaseProvider,
-    authProvider: removed.has("auth") || removed.has("supabase-auth") || providerMatchesRemovedCapability(
-      context.contracts.authProvider,
-      removed,
-    )
+    authProvider: shouldClearProvider("auth", context.contracts.authProvider)
       ? undefined
       : context.contracts.authProvider,
-    paymentProvider: removed.has("payments") || providerMatchesRemovedCapability(
-      context.contracts.paymentProvider,
-      removed,
-    )
+    paymentProvider: shouldClearProvider("payments", context.contracts.paymentProvider)
       ? undefined
       : context.contracts.paymentProvider,
   };
 
   const removedDecisionKinds = new Set<string>();
-  if (removed.has("payments")) {
+  if (removed.has("payments") || excludedAtInit?.("payments")) {
     removedDecisionKinds.add("payment");
   }
-  if (removed.has("auth") || removed.has("supabase-auth")) {
+  if (removed.has("auth") || removed.has("supabase-auth") || excludedAtInit?.("auth")) {
     removedDecisionKinds.add("auth");
   }
   return {

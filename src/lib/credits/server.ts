@@ -72,7 +72,7 @@ export type CreditsEvaluation = {
   campaignBenefit: KostnadsfriCampaignBenefit | null;
   campaignProject: boolean;
   usingExistingEntitlement: boolean;
-  failureType?: "auth" | "insufficient";
+  failureType?: "auth" | "insufficient" | "campaign_verifying";
   currentBalance?: number;
 };
 
@@ -132,19 +132,22 @@ async function evaluateCredits(
       usingFreeGeneration ||
       usingExistingEntitlement ||
       user.diamonds >= cost;
+    const awaitingCampaignVerification = (campaignPolicy?.quickVerifying ?? 0) > 0;
     return {
       allowed: canProceed,
       cost,
       reason: canProceed
         ? null
-        : `Du behöver minst ${cost} credits för ${getActionLabel(action)}. Du har ${user.diamonds} credits.`,
+        : awaitingCampaignVerification
+          ? "Ett pågående byggförslag verifieras. Försök igen när det är klart."
+          : `Du behöver minst ${cost} credits för ${getActionLabel(action)}. Du har ${user.diamonds} credits.`,
       user,
       isTest,
       usingFreeGeneration,
       campaignBenefit,
       campaignProject: Boolean(campaignPolicy),
       usingExistingEntitlement,
-      failureType: canProceed ? undefined : "insufficient",
+      failureType: canProceed ? undefined : awaitingCampaignVerification ? "campaign_verifying" : "insufficient",
       currentBalance: user.diamonds,
     };
   }
@@ -216,7 +219,7 @@ export async function prepareCredits(
   }
 
   if (!evaluation.allowed) {
-    const status = evaluation.failureType === "auth" ? 401 : 402;
+    const status = evaluation.failureType === "auth" ? 401 : evaluation.failureType === "campaign_verifying" ? 409 : 402;
     const response = NextResponse.json(
       {
         success: false,

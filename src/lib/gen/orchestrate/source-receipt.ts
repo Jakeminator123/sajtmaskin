@@ -8,6 +8,9 @@
  * block is not the same as delivered excerpts: a disabled or excerpt-less
  * entry still renders the block.
  */
+import { createHash } from "node:crypto";
+import { digestRegistryContent, registrySectionMatchesPreparedPage, type PreparedRegistrySection } from "@/lib/sajtmaskin-registry/customer-section";
+import type { AcceptedRegistryBlock } from "@/lib/openclaw/registry-choice.server";
 import type { ShadcnUiRecipe } from "../data/shadcn-ui-recipes";
 import type { DossierSelectionResult } from "../dossiers";
 import type {
@@ -42,10 +45,11 @@ export type SourceReceiptInput = {
    */
   variantTemplateImageSent?: boolean;
   uiRecipes?: ShadcnUiRecipe[];
+  reachedUiRecipeNames?: string[];
   dossierSelection?: DossierSelectionResult | null;
   mediaCatalog?: MediaCatalogItem[];
   designReferences?: DesignReferenceAsset[];
-  pruning: Pick<DynamicContextPruning, "keptBlockKeys">;
+  pruning: Pick<DynamicContextPruning, "keptBlockKeys" | "truncatedBlockKeys">;
 };
 
 function reachedPrompt(
@@ -87,6 +91,7 @@ export function buildSourceReceipt(input: SourceReceiptInput): GenerationSource[
     const inspirationBlockKept = reachedPrompt(input.pruning, VARIANT_BLOCK_KEYS);
     const stillImageSent = input.variantTemplateImageSent === true;
     const hasExcerpt = (inspiration.structuralReferences?.length ?? 0) > 0;
+    const inspirationTruncated = input.pruning.truncatedBlockKeys?.includes(VARIANT_BLOCK_KEYS[0]);
     sources.push({
       kind: "variant-reference",
       id: inspiration.templateId,
@@ -96,7 +101,8 @@ export function buildSourceReceipt(input: SourceReceiptInput): GenerationSource[
       reachedPrompt: inspirationBlockKept || stillImageSent,
       stillImageSent,
       inspirationBlockKept,
-      addendumTextSent: inspirationBlockKept && hasExcerpt,
+      // A shortened block may end before or inside the excerpts.
+      ...(hasExcerpt && inspirationTruncated ? {} : { addendumTextSent: inspirationBlockKept && hasExcerpt }),
     });
   }
 
@@ -107,7 +113,8 @@ export function buildSourceReceipt(input: SourceReceiptInput): GenerationSource[
       origin: uiRecipeOrigin(recipe),
       reason: uiRecipeReason(recipe),
       authority: "mönster",
-      reachedPrompt: reachedPrompt(input.pruning, UI_RECIPE_BLOCK_KEYS),
+      reachedPrompt: input.reachedUiRecipeNames?.includes(recipe.name) ??
+        reachedPrompt(input.pruning, UI_RECIPE_BLOCK_KEYS),
     });
   }
 
@@ -147,4 +154,81 @@ export function buildSourceReceipt(input: SourceReceiptInput): GenerationSource[
   }
 
   return sources;
+}
+
+export interface AcceptedRegistrySourceReceipt {
+  kind: "ui-recipe";
+  id: string;
+  origin: "sajtmaskin";
+  authority: "krav";
+  reachedPrompt: true;
+  baseVersionId: string;
+  baseFilesRevision: string;
+  planRevision: string;
+  route: string;
+  section: string;
+  resultFile: string;
+  blockFile: string;
+  sourceRevision?: string;
+  entryExport?: string;
+  resultFileDigest?: string;
+  resultPlanRevision?: string;
+  contentDigests?: string[];
+  installedFileDigests?: Record<string, string>;
+  customerRequestDigest?: string;
+  installedFiles: string[];
+  packageVersions: Record<string, string>;
+  renderVerification: "pending";
+}
+
+/** Evaluates the actual finalized file set. Runtime visibility is measured separately. */
+export function verifyAcceptedRegistrySource(
+  block: AcceptedRegistryBlock,
+  files: ReadonlyArray<{ path: string; content: string }>,
+  basePlanRevision: string | undefined,
+  prepared: PreparedRegistrySection | null,
+  resultPlanRevision = basePlanRevision,
+  previousFiles?: ReadonlyArray<{ path: string; content: string }>,
+): AcceptedRegistrySourceReceipt | null {
+  if (!prepared || !resultPlanRevision || basePlanRevision !== block.choice.planRevision) return null;
+  const byPath = new Map(files.map((file) => [file.path, file.content]));
+  if (previousFiles) {
+    const editable = new Set([block.pagePath, ...block.files.map(({ path }) => path), "package.json",
+      "package-lock.json", "pnpm-lock.yaml", "yarn.lock"]);
+    const prior = new Map(previousFiles.map(({ path, content }) => [path, content.replace(/\r\n/g, "\n")]));
+    const final = new Map(files.map(({ path, content }) => [path, content.replace(/\r\n/g, "\n")]));
+    for (const path of new Set([...prior.keys(), ...final.keys()])) {
+      if (!editable.has(path) && prior.get(path) !== final.get(path)) return null;
+    }
+  }
+  if (block.files.some((file) => byPath.get(file.path)?.trim() !== file.content.trim())) return null;
+  const page = byPath.get(block.pagePath);
+  if (!page || !registrySectionMatchesPreparedPage(block, prepared.content, page)) return null;
+
+  const packageVersions: Record<string, string> = {};
+  if (block.packages.length > 0) {
+    try {
+      const manifest = JSON.parse(byPath.get("package.json") ?? "{}");
+      for (const name of block.packages) {
+        const version = manifest.dependencies?.[name];
+        if (typeof version !== "string" || !version.trim()) return null;
+        packageVersions[name] = version;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return {
+    kind: "ui-recipe", id: block.choice.itemId, origin: "sajtmaskin", authority: "krav", reachedPrompt: true,
+    baseVersionId: block.choice.versionId, baseFilesRevision: block.choice.filesRevision,
+    planRevision: block.choice.planRevision, route: block.choice.route, section: block.choice.section,
+    resultFile: block.pagePath, blockFile: block.entryPath,
+    sourceRevision: block.sourceRevision, entryExport: block.entryExport,
+    resultFileDigest: createHash("sha256").update(page).digest("hex"),
+    resultPlanRevision, contentDigests: prepared.visible.map(digestRegistryContent),
+    installedFileDigests: Object.fromEntries(block.files.map(({ path }) =>
+      [path, createHash("sha256").update(byPath.get(path)!).digest("hex")])),
+    ...(block.customerRequest && { customerRequestDigest: createHash("sha256").update(block.customerRequest).digest("hex") }),
+    installedFiles: block.files.map((file) => file.path), packageVersions, renderVerification: "pending",
+  };
 }

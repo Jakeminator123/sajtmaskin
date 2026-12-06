@@ -91,6 +91,11 @@ const REGISTRIES: Array<{ name: string; file: string; requiredIds: string[] }> =
       "generated-site-tier3-stub-placeholders",
       "ai-model-pricing",
       "openclaw-builder-prompt-tips",
+      "community-registries",
+      "db-targets",
+      "domain-pricing",
+      "dossier-verification-policy",
+      "local-development",
     ],
   },
 ];
@@ -281,6 +286,28 @@ describe("control-plane registry coverage", () => {
         `${entry.id} names unknown Backoffice surface ${surface}`,
       ).toBe(true);
     }
+  });
+
+  it.each([
+    ["community-registries", "test:ci", "wired", null],
+    ["db-targets", "db:check-target", "n/a", null],
+    ["domain-pricing", "test:ci", "wired", null],
+    ["dossier-verification-policy", "dossiers:check-freshness", "n/a", null],
+    ["local-development", "test:ci", "n/a", null],
+  ])("registers %s with its actual validation and Backoffice exposure", (id, validator, runtimeStatus, surface) => {
+    const sourceOfTruth = "config/" + id + ".json";
+    const owners = [...policyRegistry.entries, ...schemaRegistry.entries].filter(
+      (entry) => entry.sourceOfTruth === sourceOfTruth,
+    );
+    expect(owners).toHaveLength(1);
+    expect(policyRegistry.entries).toContain(owners[0]);
+    expect(owners[0]).toMatchObject({
+      id,
+      validator,
+      ciStatus: "hard",
+      runtimeStatus,
+      backoffice: { surface, editable: false, writePath: null },
+    });
   });
 
   it("gives every strict schema/spec exactly one explicit owner row", () => {

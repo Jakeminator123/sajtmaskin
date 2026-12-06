@@ -1,0 +1,93 @@
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { getAppBaseUrl } from "@/lib/app-url";
+import { isPageAccessible } from "@/lib/kostnadsfri";
+import type { KostnadsfriPage } from "@/lib/db/services/shared";
+import { unsubscribedAtFromExtra } from "./unsubscribe";
+import { isQuickSite, type QuickSite } from "./quick-site";
+import { quickMailTraceForToken, type QuickMailTrace } from "./quick-mail-link";
+
+export const QUICK_EDIT_LIMIT = 3;
+export const QUICK_ATTEMPT_LIMIT = QUICK_EDIT_LIMIT * 2;
+export const QUICK_EDIT_LEASE_MS = 90_000;
+const INVITE_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+const tokenPattern = /^[\w-]{43}$/;
+type Scope = "view" | "edit" | "session";
+
+export interface QuickDemo {
+  version: 1;
+  nonce: string;
+  expiresAt: number;
+  site: QuickSite;
+  mailTraces?: Record<string, QuickMailTrace>;
+  completed: string[];
+  attempts?: number;
+  demoUserId: string | null;
+  pending: { id: string; since: number; lease: string } | null;
+}
+
+export function quickEditingPaused(draft: QuickDemo, now = Date.now()): boolean {
+  const active = draft.pending && draft.pending.since + QUICK_EDIT_LEASE_MS > now;
+  return draft.completed.length < QUICK_EDIT_LIMIT && (draft.attempts ?? 0) >= QUICK_ATTEMPT_LIMIT && !active;
+}
+
+export function quickEnabled(): boolean {
+  return process.env.QUICK_KOSTNADSFRI === "1" && Boolean(process.env.KOSTNADSFRI_PASSWORD_SEED);
+}
+
+export function newQuickDemo(site: QuickSite, expiresAt?: Date): QuickDemo {
+  return {
+    version: 1, nonce: randomUUID(), site,
+    expiresAt: Math.min(Date.now() + INVITE_LIFETIME_MS, expiresAt?.getTime() ?? Infinity),
+    completed: [], attempts: 0, demoUserId: null, pending: null,
+  };
+}
+
+export function readQuickDemo(page: KostnadsfriPage, now = Date.now()): QuickDemo | null {
+  if (!quickEnabled() || !isPageAccessible(page).accessible || unsubscribedAtFromExtra(page.extra_data)) return null;
+  const record = (page.extra_data as { quickDemo?: Partial<QuickDemo> } | null)?.quickDemo;
+  if (!record || record.version !== 1 || typeof record.nonce !== "string" ||
+      typeof record.expiresAt !== "number" || record.expiresAt <= now ||
+      !isQuickSite(record.site) || !Array.isArray(record.completed) ||
+      record.completed.length > QUICK_EDIT_LIMIT || !record.completed.every(id => typeof id === "string") ||
+      (record.attempts !== undefined && (!Number.isSafeInteger(record.attempts) || record.attempts < 0)) ||
+      !(record.demoUserId === null || typeof record.demoUserId === "string") ||
+      !(record.pending === null || (record.pending && typeof record.pending.id === "string" &&
+        typeof record.pending.lease === "string" && typeof record.pending.since === "number"))) return null;
+  return record as QuickDemo;
+}
+
+function sign(page: KostnadsfriPage, draft: QuickDemo, scope: Scope, sessionId = ""): string {
+  const secret = process.env.KOSTNADSFRI_PASSWORD_SEED;
+  if (!secret) throw new Error("Missing invitation signing key");
+  return createHmac("sha256", secret).update(JSON.stringify(["quick-kostnadsfri-v1", scope,
+    page.id, page.slug, draft.nonce, draft.expiresAt, sessionId])).digest("base64url");
+}
+
+export function acceptsQuickKey(page: KostnadsfriPage, draft: QuickDemo, key: unknown, scope: Scope, sessionId = ""): boolean {
+  if (scope === "view" && typeof key === "string" && key.length === 27) {
+    return quickMailTraceForToken(key, page, draft, "view") !== null;
+  }
+  if (typeof key !== "string" || !tokenPattern.test(key)) return false;
+  return timingSafeEqual(Buffer.from(key), Buffer.from(sign(page, draft, scope, sessionId)));
+}
+
+export function quickSessionKey(page: KostnadsfriPage, draft: QuickDemo, sessionId: string) {
+  return sign(page, draft, "session", sessionId);
+}
+
+export function quickInviteUrl(page: KostnadsfriPage, draft: QuickDemo): string {
+  const origin = process.env.VERCEL_ENV === "preview" && process.env.VERCEL_URL
+    ? `https://${process.env.VERCEL_URL}` : getAppBaseUrl();
+  const url = new URL(`/kostnadsfri/${page.slug}`, origin);
+  url.searchParams.set("visa", sign(page, draft, "view"));
+  url.hash = "demo=" + sign(page, draft, "edit");
+  return url.href;
+}
+
+export function sameQuickCompany(page: KostnadsfriPage, name: string, orgNumber?: string, email?: string) {
+  const cleanName = (s: string) => s.normalize("NFC").trim().toLocaleLowerCase("sv-SE");
+  const storedOrg = (page.extra_data as { profile?: { orgNumber?: string } } | null)?.profile?.orgNumber;
+  return cleanName(page.company_name) === cleanName(name) &&
+    (storedOrg ?? "").replace(/\D/g, "") === (orgNumber ?? "").replace(/\D/g, "") &&
+    (page.contact_email ?? "").trim().toLowerCase() === (email ?? "").trim().toLowerCase();
+}

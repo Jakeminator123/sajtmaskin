@@ -1,4 +1,4 @@
-# Standalone OpenClaw gateway (Sajtagenten) — deploy as its OWN Render
+# Standalone OpenClaw gateway (Alina) — deploy as its OWN Render
 # Web Service, separate from the Next.js app. The consuming app (Vercel)
 # talks to this service over HTTPS via OPENCLAW_GATEWAY_URL +
 # OPENCLAW_GATEWAY_TOKEN; the gateway is never part of the app deployment.
@@ -58,15 +58,15 @@ services:
       - key: OPENCLAW_MODEL_PRIMARY
         value: openai/gpt-6.2-astra
       - key: OPENCLAW_MODEL_FALLBACK
-        value: "openai/gpt-6.2-sol,openai/gpt-5.6-sol,openai/gpt-5.5"
+        value: openai/gpt-6.2-sol
       - key: OPENCLAW_MODEL_BALANCED
         value: openai/gpt-6.2-sol
       - key: OPENCLAW_MODEL_BALANCED_FALLBACK
-        value: "openai/gpt-5.6-sol,openai/gpt-5.5"
+        value: openai/gpt-6.2-astra
       - key: OPENCLAW_MODEL_FAST
         value: openai/gpt-6.2-sol
       - key: OPENCLAW_MODEL_FAST_FALLBACK
-        value: "openai/gpt-5.6-terra,openai/gpt-5.5"
+        value: openai/gpt-6.1-terra
       # Heartbeat cadence for the agent. "0m" (the entrypoint default) keeps it
       # OFF: with no chat channel configured a heartbeat only burns OpenAI
       # credits every 30 minutes. Set e.g. "30m" only after wiring a delivery

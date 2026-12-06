@@ -1,3 +1,6 @@
+import { POST_BUILD_DIGEST_PREFIX } from "./agent-message-kind";
+import type { ParsedOpenClawMessage } from "./text-field-actions";
+
 /**
  * «Nästa bästa steg» efter ett bygge.
  *
@@ -7,12 +10,9 @@
  * (`/api/openclaw/tips` + `TipCard`): samma inställning, men svaret hamnar i
  * den gemensamma chatten där det hör hemma.
  *
- * Ren modul (inga timers, ingen DOM) så reglerna är testbara. Samma princip
- * som armed-continuation: en väckning kräver att ett bygge faktiskt skett —
- * en builder-ström har pågått i chatten och den landade en NY version jämfört
- * med den som var aktiv när strömmen startade. Sidladdning, navigering mellan
- * versioner, plan-/motfrågeströmmar och avvisade turer ger därför ingen
- * väckning, och varje version väcker högst en gång.
+ * En väckning kräver en sparad version från byggströmmen och terminal
+ * status för just den versionen. Sidladdning, navigering, planer och avvisade
+ * turer ger ingen väckning.
  */
 
 export interface PostBuildDigestSnapshot {
@@ -32,17 +32,24 @@ export interface PostBuildDigestInput {
   continuationActive: boolean;
   /** Version som redan fått sin digest i den här sessionen. */
   lastDigestVersionId: string | null;
-  /** En builder-ström har setts i den här chatten sedan senaste digest. */
-  streamedSinceLastDigest: boolean;
-  /** Aktiv version när den strömmen startade — turen måste ha gett en ny. */
-  versionIdAtStreamStart: string | null;
+  /** The version written by the stream whose result is being reported. */
+  savedVersionId: string | null;
 }
 
 export type PostBuildDigestDecision =
   | { kind: "idle" }
   | { kind: "digest"; versionId: string; versionStatus: string };
 
-const TERMINAL_STATUSES = new Set(["ready", "promoted", "degraded", "failed", "blocked"]);
+type TerminalStatus = "ready" | "promoted" | "degraded" | "failed" | "blocked";
+const TERMINAL_STATUSES = new Set<string>(["ready", "promoted", "degraded", "failed", "blocked"]);
+
+export function isTerminalPostBuildStatus(status: string | null): status is TerminalStatus {
+  return status !== null && TERMINAL_STATUSES.has(status);
+}
+
+export function canConsiderPostBuildRepair(status: string): boolean {
+  return status === "failed" || status === "blocked";
+}
 
 export function decidePostBuildDigest(input: PostBuildDigestInput): PostBuildDigestDecision {
   const { next } = input;
@@ -50,11 +57,9 @@ export function decidePostBuildDigest(input: PostBuildDigestInput): PostBuildDig
   if (input.agentStreaming || input.continuationActive) return { kind: "idle" };
   if (!next.chatId || !next.activeVersionId || !next.versionStatus) return { kind: "idle" };
   if (next.isStreaming || !next.versionIsLatest) return { kind: "idle" };
-  if (!TERMINAL_STATUSES.has(next.versionStatus)) return { kind: "idle" };
+  if (!isTerminalPostBuildStatus(next.versionStatus)) return { kind: "idle" };
   if (input.lastDigestVersionId === next.activeVersionId) return { kind: "idle" };
-  // Bara ett bygge räknas: en ström sågs, och den gav en ny version.
-  if (!input.streamedSinceLastDigest) return { kind: "idle" };
-  if (next.activeVersionId === input.versionIdAtStreamStart) return { kind: "idle" };
+  if (next.activeVersionId !== input.savedVersionId) return { kind: "idle" };
   return { kind: "digest", versionId: next.activeVersionId, versionStatus: next.versionStatus };
 }
 
@@ -64,47 +69,67 @@ const STATUS_LABEL: Record<string, string> = {
   degraded: "klar men med anmärkningar",
   failed: "misslyckad",
   blocked: "stoppad av kontrollerna",
+  superseded: "ersatt av en nyare version",
 };
 
+export function describePostBuildOutcome(versionId: string, versionStatus: TerminalStatus | "superseded", baseVersionId?: string): string {
+  const base = baseVersionId ? ` Bygget utgick från ${baseVersionId}.` : "";
+  return `Byggresultat för version ${versionId}. Versionen är ${STATUS_LABEL[versionStatus]}.${base}`;
+}
+
 /**
- * Intern tur. Får inte tolkas som armering eller stopp (locked by test).
- *
- * `continuation` sätts bara när bygget som blev klart startades av agenten
- * själv under ett uppdrag med steg kvar (`takeMissionContinuation`). Då får
- * svaret agera direkt, och prompten säger det. Annars är det ett rent besked:
- * sammanfattningen efter ett bygge användaren själv beställde får aldrig
- * starta nästa.
+ * Resultatraden skrivs för modellen: den behöver versions-id:n för att veta
+ * vilket bygge raden gäller. Kunden behöver bara beskedet. Returnerar texten
+ * utan id:n, eller `null` om raden inte är en resultatrad.
  */
+export function customerFacingBuildOutcome(content: string): string | null {
+  // Bara de meningar koden själv skriver (`describePostBuildOutcome`,
+  // `describeRejectedPostBuildAction`). Ett svar från modellen som råkar börja
+  // likadant är ett vanligt svar och behåller sin bubbla och sitt åtgärdskort.
+  const match = /^Byggresultat för (?:version \S+|kundturen)\. (Versionen är [^.\n]+\.|(?:Alina|Sajtagenten) avvisade den föreslagna åtgärden\.)(?: Bygget utgick från \S+\.)?$/u.exec(content.trim());
+  return match?.[1] ?? null;
+}
+
+export function rejectPostBuildAction(
+  parsed: Pick<ParsedOpenClawMessage, "action" | "actionError">,
+  repairAllowed: boolean,
+): boolean {
+  return parsed.action
+    ? parsed.action.type !== "request_repair" || !repairAllowed
+    : Boolean(parsed.actionError);
+}
+
+export function describeRejectedPostBuildAction(versionId?: string | null): string {
+  const subject = versionId ? `Byggresultat för version ${versionId}.` : "Byggresultat för kundturen.";
+  return `${subject} Alina avvisade den föreslagna åtgärden.`;
+}
+
+/** En byggsammanfattning kan bara föra vidare en verifierad reparation. */
 export function buildPostBuildDigestPrompt(input: {
   versionStatus: string;
-  continuation?: { remaining: number } | null;
+  versionId?: string;
+  baseVersionId?: string;
+  actionId?: string;
+  turnId?: string;
+  repairDiagnosis?: string | null;
 }): string {
   const label = STATUS_LABEL[input.versionStatus] ?? input.versionStatus;
-  const head = `[Byggresultat] Builderturen är ${label} (status: ${input.versionStatus}).`;
-  if (!input.continuation) {
-    return (
-      head +
-      " Läs byggkontexten och svara kort på svenska, max tre meningar:" +
-      " vad ändrades, och ETT konkret nästa steg som användaren kan be om." +
-      " Starta inget bygge och fyll inget fält nu — bara ett kort besked."
-    );
+  const target = input.versionId ? ` Versionen är ${input.versionId}.` : "";
+  const source = input.baseVersionId ? ` Basversionen var ${input.baseVersionId}.` : "";
+  const attribution = input.actionId ? ` Åtgärds-ID ${input.actionId}${input.turnId ? ` för kundtur ${input.turnId}` : ""}.` : "";
+  const head = `${POST_BUILD_DIGEST_PREFIX} Builderturen är ${label} (status: ${input.versionStatus}).${target}${source}${attribution}` +
+    " Beskriv bara utfallet för den här versionen och turen. Börja med att ange versionen när den finns." +
+    " Håll dig till den angivna statusen och de uppgifter byggkontexten visar.";
+  if (!input.repairDiagnosis || !canConsiderPostBuildRepair(input.versionStatus)) {
+    return head +
+      " Läs byggkontexten och svara kort på svenska, max tre meningar." +
+      " Beskriv utfallet och erbjud vid behov ett nästa steg som användaren kan be om." +
+      " Starta inget bygge och fyll inget fält nu. Svara utan action-block.";
   }
-  const steps =
-    input.continuation.remaining === 1
-      ? "ett automatiskt steg"
-      : `${input.continuation.remaining} automatiska steg`;
-  // «Granska» är med flit: ordet ger turen granskningsintention på servern
-  // (`decideOpenClawRoutingIntent`), så [BUGGFYND] och tidslinjen följer med.
-  // Utan dem kan agenten inte grunda en reparation i faktiska fynd.
-  return (
-    head +
-    " Bygget startades av dig inom användarens uppdrag. Granska resultatet i byggkontexten och avgör:" +
-    " Är uppdraget klart — svara kort på svenska, max tre meningar, med vad som ändrades" +
-    " och ETT konkret nästa steg som användaren kan be om, utan action-block." +
-    " Misslyckades bygget, stoppades det av kontrollerna, eller återstår en uttalad del av" +
-    " uppdraget — säg i en mening vad du gör och lägg EXAKT ett action-block sist" +
-    " (request_repair när det finns fynd att laga, annars start_build)." +
-    ` Du har ${steps} kvar för uppdraget. Hitta inte på nya uppgifter: fortsätt bara med` +
-    " det användaren bad om."
-  );
+
+  return head +
+    " Granska enbart den verifierade diagnosen nedan för aktuell filrevision." +
+    " Om fyndet blockerar den ursprungliga beställningen, beskriv det kort och lägg ett request_repair-block sist." +
+    " Om fyndet är oklart, förklara vad som blockerar utan action-block." +
+    `\n\n[Verifierad diagnos]\n${input.repairDiagnosis}\n[/Verifierad diagnos]`;
 }

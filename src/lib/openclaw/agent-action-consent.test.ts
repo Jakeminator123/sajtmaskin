@@ -4,7 +4,7 @@ import type { OpenClawMessage } from "@/lib/openclaw/openclaw-store";
 import {
   AGENT_MISSION_ACTION_BUDGET,
   AGENT_MISSION_RESULT_TTL_MS,
-  AGENT_MISSION_STREAM_LAG_MS,
+  bindMissionResultVersion,
   claimMissionAction,
   clearMissionAwaitingResult,
   hasMissionAwaitingResult,
@@ -44,8 +44,7 @@ describe("resolveAgentActionConsent", () => {
     });
   });
 
-  // Texten avgör inte längre: medgivandet sätts av komposern (läge + smal
-  // spärr i `composerAllowsAgentBuild`). Utan flaggan agerar ingenting.
+  // En verklig beställning behöver också ha skickats med komposerns medgivande.
   it.each([
     "Byt rubriken till Välkommen",
     "Kan du lägga till en karta?",
@@ -59,7 +58,11 @@ describe("resolveAgentActionConsent", () => {
   });
 
   // Försvar på djupet: flaggan räcker inte när textens egen spärr säger nej.
-  it.each(["Vad tycker du om startsidan?", "Ändra inget", "Stopp!"])(
+  it.each([
+    "Vad tycker du om startsidan?", "Läs koden", "Ja", "Jag funderar på en mörkare startsida", "Ändra inget", "Stopp!",
+    "Byt rubriken till Sommar först när jag säger till.",
+    "Lägg till bokning när jag ger dig klartecken.",
+  ])(
     "does not trust a consent flag on «%s»",
     (text) => {
       const messages = [msg("u1", "user", text, { allowBuild: true }), msg("a1", "assistant", "")];
@@ -124,7 +127,7 @@ describe("resolveAgentActionConsent", () => {
     });
   });
 
-  it("lets a build-result turn carry the mission on when the provider bound it", () => {
+  it("binds a post-build turn only to a verified repair", () => {
     const messages = [
       msg("u1", "user", "Byt rubriken till Välkommen", { allowBuild: true }),
       msg("a1", "assistant", "Bygget startar."),
@@ -132,6 +135,7 @@ describe("resolveAgentActionConsent", () => {
         kind: "internal",
         allowBuild: true,
         missionTurnId: "u1",
+        postBuildRepair: { chatId: "chat-1", versionId: "v1", filesRevision: "r1", diagnosis: "Typecheck saknar signalpanelen.", baseActionId: "a1" },
       }),
       msg("a2", "assistant", ""),
     ];
@@ -139,17 +143,24 @@ describe("resolveAgentActionConsent", () => {
       allowed: true,
       missionTurnId: "u1",
       userTurnId: "d1",
+      repairOnly: true,
     });
+    expect(isAgentActionConsentLive(messages, "a2", "request_repair")).toBe(true);
+    expect(isAgentActionConsentLive(messages, "a2", "start_build")).toBe(false);
+    expect(isAgentActionConsentLive(messages, "a2", "apply_quick_edit")).toBe(false);
+    const later = [...messages, msg("u2", "user", "Byt rubrik", { allowBuild: true })];
+    expect(isAgentActionConsentLive(later, "a2", "request_repair")).toBe(false);
   });
 
   it("ends a carried mission when its own turn has lost consent (Fråga, stopp)", () => {
     const messages = [
       msg("u1", "user", "Byt rubriken till Välkommen", { allowBuild: false }),
       msg("a1", "assistant", "Bygget startar."),
-      msg("d1", "user", "[Byggresultat] Builderturen är klar.", {
+      msg("d1", "user", "[Byggresultat] Builderturen är misslyckad.", {
         kind: "internal",
         allowBuild: true,
         missionTurnId: "u1",
+        postBuildRepair: { chatId: "chat-1", versionId: "v1", filesRevision: "r1", diagnosis: "Typecheck saknar signalpanelen.", baseActionId: "a1" },
       }),
       msg("a2", "assistant", ""),
     ];
@@ -202,6 +213,12 @@ describe("uppdragets budget", () => {
     expect(claimMissionAction("u1", "digest-1")).toBe(true);
   });
 
+  it("reserves at most one repair across post-build turns in the same mission", () => {
+    expect(claimMissionAction("u1", "digest-1", true)).toBe(true);
+    expect(claimMissionAction("u1", "digest-2", true)).toBe(false);
+    expect(claimMissionAction("u2", "digest-3", true)).toBe(true);
+  });
+
   it("keeps the budgets of two missions apart", () => {
     for (let step = 0; step < AGENT_MISSION_ACTION_BUDGET; step += 1) claimMissionAction("u1", `turn-${step}`);
     expect(remainingMissionActions("u2")).toBe(AGENT_MISSION_ACTION_BUDGET);
@@ -211,13 +228,13 @@ describe("uppdragets budget", () => {
   it("treats a spent budget as live consent for the action that spent it", () => {
     for (let step = 0; step < AGENT_MISSION_ACTION_BUDGET; step += 1) claimMissionAction("u1", `turn-${step}`);
     // Reservationen förbrukade budgeten; åtgärden som gjorde den får slutföras.
-    expect(isAgentActionConsentLive(messages, "a1")).toBe(true);
+    expect(isAgentActionConsentLive(messages, "a1", "start_build")).toBe(true);
   });
 
   it("stops a reserved action when the consent itself is revoked", () => {
     claimMissionAction("u1", "u1");
     const revoked = [msg("u1", "user", "Gör om kontaktsidan", { allowBuild: false }), messages[1]];
-    expect(isAgentActionConsentLive(revoked, "a1")).toBe(false);
+    expect(isAgentActionConsentLive(revoked, "a1", "start_build")).toBe(false);
   });
 });
 
@@ -227,84 +244,87 @@ describe("takeMissionContinuation", () => {
     msg("a1", "assistant", "Bygget startar."),
   ];
   const scopeKey = "builder::chat-1";
+  const result = { versionId: "v1", actionId: "a1" };
+  function waitForBuild() {
+    markMissionAwaitingResult("u1", scopeKey, 1_000, "a1");
+    bindMissionResultVersion("u1", scopeKey, "a1", "v1");
+  }
 
   it("continues the mission after the build the agent itself started", () => {
     claimMissionAction("u1", "u1");
-    markMissionAwaitingResult("u1", scopeKey, 1_000);
+    waitForBuild();
     expect(hasMissionAwaitingResult(scopeKey, 60_000)).toBe(true);
     expect(
-      takeMissionContinuation({ messages, scopeKey, streamStartedAt: 1_200, now: 60_000 }),
+      takeMissionContinuation({ messages, scopeKey, ...result, now: 60_000 }),
     ).toEqual({ missionTurnId: "u1", remaining: AGENT_MISSION_ACTION_BUDGET - 1 });
   });
 
   it("gives one continuation per result", () => {
-    markMissionAwaitingResult("u1", scopeKey, 1_000);
-    expect(takeMissionContinuation({ messages, scopeKey, streamStartedAt: 1_200, now: 2_000 })).not.toBeNull();
-    expect(takeMissionContinuation({ messages, scopeKey, streamStartedAt: 1_200, now: 3_000 })).toBeNull();
+    waitForBuild();
+    expect(takeMissionContinuation({ messages, scopeKey, ...result, now: 2_000 })).not.toBeNull();
+    expect(takeMissionContinuation({ messages, scopeKey, ...result, now: 3_000 })).toBeNull();
     expect(hasMissionAwaitingResult(scopeKey)).toBe(false);
   });
 
   it("returns null when nothing waits: the user's own build only gets a summary", () => {
-    expect(takeMissionContinuation({ messages, scopeKey, streamStartedAt: 1_200, now: 2_000 })).toBeNull();
+    expect(takeMissionContinuation({ messages, scopeKey, ...result, now: 2_000 })).toBeNull();
   });
 
-  it("ignores a stream that started long after the agent's action (a later, unrelated build)", () => {
-    markMissionAwaitingResult("u1", scopeKey, 1_000);
-    expect(
-      takeMissionContinuation({
-        messages,
-        scopeKey,
-        streamStartedAt: 1_000 + AGENT_MISSION_STREAM_LAG_MS + 1,
-        now: 1_000 + AGENT_MISSION_STREAM_LAG_MS + 5_000,
-      }),
-    ).toBeNull();
+  it("only consumes the matching action and saved version", () => {
+    markMissionAwaitingResult("u1", scopeKey, 1_000, "a1");
+    bindMissionResultVersion("u1", scopeKey, "a2", "v1");
+    expect(takeMissionContinuation({ messages, scopeKey, ...result, now: 2_000 })).toBeNull();
+    bindMissionResultVersion("u1", scopeKey, "a1", "v1");
+    expect(takeMissionContinuation({ messages, scopeKey, ...result, versionId: "v2", now: 2_000 })).toBeNull();
+    expect(takeMissionContinuation({ messages, scopeKey, ...result, actionId: "a2", now: 2_000 })).toBeNull();
+    expect(takeMissionContinuation({ messages, scopeKey, ...result, now: 2_000 })).not.toBeNull();
   });
 
-  it("ignores a stream that started before the agent's action, and a missing stream start", () => {
-    markMissionAwaitingResult("u1", scopeKey, 100_000);
-    expect(takeMissionContinuation({ messages, scopeKey, streamStartedAt: 50_000, now: 101_000 })).toBeNull();
-    markMissionAwaitingResult("u1", scopeKey, 100_000);
-    expect(takeMissionContinuation({ messages, scopeKey, streamStartedAt: null, now: 101_000 })).toBeNull();
+  it("does not give a new customer turn the earlier action's result", () => {
+    waitForBuild();
+    const later = [...messages, msg("u2", "user", "Byt rubriken", { allowBuild: true })];
+    expect(takeMissionContinuation({ messages: later, scopeKey, ...result, now: 2_000 })).toBeNull();
+    expect(hasMissionAwaitingResult(scopeKey, 2_000)).toBe(false);
   });
 
   it("does not carry a mission into another chat or past its time limit", () => {
-    markMissionAwaitingResult("u1", scopeKey, 1_000);
+    waitForBuild();
     expect(
-      takeMissionContinuation({ messages, scopeKey: "builder::chat-2", streamStartedAt: 1_200, now: 2_000 }),
+      takeMissionContinuation({ messages, scopeKey: "builder::chat-2", ...result, now: 2_000 }),
     ).toBeNull();
     // A build result in another chat does not end the mission in this one.
     expect(hasMissionAwaitingResult(scopeKey, 2_000)).toBe(true);
     expect(
-      takeMissionContinuation({ messages, scopeKey, streamStartedAt: 1_200, now: 3_000 }),
+      takeMissionContinuation({ messages, scopeKey, ...result, now: 3_000 }),
     ).toEqual({ missionTurnId: "u1", remaining: AGENT_MISSION_ACTION_BUDGET });
 
-    markMissionAwaitingResult("u1", scopeKey, 1_000);
+    waitForBuild();
     // Past its time limit the wait no longer wakes the agent either.
     expect(hasMissionAwaitingResult(scopeKey, 1_000 + AGENT_MISSION_RESULT_TTL_MS + 1)).toBe(false);
     expect(
       takeMissionContinuation({
         messages,
         scopeKey,
-        streamStartedAt: 1_200,
+        ...result,
         now: 1_000 + AGENT_MISSION_RESULT_TTL_MS + 1,
       }),
     ).toBeNull();
   });
 
   it("stops when the mission's turn lost consent or its budget is spent", () => {
-    markMissionAwaitingResult("u1", scopeKey, 1_000);
+    waitForBuild();
     const revoked = [msg("u1", "user", "Gör om kontaktsidan", { allowBuild: false }), messages[1]];
     expect(
-      takeMissionContinuation({ messages: revoked, scopeKey, streamStartedAt: 1_200, now: 2_000 }),
+      takeMissionContinuation({ messages: revoked, scopeKey, ...result, now: 2_000 }),
     ).toBeNull();
 
     for (let step = 0; step < AGENT_MISSION_ACTION_BUDGET; step += 1) claimMissionAction("u1", `turn-${step}`);
-    markMissionAwaitingResult("u1", scopeKey, 1_000);
-    expect(takeMissionContinuation({ messages, scopeKey, streamStartedAt: 1_200, now: 2_000 })).toBeNull();
+    waitForBuild();
+    expect(takeMissionContinuation({ messages, scopeKey, ...result, now: 2_000 })).toBeNull();
   });
 
   it("releases the wait when the build never started", () => {
-    markMissionAwaitingResult("u1", scopeKey, 1_000);
+    waitForBuild();
     clearMissionAwaitingResult("another-mission");
     expect(hasMissionAwaitingResult(scopeKey, 2_000)).toBe(true);
     clearMissionAwaitingResult("u1");

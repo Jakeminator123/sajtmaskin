@@ -1,7 +1,7 @@
 /**
  * Deterministic href ↔ App Router route cross-check.
  *
- * Scans generated `.tsx` / `.jsx` files for navigation expressions
+ * Scans generated JavaScript and TypeScript modules for navigation expressions
  * (`<Link href="/...">`, `href="/..."`, object-literal `href: "/..."` in
  * navItems arrays, `router.push("/...")`, `redirect("/...")`) and validates
  * that every internal href resolves to an actual app-route present in the
@@ -47,8 +47,8 @@ export interface HrefRouteMismatch extends ExtractedHref {
   suggestion: string | null;
 }
 
-/** Files that emit hrefs we care about. JSX/TSX only — pure TS modules don't render links. */
-const SCANNED_FILE_RE = /\.(tsx|jsx)$/i;
+/** Navigation data is commonly exported by non-JSX modules and rendered elsewhere. */
+const SCANNED_FILE_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
 
 /**
  * Match navigation hrefs that start with `/`. Captures:
@@ -147,7 +147,7 @@ function shouldSkipHref(raw: string): boolean {
 
 /**
  * Scan generated files and extract internal navigation hrefs with line numbers.
- * Skips non-JSX files, externals, anchors, API routes, and Next.js internals.
+ * Skips non-code files, externals, anchors, API routes, and Next.js internals.
  */
 export function extractHrefsFromFiles(files: CodeFile[]): ExtractedHref[] {
   const found: ExtractedHref[] = [];

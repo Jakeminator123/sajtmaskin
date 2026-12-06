@@ -1,10 +1,12 @@
 import { sql } from "drizzle-orm";
 import {
   pgTable,
+  primaryKey,
   text,
   timestamp,
   varchar,
   jsonb,
+  bigint,
   boolean,
   uniqueIndex,
   unique,
@@ -12,8 +14,11 @@ import {
   index,
   integer,
   serial,
+  check,
 } from "drizzle-orm/pg-core";
 import type { CreditPriceOverrides } from "@/lib/credits/pricing";
+import type { KostnadsfriCampaignPhase } from "@/lib/kostnadsfri/quick-builder-campaign";
+import type { VideoGenerationStatus } from "@/lib/media/video-generation-contract";
 
 // Re-export timestamptz helper so call-sites use the correct Drizzle type.
 // All timestamp columns in this repo must be TIMESTAMPTZ (with timezone) so that
@@ -410,6 +415,43 @@ export const userIntegrations = pgTable(
   }),
 );
 
+export const videoGenerationJobs = pgTable(
+  "video_generation_jobs",
+  {
+    id: text("id").primaryKey(),
+    user_id: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    // Preserve the paid order and its refund if the project/source is deleted.
+    project_id: text("project_id").notNull(),
+    request_id: text("request_id").notNull(),
+    source_media_id: bigint("source_media_id", { mode: "bigint" }).notNull(),
+    source_url: text("source_url").notNull(),
+    prompt: text("prompt").notNull(),
+    status: text("status").$type<VideoGenerationStatus>().notNull().default("pending"),
+    credits: integer("credits").notNull(),
+    provider_cost_ore: integer("provider_cost_ore").notNull(),
+    billable_ore: integer("billable_ore").notNull(),
+    provider_task_id: text("provider_task_id"),
+    result_media_id: bigint("result_media_id", { mode: "bigint" }).references(() => mediaLibrary.id, { onDelete: "set null" }),
+    error: text("error"),
+    lease_id: text("lease_id"),
+    lease_until: timestamptz("lease_until"),
+    next_check_at: timestamptz("next_check_at").notNull().defaultNow(),
+    poll_failures: integer("poll_failures").notNull().default(0),
+    created_at: timestamptz("created_at").notNull().defaultNow(),
+  },
+  (table) => ({
+    statusCheck: check("video_generation_jobs_status_check",
+      sql`${table.status} in ('pending', 'processing', 'succeeded', 'failed')`),
+    creditsCheck: check("video_generation_jobs_credits_check", sql`${table.credits} > 0`),
+    userRequest: uniqueIndex("video_generation_jobs_user_request_unique").on(table.user_id, table.request_id),
+    ownerProject: index("idx_video_generation_jobs_owner_project").on(table.user_id, table.project_id, table.created_at),
+    activeUser: index("idx_video_generation_jobs_active_user").on(table.user_id)
+      .where(sql`${table.status} in ('pending', 'processing')`),
+    activeDue: index("idx_video_generation_jobs_active_due").on(table.next_check_at)
+      .where(sql`${table.status} in ('pending', 'processing')`),
+  }),
+);
+
 export const transactions = pgTable(
   "transactions",
   {
@@ -689,6 +731,20 @@ export const kostnadsfriMailEvents = pgTable(
   }),
 );
 
+export const kostnadsfriMailFeedback = pgTable("kostnadsfri_mail_feedback", {
+  message_id: text("message_id").notNull().references(() => kostnadsfriMailEvents.message_id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  observed_at: timestamptz("observed_at").notNull(),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.message_id, table.kind] }),
+  kindCheck: check("kostnadsfri_mail_feedback_kind_check", sql`${table.kind} IN ('reply','automatic','delivered','bounced','delayed')`),
+}));
+
+export const kostnadsfriMailboxChecks = pgTable("kostnadsfri_mailbox_checks", {
+  mailbox: text("mailbox").primaryKey(),
+  checked_at: timestamptz("checked_at").notNull(),
+});
+
 /**
  * Server-owned pilot entitlement. IDs are deliberately retained without FKs:
  * deleting a temporary project or account must not make an invitation
@@ -813,7 +869,7 @@ export const engineVersions = pgTable(
      *   - `"design"` (default) — F2 design preview row.
      *   - `"integrations"` — F3 row produced by `/finalize-design`.
      *
-     * Derived at row insertion time from `BuildSpec.previewPolicy`, or set
+     * Derived at row insertion time from `BuildSpec.stage`, or set
      * explicitly by the deterministic exact-file F3 fork. Stored directly so
      * deploy-readiness queries don't need to re-read orchestration state.
      */
@@ -1326,7 +1382,7 @@ export const generationBillings = pgTable(
     free_generation_eligible: boolean("free_generation_eligible").default(true).notNull(),
     free_generation_applied: boolean("free_generation_applied").default(false).notNull(),
     campaign_entitlement_id: text("campaign_entitlement_id"),
-    campaign_phase: text("campaign_phase").$type<"initial" | "followup" | null>(),
+    campaign_phase: text("campaign_phase").$type<KostnadsfriCampaignPhase>(),
     campaign_free_applied: boolean("campaign_free_applied").default(false).notNull(),
     claim_keys: jsonb("claim_keys")
       .$type<string[]>()
@@ -1410,6 +1466,12 @@ export const domainOrders = pgTable(
     price_ore: integer("price_ore"),
     /** Registrar wholesale in öre at quote time, for margin reporting. */
     wholesale_ore: integer("wholesale_ore"),
+    renewal_price_ore: integer("renewal_price_ore"),
+    registrant_encrypted: text("registrant_encrypted"),
+    terms_accepted_at: timestamptz("terms_accepted_at"),
+    loopia_customer_number: text("loopia_customer_number"),
+    reconcile_after: timestamptz("reconcile_after"),
+    connection_started_at: timestamptz("connection_started_at"),
     paid_at: timestamptz("paid_at"),
     registered_at: timestamptz("registered_at"),
     refunded_at: timestamptz("refunded_at"),
@@ -1421,6 +1483,7 @@ export const domainOrders = pgTable(
     orderIdx: index("idx_domain_orders_order").on(table.order_id),
     userIdx: index("idx_domain_orders_user").on(table.user_id, table.created_at),
     statusIdx: index("idx_domain_orders_status").on(table.status),
+    reconcileIdx: index("idx_domain_orders_reconcile").on(table.reconcile_after).where(sql`${table.reconcile_after} IS NOT NULL`),
   }),
 );
 

@@ -383,13 +383,13 @@ describe("validateAndFix", () => {
       model: "gpt-5.4",
       alreadyMechanicallyFixed: true,
       resolvedScaffold: { id: "scaffold_x", files: [] } as never,
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
 
     expect(runDeterministicImportRepair).toHaveBeenCalledWith(
       cleanContent,
       [{ file: "app/page.tsx", message: "Cannot find name 'Badge'." }],
-      { previewPolicy: "fidelity2" },
+      { stage: "design" },
     );
     // Exactly ONE extra warm-tsc pass (initial + re-check), no loop.
     expect(runPreVmTypecheck).toHaveBeenCalledTimes(2);

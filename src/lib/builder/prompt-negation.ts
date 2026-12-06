@@ -2,7 +2,7 @@
 // grunden"), not preservation — they must not open a negation window (Codex P2
 // on #447).
 const NEGATION_TERM_RE =
-  /(?<![\p{L}\p{N}_])(?:lägg\s+inte\s+till|lägg\s+inte|inte(?!\s+bara)|ingen|inget|inga|utan|undvik|do\s+not|don't|dont|no|without|avoid|not(?!\s+(?:just|only)))(?![\p{L}\p{N}_])/giu;
+  /(?<![\p{L}\p{N}_])(?:lägg\s+inte\s+till|lägg\s+inte|inte(?!\s+bara)|ingen|inget|inga|fri(?:tt|a)?\s+från|utan|undvik|utelämna|omit|exclude|do\s+not|don't|dont|no|without|avoid|not(?!\s+(?:just|only)))(?![\p{L}\p{N}_])/giu;
 
 const REDESIGN_TERMS: RegExp[] = [
   /(?<![\p{L}\p{N}_])(?:redesign|omdesign|gör\s+om|designa\s+om|ny\s+design|redesigna)(?![\p{L}\p{N}_])/iu,
@@ -24,6 +24,8 @@ const AUTH_TERMS: RegExp[] = [
 const PAYMENT_TERMS: RegExp[] = [
   /(?<![\p{L}\p{N}_])(?:betalning|betalningar|payment|payments|stripe|checkout|kassa|kortbetalning|subscription|billing)(?![\p{L}\p{N}_])/iu,
 ];
+
+export const CHECKOUT_FLOW_TERMS = /(?<![\p{L}\p{N}_])(?:checkout(?:-?flöde(?:t)?|[-\s]flow)?|kassa(?:n|flöde(?:t)?)?|onlinebetalning(?:ar)?|betalningsflöde(?:t)?|payment\s+flow)(?![\p{L}\p{N}_])/iu;
 
 // Deliberately excludes bare `shop`/`store`/`butik`: those match inside
 // unrelated compounds (e.g. "coffee shop") within a negation window and would
@@ -66,6 +68,9 @@ const NEGATED_CAPABILITY_TERMS: Record<string, RegExp[]> = {
   database: DATABASE_TERMS,
   // (`cms` left the map 2026-09-02 with the parked sanity-cms dossier.)
   analytics: INTEGRATION_TERMS,
+  "video-embed": [
+    /(?<![\p{L}\p{N}_])(?:video(?:n|r|rna|s)?|videoklipp(?:et)?|film(?:en)?|bakgrunds(?:video|film)|videobakgrund|videospelare|video-embed|mp4)(?![\p{L}\p{N}_])/iu,
+  ],
 };
 
 /**
@@ -134,6 +139,34 @@ export function negatedWindowRanges(prompt: string): Array<{ start: number; end:
   }));
 }
 
+// Limit a page-wide media veto to a text-only page or an unqualified image
+// exclusion. A header, section, subject or image type can have its own rules.
+const TEXT_ONLY_PAGE = /^(?:endast text|bara text|enbart text|text only|only text)$/iu;
+const PAGE_SUBJECT = /^(?:(?:bygg|skapa|gör|build|create|make)\s+)?(?:(?:en|ett|hela|a|the|the entire)\s+)?(?:(?:text|hem)?sida(?:n)?|(?:sajt|webbplats)(?:en)?|page|website|site)$/iu;
+const IMAGE_NOUN = /^(?:bild(?:er)?|foto(?:n)?|images?|photos?|pictures?)$/iu;
+const OTHER_MEDIA_NOUN = /^(?:video(?:r|s)?|film(?:er|s)?|(?:(?:bild|foto)[ -]?)?galleri(?:et|er|erna)?|(?:(?:image|photo)[ -])?galler(?:y|ies))$/iu;
+const MEDIA_LIST_SEPARATOR = /\s*,\s*(?:(?:och|eller|and|or)\s+)?|\s+(?:och|eller|and|or)\s+/iu;
+
+function excludesUnqualifiedImages(object: string): boolean {
+  const items = object.replace(/\s+(?:alls|anywhere)$/iu, "").split(MEDIA_LIST_SEPARATOR)
+    .map((item) => item.replace(/^(?:några|någon|något|en|ett|any|an?)\s+/iu, ""));
+  return items.some((item) => IMAGE_NOUN.test(item)) &&
+    items.every((item) => IMAGE_NOUN.test(item) || OTHER_MEDIA_NOUN.test(item));
+}
+
+export function excludesPageImages(prompt: string): boolean {
+  return prompt.split(CLAUSE_BOUNDARY_RE).some((clause) => {
+    const text = clause.trim();
+    if (TEXT_ONLY_PAGE.test(text)) return true;
+    for (const match of text.matchAll(NEGATION_TERM_RE)) {
+      const subject = text.slice(0, match.index).trim();
+      const object = text.slice(match.index + match[0].length).trim();
+      if ((!subject || PAGE_SUBJECT.test(subject)) && excludesUnqualifiedImages(object)) return true;
+    }
+    return false;
+  });
+}
+
 function negatedWindows(prompt: string): string[] {
   const text = String(prompt ?? "");
   return negatedWindowRanges(text)
@@ -191,6 +224,10 @@ export function hasNegatedPaymentIntent(prompt: string): boolean {
 
 export function hasNegatedEcommerceIntent(prompt: string): boolean {
   return hasNegatedTerms(prompt, ECOMMERCE_TERMS);
+}
+
+export function hasFullyNegatedEcommerceIntent(prompt: string): boolean {
+  return ECOMMERCE_TERMS.some((term) => isTermFullyNegated(prompt, term));
 }
 
 export function hasNegatedBackendIntent(prompt: string): boolean {

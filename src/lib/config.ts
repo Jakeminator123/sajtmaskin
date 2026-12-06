@@ -152,9 +152,6 @@ export const PATHS = {
  * accidental exposure in logs/errors. Never log secret values!
  */
 export const SECRETS = {
-  get didConversationWebhookSecret() {
-    return env.DID_CONVERSATION_WEBHOOK_SECRET || "";
-  },
   get jwtSecret() {
     if (env.JWT_SECRET) return env.JWT_SECRET;
     if (IS_PRODUCTION || env.VERCEL_ENV === "production") {
@@ -178,10 +175,6 @@ export const SECRETS = {
 
   get unsplashAccessKey() {
     return env.UNSPLASH_ACCESS_KEY ?? "";
-  },
-
-  get pexelsApiKey() {
-    return env.PEXELS_API_KEY ?? "";
   },
 
   get figmaAccessToken() {
@@ -485,7 +478,6 @@ export const FEATURES = {
    * branch in prod.
    */
   recurringPatternsInMainPrompt: env.NODE_ENV === "development",
-  recurringPatternsInCreatePrompt: false,
 
   /**
    * TF-IDF error-log RAG over historical error-log rows. When ON, follow-up
@@ -533,10 +525,7 @@ export const FEATURES = {
     Boolean(SECRETS.stripeSecretKey) &&
     isAffirmativeEnvValue(env.SAJTMASKIN_DOMAIN_PURCHASE),
 
-  // NOTE: `usePexels` removed 2026-04-20 (audit §3.7). Had 0 callsites in
-  // runtime code — Unsplash is the active stock-image source. To re-enable
-  // Pexels: add an integration that reads `SECRETS.pexelsApiKey` directly,
-  // and (optionally) re-introduce the `ENABLE_PEXELS` env gate.
+  // Unsplash is the active stock-image source (Pexels support removed).
   useUnsplash: Boolean(SECRETS.unsplashAccessKey),
   useFigmaApi: Boolean(SECRETS.figmaAccessToken),
 
@@ -549,12 +538,6 @@ export const FEATURES = {
 
   useResponsesApi:
     Boolean(SECRETS.openaiApiKey) && env.USE_RESPONSES_API !== "false",
-
-  // Not a product-tier gate. Paid Avancerad web search is owned by
-  // `resolveAuditRun` in src/lib/audit/audit-tier.ts. This flag stays as an
-  // env-policy leftover and must not be wired back onto Vanlig or /analys.
-  useAuditWebSearch:
-    Boolean(SECRETS.openaiApiKey) && env.AUDIT_WEB_SEARCH === "true",
 
   // Required for asset materialization and shared preview flows
   useVercelBlob: Boolean(env.BLOB_READ_WRITE_TOKEN),

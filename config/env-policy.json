@@ -6,7 +6,6 @@
     "CRON_SECRET",
     "DATA_DIR",
     "DEBUG",
-    "DID_CONVERSATION_WEBHOOK_SECRET",
     "GITHUB_APP_ID",
     "GITHUB_APP_INSTALLATION_ID",
     "GITHUB_APP_PRIVATE_KEY",
@@ -19,6 +18,9 @@
     "GOOGLE_REDIRECT_URI",
     "LOOPIA_API_PASSWORD",
     "LOOPIA_API_USER",
+    "LOOPIA_SE_RESELLER_TARIFF",
+    "DOMAIN_CONNECT_PRIVATE_KEY",
+    "DOMAIN_CONNECT_TRUSTED_ORIGINS",
     "NEXT_PUBLIC_GOOGLE_ADS_ACCOUNT_CREATED_LABEL",
     "NEXT_PUBLIC_GOOGLE_ADS_BUILDER_START_LABEL",
     "NEXT_PUBLIC_GOOGLE_ADS_ENABLED",
@@ -29,15 +31,12 @@
     "NEXT_PUBLIC_OPENAI_ADS_PIXEL_ID",
     "NEXT_PUBLIC_REGISTRY_BASE_URL",
     "NEXT_PUBLIC_REGISTRY_STYLE",
-    "NEXT_PUBLIC_SAJTMASKIN_ADD_PANEL",
     "NEXT_PUBLIC_SAJTMASKIN_INSPECT_BRIDGE",
     "NEXT_PUBLIC_SAJTMASKIN_MESSAGE_SCROLLER",
     "NEXT_PUBLIC_SAJTMASKIN_PREVIEW_ORIGIN_DOMAIN",
     "NEXT_PUBLIC_SAJTMASKIN_QUICK_EDIT",
-    "NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE",
     "NEXT_PUBLIC_SAJTMASKIN_TIER2_PREVIEW_HOST_SUFFIXES",
     "OAUTH_ALLOWED_ORIGINS",
-    "PEXELS_API_KEY",
     "POSTGRES_URL_NON_POOLING",
     "REGISTRY_AUTH_TOKEN",
     "SAJTMASKIN_AUTO_REPAIR_BUILD_ERROR",
@@ -56,6 +55,7 @@
     "SAJTMASKIN_RATE_LIMIT_ALLOW_MEMORY_IN_PROD",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_MS",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS",
+    "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
     "SAJTMASKIN_METRICS_TOKEN",
     "SAJTMASKIN_PREVIEW_HMR_PROXY",
     "SAJTMASKIN_PREVIEW_HOST_API_KEY",
@@ -66,7 +66,6 @@
     "SAJTMASKIN_SANITY_ALLOW_UNRESOLVED_IMPORT_WARNINGS",
     "SAJTMASKIN_SCAFFOLD_EMBED_VS_KEYWORD_BIAS",
     "SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH",
-    "SAJTMASKIN_SHADCN_RESOLVER_SEARCH",
     "SAJTMASKIN_STRICT_GENERATED_ARTIFACTS",
     "SHADCNBLOCKS_API_KEY",
     "SUPERADMIN_EMAIL",
@@ -96,14 +95,15 @@
     "SAJTMASKIN_VISUAL_QA",
     "SAJTMASKIN_LIVE_REVIEW",
     "SAJTMASKIN_LIVE_REVIEW_AUTO_GRANT",
+    "SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS",
     "AI_BRIEF_MAX_TOKENS",
     "SAJTMASKIN_MAX_PROMPT_LENGTH",
     "SAJTMASKIN_WARN_PROMPT_LENGTH",
-    "ENABLE_PEXELS",
-    "LEGACY_EMAIL_AUTO_VERIFY_BEFORE",
     "EMAIL_FROM"
   ],
   "extraKnownKeys": [
+    "ALINA_BRIDGE_TOKEN",
+    "ALINA_STUDIO_URL",
     "ADMIN_CREDENTIALS",
     "ADMIN_EMAILS",
     "ADMIN_HANDOFF_SECRET",
@@ -122,13 +122,10 @@
     "CSP_ENFORCE",
     "DB_SSL_CA_CERT",
     "DB_SSL_REJECT_UNAUTHORIZED",
-    "DESIGN_SYSTEM_ID",
     "DID_API_KEY",
-    "DID_CONVERSATION_WEBHOOK_SECRET",
     "ELASTICSEARCH_API_KEY",
     "ELASTICSEARCH_NODE_URL",
     "EMAIL_FROM",
-    "ENABLE_PEXELS",
     "GENERATIONSLOGG",
     "GITHUB_APP_ID",
     "GITHUB_APP_INSTALLATION_ID",
@@ -139,14 +136,12 @@
     "GITHUB_CLIENT_SECRET_DEV",
     "GITHUB_SITES_ORG",
     "GITHUB_TOKEN",
-    "GITHUB_WORKFLOW_TOKEN",
     "GOOGLE_API_KEY",
     "GOOGLE_CLIENT_ID",
     "GOOGLE_CLIENT_ID_DEV",
     "GOOGLE_CLIENT_SECRET",
     "GOOGLE_CLIENT_SECRET_DEV",
     "IMPLEMENT_UNDERSCORE_CLAW",
-    "INBOUND_WEBHOOK_SHARED_SECRET",
     "KOSTNADSFRI_API_KEY",
     "KOSTNADSFRI_LOOKUP_SECRET",
     "KOSTNADSFRI_LOOKUP_URL",
@@ -154,20 +149,17 @@
     "KV_REST_API_TOKEN",
     "KV_REST_API_URL",
     "KV_URL",
-    "LOG_PROMPTS",
     "LOOPIA_API_PASSWORD",
     "LOOPIA_API_USER",
+    "LOOPIA_SE_RESELLER_TARIFF",
+    "DOMAIN_CONNECT_PRIVATE_KEY",
+    "DOMAIN_CONNECT_TRUSTED_ORIGINS",
     "MAX_GEN_LOGS",
     "MEILISEARCH_API_KEY",
     "MEILISEARCH_HOST",
     "MONGODB_URI",
-    "NEXT_PUBLIC_ADMIN_EMAIL",
-    "NEXT_PUBLIC_ADMIN_EMAILS",
     "NEXT_PUBLIC_ALGOLIA_APPLICATION_ID",
     "NEXT_PUBLIC_ALGOLIA_SEARCH_API_KEY",
-    "NEXT_PUBLIC_AVATAR_AGENT_ID",
-    "NEXT_PUBLIC_AVATAR_CLIENT_KEY",
-    "NEXT_PUBLIC_AVATAR_ENABLED",
     "NEXT_PUBLIC_ELASTICSEARCH_NODE_URL",
     "NEXT_PUBLIC_ELASTICSEARCH_SEARCH_API_KEY",
     "NEXT_PUBLIC_GOOGLE_ADS_ACCOUNT_CREATED_LABEL",
@@ -182,12 +174,10 @@
     "NEXT_PUBLIC_OPENAI_ADS_PIXEL_ID",
     "NEXT_PUBLIC_REGISTRY_BASE_URL",
     "NEXT_PUBLIC_REGISTRY_STYLE",
-    "NEXT_PUBLIC_SAJTMASKIN_ADD_PANEL",
     "NEXT_PUBLIC_SAJTMASKIN_INSPECT_BRIDGE",
     "NEXT_PUBLIC_SAJTMASKIN_MESSAGE_SCROLLER",
     "NEXT_PUBLIC_SAJTMASKIN_PREVIEW_ORIGIN_DOMAIN",
     "NEXT_PUBLIC_SAJTMASKIN_QUICK_EDIT",
-    "NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE",
     "NEXT_PUBLIC_SAJTMASKIN_TIER2_PREVIEW_HOST_SUFFIXES",
     "NEXT_PUBLIC_SANITY_DATASET",
     "NEXT_PUBLIC_SANITY_PROJECT_ID",
@@ -207,7 +197,6 @@
     "OPENCLAW_GATEWAY_TOKEN",
     "OPENCLAW_GATEWAY_URL",
     "OPENCLAW_MODEL_ROUTING_ENABLED",
-    "PEXELS_API_KEY",
     "PIPELINE_TEST_ACCOUNT_EMAIL",
     "PIPELINE_TEST_ACCOUNT_PASSWORD",
     "POSTGRES_CONNECT_TIMEOUT_MS",
@@ -245,6 +234,7 @@
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_MS",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS",
     "SAJTMASKIN_LIVE_SITE_DOMAIN",
+    "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
     "SAJTMASKIN_MODEL_ANTHROPIC",
     "SAJTMASKIN_MODEL_CODEX",
     "SAJTMASKIN_MODEL_PREMIUM",
@@ -257,8 +247,6 @@
     "SAJTMASKIN_METRICS_TOKEN",
     "SAJTMASKIN_PHASE_FORCE_AUDIT_CHARS",
     "SAJTMASKIN_PHASE_FORCE_CHARS",
-    "SAJTMASKIN_PLAN_MODE_MAX_PLAN_CHARS",
-    "SAJTMASKIN_PLAN_MODE_PHASE_THRESHOLD_CHARS",
     "SAJTMASKIN_PREVIEW_HMR_PROXY",
     "SAJTMASKIN_PREVIEW_HOST_API_KEY",
     "SAJTMASKIN_PREVIEW_HOST_BASE_URL",
@@ -270,7 +258,6 @@
     "SAJTMASKIN_SANITY_ALLOW_UNRESOLVED_IMPORT_WARNINGS",
     "SAJTMASKIN_SCAFFOLD_EMBED_VS_KEYWORD_BIAS",
     "SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH",
-    "SAJTMASKIN_SHADCN_RESOLVER_SEARCH",
     "SAJTMASKIN_SHIM_PREVIEW_DISABLED",
     "SAJTMASKIN_SOFT_TARGET_APP_CHARS",
     "SAJTMASKIN_SOFT_TARGET_AUDIT_CHARS",
@@ -314,6 +301,12 @@
     "VERCEL_WEBHOOK_SECRET"
   ],
   "rules": [
+    {
+      "key": "QUICK_KOSTNADSFRI",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Value 1 accepts explicitly requested quick campaign invitations. Existing and unsupported invitations use the regular flow."
+    },
     {
       "key": "NODE_ENV",
       "classification": "vercel_managed",
@@ -381,16 +374,16 @@
       "notes": "Required for the default own-engine path."
     },
     {
+      "key": "RUNWAY_API_KEY",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["development", "preview", "production"],
+      "notes": "Server-only Runway credential for paid five-second image-to-video orders. Video creation also needs BLOB_READ_WRITE_TOKEN to persist the output."
+    },
+    {
       "key": "OPENAI_WEBHOOK",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "Standard Webhooks signing secret (whsec_…) for inbound OpenAI platform webhooks on POST /api/webhooks/openai. Verified events are stored in openai_webhook_events. OpenAI only fires these for background/batch/fine-tuning jobs — not for the pipeline's synchronous calls."
-    },
-    {
-      "key": "AUDIT_WEB_SEARCH",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Optional flag for OpenAI-backed audit web search."
     },
     {
       "key": "FIGMA_ACCESS_TOKEN",
@@ -480,7 +473,7 @@
       "key": "SAJTMASKIN_DOMAIN_PURCHASE",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview"],
-      "notes": "Opt-in, default off. DO NOT ENABLE YET — the final hop is an unfinished skeleton (owner decision 2026-08-01): buyDomain posts to the retired /v5/domains/buy, and the current POST /v1/registrar/domains/{domain}/buy also requires a contactInformation object (registrant name, address, country) the app never collects, so a paid purchase would fail at the registrar. Search, pricing, Stripe Checkout, the order table and the compensation path ARE finished. When enabled, POST /api/domains/purchase may create a Stripe Checkout session and a paid order may place a REAL order at the registrar on the owner's account. Off = search still works and prices are still shown, but every offer reports purchaseBlockedReason 'purchase_disabled' and the purchase route answers 503. Deliberately separate from VERCEL_TOKEN: a token that exists so deploys work must not by itself authorise spending money at the registrar. Note that development/preview here is a RECOMMENDATION only — the code checks the flag and a Stripe key, never NODE_ENV, so setting it in production would take effect. Source: src/lib/config.ts (FEATURES.useDomainPurchase), src/lib/domains/registrar/vercel-registrar.ts."
+      "notes": "Default off. Enables a one-year Swedish .se registration via a contracted Loopia reseller with an unexpired tariff, encrypted holder details, a live Stripe account and a signed webhook. DNS writes have their own gate. Apply the database migration and verify the pilot before opening purchases. See docs/runbooks/domanpilot.md."
     },
     {
       "key": "SAJTMASKIN_DISABLE_QUALITY_GATE",
@@ -493,12 +486,6 @@
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "DEFAULT ON (kill switch: set to 'false'). Enables server-side F2 Product Postcheck via Playwright for trusted preview URLs only (localhost / configured preview-host / vm-fly-jakem.fly.dev), using the prod-capable Chromium launch path. Produces product_postcheck.* warnings in existing version diagnostics including advisory browser-runtime (console/hydration/network) and a bounded desktop crawl; does not block F2 rendering. Blocking product findings (mobile_menu_failed, >=2 broken_anchor, runtime_crash) can keep the F3 trigger disabled until the visible preview works. Source: src/lib/config.ts (FEATURES.f2ProductPostcheck), src/lib/gen/verify/product-postcheck.ts."
-    },
-    {
-      "key": "SAJTMASKIN_SHADCN_RESOLVER_SEARCH",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Opt-out, DEFAULT ON (OFF under NODE_ENV=test). Fas 4 of plan 2026-07-22-shadcn-registry-beskriv-komposition.md: resolveShadcnUiRecipes derives its official-registry UI Recipe candidates from a deterministic search over the registry INDEX (capability signals + prompt keywords -> fuzzy match over name/title/description/categories) plus components.json community registries, instead of the former hardcoded candidate lists. Set to '0'/'false' to restore the legacy hardcoded candidates exactly. Index fetch failure/timeout automatically degrades to the legacy candidates (network errors never empty the candidate set). No LLM calls in the resolver; no new secret. Read via isShadcnResolverSearchEnabled (src/lib/gen/data/shadcn-recipe-search.ts)."
     },
     {
       "key": "SAJTMASKIN_REFUSE_DOSSIER_STUBS",
@@ -729,36 +716,6 @@
       "notes": "Optional. Domain of per-chat preview origins (p-<20 hex>.<domain>, SM-080/M03). Code default vm.sajtmaskin.com, so leave unset unless moving to another domain. Must equal the preview host's PREVIEW_HOST_PREVIEW_DOMAIN. Used for tier-2 URL classification (client, inlined at build), CSP frame-src/connect-src, capture allowlist and product postcheck. Read via getPreviewOriginDomain (src/lib/gen/preview/preview-origin.ts)."
     },
     {
-      "key": "NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Opt-in, code default OFF. Vercel is set to 1 in development, preview and production (CLI-verified 2026-08-18). Enables the Fas 1 \"Beskriv\" discovery route POST /api/shadcn/describe (plan 2026-07-22-shadcn-registry-beskriv-komposition.md). The route translates a free-text description into registry search queries, searches the official + community registries over HTTP and ranks real matches; it writes NOTHING to the user site. Flag off = the route returns 404 and no new code path runs (zero behavior change). Reuses existing OPENAI_API_KEY / ANTHROPIC_API_KEY via src/lib/models/*; no new secret. NEXT_PUBLIC_ prefix is required so the builder client can gate the UI, and it inlines at build so a new deploy is needed to flip it. Read via isShadcnDescribeEnabled (src/lib/shadcn/describe-feature.ts)."
-    },
-    {
-      "key": "NEXT_PUBLIC_SAJTMASKIN_ADD_PANEL",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Opt-in, code default OFF. Vercel is set to 1 in development, preview and production (CLI-verified 2026-08-18, readable/non-sensitive). Enables the tabbed Add panel (Block / Bläddra / Beskriv). Block = eight curated @shadcnblocks shortcuts; Bläddra = official shadcn/ui + Marknadsblock index; Beskriv also needs NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE. Insert goes through own-engine (shadcn-insert.ts), never raw file patch. Flag off = standalone Composer palette with local snippets. Read via isAddPanelEnabled (src/lib/builder/add-panel-feature.ts)."
-    },
-    {
-      "key": "NEXT_PUBLIC_AVATAR_AGENT_ID",
-      "classification": "environment_specific",
-      "recommendedVercelTargets": ["production", "preview"],
-      "notes": "Public D-ID agent ID for the isolated /avatar test route."
-    },
-    {
-      "key": "NEXT_PUBLIC_AVATAR_CLIENT_KEY",
-      "classification": "environment_specific",
-      "recommendedVercelTargets": ["production", "preview"],
-      "notes": "Public D-ID client key for the isolated /avatar test route."
-    },
-    {
-      "key": "NEXT_PUBLIC_AVATAR_ENABLED",
-      "classification": "environment_specific",
-      "recommendedVercelTargets": ["production", "preview"],
-      "notes": "Build-time enable-flag for the D-ID avatar. The avatar is active only when this equals \"1\" AND both NEXT_PUBLIC_AVATAR_AGENT_ID and NEXT_PUBLIC_AVATAR_CLIENT_KEY are present. Default (unset or != \"1\") = avatar off (text chat), even with the keys set."
-    },
-    {
       "key": "GOOGLE_REDIRECT_URI",
       "classification": "optional_runtime",
       "recommendedVercelTargets": [],
@@ -805,12 +762,6 @@
       "classification": "local_only",
       "recommendedVercelTargets": [],
       "notes": "Local GitHub API token for tooling (gh/scripts). Not used by any deployed runtime path."
-    },
-    {
-      "key": "GITHUB_WORKFLOW_TOKEN",
-      "classification": "local_only",
-      "recommendedVercelTargets": [],
-      "notes": "Local GitHub workflow-dispatch token for tooling. Not used by any deployed runtime path."
     },
     {
       "key": "DATA_DIR",
@@ -864,13 +815,7 @@
       "key": "DID_API_KEY",
       "classification": "local_only",
       "recommendedVercelTargets": [],
-      "notes": "D-ID server-API-nyckel (API_USER:API_PASSWORD) för credits-saldot i last-generated-usersite.py. Appens avatar använder de publika NEXT_PUBLIC_AVATAR_*-client-nycklarna, så den här hör bara lokalt."
-    },
-    {
-      "key": "DID_CONVERSATION_WEBHOOK_SECRET",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Separat server-only Bearer-hemlighet för POST /api/did/conversation. Samma värde konfigureras hos D-ID:s anropande serververktyg/webhook. Saknas den svarar endast denna route 503 före mejl; ingen fallback till DID_API_KEY. Kräver samordnad konfiguration före leverans."
+      "notes": "D-ID server-API-nyckel (API_USER:API_PASSWORD) för credits-saldot i last-generated-usersite.py. Appen har ingen D-ID-avatar längre (ersatt av Alina 2026-12-03); nyckeln läser bara saldot och hör bara lokalt."
     },
     {
       "key": "PIPELINE_TEST_ACCOUNT_EMAIL",
@@ -895,6 +840,18 @@
       "classification": "local_only",
       "recommendedVercelTargets": [],
       "notes": "Local test password."
+    },
+    {
+      "key": "ALINA_STUDIO_URL",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "HTTPS origin of Alina's talserver (RunPod CPU pod, infra/alina/README.md). Together with ALINA_BRIDGE_TOKEN this is the only switch for Alina's face and voice: /api/alina/config answers enabled only when both are valid, and the builder and chat panel stay plain text otherwise. The web app still requires an admin session for hosted speech (alina-local.ts forwardAlina, the private /video/alina/presenter-v2 gate in proxy.ts and labVoice in /api/openclaw/chat). Replaces the removed D-ID NEXT_PUBLIC_AVATAR_* keys (2026-12-03)."
+    },
+    {
+      "key": "ALINA_BRIDGE_TOKEN",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Server-only shared secret for the Alina worker. Set the same secret on the worker and on the corresponding site deployment."
     },
     {
       "key": "OPENCLAW_GATEWAY_URL",
@@ -1041,16 +998,28 @@
       "notes": "Database TLS strictness."
     },
     {
-      "key": "LOG_PROMPTS",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Prompt logging toggle."
-    },
-    {
       "key": "CSP_ENFORCE",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "CSP enforce-mode toggle."
+    },
+    {
+      "key": "LOOPIA_SE_RESELLER_TARIFF",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Time-limited agreed Loopia reseller tariff, in integer SEK öre. See docs/runbooks/domanpilot.md."
+    },
+    {
+      "key": "DOMAIN_CONNECT_PRIVATE_KEY",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Server-only RSA private key for signed DNS provider consent links. Configure only after publishing the matching public key and template."
+    },
+    {
+      "key": "DOMAIN_CONNECT_TRUSTED_ORIGINS",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Comma-separated exact HTTPS origins approved for Domain Connect discovery, API and consent pages."
     },
     {
       "key": "LOOPIA_API_USER",
@@ -1089,6 +1058,12 @@
       "notes": "Optional deployment-wide replacement for the persisted per-chat live_review grant. Code default off. It never bypasses SAJTMASKIN_LIVE_REVIEW or OC_EDIT, and the critic remains advisory."
     },
     {
+      "key": "SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Optional exact comma-separated chat IDs for the paired live-review pilot in Vercel Preview. Each chat needs a persisted live_review grant in addition to the feature and edit switches. Ordinary live review keeps its existing policy."
+    },
+    {
       "key": "SAJTMASKIN_MAX_AI_BRIEF_PROMPT_CHARS",
       "classification": "environment_specific",
       "recommendedVercelTargets": ["production"],
@@ -1114,18 +1089,6 @@
     },
     {
       "key": "SAJTMASKIN_PHASE_FORCE_CHARS",
-      "classification": "environment_specific",
-      "recommendedVercelTargets": ["production"],
-      "notes": "Production-only prompt budget tuning."
-    },
-    {
-      "key": "SAJTMASKIN_PLAN_MODE_MAX_PLAN_CHARS",
-      "classification": "environment_specific",
-      "recommendedVercelTargets": ["production"],
-      "notes": "Production-only prompt budget tuning."
-    },
-    {
-      "key": "SAJTMASKIN_PLAN_MODE_PHASE_THRESHOLD_CHARS",
       "classification": "environment_specific",
       "recommendedVercelTargets": ["production"],
       "notes": "Production-only prompt budget tuning."
@@ -1197,6 +1160,30 @@
       "notes": "Deterministic capability-driven dossier pipeline. Code-default is on (see src/lib/config.ts). Explicitly set to true on all three Vercel targets per docs/ENV.md (deploy-status 2026-04-23). Set to 'false'/'0' to disable. No tuning knobs."
     },
     {
+      "key": "SAJTMASKIN_STRICT_SYSTEM_PROMPT_ASSERT",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": [],
+      "notes": "Set to exactly '1' to make the system-prompt assert (src/lib/gen/system-prompt-assert.ts) throw on a blocker instead of only logging. Default off; leave unset in production."
+    },
+    {
+      "key": "SAJTMASKIN_DEPLOY_DISABLE_AUTO_FIX",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": [],
+      "notes": "Set to exactly '1' to skip the pre-deploy auto-fix pass (same as `skipAutoFix` in the deploy body). Default off. Replaces the former unprefixed DEPLOY_DISABLE_AUTO_FIX. Source: src/app/api/v0/deployments/_route/pre-deploy-fix.ts."
+    },
+    {
+      "key": "SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["development", "preview", "production"],
+      "notes": "Set to 0/false/off/disabled to skip keyword-based scaffold selection (matchScaffold returns the intent baseline only). Default on. Source: src/lib/gen/scaffolds/matcher.ts."
+    },
+    {
+      "key": "SAJTMASKIN_SCAFFOLD_EMBED_VS_KEYWORD_BIAS",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["development", "preview", "production"],
+      "notes": "Float in (0, 2] weighting the embedding score against the keyword score in scaffold matching. Code default 0.65; invalid values fall back to the default. Source: src/lib/gen/scaffolds/matcher.ts."
+    },
+    {
       "key": "SAJTMASKIN_DISABLE_SERVER_AUTO_BRIEF",
       "classification": "environment_specific",
       "recommendedVercelTargets": ["development", "preview", "production"],
@@ -1231,6 +1218,12 @@
       "classification": "environment_specific",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "Timeout for the reduced-budget LLM-fixer retry attempt in milliseconds. Default 120000 so retries get enough wall time after an abort."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.followUpIntent. Set small-llm only on the intended Preview deployment for a trial. Values: keyword | small-llm. Successful match_classifier responses store llmIntent and keywordIntent in llm_usage.meta, even without token counts. Failures use the keyword classifier and record ok=false with keywordIntent. Unset, empty or unrecognised = manifest value."
     },
     {
       "key": "ADMIN_CREDENTIALS",
@@ -1335,28 +1328,10 @@
       "notes": "Recipient address for generated-site F3 contact forms. Usually non-secret; encrypted Vercel storage is sufficient and sensitive-only is unnecessary."
     },
     {
-      "key": "ENABLE_PEXELS",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Feature flag: Pexels image sourcing in placeholder materialization."
-    },
-    {
       "key": "USE_RESPONSES_API",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "Feature flag: OpenAI Responses API path."
-    },
-    {
-      "key": "DESIGN_SYSTEM_ID",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "v0 design system id."
-    },
-    {
-      "key": "LEGACY_EMAIL_AUTO_VERIFY_BEFORE",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Cutoff timestamp for legacy email auto-verify behavior."
     },
     {
       "key": "GITHUB_CLIENT_SECRET_DEV",

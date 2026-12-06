@@ -1,0 +1,8 @@
+diff --git a/dist/diagnostic-IOLFOMuf.mjs b/dist/diagnostic-IOLFOMuf.mjs
+--- a/dist/diagnostic-IOLFOMuf.mjs
++++ b/dist/diagnostic-IOLFOMuf.mjs
+@@ -277 +277,3 @@ function emitDiagnosticMemorySample(options) {
+-	if (pressure?.level === "critical") channel("openclaw.memory.critical").publish(void 0);
++	// On Render, ask existing resource owners to release idle workers at the RSS warning watermark.
++	const renderRssWarning = process.env.RENDER === "true" && isPositiveMemoryLimit(rssLimitBytes) && memory.rssBytes >= Math.floor(rssLimitBytes * WARNING_RATIO);
++	if (pressure?.level === "critical" || renderRssWarning) channel("openclaw.memory.critical").publish(void 0);

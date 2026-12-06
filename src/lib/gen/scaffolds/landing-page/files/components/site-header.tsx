@@ -2,7 +2,6 @@
 
 import { Button } from "@/components/ui/button";
 import { Menu } from "lucide-react";
-import { useState } from "react";
 
 const navItems = [
   { label: "[Sektion 1]", href: "#erbjudande" },
@@ -11,8 +10,6 @@ const navItems = [
 ];
 
 export function SiteHeader() {
-  const [open, setOpen] = useState(false);
-
   return (
     <header className="sticky top-0 z-50 border-b bg-background/85 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
@@ -29,28 +26,20 @@ export function SiteHeader() {
           <Button size="sm" className="rounded-full">[CTA]</Button>
         </nav>
 
-        <button
-          type="button"
-          aria-label="Öppna meny"
-          className="inline-flex h-10 w-10 items-center justify-center rounded-full border md:hidden"
-          onClick={() => setOpen((value) => !value)}
-        >
-          <Menu className="h-4 w-4" />
-        </button>
-      </div>
-
-      {open && (
-        <div className="border-t bg-background px-6 py-4 md:hidden">
-          <div className="flex flex-col gap-3">
+        <details className="md:hidden">
+          <summary aria-label="Meny" className="inline-flex h-10 w-10 cursor-pointer list-none items-center justify-center rounded-full border [&::-webkit-details-marker]:hidden">
+            <Menu aria-hidden="true" className="h-4 w-4" />
+          </summary>
+          <nav aria-label="Mobilmeny" className="absolute inset-x-0 top-full flex flex-col gap-3 border-y bg-background px-6 py-4">
             {navItems.map((item) => (
-              <a key={item.href} href={item.href} className="text-sm text-muted-foreground" onClick={() => setOpen(false)}>
+              <a key={item.href} href={item.href} className="text-sm text-muted-foreground" onClick={(event) => event.currentTarget.closest("details")?.removeAttribute("open")}>
                 {item.label}
               </a>
             ))}
             <Button className="mt-2 rounded-full">[CTA]</Button>
-          </div>
-        </div>
-      )}
+          </nav>
+        </details>
+      </div>
     </header>
   );
 }

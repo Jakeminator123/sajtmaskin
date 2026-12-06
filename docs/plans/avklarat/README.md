@@ -9,6 +9,29 @@ Egna detaljfiler behålls **bara** om kod/contract eller `*.stability.test.ts`
 
 ## Levererade initiativ
 
+### Granskade mallutdrag
+
+Fem mallutdrag integrerades på Preview den 1 december 2026. A/B-provet visade vilka utdrag som nådde slutprompten för två fasta briefar. Provets omfattning var promptbygget. [Underlag och tabell](https://github.com/Jakeminator123/sajtmaskin/blob/e31b625a94ed0506e5e679c0f888a9cc5ae7edb4/docs/plans/active/2026-11-30-granska-fler-addenda.md#lokalt-ab-prov)
+
+**Byggkvalitet och kundorder (2026-12-02).** A–K är mergade till Preview.
+Pilotmätningarna är genomförda. På [fryst G](https://github.com/Jakeminator123/sajtmaskin/commit/dae96a245c341867d4d60aeee364e0ede13a8f69)
+gav restaurangens publicerade chatt typografiråd men kunde inte verifiera menyregistret.
+Det fanns noll val att acceptera och versionsantalet låg kvar på sju.
+Direkt och Auto använde samma ordinarie byggström och skapade en version var
+med sex bevarade priser. Blindbedömningen av öppning och meny gav Direkt
+83/100 och Auto 76/100. Gnaltens 13 byggen hade fungerande piano och WebGL2.
+Alla 52 besökarvyer gav HTTP 200 och de nio blindjämförelserna gav blandade
+utfall för alla tre faktorer.
+Efter [C/I-uppföljningen #1890](https://github.com/Jakeminator123/sajtmaskin/pull/1890)
+ersatte Kajateljéns omprov startsidans formulär med de beställda kontaktlänkarna
+och bevarade den skyddade undersidan. Från ordern tog det 27,2 s till sparad
+version och 53,4 s till godkännande. Pilotens redovisade delsumma var cirka
+8,99 USD av budgeterade 60 USD. Vissa anrop saknar prisuppgift.
+Bredare mandat för Sajtagenten bör avvakta. Produktionssättning kräver
+ett separat beslut. [Återstående prov och beslut](../active/2026-12-02-sajtagent-och-byggmotor/00-master-plan.md#återstående-prov-från-de-senaste-planerna).
+
+**Testgranskning av 228 filer (2026-11-30).** Städningen i #1859 och #1860 är levererad. De fem ersättningsvillkoren för PostgreSQL och webbläsarnavigering följs i [körplanens återstående prov](../active/2026-12-02-sajtagent-och-byggmotor/00-master-plan.md#återstående-prov-från-de-senaste-planerna). Originalets HTML, CSV och läsanvisning finns på [rapporternas införanderevision](https://github.com/Jakeminator123/sajtmaskin/tree/1d5c4137e7b2c6b94369557356832623c8dbba7f/docs/plans/avklarat/2026-11-30-testgranskning-228-filer).
+
 **LLM-kedja och legacy (2026-10-18):** grundimplementation mergad i #1593,
 `e756410522a186d4656ee6a379a62cfd0ffb70d5`: typat byggunderlag, gemensam
 kandidat/eval, säkra legacyborttagningar och en serverkedja ersatte

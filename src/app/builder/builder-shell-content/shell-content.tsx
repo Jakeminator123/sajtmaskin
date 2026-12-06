@@ -12,6 +12,7 @@ import {
   F3RequirementsSurface,
   F3StatusSurface,
 } from "@/components/builder/readiness/F3RequirementsSurface";
+import { useComposerMode } from "@/lib/builder/use-composer-mode";
 import { SajtagentProvider } from "@/components/builder/chat/sajtagent/SajtagentProvider";
 import { RequireAuthModal } from "@/components/auth/require-auth-modal";
 import { registerBuilderBridge } from "@/lib/openclaw/builder-bridge";
@@ -46,7 +47,7 @@ import { BuilderShellDialogs } from "./shell-dialogs";
 import { useShellDeployDomain } from "./use-deploy-domain";
 import { useShellDevContextEffects } from "./use-dev-context-effects";
 import { useShellF3TipsChrome } from "./use-f3-tips-chrome";
-import { useShellPreviewLayout } from "./use-preview-layout";
+import { useMobilePreviewInspection, useShellPreviewLayout } from "./use-preview-layout";
 import { useShellRegistryInsert } from "./use-registry-insert";
 import { useShellVersionFollowup } from "./use-version-followup";
 
@@ -82,6 +83,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
   // och versionshistoriken öppnas som ett ark från Mer (rigg V-10, § 9).
   const isDesktopShell = useMediaQuery(LG_UP_MEDIA_QUERY, true);
   const [isVersionSheetOpen, setIsVersionSheetOpen] = useState(false);
+  const { composerMode, handleComposerModeChange } = useComposerMode(vm.chatId);
 
   const {
     isBusy,
@@ -95,7 +97,6 @@ export function BuilderShellContent(vm: BuilderViewModel) {
     preferredVersionStatus,
     followUpBaseInfo,
     sendMessage,
-    handleComposerAiFallback,
   } = useShellVersionFollowup(vm);
 
   const {
@@ -153,6 +154,18 @@ export function BuilderShellContent(vm: BuilderViewModel) {
     isInteractionLocked,
   });
 
+  const { previewTabRef, toggleInspectFromChat, returnToMobileChat } = useMobilePreviewInspection({
+    isDesktop: isDesktopShell,
+    hasPreview: Boolean(vm.currentPreviewUrl),
+    surface: previewSurface,
+    setMobileTab,
+  });
+  const setPreviewViewMode = previewSurface.setViewMode;
+  const showSitemapPreview = useCallback(() => {
+    setPreviewViewMode("preview");
+    if (!isDesktopShell) setMobileTab("preview");
+  }, [setPreviewViewMode, isDesktopShell, setMobileTab]);
+
   // Builder-brygga (plan 2026-10-22 «En chatt», E4): Sajtagentens byggkommandon
   // går genom samma INLINDADE `sendMessage` som Skicka-knappen — den binder
   // armerad continuation — i stället för att fylla komposern via DOM:en.
@@ -173,12 +186,21 @@ export function BuilderShellContent(vm: BuilderViewModel) {
     [bridgeChatId, bridgeVersionId, bridgeCancel, isInteractionLocked, sendMessage],
   );
 
-  // Byggkuben (valfri, lg+): chattpanelens innehåll som sex sidor i en
-  // flyttbar panel över förhandsvisningen. Under lg och utan chatt gäller den
-  // vanliga panelen: kuben har ingen mobil form, och välkomstläget har bara
-  // inmatningen att visa.
+  const previewStatus = useMemo(() => ({
+    chatId: vm.chatId,
+    versionId: vm.activeVersionId,
+    previewVisible: vm.previewLifecycle === "live",
+    canonical: activeVersionStatusIdentity ? {
+      ...activeVersionStatusIdentity, status: activeVersionStatus, isLatest: activeVersionIsLatest,
+    } : null,
+  }), [vm.chatId, vm.activeVersionId, vm.previewLifecycle, activeVersionStatusIdentity, activeVersionStatus, activeVersionIsLatest]);
+  // Byggkubens sex vyer följer användarens val på alla skärmar. På mobil
+  // använder de hela chattytan med flikar, bredvid fliken Förhandsvisning.
+  // Välkomstläget använder den vanliga inmatningen tills en chatt finns.
   const cubeEnabled = useBuilderCubeEnabled();
-  const cubeActive = cubeEnabled && isDesktopShell && Boolean(vm.chatId);
+  const cubeActive = cubeEnabled && Boolean(vm.chatId);
+  const openCubeBuildLog = useRef<((messageId: string) => void) | null>(null);
+  const showMessageBuildLog = useCallback((messageId: string) => openCubeBuildLog.current?.(messageId), []);
   // Fokus följer bytet. Knappen som öppnade kuben blir osynlig och knappen
   // som stängde den avmonteras; utan det här hamnar fokus på <body> och den
   // som använder tangentbordet tappar sin plats. Bara när användaren själv
@@ -188,10 +210,12 @@ export function BuilderShellContent(vm: BuilderViewModel) {
     focusAfterCubeSwitchRef.current = true;
     setBuilderCubeEnabled(true);
   }, []);
+  const expandChatOutput = chatOutputCollapse.expand;
   const closeCube = useCallback(() => {
     focusAfterCubeSwitchRef.current = true;
+    expandChatOutput();
     setBuilderCubeEnabled(false);
-  }, []);
+  }, [expandChatOutput]);
   useEffect(() => {
     if (!focusAfterCubeSwitchRef.current) return;
     focusAfterCubeSwitchRef.current = false;
@@ -225,7 +249,6 @@ export function BuilderShellContent(vm: BuilderViewModel) {
     s.messages.reduce((count, message) => count + (message.hydrated ? 0 : 1), 0),
   );
   const prevAgentMessageCountRef = useRef(agentMessageCount);
-  const expandChatOutput = chatOutputCollapse.expand;
   useEffect(() => {
     const grew = agentMessageCount > prevAgentMessageCountRef.current;
     prevAgentMessageCountRef.current = agentMessageCount;
@@ -269,6 +292,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
       onF3Ready={handleF3Ready}
       onF3ReleaseSettled={vm.handleDeterministicF3Settled}
       f3RequiresRealBuildKeys={vm.deployReadiness?.info?.hasRealBuildIntegrations ?? null}
+      f3Readiness={vm.deployReadiness?.info ?? null}
       onDossierCountsChange={handleDossierCountsChange}
       activeVersionMeta={activeVersionSummary}
     />
@@ -287,6 +311,20 @@ export function BuilderShellContent(vm: BuilderViewModel) {
 
   return (
     <BuilderLayout chatId={vm.chatId} versionId={vm.activeVersionId}>
+      <SajtagentProvider
+        chatId={vm.chatId}
+        lastBuilderMessageId={vm.messages.at(-1)?.id ?? null}
+        builderMessageCount={vm.messages.length}
+        activeVersionId={vm.activeVersionId}
+        activeVersionStatus={activeVersionStatus ?? null}
+        activeVersionRepairObservation={activeVersionStatusIdentity?.chatId === vm.chatId &&
+          activeVersionStatusIdentity?.versionId === vm.activeVersionId
+          ? activeVersionBusStatus ?? undefined
+          : undefined}
+        activeVersionIsLatest={activeVersionIsLatest}
+        isAnyStreaming={vm.isAnyStreaming}
+        digestEnabled={vm.tipsEnabled}
+      >
       <BuilderHeader
         scaffoldMode={vm.scaffoldMode}
         scaffoldId={vm.scaffoldId}
@@ -325,7 +363,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
         onDomainSearch={() => {
           // A publication exists if there is a live deployment or a known
           // hosting project — from the current session OR hydrated on reload.
-          if (hasPublication) {
+          if (hasPublication || vm.chatId) {
             vm.setDomainManagerOpen(true);
           } else {
             vm.setDomainSearchOpen(true);
@@ -372,7 +410,8 @@ export function BuilderShellContent(vm: BuilderViewModel) {
           role="tab"
           aria-selected={mobileTab === "chat"}
           aria-controls="builder-chat-panel"
-          onClick={() => setMobileTab("chat")}
+          onClick={returnToMobileChat}
+          title={previewSurface.inspectMode ? "Avsluta markering och gå tillbaka till chatten" : undefined}
           className={cn(
             "flex flex-1 items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium transition-colors",
             mobileTab === "chat"
@@ -381,12 +420,13 @@ export function BuilderShellContent(vm: BuilderViewModel) {
           )}
         >
           <MessageSquare className="h-4 w-4" />
-          Chatt
+          {cubeActive ? "Byggvyer" : "Chatt"}
         </button>
         <button
           role="tab"
           aria-selected={mobileTab === "preview"}
           aria-controls="builder-preview-panel"
+          ref={previewTabRef}
           onClick={() => setMobileTab("preview")}
           className={cn(
             "flex flex-1 items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium transition-colors",
@@ -414,7 +454,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
           id="builder-chat-panel"
           role="tabpanel"
           className={cn(
-            "border-border bg-background min-h-0 w-full flex-col lg:flex",
+            "border-border bg-background relative min-h-0 w-full flex-col lg:flex",
             // Kuben använder samma överlägg som den nedfällda chatten:
             // panelen täcker ytan utan att fånga klick, kuben fångar sina egna.
             isChatOutputCollapsed || cubeActive
@@ -424,17 +464,6 @@ export function BuilderShellContent(vm: BuilderViewModel) {
             mobileTab === "chat" ? "flex" : "hidden",
           )}
         >
-          {/* Sajtagenten bor i samma chatt som byggmotorn (plan 2026-10-22).
-              Providern äger agentens samtal, continuation och «nästa steg»
-              efter bygget; MessageList och ChatInterface läser den. */}
-          <SajtagentProvider
-            chatId={vm.chatId}
-            activeVersionId={vm.activeVersionId}
-            activeVersionStatus={activeVersionStatus ?? null}
-            activeVersionIsLatest={activeVersionIsLatest}
-            isAnyStreaming={vm.isAnyStreaming}
-            digestEnabled={vm.tipsEnabled}
-          >
           {cubeActive ? (
             <BuilderCubeSurface
               // Nycklad på chatten: en ny chatt börjar på Chatt-sidan, utan
@@ -442,11 +471,16 @@ export function BuilderShellContent(vm: BuilderViewModel) {
               key={vm.chatId}
               vm={vm}
               slots={cubeSlots}
+              openBuildLogRef={openCubeBuildLog}
+              preview={previewStatus}
               locked={isInteractionLocked}
               statusText={chatCollapseStatusText}
               noticesPending={Boolean(visibleF3Requirements)}
               composerTurns={composerTurns}
               composerTurnsKept={composerTurnsKept}
+              embedded={!isDesktopShell}
+              visible={isDesktopShell || mobileTab === "chat"}
+              onShowPreview={showSitemapPreview}
               onExit={closeCube}
             />
           ) : null}
@@ -500,14 +534,11 @@ export function BuilderShellContent(vm: BuilderViewModel) {
           >
             <Relocatable slot={timelineSlot}>
             <MessageList
+              onOpenBuildLog={cubeActive ? showMessageBuildLog : undefined}
               chatId={vm.chatId}
               versionId={vm.activeVersionId}
-              canonicalVersionStatus={activeVersionStatusIdentity ? {
-                ...activeVersionStatusIdentity,
-                status: activeVersionStatus,
-                isLatest: activeVersionIsLatest,
-              } : null}
-              previewVisible={vm.previewLifecycle === "live"}
+              canonicalVersionStatus={previewStatus.canonical}
+              previewVisible={previewStatus.previewVisible}
               messages={vm.messages}
               showStructuredParts={vm.showStructuredChat}
               onQuickReply={async (text, options) => {
@@ -529,11 +560,13 @@ export function BuilderShellContent(vm: BuilderViewModel) {
             builderMessages={vm.messages}
             isStreaming={vm.isAnyStreaming}
             statusText={chatCollapseStatusText}
-            onOpenCube={openCube}
+            onOpenCube={vm.chatId && !cubeActive ? openCube : undefined}
           >
             <Relocatable slot={composerSlot}>
             <ChatInterface
               chatId={vm.chatId}
+              composerMode={composerMode}
+              onComposerModeChange={handleComposerModeChange}
               projectId={vm.mediaProjectId}
               initialPrompt={vm.initialPrompt}
               auditHandoff={vm.auditHandoff}
@@ -561,7 +594,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
                       composerDisabled: previewSurface.viewMode !== "preview",
                       inspectAvailable: previewSurface.inspectorEnabled,
                       inspectOpen: previewSurface.inspectMode,
-                      onToggleInspect: previewSurface.toggleInspect,
+                      onToggleInspect: toggleInspectFromChat,
                       inspectDisabled: previewSurface.viewMode !== "preview",
                     }
                   : null
@@ -577,7 +610,6 @@ export function BuilderShellContent(vm: BuilderViewModel) {
             hasGitHub={hasGitHub}
             githubUsername={authUser?.github_username ?? null}
           />
-          </SajtagentProvider>
         </div>
 
         <div
@@ -639,7 +671,6 @@ export function BuilderShellContent(vm: BuilderViewModel) {
               hasPrefilledPrompt={Boolean(vm.initialPrompt)}
               onFilesSaved={vm.handleFilesSaved}
               refreshToken={vm.previewRefreshToken}
-              onComposerAiFallback={handleComposerAiFallback}
               onShadcnItemInsert={handleShadcnItemInsert}
               lifecycleStage={vm.deployReadiness?.info?.lifecycleStage ?? null}
               surface={previewSurface}
@@ -733,6 +764,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
         reason={vm.authModalReason ?? "builder"}
         returnTo={currentBuilderReturnTo()}
       />
+      </SajtagentProvider>
     </BuilderLayout>
   );
 }

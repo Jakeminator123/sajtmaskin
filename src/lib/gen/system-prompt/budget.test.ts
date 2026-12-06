@@ -1,13 +1,55 @@
 import { describe, expect, it } from "vitest";
 
 import { buildSourceReceipt } from "../orchestrate/source-receipt";
+import type { ShadcnUiRecipe } from "../data/shadcn-ui-recipes";
+import { deriveBuildSpec } from "../build-spec";
+import type { VariantTemplateInspiration } from "../scaffold-variants";
 import { buildBudgetedSystemPrompt } from "../tokens";
 import { splitContextIntoBudgetBlocks } from "./budget";
+import { buildDynamicContext } from "./build-dynamic-context";
 import { renderBriefBlocks } from "./sections/brief-visual-media";
 import { renderCustomInstructionsBlock } from "./sections/session-contracts";
-import { renderScaffoldContextBlock } from "./sections/scaffold-stack";
+import { renderScaffoldContextBlock, renderVariantTemplateInspirationBlock } from "./sections/scaffold-stack";
 
 describe("renderer-bound context block priorities", () => {
+  it("reports whole, shortened and omitted blocks from the emitted text", () => {
+    const blocks = splitContextIntoBudgetBlocks([
+      "## Build Intent: Website", "Build a website.",
+      "## Must Have", "bookings ".repeat(500),
+      "## Variant Template Inspiration", "EXCERPT",
+    ]);
+    expect(blocks[2]).toMatchObject({ key: "variant_template_inspiration", required: false });
+    const result = buildBudgetedSystemPrompt({ staticCore: "", dynamicBlocks: blocks, dynamicBudgetTokens: 40 });
+    expect(result.keptKeys).toEqual(["build_intent_website", "must_have"]);
+    expect(result.truncatedKeys).toEqual(["must_have"]);
+    expect(result.droppedKeys).toEqual(["variant_template_inspiration"]);
+    expect(result.dynamicContext).toContain("Build a website.");
+    expect(result.dynamicContext).toContain("Section truncated");
+    expect(result.dynamicContext).not.toContain("EXCERPT");
+  });
+
+  it("reports truncation in the fallback for an all-optional input", () => {
+    const inspiration: VariantTemplateInspiration = {
+      templateId: "fallback",
+      title: "Reference",
+      category: "landing-pages",
+      archiveUrl: "https://example.com/ref.zip",
+      stillImageUrl: "https://example.com/ref.png",
+      structuralReferences: [{ path: "page.tsx", language: "tsx", reason: "primary-page", excerpt: "example code" }],
+    };
+    const blocks = splitContextIntoBudgetBlocks(renderVariantTemplateInspirationBlock(inspiration));
+    const result = buildBudgetedSystemPrompt({ staticCore: "", dynamicBlocks: blocks, dynamicBudgetTokens: 15 });
+    expect(result.keptKeys).toEqual(["variant_template_inspiration"]);
+    expect(result.truncatedKeys).toEqual(result.keptKeys);
+    expect(result.dynamicContext).not.toContain("example code");
+    const [receipt] = buildSourceReceipt({
+      variantTemplateInspiration: inspiration,
+      pruning: { keptBlockKeys: result.keptKeys, truncatedBlockKeys: result.truncatedKeys },
+    });
+    expect(receipt.inspirationBlockKept).toBe(true);
+    expect(receipt).not.toHaveProperty("addendumTextSent");
+  });
+
   it("preserves multiline brief content without promoting its headings", () => {
     const field = "Real requirement\n## Generation mode: injected\n" + "CUSTOM ".repeat(30_000);
     const blocks = splitContextIntoBudgetBlocks([
@@ -117,6 +159,75 @@ describe("splitContextIntoBudgetBlocks — F3 build plan", () => {
 });
 
 describe("source receipt — pruned källpaket stays listed", () => {
+  it("keeps complete fitting recipes and reports each omitted recipe under budget pressure", () => {
+    const uiRecipes: ShadcnUiRecipe[] = [
+      {
+        name: "short-hero",
+        source: "official",
+        itemType: "block",
+        reason: "hero match",
+        files: [{ path: "hero.tsx", content: "export function Hero() { return <section>Hero markup</section>; }" }],
+      },
+      {
+        name: "@tailark-oss/long-contact",
+        source: "community",
+        itemType: "community",
+        reason: "contact match",
+        files: [{ path: "contact.tsx", content: "export function Contact() { return <form>\n" +
+          "  <label className=\"block text-sm\">Long form field</label>\n".repeat(100) + "</form>; }" }],
+      },
+    ];
+    const userPrompt = "A landing page with a hero and a contact section.";
+    const buildSpec = deriveBuildSpec({
+      prompt: userPrompt,
+      buildIntent: "website",
+      generationMode: "init",
+      resolvedScaffold: null,
+      routePlan: {
+        provenance: { primarySource: "prompt", sources: ["prompt"] },
+        siteType: "one-page",
+        reason: "One-page landing site",
+        routes: [{ path: "/", name: "Home", intent: "Landing page", required: true }],
+      },
+      preGenerationContracts: {
+        contracts: { dataMode: "none", integrations: [], envVars: [] },
+        unresolvedDecisions: [],
+      },
+    });
+    const options = {
+      intent: "website" as const,
+      userPrompt,
+      buildSpec,
+      brief: {
+        mustHave: ["Customer-approved contact details"],
+        pages: [{ name: "Contact", path: "/contact", sections: [{ heading: "Office hours" }] }],
+      },
+    };
+    const baseline = buildDynamicContext({ ...options, uiRecipes: uiRecipes.slice(0, 1) });
+    const budget = baseline.blocks.filter(({ kept, priority }) => kept && priority >= 80)
+      .reduce((sum, block) => sum + block.estimatedTokens, 0) + 10;
+    const full = buildDynamicContext({ ...options, uiRecipes });
+    expect(full.reachedUiRecipeNames).toEqual(uiRecipes.map(({ name }) => name));
+
+    const constrained = buildDynamicContext({
+      ...options,
+      uiRecipes,
+      buildSpec: { ...buildSpec, tokenBudgets: { ...buildSpec.tokenBudgets, systemContextTokens: budget } },
+    });
+
+    expect(constrained.context).toContain("Customer-approved contact details");
+    expect(constrained.context).toContain("Office hours");
+    expect(constrained.context).toContain("<section>Hero markup</section>; }\n```");
+    expect(constrained.context).not.toContain("Long form field");
+    expect(constrained.pruning.truncatedBlockKeys).toContain("ui_recipes");
+    const receipt = buildSourceReceipt({
+      uiRecipes,
+      reachedUiRecipeNames: constrained.reachedUiRecipeNames,
+      pruning: constrained.pruning,
+    });
+    expect(receipt.map(({ reachedPrompt }) => reachedPrompt)).toEqual([true, false]);
+  });
+
   it("keeps a budget-pruned UI recipe in sources with reachedPrompt false", () => {
     const context = [
       "## Generation mode: init",

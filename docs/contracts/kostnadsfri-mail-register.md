@@ -5,6 +5,38 @@ bakåtkompatibla företagsregistret; `kostnadsfri_mail_events` är den additiva
 historiken med en rad per mejl. Historiska `post-scrape` och `render-mail-flow`
 klassas inte om.
 
+## Snabbspårets byggprojekt i företagsregistret
+
+Inför sändning kan JakobScrape anropa `POST /api/kostnadsfri` med `x-api-key`,
+företagsprofilen, `quickPreview: true` och
+`quickMailTrace: { mailId, variant }`. `mailId` är utskickets 32 gemena
+hextecken och `variant` är `rent` eller `animated`. Samma förberedelse för
+samma inbjudan och mejl återanvänder länkarna. Ett uppföljningsmejl får ett eget id.
+
+- `quickMailUrl` är knappens och textdelens färdiga adress under `/q/`. Bevara
+  dess ägarfragment när det finns. Mottagaren ser förslaget direkt och väljer själv att öppna byggaren.
+- `quickPreviewImageUrl` finns när en faktisk skärmbild är redo. Den har en
+  separat nyckel under `/q-image/`. Bildhämtning skapar varken klick, demokonto eller projekt.
+- `quickPreviewImagePending: true` betyder att skärmbilden fortfarande förbereds på servern.
+  Avsändaren kan vänta kort och göra ett omprov med samma mejl-id innan innehållet
+  sparas för sändning. Den första giltiga knapplänken fungerar även om bilden uteblir.
+- `quickPreviewUrl` är den längre reservadressen för samma förslag.
+  Spara utskickets utfärdade adresser före SMTP så att ett återförsök använder samma innehåll.
+
+`GET /api/kostnadsfri` returnerar `pages[].quickBuilder` per företag.
+Fältet kan saknas hos en äldre API-version. Värdet `null` betyder att
+bygguppgifterna saknas eller att projektets bindning inte kan verifieras.
+
+| Fält | Betydelse |
+|---|---|
+| `activated` | Grundversionen finns i den chatt och det projekt som bundits till inbjudan. |
+| `completedEdits` | Antalet distinkta `quick_followup_1`–`quick_followup_3` som har förbrukat en fri ändring (`campaign_free_applied`) med revisionskvitto för en godkänd, befordrad motorversion i samma chatt. En pågående verifiering ger noll. En senare redigering av versionsraden bevarar kvittot för den redan förbrukade ändringen. |
+| `mailMessageId` | Kampanjbindningens mejl-id med matchande SMTP-acceptans för företaget, annars `null`. |
+
+En inbjudan utan aktiverat byggprojekt ger `{ "activated": false, "completedEdits": 0, "mailMessageId": null }`.
+Själva aktiveringen sparar en grundversion och ger noll kodändringar.
+Det äldre textverktygets sparade ändringar redovisas i `quick.edits`.
+
 ## Registrera ett accepterat mejl
 
 `POST /api/kostnadsfri` kräver `x-api-key`. Det befintliga underlaget behålls.
@@ -50,6 +82,40 @@ får inte gissas ur acceptansen. När de finns skrivs de i `deliveredAt` och
 `repliedAt`; de ändrar inte innebörden av `smtpAcceptedAt`.
 
 ## Läsning
+
+### Svar från inkorgen och leveransbesked
+
+JakobScrapes inkorgsläsare läser one.com med IMAP i läsläge. Den matchar
+kampanjens Message-ID och mottagaradress. Ett vanligt svar, autosvar och
+ett maskinläsbart leveransbesked har olika betydelser. Ett SMTP-kvitto
+registrerar fortsatt tidpunkten när avsändarens server accepterade utskicket.
+
+`POST /api/kostnadsfri/mail-events/feedback` kräver registrets befintliga
+`x-api-key`. Formatet är `{ mailbox, scanComplete, observations }`, där varje
+observation innehåller `messageId`, `recipient`, `observedAt` (IMAP-serverns
+mottagningstid) och `kind` (`reply`, `automatic`, `delivered`, `bounced` eller
+`delayed`). Servern matchar både avsändande brevlåda och ursprunglig mottagare
+mot ett accepterat mejl. Omprov behåller den tidigaste observationen per typ.
+Svar och positiva leveranskvitton fyller också i de äldre tidsfälten.
+Varken brevtext, bilagor eller lösenord skickas till Sajtmaskin.
+
+Driftordning: applicera den additiva migrationen `add-kostnadsfri-mail-feedback.sql`
+enligt DB-runbooken och publicera API och admin. Publicera sedan den matchande
+JakobScrape-versionen och sätt `MAIL_INBOX_SYNC=true` på utskickstjänsten i Render.
+Den använder samma one.com-konto som SMTP. Inkorgen och mappar som IMAP markerar som
+skräppost ingår. Ytterligare mappar kan anges med `MAIL_IMAP_EXTRA_FOLDERS`.
+Första kontrollen söker igenom befintliga mejl. En daglig omläsning kan matcha
+kvitton som kom före registerposten och finns kvar i en läst mapp. Äldre mejl utan matchande id får ingen
+automatisk tillskrivning. Vissa mottagarservrar skickar aldrig leveranskvitton.
+IMAP-inloggningen, utskickets avsändaradress och en eventuell `Reply-To` måste
+avse samma brevlådeadress. Ett annat visningsnamn går bra. Kontrollera tidpunkten
+och de matchade beskeden i `/admin/kostnadsfri`.
+
+Adminens räknare gäller hela utskickshistoriken. För att visa ett bekräftat
+nollvärde krävs en slutförd kontroll inom 15 minuter för varje adress som sänt
+ett accepterat mejl. En äldre avsändare ingår även efter kontobyte. Saknad eller
+för gammal kontroll ger ett streck för nollor, medan redan observerade besked
+fortsätter att visas. En öppen adminvy uppdaterar status när tiden löper ut.
 
 `GET /api/kostnadsfri` behåller de credential-fria företagsfälten och lägger
 till `generation`, `registry`, `analytics` och `generation.available`.

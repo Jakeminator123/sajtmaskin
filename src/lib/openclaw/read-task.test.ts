@@ -1,15 +1,24 @@
 import { afterEach, expect, it, vi } from "vitest";
-const { create, getCurrentUser, getMediaLibraryItemById, withRateLimit, safeFetch } = vi.hoisted(() => ({
+const { create, getCurrentUser, getMediaLibraryItemById, withRateLimit, safeFetch, getVersion, getLatestVersion, getReview, buildContext } = vi.hoisted(() => ({
   create: vi.fn(), getCurrentUser: vi.fn(), getMediaLibraryItemById: vi.fn(), withRateLimit: vi.fn(), safeFetch: vi.fn(),
+  getVersion: vi.fn(), getLatestVersion: vi.fn(), getReview: vi.fn(), buildContext: vi.fn(),
 }));
+vi.mock("@/lib/tenant", () => ({
+  getEngineVersionForChatByIdForRequest: getVersion,
+  getLatestEngineVersionForChatForRequest: getLatestVersion,
+}));
+vi.mock("@/lib/db/services/live-review-runs", () => ({ getLiveReviewRunForVersion: getReview }));
+vi.mock("./server-context", () => ({ buildOpenClawContextSystemMessage: buildContext }));
 vi.mock("@/lib/ssrf-guard", () => ({ safeFetch }));
 vi.mock("openai", () => ({ default: class { responses = { create }; } }));
 vi.mock("@/lib/config", () => ({ SECRETS: { openaiApiKey: "test-key" } }));
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser }));
 vi.mock("@/lib/db/services/media", () => ({ getMediaLibraryItemById }));
 vi.mock("@/lib/rate-limit", () => ({ withRateLimit }));
-vi.mock("@/lib/gen/defaults", () => ({ AUDIT_STRUCTURED_DEFAULT_MODEL: "test-model" }));
+vi.mock("@/lib/observability/llm-usage", () => ({ recordLlmUsage: vi.fn() }));
+import { recordLlmUsage } from "@/lib/observability/llm-usage";
 import { answerOpenClawReadTask } from "./read-task";
+import { resolveOpenClawReadTask } from "./read-task-input";
 const request = new Request("https://example.com/api/openclaw/chat");
 afterEach(() => vi.resetAllMocks());
 
@@ -31,13 +40,25 @@ it("performs one requested web search in the per-user rate bucket and returns ve
   });
   const response = await answerOpenClawReadTask(request, { search: true }, "Sök på webben efter ek.");
   expect(await response.json()).toEqual({ answer: "Ett resultat.", sources: ["https://example.org/source"] });
+  expect(recordLlmUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ok: true }));
   expect(withRateLimit).toHaveBeenCalledWith(request, "openclaw:read-task", expect.any(Function),
     { userId: "owner", failClosedOnTimeout: true });
   expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     tools: [{ type: "web_search_preview", search_context_size: "low" }],
     max_tool_calls: 1,
+    model: "gpt-6.2-sol", reasoning: { effort: "medium" }, max_output_tokens: 4096,
     store: false,
   }), expect.any(Object));
+});
+
+it("reports an incomplete provider answer without presenting a partial review as complete", async () => {
+  logIn();
+  create.mockResolvedValue({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" },
+    output_text: "Halv mening", output: [] });
+  const response = await answerOpenClawReadTask(request, { source: { url: "https://example.org", passage: "Felsökning" } }, "Hitta rotorsaken i källan.");
+  expect(response.status).toBe(502);
+  expect(recordLlmUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ok: false, errorCode: "max_output_tokens" }));
+  expect(create.mock.calls[0][0]).toMatchObject({ model: "gpt-6.2-astra", reasoning: { effort: "high" } });
 });
 
 it.each([
@@ -46,10 +67,27 @@ it.each([
   { output: [{ type: "web_search_call", status: "completed" }] },
 ])("rejects a model answer without a completed search and citable results ($output)", async ({ output }) => {
   logIn();
-  create.mockResolvedValue({ output_text: "Jag hittade ett resultat.", output });
+  const usage = { input_tokens: 200, output_tokens: 30 };
+  create.mockResolvedValue({ output_text: "Jag hittade ett resultat.", output, usage });
   const response = await answerOpenClawReadTask(request, { search: true }, "Sök på webben efter ek.");
   expect(response.status).toBe(502);
   expect(await response.json()).toEqual({ error: expect.stringContaining("inga verifierbara källor") });
+  expect(recordLlmUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ok: false, errorCode: "unverified_search", usage }));
+});
+
+it.each([
+  ["failed", "Partial result", "provider_failed"],
+  ["cancelled", "Partial result", "provider_cancelled"],
+  ["completed", "  ", "empty_answer"],
+])("records a rejected %s read once with the reported tokens", async (status, text, code) => {
+  logIn();
+  const usage = { input_tokens: 240, output_tokens: 14 };
+  create.mockResolvedValue({ status, output_text: text, output: [], usage });
+  const result = await answerOpenClawReadTask(request, {
+    source: { url: "https://example.org", passage: "Underlag" },
+  }, "Sammanfatta.");
+  expect(result.status).toBe(502);
+  expect(recordLlmUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ok: false, errorCode: code, usage }));
 });
 
 it("can search once while analyzing owned image pixels and an explicit source", async () => {
@@ -73,7 +111,7 @@ it("can search once while analyzing owned image pixels and an explicit source", 
     tools: [{ type: "web_search_preview", search_context_size: "low" }],
     input: [{ role: "user", content: [
       { type: "input_text", text: expect.stringContaining("https://example.org/original") },
-      { type: "input_image", image_url: imageUrl, detail: "low" },
+      { type: "input_image", image_url: imageUrl, detail: "auto" },
     ] }],
   }), expect.any(Object));
   expect(safeFetch).not.toHaveBeenCalled();
@@ -129,5 +167,193 @@ it("sends the owned image to vision without web search or executable action mark
   expect(getMediaLibraryItemById).toHaveBeenCalledTimes(1);
   const [params] = create.mock.calls[0]!;
   expect(params.tools).toBeUndefined();
-  expect(params.input[0].content).toContainEqual({ type: "input_image", image_url: url, detail: "low" });
+  expect(params.input[0].content).toContainEqual({ type: "input_image", image_url: url, detail: "auto" });
 });
+
+it("preserves conversational follow-ups and the same persona in a spoken source-reading turn", async () => {
+  logIn();
+  create.mockResolvedValue({ output_text: "Den passar er läsare." });
+  const history = [
+    { role: "user", content: "Jag bygger en sajt för barnfamiljer." },
+    { role: "assistant", content: "Jag hjälper dig välja lämpligt innehåll." },
+  ];
+  await answerOpenClawReadTask(request, { source: { url: "https://example.org/", passage: "Björnpark." } },
+    "Passar det min målgrupp?", { history, spoken: true });
+  const [params] = create.mock.calls[0]!;
+  expect(params.instructions).toContain("vänlig, kunnig och hjälpsam");
+  expect(params.instructions).toContain("pratbart");
+  expect(params.input.slice(0, -1)).toEqual(history);
+  expect(params.instructions).toContain("bara läsa och förklara");
+});
+
+function ownedSite() {
+  logIn();
+  const scoped = { version: { id: "version-own", files_revision: "rev-current" } };
+  getVersion.mockResolvedValue(scoped);
+  getLatestVersion.mockResolvedValue(scoped);
+  buildContext.mockResolvedValue({ content: "[BUILDER-KONTEXT] Björnparken, version-own", codeContextMode: "manifest" });
+  create.mockResolvedValue({ output_text: "Jag kan bedöma den sparade vyn." });
+  return {
+    chatId: "chat-own", versionId: "version-own", filesRevision: "rev-current",
+    expiresAt: new Date(Date.now() + 60_000),
+    desktopUrl: "https://files.public.blob.vercel-storage.com/review/desktop.jpg", mobileUrl: null,
+  };
+}
+
+it("uses actual screenshot pixels only for the owned selected version and current revision", async () => {
+  const review = {
+    ...ownedSite(), mobileUrl: "https://files.public.blob.vercel-storage.com/review/mobile.jpg",
+  };
+  getReview.mockResolvedValue(review);
+  const response = await answerOpenClawReadTask(request, { reviewCurrentSite: true }, "Hur ser min sajt ut?", {
+    context: { page: "builder", chatId: "chat-own", activeVersionId: "version-own" },
+  });
+  expect(response.status).toBe(200);
+  expect(getVersion).toHaveBeenCalledWith(request, "chat-own", "version-own");
+  expect(getReview).toHaveBeenCalledWith("version-own");
+  const [contextParams] = buildContext.mock.calls[0]!;
+  expect(await contextParams.verifyOwnership("chat-other", "version-own")).toBeNull();
+  expect(await contextParams.verifyOwnership("chat-own", "version-other")).toBeNull();
+  expect(await contextParams.verifyOwnership("chat-own", "version-own")).toEqual({ chatId: "chat-own", versionId: "version-own" });
+  const [params] = create.mock.calls[0]!;
+  expect(params).toMatchObject({ model: "gpt-6.2-astra", reasoning: { effort: "high" }, max_output_tokens: 8192 });
+  expect(params.input[0].content).toContainEqual({ type: "input_image", image_url: review.desktopUrl, detail: "high" });
+  expect(params.input[0].content).toContainEqual({ type: "input_image", image_url: review.mobileUrl, detail: "high" });
+  expect(params.input[0].content[0].text).toContain("Björnparken");
+  expect(params.input[0].content[0].text).toContain("byggkontrollen");
+});
+
+it.each([
+  { filesRevision: "rev-old" },
+  { chatId: "chat-other" },
+  { versionId: "version-other" },
+  { expiresAt: new Date(0) },
+  { desktopUrl: "https://untrusted.example.org/screenshot.jpg" },
+  { desktopUrl: null },
+])("explains missing current visual evidence without passing stale or unrelated screenshots ($filesRevision $chatId $versionId $desktopUrl)", async (changes) => {
+  getReview.mockResolvedValue({ ...ownedSite(), ...changes });
+  const response = await answerOpenClawReadTask(request, { reviewCurrentSite: true }, "Hur ser min sajt ut?", {
+    context: { page: "builder", chatId: "chat-own" },
+  });
+  expect(response.status).toBe(200);
+  expect(getLatestVersion).toHaveBeenCalledWith(request, "chat-own");
+  const [params] = create.mock.calls[0]!;
+  expect(params.input[0].content).toEqual([{ type: "input_text", text: expect.stringContaining("inga tillgängliga, aktuella skärmbilder") }]);
+});
+
+it("rejects a visual request for an unowned version before fetching review evidence or using a model", async () => {
+  logIn();
+  getVersion.mockResolvedValue(null);
+  const response = await answerOpenClawReadTask(request, { reviewCurrentSite: true }, "Hur ser sajten ut?", {
+    context: { chatId: "chat-other", activeVersionId: "version-other" },
+  });
+  expect(response.status).toBe(422);
+  expect(buildContext).not.toHaveBeenCalled();
+  expect(getReview).not.toHaveBeenCalled();
+  expect(create).not.toHaveBeenCalled();
+});
+
+it("selects an appearance read task for the current site while retaining selected sources", () => {
+  expect(resolveOpenClawReadTask("Hur ser min sajt ut?", { attachmentIds: [7] }))
+    .toEqual({ attachmentIds: [7], reviewCurrentSite: true });
+  expect(resolveOpenClawReadTask("Kan du granska designen på sajten?"))
+    .toEqual({ reviewCurrentSite: true });
+  expect(resolveOpenClawReadTask("Bedöm layouten på min webbplats:\nBeskriv tre detaljer: rubrik, färger och bildyta."))
+    .toEqual({ reviewCurrentSite: true });
+  expect(resolveOpenClawReadTask("Hur ser min faktura ut?"))
+    .toBeUndefined();
+  expect(resolveOpenClawReadTask("Bygg en sajt om hur ser min sajt ut i framtiden"))
+    .toBeUndefined();
+});
+
+it.each([
+  "Hur ser min sajt ut?",
+  "Kan du granska designen på sajten?",
+  "Bedöm layouten på min webbplats:\nBeskriv tre detaljer: rubrik, färger och bildyta.",
+  "Granska designen på sajten. Ser du rubriken? Är den tydlig?",
+  "Granska designen på sajten. Kan du se vad som står på knappen?",
+  "Granska designen på sajten. Saknas kontrast i mobilvyn?",
+  "Granska designen på sajten. Är rubriken tydlig",
+  "Granska designen på sajten. Rubriken ser liten ut. Jag ser ingen bild i mobilvyn.",
+  "Granska designen på sajten. Beskriv om vi borde skriva om rubriken.",
+  "Granska designen på sajten. Beskriv rubriken och skriv inte om den.",
+  "Granska designen på sajten. Korta inte ner rubriken.",
+  "Granska designen på sajten. Byt inte rubriken och ändra ingenting.",
+  "Granska designen på sajten. Kan du inte beskriva rubriken?",
+  "Granska designen på sajten. Kan du inte skriva om rubriken",
+  "Granska designen på sajten. Do not rewrite the title.",
+  "Granska designen på sajten. Gör en bedömning av rubrikens storlek.",
+  "Granska designen på sajten. Kan du göra en analys av layouten?",
+  "Granska designen på sajten. Ändra inte färgerna men skriv vad du ser på bilden.",
+  "Granska designen på sajten. Ändra inte färgerna men skriv en kort analys av designen.",
+  "Granska designen på sajten. Ändra inte färgerna men korta absolut inte rubriken.",
+  "Granska designen på sajten. Skriv vad du ser på bilden.",
+  "Granska designen på sajten. Skriv en kort analys av designen.",
+  "Granska designen på sajten. Kan du skriva vad du ser på bilden?",
+  "Granska designen på sajten. Gör en kort analys av designen.",
+  "Granska designen på sajten. Gör din bedömning av designen.",
+  "Granska designen på sajten. Skriv om dina observationer.",
+  "Granska designen på sajten. Gör en lista över de tre största problemen.",
+  "Granska designen på sajten. Gör den sammanfattningen.",
+  "Granska designen på sajten. Sätt ingen ny rubrik.",
+  "Granska designen på sajten. Sätt inga nya rubriker.",
+  "Granska designen på sajten. Sätt ingen bild till höger.",
+  "Granska designen på sajten. Ta inte bort bilden som inte laddas.",
+  "Granska designen på sajten. Skriv om dina synpunkter på startsidan.",
+  "Granska designen på sajten. Skriv om den utförliga redogörelsen.",
+  "Granska designen på sajten. Skriv om mina observationer kring sidans rubriker.",
+  "Granska designen på sajten. Skriv inte om sidans rubriker.",
+  "Granska designen på sajten. Skriv om vad du ser på bilden.",
+  "Granska designen på sajten. Något om kontrasten vore hjälpsamt.",
+  "Granska designen på sajten. Använd skärmbilderna som underlag för din bedömning.",
+  "Granska designen på sajten. Kan du använda skärmbilderna som underlag för din bedömning?",
+  "Granska designen på sajten. Use the screenshots as the basis for your assessment.",
+])("retains observations, questions and negated changes on the read route (%s)", text => {
+  expect(resolveOpenClawReadTask(text)).toEqual({ reviewCurrentSite: true });
+});
+
+it.each([
+  "Granska designen på sajten och byt rubriken.",
+  "Granska designen på sajten. Sätt rubriken till Välkommen.",
+  "Granska designen på sajten. Gör den mörkare.",
+  "Granska designen på sajten. Gör den blå.",
+  "Granska designen på sajten. Gör den grön.",
+  "Granska designen på sajten. Gör den mer modern.",
+  "Granska designen på sajten. Gör den större så att texten inte klipps.",
+  "Granska designen på sajten. Gör den lite större.",
+  "Granska designen på sajten. Sätt rubriken till Ingen stress.",
+  "Granska designen på sajten. Ta bort bilden som inte laddas.",
+  "Granska designen på sajten. Skriv om texterna på startsidan.",
+  "Granska designen på sajten. Skriv om sidans rubrik till Välkommen.",
+  "Granska designen på sajten. Kan du skriva om startsidans rubriker?",
+  "Granska designen på sajten. Ändra rubriken till Välkommen.",
+  "Granska designen på sajten. Beskriv rubriken och byt den till Välkommen.",
+  "Granska designen på sajten. Utgå från skärmbilderna och lägg till en ny bild.",
+  "Granska designen på sajten. Vad ser du? Kan du också byta bakgrund?",
+  "Granska designen på sajten. Beskriv rubriken och skriv om den till Välkommen.",
+  "Granska designen på sajten. Beskriv rubriken och korta ner den till tre ord.",
+  "Granska designen på sajten. Beskriv rubriken och förkorta den.",
+  "Granska designen på sajten. Beskriv rubriken och öka storleken.",
+  "Granska designen på sajten. Beskriv rubriken och dölj den på mobil.",
+  "Granska designen på sajten. Kan du beskriva rubriken och skriva om den till Välkommen?",
+  "Granska designen på sajten. Beskriv rubriken och rewrite it in English.",
+  "Granska designen på sajten. Byt inte bilden men skriv om rubriken till Välkommen.",
+  "Granska designen på sajten. Saknas kontrast? Korta ner rubriken till tre ord.",
+  "Granska designen på sajten. Kan du göra rubriken större efter din bedömning?",
+  "Granska designen på sajten. Ändra inte färgerna men skriv om rubriken till Välkommen.",
+  "Granska designen på sajten. Skriv inte om rubriken utan korta ner den till tre ord.",
+])("leaves a combined review and edit on the regular route (%s)", (text) => {
+  expect(resolveOpenClawReadTask(text)).toBeUndefined();
+});
+
+it.each([[2_349, 200], [8_000, 200], [8_001, 400]])(
+  "applies the composer limit to a source question of %i characters", async (length, status) => {
+    logIn();
+    create.mockResolvedValue({ status: "completed", output_text: "Svar", output: [] });
+    const response = await answerOpenClawReadTask(request, {
+      source: { url: "https://example.org", passage: "Underlag" },
+    }, "a".repeat(length));
+    expect(response.status).toBe(status);
+    expect(create).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+  },
+);

@@ -1,4 +1,5 @@
 import type { PlacementSelectEventDetail } from "@/lib/builder/inspect-events";
+import type { InspectSvgTarget } from "@/lib/builder/inspect-svg-target";
 import type { ShadcnInsertHandler } from "@/lib/builder/shadcn-insert";
 import type {
   PreviewBuildErrorState,
@@ -27,6 +28,7 @@ export type CaptureResponse = {
     href?: string | null;
     selector?: string | null;
     nearestHeading?: string | null;
+    svgTarget?: InspectSvgTarget;
   };
   clip?: {
     x: number;
@@ -45,6 +47,8 @@ export type InspectPulseMarker = {
 };
 
 export interface PreviewPanelProps {
+  /** When provided, the studio toolbar owns viewport selection. */
+  studioDevice?: import("./runtime/preview-device").PreviewDevice;
   mediaProjectId?: string | null;
   chatId: string | null;
   versionId: string | null;
@@ -172,8 +176,6 @@ export interface PreviewPanelProps {
     description?: string | null;
   } | null;
   onPlacementComplete?: (detail: PlacementSelectEventDetail) => void;
-  /** Own-engine / chat: skicka AI‑fallback när deterministisk patch inte är möjlig. */
-  onComposerAiFallback?: (payload: ComposerAiFallbackPayload) => void | Promise<void>;
   /**
    * Insättnings-lane v1 ("Lägg till"-ytan): valt registry-kort (Bläddra eller
    * Beskriv) → välformat prompt via `shadcn-insert.ts` → BEFINTLIGA
@@ -195,16 +197,6 @@ export interface PreviewPanelProps {
    */
   surface?: PreviewSurfaceState;
 }
-
-/** Payload när Visual Composer inte kan patcha `app/page.tsx` säkert (t.ex. `after-hero`). */
-export type ComposerAiFallbackPayload = {
-  blockId: string;
-  placement: string;
-  placementLabel: string;
-  anchorSection?: PlacementSelectEventDetail["anchorSection"];
-  /** Innehåll i startsidans fil (för `analyzeSections` i prompten), om det fanns i versionen. */
-  homePageContent: string | null;
-};
 
 export type PreviewViewMode = "preview" | "code" | "registry";
 export type InspectEngine = "playwright" | "ai" | "map" | "bridge";

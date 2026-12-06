@@ -39,6 +39,7 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   // The invitation password logs into the page's campaign account, so it is a
   // credential: durable per-IP bucket across instances.
   "kostnadsfri:verify": { maxRequests: 10, windowMs: 15 * 60 * 1000 },
+  "kostnadsfri:demo": { maxRequests: 45, windowMs: 60 * 1000 },
   "kostnadsfri:claim": { maxRequests: 10, windowMs: 15 * 60 * 1000 },
   "contact:submit": { maxRequests: 10, windowMs: 10 * 60 * 1000 },
   "audit:create": { maxRequests: 4, windowMs: 10 * 60 * 1000 },
@@ -52,6 +53,7 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   "kostnadsfri:unsubscribe": { maxRequests: 30, windowMs: 60 * 60 * 1000 },
   "media:upload": { maxRequests: 20, windowMs: 60 * 1000 },
   "media:upload-url": { maxRequests: 12, windowMs: 60 * 1000 },
+  "media:video-generation": { maxRequests: 12, windowMs: 60 * 1000 },
   "unsplash:search": { maxRequests: 30, windowMs: 60 * 1000 },
   "unsplash:download": { maxRequests: 60, windowMs: 60 * 1000 },
   "audio:transcribe": { maxRequests: 10, windowMs: 60 * 1000 },
@@ -90,9 +92,6 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   "ai:chat": { maxRequests: 30, windowMs: 60 * 1000 },
   "ai:brief": { maxRequests: 30, windowMs: 60 * 1000 },
   "ai:prompt-assist": { maxRequests: 20, windowMs: 60 * 1000 },
-  // "Beskriv"-discovery: each call may fire two LLM steps (query-gen + rank)
-  // plus registry fetches, so keep it tighter than the polling buckets.
-  "shadcn:describe": { maxRequests: 15, windowMs: 60 * 1000 },
   // Community item hydrate: returns full registry JSON (incl. Pro sources via
   // the shared SHADCNBLOCKS_API_KEY). Cap per authenticated user — the
   // item route must pass verified (non-guest) userId into withRateLimit.
@@ -100,6 +99,9 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   // Community index is metadata-only (files stripped) but still hits upstream
   // on cold cache — keep below the generic read bucket.
   "shadcn:community-index": { maxRequests: 60, windowMs: 60 * 1000 },
+  // Komponentförslag: ren läsning utan modellanrop, men kan slå mot registren
+  // vid kall cache.
+  "registry:proposals": { maxRequests: 30, windowMs: 60 * 1000 },
   "figma:preview": { maxRequests: 20, windowMs: 60 * 1000 },
   "github:export": { maxRequests: 8, windowMs: 60 * 1000 },
   "fetch:html": { maxRequests: 12, windowMs: 60 * 1000 },

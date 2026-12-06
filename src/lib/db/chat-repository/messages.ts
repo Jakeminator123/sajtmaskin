@@ -4,15 +4,18 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Message } from "./types";
 import { uuid, toRow } from "./internal";
 
+type MessageDatabase = Pick<typeof db, "insert" | "update" | "select">;
+
 export async function addMessage(
   chatId: string,
   role: Message["role"],
   content: string,
   tokenCount?: number,
   uiParts?: Record<string, unknown>[] | null,
+  transaction?: MessageDatabase,
 ): Promise<Message> {
   const id = uuid();
-  return await db.transaction(async (tx) => {
+  const write = async (tx: MessageDatabase) => {
     await tx.insert(engineMessages).values({
       id,
       chatId,
@@ -31,7 +34,8 @@ export async function addMessage(
       .where(eq(engineMessages.id, id))
       .limit(1);
     return toRow(rows[0]) as unknown as Message;
-  });
+  };
+  return transaction ? write(transaction) : db.transaction(write);
 }
 
 /**

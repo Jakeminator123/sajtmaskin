@@ -2,12 +2,13 @@
  * Public orchestration types — moved verbatim from `src/lib/gen/orchestrate.ts`
  * (structural split, no behavior change).
  */
+import type { CustomerIntent } from "@/lib/builder/customer-intent";
 import type { BuildIntent, BuildMethod } from "@/lib/builder/build-intent";
 import type { PromptStrategyMeta } from "@/lib/builder/prompt-orchestration";
-import type { PaletteState } from "@/lib/builder/palette";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
 import type { CapabilitySpecificityTier } from "@/lib/builder/follow-up-capability-detection";
 import type { Tier3BuildSpec } from "@/lib/integrations/tier3-build-spec";
+import type { LookFontPair } from "@/lib/builder/design-looks";
 import type { ScaffoldManifest } from "../scaffolds/types";
 import type { ScaffoldSelectionMeta } from "../scaffolds";
 import type {
@@ -33,8 +34,19 @@ import type { ImportedRepoContractContext } from "@/lib/templates/imported-repo-
 import type { CodeFile } from "../parser";
 import type { DossierIntegrationDecision } from "../contract/provider-compatibility";
 
+import type { InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
+
 export interface OrchestrationInput {
+  /** Verified hero-only correction for one existing version; never inherited from the snapshot. */
+  confirmedHeroCorrection?: InitBuildChoicesMeta["heroChoice"];
+  /** Explicit init selections retained separately from the inferred result. */
+  initBuildChoices?: InitBuildChoicesMeta;
   prompt: string;
+  /** Original customer wording, before any assistant or file-context rewrite. */
+  originalCustomerPrompt?: string;
+  /** Current order, grounded against originalCustomerPrompt by the server. */
+  customerIntent?: CustomerIntent | null;
+  priorDesignPlan?: import("@/lib/builder/design-plan").DesignPlan | null;
   /**
    * User's original message before any wrapping/optimization. Used downstream
    * by `inferScaffoldRetrySuggestion` to avoid P26-poisoning where wrapped
@@ -130,13 +142,12 @@ export interface OrchestrationInput {
   brief?: Record<string, unknown> | null;
   themeColors?: ThemeColors | null;
   imageGenerations?: boolean;
-  componentPalette?: PaletteState | null;
   designThemePreset?: string | null;
   designReferences?: DesignReferenceAsset[];
   /**
-   * User-turn attachments for this generation. Finalize uses them only to
-   * decide whether the variant still image survives the vision-channel cap
-   * (`getVisualReferenceAttachments`). The send path still owns mounting.
+   * User-turn attachments for this generation. Video files can select the
+   * native video dossier. Finalize uses them for variant image budget checks.
+   * The send path owns attaching media to the model request.
    */
   requestAttachments?: RequestAttachment[];
   /**
@@ -196,6 +207,8 @@ export interface OrchestrationInput {
   persistedVariantId?: string | null;
   /** Preliminary init pre-match. Unlike persistedVariantId, this is not an accepted follow-up lock. */
   variantHintId?: string | null;
+  /** Compatible options offered to the generation's Deep Brief design pass. */
+  variantBriefCandidateIds?: string[];
   /**
    * True when this is the first real code generation in a chat that already has a
    * persistedScaffoldId (e.g. after a contract gate turn). Allows init-only features
@@ -204,7 +217,7 @@ export interface OrchestrationInput {
   isFirstCodeGeneration?: boolean;
   /**
    * F2/F3 lifecycle stage. `"integrations"` triggers F3:
-   * `BuildSpec.previewPolicyOverride: "fidelity3"` and the dynamic
+   * `BuildSpec.stageOverride: "integrations"` and the dynamic
    * context block `## Tier-3 Integration Build Plan` is rendered.
    * Defaults to `"design"` (F2) when unset.
    */
@@ -350,6 +363,7 @@ export interface OrchestrationInput {
 }
 
 export interface OrchestrationBase {
+  customerIntent?: CustomerIntent | null;
   resolvedScaffold: ScaffoldManifest | null;
   scaffoldSelection?: ScaffoldSelectionMeta;
   orchestrationContract: OrchestrationContract;
@@ -369,6 +383,8 @@ export interface OrchestrationBase {
    * legacy fallbacks; selected dossiers are a subset of this list.
    */
   dossierRequestedCapabilities: string[];
+  /** Explicit instruction selections for this version's Byggblock record. */
+  instructionDossierIds?: string[];
   /**
    * Integration capabilities the prompt asked for that the F2 mute removed
    * from this round (`filterDossierCapabilitiesForPromptWithMutes`). Empty in
@@ -453,6 +469,9 @@ export interface OrchestrationBase {
 }
 
 export interface FinalizedOrchestrationContext {
+  lookFontPair?: LookFontPair | null;
+  customerIntent?: CustomerIntent | null;
+  effectiveBrief: Record<string, unknown> | null;
   engineSystemPrompt: string;
   dynamicContext: string;
   dynamicContextPruning: DynamicContextPruning;

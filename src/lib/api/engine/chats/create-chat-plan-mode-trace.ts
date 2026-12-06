@@ -57,6 +57,7 @@ export async function startTracedCreateChatPlanModeResponse(params: {
   scaffoldMode: "auto" | "manual" | "off";
   promptSourceKind: string | null;
   commitCredits: () => Promise<void>;
+  onCompleted?: () => Promise<void>;
   promptStartedAt: number;
   onResolved?: (
     planData: Record<string, unknown>,
@@ -86,6 +87,7 @@ export async function startTracedCreateChatPlanModeResponse(params: {
     scaffoldMode,
     promptSourceKind,
     commitCredits,
+    onCompleted,
     promptStartedAt,
     onResolved,
   } = params;
@@ -112,12 +114,14 @@ export async function startTracedCreateChatPlanModeResponse(params: {
     optimizedPromptChars: optimizedMessage.length,
   });
 
+  let resultPersisted = false;
   try {
     const pipelineStream = createPlanModePipelineStream({
       optimizedMessage,
       planSystemPrompt,
       planModel,
       plannerThinking: plannerSettings.thinking,
+      showReasoningSummary: plannerSettings.showReasoningSummary,
       plannerReasoningEffort: plannerSettings.reasoningEffort,
       plannerReasoningMode: plannerSettings.reasoningMode,
       abortSignal,
@@ -130,14 +134,14 @@ export async function startTracedCreateChatPlanModeResponse(params: {
       modelTier,
       buildProfileId,
       buildProfileLabel,
-      thinking: plannerSettings.thinking,
+      thinking: plannerSettings.showReasoningSummary,
       promptStrategyMeta,
       buildSpec,
       resolvedScaffold,
       variantTemplateId,
       scaffoldMode,
       persistAssistantSummary: async (planData, hasBlockers, context) => {
-        await persistPlanModeAssistantAndRecordExit({
+        resultPersisted = await persistPlanModeAssistantAndRecordExit({
           chatId,
           traceOwner,
           planData,
@@ -152,7 +156,11 @@ export async function startTracedCreateChatPlanModeResponse(params: {
         awaitingInput: hasBlockers,
         planMode: true,
       }),
-      commitCredits,
+      commitCredits: async () => {
+        await commitCredits();
+        // Receipt observation cannot invalidate a saved plan or restart billing.
+        if (resultPersisted) await onCompleted?.().catch(() => {});
+      },
       commitCreditsPosition: "before-done",
       onResolved,
     });

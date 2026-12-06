@@ -26,10 +26,6 @@ vi.mock("../embeddings/embeddings-storage", async (importOriginal) => ({
   ...await importOriginal<typeof import("../embeddings/embeddings-storage")>(),
   loadEmbeddingsArtifact: vi.fn(async () => null),
 }));
-vi.mock("../scaffold-variants", async (importOriginal) => ({
-  ...await importOriginal<typeof import("../scaffold-variants")>(),
-  resolveVariantTemplateInspiration: vi.fn(async () => null),
-}));
 vi.mock("../prompt-dump", async (importOriginal) => ({
   ...await importOriginal<typeof import("../prompt-dump")>(),
   dumpOwnEngineCodegenFromFullSystem: vi.fn(),
@@ -92,6 +88,7 @@ describe("eval actual caller raw-prompt parity", () => {
       });
       expect(vi.mocked(generateCode).mock.calls[0]?.[0].systemPrompt).toBe(pkg.engineSystemPrompt);
       expect(report.results[0]?.failureStage).toBe("provider_error");
+      expect(report.results[0]?.templateDecision).toEqual(pkg.variantSelection.templateDecision);
       expect(report.summary.evaluated).toBe(0);
     } finally {
       db.mockRestore();
@@ -181,6 +178,8 @@ describe("eval shared candidate preparation", () => {
       expect(stages?.completeProjectFiles).toEqual(finalFiles);
       expect(stages?.fixedFiles).toEqual(candidate.generatedFiles);
       expect(report.results[0]?.generationStatus).toBe("passed");
+      expect(pkg.variantSelection.templateDecision).toBeDefined();
+      expect(report.results[0]?.templateDecision).toEqual(pkg.variantSelection.templateDecision);
       expect(report.results[0]?.failureStage).toBeNull();
       expect(report.summary.evaluated).toBe(1);
     } finally {

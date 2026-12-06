@@ -284,8 +284,8 @@ export async function repairBuildErrorUnderLease(
     const codeFiles = snapshot.files;
     const baseFilesJson = snapshot.filesJson;
     baseFilesJsonForRecovery = baseFilesJson;
-    const previewPolicy =
-      snapshot.lifecycleStage === "integrations" ? "fidelity3" : "fidelity2";
+    const stage =
+      snapshot.lifecycleStage === "integrations" ? "integrations" : "design";
     const actualFilesRevision = snapshot.filesRevision;
     const filesRevision = resolveSnapshotFilesRevision({
       filesRevision: snapshot.filesRevision,
@@ -297,7 +297,7 @@ export async function repairBuildErrorUnderLease(
       orchestrationSnapshot: unknown;
       projectId: string | null;
     } | null = null;
-    if (previewPolicy === "fidelity3") {
+    if (stage === "integrations") {
       const loaded = await loadServerVerifyF3ReadinessContext(chatId);
       if ("error" in loaded) {
         await persistF3ReadinessHold({
@@ -391,7 +391,7 @@ export async function repairBuildErrorUnderLease(
       baseFilesJson,
       baseFilesRevision: actualFilesRevision,
       baseEditKind: snapshot.editKind,
-      previewPolicy,
+      stage,
       f3Readiness,
       failedOutputs: [failedOutput],
       verifyLaneDurationMs: 0,

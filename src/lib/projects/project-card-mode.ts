@@ -1,4 +1,5 @@
 import type { ProjectSite } from "./project-client";
+import type { BuilderUi } from "@/lib/builder/studio-ui";
 
 /**
  * Situation on a /projects card. Kept out of the components so the same
@@ -50,19 +51,21 @@ export function projectCardMode(site: ProjectCardSiteValue): ProjectCardMode {
 }
 
 /** Thumbnail / implied next step: manage a known site, otherwise keep building. */
-export function projectCardPrimaryHref(projectId: string, mode: ProjectCardMode): string {
+export function projectCardPrimaryHref(projectId: string, mode: ProjectCardMode, ui?: BuilderUi): string {
   if (mode === "live" || mode === "progress" || mode === "problem") {
-    return `/projects/${projectId}`;
+    return projectCardManageHref(projectId, ui);
   }
-  return `/builder?project=${projectId}`;
+  return projectCardBuilderHref(projectId, ui);
 }
 
-export function projectCardBuilderHref(projectId: string): string {
-  return `/builder?project=${projectId}`;
+export function projectCardBuilderHref(projectId: string, ui?: BuilderUi): string {
+  const params = new URLSearchParams({ project: projectId });
+  if (ui) params.set("ui", ui);
+  return `/builder?${params}`;
 }
 
-export function projectCardManageHref(projectId: string): string {
-  return `/projects/${projectId}`;
+export function projectCardManageHref(projectId: string, ui?: BuilderUi): string {
+  return `/projects/${encodeURIComponent(projectId)}${ui ? `?ui=${ui}` : ""}`;
 }
 
 /**

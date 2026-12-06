@@ -2,6 +2,7 @@ import ts from "typescript";
 import { createTsxSourceFile, isGuardablePath } from "@/lib/gen/autofix/rules/import-binding-ast";
 import { hasImageFormatHint } from "@/lib/images/image-assets";
 import { parseCodeProject, replaceCodeProjectFileContent, type CodeFile } from "@/lib/gen/parser";
+import { applyStockPhotoFallback, priorityPhotoUrls } from "@/lib/gen/post-process/stock-photo-sources";
 import { collectDanglingStaticAssetRefs } from "@/lib/gen/validation/project-sanity";
 import {
   buildUnsplashSearchCandidates,
@@ -713,6 +714,11 @@ async function findReplacements(
 // be repaired and non-image media in the same gallery keep their exact source.
 function rewriteImageUrls(file: TextFile, replacements: Map<string, string>) {
   const counts = new Map<string, number>();
+  const missing = new Set([...replacements].flatMap(([url, replacement]) =>
+    replacement.startsWith("/api/placeholder") ? [url] : []));
+  const graphic = applyStockPhotoFallback(file.content, missing, (url) =>
+    counts.set(url, (counts.get(url) ?? 0) + 1));
+  if (graphic !== file.content) file = { ...file, content: graphic };
   function replacementFor(url: string): string | undefined {
     const replacement = replacements.get(url);
     if (!replacement || replacement === url) return undefined;
@@ -930,8 +936,10 @@ export async function validateImages(params: {
   if (refs.length > 0) {
     broken = await findBrokenImages(refs, skipUrls);
     if (broken.length > 0) {
-      // Try to find replacements for broken Unsplash URLs
-      broken = await findReplacements(broken, unsplashAccessKey);
+      // A chosen priority subject gets the graphic treatment when it fails.
+      // Ordinary images can still use the existing loose replacement search.
+      const priorityUrls = new Set(files.flatMap(priorityPhotoUrls));
+      await findReplacements(broken.filter(({ url }) => !priorityUrls.has(url)), unsplashAccessKey);
     }
   }
   broken = [...broken, ...danglingBroken];

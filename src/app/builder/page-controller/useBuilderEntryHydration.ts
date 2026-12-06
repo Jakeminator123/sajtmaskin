@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import type { ReadonlyURLSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { normalizeBuildIntent, type BuildIntent, type BuildMethod } from "@/lib/builder/build-intent";
-import { resetInitBuildChoices } from "@/lib/builder/init-build-choices";
+import { resetInitBuildChoices, setCurrentInitBuildChoices } from "@/lib/builder/init-build-choices";
+import { GUIDED_BUILD_SOURCE, readGuidedChoices } from "@/lib/builder/guided-build-choices";
 import type { ChatMessage } from "@/lib/builder/types";
 import { debugLog } from "@/lib/utils/debug";
 import type { BuilderEntryState } from "../builder-entry";
@@ -90,6 +91,11 @@ export function useBuilderEntryHydration({
   setAuditHandoff,
 }: Params) {
   const [promptFetchRetryNonce, setPromptFetchRetryNonce] = useState(0);
+  const guidedProject = entry.source === GUIDED_BUILD_SOURCE ? projectParam : null;
+
+  useEffect(() => {
+    if (guidedProject) return () => resetInitBuildChoices();
+  }, [guidedProject]);
 
   // Reset handoff retry counter when navigating to a different prompt id.
   useEffect(() => {
@@ -118,6 +124,9 @@ export function useBuilderEntryHydration({
           prompt?: string;
           error?: string;
           projectId?: string | null;
+          chatId?: string | null;
+          source?: string;
+          guidedChoices?: unknown;
           payloadKind?: string | null;
           domain?: string | null;
         } | null;
@@ -130,6 +139,29 @@ export function useBuilderEntryHydration({
         }
         if (!isActive) return;
         promptFetchDoneRef.current = promptId;
+        if (guidedProject || data.source === GUIDED_BUILD_SOURCE) {
+          const choices = readGuidedChoices(data.source, data);
+          if (!guidedProject || data.projectId !== guidedProject || !choices || chatIdParam || promptParam) {
+            toast.error("De sparade byggvalen hör inte till den här beställningen.");
+            setResolvedPrompt(null);
+            setPromptHandoffId(null);
+            setEntryIntentActive(false);
+            shouldClearPromptId = true;
+            return;
+          }
+          if (data.chatId) {
+            const params = new URLSearchParams(searchParams.toString());
+            params.delete("promptId");
+            params.delete("new");
+            params.set("chatId", data.chatId);
+            setEntryIntentActive(false);
+            setResolvedPrompt(null);
+            setPromptHandoffId(null);
+            router.replace(`/builder?${params.toString()}`);
+            return;
+          }
+          setCurrentInitBuildChoices(choices, { source: "hydration" });
+        }
         setEntryIntentActive(true);
         setResolvedPrompt(data.prompt);
         setPromptHandoffId(promptId);
@@ -142,7 +174,9 @@ export function useBuilderEntryHydration({
         if (data.projectId) {
           setAppProjectId((prev) => prev ?? data.projectId!);
         }
-        shouldClearPromptId = true;
+        // The first accepted generation replaces this URL with its chat id.
+        // Until then the saved choices can be restored after a reload.
+        shouldClearPromptId = !guidedProject;
       } catch (error) {
         if (!isActive) return;
         if (controller.signal.aborted) return;
@@ -150,9 +184,9 @@ export function useBuilderEntryHydration({
         const status = typeof (error as { status?: unknown })?.status === "number"
           ? ((error as { status?: number }).status ?? null)
           : null;
-        if (status === 404) {
+        if (status === 404 || (guidedProject && status === 409)) {
           debugLog("builder", "Prompt handoff missing", error);
-          toast.error("Prompten hittades inte eller har redan använts.");
+          toast.error(status === 409 ? "De sparade byggvalen gick inte att läsa." : "Prompten hittades inte eller har redan använts.");
           setResolvedPrompt(null);
           setEntryIntentActive(false);
           promptFetchDoneRef.current = promptId;
@@ -207,6 +241,9 @@ export function useBuilderEntryHydration({
   }, [
     entry.isTemplateEntry,
     entry.shouldFetchPromptHandoff,
+    guidedProject,
+    chatIdParam,
+    promptParam,
     promptId,
     promptFetchDoneRef,
     promptFetchInFlightRef,

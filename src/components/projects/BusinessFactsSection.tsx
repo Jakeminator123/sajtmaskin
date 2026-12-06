@@ -26,9 +26,12 @@ import {
   type WeekHours,
 } from "@/lib/projects/business-facts-schema";
 import { getProjectBusinessFacts, saveProjectBusinessFacts } from "@/lib/projects/project-client";
+import type { BuilderUi } from "@/lib/builder/studio-ui";
+import { projectCardBuilderHref } from "@/lib/projects/project-card-mode";
 
 type BusinessFactsSectionProps = {
   projectId: string;
+  builderUi?: BuilderUi;
   /** True once a version is live; drives the "publicera om" hint after save. */
   hasLiveVersion: boolean;
   /**
@@ -244,6 +247,7 @@ function DayRow({
  */
 export function BusinessFactsSection({
   projectId,
+  builderUi,
   hasLiveVersion,
   support,
 }: BusinessFactsSectionProps) {
@@ -500,7 +504,7 @@ export function BusinessFactsSection({
         <div className="flex flex-wrap items-center gap-3 border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{copy.callout.text}</span>
-          <Link href={`/builder?project=${projectId}`}>
+          <Link href={projectCardBuilderHref(projectId, builderUi)}>
             <Button variant="outline" size="sm" className="gap-2">
               <PencilLine className="h-4 w-4" />
               {copy.callout.action}

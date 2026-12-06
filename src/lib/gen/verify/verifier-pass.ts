@@ -12,13 +12,14 @@ import { resolvePostGenerationVerifierConfig } from "@/lib/gen/verify/post-gener
 import { isBuildBreakingImportFindingId } from "@/lib/gen/preview/should-start-preview";
 import { isTier3SdkModule } from "@/lib/integrations/tier3-sdk-deny";
 import { resolvePhaseModel, resolvePhaseThinking } from "@/lib/models/phase-routing";
-import { aliasRetiredModelId, type CanonicalModelId } from "@/lib/models/catalog";
+import { resolveOwnEngineModelId, type CanonicalModelId } from "@/lib/models/catalog";
 import {
   clampOpenAIReasoningEffort,
   resolveOpenAIReasoningEffort,
 } from "@/lib/models/openai-capabilities";
 import { recordLlmUsage } from "@/lib/observability/llm-usage";
 import { incVerifierBlocking, recordPhaseDuration } from "@/lib/observability/metrics";
+import { findVerifiedDemoFormLocations } from "./verified-demo-forms";
 
 /** OpenAI structured-output strict mode requires no optional object keys — keep paths inside `detail`. */
 const VerifierFindingsSchema = z.object({
@@ -105,7 +106,13 @@ const EMPTY_VERIFIER_FINDINGS: VerifierFindings = {
  * Finding ids that we always want surfaced as `blocking` even if the model
  * placed them in `quality`. Keeps the contract stable when prompt drifts.
  */
-const FORCE_BLOCKING_IDS = new Set<string>(["navigation-placeholder-actions", "footer-dead-links"]);
+const FORM_DELIVERY_FINDING_ID = "form-delivery-not-wired";
+const FORM_DELIVERY_FINDING_SUFFIX = ": Form has no real delivery.";
+const FORCE_BLOCKING_IDS = new Set<string>([
+  "navigation-placeholder-actions",
+  "footer-dead-links",
+  FORM_DELIVERY_FINDING_ID,
+]);
 
 /**
  * Newsletter / member-status id classes the LLM may put in `blocking`
@@ -500,9 +507,9 @@ function isTier3OnlyImportFinding(detail: string): boolean {
  */
 export function suppressTier3StrippedImportFindings(
   findings: VerifierFindings,
-  options: { previewPolicy?: string | null } = {},
+  options: { stage?: string | null } = {},
 ): VerifierFindings {
-  if (options.previewPolicy === "fidelity3") return findings;
+  if (options.stage === "integrations") return findings;
 
   const shouldKeep = (finding: { id: string; detail: string }) => {
     const mentionsImport = /import/i.test(finding.id) || /import/i.test(finding.detail);
@@ -532,7 +539,7 @@ export function resolveVerifierProviderOptions(params: {
   reasoningEffort?: ReasoningEffort;
   reasoningMode?: ReasoningMode;
 }): ProviderOptionsRecord | undefined {
-  const modelId = aliasRetiredModelId(params.modelId);
+  const modelId = resolveOwnEngineModelId(params.modelId);
   const { thinking, reasoningEffort, reasoningMode } = params;
   if (isAnthropicModel(modelId)) {
     return {
@@ -1403,9 +1410,64 @@ export function checkR3FClientBoundary(
   return findings;
 }
 
+/**
+ * Design-stage clause of the verifier contract.
+ *
+ * In F2 the generator is told, as a hard contract, to build demo submit flows:
+ * a form marked `data-demo-only` whose submit only shows a confirmation
+ * (`renderF2ContractBlock`). The verifier was not told, so it reported exactly
+ * that as a dead CTA — on every design-stage turn of prod chat 92c84c88, under
+ * shifting ids (`navigation-placeholder-actions`, `meeting-request-demo-only`).
+ * Each report spent a fixer call on something the contract forbids fixing and
+ * kept the version marked as having unresolved findings.
+ *
+ * The exemption is deliberately narrow: only a flow that is LABELLED as a demo.
+ * Everything a visitor would experience as broken stays reportable.
+ */
+const VERIFIER_DESIGN_STAGE_CLAUSE = `
+Stage: DESIGN PREVIEW. Forms, sign-in and payment flows are demos by contract in this stage; real delivery is built in a later integration stage. The exemptions below take precedence over the blocking rules that follow. Do NOT report (neither blocking nor quality):
+- Missing external delivery for a form marked \`data-demo-only\` on itself or an enclosing wrapper, when its submit really displays local confirmation. If the handler calls a toast, verify that its Toaster is mounted on that route. A marker or a toast call alone does not exempt a broken submit.
+- A submit, sign-in or pay control whose visible label or confirmation text says it is a demo or preview, and whose handler only shows a confirmation instead of sending anything.
+- A button or link whose only action is to open such a demo flow.
+Still report in this stage: links whose target does not exist, buttons or links with no handler or destination at all, controls rendered without a label, missing required props, undefined imports.
+`;
+
+/**
+ * System prompt for the read-only review. `fidelity3` is the integration
+ * stage, where a submit that delivers nothing IS a defect; every other value
+ * (including a missing build spec) is the design stage, matching
+ * `renderF2ContractBlock` and `suppressTier3StrippedImportFindings`.
+ */
+export function buildVerifierSystemPrompt(stage?: string | null): string {
+  const designStageClause = stage === "integrations" ? "" : VERIFIER_DESIGN_STAGE_CLAUSE;
+  return `You are a read-only QA reviewer for a generated Next.js site (CodeProject).
+Return structured findings only. Do not output code fixes.
+- blocking: issues that likely break build, types, imports, or critical runtime (wrong paths, missing exports, obvious TS errors). Put file paths inside detail when relevant.
+- quality: important but non-blocking (a11y gaps, fragile interaction patterns).
+
+NOT blocking (do not flag these as blocking even if they look like placeholder navigation):
+- Hash anchor links (href="#some-id") when there is a matching id="some-id" element in the same page route. These are valid in-page navigation, especially on game/interactive routes.
+- "Skip to content"-style accessibility anchors.
+- A package listed in package.json \`dependencies\` OR \`devDependencies\` is present. Do not report missing \`next\`, \`react\`, \`react-dom\`, or \`tailwindcss\` when they appear in either object. \`tailwindcss\` lives in \`devDependencies\` in this project's baseline.
+${designStageClause}
+The following production-quality issues MUST be reported as blocking (not quality), because they break the user-facing contract of a marketing/SaaS site even when the build succeeds:
+- CTA / primary buttons or links that have no real destination (no \`href\`, \`href="#"\`, empty \`href\`, or no \`onClick\`). Use the id "navigation-placeholder-actions" and list the file + element labels in detail.
+- Footer links pointing to \`href="#"\` or empty href. Use the id "footer-dead-links" and list the file in detail.
+- A form that confirms submission but has no real delivery when real delivery is required. Use the id "${FORM_DELIVERY_FINDING_ID}" and one finding per form with detail exactly "path:line:column${FORM_DELIVERY_FINDING_SUFFIX}" (1-based position of the opening tag). A broken handler, missing confirmation, or dead submit control is a separate finding and must not use that id.
+Detail format discipline:
+- detail: max 2 sentences. Cite file path and element label or selector only. No advice/suggestions preamble. No reasoning prose. Bad: "I would suggest reviewing the navigation because the CTA seems weak". Good: "components/hero.tsx Button label='Boka demo'".
+Use those exact ids so downstream tooling can recognise them.`;
+}
+
 export async function runVerifierPass(
   codeProjectContent: string,
-  opts: { resolvedTier: CanonicalModelId; abortSignal?: AbortSignal },
+  opts: {
+    resolvedTier: CanonicalModelId;
+    abortSignal?: AbortSignal;
+    /** Lifecycle stage of the build; see {@link buildVerifierSystemPrompt}. */
+    stage?: string | null;
+    protectedContacts?: readonly string[];
+  },
 ): Promise<VerifierPassResult> {
   const verifierStartedAt = Date.now();
   const recordOnExit = (
@@ -1453,7 +1515,7 @@ export async function runVerifierPass(
   }
 
   const cfg = resolvePostGenerationVerifierConfig();
-  const modelId = aliasRetiredModelId(resolvePhaseModel(opts.resolvedTier, "verifier").modelId);
+  const modelId = resolveOwnEngineModelId(resolvePhaseModel(opts.resolvedTier, "verifier").modelId);
   const thinkingConfig = resolvePhaseThinking(opts.resolvedTier, "verifier");
 
   const snippet = buildVerifierPromptSnippetFromFiles(files, cfg.snippetCharsPerFile);
@@ -1461,22 +1523,11 @@ export async function runVerifierPass(
     return recordOnExit(deterministic, "skipped");
   }
 
-  const system = `You are a read-only QA reviewer for a generated Next.js site (CodeProject).
-Return structured findings only. Do not output code fixes.
-- blocking: issues that likely break build, types, imports, or critical runtime (wrong paths, missing exports, obvious TS errors). Put file paths inside detail when relevant.
-- quality: important but non-blocking (a11y gaps, fragile interaction patterns).
-
-NOT blocking (do not flag these as blocking even if they look like placeholder navigation):
-- Hash anchor links (href="#some-id") when there is a matching id="some-id" element in the same page route. These are valid in-page navigation, especially on game/interactive routes.
-- "Skip to content"-style accessibility anchors.
-- A package listed in package.json \`dependencies\` OR \`devDependencies\` is present. Do not report missing \`next\`, \`react\`, \`react-dom\`, or \`tailwindcss\` when they appear in either object. \`tailwindcss\` lives in \`devDependencies\` in this project's baseline.
-
-The following production-quality issues MUST be reported as blocking (not quality), because they break the user-facing contract of a marketing/SaaS site even when the build succeeds:
-- CTA / primary buttons or links that have no real destination (no \`href\`, \`href="#"\`, empty \`href\`, or no \`onClick\`). Use the id "navigation-placeholder-actions" and list the file + element labels in detail.
-- Footer links pointing to \`href="#"\` or empty href. Use the id "footer-dead-links" and list the file in detail.
-Detail format discipline:
-- detail: max 2 sentences. Cite file path and element label or selector only. No advice/suggestions preamble. No reasoning prose. Bad: "I would suggest reviewing the navigation because the CTA seems weak". Good: "components/hero.tsx Button label='Boka demo'".
-Use those exact ids so downstream tooling can recognise them.`;
+  const system = buildVerifierSystemPrompt(opts.stage);
+  const demoFormLocations = opts.stage === "integrations" ? [] : findVerifiedDemoFormLocations(files);
+  const expectedDemoDetails = new Set(
+    demoFormLocations.map((location) => `${location}${FORM_DELIVERY_FINDING_SUFFIX}`),
+  );
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), cfg.timeoutMs);
@@ -1508,7 +1559,18 @@ Use those exact ids so downstream tooling can recognise them.`;
       model: getOpenAIModel(modelId),
       schema: VerifierFindingsSchema,
       system,
-      prompt: `Review this generated project (snippets may be truncated):\n\n${snippet}`,
+      prompt: [
+        "Review this generated project (snippets may be truncated):",
+        ...(opts.protectedContacts?.length ? [
+          "These exact email addresses and telephone numbers were requested by the customer. Keep the requested public contact details. Do not flag or ask to replace a listed value solely because its domain or number looks fictional, reserved, or like an example.",
+          JSON.stringify(opts.protectedContacts),
+          "Still report a missing contact, dead link, or link whose destination differs from the intended displayed value. For tel: targets compare the dialed number, allowing formatting differences such as spaces, hyphens, and parentheses. The protection only applies to the listed values; report accidental placeholders and other unrelated incorrect customer facts as usual.",
+        ] : []),
+        ...(demoFormLocations.length > 0
+          ? [`Verified local demo confirmation at ${demoFormLocations.join(", ")}.`]
+          : []),
+        snippet,
+      ].join("\n\n"),
       maxOutputTokens: cfg.maxOutputTokens,
       abortSignal: controller.signal,
       // Bound retries — verifier is read-only and skipped on failure, so wasting
@@ -1530,10 +1592,12 @@ Use those exact ids so downstream tooling can recognise them.`;
       applyVerifierSeverityMapping(result.object),
       files,
     );
+    const shouldKeep = (finding: { id: string; detail: string }) =>
+      finding.id !== FORM_DELIVERY_FINDING_ID || !expectedDemoDetails.has(finding.detail);
     return recordOnExit(
       {
-        blocking: [...deterministic.blocking, ...promoted.blocking],
-        quality: [...deterministic.quality, ...promoted.quality],
+        blocking: [...deterministic.blocking, ...promoted.blocking.filter(shouldKeep)],
+        quality: [...deterministic.quality, ...promoted.quality.filter(shouldKeep)],
       },
       "completed",
     );

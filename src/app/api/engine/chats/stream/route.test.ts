@@ -40,6 +40,12 @@ vi.mock("@/lib/db/services/generation-billing", () => ({
 
 // --- v0-side mocks (migrated) so the real create-chat-stream-post can run when
 // `handleCreateChatStreamPost.mockImplementation(realImpl)` is wired up below. ---
+const readGuidedChatStart = vi.hoisted(() => vi.fn());
+const createGuidedOrderChat = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/services/guided-chat-start", async (original) => ({
+  ...await original<typeof import("@/lib/db/services/guided-chat-start")>(),
+  readGuidedChatStart, createGuidedOrderChat,
+}));
 const createChatSchemaSafeParse = vi.hoisted(() => vi.fn());
 const prepareCredits = vi.hoisted(() => vi.fn());
 const commitCredits = vi.hoisted(() => vi.fn());
@@ -159,6 +165,7 @@ vi.mock("@/lib/builder/server-auto-brief-policy", () => ({
 }));
 
 vi.mock("@/lib/builder/site-brief-generation", () => ({
+  tryGenerateCustomerIntent: vi.fn(async () => null),
   tryGenerateServerAutoBrief: vi.fn(async () => null),
 }));
 
@@ -196,7 +203,8 @@ vi.mock("@/lib/models/selection", () => ({
   resolveEngineModelId: () => "gpt-5.4",
 }));
 
-vi.mock("@/lib/models/catalog", () => ({
+vi.mock("@/lib/models/catalog", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/models/catalog")>()),
   DEFAULT_MODEL_ID: "test-model-id",
   DEFAULT_OWN_MODEL_ID: "gpt-5.4",
   MODEL_LABELS: {
@@ -285,7 +293,6 @@ vi.mock("@/lib/gen/request-metadata", async (importOriginal) => ({
   extractComplexityHintFromMeta: () => null,
   extractDesignThemePresetFromMeta: () => null,
   extractPageCountHintFromMeta: () => null,
-  extractPaletteStateFromMeta: () => null,
   extractScaffoldSettingsFromMeta: () => ({
     scaffoldMode: "auto",
     scaffoldId: null,
@@ -470,6 +477,8 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     // generation lock otherwise leaks into the next case (same engine_chat_1).
     resetChatGenerationLocksForTests();
     vi.clearAllMocks();
+    readGuidedChatStart.mockReset().mockResolvedValue(null);
+    createGuidedOrderChat.mockReset();
     getRedis.mockReturnValue(null);
     failVersionVerification.mockResolvedValue(null);
     buildGenerationInputPackage.mockImplementation(
@@ -508,7 +517,7 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "normal",
           referenceCategories: ["marketing-sites"],
@@ -550,7 +559,7 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
         projectId: null,
         system: "",
         modelId: "test-model-id",
-        thinking: true,
+        thinking: typeof body.thinking === "boolean" ? body.thinking : true,
         imageGenerations: true,
         chatPrivacy: "private",
         designSystemId: null,
@@ -612,7 +621,7 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -673,7 +682,7 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -762,7 +771,7 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     const request = new Request("https://example.com/api/engine/chats/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: "Build a simple site" }),
+      body: JSON.stringify({ message: "Build a simple site", thinking: false }),
     });
     const response = await POST(request);
 
@@ -828,20 +837,126 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     expect(createGenerationPipeline).toHaveBeenCalledWith(
       expect.objectContaining({
         abortSignal: request.signal,
+        thinking: true,
+        showReasoningSummary: false,
+        reasoningEffort: "xhigh",
       }),
     );
     // Preview prewarm is fired fire-and-forget with the freshly created chat id
     // on the primary init/create path (self-gating on flag/tier-2/dedup inside
-    // the module; default OFF makes it a no-op). The resolved scaffold id is
-    // threaded through so the prewarm skeleton's package.json can mirror that
-    // scaffold's own dependencies instead of the generic baseline.
+    // the module; default OFF makes it a no-op). The selected dossiers are
+    // threaded through so the prewarm skeleton's package.json can carry their
+    // manifest dependencies.
     expect(prewarmPreviewSession).toHaveBeenCalledWith(
       "engine_chat_1",
       expect.objectContaining({
         leaseKey: expect.stringMatching(/^[a-f0-9]{64}$/),
-        scaffoldId: "scaffold_1",
+        selectedDossierIds: expect.any(Array),
       }),
     );
+  });
+
+  it("starts one guided generation and settles one version across two tabs and a later retry", async () => {
+    const order = { id: "guided_order", userId: "user_1", projectId: "app_proj_1", chatId: null as string | null };
+    readGuidedChatStart.mockImplementation(async () => ({ ...order }));
+    createGuidedOrderChat.mockImplementation(async (_order, _message, _tx, insertChat) => {
+      const chat = await insertChat();
+      order.chatId = chat.id;
+      return { status: "created", chat };
+    });
+    createGenerationPipeline.mockReturnValue(buildPipelineStream([
+      { event: "content", data: { text: "<main>Kafé</main>" } },
+      { event: "done", data: { promptTokens: 1, completionTokens: 1 } },
+    ]));
+    finalizeOrHandleEmptyGeneration.mockResolvedValue({
+      version: { id: "ver_guided" }, messageId: "first", previewUrl: null,
+      preflight: { previewBlocked: false, verificationBlocked: false, previewBlockingReason: null },
+      contentForVersion: "<main>Kafé</main>", rejectedShrinks: [], rejectedStructural: [], crossFileStubs: [],
+    });
+    const send = () => POST(new Request("http://localhost/api/engine/chats/stream", {
+      method: "POST", body: JSON.stringify({ message: "Bygg ett kafé" }),
+    }));
+    const responses = await Promise.all([send(), send()]);
+    const first = responses.find((res) => res.headers.get("content-type")?.includes("text/event-stream"));
+    expect(first?.status).toBe(200);
+    await first!.text();
+    const duplicate = responses.find((res) => res !== first)!;
+    expect([200, 409]).toContain(duplicate.status);
+    if (duplicate.ok) expect(await duplicate.json()).toMatchObject({ id: "engine_chat_1", reusedGuidedChat: true });
+    const admissions = prepareCredits.mock.calls.length;
+    expect(await (await send()).json()).toEqual({ id: "engine_chat_1", reusedGuidedChat: true });
+    expect(prepareCredits).toHaveBeenCalledTimes(admissions);
+    expect(createChat).toHaveBeenCalledTimes(1);
+    expect(createGenerationPipeline).toHaveBeenCalledTimes(1);
+    expect(establishGenerationBilling).toHaveBeenCalledTimes(1);
+    expect(settleGenerationBilling).toHaveBeenCalledTimes(1);
+  });
+
+  it("delivers one version on the bound chat when two tabs retry a lost commit acknowledgement", async () => {
+    const order = {
+      id: "guided_order", userId: "user_1", projectId: "app_proj_1", chatId: null as string | null,
+      pendingMessage: null as string | null, resumeOptions: undefined as Record<string, unknown> | undefined,
+    };
+    readGuidedChatStart.mockImplementation(async () => ({ ...order }));
+    createGuidedOrderChat.mockImplementation(async (_order, message, _tx, insertChat, options) => {
+      if (order.chatId) return { status: "existing", chatId: order.chatId, pendingMessage: order.pendingMessage };
+      order.chatId = (await insertChat()).id;
+      order.pendingMessage = message;
+      order.resumeOptions = options;
+      throw new Error("Missing commit acknowledgement");
+    });
+    createGenerationPipeline.mockReturnValue(buildPipelineStream([
+      { event: "content", data: { text: "<main>Kafé</main>" } },
+      { event: "done", data: { promptTokens: 1, completionTokens: 1 } },
+    ]));
+    finalizeOrHandleEmptyGeneration.mockImplementationOnce(async () => {
+      order.pendingMessage = null;
+      return {
+        version: { id: "ver_recovered" }, messageId: "reply", previewUrl: null,
+        preflight: { previewBlocked: false, verificationBlocked: false, previewBlockingReason: null },
+        contentForVersion: "<main>Kafé</main>", rejectedShrinks: [], rejectedStructural: [], crossFileStubs: [],
+      };
+    });
+    const send = (message: string, thinking: boolean) => POST(new Request("http://localhost/api/engine/chats/stream", {
+      method: "POST", body: JSON.stringify({ message, thinking }),
+    }));
+    expect((await send("Bygg ett kafé", false)).status).toBe(500);
+    expect(createGenerationPipeline).not.toHaveBeenCalled();
+    const priorAdmissions = prepareCredits.mock.calls.length;
+    const retries = await Promise.all([send("Ändrad text", true), send("Ändrad text", true)]);
+    const response = retries.find((res) => res.headers.get("content-type")?.includes("text/event-stream"));
+    expect(response?.status).toBe(200);
+    const events = await readSseEvents(response!);
+    expect(events.find((event) => event.event === "done")?.data).toMatchObject({
+      chatId: "engine_chat_1", versionId: "ver_recovered",
+    });
+    expect([200, 409]).toContain(retries.find((res) => res !== response)!.status);
+    const retryAdmissions = prepareCredits.mock.calls.slice(priorAdmissions);
+    expect(retryAdmissions.length).toBeGreaterThan(0);
+    for (const [, , context] of retryAdmissions) expect(context.thinking).toBe(false);
+    expect(await (await send("Igen", true)).json()).toEqual({ id: "engine_chat_1", reusedGuidedChat: true });
+    expect(createChat).toHaveBeenCalledTimes(1);
+    expect(addMessage).not.toHaveBeenCalled();
+    expect(createGenerationPipeline).toHaveBeenCalledTimes(1);
+    expect(finalizeOrHandleEmptyGeneration).toHaveBeenCalledWith(expect.objectContaining({
+      finalizeParams: expect.objectContaining({ chatId: "engine_chat_1", originalPrompt: "Bygg ett kafé" }),
+    }));
+    expect(establishGenerationBilling).toHaveBeenCalledTimes(1);
+    expect(settleGenerationBilling).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      chatId: "engine_chat_1", versionId: "ver_recovered",
+    }));
+  });
+
+  it("denies an unowned guided order before admission or writes", async () => {
+    const { GuidedChatStartError } = await import("@/lib/db/services/guided-chat-start");
+    readGuidedChatStart.mockRejectedValueOnce(new GuidedChatStartError(404));
+    const res = await POST(new Request("http://localhost/api/engine/chats/stream", {
+      method: "POST", body: JSON.stringify({ message: "Bygg ett kafé" }),
+    }));
+    expect(res.status).toBe(404);
+    expect(prepareCredits).not.toHaveBeenCalled();
+    expect(createChat).not.toHaveBeenCalled();
+    expect(settleGenerationBilling).not.toHaveBeenCalled();
   });
 
   it("passes the client's separate brief receipt through the real create handler to version billing", async () => {

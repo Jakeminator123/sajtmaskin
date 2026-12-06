@@ -14,7 +14,6 @@ export type {
   DynamicContextOptions,
   DynamicContextPruning,
   DynamicContextBlockTrace,
-  BuildDynamicContextResult,
 } from "./types";
 
 export { buildDynamicContext } from "./build-dynamic-context";

@@ -5,7 +5,6 @@ import {
   extractComplexityHintFromMeta,
   extractDesignThemePresetFromMeta,
   extractPageCountHintFromMeta,
-  extractPaletteStateFromMeta,
   extractScaffoldSettingsFromMeta,
   extractStyleChoiceHintFromMeta,
   extractStyleKeywordsHintFromMeta,
@@ -13,8 +12,8 @@ import {
   extractToneKeywordsHintFromMeta,
 } from "@/lib/gen/request-metadata";
 import type { ScaffoldMode } from "@/lib/gen/scaffolds/types";
-import type { PaletteState } from "@/lib/builder/palette";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
+import { parseAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import {
   normalizeBuildIntent,
   normalizeBuildMethod,
@@ -22,6 +21,8 @@ import {
   type BuildIntent,
   type BuildMethod,
 } from "@/lib/builder/build-intent";
+import { readInitCompositionChoices, type InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
+
 function metaString(meta: unknown, key: string): string | null {
   const obj = meta as Record<string, unknown> | null | undefined;
   return typeof obj?.[key] === "string" ? String(obj[key]) : null;
@@ -38,6 +39,10 @@ function metaBoolOrNull(meta: unknown, key: string): boolean | null {
 }
 
 export interface ParsedChatRequestMeta {
+  engineOperation?: "build";
+  buildOrder?: AgentBuildOrder;
+  originalCustomerPrompt?: string;
+  initBuildChoices?: InitBuildChoicesMeta;
   modelTier: string | null;
   buildMethod: BuildMethod | null;
   /** Effective intent for every request consumer, including early brief/prematch. */
@@ -72,15 +77,16 @@ export interface ParsedChatRequestMeta {
   complexityHint: "simple" | "medium" | "complex" | null;
   themeColors: ThemeColors | null;
   brief: Record<string, unknown> | null;
+  /** Set internally by the redesign brief phase after it offers design options. */
+  variantBriefCandidateIds?: string[];
   designThemePreset: string | null;
-  palette: PaletteState | null;
   promptAssistModel: string | null;
   promptAssistDeep: boolean | null;
   engineBaseVersionId: string | null;
   /**
    * F2/F3 lifecycle stage. `"integrations"` is set by the
    * `/finalize-design` route after Tier-3 readiness has passed; the
-   * stream pipeline propagates it to `BuildSpec.previewPolicyOverride`
+   * stream pipeline propagates it to `BuildSpec.stageOverride`
    * and to `engine_versions.lifecycle_stage`. Defaults to `"design"`.
    */
   lifecycleStage: "design" | "integrations";
@@ -101,8 +107,14 @@ export interface ParsedChatRequestMeta {
 export function parseChatRequestMeta(meta: unknown): ParsedChatRequestMeta {
   const { scaffoldMode, scaffoldId } = extractScaffoldSettingsFromMeta(meta);
   const buildMethod = normalizeBuildMethod(metaString(meta, "buildMethod"));
+  const buildOrder = parseAgentBuildOrder((meta as { buildOrder?: unknown } | null)?.buildOrder);
+  const planMode = metaBool(meta, "planMode");
+  // An older Sajtagent client identifies a submitted build with its order.
+  const isBuild = !planMode && (metaString(meta, "engineOperation") === "build" || Boolean(buildOrder));
 
-  return {
+  const parsed: ParsedChatRequestMeta = {
+    ...(isBuild && { engineOperation: "build" }),
+    ...(buildOrder && { buildOrder, originalCustomerPrompt: buildOrder.originalCustomerPrompt }),
     modelTier: metaString(meta, "modelTier"),
     buildMethod,
     buildIntent: resolveBuildIntentWithScaffold(
@@ -115,7 +127,7 @@ export function parseChatRequestMeta(meta: unknown): ParsedChatRequestMeta {
     promptSourceKind: metaString(meta, "promptSourceKind"),
     promptSourceTechnical: metaBool(meta, "promptSourceTechnical"),
     promptSourcePreservePayload: metaBool(meta, "promptSourcePreservePayload"),
-    planMode: metaBool(meta, "planMode"),
+    planMode,
     appProjectId: extractAppProjectIdFromMeta(meta),
     scaffoldMode,
     scaffoldId,
@@ -128,7 +140,6 @@ export function parseChatRequestMeta(meta: unknown): ParsedChatRequestMeta {
     themeColors: extractThemeColorsFromMeta(meta),
     brief: extractBriefFromMeta(meta),
     designThemePreset: extractDesignThemePresetFromMeta(meta),
-    palette: extractPaletteStateFromMeta(meta),
     promptAssistModel: metaString(meta, "promptAssistModel")?.trim() || null,
     promptAssistDeep: metaBoolOrNull(meta, "promptAssistDeep"),
     engineBaseVersionId: metaString(meta, "engineBaseVersionId")?.trim() || null,
@@ -137,4 +148,17 @@ export function parseChatRequestMeta(meta: unknown): ParsedChatRequestMeta {
     parentVersionId: metaString(meta, "parentVersionId")?.trim() || null,
     promptHandoffId: metaString(meta, "promptHandoffId")?.trim() || null,
   };
+  const selections: InitBuildChoicesMeta = {
+    ...readInitCompositionChoices(meta),
+    ...(parsed.scaffoldMode === "manual" && parsed.scaffoldId && { scaffoldId: parsed.scaffoldId }),
+    ...(parsed.buildIntentExplicit && parsed.buildIntent !== "template" && { buildIntent: parsed.buildIntent, buildIntentExplicit: true }),
+    ...(parsed.pageCountHint && { pageCountHint: parsed.pageCountHint }),
+    ...(parsed.styleChoiceHint && { styleChoiceHint: parsed.styleChoiceHint }),
+    ...(parsed.styleKeywordsHint.length && { styleKeywordsHint: parsed.styleKeywordsHint }),
+    ...(parsed.toneKeywordsHint.length && { toneKeywordsHint: parsed.toneKeywordsHint }),
+    ...(parsed.colorModeHint && { colorModeHint: parsed.colorModeHint }),
+    ...(parsed.complexityHint && { complexityHint: parsed.complexityHint }),
+  };
+  if (Object.keys(selections).length) parsed.initBuildChoices = selections;
+  return parsed;
 }

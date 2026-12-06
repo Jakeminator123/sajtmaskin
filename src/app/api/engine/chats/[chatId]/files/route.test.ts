@@ -4,7 +4,7 @@ const shouldUseV0Fallback = vi.hoisted(() => vi.fn(() => false));
 const getEngineVersionForChatByIdForRequest = vi.hoisted(() => vi.fn());
 const getEngineChatByIdForRequest = vi.hoisted(() => vi.fn());
 const getVersionFiles = vi.hoisted(() => vi.fn());
-const getLatestVersionFiles = vi.hoisted(() => vi.fn());
+const getVersionFilesSnapshot = vi.hoisted(() => vi.fn());
 const updateVersionFiles = vi.hoisted(() => vi.fn());
 const getPreferredVersion = vi.hoisted(() => vi.fn());
 const getLatestVersion = vi.hoisted(() => vi.fn());
@@ -55,7 +55,7 @@ vi.mock("@/lib/gen/engine", () => ({
 
 vi.mock("@/lib/gen/version-manager", () => ({
   getVersionFiles,
-  getLatestVersionFiles,
+  getVersionFilesSnapshot,
 }));
 
 vi.mock("@/lib/db/chat-repository-pg", () => ({
@@ -89,7 +89,7 @@ describe("own-engine file route parity", () => {
     getEngineVersionForChatByIdForRequest.mockReset();
     getEngineChatByIdForRequest.mockReset();
     getVersionFiles.mockReset();
-    getLatestVersionFiles.mockReset();
+    getVersionFilesSnapshot.mockReset();
     updateVersionFiles.mockReset();
     getPreferredVersion.mockReset();
     getLatestVersion.mockReset();
@@ -368,7 +368,7 @@ describe("GET /files reads persisted snapshots only", () => {
     getEngineChatByIdForRequest.mockResolvedValue({ id: "chat_1" });
     getEngineVersionForChatByIdForRequest.mockResolvedValue({ version: { id: "ver_1" } });
     getVersionFiles.mockResolvedValue(files);
-    getLatestVersionFiles.mockResolvedValue(files);
+    getVersionFilesSnapshot.mockResolvedValue({ files, filesRevision: "rev-v1" });
     getPreferredVersion.mockResolvedValue({ id: "ver_1" });
     repairGeneratedFiles.mockImplementation(() => { throw new Error("GET must not heal"); });
     materializeImagesInTextFiles.mockRejectedValue(new Error("GET must not upload"));
@@ -379,7 +379,7 @@ describe("GET /files reads persisted snapshots only", () => {
       params: Promise.resolve({ chatId: "chat_1" }),
     });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ versionId: "ver_1", files: files.map(f => ({
+    expect(await res.json()).toEqual({ versionId: "ver_1", filesRevision: "rev-v1", files: files.map(f => ({
       name: f.path, content: f.content, language: f.language,
     })) });
     expect(repairGeneratedFiles).not.toHaveBeenCalled();
@@ -421,7 +421,7 @@ describe("GET /files reads persisted snapshots only", () => {
     });
     expect(res.status).toBe(200);
     expect((await res.json()).versionId).toBe("ver_1");
-    expect(getLatestVersionFiles).toHaveBeenCalledWith("chat_1");
+    expect(getVersionFilesSnapshot).toHaveBeenCalledWith("ver_1");
     expect(updateVersionFiles).not.toHaveBeenCalled();
   });
 });

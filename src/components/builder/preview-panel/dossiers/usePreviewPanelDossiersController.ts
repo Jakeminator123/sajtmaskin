@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import type { DossierOverviewEntry, DossierOverviewResponse } from "@/lib/builder/dossier-overview";
 import type { DossierCatalogEntry, DossierCatalogResponse } from "@/lib/builder/dossier-catalog";
+import { describeDossierDesignNextStep } from "@/lib/builder/dossier-axes";
 import {
   DOSSIERS_PANEL_OPEN_EVENT,
   PROJECT_ENV_VARS_UPDATED_EVENT,
@@ -289,14 +290,24 @@ export function usePreviewPanelDossiersController({
   }, [catalogData]);
   const filteredCatalogGroups = useMemo(() => {
     if (!catalogData) return [];
-    if (catalogClassFilter === "all") return catalogData.groups;
-    return catalogData.groups
+    const recommendations = freshData?.recommendedDossierIds ?? [];
+    const entries = new Map(
+      catalogData.groups.flatMap((group) => group.dossiers)
+        .filter((dossier) => catalogClassFilter === "all" || dossier.class === catalogClassFilter)
+        .map((dossier) => [dossier.id, dossier]),
+    );
+    const recommended = recommendations.flatMap((id) => entries.get(id) ?? []);
+    const recommendedIds = new Set(recommended.map((entry) => entry.id));
+    const groups = catalogData.groups
       .map((group) => ({
         ...group,
-        dossiers: group.dossiers.filter((dossier) => dossier.class === catalogClassFilter),
+        dossiers: group.dossiers.filter((dossier) => entries.has(dossier.id) && !recommendedIds.has(dossier.id)),
       }))
       .filter((group) => group.dossiers.length > 0);
-  }, [catalogData, catalogClassFilter]);
+    return recommended.length > 0
+      ? [{ id: "scaffold-recommendations", label: "Förslag för sidans upplägg", dossiers: recommended }, ...groups]
+      : groups;
+  }, [catalogData, catalogClassFilter, freshData?.recommendedDossierIds]);
 
   // Custom env-blockers (Codex P2 on #573): a `custom-env` key detected in
   // generated code is not owned by any dossier, so a 412/deploy focus request
@@ -862,9 +873,10 @@ export function usePreviewPanelDossiersController({
         finishAbandoned();
         return;
       }
-      // F2 + hårt byggblock: håll popovern öppen med yta-notisen (nu i
-      // staging-vyn). Övriga val stänger — meddelandet syns i chatten.
-      if (!(stage !== "integrations" && pickedEntry.class === "hard")) {
+      // Byggblock som väntar på Integrationer i Design (verkligt byggkrav
+      // eller uppskjuten capability, aldrig providerklassen): håll popovern
+      // öppen med nästa steg. Övriga val stänger — meddelandet syns i chatten.
+      if (describeDossierDesignNextStep(pickedEntry, stage) === null) {
         handleOpenChange(false);
       } else {
         setStagingConfirming(false);

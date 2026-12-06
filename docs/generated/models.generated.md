@@ -5,8 +5,8 @@
 > Source: `src/**/*.{ts,tsx}#resolvePhaseModel-literals`
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
-<!-- source-fingerprint: config/ai_models/manifest.json#full-manifest sha256:1b41494dc8608cfe -->
-<!-- source-fingerprint: config/ai_models/manifest.json#model-summary sha256:5b06bbbbfd729875 -->
+<!-- source-fingerprint: config/ai_models/manifest.json#full-manifest sha256:9ad60623f2ab8642 -->
+<!-- source-fingerprint: config/ai_models/manifest.json#model-summary sha256:71e6df9bc6350361 -->
 <!-- source-fingerprint: src/**/*.{ts,tsx}#resolvePhaseModel-literals sha256:c3fa26a9212483b9 -->
 
 # Models
@@ -21,7 +21,7 @@ Canonical owner: committed AI-model manifest. Validator/runtime consumer: `getAi
 | `anthropic` | `claude-opus-4.8` | `SAJTMASKIN_MODEL_ANTHROPIC` |
 | `codex`     | `gpt-6.2-sol`     | `SAJTMASKIN_MODEL_CODEX`     |
 | `max`       | `gpt-6.2-sol`     | `SAJTMASKIN_MODEL_MAX`       |
-| `premium`   | `gpt-6.2-sol`     | `SAJTMASKIN_MODEL_PREMIUM`   |
+| `premium`   | `gpt-6.2-astra`   | `SAJTMASKIN_MODEL_PREMIUM`   |
 | `pro`       | `gpt-6.2-sol`     | `SAJTMASKIN_MODEL_PRO`       |
 | `ultra`     | `gpt-6.2-astra`   | `SAJTMASKIN_MODEL_ULTRA`     |
 
@@ -31,7 +31,7 @@ Canonical owner: committed AI-model manifest. Validator/runtime consumer: `getAi
 | ---------- | ---------------- |
 | `light`    | `gpt-6.2-sol`    |
 | `max`      | `gpt-6.2-sol`    |
-| `premium`  | `gpt-6.2-sol`    |
+| `premium`  | `gpt-6.2-astra`  |
 | `pro`      | `gpt-6.2-sol`    |
 | `standard` | `gpt-6.2-sol`    |
 
@@ -55,8 +55,8 @@ A runtime caller is a non-test `src/` call to `resolvePhaseModel` or `resolvePha
 
 | Phase              | `anthropic`            | `codex`                | `max`                  | `premium`              | `pro`                  | `ultra`                | Runtime caller                                                                                                                                                                              |
 | ------------------ | ---------------------- | ---------------------- | ---------------------- | ---------------------- | ---------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `deploy-assistant` | `claude-opus-4.8`      | `selected_build_model` | `selected_build_model` | `selected_build_model` | `gpt-6.2-sol`          | `gpt-6.2-sol`          | No                                                                                                                                                                                          |
-| `fixer`            | `selected_build_model` | `gpt-6.2-sol`          | `gpt-6.2-sol`          | `gpt-6.2-sol`          | `gpt-6.2-sol`          | `gpt-6.2-sol`          | Yes (`src/app/api/engine/chats/[chatId]/repair/route.ts`, `src/lib/gen/autofix/llm-repair-gate.ts`, `src/lib/gen/verify/server-verify/repair-execution.ts`)                                 |
+| `deploy-assistant` | `claude-opus-4.8`      | `selected_build_model` | `selected_build_model` | `gpt-6.2-sol`          | `gpt-6.2-sol`          | `gpt-6.2-sol`          | No                                                                                                                                                                                          |
+| `fixer`            | `selected_build_model` | `gpt-6.2-sol`          | `gpt-6.2-sol`          | `gpt-6.2-sol`          | `gpt-6.2-sol`          | `selected_build_model` | Yes (`src/app/api/engine/chats/[chatId]/repair/route.ts`, `src/lib/gen/autofix/llm-repair-gate.ts`, `src/lib/gen/verify/server-verify/repair-execution.ts`)                                 |
 | `generator`        | `claude-opus-4.8`      | `selected_build_model` | `selected_build_model` | `selected_build_model` | `selected_build_model` | `selected_build_model` | Yes (`src/lib/api/engine/chats/chat-message-stream/codegen-turn.ts`, `src/lib/api/engine/chats/create-chat-stream-post.ts`, `src/lib/own-engine/session/own-engine-pipeline-generation.ts`) |
 | `planner`          | `claude-opus-4.8`      | `selected_build_model` | `selected_build_model` | `selected_build_model` | `selected_build_model` | `selected_build_model` | Yes (`src/lib/own-engine/session/own-engine-plan-mode.ts`, `src/lib/providers/own-engine/plan-mode-response.ts`)                                                                            |
-| `verifier`         | `selected_build_model` | `gpt-6.2-sol`          | `gpt-6.2-sol`          | `gpt-6.2-sol`          | `gpt-6.2-sol`          | `gpt-6.2-sol`          | Yes (`src/lib/gen/verify/verifier-pass.ts`)                                                                                                                                                 |
+| `verifier`         | `selected_build_model` | `gpt-6.2-sol`          | `gpt-6.2-sol`          | `gpt-6.2-sol`          | `gpt-6.2-sol`          | `selected_build_model` | Yes (`src/lib/gen/verify/verifier-pass.ts`)                                                                                                                                                 |

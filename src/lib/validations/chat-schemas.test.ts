@@ -5,6 +5,15 @@ import { createChatSchema, sendMessageSchema } from "./chat-schemas";
 
 describe("chatSchemas prompt metadata guards", () => {
   for (const [name, schema] of [["create", createChatSchema], ["followup", sendMessageSchema]] as const) {
+    it(`${name}: accepts a routed build and rejects a read operation on the build endpoint`, () => {
+      expect(schema.safeParse({ message: "Vad gick snett?", meta: { engineOperation: "build" } }).success).toBe(true);
+      expect(schema.safeParse({ message: "Vad gick snett?", meta: { engineOperation: "ask" } }).success).toBe(false);
+    });
+    it(`${name}: accepts a plan and rejects a conflicting build command`, () => {
+      const request = { message: "Kan du planera nästa ändring?", meta: { planMode: true } };
+      expect(schema.safeParse(request).success).toBe(true);
+      expect(schema.safeParse({ ...request, meta: { ...request.meta, engineOperation: "build" } }).success).toBe(false);
+    });
     it.each([true, false, undefined])(`${name}: validates materializeImages with missing=off, independently of imageGenerations (%s)`, (choice) => {
       const result = schema.parse({ message: "Build a site", materializeImages: choice, imageGenerations: choice !== true });
       expect(result.materializeImages).toBe(choice === true);

@@ -16,7 +16,6 @@ import type { ScaffoldManifest } from "../scaffolds/types";
 import {
   inferChangeScope,
   inferContextPolicy,
-  inferPreviewPolicy,
   inferQualityTarget,
   inferVerificationPolicy,
   type BuildSpecBriefSignals,
@@ -37,11 +36,12 @@ import type {
   BuildSpec,
   BuildSpecComplexityHint,
   BuildSpecGenerationMode,
-  BuildSpecPreviewPolicy,
+  PreviewLifecycleStage,
 } from "./types";
 
 type DeriveBuildSpecParams = {
   prompt: string;
+  initBuildChoices?: BuildSpec["initBuildChoices"];
   buildIntent: BuildIntent;
   generationMode: BuildSpecGenerationMode;
   resolvedScaffold: ScaffoldManifest | null;
@@ -63,12 +63,12 @@ type DeriveBuildSpecParams = {
    */
   existingShellRoutePaths?: string[];
   /**
-   * Explicit caller-controlled `previewPolicy` override.
-   * F3 (`fidelity3`) is ONLY entered via this override — never auto-promoted
+   * Explicit caller-controlled `stage` override.
+   * F3 (`"integrations"`) is ONLY entered via this override — never auto-promoted
    * by prompt heuristics or buildIntent shape. Set by the F3 trigger route
    * (`POST /api/engine/chats/[chatId]/finalize-design`).
    */
-  previewPolicyOverride?: BuildSpecPreviewPolicy;
+  stageOverride?: PreviewLifecycleStage;
   /**
    * Follow-up scaffold lock was intentionally released (clear-redesign or
    * major-change). Keep this off the light/fast small-edit path even when the
@@ -106,7 +106,7 @@ export function deriveBuildSpec(params: DeriveBuildSpecParams): BuildSpec {
     brief = null,
     isFirstCodeGeneration,
     existingShellRoutePaths,
-    previewPolicyOverride,
+    stageOverride,
     scaffoldUnlockedForMatch,
     modelContextWindowTokens,
     complexityHint = null,
@@ -129,7 +129,9 @@ export function deriveBuildSpec(params: DeriveBuildSpecParams): BuildSpec {
     routePlan,
     preGenerationContracts,
   });
-  const previewPolicy = previewPolicyOverride ?? inferPreviewPolicy();
+  // F3 (`integrations`) is opt-in only via `stageOverride` (the
+  // "Bygg integrationer" trigger); never auto-promoted from prompt content.
+  const stage = stageOverride ?? "design";
   const qualityTarget = inferQualityTarget({
     prompt,
     buildIntent,
@@ -138,7 +140,7 @@ export function deriveBuildSpec(params: DeriveBuildSpecParams): BuildSpec {
     routePlan,
     routeRealization,
     preGenerationContracts,
-    previewPolicy,
+    stage,
     isFirstCodeGeneration,
     brief,
     complexityHint,
@@ -146,7 +148,7 @@ export function deriveBuildSpec(params: DeriveBuildSpecParams): BuildSpec {
   const verificationPolicy = inferVerificationPolicy({
     generationMode,
     changeScope,
-    previewPolicy,
+    stage,
     capabilityHeavy,
     scaffoldUnlockedForMatch,
   });
@@ -169,6 +171,7 @@ export function deriveBuildSpec(params: DeriveBuildSpecParams): BuildSpec {
   const styleResult = inferStylePack(prompt, buildIntent, resolvedScaffold, changeScope, brief);
 
   return {
+    ...(params.initBuildChoices && { initBuildChoices: params.initBuildChoices }),
     buildIntent,
     generationMode,
     changeScope,
@@ -177,7 +180,7 @@ export function deriveBuildSpec(params: DeriveBuildSpecParams): BuildSpec {
     stylePack: styleResult.primary,
     stylePackSecondary: styleResult.secondary,
     qualityTarget,
-    previewPolicy,
+    stage,
     verificationPolicy,
     contextPolicy,
     contextPolicyScore,
@@ -190,7 +193,7 @@ export function deriveBuildSpec(params: DeriveBuildSpecParams): BuildSpec {
       buildIntent,
       generationMode,
       changeScope,
-      previewPolicy,
+      stage,
     }),
     tokenBudgets: tokenBudgetsForContextPolicy(contextPolicy, modelContextWindowTokens),
     capabilityFlags,

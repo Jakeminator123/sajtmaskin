@@ -32,8 +32,16 @@
   ],
   "crons": [
     {
+      "path": "/api/domains/orders/reconcile",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/shadcn/registry/refresh",
       "schedule": "0 */2 * * *"
+    },
+    {
+      "path": "/api/media/video-generations/reconcile",
+      "schedule": "* * * * *"
     }
   ]
 }

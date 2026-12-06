@@ -1,4 +1,6 @@
 import { db } from "../client";
+import { buildVersionDesignPlanPart, readVersionDesignPlan, type DesignPlan } from "@/lib/builder/design-plan";
+import type { AcceptedRegistrySourceReceipt } from "@/lib/gen/orchestrate/source-receipt";
 import {
   type EngineVersionReleaseState,
   type EngineVersionVerificationState,
@@ -8,12 +10,102 @@ import { appProjects, engineChats, engineMessages, engineVersionErrorLogs, engin
 import { and, asc, eq, desc, gt, gte, inArray, isNull, like, lte, or, sql } from "drizzle-orm";
 import type { Message, Version } from "./types";
 import { uuid, toRow, loadVersionById } from "./internal";
-import { promoteVersion, type PromoteVersionResult } from "./version-lifecycle";
 import { isServerPostcheckResumeDue, writeServerFinalizeBootstrap, type ServerFinalizeBootstrap } from "../services/server-repair-budget";
 import { SERVER_REPAIR_BUDGET_LOG_CATEGORY } from "../services/version-errors";
 import { isCurrentIntegrationMigrationHold } from "@/lib/gen/verify/stale-verification";
+import { readQuickBuilderBillingEntitlementId } from "@/lib/kostnadsfri/quick-builder-campaign";
+import {
+  buildVersionSnapshotSourcePart,
+  isVersionSnapshotRevision,
+  readVersionSnapshotSource,
+} from "@/lib/gen/context/version-snapshot-source";
+import {
+  buildInstructionDossierPart,
+  readInstructionDossierIds,
+  updateInstructionDossierIds,
+} from "@/lib/gen/dossiers/instruction-selection";
+
+import { QuickEditBaseChangedError } from "@/lib/gen/quick-edit/types";
+import { rebindVersionRegistrySourceParts } from "@/lib/gen/context/version-registry-source";
+import { buildVersionOrderOriginPart, readVersionOrderOrigin } from "@/lib/gen/context/version-order-origin";
 
 const MAX_VERSION_INSERT_RETRIES = 3;
+
+function readVersionAssistantParts(executor: typeof db, chatId: string, versionId: string) {
+  return executor
+    .select({
+      uiParts: engineMessages.uiParts,
+      messageId: engineVersions.messageId,
+      lifecycleStage: engineVersions.lifecycleStage,
+      parentVersionId: engineVersions.parentVersionId,
+      filesRevision: engineVersions.filesRevision,
+      versionNumber: engineVersions.versionNumber,
+    })
+    .from(engineVersions)
+    .leftJoin(
+      engineMessages,
+      and(
+        eq(engineMessages.id, engineVersions.messageId),
+        eq(engineMessages.chatId, engineVersions.chatId),
+        eq(engineMessages.role, "assistant"),
+      ),
+    )
+    .where(and(eq(engineVersions.chatId, chatId), eq(engineVersions.id, versionId)))
+    .limit(1);
+}
+
+function exactIntegrationForkSource(version: {
+  messageId: string | null;
+  lifecycleStage: string;
+  parentVersionId: string | null;
+} | undefined) {
+  return version?.messageId === null && version.lifecycleStage === "integrations"
+    ? version.parentVersionId
+    : null;
+}
+
+type VersionAssistantParts = Awaited<ReturnType<typeof readVersionAssistantParts>>[number];
+
+async function readLockedIntegrationForkSource(
+  executor: typeof db,
+  chatId: string,
+  source: VersionAssistantParts | undefined,
+): Promise<VersionAssistantParts | undefined> {
+  const parentId = exactIntegrationForkSource(source);
+  if (!parentId) return undefined;
+  const [parent] = await readVersionAssistantParts(executor, chatId, parentId).for("share", { of: engineVersions });
+  return parent;
+}
+
+function designPlanFromExactVersion(
+  versionId: string,
+  source: VersionAssistantParts | undefined,
+  forkSource: VersionAssistantParts | undefined,
+): DesignPlan | null {
+  const own = readVersionDesignPlan(source?.uiParts, versionId);
+  if (own) return own;
+  const parentId = exactIntegrationForkSource(source);
+  if (!parentId || !source || !forkSource || !isVersionSnapshotRevision(source.filesRevision) ||
+      forkSource.lifecycleStage !== "design" || forkSource.filesRevision !== source.filesRevision ||
+      forkSource.versionNumber >= source.versionNumber) return null;
+  return readVersionDesignPlan(forkSource.uiParts, parentId);
+}
+
+/** Read the plan at the caller's exact saved revision, including message-less F3 copies. */
+export async function readStoredVersionDesignPlan(
+  chatId: string,
+  versionId: string,
+  filesRevision: string,
+): Promise<DesignPlan | null> {
+  return db.transaction(async (tx) => {
+    const executor = tx as unknown as typeof db;
+    const [source] = await readVersionAssistantParts(executor, chatId, versionId)
+      .for("share", { of: engineVersions });
+    if (!source || source.filesRevision !== filesRevision) return null;
+    const forkSource = await readLockedIntegrationForkSource(executor, chatId, source);
+    return designPlanFromExactVersion(versionId, source, forkSource);
+  });
+}
 
 async function insertDraftVersionRow(
   executor: typeof db,
@@ -109,6 +201,13 @@ export async function addAssistantMessageAndCreateDraftVersion(
     parentVersionId?: string | null;
     /** Fast Edit Lane provenance ("quick_edit") or null for normal versions. */
     editKind?: string | null;
+    /** Actual resolved file source, separate from the F3 anchor and minor-version group. */
+    sourceVersionId?: string | null;
+    sourceFilesRevision?: string | null;
+    contactFormEdit?: import("@/lib/builder/customer-intent").CustomerStructuralEdit;
+    /** When the caller requires the source to remain the preferred chat head. */
+    requirePreferredQuickEditBase?: boolean;
+    instructionDossierSelection?: { selectedIds: unknown; removedCapabilities: unknown };
     /**
      * Selected dossiers' declared env keys, persisted on the version row so
      * later preview (re)starts rebuild the F2 mock-seed `.env.local` surface.
@@ -123,7 +222,12 @@ export async function addAssistantMessageAndCreateDraftVersion(
     thinking?: string | null;
     /** Internal, trusted normal finalize only; persisted atomically with the new version. */
     finalizeBootstrap?: ServerFinalizeBootstrap;
+    confirmedHeroOrder?: import("@/lib/builder/init-build-choices").ConfirmedHeroOrder;
+    designPlan?: DesignPlan;
+    projectQuickEditDesignPlan?: (source: DesignPlan) => DesignPlan;
+    acceptedRegistrySource?: AcceptedRegistrySourceReceipt;
   } = {},
+  database: Pick<typeof db, "transaction"> = db,
 ): Promise<{ message: Message; version: Version }> {
   const {
     tokenCount,
@@ -135,7 +239,47 @@ export async function addAssistantMessageAndCreateDraftVersion(
     selectedDossierEnvKeys,
     thinking,
   } = options;
-  return db.transaction(async (tx) => {
+  return database.transaction(async (tx) => {
+    const executor = tx as unknown as typeof db;
+    const sourceId = options.sourceVersionId;
+    const sourceRevision = options.sourceFilesRevision;
+    let registryForkSource: VersionAssistantParts | undefined;
+    if (options.acceptedRegistrySource && (
+      !sourceId || sourceId !== options.acceptedRegistrySource.baseVersionId ||
+      sourceRevision !== options.acceptedRegistrySource.baseFilesRevision
+    )) throw new QuickEditBaseChangedError("stale_base_revision");
+    if ((editKind === "quick_edit" || options.acceptedRegistrySource) && sourceId) {
+      // Match the chat -> version lock order used when allocating a version.
+      // Keeping both through the insert prevents a queued edit from forking
+      // a preferred head or persisting a snapshot read before verification.
+      await tx.select({ id: engineChats.id }).from(engineChats)
+        .where(eq(engineChats.id, chatId)).for("no key update");
+      const [source] = await readVersionAssistantParts(executor, chatId, sourceId)
+        .for("share", { of: engineVersions });
+      if (!source || (source.filesRevision ?? null) !== (sourceRevision ?? null)) {
+        throw new QuickEditBaseChangedError("stale_base_revision");
+      }
+      if (options.acceptedRegistrySource) {
+        const [latest] = await tx.select({ id: engineVersions.id }).from(engineVersions)
+          .where(eq(engineVersions.chatId, chatId))
+          .orderBy(desc(engineVersions.versionNumber), desc(engineVersions.createdAt)).limit(1);
+        if (latest?.id !== sourceId) throw new QuickEditBaseChangedError("stale_base_version");
+        registryForkSource = await readLockedIntegrationForkSource(executor, chatId, source);
+        if (designPlanFromExactVersion(sourceId, source, registryForkSource)?.revision !== options.acceptedRegistrySource.planRevision) {
+          throw new QuickEditBaseChangedError("stale_base_revision");
+        }
+      }
+      if (options.requirePreferredQuickEditBase) {
+        const versions = await tx.select({
+          id: engineVersions.id, versionNumber: engineVersions.versionNumber,
+          createdAt: engineVersions.createdAt, releaseState: engineVersions.releaseState,
+          verificationState: engineVersions.verificationState,
+        }).from(engineVersions).where(eq(engineVersions.chatId, chatId));
+        if (selectPreferredEngineVersion(versions)?.id !== sourceId) {
+          throw new QuickEditBaseChangedError("stale_base_version");
+        }
+      }
+    }
     const messageId = uuid();
     await tx.insert(engineMessages).values({
       id: messageId,
@@ -151,8 +295,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
       .set({ updatedAt: new Date() })
       .where(eq(engineChats.id, chatId));
 
-    // Drizzle `tx` is a transaction-scoped client with the same insert/select surface as `db`.
-    const version = await insertDraftVersionRow(tx as unknown as typeof db, {
+    const version = await insertDraftVersionRow(executor, {
       chatId,
       messageId,
       filesJson,
@@ -162,6 +305,66 @@ export async function addAssistantMessageAndCreateDraftVersion(
       editKind,
       selectedDossierEnvKeys,
     });
+    const serverParts: Record<string, unknown>[] = [];
+    if (options.confirmedHeroOrder) {
+      if (!version.files_revision || lifecycleStage !== "design" || editKind != null) {
+        throw new Error("Cannot bind the confirmed hero order to the saved design");
+      }
+      serverParts.push({
+        type: "confirmed-hero-order",
+        ...options.confirmedHeroOrder,
+        versionId: version.id,
+        filesRevision: version.files_revision,
+      });
+    }
+    const sourceQuery = sourceId ? readVersionAssistantParts(executor, chatId, sourceId) : null;
+    // Keep a matched source stable through the version/assistant transaction.
+    // Prompt assembly checks the revision again to catch later in-place edits.
+    const [source] = sourceQuery
+      ? await (isVersionSnapshotRevision(sourceRevision)
+          ? sourceQuery.for("share", { of: engineVersions })
+          : sourceQuery)
+      : [];
+    if (sourceId && source && isVersionSnapshotRevision(sourceRevision) &&
+        source.filesRevision === sourceRevision && source.versionNumber < version.version_number) {
+      serverParts.push(buildVersionSnapshotSourcePart(version.id, {
+        versionId: sourceId, filesRevision: sourceRevision, contactFormEdit: options.contactFormEdit,
+      }));
+    } else if (options.contactFormEdit) {
+      throw new Error("Contact form replacement source changed while saving");
+    }
+    const selected = options.instructionDossierSelection;
+    const forkSourceId = exactIntegrationForkSource(source);
+    const forkSource = options.acceptedRegistrySource
+      ? registryForkSource
+      : await readLockedIntegrationForkSource(executor, chatId, source);
+    if (sourceId || selected) {
+      const inheritedFrom = forkSourceId || sourceId;
+      const inheritedIds = inheritedFrom
+        ? readInstructionDossierIds((forkSource ?? source)?.uiParts, inheritedFrom)
+        : [];
+      const activeIds = updateInstructionDossierIds(
+        inheritedIds,
+        selected?.selectedIds,
+        selected?.removedCapabilities,
+      );
+      if (activeIds.length > 0) serverParts.push(buildInstructionDossierPart(version.id, activeIds));
+    }
+    const inheritedDesign = sourceId && source && (!sourceRevision || source.filesRevision === sourceRevision)
+      ? designPlanFromExactVersion(sourceId, source, forkSource) : null;
+    const designPlan = options.designPlan ??
+      (editKind === "quick_edit" && inheritedDesign && options.projectQuickEditDesignPlan
+        ? options.projectQuickEditDesignPlan(inheritedDesign) : inheritedDesign);
+    if (designPlan) serverParts.push(buildVersionDesignPlanPart(version.id, designPlan));
+    if (options.acceptedRegistrySource) serverParts.push({
+      type: "version-accepted-registry-source", versionId: version.id, filesRevision: version.files_revision,
+      ...options.acceptedRegistrySource,
+    });
+    if (serverParts.length > 0) {
+      await tx.update(engineMessages).set({
+        uiParts: [...(Array.isArray(uiParts) ? uiParts : []), ...serverParts],
+      }).where(eq(engineMessages.id, messageId));
+    }
     if (options.finalizeBootstrap) {
       if (editKind != null) throw new Error("Only normal finalize may bootstrap afterchecks");
       await writeServerFinalizeBootstrap(tx, chatId, version, options.finalizeBootstrap);
@@ -206,20 +409,53 @@ export async function addAssistantMessageAndUpdateExistingVersion(
       ? JSON.stringify(selectedDossierEnvKeysBackfill)
       : null;
   return db.transaction(async (tx) => {
+    await tx
+      .update(engineChats)
+      .set({ updatedAt: new Date() })
+      .where(eq(engineChats.id, chatId));
+    const executor = tx as unknown as typeof db;
+    const [target] = await readVersionAssistantParts(executor, chatId, versionId)
+      .for("update", { of: engineVersions });
+    const serverParts: Record<string, unknown>[] = [];
+    const forkSourceId = exactIntegrationForkSource(target);
+    const [forkSource] = forkSourceId
+      ? await readVersionAssistantParts(executor, chatId, forkSourceId).for("share", { of: engineVersions })
+      : [];
+    const sourceRef = readVersionSnapshotSource(target?.uiParts, versionId);
+    if (target && sourceRef && sourceRef.versionId !== versionId) {
+      const [source] = await readVersionAssistantParts(executor, chatId, sourceRef.versionId)
+        .for("share", { of: engineVersions });
+      if (source?.filesRevision === sourceRef.filesRevision && source.versionNumber < target.versionNumber) {
+        serverParts.push(buildVersionSnapshotSourcePart(versionId, sourceRef));
+      }
+    }
+    const inheritedIds = forkSource && forkSourceId
+      ? readInstructionDossierIds(forkSource.uiParts, forkSourceId)
+      : readInstructionDossierIds(target?.uiParts, versionId);
+    if (inheritedIds.length > 0) serverParts.push(buildInstructionDossierPart(versionId, inheritedIds));
+    const designPlan = designPlanFromExactVersion(versionId, target, forkSource);
+    if (designPlan) serverParts.push(buildVersionDesignPlanPart(versionId, designPlan));
+    // The version's message_id moves to the repair response. Keep its original
+    // customer turn reachable, even after several repairs or an intervening sibling.
+    const orderSource = target?.messageId ? target : forkSource;
+    const orderVersionId = target?.messageId ? versionId : forkSourceId;
+    if (orderVersionId && orderSource?.messageId) {
+      const origin = readVersionOrderOrigin(orderSource.uiParts, orderVersionId)
+        ?? { versionId: orderVersionId, messageId: orderSource.messageId };
+      serverParts.push(buildVersionOrderOriginPart(versionId, origin));
+    }
     const messageId = uuid();
     await tx.insert(engineMessages).values({
       id: messageId,
       chatId,
       role: "assistant",
       content,
-      uiParts: Array.isArray(uiParts) ? uiParts : null,
+      uiParts: serverParts.length > 0
+        ? [...(Array.isArray(uiParts) ? uiParts : []), ...serverParts]
+        : Array.isArray(uiParts) ? uiParts : null,
       tokenCount: tokenCount ?? null,
       thinking: typeof thinking === "string" && thinking.length > 0 ? thinking : null,
     });
-    await tx
-      .update(engineChats)
-      .set({ updatedAt: new Date() })
-      .where(eq(engineChats.id, chatId));
     const result = await tx
       .update(engineVersions)
       .set({
@@ -243,12 +479,20 @@ export async function addAssistantMessageAndUpdateExistingVersion(
       throw new Error("Version not found for chat.");
     }
 
-    const msgRows = await tx.select().from(engineMessages).where(eq(engineMessages.id, messageId)).limit(1);
     const verRows = await tx
       .select()
       .from(engineVersions)
       .where(and(eq(engineVersions.id, versionId), eq(engineVersions.chatId, chatId)))
       .limit(1);
+    const registryParts = rebindVersionRegistrySourceParts(
+      target?.uiParts, versionId, target?.filesRevision ?? null, verRows[0]?.filesRevision ?? null,
+    );
+    if (registryParts.length) {
+      await tx.update(engineMessages).set({
+        uiParts: [...(Array.isArray(uiParts) ? uiParts : []), ...serverParts, ...registryParts],
+      }).where(and(eq(engineMessages.id, messageId), eq(engineMessages.chatId, chatId)));
+    }
+    const msgRows = await tx.select().from(engineMessages).where(eq(engineMessages.id, messageId)).limit(1);
     return {
       message: toRow(msgRows[0]) as unknown as Message,
       version: toRow(verRows[0]) as unknown as Version,
@@ -286,17 +530,6 @@ export async function createDraftVersion(
   });
 }
 
-export async function createAndPromoteDraftVersion(
-  chatId: string,
-  messageId: string | null,
-  filesJson: string,
-  verificationSummary: string | null = "Automatic verification passed.",
-  previewUrl?: string,
-): Promise<PromoteVersionResult> {
-  const version = await createDraftVersion(chatId, messageId, filesJson, previewUrl);
-  return promoteVersion(version.id, verificationSummary);
-}
-
 export async function getLatestVersion(chatId: string): Promise<Version | null> {
   const rows = await db
     .select()
@@ -313,6 +546,7 @@ export type ServerPostcheckTarget = {
   userId: string;
   sessionId: string | null;
   hasBilling: boolean;
+  quickCampaign?: boolean;
   imported: boolean;
   latest: boolean;
 };
@@ -321,6 +555,9 @@ export async function getServerPostcheckTarget(chatId: string, versionId: string
   const rows = await db.select({ version: engineVersions, projectId: appProjects.id,
     userId: appProjects.user_id, sessionId: appProjects.session_id,
     billingId: generationBillings.id,
+    campaignPhase: generationBillings.campaign_phase,
+    campaignEntitlementId: generationBillings.campaign_entitlement_id,
+    priceBreakdown: generationBillings.price_breakdown,
     imported: sql<boolean>`EXISTS (SELECT 1 FROM engine_versions provenance WHERE provenance.chat_id = ${engineVersions.chatId} AND provenance.edit_kind = 'imported_repo')`,
     latest: sql<boolean>`NOT EXISTS (SELECT 1 FROM engine_versions newer WHERE newer.chat_id = ${engineVersions.chatId} AND newer.version_number > ${engineVersions.versionNumber})`,
   }).from(engineVersions).innerJoin(engineChats, eq(engineChats.id, engineVersions.chatId))
@@ -331,8 +568,10 @@ export async function getServerPostcheckTarget(chatId: string, versionId: string
   const sessionId = row?.sessionId?.trim() || null;
   const userId = row?.userId?.trim() || (sessionId ? `guest:${sessionId}` : null);
   if (!row || !userId || userId === "guest:" || typeof row.imported !== "boolean" || typeof row.latest !== "boolean") return null;
+  const quickCampaign = Boolean(readQuickBuilderBillingEntitlementId(row));
   return { chat: { id: chatId, project_id: row.projectId }, version: toRow(row.version) as unknown as Version,
-    userId, sessionId, hasBilling: !!row.billingId, imported: row.imported, latest: row.latest };
+    userId, sessionId, hasBilling: !!row.billingId, imported: row.imported && !quickCampaign, latest: row.latest,
+    ...(quickCampaign && { quickCampaign }) };
 }
 
 /** Latest version_number per chat FIRST. Walk past unknown/not-due rows before filling the small batch. */

@@ -21,12 +21,15 @@ import {
 } from "@/lib/builder/prompt-limits";
 import { orchestratePromptMessage } from "@/lib/builder/prompt-orchestration";
 import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
+import { formatBriefBuildChoicesForPrompt } from "@/lib/builder/brief-build-choices-format";
 import { mergeDossierIdCapabilities } from "@/lib/builder/dossier-id-request";
 import {
   createServerAutoBriefSignal,
   shouldRunServerAutoBrief,
 } from "@/lib/builder/server-auto-brief-policy";
-import { tryGenerateServerAutoBrief, type BriefTrace } from "@/lib/builder/site-brief-generation";
+import { readCustomerIntentForPrompt, readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
+import { tryGenerateCustomerIntent, tryGenerateServerAutoBrief, type BriefTrace } from "@/lib/builder/site-brief-generation";
+import { splitStudioPageCopy, STUDIO_PAGE_COPY_GUIDANCE } from "@/lib/builder/studio-page-outline";
 import { resolveAppProjectIdForRequest } from "@/lib/tenant";
 import {
   checkProjectCapForFirstChat,
@@ -52,6 +55,7 @@ import {
   DEFAULT_MODEL_ID,
   MODEL_LABELS,
   getBuildProfileId,
+  type CanonicalModelId,
 } from "@/lib/models/catalog";
 import { resolvePhaseModel, resolvePhaseThinking } from "@/lib/models/phase-routing";
 import {
@@ -68,7 +72,9 @@ import { dumpOwnEngineCodegenFromFullSystem } from "@/lib/gen/prompt-dump";
 import { getSystemPromptLengths } from "@/lib/gen/system-prompt";
 import { normalizeRequestAttachments, summarizeDesignReferences } from "@/lib/gen/request-metadata";
 import { parseChatRequestMeta } from "./parse-chat-request-meta";
+import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { getCurrentUser } from "@/lib/auth/auth";
+import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, bindBuildRequestChat, failBuildRequest, identifyBuildRequest, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
 import {
   buildAuditBriefContext,
   buildAuditCodegenPrompt,
@@ -84,6 +90,7 @@ import { createCommitCreditsOnce } from "./credits-handler";
 import { appendHydratedTextAttachmentExcerpts } from "@/lib/gen/attachment-text-hydrate";
 import { resolveOwnEngineMaxSteps } from "@/lib/own-engine/resolve-max-steps";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
+import { createGuidedOrderChat, GuidedChatStartError, readGuidedChatStart } from "@/lib/db/services/guided-chat-start";
 import { bindKostnadsfriCampaignInitialChat } from "@/lib/db/services/kostnadsfri-campaign";
 import { resolveBuildIntentForMethod } from "@/lib/builder/build-intent";
 import { buildOwnEngineGenerationStreamMeta } from "@/lib/own-engine/session/own-engine-build-session";
@@ -102,12 +109,12 @@ import {
   createPreviewPrewarmLeaseKey,
   prewarmPreviewSession,
 } from "@/lib/gen/preview/preview-prewarm";
-import { pickScaffoldVariant } from "@/lib/gen/scaffold-variants";
-import { resolveVariantForStyleChoice } from "@/lib/gen/scaffold-variants/style-choice-variants";
 import { inferCapabilities } from "@/lib/gen/capability-inference";
 import {
   buildVariantHintsForBrief,
-  formatVariantHintsForPrompt,
+  canonicalDesignRequest,
+  formatDesignVariantChoices,
+  prepareInitDesignChoices,
 } from "@/lib/gen/scaffold-variants/variant-hints";
 import {
   acquireChatGenerationLock,
@@ -130,7 +137,11 @@ import {
  */
 async function createChatAfterAcquiringInitLock(input: {
   projectId: string;
+  guidedOrder: Awaited<ReturnType<typeof readGuidedChatStart>>;
+  message: string;
+  initOptions: Record<string, unknown>;
   model: string;
+  modelTier: CanonicalModelId;
   systemPrompt?: string;
   scaffoldId?: string;
   /** Ägaren vars projekttak prövas och vars `/projects`-cache nollas (SM-133). */
@@ -138,13 +149,14 @@ async function createChatAfterAcquiringInitLock(input: {
 }): Promise<
   | {
       status: "acquired";
-      chat: Awaited<ReturnType<typeof chatRepo.createChat>>;
+      chat: { id: string };
       lock: ChatGenerationLock;
     }
+  | { status: "existing"; chatId: string }
   | { status: "held" | "unavailable" }
   | { status: "project_limit"; denial: ProjectLimitDenial }
 > {
-  const id = crypto.randomUUID();
+  const id = input.guidedOrder?.chatId ?? crypto.randomUUID();
   const lockResult = await acquireChatGenerationLock(id);
   if (lockResult.status !== "acquired") {
     return { status: lockResult.status };
@@ -153,18 +165,33 @@ async function createChatAfterAcquiringInitLock(input: {
     const created = await createFirstChatWithinProjectCap({
       projectId: input.projectId,
       owner: input.owner,
-      createChat: (database) =>
-        chatRepo.createChat(input.projectId, input.model, input.systemPrompt, input.scaffoldId, {
-          id,
-          database,
-        }),
+      createChat: async (database) => {
+        const insertChat = () => chatRepo.createChat(input.projectId, input.model, input.systemPrompt, input.scaffoldId, {
+          id, database, modelTier: input.modelTier,
+        });
+        if (input.guidedOrder) {
+          return createGuidedOrderChat(input.guidedOrder, input.message, database, insertChat, input.initOptions);
+        }
+        return { status: "created" as const, chat: await insertChat() };
+      },
     });
     if (created.status === "project_limit") {
       await releaseChatGenerationLock(lockResult.lock).catch(() => {});
       return { status: "project_limit", denial: created.denial };
     }
+    if (created.chat.status === "existing") {
+      if (created.chat.pendingMessage) {
+        if (id === created.chat.chatId && input.message === created.chat.pendingMessage) {
+          return { status: "acquired", chat: { id }, lock: lockResult.lock };
+        }
+        await releaseChatGenerationLock(lockResult.lock);
+        return { status: "held" };
+      }
+      await releaseChatGenerationLock(lockResult.lock);
+      return created.chat;
+    }
     // createFirstChatWithinProjectCap nollar /projects-cachen efter commit.
-    return { status: "acquired", chat: created.chat, lock: lockResult.lock };
+    return { status: "acquired", chat: created.chat.chat, lock: lockResult.lock };
   } catch (error) {
     await releaseChatGenerationLock(lockResult.lock).catch(() => {});
     throw error;
@@ -191,8 +218,12 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         }
         return response;
       };
+      const reopenGuidedChat = (chatId: string) =>
+        attachSessionCookie(NextResponse.json({ id: chatId, reusedGuidedChat: true }));
       let acquiredGenerationLock: ChatGenerationLock | null = null;
       let acquiredUserGenerationLock: ChatGenerationLock | null = null;
+      let acceptedBuildRequest: BuildRequest | null = null;
+      let generationStarted = false;
       const runGeneration = async () => {
       try {
         const botError = requireNotBot(req);
@@ -210,36 +241,55 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           );
         }
 
-        const {
-          message,
-          attachments,
-          projectId,
-          system,
-          modelId = DEFAULT_MODEL_ID,
-          thinking,
-          imageGenerations,
-          materializeImages,
-          chatPrivacy,
-          meta,
-        } = validationResult.data;
-        const requestAttachments = normalizeRequestAttachments(attachments);
-        let parsedMeta = parseChatRequestMeta(meta);
+        const { message: submittedMessage, ...submittedOptions } = validationResult.data;
+        if (!validBuildRequestId(req.headers.get("x-build-request-id"))) return attachSessionCookie(NextResponse.json({ error: "invalid_build_request_id" }, { status: 400 }));
+        const submittedMeta = parseChatRequestMeta(submittedOptions.meta);
+        if (submittedOptions.meta?.buildOrder?.registryChoice) {
+          return attachSessionCookie(NextResponse.json({
+            error: "registry_choice_requires_version",
+            message: "Välj registerblocket från en sparad sajtversion.",
+          }, { status: 409 }));
+        }
         // Resolve ownership before rehosting audit media, paid enrichment or
         // scaffold work. Reuse this exact project throughout both paths.
         const projectIdForChat = await resolveAppProjectIdForRequest(
           req,
-          { appProjectId: parsedMeta.appProjectId, projectId },
+          { appProjectId: submittedMeta.appProjectId, projectId: submittedOptions.projectId },
           { sessionId },
         );
         if (!projectIdForChat) {
           return attachSessionCookie(
             NextResponse.json(
-              { error: `${parsedMeta.planMode ? "Plan mode" : "Own-engine generation"} requires a valid app project id. Create or resolve a project before retrying.` },
+              { error: `${submittedMeta.planMode ? "Plan mode" : "Own-engine generation"} requires a valid app project id. Create or resolve a project before retrying.` },
               { status: 400 },
             ),
           );
         }
         const ownerUser = await getCurrentUser(req).catch(() => null);
+        let buildRequest = ownerUser ? identifyBuildRequest(req, ownerUser.id, projectIdForChat, validationResult.data) : null;
+        const replay = await replayBuildRequest(buildRequest);
+        if (replay) return attachSessionCookie(replay);
+        let guidedOrder = await readGuidedChatStart(projectIdForChat, ownerUser?.id ?? null, submittedMeta.promptHandoffId);
+        if (guidedOrder?.chatId && !guidedOrder.pendingMessage) return reopenGuidedChat(guidedOrder.chatId);
+        const pendingMessage = guidedOrder?.pendingMessage;
+        let options = submittedOptions;
+        if (pendingMessage && guidedOrder?.resumeOptions !== undefined) {
+          const saved = guidedOrder.resumeOptions;
+          if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new GuidedChatStartError(409);
+          const restored = createChatSchema.safeParse({ ...saved, message: pendingMessage });
+          if (!restored.success) throw new GuidedChatStartError(409);
+          options = restored.data;
+        }
+        const message = pendingMessage ?? submittedMessage;
+        const studioOrder = splitStudioPageCopy(message);
+        const proposedMessage = studioOrder?.customerPrompt ?? message;
+        const { attachments, projectId, system, modelId = DEFAULT_MODEL_ID, thinking, imageGenerations,
+          materializeImages, chatPrivacy, meta } = options;
+        const requestAttachments = normalizeRequestAttachments(attachments);
+        let parsedMeta = parseChatRequestMeta(meta);
+        const explicitOriginal = readOriginalCustomerPrompt(parsedMeta, "");
+        const customerMessage = explicitOriginal || proposedMessage;
+        const originalCustomerPrompt = customerMessage;
         // SM-133: första chatten gör ett tomt projekt startat. Pröva taket innan
         // brief, krediter och bygge; den låsta kontrollen vid INSERT stänger
         // fönstret mellan två flikar som startar samtidigt.
@@ -267,7 +317,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             });
         const auditHints = auditPayload ? deriveAuditInitHints(auditPayload) : null;
         const auditContext = auditPayload ? buildAuditBriefContext(auditPayload) : undefined;
-        const codegenMessage = auditPayload ? buildAuditCodegenPrompt(auditPayload) : message;
+        const codegenMessage = auditPayload ? buildAuditCodegenPrompt(auditPayload) : proposedMessage;
         if (auditHints) {
           parsedMeta = {
             ...parsedMeta,
@@ -315,8 +365,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           promptSourcePreservePayload: metaPromptSourcePreservePayload,
         });
         const strategyMeta = promptOrchestration.strategyMeta;
-        let optimizedMessage = promptOrchestration.finalMessage;
-        const trimmedSystemPrompt = typeof system === "string" ? system.trim() : "";
+        // Content approved in the sketch reaches the model without becoming input to feature and route detection.
+        let optimizedMessage = [promptOrchestration.finalMessage, studioOrder?.pageCopy].filter(Boolean).join("\n\n");
+        const trimmedSystemPrompt = [system?.trim(), studioOrder && STUDIO_PAGE_COPY_GUIDANCE].filter(Boolean).join("\n\n");
         const hasSystemPrompt = Boolean(trimmedSystemPrompt);
         const resolvedThinking =
           typeof thinking === "boolean" ? thinking : getDefaultThinkingEnabled();
@@ -351,9 +402,27 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           campaignPhase: "initial",
         });
         if (!creditCheck.ok) {
+          if (guidedOrder) {
+            const latest = await readGuidedChatStart(projectIdForChat, guidedOrder.userId, guidedOrder.id);
+            if (latest?.chatId && !latest.pendingMessage) return reopenGuidedChat(latest.chatId);
+          }
           return attachSessionCookie(creditCheck.response);
         }
         acquiredUserGenerationLock = creditCheck.generationLock;
+        buildRequest ??= identifyBuildRequest(req, creditCheck.user.id, projectIdForChat, validationResult.data);
+        if (guidedOrder || !ownerUser) {
+          guidedOrder = await readGuidedChatStart(projectIdForChat, creditCheck.user.id, guidedOrder?.id ?? parsedMeta.promptHandoffId);
+          if (guidedOrder?.chatId && !guidedOrder.pendingMessage) return reopenGuidedChat(guidedOrder.chatId);
+          if (guidedOrder?.pendingMessage && pendingMessage !== guidedOrder.pendingMessage) {
+            // Another request committed between the early read and account admission. Its saved
+            // inputs must be reloaded before doing provider work or pricing the retry.
+            return attachSessionCookie(NextResponse.json({ error: "Beställningen har sparats. Försök bygga igen." }, { status: 409 }));
+          }
+        }
+        // Once paid preparation can start, a lost response must only reopen this order.
+        const accepted = await acceptBuildRequest(buildRequest);
+        if (accepted) return attachSessionCookie(accepted);
+        acceptedBuildRequest = buildRequest;
         // `prepareGenerationCredits` holds account admission through the response.
         // Pricing is still only an eligibility check. Prewarm is deliberately
         // lease-bound by the canonical rate-limit subject (verified user, else
@@ -374,21 +443,14 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         const clientBriefFromMeta = parsedMeta.brief;
         const assistModelHint = parsedMeta.promptAssistModel;
 
-        // Fast pre-match: keyword-only scaffold + variant (~1ms) to give Brief-LLM design hints.
-        // Intentionally NOT pickScaffoldVariantAsync — that would add a +500ms OpenAI embedding
-        // round-trip just for hint generation.
-        // The picked preMatchVariant.id is passed as orchestrationInput.variantHintId
-        // so Deep Brief can reuse the fast keyword hint. finalizeOrchestrationPrompts
-        // may re-pick against the finished brief unless Byggval Stil or a follow-up
-        // lock is present.
-        // Scaffold: Av → thin baseline for website/app, null for template,
-        // matching resolveOrchestrationBase before variants or hints are picked.
+        // Compare a shortlist inside the existing Deep Brief call. Explicit
+        // choices stay pinned, and Scaffold: Av offers no scaffold variants.
         const scaffoldModeIsOff = parsedMeta.scaffoldMode === "off";
         const preMatchScaffoldRaw = scaffoldModeIsOff
           ? metaBuildIntent === "template" ? null : getScaffoldById(SCAFFOLD_OFF_BASELINE_ID)
           : parsedMeta.scaffoldMode === "manual" && parsedMeta.scaffoldId
             ? getScaffoldById(parsedMeta.scaffoldId)
-            : matchScaffold(message, metaBuildIntent);
+            : matchScaffold(customerMessage, metaBuildIntent);
         // Same intent guard orchestration applies (`resolve-base`). Without it an
         // explicit Hemsida choice could still let app vocabulary steer the Deep
         // Brief toward `dashboard`, while orchestration rejects that scaffold and
@@ -403,41 +465,34 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           parsedMeta.buildIntentExplicit || methodFixesIntent || parsedMeta.scaffoldMode === "manual"
           ? scaffoldForExplicitIntent(preMatchScaffoldRaw, metaBuildIntent)
           : preMatchScaffoldRaw;
-        const preMatchVariant = preMatchScaffold
-          ? // An explicit Byggval style pins the variant here too, so the Deep
-            // Brief's hints describe the same style codegen will be pinned to.
-            // Without it the brief could be told "corporate grid" while finalize
-            // pins the minimal variant.
-            //
-            // Only as accurate as `preMatchScaffold`: with site type on Auto that is
-            // a keyword-only guess, and orchestration may still land on a different
-            // scaffold via embeddings. Then these hints describe the right style on
-            // the wrong scaffold. Pre-existing for the keyword pick below too —
-            // closing it means making brief generation wait for the embedding
-            // scaffold resolution, which costs a round-trip on every init.
-            (resolveVariantForStyleChoice(preMatchScaffold.id, parsedMeta.styleChoiceHint) ??
-            pickScaffoldVariant({
-              prompt: message,
-              scaffoldId: preMatchScaffold.id,
-              // Byggval (init controls): structured style keywords steer the
-              // keyword pre-match so brief hints and the pinned variant agree
-              // with the user's chosen style.
-              styleKeywords: parsedMeta.styleKeywordsHint.length
-                ? parsedMeta.styleKeywordsHint
-                : undefined,
-              toneKeywords: parsedMeta.toneKeywordsHint.length
-                ? parsedMeta.toneKeywordsHint
-                : undefined,
-            }))
-          : null;
-        const variantHints = buildVariantHintsForBrief(preMatchScaffold, preMatchVariant);
-        const variantHintsText = variantHints
-          ? formatVariantHintsForPrompt(variantHints)
-          : undefined;
-        const initCapabilities = inferCapabilities(message);
+        const designRequest = canonicalDesignRequest(parsedMeta, customerMessage);
+        const briefBuildChoices = {
+          ...parsedMeta.initBuildChoices,
+          variantId: scaffoldModeIsOff ? undefined : parsedMeta.initBuildChoices?.variantId,
+          buildIntent: parsedMeta.buildIntentExplicit && metaBuildIntent !== "template" ? metaBuildIntent : undefined,
+          scaffoldId: parsedMeta.scaffoldMode === "manual" ? parsedMeta.scaffoldId ?? undefined : undefined,
+          pageCountHint: parsedMeta.pageCountHint ?? undefined,
+          styleChoiceHint: parsedMeta.styleChoiceHint ?? undefined,
+          styleKeywordsHint: parsedMeta.styleKeywordsHint,
+          toneKeywordsHint: parsedMeta.toneKeywordsHint,
+          colorModeHint: parsedMeta.colorModeHint ?? undefined,
+          complexityHint: parsedMeta.complexityHint ?? undefined,
+          designThemePreset: parsedMeta.designThemePreset ?? "off",
+          themeColors: parsedMeta.themeColors,
+        };
+        const { pinned, candidates: designCandidates } = prepareInitDesignChoices(
+          preMatchScaffold, designRequest, briefBuildChoices,
+        );
+        const preMatchVariant = pinned ?? designCandidates[0] ?? null;
+        const variantHints = buildVariantHintsForBrief(preMatchScaffold, pinned, designRequest);
+        const variantHintsText = [
+          formatBriefBuildChoicesForPrompt(briefBuildChoices, variantHints),
+          formatDesignVariantChoices(designCandidates),
+        ].filter(Boolean).join("\n\n") || undefined;
+        const initCapabilities = inferCapabilities(customerMessage);
         const initCapabilityDetection = mergeDossierIdCapabilities(
-          detectFollowUpCapabilities(message, { mode: "init" }),
-          message,
+          detectFollowUpCapabilities(customerMessage, { mode: "init" }),
+          customerMessage,
           (id) => getDossierById(id)?.capability ?? null,
         );
         let serverAutoBrief: Record<string, unknown> | null = null;
@@ -450,13 +505,14 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             promptSourcePreservePayload: metaPromptSourcePreservePayload,
             promptType: strategyMeta.promptType,
             orchestrationReason: strategyMeta.reason,
-            prompt: message,
+            prompt: customerMessage,
             buildIntent: metaBuildIntent,
           })
         ) {
           const autoBriefStartedAt = Date.now();
           const generated = await tryGenerateServerAutoBrief({
-            prompt: message,
+            prompt: customerMessage,
+            originalCustomerPrompt,
             modelTier: resolvedModelTier,
             assistModelHint,
             imageGenerations: resolvedImageGenerations,
@@ -496,6 +552,15 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             });
           }
         }
+        const customerIntent = !metaPromptSourceTechnical && (!metaPromptSourcePreservePayload || explicitOriginal) && !auditPayload
+          ? readCustomerIntentForPrompt(serverAutoBrief?.customerIntent, originalCustomerPrompt) ??
+            await tryGenerateCustomerIntent({
+              originalCustomerPrompt,
+              modelTier: resolvedModelTier,
+              assistModelHint,
+              signal: req.signal,
+            })
+          : null;
         let effectiveBrief = clientBriefFromMeta ?? serverAutoBrief;
         if (effectiveBrief && auditHints?.requestedCapabilities.length) {
           effectiveBrief = mergeRequestedCapabilities(
@@ -655,6 +720,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         });
         logRequestKindClassification({
           message,
+          operation: parsedMeta.engineOperation,
           generationKind: "init",
         });
         debugLog("orchestration", "Create chat prompt assist + strategy (request meta)", {
@@ -676,18 +742,20 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           const planOrchestrationStartedAt = Date.now();
           const planOrchestration = await prepareGenerationContext({
             prompt: optimizedMessage,
-            rawPrompt: message,
+            rawPrompt: customerMessage,
+            originalCustomerPrompt,
+            customerIntent,
             // 2026-04-22 follow-up audit: plan mode saknade tidigare samma
             // rå-signalpaket som huvudflödet fick i fix 07#1 — route-plan,
             // BuildSpec, contracts, capability- och scaffold-match drevs av
             // wrappad `optimizedMessage` i plan-LLM:n medan senare codegen
             // fick rå `message`. Det riskerade planner-vs-codegen-drift när
             // filkontext/bilagor i wrappen drog klassifiering åt annat håll.
-            routePlanPrompt: message,
-            buildSpecPrompt: message,
-            contractsPrompt: message,
-            scaffoldMatchPrompt: message,
-            capabilitiesPrompt: message,
+            routePlanPrompt: customerMessage,
+            buildSpecPrompt: customerMessage,
+            contractsPrompt: customerMessage,
+            scaffoldMatchPrompt: customerMessage,
+            capabilitiesPrompt: customerMessage,
             capabilities: initCapabilities,
             requestedDossierCapabilities: initCapabilityDetection.capabilityIds,
             requestedCapabilityTiers: initCapabilityDetection.tierByCapability,
@@ -707,6 +775,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             styleChoiceHint: parsedMeta.styleChoiceHint,
             colorModeHint: parsedMeta.colorModeHint,
             buildIntentExplicit: parsedMeta.buildIntentExplicit,
+            initBuildChoices: parsedMeta.initBuildChoices,
             complexityHint: parsedMeta.complexityHint,
             brief: effectiveBrief,
             themeColors: parsedMeta.themeColors,
@@ -715,10 +784,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             // utan direktiv som codegen sedan får.
             customInstructions: trimmedSystemPrompt || undefined,
             businessFacts: planBusinessFacts,
-            // Pinna samma pre-match-variant som huvudflödet (pre-matchen läser
-            // styleKeywordsHint) så plan-orkestreringen inte async-väljer en
-            // annan variant än brief-hints/codegen.
             variantHintId: preMatchVariant?.id ?? null,
+            variantBriefCandidateIds: designCandidates.map(({ id }) => id),
             promptStrategyMeta: strategyMeta,
             // Bug 04#3 (2026-04-22 audit): plan mode skickade tidigare inte
             // engineModelId/lifecycleStage. Det gav divergent BuildSpec mellan
@@ -726,7 +793,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             // codegen (1M-fönster + F2/F3). Spegla samma fält som huvudflödet.
             engineModelId: resolveEngineModelId(resolvedModelTier),
             lifecycleStage: parsedMeta.lifecycleStage,
-          });
+          }, { includeRemoteUiRecipes: false });
           debugLog("orchestration", "Plan mode orchestration prepared", {
             durationMs: Date.now() - planOrchestrationStartedAt,
             qualityTarget: planOrchestration.buildSpec.qualityTarget,
@@ -751,6 +818,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
 
           const plannerChatDbStartedAt = Date.now();
           const plannerBoot = await createChatAfterAcquiringInitLock({
+            guidedOrder, message, initOptions: submittedOptions,
             projectId: projectIdForChat,
             owner: {
               userId: creditCheck.user.id,
@@ -758,9 +826,11 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               isPaidUser: isPaidProjectTier(creditCheck.user),
             },
             model: planModel,
+            modelTier: resolvedModelTier,
             systemPrompt: planSystemPrompt,
             scaffoldId: planOrchestration.resolvedScaffold?.id,
           });
+          if (plannerBoot.status === "existing") return reopenGuidedChat(plannerBoot.chatId);
           if (plannerBoot.status === "project_limit") {
             return attachSessionCookie(
               NextResponse.json(projectLimitResponseBody(plannerBoot.denial), { status: 403 }),
@@ -771,8 +841,10 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           }
           acquiredGenerationLock = plannerBoot.lock;
           const plannerChat = plannerBoot.chat;
+          await bindBuildRequestChat(buildRequest, plannerChat.id);
           await attachCreateChatPromptLogChatId(createChatPromptLogId, plannerChat.id);
-          await chatRepo.addMessage(plannerChat.id, "user", message);
+          if (!guidedOrder) await chatRepo.addMessage(plannerChat.id, "user", message, undefined,
+            parsedMeta.buildOrder ? [agentBuildOrderPart(parsedMeta.buildOrder)] : undefined);
           // Tredje chat-skapande vägen (utöver own-engine och kontraktsgrinden):
           // brief och scaffold-embeddings har redan kört, och planner-strömmen
           // loggar mer förbrukning efter detta.
@@ -791,7 +863,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           // Samma persist-kontrakt som follow-up-turen (plan-mode-turn.ts):
           // en icke-plan-utdata ska persistera sin egen text, inte en påhittad
           // plansummering. Entry/exit går via plan-mode-trace.ts.
+          generationStarted = true;
           const planModeResponse = await startTracedCreateChatPlanModeResponse({
+            onCompleted: () => completeBuildRequest(acceptedBuildRequest),
             chatId: plannerChat.id,
             sessionId,
             userId: creditUser?.id ?? null,
@@ -865,7 +939,6 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           const metaThemeColors = parsedMeta.themeColors;
           const metaBrief = effectiveBrief;
           const metaDesignThemePreset = parsedMeta.designThemePreset;
-          const metaPalette = parsedMeta.palette;
           const designReferences = summarizeDesignReferences(requestAttachments);
 
           const engineModel = resolveEngineModelId(resolvedModelTier);
@@ -888,7 +961,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
 
           const orchestrationInput = {
             prompt: optimizedMessage,
-            rawPrompt: message,
+            rawPrompt: customerMessage,
+            originalCustomerPrompt,
+            customerIntent,
             // Bug 07#1 (2026-04-22 audit): init tappade tidigare alla rå-prompt-
             // fält som follow-up skickar explicit. Det innebar att route-plan,
             // build-spec och contract-inferens i init gick på `optimizedMessage`
@@ -896,14 +971,14 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             // på rå `message`. Samma användaravsikt kunde därför få olika
             // BuildSpec/route/contract-beslut beroende på mode. Spegla follow-
             // upens rå-källor så signalerna blir konsekventa.
-            routePlanPrompt: message,
-            buildSpecPrompt: message,
-            contractsPrompt: message,
-            scaffoldMatchPrompt: message,
+            routePlanPrompt: customerMessage,
+            buildSpecPrompt: customerMessage,
+            contractsPrompt: customerMessage,
+            scaffoldMatchPrompt: customerMessage,
             // QW-1: capability inference (needsAuth/needsEcommerce/needsCharts…)
             // är keyword-baserad. Använd rå user-message så bifogade text-utdrag
             // (PDFs/.docx) inte triggar capabilities som skuggar prompt-intent.
-            capabilitiesPrompt: message,
+            capabilitiesPrompt: customerMessage,
             requestedDossierCapabilities: initCapabilityDetection.capabilityIds,
             requestedCapabilityTiers: initCapabilityDetection.tierByCapability,
             buildIntent: engineIntent,
@@ -923,24 +998,19 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             styleChoiceHint: parsedMeta.styleChoiceHint,
             colorModeHint: parsedMeta.colorModeHint,
             buildIntentExplicit: parsedMeta.buildIntentExplicit,
+            initBuildChoices: parsedMeta.initBuildChoices,
             complexityHint: parsedMeta.complexityHint,
             brief: metaBrief,
             themeColors: metaThemeColors,
             imageGenerations: resolvedImageGenerations,
-            componentPalette: metaPalette,
             designThemePreset: metaDesignThemePreset,
             designReferences,
             requestAttachments,
             customInstructions: trimmedSystemPrompt || undefined,
             businessFacts,
             promptStrategyMeta: strategyMeta,
-            // Lock variant to the pre-match pick so brief-LLM hints (variantHints
-            // built above) and the final codegen variant agree. Without this the
-            // async embedding-driven picker in finalizeOrchestrationPrompts can
-            // land on a different variant after brief is ready, causing
-            // brief→codegen drift. If preMatchVariant is null, async picker runs.
-            // getVariantById fallback in orchestrate.ts re-picks if id is stale.
             variantHintId: preMatchVariant?.id ?? null,
+            variantBriefCandidateIds: designCandidates.map(({ id }) => id),
             // Q5a + MB-3: pass the generator-phase model id so deriveBuildSpec
             // scales tokenBudgets to the context window of the model that
             // actually generates (e.g. Opus 4.8's larger window on the anthropic
@@ -1008,6 +1078,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
 
           const engineChatDbStartedAt = Date.now();
           const initBoot = await createChatAfterAcquiringInitLock({
+            guidedOrder, message, initOptions: submittedOptions,
             projectId: projectIdForChat,
             owner: {
               userId: creditCheck.user.id,
@@ -1015,9 +1086,11 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               isPaidUser: isPaidProjectTier(creditCheck.user),
             },
             model: engineModel,
+            modelTier: resolvedModelTier,
             systemPrompt: engineSystemPrompt,
             scaffoldId: resolvedScaffold?.id,
           });
+          if (initBoot.status === "existing") return reopenGuidedChat(initBoot.chatId);
           if (initBoot.status === "project_limit") {
             return attachSessionCookie(
               NextResponse.json(projectLimitResponseBody(initBoot.denial), { status: 403 }),
@@ -1028,6 +1101,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           }
           acquiredGenerationLock = initBoot.lock;
           const engineChat = initBoot.chat;
+          await bindBuildRequestChat(buildRequest, engineChat.id);
           if (creditCheck.campaignBenefit?.phase === "initial") {
             const campaignChatBound = await bindKostnadsfriCampaignInitialChat({
               entitlementId: creditCheck.campaignBenefit.entitlementId,
@@ -1040,7 +1114,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             }
           }
           await attachCreateChatPromptLogChatId(createChatPromptLogId, engineChat.id);
-          await chatRepo.addMessage(
+          if (!guidedOrder) await chatRepo.addMessage(
             engineChat.id,
             "user",
             message,
@@ -1055,7 +1129,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
                 ]
               : wizardSnapshot
                 ? [{ type: "prompt-source", sourceKind: "kostnadsfri" }]
-                : undefined,
+                : parsedMeta.buildOrder ? [agentBuildOrderPart(parsedMeta.buildOrder)] : undefined,
           );
           setLlmUsageContext({ chatId: engineChat.id });
           // Brief och scaffold-embeddings kördes innan chatten fanns — claima dem.
@@ -1074,16 +1148,16 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           // passed the `prompt.create` gate above, and heavy codegen streaming is
           // about to start. Warm the preview host now so `npm install` overlaps
           // LLM streaming. Orchestration has already resolved above, so pass the
-          // selected scaffold id — the skeleton's `package.json` is built from
-          // that scaffold's own dependencies instead of the generic baseline
-          // (higher fingerprint-hit rate at finalize). Fire-and-forget +
+          // selected dossiers — the skeleton's `package.json` is the baseline
+          // plus their manifest dependencies (the only packages known before
+          // the model writes code). Fire-and-forget +
           // self-gating (flag / tier-2 / dedup); never blocks or throws. Only the
           // own-engine generation path reaches here (plan-mode and the
           // contract-clarification gate return earlier and do not generate a
           // site yet). See src/lib/gen/preview/preview-prewarm.ts.
           void prewarmPreviewSession(engineChat.id, {
             leaseKey: prewarmLeaseKey,
-            scaffoldId: resolvedScaffold?.id ?? null,
+            selectedDossierIds: orchestrationBase.dossierSelection?.selected.map((selected) => selected.entry.id) ?? [],
           });
           devLogAppend("in-progress", {
             type: "contracts.inferred",
@@ -1101,7 +1175,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             ),
           });
           const compressUrlsStartedAt = Date.now();
-          const { compressed: enginePrompt, urlMap } = compressUrls(optimizedMessage);
+          const { compressed: enginePrompt, urlMap } = compressUrls(
+            appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null),
+          );
           debugLog("engine", "Prompt URL compression complete", {
             durationMs: Date.now() - compressUrlsStartedAt,
             originalPromptLength: optimizedMessage.length,
@@ -1112,6 +1188,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           const generatorThinking = resolvePhaseThinking(resolvedModelTier, "generator");
           const effectiveGeneratorThinking = resolvedThinking && generatorThinking.thinking;
           const engineStream = createOwnEnginePipelineAndGenerationStream({
+            onGenerationStarted: () => { generationStarted = true; },
+            onConfirmedNoArtifact: () => failBuildRequest(acceptedBuildRequest),
+            onCompleted: (versionId) => completeBuildRequest(acceptedBuildRequest, versionId),
             requestDeadlineEpochMs: requestStartedAt + Math.min(
               getAiModelsManifest().routeTimeouts.engineRouteMaxDurationSeconds.default,
               ENGINE_ROUTE_MAX_DURATION_SECONDS,
@@ -1153,14 +1232,15 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               orchestrationBase,
               buildSpec: orchestrationBase.buildSpec,
               engineSystemPromptLength: engineSystemPrompt.length,
-              metaBriefApplied: Boolean(metaBrief),
-              metaBrief,
+              metaBriefApplied: Boolean(generationInputPackage.brief),
+              metaBrief: generationInputPackage.brief,
               customInstructionsLength: trimmedSystemPrompt?.length ?? 0,
               scaffoldId: resolvedScaffold?.id ?? null,
               variantId: finalized.variantId,
               variantSelection: finalized.variantSelection,
               variantTemplateId: finalized.variantTemplateId,
               sources: finalized.sources,
+              dynamicContextPruning: finalized.dynamicContextPruning,
             }),
             engineModel: generatorModel,
             optimizedMessage,
@@ -1192,6 +1272,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         if (acquiredGenerationLock) {
           await releaseChatGenerationLock(acquiredGenerationLock).catch(() => {});
         }
+        if (err instanceof GuidedChatStartError) {
+          return attachSessionCookie(NextResponse.json({ error: err.message }, { status: err.status }));
+        }
         return buildStreamErrorResponse({
           err,
           req,
@@ -1205,6 +1288,13 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
       }
       };
       const response = await runGeneration();
+      if (!response.ok && !generationStarted) await failBuildRequest(acceptedBuildRequest).catch(() => {});
+      if (acceptedBuildRequest) {
+        const work = generationComplete();
+        if (work) void work.then(() => settleBuildRequest(acceptedBuildRequest)).catch(() => {});
+        // A successful HTTP response alone is not proof of a persisted result.
+        else await settleBuildRequest(acceptedBuildRequest).catch(() => {});
+      }
       return bindUserGenerationLockToResponse(
         response, acquiredUserGenerationLock, req.signal, generationComplete(),
       );

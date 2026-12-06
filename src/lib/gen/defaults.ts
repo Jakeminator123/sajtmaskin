@@ -7,15 +7,7 @@ import {
   getWorkloadFallbackModelsFromManifest,
   type BuildProfileId,
 } from "@/lib/ai-models/load-manifest";
-
-function readIntEnv(name: string, fallback: number, min: number, max: number): number {
-  const raw = Number(process.env[name]);
-  if (!Number.isFinite(raw)) return fallback;
-  const rounded = Math.floor(raw);
-  if (rounded < min) return min;
-  if (rounded > max) return max;
-  return rounded;
-}
+import { readIntEnv } from "@/lib/env-read-int";
 
 function readStringEnv(name: string, fallback: string): string {
   return process.env[name]?.trim() || fallback;
@@ -94,6 +86,14 @@ export const ASSIST_MAX_OUTPUT_TOKENS = readIntEnv(
   tb.assistMaxOutputTokens.max,
 );
 
+// Optional per-request ceiling. Keep the default aligned with the assist budget.
+export const BRIEF_MAX_OUTPUT_TOKENS = readIntEnv(
+  "AI_BRIEF_MAX_TOKENS",
+  tb.assistMaxOutputTokens.default,
+  1,
+  tb.assistMaxOutputTokens.max,
+);
+
 // ============================================================================
 // TIMEOUTS
 // ============================================================================
@@ -110,13 +110,6 @@ export const ENGINE_ROUTE_MAX_DURATION_SECONDS = readIntEnv(
   rt.engineRouteMaxDurationSeconds.default,
   rt.engineRouteMaxDurationSeconds.min,
   rt.engineRouteMaxDurationSeconds.max,
-);
-
-export const ASSIST_ROUTE_MAX_DURATION_SECONDS = readIntEnv(
-  rt.assistRouteMaxDurationSeconds.envKey,
-  rt.assistRouteMaxDurationSeconds.default,
-  rt.assistRouteMaxDurationSeconds.min,
-  rt.assistRouteMaxDurationSeconds.max,
 );
 
 // Static committed budget for the lease-holding repair + quality-gate routes.
@@ -219,7 +212,7 @@ export const PROJECT_ANALYZE_DEFAULT_MODEL =
   getWorkloadDefaultModelFromManifest("project_analyze") ?? "gpt-6.2-sol";
 
 export const AUDIT_STRUCTURED_DEFAULT_MODEL =
-  getWorkloadDefaultModelFromManifest("audit_structured") ?? "openai/gpt-6.2-sol";
+  getWorkloadDefaultModelFromManifest("audit_structured") ?? "openai/gpt-6.2-astra";
 
 export const AUDIT_STRUCTURED_FALLBACK_MODELS =
   getWorkloadFallbackModelsFromManifest("audit_structured");
@@ -238,9 +231,6 @@ export const ANALYZE_PRESENTATION_FALLBACK_MODELS =
 
 export const INSPECTOR_AI_MATCH_DEFAULT_MODEL =
   getWorkloadDefaultModelFromManifest("inspector_ai_match") ?? "gpt-6.2-sol";
-
-export const PROMPT_REWRITE_DEFAULT_MODEL =
-  getWorkloadDefaultModelFromManifest("prompt_rewrite") ?? "openai/gpt-6.2-sol";
 
 /** Re-export for callers that resolve env keys dynamically (e.g. catalog). */
 export function getBuildProfileEnvKey(profile: BuildProfileId): string {

@@ -107,12 +107,12 @@ describe("mergePackageJsonContent", () => {
 });
 
 describe("mergeVersionFilesWithWarnings", () => {
-  it("warns about significant shrink and rejects when option set", () => {
+  it("reports significant shrink and accepts complete content when completeness is checked", () => {
     const prev = [file("app/page.tsx", "x".repeat(1000))];
     const next = [file("app/page.tsx", "x".repeat(50))];
 
     const result = mergeVersionFilesWithWarnings(prev, next, {
-      rejectSignificantShrinks: true,
+      checkCompleteness: true,
     });
 
     expect(result.warnings).toEqual([
@@ -123,10 +123,10 @@ describe("mergeVersionFilesWithWarnings", () => {
         newSize: 50,
       },
     ]);
-    expect(result.files).toEqual([prev[0]]);
+    expect(result.files).toEqual(next);
   });
 
-  it("accepts shrunk files when reject option is not set", () => {
+  it("reports significant shrink even without a completeness check", () => {
     const prev = [file("app/page.tsx", "x".repeat(1000))];
     const next = [file("app/page.tsx", "x".repeat(50))];
 
@@ -136,7 +136,7 @@ describe("mergeVersionFilesWithWarnings", () => {
     expect(result.files[0].content.length).toBe(50);
   });
 
-  it("preserves prev package.json deps via deep-merge even when new file is shrunk and rejectShrinks is false", () => {
+  it("preserves prev package.json deps via deep-merge even when the replacement manifest is significantly shorter", () => {
     const prevPkg = JSON.stringify(
       {
         name: "site",
@@ -184,7 +184,7 @@ describe("mergeVersionFilesWithWarnings", () => {
     expect(merged.scripts).toEqual({ dev: "next dev", build: "next build" });
   });
 
-  it("preserves prev package.json deps even when rejectShrinks is true (deep-merge takes precedence)", () => {
+  it("preserves prev package.json deps when checking completeness", () => {
     const prevPkg = JSON.stringify({
       dependencies: { next: "16.0.0", react: "19.0.0" },
     });
@@ -195,7 +195,7 @@ describe("mergeVersionFilesWithWarnings", () => {
     const result = mergeVersionFilesWithWarnings(
       [file("package.json", prevPkg)],
       [file("package.json", newPkg)],
-      { rejectSignificantShrinks: true },
+      { checkCompleteness: true },
     );
 
     const merged = JSON.parse(result.files[0].content) as {
@@ -301,6 +301,7 @@ describe("resolveFollowUpPreviousBase env keys share the resolved files row", ()
       id: "ver_old",
       chat_id: "chat_1",
       files_json: JSON.stringify(oldFiles),
+      files_revision: "content-of-old-version",
       selected_dossier_env_keys: ["RESEND_API_KEY"],
     } as never);
     getPreferredVersionMock.mockResolvedValue({
@@ -319,6 +320,7 @@ describe("resolveFollowUpPreviousBase env keys share the resolved files row", ()
     const base = await resolveFollowUpPreviousBase("chat_1", "ver_old");
 
     expect(base.versionId).toBe("ver_old");
+    expect(base.filesRevision).toBe("content-of-old-version");
     expect(base.selectedDossierEnvKeys).toEqual(["RESEND_API_KEY"]);
     expect(base.files[0]?.content).toContain("v1");
     expect(getLatestVersionMock).not.toHaveBeenCalled();

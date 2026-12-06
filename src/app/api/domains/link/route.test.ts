@@ -2,12 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const getCurrentUser = vi.hoisted(() => vi.fn());
 const isVercelConfigured = vi.hoisted(() => vi.fn());
-const addZoneRecord = vi.hoisted(() => vi.fn());
-const isLoopiaConfigured = vi.hoisted(() => vi.fn());
+const ensureLoopiaDns = vi.hoisted(() => vi.fn());
+const getRegisteredLoopiaOrder = vi.hoisted(() => vi.fn());
 const resolveVercelProjectForChat = vi.hoisted(() => vi.fn());
 const linkCustomerDomain = vi.hoisted(() => vi.fn());
 const dnsInstructionRecords = vi.hoisted(() => vi.fn());
-const dbSelect = vi.hoisted(() => vi.fn());
+
 
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser }));
 vi.mock("@/lib/rate-limit", () => ({
@@ -17,27 +17,14 @@ vi.mock("@/lib/vercel/vercel-client", () => ({
   addDomainToProject: vi.fn(),
   isVercelConfigured,
 }));
-vi.mock("@/lib/loopia/loopia-client", () => ({
-  addZoneRecord,
-  isLoopiaConfigured,
-}));
+vi.mock("@/lib/loopia/managed-dns", () => ({ ensureLoopiaDns }));
+vi.mock("@/lib/db/services/domain-orders", () => ({ getRegisteredLoopiaOrder }));
 vi.mock("@/lib/domains/resolve-vercel-project", () => ({ resolveVercelProjectForChat }));
 vi.mock("@/lib/domains/customer-domain-flow", () => ({
   linkCustomerDomain,
   dnsInstructionRecords,
 }));
-vi.mock("@/lib/db/client", () => ({
-  db: { select: dbSelect },
-  dbConfigured: true,
-}));
-
 const { POST } = await import("./route");
-
-function dbRows(rows: unknown[]) {
-  return {
-    from: () => ({ where: () => ({ limit: () => Promise.resolve(rows) }) }),
-  };
-}
 
 function linkRequest(body: Record<string, unknown>) {
   return new Request("http://localhost/api/domains/link", {
@@ -59,8 +46,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   getCurrentUser.mockResolvedValue({ id: "user_1" });
   isVercelConfigured.mockReturnValue(true);
-  isLoopiaConfigured.mockReturnValue(false);
-  dbSelect.mockReturnValue(dbRows([]));
+  getRegisteredLoopiaOrder.mockResolvedValue(null);
   resolveVercelProjectForChat.mockResolvedValue({
     ok: true,
     vercelProjectId: "vp_app",
@@ -122,27 +108,26 @@ describe("POST /api/domains/link", () => {
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(addZoneRecord).not.toHaveBeenCalled();
+    expect(ensureLoopiaDns).not.toHaveBeenCalled();
     expect(body.dnsSetup).toBeNull();
   });
 
   it("writes Loopia records from the observed values when the caller owns the name", async () => {
-    dbSelect.mockReturnValue(dbRows([{ id: "ord_1" }]));
-    isLoopiaConfigured.mockReturnValue(true);
-    addZoneRecord.mockResolvedValue("OK");
+    getRegisteredLoopiaOrder.mockResolvedValue("customer_number");
+    ensureLoopiaDns.mockResolvedValue("OK");
 
     const res = await POST(linkRequest({ domain: "mittforetag.se", chatId: "chat_1" }));
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(addZoneRecord).toHaveBeenCalled();
+    expect(getRegisteredLoopiaOrder).toHaveBeenCalledWith("user_1", "proj_1", "mittforetag.se");
+    expect(ensureLoopiaDns).toHaveBeenCalledWith("customer_number", "mittforetag.se", dnsInstructionRecords(), { projectId: "proj_1", userId: "user_1" });
     expect(body.dnsSetup).toMatchObject({ success: true, method: "loopia" });
   });
 
   it("does not expose Loopia provider errors", async () => {
-    dbSelect.mockReturnValue(dbRows([{ id: "ord_1" }]));
-    isLoopiaConfigured.mockReturnValue(true);
-    addZoneRecord.mockRejectedValue(new Error("provider token secret"));
+    getRegisteredLoopiaOrder.mockResolvedValue("customer_number");
+    ensureLoopiaDns.mockRejectedValue(new Error("provider token secret"));
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     try {

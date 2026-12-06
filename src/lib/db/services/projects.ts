@@ -5,7 +5,6 @@ import { db } from "@/lib/db/client";
 import {
   appProjects,
   companyProfiles,
-  domainOrders,
   projectData,
   projectFiles,
   promptHandoffs,
@@ -96,6 +95,7 @@ export async function getPromptHandoffByIdForOwner(
   id: string,
   scope: ProjectOwnerScope,
 ): Promise<PromptHandoff | null> {
+  if (id.startsWith("build_request:")) return null;
   assertDbConfigured();
   const ownerCondition = buildPromptHandoffOwnerCondition(scope);
   if (!ownerCondition) return null;
@@ -111,6 +111,7 @@ export async function consumePromptHandoffForOwner(
   id: string,
   scope: ProjectOwnerScope,
 ): Promise<PromptHandoff | null> {
+  if (id.startsWith("build_request:")) return null;
   assertDbConfigured();
   const ownerCondition = buildPromptHandoffOwnerCondition(scope);
   if (!ownerCondition) return null;
@@ -587,6 +588,7 @@ export async function touchProjectBrandedDomainCheckedAt(
 export async function setProjectVerifiedCustomDomain(
   id: string,
   domain: string,
+  requireStoredCandidate = false,
 ): Promise<Project | null> {
   assertDbConfigured();
   const normalized = normalizeDomainHostname(domain);
@@ -600,7 +602,7 @@ export async function setProjectVerifiedCustomDomain(
       custom_domain_verified_at: new Date(),
       updated_at: new Date(),
     })
-    .where(eq(appProjects.id, id))
+    .where(and(eq(appProjects.id, id), requireStoredCandidate ? eq(appProjects.custom_domain, normalized) : undefined))
     .returning();
   return rows[0] ?? null;
 }
@@ -680,8 +682,7 @@ export async function deleteProject(id: string, scope?: ProjectOwnerScope): Prom
   //   company_profiles – `project_id TEXT` utan references() i schema.ts, så
   //                      ingen CASCADE finns. Raderades tidigare aldrig och
   //                      blev orphan vid projekt-radering (#190).
-  //   domain_orders    – text-kolumn utan FK; finansiella records som annars
-  //                      blir dangling efter projekt-radering.
+  //   domain_orders behålls. En betalning och kundens domänägande överlever sajten.
   //   media_library    – text-kolumn utan FK *by design*: media ägs av
   //                      användaren och kan delas mellan projekt, så vi rör
   //                      den INTE här.
@@ -695,7 +696,6 @@ export async function deleteProject(id: string, scope?: ProjectOwnerScope): Prom
 
   await db.transaction(async (tx) => {
     await tx.delete(companyProfiles).where(eq(companyProfiles.project_id, id));
-    await tx.delete(domainOrders).where(eq(domainOrders.project_id, id));
     await tx.delete(appProjects).where(eq(appProjects.id, id));
   });
 

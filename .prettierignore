@@ -12,6 +12,8 @@ node_modules/
 next-env.d.ts
 *.tsbuildinfo
 package-lock.json
+# Byte-exact projection of the scaffold baseline (npm run preview-warm:write)
+preview-host/guest/warm/package.json
 # Projektion av .cursor/rules (npm run claude:sync äger formatet)
 .claude/rules/
 

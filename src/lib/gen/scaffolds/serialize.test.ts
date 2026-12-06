@@ -460,21 +460,38 @@ describe("resolveScaffoldSerializeMode", () => {
     ).toBe("structural");
   });
 
-  it("makes follow-up and heavy context structural", () => {
+  it("keeps follow-up structural on a content website", () => {
     expect(
       resolveScaffoldSerializeMode({
         generationMode: "followUp",
         contextPolicy: "normal",
         scaffoldMode: "auto",
+        buildIntent: "website",
         siteKind: "marketing",
       }),
     ).toBe("structural");
+  });
+
+  it.each(["marketing", "editorial", undefined] as const)(
+    "keeps heavy auto website context inspirational for a %s scaffold",
+    (siteKind) => {
+      expect(resolveScaffoldSerializeMode({
+        generationMode: "init", contextPolicy: "heavy", scaffoldMode: "auto",
+        buildIntent: "website", siteKind,
+      })).toBe("inspirational");
+    },
+  );
+
+  it.each([
+    ["website", "auto", "commerce"],
+    ["website", "auto", "app"],
+    ["app", "auto", undefined],
+    ["website", "manual", "editorial"],
+    ["website", "off", "app"],
+  ] as const)("keeps heavy %s/%s/%s structural", (buildIntent, scaffoldMode, siteKind) => {
     expect(
       resolveScaffoldSerializeMode({
-        generationMode: "init",
-        contextPolicy: "heavy",
-        scaffoldMode: "auto",
-        siteKind: "marketing",
+        generationMode: "init", contextPolicy: "heavy", buildIntent, scaffoldMode, siteKind,
       }),
     ).toBe("structural");
   });

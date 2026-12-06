@@ -4,6 +4,19 @@ import { orchestratePromptMessage } from "@/lib/builder/prompt-orchestration";
 import { ORCHESTRATION_SOFT_TARGET_APP_CHARS } from "@/lib/builder/prompt-limits";
 
 describe("effective request build intent before briefing and generation", () => {
+  it("binds an explicit build or a valid legacy agent order while leaving an unmarked request unclassified", () => {
+    const buildOrder = {
+      originalCustomerPrompt: "Vad gick snett?",
+      agentCustomerTurnId: "customer",
+      agentActionId: "action",
+    };
+    expect(parseChatRequestMeta({ engineOperation: "build" }).engineOperation).toBe("build");
+    expect(parseChatRequestMeta({ buildOrder }).engineOperation).toBe("build");
+    expect(parseChatRequestMeta({ buildOrder, planMode: true }).engineOperation).toBeUndefined();
+    expect(parseChatRequestMeta({ buildOrder: {} }).engineOperation).toBeUndefined();
+    expect(parseChatRequestMeta({}).engineOperation).toBeUndefined();
+  });
+
   it.each(["dashboard", "app-shell"])(
     "manual %s reaches early prompt strategy as app",
     (scaffoldId) => {
@@ -73,5 +86,16 @@ describe("effective request build intent before briefing and generation", () => 
     expect(parsed.parentVersionId).toBe("parent");
     expect(parsed.promptHandoffId).toBe("handoff");
     expect(parsed.promptSourcePreservePayload).toBe(true);
+  });
+});
+
+describe("legacy palette payload in request meta", () => {
+  it("ignores meta.palette from older clients instead of failing or exposing it", () => {
+    const parsed = parseChatRequestMeta({
+      buildIntent: "website",
+      palette: { selections: [{ id: "dialog", label: "Dialog", source: "shadcn-component" }] },
+    });
+    expect(parsed.buildIntent).toBe("website");
+    expect("palette" in parsed).toBe(false);
   });
 });

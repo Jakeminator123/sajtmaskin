@@ -1,0 +1,247 @@
+{
+ "name": "shadcnblocks",
+ "homepage": "https://www.shadcnblocks.com",
+ "$comment": "Network-free test fixture shaped like https://www.shadcnblocks.com/r/registry.json (subset, invented descriptions).",
+ "items": [
+  {
+   "name": "hero1",
+   "type": "registry:block",
+   "title": "Hero with screenshot",
+   "description": "Headline, supporting copy and two actions beside a product screenshot."
+  },
+  {
+   "name": "hero2",
+   "type": "registry:block",
+   "title": "Split hero",
+   "description": "Text-only hero with a long headline and actions, stacked on mobile."
+  },
+  {
+   "name": "hero3",
+   "type": "registry:block",
+   "title": "Hero with portrait",
+   "description": "Headline beside a tall portrait photo."
+  },
+  {
+   "name": "hero4",
+   "type": "registry:block",
+   "title": "Centered hero",
+   "description": "Centered headline with a background image."
+  },
+  {
+   "name": "pricing1",
+   "type": "registry:block",
+   "title": "Pricing 1",
+   "description": "Plan comparison with 2 tiers, monthly and yearly toggle and feature lists."
+  },
+  {
+   "name": "pricing2",
+   "type": "registry:block",
+   "title": "Pricing 2",
+   "description": "Plan comparison with 3 tiers, monthly and yearly toggle and feature lists."
+  },
+  {
+   "name": "pricing3",
+   "type": "registry:block",
+   "title": "Pricing 3",
+   "description": "Plan comparison with 4 tiers, monthly and yearly toggle and feature lists."
+  },
+  {
+   "name": "pricing4",
+   "type": "registry:block",
+   "title": "Pricing 4",
+   "description": "Plan comparison with 5 tiers, monthly and yearly toggle and feature lists."
+  },
+  {
+   "name": "pricing5",
+   "type": "registry:block",
+   "title": "Pricing 5",
+   "description": "Plan comparison with 6 tiers, monthly and yearly toggle and feature lists."
+  },
+  {
+   "name": "faq1",
+   "type": "registry:block",
+   "title": "FAQ 1",
+   "description": "Frequently asked questions in an accordion list."
+  },
+  {
+   "name": "faq2",
+   "type": "registry:block",
+   "title": "FAQ 2",
+   "description": "Frequently asked questions in an accordion list."
+  },
+  {
+   "name": "faq3",
+   "type": "registry:block",
+   "title": "FAQ 3",
+   "description": "Frequently asked questions in an accordion list."
+  },
+  {
+   "name": "faq4",
+   "type": "registry:block",
+   "title": "FAQ 4",
+   "description": "Frequently asked questions in an accordion list."
+  },
+  {
+   "name": "feature1",
+   "type": "registry:block",
+   "title": "Feature grid 1",
+   "description": "Feature cards with icons and short descriptions."
+  },
+  {
+   "name": "feature2",
+   "type": "registry:block",
+   "title": "Feature grid 2",
+   "description": "Feature cards with icons and short descriptions."
+  },
+  {
+   "name": "testimonial1",
+   "type": "registry:block",
+   "title": "Testimonials 1",
+   "description": "Customer quotes with avatars and star ratings."
+  },
+  {
+   "name": "testimonial2",
+   "type": "registry:block",
+   "title": "Testimonials 2",
+   "description": "Customer quotes with avatars and star ratings."
+  },
+  {
+   "name": "about1",
+   "type": "registry:block",
+   "title": "About",
+   "description": "Company story with team photo and values."
+  },
+  {
+   "name": "about4",
+   "type": "registry:block",
+   "title": "About with stats",
+   "description": "Company story beside key numbers."
+  },
+  {
+   "name": "contact1",
+   "type": "registry:block",
+   "title": "Contact",
+   "description": "Contact form with address and map."
+  },
+  {
+   "name": "cta1",
+   "type": "registry:block",
+   "title": "Call to action",
+   "description": "Short call to action band with one button."
+  },
+  {
+   "name": "footer1",
+   "type": "registry:block",
+   "title": "Footer",
+   "description": "Footer with link columns and newsletter signup."
+  },
+  {
+   "name": "navbar1",
+   "type": "registry:block",
+   "title": "Navbar",
+   "description": "Responsive navigation bar with dropdown menu."
+  },
+  {
+   "name": "stats1",
+   "type": "registry:block",
+   "title": "Stats",
+   "description": "Three key metrics in a row."
+  },
+  {
+   "name": "team1",
+   "type": "registry:block",
+   "title": "Team",
+   "description": "Team members grid with portraits."
+  },
+  {
+   "name": "logos1",
+   "type": "registry:block",
+   "title": "Logo cloud",
+   "description": "Row of customer logos."
+  },
+  {
+   "name": "integration1",
+   "type": "registry:block",
+   "title": "Integrations",
+   "description": "Grid of integration partner logos."
+  },
+  {
+   "name": "gallery6",
+   "type": "registry:block",
+   "title": "Gallery",
+   "description": "Image gallery grid with captions."
+  },
+  {
+   "name": "blog1",
+   "type": "registry:block",
+   "title": "Blog list",
+   "description": "Latest posts with cover images."
+  },
+  {
+   "name": "timeline1",
+   "type": "registry:block",
+   "title": "Timeline",
+   "description": "Vertical timeline of dated milestones with short descriptions."
+  },
+  {
+   "name": "cookie-banner1",
+   "type": "registry:block",
+   "title": "Cookie banner",
+   "description": "Bottom bar with a short consent text, accept and decline buttons."
+  },
+  {
+   "name": "services1",
+   "type": "registry:block",
+   "title": "Services grid",
+   "description": "Grid of service cards with icon, title and short text."
+  },
+  {
+   "name": "reviews1",
+   "type": "registry:block",
+   "title": "Customer reviews",
+   "description": "Star ratings with customer quotes and names."
+  },
+  {
+   "name": "banner1",
+   "type": "registry:block",
+   "title": "Announcement banner",
+   "description": "Slim bar above the navigation with a message and a link."
+  },
+  {
+   "name": "product-card1",
+   "type": "registry:block",
+   "title": "Product card",
+   "description": "Product photo with name, price and an add button."
+  },
+  {
+   "name": "shopping-cart1",
+   "type": "registry:block",
+   "title": "Shopping cart",
+   "description": "Line items with quantity controls and an order summary."
+  },
+  {
+   "name": "book-a-call1",
+   "type": "registry:block",
+   "title": "Book a call",
+   "description": "Short pitch beside a scheduling panel."
+  },
+  {
+   "name": "compare1",
+   "type": "registry:block",
+   "title": "Feature comparison table",
+   "description": "Compare two competitors across a set of features."
+  },
+  {
+   "name": "compare11",
+   "type": "registry:block",
+   "title": "Photo comparison",
+   "description": "Drag a handle to reveal the edited photo."
+  },
+  {
+   "name": "hero-utils",
+   "type": "registry:lib",
+   "title": "Hero utilities",
+   "description": "Shared helpers."
+  }
+ ]
+}

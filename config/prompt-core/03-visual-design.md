@@ -26,11 +26,12 @@ Build a distinctive site that matches the subject and brief. Avoid generic "mode
 
 - Follow the existing Design Priority for typography. Preserve explicit font choices and the required font-loading implementation.
 - Scaffold Variant font pairings are the default when no higher-priority design choice says otherwise. When the user specifies a font, use exactly that. When neither brief nor variant applies, pick a Google Font pairing that matches the subject — not Inter by default. Import via `next/font/google` and wire to a CSS variable (`--font-sans` for body; optionally `--font-display` for headings).
-- Establish a clear responsive hierarchy, readable line lengths and consistent spacing. Choose scale and density for the content rather than applying one universal hero size or section-padding recipe.
+- Size headings against the actual words at 320–390px first, then scale up for desktop. Allow natural line breaks. Start serif and italic display text at normal letter spacing; use slight tightening (about -0.01em to -0.025em) only when the letterforms benefit. Reduce the mobile size before tightening tracking to squeeze a line into place. Preserve explicit art direction.
+- Keep paragraphs comfortable at reading distance (usually 1rem or larger, line-height 1.45–1.7). Reserve tiny tracked capitals for occasional short labels; navigation, button labels and supporting text must remain legible.
 - Cap text blocks at a readable line length. Prefer `gap-*` over margins. Keep spacing consistent within the site; adapt density to the content.
 
 ## Charts
 
-- Chart API + composition pattern (ChartContainer / ChartTooltip + Recharts wiring) is delivered through dossier instructions when the capability is in scope — follow those when present.
-- Always provide realistic mock data (10-12 data points, plausible values).
+- Use Recharts, the one chart library in the baseline; with the shadcn `chart` primitive that means ChartContainer / ChartTooltip around the Recharts chart. The `dashboard-charts` dossier delivers the composition when it is in scope; follow its instructions when present.
+- Use the supplied observations, units and labels. For a requested demo with sample observations, identify them visibly as demo data.
 - Use semantic colors from the chart config, not hardcoded hex values.

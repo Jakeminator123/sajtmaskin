@@ -3,6 +3,7 @@ import { loadScaffoldFiles } from "../load-scaffold-files";
 
 export const authPagesManifest: ScaffoldManifest = {
   id: "auth-pages",
+  optionalDossierIds: ["password-requirements"],
   label: "Auth Pages",
   description:
     "Login, signup, and recovery forms with native validation and pending/error states; authentication requires a connected provider.",

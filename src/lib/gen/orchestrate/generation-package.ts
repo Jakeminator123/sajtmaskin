@@ -11,23 +11,25 @@ import type { OrchestrationBase } from "./types";
 interface OrchestrationInputLike {
   prompt: string;
   materializeImages?: boolean;
+  confirmedHeroOrder?: GenerationInputPackage["confirmedHeroOrder"];
   rawPrompt?: string;
   brief?: Record<string, unknown> | null;
   scaffoldMode?: "auto" | "manual" | "off";
   customInstructions?: string;
   themeColors?: unknown;
-  componentPalette?: unknown;
   designReferences?: unknown;
   importedRepoMode?: boolean;
   importedRepoContractContext?: ImportedRepoContractContext;
 }
 
 interface FinalizedOrchestrationContextLike {
+  effectiveBrief?: Record<string, unknown> | null;
   engineSystemPrompt: string;
   dynamicContext: string;
   dynamicContextPruning: GenerationInputPackage["dynamicContextPruning"];
   dynamicContextBlocks: GenerationInputPackage["dynamicContextBlocks"];
   variantId: string | null;
+  lookFontPair?: GenerationInputPackage["lookFontPair"];
   variantSelection: GenerationInputPackage["variantSelection"];
   variantTemplateId: string | null;
   variantTemplateReferenceAttachments: GenerationInputPackage["variantTemplateReferenceAttachments"];
@@ -39,7 +41,10 @@ export function buildGenerationInputPackage(
   input: OrchestrationInputLike,
   finalized: FinalizedOrchestrationContextLike,
 ): GenerationInputPackage {
-  const effectiveBrief = base.effectiveBrief ?? input.brief ?? null;
+  const effectiveBrief = finalized.effectiveBrief ?? base.effectiveBrief ?? input.brief ?? null;
+  const order = input.confirmedHeroOrder;
+  const buildSpec = order ? { ...base.buildSpec, initBuildChoices: { heroChoice: order.choice } } : base.buildSpec;
+  const uiRecipeCandidates = base.uiRecipes?.filter(({ selection }) => selection);
   const lineageHash = computeLineageHash({
     userPrompt: input.prompt,
     brief: effectiveBrief,
@@ -47,14 +52,15 @@ export function buildGenerationInputPackage(
     scaffoldContext: base.scaffoldContext,
     routePlan: base.routePlan,
     preGenerationContracts: base.preGenerationContracts,
-    buildSpec: base.buildSpec,
+    buildSpec,
     capabilityHints: base.capabilityHints,
     customInstructions: input.customInstructions ?? null,
     themeColors: input.themeColors ?? null,
-    componentPalette: input.componentPalette ?? null,
     designReferences: input.designReferences ?? null,
     variantId: finalized.variantId,
+    lookFontPair: finalized.lookFontPair,
     variantTemplateId: finalized.variantTemplateId,
+    uiRecipeCandidates: uiRecipeCandidates?.length ? uiRecipeCandidates : undefined,
     importedRepoMode: input.importedRepoMode === true,
     importedRepoBaselineHash:
       input.importedRepoContractContext?.baseline?.contract.contractHash ?? null,
@@ -70,6 +76,9 @@ export function buildGenerationInputPackage(
 
   return {
     ...base,
+    buildSpec,
+    ...(order && { confirmedHeroOrder: order }),
+    effectiveBrief,
     materializeImages: input.materializeImages === true && input.importedRepoMode !== true,
     userPrompt: input.prompt,
     rawPrompt: input.rawPrompt ?? input.prompt,
@@ -81,6 +90,7 @@ export function buildGenerationInputPackage(
     dynamicContextBlocks: finalized.dynamicContextBlocks,
     promptSize,
     variantId: finalized.variantId,
+    lookFontPair: finalized.lookFontPair,
     variantSelection: finalized.variantSelection,
     variantTemplateId: finalized.variantTemplateId,
     variantTemplateReferenceAttachments: finalized.variantTemplateReferenceAttachments,
@@ -113,7 +123,7 @@ export function writeOrchestrationDynamicDump(pkg: GenerationInputPackage): void
     scaffoldId: pkg.resolvedScaffold?.id ?? null,
     buildSpecChangeScope: pkg.buildSpec.changeScope,
     buildSpecContextPolicy: pkg.buildSpec.contextPolicy,
-    buildSpecPreviewPolicy: pkg.buildSpec.previewPolicy,
+    buildSpecStage: pkg.buildSpec.stage,
     promptLength: pkg.userPrompt.length,
     engineSystemPromptLength: pkg.promptSize.total.chars,
     engineSystemPromptEstimatedTokens: pkg.promptSize.total.estimatedTokens,

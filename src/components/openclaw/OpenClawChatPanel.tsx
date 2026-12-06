@@ -7,7 +7,6 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent,
-  type RefCallback,
 } from "react";
 import {
   Bot,
@@ -31,21 +30,20 @@ import {
   KOSTNADSFRI_FOLLOWUP_SKIP_HINT,
   KOSTNADSFRI_FOLLOWUP_SKIP_ID,
   KOSTNADSFRI_FOLLOWUP_SKIP_LABEL,
-  KOSTNADSFRI_HANDOFF_INTRO_ID,
 } from "@/lib/kostnadsfri/agent-campaign-script";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import type { UploadedFile } from "@/components/media/file-upload-zone";
 import { ReadTaskAttachments } from "./ReadTaskAttachments";
+import { VideoGenerationPanel } from "@/components/media/video-generation-panel";
+import { resolveVideoGenerationIntent, type VideoGenerationIntent } from "@/lib/media/video-generation-intent";
 import { replaceImportedSourceImage, SourcePagePanel, type SourcePagePanelHandle } from "./SourcePagePanel";
 import { unselectedSourcePageUrl, type SelectedSourcePage } from "@/lib/openclaw/source-page";
 import { readTaskAttachmentIds } from "@/lib/openclaw/read-task-input";
-import {
-  DID_AVATAR_AVAILABLE,
-  useDidAvatar,
-  truncateForSpeech,
-  type DidConnectionState,
-} from "@/lib/openclaw/use-did-avatar";
+import { parseOpenClawMessage } from "@/lib/openclaw/text-field-actions";
 import { useOpenClawChat } from "./useOpenClawChat";
+import { AlinaStage } from "@/components/avatar/alina-stage";
+import { requestedAlinaExpression } from "@/lib/avatar/alina-expression";
+import { alinaSpeechVersion } from "@/lib/openclaw/alina-speech";
 import { useOpenClawArmedContinuation } from "./useOpenClawArmedContinuation";
 import { OpenClawMessage } from "./OpenClawMessage";
 import { OpenClawPowersControl } from "./OpenClawPowersControl";
@@ -70,11 +68,11 @@ export interface OpenClawChatPanelContent {
 
 export const DEFAULT_OPENCLAW_CHAT_PANEL_CONTENT: OpenClawChatPanelContent = {
   badgeLabel: "AI-assistent",
-  assistantLabel: "Sajtagenten",
+  assistantLabel: "Alina",
   idleStatus: "Guidar, förklarar och visar möjligheter",
-  emptyTitle: "Hej! Jag är Sajtagenten.",
+  emptyTitle: "Hej! Jag är Alina.",
   emptyBody: "Fråga om din sajt, funktionerna eller vad som är smartast att göra härnäst.",
-  inputPlaceholder: "Fråga Sajtagenten...",
+  inputPlaceholder: "Fråga Alina...",
 };
 
 // Web Speech API constructor type (sv-SE recognition)
@@ -118,182 +116,12 @@ function readStoredOffset(): { x: number; y: number } {
   }
 }
 
-/**
- * Portrait stage above the transcript. D-ID's presenter is a person, not a
- * 16:9 landscape strip, and the campaign greeting tells the visitor to write
- * «i chatten under min skärmbild».
- */
-function OpenClawAvatarStage({
-  isTakeover,
-  avatarExpanded,
-  showLiveAvatar,
-  connectionState,
-  releaseBlocked,
-  videoRef,
-  onToggleExpanded,
-  onReconnect,
-  onTextOnly,
-}: {
-  isTakeover: boolean;
-  avatarExpanded: boolean;
-  showLiveAvatar: boolean;
-  connectionState: DidConnectionState;
-  releaseBlocked: boolean;
-  videoRef: RefCallback<HTMLVideoElement>;
-  onToggleExpanded: () => void;
-  onReconnect: () => void;
-  onTextOnly: () => void;
-}) {
-  const isError = connectionState === "error";
-  const statusText = releaseBlocked
-    ? "Avataranslutningen pausades"
-    : isError ? "Avataren kunde inte ansluta" : "Startar avataren...";
-  const helpText = releaseBlocked
-    ? "Använd textchatten. Ladda om sidan senare för ett nytt försök."
-    : "Textchatten fungerar under tiden.";
-  // Takeover without a ready stream must stay a compact status row. The
-  // portrait 4:5 box is only for live video; reserving ~46dvh while
-  // connecting or in error crowds the transcript on short viewports.
-  if (isTakeover && !showLiveAvatar) {
-    return (
-      <div
-        data-testid="openclaw-avatar-stage"
-        data-avatar-stage="compact"
-        className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-white/[0.035] px-4 py-2.5"
-        aria-live="polite"
-      >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span
-            className={cn(
-              "h-2.5 w-2.5 shrink-0 rounded-full",
-              isError ? "bg-amber-400" : "animate-pulse bg-cyan-300",
-            )}
-          />
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-slate-100">
-              {statusText}
-            </p>
-            <p className="truncate text-[10px] text-slate-400">
-              {helpText}
-            </p>
-          </div>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-          {isError && !releaseBlocked ? (
-            <button
-              type="button"
-              onClick={onReconnect}
-              className="rounded-full border border-white/10 px-2.5 py-1.5 text-[10px] font-medium text-slate-100 transition-colors hover:bg-white/10"
-            >
-              Försök igen
-            </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={onTextOnly}
-            className="rounded-full px-2.5 py-1.5 text-[10px] text-slate-400 transition-colors hover:bg-white/5 hover:text-white"
-          >
-            Endast text
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      data-testid="openclaw-avatar-stage"
-      data-avatar-stage="portrait"
-      className={cn(
-        "flex shrink-0 justify-center border-b border-white/10 bg-slate-950/40",
-        isTakeover ? "px-4 py-4" : "p-3",
-      )}
-    >
-      <div
-        className={cn(
-          "relative overflow-hidden rounded-xl border border-white/10 bg-black/60 shadow-lg shadow-black/20",
-          "aspect-4/5 w-auto",
-          isTakeover
-            ? "h-[min(400px,46dvh)] max-w-[min(320px,70vw)]"
-            : avatarExpanded
-              ? "h-[min(240px,32dvh)] max-w-[200px]"
-              : "h-[min(180px,28dvh)] max-w-[148px]",
-        )}
-      >
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted={connectionState !== "speaking"}
-          data-testid="openclaw-avatar-video"
-          className={cn(
-            "h-full w-full object-cover object-top",
-            showLiveAvatar ? "opacity-100" : "opacity-0",
-          )}
-        />
-        {showLiveAvatar && connectionState === "speaking" ? (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-linear-to-r from-cyan-400 via-purple-400 to-cyan-400 opacity-80" />
-        ) : null}
-        {showLiveAvatar && !isTakeover ? (
-          <button
-            type="button"
-            onClick={onToggleExpanded}
-            className="absolute top-2 right-2 rounded-md bg-black/55 p-1 text-slate-200 transition-colors hover:bg-black/75 hover:text-white"
-            aria-label={avatarExpanded ? "Förminska panel" : "Förstora panel"}
-            title={avatarExpanded ? "Förminska panel" : "Förstora panel"}
-          >
-            {avatarExpanded ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-          </button>
-        ) : null}
-        {!showLiveAvatar ? (
-          <div
-            className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950/80 px-4 text-center"
-            aria-live="polite"
-          >
-            <span
-              className={cn(
-                "h-2.5 w-2.5 rounded-full",
-                isError ? "bg-amber-400" : "animate-pulse bg-cyan-300",
-              )}
-            />
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-slate-100">
-                {statusText}
-              </p>
-              <p className="mt-1 text-[10px] text-slate-400">
-                {helpText}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
-              {isError && !releaseBlocked ? (
-                <button
-                  type="button"
-                  onClick={onReconnect}
-                  className="rounded-full border border-white/10 px-2.5 py-1.5 text-[10px] font-medium text-slate-100 transition-colors hover:bg-white/10"
-                >
-                  Försök igen
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={onTextOnly}
-                className="rounded-full px-2.5 py-1.5 text-[10px] text-slate-400 transition-colors hover:bg-white/5 hover:text-white"
-              >
-                Endast text
-              </button>
-            </div>
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
 export function OpenClawChatPanel({
   onClose,
   content = DEFAULT_OPENCLAW_CHAT_PANEL_CONTENT,
   isOpen = true,
   powersAvailable = false,
+  localAlina = false,
 }: {
   onClose: () => void;
   content?: OpenClawChatPanelContent;
@@ -302,14 +130,22 @@ export function OpenClawChatPanel({
    * and kostnadsfri have no builder target, so a grant there could only
    * produce failure cards — the control is not rendered at all. */
   powersAvailable?: boolean;
+  localAlina?: boolean;
 }) {
-  const { messages, isStreaming, send, stop, clearConversation } = useOpenClawChat();
+  const { messages, isStreaming, send: sendChat, stop, clearConversation } = useOpenClawChat();
   // Closes the armed-autonomy loop: an auto-send registers a watch and this
   // resumes OpenClaw once the builder turn it started is done. The panel stays
   // mounted while collapsed, so a running mandate survives a closed chat.
+  const avatarMode = useOpenClawStore((state) => state.avatarMode);
+  // Alina's spoken summary is only requested while her stage is on, and only
+  // where the hosted (or local) talserver answered `/api/alina/config`.
+  const alinaVoice = localAlina && avatarMode;
+  const send = useCallback<typeof sendChat>(
+    (text, options) => sendChat(text, alinaVoice ? { ...options, alinaVoice: true } : options),
+    [alinaVoice, sendChat],
+  );
   useOpenClawArmedContinuation(send);
   const {
-    avatarMode,
     setAvatarMode,
     setDebugEnabled,
     setEditEnabled,
@@ -322,7 +158,6 @@ export function OpenClawChatPanel({
     addMessage,
   } = useOpenClawStore();
   const isTakeover = panelPresentation === "takeover";
-  const avatar = useDidAvatar({ enabled: avatarMode && isOpen });
   const [input, setInput] = useState("");
   const sourceScope = useOpenClawStore((state) => state.scopeKey);
   const scopeRevision = useOpenClawStore((state) => state.scopeRevision);
@@ -349,6 +184,10 @@ export function OpenClawChatPanel({
     ? builderContext.chatId : undefined;
   const sourceProjectId = !sourceChatId && builderContext?.page === "builder" && typeof builderContext.projectId === "string"
     ? builderContext.projectId : undefined;
+  const [videoDraft, setVideoDraft] = useState<{ scope: string; id: string; intent: VideoGenerationIntent }>();
+  const videoScope = JSON.stringify([scopeRevision, sourceScope, sourceProjectId, sourceChatId]);
+  const activeVideoDraft = videoDraft?.scope === videoScope ? videoDraft : undefined;
+  if (videoDraft && !activeVideoDraft) setVideoDraft(undefined);
   const [avatarExpanded, setAvatarExpanded] = useState(false);
   const [listening, setListening] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState("");
@@ -364,7 +203,6 @@ export function OpenClawChatPanel({
   // yanked back down mid-stream.
   const pinnedToBottomRef = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const prevStreamingRef = useRef(isStreaming);
   const recognitionRef = useRef<InstanceType<SpeechRecognitionCtor> | null>(null);
   const dragStartRef = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(
     null,
@@ -506,38 +344,6 @@ export function OpenClawChatPanel({
     if (isOpen) inputRef.current?.focus();
   }, [isOpen]);
 
-  useEffect(() => {
-    const wasStreaming = prevStreamingRef.current;
-    prevStreamingRef.current = isStreaming;
-    if (!wasStreaming || isStreaming) return;
-    if (!avatarMode) return;
-    if (avatar.connectionState !== "connected") return;
-
-    const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
-    if (!lastAssistant?.content) return;
-    const speechText = truncateForSpeech(lastAssistant.content);
-    if (speechText) void avatar.speak(speechText);
-  }, [isStreaming, avatarMode, avatar, messages]);
-
-  // Seeded campaign intro never goes through the streaming path, so the
-  // greeting would otherwise stay silent even after the avatar connects.
-  const greetedIntroRef = useRef(false);
-  useEffect(() => {
-    if (!avatarMode) greetedIntroRef.current = false;
-  }, [avatarMode]);
-  useEffect(() => {
-    if (!isOpen || !avatarMode) return;
-    if (!avatar.avatarReady) return;
-    if (avatar.connectionState !== "connected") return;
-    if (greetedIntroRef.current) return;
-    const intro = messages.find((message) => message.id === KOSTNADSFRI_HANDOFF_INTRO_ID);
-    if (!intro?.content) return;
-    const speechText = truncateForSpeech(intro.content);
-    if (!speechText) return;
-    greetedIntroRef.current = true;
-    void avatar.speak(speechText);
-  }, [isOpen, avatarMode, avatar, avatar.avatarReady, avatar.connectionState, messages]);
-
   useEffect(() => () => {
     const recording = recognitionRef.current;
     recognitionRef.current = null;
@@ -550,6 +356,12 @@ export function OpenClawChatPanel({
 
   const sendQuestion = useCallback((text: string) => {
     if (!isCurrentScope()) return false;
+    const video = resolveVideoGenerationIntent(text, sourceFiles);
+    if (video && !isStreaming) {
+      if (activeVideoDraft) return false;
+      setVideoDraft({ scope: videoScope, id: crypto.randomUUID(), intent: video });
+      return true;
+    }
     const directSource = unselectedSourcePageUrl(text, source);
     if (directSource && !isStreaming) {
       sourcePagePanel.current?.read(directSource);
@@ -571,7 +383,7 @@ export function OpenClawChatPanel({
       },
     } : undefined);
     return true;
-  }, [isCurrentScope, isStreaming, readDraft, send, source, sourceFiles]);
+  }, [activeVideoDraft, isCurrentScope, isStreaming, readDraft, send, source, sourceFiles, videoScope]);
   const handleSend = useCallback(() => {
     if (sendQuestion(input)) setInput("");
   }, [input, sendQuestion]);
@@ -726,8 +538,16 @@ export function OpenClawChatPanel({
     }
   }, []);
 
-  const showAvatar = avatarMode && DID_AVATAR_AVAILABLE;
-  const showLiveAvatar = showAvatar && avatar.avatarReady;
+  // Without a talserver the panel is plain text: no toggle, no stage.
+  const avatarAvailable = localAlina;
+  const showAvatar = avatarMode && avatarAvailable;
+  const latest = messages[messages.length - 1];
+  const alinaUser = showAvatar ? messages.findLast((message) => message.role === "user") : undefined;
+  const spokenReply =
+    showAvatar && !isStreaming && latest?.role === "assistant" && latest.delivery === "complete"
+      ? parseOpenClawMessage(latest.content).visibleContent.trim()
+      : "";
+  const alinaReply = spokenReply ? { id: latest.id, ...alinaSpeechVersion(spokenReply, latest.alinaSpoken) } : null;
   const panelWidthClass = avatarExpanded
     ? "w-[min(520px,calc(100vw-1rem))]"
     : "w-[min(380px,calc(100vw-1rem))]";
@@ -811,15 +631,9 @@ export function OpenClawChatPanel({
                 ? describeMandate(armedMandate)
                 : listening
                   ? "Lyssnar..."
-                  : avatar.connectionState === "speaking"
-                    ? "Pratar..."
-                    : avatar.connectionState === "connecting"
-                      ? "Ansluter avatar..."
-                      : avatar.connectionState === "error"
-                        ? "Avatar offline · textchatten fungerar"
-                        : isStreaming
-                          ? "Skriver..."
-                          : content.idleStatus}
+                  : isStreaming
+                    ? "Skriver..."
+                    : content.idleStatus}
             </p>
           </div>
         </div>
@@ -849,7 +663,7 @@ export function OpenClawChatPanel({
               )}
             </button>
           ) : null}
-          {DID_AVATAR_AVAILABLE ? (
+          {avatarAvailable ? (
             <button
               type="button"
               onClick={() => setAvatarMode(!avatarMode)}
@@ -891,17 +705,16 @@ export function OpenClawChatPanel({
 
       <div className="flex min-h-0 flex-1 flex-col">
         {showAvatar ? (
-          <OpenClawAvatarStage
-            isTakeover={isTakeover}
-            avatarExpanded={avatarExpanded}
-            showLiveAvatar={showLiveAvatar}
-            connectionState={avatar.connectionState}
-            releaseBlocked={avatar.releaseBlocked}
-            videoRef={avatar.videoRef}
-            onToggleExpanded={() => setAvatarExpanded((value) => !value)}
-            onReconnect={() => void avatar.reconnect()}
-            onTextOnly={() => setAvatarMode(false)}
-          />
+          isOpen ? (
+            <AlinaStage
+              reply={alinaReply}
+              draft={input}
+              interrupted={latest?.role === "assistant" && latest.delivery === "interrupted"}
+              waitingForModel={isStreaming && latest?.alinaWait}
+              userTurn={alinaUser?.id}
+              expression={requestedAlinaExpression(alinaUser?.content)}
+            />
+          ) : null
         ) : isTakeover ? (
           <div
             className="flex shrink-0 items-center gap-2.5 border-b border-white/10 bg-white/[0.035] px-4 py-3"
@@ -942,7 +755,7 @@ export function OpenClawChatPanel({
                       {content.emptyBody}
                     </p>
                   </div>
-                  {DID_AVATAR_AVAILABLE && !avatarMode ? (
+                  {avatarAvailable && !avatarMode ? (
                     <button
                       type="button"
                       onClick={() => setAvatarMode(true)}
@@ -1004,6 +817,11 @@ export function OpenClawChatPanel({
                 ) : null}
               </div>
             ) : null}
+            {activeVideoDraft && (
+              <VideoGenerationPanel key={activeVideoDraft.id} projectId={sourceProjectId} chatId={sourceChatId}
+                requestId={activeVideoDraft.id} intent={activeVideoDraft.intent}
+                onClose={() => setVideoDraft(undefined)} allowBuilderHandoff />
+            )}
             <ReadTaskAttachments key={`attachments:${scopeRevision}:${sourceScope}`} chatId={sourceChatId} projectId={sourceProjectId}
               files={sourceFiles} disabled={isStreaming}
               onFilesChange={(files) => updateReadDraft((current) => ({ ...current, files }))} />

@@ -10,13 +10,12 @@
  * hardcoded anycast defaults. Availability / purchase is not required here.
  */
 
-import { and, eq, sql } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { isVercelConfigured } from "@/lib/vercel/vercel-client";
-import { addZoneRecord, isLoopiaConfigured } from "@/lib/loopia/loopia-client";
+import { domainConnectUrl } from "@/lib/domains/domain-connect";
+import { ensureLoopiaDns } from "@/lib/loopia/managed-dns";
+import { getRegisteredLoopiaOrder } from "@/lib/db/services/domain-orders";
 import { getCurrentUser } from "@/lib/auth/auth";
-import { db, dbConfigured } from "@/lib/db/client";
-import { domainOrders } from "@/lib/db/schema";
 import { withRateLimit } from "@/lib/rate-limit";
 import { resolveVercelProjectForChat } from "@/lib/domains/resolve-vercel-project";
 import { normalizeObservedDomain } from "@/lib/domains/domain-observation";
@@ -27,27 +26,6 @@ import {
 } from "@/lib/domains/customer-domain-flow";
 
 export const maxDuration = 15;
-
-async function callerOwnsRegisteredDomain(userId: string, domain: string): Promise<boolean> {
-  if (!dbConfigured) return false;
-  try {
-    const rows = await db
-      .select({ id: domainOrders.id })
-      .from(domainOrders)
-      .where(
-        and(
-          eq(domainOrders.user_id, userId),
-          eq(domainOrders.status, "registered"),
-          sql`lower(${domainOrders.domain}) = ${domain.toLowerCase()}`,
-        ),
-      )
-      .limit(1);
-    return rows.length > 0;
-  } catch (err) {
-    console.error("[domains/link] Ownership lookup failed:", err);
-    return false;
-  }
-}
 
 export async function POST(req: NextRequest) {
   return withRateLimit(req, "domains:link", async () => {
@@ -113,7 +91,8 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const records = dnsInstructionRecords(linked.snapshot).map((record) => ({
+      const observed = dnsInstructionRecords(linked.snapshot);
+      const records = observed.map((record) => ({
         type: record.type,
         host: record.host,
         value: record.value,
@@ -121,39 +100,15 @@ export async function POST(req: NextRequest) {
       }));
 
       let dnsSetup: { success: boolean; method: string; error?: string } | null = null;
-      const tld = normalized.domain.split(".").pop()?.toLowerCase();
-      const isSwedish = tld === "se" || tld === "nu";
-      const ownsRegisteredDomain = await callerOwnsRegisteredDomain(user.id, normalized.domain);
-      const configuration = records.filter((record) => record.type === "A" || record.type === "CNAME");
-
-      if (isSwedish && isLoopiaConfigured() && ownsRegisteredDomain && configuration.length > 0) {
+      const customer = await getRegisteredLoopiaOrder(user.id, resolution.appProjectId, normalized.domain).catch(() => null);
+      if (customer) {
         try {
-          const results = await Promise.all(
-            configuration.map((record) => {
-              const zoneHost =
-                record.host === normalized.domain || record.host === "@"
-                  ? "@"
-                  : record.host.replace(`.${normalized.domain}`, "").replace(/\.$/, "") || "@";
-              return addZoneRecord(normalized.domain, zoneHost, {
-                type: record.type === "CNAME" ? "CNAME" : "A",
-                data: record.value,
-                ttl: record.ttl,
-              });
-            }),
-          );
-          const failed = results.find((result) => result !== "OK");
-          dnsSetup = {
-            success: !failed,
-            method: "loopia",
-            error: failed ? "DNS setup failed" : undefined,
-          };
-        } catch (err) {
-          console.error("[domains/link] Loopia DNS setup error:", err);
-          dnsSetup = {
-            success: false,
-            method: "loopia",
-            error: "DNS setup failed",
-          };
+          await ensureLoopiaDns(customer, normalized.domain, observed, {
+            projectId: resolution.appProjectId, userId: user.id,
+          });
+          dnsSetup = { success: true, method: "loopia" };
+        } catch {
+          dnsSetup = { success: false, method: "loopia", error: "DNS setup failed" };
         }
       }
 
@@ -161,7 +116,7 @@ export async function POST(req: NextRequest) {
       const dnsInstructions =
         records.length > 0
           ? {
-              message:
+              message: dnsSetup?.success ? "Följande DNS-poster finns nu hos Loopia." :
                 "Peka din domän genom att lägga till dessa poster hos din registrar. Värdena kommer från den aktuella konfigurationen för just den här sajten.",
               records,
             }
@@ -174,6 +129,7 @@ export async function POST(req: NextRequest) {
         verified: linked.snapshot.primary?.ownership === "verified",
         dnsSetup,
         dnsInstructions,
+        domainConnectUrl: customer ? null : await domainConnectUrl(normalized.domain, observed),
         snapshot: linked.snapshot,
       });
     } catch (error) {

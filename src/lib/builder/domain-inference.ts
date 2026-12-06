@@ -1,16 +1,17 @@
 /**
  * Canonical domain/site-type inference.
  *
- * Rules live in `config/domain-rules.json` — the single editable source for
- * domain keywords. This file builds runtime regexes from that JSON.
+ * Rules and shared domain keywords live in `config/domain-rules.json`.
  *
  * Consumed by:
  * - site-brief-generation.ts  (site-type hint for brief LLM prompt)
  * - scaffold-query-context.ts (maps `domainProfile` into scaffold keyword hints)
- * - capability-inference.ts   (hospitality veto on ecommerce)
  */
 
-import rulesJson from "@/../config/domain-rules.json";
+import { buildDomainKeywordPattern, domainRules } from "./domain-keywords";
+import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
+import { hasFullyNegatedEcommerceIntent, isTermFullyNegated, negatedWindowRanges } from "./prompt-negation";
+import { outsidePageSubject } from "./page-subject";
 
 export const DOMAIN_PROFILES = [
   "restaurant",
@@ -35,61 +36,67 @@ interface DomainRule {
   pattern: RegExp;
 }
 
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/**
- * Unicode-aware "word boundary" via lookarounds on \p{L}/\p{N}.
- * JavaScript's `\b` is ASCII-only — `/\bcafé\b/i.test("ett café här")`
- * returns `false` because `é` is not in `\w`. Same trap hits keywords
- * that start or end with å/ä/ö/é (`café`, `kafé`, `öppettider`, `byrå`, …).
- * Mirrors the safe pattern used in `gen/scaffolds/matcher.ts`.
- */
-function buildRules(
-  json: Array<{
-    domain: string;
-    briefHint: string;
-    keywords_sv: string[];
-    keywords_en: string[];
-  }>,
-): DomainRule[] {
-  return json.map((entry) => {
-    const allKeywords = [...entry.keywords_sv, ...entry.keywords_en];
-    const alternation = allKeywords.map(escapeRegex).join("|");
-    return {
-      domain: entry.domain as DomainProfile,
-      briefHint: entry.briefHint,
-      pattern: new RegExp(
-        `(^|[^\\p{L}\\p{N}])(?:${alternation})(?=[^\\p{L}\\p{N}]|$)`,
-        "iu",
-      ),
-    };
-  });
-}
-
-const DOMAIN_RULES: DomainRule[] = buildRules(rulesJson);
+const DOMAIN_RULES: DomainRule[] = domainRules.map((entry) => ({
+  domain: entry.domain as DomainProfile,
+  briefHint: entry.briefHint,
+  pattern: buildDomainKeywordPattern([
+    ...entry.keywords_sv,
+    ...entry.keywords_en,
+    ...Object.values(entry.keywords_shared ?? {}).flat(),
+  ]),
+}));
 
 export function isDomainProfile(value: string): value is DomainProfile {
   return (DOMAIN_PROFILES as readonly string[]).includes(value);
 }
 
-export function inferDomain(prompt: string): DomainProfile {
-  const lower = prompt.toLowerCase();
-  for (const rule of DOMAIN_RULES) {
-    if (rule.pattern.test(lower)) {
-      return rule.domain;
-    }
+function findDomainRule(prompt: string, accepts?: (domain: DomainProfile) => boolean) {
+  // Mask whole clauses using the same exclusion windows as feature inference.
+  // Their industry words can never be the positive reason to pick a domain.
+  let positive = prompt;
+  for (const { start, end } of negatedWindowRanges(prompt).reverse()) {
+    positive = positive.slice(0, start) + " ".repeat(end - start) + positive.slice(end);
   }
-  return "general";
+  const commerceText = withoutStorefrontDepictions(positive);
+  return DOMAIN_RULES.find(({ domain, pattern }) =>
+    (!accepts || accepts(domain)) && pattern.test(domain === "ecommerce" ? commerceText : positive));
+}
+
+export function inferDomain(prompt: string, accepts?: (domain: DomainProfile) => boolean): DomainProfile {
+  return findDomainRule(prompt, accepts)?.domain ?? "general";
 }
 
 export function inferSiteTypeHintFromDomain(prompt: string): string | null {
-  const lower = prompt.toLowerCase();
-  for (const rule of DOMAIN_RULES) {
-    if (rule.pattern.test(lower)) {
-      return rule.briefHint;
-    }
-  }
-  return null;
+  return findDomainRule(prompt)?.briefHint ?? null;
+}
+
+const STOREFRONT = String.raw`(?:webb?shop|webbutik|nätbutik|näthandel|e-?handel|e-?commerce(?:\s+(?:site|store|website))?|storefront|online\s+(?:store|shop))`;
+const PURCHASE_SURFACE = String.raw`(?:${STOREFRONT}|cart|varukorg(?:en)?|kundvagn(?:en)?|checkout|kassa(?:n)?)`;
+const IMAGE = String.raw`(?:(?:hero|header|cover|stock)[\s-]+)?(?:photos?|photographs?|pictures?|images?|screenshots?|illustrations?|(?:hero|bakgrunds|omslags)?bild(?:en|er|erna)?|foto(?:t|n|na)?|fotografi(?:et|er|erna)?)`;
+const ARTICLE = String.raw`(?:(?:an?|the|our|my|en|ett|den|det|vår[at]?|min|mitt)\s+)?`;
+const STOREFRONT_DEPICTION = uWordRegex(
+  String.raw`${PURCHASE_SURFACE}(?:[\s-]+${IMAGE}|\s+(?:in|on|as|i|på|som)\s+${ARTICLE}${IMAGE})|${IMAGE}\s+(?:of|with|depicting|showing|av|med|på|som visar)\s+${ARTICLE}${PURCHASE_SURFACE}`,
+  "giu",
+);
+
+/** Ignore a depicted shop when looking for sales functionality elsewhere in the order. */
+export function withoutStorefrontDepictions(prompt: string): string {
+  return prompt.replace(STOREFRONT_DEPICTION, " ");
+}
+
+const STOREFRONT_ORDERS = [
+  uWordRegex(String.raw`(?:bygg(?:a)?|skapa|starta|gör|lägg(?:\s+nu)?\s+till|behöver|vill ha|build|create|start|make|add|need|want|show|visa)\s+(?:(?:en|ett|a|an|the|my|our|vår|min|ny|new|enkel|simple|visuell|visual|fungerande|working)\s+){0,4}${PURCHASE_SURFACE}`),
+  uWordRegex(String.raw`(?:inklusive|including|med|with)\s+(?:(?:en|a|the|fungerande|working)\s+){0,3}(?:${STOREFRONT}|varukorg|shopping\s+cart|checkout)`),
+  new RegExp(String.raw`^\s*(?:(?:en|a|an)\s+)?${STOREFRONT}(?:\s+(?:för|for)\s+[^.!?]+)?[.!?]?\s*$`, "iu"),
+];
+
+/** Industry mentions can suggest a visual direction without authorizing sales flows. */
+export function explicitlyRequestsStorefront(prompt: string): boolean {
+  const order = withoutStorefrontDepictions(outsidePageSubject(prompt) ?? prompt);
+  return STOREFRONT_ORDERS.some((pattern) => pattern.test(order) && !isTermFullyNegated(order, pattern));
+}
+
+export function permitsStorefrontGuidance(prompt: string, selected: boolean | undefined, exclusions: readonly string[] | undefined) {
+  return !exclusions?.includes("ecommerce") && !hasFullyNegatedEcommerceIntent(prompt) &&
+    Boolean(selected || explicitlyRequestsStorefront(prompt));
 }

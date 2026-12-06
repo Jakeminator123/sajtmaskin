@@ -89,6 +89,35 @@ afterEach(() => {
 });
 
 describe("useOpenClawChat — terminal empty stream", () => {
+  it("keeps a propose_components reply as ordinary streamed content without a receipt field", async () => {
+    const action = { type: "propose_components", need: "Två sätt att visa menyn", section: "Meny", route: "/" };
+    const content = `Jag tar fram två menyblock.\n<openclaw-action>\n${JSON.stringify(action)}\n</openclaw-action>`;
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(
+      sseBody(JSON.stringify({ choices: [{ delta: { content } }] }), "[DONE]"),
+      { headers: { "X-Sajtmaskin-Registry-Advice": JSON.stringify({ itemIds: ["@sajtmaskin/restaurant-menu-list"] }) } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useOpenClawChat());
+    await act(async () => { await result.current.send("Visa två sätt att presentera menyn."); });
+    const reply = useOpenClawStore.getState().messages.findLast((message) => message.role === "assistant");
+    expect(reply?.content).toBe(content);
+    expect(reply && Object.hasOwn(reply, "verifiedRegistryChoices")).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).not.toHaveProperty("assistantMessageId");
+  });
+
+  it("separates a completed one-shot source answer without assigning it a gateway lane", async () => {
+    const full = "Sidan öppnar tio.\n\nKällor:\nhttps://example.org/";
+    const content = full + "\n\n[ALINA-TAL]\nÖppning klockan tio.";
+    const body = sseBody(JSON.stringify({choices: [{delta: {content}}]}), "[DONE]");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body, {headers: {"X-Alina-Speech": "1"}})));
+    const {result} = renderHook(() => useOpenClawChat());
+    await act(async () => { await result.current.send("Sök på nätet efter öppettiderna."); });
+    const reply = useOpenClawStore.getState().messages.findLast((message) => message.role === "assistant");
+    expect(reply?.content).toBe(full);
+    expect(reply?.alinaSpoken).toBe("Öppning klockan tio.");
+    expect(reply?.alinaWait).toBeFalsy();
+  });
   it("leaves no waiting dots and clears isStreaming after an empty HTTP 200 stream", async () => {
     vi.stubGlobal(
       "fetch",
@@ -113,6 +142,16 @@ describe("useOpenClawChat — terminal empty stream", () => {
     expect(screen.getByText(OPENCLAW_EMPTY_REPLY_COPY)).toBeTruthy();
     expect(container.querySelectorAll(".h-1\\.5.w-1\\.5.animate-pulse")).toHaveLength(0);
     expect(result.current.isStreaming).toBe(false);
+  });
+
+  it("shows the Fast-specific recovery when only Fast is unavailable", async () => {
+    const error = "OpenAI Fast är tillfälligt otillgängligt. Ditt utkast finns kvar och nästa fråga använder standard.";
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      code: "fast_mode_unavailable", error,
+    }, { status: 503 })));
+    const { result } = renderHook(() => useOpenClawChat());
+    await act(() => result.current.send("hej"));
+    expect(lastAssistantContent()).toBe(error);
   });
 
   it("keeps the Swedish error text for a gateway error envelope", async () => {

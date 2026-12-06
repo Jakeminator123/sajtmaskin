@@ -92,7 +92,6 @@ export interface PromptAssistModelOption {
 export const PROMPT_ASSIST_OFF_VALUE = "off";
 
 const PROMPT_ASSIST_LABELS: Record<string, string> = {
-  "openai/gpt-6.1-sol": "OpenAI GPT-6.1 Sol",
   "openai/gpt-6.2-sol": "OpenAI GPT-6.2 Sol",
   "openai/gpt-5.6-sol": "OpenAI GPT-5.6 Sol",
   "openai/gpt-5.6-terra": "OpenAI GPT-5.6 Terra",
@@ -130,7 +129,8 @@ const PROMPT_ASSIST_MODEL_ALLOWLIST = new Set<string>([
 ]);
 
 export function getPromptAssistModelLabel(model: string): string {
-  return PROMPT_ASSIST_MODEL_OPTIONS.find((option) => option.value === model)?.label || model;
+  const resolved = aliasRetiredModelId(model);
+  return PROMPT_ASSIST_MODEL_OPTIONS.find((option) => option.value === resolved)?.label || model;
 }
 
 export function getDefaultPromptAssistModel(): string {

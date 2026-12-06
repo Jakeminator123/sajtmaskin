@@ -6,7 +6,7 @@ import {
   getEngineVersionForChatByIdForRequest,
 } from "@/lib/tenant";
 import { normalizeProviderError } from "@/lib/providers/errors/normalize-provider-error";
-import { getVersionFiles, getLatestVersionFiles } from "@/lib/gen/version-manager";
+import { getVersionFiles, getVersionFilesSnapshot } from "@/lib/gen/version-manager";
 import type { CodeFile } from "@/lib/gen/parser";
 import {
   getPreferredVersion,
@@ -117,27 +117,14 @@ export async function GET(req: Request, { params }: { params: Promise<{ chatId: 
       return NextResponse.json({ error: "Chat not found" }, { status: 404 });
     }
 
-    let files;
-    let resolvedVersionId: string | null = null;
-
-    if (engineChat) {
-      if (requestedVersionId) {
-        const scopedVersion = await getEngineVersionForChatByIdForRequest(req, chatId, requestedVersionId);
-        if (!scopedVersion) {
-          return NextResponse.json({ error: "Version not found for chat" }, { status: 404 });
-        }
-        files = await getVersionFiles(scopedVersion.version.id);
-        resolvedVersionId = scopedVersion.version.id;
-      } else {
-        files = await getLatestVersionFiles(engineChat.id);
-        resolvedVersionId =
-          (await getPreferredVersion(engineChat.id))?.id ??
-          (await getLatestEngineVersion(engineChat.id))?.id ??
-          null;
-      }
+    const version = requestedVersionId
+      ? (await getEngineVersionForChatByIdForRequest(req, chatId, requestedVersionId))?.version
+      : (await getPreferredVersion(engineChat.id)) ?? (await getLatestEngineVersion(engineChat.id));
+    if (requestedVersionId && !version) {
+      return NextResponse.json({ error: "Version not found for chat" }, { status: 404 });
     }
-
-    if (files) {
+    const snapshot = version ? await getVersionFilesSnapshot(version.id) : null;
+    if (snapshot && version) {
       // env.example (no leading dot) is canonical and is materialized into
       // version files by `injectProjectEnvFileIntoFilesJson` in the
       // finalize preflight phase. We deliberately do NOT inject a second
@@ -145,14 +132,15 @@ export async function GET(req: Request, { params }: { params: Promise<{ chatId: 
       // files in the builder file panel and confuse users about which
       // one to copy. Builder shows env.example; export-only `.env.local`
       // is added by `buildCompleteProject` in the export scaffold.
-      const formattedFiles = files.map((f) => ({
+      const formattedFiles = snapshot.files.map((f) => ({
         name: f.path,
         content: f.content,
         language: f.language,
       }));
 
       return NextResponse.json({
-        versionId: resolvedVersionId,
+        versionId: version.id,
+        filesRevision: snapshot.filesRevision,
         files: formattedFiles,
       });
     }

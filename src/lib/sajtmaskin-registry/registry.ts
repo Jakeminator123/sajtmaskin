@@ -37,7 +37,7 @@ interface RegistryItemDefinition {
   dependencies?: string[];
   registryDependencies: string[];
   /** `path` is registry-root-relative and doubles as the repo path under REGISTRY_ROOT. */
-  files: Array<{ path: string; type: "registry:component"; target: string }>;
+  files: Array<{ path: string; type: "registry:component" | "registry:file"; target: string }>;
 }
 
 /**
@@ -52,7 +52,7 @@ const ITEM_DEFINITIONS: RegistryItemDefinition[] = [
     type: "registry:block",
     title: "SaaS Hero",
     description:
-      "Hero section with headline, dual CTA, stat strip and a dashboard-shaped product preview card. Curated from the proven saas-landing scaffold.",
+      "Hero section with customer headline, optional CTA links, highlights and a dashboard-shaped product preview. Stacks content before the preview on mobile.",
     dependencies: ["lucide-react"],
     registryDependencies: ["badge", "button", "card"],
     files: [
@@ -68,7 +68,7 @@ const ITEM_DEFINITIONS: RegistryItemDefinition[] = [
     type: "registry:block",
     title: "Pricing Section",
     description:
-      "Three-tier pricing section with a featured middle plan and per-plan feature lists. Curated from the proven saas-landing scaffold.",
+      "Pricing section with customer plans, prices, feature lists and optional CTA links. Cards stack on mobile and can highlight a featured plan.",
     dependencies: ["lucide-react"],
     registryDependencies: ["badge", "button", "card"],
     files: [
@@ -84,13 +84,50 @@ const ITEM_DEFINITIONS: RegistryItemDefinition[] = [
     type: "registry:block",
     title: "FAQ Accordion",
     description:
-      "Two-column FAQ section with an accordion inside a soft card. Curated from the proven saas-landing scaffold.",
+      "Two-column FAQ section with a keyboard-operable accordion inside a soft card. Customer questions appear below the heading on mobile.",
     registryDependencies: ["accordion", "badge", "card"],
     files: [
       {
         path: "blocks/faq-accordion.tsx",
         type: "registry:component",
         target: "components/blocks/faq-accordion.tsx",
+      },
+    ],
+  },
+  {
+    name: "restaurant-menu-list",
+    type: "registry:block",
+    title: "Restaurangmeny som lista",
+    description: "Grupperad restaurangmeny med synliga rätter och priser. Visar hela menyn i en kolumn på mobil och två på dator. Restaurant food menu with a compact, printable list.",
+    registryDependencies: [],
+    files: [{
+      path: "blocks/restaurant-menu-list.tsx",
+      type: "registry:component",
+      target: "components/blocks/restaurant-menu-list.tsx",
+    }],
+  },
+  {
+    name: "restaurant-menu-tabs",
+    type: "registry:block",
+    title: "Restaurangmeny med flikar",
+    description: "Restaurangmeny med tangentbordsstyrda flikar och kort för rätter. Flikarna radbryts på mobil. Restaurant food menu with category tabs for a longer menu.",
+    dependencies: ["radix-ui"],
+    registryDependencies: [],
+    files: [
+      {
+        path: "blocks/restaurant-menu-tabs.tsx",
+        type: "registry:component",
+        target: "components/blocks/restaurant-menu-tabs.tsx",
+      },
+      {
+        path: "blocks/restaurant-menu-dish.tsx",
+        type: "registry:component",
+        target: "components/blocks/restaurant-menu-dish.tsx",
+      },
+      {
+        path: "blocks/restaurant-menu-tabs.module.css",
+        type: "registry:file",
+        target: "components/blocks/restaurant-menu-tabs.module.css",
       },
     ],
   },
@@ -121,7 +158,7 @@ function toItem(definition: RegistryItemDefinition, options: { withContent: bool
 }
 
 /** `/r/registry.json` payload — the index required by the shadcn CLI/MCP. */
-export function buildRegistryIndex(): Record<string, unknown> {
+export function buildRegistryIndex() {
   return {
     $schema: REGISTRY_SCHEMA_URL,
     name: SAJTMASKIN_REGISTRY_NAME,
@@ -131,7 +168,7 @@ export function buildRegistryIndex(): Record<string, unknown> {
 }
 
 /** `/r/{name}.json` payload with inlined file content, or null when unknown. */
-export function buildRegistryItem(name: string): Record<string, unknown> | null {
+export function buildRegistryItem(name: string): (ShadcnRegistryItem & { $schema: string }) | null {
   const definition = ITEM_DEFINITIONS.find((item) => item.name === name);
   if (!definition) return null;
   return {

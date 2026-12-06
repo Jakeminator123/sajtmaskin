@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 
 import type { VersionMismatchOverlayPayload } from "@/lib/gen/preview/preview-host-client";
 import { cn } from "@/lib/utils";
+import { PreviewGenerationOverlay } from "./PreviewGenerationOverlay";
 import { VersionMismatchOverlay } from "./VersionMismatchOverlay";
 import type { PreviewDevice } from "./preview-device";
 
@@ -44,6 +45,18 @@ interface PreviewPanelFrameProps {
    * restart if the mismatch lingers beyond the expected window.
    */
   onForceRestart?: () => void;
+  /**
+   * Rörelselagret över iframen (`PreviewGenerationOverlay`). `isGenerating` är
+   * appens genereringsflagga, inte `isLoading`: pillret visas över en sajt som
+   * redan syns medan en uppföljning byggs.
+   */
+  isGenerating?: boolean;
+  /** Pillrets text medan `isGenerating` är sann. */
+  generationLabel?: string;
+  /** Versionen som ramen visar; ljussvepet nycklas på den. */
+  versionId?: string | null;
+  /** Sant när `versionId` bevisligen är den version som syns i ramen. */
+  versionOnScreen?: boolean;
   children?: ReactNode;
 }
 
@@ -84,6 +97,10 @@ export function PreviewPanelFrame({
   bypassLoadingHardCap = false,
   versionMismatchPayload = null,
   onForceRestart,
+  isGenerating = false,
+  generationLabel = "Arbetar…",
+  versionId = null,
+  versionOnScreen = false,
   children,
 }: PreviewPanelFrameProps) {
   // Track timer outcomes rather than "what to show" directly. Visibility is
@@ -124,6 +141,8 @@ export function PreviewPanelFrame({
 
   const topBarVisible = isLoading && !hardCapReached;
   const overlayVisible = isLoading && debounceElapsed && !hardCapReached;
+  // `preview_ready_timeout` är en misstanke och ritar ingen fel-overlay (se nedan).
+  const errorOverlayVisible = iframeError && iframeDiagnosticCode !== "preview_ready_timeout";
 
   // Tangentbordsspel (t.ex. snake) lyssnar på `window` inne i iframen och får
   // aldrig piltangenter förrän iframen har fokus. Inget i buildern fokuserar
@@ -208,6 +227,7 @@ export function PreviewPanelFrame({
       className={cn(
         "relative h-full overflow-hidden bg-gray-950",
         // Overlays (inspect/composer) ligger i samma ram och följer med.
+        previewDevice === "tablet" && "mx-auto w-full max-w-[768px] border-x border-white/10",
         previewDevice === "mobile" &&
           "mx-auto w-full max-w-[390px] border-x border-white/10 shadow-[0_0_24px_rgba(0,0,0,0.45)]",
       )}
@@ -249,7 +269,9 @@ export function PreviewPanelFrame({
               klarar AA över en vit iframe först på /85 (globals-token-contrast). */}
           <div className="rounded-xl bg-black/85 px-4 py-3 text-center shadow-lg">
             <Loader2 className="text-primary mx-auto mb-2 h-6 w-6 animate-spin" />
-            <p className="text-muted-foreground text-xs">Laddar...</p>
+            {/* Skimret går mellan muted-foreground och foreground: aldrig
+                mörkare än den tidigare enfärgade texten. */}
+            <p className="fx-shimmer-text text-xs">Laddar...</p>
           </div>
         </div>
       ) : null}
@@ -260,7 +282,7 @@ export function PreviewPanelFrame({
         recovery + telemetri lever kvar i usePreviewIframe. Övriga iframe-fel
         (dokument oläsbart, transportfel) behåller den heltäckande overlayen.
       */}
-      {iframeError && iframeDiagnosticCode !== "preview_ready_timeout" ? (
+      {errorOverlayVisible ? (
         <div className="absolute inset-0 z-10 flex max-h-full flex-col items-center justify-center overflow-y-auto bg-black/85 p-4">
           <AlertCircle className="mb-4 h-12 w-12 shrink-0 text-red-400" />
           <p className="mb-2 max-w-lg text-center text-sm text-gray-300">
@@ -309,6 +331,22 @@ export function PreviewPanelFrame({
           // allow-modals: lets generated apps use window.alert/confirm without silent failures.
           sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-pointer-lock allow-modals"
           title="Preview"
+        />
+      ) : null}
+
+      {/*
+        Dekorativt rörelselager, under fel-overlayen (z-10) och
+        versionsoverlayen (z-30). Pillret viker för laddningsytorna ovan, så
+        ramen aldrig visar två statusrader samtidigt. Skannerlinjen följer
+        laddningskortets fördröjning och hard-cap, så snabba byten inte blinkar.
+      */}
+      {previewSrc && !errorOverlayVisible ? (
+        <PreviewGenerationOverlay
+          scanning={overlayVisible && !hasLoadedCurrentSrc}
+          generating={isGenerating && !overlayVisible}
+          label={generationLabel}
+          versionId={versionId}
+          versionOnScreen={versionOnScreen && !isGenerating}
         />
       ) : null}
 

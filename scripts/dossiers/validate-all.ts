@@ -6,9 +6,9 @@
  * invariants:
  *
  *   1. defaultForCapability: true must be unique per capability
- *   1b. fallback-invariant: every hard dossier (per-dossier since 2026-07-12) must declare
- *      a demo mock mode (≠ none) unless the capability is on the documented
- *      MOCKLESS_CAPABILITY_EXCEPTIONS list — see findMissingMockFallbacks
+ *   1b. key-less fallback invariant: every hard dossier that declares env keys
+ *      must describe its key-less behaviour in `demoDescription`, and every hard
+ *      capability needs a resolvable default — see findMissingDemoDescriptions
  *   2. instructions.md headings: the REQUIRED canonical H1 headings block (fail),
  *      the RECOMMENDED ones warn only — see REQUIRED_INSTRUCTIONS_HEADINGS /
  *      RECOMMENDED_INSTRUCTIONS_HEADINGS in validate-manifest.ts
@@ -23,14 +23,14 @@ import { join, resolve } from "node:path";
 import {
   findDuplicateDefaults,
   findMissingInstructionsHeadingsPartitioned,
-  findMissingMockFallbacks,
+  findMissingDemoDescriptions,
   findModuleLevelSdkConstructions,
   RECOMMENDED_INSTRUCTIONS_HEADINGS,
   REQUIRED_INSTRUCTIONS_HEADINGS,
   validateDossierImportClosure,
   validateDossierManifest,
 } from "../../src/lib/gen/dossiers/validate-manifest";
-import type { DossierClass, DossierFile, DossierMockMode } from "../../src/lib/gen/dossiers/types";
+import type { DossierClass, DossierFile } from "../../src/lib/gen/dossiers/types";
 import { landingPageManifest } from "../../src/lib/gen/scaffolds/landing-page/manifest";
 
 const ROOT = resolve(process.cwd(), "data", "dossiers");
@@ -49,7 +49,8 @@ interface ValidRow {
   class: DossierClass;
   capability: string;
   defaultForCapability: boolean;
-  mock?: DossierMockMode;
+  envVarCount: number;
+  demoDescription?: string;
   dir: string;
   files: DossierFile[];
   dependencies: string[];
@@ -115,7 +116,8 @@ function main(): void {
         class: klass,
         capability: result.data.capability,
         defaultForCapability: result.data.defaultForCapability === true,
-        mock: result.data.mock,
+        envVarCount: (result.data.envVars ?? []).length,
+        demoDescription: result.data.demoDescription,
         dir,
         files: result.data.files ?? [],
         dependencies: result.data.dependencies ?? [],
@@ -135,18 +137,18 @@ function main(): void {
     console.log("✓ defaultForCapability uniqueness (each capability has ≤1 default)");
   }
 
-  // Cross-cutting 1b: fallback-invariant — every hard capability's default
-  // dossier must declare a demo mock mode (≠ none) so it degrades to a working
-  // keyless F2 demo, unless the capability is a documented exception. See
-  // findMissingMockFallbacks + MOCKLESS_CAPABILITY_EXCEPTIONS in
-  // validate-manifest.ts and docs/contracts/dossier-system.md.
-  const mockFallbackErrors = findMissingMockFallbacks(validRows);
+  // Cross-cutting 1b: key-less fallback invariant — every hard dossier with
+  // env keys describes what it does without them (`demoDescription`), and
+  // every hard capability has a resolvable default. See
+  // findMissingDemoDescriptions in validate-manifest.ts and
+  // docs/contracts/dossier-system.md.
+  const mockFallbackErrors = findMissingDemoDescriptions(validRows);
   if (mockFallbackErrors.length > 0) {
-    console.error("✗ hard-dossier mock-fallback (varje hard-dossier med mock ≠ none + upplösbar default per capability, annars capability-undantag)");
+    console.error("✗ hard-dossier utan nyckel (demoDescription för varje hard-dossier med nycklar + upplösbar default per capability)");
     for (const e of mockFallbackErrors) console.error(`    ${e}`);
   } else {
     console.log(
-      "✓ varje hard-dossier har mock-fallback + varje hard-capability en upplösbar default (eller dokumenterat capability-undantag)",
+      "✓ varje hard-dossier med nycklar beskriver beteendet utan nyckel + varje hard-capability har en upplösbar default",
     );
   }
 

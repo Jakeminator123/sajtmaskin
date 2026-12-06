@@ -6,17 +6,48 @@ import {
   SITE_TYPE_SCAFFOLD_IDS,
   buildInitBuildChoicesInstructions,
   buildInitBuildChoicesMeta,
+  describeInitHero,
   getCurrentInitBuildChoices,
   isSiteTypeAllowedForTarget,
   resetInitBuildChoices,
   setCurrentInitBuildChoices,
+  subscribeInitBuildChoices,
+  restoreSubmittedInitBuildChoices,
+  readInitHeroChoice,
   type InitBuildChoices,
 } from "./init-build-choices";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
+import { PREVIEW_BACKDROP_VIDEO_SOURCES } from "./preview-backdrop-media";
+
+it("identifies the platform sample without labelling customer video as Sajtmaskin footage", () => {
+  const hero = { kind: "video", placement: "after-title" } as const;
+  expect(describeInitHero({ ...hero, url: PREVIEW_BACKDROP_VIDEO_SOURCES[1].src })).toContain("Sajtmaskin's sample film");
+  expect(describeInitHero({ ...hero, url: "https://media.example.com/kaffet.mp4" })).not.toContain("sample film");
+});
 
 function withChoices(partial: Partial<InitBuildChoices>): InitBuildChoices {
   return { ...DEFAULT_INIT_BUILD_CHOICES, ...partial };
 }
+
+describe("restoring submitted choices after reload", () => {
+  it("restores lost choices after automatic hydration but preserves an explicit customer change", () => {
+    resetInitBuildChoices();
+    const submitted = withChoices({ pageCount: 2, colorMode: "dark" });
+    setCurrentInitBuildChoices(withChoices({ pageCount: 3 }), { source: "hydration" });
+    expect(restoreSubmittedInitBuildChoices(submitted)).toBe(true);
+    expect(getCurrentInitBuildChoices()).toEqual(submitted);
+    const next = withChoices({ pageCount: 1, colorMode: "light" });
+    setCurrentInitBuildChoices(next);
+    expect(restoreSubmittedInitBuildChoices(submitted)).toBe(false);
+    expect(getCurrentInitBuildChoices()).toEqual(next);
+    resetInitBuildChoices();
+  });
+  it("does not load malformed choices from local storage", () => {
+    resetInitBuildChoices();
+    expect(restoreSubmittedInitBuildChoices({ pageCount: "unknown" })).toBe(false);
+    expect(getCurrentInitBuildChoices()).toEqual(DEFAULT_INIT_BUILD_CHOICES);
+  });
+});
 
 describe("buildInitBuildChoicesMeta (strukturerade signaler)", () => {
   it("returns an empty object when everything is auto", () => {
@@ -185,6 +216,30 @@ describe("buildInitBuildChoicesInstructions (custom-instructions-kanalen)", () =
 });
 
 describe("init build choices store (delad källa panel ↔ useCreateChat)", () => {
+  it("notifies subscribers after handoff and reset, and releases them on unmount", () => {
+    const snapshots: InitBuildChoices[] = [];
+    const unsubscribe = subscribeInitBuildChoices(() => snapshots.push(getCurrentInitBuildChoices()));
+    const chosen = withChoices({ hero: { kind: "none" } });
+    try {
+      setCurrentInitBuildChoices(chosen);
+      setCurrentInitBuildChoices(chosen);
+      resetInitBuildChoices();
+      unsubscribe();
+      setCurrentInitBuildChoices(chosen);
+      expect(snapshots).toEqual([chosen, DEFAULT_INIT_BUILD_CHOICES]);
+    } finally {
+      unsubscribe();
+      resetInitBuildChoices();
+    }
+  });
+
+  it("requires a durable media source and rejects contradictory empty heroes", () => {
+    expect(readInitHeroChoice({ kind: "none", url: "https://assets.test/a" })).toBeUndefined();
+    for (const url of ["blob:abc", "http://assets.test/photo", "https://user:secret@assets.test/a"]) {
+      expect(readInitHeroChoice({ kind: "image", placement: "before-title", url })).toBeUndefined();
+    }
+  });
+
   it("round-trips set → get and resets to defaults", () => {
     try {
       const chosen = withChoices({ siteType: "blog", pageCount: 2, tone: "playful" });

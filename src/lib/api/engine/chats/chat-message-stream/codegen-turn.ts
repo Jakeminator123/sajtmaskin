@@ -4,6 +4,7 @@
  * pipeline/generation stream. Extracted verbatim from
  * `chat-message-stream-post.ts`.
  */
+import { normalizeStoredBuildSpec } from "@/lib/gen/build-spec/normalize-stored";
 import type { FollowUpCapabilityDetection } from "@/lib/builder/follow-up-capability-detection";
 import { getAiModelsManifest } from "@/lib/ai-models/load-manifest";
 import { ENGINE_ROUTE_MAX_DURATION_SECONDS } from "@/lib/gen/defaults";
@@ -47,14 +48,24 @@ import { buildEngineStreamResponse } from "../stream-error-response";
 import { resolveConfiguredEnvKeys } from "../configured-env-keys";
 import type { createCommitCreditsOnce } from "../credits-handler";
 import { buildFollowUpOrchestrationInput } from "../follow-up-orchestration-input";
+import { describeInitHero, type ConfirmedHeroOrder } from "@/lib/builder/init-build-choices";
+import { readVersionDesignPlan } from "@/lib/builder/design-plan";
+import { pendingMarketDataOrder } from "@/lib/gen/verify/market-data-order";
+import type { AcceptedRegistryBlock } from "@/lib/openclaw/registry-choice.server";
 import { buildBoundedChatHistory } from "../follow-up-history";
+import { buildFollowUpVersionContext, explicitlyRequestsHistoricalSource } from "../follow-up-version-context";
 import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
 import type { F3ContinuationDecision } from "./f3-continuation-phase";
 import { buildQaShortCircuitStream, generateQaShortCircuitText } from "./qa-short-circuit";
 
 /** Runs the codegen turn end-to-end and returns the streaming Response. */
 export async function runCodegenTurn(params: {
+  acceptedRegistryBlock?: AcceptedRegistryBlock | null;
+  confirmedHeroOrder?: ConfirmedHeroOrder;
   req: Request;
+  onGenerationStarted?: () => void;
+  onConfirmedNoArtifact?: () => Promise<void>;
+  onCompleted?: (versionId?: string) => Promise<void>;
   chatId: string;
   promptStartedAt: number;
   attachSessionCookie: (response: Response) => Response;
@@ -63,6 +74,8 @@ export async function runCodegenTurn(params: {
   system: string | undefined;
   optimizedMessage: string;
   followUpIntentMessage: string;
+  originalCustomerPrompt?: string;
+  customerIntent?: import("@/lib/builder/customer-intent").CustomerIntent | null;
   metaBuildIntent: string | null;
   metaBuildMethod: string | null;
   metaPromptSourceKind: string | null;
@@ -90,6 +103,8 @@ export async function runCodegenTurn(params: {
   previousFiles: CodeFile[];
   /** Same resolved base as `previousFiles` — threaded into finalize, no latest re-read. */
   previousVersionId?: string | null;
+  previousFilesRevision?: string | null;
+  versionExcerptBudget?: number;
   previousSelectedDossierEnvKeys?: string[];
   hasFollowUpBase: boolean;
   existingRoutePaths: string[];
@@ -146,6 +161,8 @@ export async function runCodegenTurn(params: {
     promptOrchestration,
     previousFiles,
     previousVersionId,
+    previousFilesRevision,
+    versionExcerptBudget,
     previousSelectedDossierEnvKeys,
     hasFollowUpBase,
     existingRoutePaths,
@@ -166,7 +183,6 @@ export async function runCodegenTurn(params: {
     versionsQuerySucceeded,
     existingVersionsForChat,
   } = params;
-  const promptForLlm = optimizedMessage;
 
   const engineIntent = parsedMeta.buildIntent;
   const trimmedSystem = typeof system === "string" ? system.trim() : "";
@@ -185,11 +201,8 @@ export async function runCodegenTurn(params: {
   // P22b: ärv qualityTarget från senaste accepterad versions buildSpec
   // (lagrad i orchestration_snapshot). `inheritQualityTargetFromPriorVersion`
   // i orchestrate.ts är no-op om värdet saknas eller redan matchar baseSpec.
-  const snapshotBuildSpec =
-    snapshotRecord && snapshotRecord.buildSpec && typeof snapshotRecord.buildSpec === "object"
-      ? (snapshotRecord.buildSpec as Record<string, unknown>)
-      : null;
-  const PRIOR_QUALITY_TARGETS = ["standard", "premium", "release-candidate"] as const;
+  const snapshotBuildSpec = normalizeStoredBuildSpec(snapshotRecord?.buildSpec);
+  const PRIOR_QUALITY_TARGETS = ["standard", "premium"] as const;
   const rawPriorQualityTarget =
     snapshotBuildSpec && typeof snapshotBuildSpec.qualityTarget === "string"
       ? snapshotBuildSpec.qualityTarget
@@ -199,14 +212,50 @@ export async function runCodegenTurn(params: {
     (PRIOR_QUALITY_TARGETS as readonly string[]).includes(rawPriorQualityTarget)
       ? (rawPriorQualityTarget as (typeof PRIOR_QUALITY_TARGETS)[number])
       : null;
+  const versionContext = hasFollowUpBase && previousVersionId && !params.confirmedHeroOrder
+    ? buildFollowUpVersionContext({
+        chatId,
+        activeVersionId: previousVersionId,
+        activeFilesRevision: previousFilesRevision,
+        versions: existingVersionsForChat,
+        messages: engineChat.messages,
+        activeFiles: previousFiles,
+        userRequest: followUpIntentMessage,
+        maxChars: versionExcerptBudget ?? 0,
+      })
+    : "";
+  const respondWithoutGeneration = async (assistantText: string) => {
+    const persisted = await chatRepo.addMessage(chatId, "assistant", assistantText).then(() => true, () => false);
+    if (persisted) await params.onCompleted?.().catch(() => {});
+    return attachSessionCookie(
+      new Response(
+        wrapStreamForPromptToDoneMetric(buildQaShortCircuitStream({ chatId, text: assistantText }), {
+          kind: "followup",
+          promptStartedAt,
+          signal: req.signal,
+          chatId,
+        }),
+        { headers: createSSEHeaders() },
+      ),
+    );
+  };
+  if (!params.confirmedHeroOrder && explicitlyRequestsHistoricalSource(followUpIntentMessage) && !versionContext) {
+    return respondWithoutGeneration(
+      "Jag kunde inte verifiera källan i en tidigare version. Beskriv vad du vill återställa eller öppna rätt version i versionshistoriken. Den aktuella sajten är kvar som den var.",
+    );
+  }
+  const operation = parsedMeta.lifecycleStage === "integrations" ? "build" : parsedMeta.engineOperation;
   const requestKindResult = hasFollowUpBase
     ? logRequestKindClassification({
-        message: followUpIntentMessage,
+        message: parsedMeta.buildOrder ? message : followUpIntentMessage,
+        operation,
         generationKind: "followup",
         chatId,
       })
     : null;
-  if (requestKindResult?.kind === "qa-or-score") {
+  // Only an unmarked legacy send lets text choose the answer-only path. A
+  // submitted build remains a build even if the classifier reports a question.
+  if (operation !== "build" && requestKindResult?.kind === "qa-or-score") {
     devLogAppend("in-progress", {
       type: "request.kind.shortcircuit",
       chatId,
@@ -223,22 +272,7 @@ export async function runCodegenTurn(params: {
       if (!assistantText) {
         throw new Error("QA short-circuit returned empty text");
       }
-      await chatRepo.addMessage(chatId, "assistant", assistantText).catch(() => null);
-      const qaStream = buildQaShortCircuitStream({
-        chatId,
-        text: assistantText,
-      });
-      return attachSessionCookie(
-        new Response(
-          wrapStreamForPromptToDoneMetric(qaStream, {
-            kind: "followup",
-            promptStartedAt,
-            signal: req.signal,
-            chatId,
-          }),
-          { headers: createSSEHeaders() },
-        ),
-      );
+      return await respondWithoutGeneration(assistantText);
     } catch (err) {
       devLogAppend("in-progress", {
         type: "request.kind.shortcircuit.failed",
@@ -268,10 +302,32 @@ export async function runCodegenTurn(params: {
   const businessFacts = await loadBusinessFactsForProject(engineChat.project_id);
   // P32 Fas B next step: external-fetch needs web-search integration
   // before it can short-circuit safely; keep it on normal codegen for now.
+  const designSource = hasFollowUpBase && previousVersionId
+    ? existingVersionsForChat.find((version) =>
+        version.id === previousVersionId && version.chat_id === chatId &&
+        version.files_revision === previousFilesRevision,
+      )
+    : undefined;
+  const designMessage = designSource?.message_id
+    ? engineChat.messages.find((entry) =>
+        entry.id === designSource.message_id && entry.chat_id === chatId && entry.role === "assistant",
+      )
+    : undefined;
+  const priorDesignPlan = designSource?.message_id === null && designSource.lifecycle_stage === "integrations" &&
+      previousFilesRevision
+    ? await import("@/lib/db/chat-repository/versions")
+      .then(({ readStoredVersionDesignPlan }) => readStoredVersionDesignPlan(chatId, designSource.id, previousFilesRevision))
+    : designMessage && designSource ? readVersionDesignPlan(designMessage.ui_parts, designSource.id) : null;
+  if (params.acceptedRegistryBlock && priorDesignPlan?.revision !== params.acceptedRegistryBlock.choice.planRevision) {
+    throw new Error("Sparad designplan för menyvalet saknas.");
+  }
   const orchestrationInput = buildFollowUpOrchestrationInput({
     mode: "codegen",
     optimizedMessage,
     message: followUpIntentMessage,
+    originalCustomerPrompt: params.originalCustomerPrompt,
+    customerIntent: params.customerIntent,
+    priorDesignPlan,
     buildIntent: engineIntent,
     parsedMeta,
     resolvedImageGenerations,
@@ -312,7 +368,10 @@ export async function runCodegenTurn(params: {
     tier3BuildSpec: fileDerivedTier3BuildSpec,
   });
   const orchestrationStartedAt = Date.now();
+  const order = params.confirmedHeroOrder;
+  if (order) orchestrationInput.confirmedHeroCorrection = order.choice;
   const orchestrationBase = await resolveOrchestrationBase(orchestrationInput);
+  if (params.acceptedRegistryBlock && priorDesignPlan) orchestrationBase.buildSpec.designPlan = priorDesignPlan;
   debugLog("orchestration", "Follow-up orchestration base resolved", {
     chatId,
     durationMs: Date.now() - orchestrationStartedAt,
@@ -450,9 +509,10 @@ export async function runCodegenTurn(params: {
   }
   const generationInputPackage = buildGenerationInputPackage(
     orchestrationBase,
-    { ...orchestrationInput, materializeImages: params.materializeImages === true && versionsQuerySucceeded && !importedRepoMode },
+    { ...orchestrationInput, confirmedHeroOrder: order, materializeImages: params.materializeImages === true && versionsQuerySucceeded && !importedRepoMode },
     finalized,
   );
+  if (params.acceptedRegistryBlock) generationInputPackage.acceptedRegistryBlock = params.acceptedRegistryBlock;
   writeOrchestrationDynamicDump(generationInputPackage);
   dumpOwnEngineCodegenFromFullSystem(engineSystemPrompt, {
     route: "POST /api/engine/chats/[chatId]/stream",
@@ -461,7 +521,20 @@ export async function runCodegenTurn(params: {
   const promptLengths = getSystemPromptLengths(engineSystemPrompt);
   debugLog("prompt-cache", "System prompt lengths", promptLengths);
 
-  const { compressed: enginePrompt, urlMap } = compressUrls(promptForLlm);
+  const marketOrder = parsedMeta.lifecycleStage === "integrations" && designSource &&
+    designSource.id === f3ResolvedBaseVersionId
+    ? pendingMarketDataOrder(engineChat.messages, designSource, previousFiles, engineChat.quick_edit_version_ids)
+    : undefined;
+  const marketTask = marketOrder && [
+    "Build the live market-data integration in the selected design's customer order:",
+    JSON.stringify(marketOrder),
+    "Wire a documented provider to the displayed quotes and charts. Keep provider credentials server-side. Show the provider timestamp and label unavailable, delayed or demo data accurately. Use the existing integration setup for any required key.",
+  ].join("\n");
+  const promptForLlm = [versionContext, optimizedMessage, marketTask].filter(Boolean).join("\n\n");
+  const { compressed, urlMap } = compressUrls(promptForLlm);
+  const enginePrompt = order
+    ? `${compressed}\n\n${describeInitHero(order.choice)}`
+    : compressed;
   const generatorThinking = resolvePhaseThinking(resolvedModelTier, "generator");
   const effectiveGeneratorThinking = resolvedThinking && generatorThinking.thinking;
   // Preview prewarm (FEATURES.previewPrewarm, default OFF): fire ONLY here,
@@ -477,16 +550,18 @@ export async function runCodegenTurn(params: {
   // + self-gating (flag / tier-2 / dedup). `hasFollowUpBase` is the
   // authoritative file-backed guard; even an inconsistent empty version
   // list must not prewarm an established follow-up workspace. Pass the
-  // scaffold orchestration already resolved above so the skeleton's
-  // `package.json` mirrors that scaffold's own dependencies instead of the
-  // generic baseline (higher fingerprint-hit rate at finalize).
+  // dossiers orchestration already selected so the skeleton's `package.json`
+  // is the baseline plus their manifest dependencies.
   if (!hasFollowUpBase && versionsQuerySucceeded && existingVersionsForChat.length === 0) {
     void prewarmPreviewSession(chatId, {
       leaseKey: prewarmLeaseKey,
-      scaffoldId: resolvedScaffold?.id ?? null,
+      selectedDossierIds: orchestrationBase.dossierSelection?.selected.map((selected) => selected.entry.id) ?? [],
     });
   }
   const engineStream = createOwnEnginePipelineAndGenerationStream({
+    onGenerationStarted: params.onGenerationStarted,
+    onConfirmedNoArtifact: params.onConfirmedNoArtifact,
+    onCompleted: params.onCompleted,
     requestDeadlineEpochMs: promptStartedAt + Math.min(
       getAiModelsManifest().routeTimeouts.engineRouteMaxDurationSeconds.default,
       ENGINE_ROUTE_MAX_DURATION_SECONDS,
@@ -532,23 +607,25 @@ export async function runCodegenTurn(params: {
       buildSpec: orchestrationBase.buildSpec,
       engineSystemPromptLength: engineSystemPrompt.length,
       metaBriefApplied: Boolean(metaBrief) || hasPersistedBrief,
-      metaBrief,
+      metaBrief: metaBrief ? generationInputPackage.brief : null,
       customInstructionsLength: trimmedSystem?.length ?? 0,
       scaffoldId: resolvedScaffold?.id ?? null,
       variantId: finalized.variantId,
       variantSelection: finalized.variantSelection,
       variantTemplateId: finalized.variantTemplateId,
       sources: finalized.sources,
+      dynamicContextPruning: finalized.dynamicContextPruning,
     }),
     engineModel: generatorModel,
     optimizedMessage,
-    rawPrompt: followUpIntentMessage,
+    rawPrompt: params.originalCustomerPrompt ?? followUpIntentMessage,
     engineIntent,
     generationInput: generationInputPackage,
     urlMap,
     commitCredits: commitCreditsOnce,
     previousFiles: hasFollowUpBase ? previousFiles : undefined,
     previousVersionId: hasFollowUpBase ? (previousVersionId ?? null) : null,
+    previousFilesRevision: hasFollowUpBase ? previousFilesRevision : null,
     previousSelectedDossierEnvKeys: hasFollowUpBase
       ? previousSelectedDossierEnvKeys
       : undefined,

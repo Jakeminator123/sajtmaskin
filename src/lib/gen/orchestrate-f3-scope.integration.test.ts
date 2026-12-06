@@ -12,7 +12,12 @@ vi.mock("@/lib/config", async (importOriginal) => {
 });
 
 import { resolveOrchestrationBase, type OrchestrationInput } from "./orchestrate";
-import type { FollowUpContract } from "./orchestration-snapshot";
+import { buildFollowUpBriefFromSnapshot, type FollowUpContract } from "./orchestration-snapshot";
+import {
+  buildInstructionDossierPart,
+  readInstructionDossierIds,
+  updateInstructionDossierIds,
+} from "./dossiers/instruction-selection";
 import type { InferredCapabilities } from "./capability-inference";
 
 const noCapabilities: InferredCapabilities = {
@@ -317,5 +322,117 @@ describe("resolveOrchestrationBase — explicit capability removal", () => {
     expect(base.fileEvidenceCapabilities).toContain("ai-chat");
     expect(base.dossierRequestedCapabilities).not.toContain("ai-chat");
     expect(base.dossierSelection?.selected ?? []).toEqual([]);
+  });
+});
+
+// Prod chat 92c84c88 (2026-11-28..30): a pasted slogan containing "game" set
+// `interactive-game` once, and the can-only-grow floor then re-selected the
+// instruction-only game dossier on five unrelated follow-ups.
+describe("resolveOrchestrationBase — instruction-only capabilities and the floor", () => {
+  const selectedIds = (base: Awaited<ReturnType<typeof resolveOrchestrationBase>>) =>
+    (base.dossierSelection?.selected ?? []).map((selected) => selected.entry.id);
+
+  it("does not re-select the game dossier on a follow-up that is not about a game", async () => {
+    // The owner's actual next message in that chat.
+    const prompt =
+      "lägg en sportsnavigator knapp på första sidan längst upp lägg den bredvid business navigator knappen. flytta språk till längst ut till höger";
+    const base = await resolveOrchestrationBase(
+      baseInput({
+        prompt,
+        rawPrompt: prompt,
+        routePlanPrompt: prompt,
+        buildSpecPrompt: prompt,
+        contractsPrompt: prompt,
+        capabilitiesPrompt: prompt,
+        scaffoldMatchPrompt: prompt,
+        lifecycleStage: "design",
+        followUpContract: followUpContract(["interactive-game", "gallery-lightbox"]),
+        previousFilePaths: ["app/page.tsx", "components/site-header.tsx"],
+      }),
+    );
+
+    // Out of the floor that is persisted for the next round, so the chat heals.
+    expect(base.dossierRequestedCapabilities).toEqual(["gallery-lightbox"]);
+    expect(selectedIds(base)).not.toContain("interactive-game-loop");
+    // An established capability with a file of its own is still protected.
+    expect(selectedIds(base)).toContain("gallery-lightbox");
+  });
+
+  it("still selects the game dossier on a follow-up that asks for a game", async () => {
+    const prompt = "Lägg till ett litet spel där man fångar bollar och samlar poäng.";
+    const base = await resolveOrchestrationBase(
+      baseInput({
+        prompt,
+        rawPrompt: prompt,
+        routePlanPrompt: prompt,
+        buildSpecPrompt: prompt,
+        contractsPrompt: prompt,
+        capabilitiesPrompt: prompt,
+        scaffoldMatchPrompt: prompt,
+        lifecycleStage: "design",
+        capabilities: { ...noCapabilities, needsGame: true },
+        followUpContract: followUpContract([]),
+        previousFilePaths: ["app/page.tsx"],
+      }),
+    );
+
+    expect(base.dossierRequestedCapabilities).toContain("interactive-game");
+    expect(selectedIds(base)).toContain("interactive-game-loop");
+    expect(base.instructionDossierIds).toEqual(["interactive-game-loop"]);
+  });
+
+  it.each([
+    ["interactive-game", "interactive-game-loop", "Lägg till Pac-Man.", "Ta bort Pac-Man."],
+    ["video-embed", "native-video-embed", "Bädda in en video.", "Ta bort videon från startsidan."],
+  ])("keeps the explicit %s instruction on its branch without re-injecting it", async (
+    capability, dossierId, add, remove,
+  ) => {
+    const savedBrief = buildFollowUpBriefFromSnapshot({
+      briefSummary: { projectTitle: "Äldre projekt", requestedCapabilities: [capability] },
+    });
+    expect(savedBrief).toEqual({ projectTitle: "Äldre projekt" });
+
+    const run = (prompt: string, removedCapabilities: string[] = []) =>
+      resolveOrchestrationBase(baseInput({
+        prompt,
+        rawPrompt: prompt,
+        capabilitiesPrompt: prompt,
+        lifecycleStage: "integrations",
+        brief: savedBrief,
+        followUpContract: {
+          ...followUpContract([capability]),
+          removedCapabilities,
+        },
+        previousFilePaths: ["app/page.tsx"],
+      }));
+
+    const chosen = await run(add);
+    expect(chosen.instructionDossierIds).toEqual([dossierId]);
+    const first = updateInstructionDossierIds([], chosen.instructionDossierIds, chosen.removedCapabilities);
+
+    const neutral = await run("Ta bort texten \"before the game begins\" från rubriken.");
+    expect(selectedIds(neutral)).not.toContain(dossierId);
+    expect(neutral.dossierRequestedCapabilities).not.toContain(capability);
+    const inherited = updateInstructionDossierIds(first, neutral.instructionDossierIds, neutral.removedCapabilities);
+    expect(inherited).toEqual([dossierId]);
+
+    const removed = await run(remove);
+    expect(removed.removedCapabilities).toContain(capability);
+    expect(selectedIds(removed)).not.toContain(dossierId);
+    const afterRemoval = updateInstructionDossierIds(inherited, removed.instructionDossierIds, removed.removedCapabilities);
+    expect(afterRemoval).toEqual([]);
+
+    const later = await run("Byt färg på rubriken.", [capability]);
+    expect(selectedIds(later)).not.toContain(dossierId);
+    expect(updateInstructionDossierIds(afterRemoval, later.instructionDossierIds, later.removedCapabilities)).toEqual([]);
+
+    const addedAgain = await run(add, [capability]);
+    expect(selectedIds(addedAgain)).toContain(dossierId);
+    expect(updateInstructionDossierIds(afterRemoval, addedAgain.instructionDossierIds, addedAgain.removedCapabilities))
+      .toEqual([dossierId]);
+
+    const storedBeforeRemoval = [buildInstructionDossierPart("old-branch", inherited)];
+    expect(readInstructionDossierIds(storedBeforeRemoval, "old-branch")).toEqual([dossierId]);
+    expect(readInstructionDossierIds(storedBeforeRemoval, "after-removal")).toEqual([]);
   });
 });

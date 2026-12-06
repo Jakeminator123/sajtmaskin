@@ -1,3 +1,4 @@
+import { aliasRetiredModelId } from "@/lib/models/catalog";
 import { generateText } from "ai";
 import { createDirectModel } from "@/lib/builder/direct-model";
 import {
@@ -28,8 +29,6 @@ import {
   getPricingForModel,
   messageLooksLikeHttp5xx,
 } from "@/app/api/audit/modules/analysis";
-
-export type { AuditPromptKind };
 
 export type RunWebsiteAuditSuccess = {
   ok: true;
@@ -248,8 +247,11 @@ export async function runWebsiteAudit(input: {
   const { normalizedUrl, promptKind, requestId, requestStartTime } = input;
   const run = resolveAuditRun({ promptKind, auditMode: input.auditMode });
   const resolvedAuditMode = run.mode;
-  const modelCandidates = run.modelCandidates;
-  const primaryModel = run.primaryModel;
+  // Two configured aliases can route to the same paid provider model.
+  const modelCandidates = [...new Map(run.modelCandidates.map((id) => [
+    toResponsesModelId(id), aliasRetiredModelId(id),
+  ])).values()];
+  const primaryModel = aliasRetiredModelId(run.primaryModel);
   const allowWebSearch = run.allowWebSearch;
   if (options.responsesTextVerbosity && (promptKind !== "product" || resolvedAuditMode !== "advanced")) {
     throw new Error("Audit verbosity experiments require product/advanced mode.");

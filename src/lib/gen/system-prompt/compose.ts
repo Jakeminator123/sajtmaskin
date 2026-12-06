@@ -7,7 +7,7 @@
  *      `buildDynamicContext()` with the full input set.
  *   2. `composeEngineSystemPrompt(dynamicContext)` glues the static Core
  *      Rules (`config/prompt-core/*.md`) onto the dynamic context to produce
- *      the single system message sent to the LLM.
+ *      the full system prompt sent to the LLM.
  *
  * The legacy `buildSystemPrompt(options)` shortcut was removed in favor of
  * this two-step path because its options type kept drifting from
@@ -37,6 +37,14 @@ export const SYSTEM_PROMPT_SEPARATOR = "\n\n---\n\n# Request-Specific Context\n\
 /** Compose static codegen core + dynamic context without re-running retrieval. */
 export function composeEngineSystemPrompt(dynamicContextText: string): string {
   return `${loadStaticCoreSync()}${SYSTEM_PROMPT_SEPARATOR}${dynamicContextText}`;
+}
+
+/** Only a shared core loaded by this runtime's composer is eligible for a cache breakpoint. */
+export function splitCacheableSystemPrompt(prompt: string) {
+  const boundary = prompt.indexOf(SYSTEM_PROMPT_SEPARATOR);
+  if (boundary <= 0 || _cachedStaticCore === null) return null;
+  const core = prompt.slice(0, boundary);
+  return core === _cachedStaticCore ? { core, request: prompt.slice(boundary) } : null;
 }
 
 /**

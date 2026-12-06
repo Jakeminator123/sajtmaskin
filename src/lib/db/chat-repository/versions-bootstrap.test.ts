@@ -1,4 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readVersionDesignPlan } from "@/lib/builder/design-plan";
+import { formatVersionDesignPlan, resolveBuildDesignPlan } from "@/lib/gen/build-spec/design-plan";
+import { runQuickEdit } from "@/lib/gen/quick-edit/service";
+import { buildVersionOrderOriginPart, readVersionOrderOrigin } from "@/lib/gen/context/version-order-origin";
+import { marketDataOrderForVersion } from "@/lib/gen/verify/market-data-order";
 import { getTableName, type SQL, type Table } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import type { ServerFinalizeBootstrap } from "../services/server-repair-budget";
@@ -9,6 +14,7 @@ const state = vi.hoisted(() => ({
   receipts: [] as Record<string, unknown>[],
   order: [] as string[],
   revision: "db-generated-revision" as string | null,
+  repairRevision: undefined as string | undefined,
   wrongChat: false,
   wrongId: false,
   storedEditKind: null as string | null,
@@ -21,6 +27,14 @@ const eligible = vi.hoisted(() => vi.fn(() => true));
 vi.mock("@/lib/gen/verify/server-verify", () => ({ isServerVerifyEligible: eligible }));
 vi.mock("../services/version-errors", () => ({ SERVER_REPAIR_BUDGET_LOG_CATEGORY: "server-repair:budget" }));
 vi.mock("./version-lifecycle", () => ({ promoteVersion: vi.fn() }));
+vi.mock("@/lib/db/chat-repository-pg", async () => ({
+  addAssistantMessageAndCreateDraftVersion: (await import("./versions")).addAssistantMessageAndCreateDraftVersion,
+  acquireVersionLease: async () => ({ runId: "test-lease" }), releaseVersionLease: async () => true,
+  updateVersionPreviewUrl: async () => true,
+}));
+vi.mock("@/lib/gen/preview/preview-session", () => ({
+  tryPatchPreviewSession: async () => ({ ok: true, previewUrl: null }),
+}));
 vi.mock("../client", () => ({
   dbConfigured: true,
   db: { transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
@@ -39,7 +53,22 @@ vi.mock("../client", () => ({
           return [{ id: row.id }];
         } }) };
       } }),
-      update: () => ({ set: () => ({ where: async () => [] }) }),
+      update: (table: Table) => ({ set: (patch: Record<string, unknown>) => ({ where: async (where: SQL) => {
+        if (getTableName(table) === "engine_messages") {
+          Object.assign(state.messages.at(-1)!, patch);
+          state.order.push("hero");
+        }
+        if (getTableName(table) === "engine_versions") {
+          const [id, chatId] = new PgDialect().sqlToQuery(where).params;
+          const index = state.versions.findIndex((v) => v.id === id && v.chatId === chatId);
+          if (index < 0) return { rowCount: 0 };
+          state.versions[index] = {
+            ...state.versions[index], ...patch,
+            ...("filesJson" in patch && state.repairRevision && { filesRevision: state.repairRevision }),
+          };
+          return { rowCount: 1 };
+        }
+      } }) }),
       execute: async (statement: SQL) => {
         const query = new PgDialect().sqlToQuery(statement);
         expect(query.sql).toContain("INSERT INTO engine_versions");
@@ -51,29 +80,60 @@ vi.mock("../client", () => ({
           state.order.push("version_conflict");
           return { rows: [], rowCount: 0 };
         }
-        state.versions.push({ id: state.wrongId ? " " : query.params[0],
+        state.versions.push({ id: state.wrongId ? " " : query.params[0], messageId: query.params[2],
           chatId: state.wrongChat ? "other-chat" : query.params[1],
-          filesRevision: state.revision, editKind: state.storedEditKind ?? query.params.at(-2) });
+          filesJson: query.params[4], filesRevision: state.revision, versionNumber: state.versions.length + 1,
+          editKind: state.storedEditKind ?? query.params.at(-2) });
         state.order.push("version");
         return { rows: [{ id: query.params[0] }], rowCount: 1 };
       },
-      select: () => ({ from: (table: Table) => ({ where: () => ({ limit: async () =>
-        getTableName(table) === "engine_versions" ? state.versions.slice(-1) : state.messages.slice(-1),
-      }) }) }),
+      select: () => ({ from: (table: Table) => ({
+        where: (where: SQL) => ({ for: async () => [], limit: async () =>
+          getTableName(table) === "engine_versions" ? state.versions.slice(-1) : state.messages.slice(-1),
+          orderBy: () => ({ limit: async (count: number) => {
+            const [chatId] = new PgDialect().sqlToQuery(where).params;
+            return state.versions.filter(version => version.chatId === chatId)
+              .sort((a, b) => Number(b.versionNumber) - Number(a.versionNumber)).slice(0, count);
+          } }),
+        }),
+        leftJoin: () => ({
+          where: (where: SQL) => ({
+            limit: () => {
+              const rows = async () => {
+                const [chatId, versionId] = new PgDialect().sqlToQuery(where).params;
+                const version = state.versions.find((v) => v.id === versionId && v.chatId === chatId);
+                if (!version) return [];
+                const message = state.messages.find((m) =>
+                  m.id === version.messageId && m.chatId === chatId && m.role === "assistant",
+                );
+                return [{
+                  uiParts: message?.uiParts ?? null,
+                  messageId: version.messageId,
+                  lifecycleStage: version.lifecycleStage,
+                  parentVersionId: version.parentVersionId,
+                  filesRevision: version.filesRevision,
+                  versionNumber: version.versionNumber,
+                }];
+              };
+              return Object.assign(rows(), { for: rows });
+            },
+          }),
+        }),
+      }) }),
     };
     try { const result = await fn(tx); state.order.push("commit"); return result; }
     catch (error) { Object.assign(state, snapshot); state.order.push("rollback"); throw error; }
   } },
 }));
 
-import { addAssistantMessageAndCreateDraftVersion } from "./versions";
+import { addAssistantMessageAndCreateDraftVersion, addAssistantMessageAndUpdateExistingVersion, readStoredVersionDesignPlan } from "./versions";
 
 function bootstrap(): ServerFinalizeBootstrap {
   return {
     source: "trusted_new_finalize", scopeId: "original:root", finalize: [],
     buildSpec: { buildIntent: "website", generationMode: "init", changeScope: "redesign",
       scaffoldId: null, routePlanSummary: "", stylePack: "clean", qualityTarget: "standard",
-      previewPolicy: "fidelity2", verificationPolicy: "standard", contextPolicy: "normal",
+      stage: "design", verificationPolicy: "standard", contextPolicy: "normal",
       referenceCategories: [], forbiddenPatterns: [],
       tokenBudgets: { scaffoldChars: 0, refsChars: 0, systemContextChars: 0 } },
     verifierGatesVerification: false, previewHasBuildBreakingFindings: false,
@@ -90,20 +150,242 @@ function bootstrap(): ServerFinalizeBootstrap {
 }
 const create = (input = bootstrap(), editKind?: string) => addAssistantMessageAndCreateDraftVersion(
   "chat", "assistant", "[]", { finalizeBootstrap: input, editKind,
-    lifecycleStage: input.buildSpec.previewPolicy === "fidelity3" ? "integrations" : "design",
-    parentVersionId: input.buildSpec.previewPolicy === "fidelity3" ? "parent-f2" : null },
+    lifecycleStage: input.buildSpec.stage === "integrations" ? "integrations" : "design",
+    parentVersionId: input.buildSpec.stage === "integrations" ? "parent-f2" : null },
 );
 const metadata = () => state.receipts[0].meta as Record<string, unknown>;
 
 beforeEach(() => {
   state.messages = []; state.versions = []; state.receipts = []; state.order = [];
-  state.revision = "db-generated-revision"; state.wrongChat = false; state.wrongId = false;
+  state.revision = "db-generated-revision"; state.repairRevision = undefined; state.wrongChat = false; state.wrongId = false;
   state.storedEditKind = null; state.failReceipt = false; state.conflictReceipt = false;
   state.versionConflicts = 0; state.versionError = null;
   eligible.mockClear().mockReturnValue(true);
 });
 
 describe("atomic trusted new finalize bootstrap", () => {
+  it.each([
+    { path: "app/page.tsx", find: "Se menyn", replace: "Ring oss", expected: "Ring oss" },
+    { path: "app/page.tsx", find: "Se menyn", replace: "Kontakta oss", expected: "Kontakta oss", fileEdit: true },
+    { path: "app/page.tsx", find: "100 kr", replace: "110 kr", expected: "Se menyn" },
+    { path: "app/besok/page.tsx", find: "Se menyn", replace: "Ring oss", expected: "Se menyn" },
+    { path: "app/page.tsx", find: '<a href="/meny">Se menyn</a>', replace: "<p>Drop-in</p>", expected: null },
+    { path: "app/page.tsx", find: "Se menyn", replace: "Ring oss", expected: null, dynamic: true },
+  ])("saves $path ($find → $replace) and reconciles only the changed homepage action", async ({path, find, replace, expected, fileEdit, dynamic}) => {
+    state.revision = "a".repeat(32);
+    const source = dynamic ? 'const copy = { cta: "Se menyn" }; export default function Page(){return <a href="/meny">{copy.cta}</a>}' :
+      'export default function Page(){return <main><a href="/meny">Se menyn</a><p>100 kr</p></main>}';
+    const baseFiles = ["app/page.tsx", "app/besok/page.tsx"].map(path => ({ path, content: source, language: "tsx" }));
+    const inputs = { brief: { primaryCallToAction: "Se menyn" }, decisions: [], excludedCapabilities: [], routes: ["/", "/besok"] };
+    const originalPlan = resolveBuildDesignPlan({ ...inputs, mode: "init", considerCompositions: true })!;
+    const first = await addAssistantMessageAndCreateDraftVersion("chat", "initial", JSON.stringify(baseFiles), { designPlan: originalPlan });
+    const sourceRevision = state.revision;
+    state.revision = "c".repeat(32);
+    const result = await runQuickEdit({ chatId: "chat", baseVersion: first.version, baseFiles, baseFilesRevision: sourceRevision,
+      appProjectId: null, ops: [fileEdit ? { kind: "replace_content", path, content: source.replace(find, replace) } :
+        { kind: "replace_text", path, find, replace }] });
+    if (!result.ok) throw new Error(result.reason);
+    const saved = state.versions.find(v => v.id === result.versionId)!;
+    expect(JSON.parse(String(saved.filesJson)).find((f: {path:string}) => f.path === path).content).toBe(source.replace(find, replace));
+    const child = await readStoredVersionDesignPlan("chat", result.versionId, state.revision);
+    expect(child?.primaryAction).toBe(expected);
+    expect(child?.composition).toEqual({ ...originalPlan.composition, primaryAction: expected ?? "Keep the action in the saved page, if any." });
+    expect(child?.revision === originalPlan.revision).toBe(expected === originalPlan.primaryAction);
+    expect(await readStoredVersionDesignPlan("chat", first.version.id, sourceRevision)).toEqual(originalPlan);
+    const later = resolveBuildDesignPlan({ ...inputs, priorPlan: child, mode: "followUp", considerCompositions: false });
+    expect(later?.revision).toBe(child?.revision);
+    expect(formatVersionDesignPlan(later, { inherit: true, currentDecisions: [] })).toContain('"primaryAction": ' + JSON.stringify(expected));
+  });
+  it("binds the plan to the saved version and retains its exact revision through a quick edit and repair", async () => {
+    state.revision = "a".repeat(32);
+    const designPlan = {
+      revision: "b".repeat(64), origin: "customer" as const, composition: null,
+      sectionDecisions: [], excludedCapabilities: ["booking"], site: "Kajkrogen",
+      primaryAction: "Se menyn", routes: ["/"], assets: [],
+    };
+    const first = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]", { designPlan });
+    const child = await addAssistantMessageAndCreateDraftVersion("chat", "quick edit", "[]", {
+      sourceVersionId: first.version.id,
+      sourceFilesRevision: state.revision,
+    });
+    const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", child.version.id, "repair", "[]");
+    expect(readVersionDesignPlan(first.message.ui_parts, first.version.id)).toEqual(designPlan);
+    expect(readVersionDesignPlan(child.message.ui_parts, first.version.id)).toBeNull();
+    expect(readVersionDesignPlan(child.message.ui_parts, child.version.id)).toEqual(designPlan);
+    expect(readVersionDesignPlan(repaired.message.ui_parts, child.version.id)).toEqual(designPlan);
+  });
+
+  it.each(["exact", "foreign parent", "changed parent files", "wrong requested revision", "unknown parent", "later parent", "non-design parent"])(
+    "resolves only the exact deterministic F3 design plan (%s)",
+    async (scenario) => {
+      state.revision = "a".repeat(32);
+      const designPlan = {
+        revision: "b".repeat(64), origin: "customer" as const, composition: null,
+        sectionDecisions: [], excludedCapabilities: ["booking"], site: "Kajkrogen",
+        primaryAction: null, routes: ["/"], assets: [],
+      };
+      const base = await addAssistantMessageAndCreateDraftVersion("chat", "design", "[]", { designPlan });
+      const parent = state.versions.find((record) => record.id === base.version.id)!;
+      parent.lifecycleStage = scenario === "non-design parent" ? "integrations" : "design";
+      if (scenario === "foreign parent") parent.chatId = "other-chat";
+      if (scenario === "changed parent files") parent.filesRevision = "c".repeat(32);
+      if (scenario === "later parent") parent.versionNumber = 3;
+      const fork = { id: "deterministic-f3", chatId: "chat", messageId: null, lifecycleStage: "integrations",
+        parentVersionId: scenario === "unknown parent" ? "unknown" : base.version.id, versionNumber: 2,
+        filesRevision: state.revision };
+      state.versions.push(fork);
+      const requestedRevision = scenario === "wrong requested revision" ? "d".repeat(32) : state.revision;
+      const expected = scenario === "exact" ? designPlan : null;
+      expect(await readStoredVersionDesignPlan("chat", fork.id, requestedRevision)).toEqual(expected);
+      const menuOptions = {
+        sourceVersionId: fork.id,
+        sourceFilesRevision: requestedRevision,
+        acceptedRegistrySource: {
+          kind: "ui-recipe", id: "@sajtmaskin/restaurant-menu-tabs", origin: "sajtmaskin", authority: "krav",
+          reachedPrompt: true, baseVersionId: fork.id, baseFilesRevision: requestedRevision,
+          planRevision: designPlan.revision, route: "/", section: "Meny", resultFile: "app/page.tsx",
+          blockFile: "components/blocks/restaurant-menu-tabs.tsx", installedFiles: [], packageVersions: {},
+          renderVerification: "pending",
+        },
+      } satisfies NonNullable<Parameters<typeof addAssistantMessageAndCreateDraftVersion>[3]>;
+      if (expected) {
+        const accepted = await addAssistantMessageAndCreateDraftVersion("chat", "chosen menu", "[]", menuOptions);
+        expect(readVersionDesignPlan(accepted.message.ui_parts, accepted.version.id)).toEqual(expected);
+        expect(accepted.message.ui_parts).toContainEqual(expect.objectContaining({
+          type: "version-accepted-registry-source", versionId: accepted.version.id, baseVersionId: fork.id,
+        }));
+        await expect(addAssistantMessageAndCreateDraftVersion("chat", "stale menu", "[]", menuOptions))
+          .rejects.toMatchObject({ message: "stale_base_version" });
+        state.repairRevision = "e".repeat(32);
+        const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", accepted.version.id, "repair menu", "[]");
+        expect(repaired.version.id).toBe(accepted.version.id);
+        expect(repaired.version.files_revision).toBe(state.repairRevision);
+        expect(repaired.message.ui_parts).toContainEqual(expect.objectContaining({
+          type: "version-accepted-registry-source", versionId: accepted.version.id,
+          filesRevision: state.repairRevision, baseVersionId: fork.id, planRevision: designPlan.revision,
+          renderVerification: "pending",
+        }));
+        state.repairRevision = undefined;
+      } else {
+        const versionsBefore = state.versions.length;
+        await expect(addAssistantMessageAndCreateDraftVersion("chat", "unproved menu", "[]", menuOptions))
+          .rejects.toMatchObject({ reason: scenario === "later parent" ? "stale_base_version" : "stale_base_revision" });
+        expect(state.versions).toHaveLength(versionsBefore);
+      }
+      const child = await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", "[]", {
+        sourceVersionId: fork.id, sourceFilesRevision: requestedRevision,
+      });
+      expect(readVersionDesignPlan(child.message.ui_parts, child.version.id)).toEqual(expected);
+      if (scenario !== "wrong requested revision") {
+        const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", fork.id, "repair", "[]");
+        expect(readVersionDesignPlan(repaired.message.ui_parts, fork.id)).toEqual(expected);
+      }
+    },
+  );
+  it.each(["ordinary", "contact form"] as const)("preserves the exact source and scope on %s versions through repair", async (kind) => {
+    const sourceFilesRevision = "a".repeat(32);
+    state.revision = sourceFilesRevision;
+    const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]", {
+      instructionDossierSelection: { selectedIds: ["native-video-embed"], removedCapabilities: [] },
+    });
+    const destination = "klickbara mejlet press@example.org och telefonnumret +46 8 123 45 67";
+    const contactFormEdit = kind === "contact form" ? {
+      action: "replace" as const, kind: "form" as const, route: "/press", instance: "kontaktformuläret",
+      evidence: "Visa " + destination + " i stället för kontaktformuläret på /press.",
+      destination, contactLinks: { email: "press@example.org", phone: "+46 8 123 45 67" },
+    } : undefined;
+    const child = await addAssistantMessageAndCreateDraftVersion("chat", "neutral", "[]", {
+      sourceVersionId: root.version.id,
+      sourceFilesRevision,
+      contactFormEdit,
+    });
+    const expected = [
+      { type: "version-snapshot-source", versionId: child.version.id, sourceVersionId: root.version.id, sourceFilesRevision,
+        ...(contactFormEdit && { contactFormEdit }) },
+      { type: "version-instruction-dossiers", versionId: child.version.id, dossierIds: ["native-video-embed"] },
+    ];
+    expect(child.message.ui_parts).toEqual(expected);
+    const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", child.version.id, "repair", "[]");
+    expect(repaired.message.id).not.toBe(child.message.id);
+    expect(repaired.message.ui_parts).toEqual([...expected,
+      buildVersionOrderOriginPart(child.version.id, { versionId: child.version.id, messageId: child.message.id }),
+    ]);
+
+    const unrelated = await addAssistantMessageAndCreateDraftVersion("other-chat", "new", "[]", {
+      sourceVersionId: root.version.id,
+      sourceFilesRevision,
+    });
+    expect(unrelated.message.ui_parts).toBeNull();
+  });
+  it("omits unprovable snapshot metadata after a source changes, preserving file writes and dossier state", async () => {
+    const sourceFilesRevision = "a".repeat(32);
+    state.revision = sourceFilesRevision;
+    const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]", {
+      instructionDossierSelection: { selectedIds: ["native-video-embed"], removedCapabilities: [] },
+    });
+    const source = { sourceVersionId: root.version.id, sourceFilesRevision };
+    const { version } = await addAssistantMessageAndCreateDraftVersion("chat", "original", "[]", source);
+    state.versions[0].filesRevision = "b".repeat(32);
+    const raced = await addAssistantMessageAndCreateDraftVersion("chat", "built from A", "[]", source);
+    expect(raced.message.ui_parts).toEqual([
+      { type: "version-instruction-dossiers", versionId: raced.version.id, dossierIds: ["native-video-embed"] },
+    ]);
+    const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", version.id, "repair", "[]");
+    expect(repaired.message.ui_parts).toEqual([
+      { type: "version-instruction-dossiers", versionId: version.id, dossierIds: ["native-video-embed"] },
+      buildVersionOrderOriginPart(version.id, { versionId: version.id, messageId: version.message_id! }),
+    ]);
+  });
+  it("keeps the original customer order through repeated repairs of a design with no parent", async () => {
+    const design = await addAssistantMessageAndCreateDraftVersion("chat", "initial design", "[]");
+    const first = await addAssistantMessageAndUpdateExistingVersion("chat", design.version.id, "repair", "[]");
+    const second = await addAssistantMessageAndUpdateExistingVersion("chat", design.version.id, "repair again", "[]");
+    expect(readVersionOrderOrigin(second.message.ui_parts, design.version.id)).toEqual({
+      versionId: design.version.id, messageId: design.message.id,
+    });
+    const messages = [
+      { id: "original-order", role: "user" as const, content: "Show live stock quotes." }, design.message,
+      { id: "sibling-order", role: "user" as const, content: "Show only demo stock prices." },
+      first.message, second.message,
+    ];
+    expect(marketDataOrderForVersion(messages, second.version)).toBe("Show live stock quotes");
+  });
+  it("inherits instructions using the parent only for a deterministic integrations fork", async () => {
+    const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]", {
+      instructionDossierSelection: { selectedIds: ["native-video-embed"], removedCapabilities: [] },
+    });
+    state.versions.push({
+      id: "fork",
+      chatId: "chat",
+      lifecycleStage: "integrations",
+      parentVersionId: root.version.id,
+      messageId: null,
+    });
+    const child = await addAssistantMessageAndCreateDraftVersion("chat", "edited", "[]", {
+      lifecycleStage: "integrations",
+      parentVersionId: root.version.id,
+      sourceVersionId: "fork",
+    });
+    expect(child.message.ui_parts).toEqual([
+      { type: "version-instruction-dossiers", versionId: child.version.id, dossierIds: ["native-video-embed"] },
+    ]);
+  });
+  it("atomically records the confirmed source, base and DB-generated child revision on its assistant", async () => {
+    const order = { source: { versionId: "v1", filesRevision: "1".repeat(32) },
+      base: { versionId: "v2", filesRevision: "2".repeat(32) },
+      choice: { kind: "video", placement: "after-title", url: "https://assets.test/hero.mp4" } } as const;
+    const write = () => addAssistantMessageAndCreateDraftVersion("chat", "output", "[]", {
+      confirmedHeroOrder: order, lifecycleStage: "design",
+    });
+    state.revision = null;
+    await expect(write()).rejects.toThrow(/bind the confirmed/);
+    expect(state.messages).toHaveLength(0);
+    expect(state.versions).toHaveLength(0);
+    state.revision = "c".repeat(32);
+    const { version } = await write();
+    expect(state.messages[0].uiParts).toEqual([{ type: "confirmed-hero-order", ...order, versionId: version.id, filesRevision: state.revision }]);
+    expect(state.order.slice(-4)).toEqual(["message", "version", "hero", "commit"]);
+  });
   it("retries only the version allocation while keeping assistant and receipt atomic", async () => {
     state.versionConflicts = 2;
     await create();
@@ -180,7 +462,7 @@ describe("atomic trusted new finalize bootstrap", () => {
 
   it("keeps normal F2 post-check and preview intent despite server-verify skip", async () => {
     await create();
-    expect(metadata().startPolicy).toMatchObject({ previewPolicy: "fidelity2",
+    expect(metadata().startPolicy).toMatchObject({ stage: "design",
       serverVerify: { run: false, reason: "design_preview_skip_verify" },
       postChecks: { willRunQualityGate: true, qualityGatePlanned: true },
       preview: { canStartPreview: true, hasBuildBreakingFindings: false } });
@@ -188,7 +470,7 @@ describe("atomic trusted new finalize bootstrap", () => {
 
   it.each(["f3", "fast", "blocked", "diagnostic", "not_eligible"])("reuses existing policy for %s with actual version id", async (mode) => {
     const input = bootstrap();
-    if (mode === "f3") input.buildSpec.previewPolicy = "fidelity3";
+    if (mode === "f3") input.buildSpec.stage = "integrations";
     if (mode === "fast") input.buildSpec.verificationPolicy = "fast";
     if (mode === "diagnostic") input.verifierGatesVerification = true;
     if (mode === "not_eligible") eligible.mockReturnValue(false);

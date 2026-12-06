@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 
 const recordPageView = vi.hoisted(() => vi.fn(async () => undefined));
 const ensureSessionIdFromRequest = vi.hoisted(() =>
@@ -38,8 +39,9 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 const getCurrentUser = vi.hoisted(() => vi.fn(async () => null as { id: string; diamonds?: number } | null));
 const createAuditProjectHandoff = vi.hoisted(() => vi.fn(async () => ({ projectId: "project_1", promptId: "prompt_1", consumed: false })));
+const createGuidedProjectHandoff = vi.hoisted(() => vi.fn(async () => ({ projectId: "project_2", promptId: "guided_2", consumed: true, chatId: "chat_2" })));
 const deleteCache = vi.hoisted(() => vi.fn(async () => undefined));
-vi.mock("@/lib/db/services/audit-build-handoff", () => ({ createAuditProjectHandoff,
+vi.mock("@/lib/db/services/audit-build-handoff", () => ({ createAuditProjectHandoff, createGuidedProjectHandoff,
   AuditBuildHandoffError: class extends Error { constructor(message: string, readonly status: number, readonly code?: "AUDIT_HANDOFF_PROJECT_MISSING") { super(message); } },
 }));
 
@@ -90,6 +92,47 @@ describe("POST /api/prompts — kostnadsfri funnel", () => {
     const response = await POST(promptRequest(body));
     expect(response.status).toBe(400);
     expect(createPromptHandoff).not.toHaveBeenCalled();
+  });
+  it("validates the guided source and choices, binds the authenticated account and returns the atomic ACK", async () => {
+    const guidedBuild = {
+      attemptId: auditBody.auditBuildAttemptId,
+      ownerId: "user_1",
+      choices: { ...DEFAULT_INIT_BUILD_CHOICES, dossierIds: ["calcom-booking"], excludedDossierIds: ["gallery-lightbox"] },
+    };
+    const order = { source: "guided-init", prompt: "  Bageri  ", guidedBuild };
+    expect((await POST(promptRequest(order))).status).toBe(401);
+    getCurrentUser.mockResolvedValue({ id: "user_1", diamonds: 0 });
+    for (const invalid of [
+      { source: "other" },
+      { projectId: "foreign" },
+      { guidedBuild: undefined },
+      { guidedBuild: { ...guidedBuild, choices: {} } },
+    ]) {
+      expect((await POST(promptRequest({ ...order, ...invalid }))).status).toBe(400);
+    }
+    const mismatch = await POST(
+      promptRequest({ ...order, guidedBuild: { ...guidedBuild, ownerId: "stale" } }),
+    );
+    expect(mismatch.status).toBe(409);
+    expect((await mismatch.json()).code).toBe("GUIDED_OWNER_CHANGED");
+    expect(createGuidedProjectHandoff).not.toHaveBeenCalled();
+    expect(createPromptHandoff).not.toHaveBeenCalled();
+    const response = await POST(promptRequest(order));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      success: true,
+      projectId: "project_2",
+      promptId: "guided_2",
+      consumed: true,
+      chatId: "chat_2",
+    });
+    expect(createGuidedProjectHandoff).toHaveBeenCalledExactlyOnceWith({
+      attemptId: guidedBuild.attemptId,
+      userId: "user_1",
+      isPaidUser: false,
+      choices: guidedBuild.choices,
+      prompt: "Bageri",
+    });
   });
   it("requires authenticated ownership before atomic audit creation", async () => {
     expect((await POST(promptRequest(auditBody))).status).toBe(401);

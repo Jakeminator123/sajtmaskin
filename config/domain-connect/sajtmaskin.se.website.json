@@ -1,0 +1,14 @@
+{
+  "providerId": "sajtmaskin.se",
+  "providerName": "Sajtmaskin",
+  "serviceId": "website",
+  "serviceName": "Publicerad sajt",
+  "version": 1,
+  "syncPubKeyDomain": "domainconnect.sajtmaskin.se",
+  "description": "Connect a published Sajtmaskin site to the domain and www.",
+  "variableDescription": "ipv4 and target are the records returned for the published site by Vercel.",
+  "records": [
+    { "type": "A", "host": "@", "pointsTo": "%ipv4%", "ttl": 3600 },
+    { "type": "CNAME", "host": "www", "pointsTo": "%target%", "ttl": 3600 }
+  ]
+}

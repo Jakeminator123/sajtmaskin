@@ -11,7 +11,7 @@
  *    been provisioned in this environment.
  *  - **Two ways in:** the env flag `SAJTMASKIN_PRE_VM_TYPECHECK`, OR
  *    `force: true` — which `fast-path.ts` sets unconditionally for F3
- *    (`previewPolicy === "fidelity3"`). F3 therefore runs this pass with the
+ *    (`stage === "integrations"`). F3 therefore runs this pass with the
  *    flag unset; the flag is not a global on/off switch. It is skipped only
  *    when neither applies, or when a planned quality gate already covers
  *    typecheck (`qualityGatePlanned`), where the flag wins and forces the

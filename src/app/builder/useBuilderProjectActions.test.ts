@@ -15,7 +15,6 @@ function makeArgs(overrides: Partial<Args> = {}): Args {
     appProjectId: "project_1", appProjectName: "Projekt", pendingProjectName: "Projekt",
     isAuthenticated: true, isSavingProject: false, messages: [], resolvedPrompt: null,
     currentPreviewUrl: "https://preview.example", activeVersionId: "version/1",
-    paletteState: { selections: [] },
     pendingInstructionsRef: { current: null }, pendingInstructionsOnceRef: { current: null },
     pendingBriefRef: { current: null }, hasLoadedInstructions: { current: false },
     hasLoadedInstructionsOnce: { current: false }, router: { replace: vi.fn(), push: vi.fn() },
@@ -55,7 +54,7 @@ describe("useBuilderProjectActions snapshot-only Save", () => {
     expect(fetch).toHaveBeenCalledWith("/api/engine/chats/chat_1/files?versionId=version%2F1");
     expect(saveProjectData).toHaveBeenCalledWith("project_1", {
       chatId: "chat_1", previewUrl: args.currentPreviewUrl, files: snapshotFiles,
-      messages: args.messages, meta: { palette: args.paletteState },
+      messages: args.messages,
     });
     expect(saveProjectData.mock.calls[0][1].files).toBe(snapshotFiles);
     expect(createProject).not.toHaveBeenCalled();

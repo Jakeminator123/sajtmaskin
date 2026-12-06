@@ -20,7 +20,7 @@ const vercelState = {
   throwOnPrice: false,
   dnsAvailable: null as boolean | null,
 };
-const buyDomain = vi.hoisted(() => vi.fn(async () => ({ domain: "x", orderId: "order_1" })));
+const tariff = { agreement: "fixture", validThrough: "2099-01-01", registrationOre: 9900, renewalOre: 15900 };
 
 vi.mock("@/lib/loopia/loopia-client", () => ({
   isLoopiaConfigured: () => loopiaState.configured,
@@ -39,7 +39,6 @@ vi.mock("@/lib/vercel/vercel-client", () => ({
     if (vercelState.available === null) throw new Error("no availability");
     return { name: "x", available: vercelState.available };
   },
-  buyDomain,
   addDomainToProject: async () => ({ name: "x", apexName: "x", verified: true }),
 }));
 
@@ -47,7 +46,7 @@ vi.mock("@/lib/config", () => ({
   get FEATURES() {
     return { useDomainPurchase: vercelState.purchaseEnabled };
   },
-  SECRETS: { stripeSecretKey: "sk_test" },
+  SECRETS: { stripeSecretKey: "sk_live_fixture", stripeWebhookSecret: "whsec_fixture", envVarEncryptionKey: "fixture" },
   URLS: { baseUrl: "https://example.test" },
 }));
 
@@ -73,7 +72,8 @@ beforeEach(() => {
   vercelState.purchaseEnabled = true;
   vercelState.throwOnPrice = false;
   vercelState.dnsAvailable = null;
-  buyDomain.mockClear();
+  vi.stubEnv("LOOPIA_SE_RESELLER_TARIFF", undefined);
+  vi.stubEnv("CRON_SECRET", "fixture");
   pricingState.markup = 2;
   pricingState.usdToSek = 11;
 });
@@ -87,30 +87,23 @@ describe("resolveDomainOffer", () => {
       purchaseBlockedReason: "unknown_availability", quote: { binding: true } });
   });
 
-  it("passes the original 12.99 USD quote to buy without a SEK round trip", async () => {
+  it("keeps the exact original USD price for search while Vercel registration is unavailable", async () => {
     vercelState.priceUsd = 12.99;
     const offer = await resolveDomainOffer("precise.com");
-    expect(offer.quote.wholesaleSek).toBe(143);
     expect(offer.quote.registrarPrice).toEqual({ amount: 12.99, currency: "USD" });
-    await vercelRegistrar.register("precise.com", offer.quote, { markup: 2, usdToSek: 9 });
-    expect(buyDomain).toHaveBeenCalledWith("precise.com", 12.99, expect.any(Object));
+    expect(offer.quote.wholesaleSek).toBe(143);
+    expect(offer.purchasable).toBe(false);
+    expect(vercelRegistrar.register).toBeUndefined();
   });
 
-  it.each([undefined, { amount: NaN, currency: "USD" as const },
-    { amount: 0, currency: "USD" as const }, { amount: -1, currency: "USD" as const },
-    { amount: 12.99, currency: "SEK" as const }])("rejects missing/invalid original registrar price %j", async (original) => {
-    const offer = await resolveDomainOffer("precise.com");
-    offer.quote.registrarPrice = original;
-    await expect(vercelRegistrar.register("precise.com", offer.quote)).rejects.toThrow("original USD");
-    expect(buyDomain).not.toHaveBeenCalled();
-  });
-  it("sells a free .com on a binding registrar quote", async () => {
-    const offer = await resolveDomainOffer("mitt-bygge.com");
-    expect(offer.available).toBe(true);
-    expect(offer.quote.binding).toBe(true);
-    expect(offer.purchasable).toBe(true);
-    expect(offer.purchaseBlockedReason).toBeNull();
-    expect(offer.fulfilmentRegistrar).toBe("vercel");
+  it("prices the first year and renewal from the current Loopia reseller tariff", async () => {
+    vi.stubEnv("LOOPIA_SE_RESELLER_TARIFF", JSON.stringify(tariff));
+    const offer = await resolveDomainOffer("ledig.se");
+    expect(offer).toMatchObject({ purchasable: true, fulfilmentRegistrar: "loopia",
+      quote: { customerSek: 198, renewalSek: 318, registrarPrice: { amount: 99, currency: "SEK" } } });
+    expect((await resolveDomainOffer("ledig.nu")).purchasable).toBe(false);
+    vi.stubEnv("LOOPIA_SE_RESELLER_TARIFF", JSON.stringify({ ...tariff, validThrough: "2000-01-01" }));
+    expect((await resolveDomainOffer("ledig.se")).purchasable).toBe(false);
   });
 
   it("refuses to sell on an estimated price", async () => {
@@ -136,21 +129,19 @@ describe("resolveDomainOffer", () => {
     expect(offer.purchaseBlockedReason).toBe("not_available");
   });
 
-  it("does not let the specialist's missing price veto a registrar quote", async () => {
-    // Loopia answers availability but never a price. The .se must still be
-    // sellable when the generalist priced it — otherwise adding a specialist
-    // for a TLD would silently remove the ability to sell that TLD.
+  it("never sells Loopia availability on another registrar's price", async () => {
     loopiaState.status = "OK";
     vercelState.priceUsd = 12;
     const offer = await resolveDomainOffer("ledig.se");
     expect(offer.availabilitySource).toBe("loopia");
     expect(offer.quote.binding).toBe(true);
-    expect(offer.purchasable).toBe(true);
+    expect(offer.purchasable).toBe(false);
   });
 
   it("blocks the sale when purchases are switched off, and says so", async () => {
     vercelState.purchaseEnabled = false;
-    const offer = await resolveDomainOffer("mitt-bygge.com");
+    vi.stubEnv("LOOPIA_SE_RESELLER_TARIFF", JSON.stringify(tariff));
+    const offer = await resolveDomainOffer("mitt-bygge.se");
     expect(offer.quote.binding).toBe(true);
     expect(offer.purchasable).toBe(false);
     expect(offer.purchaseBlockedReason).toBe("purchase_disabled");

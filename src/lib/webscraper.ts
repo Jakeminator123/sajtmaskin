@@ -598,7 +598,7 @@ async function tryWordPressFallback(
   return null;
 }
 
-async function fetchPage(url: string, maxBodyBytes?: number): Promise<{
+async function fetchPage(url: string, maxBodyBytes?: number, signal?: AbortSignal): Promise<{
   html: string;
   finalUrl: string;
   responseTime: number;
@@ -615,6 +615,7 @@ async function fetchPage(url: string, maxBodyBytes?: number): Promise<{
   try {
     response = await guardedFetch(url, {
       timeoutMs: 15_000,
+      signal,
       maxBodyBytes,
       headers: {
         "User-Agent":
@@ -865,8 +866,8 @@ async function parsePage(html: string, url: string, responseTime: number, logger
 }
 
 /** Read only the supplied document. The audit's link and CMS fallbacks stay out of this path. */
-export async function readPublicSourcePage(url: string): Promise<import("@/lib/openclaw/source-page").PublicSourcePage> {
-  const page = await fetchPage(url, 1_500_000);
+export async function readPublicSourcePage(url: string, signal?: AbortSignal): Promise<import("@/lib/openclaw/source-page").PublicSourcePage> {
+  const page = await fetchPage(url, 1_500_000, signal);
   const cheerio = await getCheerio();
   const $ = cheerio.load(page.html);
   $("script, style, noscript, template, nav, footer, [hidden]").remove();

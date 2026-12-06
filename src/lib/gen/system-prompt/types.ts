@@ -7,7 +7,7 @@
  */
 
 import type { BuildIntent } from "@/lib/builder/build-intent";
-import type { PaletteState } from "@/lib/builder/palette";
+import type { DesignLook } from "@/lib/builder/design-looks";
 import type { ThemeColors, ThemePalette } from "@/lib/builder/theme-presets";
 import type { BuildSpec } from "../build-spec";
 import type { PreGenerationContractContext } from "../contract/pre-generation-contracts";
@@ -96,10 +96,13 @@ export interface DesignReferenceAsset {
   kind: "figma" | "image";
   label: string;
   note?: string;
+  url?: string;
+  purpose?: string;
 }
 
 export interface DynamicContextOptions {
   intent: BuildIntent;
+  explicitStorefront?: boolean;
   brief?: Brief | null;
   themeOverride?: ThemeColors | null;
   imageGenerations?: boolean;
@@ -108,6 +111,11 @@ export interface DynamicContextOptions {
   capabilityHints?: string;
   resolvedScaffold?: ScaffoldManifest | null;
   resolvedVariant?: ScaffoldVariant | null;
+  redesigningVariant?: boolean;
+  /** Visual-only variant change within the current scaffold. */
+  variantChangeRequested?: boolean;
+  /** The brief's choice could not bind to the final scaffold or a user override won. */
+  variantChangedAfterBrief?: boolean;
   /** One allowlisted complete-project reference selected from the variant. */
   variantTemplateInspiration?: VariantTemplateInspiration | null;
   routePlan?: RoutePlan | null;
@@ -116,7 +124,6 @@ export interface DynamicContextOptions {
   tier3BuildSpec?: Tier3BuildSpec | null;
   /** Explicit providers approved for addition in the current F3 round. */
   tier3ApprovedProviders?: readonly string[] | null;
-  componentPalette?: PaletteState | null;
   designThemePreset?: string | null;
   /**
    * Byggval "Färg": full surface palette for the chosen cluster, already resolved
@@ -125,6 +132,12 @@ export interface DynamicContextOptions {
   lockedColorPalette?: ThemePalette | null;
   /** Swedish label of the chosen cluster, for the prompt block's wording. */
   lockedColorPaletteLabel?: string | null;
+  /**
+   * Byggval look (`look-*`), init only: shadcn style + radius + font pair. The
+   * look's colors travel through `lockedColorPalette` like any other choice.
+   */
+  designLook?: DesignLook | null;
+  colorModeHint?: "light" | "dark" | null;
   designReferences?: DesignReferenceAsset[];
   /** User-supplied custom instructions from the builder UI */
   customInstructions?: string;
@@ -188,6 +201,12 @@ export interface DynamicContextOptions {
    */
   mutedCapabilities?: string[] | null;
   /**
+   * Deny-listed SDKs the base version already imports
+   * (`collectBuiltTier3SdkModules(previousFiles)`). The Design contract keeps
+   * them instead of banning already-built integration code.
+   */
+  builtSdkModules?: readonly string[] | null;
+  /**
    * Prompt-shaping context for dossier blocks. Follow-ups can render selected
    * dossiers in a compact shape when the deterministic files/context already
    * carry the safety contract.
@@ -233,9 +252,12 @@ export interface DynamicContextOptions {
 /** Observability for dynamic-context token budgeting (`buildBudgetedSystemPrompt`). */
 export interface DynamicContextPruning {
   budgetTokens: number;
+  /** Heuristic estimate of the assembled dynamic text. */
   usedTokens: number;
   droppedBlockKeys: string[];
   keptBlockKeys: string[];
+  /** Subset of keptBlockKeys. Older receipts omit this and cannot distinguish partial blocks. */
+  truncatedBlockKeys?: string[];
 }
 
 export interface DynamicContextBlockTrace {
@@ -253,6 +275,7 @@ export type BuildDynamicContextResult = {
   pruning: DynamicContextPruning;
   blocks: DynamicContextBlockTrace[];
   variantId: string | null;
+  reachedUiRecipeNames: string[];
 };
 
 /** Internal: block shape consumed by the budget splitter. */

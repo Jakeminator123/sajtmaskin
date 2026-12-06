@@ -15,7 +15,7 @@ defekten är reproducerad och kodägaren är känd.
 <!-- prettier-ignore -->
 | Signal | Steg | Godkänt utfall |
 | --- | --- | --- |
-| Block/Marknadsblock | Efter preview: öppna ”Lägg till” och infoga `hero1`. | Block/Bläddra/Beskriv syns och previewn använder hämtad Pro-källa, inte metadata-fallback. |
+| Föreslå/Bläddra | Efter preview: öppna ”Lägg till”, välj Föreslå → Hero och välj ett block; infoga `hero1` via Bläddra. | Föreslå och Bläddra syns, förslagsytan öppnas utan ny version och previewn använder hämtad Pro-källa, inte metadata-fallback. |
 | `SM-025` Product Postcheck | Skapa v1 och en follow-up v2+. | Postcheck körs utan `browser-closed`/skip; korrelera annars samma `chatId` mot `/logg`. |
 | Chromium `/tmp` | Läs capture-logg bara om thumbnail/capture failar. | Free/total MB och profilkataloger visar inte en växande instansläcka. |
 | Fast Edit Lane | Gör en riktig quick edit på Fly. | Previewn kör den nya chunken; utan mismatch lämnas lanen orörd. |
@@ -35,7 +35,7 @@ uppföljning 2 är antingen quick edit eller annan liten innehållsändring.
 | `SM-071` | Prompt med tydlig app/dashboard-intent så `app-shell` väljs på nuvarande master efter variantändringarna 21–23 aug. Fånga första build-/previewfel och jämför med en webbscaffold i samma miljö. |
 | `SM-033` | Landingläget **Analyserad**. Korrelera `wizard.route.terminal` (route, dominantStage, durationMs, requestId, outcome) mot 504/deadline. Telemetrin finns på preview via #1434, inte på `master` `2566eec511`. Taket 25/30s ändras inte förrän p95/p99 finns. |
 | `SM-013` | Landingläget **Template** och ett kontrollerat misslyckat `POST /api/template`. Bekräfta om spinnern saknar felläge/retry. |
-| `SM-035` | Nästa Fly-installfel. Kräv manager/mode/duration, OOM-, disk-, machine- och regiondata innan rotorsak påstås. |
+| `SM-035` | Nästa Fly-installfel. Kräv manager/mode/duration, OOM-, disk-, machine- och regiondata innan rotorsak påstås. Installtyp (`skip`/`warm-seed`/`base-seed`/`workspace-reuse`/`cold-install`), `durationMs` och `seededFrom` (plus `seedMethod`, `seedDurationMs` och `deltaPackageCount` vid seed) finns i hostens `/status.installMetrics`, verifyns `install`-check och `installDiagnostics`. |
 | `SM-037` | Patch-lane på, HMR av, skilda SSR-/clientsentinels i v1/v2 samt full-update-kontroll. Bind served och selected version till sessionen. |
 | Hydration → RepairGate | Samma version/revision måste ha både `preview:client-error` och hydration-advisory. Annars kopplas inget till repair. |
 | OpenAI E2E | Spara riktig projektägd `OPENAI_API_KEY`, bygg integrationen exakt en gång, få riktigt providersvar och reloada buildern. |
@@ -56,6 +56,17 @@ uppföljning 2 är antingen quick edit eller annan liten innehållsändring.
 | `T11` Log Drain | Ägaren kör den separata, loop-säkra drain-runbooken. Skapa aldrig en drain som del av verifieringen. |
 
 ## 4. Resultatdisciplin
+
+För en layout- eller bildkontroll efter en preview-hoständring, öppna den
+aktuella previewn i webbläsaren och ta nya skärmbilder i de viewportar som
+granskas. Anteckna preview-hostrelease, chatt, `versionId` och
+`filesRevision`. En ändring i enbart hosten kan ändra renderingen med samma
+sajtversion och filrevision. Live Review kan då visa desktop- och mobilbilder
+och ett resultat som sparades före hoständringen. Använd de nya bilderna och
+webbläsarens nätverkssvar som bevis för renderingen efter ändringen.
+Se [felsökning av rotabsoluta resurser](../../preview-host/README.md#webbläsar-origin-per-chatt-preview_host_origin_mode),
+[skärmbildsnyckeln](../../src/lib/gen/verify/live-review.ts) och
+[Live Review-cachen](../../src/lib/gen/verify/live-review-session.ts).
 
 - Reproducerad defekt: skapa/uppdatera en stabil `SM-###`-rad med kodägare och
   minsta nästa steg.

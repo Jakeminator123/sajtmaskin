@@ -1,3 +1,5 @@
+import { describeRetainedOnePageRoute, findRetainedOnePageRoutes } from "@/lib/gen/route-plan/route-plan-verify";
+import { extractAppRoutePathsFromFilePaths } from "@/lib/gen/route-plan/path-utils";
 /**
  * `finalizeAndSaveVersion` — the shared post-generation pipeline:
  *   URL expansion → autofix → (fast-path: syntax, images, verifier,
@@ -25,7 +27,8 @@
  * `./persist-side-effects.ts`.
  */
 
-import { debugLog } from "@/lib/utils/debug";
+import { prepareRegistrySection, type PreparedRegistrySection } from "@/lib/sajtmaskin-registry/customer-section";
+import { debugLog, warnLog } from "@/lib/utils/debug";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { emit as emitBusEvent } from "@/lib/logging/event-bus";
 import { observePhase, recordPhaseDuration } from "@/lib/observability/metrics";
@@ -40,12 +43,32 @@ import {
 } from "../finalize-pipeline-contract";
 import { postFinalizeQualityGateIncludesTypecheck } from "../post-finalize-policies";
 import { hasBuildBreakingVerifierFindings } from "@/lib/gen/preview/should-start-preview";
+import { readCustomerStructuralEditForPrompt } from "@/lib/builder/customer-intent";
+import {
+  customerFormReplacementDrift,
+  isExclusiveHomepageContactFormOrder,
+  prepareCustomerFormReplacement,
+  resolveContactFormEdit,
+} from "@/lib/gen/context/customer-form-replacement";
+import { isVersionSnapshotRevision } from "@/lib/gen/context/version-snapshot-source";
+import { assessFocusedIllustration, readFocusedIllustration } from "@/lib/gen/context/focused-illustration";
+import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
+import { findUnclosedCodeProjectFile, parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
+import { verifyAcceptedRegistrySource } from "@/lib/gen/orchestrate/source-receipt";
+import { withOpeningImageSelection } from "@/lib/gen/build-spec/design-plan";
+import { materializedOpeningImage } from "@/lib/gen/post-process/stock-photo-sources";
+import { CustomerFormReplacementScopeError, PartialFileOutputError } from "./errors";
 import { runFinalizeFastPath } from "./fast-path";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
 import { selectDossiersForRequest } from "@/lib/gen/dossiers/select";
-import { resolveDossiersPresentInVersion } from "@/lib/gen/dossiers/version-presence";
+import {
+  resolveDossierIdsPresentInVersion,
+  resolveDossiersPresentInVersion,
+} from "@/lib/gen/dossiers/version-presence";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import type { GenerationFinalizeInput } from "@/lib/gen/generation-input-package";
+import { countUnfulfilledStructuralEdits } from "@/lib/gen/context/structural-edits";
 import { readProviderContractsFromSnapshot } from "@/lib/gen/orchestration-snapshot";
 import { resolveExistingDossierCorePlan } from "@/lib/gen/contract/provider-compatibility";
 import { detectProjectProviderEvidence } from "@/lib/gen/contract/project-provider-evidence";
@@ -61,10 +84,11 @@ import {
 } from "./persist-side-effects";
 import { persistTelemetryRecord } from "./persist-telemetry";
 import {
-  buildTurnSummary,
+  buildTurnSummaryReceipt,
   composePersistedAssistantContent,
   parseTurnSummaryFiles,
 } from "../turn-summary";
+import { VERIFIER_LLM_UNAVAILABLE_FINDING_ID } from "@/lib/gen/verify/verifier-pass";
 import { attachVersionToPendingUsage, setLlmUsageContext } from "@/lib/observability/llm-usage";
 import { buildWarmPassTelemetry } from "./warm-pass-telemetry";
 import type {
@@ -289,6 +313,37 @@ export function resolveExistingDossierCoreFromStreamMeta(
   return { ...corePlan, removedDossiers };
 }
 
+/**
+ * Building blocks the chat receipt may name for this turn.
+ *
+ * A selection is not a change. Capabilities can only grow across follow-ups,
+ * so a block selected once stays selected on every later turn — and the
+ * receipt used to say "Jag lade till byggblocket …" each time, also for a
+ * block the site never contained (prod chat 92c84c88, five turns in a row).
+ *
+ * On a follow-up the receipt therefore names a block only when its files are
+ * in this version and were not in the previous one. The first build still
+ * names what was selected: there the sentence is "Den använder …".
+ */
+export function resolveTurnSummaryDossierLabels(input: {
+  isFollowUp: boolean;
+  selectedDossiers: ReadonlyArray<{ id: string; label: string }>;
+  files: ReadonlyArray<{ path: string }>;
+  previousFiles: ReadonlyArray<{ path?: unknown }> | null;
+}): string[] {
+  const previousPaths = (input.previousFiles ?? []).flatMap((file) =>
+    typeof file.path === "string" ? [file.path] : [],
+  );
+  if (!input.isFollowUp || previousPaths.length === 0) {
+    return input.selectedDossiers.map((dossier) => dossier.label);
+  }
+  const presentBefore = new Set(resolveDossierIdsPresentInVersion(previousPaths));
+  const presentNow = new Set(resolveDossierIdsPresentInVersion(input.files.map((file) => file.path)));
+  return input.selectedDossiers
+    .filter((dossier) => presentNow.has(dossier.id) && !presentBefore.has(dossier.id))
+    .map((dossier) => dossier.label);
+}
+
 export async function finalizeAndSaveVersion(
   params: FinalizeParams,
 ): Promise<FinalizeResult> {
@@ -319,6 +374,26 @@ export async function finalizeAndSaveVersion(
   } = params;
   const { buildSpec, routePlan, orchestrationContract, resolvedScaffold, lineageHash } =
     generationInput ?? params;
+  const registryBlock = generationInput?.acceptedRegistryBlock;
+  const canReplaceForm = previousFiles?.length && originalPrompt && !targetVersionId && !registryBlock;
+  const decidedFormEdit = canReplaceForm && previousVersionId && isVersionSnapshotRevision(params.previousFilesRevision)
+    ? resolveContactFormEdit(originalPrompt, generationInput?.customerIntent)
+    : undefined;
+  const legacyFormOrder = !decidedFormEdit && canReplaceForm && isExclusiveHomepageContactFormOrder(originalPrompt);
+  const formReplacement = canReplaceForm && (decidedFormEdit || legacyFormOrder)
+    ? prepareCustomerFormReplacement(originalPrompt, previousFiles, decidedFormEdit)
+    : null;
+  if (legacyFormOrder && !formReplacement) {
+    throw new CustomerFormReplacementScopeError();
+  }
+  if (previousFiles?.length && !formReplacement?.canonicalFile) {
+    // Autofix can reserialize only closed fences and lose a truncated new file.
+    const unclosedFile = findUnclosedCodeProjectFile(accumulatedContent);
+    if (unclosedFile) {
+      throw new PartialFileOutputError(chatId, resolvedScaffold?.id ?? null,
+        [`${unclosedFile}: unclosed file fence`]);
+    }
+  }
   // Modern calls use the selected entries directly. Only older calls without
   // the package normalize/replay metadata here, before autofix or persistence.
   const dossierContext = resolveFinalizeDossierContext(
@@ -338,6 +413,7 @@ export async function finalizeAndSaveVersion(
 
   const finalizePath = resolveFinalizePathPolicy({
     buildSpec,
+    resolvedTier,
     repairPassIndex,
     originalPrompt,
     accumulatedContent,
@@ -378,11 +454,25 @@ export async function finalizeAndSaveVersion(
   // import paths are rewritten to real URLs before any deterministic
   // import rewriting (F2 SDK guard, bare-import resolver) inspects them.
   let contentForVersion = runUrlExpandPhase({
-    accumulatedContent,
+    accumulatedContent: formReplacement?.canonicalFile ? serializeCodeProject([formReplacement.canonicalFile]) : accumulatedContent,
     urlMap,
     onProgress,
     stepTelemetry: finalizeStepTelemetry,
   });
+
+  let preparedRegistrySection: PreparedRegistrySection | null = null;
+  if (registryBlock) {
+    const page = parseCodeProject(contentForVersion).files.find((file) => file.path === registryBlock.pagePath);
+    const basePage = previousFiles?.find((file) => file.path === registryBlock.pagePath);
+    preparedRegistrySection = page && basePage && previousFiles
+      ? prepareRegistrySection(registryBlock, basePage.content, page.content, {
+          files: previousFiles,
+          uiParts: registryBlock.previousRegistrySourceParts,
+        })
+      : null;
+    if (!page || !preparedRegistrySection) throw new Error("Kundens befintliga innehåll i den valda sektionen kunde inte verifieras för monteringen.");
+    contentForVersion = serializeCodeProject([{ ...page, content: preparedRegistrySection.content }, ...registryBlock.files]);
+  }
 
   // 2. Autofix — operates on URL-expanded content.
   // idempotent: validateAndFix downstream is told to skip its initial mechanical
@@ -402,6 +492,8 @@ export async function finalizeAndSaveVersion(
         resolvedScaffold,
         resolvedTier,
         variantId: orchestrationVariantId,
+        lookFontPair: generationInput?.lookFontPair,
+        builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),
         onProgress,
         stepTelemetry: finalizeStepTelemetry,
       }),
@@ -428,6 +520,10 @@ export async function finalizeAndSaveVersion(
     generationInput,
   );
   const { removedDossiers } = existingCorePlan;
+  const structuralEdits = formReplacement ? [formReplacement.edit]
+    : previousFiles?.length ? (generationInput?.customerIntent?.structuralEdits ?? [])
+      .flatMap((edit) => edit.contactLinks && originalPrompt ? readCustomerStructuralEditForPrompt(edit, originalPrompt) ?? [] : [edit]) : [];
+  const focusedIllustration = previousFiles?.length && originalPrompt ? readFocusedIllustration(originalPrompt) : undefined;
 
   // 3–4. Fast path: validate syntax → materialize images → verifier →
   // parse/merge/preflight (with scaffold-retry + partial-file repair).
@@ -459,6 +555,9 @@ export async function finalizeAndSaveVersion(
     routePlan,
     orchestrationContract,
     previousFiles,
+    ...(formReplacement ? { formReplacement } : {}),
+    ...(structuralEdits.length ? { structuralEdits } : {}),
+    ...(focusedIllustration && { focusedIllustration }),
     previousVersionId,
     previousSelectedDossierEnvKeys,
     onProgress,
@@ -503,7 +602,7 @@ export async function finalizeAndSaveVersion(
   ];
   const verifierBlocked = effectiveVerifierBlockingFindings.length > 0;
   const previewHasBuildBreakingFindings = hasBuildBreakingVerifierFindings(effectiveVerifierBlockingFindings);
-  const verifierGatesVerification = buildSpec?.previewPolicy === "fidelity3"
+  const verifierGatesVerification = buildSpec?.stage === "integrations"
     ? verifierBlocked : previewHasBuildBreakingFindings;
   const scaffoldSelection =
     orchestrationStreamMeta?.scaffoldSelection &&
@@ -541,23 +640,72 @@ export async function finalizeAndSaveVersion(
   // Plain-language account for the chat message only. `contentForVersion`
   // and `filesJson` stay the repaired files. Prefer prose that still sits on
   // the rebuilt text; otherwise recover an adequate explanation from the raw
-  // stream. Append the deterministic summary only when neither explains, and
+  // stream. Keep merge and verifier outcomes alongside any explanation, and
   // keep a trailing stream warning once (Bugbot on #1292).
+  const turnSummaryFiles = parseTurnSummaryFiles(filesJson);
+  const designPlan = withOpeningImageSelection(
+    buildSpec?.designPlan,
+    materializedOpeningImage(turnSummaryFiles, buildSpec?.designPlan?.imagery?.opening),
+  );
+  if (formReplacement && previousFiles) {
+    const drift = customerFormReplacementDrift(formReplacement, previousFiles, turnSummaryFiles);
+    if (drift.length) {
+      warnLog("engine", "Prepared contact form replacement drifted before persistence", { chatId, paths: drift });
+      throw new CustomerFormReplacementScopeError();
+    }
+  }
+  const acceptedRegistrySource = registryBlock
+    ? verifyAcceptedRegistrySource(registryBlock, turnSummaryFiles, buildSpec?.designPlan?.revision,
+      preparedRegistrySection, designPlan?.revision, previousFiles)
+    : null;
+  if (registryBlock && !acceptedRegistrySource) {
+    throw new Error("Det valda registerblocket kunde inte verifieras i resultatfilerna.");
+  }
+  const retainedOnePageRoutes = previousFiles?.length ? [] : findRetainedOnePageRoutes(
+    routePlan, extractAppRoutePathsFromFilePaths(turnSummaryFiles.map(({ path }) => path)),
+  );
+  const focusedOutcome = focusedIllustration && previousFiles
+    ? assessFocusedIllustration(focusedIllustration, previousFiles, turnSummaryFiles) : undefined;
+  const useSavedFilesForReceipt = Boolean(focusedIllustration || rejectedStructural?.length);
+  let savedChanges = contentForVersion;
+  if (useSavedFilesForReceipt) {
+    const previousByPath = new Map(previousFiles?.map(({ path, content }) => [path, content]));
+    const savedFiles = parseStoredCodeFilesJson(filesJson) ?? [];
+    savedChanges = serializeCodeProject(savedFiles.filter(({ path, content }) => previousByPath.get(path) !== content));
+  }
   const { content: contentForMessage, turnSummary } = composePersistedAssistantContent({
     rawContent: accumulatedContent,
-    rebuiltContent: contentForVersion,
-    fallbackSummary: buildTurnSummary({
-      generationMode: buildSpec?.generationMode === "followUp" ? "followUp" : "init",
+    rebuiltContent: savedChanges,
+    useModelProse: !formReplacement && !useSavedFilesForReceipt,
+    ...buildTurnSummaryReceipt({
+      generationMode: buildSpec?.generationMode === "followUp" || focusedIllustration ? "followUp" : "init",
       repairPassIndex,
       userPrompt: originalPrompt ?? null,
-      files: parseTurnSummaryFiles(filesJson),
+      replacedContactFormRoute: formReplacement?.route,
+      files: turnSummaryFiles,
       previousFiles: previousFiles ?? null,
-      routeNames: routePlan?.routes?.map((route) => route.name) ?? null,
-      dossierLabels: selectedDossiers.map((dossier) => dossier.label),
+      plannedRoutes: routePlan?.routes ?? null,
+      dossierLabels: resolveTurnSummaryDossierLabels({
+        isFollowUp: buildSpec?.generationMode === "followUp",
+        selectedDossiers,
+        files: turnSummaryFiles,
+        previousFiles: previousFiles ?? null,
+      }),
       autofixFixCount: autoFixFixCount,
       rejectedShrinks,
       rejectedStructural,
+      unfulfilledStructuralEdits: countUnfulfilledStructuralEdits(previousFiles ?? [], turnSummaryFiles, structuralEdits),
+      focusedIllustration: focusedOutcome,
       previewBlocked: Boolean(previewBlockingReason),
+      // "The review could not run" is not something it found: leave that
+      // marker out, or a provider hiccup reads as a defect in the site.
+      unresolvedFindings: [
+        ...effectiveVerifierBlockingFindings.filter((finding) => finding.id !== VERIFIER_LLM_UNAVAILABLE_FINDING_ID),
+        ...retainedOnePageRoutes.map((path) => ({
+          id: "one-page-route-retained",
+          detail: describeRetainedOnePageRoute(path),
+        })),
+      ],
     }),
   });
   const { message: assistantMsg, version: initialVersion } = targetVersionId
@@ -576,9 +724,23 @@ export async function finalizeAndSaveVersion(
         },
       )
     : await chatRepo.addAssistantMessageAndCreateDraftVersion(chatId, contentForMessage, filesJson, {
-        lifecycleStage: buildSpec?.previewPolicy === "fidelity3" ? "integrations" : "design",
+        lifecycleStage: buildSpec?.stage === "integrations" ? "integrations" : "design",
         parentVersionId: lifecycleParentVersionId ?? null,
+        ...(previousVersionId ? { sourceVersionId: previousVersionId } : {}),
+        ...(params.previousFilesRevision ? { sourceFilesRevision: params.previousFilesRevision } : {}),
+        ...(formReplacement && decidedFormEdit && { contactFormEdit: formReplacement.edit }),
+        ...(orchestrationStreamMeta?.instructionDossierIds || orchestrationStreamMeta?.removedCapabilities
+          ? {
+              instructionDossierSelection: {
+                selectedIds: orchestrationStreamMeta.instructionDossierIds,
+                removedCapabilities: orchestrationStreamMeta.removedCapabilities,
+              },
+            }
+          : {}),
         thinking: thinkingForPersist,
+        confirmedHeroOrder: generationInput?.confirmedHeroOrder,
+        ...(acceptedRegistrySource && { acceptedRegistrySource }),
+        ...(designPlan && { designPlan }),
         // Null when empty — the column means "no dossier declared env keys".
         selectedDossierEnvKeys: selectedDossierEnvKeys.length > 0 ? selectedDossierEnvKeys : null,
         // Only normal NEW typed finalize. Quick-edit uses its separate writer
@@ -699,6 +861,7 @@ export async function finalizeAndSaveVersion(
   } = await buildAndPersistPreflightLogs({
     chatId,
     versionId: version.id,
+    filesRevision: version.files_revision,
     preflightIssues,
     preflightFileCount,
     previewBlockingReason,
@@ -826,6 +989,7 @@ export async function finalizeAndSaveVersion(
   telemetryRecordId = await persistTelemetryRecord({
     chatId,
     versionId: version.id,
+    ...(buildSpec?.initBuildChoices?.heroChoice && { assessedFilesJson: filesJson }),
     resolvedScaffold,
     scaffoldSelection,
     model,
@@ -856,6 +1020,8 @@ export async function finalizeAndSaveVersion(
     autoFixRisk,
     autoFixFixers: allAutoFixFixers,
     buttonContrastFindings: preflightResult.buttonContrastFindings ?? [],
+    rejectedShrinks,
+    rejectedStructural,
     verifierBlocked,
     verifierBlockingFindings: effectiveVerifierBlockingFindings,
     preflightIssueCount: preflightIssues.length,
@@ -864,6 +1030,9 @@ export async function finalizeAndSaveVersion(
     buildSpec,
     resolvedTier,
     orchestrationStreamMeta,
+    ...(!targetVersionId && previousVersionId && params.previousFilesRevision
+      ? { customerRenderSource: { versionId: previousVersionId, filesRevision: params.previousFilesRevision } }
+      : {}),
     // Fas 0 telemetri-hygien: persistera vilka dossiers som faktiskt valdes
     // för denna generation så control-stats/backoffice kan korrelera
     // fel/pass mot dossier-användning. Tom lista skrivs inte (se persist).
@@ -973,7 +1142,7 @@ export async function finalizeAndSaveVersion(
     ...buildWarmPassTelemetry({
       tsc: syntaxResult.tsc,
       scaffoldId: resolvedScaffold?.id ?? null,
-      isFidelity3: buildSpec?.previewPolicy === "fidelity3",
+      isFidelity3: buildSpec?.stage === "integrations",
     }),
     ...(requestedCapabilities.length > 0 ? { requestedCapabilities } : {}),
     // Våg 2: the selected dossiers' declared env keys, so the F2 preview

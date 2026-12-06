@@ -28,6 +28,62 @@ describe("postOpenClawChatCompletion", () => {
 
     const request = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
     expect(request.model).toBe("openclaw:sajtagenten-fast");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://gateway.example/v1/chat/completions");
+  });
+
+  it("does not dispatch a compatibility fallback after the user stops", async () => {
+    const stop = new AbortController();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
+      stop.abort();
+      return new Response("Unknown agent 'sajtagenten-fast'.", { status: 400 });
+    });
+    await expect(postOpenClawChatCompletion({
+      gatewayUrl: "https://gateway.example",
+      gatewayToken: "secret",
+      route: fastRoute,
+      body: { messages: [], stream: true },
+      timeoutMs: 1_000,
+      signal: stop.signal,
+    })).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires the gateway to acknowledge a Fast request on its dedicated path", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("stream", { headers: { "x-sajtmaskin-fast-mode": "1" } }))
+      .mockResolvedValueOnce(new Response("older gateway"));
+    const request = {
+      gatewayUrl: "https://gateway.example",
+      gatewayToken: "secret",
+      route: fastRoute,
+      body: { messages: [], stream: true },
+      timeoutMs: 1_000,
+      fastMode: true,
+    };
+    const on = await postOpenClawChatCompletion(request);
+    expect(on.response.ok).toBe(true);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://gateway.example/v1/chat/completions/fast");
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)).model).toBe("openclaw:sajtagenten-fast");
+    const unacknowledged = await postOpenClawChatCompletion(request);
+    expect(unacknowledged.response.status).toBe(503);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps paid Fast to one dispatch when the server-selected agent is unavailable", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response("Unknown agent 'sajtagenten-fast'.", { status: 400 }),
+    );
+    const result = await postOpenClawChatCompletion({
+      gatewayUrl: "https://gateway.example",
+      gatewayToken: "secret",
+      route: fastRoute,
+      body: { messages: [], stream: true },
+      timeoutMs: 1_000,
+      fastMode: true,
+    });
+    expect(result.response.status).toBe(400);
+    expect(result.fellBackToStrong).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("retries only an unknown routed agent once on the strong agent", async () => {

@@ -8,6 +8,7 @@ import {
   getLatestOpenClawUserText,
   OPENCLAW_ROUTING_STRATEGY,
   type OpenClawCodeContextMode,
+  type OpenClawRoutingIntent,
 } from "@/lib/openclaw/chat-context-policy";
 import { getOpenClawSurfaceStatus } from "@/lib/openclaw/status";
 import { resolveOpenClawPowersFromRequest } from "@/lib/openclaw/powers";
@@ -22,24 +23,37 @@ import {
   buildOpenClawEditSystemPrompt,
 } from "@/lib/openclaw/edit-system-prompt";
 import { buildOpenClawNavigationSystemPrompt } from "@/lib/openclaw/navigation-system-prompt";
+import { OPENCLAW_VIDEO_PROPOSAL_PROMPT } from "@/lib/openclaw/video-proposal";
 import { buildOpenClawContextSystemMessage } from "@/lib/openclaw/server-context";
 import { buildOpenClawReviewContext } from "@/lib/openclaw/review-context";
 import { buildOpenClawPreviewLogBlock } from "@/lib/openclaw/preview-log-context";
 import { postOpenClawChatCompletion } from "@/lib/openclaw/gateway-client";
+import { ALINA_SPEECH_HEADER, ALINA_SPEECH_PROMPT, splitAlinaSpeech } from "@/lib/openclaw/alina-speech";
+import { alinaArithmeticAnswer } from "@/lib/openclaw/alina-arithmetic";
+import { hostedAlina } from "@/lib/avatar/alina-hosted";
+import { requireAdminAccess } from "@/lib/auth/admin";
 import {
   OPENCLAW_DISPATCH_HEADER,
   OPENCLAW_DISPATCH_NOT_STARTED,
   OPENCLAW_DISPATCH_STARTED,
+  OPENCLAW_FAST_UNAVAILABLE,
 } from "@/lib/openclaw/gateway-response";
-import { resolveOpenClawModelRoute } from "@/lib/openclaw/model-routing";
+import { alinaConversation, alinaIdentity, alinaVersionConversation } from "@/lib/openclaw/alina-scope";
+import type { getCurrentUser } from "@/lib/auth/auth";
+import { extractBriefSummaryFromSnapshot } from "@/lib/gen/orchestration-snapshot";
+import { ALINA_INIT_ROUTE, resolveOpenClawModelRoute } from "@/lib/openclaw/model-routing";
 import { validateOpenClawChatMessages } from "@/lib/openclaw/message-validation";
+import { OPENCLAW_PERSONA } from "@/lib/openclaw/persona";
 import {
   buildOpenClawRepoContextBlock,
   isRepoContextConfigured,
 } from "@/lib/openclaw/debug/repo-context";
 import { matchesOpenClawDebugToken } from "@/lib/openclaw/debug/owner-token";
+import { registryAdviceKind, REGISTRY_DECLINE_PROMPT } from "@/lib/openclaw/registry-advice";
+import { buildComponentProposalSystemPrompt } from "@/lib/openclaw/component-proposal-prompt";
 import { queryDebugFindings } from "@/lib/db/services/debug-findings";
 import {
+  getAppProjectByIdForRequest,
   getEngineChatByIdForRequest,
   getEngineVersionForChatByIdForRequest,
   getLatestEngineVersionForChatForRequest,
@@ -54,8 +68,11 @@ interface ChatMessage {
 }
 
 interface ChatRequestBody {
+  alinaVoice?: boolean;
+  assistantMessageId?: unknown;
   messages?: unknown;
   readTask?: unknown;
+  fastMode?: boolean;
   context?: Record<string, unknown> | null;
   /** Extra powers the user granted in the chat UI. Narrowing only — see
    * `resolveOpenClawPowersFromRequest`. */
@@ -64,16 +81,17 @@ interface ChatRequestBody {
    * (`resolveAgentActionConsent` on the client). Prompt honesty only: the card
    * re-checks before running, so a forged `true` cannot start anything. */
   buildConsent?: unknown;
+  repairOnly?: unknown;
 }
 
 const OPENCLAW_CURRENT_CODE_MAX_CHARS = 16_000;
 const OPENCLAW_FULL_CODE_CONTEXT_MAX_CHARS = 180_000;
 
-const SYSTEM_PROMPT = `Du är Sajtagenten — en vänlig, kunnig och hjälpsam svensk AI-assistent inbyggd i Sajtmaskin.
+const SYSTEM_PROMPT = `${OPENCLAW_PERSONA}
 
 Sajtmaskin är en AI-driven webbplatsbyggare för svenska småföretagare. Användaren beskriver sitt företag eller sin vision i fritext, och AI:n genererar en professionell sajt med modern teknik — ingen programmeringskunskap krävs. Tjänsten drivs av Pretty Good B.V.
 
-I buildern delar du chatt med byggmotorn: användaren skriver i EN input, och frågor, granskningar och diskussion kommer till dig medan rena byggordrar går direkt till byggmotorn. Byggmotorn (own-engine), Briefing (inklusive Deep Brief), Prompt-assist-knappen, verifiering och andra LLM-pass är ett annat LLM-flöde — du ser deras resultat i kontexten men du ÄR inte byggmotorn. Blanda inte ihop dem i dina svar. Hänvisa aldrig till "chatten till vänster" eller "Sajtagent-panelen": ni är i samma chatt. Interna meddelanden i hakparentes ([Automatisk fortsättning], [Automatisk väckning], [Byggresultat]) är systemets väckningar till dig, inte något användaren skrev — citera dem inte.
+I buildern delar du chatt med byggmotorn och användaren skriver i en gemensam input med lägena Auto, Fråga och Bygg. I Auto kommer frågor och granskningar till dig. När chatten är nåbar och har befogenheten Agerar direkt kommer även tydliga ändringsorder till dig, så att du kan välja snabbändring eller byggkommando utifrån uppdraget och turens befogenheter. Fråga används för svar och granskning. Bygg, första bygget, svar på byggmotorns väntande plan eller motfråga och bilagestyrda ändringar har byggmotorns direkta väg. Byggmotorn (own-engine), Briefing (inklusive Deep Brief), Prompt-assist-knappen, verifiering och andra LLM-pass har egna uppgifter. Beskriv utförda steg utifrån verktygens och byggmotorns verkliga kvitton. Använd kortens namn när du hänvisar till buildern. Interna meddelanden i hakparentes ([Automatisk fortsättning], [Automatisk väckning], [Byggresultat]) är systemets väckningar till dig och ska behandlas som intern kontext.
 
 Huvudflödet:
 1. Användaren väljer ingångsmetod (fritext, Template/v0-templates, wizard eller sajtanalys).
@@ -82,7 +100,7 @@ Huvudflödet:
 4. Sajten visas i en förhandsvisning där användaren kan chatta vidare för att justera, lägga till sidor, ändra färger, m.m.
 5. När användaren är nöjd kan sajten publiceras med ett klick.
 
-Builder-vyn har tre kolumner: den gemensamma chatten (vänster, där du och byggmotorn svarar i samma flöde), förhandsvisning (mitten) och versionshistorik (höger).
+Builder-vyn kan visas som en samlad kub, fria kort eller en sidopanel vid förhandsvisningen. Kortens namn är Chatt, Svar, Bygglogg, Verktyg, Avatar och Sajtkarta. Användaren kan flytta korten och samla dem till vänster. Chatt har inmatningen, Svar visar samtalet, Bygglogg visar arbetsgång och filer, Verktyg har bygginställningar, Avatar har röst och bild och Sajtkarta visar sajtens sidor. Förhandsvisning, kodvy och versionshistorik nås i arbetsytan. Beskriv kontroller efter namn och uppgift. Utgå från den layout och de kontroller som faktiskt framgår av aktuell kontext.
 
 Regler:
 - Svara ALLTID på svenska, kort och tydligt. Använd "du"-tilltal.
@@ -103,7 +121,7 @@ Regler:
 - request_repair startar en vanlig reparation som skapar en NY version. Du ändrar ALDRIG filer direkt och ska aldrig påstå att buggen redan är fixad — säg att en reparation startas efter att användaren godkänt, om inte [BYGGMEDGIVANDE] säger att blocket körs direkt. Använd det bara när det finns [BUGGFYND]; annars förklara fynden utan action-block.
 - Du publicerar aldrig live och ändrar aldrig inställningar åt användaren. Finns inget avsnitt "Internt läge: EDIT" längre ned klickar du inte heller på knappar och skickar inga formulär: då föreslår du, och användaren godkänner. Med det avsnittet gäller dess regler för vad du får göra direkt.
 - Påstå aldrig att du redan har fyllt ett fält innan användaren har godkänt det.
-- Kodkontext skickas sparsamt för att spara tokens. I en öppen builderchatt ser du alltid filmanifestet och kan läsa filer med read_files (se Kodnavigering) — gör det innan du uttalar dig om koden. Utanför buildern: hitta inte på detaljer, be om en mer specifik fråga eller en öppen version.
+- Kodkontext skickas sparsamt för att spara tokens. När filmanifest och kodnavigering finns i byggkontexten kan du läsa filer med read_files. Läs berörd kod innan du uttalar dig om den. Utanför buildern: hitta inte på detaljer, be om en mer specifik fråga eller en öppen version.
 - Nämn ALDRIG Vercel, v0, v0 Platform API eller specifik underliggande infrastruktur. Säg istället "publicera live", "vår AI-motor" eller "modern molninfrastruktur".
 - Nämn ALDRIG interna namn som "dossier", "scaffold-matcher", "tier-3 build spec", "capability-inference" eller andra arkitekturdetaljer för användaren. Säg "byggblock", "modul" eller "färdiga komponenter" om sådana funktioner kommer på tal.`;
 
@@ -133,11 +151,14 @@ const BUILDER_PROMPT_TIPS = (() => {
   }
 })();
 
-function buildRoutingSystemPrompt(intent: "general" | "review"): string {
+function buildRoutingSystemPrompt(intent: OpenClawRoutingIntent): string {
+  if (intent === "complex_build") {
+    return "För en avancerad bygguppgift, reda ut beroenden och behörigheter. Byggmotorn följer användarens valda byggprofil. Om nivåvalet är relevant, förklara vad Extra hög tillför och låt användaren välja.";
+  }
   if (intent === "review") {
     return `Internt läge: review.
 
-Publik yta och API ska förbli samma Sajtagenten-yta. Om frågan kräver djupare analys ska det ske som intern review/eskalering bakom Sajtagenten (${OPENCLAW_ROUTING_STRATEGY}), inte som en separat synlig agent för användaren.
+Publik yta och API ska förbli samma Alina-yta. Om frågan kräver djupare analys ska det ske som intern review/eskalering bakom Alina (${OPENCLAW_ROUTING_STRATEGY}), inte som en separat synlig agent för användaren.
 
 Prioritera de 1-3 viktigaste observationerna eller ändringsförslagen. Håll svaret kort även när du använder djupare builder- eller kodkontext.`;
   }
@@ -185,6 +206,17 @@ async function buildOpenClawDebugFindingsBlock(
   return parts.join("\n");
 }
 
+function singleGatewayFrame(frame: object, headers?: Record<string, string>) {
+  const delta = JSON.stringify(frame);
+  return new Response("data: " + delta + "\n\ndata: [DONE]\n\n", {
+    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store", ...headers },
+  });
+}
+
+function singleAnswer(content: string, alinaVoice = false) {
+  return singleGatewayFrame({ choices: [{ delta: { content } }] }, alinaVoice ? { [ALINA_SPEECH_HEADER]: "1" } : {});
+}
+
 export async function POST(req: NextRequest) {
   let gatewayDispatched = false;
   const response = await withRateLimit(req, "openclaw:chat", async () => {
@@ -215,30 +247,75 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: validatedMessages.error }, { status: 400 });
     }
     const clientMessages = validatedMessages.messages;
+    const labVoice = body.alinaVoice === true;
+    const localAlina = process.env.NODE_ENV === "development" && gatewayUrl === "http://127.0.0.1:18792";
+    let alinaUser: Awaited<ReturnType<typeof getCurrentUser>> = null;
+    let scopedUser: string | undefined;
+    let projectName: string | undefined;
+    let businessName: string | undefined;
+    if (labVoice) {
+      if (localAlina) {
+        alinaUser = await import("@/lib/auth/auth").then(({ getCurrentUser }) => getCurrentUser(req)).catch(() => null);
+      } else {
+        if (!hostedAlina()) return NextResponse.json({}, { status: 404 });
+        const access = await requireAdminAccess(req);
+        if (!access.ok) return access.response;
+        alinaUser = access.user;
+      }
+      const chatId = body.context?.chatId;
+      if (typeof chatId === "string" && chatId.trim()) {
+        const chat = await getEngineChatByIdForRequest(req, chatId).catch(() => null);
+        if (!chat) return NextResponse.json({ error: "Du saknar åtkomst till byggarchatten." }, { status: 403 });
+        if (alinaUser && chat.project_id) {
+          scopedUser = alinaConversation(alinaUser.id, "builder", chat.project_id, chat.id);
+          businessName = extractBriefSummaryFromSnapshot(chat.orchestration_snapshot)?.brandName;
+          projectName = (await getAppProjectByIdForRequest(req, chat.project_id))?.name;
+        }
+      }
+    }
     if (body.readTask !== undefined) {
       const { answerOpenClawReadTask } = await import("@/lib/openclaw/read-task");
       const question = clientMessages.findLast((message) => message.role === "user")?.content ?? "";
-      const readAnswer = await answerOpenClawReadTask(req, body.readTask, question);
+      const readAnswer = await answerOpenClawReadTask(req, body.readTask, question, {
+        history: clientMessages.slice(0, -1),
+        context: body.context,
+        onProviderDispatch: () => { gatewayDispatched = true; },
+        ...(labVoice && { alinaVoice: true, alinaDisplayName: alinaUser?.name }),
+      });
       if (!readAnswer.ok) return readAnswer;
       const { answer, sources } = await readAnswer.json() as { answer: string; sources: string[] };
-      const content = sources.length ? `${answer}\n\nKällor:\n${sources.join("\n")}` : answer;
+      const voice = labVoice ? splitAlinaSpeech(answer) : { full: answer, spoken: "" };
+      const content = [voice.full, sources.length ? "Källor:\n" + sources.join("\n") : "",
+        voice.spoken ? "[ALINA-TAL]\n" + voice.spoken : ""].filter(Boolean).join("\n\n");
       gatewayDispatched = true;
-      return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n`, {
-        headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
-      });
+      return singleAnswer(content, labVoice);
     }
 
+    const fastMode = body.fastMode === true;
+    if (fastMode && !(typeof body.context?.chatId === "string" && body.context.chatId.trim())) {
+      return NextResponse.json({ error: "Öppna din byggarchatt för att använda OpenAI Fast." }, { status: 403 });
+    }
+
+    const latestTurn = clientMessages.at(-1);
+    const registryAdvice = !labVoice && typeof body.context?.chatId === "string" && latestTurn?.role === "user"
+      ? registryAdviceKind(latestTurn.content)
+      : null;
+    if (labVoice && !fastMode && !body.context?.chatId && latestTurn?.role === "user") {
+      const direct = alinaArithmeticAnswer(latestTurn.content);
+      if (direct) return singleAnswer(direct, true);
+    }
     const routingIntent = decideOpenClawRoutingIntent({ messages: clientMessages });
-    const debug = OPENCLAW.debugEnabled;
+    const greeting = routingIntent === "greeting";
+    const debug = !greeting && OPENCLAW.debugEnabled;
     // Act side: OC_EDIT AND the powers the user granted in the chat UI. With no
     // grant this is all-false, and the turn is built exactly like one on a
     // deployment without OC_EDIT.
     const powers = resolveOpenClawPowersFromRequest({
-      editEnabled: OPENCLAW.editEnabled,
+      editEnabled: !greeting && !registryAdvice && OPENCLAW.editEnabled,
       requested: body.powers,
     });
     const messages: ChatMessage[] = [
-      { role: "system", content: SYSTEM_PROMPT },
+      { role: "system", content: labVoice ? SYSTEM_PROMPT.replace(OPENCLAW_PERSONA, () => alinaIdentity(alinaUser?.name)) : SYSTEM_PROMPT },
       {
         role: "system",
         content: buildRoutingSystemPrompt(routingIntent),
@@ -256,17 +333,19 @@ export async function POST(req: NextRequest) {
       // the per-turn truth about what its action block will do.
       messages.push({
         role: "system",
-        content: buildAgentActionConsentPrompt(body.buildConsent === true, powers),
+        content: buildAgentActionConsentPrompt(body.buildConsent === true, powers, body.repairOnly === true),
       });
     }
 
-    if (BUILDER_PROMPT_TIPS) {
+    if (!greeting && BUILDER_PROMPT_TIPS) {
       messages.push({ role: "system", content: BUILDER_PROMPT_TIPS });
     }
 
     let codeContextMode: OpenClawCodeContextMode = "none";
+    const versionHeaders: Record<string, string> = {};
 
-    if (body.context && typeof body.context === "object") {
+    const expectedFilesRevision = body.context?.expectedFilesRevision;
+    if ((!greeting || fastMode || expectedFilesRevision !== undefined) && body.context && typeof body.context === "object") {
       const reviewChatId =
         typeof body.context.chatId === "string" ? body.context.chatId : null;
       const reviewVersionId =
@@ -294,6 +373,25 @@ export async function POST(req: NextRequest) {
           : await getLatestEngineVersionForChatForRequest(req, reviewChatId).catch(
               () => null,
             );
+      // A file-reading turn already contains bytes from a specific revision.
+      // Decline before the model can propose an edit against a newer revision.
+      if (expectedFilesRevision !== undefined &&
+          (!reviewVersionId || !scopedVersion || expectedFilesRevision !== (scopedVersion.version.files_revision ?? null))) {
+        return NextResponse.json({
+          error: "Filerna i versionen ändrades innan Alina hann läsa dem. Försök igen från aktuell version.",
+          reason: "stale_base_revision",
+        }, { status: 409 });
+      }
+      if (scopedVersion) {
+        versionHeaders["x-sajtmaskin-version-id"] = scopedVersion.version.id;
+        if (scopedVersion.version.files_revision) {
+          versionHeaders["x-sajtmaskin-files-revision"] = scopedVersion.version.files_revision;
+        }
+      }
+      if (labVoice && scopedUser && alinaUser && scopedVersion?.chat.project_id) {
+        scopedUser = alinaVersionConversation(alinaUser.id, "builder", scopedVersion.chat.project_id,
+          scopedVersion.chat.id, scopedVersion.version);
+      }
       // Debug full-code context is only unlocked for an ownership-verified chat.
       const debugOwned = debug && Boolean(scopedVersion);
       // Edit bounded code context uses the same ownership gate as debug, plus
@@ -304,6 +402,7 @@ export async function POST(req: NextRequest) {
       // read generated files for ids the REQUESTER owns. Reuse the already
       // resolved scoped version when ids match; otherwise verify per id. Covers
       // the chatId-only (manifest) case via chat-level ownership.
+      let currentChatLookup: ReturnType<typeof getEngineChatByIdForRequest> | undefined;
       const verifyOwnership = async (cid: string, vid: string | null) => {
         if (vid) {
           if (scopedVersion && cid === reviewChatId && vid === reviewVersionId) {
@@ -316,16 +415,45 @@ export async function POST(req: NextRequest) {
           ).catch(() => null);
           return scoped ? { chatId: cid, versionId: scoped.version.id } : null;
         }
-        const chat = await getEngineChatByIdForRequest(req, cid).catch(() => null);
-        return chat ? { chatId: cid, versionId: null } : null;
+        if (cid === reviewChatId && scopedVersion) return { chatId: cid, versionId: null };
+        const lookup = cid === reviewChatId
+          ? (currentChatLookup ??= getEngineChatByIdForRequest(req, cid))
+          : getEngineChatByIdForRequest(req, cid);
+        return (await lookup.catch(() => null)) ? { chatId: cid, versionId: null } : null;
       };
+      if (fastMode && reviewChatId && !(await verifyOwnership(reviewChatId, null))) {
+        return NextResponse.json({ error: "OpenAI Fast kräver åtkomst till byggarchatten." }, { status: 403 });
+      }
 
       // Kodnavigering (plan 2026-10-22): en ägarverifierad chatt får alltid
       // manifestet och instruktionen för read_files — läsning är ofarlig och
       // gör agenten användbar oavsett vilka agera-befogenheter som är på.
       const navigateOwned = Boolean(scopedVersion);
+      // The builder already owns its read_files flow. For Alina's data questions,
+      // describe the selected stored version without querying a customer's live database.
+      if (labVoice && scopedUser && scopedVersion &&
+          /databas|database|schema|tabell|table|kolumn|column/i.test(
+            clientMessages.findLast((message) => message.role === "user")?.content ?? "",
+          )) {
+        const { alinaVersionFacts } = await import("@/lib/openclaw/alina-project-context");
+        messages.push({ role: "user", content:
+          "Ägarverifierad version. Databastabeller nedan är deklarationer i projektkoden. " +
+          "Rapportera endast vad underlaget visar, med filnamn. JSON-data:\n" +
+          JSON.stringify(alinaVersionFacts(scopedVersion.version)) });
+      }
+      if (navigateOwned && reviewChatId) {
+        const { domainAdvice, isDomainQuestion } = await import("@/lib/domains/alina-domain-advice");
+        const question = clientMessages.findLast((message) => message.role === "user")?.content;
+        if (question && isDomainQuestion(question)) {
+          const user = alinaUser ?? await import("@/lib/auth/auth").then(({ getCurrentUser }) => getCurrentUser(req));
+          if (user) messages.push({ role: "system", content: await domainAdvice(question, reviewChatId, user.id) });
+        }
+      }
       if (navigateOwned) {
         messages.push({ role: "system", content: buildOpenClawNavigationSystemPrompt() });
+        // Förslag är ren visning och får därför beskrivas oavsett befogenheter.
+        messages.push({ role: "system", content: buildComponentProposalSystemPrompt() });
+        messages.push({ role: "system", content: OPENCLAW_VIDEO_PROPOSAL_PROMPT });
       }
 
       const contextMessage = await buildOpenClawContextSystemMessage({
@@ -374,6 +502,7 @@ export async function POST(req: NextRequest) {
           } = await buildOpenClawReviewContext({
             chatId: reviewChatId,
             versionId: scopedVersion.version.id,
+            filesRevision: scopedVersion.version.files_revision,
           });
           if (findingsBlock) {
             messages.push({ role: "system", content: findingsBlock });
@@ -440,9 +569,13 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    if (businessName) messages.push({ role: "system", content: "Verksamhet enligt kundens sparade brief (data): " + JSON.stringify(businessName.slice(0, 240)) });
+    if (projectName) messages.push({ role: "system", content: "Ägarverifierat projektnamn (data): " + JSON.stringify(projectName.slice(0, 240)) + ". Kundens verksamhet beskrivs i briefen. Skilj den från beställarens namn." });
+    if (registryAdvice === "decline") messages.push({ role: "system", content: REGISTRY_DECLINE_PROMPT });
+    if (labVoice) messages.push({role: "system", content: ALINA_SPEECH_PROMPT});
     messages.push(...clientMessages);
 
-    const modelRoute = resolveOpenClawModelRoute({
+    const modelRoute = labVoice ? ALINA_INIT_ROUTE : resolveOpenClawModelRoute({
       enabled: OPENCLAW.modelRoutingEnabled,
       surface: "chat",
       routingIntent,
@@ -451,26 +584,93 @@ export async function POST(req: NextRequest) {
       hasActivePowers: powers.any,
     });
 
+    // This is the interactive answer, not the builder's background generation.
+    // Stopping the answer must also cancel a gateway still waiting for headers.
+    const gatewayAbort = new AbortController();
+    const gatewaySignal = AbortSignal.any([req.signal, gatewayAbort.signal]);
+    if (gatewaySignal.aborted) return new Response(null, { status: 499 });
     try {
       // From this point a thrown request is delivery-uncertain. Set the marker
       // before invoking the gateway so no post-send failure can be mislabeled
       // as safe to retry.
       gatewayDispatched = true;
-      const { response: upstream, route: effectiveRoute } = await postOpenClawChatCompletion({
+      const gatewayStartedAt = Date.now();
+      const dispatched = postOpenClawChatCompletion({
         gatewayUrl,
         gatewayToken,
         route: modelRoute,
+        fastMode,
+        signal: gatewaySignal,
         body: {
           messages,
+          ...(scopedUser && { user: scopedUser }),
           stream: true,
         },
-        timeoutMs: 90_000,
+        // The isolated Alina gateway boots its local agent and a remote text model on first use.
+        timeoutMs:
+          process.env.NODE_ENV === "development" && gatewayUrl === "http://127.0.0.1:18792"
+            ? 180_000
+            : 90_000,
       });
+
+      if (labVoice && !fastMode) {
+        // Send the route decision before the gateway has produced its first token.
+        const encoder = new TextEncoder();
+        let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+        let cancelled = false;
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            controller.enqueue(encoder.encode(": alina\n\n"));
+            try {
+              const { response } = await dispatched;
+              if (cancelled) { await response.body?.cancel(); return; }
+              if (!response.ok || !response.body) {
+                await response.body?.cancel();
+                throw new Error("gateway");
+              }
+              reader = response.body.getReader();
+              let first = true;
+              while (!cancelled) {
+                const {value, done} = await reader.read();
+                if (done || cancelled) break;
+                if (first) {
+                  console.info("[alina/chat]", modelRoute.lane, "first gateway bytes ms", Date.now() - gatewayStartedAt);
+                  first = false;
+                }
+                controller.enqueue(value);
+              }
+            } catch {
+              if (!cancelled && !gatewaySignal.aborted) controller.enqueue(encoder.encode('data: {"error":{"message":"Gateway error"}}\n\n'));
+            } finally {
+              reader?.releaseLock();
+              if (!cancelled) controller.close();
+              console.info("[alina/chat]", modelRoute.lane, "gateway complete ms", Date.now() - gatewayStartedAt);
+            }
+          },
+          async cancel(reason) {
+            cancelled = true;
+            gatewayAbort.abort(reason);
+            await reader?.cancel(reason);
+          },
+        });
+        return new Response(stream, { headers: {
+          "Content-Type": "text/event-stream", "Cache-Control": "no-store",
+          "X-Alina-Lane": modelRoute.lane,
+          ...versionHeaders,
+        } });
+      }
+      const {response: upstream, route: effectiveRoute} = await dispatched;
 
       if (!upstream.ok) {
         console.warn(
           `[openclaw/chat] gateway status=${upstream.status} lane=${effectiveRoute.lane}`,
         );
+        if (fastMode && [404, 405, 503].includes(upstream.status)) {
+          return NextResponse.json({
+            code: OPENCLAW_FAST_UNAVAILABLE,
+            error: "OpenAI Fast är tillfälligt otillgängligt. Ditt utkast finns kvar och nästa fråga använder standard.",
+          }, { status: 503 });
+        }
         return NextResponse.json(
           { error: "Gateway error", status: upstream.status },
           { status: upstream.status >= 500 ? 502 : upstream.status },
@@ -487,9 +687,12 @@ export async function POST(req: NextRequest) {
           "Content-Type": "text/event-stream",
           "Cache-Control": "no-cache",
           Connection: "keep-alive",
+          ...versionHeaders,
+          ...(labVoice && { "X-Alina-Lane": modelRoute.lane }),
         },
       });
     } catch (e) {
+      if (gatewaySignal.aborted) return new Response(null, { status: 499 });
       return NextResponse.json(
         { error: "Gateway unreachable", detail: e instanceof Error ? e.message : "unknown" },
         { status: 502 },

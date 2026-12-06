@@ -25,16 +25,15 @@ import {
   findDuplicateDefaults,
   findMissingInstructionsHeadings,
   findMissingInstructionsHeadingsPartitioned,
-  findMissingMockFallbacks,
+  findMissingDemoDescriptions,
   findUnresolvableHardCapabilityDefaults,
   findModuleLevelSdkConstructions,
-  MOCKLESS_CAPABILITY_EXCEPTIONS,
   RECOMMENDED_INSTRUCTIONS_HEADINGS,
   REQUIRED_INSTRUCTIONS_HEADINGS,
   validateDossierImportClosure,
   validateDossierManifest,
 } from "./validate-manifest";
-import type { DossierMockFallbackEntry } from "./validate-manifest";
+import type { DossierDemoFallbackEntry } from "./validate-manifest";
 
 const VALID_MANIFEST = {
   $schema: "../../../../docs/schemas/strict/dossier.schema.json",
@@ -431,33 +430,31 @@ describe("validateDossierManifest — canonical file paths", () => {
   });
 });
 
-describe("validateDossierManifest — mock field (Våg 2)", () => {
-  it("accepts a manifest with a valid mock mode", () => {
-    for (const mock of ["canned", "seed", "success", "none"] as const) {
-      const result = validateDossierManifest(
-        { ...VALID_HARD_MANIFEST, mock },
-        { expectedId: "example-dossier", class: "hard" },
-      );
-      expect(result.valid).toBe(true);
-    }
-  });
-
-  it("accepts a manifest that omits mock (defaults to none-behavior)", () => {
-    const result = validateDossierManifest(VALID_MANIFEST, {
-      expectedId: "example-dossier",
-      class: "soft",
-    });
+describe("validateDossierManifest — demoDescription", () => {
+  it("accepts a manifest with a Swedish demoDescription", () => {
+    const result = validateDossierManifest(
+      { ...VALID_HARD_MANIFEST, demoDescription: "Formuläret tackar med en ärlig demonotis utan nyckel." },
+      { expectedId: "example-dossier", class: "hard" },
+    );
     expect(result.valid).toBe(true);
   });
 
-  it("rejects an unknown mock mode", () => {
+  it("rejects the retired mock enum", () => {
     const result = validateDossierManifest(
-      { ...VALID_HARD_MANIFEST, mock: "sqlite" },
+      { ...VALID_HARD_MANIFEST, mock: "canned" },
+      { expectedId: "example-dossier", class: "hard" },
+    );
+    expect(result.valid).toBe(false);
+  });
+
+  it("rejects a too-short demoDescription", () => {
+    const result = validateDossierManifest(
+      { ...VALID_HARD_MANIFEST, demoDescription: "Demo." },
       { expectedId: "example-dossier", class: "hard" },
     );
     expect(result.valid).toBe(false);
     if (!result.valid) {
-      expect(result.errors.some((e) => e.includes("mock"))).toBe(true);
+      expect(result.errors.some((e) => e.includes("demoDescription"))).toBe(true);
     }
   });
 });
@@ -599,93 +596,54 @@ describe("findDuplicateDefaults", () => {
   });
 });
 
-describe("findMissingMockFallbacks (fallback-invariant, etapp 4)", () => {
+describe("findMissingDemoDescriptions (key-less fallback invariant)", () => {
+  const DESC = "Formuläret tackar med en ärlig demonotis utan nyckel.";
   const hard = (
     id: string,
     capability: string,
     defaultForCapability: boolean,
-    mock?: DossierMockFallbackEntry["mock"],
-  ): DossierMockFallbackEntry => ({
+    demoDescription?: string,
+    envVarCount = 1,
+  ): DossierDemoFallbackEntry => ({
     id,
     capability,
     class: "hard",
     defaultForCapability,
-    mock,
+    envVarCount,
+    ...(demoDescription !== undefined ? { demoDescription } : {}),
   });
 
-  it("exposes the default-resolution check without also enforcing mock modes", () => {
-    const entries = [
-      hard("db-a", "database", false, "none"),
-      hard("db-b", "database", false, "none"),
-    ];
-
-    const errors = findUnresolvableHardCapabilityDefaults(entries);
-
+  it("exposes the default-resolution check without also enforcing descriptions", () => {
+    const errors = findUnresolvableHardCapabilityDefaults([
+      hard("db-a", "database", false),
+      hard("db-b", "database", false),
+    ]);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("no resolvable default demo");
     expect(errors[0]).toContain("db-a, db-b");
   });
 
-  it("flags a non-exempt hard capability whose default dossier has mock=none", () => {
-    const errors = findMissingMockFallbacks([hard("acme-cms", "cms", true, "none")]);
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toContain("cms");
-    expect(errors[0]).toContain("acme-cms");
-  });
-
-  it("treats an omitted mock as none (still fails for a non-exempt capability)", () => {
-    const errors = findMissingMockFallbacks([hard("acme-cms", "cms", true)]);
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toContain("cms");
-  });
-
-  it("accepts a default dossier with a real mock mode (canned/seed/success/visual)", () => {
-    for (const mock of ["canned", "seed", "success", "visual"] as const) {
-      expect(findMissingMockFallbacks([hard("acme-db", "database", true, mock)])).toEqual([]);
+  it("flags a hard dossier with keys but no (or blank) demoDescription", () => {
+    for (const description of [undefined, "   "]) {
+      const errors = findMissingDemoDescriptions([hard("acme-cms", "cms", true, description)]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain("acme-cms");
+      expect(errors[0]).toContain("demoDescription");
     }
   });
 
-  it("names every accepted mock mode in the error message (canned/seed/success/visual)", () => {
-    const errors = findMissingMockFallbacks([hard("acme-cms", "cms", true, "none")]);
-    expect(errors[0]).toContain("(canned/seed/success/visual)");
+  it("accepts a hard dossier with keys and a description", () => {
+    expect(findMissingDemoDescriptions([hard("acme-db", "database", true, DESC)])).toEqual([]);
   });
 
-  it("exempts ONLY analytics (error-tracking left with its parked dossier 2026-08-06)", () => {
-    // Every other capability must ship a real mock mode — auth/payments/
-    // realtime got mock:"visual" instead of an exception (taxonomy
-    // 2026-07-22), and error-tracking's sole dossier (sentry-error-tracking)
-    // was parked 2026-08-06 so the exception has nothing left to except.
-    expect(Object.keys(MOCKLESS_CAPABILITY_EXCEPTIONS).sort()).toEqual(["analytics"]);
+  it("does not require a description from a keyless hard dossier (vercel-analytics shape)", () => {
+    expect(findMissingDemoDescriptions([hard("vercel-analytics", "analytics", true, undefined, 0)])).toEqual([]);
   });
 
-  it("accepts every exempt capability shipping mock=none", () => {
-    for (const cap of Object.keys(MOCKLESS_CAPABILITY_EXCEPTIONS)) {
-      expect(findMissingMockFallbacks([hard(`${cap}-provider`, cap, true, "none")])).toEqual([]);
-    }
-  });
-
-  it("accepts an exempt capability even when its default later gains a mock", () => {
-    expect(findMissingMockFallbacks([hard("stripe-checkout", "payments", true, "canned")])).toEqual(
-      [],
-    );
-  });
-
-  it("still requires a resolvable default for exempt capabilities (exception only waives mock)", () => {
-    const errors = findMissingMockFallbacks([
-      hard("vercel-analytics", "analytics", false, "none"),
-      hard("plausible-analytics", "analytics", false, "none"),
-    ]);
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toContain("analytics");
-    expect(errors[0]).toContain("none with defaultForCapability");
-  });
-
-  it("checks EVERY hard dossier — a non-default sibling without mock fails (per-dossier, ägarbeslut 2026-07-12)", () => {
-    // Synthetic siblings (auth shape) — ids are fixtures for the invariant,
-    // not live pool entries.
-    const errors = findMissingMockFallbacks([
-      hard("clerk-auth", "auth", true, "visual"),
-      hard("supabase-auth", "auth", false, "none"),
+  it("checks EVERY hard sibling, not only the default", () => {
+    const errors = findMissingDemoDescriptions([
+      hard("clerk-auth", "auth", true, DESC),
+      hard("supabase-auth", "auth", false),
       hard("other-auth", "auth", false),
     ]);
     expect(errors).toHaveLength(2);
@@ -693,60 +651,39 @@ describe("findMissingMockFallbacks (fallback-invariant, etapp 4)", () => {
     expect(errors[1]).toContain("supabase-auth");
   });
 
-  it("passes when every sibling declares a real mock mode", () => {
-    expect(
-      findMissingMockFallbacks([
-        hard("clerk-auth", "auth", true, "visual"),
-        hard("supabase-auth", "auth", false, "visual"),
-      ]),
-    ).toEqual([]);
-  });
-
-  it("exempt capabilities waive the mock check for ALL siblings, not just the default", () => {
-    expect(
-      findMissingMockFallbacks([
-        hard("vercel-analytics", "analytics", true, "none"),
-        hard("plausible-analytics", "analytics", false),
-      ]),
-    ).toEqual([]);
-  });
-
-  it("flags a hard capability with several dossiers but no flagged default", () => {
-    const errors = findMissingMockFallbacks([
-      hard("db-a", "database", false, "seed"),
-      hard("db-b", "database", false, "seed"),
+  it("still requires a resolvable default", () => {
+    const errors = findMissingDemoDescriptions([
+      hard("db-a", "database", false, DESC),
+      hard("db-b", "database", false, DESC),
     ]);
     expect(errors).toHaveLength(1);
-    expect(errors[0]).toContain("database");
     expect(errors[0]).toContain("none with defaultForCapability");
   });
 
   it("resolves the sole dossier as default when none is flagged", () => {
-    expect(findMissingMockFallbacks([hard("db-a", "database", false, "seed")])).toEqual([]);
-    expect(findMissingMockFallbacks([hard("db-a", "database", false, "none")])).toHaveLength(1);
+    expect(findMissingDemoDescriptions([hard("db-a", "database", false, DESC)])).toEqual([]);
+    expect(findMissingDemoDescriptions([hard("db-a", "database", false)])).toHaveLength(1);
   });
 
   it("stays silent on >1 flagged default (owned by findDuplicateDefaults)", () => {
     expect(
-      findMissingMockFallbacks([
-        hard("db-a", "database", true, "none"),
-        hard("db-b", "database", true, "none"),
-      ]),
+      findMissingDemoDescriptions([hard("db-a", "database", true), hard("db-b", "database", true)]),
     ).toEqual([]);
   });
 
   it("ignores soft dossiers entirely", () => {
-    const soft: DossierMockFallbackEntry = {
+    const soft: DossierDemoFallbackEntry = {
       id: "gallery-lightbox",
       capability: "gallery-lightbox",
       class: "soft",
       defaultForCapability: true,
+      envVarCount: 0,
     };
-    expect(findMissingMockFallbacks([soft])).toEqual([]);
+    expect(findMissingDemoDescriptions([soft])).toEqual([]);
   });
 
   it("holds against the real dossier pool (drift-guard)", () => {
-    const entries: DossierMockFallbackEntry[] = [];
+    const entries: DossierDemoFallbackEntry[] = [];
     for (const klass of ["hard", "soft"] as const) {
       const classRoot = join("data", "dossiers", klass);
       if (!existsSync(classRoot)) continue;
@@ -760,12 +697,13 @@ describe("findMissingMockFallbacks (fallback-invariant, etapp 4)", () => {
           capability: manifest.capability,
           class: klass,
           defaultForCapability: manifest.defaultForCapability === true,
-          mock: manifest.mock,
+          envVarCount: (manifest.envVars ?? []).length,
+          demoDescription: manifest.demoDescription,
         });
       }
     }
     expect(entries.length).toBeGreaterThan(0);
-    expect(findMissingMockFallbacks(entries)).toEqual([]);
+    expect(findMissingDemoDescriptions(entries)).toEqual([]);
   });
 });
 

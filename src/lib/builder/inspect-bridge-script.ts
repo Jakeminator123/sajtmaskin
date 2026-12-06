@@ -1,3 +1,5 @@
+import { describeInspectSvgTarget } from "./inspect-svg-target";
+
 /**
  * Injicerat inspector-bridge-script (kör INNE i preview-sidan).
  *
@@ -19,6 +21,7 @@
  */
 export const INSPECT_BRIDGE_SCRIPT = String.raw`(function () {
   "use strict";
+  var describeSvgTarget = (${describeInspectSvgTarget.toString()});
   var me = document.currentScript;
   function scriptUrl() {
     try { return new URL(me && me.src ? me.src : location.href); } catch (e) { return null; }
@@ -64,6 +67,7 @@ export const INSPECT_BRIDGE_SCRIPT = String.raw`(function () {
     hover: "sajtmaskin:inspect:hover",
     pick: "sajtmaskin:inspect:pick",
     ready: "sajtmaskin:inspect:ready",
+    requestReady: "sajtmaskin:inspect:request-ready",
     rect: "sajtmaskin:inspect:rect",
     region: "sajtmaskin:inspect:region",
     requestSections: "sajtmaskin:inspect:request-sections",
@@ -165,7 +169,7 @@ export const INSPECT_BRIDGE_SCRIPT = String.raw`(function () {
       tag: el.tagName.toLowerCase(),
       id: el.id || null,
       className: (typeof el.className === "string" ? el.className.trim() : "") || null,
-      text: clean(el.innerText || el.textContent),
+      text: el.namespaceURI === "http://www.w3.org/2000/svg" ? null : clean(el.innerText || el.textContent),
       // Bara elementets EGNA textnoder. innerText tar med barnens text,
       // så utan detta ser en wrapper ut som om den hade en egen textliteral.
       ownText: ownTextOf(el),
@@ -455,7 +459,11 @@ export const INSPECT_BRIDGE_SCRIPT = String.raw`(function () {
     // vilket pekar fel för stora element (hero/sektioner) — användaren
     // klickade t.ex. på en knapp i kanten men punkten hamnade i mitten.
     var d = describe(el);
-    if (d) d.click = { x: Math.round(e.clientX), y: Math.round(e.clientY) };
+    if (d) {
+      d.click = { x: Math.round(e.clientX), y: Math.round(e.clientY) };
+      var svgTarget = describeSvgTarget(el);
+      if (svgTarget) d.svgTarget = svgTarget;
+    }
     tracked = el;
     post(T.pick, d);
   }
@@ -494,6 +502,10 @@ export const INSPECT_BRIDGE_SCRIPT = String.raw`(function () {
     if (!e || e.source !== window.parent) return;
     if (!e.data || typeof e.data.type !== "string") return;
     if (!originOk(e.origin)) return;
+    if (e.data.type === T.requestReady) {
+      post(T.ready, { href: location.href });
+      return;
+    }
     if (e.data.type === T.setMode) {
       setEnabled(!!e.data.enabled);
       return;

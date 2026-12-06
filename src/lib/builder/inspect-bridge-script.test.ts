@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { INSPECT_BRIDGE_MESSAGE } from "./inspect-bridge-feature";
 import { INSPECT_BRIDGE_SCRIPT } from "./inspect-bridge-script";
+import { describeInspectSvgTarget } from "./inspect-svg-target";
 
 type PostedMessage = { data: Record<string, unknown>; targetOrigin: string };
 
@@ -201,6 +202,52 @@ describe("INSPECT_BRIDGE_SCRIPT parent allowlist", () => {
       data: { type: INSPECT_BRIDGE_MESSAGE.setMode, enabled: true },
     });
     expect(harness.window.document.documentElement.style.cursor).toBe("crosshair");
+  });
+
+  it("keeps the path pick and captures its SVG root using the same DOM reader as the worker", () => {
+    const harness = loadInspectScript({ scriptSrc: inspectScriptSrc(PROD_PARENTS) });
+    const { document } = harness.window;
+    const card = document.createElement("section");
+    card.id = ["cover", "example"].join("-");
+    card.setAttribute("data-sajtmaskin-source", "components/cover.tsx:18");
+    card.innerHTML = '<svg role="img" aria-labelledby="cover-title"><title id="cover-title">Paper print</title><path d="M0 0"/>' +
+      '<text>Visible title</text><text style="display:none">Hidden label</text><defs><text>Unused definition</text></defs></svg>' +
+      '<button aria-label="Save"><svg aria-hidden="true"><path d="M1 1"/></svg></button>';
+    document.body.appendChild(card);
+    for (const element of card.querySelectorAll("svg,text")) {
+      element.getClientRects = () => [{ width: 100, height: 40 }];
+      element.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 40 });
+    }
+    const path = card.querySelector("path");
+    document.elementsFromPoint = () => [path];
+    document.elementFromPoint = () => path;
+    harness.dispatch({ source: harness.parentWindow, origin: PROD_PARENTS[0],
+      data: { type: INSPECT_BRIDGE_MESSAGE.setMode, enabled: true } });
+    path.dispatchEvent(new harness.window.MouseEvent("click", { bubbles: true, clientX: 24, clientY: 15 }));
+
+    const pick = harness.posts.find(({ data }) => data.type === INSPECT_BRIDGE_MESSAGE.pick)?.data.payload;
+    const expected = { selector: '#cover-example svg[role="img"]', name: "Paper print",
+      text: "Visible title", sourcePath: "components/cover.tsx:18" };
+    expect(pick).toMatchObject({ tag: "path", svgTarget: expected });
+    const workerRead = harness.window.eval(`(${describeInspectSvgTarget.toString()})`);
+    expect(workerRead({ selector: "#cover-example > svg > path", x: 24, y: 15 })).toEqual(expected);
+    expect(workerRead({ selector: "#cover-example path", x: 24, y: 15 })).toBeNull();
+    expect(workerRead({ selector: "#hero", x: 24, y: 15 })).toBeNull();
+    harness.window.close();
+  });
+
+  it("bekräftar redo på nytt när den tillåtna föräldern har fått versionsuppgifterna", () => {
+    const identity = { versionId: "ver_1", previewSessionId: "ps_1", lifecycleToken: "life_1" };
+    const harness = loadInspectScript({ scriptSrc: inspectScriptSrc(PROD_PARENTS, identity) });
+    const startup = readyPosts(harness.posts);
+    const before = harness.posts.length;
+    harness.dispatch({
+      source: harness.parentWindow,
+      origin: PROD_PARENTS[0],
+      data: { type: INSPECT_BRIDGE_MESSAGE.requestReady },
+    });
+    expect(readyPosts(harness.posts.slice(before))).toEqual(startup);
+    expect(startup.length).toBe(PROD_PARENTS.length);
   });
 
   it("accepterar request-sections från rätt parent och postar till hela allowlistan", () => {

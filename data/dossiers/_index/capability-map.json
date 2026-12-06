@@ -1,6 +1,6 @@
 {
-  "$comment": "Generated tooling projection from the validated runtime registry: dossier facts, capability → dossier ids, presentation groups from src/lib/builder/dossier-groups.ts, Swedish labels from src/lib/builder/dossier-axes.ts, mockless policy from validate-manifest.ts, and the F2 integration-mute from src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities. Regenerated automatically by backoffice/pages/dossiers.py on source drift, explicitly with `npm run dossiers:capability-map:write`, and CI-gated by `npm run dossiers:capability-map:check`. Runtime walks data/dossiers/{hard,soft}/ directly; this file is not a runtime owner. Do not hand-edit.",
-  "generatedAt": "2026-11-03T16:04:04.215Z",
+  "$comment": "Generated tooling projection from the validated runtime registry: dossier facts, capability → dossier ids, presentation groups from src/lib/builder/dossier-groups.ts, Swedish labels from src/lib/builder/dossier-axes.ts, the key-less description policy from validate-manifest.ts, and the F2 integration-mute from src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities. Regenerated automatically by backoffice/pages/dossiers.py on source drift, explicitly with `npm run dossiers:capability-map:write`, and CI-gated by `npm run dossiers:capability-map:check`. Runtime walks data/dossiers/{hard,soft}/ directly; this file is not a runtime owner. Do not hand-edit.",
+  "generatedAt": "2026-12-03T07:18:23.744Z",
   "capabilities": {
     "ai-chat": [
       "openai-chat"
@@ -9,9 +9,17 @@
       "vercel-analytics",
       "visitor-counter"
     ],
+    "animated-logo": [
+      "animated-logo-lottie",
+      "animated-logo-rive",
+      "animated-logo-svg"
+    ],
     "auth": [
       "clerk-auth",
       "supabase-auth"
+    ],
+    "before-after-slider": [
+      "before-after-slider"
     ],
     "booking": [
       "calcom-booking"
@@ -25,8 +33,17 @@
     "contact-form": [
       "resend-contact-form"
     ],
+    "content-comparison": [
+      "content-comparison"
+    ],
+    "cookie-consent": [
+      "cookie-consent"
+    ],
     "dashboard-charts": [
       "dashboard-charts"
+    ],
+    "data-table": [
+      "data-table"
     ],
     "database": [
       "postgres-drizzle"
@@ -37,14 +54,26 @@
     "interactive-game": [
       "interactive-game-loop"
     ],
+    "local-text-draft": [
+      "local-text-draft"
+    ],
     "map-display": [
       "maplibre-map"
+    ],
+    "markdown-content": [
+      "markdown-content"
     ],
     "media-storage": [
       "vercel-blob-media"
     ],
+    "motion": [
+      "motion-reveal"
+    ],
     "newsletter-subscribe": [
       "mailchimp-newsletter"
+    ],
+    "password-requirements": [
+      "password-requirements"
     ],
     "payments": [
       "stripe-checkout"
@@ -55,6 +84,21 @@
     "physics-3d": [
       "three-fiber-physics"
     ],
+    "playable-piano": [
+      "playable-piano"
+    ],
+    "product-comparison": [
+      "product-comparison"
+    ],
+    "qr-code": [
+      "qr-code"
+    ],
+    "reading-progress": [
+      "reading-progress"
+    ],
+    "record-csv-export": [
+      "record-csv-export"
+    ],
     "scroll-story": [
       "scroll-story-orchestrator"
     ],
@@ -64,6 +108,12 @@
     "spatial-canvas": [
       "xyflow-spatial-canvas"
     ],
+    "theme-toggle": [
+      "theme-toggle"
+    ],
+    "video-embed": [
+      "native-video-embed"
+    ],
     "visual-3d": [
       "three-fiber-canvas"
     ]
@@ -72,19 +122,27 @@
     "data-content": {
       "label": "Data & innehåll",
       "capabilities": [
-        "database"
+        "content-comparison",
+        "data-table",
+        "database",
+        "local-text-draft",
+        "markdown-content",
+        "reading-progress",
+        "record-csv-export"
       ]
     },
     "auth": {
       "label": "Inloggning & konton",
       "capabilities": [
-        "auth"
+        "auth",
+        "password-requirements"
       ]
     },
     "commerce": {
       "label": "Betalning & handel",
       "capabilities": [
-        "payments"
+        "payments",
+        "product-comparison"
       ]
     },
     "contact": {
@@ -92,7 +150,8 @@
       "capabilities": [
         "booking",
         "contact-form",
-        "newsletter-subscribe"
+        "newsletter-subscribe",
+        "qr-code"
       ]
     },
     "ai": {
@@ -112,27 +171,34 @@
     "media": {
       "label": "Media & galleri",
       "capabilities": [
+        "before-after-slider",
         "carousel",
         "gallery-lightbox",
-        "media-storage"
+        "media-storage",
+        "video-embed"
       ]
     },
     "interactive": {
       "label": "Interaktivt & 3D",
       "capabilities": [
+        "animated-logo",
         "dashboard-charts",
         "interactive-game",
+        "motion",
         "physics-2d",
         "physics-3d",
+        "playable-piano",
         "scroll-story",
         "spatial-canvas",
+        "theme-toggle",
         "visual-3d"
       ]
     },
     "ops": {
       "label": "Drift & mätning",
       "capabilities": [
-        "analytics"
+        "analytics",
+        "cookie-consent"
       ]
     },
     "other": {
@@ -150,7 +216,7 @@
         "calcom"
       ],
       "defaultForCapability": true,
-      "mock": "visual",
+      "demoDescription": "Bokningskalendern visas med exempeltider. Utan Cal.com-länk öppnar varje tid en ärlig demonotis och ingen bokning skapas.",
       "envVars": [
         {
           "key": "NEXT_PUBLIC_CALCOM_LINK",
@@ -178,10 +244,6 @@
           "label": "Kopplad",
           "hint": "Har en deklarerad koppling till en extern provider/tjänst eller dess integrations-/runtimekontrakt. Kan använda nycklar, SDK eller serverkod; demoläge och behov av extra bygge avgörs separat."
         },
-        "mock": {
-          "label": "Full yta, ärlig demo-notis",
-          "hint": "Ytan renderas fullt ut, men handlingen öppnar en ärlig demo-notis i stället för en riktig betalning eller inloggning."
-        },
         "requiresF3": {
           "label": "Klar utan extra bygge",
           "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
@@ -197,7 +259,7 @@
         "clerk"
       ],
       "defaultForCapability": true,
-      "mock": "visual",
+      "demoDescription": "Inloggningsknapparna visas. Utan Clerk-nycklar öppnar de en ärlig demonotis och ingen session skapas.",
       "envVars": [
         {
           "key": "CLERK_SECRET_KEY",
@@ -244,10 +306,6 @@
           "label": "Kopplad",
           "hint": "Har en deklarerad koppling till en extern provider/tjänst eller dess integrations-/runtimekontrakt. Kan använda nycklar, SDK eller serverkod; demoläge och behov av extra bygge avgörs separat."
         },
-        "mock": {
-          "label": "Full yta, ärlig demo-notis",
-          "hint": "Ytan renderas fullt ut, men handlingen öppnar en ärlig demo-notis i stället för en riktig betalning eller inloggning."
-        },
         "requiresF3": {
           "label": "Kräver integrationsbygge",
           "hint": "Den riktiga funktionen skapas när du kör \"Bygg integrationer\". Innan dess kan ytan visas som demo."
@@ -263,7 +321,7 @@
         "mailchimp"
       ],
       "defaultForCapability": true,
-      "mock": "success",
+      "demoDescription": "Formuläret går igenom och visar en diskret demonotis. Ingen adress skickas till Mailchimp förrän nyckeln är sparad.",
       "envVars": [
         {
           "key": "MAILCHIMP_API_KEY",
@@ -302,10 +360,6 @@
           "label": "Kopplad",
           "hint": "Har en deklarerad koppling till en extern provider/tjänst eller dess integrations-/runtimekontrakt. Kan använda nycklar, SDK eller serverkod; demoläge och behov av extra bygge avgörs separat."
         },
-        "mock": {
-          "label": "Fejkad success + demo-notis",
-          "hint": "Formuläret går igenom och svarar med en ärlig demo-notis — inget mejl och ingen prenumeration skickas på riktigt."
-        },
         "requiresF3": {
           "label": "Kräver integrationsbygge",
           "hint": "Den riktiga funktionen skapas när du kör \"Bygg integrationer\". Innan dess kan ytan visas som demo."
@@ -321,7 +375,7 @@
         "openai"
       ],
       "defaultForCapability": true,
-      "mock": "canned",
+      "demoDescription": "Chatten strömmar ett förberett demosvar tills OpenAI-nyckeln är sparad. Inget anrop görs till OpenAI.",
       "envVars": [
         {
           "key": "OPENAI_API_KEY",
@@ -354,10 +408,6 @@
           "label": "Kopplad",
           "hint": "Har en deklarerad koppling till en extern provider/tjänst eller dess integrations-/runtimekontrakt. Kan använda nycklar, SDK eller serverkod; demoläge och behov av extra bygge avgörs separat."
         },
-        "mock": {
-          "label": "Fabricerat demo-svar",
-          "hint": "Servern svarar med ett trovärdigt påhittat svar (chatten streamar ett förberett svar) tills en riktig nyckel sparas."
-        },
         "requiresF3": {
           "label": "Kräver integrationsbygge",
           "hint": "Den riktiga funktionen skapas när du kör \"Bygg integrationer\". Innan dess kan ytan visas som demo."
@@ -373,7 +423,7 @@
         "postgres"
       ],
       "defaultForCapability": true,
-      "mock": "seed",
+      "demoDescription": "Datavyerna visar medskickad exempeldata och en diskret notis tills en riktig databas är kopplad.",
       "envVars": [
         {
           "key": "DATABASE_URL",
@@ -408,10 +458,6 @@
           "label": "Kopplad",
           "hint": "Har en deklarerad koppling till en extern provider/tjänst eller dess integrations-/runtimekontrakt. Kan använda nycklar, SDK eller serverkod; demoläge och behov av extra bygge avgörs separat."
         },
-        "mock": {
-          "label": "Medskickad demo-data",
-          "hint": "Data-lagret använder medskickad exempeldata och en diskret notis tills en riktig databas kopplas in."
-        },
         "requiresF3": {
           "label": "Kräver integrationsbygge",
           "hint": "Den riktiga funktionen skapas när du kör \"Bygg integrationer\". Innan dess kan ytan visas som demo."
@@ -427,7 +473,7 @@
         "resend"
       ],
       "defaultForCapability": true,
-      "mock": "success",
+      "demoDescription": "Formuläret går igenom och tackar med en ärlig demonotis. Inget mejl skickas förrän Resend-nycklarna är sparade.",
       "envVars": [
         {
           "key": "CONTACT_EMAIL_TO",
@@ -469,10 +515,6 @@
           "label": "Kopplad",
           "hint": "Har en deklarerad koppling till en extern provider/tjänst eller dess integrations-/runtimekontrakt. Kan använda nycklar, SDK eller serverkod; demoläge och behov av extra bygge avgörs separat."
         },
-        "mock": {
-          "label": "Fejkad success + demo-notis",
-          "hint": "Formuläret går igenom och svarar med en ärlig demo-notis — inget mejl och ingen prenumeration skickas på riktigt."
-        },
         "requiresF3": {
           "label": "Kräver integrationsbygge",
           "hint": "Den riktiga funktionen skapas när du kör \"Bygg integrationer\". Innan dess kan ytan visas som demo."
@@ -488,7 +530,7 @@
         "stripe"
       ],
       "defaultForCapability": true,
-      "mock": "visual",
+      "demoDescription": "Betalknappen visas. Utan Stripe-nyckel öppnar den en ärlig demonotis och ingen betalning görs.",
       "envVars": [
         {
           "key": "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY",
@@ -554,10 +596,6 @@
           "label": "Kopplad",
           "hint": "Har en deklarerad koppling till en extern provider/tjänst eller dess integrations-/runtimekontrakt. Kan använda nycklar, SDK eller serverkod; demoläge och behov av extra bygge avgörs separat."
         },
-        "mock": {
-          "label": "Full yta, ärlig demo-notis",
-          "hint": "Ytan renderas fullt ut, men handlingen öppnar en ärlig demo-notis i stället för en riktig betalning eller inloggning."
-        },
         "requiresF3": {
           "label": "Kräver integrationsbygge",
           "hint": "Den riktiga funktionen skapas när du kör \"Bygg integrationer\". Innan dess kan ytan visas som demo."
@@ -573,7 +611,7 @@
         "supabase"
       ],
       "defaultForCapability": false,
-      "mock": "visual",
+      "demoDescription": "Inloggningen visas. Utan Supabase-nycklar visar den en ärlig demonotis och ingen session skapas.",
       "envVars": [
         {
           "key": "NEXT_PUBLIC_SUPABASE_ANON_KEY",
@@ -611,10 +649,6 @@
           "label": "Kopplad",
           "hint": "Har en deklarerad koppling till en extern provider/tjänst eller dess integrations-/runtimekontrakt. Kan använda nycklar, SDK eller serverkod; demoläge och behov av extra bygge avgörs separat."
         },
-        "mock": {
-          "label": "Full yta, ärlig demo-notis",
-          "hint": "Ytan renderas fullt ut, men handlingen öppnar en ärlig demo-notis i stället för en riktig betalning eller inloggning."
-        },
         "requiresF3": {
           "label": "Kräver integrationsbygge",
           "hint": "Den riktiga funktionen skapas när du kör \"Bygg integrationer\". Innan dess kan ytan visas som demo."
@@ -630,7 +664,7 @@
         "vercel-analytics"
       ],
       "defaultForCapability": false,
-      "mock": "none",
+      "demoDescription": null,
       "envVars": [],
       "configInputs": [],
       "providerSetup": [
@@ -664,10 +698,6 @@
           "label": "Kopplad",
           "hint": "Har en deklarerad koppling till en extern provider/tjänst eller dess integrations-/runtimekontrakt. Kan använda nycklar, SDK eller serverkod; demoläge och behov av extra bygge avgörs separat."
         },
-        "mock": {
-          "label": "Ingen demo-yta",
-          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
-        },
         "requiresF3": {
           "label": "Klar utan extra bygge",
           "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
@@ -683,7 +713,7 @@
         "vercel-blob"
       ],
       "defaultForCapability": true,
-      "mock": "seed",
+      "demoDescription": "Galleriet visar medskickade exempelbilder och en diskret notis tills lagringsnyckeln är sparad.",
       "envVars": [
         {
           "key": "BLOB_READ_WRITE_TOKEN",
@@ -716,10 +746,6 @@
           "label": "Kopplad",
           "hint": "Har en deklarerad koppling till en extern provider/tjänst eller dess integrations-/runtimekontrakt. Kan använda nycklar, SDK eller serverkod; demoläge och behov av extra bygge avgörs separat."
         },
-        "mock": {
-          "label": "Medskickad demo-data",
-          "hint": "Data-lagret använder medskickad exempeldata och en diskret notis tills en riktig databas kopplas in."
-        },
         "requiresF3": {
           "label": "Kräver integrationsbygge",
           "hint": "Den riktiga funktionen skapas när du kör \"Bygg integrationer\". Innan dess kan ytan visas som demo."
@@ -735,7 +761,7 @@
         "upstash"
       ],
       "defaultForCapability": true,
-      "mock": "seed",
+      "demoDescription": "Statistiksidan visar en trovärdig exempelserie och en diskret demonotis tills lagringen är kopplad.",
       "envVars": [
         {
           "key": "UPSTASH_REDIS_REST_TOKEN",
@@ -772,13 +798,149 @@
           "label": "Kopplad",
           "hint": "Har en deklarerad koppling till en extern provider/tjänst eller dess integrations-/runtimekontrakt. Kan använda nycklar, SDK eller serverkod; demoläge och behov av extra bygge avgörs separat."
         },
-        "mock": {
-          "label": "Medskickad demo-data",
-          "hint": "Data-lagret använder medskickad exempeldata och en diskret notis tills en riktig databas kopplas in."
-        },
         "requiresF3": {
           "label": "Kräver integrationsbygge",
           "hint": "Den riktiga funktionen skapas när du kör \"Bygg integrationer\". Innan dess kan ytan visas som demo."
+        }
+      }
+    },
+    {
+      "id": "animated-logo-lottie",
+      "label": "Animerad logotyp — Lottie",
+      "class": "soft",
+      "capability": "animated-logo",
+      "providers": [],
+      "defaultForCapability": false,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [
+        "@lottiefiles/dotlottie-react"
+      ],
+      "summarySv": "Spelar upp er egen Lottie-animation som logotyp. Visar den vanliga logotypen för besökare som har valt minskad rörelse och om animationen inte kan laddas. Välj det när ni har en färdig Lottie-fil.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "animated-logo-rive",
+      "label": "Animerad logotyp — Rive",
+      "class": "soft",
+      "capability": "animated-logo",
+      "providers": [],
+      "defaultForCapability": false,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [
+        "@rive-app/react-canvas"
+      ],
+      "summarySv": "Spelar upp er egen Rive-animation som logotyp, även interaktiva som reagerar på muspekaren. Visar den vanliga logotypen för besökare som har valt minskad rörelse och om animationen inte kan laddas. Välj det när ni har en färdig Rive-fil.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "animated-logo-svg",
+      "label": "Animerad logotyp — SVG",
+      "class": "soft",
+      "capability": "animated-logo",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [
+        "framer-motion"
+      ],
+      "summarySv": "Gör logotypen levande när sidan laddas: linjerna ritas upp en i taget eller så tonar logotypen mjukt in. Spelas en gång och visas stilla för besökare som har valt minskad rörelse. Kräver inga extra paket. Välj det när du vill ha en animerad logotyp och inte har en färdig animationsfil.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "before-after-slider",
+      "label": "Före/efter-bildjämförelse",
+      "class": "soft",
+      "capability": "before-after-slider",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [
+        "react-compare-slider"
+      ],
+      "summarySv": "Låter besökaren dra en skjutreglage-linje mellan två bilder för att se före och efter. Passar renoveringar, hår och skönhet, trädgård eller bilvård. Bilderna måste vara kundens egna.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
         }
       }
     },
@@ -789,7 +951,7 @@
       "capability": "command-palette",
       "providers": [],
       "defaultForCapability": true,
-      "mock": "none",
+      "demoDescription": null,
       "envVars": [],
       "configInputs": [],
       "providerSetup": [],
@@ -811,9 +973,71 @@
           "label": "Fristående",
           "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
-        "mock": {
-          "label": "Ingen demo-yta",
-          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "content-comparison",
+      "label": "Jämförelse mellan två alternativ",
+      "class": "soft",
+      "capability": "content-comparison",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [],
+      "summarySv": "Jämför två erbjudanden, versioner, arbetsprover eller konfigureringar utan att dölja information på mobil.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-02",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "cookie-consent",
+      "label": "Cookie-samtycke",
+      "class": "soft",
+      "capability": "cookie-consent",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 2
+      },
+      "dependencies": [],
+      "summarySv": "Visar en cookie-ruta där besökaren kan godkänna, neka eller välja kategori, och en länk i sidfoten för att ändra sig. Statistik och inbäddat innehåll från andra tjänster laddas först efter ett ja. Svaret sparas bara i besökarens webbläsare. Välj det när sajten använder cookies som kräver samtycke.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
         "requiresF3": {
           "label": "Klar utan extra bygge",
@@ -828,7 +1052,7 @@
       "capability": "dashboard-charts",
       "providers": [],
       "defaultForCapability": true,
-      "mock": "none",
+      "demoDescription": null,
       "envVars": [],
       "configInputs": [],
       "providerSetup": [],
@@ -837,13 +1061,13 @@
         "shared": 2
       },
       "dependencies": [
-        "@visactor/react-vchart",
         "clsx",
+        "recharts",
         "tailwind-merge"
       ],
       "summarySv": "Färdiga diagram och grafer för att visa siffror på ett tydligt sätt, till exempel försäljning eller besök över tid. Välj det när sajten behöver en översikt med staplar och kurvor; fungerar helt utan externa tjänster.",
       "verificationStatus": "accepted",
-      "lastVerified": "2026-08-24",
+      "lastVerified": "2026-12-03",
       "f2Disposition": "available",
       "f2Reason": "available",
       "buildServerRequirement": false,
@@ -853,9 +1077,40 @@
           "label": "Fristående",
           "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
-        "mock": {
-          "label": "Ingen demo-yta",
-          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "data-table",
+      "label": "Sorterbar tabell med filter och sidor",
+      "class": "soft",
+      "capability": "data-table",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [
+        "@tanstack/react-table"
+      ],
+      "summarySv": "Tabell där besökaren kan sortera kolumner, filtrera på en kolumn och bläddra mellan sidor. Passar prislistor, medlemsregister eller produktlistor med många rader. Raderna kommer från sajtens egna uppgifter.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
         "requiresF3": {
           "label": "Klar utan extra bygge",
@@ -870,7 +1125,7 @@
       "capability": "carousel",
       "providers": [],
       "defaultForCapability": true,
-      "mock": "none",
+      "demoDescription": null,
       "envVars": [],
       "configInputs": [],
       "providerSetup": [],
@@ -893,10 +1148,6 @@
           "label": "Fristående",
           "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
-        "mock": {
-          "label": "Ingen demo-yta",
-          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
-        },
         "requiresF3": {
           "label": "Klar utan extra bygge",
           "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
@@ -910,7 +1161,7 @@
       "capability": "gallery-lightbox",
       "providers": [],
       "defaultForCapability": true,
-      "mock": "none",
+      "demoDescription": null,
       "envVars": [],
       "configInputs": [],
       "providerSetup": [],
@@ -930,10 +1181,6 @@
           "label": "Fristående",
           "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
-        "mock": {
-          "label": "Ingen demo-yta",
-          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
-        },
         "requiresF3": {
           "label": "Klar utan extra bygge",
           "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
@@ -947,7 +1194,7 @@
       "capability": "interactive-game",
       "providers": [],
       "defaultForCapability": true,
-      "mock": "none",
+      "demoDescription": null,
       "envVars": [],
       "configInputs": [],
       "providerSetup": [],
@@ -965,10 +1212,6 @@
           "label": "Fristående",
           "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
-        "mock": {
-          "label": "Ingen demo-yta",
-          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
-        },
         "requiresF3": {
           "label": "Klar utan extra bygge",
           "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
@@ -982,7 +1225,7 @@
       "capability": "site-search",
       "providers": [],
       "defaultForCapability": true,
-      "mock": "none",
+      "demoDescription": null,
       "envVars": [],
       "configInputs": [],
       "providerSetup": [],
@@ -1004,9 +1247,38 @@
           "label": "Fristående",
           "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
-        "mock": {
-          "label": "Ingen demo-yta",
-          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "local-text-draft",
+      "label": "Spara textutkast lokalt",
+      "class": "soft",
+      "capability": "local-text-draft",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [],
+      "summarySv": "Spara ett textutkast i samma webbläsare och öppna det igen efter omladdning. Passar anteckningar och utkast utan konto eller server.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-01",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
         "requiresF3": {
           "label": "Klar utan extra bygge",
@@ -1021,7 +1293,7 @@
       "capability": "map-display",
       "providers": [],
       "defaultForCapability": true,
-      "mock": "none",
+      "demoDescription": null,
       "envVars": [],
       "configInputs": [],
       "providerSetup": [],
@@ -1043,9 +1315,41 @@
           "label": "Fristående",
           "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
-        "mock": {
-          "label": "Ingen demo-yta",
-          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "markdown-content",
+      "label": "Långtext från Markdown",
+      "class": "soft",
+      "capability": "markdown-content",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [
+        "react-markdown",
+        "remark-gfm"
+      ],
+      "summarySv": "Visar längre texter som artiklar, villkor eller guider utifrån Markdown, med rubriker, listor, länkar och tabeller i sajtens utseende. Inbäddad HTML i texten visas aldrig, så innehållet förblir säkert.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
         "requiresF3": {
           "label": "Klar utan extra bygge",
@@ -1060,7 +1364,7 @@
       "capability": "physics-2d",
       "providers": [],
       "defaultForCapability": true,
-      "mock": "none",
+      "demoDescription": null,
       "envVars": [],
       "configInputs": [],
       "providerSetup": [],
@@ -1084,9 +1388,273 @@
           "label": "Fristående",
           "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
-        "mock": {
-          "label": "Ingen demo-yta",
-          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "motion-reveal",
+      "label": "Animationer vid scroll och hover",
+      "class": "soft",
+      "capability": "motion",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [
+        "framer-motion"
+      ],
+      "summarySv": "Mjuka animationer som tonar in innehåll när besökaren scrollar, låter listor dyka upp en i taget och lyfter kort vid hover. Visas utan rörelse för besökare som har valt minskad rörelse. Välj det bara om du uttryckligen vill ha animationer.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "native-video-embed",
+      "label": "Video på sajten",
+      "class": "soft",
+      "capability": "video-embed",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {},
+      "dependencies": [],
+      "summarySv": "Bäddar in en vald film på sajten med webbläsarens videokontroller, valfri omslagsbild och responsiv placering. Fungerar med befintliga videofiler och sparade filmer från mediebanken.",
+      "verificationStatus": "unverified",
+      "lastVerified": "2026-11-27",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "password-requirements",
+      "label": "Lösenordskrav vid registrering",
+      "class": "soft",
+      "capability": "password-requirements",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [],
+      "summarySv": "Visa lösenordskraven bredvid registreringsfältet. Besökaren ser vilka krav som uppfylls medan lösenordet skrivs.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-01",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "playable-piano",
+      "label": "Spelbart piano",
+      "class": "soft",
+      "capability": "playable-piano",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [],
+      "summarySv": "Spela åtta toner med mus, pekskärm eller tangentbord. Ljud startar först när besökaren själv spelar.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-02",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "product-comparison",
+      "label": "Jämför produkter",
+      "class": "soft",
+      "capability": "product-comparison",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [],
+      "summarySv": "Låt kunden välja två varor ur katalogen och jämföra till exempel pris, mått och material sida vid sida. Produkterna länkar till sina egna sidor.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-01",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "qr-code",
+      "label": "QR-kod till länk eller text",
+      "class": "soft",
+      "capability": "qr-code",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [
+        "qrcode.react"
+      ],
+      "summarySv": "Visar en QR-kod som besökaren skannar med mobilen för att öppna en länk, till exempel menyn, bokningen eller en betalsida. Länken visas också som text för den som inte kan skanna.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "reading-progress",
+      "label": "Läsförlopp i artikeln",
+      "class": "soft",
+      "capability": "reading-progress",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [],
+      "summarySv": "Visar hur stor del av en längre artikel läsaren har passerat. Mätaren slutar när artikeltexten tar slut.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-02",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "record-csv-export",
+      "label": "Exportera tabell till CSV",
+      "class": "soft",
+      "capability": "record-csv-export",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [
+        "csv-stringify"
+      ],
+      "summarySv": "Låt användaren ladda ned den visade tabellen eller valda rader som en CSV-fil. Exporten använder uppgifterna användaren redan har tillgång till.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-01",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
         "requiresF3": {
           "label": "Klar utan extra bygge",
@@ -1101,7 +1669,7 @@
       "capability": "scroll-story",
       "providers": [],
       "defaultForCapability": true,
-      "mock": "none",
+      "demoDescription": null,
       "envVars": [],
       "configInputs": [],
       "providerSetup": [],
@@ -1123,9 +1691,41 @@
           "label": "Fristående",
           "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
-        "mock": {
-          "label": "Ingen demo-yta",
-          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "theme-toggle",
+      "label": "Ljust och mörkt tema",
+      "class": "soft",
+      "capability": "theme-toggle",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 2
+      },
+      "dependencies": [
+        "lucide-react",
+        "next-themes"
+      ],
+      "summarySv": "Låter besökaren växla mellan ljust och mörkt utseende. Valet sparas i webbläsaren och följer som standard besökarens egen inställning. Välj det bara om du uttryckligen vill ha ett temaval.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
         "requiresF3": {
           "label": "Klar utan extra bygge",
@@ -1140,7 +1740,7 @@
       "capability": "visual-3d",
       "providers": [],
       "defaultForCapability": true,
-      "mock": "none",
+      "demoDescription": null,
       "envVars": [],
       "configInputs": [],
       "providerSetup": [],
@@ -1164,10 +1764,6 @@
           "label": "Fristående",
           "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
-        "mock": {
-          "label": "Ingen demo-yta",
-          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
-        },
         "requiresF3": {
           "label": "Klar utan extra bygge",
           "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
@@ -1181,7 +1777,7 @@
       "capability": "physics-3d",
       "providers": [],
       "defaultForCapability": true,
-      "mock": "none",
+      "demoDescription": null,
       "envVars": [],
       "configInputs": [],
       "providerSetup": [],
@@ -1201,10 +1797,6 @@
           "label": "Fristående",
           "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
-        "mock": {
-          "label": "Ingen demo-yta",
-          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
-        },
         "requiresF3": {
           "label": "Klar utan extra bygge",
           "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
@@ -1218,7 +1810,7 @@
       "capability": "spatial-canvas",
       "providers": [],
       "defaultForCapability": true,
-      "mock": "none",
+      "demoDescription": null,
       "envVars": [],
       "configInputs": [],
       "providerSetup": [],
@@ -1241,10 +1833,6 @@
           "label": "Fristående",
           "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
         },
-        "mock": {
-          "label": "Ingen demo-yta",
-          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
-        },
         "requiresF3": {
           "label": "Klar utan extra bygge",
           "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
@@ -1263,28 +1851,6 @@
         "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
       }
     },
-    "mock": {
-      "canned": {
-        "label": "Fabricerat demo-svar",
-        "hint": "Servern svarar med ett trovärdigt påhittat svar (chatten streamar ett förberett svar) tills en riktig nyckel sparas."
-      },
-      "seed": {
-        "label": "Medskickad demo-data",
-        "hint": "Data-lagret använder medskickad exempeldata och en diskret notis tills en riktig databas kopplas in."
-      },
-      "success": {
-        "label": "Fejkad success + demo-notis",
-        "hint": "Formuläret går igenom och svarar med en ärlig demo-notis — inget mejl och ingen prenumeration skickas på riktigt."
-      },
-      "visual": {
-        "label": "Full yta, ärlig demo-notis",
-        "hint": "Ytan renderas fullt ut, men handlingen öppnar en ärlig demo-notis i stället för en riktig betalning eller inloggning."
-      },
-      "none": {
-        "label": "Ingen demo-yta",
-        "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
-      }
-    },
     "requiresF3": {
       "true": {
         "label": "Kräver integrationsbygge",
@@ -1297,9 +1863,7 @@
     }
   },
   "policy": {
-    "mocklessCapabilityExceptions": [
-      "analytics"
-    ]
+    "demoDescriptionRequiredFor": "hard-with-env-keys"
   },
   "f2Policy": {
     "mutedCapabilities": [
@@ -1314,38 +1878,56 @@
     ]
   },
   "sourceFiles": {
-    "data/dossiers/hard/calcom-booking/manifest.json": "cbf3d4f3abd3e5721617954ed3d3c5b0c04ca14b8cfe027e3ca03979cbd1b790",
-    "data/dossiers/hard/clerk-auth/manifest.json": "c30204d6de9ef2b0a3a8a742d559bd5393e9ca8de4e34d20b3d0dd210615b4e6",
-    "data/dossiers/hard/mailchimp-newsletter/manifest.json": "8e8d1f80f4060bca0622604e450092a8a5bb38d75585468941c06442f70d3c6e",
-    "data/dossiers/hard/openai-chat/manifest.json": "3db5a1d2118fddebfb9850a114268bea364e5d07fc4cc523bf2a1ea248f06cff",
-    "data/dossiers/hard/postgres-drizzle/manifest.json": "1a2892030be6e1dd503c7b28788795de23fb32be36c47746a717f35f589a9a15",
-    "data/dossiers/hard/resend-contact-form/manifest.json": "ade0ddce15d400c5458c49c495f0dd5bc3a8ba479add38485a982e968ef6133c",
-    "data/dossiers/hard/stripe-checkout/manifest.json": "160f9b93eddd811722d62da30d1afec746511edaecf2ab35350efa6d1509f944",
-    "data/dossiers/hard/supabase-auth/manifest.json": "3077977e752b0c11c8c0c466cf661b9c7868cb2577c85151066b7fe2a8efc40d",
+    "data/dossiers/hard/calcom-booking/manifest.json": "74e578b720c311d10ec140cb7986c476755531817c20437c909bf61a58dcabe1",
+    "data/dossiers/hard/clerk-auth/manifest.json": "2815864b4d1e9dafbf707ab87bf1b3ce450d0f8f15a4e71bc3f090ff0a896606",
+    "data/dossiers/hard/mailchimp-newsletter/manifest.json": "b242190097cd273179c71111b861cd54fe6f9a960620534824931d5cd7df5756",
+    "data/dossiers/hard/openai-chat/manifest.json": "02f0d2038a1632c847a7e523c49dfb8fae210fcbed06d0a18d4e36f732696a4c",
+    "data/dossiers/hard/postgres-drizzle/manifest.json": "fc02d275f239b0ff11dab97ae465265d39bf30766bda14804aa33a15ad9d5743",
+    "data/dossiers/hard/resend-contact-form/manifest.json": "cc03489b66e7f8a7ae0a5dbe7dab028ed4e1efdedce5855207e8f3cf75bfc59b",
+    "data/dossiers/hard/stripe-checkout/manifest.json": "7a272bc317e54d4703c64f3571898f672fdfe05b2872c13df87044a685752789",
+    "data/dossiers/hard/supabase-auth/manifest.json": "6bedeb8bd2dc06faff71738ca13b85f6a939353682df1c9929c5c3cf42dd44cd",
     "data/dossiers/hard/vercel-analytics/manifest.json": "f94eaa5d3dc8bdb9ea55d094b7dc97afa555efae9c5593c3f9b19532da45017c",
-    "data/dossiers/hard/vercel-blob-media/manifest.json": "d6862608011b45e2676f3f45b55e1c49269971fd2e3d651d8eb567c401f7c83d",
-    "data/dossiers/hard/visitor-counter/manifest.json": "91407c60034e2947355332eb0a711d3cb214bd979a9cd640690853c48bf26913",
+    "data/dossiers/hard/vercel-blob-media/manifest.json": "1b0a984ba76ac84442073a290c6f6650eb36874395786268efeb0528b70dc5f4",
+    "data/dossiers/hard/visitor-counter/manifest.json": "3591e5a12a9189c77c0a87018dc082aa3971ff3eaa05cd62d517ef41ab15c736",
+    "data/dossiers/soft/animated-logo-lottie/manifest.json": "450f7669957e48b04dc4d5078aef3cdaf363ae3e080040089d0a15b9800538f8",
+    "data/dossiers/soft/animated-logo-rive/manifest.json": "472375d6e4d9db97530ad429ed419a65036291b4d6bcddb751e5c28db71dbcae",
+    "data/dossiers/soft/animated-logo-svg/manifest.json": "43c9da56d6e4e925d2ff3100683a12ca5277ef477f7ea53444f6a27aeeb3d833",
+    "data/dossiers/soft/before-after-slider/manifest.json": "20e8fee6a000c799c352f0bedb193cfdf3c54f204976a67b74a70cc7c237add5",
     "data/dossiers/soft/cmdk-command-palette/manifest.json": "f199ee6dfacebc40193ee48324c77c488048b78a197d848394176e1cfbbd5f99",
-    "data/dossiers/soft/dashboard-charts/manifest.json": "fd254bcb85080f163833baf666a5810db2a8f60eda7663d7ac67642ebc5b6683",
+    "data/dossiers/soft/content-comparison/manifest.json": "2f9bcda53b9f32ad6cd1337b25c002e943ee779628be89bf262bad9acd71ea1e",
+    "data/dossiers/soft/cookie-consent/manifest.json": "323805566fdb10fe75138571c37b11b48bf993ceee14468e67159e5f1af907b3",
+    "data/dossiers/soft/dashboard-charts/manifest.json": "89d3fc24bae7a3b1afdeb13a74b88d25fac9ce6264341d9192167708d394663d",
+    "data/dossiers/soft/data-table/manifest.json": "b4fd1744cf271142ba7593e3500109505c9014b5b25ea5c68c693b3c1ecfb628",
     "data/dossiers/soft/embla-carousel/manifest.json": "d016ba15b9f322656c283d37d48407a21c3308030416e485518874d8da0da520",
     "data/dossiers/soft/gallery-lightbox/manifest.json": "d5c0160e7299eea08b59a04c3142252b23bc1b145a8b7ebc3372cd2823e2ec9b",
     "data/dossiers/soft/interactive-game-loop/manifest.json": "09c61bd792680e8d846a776dd459937d56f4b7f80b1cf85a07546343e5a98e69",
     "data/dossiers/soft/local-site-search/manifest.json": "a71d090610f5e8784bcc1b8773ee6678fc7f8748ba0aa2d3843c3a22727600c2",
+    "data/dossiers/soft/local-text-draft/manifest.json": "f3dc5876be108a85176a695fa399f2a60270eb1b01fc42643ee40dddbc9ff44e",
     "data/dossiers/soft/maplibre-map/manifest.json": "45ecfd3588c401895e9850b0d18f4e98a67029aa207fc164551974902006ac02",
+    "data/dossiers/soft/markdown-content/manifest.json": "89179fcb7137c139749628c10ed1f6c2a51650e254cb7b0b187c22f3e9304ceb",
     "data/dossiers/soft/matter-physics-2d/manifest.json": "beece2350465b4628fe804f577df737213f25e0770469612c25ed607f308111d",
+    "data/dossiers/soft/motion-reveal/manifest.json": "3252752cf87225387c1979fbe198460aba28a82a75a706b3456c29d3ef90238c",
+    "data/dossiers/soft/native-video-embed/manifest.json": "9d03d7dd5c90724cdc684cda900e2b231a855470f058610bf6860e4c20d2a243",
+    "data/dossiers/soft/password-requirements/manifest.json": "4796c3f258956644f7b9a134e57ad0f145b2b11882594cbf3afce69fc141b848",
+    "data/dossiers/soft/playable-piano/manifest.json": "589453a668c511c925a0ee8b469091b36c361c65b8acb44000c28786d2113261",
+    "data/dossiers/soft/product-comparison/manifest.json": "8ae7116b0d0efe2f83219456ba0008eeff3e62b835b6a721854abf338b9fa313",
+    "data/dossiers/soft/qr-code/manifest.json": "df617953dada7b270e4b2cf9cf38801c9b27662fec88eedb2fdd2d140146be15",
+    "data/dossiers/soft/reading-progress/manifest.json": "41a65ca983d49df5cafebcc2001f1a6069945a947f239b2a5d2ea2b2d1f59b6a",
+    "data/dossiers/soft/record-csv-export/manifest.json": "4154e86cf2e38b653c3f5bc5bbfeaa482420ac4b493d91c18c5f7e7dcb3ee879",
     "data/dossiers/soft/scroll-story-orchestrator/manifest.json": "2b4673ffe542674392184c1f7c3929bb1fd129788d653ccf95962a7ca2dc033a",
+    "data/dossiers/soft/theme-toggle/manifest.json": "6827106ebb50f1306618ed3ee9e0c818eadf72f2782f08c582f9fe02992951fb",
     "data/dossiers/soft/three-fiber-canvas/manifest.json": "a465b0c30f26663c8b0067f16f4e99ec2bfae59d3463d170a38c04d3f6bffad2",
     "data/dossiers/soft/three-fiber-physics/manifest.json": "2a5e800eec37b151ba4f63b449a9e9a9c038984f872cb9c962f0f098e10eff72",
     "data/dossiers/soft/xyflow-spatial-canvas/manifest.json": "0e1f14c77efeb99f5de9d0793156de66c1e31190d717c4ea932a384b5c005f4e",
-    "docs/schemas/strict/dossier.schema.json": "e3f45b08ee6039304a9151ec0bacc1f0ee9f576a1ecacc8869fae6473ce505bd",
-    "scripts/dossiers/regenerate-capability-map.ts": "a4662607c00dd187deb3dc40caa79ae3af60d8e67f93d4b72c6c96c0c5374602",
-    "src/lib/builder/dossier-axes.ts": "e216ee94304cf5f02a308c7be4c653d1d3d1d6fb128597bf555bf6938ffa825a",
-    "src/lib/builder/dossier-groups.ts": "cec7995deac773287a69ff81951e4ebf4b344fd7ca4c8b5a2c022f9930f3abe1",
-    "src/lib/gen/dossiers/f2-mute.ts": "709ac6df9c5eec5d03f7249c732023614865577e61e8a1bc86a5f2d3d5b902b7",
+    "docs/schemas/strict/dossier.schema.json": "2d6ed35d935abaf0f39a1655793498709826d1f11dc8ccb8a951d98adacbb1b2",
+    "scripts/dossiers/regenerate-capability-map.ts": "1578bb4b1b44676695c5a7d6182eac63ec7fd304046597a6e8ebacb2f78dd6e0",
+    "src/lib/builder/dossier-axes.ts": "ad0b8292be89484f57b04391789ce3216062f1db74c8492496776513547f3146",
+    "src/lib/builder/dossier-groups.ts": "65b5c83d5849fff7ab60f9eea1a3fea4cb3557f3c5f7c7cbe4a1b7a4ede0d1f1",
+    "src/lib/gen/dossiers/f2-mute.ts": "24cd69cade2b3ef53c3c74abb55817e47adc8df06b59d99475b643645f00a903",
     "src/lib/gen/dossiers/output-path.ts": "b0f9a7107577b3fa083cda16e8f9d0d85277f38c6d95e4ba333dedbb90e62f9f",
-    "src/lib/gen/dossiers/registry.ts": "1735ea0ce202cdfce5712146034728f6fe5e9b9b3074f57fd8710c89c7999dc0",
-    "src/lib/gen/dossiers/types.ts": "a736f3dc13ab3507fb827a5f9ddfd40b77190957e9589c59be6492d3338b51bf",
-    "src/lib/gen/dossiers/validate-manifest.ts": "0f15b172a8ab9068cca9f084b49034f3225a9f885f947b1d1a7475b18fd81ef6",
+    "src/lib/gen/dossiers/registry.ts": "135a894223aa5eadbf6f86cd9760e4038ff7c53395a92089e859d7d046ac24e4",
+    "src/lib/gen/dossiers/types.ts": "cf4d034788bd7b08c8b6f40fc23c2ad41d9358b547e1d970e5f480e6c9aa3331",
+    "src/lib/gen/dossiers/validate-manifest.ts": "ee0cb832b52bbeb4e1692e75a10966c2d10625a7430d9e5fe26c1aa12ed9c9bc",
     "src/lib/gen/scaffolds/protected-paths.ts": "73e6e71c19ed54983e2397d7975ee6d8c4f4d06bcaa163d2e85bcb777636b2e4",
     "src/lib/gen/security/path-validator.ts": "9e0cf61bf09b9eff948debcc1552860a4018f9deb0b972fca95b473bcaf0eb15"
   }

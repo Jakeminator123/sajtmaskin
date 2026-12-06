@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { mergeGeneratedProjectFiles } from "../stream/finalize-merge";
 import type { CodeFile } from "../parser";
-import type { RoutePlan } from "../route-plan";
+import { extractAppRoutePathsFromFilePaths, type RoutePlan } from "../route-plan";
+import { findRetainedOnePageRoutes, describeRetainedOnePageRoute } from "../route-plan/route-plan-verify";
+import { buildTurnSummaryReceipt } from "../stream/turn-summary";
 import { serializeScaffoldForPrompt, type ScaffoldSerializeMode } from "./serialize";
 import type { ScaffoldManifest } from "./types";
 import { isUnderRoutePath, resolveScaffoldRouteDelivery } from "./route-delivery";
@@ -72,6 +74,113 @@ function plan(paths: string[]): RoutePlan {
     routes: paths.map((path) => ({ path, name: path, intent: "fixture", required: true })),
   };
 }
+
+it("keeps a unique contact form and its link while retiring an inert byte-copy on the home page", () => {
+  const page = (path: string, content: string): CodeFile => ({ path, content, language: "tsx" });
+  const copied = '<section id="priser"><h2>Prisinfo</h2><p>Be om offert.</p></section>';
+  const emitted = [
+    page("app/page.tsx", `import { SiteNav } from "@/components/site-nav";
+      export default function Home() { return <main><SiteNav /><section id="kontakt"><h2>Kontakt</h2></section>${copied}</main>; }`),
+    page("components/site-nav.tsx", `const navItems = [{ label: "Kontakt", href: "/contact" }, { label: "Priser", href: "/pricing" }];
+      export function SiteNav() { return <nav><a href="/contact">Kontakt</a><a href="/pricing">Priser</a>
+      <a href="#kontakt">Hoppa till kontaktuppgifter</a><a href="mailto:test@example.test">Mejl</a>
+      <a href="//example.test/contact">Extern</a></nav>; }`),
+    page("app/pricing/page.tsx", `export default function Pricing() { return ${copied}; }`),
+    page("app/(marketing)/contact/page.tsx", 'export default function Contact() { return <form action="/api/contact" method="POST"><a href="/pricing">Priser</a><input name="actualMessage" /><button>Skicka</button></form>; }'),
+    page("app/api/contact/route.ts", "export function POST() { return Response.json({ ok: true }); }"),
+  ];
+  const routePlan = { ...plan(["/"]), siteType: "one-page" as const, explicitPageCount: 1 };
+
+  for (const resolvedScaffold of [{ ...fixture(), navSurface: "components/site-nav.tsx", files: [] }, null]) {
+    const merged = mergeGeneratedProjectFiles({
+      chatId: "one-page-delivery", originalFilesJson: JSON.stringify(emitted), generatedFiles: emitted,
+      emittedFiles: emitted, resolvedScaffold, routePlan,
+    });
+    const files = JSON.parse(merged.filesJson) as CodeFile[];
+    const paths = files.map(({ path }) => path);
+    expect(paths).toContain("app/page.tsx");
+    expect(paths).toContain("app/api/contact/route.ts");
+    expect(paths).not.toContain("app/pricing/page.tsx");
+    expect(files.find(({ path }) => path === "app/(marketing)/contact/page.tsx")?.content)
+      .toBe(emitted[3]!.content.replace('href="/pricing"', 'href="/#priser"'));
+    const nav = files.find(({ path }) => path === "components/site-nav.tsx")!.content;
+    expect(nav).toContain('href="/#priser"');
+    expect(nav).toContain('href: "/#priser"');
+    expect(nav).toContain('href="/contact"');
+    expect(nav).toContain('href: "/contact"');
+    expect(nav).toContain('href="#kontakt"');
+    expect(nav).toContain('href="mailto:test@example.test"');
+    expect(nav).toContain('href="//example.test/contact"');
+
+    const retained = findRetainedOnePageRoutes(routePlan, extractAppRoutePathsFromFilePaths(paths));
+    expect(retained).toEqual(["/contact"]);
+    const receipt = buildTurnSummaryReceipt({
+      generationMode: "init", files,
+      unresolvedFindings: retained.map((path) => ({ id: "one-page-route-retained", detail: describeRetainedOnePageRoute(path) })),
+    });
+    expect(receipt.outcomeSummary).toContain(describeRetainedOnePageRoute("/contact"));
+  }
+});
+
+it("retains duplicate-looking route entries with a dedicated layout, dynamic segment, or an import consumer", () => {
+  const file = (path: string, content: string): CodeFile => ({ path, content, language: "tsx" });
+  const copy = '<section id="copy"><h2>Information</h2></section>';
+  const emitted = [
+    file("app/page.tsx", `import Copy from "./shared/page";
+      export default function Page() { return <main>${copy}<Copy /></main>; }`),
+    file("app/shared/page.tsx", 'export default function Copy() { return <section id="shared">Används på startsidan</section>; }'),
+    file("app/extra/layout.tsx", 'export default function Layout({ children }) { return <><p>Unikt innehåll</p>{children}</>; }'),
+    file("app/extra/page.tsx", `export default function Page() { return ${copy}; }`),
+    file("app/dynamic/[slug]/page.tsx", `export default function Page() { return ${copy}; }`),
+  ];
+  const merged = mergeGeneratedProjectFiles({
+    chatId: "one-page-preserve", originalFilesJson: JSON.stringify(emitted), generatedFiles: emitted, resolvedScaffold: null,
+    routePlan: { ...plan(["/"]), siteType: "one-page", explicitPageCount: 1 },
+  });
+  expect(JSON.parse(merged.filesJson)).toEqual(emitted);
+});
+
+it("keeps a page when its otherwise identical home copy has an ambiguous anchor", () => {
+  const staticCopy = '<section id="info"><h2>Information</h2></section>';
+  const emitted: CodeFile[] = [
+    { path: "app/page.tsx", language: "tsx", content: `export default function Home() { return <main><a href="/info">Läs</a><p id="info">Annan information</p>${staticCopy}</main>; }` },
+    { path: "app/info/page.tsx", language: "tsx", content: `export default function Info() { return ${staticCopy}; }` },
+  ];
+  const result = mergeGeneratedProjectFiles({
+    chatId: "one-page-ambiguous-anchor", originalFilesJson: JSON.stringify(emitted), generatedFiles: emitted,
+    resolvedScaffold: null, routePlan: { ...plan(["/"]), siteType: "one-page", explicitPageCount: 1 },
+  });
+  expect(JSON.parse(result.filesJson)).toEqual(emitted);
+});
+
+it.each(["inline", "nav module"])("keeps the only copy of a scaffold form linked via %s", (source) => {
+  const template = fixture();
+  const scaffold = {
+    ...template,
+    files: template.files.map((file) => file.path === "app/must/page.tsx"
+      ? { ...file, content: 'export default function FormPage() { return <form><label>Meddelande <input name="actualMessage"/></label></form>; }' }
+      : file),
+  };
+  const page: CodeFile = {
+    path: "app/page.tsx", language: "tsx",
+    content: source === "inline"
+      ? 'export default function Home() { return <a href="/must">Fyll i formuläret</a>; }'
+      : 'import { nav } from "@/lib/nav"; export default function Home() { return <nav>{nav.map(item => <a key={item.href} href={item.href}>{item.text}</a>)}</nav>; }',
+  };
+  const generated: CodeFile[] = source === "inline" ? [page] : [
+    page,
+    { path: "src/lib/nav.ts", language: "ts", content: 'export const nav = [{ href: "/must", text: "Fyll i formuläret" }];' },
+  ];
+  const result = mergeGeneratedProjectFiles({
+    chatId: "one-page-scaffold-emission", originalFilesJson: JSON.stringify(generated), generatedFiles: generated,
+    emittedFiles: generated, resolvedScaffold: scaffold,
+    routePlan: { ...plan(["/"]), siteType: "one-page", explicitPageCount: 1 },
+  });
+  const files = JSON.parse(result.filesJson) as CodeFile[];
+  expect(files.find(({ path }) => path === "app/must/page.tsx")?.content).toContain('name="actualMessage"');
+  for (const emitted of generated) expect(files).toContainEqual(emitted);
+  expect(files.some(({ path }) => path === "app/maybe/page.tsx")).toBe(false);
+});
 
 const home: CodeFile = {
   path: "app/page.tsx",

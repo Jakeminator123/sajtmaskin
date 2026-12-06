@@ -14,11 +14,10 @@
 Deep Brief använder **`provider/model`**-format, t.ex.:
 
 - `openai/gpt-6.2-sol` (default)
-- `openai/gpt-6.1-sol` (sparade val och env)
 - `openai/gpt-5.6-sol` / `-terra` (kvar för sparade val och env)
 - `anthropic-direct/claude-opus-4-8` (direktlista med API-format i suffix)
 
-Sparade Luna-val översätts till `openai/gpt-6.2-sol` före anropet.
+Sparade val och miljöinställningar för GPT-6.1 Sol och Luna översätts till `openai/gpt-6.2-sol` före anropet.
 
 Tillåtna värden kommer från **`manifest.json` → `briefing.allowed`** via `getPromptAssistAllowedFromManifest()` i [`src/lib/ai-models/load-manifest.ts`](../../src/lib/ai-models/load-manifest.ts) och konsumeras av [`src/lib/builder/prompt-assist/`](../../src/lib/builder/prompt-assist/). Funktionsnamnet är legacy. Paritet säkerställs av `manifest-parity.test.ts`.
 
@@ -50,4 +49,4 @@ Serverns auto-brief vid init och `clear-redesign` använder däremot
 
 ## Tokenbudget
 
-`SAJTMASKIN_ASSIST_MAX_OUTPUT_TOKENS` — se `tokenBudgets.assistMaxOutputTokens` i manifestet.
+Deep Brief använder Sol high som standard. `SAJTMASKIN_ASSIST_MAX_OUTPUT_TOKENS` styr arbetsbudget och `AI_BRIEF_MAX_TOKENS` är ett separat tak. Formaterad prompt under 200 tecken börjar på högst 24 000 outputtokens, under 1 000 på 32 000. Tänkande och synligt JSON delar utrymmet. Om leverantören rapporterar avklippt output kan befintligt andra försök behålla hela schemat med upp till dubbla utrymmet inom anroparens och miljöns tak. Vid andra schemaproblem används det förenklade schemat. Varje försök har egen tids- och förbrukningsrad.

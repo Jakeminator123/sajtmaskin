@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BriefUsageReceiptError, BuilderAuthRequiredError } from "@/lib/hooks/chat/helpers-errors";
 import { readPendingBuilderDraft } from "@/lib/builder/pending-builder-draft";
 import { useBuilderPromptActions } from "./useBuilderPromptActions";
+import { buildRequestIntent, pendingBuildRequest } from "@/lib/hooks/chat/build-request";
+import { getCurrentInitBuildChoices, setCurrentInitBuildChoices } from "@/lib/builder/init-build-choices";
 
 vi.mock("sonner", () => ({
   toast: Object.assign(vi.fn(), {
@@ -31,7 +33,6 @@ function makeArgs(
     applyInstructionsOnce: false,
     promptAssistModel: "openai/gpt-5.4",
     themeColors: null,
-    paletteState: { selections: [] },
     selectedModelTier: "max",
     isCreatingChat: false,
     isAnyStreaming: false,
@@ -54,7 +55,6 @@ function makeArgs(
     setIsPreparingPrompt: vi.fn(),
     setCustomInstructions: vi.fn(),
     setDesignTheme: vi.fn(),
-    setPaletteState: vi.fn(),
     generateDynamicInstructions: vi.fn(async () => null),
     createNewChat: vi.fn(async () => true),
     cancelActiveGeneration: vi.fn(),
@@ -65,6 +65,32 @@ function makeArgs(
 }
 
 describe("useBuilderPromptActions", () => {
+  it("reconnects an already submitted full order before calling the separate paid brief endpoint again", async () => {
+    const appProjectId = crypto.randomUUID();
+    const args = makeArgs({ appProjectId });
+    const controls = { options: {}, selectedModelTier: "max", designThemePreset: "off", themeColors: null,
+      scaffoldMode: "auto", buildMethod: "freeform", systemPrompt: "", promptAssistModel: "openai/gpt-5.4" };
+    pendingBuildRequest(`${appProjectId}:new`, buildRequestIntent("Bygg kaffebaren", controls), "/api/engine/chats/stream", {
+      message: "Bygg kaffebaren", meta: { brief: { usageClaimKey: "already-paid-brief" } },
+    });
+    const { result } = renderHook(() => useBuilderPromptActions(args));
+    await act(async () => { await result.current.requestCreateChat("Bygg kaffebaren"); });
+    expect(args.generateDynamicInstructions).not.toHaveBeenCalled();
+    expect(args.createNewChat).toHaveBeenCalledTimes(1);
+  });
+  it("treats a material Byggval change as a new initial order before brief preparation", async () => {
+    const appProjectId = crypto.randomUUID();
+    const args = makeArgs({ appProjectId });
+    const original = getCurrentInitBuildChoices();
+    pendingBuildRequest(`${appProjectId}:new`, buildRequestIntent("Bygg kaffebaren", { options: {}, selectedModelTier: "max",
+      designThemePreset: "off", themeColors: null, scaffoldMode: "auto", buildMethod: "freeform", systemPrompt: "", promptAssistModel: "openai/gpt-5.4" }), "/api/engine/chats/stream", {});
+    try {
+      setCurrentInitBuildChoices({ ...original, pageCount: 7 });
+      const { result } = renderHook(() => useBuilderPromptActions(args));
+      await act(async () => { await result.current.requestCreateChat("Bygg kaffebaren"); });
+      expect(args.generateDynamicInstructions).toHaveBeenCalledTimes(1);
+    } finally { setCurrentInitBuildChoices(original); }
+  });
   it("does not swallow a missing brief receipt or start another paid generation", async () => {
     const args = makeArgs({
       isAuthReady: true, isAuthenticated: true,

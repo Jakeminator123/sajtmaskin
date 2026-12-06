@@ -1,0 +1,337 @@
+/* Builder-labbet: globala hjälpklasser, alla med prefixet lab- för att inte
+   krocka med resten av appen. Laddas bara av /builder-lab. */
+
+.lab-root {
+  --lab-bg: #07090e;
+  --lab-panel: rgba(17, 21, 31, 0.72);
+  --lab-panel-solid: #0e121b;
+  --lab-line: rgba(255, 255, 255, 0.08);
+  --lab-line-strong: rgba(255, 255, 255, 0.14);
+  --lab-text: #eef1f7;
+  --lab-muted: #8a93a6;
+  --lab-blue: #3d7bff;
+  --lab-teal: #2fc6a0;
+  --lab-warm: #ff7a50;
+  --lab-violet: #8b7bff;
+  background: var(--lab-bg);
+  color: var(--lab-text);
+}
+
+.lab-gradient-text {
+  background: linear-gradient(100deg, #ffffff 0%, #c7d6ff 35%, #8ee8cf 65%, #ffb59c 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: lab-pan 9s ease-in-out infinite alternate;
+}
+
+.lab-plan-intro, .lab-plan-question {
+  margin: 0;
+  font-size: .98rem;
+  font-weight: 550;
+  line-height: 1.45;
+  letter-spacing: -.018em;
+}
+.lab-plan-message {
+  margin: .9rem 0 .25rem;
+  padding: .2rem .15rem .55rem .85rem;
+  border-left: 2px solid color-mix(in srgb, var(--lab-teal) 48%, transparent);
+}
+.lab-plan-question svg, .lab-plan-detail svg, .lab-plan-link svg {
+  display: inline-block; width: .85rem; height: .85rem; vertical-align: -.1rem; color: var(--lab-teal);
+}
+.lab-plan-detail, .lab-plan-summary p { margin: .4rem 0; color: #aeb9ca; font-size: .805rem; line-height: 1.6; }
+.lab-plan-actions, .lab-font-samples { display: flex; flex-wrap: wrap; gap: .45rem; margin: .85rem 0 .6rem; }
+.lab-plan-actions button, .lab-font-samples button {
+  border: 1px solid #303c48; border-radius: .65rem; background: #161d28;
+  color: #e3ecf4; padding: .48rem .65rem; font-size: .78rem; text-align: left;
+}
+.lab-plan-actions button:hover, .lab-font-samples button:hover, .lab-font-samples button[aria-pressed="true"] {
+  background: #1a2e32; border-color: #497777;
+}
+.lab-font-samples button { flex: 1; min-width: 5.4rem; display: grid; gap: .15rem; }
+.lab-font-samples button > span:first-child { font-size: 1.75rem; line-height: 1.3; }
+.lab-plan-message small { color: var(--lab-muted); font-size: .7rem; }
+.lab-plan-link, .lab-plan-summary button, .lab-plan-detail button { color: #aedfda; font-size: .775rem; text-decoration: underline; text-underline-offset: .16rem; }
+.lab-plan-summary { margin-top: 1rem; border-top: 1px solid #26303c; padding-top: .55rem; }
+.lab-plan-summary summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: .75rem; color: #b3bece; }
+.lab-plan-summary summary svg { width: .8rem; height: .8rem; }
+.lab-plan-summary[open] summary svg { transform: rotate(180deg); }
+.lab-plan-message :focus-visible { outline: 2px solid #75cabc; outline-offset: 3px; }
+
+@keyframes lab-pan {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 100% 50%;
+  }
+}
+
+/* Roterande ljuskant runt promptrutan. */
+.lab-glow-border {
+  position: relative;
+  isolation: isolate;
+}
+.lab-glow-border::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  padding: 1px;
+  background: conic-gradient(
+    from var(--lab-angle, 0deg),
+    rgba(61, 123, 255, 0),
+    rgba(61, 123, 255, 0.9),
+    rgba(47, 198, 160, 0.9),
+    rgba(255, 122, 80, 0.8),
+    rgba(61, 123, 255, 0) 70%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: lab-spin 6s linear infinite;
+  opacity: 0.55;
+  transition: opacity 0.4s ease;
+}
+.lab-glow-border:focus-within::before {
+  opacity: 1;
+}
+
+@property --lab-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+@keyframes lab-spin {
+  to {
+    --lab-angle: 360deg;
+  }
+}
+
+/* Rutnät som tonar ut mot kanterna. */
+.lab-grid {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 40%, #000 30%, transparent 75%);
+}
+
+.lab-noise {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.5'/%3E%3C/svg%3E");
+  opacity: 0.06;
+  mix-blend-mode: overlay;
+}
+
+/* Arbetsytans bakgrund: lugn aurora utan WebGL. */
+.lab-aurora {
+  background:
+    radial-gradient(60% 50% at 15% 0%, rgba(61, 123, 255, 0.16), transparent 60%),
+    radial-gradient(50% 40% at 90% 10%, rgba(47, 198, 160, 0.1), transparent 60%),
+    radial-gradient(60% 50% at 70% 100%, rgba(255, 122, 80, 0.08), transparent 60%);
+}
+
+/* Skannerlinjen som sveper över ritningen under bygget. */
+.lab-scan {
+  position: absolute;
+  inset-inline: 0;
+  height: 140px;
+  top: -140px;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    rgba(61, 123, 255, 0.1) 70%,
+    rgba(120, 170, 255, 0.55) 98%,
+    transparent
+  );
+  animation: lab-scan 2.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  pointer-events: none;
+}
+@keyframes lab-scan {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(calc(100vh + 140px));
+  }
+}
+
+.lab-blueprint {
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--s-accent) 22%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 14px 14px;
+}
+
+.lab-section-glow {
+  animation: lab-glow 2.4s ease-out 1;
+}
+@keyframes lab-glow {
+  0% {
+    box-shadow:
+      inset 0 0 0 2px rgba(61, 123, 255, 0),
+      0 0 0 0 rgba(61, 123, 255, 0);
+  }
+  15% {
+    box-shadow:
+      inset 0 0 0 2px rgba(61, 123, 255, 0.9),
+      0 0 40px 0 rgba(61, 123, 255, 0.35);
+  }
+  100% {
+    box-shadow:
+      inset 0 0 0 2px rgba(61, 123, 255, 0),
+      0 0 0 0 rgba(61, 123, 255, 0);
+  }
+}
+
+.lab-editing-sheen {
+  background: linear-gradient(
+    105deg,
+    transparent 30%,
+    rgba(61, 123, 255, 0.16) 45%,
+    rgba(47, 198, 160, 0.16) 55%,
+    transparent 70%
+  );
+  background-size: 250% 100%;
+  animation: lab-sheen 1.4s linear infinite;
+  box-shadow: inset 0 0 0 1px rgba(61, 123, 255, 0.35);
+}
+@keyframes lab-sheen {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+
+.lab-shimmer-text {
+  background: linear-gradient(90deg, var(--lab-muted) 0%, #ffffff 50%, var(--lab-muted) 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: lab-sheen 2s linear infinite;
+}
+
+.lab-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+}
+
+/* Agentens orb på kubens topp (ren CSS, ingen WebGL). */
+.lab-orb {
+  background: conic-gradient(from 0deg, #3d7bff, #2fc6a0, #ff7a50, #8b7bff, #3d7bff);
+  filter: blur(6px) saturate(1.2);
+  animation: lab-orb-spin 5s linear infinite;
+}
+@keyframes lab-orb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Ljussvep över canvasen när en ny version visas. */
+.lab-version-sweep {
+  background: linear-gradient(
+    100deg,
+    transparent 0%,
+    rgba(61, 123, 255, 0) 35%,
+    rgba(157, 184, 255, 0.28) 48%,
+    rgba(47, 198, 160, 0.22) 52%,
+    rgba(47, 198, 160, 0) 65%,
+    transparent 100%
+  );
+  background-size: 260% 100%;
+  background-position: 130% 0;
+  animation: lab-version-sweep 1.1s cubic-bezier(0.65, 0, 0.35, 1) 1 forwards;
+}
+@keyframes lab-version-sweep {
+  to {
+    background-position: -130% 0;
+  }
+}
+
+/* Palettbyten tonar i stället för att hoppa. */
+.lab-site,
+.lab-site * {
+  transition-property: background-color, border-color, color, fill;
+  transition-duration: 0.7s;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Löpband (sajtagent-stil): två identiska rader som glider i en loop. */
+.lab-ticker {
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+}
+.lab-ticker-row {
+  animation: lab-ticker 38s linear infinite;
+}
+@keyframes lab-ticker {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lab-gradient-text,
+  .lab-glow-border::before,
+  .lab-scan,
+  .lab-section-glow,
+  .lab-editing-sheen,
+  .lab-shimmer-text,
+  .lab-orb,
+  .lab-version-sweep,
+  .lab-ticker-row {
+    animation: none;
+  }
+  .lab-version-sweep {
+    display: none;
+  }
+  .lab-scan {
+    display: none;
+  }
+}
+.studio-customer-page { padding: 0 clamp(1.2rem, 4cqw, 4rem) 2.75rem; }
+.studio-customer-nav, .studio-collection > header {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 1rem;
+}
+.studio-customer-nav { padding: 1.5rem 0; border-bottom: 1px solid var(--s-line); }
+.studio-customer-nav strong { font-size: 1.08rem; letter-spacing: -.04em; }
+.studio-customer-nav button, .studio-items article button, .studio-compare-submit, .studio-feedback strong {
+  display: inline-flex; align-items: center; gap: .45rem; font-size: .82rem; font-weight: 600;
+}
+.studio-customer-hero { display: grid; gap: 1.8rem; align-items: center; padding: clamp(2rem, 6cqw, 5rem) 0; }
+.studio-customer-hero h1 { font-size: clamp(2.25rem, 5.5cqw, 4.65rem); line-height: 1.02; letter-spacing: -.055em; max-width: 15ch; text-wrap: balance; }
+.studio-customer-hero p, .studio-items p, .studio-comparison-result dd { color: var(--s-muted); line-height: 1.5; }
+.studio-customer-hero p { max-width: 42ch; margin: 1rem 0 1.35rem; }
+.studio-customer-cta { display: inline-flex; align-items: center; gap: .6rem; background: var(--s-accent); color: var(--s-accent-text); border-radius: 2rem; padding: .7rem 1.1rem; font-size: .88rem; font-weight: 600; }
+.studio-customer-cta:disabled { opacity: .5; }
+.studio-compare, .studio-items article, .studio-feedback { border: 1px solid var(--s-line); border-radius: 1.1rem; background: var(--s-surface); }
+.studio-compare { padding: 1.25rem; display: grid; gap: .8rem; }
+.studio-compare h2, .studio-feedback h2 { display: flex; align-items: center; gap: .55rem; font-size: 1.17rem; font-weight: 600; letter-spacing: -.025em; }
+.studio-compare label, .studio-feedback label, .studio-feedback legend { display: grid; gap: .35rem; color: var(--s-muted); font-size: .78rem; }
+.studio-select { position: relative; display: block; }
+.studio-select select, .studio-feedback textarea { width: 100%; padding: .6rem .8rem; background: var(--s-bg); color: var(--s-text); border: 1px solid var(--s-line); border-radius: .55rem; font-size: .9rem; }
+.studio-select select { appearance: none; padding-right: 2rem; }
+.studio-select svg { position: absolute; right: .7rem; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.studio-compare-submit { justify-content: space-between; border-top: 1px solid var(--s-line); padding-top: .8rem; }
+.studio-comparison-result { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .8rem; }
+.studio-comparison-result dt { font-weight: 600; }.studio-comparison-result dd { margin-top: .25rem; font-size: .8rem; }
+.studio-collection > header { border-top: 1px solid var(--s-line); padding: 1rem 0; }
+.studio-collection h2 { font-size: clamp(1.25rem, 2.5cqw, 1.85rem); font-weight: 600; letter-spacing: -.04em; }
+.studio-collection small, .studio-feedback small { color: var(--s-muted); font-size: .75rem; }
+.studio-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .75rem; }
+.studio-items article { display: flex; flex-direction: column; align-items: flex-start; gap: .6rem; padding: 1rem; }
+.studio-items h3 { font-size: 1.05rem; font-weight: 600; letter-spacing: -.025em; }
+.studio-items p { flex: 1; font-size: .85rem; }.studio-items article button { margin-top: .25rem; }
+.studio-feedback { margin-top: 1rem; padding: 1.1rem; }
+.studio-feedback form { display: grid; gap: .85rem; }.studio-feedback .studio-customer-cta { justify-self: start; }
+.studio-feedback textarea { min-height: 4.5rem; }.studio-rating { display: flex; gap: .25rem; color: var(--s-accent); }.studio-rating button { padding: .3rem; }
+@container (min-width: 40rem) { .studio-customer-hero:has(.studio-compare) { grid-template-columns: minmax(0, 1.2fr) minmax(16rem, .8fr); gap: 2.4rem; } }

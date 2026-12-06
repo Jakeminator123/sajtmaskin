@@ -2,26 +2,42 @@
   {
     "domain": "restaurant",
     "briefHint": "restaurant or cafe site",
-    "keywords_sv": ["restaurang", "café", "kafé", "bistro", "bar", "pub", "matrestaurang", "meny", "boka bord"],
-    "keywords_en": ["restaurant", "cafe", "menu", "book a table", "takeaway"]
+    "keywords_sv": [],
+    "keywords_en": ["takeaway"],
+    "keywords_shared": {
+      "hospitality": ["restaurang", "café", "kafé", "bistro", "matrestaurang", "meny", "boka bord", "restaurant", "cafe", "menu", "book a table"],
+      "scaffoldHospitality": ["bar", "pub"]
+    }
   },
   {
     "domain": "hotel",
     "briefHint": "hotel or hospitality site",
-    "keywords_sv": ["hotell", "boutiquehotell", "vandrarhem", "pensionat", "övernattning"],
-    "keywords_en": ["hotel", "boutique hotel", "spa retreat", "bed and breakfast", "b&b", "hostel"]
+    "keywords_sv": ["boutiquehotell", "vandrarhem", "pensionat", "övernattning"],
+    "keywords_en": ["boutique hotel", "spa retreat"],
+    "keywords_shared": {
+      "hospitality": ["hotell", "hotel"],
+      "scaffoldHospitality": ["bed and breakfast", "b&b", "hostel"]
+    }
   },
   {
     "domain": "spa-salon",
     "briefHint": "spa or salon site",
-    "keywords_sv": ["salong", "frisör", "frisörsalong", "hudvård"],
-    "keywords_en": ["spa", "salon", "barber", "massage", "skincare"]
+    "keywords_sv": ["frisörsalong", "hudvård"],
+    "keywords_en": ["skincare"],
+    "keywords_shared": {
+      "hospitality": ["salong", "spa", "salon"],
+      "scaffoldHospitality": ["frisör", "barber", "massage"]
+    }
   },
   {
     "domain": "clinic",
     "briefHint": "healthcare site",
-    "keywords_sv": ["klinik", "tandläkare", "läkare", "veterinär"],
-    "keywords_en": ["clinic", "dentist", "doctor", "vet", "medical", "health", "therapy"]
+    "keywords_sv": ["läkare"],
+    "keywords_en": ["doctor", "vet", "medical", "health", "therapy"],
+    "keywords_shared": {
+      "hospitality": ["klinik", "clinic"],
+      "scaffoldHospitality": ["tandläkare", "veterinär", "dentist"]
+    }
   },
   {
     "domain": "event-venue",
@@ -32,8 +48,12 @@
   {
     "domain": "ecommerce",
     "briefHint": "ecommerce storefront",
-    "keywords_sv": ["e-handel", "webshop", "webbshop", "varukorg", "kundvagn"],
-    "keywords_en": ["ecommerce", "e-commerce", "checkout", "storefront", "online store", "shop", "store", "cart", "product"]
+    "keywords_sv": [],
+    "keywords_en": [],
+    "keywords_shared": {
+      "ecommerceIntent": ["e-handel", "webshop", "webbshop", "varukorg", "kundvagn", "ecommerce", "e-commerce", "checkout", "storefront", "online store", "cart"],
+      "scaffoldEcommerce": ["shop", "store", "product"]
+    }
   },
   {
     "domain": "portfolio",

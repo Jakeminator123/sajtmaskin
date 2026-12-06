@@ -11,7 +11,7 @@ const MAX_ALIASES = 8;
 const MAX_RISKS = 16;
 const MAX_FRAMEWORK_PACKAGES = 10;
 
-export type ImportedRepoOriginKind = "v0_template" | "zip" | "github" | "unknown";
+export type ImportedRepoOriginKind = "v0_template" | "zip" | "github" | "kostnadsfri" | "unknown";
 
 export interface ImportedRepoOrigin {
   kind: ImportedRepoOriginKind;
@@ -137,7 +137,7 @@ const SAFE_ID_RE = /^[A-Za-z0-9._:-]+$/;
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const ENV_KEY_RE = /^[A-Z][A-Z0-9_]{1,79}$/;
 
-const ORIGIN_KINDS = new Set<ImportedRepoOriginKind>(["v0_template", "zip", "github", "unknown"]);
+const ORIGIN_KINDS = new Set<ImportedRepoOriginKind>(["v0_template", "zip", "github", "kostnadsfri", "unknown"]);
 const FRAMEWORKS = new Set<ImportedRepoFramework>([
   "next",
   "vite",

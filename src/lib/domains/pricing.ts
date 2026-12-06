@@ -93,6 +93,7 @@ export interface DomainPriceQuote {
   /** Registration period the quote covers, when the registrar reports one. */
   periodYears: number | null;
   /** Original registrar units; never reconstruct from rounded display SEK. */
+  renewalSek?: number | null;
   registrarPrice?: { amount: number; currency: "USD" | "SEK" };
 }
 
@@ -167,10 +168,9 @@ export function bindingQuoteFromSek(
   settings?: Partial<DomainPricingSettings> | null,
 ): DomainPriceQuote {
   if (!Number.isFinite(wholesaleSek) || wholesaleSek <= 0) return unknownQuote();
-  const rounded = Math.round(wholesaleSek);
   return {
-    customerSek: applyMarkupSek(rounded, settings),
-    wholesaleSek: rounded,
+    customerSek: applyMarkupSek(wholesaleSek, settings),
+    wholesaleSek,
     currency: "SEK",
     source: "registrar",
     binding: true,

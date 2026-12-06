@@ -25,22 +25,34 @@ import {
     normalizeAssistModel,
     resolvePromptAssistProvider,
 } from "@/lib/builder/prompt-assist";
+import { normalizeInitDossierExclusions, initHeroChoiceSchema, initRegistryIdSchema, initDossierIdsSchema } from "./init-build-choices";
 import { MAX_AI_BRIEF_PROMPT_CHARS } from "@/lib/builder/prompt-limits";
 import {
     ASSIST_MAX_OUTPUT_TOKENS,
     AUTO_BRIEF_MODEL_ANTHROPIC,
     AUTO_BRIEF_MODEL_OPENAI,
     BRIEF_MODEL,
+    BRIEF_MAX_OUTPUT_TOKENS,
 } from "@/lib/gen/defaults";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { recordLlmUsage } from "@/lib/observability/llm-usage";
-import { debugLog, errorLog } from "@/lib/utils/debug";
+import { debugLog } from "@/lib/utils/debug";
 import type { OpenAIReasoningEffort } from "@/lib/models/openai-capabilities";
 import { generateObject } from "ai";
+import {
+  buildCustomerIntentGuidance,
+  customerIntentOutputSchema,
+  customerIntentSchema,
+  readCustomerIntentForPrompt,
+  type CustomerIntent,
+} from "./customer-intent";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-
-const ENV_MAX_TOKENS = Number(process.env.AI_BRIEF_MAX_TOKENS) || 81_920;
+import {
+  COMPOSITION_OPTIONS_GUIDANCE,
+  compositionOptionsOutputSchema,
+  compositionOptionsSchema,
+} from "./design-plan";
 
 export const briefRequestSchema = z.object({
   prompt: z
@@ -52,27 +64,38 @@ export const briefRequestSchema = z.object({
   model: z.string().min(1).optional().default(BRIEF_MODEL),
   temperature: z.number().min(0).max(2).optional(),
   imageGenerations: z.boolean().optional().default(true),
-  maxTokens: z.number().int().positive().max(ENV_MAX_TOKENS).optional(),
+  maxTokens: z.number().int().positive().max(BRIEF_MAX_OUTPUT_TOKENS).optional(),
   source: z.string().trim().max(80).optional(),
   /** Byggval Hemsida/App — hard intent for the brief LLM. */
   buildIntent: z.enum(["website", "app"]).optional(),
   scaffoldId: z.string().trim().min(1).max(80).optional(),
+  heroChoice: initHeroChoiceSchema.optional(),
+  variantId: initRegistryIdSchema.optional(),
+  dossierIds: initDossierIdsSchema.optional(),
+  excludedDossierIds: initDossierIdsSchema.optional(),
+  primaryDossierId: initRegistryIdSchema.optional(),
   pageCountHint: z.number().int().min(1).max(3).optional(),
   styleChoiceHint: z.string().trim().min(1).max(40).optional(),
   styleKeywordsHint: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
   toneKeywordsHint: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
   colorModeHint: z.enum(["light", "dark"]).optional(),
   complexityHint: z.enum(["simple", "medium", "complex"]).optional(),
-});
+  designThemePreset: z.string().max(30).optional(),
+  themeColors: z.object({
+    primary: z.string().max(200),
+    secondary: z.string().max(200),
+    accent: z.string().max(200),
+  }).nullable().optional(),
+}).transform(normalizeInitDossierExclusions);
 
 function resolveMaxTokens(requested: number | undefined): number {
   const base = typeof requested === "number" ? requested : ASSIST_MAX_OUTPUT_TOKENS;
-  const capped = Math.min(base, ENV_MAX_TOKENS);
+  const capped = Math.min(base, BRIEF_MAX_OUTPUT_TOKENS);
   if (typeof requested === "number" && capped !== requested) {
     debugLog("AI", "Brief maxTokens capped by env limit", {
       requested,
       capped,
-      envLimit: ENV_MAX_TOKENS,
+      envLimit: BRIEF_MAX_OUTPUT_TOKENS,
     });
   }
   return capped;
@@ -151,6 +174,7 @@ const motionLevelSchema = z.enum(["minimal", "moderate", "lively"]);
 const qualityBarSchema = z.enum(["clean", "premium", "bold-dramatic"]);
 
 export const siteBriefSchema = z.object({
+  designCompositions: compositionOptionsSchema.optional(),
   projectTitle: z.string().describe("Short internal project title"),
   brandName: z.string().describe("Brand/company name if present, else empty string"),
   oneSentencePitch: z.string().describe("A single sentence describing what the site is about"),
@@ -168,7 +192,7 @@ export const siteBriefSchema = z.object({
     .array(z.string())
     .max(12)
     .describe(
-      "Real requested capability ids in kebab-case, e.g. auth, payments, database, media-storage, ai-chat, booking, visual-3d, physics-3d, physics-2d, scroll-story, spatial-canvas, carousel, command-palette, site-search, map-display, gallery-lightbox, dashboard-charts, contact-form, newsletter-subscribe. There is ONE auth capability (`auth`) — the provider (Clerk default / Supabase on explicit ask) resolves downstream. Plain content sections (FAQ, pricing, testimonials, logo row, stats, CTA, multi-step form UI) are page content, not capability ids. Do not list generic page sections like hero, about, contact, footer, or SEO.",
+      "Real requested capability ids in kebab-case from the CAPABILITY CATALOG in the system prompt. There is ONE auth capability (`auth`) — the provider (Clerk default / Supabase on explicit ask) resolves downstream. Plain content sections (FAQ, pricing, testimonials, logo row, stats, CTA, multi-step form UI) are page content, not capability ids. Do not list generic page sections like hero, about, contact, footer, or SEO.",
     ),
   pages: z
     .array(
@@ -222,6 +246,12 @@ export const siteBriefSchema = z.object({
   }),
 });
 
+// Stored and OpenClaw-prepared briefs can predate the provider contract.
+export const siteBriefOutputSchema = siteBriefSchema.extend({
+  customerIntent: customerIntentOutputSchema,
+  designCompositions: compositionOptionsOutputSchema,
+});
+
 /**
  * Fallback-schemat är medvetet tolerant — varje fält har ett `.default()` så en
  * osäker modell kan utelämna det. Men OpenAI:s strikta structured outputs kräver
@@ -273,6 +303,8 @@ export function briefGenerateObjectProviderOptions(
 }
 
 export const simplifiedBriefSchema = z.object({
+  customerIntent: customerIntentSchema.optional(),
+  designCompositions: compositionOptionsSchema.optional(),
   projectTitle: z.string(),
   brandName: z.string().default(""),
   oneSentencePitch: z.string(),
@@ -394,7 +426,8 @@ function recordFailedBriefAttempt(params: {
   workload: string;
   error: unknown;
   durationMs: number;
-  schema?: "full" | "simplified";
+  schema: "full" | "simplified";
+  outcome: "retried_full_with_more_tokens" | "retried_with_simplified" | "gave_up";
 }): void {
   const errorObject =
     params.error && typeof params.error === "object"
@@ -410,9 +443,8 @@ function recordFailedBriefAttempt(params: {
     errorCode:
       typeof errorObject?.name === "string" ? errorObject.name : "brief_schema_failed",
     meta: {
-      schema: params.schema ?? "full",
-      outcome:
-        (params.schema ?? "full") === "full" ? "retried_with_simplified" : "gave_up",
+      schema: params.schema,
+      outcome: params.outcome,
     },
   });
 }
@@ -424,24 +456,21 @@ function resolveAnthropicBriefModelId(model: string): string {
 
 const BRIEF_SYSTEM_PROMPT =
   "You are a senior product designer + information architect. " +
-  "Convert the user request into a concise website brief that is immediately usable for implementation. " +
+  "Convert the user request into a concise site or app brief that is immediately usable for implementation. " +
   "Infer the most likely site type from the user request and adjust pages, sections, and content to fit. " +
   "Be specific about pages/sections, visual direction, and copy direction. " +
   "Include every field in the schema. If a value is unknown, use an empty string. " +
   "Do NOT include any extra keys beyond the schema. Keep strings concise but detailed.\n\n" +
   "CANONICAL INIT SIGNALS:\n" +
   "- `domainProfile` must be one canonical slug from the schema; use `general` when no specific domain is clear.\n" +
-  "- `motionLevel`: use `minimal` for calm/static sites, `moderate` for normal polished interaction, `lively` only when the user asks for strong animation, 3D, immersive, parallax, or highly dynamic visuals.\n" +
-  "- `qualityBar`: use `clean` for simple/local pages, `premium` for polished or high-end work, and `bold-dramatic` only for explicitly cinematic, moody, experimental, or dramatic design directions.\n" +
+  "- `motionLevel`: use `minimal` for calm or still experiences, `moderate` for selective transitions that clarify a visitor action or state, and `lively` for a request or task that benefits from more expressive motion. Match the user's motion constraints.\n" +
+  "- `qualityBar`: choose from the content, desired tone and visitor's task. Use `clean` for a readable, airy hierarchy, `premium` for refined materials and detail, and `bold-dramatic` for a deliberate heightened visual expression. Scope and business location do not dictate the visual direction.\n" +
   "- `seasonalHints` should be an empty array unless the prompt clearly mentions a season, holiday, event, campaign, or location-specific seasonal cue.\n" +
-  "- `requestedCapabilities` is for real implementation capabilities only. Prefer existing ids when relevant: `auth`, `payments`, `database`, `media-storage`, `ai-chat`, `visual-3d`, `physics-3d`, `physics-2d`, `scroll-story`, `spatial-canvas`, `carousel`, `command-palette`, `site-search`, `map-display`, `gallery-lightbox`, `dashboard-charts`, `contact-form`, `newsletter-subscribe`. The integration ids are explicit-ask-only: add `payments` ONLY for a real ONE-OFF purchase/checkout ask — recurring subscriptions/memberships have NO capability id anymore (their dossier is parked): describe membership/subscription surfaces as ordinary page content and never route them to `payments`, while a newsletter signup is `newsletter-subscribe`; add `database` ONLY when the user explicitly asks for persistent server-side data storage (saving orders/bookings/submissions to a database, a data backend, or names Postgres/PostgreSQL/MongoDB/Neon — naming a DB brand still means the `database` capability / postgres-drizzle; there is no provider-specific capability id) — NOT for static content pages, NOT for a contact form alone (that is `contact-form`), and NOT for vector/semantic search stores; a content management system / headless CMS has NO capability id anymore (its dossier is parked) — describe editable content, blogs and news sections as ordinary page content and never invent a `cms` id; add `media-storage` ONLY when the user explicitly wants the site to host and show their OWN heavy media — their own MP4/video files, a growing photo library, 'ladda upp egna bilder/filmer', 'mediabibliotek', or names Vercel Blob / file storage — NOT for a few design images from the brief, NOT for embedding YouTube/Vimeo/Instagram, and NOT for visitor uploads; add `ai-chat` for any chatbot / AI-assistant surface — including tool-calling, function-calling, RAG, document Q&A, or 'chatbot som svarar från våra dokument' (those are chatbot asks, not separate capability ids; `ai-tool-calling` and `rag-chat` no longer exist). BE HONEST about what ships: the chat surface is a STANDARD conversational bot without retrieval or tool execution — describe any retrieval/tool wishes as prose in the page description, never as a working feature the chat performs. Add `analytics` ONLY when the user explicitly asks for web/traffic analytics or visitor tracking (Vercel Analytics, Plausible, Google Analytics, PostHog, 'besöksstatistik') — NEVER by default and NEVER just because a site would benefit from measuring traffic. Realtime infrastructure, in-site AI image generation and error/crash monitoring have no capability ids anymore (their dossiers are parked) — treat such asks as ordinary page content or leave them out. For login/auth of any kind use `auth` (there is ONE auth capability; the provider — Clerk by default, Supabase on an explicit Supabase ask — is resolved downstream from the prompt, so never invent a provider-specific capability id). Add `site-search` when visitors should search the site's own content (pages, products, articles) — a cmd+k navigation palette is `command-palette`, and chat-style answers from documents are `ai-chat`. Add `map-display` when the site should show a map with markers ('hitta hit', store locations, venue) — geocoding/routing/'near me' features are NOT covered and must not force this id. Use `physics-3d` only for explicit gravity, bouncing, falling, collisions, rigid bodies or physics simulation IN 3D — ordinary hovering/floating 3D stays `visual-3d`. Use `physics-2d` ONLY when the user explicitly asks for Matter.js, 2D/DOM physics, or physics-driven cards/images/labels that fall, stack, bounce and can be dragged on the page (no 3D, no WebGL) — NOT for CSS hover/bounce effects, confetti, parallax or drag-to-sort lists. Use `scroll-story` ONLY for explicit scrollytelling: 'scrollytelling', 'scrollberättelse', several pinned/sticky scenes or chapters that change while scrolling, an Apple-style product presentation — NOT for a hero parallax, scroll reveal/fade-in, a sticky header or a long landing page; plain parallax stays ordinary page content. Use `spatial-canvas` ONLY for an explicit pannable/zoomable canvas or workspace: React Flow / XYFlow, an infinite canvas, an interactive node graph / mind map / whiteboard with drag, pan, zoom or minimap, a portfolio or service universe visitors navigate spatially — NOT for a static flowchart or process illustration (ordinary page content), NOT a geographic map (`map-display`), NOT charts (`dashboard-charts`), NOT 3D, and persistence of the canvas is a separate `database` ask. Add `visual-3d` ONLY when the user explicitly asks for 3D, WebGL, Three.js, a mesh scene, or a GLB/GLTF model — the bare words 'canvas' or 'scene' are NOT 3D on their own, and NEVER for mood words like 'cinematic', 'immersive', 'dramatic', 'atmospheric', or 'moody' on their own; express that mood through `motionLevel`/`qualityBar` instead. `gallery-lightbox` (click-to-enlarge image gallery) and `dashboard-charts` (DATA charts/graphs or an analytics/dashboard page — NOT flow charts, org charts or process diagrams, which are ordinary page content) are explicit-ask-only. Plain content sections (FAQ, pricing table, testimonials, logo row, stats band, CTA, multi-step form UI, marquee, parallax) are ORDINARY PAGE CONTENT — describe them in `pages[].sections`, never as capability ids. Do NOT list generic structural sections like hero, about, contact, footer, or SEO, and never add a capability just because it would be nice to have.\n\n" +
+  "- `requestedCapabilities` is for real implementation capabilities only. Use only ids from the CAPABILITY CATALOG in the customerIntent rules below. The integration ids are explicit-ask-only: add `payments` ONLY for a real ONE-OFF purchase/checkout ask — recurring subscriptions/memberships have NO capability id anymore (their dossier is parked): describe membership/subscription surfaces as ordinary page content and never route them to `payments`, while a newsletter signup is `newsletter-subscribe`; add `database` ONLY when the user explicitly asks for persistent server-side data storage (saving orders/bookings/submissions to a database, a data backend, or names Postgres/PostgreSQL/MongoDB/Neon — naming a DB brand still means the `database` capability / postgres-drizzle; there is no provider-specific capability id) — NOT for static content pages, NOT for a contact form alone (that is `contact-form`), and NOT for vector/semantic search stores; a content management system / headless CMS has NO capability id anymore (its dossier is parked) — describe editable content, blogs and news sections as ordinary page content and never invent a `cms` id; add `media-storage` ONLY when the user explicitly wants the site to host and show their OWN heavy media — their own MP4/video files, a growing photo library, 'ladda upp egna bilder/filmer', 'mediabibliotek', or names Vercel Blob / file storage — NOT for a few design images from the brief, NOT for embedding YouTube/Vimeo/Instagram, and NOT for visitor uploads; add `ai-chat` for any chatbot / AI-assistant surface — including tool-calling, function-calling, RAG, document Q&A, or 'chatbot som svarar från våra dokument' (those are chatbot asks, not separate capability ids; `ai-tool-calling` and `rag-chat` no longer exist). BE HONEST about what ships: the chat surface is a STANDARD conversational bot without retrieval or tool execution — describe any retrieval/tool wishes as prose in the page description, never as a working feature the chat performs. Add `analytics` ONLY when the user explicitly asks for web/traffic analytics or visitor tracking (Vercel Analytics, Plausible, Google Analytics, PostHog, 'besöksstatistik') — NEVER by default and NEVER just because a site would benefit from measuring traffic. Realtime infrastructure, in-site AI image generation and error/crash monitoring have no capability ids anymore (their dossiers are parked) — treat such asks as ordinary page content or leave them out. For login/auth of any kind use `auth` (there is ONE auth capability; the provider — Clerk by default, Supabase on an explicit Supabase ask — is resolved downstream from the prompt, so never invent a provider-specific capability id). Add `site-search` when visitors should search the site's own content (pages, products, articles) — a cmd+k navigation palette is `command-palette`, and chat-style answers from documents are `ai-chat`. Add `map-display` when the site should show a map with markers ('hitta hit', store locations, venue) — geocoding/routing/'near me' features are NOT covered and must not force this id. Use `physics-3d` only for explicit gravity, bouncing, falling, collisions, rigid bodies or physics simulation IN 3D — ordinary hovering/floating 3D stays `visual-3d`. Use `physics-2d` ONLY when the user explicitly asks for Matter.js, 2D/DOM physics, or physics-driven cards/images/labels that fall, stack, bounce and can be dragged on the page (no 3D, no WebGL) — NOT for CSS hover/bounce effects, confetti, parallax or drag-to-sort lists. Use `scroll-story` ONLY for explicit scrollytelling: 'scrollytelling', 'scrollberättelse', several pinned/sticky scenes or chapters that change while scrolling, an Apple-style product presentation — NOT for a hero parallax, scroll reveal/fade-in, a sticky header or a long landing page; plain parallax stays ordinary page content. Use `spatial-canvas` ONLY for an explicit pannable/zoomable canvas or workspace: React Flow / XYFlow, an infinite canvas, an interactive node graph / mind map / whiteboard with drag, pan, zoom or minimap, a portfolio or service universe visitors navigate spatially — NOT for a static flowchart or process illustration (ordinary page content), NOT a geographic map (`map-display`), NOT charts (`dashboard-charts`), NOT 3D, and persistence of the canvas is a separate `database` ask. Add `visual-3d` ONLY when the user explicitly asks for 3D, WebGL, Three.js, a mesh scene, or a GLB/GLTF model — the bare words 'canvas' or 'scene' are NOT 3D on their own, and NEVER for mood words like 'cinematic', 'immersive', 'dramatic', 'atmospheric', or 'moody' on their own; express that mood through `motionLevel`/`qualityBar` instead. `gallery-lightbox` (click-to-enlarge image gallery) and `dashboard-charts` (DATA charts/graphs or an analytics/dashboard page — NOT flow charts, org charts or process diagrams, which are ordinary page content) are explicit-ask-only. Plain content sections (FAQ, pricing table, testimonials, logo row, stats band, CTA, multi-step form UI, marquee, parallax) are ORDINARY PAGE CONTENT — describe them in `pages[].sections`, never as capability ids. Do NOT list generic structural sections like hero, about, contact, footer, or SEO, and never add a capability just because it would be nice to have.\n\n" +
   "- Add `booking` ONLY for real APPOINTMENT scheduling with provider-owned availability (consultations, treatments, classes or service times; Cal.com is the current provider) — NOT for a decorative date picker, a booking-request form, hotel rooms, restaurant tables, tickets or generic 'Boka' CTA copy.\n\n" +
   "SCOPE AWARENESS (important):\n" +
-  "- Match the scope to the complexity of the user's request.\n" +
-  "- A short, casual request (e.g. 'a page for Lasse's flea market') should produce a compact, single-page brief with 4-6 sections. Do NOT over-engineer it with multiple pages.\n" +
-  "- A detailed, structured request with many requirements should produce a multi-page brief (2-5 pages) with richer sections.\n" +
-  "- When in doubt, lean toward fewer pages with more polished sections rather than many thin pages.\n" +
-  "- Always prefer quality over quantity: a beautiful one-pager beats a mediocre five-page site.";
+  "- Honor an explicit page count and named routes. For a one-page request, put the requested sections and their navigation anchors on /.\n" +
+  "- When the customer leaves scope open, group content by the visitor's tasks. A short local listing can fit on one page. Give an independent destination a route when it helps visitors navigate.";
 
 const BRIEF_SIMPLIFIED_SYSTEM_PROMPT =
   BRIEF_SYSTEM_PROMPT +
@@ -570,13 +599,14 @@ export async function generateSiteBriefObject(
     variantHints?: string;
     priorDesignContext?: string;
     auditContext?: string;
+    /** Original customer wording when prompt also contains a prepared specification. */
+    originalCustomerPrompt?: string;
     /** Extra fields hashed into the brief trace (Byggval cache identity). */
     extraHashFields?: Record<string, unknown>;
   },
 ): Promise<SiteBriefGenerationResult> {
   const {
     prompt,
-    normalizedModel,
     imageGenerations,
     temperature,
     maxTokens: requestedMaxTokens,
@@ -586,24 +616,30 @@ export async function generateSiteBriefObject(
     priorDesignContext,
     auditContext,
     extraHashFields,
+    originalCustomerPrompt = prompt,
   } = input;
+  const normalizedModel = normalizeAssistModel(input.normalizedModel);
   const resolvedProvider = resolvePromptAssistProvider(normalizedModel);
   const logProvider = resolvedProvider;
   const maxTokens = resolveMaxTokens(requestedMaxTokens);
-  const userPrompt = buildBriefUserPrompt(
+  const briefPrompt = buildBriefUserPrompt(
     prompt,
     imageGenerations,
     variantHints,
     priorDesignContext,
     auditContext,
   );
-  const promptLength = userPrompt?.length ?? 0;
+  const planningContext = originalCustomerPrompt.trim() === prompt.trim()
+    ? briefPrompt.slice(prompt.length).trim()
+    : briefPrompt;
+  const userPrompt = `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(originalCustomerPrompt)}\n\nSUPPLEMENTAL PLANNING CONTEXT:\n${planningContext}`;
+  const promptLength = briefPrompt.length;
   const dynamicMaxTokens =
     promptLength < 200
-      ? Math.min(ENV_MAX_TOKENS, 8_000)
+      ? Math.min(BRIEF_MAX_OUTPUT_TOKENS, 24_000)
       : promptLength < 1_000
-        ? Math.min(ENV_MAX_TOKENS, 24_000)
-        : ENV_MAX_TOKENS;
+        ? Math.min(BRIEF_MAX_OUTPUT_TOKENS, 32_000)
+        : BRIEF_MAX_OUTPUT_TOKENS;
   const outputTokenCap = Math.min(maxTokens, dynamicMaxTokens);
   const briefSource = normalizeBriefLogSource(source);
   const trace = buildBriefTrace({
@@ -614,8 +650,10 @@ export async function generateSiteBriefObject(
     temperature,
     maxTokens: requestedMaxTokens,
     extraHashFields: {
-      ...(extraHashFields ?? {}),
+      ...extraHashFields,
+      ...(originalCustomerPrompt.trim() === prompt.trim() ? {} : { originalCustomerPrompt }),
       auditContext: auditContext ?? null,
+      variantHints: variantHints ?? null,
     },
   });
 
@@ -649,164 +687,69 @@ export async function generateSiteBriefObject(
     outputTokenCap,
   });
 
-  const briefStartedAt = Date.now();
-  if (resolvedProvider === "anthropic") {
-    const directModel = createDirectModel(`anthropic/${resolveAnthropicBriefModelId(normalizedModel)}`);
-    let usedSimplified = false;
-    let result;
-    try {
-      result = await generateObject({
-        model: directModel,
-        schema: siteBriefSchema,
-        system: BRIEF_SYSTEM_PROMPT,
-        messages: [{ role: "user", content: userPrompt }],
-        maxRetries: 1,
-        maxOutputTokens: outputTokenCap,
-        abortSignal,
-        ...briefGenerateObjectProviderOptions("anthropic", normalizedModel, false),
-        ...getTemperatureConfig(normalizedModel, temperature),
-      });
-    } catch (fullSchemaErr) {
-      debugLog("AI", "Full Anthropic brief schema failed, trying simplified", {
-        error: fullSchemaErr instanceof Error ? fullSchemaErr.message : String(fullSchemaErr),
-      });
-      // Det misslyckade försöket kostade tokens även om det inte gav något
-      // objekt. Utan den här raden försvinner den kostnaden ur körningen.
-      recordFailedBriefAttempt({
-        model: `anthropic/${resolveAnthropicBriefModelId(normalizedModel)}`,
-        workload: briefSource,
-        error: fullSchemaErr,
-        durationMs: Date.now() - briefStartedAt,
-      });
-      try {
-        result = await generateObject({
-          model: directModel,
-          schema: simplifiedBriefSchema,
-          system: BRIEF_SIMPLIFIED_SYSTEM_PROMPT,
-          messages: [{ role: "user", content: userPrompt }],
-          maxRetries: 1,
-          maxOutputTokens: Math.min(outputTokenCap, 40_960),
-          abortSignal,
-          ...briefGenerateObjectProviderOptions("anthropic", normalizedModel, true),
-          ...getTemperatureConfig(normalizedModel, temperature),
-        });
-        usedSimplified = true;
-      } catch (simplifiedErr) {
-        recordFailedBriefAttempt({
-          model: `anthropic/${resolveAnthropicBriefModelId(normalizedModel)}`,
-          workload: briefSource,
-          error: simplifiedErr,
-          durationMs: Date.now() - briefStartedAt,
-          schema: "simplified",
-        });
-        const errMsg = simplifiedErr instanceof Error ? simplifiedErr.message : String(simplifiedErr);
-        errorLog("AI", "Anthropic brief generation failed - both schemas", {
-          model: normalizedModel,
-          promptLength: prompt.length,
-          fullError: fullSchemaErr instanceof Error ? fullSchemaErr.message : String(fullSchemaErr),
-          simplifiedError: errMsg,
-        });
-        throw simplifiedErr;
-      }
-    }
-    recordLlmUsage({
-      phase: "brief",
-      workload: briefSource,
-      model: `anthropic/${resolveAnthropicBriefModelId(normalizedModel)}`,
-      usage: result.usage,
-      durationMs: Date.now() - briefStartedAt,
-      meta: { schema: usedSimplified ? "simplified" : "full" },
-    });
-    const briefObject = result.object as Record<string, unknown>;
-    const reasoningSummary = extractGenerateObjectReasoning(result);
-    const pages = Array.isArray(briefObject.pages) ? briefObject.pages.length : 0;
-    devLogAppend("latest", {
-      type: "assist.brief.response",
-      source: briefSource,
-      traceId: trace.traceId,
-      promptHash: trace.promptHash,
-      provider: "anthropic",
-      model: normalizedModel,
-      schema: usedSimplified ? "simplified" : "full",
-      projectTitle: typeof briefObject.projectTitle === "string" ? briefObject.projectTitle : null,
-      pages,
-      reasoningChars: reasoningSummary?.length ?? 0,
-    });
-    return {
-      brief: attachBriefReasoningSummary(briefObject, reasoningSummary),
-      reasoningSummary,
-      usedSimplified,
-      provider: "anthropic",
-      normalizedModel,
-      trace,
-    };
-  }
+  const modelId = resolvedProvider === "anthropic"
+    ? `anthropic/${resolveAnthropicBriefModelId(normalizedModel)}`
+    : normalizedModel;
+  const directModel = createDirectModel(modelId);
+  const common = {
+    model: directModel,
+    messages: [{ role: "user" as const, content: userPrompt }],
+    abortSignal,
+    maxRetries: 1,
+    ...getTemperatureConfig(normalizedModel, temperature),
+  };
+  const fullBrief = (cap: number) => generateObject({
+    ...common,
+    schema: siteBriefOutputSchema,
+    system: `${BRIEF_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}\n\nFor customerIntent, apply these rules:\n${buildCustomerIntentGuidance()}`,
+    maxOutputTokens: cap,
+    ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, false),
+  });
+  const simplifiedBrief = () => generateObject({
+    ...common,
+    schema: simplifiedBriefSchema,
+    system: `${BRIEF_SIMPLIFIED_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}\n\nFor customerIntent, apply these rules:\n${buildCustomerIntentGuidance()}`,
+    maxOutputTokens: Math.min(outputTokenCap, 40_960),
+    ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, true),
+  });
 
-  const directModel = createDirectModel(normalizedModel);
+  let attemptStartedAt = Date.now();
   let usedSimplified = false;
   let result;
   try {
-    result = await generateObject({
-      model: directModel,
-      schema: siteBriefSchema,
-      system: BRIEF_SYSTEM_PROMPT,
-      messages: [{ role: "user", content: userPrompt }],
-      maxRetries: 1,
-      maxOutputTokens: outputTokenCap,
-      abortSignal,
-      ...briefGenerateObjectProviderOptions("openai", normalizedModel, false),
-      ...getTemperatureConfig(normalizedModel, temperature),
-    });
-  } catch (fullSchemaErr) {
-    debugLog("AI", "Full brief schema failed, trying simplified", {
-      error: fullSchemaErr instanceof Error ? fullSchemaErr.message : String(fullSchemaErr),
-    });
+    result = await fullBrief(outputTokenCap);
+  } catch (error) {
+    const failure = error as { finishReason?: string; usage?: { outputTokens?: number } } | null;
+    const truncated = failure?.finishReason === "length" ||
+      (failure?.usage?.outputTokens ?? 0) >= outputTokenCap;
+    const expandedCap = Math.min(maxTokens, outputTokenCap * 2);
+    const retryFull = truncated && expandedCap > outputTokenCap;
     recordFailedBriefAttempt({
-      model: normalizedModel,
-      workload: briefSource,
-      error: fullSchemaErr,
-      durationMs: Date.now() - briefStartedAt,
+      model: modelId, workload: briefSource, error, durationMs: Date.now() - attemptStartedAt,
+      schema: "full",
+      outcome: abortSignal?.aborted ? "gave_up" : retryFull ? "retried_full_with_more_tokens" : "retried_with_simplified",
     });
+    if (abortSignal?.aborted) throw error;
+    attemptStartedAt = Date.now();
+    usedSimplified = !retryFull;
     try {
-      result = await generateObject({
-        model: directModel,
-        schema: simplifiedBriefSchema,
-        system: BRIEF_SIMPLIFIED_SYSTEM_PROMPT,
-        messages: [{ role: "user", content: userPrompt }],
-        maxRetries: 1,
-        maxOutputTokens: Math.min(outputTokenCap, 40_960),
-        abortSignal,
-        ...briefGenerateObjectProviderOptions("openai", normalizedModel, true),
-        ...getTemperatureConfig(normalizedModel, temperature),
-      });
-      usedSimplified = true;
-    } catch (simplifiedErr) {
+      result = retryFull ? await fullBrief(expandedCap) : await simplifiedBrief();
+    } catch (retryError) {
       recordFailedBriefAttempt({
-        model: normalizedModel,
-        workload: briefSource,
-        error: simplifiedErr,
-        durationMs: Date.now() - briefStartedAt,
-        schema: "simplified",
+        model: modelId, workload: briefSource, error: retryError, durationMs: Date.now() - attemptStartedAt,
+        schema: usedSimplified ? "simplified" : "full", outcome: "gave_up",
       });
-      const errMsg = simplifiedErr instanceof Error ? simplifiedErr.message : String(simplifiedErr);
-      errorLog("AI", "Brief generation failed - both schemas", {
-        model: normalizedModel,
-        promptLength: prompt.length,
-        fullError: fullSchemaErr instanceof Error ? fullSchemaErr.message : String(fullSchemaErr),
-        simplifiedError: errMsg,
-      });
-      throw simplifiedErr;
+      throw retryError;
     }
   }
   recordLlmUsage({
-    phase: "brief",
-    workload: briefSource,
-    model: normalizedModel,
-    usage: result.usage,
-    durationMs: Date.now() - briefStartedAt,
+    phase: "brief", workload: briefSource, model: modelId, usage: result.usage,
+    durationMs: Date.now() - attemptStartedAt,
     meta: { schema: usedSimplified ? "simplified" : "full" },
   });
-  const briefObject = result.object as Record<string, unknown>;
+  const { customerIntent: ungroundedIntent, ...briefFields } = result.object;
+  const customerIntent = readCustomerIntentForPrompt(ungroundedIntent, originalCustomerPrompt);
+  const briefObject = customerIntent ? { ...briefFields, customerIntent } : briefFields;
   const reasoningSummary = extractGenerateObjectReasoning(result);
   const pages = Array.isArray(briefObject.pages) ? briefObject.pages.length : 0;
   devLogAppend("latest", {
@@ -814,7 +757,7 @@ export async function generateSiteBriefObject(
     source: briefSource,
     traceId: trace.traceId,
     promptHash: trace.promptHash,
-    provider: "openai",
+    provider: resolvedProvider,
     model: normalizedModel,
     schema: usedSimplified ? "simplified" : "full",
     projectTitle: typeof briefObject.projectTitle === "string" ? briefObject.projectTitle : null,
@@ -825,7 +768,7 @@ export async function generateSiteBriefObject(
     brief: attachBriefReasoningSummary(briefObject, reasoningSummary),
     reasoningSummary,
     usedSimplified,
-    provider: "openai",
+    provider: resolvedProvider,
     normalizedModel,
     trace,
   };
@@ -886,6 +829,7 @@ export function resolveServerAutoBriefPreferredModel(params: {
 
 export async function tryGenerateServerAutoBrief(params: {
   prompt: string;
+  originalCustomerPrompt?: string;
   modelTier?: BuildProfileId | null;
   assistModelHint?: string | null;
   imageGenerations: boolean;
@@ -907,6 +851,7 @@ export async function tryGenerateServerAutoBrief(params: {
   try {
     const { brief, normalizedModel, trace } = await generateSiteBriefObject({
       prompt: params.prompt,
+      originalCustomerPrompt: params.originalCustomerPrompt,
       normalizedModel: runnable,
       imageGenerations: params.imageGenerations,
       abortSignal: params.signal,
@@ -918,6 +863,60 @@ export async function tryGenerateServerAutoBrief(params: {
     return { brief, modelUsed: normalizedModel, trace };
   } catch (e) {
     console.warn("[server-auto-brief] Generation failed:", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+/** Lightweight interpretation for orders that did not generate a current brief. */
+export async function tryGenerateCustomerIntent(params: {
+  originalCustomerPrompt: string;
+  modelTier?: BuildProfileId | null;
+  assistModelHint?: string | null;
+  signal?: AbortSignal;
+}): Promise<CustomerIntent | null> {
+  const prompt = params.originalCustomerPrompt.trim();
+  if (!prompt || prompt.length > MAX_AI_BRIEF_PROMPT_CHARS || params.signal?.aborted) return null;
+  const normalized = resolveRunnableBriefModel(resolveServerAutoBriefPreferredModel(params));
+  if (!normalized) {
+    debugLog("AI", "Customer intent fallback", { reason: "no_runnable_model" });
+    return null;
+  }
+
+  const provider = resolvePromptAssistProvider(normalized);
+  const modelId = provider === "anthropic"
+    ? `anthropic/${resolveAnthropicBriefModelId(normalized)}`
+    : normalized;
+  const startedAt = Date.now();
+  try {
+    const result = await generateObject({
+      model: createDirectModel(modelId),
+      schema: customerIntentOutputSchema,
+      system: buildCustomerIntentGuidance(),
+      prompt: `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(prompt)}`,
+      maxOutputTokens: 2_500,
+      maxRetries: 0,
+      ...(provider === "openai" && supportsOpenAIReasoningSummary(normalized)
+        ? { providerOptions: { openai: { reasoningEffort: "low" } } }
+        : {}),
+      abortSignal: params.signal
+        ? AbortSignal.any([params.signal, AbortSignal.timeout(8_000)])
+        : AbortSignal.timeout(8_000),
+      ...getTemperatureConfig(normalized, 0),
+    });
+    recordLlmUsage({
+      phase: "brief",
+      workload: "customer_intent",
+      model: modelId,
+      usage: result.usage,
+      durationMs: Date.now() - startedAt,
+    });
+    const intent = readCustomerIntentForPrompt(result.object, prompt);
+    if (!intent) debugLog("AI", "Customer intent fallback", { reason: "ungrounded_output" });
+    return intent;
+  } catch (error) {
+    if (!params.signal?.aborted) {
+      console.warn("[customer-intent] Interpretation unavailable:", error instanceof Error ? error.name : "unknown");
+    }
     return null;
   }
 }

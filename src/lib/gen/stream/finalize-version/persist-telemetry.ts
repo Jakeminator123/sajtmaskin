@@ -27,6 +27,7 @@ import {
 export async function persistTelemetryRecord(params: {
   chatId: string;
   versionId: string;
+  assessedFilesJson?: string;
   resolvedScaffold: ScaffoldManifest | null;
   scaffoldSelection: Record<string, unknown> | null;
   model: string;
@@ -90,6 +91,18 @@ export async function persistTelemetryRecord(params: {
    * failure occurs in real builds can be answered with SQL.
    */
   buttonContrastFindings?: ButtonContrastFinding[];
+  /**
+   * Files where the merge kept the previous version and discarded what the
+   * model wrote. Until 2026-11-30 this reached only the chat sentence and the
+   * SSE `done` event, so a prod investigation could not see that a requested
+   * page had been thrown away (chat 92c84c88). Persisted in `meta.mergeGuard`
+   * only when something was kept.
+   */
+  rejectedShrinks?: ReadonlyArray<{ file: string; previousSize: number; newSize: number }>;
+  rejectedStructural?: ReadonlyArray<{
+    file: string;
+    droppedElements: ReadonlyArray<{ kind: string }>;
+  }>;
   verifierBlocked: boolean;
   verifierBlockingFindings: Array<{ id: string; detail: string }>;
   preflightIssueCount: number;
@@ -98,6 +111,7 @@ export async function persistTelemetryRecord(params: {
   buildSpec?: BuildSpec | null;
   resolvedTier?: CanonicalModelId;
   orchestrationStreamMeta: Record<string, unknown> | null | undefined;
+  customerRenderSource?: { versionId: string; filesRevision: string };
   /**
    * Fas 0 telemetri-hygien: id:n för de dossiers som faktiskt valdes för
    * denna generation. Persisteras i `meta.selectedDossierIds` (ingen ny
@@ -134,6 +148,8 @@ export async function persistTelemetryRecord(params: {
     autoFixRisk,
     autoFixFixers,
     buttonContrastFindings,
+    rejectedShrinks,
+    rejectedStructural,
     verifierBlocked,
     verifierBlockingFindings,
     preflightIssueCount,
@@ -152,6 +168,7 @@ export async function persistTelemetryRecord(params: {
       streamMs: Math.max(0, streamMs),
       postStreamSteps: finalizeStepTelemetry,
       repairPassIndex,
+      ...(params.customerRenderSource ? { customerRenderSource: params.customerRenderSource } : {}),
       autofix: {
         fixCount: autoFixFixCount,
         warningCount: autoFixWarningCount,
@@ -175,10 +192,11 @@ export async function persistTelemetryRecord(params: {
     };
     if (buildSpec) {
       telemetryMeta.buildSpec = {
+        ...(buildSpec.initBuildChoices && { initBuildChoices: buildSpec.initBuildChoices }),
         generationMode: buildSpec.generationMode,
         changeScope: buildSpec.changeScope,
         qualityTarget: buildSpec.qualityTarget,
-        previewPolicy: buildSpec.previewPolicy,
+        stage: buildSpec.stage,
         verificationPolicy: buildSpec.verificationPolicy,
         contextPolicy: buildSpec.contextPolicy,
         scaffoldId: buildSpec.scaffoldId,
@@ -210,9 +228,31 @@ export async function persistTelemetryRecord(params: {
       };
     }
 
+    const keptPreviousFiles = [
+      ...(rejectedShrinks ?? []).map(({ file, previousSize, newSize }) => ({
+        file,
+        reason: "shrink" as const,
+        previousSize,
+        newSize,
+      })),
+      ...(rejectedStructural ?? []).map(({ file, droppedElements }) => ({
+        file,
+        reason: "structural" as const,
+        droppedKinds: droppedElements.map((element) => element.kind),
+      })),
+    ];
+    if (keptPreviousFiles.length > 0) {
+      telemetryMeta.mergeGuard = { keptPreviousFiles: keptPreviousFiles.slice(0, 20) };
+    }
+
     const sources = orchestrationStreamMeta?.sources;
     if (Array.isArray(sources) && sources.length > 0) {
       telemetryMeta.sources = sources;
+    }
+
+    const pruning = orchestrationStreamMeta?.dynamicContextPruning;
+    if (pruning && typeof pruning === "object" && !Array.isArray(pruning)) {
+      telemetryMeta.dynamicContextPruning = pruning;
     }
 
     const variantSelection = orchestrationStreamMeta?.variantSelection;
@@ -243,6 +283,7 @@ export async function persistTelemetryRecord(params: {
     const telemetryRecord = await createGenerationTelemetryRecord({
       chatId,
       versionId,
+      ...(params.assessedFilesJson !== undefined && { assessedFilesJson: params.assessedFilesJson }),
       scaffoldId: resolvedScaffold?.id ?? null,
       scaffoldSelectionMethod,
       scaffoldSelectionConfidence,

@@ -151,7 +151,7 @@ export function describeDossierNextAction(
     }
     return descriptor.hint;
   }
-  if (entry.status === "planned") {
+  if (entry.status === "planned" || entry.status === "instruction-selected") {
     return descriptor.hint;
   }
   return null;

@@ -8,5 +8,4 @@
  * Implementation lives in ./template-generator/; this file is the stable public facade.
  */
 
-export type { BackofficeFile, BackofficeFileSet } from "./template-generator/types";
 export { generateBackofficeFiles } from "./template-generator/assemble";

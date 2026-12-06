@@ -6,17 +6,17 @@
   "codeFidelity": "rewritable",
   "complexity": "simple",
   "defaultForCapability": true,
-  "summary": "Use when a generated site needs reusable client-side dashboard chart primitives: a VisActor/VChart React wrapper, a neutral chart card container, and a sample line-chart spec. Best for analytics sections or dashboard pages, not full app shells or data backends.",
+  "summary": "Use when a generated site needs reusable client-side data chart primitives built on Recharts (the baseline chart library): a line chart wrapper, a neutral chart card container, and sample series. Best for analytics sections or dashboard pages, not full app shells or data backends.",
   "summarySv": "Färdiga diagram och grafer för att visa siffror på ett tydligt sätt, till exempel försäljning eller besök över tid. Välj det när sajten behöver en översikt med staplar och kurvor; fungerar helt utan externa tjänster.",
   "envVars": [],
   "dependencies": [
-    "@visactor/react-vchart",
+    "recharts",
     "clsx",
     "tailwind-merge"
   ],
   "files": [
     {
-      "path": "components/visactor-chart.tsx",
+      "path": "components/line-chart.tsx",
       "role": "client",
       "injectionMode": "rewritable"
     },
@@ -26,16 +26,16 @@
       "injectionMode": "rewritable"
     },
     {
-      "path": "components/lib/visactor-specs.ts",
+      "path": "components/lib/chart-sample-data.ts",
       "role": "shared",
       "injectionMode": "rewritable"
     }
   ],
   "exposes": [
     {
-      "name": "VisactorChart",
+      "name": "DataLineChart",
       "type": "component",
-      "import": "@/components/visactor-chart"
+      "import": "@/components/line-chart"
     },
     {
       "name": "ChartCard",
@@ -43,13 +43,12 @@
       "import": "@/components/chart-card"
     },
     {
-      "name": "salesLineSpec",
+      "name": "sampleSalesSeries",
       "type": "constant",
-      "import": "@/lib/visactor-specs"
+      "import": "@/lib/chart-sample-data"
     }
   ],
-  "lastVerified": "2026-08-24",
+  "lastVerified": "2026-12-03",
   "verificationStatus": "accepted",
-  "sourceRepoUrl": "https://github.com/mengxi-ream/visactor-next-template",
   "promptInstructionMode": "selected-sections"
 }

@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "before-after-slider",
+  "label": "Före/efter-bildjämförelse",
+  "capability": "before-after-slider",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": true,
+  "summary": "Before/after image comparison built on react-compare-slider. The visitor drags a divider (mouse, touch) or moves it with the arrow keys to reveal the second image. Wraps the library with Swedish Före/Efter labels, a required alt text per image, an optional caption and a fixed aspect ratio so nothing shifts while images load.",
+  "summarySv": "Låter besökaren dra en skjutreglage-linje mellan två bilder för att se före och efter. Passar renoveringar, hår och skönhet, trädgård eller bilvård. Bilderna måste vara kundens egna.",
+  "envVars": [],
+  "dependencies": [
+    "react-compare-slider"
+  ],
+  "files": [
+    {
+      "path": "components/before-after-slider.tsx",
+      "role": "client"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "BeforeAfterSlider",
+      "type": "component",
+      "import": "@/components/before-after-slider"
+    }
+  ],
+  "lastVerified": "2026-12-03",
+  "sourceRepoUrl": "https://github.com/nerdyman/react-compare-slider"
+}

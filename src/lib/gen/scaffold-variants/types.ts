@@ -72,6 +72,19 @@ export interface ScaffoldVariant {
   signaturePatterns?: ScaffoldVariantSignaturePatterns;
   themeTokens?: ScaffoldVariantThemeTokens;
   /**
+   * Optional base look (`look-*`, `src/lib/builder/design-looks.ts`). The
+   * registry fills every theme token the variant does not define from the
+   * look's palette for the variant's `colorMode` (light for `either`), plus the
+   * look's radius; the variant's own tokens always win. `themeTokens` on a
+   * loaded variant is therefore already the merged, complete set.
+   *
+   * Use it for a variant that only pins a few signature colors. A variant
+   * with a full hand-tuned palette gains nothing from one. It does NOT make
+   * the look's fonts or style directives apply — those are the user's choice
+   * in Byggval — and a look the user picks still outranks all of this.
+   */
+  lookId?: string;
+  /**
    * Ordered inspiration candidates: v0-mall Blob ids resolved against
    * `src/lib/templates/template-blob-manifest.json` (written by the
    * backoffice Scaffold Wizard/Lifecycle). Since 2026-07-22 every id must
@@ -84,6 +97,8 @@ export interface ScaffoldVariant {
    * import still do. The scaffold remains authoritative.
    */
   sourceTemplateIds?: string[];
+  /** Variant choices added to the parent scaffold's optional dossiers. */
+  optionalDossierIds?: string[];
   default?: boolean;
 }
 
@@ -96,18 +111,30 @@ export interface PickScaffoldVariantInput {
   toneKeywords?: string[];
   generationMode?: "init" | "followUp";
   sessionSeed?: string;
+  /** Preliminary variant identity for diagnostics only. */
+  hintId?: string;
 }
 
 export type VariantSelectionSource =
-  "style-choice" | "follow-up-lock" | "hint-fallback" | "explicit" | "keyword" | "embedding" | "hash";
+  "style-choice" | "follow-up-lock" | "brief-design" | "hint-fallback" | "explicit" | "keyword" | "embedding" | "hash";
+
+export type VariantTemplateDecisionReceipt =
+  | { status: "selected"; templateId: string; reason: string }
+  | { status: "abstained" | "skipped"; templateId: null; reason: string };
 
 /** Compact, JSON-safe receipt for the variant decision. */
 export interface VariantSelection {
   source: VariantSelectionSource;
   score: number | null;
   runnerUpScore: number | null;
+  /** Highest-scoring alternative to the actual pick, including after hash rotation. */
+  runnerUpId?: string;
+  /** Score from this ranking, only when the preliminary variant was scored. */
+  hintScore?: number;
   margin: number | null;
   hintId: string | null;
   finalId: string | null;
   changedFromHint: boolean;
+  /** Decision in this generation. Absent on historical and pre-finalization receipts. */
+  templateDecision?: VariantTemplateDecisionReceipt;
 }

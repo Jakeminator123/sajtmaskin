@@ -35,6 +35,37 @@ const ACCEPTANCE_SCAFFOLD_BY_DOSSIER_ID: Readonly<
 const ACCEPTANCE_MOUNT_PATH = "app/dossier-acceptance/page.tsx";
 
 const ACCEPTANCE_MOUNT_BY_DOSSIER_ID: Readonly<Partial<Record<string, string>>> = {
+  "record-csv-export": `import { RecordCsvExport } from "@/components/record-csv-export";
+export default function DossierAcceptancePage() {
+  return <main><h1>Orderrapport</h1><RecordCsvExport headers={["Order", "Status"]} rows={[["A-01", "Öppen"], ["=1+1", "Frakt, lager"]]} filename="order.csv" /></main>;
+}
+`,
+  "password-requirements": `"use client";
+import { useState } from "react";
+import { PasswordRequirements } from "@/components/password-requirements";
+export default function DossierAcceptancePage() {
+  const [password, setPassword] = useState("");
+  return <main><h1>Registrera</h1><label>Lösenord <input aria-describedby="password-rules" type="password" value={password} onChange={(event) => setPassword(event.currentTarget.value)} /></label>
+    <PasswordRequirements id="password-rules" password={password} minimumLength={12} />
+  </main>;
+}
+`,
+  "product-comparison": `import { ProductComparison } from "@/components/product-comparison";
+export default function DossierAcceptancePage() {
+  return <main><h1>Katalog</h1><ProductComparison
+    products={[
+      { id: "alva", name: "Alva", href: "/products/alva", facts: { material: "Ull" } },
+      { id: "bo", name: "Bo", href: "/products/bo", facts: { material: "Linne" } },
+    ]}
+    attributes={[{ id: "material", label: "Material" }]}
+  /></main>;
+}
+`,
+  "local-text-draft": `import { LocalTextDraft } from "@/components/local-text-draft";
+export default function DossierAcceptancePage() {
+  return <main><h1>Planering</h1><LocalTextDraft draftKey="planning" label="Planeringsanteckning" /></main>;
+}
+`,
   "stripe-checkout": `import { CheckoutButton } from "@/components/checkout-button";
 
 export default function DossierAcceptancePage() {

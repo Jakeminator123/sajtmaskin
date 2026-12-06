@@ -13,7 +13,7 @@ describe("public autofix transform regressions", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("A3: keeps unsafe eval blocked even when an untouched comment contains $&", async () => {
-    const result = await runAutoFix(file('// $&\neval("globalThis.auditSentinel = 1");'), { previewPolicy: "fidelity2" });
+    const result = await runAutoFix(file('// $&\neval("globalThis.auditSentinel = 1");'), { stage: "design" });
 
     expect(bodyOf(result.fixedContent)).not.toContain("eval(");
     expect(bodyOf(result.fixedContent)).toContain("// $&");
@@ -22,7 +22,7 @@ describe("public autofix transform regressions", () => {
 
   it("B3: adds use-client while preserving literal price and replacement tokens", async () => {
     const body = 'export default function Page() { return <button onClick={() => {}}>Pay $100 $$ $& $1 $3</button>; }';
-    const result = await runAutoFix(file(body), { previewPolicy: "fidelity2" });
+    const result = await runAutoFix(file(body), { stage: "design" });
     const fixed = bodyOf(result.fixedContent);
 
     expect(fixed).toContain('"use client";');
@@ -35,8 +35,8 @@ describe("public autofix transform regressions", () => {
   createClient,
 } from "@supabase/supabase-js"; // backend
 export default function Page() { return <main>{String(createClient)}</main>; }`;
-    const f2 = await runAutoFix(file(body), { previewPolicy: "fidelity2" });
-    const f3 = await runAutoFix(file(body), { previewPolicy: "fidelity3" });
+    const f2 = await runAutoFix(file(body), { stage: "design" });
+    const f3 = await runAutoFix(file(body), { stage: "integrations" });
 
     expect(bodyOf(f2.fixedContent)).not.toContain('from "@supabase/supabase-js"');
     expect(bodyOf(f3.fixedContent)).toContain('from "@supabase/supabase-js"');
@@ -51,7 +51,7 @@ export const metadata: Metadata = {
 };
 // onClick will be added later
 export default function Page() { return <main>Hello</main>; }`;
-    const result = await runAutoFix(file(body), { previewPolicy: "fidelity2" });
+    const result = await runAutoFix(file(body), { stage: "design" });
     const fixed = bodyOf(result.fixedContent);
 
     expect(fixed).toContain('title: "Preserve SEO"');
@@ -63,7 +63,7 @@ export default function Page() { return <main>Hello</main>; }`;
 
   it("B22: keeps the client boundary when an imported hook is consumed through a local alias", async () => {
     const body = '"use client"; import {useState} from "react"; export const metadata={title:"test"}; const state=useState; export default function Page(){const [n]=state(0);return n;}';
-    const result = await runAutoFix(file(body), { previewPolicy: "fidelity2" });
+    const result = await runAutoFix(file(body), { stage: "design" });
     const fixed = bodyOf(result.fixedContent);
 
     expect(fixed).toContain('"use client"');
@@ -79,7 +79,7 @@ export default function Page() { return <main>Hello</main>; }`;
     ['import * as React from "react";', "const select = (api: typeof React) => api.useState; const state = select(React);"],
   ])("B22: retains the client boundary for namespace/default runtime aliases: %s %s", async (reactImport, alias) => {
     const body = `"use client"; ${reactImport} export const metadata = { title: "test" }; ${alias} export default function Page() { const [n] = state(0); return n; }`;
-    const result = await runAutoFix(file(body), { previewPolicy: "fidelity2" });
+    const result = await runAutoFix(file(body), { stage: "design" });
     const fixed = bodyOf(result.fixedContent);
 
     expect(fixed).toContain('"use client"');
@@ -90,7 +90,7 @@ export default function Page() { return <main>Hello</main>; }`;
 
   it("B22: retains the client boundary when a handler arrives through JSX spread props", async () => {
     const body = '"use client"; export const metadata = { title: "test" }; export default function Page() { const attrs = { onClick: () => {} }; return <button {...attrs}>Save</button>; }';
-    const result = await runAutoFix(file(body), { previewPolicy: "fidelity2" });
+    const result = await runAutoFix(file(body), { stage: "design" });
     const fixed = bodyOf(result.fixedContent);
 
     expect(fixed).toContain('"use client"');
@@ -103,7 +103,7 @@ export default function Page() { return <main>Hello</main>; }`;
     'import * as React from "react"; export default function Page() { return React.createElement("button", { onClick: () => {} }, "Save"); }',
     'import React from "react"; const { createElement: element } = React; export default function Page() { return element("button", { onClick: () => {} }, "Save"); }',
   ])("B22: retains the client boundary for createElement handler props: %s", async (body) => {
-    const result = await runAutoFix(file(`"use client"; export const metadata = { title: "test" }; ${body}`), { previewPolicy: "fidelity2" });
+    const result = await runAutoFix(file(`"use client"; export const metadata = { title: "test" }; ${body}`), { stage: "design" });
     const fixed = bodyOf(result.fixedContent);
 
     expect(fixed).toContain('"use client"');

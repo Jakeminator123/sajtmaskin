@@ -45,7 +45,6 @@ function followUpMeta(): Pick<
   ParsedChatRequestMeta,
   | "brief"
   | "themeColors"
-  | "palette"
   | "designThemePreset"
   | "scaffoldMode"
   | "scaffoldId"
@@ -62,7 +61,6 @@ function followUpMeta(): Pick<
   return {
     brief: { requestedCapabilities: ["payments"] },
     themeColors: null,
-    palette: null,
     designThemePreset: null,
     scaffoldMode: "auto",
     scaffoldId: null,

@@ -26,6 +26,7 @@ const {
   resolveExistingDossierCoreFromStreamMeta,
   resolveRemovedDossiersFromStreamMeta,
   resolveSelectedDossiersFromStreamMeta,
+  resolveTurnSummaryDossierLabels,
 } = await import("./runner");
 const { mergeGeneratedProjectFiles } = await import("../finalize-merge");
 
@@ -163,7 +164,8 @@ describe("decided generation input → finalize", () => {
   it.each(["chosen-variant", null])(
     "threads variant %j, empty routes and scaffold-less input into the real runner",
     async (variantId) => {
-      const input = decidedInput({ variantId });
+      const lookFontPair = { heading: "Playfair Display", body: "Inter" };
+      const input = decidedInput({ variantId, lookFontPair });
       const stop = new Error("captured before project checks and persistence");
       const autofix = vi.spyOn(prePhases, "runAutofixPrePhase");
       const prepare = vi.spyOn(fastPath, "runFinalizeFastPath").mockRejectedValueOnce(stop);
@@ -180,7 +182,7 @@ describe("decided generation input → finalize", () => {
           routePlan: { ...input.routePlan, routes: [{ path: "/stale", name: "Old", intent: "old", required: true }] },
           orchestrationStreamMeta: { selectedDossierIds: ["stripe-checkout"], variantId: "stale-variant" },
         })).rejects.toBe(stop);
-        expect(autofix).toHaveBeenCalledWith(expect.objectContaining({ variantId, selectedDossierIds: [] }));
+        expect(autofix).toHaveBeenCalledWith(expect.objectContaining({ variantId, lookFontPair, selectedDossierIds: [] }));
         const call = prepare.mock.calls.at(-1)?.[0];
         expect(call?.routePlan).toBe(input.routePlan);
         expect(call?.orchestrationContract).toBe(input.orchestrationContract);
@@ -363,6 +365,64 @@ describe("resolveSelectedDossiersFromStreamMeta — orchestration → finalize t
       requestedCapabilities: ["nonexistent-capability-xyz"],
     });
     expect(result).toEqual([]);
+  });
+});
+
+// Prod chat 92c84c88: "Interaktivt spel" was selected once on a slogan and
+// then stayed selected (capabilities only grow). The receipt said "Jag lade
+// till byggblocket Interaktivt spel" on five turns; the site never had a game.
+describe("resolveTurnSummaryDossierLabels", () => {
+  const stripe = getDossierById("stripe-checkout")!;
+  const game = getDossierById("interactive-game-loop")!;
+  const stripeFiles = [
+    { path: "components/checkout-button.tsx" },
+    { path: "app/api/checkout-session/route.ts" },
+    { path: "components/integration-config-notice.tsx" },
+  ];
+  const page = { path: "app/page.tsx" };
+
+  it("names every selected block on the first build", () => {
+    expect(
+      resolveTurnSummaryDossierLabels({
+        isFollowUp: false,
+        selectedDossiers: [stripe, game],
+        files: [page],
+        previousFiles: null,
+      }),
+    ).toEqual([stripe.label, game.label]);
+  });
+
+  it("names a block on the follow-up that brings its files into the site", () => {
+    expect(
+      resolveTurnSummaryDossierLabels({
+        isFollowUp: true,
+        selectedDossiers: [stripe],
+        files: [page, ...stripeFiles],
+        previousFiles: [page],
+      }),
+    ).toEqual([stripe.label]);
+  });
+
+  it("does not repeat a block whose files were already there", () => {
+    expect(
+      resolveTurnSummaryDossierLabels({
+        isFollowUp: true,
+        selectedDossiers: [stripe],
+        files: [page, ...stripeFiles],
+        previousFiles: [page, ...stripeFiles],
+      }),
+    ).toEqual([]);
+  });
+
+  it("does not claim a block that left no files in the site", () => {
+    expect(
+      resolveTurnSummaryDossierLabels({
+        isFollowUp: true,
+        selectedDossiers: [game],
+        files: [page, { path: "components/site-header.tsx" }],
+        previousFiles: [page, { path: "components/site-header.tsx" }],
+      }),
+    ).toEqual([]);
   });
 });
 

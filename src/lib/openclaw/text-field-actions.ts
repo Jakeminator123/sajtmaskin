@@ -3,6 +3,10 @@ import {
   type OpenClawApplyQuickEditAction,
 } from "./quick-edit-action";
 
+import { parseOpenClawVideoProposal, type OpenClawVideoProposal } from "./video-proposal";
+import { parseAgentBuildReferences, type AgentBuildReferences } from "./agent-build-order";
+import { parseProposeComponentsAction, type OpenClawProposeComponentsAction } from "./component-proposal";
+
 const OPENCLAW_ACTION_OPEN_TAG = "<openclaw-action>";
 const OPENCLAW_ACTION_CLOSE_TAG = "</openclaw-action>";
 const OPENCLAW_TEXT_FIELD_SELECTOR = "[data-openclaw-text-target]";
@@ -77,6 +81,7 @@ export interface OpenClawStartBugHuntAction {
 export interface OpenClawStartBuildAction {
   type: "start_build";
   prompt: string;
+  references?: AgentBuildReferences;
   label?: string;
   reason?: string;
 }
@@ -98,7 +103,9 @@ export type OpenClawAction =
   | OpenClawStartBugHuntAction
   | OpenClawStartBuildAction
   | OpenClawReadFilesAction
-  | OpenClawApplyQuickEditAction;
+  | OpenClawVideoProposal
+  | OpenClawApplyQuickEditAction
+  | OpenClawProposeComponentsAction;
 
 export interface ParsedOpenClawMessage {
   visibleContent: string;
@@ -314,6 +321,19 @@ function parseOpenClawAction(value: unknown): OpenClawActionParseResult {
       ? { action: parsed, error: null }
       : { action: null, error: "Läsförfrågan saknar giltiga filsökvägar." };
   }
+  if (type === "propose_video_generation") {
+    const parsed = parseOpenClawVideoProposal(value as Record<string, unknown>);
+    return parsed
+      ? { action: parsed, error: null }
+      : { action: null, error: "Videoförslaget saknar en giltig beskrivning." };
+  }
+  if (type === "propose_components") {
+    // Förslag är ren visning: inget skrivs förrän kunden väljer ett alternativ.
+    const parsed = parseProposeComponentsAction(value);
+    return parsed
+      ? { action: parsed, error: null }
+      : { action: null, error: "Komponentförslaget saknar en beskrivning av vad kunden behöver." };
+  }
   if (type === "apply_quick_edit") {
     // Validera i stället för att parsa: förfiltret har redan tydliga svenska
     // fel (skyddad sökväg, för många ops, okänd op-typ …) som ska visas ordagrant.
@@ -390,6 +410,7 @@ function parseOpenClawStartBuildAction(value: unknown): OpenClawStartBuildAction
       ? candidate.prompt.trim().slice(0, START_BUILD_PROMPT_MAX_CHARS)
       : "";
   if (!prompt) return null;
+  const references = parseAgentBuildReferences(candidate.references);
   const label =
     typeof candidate.label === "string" ? candidate.label.trim().slice(0, 160) : "";
   const reason =
@@ -397,6 +418,7 @@ function parseOpenClawStartBuildAction(value: unknown): OpenClawStartBuildAction
   return {
     type: "start_build",
     prompt,
+    ...(references && { references }),
     label: label || undefined,
     reason: reason || undefined,
   };

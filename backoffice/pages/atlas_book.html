@@ -1,0 +1,118 @@
+<div class="ia-book" lang="sv">
+<style>__INIT_CSS__</style>
+<nav class="ia-book-nav" role="tablist" aria-label="Atlasblad">
+  <span>Atlas</span>
+  <a href="#modeller" role="tab" id="tab-modeller" aria-selected="true" aria-controls="blad-modeller">Modeller</a>
+  <a href="#init-generering" role="tab" id="tab-init-generering" aria-selected="false" tabindex="-1" aria-controls="blad-init-generering">Init-generering</a>
+</nav>
+<div role="tabpanel" id="blad-modeller" aria-labelledby="tab-modeller">__MODEL_SHEET__</div>
+<div role="tabpanel" id="blad-init-generering" aria-labelledby="tab-init-generering" hidden>__INIT_SHEET__</div>
+<script>
+(() => {
+  const book = document.currentScript.closest(".ia-book");
+  const sheet = book.querySelector("[data-init-sheet]");
+  const tabs = [...book.querySelectorAll(".ia-book-nav [role=tab]")];
+  const nodes = [...sheet.querySelectorAll("[data-stage-node]")];
+  const panels = [...sheet.querySelectorAll("[data-stage-detail]")];
+  const tour = panels.filter(panel => Number(panel.dataset.tourIndex) >= 0)
+    .sort((a,b) => Number(a.dataset.tourIndex) - Number(b.dataset.tourIndex));
+  const button = key => sheet.querySelector('[data-tour="' + key + '"]');
+  sheet.addEventListener("toggle", event => {
+    const details = event.target;
+    if (!details.open || !details.hasAttribute("data-still-preview")) return;
+    const image = details.querySelector("img[data-src]");
+    if (image && !image.hasAttribute("src")) image.src = image.dataset.src;
+  }, true);
+  const demoUrl = __DEMO_URL__;
+  const guide = sheet.querySelector("[data-customer-guide-link]");
+  if (guide) {
+    const hostedDemo = /^https?:$/.test(location.protocol) && location.pathname.startsWith("/demo/");
+    const base = demoUrl || (hostedDemo ? location.href : null);
+    if (base) guide.href = new URL(guide.getAttribute("href"), base).href;
+    else guide.hidden = true;
+  }
+  if (demoUrl) {
+    const link = sheet.querySelector("[data-demo-link]");
+    link.href = demoUrl;
+    sheet.querySelector("[data-template-link]").href = new URL("/atlas/mall", demoUrl).href;
+    sheet.querySelector("[data-start-link]").href = new URL("/demo", demoUrl).href;
+    link.closest("nav").hidden = false;
+  }
+  let current = "scaffold", playing = false, timer;
+  function setPlay(value) {
+    clearTimeout(timer);
+    playing = value;
+    button("play").textContent = value ? "Pausa" : current === "preview" ? "Spela från början" : "Spela vidare";
+    button("play").setAttribute("aria-pressed", String(value));
+  }
+  function select(id) {
+    current = id;
+    for (const node of nodes) {
+      if (node.dataset.stageNode === id) node.setAttribute("aria-current", "step");
+      else node.removeAttribute("aria-current");
+    }
+    for (const line of sheet.querySelectorAll("[data-from]")) {
+      line.classList.toggle("connected", line.dataset.from === id || line.dataset.to === id);
+    }
+    for (const panel of panels) panel.hidden = panel.dataset.stageDetail !== id;
+    const index = tour.findIndex(panel => panel.dataset.stageDetail === id);
+    button("prev").disabled = index < 1;
+    button("next").disabled = index === tour.length - 1;
+  }
+  function step(delta) {
+    const index = tour.findIndex(panel => panel.dataset.stageDetail === current);
+    const next = tour[index + delta];
+    if (next) select(next.dataset.stageDetail);
+    return next;
+  }
+  function tick() {
+    timer = setTimeout(() => {
+      const next = step(1);
+      if (!next || next.dataset.stop || next === tour.at(-1)) setPlay(false);
+      else tick();
+    }, 1900);
+  }
+  for (const node of nodes) node.addEventListener("click", () => { select(node.dataset.stageNode); setPlay(false); });
+  button("prev").addEventListener("click", () => { step(-1); setPlay(false); });
+  button("next").addEventListener("click", () => { step(1); setPlay(false); });
+  button("play").addEventListener("click", () => {
+    if (playing) { setPlay(false); return; }
+    if (button("play").textContent === "Spela från början" || current === "agent") select(tour[0].dataset.stageDetail);
+    setPlay(true);
+    tick();
+  });
+  function activate(hash = location.hash) {
+    const active = tabs.find(tab => tab.hash === hash) || tabs[0];
+    for (const tab of tabs) {
+      const selected = tab === active;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      book.querySelector("#" + tab.getAttribute("aria-controls")).hidden = !selected;
+    }
+    if (active === tabs[0] && playing) setPlay(false);
+  }
+  for (const tab of tabs) tab.addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === "Home" ? tabs[0] : event.key === "End" ? tabs[1] : tabs[1 - tabs.indexOf(tab)];
+    next.focus();
+    next.click();
+  });
+  for (const tab of tabs) tab.addEventListener("click", event => {
+    // A fragment link in Streamlit's srcdoc iframe can resolve against the parent URL.
+    if (location.protocol === "about:") event.preventDefault();
+    activate(tab.hash);
+  });
+  for (const link of sheet.querySelectorAll("[data-open-catalog]")) {
+    link.addEventListener("click", () => {
+      const heading = sheet.querySelector("[data-stage-catalog] h2");
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: "start" });
+    });
+  }
+  window.addEventListener("hashchange", () => activate());
+  activate();
+  select(current);
+})();
+</script>
+</div>

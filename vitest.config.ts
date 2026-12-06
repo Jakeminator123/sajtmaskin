@@ -59,6 +59,14 @@ export default defineConfig({
       // subpath must come first (prefix matching, see the clerk note above).
       "@xyflow/react/dist/style.css": path.resolve(__dirname, "tests/stubs/xyflow-react-style.css"),
       "@xyflow/react": path.resolve(__dirname, "tests/stubs/xyflow-react.tsx"),
+      "maplibre-gl/dist/maplibre-gl.css": path.resolve(__dirname, "tests/stubs/maplibre-gl-style.css"),
+      "maplibre-gl": path.resolve(__dirname, "tests/stubs/maplibre-gl.ts"),
+      "react-compare-slider": path.resolve(__dirname, "tests/stubs/react-compare-slider.tsx"),
+      "qrcode.react": path.resolve(__dirname, "tests/stubs/qrcode-react.tsx"),
+      // animated-logo-lottie / animated-logo-rive: WASM players that only the
+      // generated site installs.
+      "@lottiefiles/dotlottie-react": path.resolve(__dirname, "tests/stubs/lottiefiles-dotlottie-react.tsx"),
+      "@rive-app/react-canvas": path.resolve(__dirname, "tests/stubs/rive-app-react-canvas.tsx"),
     },
   },
   test: {

@@ -203,6 +203,21 @@ describe("VoiceRecorder — recording ownership", () => {
     expect(onTranscript).toHaveBeenCalledWith("Hej");
   });
 
+  it("delivers an outstanding transcript to the current callback in the same chat", async () => {
+    const pending = deferred<Response>();
+    fetchAudio.mockReturnValueOnce(pending.promise);
+    const previous = vi.fn();
+    const current = vi.fn();
+    const view = render(<VoiceRecorder onTranscript={previous} />);
+    await start();
+    await act(async () => { fireEvent.click(screen.getByRole("button")); });
+    await waitFor(() => expect(fetchAudio).toHaveBeenCalledTimes(1));
+    view.rerender(<VoiceRecorder onTranscript={current} />);
+    await act(async () => { pending.resolve(Response.json({ success: true, transcript: "Hej" })); });
+    expect(current).toHaveBeenCalledWith("Hej");
+    expect(previous).not.toHaveBeenCalled();
+  });
+
   it("aborts transcription and ignores its late response after changing chats", async () => {
     const response = deferred<Response>();
     fetchAudio.mockReturnValueOnce(response.promise);

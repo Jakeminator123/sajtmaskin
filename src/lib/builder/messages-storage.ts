@@ -1,10 +1,11 @@
 import type { ChatMessage } from "@/lib/builder/types";
+import { recoverableBuildRequestId } from "@/lib/hooks/chat/build-request";
 
 function getMessagesStorageKey(chatId: string): string {
   return `sajtmaskin:messages:${chatId}`;
 }
 
-export function loadPersistedMessages(chatId: string): ChatMessage[] {
+export function loadPersistedMessages(chatId: string, projectId?: string | null): ChatMessage[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = localStorage.getItem(getMessagesStorageKey(chatId));
@@ -30,26 +31,30 @@ export function loadPersistedMessages(chatId: string): ChatMessage[] {
         id: m.id,
         role: m.role,
         content: m.content,
+        createdAt: typeof m.createdAt === "string" ? m.createdAt : undefined,
         thinking: typeof m.thinking === "string" ? m.thinking : null,
         uiParts: Array.isArray(m.uiParts)
           ? m.uiParts.filter((part: unknown) => part && typeof part === "object")
           : undefined,
         isStreaming: false,
+        ...(recoverableBuildRequestId(projectId, chatId, m) && { pendingBuildRequestId: m.pendingBuildRequestId }),
       })) as ChatMessage[];
   } catch {
     return [];
   }
 }
 
-export function persistMessages(chatId: string, messages: ChatMessage[]): void {
+export function persistMessages(chatId: string, messages: ChatMessage[], projectId?: string | null): void {
   if (typeof window === "undefined") return;
   try {
     const pruned = messages.slice(-200).map((m) => ({
       id: m.id,
       role: m.role,
       content: m.content,
+      createdAt: m.createdAt,
       thinking: m.thinking ?? null,
       uiParts: m.uiParts ?? undefined,
+      ...(recoverableBuildRequestId(projectId, chatId, m) && { pendingBuildRequestId: m.pendingBuildRequestId }),
     }));
     localStorage.setItem(getMessagesStorageKey(chatId), JSON.stringify(pruned));
   } catch {

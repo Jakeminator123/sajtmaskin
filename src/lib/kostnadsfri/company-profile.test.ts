@@ -344,7 +344,7 @@ describe("normalizeKostnadsfriCompanyProfile", () => {
 describe("extractKostnadsfriCompanyProfile", () => {
   it("läser profile ur extra_data utan att röra openclaw", () => {
     const profile = extractKostnadsfriCompanyProfile({
-      openclaw: { roleLabel: "Sajtagenten" },
+      openclaw: { roleLabel: "Alina" },
       profile: { city: "Kista", orgNumber: "559599-5639" },
     });
 

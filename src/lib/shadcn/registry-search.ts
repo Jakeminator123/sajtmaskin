@@ -2,11 +2,10 @@
  * Registry Discovery — pure search/match helpers over shadcn registries
  * =====================================================================
  *
- * Deterministic, network-free fuzzy matching over registry data. Extracted
- * from `describe.ts` (Fas 1) so the generation-path resolver (Fas 4,
- * `src/lib/gen/data/shadcn-ui-recipes.ts`) can reuse the SAME search engine
- * without importing the describe orchestrator's LLM machinery. `describe.ts`
- * re-exports everything here, so its public surface is unchanged.
+ * Deterministic, network-free fuzzy matching over registry data. Shared by
+ * the component proposal catalog
+ * (`src/lib/openclaw/component-proposal-catalog.server.ts`) and the
+ * generation-path resolver (`src/lib/gen/data/shadcn-ui-recipes.ts`).
  *
  * Design constraints:
  * - Pure over provided data: callers fetch the index/items themselves.
@@ -14,15 +13,19 @@
  * - Unicode-aware tokenization so Swedish prompts match correctly.
  */
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  OFFICIAL_REGISTRY,
+  registryDescriptorsFor,
+  seedRegistryCatalog,
+  seededItemNames,
+  type RegistryCatalogItem,
+} from "@/lib/shadcn/registry-descriptors";
 
 // ============================================================================
 // TYPES
 // ============================================================================
 
-/** Built-in official registry namespace. Never declared in components.json. */
-export const OFFICIAL_REGISTRY = "@shadcn";
+export { OFFICIAL_REGISTRY };
 
 /** Minimal shape of an official registry index entry used for matching. */
 export interface SearchableIndexItem {
@@ -33,14 +36,19 @@ export interface SearchableIndexItem {
   categories?: string[];
 }
 
+/** Searchable metadata of one community item (per item, never per registry). */
+export type CommunitySearchItem = Pick<RegistryCatalogItem, "name" | "title" | "description" | "groups">;
+
 /** A community registry the search layer can match + hydrate from. */
 export interface CommunityRegistryDescriptor {
   namespace: string;
   /** URL template with a mandatory `{name}` placeholder. */
   urlTemplate: string;
   description?: string;
-  /** Known item names (seeded from community-registries.json section maps). */
+  /** Known item names. */
   itemNames: string[];
+  /** Per-item search metadata. Without it only the item name is searched. */
+  items?: CommunitySearchItem[];
 }
 
 export interface MatchedRef {
@@ -56,12 +64,77 @@ export const MAX_OFFICIAL_MATCHES = 12;
 /** Max community hits considered per search (before hydration). */
 export const MAX_COMMUNITY_MATCHES = 8;
 
-const COMPONENTS_JSON_PATH = join(process.cwd(), "components.json");
-const COMMUNITY_REGISTRIES_PATH = join(
-  process.cwd(),
-  "config",
-  "community-registries.json",
-);
+/**
+ * Section groups for common small-business sections, shared by this search
+ * and the build ranker (`SECTION_TERMS` in `shadcn-composition-recipes.ts`),
+ * so a new group is added once. Phrases, not loose words: the build ranker
+ * also runs them over the whole prompt, where "cookies" is a pastry, "butik"
+ * a kind of company, "betyg" a school grade and "process" any routine. Each
+ * key is one of its own terms: a need derived from a prompt carries the key
+ * as its section name. No word may also sit in an older group: a prompt keeps
+ * four needs, and one word must not take two of them. Services and reviews
+ * therefore stay in `features` and `testimonials`.
+ */
+export const SMALL_BUSINESS_SECTION_TERMS: Readonly<Record<string, readonly string[]>> = {
+  timeline: [
+    "timeline", "tidslinje", "tidslinjen", "milstolpar", "processteg", "process steps",
+    "vår process", "our process", "arbetsprocess", "how it works", "så funkar det",
+    "så fungerar det", "så går det till", "steg för steg", "step by step",
+  ],
+  "cookie-banner": [
+    "cookie banner", "cookie-banner", "cookiebanner", "cookie consent", "cookie notice",
+    "cookie-samtycke", "cookiesamtycke", "kakbanner",
+  ],
+  banner: [
+    "banner", "bannern", "announcement bar", "announcement banner", "promo banner",
+    "kampanj", "kampanjen", "kampanjer", "kampanjbanner",
+  ],
+  blog: ["blog", "blogg", "bloggen", "blogginlägg", "nyheter", "nyhetssida", "news", "articles", "artiklar", "aktuellt"],
+  newsletter: ["newsletter", "newsletter signup", "nyhetsbrev", "nyhetsbrevet"],
+  products: [
+    "products", "product grid", "product list", "product card", "produkter", "produkterna",
+    "produktlista", "produktkort", "sortiment", "webshop", "webbutik", "nätbutik",
+  ],
+  cart: ["shopping cart", "cart", "varukorg", "varukorgen", "kundvagn", "kundvagnen"],
+  "book-a-call": [
+    "book-a-call", "book a call", "book a demo", "book a meeting", "boka samtal", "boka ett samtal",
+    "boka möte", "boka ett möte", "boka demo", "boka en demo", "boka konsultation",
+  ],
+  "before-after": ["before-after", "before and after", "before/after", "före och efter", "före/efter", "före-efter"],
+};
+
+/**
+ * Swedish and English words per section group. An item's groups bring these
+ * words into ITS search text only, so "prislista" ranks pricing blocks and
+ * never lifts the rest of the registry.
+ */
+export const SECTION_SEARCH_TERMS: Readonly<Record<string, readonly string[]>> = {
+  ...SMALL_BUSINESS_SECTION_TERMS,
+  hero: ["hero", "banner", "opening", "intro", "inledning", "introduktion", "toppsektion"],
+  features: ["features", "feature", "funktioner", "funktion", "tjänster", "tjänsterna", "services", "förmågor"],
+  pricing: ["pricing", "prices", "plans", "prislista", "priser", "prissättning", "pris", "paket", "abonnemang"],
+  testimonials: [
+    "testimonials", "testimonial", "reviews", "omdömen", "omdöme", "recensioner", "recension",
+    "kundrecensioner", "kundomdömen", "kundröster",
+  ],
+  cta: ["cta", "call to action", "uppmaning"],
+  faq: ["faq", "questions", "answers", "vanliga frågor", "frågor", "svar"],
+  footer: ["footer", "sidfot"],
+  navbar: ["navbar", "navigation", "header", "sidhuvud", "navigering"],
+  contact: [
+    "contact", "kontakt", "kontaktformulär", "kontakta oss",
+    "hitta hit", "hitta till oss", "öppettider", "opening hours", "karta", "map",
+  ],
+  about: ["about", "about us", "om oss", "om företaget"],
+  stats: ["stats", "statistics", "metrics", "statistik", "siffror", "nyckeltal"],
+  team: ["team", "teamet", "medarbetare", "personal"],
+  "logo-cloud": ["logos", "logo cloud", "logotyper", "kundlogotyper", "kundloggor", "partners", "trusted by"],
+  integrations: ["integrations", "integrationer", "kopplingar", "connectors"],
+  content: ["content", "innehåll", "textblock"],
+  menu: ["menu", "meny", "matmeny", "restaurangmeny", "rätter", "dishes"],
+  gallery: ["gallery", "galleri", "portfolio", "bildgalleri"],
+  booking: ["booking", "bokning", "boka", "boka tid", "tidsbokning", "appointment", "reservation"],
+};
 
 // ============================================================================
 // TEXT HELPERS (pure)
@@ -146,10 +219,19 @@ export function matchOfficialIndex(
     .slice(0, Math.max(0, max));
 }
 
+function communitySearchText(item: CommunitySearchItem): string {
+  const groups = item.groups ?? [];
+  return [
+    item.name, item.title, item.description, ...groups,
+    ...groups.flatMap((group) => SECTION_SEARCH_TERMS[group] ?? []),
+  ].filter(Boolean).join(" ");
+}
+
 /**
- * Match community registries against the queries. Community registries have no
- * searchable index endpoint, so we score their seeded item names + namespace
- * description and surface the best-matching names for hydration/verification.
+ * Match community registries against the queries. Every item is scored on its
+ * OWN name, title, description and section groups (+ their Swedish/English
+ * synonyms). Registry-level text never contributes, so a query for one
+ * section cannot give every item of a registry the same score.
  */
 export function matchCommunityItems(
   registries: CommunityRegistryDescriptor[],
@@ -159,109 +241,57 @@ export function matchCommunityItems(
   const queryTokenSets = queries.map((q) => tokenize(q));
   const scored: MatchedRef[] = [];
   for (const registry of registries) {
-    const descriptionText = registry.description ?? "";
-    let descriptionScore = 0;
-    for (const tokens of queryTokenSets) {
-      descriptionScore += scoreText(descriptionText, tokens);
-    }
-    for (const name of registry.itemNames) {
-      const searchText = `${name} ${descriptionText}`;
+    const items: CommunitySearchItem[] =
+      registry.items ?? registry.itemNames.map((name) => ({ name, groups: [] }));
+    for (const item of items) {
+      const searchText = communitySearchText(item);
       let score = 0;
       for (const tokens of queryTokenSets) score += scoreText(searchText, tokens);
-      // A namespace-level description hit lends a small bias to its items so a
-      // relevant registry surfaces even when item names are opaque (e.g. hero1).
-      const total = score + (descriptionScore > 0 ? 1 : 0);
-      if (total > 0) {
-        scored.push({ registry: registry.namespace, name, score: total });
+      if (score > 0) {
+        scored.push({
+          registry: registry.namespace,
+          name: item.name,
+          ...(item.title ? { title: item.title } : {}),
+          ...(item.description ? { description: item.description } : {}),
+          score,
+        });
       }
     }
   }
   return scored
-    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, undefined, { numeric: true }))
     .slice(0, Math.max(0, max));
 }
 
-// ============================================================================
-// COMMUNITY REGISTRY LOADING (impure, file-backed)
-// ============================================================================
-
-interface ComponentsJsonShape {
-  registries?: Record<string, string | { url?: string }>;
-}
-
-export interface CommunitySeedEntry {
-  namespace: string;
-  url: string;
-  maxPerGeneration?: number;
-  sectionMappings?: Record<string, string[]>;
-}
-
-/**
- * Merge the canonical registry list from `components.json` with the item-name
- * catalog seeded in `config/community-registries.json`. The registry list +
- * URL templates come from `components.json` (canonical); the item names are the
- * only "what exists" catalog we have until a community index endpoint lands.
- */
-export function mergeCommunityRegistries(
-  componentsRegistries: Record<string, string | { url?: string }>,
-  seed: CommunitySeedEntry[],
+/** Search descriptors for a list of catalog items (one per registry). */
+export function toCommunitySearchRegistries(
+  catalog: readonly RegistryCatalogItem[],
 ): CommunityRegistryDescriptor[] {
-  const seedByNamespace = new Map<string, CommunitySeedEntry>();
-  for (const entry of seed) {
-    if (entry?.namespace) seedByNamespace.set(entry.namespace, entry);
-  }
-
-  const descriptors: CommunityRegistryDescriptor[] = [];
-  for (const [namespace, value] of Object.entries(componentsRegistries ?? {})) {
-    const urlTemplate = typeof value === "string" ? value : (value?.url ?? "");
-    if (!urlTemplate || !urlTemplate.includes("{name}")) continue;
-    const seedEntry = seedByNamespace.get(namespace);
-    const itemNames = seedEntry?.sectionMappings
-      ? Array.from(new Set(Object.values(seedEntry.sectionMappings).flat()))
-      : [];
-    descriptors.push({
-      namespace,
-      urlTemplate,
-      description: describeCommunityNamespace(seedEntry),
-      itemNames,
-    });
-  }
-  return descriptors;
-}
-
-function describeCommunityNamespace(seed: CommunitySeedEntry | undefined): string {
-  if (!seed?.sectionMappings) return "";
-  // Section keys double as human-readable capability hints for scoring.
-  return Object.keys(seed.sectionMappings).join(" ");
-}
-
-function safeReadJson<T>(path: string): T | null {
-  try {
-    return JSON.parse(readFileSync(path, "utf-8")) as T;
-  } catch {
-    return null;
-  }
+  return registryDescriptorsFor("propose").flatMap((descriptor) => {
+    const items = catalog.filter(({ registry }) => registry === descriptor.namespace);
+    return items.length ? [{
+      namespace: descriptor.namespace,
+      urlTemplate: descriptor.url,
+      description: descriptor.description,
+      itemNames: items.map(({ name }) => name),
+      items,
+    }] : [];
+  });
 }
 
 /**
- * Load the searchable community registries from disk. Registry list + URL
- * templates from `components.json`; item catalog from the seed file. Degrades
- * to an empty list when either file is missing/unreadable (official search
- * still works).
+ * The proposal registries from the committed seed (synchronous, network-free).
+ * Registry list, URL templates and per-item metadata come from the
+ * descriptors (`registry-descriptors.ts`).
  */
-export function loadDescribeCommunityRegistries(): CommunityRegistryDescriptor[] {
-  const componentsJson = safeReadJson<ComponentsJsonShape>(COMPONENTS_JSON_PATH);
-  const seed = safeReadJson<CommunitySeedEntry[]>(COMMUNITY_REGISTRIES_PATH) ?? [];
-  if (!componentsJson?.registries) return [];
-  return mergeCommunityRegistries(componentsJson.registries, seed);
-}
-
-/**
- * Load the raw community seed entries (`config/community-registries.json`).
- * Used by the resolver for per-registry generation caps (`maxPerGeneration`).
- */
-export function loadCommunitySeedEntries(): CommunitySeedEntry[] {
-  return safeReadJson<CommunitySeedEntry[]>(COMMUNITY_REGISTRIES_PATH) ?? [];
+export function loadSeededCommunityRegistries(): CommunityRegistryDescriptor[] {
+  return registryDescriptorsFor("propose").map((descriptor) => ({
+    namespace: descriptor.namespace,
+    urlTemplate: descriptor.url,
+    description: descriptor.description,
+    itemNames: seededItemNames(descriptor),
+    items: seedRegistryCatalog(descriptor),
+  }));
 }
 
 // ============================================================================

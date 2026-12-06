@@ -9,6 +9,7 @@ import { ProjectThumbnail } from "@/components/projects/project-thumbnail";
 import { ProjectCardSiteMeta } from "@/components/projects/project-card-site-meta";
 import { ProjectCardActions } from "@/components/projects/project-card-actions";
 import type { Project, ProjectSite } from "@/lib/projects/project-client";
+import type { BuilderUi } from "@/lib/builder/studio-ui";
 import {
   PROJECT_SITE_LOAD_ERROR,
   projectCardMode,
@@ -58,11 +59,13 @@ function cardBorderClass(mode: ReturnType<typeof projectCardMode>) {
 
 export function ProjectCard({
   project,
+  builderUi,
   site,
   onDelete,
   onRetrySite,
 }: {
   project: Project;
+  builderUi?: BuilderUi;
   site: ProjectCardSiteValue;
   onDelete: (id: string, name: string) => void;
   onRetrySite: (id: string) => void;
@@ -71,7 +74,7 @@ export function ProjectCard({
   const mode = projectCardMode(site);
   const resolvedSite: ProjectSite | null | undefined =
     site === PROJECT_SITE_LOAD_ERROR ? undefined : site;
-  const primaryHref = projectCardPrimaryHref(project.id, mode);
+  const primaryHref = projectCardPrimaryHref(project.id, mode, builderUi);
   const state = resolvedSite ? publishStateLabel(resolvedSite.state) : null;
   const statusLabel =
     state?.label ??
@@ -170,7 +173,7 @@ export function ProjectCard({
             Försök igen
           </Button>
         ) : null}
-        <ProjectCardActions projectId={project.id} site={resolvedSite} />
+        <ProjectCardActions projectId={project.id} site={resolvedSite} builderUi={builderUi} />
 
         <div className="mt-auto flex items-center gap-1 pt-3 text-xs text-gray-600">
           <Clock className="h-3 w-3" />

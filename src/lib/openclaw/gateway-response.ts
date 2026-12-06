@@ -1,7 +1,7 @@
 /**
  * Readers for the OpenAI-compatible responses that the OpenClaw gateway
  * returns — both the SSE stream behind `/api/openclaw/chat` and the single
- * JSON body behind `/api/did/chat`.
+ * JSON bodies behind `/api/demo/alina/*`.
  *
  * The gateway answers HTTP 200 with a well-formed stream even when every model
  * in the fallback chain failed; the only payload is then an `error` envelope
@@ -15,6 +15,7 @@ export type GatewayErrorKind = "rate_limit" | "auth" | "unknown";
 export const OPENCLAW_DISPATCH_HEADER = "X-OpenClaw-Dispatch";
 export const OPENCLAW_DISPATCH_NOT_STARTED = "not-started";
 export const OPENCLAW_DISPATCH_STARTED = "started";
+export const OPENCLAW_FAST_UNAVAILABLE = "fast_mode_unavailable";
 export type OpenClawDispatchOutcome = "not-started" | "started" | "uncertain";
 
 export interface GatewayErrorDescription {
@@ -75,13 +76,13 @@ export interface OpenClawChatStreamEndLog {
 const MAX_DETAIL_CHARS = 400;
 
 /** Terminal empty-state when a finished stream has nothing visible to show. */
-export const OPENCLAW_EMPTY_REPLY_COPY = "Sajtagenten skickade inget synligt svar.";
+export const OPENCLAW_EMPTY_REPLY_COPY = "Alina skickade inget synligt svar.";
 
 const FRIENDLY_MESSAGE: Record<GatewayErrorKind, string> = {
   rate_limit:
-    "Sajtagenten har tillfälligt slut på kapacitet hos sin modelleverantör. Försök igen om en stund.",
-  auth: "Sajtagenten kunde inte autentisera mot sin modelleverantör. Det behöver åtgärdas i gatewayen.",
-  unknown: "Sajtagenten kunde inte slutföra svaret.",
+    "Alina har tillfälligt slut på kapacitet hos sin modelleverantör. Försök igen om en stund.",
+  auth: "Alina kunde inte autentisera mot sin modelleverantör. Det behöver åtgärdas i gatewayen.",
+  unknown: "Alina kunde inte slutföra svaret.",
 };
 
 interface ErrorEnvelope {
@@ -181,7 +182,7 @@ function hasReasoningField(choice: object): boolean {
 }
 
 /**
- * Same content shapes as `extractAssistantText` in `/api/did/chat`, plus the
+ * The single-body content shapes (`extractGatewayAssistantText`), plus the
  * streaming `delta.content` twin. Reasoning is recorded but never yielded —
  * it is not assistant-visible text.
  */

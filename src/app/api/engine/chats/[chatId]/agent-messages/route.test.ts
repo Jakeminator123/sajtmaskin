@@ -135,4 +135,19 @@ describe("POST /api/engine/chats/[chatId]/agent-messages", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ persisted: false, count: 1 });
   });
+
+  it("drops a legacy registry receipt from posted meta and keeps the rest", async () => {
+    getChat.mockResolvedValue({ id: "chat_1" });
+    appendMessages.mockResolvedValue(true);
+    const receipt = {
+      itemIds: ["@sajtmaskin/restaurant-menu-list"], versionId: "v1", filesRevision: "a".repeat(32),
+      bodyDigest: "b".repeat(64), signature: "c".repeat(64),
+    };
+    const res = await POST(req("POST", { messages: [{
+      id: "receipt-1", role: "assistant", content: "Svar",
+      meta: { anchorBuilderMessageId: "a1", verifiedRegistryChoices: receipt },
+    }] }), context("chat_1"));
+    expect(res.status).toBe(200);
+    expect(appendMessages.mock.calls[0][1][0].meta).toEqual({ anchorBuilderMessageId: "a1" });
+  });
 });

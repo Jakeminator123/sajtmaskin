@@ -1,0 +1,25 @@
+{
+  "revision": "e31b625a94ed0506e5e679c0f888a9cc5ae7edb4",
+  "files": [
+    {
+      "path": "components/blocks/restaurant-menu-list.tsx",
+      "content": "export interface RestaurantMenuGroup {\n  id: string;\n  title: string;\n  dishes: ReadonlyArray<{\n    id: string;\n    name: string;\n    description?: string;\n    price: string;\n  }>;\n}\n\nexport function RestaurantMenuList({\n  title,\n  groups,\n}: {\n  title: string;\n  groups: readonly RestaurantMenuGroup[];\n}) {\n  return (\n    <section aria-label={title} data-sajtmaskin-registry-menu=\"@sajtmaskin/restaurant-menu-list\" className=\"mx-auto max-w-4xl px-5 py-12 sm:px-8 sm:py-16\">\n      <h2 className=\"text-3xl font-semibold sm:text-4xl\">{title}</h2>\n      <div className=\"mt-8 grid gap-x-12 gap-y-10 sm:grid-cols-2\">\n        {groups.map((group) => (\n          <div key={group.id}>\n            <h3 className=\"border-b border-border pb-3 text-xl font-medium\">{group.title}</h3>\n            <ul className=\"divide-y divide-border\">\n              {group.dishes.map((dish) => (\n                <li key={dish.id} className=\"grid grid-cols-[minmax(0,1fr)_auto] gap-3 py-3\">\n                  <div className=\"min-w-0\">\n                    <p data-sajtmaskin-menu-dish-name className=\"break-words font-medium\">{dish.name}</p>\n                    {dish.description && (\n                      <p className=\"mt-1 break-words text-sm text-muted-foreground\">{dish.description}</p>\n                    )}\n                  </div>\n                  <span className=\"text-right text-sm tabular-nums\">{dish.price}</span>\n                </li>\n              ))}\n            </ul>\n          </div>\n        ))}\n      </div>\n    </section>\n  );\n}\n",
+      "language": "tsx"
+    },
+    {
+      "path": "components/blocks/restaurant-menu-tabs.tsx",
+      "content": "\"use client\";\n\nimport { Tabs } from \"radix-ui\";\nimport { RestaurantMenuDish, type MenuDish } from \"./restaurant-menu-dish\";\nimport styles from \"./restaurant-menu-tabs.module.css\";\n\ninterface MenuCategory {\n  id: string;\n  title: string;\n  dishes: readonly MenuDish[];\n}\n\nexport function RestaurantMenuTabs({\n  title,\n  categories,\n}: {\n  title: string;\n  categories: readonly MenuCategory[];\n}) {\n  if (categories.length === 0) return null;\n\n  return (\n    <section aria-label={title} data-sajtmaskin-registry-menu=\"@sajtmaskin/restaurant-menu-tabs\" className=\"mx-auto max-w-5xl px-5 py-12 sm:px-8 sm:py-16\">\n      <h2 className=\"text-3xl font-semibold sm:text-4xl\">{title}</h2>\n      <Tabs.Root defaultValue={categories[0].id} className=\"mt-6\">\n        <Tabs.List aria-label={title} className={styles.categories}>\n          {categories.map((category) => (\n            <Tabs.Trigger key={category.id} value={category.id} className={styles.trigger}>\n              {category.title}\n            </Tabs.Trigger>\n          ))}\n        </Tabs.List>\n        {categories.map((category) => (\n          <Tabs.Content key={category.id} value={category.id} className={styles.panel}>\n            <ul className={styles.dishes}>\n              {category.dishes.map((dish) => <RestaurantMenuDish key={dish.id} dish={dish} />)}\n            </ul>\n          </Tabs.Content>\n        ))}\n      </Tabs.Root>\n    </section>\n  );\n}\n",
+      "language": "tsx"
+    },
+    {
+      "path": "components/blocks/restaurant-menu-dish.tsx",
+      "content": "import styles from \"./restaurant-menu-tabs.module.css\";\n\nexport interface MenuDish {\n  id: string;\n  name: string;\n  description?: string;\n  price: string;\n}\n\nexport function RestaurantMenuDish({ dish }: { dish: MenuDish }) {\n  return (\n    <li className={styles.dish}>\n      <p data-sajtmaskin-menu-dish-name className=\"text-lg font-medium\">{dish.name}</p>\n      {dish.description && <p className=\"mt-1 text-sm text-muted-foreground\">{dish.description}</p>}\n      <p className=\"mt-3 text-sm font-medium tabular-nums\">{dish.price}</p>\n    </li>\n  );\n}\n",
+      "language": "tsx"
+    },
+    {
+      "path": "components/blocks/restaurant-menu-tabs.module.css",
+      "content": ".categories {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 0.375rem;\n}\n\n.trigger {\n  max-inline-size: 100%;\n  border: 1px solid var(--border);\n  border-radius: 0.5rem;\n  padding: 0.375rem 0.75rem;\n  color: inherit;\n  font: inherit;\n  overflow-wrap: anywhere;\n  cursor: pointer;\n}\n\n.trigger[data-state=\"active\"] {\n  outline: 1px solid currentColor;\n  outline-offset: -2px;\n}\n\n.trigger:focus-visible,\n.panel:focus-visible {\n  outline: 2px solid currentColor;\n  outline-offset: 3px;\n}\n\n.dishes {\n  display: grid;\n  gap: 0.75rem;\n  margin-block-start: 1rem;\n}\n\n.dish {\n  min-inline-size: 0;\n  overflow-wrap: anywhere;\n  border: 1px solid var(--border);\n  border-radius: 0.5rem;\n  padding: 1rem;\n}\n\n@media (min-width: 40rem) {\n  .dishes {\n    grid-template-columns: repeat(2, minmax(0, 1fr));\n  }\n}\n",
+      "language": "css"
+    }
+  ]
+}

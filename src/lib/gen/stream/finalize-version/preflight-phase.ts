@@ -20,6 +20,7 @@ import type { OrchestrationContract } from "@/lib/gen/orchestration-contract";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { isEnvArtifactPath } from "@/lib/integrations/stub-env-filter";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { mergeVersionFilesWithWarnings } from "@/lib/gen/version-file-merge";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import type { RoutePlan } from "@/lib/gen/route-plan";
@@ -131,6 +132,9 @@ export async function runPreflightPhase(params: {
   routePlan?: RoutePlan | null;
   orchestrationContract?: OrchestrationContract | null;
   previousFiles?: CodeFile[];
+  formReplacement?: import("@/lib/gen/context/customer-form-replacement").CustomerFormReplacement;
+  structuralEdits?: readonly import("@/lib/builder/customer-intent").CustomerStructuralEdit[];
+  focusedIllustration?: import("@/lib/gen/context/focused-illustration").FocusedIllustration;
   /** Same resolved base as `previousFiles`. See `FinalizeParams.previousVersionId`. */
   previousVersionId?: string | null;
   /** Keys from that same base row. When set, skip any version re-read. */
@@ -169,6 +173,8 @@ export async function runPreflightPhase(params: {
     routePlan,
     orchestrationContract,
     previousFiles,
+    structuralEdits,
+    focusedIllustration,
     previousVersionId,
     previousSelectedDossierEnvKeys,
     onProgress,
@@ -179,25 +185,68 @@ export async function runPreflightPhase(params: {
     repairScopeId,
     importedRepoModeHint,
   } = params;
-  let contentForVersion = params.contentForVersion;
-  let emittedFiles = params.emittedFiles ?? parseCodeProject(contentForVersion).files;
+  const canonicalForm = params.formReplacement?.canonicalFile;
+  let contentForVersion = canonicalForm
+    ? serializeCodeProject([canonicalForm])
+    : params.contentForVersion;
+  let emittedFiles = (canonicalForm ? [canonicalForm] : params.emittedFiles)
+    ?? parseCodeProject(contentForVersion).files;
 
   const parseMergePreflightStartedAt = Date.now();
   onProgress?.("parse_merge_preflight", { phase: "start" });
 
-  const mergeResult = prepareGeneratedProjectCandidate({
+  const mergeParams = {
     chatId,
-    contentForVersion,
-    emittedFiles,
     resolvedScaffold,
     previousFiles,
+    ...(structuralEdits?.length ? { structuralEdits } : {}),
+    ...(focusedIllustration && { focusedIllustration }),
     selectedDossiers,
     preservedDossiers,
     removedDossiers,
     routePlan,
-  });
-  let filesJson = mergeResult.filesJson;
+  };
   const inputCandidateForVerification = serializeProjectCandidateForVerifier(parseCodeProject(contentForVersion).files);
+  let mergeResult = prepareGeneratedProjectCandidate({ ...mergeParams, contentForVersion, emittedFiles });
+
+  if (mergeResult.incompleteFiles?.length) {
+    const issues = mergeResult.incompleteFiles.map(({ path, reason }) => `${path}: ${reason}`);
+    const tentativeFiles = JSON.parse(mergeResult.filesJson) as CodeFile[];
+    const repair = await tryRepairPartialFileOutput({
+      contentForVersion: serializeProjectCandidateForVerifier(tentativeFiles),
+      chatId,
+      resolvedTier,
+      partialFileIssues: issues,
+      stage: buildSpec?.stage,
+      builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),
+      repairLedger,
+      repairScopeId,
+    });
+    const repairedFiles = parseCodeProject(repair.repairedContent ?? "").files.filter(
+      (file) => !isEnvArtifactPath(file.path),
+    );
+    const repairByPath = new Map(repairedFiles.map((file) => [file.path, file.content]));
+    const previousByPath = new Map(previousFiles?.map((file) => [file.path, file.content]));
+    if (mergeResult.incompleteFiles.some(({ path }) =>
+      !repairByPath.has(path) || repairByPath.get(path) === previousByPath.get(path)
+    )) {
+      throw new PartialFileOutputError(chatId, resolvedScaffold?.id ?? null, issues);
+    }
+
+    emittedFiles = updateEmittedFilesAfterRepair(emittedFiles, tentativeFiles, repairedFiles, "llm");
+    contentForVersion = serializeProjectCandidateForVerifier(emittedFiles);
+    mergeResult = prepareGeneratedProjectCandidate({
+      ...mergeParams,
+      emittedFiles,
+      contentForVersion: serializeCodeProject(mergeVersionFilesWithWarnings(tentativeFiles, repairedFiles).files),
+    });
+    if (mergeResult.incompleteFiles?.length) {
+      throw new PartialFileOutputError(chatId, resolvedScaffold?.id ?? null,
+        mergeResult.incompleteFiles.map(({ path, reason }) => `${path}: ${reason}`));
+    }
+  }
+
+  let filesJson = mergeResult.filesJson;
   const generatedFiles = emittedFiles;
   let rejectedShrinks = mergeResult.rejectedShrinks;
   let rejectedStructural = mergeResult.rejectedStructural;
@@ -257,7 +306,7 @@ export async function runPreflightPhase(params: {
   }
 
   const envLifecycleStage: "design" | "integrations" =
-    buildSpec?.previewPolicy === "fidelity3" ? "integrations" : "design";
+    buildSpec?.stage === "integrations" ? "integrations" : "design";
   // This scope owns both persisted env artifacts: the visible `env.example`
   // and the pipeline-authored `.env.local` needed by preflight verification.
   // Follow-up rounds often have an empty this-round dossier pick (visual
@@ -399,7 +448,8 @@ export async function runPreflightPhase(params: {
       chatId,
       resolvedTier,
       partialFileIssues,
-      previewPolicy: buildSpec?.previewPolicy,
+      stage: buildSpec?.stage,
+      builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),
       repairLedger,
       repairScopeId,
     });
@@ -428,6 +478,10 @@ export async function runPreflightPhase(params: {
         removedDossiers,
         routePlan,
       });
+      if (remergeResult.incompleteFiles?.length) {
+        throw new PartialFileOutputError(chatId, resolvedScaffold?.id ?? null,
+          remergeResult.incompleteFiles.map(({ path, reason }) => `${path}: ${reason}`));
+      }
       // Parsing deliberately excludes dot-env paths. Keep the authoritative
       // pre-repair artifacts even on init without a previous version fallback.
       filesJson = JSON.stringify(mergeVersionFilesWithWarnings(

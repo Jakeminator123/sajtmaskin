@@ -10,8 +10,11 @@ här bilden; ingenting här deployas med `fly deploy` som en tjänst.
 | --- | --- |
 | `agent.js` | HTTP-agent: token-skyddade workspace-, exec-, dev- och proxy-endpoints. Vägrar starta utan `SAJTMASKIN_GUEST_TOKEN` och `SAJTMASKIN_GUEST_CHAT_ID`. |
 | `lib/workspace.js` | Path-jail och manifest-semantik (samma kontrakt som hostens `workspace-files.js`). |
+| `lib/warm-base.js` | Regeln för delta-seed: baslagret får användas som grund när projektet har varje baslinjepaket i exakt samma version och bara lägger till paket (npm, ingen låsfil, inga `overrides`). |
 | `lib/process.js` | `sh -lc`-körning med timeout/processgrupp, allowlistad barn-env, en dev-process med generation. |
-| `warm/package.json` | Baslinjens beroenden; bygget förvärmer npm-cachen och ett `node_modules` som kopieras vid exakt fingerprint-träff. |
+| `warm/package.json` | Genererad ur scaffold-baslinjen (`npm run preview-warm:write`, kontroll `npm run preview-warm:check` och `project-scaffold-warm-layer.test.ts`). Byte-identisk med den `package.json` hosten skickar för ett projekt utan extra beroenden; bygget förvärmer npm-cachen och ett `node_modules` som tas helt vid exakt fingerprint-träff (`warm-seed`) och som grund när projektet är baslinjen plus extra paket (`base-seed`). Redigera aldrig för hand. |
+| `warm/cache-packages.json` | Genererad lista (`npm run preview-warm:write`) över dossierpaket utanför baslinjen. Bygget lägger dem och deras beroenden i npm-cachen, så att deltat ovanpå baslagret installeras från disk. Redigera aldrig för hand. |
+| `scripts/fill-warm-cache.cjs` | Byggsteg som fyller npm-cachen från listan: en tillfällig installation av baslinjen plus listan, som sedan tas bort. Fäller aldrig bygget; utfallet skrivs till `.sajtmaskin-warm-cache.json` och syns i `/health` (`warm.cache`). |
 | `scripts/write-warm-state.cjs` | Stämplar den varma baslinjens fingerprint (samma algoritm som hostens `dependencyFingerprint`). |
 | `Dockerfile`, `fly.toml` | Bild (node:24-alpine, egen användare `guest`) och gäst-appens hem. |
 
@@ -102,8 +105,28 @@ binder `127.0.0.1`; syskonmaskiner kommer inte åt den utan token.
 - Städsvepet (`cleanupPreviewHostStorage`) förstör maskiner vars chat saknar
   användbar session, och orphan-maskiner märkta med hostens
   `PREVIEW_GUEST_HOST_IDENTITY`. Maskiner från en annan host rörs aldrig.
+- Installationen i en ny gäst har tre vägar, och hostens `/status.installMetrics`
+  visar vilken som togs (`installType`, `durationMs`, `seededFrom` samt
+  `seedMethod`, `seedDurationMs` och `deltaPackageCount` när de finns):
+  - `warm-seed`: fingeravtrycket är baslinjens. Hela baslagret tas, ingen
+    pakethanterare körs.
+  - `base-seed`: projektet är baslinjen plus extra paket. Baslagret tas som
+    grund och `npm install` lägger bara till deltat från bildens npm-cache.
+    Håller inte installationen (fel eller saknat paket i efterkontrollen) tas
+    `node_modules` bort och en full installation körs i stället.
+  - `cold-install`: allt annat (ändrad baslinjeversion, borttaget baslinjepaket,
+    låsfil, pnpm/yarn, `overrides`), och uppföljningar i en gäst som redan har
+    `node_modules`.
+- Baslagret hårdlänkas in i arbetsytan när `/opt` och `/workspace` ligger på
+  samma filsystem (`seedMethod: "hardlink"`), annars kopieras det (`"copy"`).
+  Filer direkt under `node_modules/` kopieras alltid, och symlänkar behålls
+  relativa. `SAJTMASKIN_GUEST_SEED_LINKS=0` i bilden stänger av hårdlänkarna.
 - Ny bild: pusha, uppdatera `PREVIEW_GUEST_IMAGE`; hosten byter ut gäster med
   gammal bild vid nästa boot.
+- Ändrad baslinje (`PACKAGE_JSON` i `src/lib/gen/export/project-scaffold.ts`),
+  ändrade dossierberoenden eller ändrad `DEPENDENCY_INSTALL_POLICY`: kör
+  `npm run preview-warm:write` och bygg en **ny gäst-image**. Förrän den nya bilden är aktiv träffar
+  warm-lagret inte och varje ny chat gör en vanlig install.
 - Nödläge: `PREVIEW_HOST_ISOLATION=shared` återgår till baslinjen
   (`docs/runbooks/preview-host-shared-baseline.md`), men **först** måste
   hostens VM-storlek höjas igen (kontrollplanet kör `performance-1x`/2 GB och

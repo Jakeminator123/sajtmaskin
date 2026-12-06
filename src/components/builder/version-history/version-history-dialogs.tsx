@@ -22,6 +22,7 @@ type VersionHistoryDialogsProps = {
   versionList: VersionSummary[];
   versionLabelById: Map<string, string>;
   diagnosticsVersionId: string | null;
+  diagnosticsIsLatest: boolean;
   setDiagnosticsVersionId: (id: string | null) => void;
   compareVersionId: string | null;
   setCompareVersionId: (id: string | null) => void;
@@ -44,6 +45,7 @@ export function VersionHistoryDialogs({
   versionList,
   versionLabelById,
   diagnosticsVersionId,
+  diagnosticsIsLatest,
   setDiagnosticsVersionId,
   compareVersionId,
   setCompareVersionId,
@@ -62,6 +64,7 @@ export function VersionHistoryDialogs({
   return (
     <>
       <VersionDiagnosticsDialog
+        isLatestVersion={diagnosticsIsLatest}
         chatId={chatId}
         versionId={diagnosticsVersionId}
         versionLabel={

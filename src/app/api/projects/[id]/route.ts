@@ -10,6 +10,7 @@ import type { Project, ProjectData } from "@/lib/db/services/shared";
 import { getCache, setCache, deleteCache } from "@/lib/data/redis";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { getSessionIdFromRequest } from "@/lib/auth/session";
+import { projectListOwnerSegment, projectListOwnerSegments } from "@/lib/projects/project-list-cache";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -33,22 +34,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function getOwnerCacheSegment(userId: string | null, sessionId: string | null): string {
-  if (userId && sessionId) return `user:${userId}:session:${sessionId}`;
-  if (userId) return `user:${userId}`;
-  if (sessionId) return `session:${sessionId}`;
-  return "anonymous";
-}
-
-function getOwnerCacheSegments(userId: string | null, sessionId: string | null): string[] {
-  return Array.from(
-    new Set(
-      [getOwnerCacheSegment(userId, sessionId), userId ? `user:${userId}` : null, sessionId ? `session:${sessionId}` : null]
-        .filter((value): value is string => Boolean(value)),
-    ),
-  );
-}
-
 // GET /api/projects/[id] - Get single project with data
 export async function GET(request: NextRequest, { params }: RouteParams) {
   try {
@@ -58,7 +43,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     }
     const user = await getCurrentUser(request);
     const sessionId = getSessionIdFromRequest(request);
-    const ownerKey = getOwnerCacheSegment(user?.id ?? null, sessionId);
+    const ownerKey = projectListOwnerSegment(user?.id ?? null, sessionId);
 
     const cacheKey = `project:${id}:${ownerKey}`;
     const cached = await getCache<{ project: Project; data: ProjectData }>(cacheKey);
@@ -142,7 +127,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     }
     const user = await getCurrentUser(request);
     const sessionId = getSessionIdFromRequest(request);
-    const ownerKeys = getOwnerCacheSegments(user?.id ?? null, sessionId);
+    const ownerKeys = projectListOwnerSegments(user?.id ?? null, sessionId);
 
     const ownerScope = { userId: user?.id ?? null, sessionId };
     const existing = await getProjectByIdForOwner(id, ownerScope);
@@ -192,7 +177,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     }
     const user = await getCurrentUser(request);
     const sessionId = getSessionIdFromRequest(request);
-    const ownerKeys = getOwnerCacheSegments(user?.id ?? null, sessionId);
+    const ownerKeys = projectListOwnerSegments(user?.id ?? null, sessionId);
 
     const ownerScope = { userId: user?.id ?? null, sessionId };
     const existing = await getProjectByIdForOwner(id, ownerScope);

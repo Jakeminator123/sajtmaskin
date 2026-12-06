@@ -1,75 +1,74 @@
-/**
- * Loopia provider — authoritative availability for .se/.nu, no registration.
- *
- * `canRegister()` is hard-coded `false` and that is not a stub waiting to be
- * filled in casually: placing a .se order requires registrant contact data and
- * a registrar agreement neither this module nor the checkout flow collects.
- * Returning `true` here would let the purchase path take money for something it
- * cannot deliver, so the honest answer keeps .se/.nu unbuyable until that work
- * is done deliberately.
- *
- * Pricing is likewise absent: Loopia's availability call returns a status code,
- * never a price. This provider therefore reports availability and leaves the
- * quote `unknown`, so the caller falls back to a clearly-labelled reference
- * figure instead of dressing a constant up as an offer.
- */
+import { z } from "zod/v4";
+import { domainIsFree, isLoopiaConfigured, LoopiaOrderRejected, submitLoopiaOrder } from "@/lib/loopia/loopia-client";
+import { bindingQuoteFromSek, unknownQuote } from "@/lib/domains/pricing";
+import { FEATURES, SECRETS } from "@/lib/config";
+import { hasEnvVarEncryptionKey } from "@/lib/crypto/env-var-cipher";
+import { resolveServerBillingMode } from "@/lib/billing/site-subscription-offer";
+import type { RegistrarProvider } from "./types";
 
-import { domainIsFree, isLoopiaConfigured } from "@/lib/loopia/loopia-client";
-import { unknownQuote } from "@/lib/domains/pricing";
-import type { DomainPriceQuote } from "@/lib/domains/pricing";
-import type { RegisterResult, RegistrarProvider, RegistrarQuote } from "./types";
+// Loopia's XML-RPC API returns availability but has no price endpoint. Only an
+// operator-supplied, time-limited reseller agreement covering all free .se
+// names and its DNS account can provide a binding tariff for this pilot.
+const tariffSchema = z.object({
+  agreement: z.string().trim().min(1),
+  validThrough: z.iso.date(),
+  registrationOre: z.number().int().positive().max(10_000_000),
+  renewalOre: z.number().int().positive().max(10_000_000),
+});
 
-const LOOPIA_TLDS = new Set(["se", "nu"]);
+function contractTariff() {
+  try {
+    const tariff = tariffSchema.parse(JSON.parse(process.env.LOOPIA_SE_RESELLER_TARIFF || "null"));
+    return Date.now() <= Date.parse(tariff.validThrough + "T23:59:59.999Z") ? tariff : null;
+  } catch {
+    return null;
+  }
+}
 
 export const loopiaRegistrar: RegistrarProvider = {
   id: "loopia",
-
-  supportsTld(tld: string) {
-    return LOOPIA_TLDS.has(tld.toLowerCase());
-  },
-
-  canQuote() {
-    return isLoopiaConfigured();
-  },
-
+  supportsTld: (tld) => tld === "se" || tld === "nu",
+  canQuote: isLoopiaConfigured,
   canRegister() {
-    return false;
-  },
-
-  // `settings` tas inte emot: Loopia svarar aldrig med ett pris, så det finns
-  // inget påslag att applicera här.
-  async getQuote(domain: string): Promise<RegistrarQuote> {
-    if (!isLoopiaConfigured()) {
-      return {
-        registrar: "loopia",
-        available: null,
-        quote: unknownQuote(),
-        error: "loopia_not_configured",
-      };
-    }
-    try {
-      const status = await domainIsFree(domain);
-      const available = status === "OK" ? true : status === "DOMAIN_OCCUPIED" ? false : null;
-      return {
-        registrar: "loopia",
-        available,
-        quote: unknownQuote(),
-        error: status === "AUTH_ERROR" ? "loopia_auth_failed" : null,
-      };
-    } catch (err) {
-      console.error(`[registrar/loopia] Availability lookup failed for ${domain}:`, err);
-      return {
-        registrar: "loopia",
-        available: null,
-        quote: unknownQuote(),
-        error: "loopia_lookup_failed",
-      };
-    }
-  },
-
-  async register(_domain: string, _binding: DomainPriceQuote): Promise<RegisterResult> {
-    throw new Error(
-      "Loopia registration is not implemented (registrant contact data and a registrar agreement are required)",
+    return (
+      FEATURES.useDomainPurchase &&
+      isLoopiaConfigured() &&
+      Boolean(contractTariff()) &&
+      hasEnvVarEncryptionKey() &&
+      Boolean(process.env.CRON_SECRET?.trim()) &&
+      Boolean(SECRETS.stripeWebhookSecret) &&
+      resolveServerBillingMode(SECRETS.stripeSecretKey) === "live"
     );
+  },
+  async getQuote(domain, settings) {
+    const status = await domainIsFree(domain);
+    const available = status === "OK" ? true : status === "DOMAIN_OCCUPIED" ? false : null;
+    const tariff = available && /^[a-z0-9-]+\.se$/.test(domain) ? contractTariff() : null;
+    const quote = tariff
+      ? bindingQuoteFromSek(tariff.registrationOre / 100, 1, settings)
+      : unknownQuote();
+    if (tariff)
+      quote.renewalSek = bindingQuoteFromSek(tariff.renewalOre / 100, 1, settings).customerSek;
+    return {
+      registrar: "loopia",
+      available,
+      quote,
+      error: available === null ? "loopia_lookup_failed" : null,
+    };
+  },
+  async register(domain, binding, _settings, holder) {
+    const tariff = contractTariff();
+    if (
+      !holder ||
+      !this.canRegister() ||
+      !/^[a-z0-9-]+\.se$/.test(domain) ||
+      !tariff ||
+      !binding.binding ||
+      binding.registrarPrice?.currency !== "SEK" ||
+      binding.registrarPrice.amount !== tariff.registrationOre / 100
+    ) {
+      throw new LoopiaOrderRejected("Registration terms expired before dispatch");
+    }
+    return { registrarOrderId: await submitLoopiaOrder(domain, holder), pending: true };
   },
 };

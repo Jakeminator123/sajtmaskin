@@ -51,6 +51,17 @@ describe("static core visual-design contract", () => {
     expect(core).toContain("prefers-reduced-motion");
   });
 
+  it("routes explicitly requested stock-photo searches through the materializer", () => {
+    expect(core).toContain("when the user asks for an Unsplash or stock-photo search");
+    expect(core).toContain("/placeholder.svg?role=hero&width=");
+    expect(core).toContain("role=gallery-lead");
+    expect(core).toContain("preferred=<exact-user-id>");
+    expect(core).toContain("on the requested slot to use only that photo");
+    expect(core).toContain("/placeholder.svg?width=<w>&height=<h>&text=<specific-English-subject>");
+    expect(core).toContain("Preserve the exact URL or asset supplied for a slot");
+    expect(core).toContain("a direct stock URL or relevant placeholder is allowed for secondary slots");
+  });
+
   it("keeps color, font, contrast and chart technical protections", () => {
     expect(core).toContain("@theme inline");
     expect(core).toContain("--color-background: oklch(...)");

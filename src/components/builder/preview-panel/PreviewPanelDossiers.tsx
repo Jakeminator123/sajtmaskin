@@ -10,7 +10,7 @@
  * contract): expanded hard-dossier rows carry masked env-key inputs in BOTH
  * F2 and F3, saving to the canonical project env-vars API. Once the declared
  * project/code requirements are satisfied, the status can change from "Demo"
- * to "Konfigurerad" without a new LLM round; this is not live-provider proof.
+ * to "Live" (konfigurerad) without a new LLM round; this is not live-provider proof.
  * The chat stays silent about env
  * (F2-mute is about chat traffic, not voluntary configuration), and secrets
  * are write-only: the panel only ever reads boolean `hasRealValue` flags.

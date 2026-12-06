@@ -887,6 +887,53 @@ function trimSnippet(input) {
 // crash-looping. (Codex P2 on PR #454.)
 const DEPENDENCY_INSTALL_POLICY = "2026-07-13-dev-deps-local-toolchain";
 
+/**
+ * Install telemetry shared by the host, guest and verify lanes (SM-035):
+ * `installType` says how node_modules was reached — `skip` (fingerprint
+ * unchanged), `warm-seed` (taken whole from the guest image's warm layer),
+ * `base-seed` (warm baseline seeded, then the package manager installed only
+ * the packages on top), `workspace-reuse` (verify copied the live workspace's
+ * node_modules) or `cold-install` (the package manager built the whole tree;
+ * it may still hit the npm cache) — and `durationMs` is the wall-clock time of
+ * that step, seed and delta install included.
+ *
+ * `details` carries optional seed facts for comparing before/after an image
+ * change: `seedMethod` (`hardlink`/`copy`), `seedDurationMs` and
+ * `deltaPackageCount`. Only known keys with valid values are kept.
+ */
+const INSTALL_TYPES = ["skip", "warm-seed", "base-seed", "workspace-reuse", "cold-install"];
+
+function pickInstallMetricDetails(source) {
+  const out = {};
+  if (!source || typeof source !== "object") return out;
+  if (source.seedMethod === "hardlink" || source.seedMethod === "copy") out.seedMethod = source.seedMethod;
+  for (const key of ["seedDurationMs", "deltaPackageCount"]) {
+    if (Number.isFinite(source[key]) && source[key] >= 0) out[key] = Math.round(source[key]);
+  }
+  return out;
+}
+
+function installMetrics(installType, startedAtMs, seededFrom = null, details = null) {
+  return {
+    installType,
+    durationMs: Math.max(0, Date.now() - startedAtMs),
+    seededFrom,
+    ...pickInstallMetricDetails(details),
+  };
+}
+
+/**
+ * True when the install is a plain `npm install` without a lockfile — the only
+ * shape where seeding the warm baseline first and installing on top is safe
+ * (`npm ci` deletes node_modules; pnpm/yarn lay the tree out differently).
+ */
+function canInstallOnWarmBase(filesJson, install) {
+  if (!install || install.packageManager !== "npm" || install.lockfileStale) return false;
+  return !["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-lock.yml", "yarn.lock"].some(
+    (name) => typeof filesJson?.[name] === "string",
+  );
+}
+
 function dependencyFingerprint(filesJson) {
   const hash = createHash("sha256");
   hash.update("policy:");
@@ -956,6 +1003,7 @@ let bootInstallRunner = runInstallCommandWithFallback;
 let bootPostconditionRunner = null;
 
 async function runInstallCommand(workspaceDir, previewSessionId, filesJson) {
+  const startedAtMs = Date.now();
   const fingerprint = dependencyFingerprint(filesJson);
   const install = resolveInstallCommand(filesJson);
   const nodeModulesDir = path.join(workspaceDir, "node_modules");
@@ -986,6 +1034,7 @@ async function runInstallCommand(workspaceDir, previewSessionId, filesJson) {
       peerConflictDetected: false,
       installKind: "skipped",
       dependencyFingerprint: fingerprint,
+      ...installMetrics("skip", startedAtMs),
     };
   }
   if (install.lockfileStale && fingerprint && priorDeps?.fingerprint === fingerprint) {
@@ -1063,6 +1112,7 @@ async function runInstallCommand(workspaceDir, previewSessionId, filesJson) {
           peerConflictDetected: Boolean(installResult.peerConflictDetected),
           installKind: installResult.usedFallback ? "fallback" : "strict_pass",
           dependencyFingerprint: fingerprint,
+          ...installMetrics("cold-install", startedAtMs),
         };
       }
     }
@@ -1073,6 +1123,7 @@ async function runInstallCommand(workspaceDir, previewSessionId, filesJson) {
       peerConflictDetected: Boolean(installResult.peerConflictDetected),
       installKind: installResult.usedFallback ? "fallback" : "strict_pass",
       dependencyFingerprint: fingerprint,
+      ...installMetrics("cold-install", startedAtMs),
     };
   }
 
@@ -1104,7 +1155,7 @@ async function runInstallCommand(workspaceDir, previewSessionId, filesJson) {
   const error = new Error(
     `${install.logLabel} failed with exit code ${installResult.exitCode ?? "unknown"} (${failureReason}${priorReason})`,
   );
-  error.installDiagnostics = diagnostics;
+  error.installDiagnostics = { ...diagnostics, ...installMetrics("cold-install", startedAtMs) };
   throw error;
 }
 
@@ -1140,6 +1191,10 @@ module.exports = {
   readLatestNpmDebugLog,
   runInstallCommandWithFallback,
   dependencyFingerprint,
+  INSTALL_TYPES,
+  installMetrics,
+  pickInstallMetricDetails,
+  canInstallOnWarmBase,
   tryShareNodeModules,
   runInstallCommand,
   setBootInstallRunnersForTesting,

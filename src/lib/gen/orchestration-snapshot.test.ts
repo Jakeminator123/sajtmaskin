@@ -16,6 +16,14 @@ import {
 } from "./orchestration-snapshot";
 import { buildImportedRepoBaselineSnapshot } from "@/lib/templates/imported-repo-contract";
 
+it("keeps per-run prompt block decisions out of the bounded chat continuity snapshot", () => {
+  const snapshot = buildPersistedOrchestrationSnapshot({
+    streamMeta: { dynamicContextPruning: { keptBlockKeys: ["must_have"], truncatedBlockKeys: [] } },
+    chatId: "chat", versionId: "version",
+  });
+  expect(snapshot).not.toHaveProperty("dynamicContextPruning");
+});
+
 describe("follow-up contract prior build intent", () => {
   it.each([
     [{ buildIntent: "website", buildSpec: { buildIntent: "app" } }, "website"],
@@ -425,7 +433,7 @@ function realisticStreamMeta(): Record<string, unknown> {
     promptStrategyReason: "short prompt",
     promptComplexityScore: 3,
     buildSpec: {
-      qualityTarget: "fidelity2",
+      qualityTarget: "design",
       routes: Array.from({ length: 4 }, (_, i) => ({
         path: `/route-${i}`,
         kind: "page",
@@ -470,6 +478,8 @@ function realisticStreamMeta(): Record<string, unknown> {
       source: "keyword",
       score: 8,
       runnerUpScore: 3,
+      runnerUpId: "nature-flow",
+      hintScore: 8,
       margin: 5,
       hintId: "warm-editorial",
       finalId: "warm-editorial",
@@ -528,6 +538,8 @@ describe("capability-signalnycklar överlever nyckelbudgeten (spår 01 steg 3)",
       source: "keyword",
       score: 8,
       runnerUpScore: 3,
+      runnerUpId: "nature-flow",
+      hintScore: 8,
       margin: 5,
       hintId: "warm-editorial",
       finalId: "warm-editorial",
@@ -642,7 +654,7 @@ describe("mergePersistedOrchestrationSnapshots", () => {
         buildSpec: {
           changeScope: "local-layout",
           contextPolicy: "light",
-          previewPolicy: "fidelity2",
+          stage: "design",
         },
       },
       {
@@ -655,7 +667,7 @@ describe("mergePersistedOrchestrationSnapshots", () => {
     expect(out.buildSpec).toEqual({
       changeScope: "global",
       contextPolicy: "light",
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
   });
 
@@ -935,7 +947,7 @@ describe("MCP generation path snapshot (K-019 continuity)", () => {
         changeScope: "redesign",
         scaffoldId: "landing-page",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
       },
@@ -944,7 +956,7 @@ describe("MCP generation path snapshot (K-019 continuity)", () => {
     const sanitized = sanitizeOrchestrationSnapshotForStorage(mcpStreamMeta);
     expect(sanitized.modelTier).toBe("max");
     expect(sanitized.scaffoldId).toBe("scaffold_landing");
-    expect((sanitized.buildSpec as Record<string, unknown>)?.previewPolicy).toBe("fidelity2");
+    expect((sanitized.buildSpec as Record<string, unknown>)?.stage).toBe("design");
     expect((sanitized.buildSpec as Record<string, unknown>)?.contextPolicy).toBe("normal");
   });
 
@@ -960,7 +972,7 @@ describe("MCP generation path snapshot (K-019 continuity)", () => {
         generationMode: "init",
         changeScope: "redesign",
         contextPolicy: "normal",
-        previewPolicy: "fidelity2",
+        stage: "design",
       },
     };
 
@@ -980,7 +992,7 @@ describe("MCP generation path snapshot (K-019 continuity)", () => {
     expect(prepended).toContain("scaffold_blog");
     expect(prepended).toContain("ver_mcp_1");
     expect(prepended).toContain("normal");
-    expect(prepended).toContain("fidelity2");
+    expect(prepended).toContain("design");
     expect(prepended).toContain("Ändra hero-bilden till en video.");
   });
 
@@ -992,7 +1004,7 @@ describe("MCP generation path snapshot (K-019 continuity)", () => {
         generationMode: "init",
         changeScope: "redesign",
         contextPolicy: "normal",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         qualityTarget: "standard",
         scaffoldId: "blog",
@@ -1020,7 +1032,7 @@ describe("MCP generation path snapshot (K-019 continuity)", () => {
     expect(bs.generationMode).toBe("followUp");
     expect(bs.changeScope).toBe("local-layout");
     expect(bs.contextPolicy).toBe("light");
-    expect(bs.previewPolicy).toBe("fidelity2");
+    expect(bs.stage).toBe("design");
     expect(bs.verificationPolicy).toBe("standard");
     expect(bs.scaffoldId).toBe("blog");
   });
@@ -1037,7 +1049,7 @@ describe("prependOrchestrationContinuityToFollowUp", () => {
       buildSpec: {
         changeScope: "local-layout",
         contextPolicy: "light",
-        previewPolicy: "fidelity2",
+        stage: "design",
         stylePack: "futuristic",
       },
     });
@@ -1171,6 +1183,19 @@ describe("extractBriefSummaryFromSnapshot — capability/domain extraction", () 
     });
     expect(out?.requestedCapabilities).toEqual(["payments"]);
     expect(out?.domainProfile).toEqual({ domain: "ecommerce", industry: "retail" });
+  });
+
+  it("does not reactivate instruction-only or removed dossiers from a saved brief", () => {
+    const snapshot = {
+      requestedCapabilities: [],
+      removedCapabilities: [" AUTH "],
+      briefSummary: {
+        requestedCapabilities: ["INTERACTIVE-GAME", " video-embed ", "supabase-auth", "gallery-lightbox"],
+      },
+    };
+    expect(buildFollowUpBriefFromSnapshot(snapshot)).toEqual({
+      requestedCapabilities: ["gallery-lightbox"],
+    });
   });
 
   it("treats requestedCapabilities-only briefSummary as has-content", () => {

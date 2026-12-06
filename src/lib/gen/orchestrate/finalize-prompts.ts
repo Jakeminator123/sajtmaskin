@@ -3,27 +3,50 @@
  * resolved orchestration base. Moved verbatim from
  * `src/lib/gen/orchestrate.ts` (structural split, no behavior change).
  */
+import { formatCustomerContactOrderForPrompt } from "@/lib/builder/customer-contact-order";
+import { formatCustomerIntentForPrompt } from "@/lib/builder/customer-intent";
+import { formatVersionDesignPlan } from "../build-spec/design-plan";
 import type { BuildIntent } from "@/lib/builder/build-intent";
+import { applyBriefColorPalette, applyBriefTypography } from "@/lib/builder/brief-build-choices";
 import {
   normalizeDesignTheme,
+  getThemeColors,
+  getDesignThemeLabel,
   resolveThemePalette,
-  THEME_CLUSTERS,
-  type ThemeClusterId,
 } from "@/lib/builder/theme-presets";
+import { getDesignLook } from "@/lib/builder/design-looks";
 import {
   buildVariantTemplateReferenceAttachments,
   getVariantById,
-  resolveVariantTemplateInspiration,
+  resolveVariantTemplateInspirationWithDecision,
 } from "../scaffold-variants";
+import type {
+  ScaffoldVariant,
+  VariantSelection,
+  VariantTemplateDecisionReceipt,
+  VariantTemplateInspiration,
+} from "../scaffold-variants";
+import type { VariantTemplateSelectionContext } from "../scaffold-variants/template-inspiration";
 import { SCAFFOLD_OFF_BASELINE_ID } from "../scaffolds/types";
 import { resolveVariantForStyleChoice } from "../scaffold-variants/style-choice-variants";
 import { resolveScaffoldVariantWithReceipt } from "./scaffold-variant-resolver";
-import { lockedVariantForFollowUp } from "../scaffold-variants/matcher";
+import {
+  lockedVariantForFollowUp,
+  resolveExplicitDesignVariant,
+  resolveFollowUpDesignChange,
+  shortlistDesignVariants,
+} from "../scaffold-variants/matcher";
+import {
+  canonicalDesignRequest,
+  readBriefDesignVariant,
+  removeBriefDesignVariant,
+} from "../scaffold-variants/variant-hints";
 import {
   buildDynamicContext,
   composeEngineSystemPrompt,
   type DynamicContextOptions,
 } from "../system-prompt";
+import { customerDirectedTypography } from "../system-prompt/init-variant";
 import { filterRemovedCapabilitiesFromBriefSummary } from "../capability-removal";
 import { variantTemplateImageInSentPayload } from "../request-metadata";
 import { resolveVariantTemplateAddendum } from "../scaffold-variants/variant-template-addendum";
@@ -31,24 +54,49 @@ import type { FollowUpIntentMode } from "../follow-up-intent-types";
 import { emitFollowUpFreezeDrift, enforceFollowUpVariantFreeze } from "./follow-up-freeze";
 import { resolveGenerationMode } from "./generation-mode";
 import { buildSourceReceipt } from "./source-receipt";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import type { FinalizedOrchestrationContext, OrchestrationBase, OrchestrationInput } from "./types";
 
 /**
  * Style inspiration (still image + SHA-bound addendum excerpts) is resolved
- * on init and on `clear-redesign`. Regular follow-ups stay silent so their
- * prompt, attachments and source receipt stay byte-identical to the
- * init-only gate. Imported-repo mode and Scaffold: Av never resolve.
+ * on init and when the user requests a new visual direction. Imported-repo
+ * mode and Scaffold: Av never resolve.
  */
-export function shouldResolveVariantTemplateInspiration(input: {
+type TemplateTurn = {
   resolvedMode: "init" | "followUp";
   followUpIntent?: FollowUpIntentMode | null;
+  redesigningVariant?: boolean;
   importedRepoMode?: boolean;
   scaffoldId?: string | null;
-}): boolean {
-  const allowedMode = input.resolvedMode === "init" || input.followUpIntent === "clear-redesign";
+  searchCatalog?: boolean;
+};
+
+export function shouldResolveVariantTemplateInspiration(input: TemplateTurn): boolean {
+  const allowedMode = input.resolvedMode === "init" ||
+    input.followUpIntent === "clear-redesign" || input.redesigningVariant === true;
   return (
     allowedMode && input.importedRepoMode !== true && input.scaffoldId !== SCAFFOLD_OFF_BASELINE_ID
   );
+}
+
+/** The canvas uses its variant's anchors. Customer builds can also search the catalog. */
+export function resolveTemplateForGeneration(
+  turn: TemplateTurn,
+  variant: ScaffoldVariant | null | undefined,
+  selectionContext: VariantTemplateSelectionContext,
+): { inspiration: VariantTemplateInspiration | null; decision: VariantTemplateDecisionReceipt } {
+  if (shouldResolveVariantTemplateInspiration(turn)) {
+    return resolveVariantTemplateInspirationWithDecision(variant, {
+      selectionContext,
+      searchCatalog: turn.searchCatalog === true,
+    });
+  }
+  const reason = turn.importedRepoMode
+    ? "Mallinspiration är avstängd vid repoimport."
+    : turn.scaffoldId === SCAFFOLD_OFF_BASELINE_ID
+      ? "Mallinspiration är avstängd med Scaffold Av."
+      : "Denna uppföljning behåller tidigare formgivning.";
+  return { inspiration: null, decision: { status: "skipped", templateId: null, reason } };
 }
 
 /**
@@ -64,13 +112,12 @@ export async function finalizeOrchestrationPrompts(
     brief: inputBrief = null,
     themeColors = null,
     imageGenerations = false,
-    componentPalette = null,
     designThemePreset = null,
     designReferences = [],
     mediaCatalog,
     customInstructions,
   } = input;
-  const brief =
+  const inputEffectiveBrief =
     base.effectiveBrief ??
     filterRemovedCapabilitiesFromBriefSummary(
       inputBrief as Record<string, unknown> | null,
@@ -78,64 +125,78 @@ export async function finalizeOrchestrationPrompts(
     );
 
   const resolvedMode = resolveGenerationMode(input);
-
   const scaffoldIdForVariant = base.resolvedScaffold?.id ?? base.buildSpec.scaffoldId;
-  // P22: variant-lock på follow-ups. När caller lämnar `followUpIntent`
-  // omarkerat tolkas det som "neutral" — då behåller vi nuvarande beteende
-  // och låser till `persistedVariantId`. Om en framtida caller skickar in
-  // `clear-redesign` släpper helpern loss matchern så att en ny stilriktning
-  // kan väljas.
-  // Samma unlock-signal som scaffold-sidan: `clear-redesign` ELLER
-  // `ignorePersistedScaffoldForMatch` (supplement-mönstren, t.ex.
-  // "gör om hela sajten").
+  const designRequest = canonicalDesignRequest(input, input.rawPrompt ?? "");
+  const followingUp = resolvedMode === "followUp";
+  const priorVariantId = input.persistedVariantId ?? input.followUpContract?.variantId;
+  const followUpDesignChange = followingUp && !input.importedRepoMode
+    ? resolveFollowUpDesignChange(designRequest, scaffoldIdForVariant)
+    : null;
   const variantLockReleased =
-    resolvedMode === "followUp" &&
-    (input.followUpIntent === "clear-redesign" || input.ignorePersistedScaffoldForMatch === true);
+    followingUp && (input.followUpIntent === "clear-redesign" ||
+      input.ignorePersistedScaffoldForMatch === true || Boolean(followUpDesignChange));
+  const redesigningVariant = followingUp && (input.followUpIntent === "clear-redesign" ||
+    Boolean(followUpDesignChange) || Boolean(designRequest && input.ignorePersistedScaffoldForMatch));
   const lockedVariant =
-    resolvedMode === "followUp"
+    followingUp && !followUpDesignChange && !input.importedRepoMode
       ? lockedVariantForFollowUp({
           chatId: input.chatId,
           intent: input.followUpIntent ?? "neutral",
           scaffoldId: scaffoldIdForVariant,
-          priorVariantId: input.persistedVariantId,
+          priorVariantId,
           scaffoldUnlocked: input.ignorePersistedScaffoldForMatch === true,
         })
       : null;
-  // Utan `!variantLockReleased` band den här fallbacken omedelbart tillbaka den
-  // gamla varianten som låset just släppte — en redesign fick alltså rematchad
-  // scaffold men identisk stil. Persisted-id hör enbart till follow-up-vägen;
-  // initens preliminära val bärs separat av `variantHintId` nedan.
   const persistedVariant =
     lockedVariant ??
-    (resolvedMode === "followUp" &&
+    (followingUp && !input.importedRepoMode &&
     !variantLockReleased &&
-    input.persistedVariantId &&
+    priorVariantId &&
     scaffoldIdForVariant
-      ? getVariantById(scaffoldIdForVariant, input.persistedVariantId)
+      ? getVariantById(scaffoldIdForVariant, priorVariantId)
       : null);
-  // Byggval "Stil" → a pinned variant, resolved against the FINAL scaffold.
-  //
-  // Deliberately ahead of `variantHintId`: the pre-match must never beat the
-  // user's explicit choice. Follow-ups are excluded — a frozen project keeps
-  // its accepted style through `persistedVariantId`.
+  const exactVariant = !followingUp && !input.importedRepoMode && input.initBuildChoices?.variantId
+    ? getVariantById(scaffoldIdForVariant, input.initBuildChoices.variantId)
+    : null;
   const styleChoiceVariant =
-    resolvedMode === "init"
+    !followingUp && !input.importedRepoMode
       ? resolveVariantForStyleChoice(scaffoldIdForVariant, input.styleChoiceHint)
       : null;
+  const requestedVariant = input.importedRepoMode
+    ? null
+    : followingUp
+      ? followUpDesignChange?.variant
+      : resolveExplicitDesignVariant(designRequest, scaffoldIdForVariant);
+  const briefVariantId = readBriefDesignVariant(inputEffectiveBrief);
+  const brief = removeBriefDesignVariant(inputEffectiveBrief);
+  const briefVariant = (!followingUp || variantLockReleased) &&
+    !input.importedRepoMode && briefVariantId && input.variantBriefCandidateIds?.includes(briefVariantId)
+      ? getVariantById(scaffoldIdForVariant, briefVariantId)
+      : null;
+  const unnamedStyleChangeFallback = followUpDesignChange && !followUpDesignChange.variant
+    ? shortlistDesignVariants({ prompt: designRequest, scaffoldId: scaffoldIdForVariant }, priorVariantId)[0] ??
+      getVariantById(scaffoldIdForVariant, priorVariantId ?? "")
+    : null;
 
   const hintedVariant =
-    resolvedMode === "init" && input.variantHintId && scaffoldIdForVariant
+    !followingUp && !input.importedRepoMode && input.variantHintId && scaffoldIdForVariant
       ? getVariantById(scaffoldIdForVariant, input.variantHintId)
       : null;
-  // Pre-match `variantHintId` is a brief-time preference, not a user lock.
-  // Only Byggval Stil and follow-up-lock skip the matcher. A valid hint is
-  // kept as fallback when the matcher returns nothing.
+  const overrides = [
+    { variant: exactVariant, source: "explicit" },
+    { variant: styleChoiceVariant, source: "style-choice" },
+    { variant: requestedVariant, source: "explicit" },
+    { variant: persistedVariant, source: "follow-up-lock" },
+    { variant: briefVariant, source: "brief-design" },
+    { variant: unnamedStyleChangeFallback, source: "keyword" },
+  ] satisfies { variant: ScaffoldVariant | null | undefined; source: VariantSelection["source"] }[];
+  const selected = overrides.find(({ variant }) => variant);
   const matched =
-    styleChoiceVariant || persistedVariant
+    selected || input.importedRepoMode
       ? null
       : await resolveScaffoldVariantWithReceipt(
           scaffoldIdForVariant,
-          prompt,
+          designRequest || prompt,
           brief,
           resolvedMode,
           input.sessionSeed,
@@ -145,17 +206,13 @@ export async function finalizeOrchestrationPrompts(
           input.toneKeywordsHint,
           // Explicit variant commands must come from the canonical raw request,
           // never previous-file context or brief text embedded in `prompt`.
-          input.rawPrompt ?? "",
+          designRequest,
+          hintedVariant?.id,
         );
-  let resolvedVariant =
-    styleChoiceVariant ?? persistedVariant ?? matched?.variant ?? hintedVariant ?? null;
+  let resolvedVariant = selected?.variant ?? matched?.variant ?? hintedVariant ?? null;
   const hintId = input.variantHintId ?? null;
-  const variantSelection = matched?.selection ?? {
-    source: styleChoiceVariant
-      ? ("style-choice" as const)
-      : persistedVariant
-        ? ("follow-up-lock" as const)
-        : ("hint-fallback" as const),
+  const variantSelection: VariantSelection = matched?.selection ?? {
+    source: selected?.source ?? "hint-fallback",
     score: null,
     runnerUpScore: null,
     margin: null,
@@ -177,7 +234,8 @@ export async function finalizeOrchestrationPrompts(
   const variantFreeze = enforceFollowUpVariantFreeze({
     resolvedMode,
     followUpIntent: input.followUpIntent,
-    ignorePersistedScaffoldForMatch: input.ignorePersistedScaffoldForMatch === true,
+    ignorePersistedScaffoldForMatch: input.ignorePersistedScaffoldForMatch === true ||
+      Boolean(followUpDesignChange) || input.importedRepoMode === true,
     contractVariantId: input.followUpContract?.variantId ?? null,
     resolvedVariantId: resolvedVariant?.id ?? null,
   });
@@ -195,20 +253,29 @@ export async function finalizeOrchestrationPrompts(
       variantSelection.source = "follow-up-lock";
       variantSelection.score = null;
       variantSelection.runnerUpScore = null;
+      delete variantSelection.runnerUpId;
+      delete variantSelection.hintScore;
       variantSelection.margin = null;
     }
   }
 
-  const variantTemplateInspiration = shouldResolveVariantTemplateInspiration({
-    resolvedMode,
-    followUpIntent: input.followUpIntent,
-    importedRepoMode: input.importedRepoMode,
-    scaffoldId: scaffoldIdForVariant,
-  })
-    ? await resolveVariantTemplateInspiration(resolvedVariant, {
-        selectionContext: { prompt, brief },
-      })
-    : null;
+  const chosenComposition = base.buildSpec.designPlan?.composition;
+  const templateSelectionBrief = chosenComposition
+    ? { ...brief, designCompositions: undefined, designComposition: chosenComposition }
+    : brief;
+  const { inspiration: variantTemplateInspiration, decision: templateDecision } =
+    resolveTemplateForGeneration(
+      {
+        resolvedMode,
+        followUpIntent: input.followUpIntent,
+        redesigningVariant,
+        importedRepoMode: input.importedRepoMode,
+        scaffoldId: scaffoldIdForVariant,
+        searchCatalog: true,
+      },
+      resolvedVariant,
+      { prompt: designRequest || prompt, brief: templateSelectionBrief },
+    );
   const variantTemplateReferenceAttachments = buildVariantTemplateReferenceAttachments(
     variantTemplateInspiration,
   );
@@ -264,24 +331,56 @@ export async function finalizeOrchestrationPrompts(
   // surface. Persisting the resolved mode in the orchestration snapshot would let
   // the block render on follow-ups too; that is a schema change, not a fix here.
   //
-  // On init with Färgläge=Auto, inherit the resolved variant's light/dark mode
-  // so a dark terminal variant does not get a forced light palette that then
-  // claims to supersede the variant's own tokens.
+  // On Auto, a complete brief palette carries the early light/dark decision.
+  // Older briefs without surfaces keep using the resolved variant's mode.
   const normalizedDesignTheme = normalizeDesignTheme(designThemePreset);
+  const briefVisual = brief?.visualDirection as {
+    colorPalette?: { background?: unknown; text?: unknown };
+  } | undefined;
+  const briefBackground = briefVisual?.colorPalette?.background;
+  const briefText = briefVisual?.colorPalette?.text;
+  const hasBriefSurfaces =
+    typeof briefBackground === "string" && briefBackground.trim().length > 0 &&
+    typeof briefText === "string" && briefText.trim().length > 0;
+  const useAutoBriefSurfaces = !input.colorModeHint && hasBriefSurfaces;
   const lockedColorPalette =
-    resolvedMode === "init"
+    resolvedMode === "init" && !useAutoBriefSurfaces
       ? resolveThemePalette(normalizedDesignTheme, input.colorModeHint ?? "auto", {
           variantColorMode: resolvedVariant?.colorMode ?? null,
         })
       : null;
   const lockedColorPaletteLabel = lockedColorPalette
-    ? (THEME_CLUSTERS[normalizedDesignTheme as ThemeClusterId]?.label ?? null)
+    ? getDesignThemeLabel(normalizedDesignTheme)
     : null;
+  // A look (`look-*` in the same field) also owns radius, typography and the
+  // shadcn style's density. INIT ONLY for the same reason as the palette: the
+  // look is baked into `app/globals.css` and `app/layout.tsx` after the first
+  // build, and re-asserting it on a follow-up would undo the user's own edits.
+  // Unlike the palette it does not depend on Färgläge, so it also renders when
+  // the brief's surfaces carry the light/dark decision.
+  const designLook = resolvedMode === "init" ? getDesignLook(normalizedDesignTheme) : null;
 
+  const colorThemeOverride = resolvedMode === "init"
+    ? lockedColorPalette ?? getThemeColors(normalizedDesignTheme) ?? themeColors
+    : themeColors;
+  const lookFonts = designLook && !customerDirectedTypography({
+    userPrompt: designRequest || input.prompt,
+    buildSpec: base.buildSpec,
+  }) ? designLook.fonts : null;
+  const effectiveBrief = applyBriefTypography(
+    applyBriefColorPalette(brief, resolvedMode === "init" ? colorThemeOverride : null),
+    lookFonts,
+  );
+  const variantChangedAfterBrief = Boolean(
+    brief && (!followingUp || variantLockReleased) && input.variantBriefCandidateIds?.length &&
+    (briefVariantId ? briefVariantId !== resolvedVariant?.id :
+      resolvedVariant && !input.variantBriefCandidateIds.includes(resolvedVariant.id)),
+  );
   const dynamicOpts: DynamicContextOptions = {
     intent: finalBuildIntent,
-    brief: brief as DynamicContextOptions["brief"],
-    themeOverride: themeColors,
+    explicitStorefront: input.scaffoldMode === "manual" && base.resolvedScaffold?.id === "ecommerce",
+    brief: effectiveBrief as DynamicContextOptions["brief"],
+    themeOverride: colorThemeOverride,
     imageGenerations,
     scaffoldContext: base.scaffoldContext,
     capabilityHints: base.capabilityHints,
@@ -290,20 +389,24 @@ export async function finalizeOrchestrationPrompts(
     preGenerationContracts: base.preGenerationContracts,
     tier3BuildSpec: input.tier3BuildSpec,
     tier3ApprovedProviders: input.dossierProviderHints,
-    componentPalette,
     designThemePreset,
     lockedColorPalette,
     lockedColorPaletteLabel,
+    designLook,
     designReferences,
     mediaCatalog,
     buildSpec: base.buildSpec,
     customInstructions,
     businessFacts: input.businessFacts ?? null,
-    userPrompt: input.prompt,
+    userPrompt: designRequest || input.prompt,
+    colorModeHint: input.colorModeHint,
     generationMode: resolvedMode,
     importedRepoMode: input.importedRepoMode === true,
     importedRepoContractContext: input.importedRepoContractContext,
     followUpIntent: input.followUpIntent,
+    redesigningVariant,
+    variantChangeRequested: Boolean(followUpDesignChange),
+    variantChangedAfterBrief,
     sessionSeed: input.sessionSeed,
     chatId: input.chatId ?? null,
     uiRecipes: base.uiRecipes,
@@ -311,6 +414,7 @@ export async function finalizeOrchestrationPrompts(
     variantTemplateInspiration,
     dossierSelection: base.dossierSelection,
     mutedCapabilities: base.mutedCapabilities ?? null,
+    builtSdkModules: collectBuiltTier3SdkModules(input.previousFiles ?? []),
     previousFilePaths: input.previousFilePaths ?? null,
     dossierPromptContext: {
       generationMode: resolvedMode,
@@ -321,7 +425,22 @@ export async function finalizeOrchestrationPrompts(
   };
 
   const dynamic = buildDynamicContext(dynamicOpts);
-  const engineSystemPrompt = composeEngineSystemPrompt(dynamic.context);
+  const customerOrderContext = formatCustomerIntentForPrompt(base.customerIntent ?? null);
+  const originalOrderContext = input.originalCustomerPrompt && input.originalCustomerPrompt !== input.rawPrompt
+    ? `## Original customer order\nThe customer's wording governs where the prepared specification differs.\n${JSON.stringify(input.originalCustomerPrompt)}`
+    : undefined;
+  const contactOrderContext = formatCustomerContactOrderForPrompt(
+    input.originalCustomerPrompt ?? input.rawPrompt ?? "",
+    base.customerIntent?.requested.map(({ evidence }) => evidence),
+  );
+  const versionDesignContext = formatVersionDesignPlan(base.buildSpec.designPlan, {
+    inherit: followingUp && input.followUpIntent !== "clear-redesign",
+    currentDecisions: base.customerIntent?.designDecisions ?? [],
+  });
+  const dynamicContext = [originalOrderContext, customerOrderContext, contactOrderContext, versionDesignContext, dynamic.context]
+    .filter(Boolean)
+    .join("\n\n");
+  const engineSystemPrompt = composeEngineSystemPrompt(dynamicContext);
   const variantTemplateAddendumState = variantTemplateInspiration
     ? resolveVariantTemplateAddendum(variantTemplateInspiration.templateId).state
     : null;
@@ -333,6 +452,7 @@ export async function finalizeOrchestrationPrompts(
       ...(input.requestAttachments ?? []),
     ]),
     uiRecipes: base.uiRecipes,
+    reachedUiRecipeNames: dynamic.reachedUiRecipeNames,
     dossierSelection: base.dossierSelection,
     mediaCatalog,
     designReferences,
@@ -340,8 +460,11 @@ export async function finalizeOrchestrationPrompts(
   });
 
   return {
+    effectiveBrief,
+    ...(designLook ? { lookFontPair: lookFonts } : {}),
+    customerIntent: base.customerIntent,
     engineSystemPrompt,
-    dynamicContext: dynamic.context,
+    dynamicContext,
     dynamicContextPruning: dynamic.pruning,
     dynamicContextBlocks: dynamic.blocks,
     variantId: dynamic.variantId,
@@ -349,6 +472,7 @@ export async function finalizeOrchestrationPrompts(
       ...variantSelection,
       finalId: dynamic.variantId,
       changedFromHint: hintId !== null && dynamic.variantId !== hintId,
+      templateDecision,
     },
     variantTemplateId: variantTemplateInspiration?.templateId ?? null,
     variantTemplateReferenceAttachments,

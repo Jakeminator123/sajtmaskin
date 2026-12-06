@@ -10,8 +10,9 @@ Det här dokumentet beskriver invariants. Det ska inte duplicera hela schemas el
 
 Invariants:
 
-- `previewPolicy` styr F2/F3.
-- `verificationPolicy` styr hur tung verifieringen ska vara.
+- `stage` (`design` eller `integrations`) är BuildSpecs enda fält för läget. De tidigare synonymerna `previewPolicy` (`fidelity2`/`fidelity3`), `verificationPolicy: "strict"` och `qualityTarget: "release-candidate"` finns inte längre.
+- Sparade BuildSpec-snapshots migreras inte. Varje läsare av sparad data går genom `normalizeStoredBuildSpec` (`src/lib/gen/build-spec/normalize-stored.ts`), som översätter de gamla värdena.
+- `verificationPolicy` (`fast` eller `standard`) styr hur tung verifieringen ska vara. Det som gäller bara i integrationsläget läser `stage`.
 - `contextPolicy` och tokenbudget styr Dynamic Context, inte godtyckliga promptlängder.
 - `routeRealization` ska göra multipage/init hanterbart utan att dölja routes.
 - `capabilityFlags` ska bära capability-heaviness så downstream inte räknar om.

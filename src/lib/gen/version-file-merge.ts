@@ -1,5 +1,7 @@
 import type { CodeFile } from "./parser";
-import { extractStructuralElements } from "./context/structural-elements";
+import { detectTruncationSign, type TruncationSign } from "./autofix/file-completeness";
+import { detectDroppedElements } from "./context/structural-elements";
+import type { CustomerStructuralEdit } from "@/lib/builder/customer-intent";
 
 export interface MergeWarning {
   type: "significant-shrink" | "scaffold-file-dropped" | "structural-elements-dropped";
@@ -12,6 +14,8 @@ export interface MergeWarning {
 export interface MergeResult {
   files: CodeFile[];
   warnings: MergeWarning[];
+  /** A tentative set for partial-file repair only when this contains findings. */
+  incompleteFiles?: Array<{ path: string; reason: TruncationSign }>;
 }
 
 /**
@@ -85,22 +89,22 @@ export function mergePackageJsonContent(prevContent: string, nextContent: string
  * Result is sorted by path for deterministic ordering.
  *
  * Special-case: `package.json` is always deep-merged (dependencies union)
- * regardless of `rejectSignificantShrinks`, because LLM scoped edits routinely
+ * because LLM scoped edits routinely
  * emit a partial package.json that would otherwise drop unrelated deps.
  *
- * Warns when a generated file is significantly smaller than the previous
- * version (potential token truncation). For package.json the warning is still
- * emitted for observability even though the content is preserved via deep merge.
+ * Reports significant shrink for observability. Completeness is evaluated
+ * independently so valid smaller replacements are applied together with siblings.
  */
 export function mergeVersionFilesWithWarnings(
   previousFiles: CodeFile[],
   newFiles: CodeFile[],
   options?: {
-    rejectSignificantShrinks?: boolean;
+    checkCompleteness?: boolean;
     rejectDroppedStructuralElements?: boolean;
+    structuralEdits?: readonly CustomerStructuralEdit[];
+    focusedIllustration?: import("./context/focused-illustration").FocusedIllustration;
   },
 ): MergeResult {
-  const rejectShrinks = options?.rejectSignificantShrinks === true;
   const rejectDroppedElements = options?.rejectDroppedStructuralElements === true;
   const merged = new Map<string, CodeFile>();
   const warnings: MergeWarning[] = [];
@@ -108,14 +112,35 @@ export function mergeVersionFilesWithWarnings(
   for (const f of previousFiles) {
     merged.set(f.path, f);
   }
+  const incompleteFiles = options?.checkCompleteness
+    ? newFiles.flatMap((file) => {
+        if (merged.get(file.path)?.content === file.content) return [];
+        const reason = detectTruncationSign(file);
+        return reason ? [{ path: file.path, reason }] : [];
+      })
+    : [];
+
+  // Incomplete candidates are only supplied to the repair lane. Leave their
+  // proposed bytes intact, including siblings that may move markup between files.
+  const droppedByPath = new Map<string, Array<{ kind: string; label: string }>>();
+  if (rejectDroppedElements && incompleteFiles.length === 0) {
+    for (const warning of detectDroppedElements(
+      previousFiles,
+      newFiles.filter((file) => file.path !== "package.json"),
+      options?.structuralEdits,
+      options?.focusedIllustration,
+    )) {
+      droppedByPath.set(warning.file, warning.droppedElements);
+    }
+  }
+
   for (const f of newFiles) {
     const prev = merged.get(f.path);
-    const isShrunk = !!prev && f.content.length < prev.content.length * 0.5;
-    if (isShrunk) {
+    if (prev && f.content.length < prev.content.length * 0.5) {
       warnings.push({
         type: "significant-shrink",
         file: f.path,
-        previousSize: prev!.content.length,
+        previousSize: prev.content.length,
         newSize: f.content.length,
       });
     }
@@ -126,31 +151,16 @@ export function mergeVersionFilesWithWarnings(
       continue;
     }
 
-    if (isShrunk && rejectShrinks) {
+    const dropped = droppedByPath.get(f.path);
+    if (dropped) {
+      warnings.push({
+        type: "structural-elements-dropped",
+        file: f.path,
+        previousSize: prev?.content.length ?? 0,
+        newSize: f.content.length,
+        droppedElements: dropped,
+      });
       continue;
-    }
-
-    // Structural element guard: detect when high-value UI elements
-    // (video, canvas, forms, 3D, media components, play buttons, etc.)
-    // disappear between versions. When `rejectDroppedStructuralElements`
-    // is true, keep the previous file to prevent accidental loss.
-    if (prev && rejectDroppedElements && !isShrunk) {
-      const prevElements = extractStructuralElements(prev.content);
-      if (prevElements.length > 0) {
-        const nextElements = extractStructuralElements(f.content);
-        const nextKinds = new Set(nextElements.map((e) => e.kind));
-        const dropped = prevElements.filter((e) => !nextKinds.has(e.kind));
-        if (dropped.length > 0) {
-          warnings.push({
-            type: "structural-elements-dropped",
-            file: f.path,
-            previousSize: prev.content.length,
-            newSize: f.content.length,
-            droppedElements: dropped,
-          });
-          continue;
-        }
-      }
     }
 
     merged.set(f.path, f);
@@ -159,5 +169,6 @@ export function mergeVersionFilesWithWarnings(
   return {
     files: Array.from(merged.values()).sort((a, b) => a.path.localeCompare(b.path)),
     warnings,
+    ...(incompleteFiles.length > 0 ? { incompleteFiles } : {}),
   };
 }

@@ -21,7 +21,8 @@ vi.mock("@/lib/config", () => ({ OPENCLAW: { editEnabled: true } }));
 import { LIVE_REVIEW_MAX_MODEL_ATTEMPTS, skippedLiveReviewResult } from "./live-review-claim";
 import { beginLiveReviewSession, finishLiveReviewSession, type LiveReviewSession } from "./live-review-session";
 import type { ClaimedLiveReview, LiveReviewHeldContext } from "@/lib/db/services/live-review-runs";
-import type { LiveReviewResult } from "./live-review-types";
+import { PILOT_EVIDENCE_REVISION, type LiveReviewResult } from "./live-review-types";
+import type { DesignPlan } from "@/lib/builder/design-plan";
 
 const FUTURE = Date.now() + 900_000;
 const GRANT = { powersOn: true, granted: ["live_review"] as const };
@@ -150,10 +151,28 @@ describe("beginLiveReviewSession", () => {
     );
     expect(session.captureEnabled).toBe(true);
     expect(session.allowed).toBe(true);
+    expect(session.pilotGranted).toBe(false);
     expect(session.claim?.kind).toBe("acquired");
     expect(readGrant).not.toHaveBeenCalled();
     expect(claimRun).toHaveBeenCalledTimes(1);
   });
+
+  it.each([null, { powersOn: false, granted: ["live_review"] as const }, GRANT])(
+    "keeps routine auto-grant and requires the approved pilot chat's persisted grant (%j)",
+    async (grant) => {
+      const readGrant = vi.fn(async () => grant);
+      const session = await beginLiveReviewSession({
+        ...HELD, filesRevision: "rev_a", userId: "user_1", held: HELD, deadlineAt: FUTURE, pilotRequested: true,
+      }, {
+        flagEnabled: true, editEnabled: true, autoGrantEnabled: true, readGrant,
+        claimRun: async () => acquired(),
+      });
+      expect(readGrant).toHaveBeenCalledWith(HELD.chatId);
+      expect(session.allowed).toBe(true);
+      expect(session.captureEnabled).toBe(true);
+      expect(session.pilotGranted).toBe(grant?.powersOn === true);
+    },
+  );
 
   it("förfalskad grant i request räknas inte — bara persistad grant", async () => {
     const session = await beginLiveReviewSession(
@@ -264,11 +283,62 @@ describe("beginLiveReviewSession", () => {
 describe("finishLiveReviewSession", () => {
   const heldSession = (): LiveReviewSession => ({
         deadlineAt: FUTURE,
-    captureEnabled: true, allowed: true, claim: acquired(), earlyResult: null,
+    captureEnabled: true, allowed: true, pilotGranted: true, claim: acquired(), earlyResult: null,
     chatId: HELD.chatId, versionId: HELD.versionId, filesRevision: HELD.filesRevision, userId: "user_1", held: HELD,
   });
   const heldInput = { skipped: false, findings: [], screenshots: null, domSummary: null,
     filesJson: "[]", userRequest: "x", briefSummary: "" };
+
+  it("reports incomplete pilot evidence without reserving a paid attempt", async () => {
+    const designPlan: DesignPlan = {
+      revision: "a".repeat(64), origin: "customer", composition: null, routes: ["/besok"],
+      site: null, primaryAction: null, sectionDecisions: [], excludedCapabilities: [], assets: [],
+    };
+    const screenshots = { desktopUrl: "https://example.test/desktop.jpg", mobileUrl: null };
+    const beginPaidAttempt = vi.fn();
+    const attachReview = vi.fn();
+    const abandonRun = vi.fn();
+    const deleteScreenshotUrls = vi.fn();
+    await expect(finishLiveReviewSession(heldSession(), {
+      ...heldInput, screenshots, designPlan, pilot: { route: "/besok", functionStatus: "passed" },
+    }, { beginPaidAttempt, attachReview, abandonRun, deleteScreenshotUrls })).resolves.toMatchObject({
+      status: "skipped", reason: "pilot_incomplete_views",
+      pilot: { route: "/besok", functionStatus: "passed", designStatus: "unverified", viewports: ["desktop"] },
+    });
+    expect(beginPaidAttempt).not.toHaveBeenCalled();
+    expect(attachReview).not.toHaveBeenCalled();
+    expect(abandonRun).toHaveBeenCalledOnce();
+    expect(deleteScreenshotUrls).toHaveBeenCalledWith(screenshots);
+  });
+
+  it.each([undefined, 1, PILOT_EVIDENCE_REVISION] as const)("refreshes the function verdict when using cached design (%s)", async (evidenceRevision) => {
+    const designPlan: DesignPlan = {
+      revision: "a".repeat(64), origin: "customer", composition: null, routes: ["/besok"],
+      site: null, primaryAction: null, sectionDecisions: [], excludedCapabilities: [], assets: [],
+    };
+    const cached: LiveReviewResult = {
+      ...completed,
+      screenshots: { desktopUrl: "https://example.test/desktop.jpg", mobileUrl: "https://example.test/mobile.jpg" },
+      pilot: { evidenceRevision, route: "/besok", designRevision: designPlan.revision,
+        functionStatus: "passed", designStatus: "passed", viewports: ["desktop", "mobile"] },
+    };
+    const beginPaidAttempt = vi.fn();
+    const result = await finishLiveReviewSession({ ...heldSession(), earlyResult: cached }, {
+      ...heldInput, designPlan, pilot: { route: "/besok", functionStatus: "mismatch" },
+    }, { beginPaidAttempt });
+    if (evidenceRevision === PILOT_EVIDENCE_REVISION) {
+      expect(result).toMatchObject({
+        status: "completed", decision: { verdict: "advisory" },
+        pilot: { functionStatus: "mismatch", designStatus: "passed" },
+      });
+    } else {
+      expect(result).toMatchObject({
+        status: "skipped", reason: "pilot_incomplete_views",
+        pilot: { functionStatus: "mismatch", designStatus: "unverified", viewports: [] },
+      });
+    }
+    expect(beginPaidAttempt).not.toHaveBeenCalled();
+  });
 
   it("passes the exact versionsholder to reservation before starting the critic", async () => {
     const session = heldSession();
@@ -297,6 +367,21 @@ describe("finishLiveReviewSession", () => {
       expect(abandonRun).not.toHaveBeenCalled();
     },
   );
+
+  it.each([1, 2])("requires a separate durable slot for fallback with first reservation %i", async (first) => {
+    const beginPaidAttempt = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(2);
+    const completeRun = vi.fn(async () => true);
+    await finishLiveReviewSession(heldSession(), heldInput, {
+      beginPaidAttempt, completeRun, deletePreviousBlobs: async () => 0,
+      attachReview: async ({ reserveFallback }) => {
+        const reason = await reserveFallback!();
+        expect(reason).toBe(first === 1 ? null : "cost_capped");
+        return reason ? skippedLiveReviewResult(reason) : completed;
+      },
+    });
+    expect(beginPaidAttempt).toHaveBeenCalledTimes(first === 1 ? 2 : 1);
+    expect(completeRun).toHaveBeenCalledWith(expect.objectContaining({ modelAttempts: 2 }));
+  });
 
   it("rejects a mismatched LR claim even when session and held target agree", async () => {
     const beginPaidAttempt = vi.fn(async () => 1);

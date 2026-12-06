@@ -1,28 +1,54 @@
 [
   {
     "namespace": "@shadcnblocks",
+    "label": "shadcnblocks",
+    "description": "Marketing blocks: hero, features, pricing, CTA, testimonials, FAQ, footer, navbar, contact, about, stats, team, logo cloud, integrations. Full published index; Pro source with the server key.",
     "url": "https://www.shadcnblocks.com/r/{name}.json",
-    "description": "Marketing blocks: hero, features, pricing, CTA, testimonials, FAQ, footer, navbar, contact, about",
-    "maxPerGeneration": 2,
+    "index": { "url": "https://www.shadcnblocks.com/r/registry.json", "format": "shadcn-registry" },
+    "auth": { "bearerEnv": "SHADCNBLOCKS_API_KEY" },
+    "publicItems": ["hero1", "hero3", "hero7", "feature1", "faq1", "gallery6"],
+    "source": "http",
+    "install": "reference",
+    "surfaces": ["browse", "propose", "resolver", "insert"],
+    "previewImages": false,
+    "maxPerGeneration": 3,
     "sectionMappings": {
-      "hero": ["hero1", "hero3", "hero5"],
-      "features": ["feature1", "feature3", "feature5"],
-      "pricing": ["pricing1", "pricing3"],
-      "testimonials": ["testimonial1", "testimonial3"],
-      "cta": ["cta1", "cta3"],
-      "faq": ["faq1", "faq2"],
-      "footer": ["footer1", "footer3"],
-      "navbar": ["navbar1"],
-      "contact": ["contact1"],
-      "about": ["about1"],
-      "stats": ["stats1"]
+      "hero": ["hero1", "hero3", "hero5", "hero6", "hero7", "hero8"],
+      "before-after": ["compare11", "compare-products4", "compare-products6"],
+      "timeline": ["timeline1", "timeline2"],
+      "cookie-banner": ["cookie-banner1"],
+      "cart": ["shopping-cart1"],
+      "features": ["feature1", "feature3", "feature4", "feature5", "feature6", "feature7", "feature8"],
+      "pricing": ["pricing1", "pricing2", "pricing3", "pricing4", "pricing5"],
+      "testimonials": ["testimonial1", "testimonial2", "testimonial3", "testimonial4", "testimonial6"],
+      "cta": ["cta1", "cta3", "cta4", "cta5", "cta6"],
+      "faq": ["faq1", "faq2", "faq3", "faq4"],
+      "footer": ["footer1", "footer3", "footer5", "footer6"],
+      "navbar": ["navbar1", "navbar5", "navbar6"],
+      "contact": ["contact1", "contact2", "contact3", "contact4"],
+      "about": ["about1", "about4", "about5", "about6"],
+      "stats": ["stats1", "stats2", "stats4", "stats5"],
+      "team": ["team1", "team2", "team3", "team4"],
+      "logo-cloud": ["logos1", "logos2", "logos3"],
+      "integrations": ["integration1", "integration2", "integration3"]
+    },
+    "items": {
+      "hero1": { "material": { "media": "image", "textSpace": "long", "mobile": "stack" } },
+      "hero3": { "material": { "media": "portrait", "mobile": "stack" } },
+      "feature1": { "material": { "media": "square", "mobile": "stack" } },
+      "faq1": { "material": { "media": "none", "mobile": "single-column" } }
     }
   },
   {
     "namespace": "@tailark-oss",
-    "url": "https://oss.tailark.com/r/radix/{name}.json",
+    "label": "Tailark OSS",
     "description": "Free Tailark Mist marketing blocks (public OSS registry; verified 2026-08-12). Radix path matches components.json style radix-vega.",
-    "maxPerGeneration": 1,
+    "url": "https://oss.tailark.com/r/radix/{name}.json",
+    "source": "http",
+    "install": "reference",
+    "surfaces": ["propose", "resolver", "insert"],
+    "previewImages": false,
+    "maxPerGeneration": 2,
     "sectionMappings": {
       "hero": ["mist-hero-section-1", "mist-hero-section-2", "mist-hero-section-3", "mist-hero-section-4", "mist-hero-section-5", "mist-hero-section-6"],
       "features": ["mist-features-1", "mist-features-2", "mist-features-3", "mist-features-4", "mist-features-5", "mist-features-6", "mist-features-7", "mist-features-8", "mist-features-9", "mist-features-10", "mist-features-11"],
@@ -37,28 +63,115 @@
       "logo-cloud": ["mist-logo-cloud-1", "mist-logo-cloud-2"],
       "integrations": ["mist-integrations-1", "mist-integrations-2", "mist-integrations-3"],
       "content": ["mist-content-1", "mist-content-2", "mist-content-3", "mist-content-4"]
+    },
+    "items": {
+      "mist-hero-section-1": {
+        "description": "Left aligned heading beside a product screenshot with company marks below.",
+        "material": { "media": "image", "mobile": "stack" }
+      },
+      "mist-hero-section-2": {
+        "description": "Wide centered heading and actions above a framed product screenshot.",
+        "material": { "media": "image", "textSpace": "long", "mobile": "stack" }
+      },
+      "mist-hero-section-3": {
+        "description": "Centered headline and supporting copy, stacked actions on mobile, then a framed product screenshot.",
+        "material": { "media": "image", "textSpace": "long", "mobile": "stack" }
+      },
+      "mist-pricing-1": {
+        "description": "Plan comparison with a divider and stacked sections on narrow screens.",
+        "material": { "media": "none", "mobile": "single-column" }
+      },
+      "mist-faqs-1": {
+        "description": "Single-column FAQ with an expandable answer list.",
+        "material": { "media": "none", "textSpace": "long", "mobile": "single-column" }
+      },
+      "mist-stats-1": {
+        "description": "Three metrics in a divided card that stacks on mobile.",
+        "material": { "media": "none", "mobile": "single-column" }
+      }
     }
   },
   {
     "namespace": "@sajtmaskin",
-    "url": "https://sajtmaskin.vercel.app/r/{name}.json",
+    "label": "Sajtmaskin",
     "description": "Curated, self-contained Sajtmaskin blocks verified against the internal registry",
+    "url": "https://sajtmaskin.vercel.app/r/{name}.json",
+    "source": "in-process",
+    "install": "verified",
+    "surfaces": ["propose", "resolver", "insert"],
+    "previewImages": false,
     "maxPerGeneration": 1,
     "sectionMappings": {
       "hero": ["saas-hero"],
       "pricing": ["pricing-section"],
-      "faq": ["faq-accordion"]
+      "faq": ["faq-accordion"],
+      "menu": ["restaurant-menu-list", "restaurant-menu-tabs"]
+    },
+    "items": {
+      "saas-hero": { "material": { "media": "none", "textSpace": "long", "density": "airy", "mobile": "stack" } },
+      "pricing-section": { "material": { "media": "none", "mobile": "single-column" } },
+      "faq-accordion": { "material": { "media": "none", "textSpace": "long", "mobile": "single-column" } },
+      "restaurant-menu-list": { "material": { "media": "none", "density": "compact", "mobile": "single-column" } }
     }
   },
   {
-    "namespace": "@magicui",
-    "url": "https://magicui.design/r/{name}",
-    "description": "Animated UI effects",
-    "maxPerGeneration": 1,
+    "namespace": "@klarhimmel",
+    "label": "Klarhimmel",
+    "description": "Small-business sections on one design system: booking, galleries, team, contact, price lists, FAQ (React 19, Tailwind 4). Preview only until the licence is read.",
+    "license": {
+      "id": "unknown",
+      "status": "unverified",
+      "note": "Registry description says free; no LICENSE read. shadcn registries.json 2026-12-03: healthy, 467 items."
+    },
+    "availability": "preview-only",
+    "url": "https://ui.klarhimmel.com/r/{name}.json",
+    "index": { "url": "https://ui.klarhimmel.com/r/registry.json", "format": "shadcn-registry" },
+    "source": "http",
+    "install": "reference",
+    "surfaces": ["propose", "resolver", "insert"],
+    "previewImages": false,
+    "maxPerGeneration": 2,
     "sectionMappings": {
-      "animation": ["marquee", "bento-grid", "shimmer-button", "number-ticker", "animated-list"],
-      "background": ["particles", "dot-pattern", "grid-pattern", "retro-grid"],
-      "premium": ["magic-card", "neon-gradient-card", "meteors", "globe"]
+      "booking": ["contact-booking"],
+      "contact": ["contact-booking"],
+      "gallery": ["gallery-grid", "gallery-masonry", "gallery-mosaic", "gallery-strip", "gallery-thumbs"],
+      "content": ["case-study-before-after"]
+    },
+    "items": {
+      "contact-booking": { "description": "Contact section with a booking request, for appointments (boka tid, tidsbokning)." },
+      "gallery-grid": { "description": "Image gallery in an even grid.", "material": { "media": "image" } },
+      "gallery-masonry": { "description": "Image gallery in a masonry layout with mixed heights.", "material": { "media": "image" } },
+      "gallery-mosaic": { "description": "Image gallery as a mosaic of large and small tiles.", "material": { "media": "image" } },
+      "gallery-strip": { "description": "Image gallery as a horizontal strip.", "material": { "media": "image", "mobile": "horizontal-scroll" } },
+      "gallery-thumbs": { "description": "Image gallery with a main image and thumbnails.", "material": { "media": "image" } },
+      "case-study-before-after": { "description": "Case study with a before and after comparison (före och efter).", "material": { "media": "image" } }
+    }
+  },
+  {
+    "namespace": "@weinc",
+    "label": "WeInc",
+    "description": "Sections and page blocks for landing pages and small business sites, including bakery and café menus, booking steps and captioned galleries. Preview only until the licence file and a dry-run are checked.",
+    "license": {
+      "id": "MIT",
+      "status": "claimed",
+      "note": "MIT per the registry's own description; LICENSE file not read. shadcn registries.json 2026-12-03: healthy, 746 items."
+    },
+    "availability": "preview-only",
+    "url": "https://we.inc/r/{name}.json",
+    "index": { "url": "https://we.inc/r/registry.json", "format": "shadcn-registry" },
+    "source": "http",
+    "install": "reference",
+    "surfaces": ["propose", "resolver", "insert"],
+    "previewImages": false,
+    "maxPerGeneration": 2,
+    "sectionMappings": {
+      "menu": ["chalkboard-cafe-menu-where-a-felt-eraser-wipes-the-prices-and-chalk-writes-new-ones"]
+    },
+    "items": {
+      "chalkboard-cafe-menu-where-a-felt-eraser-wipes-the-prices-and-chalk-writes-new-ones": {
+        "description": "Café menu styled as a chalkboard. Suits a bakery or café (bageri, kafé, fika, konditori).",
+        "material": { "media": "none", "density": "compact", "mobile": "single-column" }
+      }
     }
   }
 ]

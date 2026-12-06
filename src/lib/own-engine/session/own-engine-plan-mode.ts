@@ -55,6 +55,7 @@ export function resolvePlanModePlannerSettings(
 ): {
   modelId: string;
   thinking: boolean;
+  showReasoningSummary: boolean;
   reasoningEffort: ReasoningEffort;
   reasoningMode?: ReasoningMode;
 } {
@@ -62,7 +63,8 @@ export function resolvePlanModePlannerSettings(
   const thinkingConfig = resolvePhaseThinking(resolvedModelTier, "planner");
   return {
     modelId,
-    thinking: requestedThinking && thinkingConfig.thinking,
+    thinking: thinkingConfig.thinking,
+    showReasoningSummary: requestedThinking && thinkingConfig.thinking,
     reasoningEffort: thinkingConfig.reasoningEffort,
     reasoningMode: thinkingConfig.reasoningMode,
   };
@@ -93,6 +95,7 @@ export function createPlanModePipelineStream(params: {
   planSystemPrompt: string;
   planModel: string;
   plannerThinking: boolean;
+  showReasoningSummary: boolean;
   plannerReasoningEffort: ReasoningEffort;
   plannerReasoningMode?: ReasoningMode;
   abortSignal: AbortSignal;
@@ -104,6 +107,7 @@ export function createPlanModePipelineStream(params: {
     systemPrompt: params.planSystemPrompt,
     model: params.planModel,
     thinking: params.plannerThinking,
+    showReasoningSummary: params.showReasoningSummary,
     reasoningEffort: params.plannerReasoningEffort,
     reasoningMode: params.plannerReasoningMode,
     abortSignal: params.abortSignal,

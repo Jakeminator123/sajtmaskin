@@ -44,10 +44,11 @@ import { resolveSameSignalGateChecks } from "@/lib/gen/verify/quality-gate-check
 import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { parseCodeProject } from "@/lib/gen/parser";
 import type { CodeFile } from "@/lib/gen/parser";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { readRecurringPatternsForChat } from "@/lib/logging/recurring-patterns-reader";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { emit as emitBusEvent } from "@/lib/logging/event-bus";
-import { resolveChatModelTier } from "@/lib/models/catalog";
+import { DEFAULT_MODEL_ID, resolveChatModelTier } from "@/lib/models/catalog";
 import { resolvePhaseModel, resolvePhaseThinking } from "@/lib/models/phase-routing";
 import {
   LLM_FIXER_RETRY_TIMEOUT_MS,
@@ -418,8 +419,8 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     // F3) AND the post-repair gate lane (#291 Codex P1): an F3 repair is always
     // re-gated on the full integrations lane so a preserved/re-added backend SDK
     // import cannot be promoted after tsc-only.
-    const previewPolicy =
-      scopedVersion.version.lifecycle_stage === "integrations" ? "fidelity3" : "fidelity2";
+    const stage =
+      scopedVersion.version.lifecycle_stage === "integrations" ? "integrations" : "design";
 
     async function promoteIfPostRepairGatePasses(params: {
       projectContent: string;
@@ -534,7 +535,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         checks: resolveSameSignalGateChecks({
           originFailedChecks: gateFailures.map((failure) => failure.check),
           buildOriginated: reverifyForceBuildCheck,
-          previewPolicy,
+          stage,
         }),
         verifyDeadlineEpochMs,
       });
@@ -663,18 +664,19 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     ];
     let llmPasses = 0;
     const originatingChat = await getChat(chatId).catch(() => null);
-    const originatingTier = resolveChatModelTier(originatingChat);
-    const fixerModel = originatingTier
-      ? resolvePhaseModel(originatingTier, "fixer").modelId
-      : undefined;
-    const fixerThinking = originatingTier ? resolvePhaseThinking(originatingTier, "fixer") : null;
+    const fixerTier = resolveChatModelTier(originatingChat) ?? DEFAULT_MODEL_ID;
+    const fixerModel = resolvePhaseModel(fixerTier, "fixer").modelId;
+    const fixerThinking = resolvePhaseThinking(fixerTier, "fixer");
 
     const loopResult = await runRepairLoop<{ newVersionId: string | null }>({
       initialContent,
       chatId,
       // F2/F3 gate for the deterministic import-repair pre-pass: tier-3 backend
       // SDK imports (stripe/Clerk-server) are only (re)introduced in F3.
-      previewPolicy,
+      stage,
+      // A repair of a Design follow-up keeps the integrations the saved
+      // version already imports (same exemption as finalize).
+      builtSdkModules: collectBuiltTier3SdkModules(codeFiles),
       verbatimRepo,
       failedOutputs: normalizedFailures,
       contextLines: gateErrorLines,
@@ -683,9 +685,9 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       llmRetryTimeoutMs: LLM_FIXER_RETRY_TIMEOUT_MS,
       repairDeadlineEpochMs,
       fixerModel,
-      fixerThinking: fixerThinking?.thinking,
-      fixerReasoningEffort: fixerThinking?.reasoningEffort,
-      fixerReasoningMode: fixerThinking?.reasoningMode,
+      fixerThinking: fixerThinking.thinking,
+      fixerReasoningEffort: fixerThinking.reasoningEffort,
+      fixerReasoningMode: fixerThinking.reasoningMode,
       recurringPatterns: readRecurringPatternsForChat(chatId),
       // Fas 3 (RepairGate): the manual route is a separate HTTP invocation, so
       // it gets a fresh per-run ledger (no in-memory finalize ledger to reuse)

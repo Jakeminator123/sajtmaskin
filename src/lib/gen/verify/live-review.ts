@@ -13,13 +13,14 @@ import {
   getWorkloadDefaultModelFromManifest,
   getWorkloadFallbackModelsFromManifest,
 } from "@/lib/ai-models/load-manifest";
-import { aliasRetiredModelId } from "@/lib/models/catalog";
+import { resolveOwnEngineModelId } from "@/lib/models/catalog";
 import { recordLlmUsage } from "@/lib/observability/llm-usage";
 import { uploadBlob } from "@/lib/vercel/blob-service";
 import { extractBriefSummaryFromSnapshot } from "@/lib/gen/orchestration-snapshot";
-import { isAutoRepairPromptMessage, isF3KickPromptMessage } from "@/lib/builder/types";
 import { isLiveReviewEnabled } from "@/lib/openclaw/live-review-access";
+import type { DesignPlan } from "@/lib/builder/design-plan";
 import {
+  PILOT_EVIDENCE_REVISION,
   ReviewDecisionSchema,
   tryParseReviewDecision,
   type LiveReviewResult,
@@ -29,28 +30,28 @@ import {
   type ReviewFinding,
   type LiveReviewSkipReason,
   type UserRequestPinSource,
+  type PilotReviewInput,
+  type PilotReviewAssessment,
+  type LiveReviewBaseline,
+  type PilotTypography,
 } from "./live-review-types";
+import { assessProtectedTypography } from "./live-review-pilot";
 
 export const LIVE_REVIEW_WORKLOAD_ID = "live_review";
+
+export { pickUserRequest, resolveUserRequestForVersion } from "./version-customer-order";
 
 export { isLiveReviewEnabled } from "@/lib/openclaw/live-review-access";
 
 export {
-  ReviewVerdictSchema,
-  ReviewIssueSchema,
-  ReviewDecisionSchema,
   parseReviewDecision,
   SAFE_FALLBACK_DECISION,
 } from "./live-review-types";
 export type {
-  ReviewVerdict,
-  ReviewIssue,
-  ReviewDecision,
   LiveReviewScreenshotSet,
   ProductDomSummary,
   ReviewFinding,
   ReviewBundle,
-  LiveReviewSkipReason,
   LiveReviewResult,
   UserRequestPinSource,
 } from "./live-review-types";
@@ -66,6 +67,8 @@ const SENSOR_CODES = new Set([
   "broken_anchor",
   "broken_image",
   "cta_no_handler",
+  "customer_order_mismatch",
+  "customer_order_unverified",
   "mobile_menu_failed",
   "fake_form",
   "runtime_crash",
@@ -81,7 +84,6 @@ export const LIVE_REVIEW_ATTEMPT_TIMEOUT_MS = 45_000;
 export const LIVE_REVIEW_TOTAL_TIMEOUT_MS = 90_000;
 /** Total output ceiling for the vision model, including reasoning tokens. Not measured usage. */
 const MAX_OUTPUT_TOKENS = 8192;
-const MAX_USER_REQUEST_CHARS = 4000;
 const MAX_BRIEF_CHARS = 1200;
 
 const SYSTEM_PROMPT = [
@@ -91,6 +93,11 @@ const SYSTEM_PROMPT = [
   "Never judge against what you personally think looks stylish. That is an art-director opinion and is forbidden.",
   "On a follow-up (parentVersionId is set) answer: was the request carried out, did something disappear, is there visual regression?",
   "On an init, answer: does the live page keep the user's explicit promises (light/dark, colors, requested sections) and is the page broken (stacked sections, invisible text, empty hero)?",
+  "A still screenshot shows the captured frame and its labels. For animation, 3D, navigation or forms, use the corresponding interaction result to judge behavior.",
+  "When interaction evidence is missing, mark the behavior unverified. A visible fallback frame alone does not justify a targeted repair.",
+  "When a version design plan is provided, evaluate design separately from function. Match the accepted composition, route and intended change area. For design, return status passed, mismatch or unverified and concrete observations tied to each observed viewport.",
+  "Mark each design observation's basis as plan for a directly visible plan requirement, or preservation for comparison with the baseline.",
+  "Outside the requested area, use the labeled baseline views to check the protected design. If those views are absent or visually ambiguous, report unverified for preservation. Cite the element, section and visible difference for a mismatch.",
   "Do not treat Next.js overlay raw text as a user prompt.",
   "verdict: pass = keeps the promise and is not broken; micro_fix = tiny local fix; targeted_repair = specific known defect; advisory = suggestion only.",
   "In this stage every non-pass verdict is a clickable suggestion — nothing is applied automatically.",
@@ -145,6 +152,10 @@ export function screenshotViewportCoverage(
   return { hasDesktop, hasMobile, complete: hasDesktop && hasMobile };
 }
 
+export function hasCompletePilotPair(screenshots?: LiveReviewScreenshotSet | null) {
+  return screenshotViewportCoverage(screenshots).complete && screenshots?.desktopUrl !== screenshots?.mobileUrl;
+}
+
 export function describeScreenshotCoverage(
   screenshots: LiveReviewScreenshotSet | null | undefined,
 ): "desktop+mobile" | "desktop_only" | "mobile_only" | "none" {
@@ -168,6 +179,7 @@ export function shouldRunLiveReview(params: {
   skipped: boolean;
   findings: readonly ReviewFinding[];
   isFollowUp: boolean;
+  pilot?: boolean;
 }): { run: boolean; reason?: LiveReviewSkipReason } {
   if (!(params.enabled ?? isLiveReviewEnabled())) {
     return { run: false, reason: "flag_off" };
@@ -180,7 +192,7 @@ export function shouldRunLiveReview(params: {
   if (hasUnreadablePreview(params.findings)) {
     return { run: false, reason: "preview_unreadable" };
   }
-  if (params.isFollowUp && !sensorsAlarmed(params.findings)) {
+  if (params.isFollowUp && !params.pilot && !sensorsAlarmed(params.findings)) {
     return { run: false, reason: "followup_no_sensor" };
   }
   return { run: true };
@@ -199,9 +211,12 @@ export function liveReviewJpegFilename(params: {
   viewport: "desktop" | "mobile";
   versionId: string;
   filesRevision?: string | null;
+  captureId: string;
 }): string {
+  const version = sanitizePathSegment(params.versionId, "version");
   const revision = sanitizePathSegment(params.filesRevision || params.versionId, "revision");
-  return `live-review-${params.viewport}-${revision}.jpg`;
+  const capture = sanitizePathSegment(params.captureId, "capture");
+  return `live-review-${params.viewport}-${version}-${revision}-${capture}.jpg`;
 }
 
 export async function persistLiveReviewJpeg(params: {
@@ -211,6 +226,7 @@ export async function persistLiveReviewJpeg(params: {
   viewport: "desktop" | "mobile";
   userId?: string;
   filesRevision?: string | null;
+  captureId: string;
 }): Promise<string | null> {
   try {
     const uploaded = await uploadBlob({
@@ -220,6 +236,7 @@ export async function persistLiveReviewJpeg(params: {
       contentType: "image/jpeg",
       projectId: sanitizePathSegment(params.chatId, "chat"),
       category: "media",
+      allowOverwrite: true,
     });
     return uploaded?.url ?? null;
   } catch (error) {
@@ -260,119 +277,6 @@ export function summarizeBrief(snapshot: Record<string, unknown> | null | undefi
     parts.push(`variant: ${snapshot.variantId.trim()}`);
   }
   return parts.join(" — ").slice(0, MAX_BRIEF_CHARS);
-}
-
-export type LiveReviewUserMessage = {
-  id?: string;
-  role: string;
-  content: string;
-  created_at?: string | Date | null;
-  createdAt?: string | Date | null;
-  ui_parts?: unknown;
-  uiParts?: unknown;
-};
-
-export type ResolvedUserRequest = {
-  text: string;
-  source: UserRequestPinSource;
-  reason?: string;
-};
-
-function parseTimestampMs(value: string | Date | null | undefined): number | null {
-  if (value == null) return null;
-  const ms = value instanceof Date ? value.getTime() : Date.parse(value);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-function extractRealUserRequest(message: LiveReviewUserMessage | undefined): string | null {
-  if (!message || message.role !== "user") return null;
-  const uiParts = (Array.isArray(message.uiParts)
-    ? message.uiParts
-    : Array.isArray(message.ui_parts)
-      ? message.ui_parts
-      : []) as Array<Record<string, unknown>>;
-  const shaped = { role: "user" as const, content: message.content, uiParts };
-  if (isAutoRepairPromptMessage(shaped) || isF3KickPromptMessage(shaped)) return null;
-  const text = message.content.trim();
-  if (!text) return null;
-  return text.slice(0, MAX_USER_REQUEST_CHARS);
-}
-
-function findUserRequestPinnedToMessage(
-  messages: readonly LiveReviewUserMessage[],
-  messageId: string,
-): string | null {
-  const index = messages.findIndex((message) => message.id === messageId);
-  if (index < 0) return null;
-  const atPin = extractRealUserRequest(messages[index]);
-  if (atPin) return atPin;
-  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
-    const text = extractRealUserRequest(messages[cursor]);
-    if (text) return text;
-  }
-  return null;
-}
-
-function findUserRequestAtOrBefore(
-  messages: readonly LiveReviewUserMessage[],
-  versionCreatedAt: string | Date | null | undefined,
-): string | null {
-  const versionMs = parseTimestampMs(versionCreatedAt);
-  if (versionMs == null) return null;
-  let pinned: string | null = null;
-  for (const message of messages) {
-    const text = extractRealUserRequest(message);
-    if (!text) continue;
-    const messageMs = parseTimestampMs(message.created_at ?? message.createdAt);
-    if (messageMs == null || messageMs > versionMs) continue;
-    pinned = text;
-  }
-  return pinned;
-}
-
-/** Latest real user prompt in the list. Unpinned — do not use for a versioned review. */
-export function pickUserRequest(messages: readonly LiveReviewUserMessage[]): string {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const text = extractRealUserRequest(messages[index]);
-    if (text) return text;
-  }
-  return "";
-}
-
-/**
- * Pin `userRequest` to the user turn that produced `versionId`.
- * Prefer `version.message_id` (assistant row, or the user row itself), then
- * the last real user prompt at or before `version.created_at`. Latest-user is
- * only a last resort and is logged so the guess is never silent.
- */
-export function resolveUserRequestForVersion(params: {
-  messages: readonly LiveReviewUserMessage[];
-  versionMessageId?: string | null;
-  versionCreatedAt?: string | Date | null;
-  versionId?: string | null;
-}): ResolvedUserRequest {
-  const messageId = params.versionMessageId?.trim() || "";
-  if (messageId) {
-    const pinned = findUserRequestPinnedToMessage(params.messages, messageId);
-    if (pinned) return { text: pinned, source: "version_message_id" };
-  }
-
-  const byTime = findUserRequestAtOrBefore(params.messages, params.versionCreatedAt);
-  if (byTime) return { text: byTime, source: "version_created_at" };
-
-  const fallback = pickUserRequest(params.messages);
-  if (!fallback) return { text: "", source: "empty", reason: "no_user_prompt" };
-
-  const reason = messageId
-    ? "version_message_id_unresolved"
-    : params.versionCreatedAt
-      ? "version_created_at_unresolved"
-      : "missing_version_pin";
-  console.warn("[live-review] userRequest fallback to latest user prompt", {
-    versionId: params.versionId ?? null,
-    reason,
-  });
-  return { text: fallback, source: "latest_user_fallback", reason };
 }
 
 function parseStoredCodeFiles(
@@ -445,6 +349,9 @@ export function assembleReviewBundle(params: {
   userRequest: string;
   userRequestSource?: UserRequestPinSource;
   briefSummary: string;
+  designPlan?: DesignPlan | null;
+  pilot?: PilotReviewInput;
+  previousTypography?: PilotTypography;
   changedFiles: string[];
   screenshots: LiveReviewScreenshotSet;
   findings: readonly ReviewFinding[];
@@ -457,6 +364,9 @@ export function assembleReviewBundle(params: {
     userRequest: params.userRequest,
     userRequestSource: params.userRequestSource,
     briefSummary: params.briefSummary,
+    ...(params.designPlan ? { designPlan: params.designPlan } : {}),
+    ...(params.pilot ? { pilot: params.pilot } : {}),
+    ...(params.previousTypography ? { previousTypography: params.previousTypography } : {}),
     changedFiles: params.changedFiles,
     screenshots: params.screenshots,
     consoleErrors: split.consoleErrors,
@@ -471,7 +381,7 @@ function uniqueModelIds(ids: Array<string | null | undefined>): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const id of ids) {
-    const resolved = aliasRetiredModelId(id);
+    const resolved = resolveOwnEngineModelId(id);
     if (!resolved || seen.has(resolved)) continue;
     seen.add(resolved);
     out.push(resolved);
@@ -480,7 +390,7 @@ function uniqueModelIds(ids: Array<string | null | undefined>): string[] {
 }
 
 export function resolveLiveReviewModelIds(override?: string): string[] {
-  if (override?.trim()) return [aliasRetiredModelId(override)];
+  if (override?.trim()) return [resolveOwnEngineModelId(override)];
   let defaultModel = getWorkloadDefaultModelFromManifest(LIVE_REVIEW_WORKLOAD_ID);
   let fallbacks = [...getWorkloadFallbackModelsFromManifest(LIVE_REVIEW_WORKLOAD_ID)];
   let visionModels: string[] = [];
@@ -498,7 +408,7 @@ export function resolveLiveReviewModelIds(override?: string): string[] {
   }
   const ordered = uniqueModelIds([defaultModel, ...fallbacks]);
   if (visionModels.length === 0) return ordered;
-  const allowed = new Set(visionModels.map(aliasRetiredModelId));
+  const allowed = new Set(visionModels.map(resolveOwnEngineModelId));
   const visionOnly = ordered.filter((id) => allowed.has(id));
   return visionOnly.length > 0 ? visionOnly : ordered;
 }
@@ -535,12 +445,12 @@ export function pickPreviousVersionInChat<
 export async function loadPreviousChatVersion(
   chatId: string,
   current: { id: string; version_number?: number | null; versionNumber?: number | null },
-): Promise<{ id: string; files_json: string | null } | null> {
+): Promise<LiveReviewBaseline | null> {
   try {
     const { getVersionsByChat } = await import("@/lib/db/chat-repository-pg");
     const previous = pickPreviousVersionInChat(await getVersionsByChat(chatId), current);
     if (!previous) return null;
-    return { id: previous.id, files_json: previous.files_json ?? null };
+    return { id: previous.id, filesJson: previous.files_json ?? null, filesRevision: previous.files_revision ?? null };
   } catch {
     return null;
   }
@@ -553,7 +463,13 @@ function bundleAsPrompt(bundle: ReviewBundle): string {
     `parentVersionId: ${bundle.parentVersionId ?? "(init)"}`,
     `userRequest:\n${bundle.userRequest || "(saknas)"}`,
     `userRequestSource: ${bundle.userRequestSource ?? "unspecified"}`,
-    `briefSummary:\n${bundle.briefSummary || "(saknas)"}`,
+    ...(bundle.designPlan ? [`versionDesignPlan:\n${JSON.stringify(bundle.designPlan)}`] :
+      [`briefSummary:\n${bundle.briefSummary || "(saknas)"}`]),
+    ...(bundle.pilot ? [
+      `pilotEvidence: both views show ${bundle.pilot.route}. The product postcheck recorded function status ${bundle.pilot.functionStatus}. Preserve that independent function status.`,
+      `typographyEvidence (CSS declarations and browser-rendered fonts): ${JSON.stringify(bundle.pilot.typography ?? {})}`,
+      `baselineComputedTypography: ${JSON.stringify(bundle.previousTypography ?? {})}`,
+    ] : []),
     `changedFiles: ${bundle.changedFiles.join(", ") || "(inga)"}`,
     `consoleErrors: ${bundle.consoleErrors.join(" | ") || "(inga)"}`,
     `nextOverlayErrors: ${bundle.nextOverlayErrors.join(" | ") || "(inga)"}`,
@@ -748,11 +664,109 @@ async function reviewWithModel(
   }
 }
 
+type ReserveReviewFallback = () => Promise<"cost_capped" | "preview_superseded" | null>;
+
+export function withPilotAssessment(
+  result: LiveReviewResult,
+  input: {
+    pilot: PilotReviewInput;
+    designPlan?: DesignPlan | null;
+    screenshots?: LiveReviewScreenshotSet | null;
+    comparePrevious?: boolean;
+    previousTypography?: PilotTypography;
+  },
+): LiveReviewResult {
+  const { hasDesktop, hasMobile } = screenshotViewportCoverage(input.screenshots);
+  const viewports: PilotReviewAssessment["viewports"] = [];
+  if (hasDesktop) viewports.push("desktop");
+  if (hasMobile) viewports.push("mobile");
+  const complete = hasCompletePilotPair(input.screenshots);
+  const hasBaseline = isAttachableScreenshotUrl(input.screenshots?.previousDesktopUrl) &&
+    isAttachableScreenshotUrl(input.screenshots?.previousMobileUrl) &&
+    input.screenshots?.previousDesktopUrl !== input.screenshots?.previousMobileUrl;
+  const protectedTypography = assessProtectedTypography({
+    designPlan: input.designPlan, pilot: input.pilot,
+    previous: hasBaseline ? input.previousTypography : undefined,
+  });
+  const fontChange = complete ? protectedTypography.change : undefined;
+  const proposed = fontChange ? { status: "mismatch" as const,
+    observations: [{ ...fontChange, basis: "preservation" as const }] } :
+    result.status === "completed" ? result.decision.design : undefined;
+  const cited = new Set(proposed?.observations.map((observation) => observation.viewport));
+  const preservationCited = new Set(proposed?.observations
+    .filter((observation) => observation.basis === "preservation").map((observation) => observation.viewport));
+  const comparePrevious = input.comparePrevious ?? input.pilot.comparePrevious;
+  let designStatus: PilotReviewAssessment["designStatus"] = "unverified";
+  if (complete && input.designPlan && proposed) {
+    if (proposed.status === "mismatch" &&
+      proposed.observations.some((observation) => observation.basis === "plan" || hasBaseline)) {
+      designStatus = "mismatch";
+    }
+    if (proposed.status === "passed" && cited.size === 2 && protectedTypography.verified &&
+      (!comparePrevious || (hasBaseline && preservationCited.size === 2))) {
+      designStatus = "passed";
+    }
+  }
+  const pilot: PilotReviewAssessment = {
+    evidenceRevision: PILOT_EVIDENCE_REVISION,
+    route: input.pilot.route,
+    functionStatus: input.pilot.functionStatus,
+    designRevision: input.designPlan?.revision ?? null,
+    designStatus,
+    viewports,
+  };
+  if (result.status !== "completed") return { ...result, pilot };
+  const decision = { ...result.decision };
+  if (proposed) decision.design = { ...proposed, status: designStatus };
+  if (decision.verdict === "pass" && (designStatus !== "passed" || pilot.functionStatus !== "passed")) {
+    decision.verdict = "advisory";
+    decision.reasoning = "";
+    decision.rationale = designStatus === "mismatch"
+      ? "Det finns en belagd designavvikelse i den valda vyn."
+      : !protectedTypography.verified
+        ? "De renderade typsnitten kunde inte jämföras för hela den skyddade ytan i båda vyerna."
+        : "Underlaget räcker bara för ett delbesked. Se funktion och design var för sig.";
+  }
+  return { ...result, decision, pilot, ...(input.pilot.typography ? { typography: input.pilot.typography } : {}) };
+}
+
+export function withFreshPilotFunction(
+  result: Extract<LiveReviewResult, { status: "completed" }>,
+  pilot: PilotReviewAssessment,
+  functionStatus: PilotReviewAssessment["functionStatus"],
+): LiveReviewResult {
+  if (pilot.functionStatus === functionStatus) return result;
+  const rationale = functionStatus === "mismatch" ? "Den aktuella funktionskontrollen hittade en avvikelse." :
+    functionStatus === "passed" ? "Den aktuella funktionskontrollen är godkänd." :
+      "Den aktuella funktionskontrollen saknar tillräckligt underlag.";
+  return {
+    ...result,
+    pilot: { ...pilot, functionStatus },
+    decision: { ...result.decision, verdict: "advisory", rationale, reasoning: "" },
+  };
+}
+
 export async function runLiveReview(
   bundle: ReviewBundle,
-  opts: { timeoutMs?: number; totalTimeoutMs?: number; modelId?: string;
-    deadlineAt?: number; isTargetCurrent?: () => Promise<boolean> } = {},
+  opts: {
+    timeoutMs?: number;
+    totalTimeoutMs?: number;
+    modelId?: string;
+    deadlineAt?: number;
+    isTargetCurrent?: () => Promise<boolean>;
+    reserveFallback?: ReserveReviewFallback;
+  } = {},
 ): Promise<LiveReviewResult> {
+  if (bundle.pilot) {
+    if (!hasCompletePilotPair(bundle.screenshots)) {
+      return withPilotAssessment({ status: "skipped", reason: "pilot_incomplete_views" },
+        { pilot: bundle.pilot, designPlan: bundle.designPlan, screenshots: bundle.screenshots });
+    }
+    if (!bundle.designPlan) {
+      return withPilotAssessment({ status: "skipped", reason: "pilot_missing_design_plan" },
+        { pilot: bundle.pilot, screenshots: bundle.screenshots });
+    }
+  }
   const modelIds = resolveLiveReviewModelIds(opts.modelId);
   if (modelIds.length === 0) {
     return { status: "skipped", reason: "model_unavailable", detail: "manifest saknar live_review-modell" };
@@ -768,16 +782,24 @@ export async function runLiveReview(
     detail: "manifest saknar live_review-modell",
   };
 
-  for (const modelId of modelIds) {
+  for (const [index, modelId] of modelIds.entries()) {
     if (opts.isTargetCurrent && !(await opts.isTargetCurrent().catch(() => false))) {
       return { status: "skipped", reason: "preview_superseded" };
+    }
+    if (index > 0 && opts.reserveFallback) {
+      const reason = await opts.reserveFallback();
+      if (reason) return { status: "skipped", reason };
     }
     const remaining = deadlineAt - Date.now();
     if (!Number.isFinite(remaining) || remaining <= 0) {
       return { status: "skipped", reason: "review_error", detail: "total review timeout" };
     }
     last = await reviewWithModel(bundle, modelId, Math.min(perAttemptMs, remaining));
-    if (last.status === "completed") return last;
+    if (last.status === "completed") return bundle.pilot
+      ? withPilotAssessment(last, { pilot: bundle.pilot, designPlan: bundle.designPlan,
+        screenshots: bundle.screenshots, comparePrevious: bundle.pilot.comparePrevious,
+        previousTypography: bundle.previousTypography })
+      : last;
     if (
       last.status === "skipped" &&
       (last.reason === "invalid_model_output" || last.reason === "no_screenshots")
@@ -786,33 +808,6 @@ export async function runLiveReview(
     }
   }
   return last;
-}
-
-export async function loadPreviousLiveReviewScreenshots(
-  parentVersionId: string | null,
-): Promise<Pick<LiveReviewScreenshotSet, "previousDesktopUrl" | "previousMobileUrl">> {
-  if (!parentVersionId) return {};
-  try {
-    const { getLatestEngineVersionErrorLogForCategory } = await import(
-      "@/lib/db/services/version-errors"
-    );
-    const row = await getLatestEngineVersionErrorLogForCategory(
-      parentVersionId,
-      "product_postcheck.live_review",
-    );
-    const meta = row?.meta && typeof row.meta === "object" ? (row.meta as Record<string, unknown>) : null;
-    const screenshots =
-      meta?.screenshots && typeof meta.screenshots === "object"
-        ? (meta.screenshots as Record<string, unknown>)
-        : meta;
-    const previousDesktopUrl =
-      typeof screenshots?.desktopUrl === "string" ? screenshots.desktopUrl : null;
-    const previousMobileUrl =
-      typeof screenshots?.mobileUrl === "string" ? screenshots.mobileUrl : null;
-    return { previousDesktopUrl, previousMobileUrl };
-  } catch {
-    return {};
-  }
 }
 
 export async function maybeAttachLiveReview(params: {
@@ -824,15 +819,19 @@ export async function maybeAttachLiveReview(params: {
   chatId?: string;
   versionNumber?: number | null;
   previousVersionId?: string | null;
+  baseline?: LiveReviewBaseline | null;
   filesJson: string | null | undefined;
   parentFilesJson?: string | null;
   userRequest: string;
   userRequestSource?: UserRequestPinSource;
   briefSummary: string;
+  designPlan?: DesignPlan | null;
+  pilot?: PilotReviewInput;
   enabled?: boolean;
   filesRevision?: string | null;
   deadlineAt?: number;
   isTargetCurrent?: () => Promise<boolean>;
+  reserveFallback?: ReserveReviewFallback;
 }): Promise<LiveReviewResult> {
   const isFollowUp =
     isChatFollowUpVersion(params.versionNumber) || Boolean(params.previousVersionId);
@@ -841,12 +840,13 @@ export async function maybeAttachLiveReview(params: {
     skipped: params.skipped,
     findings: params.findings,
     isFollowUp,
+    pilot: Boolean(params.pilot),
   });
   if (!gate.run) {
     return { status: "skipped", reason: gate.reason ?? "flag_off" };
   }
   const coverage = screenshotViewportCoverage(params.screenshots);
-  if (!coverage.hasDesktop && !coverage.hasMobile) {
+  if (!params.pilot && !coverage.hasDesktop && !coverage.hasMobile) {
     return { status: "skipped", reason: "no_screenshots" };
   }
   if (!coverage.hasDesktop) {
@@ -856,35 +856,27 @@ export async function maybeAttachLiveReview(params: {
     });
   }
 
-  let previousVersionId = params.previousVersionId ?? null;
-  let parentFilesJson = params.parentFilesJson ?? null;
-  if (isFollowUp && params.chatId && (!previousVersionId || parentFilesJson == null)) {
-    const loaded = await loadPreviousChatVersion(params.chatId, {
+  const baseline = params.baseline ?? (isFollowUp && !params.pilot && params.chatId && !params.previousVersionId
+    ? await loadPreviousChatVersion(params.chatId, {
       id: params.versionId,
       version_number: params.versionNumber ?? null,
-    });
-    previousVersionId = previousVersionId ?? loaded?.id ?? null;
-    parentFilesJson = parentFilesJson ?? loaded?.files_json ?? null;
-  }
-
-  const previousFromRuns =
-    params.chatId && params.versionId
-      ? await import("@/lib/db/services/live-review-runs")
-          .then((mod) =>
-            mod.getPreviousLiveReviewScreenshots({
-              chatId: params.chatId as string,
-              versionId: params.versionId,
-              filesRevision: params.filesRevision ?? "",
-            }),
-          )
-          .catch(() => null)
-      : null;
-  const previousFromLogs = await loadPreviousLiveReviewScreenshots(previousVersionId);
+    })
+    : null);
+  const previousVersionId = baseline?.id ?? params.previousVersionId ?? null;
+  const parentFilesJson = baseline?.filesJson ?? params.parentFilesJson ?? null;
+  const priorRun = params.chatId && baseline?.filesRevision
+    ? await import("@/lib/db/services/live-review-runs")
+      .then((mod) => mod.getLiveReviewRunForVersion(baseline.id, {
+        chatId: params.chatId!, filesRevision: baseline.filesRevision!,
+      })).catch(() => null)
+    : null;
+  const priorPilot = priorRun?.result?.pilot;
+  const hasPilotBaseline = priorPilot?.evidenceRevision === PILOT_EVIDENCE_REVISION &&
+    priorPilot.route === params.pilot?.route;
+  const priorWasCompleted = priorRun?.status === "completed" && (!params.pilot || hasPilotBaseline);
   const previous = {
-    previousDesktopUrl:
-      previousFromRuns?.desktopUrl ?? previousFromLogs.previousDesktopUrl ?? null,
-    previousMobileUrl:
-      previousFromRuns?.mobileUrl ?? previousFromLogs.previousMobileUrl ?? null,
+    previousDesktopUrl: priorWasCompleted ? priorRun.desktopUrl : null,
+    previousMobileUrl: priorWasCompleted ? priorRun.mobileUrl : null,
   };
   const bundle = assembleReviewBundle({
     versionId: params.versionId,
@@ -892,6 +884,10 @@ export async function maybeAttachLiveReview(params: {
     userRequest: params.userRequest,
     userRequestSource: params.userRequestSource,
     briefSummary: params.briefSummary,
+    designPlan: params.designPlan,
+    pilot: params.pilot,
+    previousTypography: priorWasCompleted && priorRun.result?.status === "completed"
+      ? priorRun.result.typography : undefined,
     changedFiles: listChangedFiles(params.filesJson, parentFilesJson),
     screenshots: {
       desktopUrl: params.screenshots?.desktopUrl ?? null,
@@ -903,7 +899,11 @@ export async function maybeAttachLiveReview(params: {
   });
 
   try {
-    return await runLiveReview(bundle, { deadlineAt: params.deadlineAt, isTargetCurrent: params.isTargetCurrent });
+    return await runLiveReview(bundle, {
+      deadlineAt: params.deadlineAt,
+      isTargetCurrent: params.isTargetCurrent,
+      reserveFallback: params.reserveFallback,
+    });
   } catch (error) {
     return {
       status: "skipped",

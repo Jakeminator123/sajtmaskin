@@ -11,8 +11,6 @@
  * missing classification never blocks adding a new block.
  */
 
-export type DossierStagingKind = "placement" | "content" | "none";
-
 export type DossierStagingOption = {
   id: string;
   label: string;
@@ -112,8 +110,28 @@ const STAGING_BY_ID: Record<string, DossierStagingSpec> = {
   "mailchimp-newsletter": GENERIC_PLACEMENT,
   "stripe-checkout": GENERIC_PLACEMENT,
   "dashboard-charts": GENERIC_PLACEMENT,
+  "product-comparison": GENERIC_PLACEMENT,
   "embla-carousel": GENERIC_PLACEMENT,
   "gallery-lightbox": GENERIC_PLACEMENT,
+  // Ligger i sidhuvudet och rotlayouten; ingen egen sida att placera.
+  "theme-toggle": NONE,
+  // Primitiverna omsluter innehåll i befintliga sektioner; ingen egen sida.
+  "motion-reveal": NONE,
+  "data-table": GENERIC_PLACEMENT,
+  "markdown-content": GENERIC_PLACEMENT,
+  "before-after-slider": GENERIC_PLACEMENT,
+  "qr-code": GENERIC_PLACEMENT,
+  // Logotypen sitter redan i sidhuvudet eller hero; ingen egen placering.
+  "animated-logo-svg": NONE,
+  "animated-logo-lottie": NONE,
+  "animated-logo-rive": NONE,
+  // Rutan monteras i rotlayouten och länken i sidfoten.
+  "cookie-consent": NONE,
+  "content-comparison": GENERIC_PLACEMENT,
+  "playable-piano": GENERIC_PLACEMENT,
+  // Progress is tied to its article, so a separate page is not a suitable choice.
+  "reading-progress": NONE,
+  "native-video-embed": GENERIC_PLACEMENT,
   "interactive-game-loop": GENERIC_PLACEMENT,
   "local-site-search": GENERIC_PLACEMENT,
   "maplibre-map": GENERIC_PLACEMENT,
@@ -128,6 +146,10 @@ const STAGING_BY_ID: Record<string, DossierStagingSpec> = {
   // Beacon goes in the root layout and /statistik is a fixed page — nothing to place.
   "visitor-counter": NONE,
   "cmdk-command-palette": NONE,
+  // Status och knappar hör till befintligt fält eller befintliga rader.
+  "password-requirements": NONE,
+  "local-text-draft": NONE,
+  "record-csv-export": NONE,
 };
 
 /** Runtime ids that have an explicit staging row (not the unknown-id fallback). */

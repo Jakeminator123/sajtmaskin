@@ -76,6 +76,15 @@ export function resolveKostnadsfriGenerationProjection(input: {
   };
 }
 
+const quickCount = z.number().int().nonnegative();
+const quickBuilderStatsSchema = z.object({
+  activated: z.boolean(),
+  completedEdits: quickCount.max(3),
+  mailMessageId: z.string().regex(/^[a-f0-9]{32}$/).nullable(),
+}).refine((stats) => stats.activated || (stats.completedEdits === 0 && stats.mailMessageId === null));
+
+export type KostnadsfriQuickBuilderStats = z.infer<typeof quickBuilderStatsSchema>;
+
 const registerPageSchema = z.object({
   slug: z.string(),
   companyName: z.string(),
@@ -90,6 +99,15 @@ const registerPageSchema = z.object({
   visits: z.number().int().nonnegative().nullable(),
   verified: z.number().int().nonnegative().nullable(),
   started: z.number().int().nonnegative().nullable(),
+  quick: z.object({
+    views: quickCount,
+    accounts: quickCount,
+    downloads: quickCount,
+    requests: quickCount,
+    edits: quickCount,
+    errors: quickCount,
+  }).nullable().optional(),
+  quickBuilder: quickBuilderStatsSchema.nullable().optional(),
   generation: z.unknown().optional(),
 });
 
@@ -141,6 +159,13 @@ const registerResponseSchema = z
   .superRefine((response, ctx) => {
     response.pages.forEach((page, index) => {
       if (!response.analytics.available) {
+        if (page.quick != null) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["pages", index, "quick"],
+            message: "unavailable analytics requires null quick metrics",
+          });
+        }
         for (const field of ["visits", "verified", "started"] as const) {
           if (page[field] !== null) {
             ctx.addIssue({

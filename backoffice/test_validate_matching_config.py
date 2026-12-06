@@ -23,6 +23,7 @@ import copy
 import unittest
 
 from backoffice import REPO_ROOT
+from backoffice.pages.codegen_core import _domain_rule_rows, _domain_rules_from_rows
 from backoffice.shared import read_json, validate_json_against_schema
 
 STRICT_DIR = REPO_ROOT / "docs" / "schemas" / "strict"
@@ -41,6 +42,32 @@ class DomainRulesSchemaTests(unittest.TestCase):
         """The committed config/domain-rules.json must remain schema-valid."""
         data = read_json(DOMAIN_RULES_JSON)
         self.assertEqual(validate_json_against_schema(data, DOMAIN_RULES_SCHEMA), [])
+
+    def test_editor_round_trips_the_committed_rules(self) -> None:
+        rules = read_json(DOMAIN_RULES_JSON)
+        self.assertEqual(_domain_rules_from_rows(_domain_rule_rows(rules)), rules)
+
+    def test_shared_keyword_only_rule_is_valid(self) -> None:
+        data = [{
+            "domain": "restaurant",
+            "briefHint": "x",
+            "keywords_sv": [],
+            "keywords_en": [],
+            "keywords_shared": {"hospitality": ["café"]},
+        }]
+        self.assertEqual(validate_json_against_schema(data, DOMAIN_RULES_SCHEMA), [])
+
+    def test_empty_or_unknown_shared_groups_are_rejected(self) -> None:
+        data = [{
+            "domain": "restaurant",
+            "briefHint": "x",
+            "keywords_sv": [],
+            "keywords_en": ["foo"],
+        }]
+        for shared in ({}, {"hospitality": []}, {"misspelledGroup": ["foo"]}):
+            with self.subTest(shared=shared):
+                data[0]["keywords_shared"] = shared
+                self.assertTrue(validate_json_against_schema(data, DOMAIN_RULES_SCHEMA))
 
     def test_unknown_domain_is_rejected(self) -> None:
         """A domain outside DOMAIN_PROFILES must be caught before write."""

@@ -313,6 +313,7 @@ vi.mock("@/lib/templates/template-catalog", () => ({
 }));
 
 import { POST } from "./route";
+import { resolveEngineModelId } from "@/lib/models/selection";
 
 describe("POST /api/template", () => {
   const freshTimestamp = () => new Date(Date.now() - 60 * 60 * 1000).toISOString();
@@ -392,6 +393,9 @@ describe("POST /api/template", () => {
     ["null", "null"],
     ["array", "[]"],
     ["invalid quality", '{"templateId":"tmpl_1","quality":"ultra"}'],
+    ["unknown model tier", '{"templateId":"tmpl_1","modelTier":"unknown"}'],
+    ["object model tier", '{"templateId":"tmpl_1","modelTier":{}}'],
+    ["prototype model tier", '{"templateId":"tmpl_1","modelTier":"toString"}'],
     ["object project id", '{"templateId":"tmpl_1","projectId":{}}'],
   ])("rejects %s before template lookup side effects", async (_label, body) => {
     const response = await POST(
@@ -435,6 +439,28 @@ describe("POST /api/template", () => {
       ],
     });
   }
+
+  it.each(["ultra", "pro", "premium", "max", "anthropic", "codex"] as const)(
+    "sparar exakt %s för den importerade chattens nästa bygge",
+    async (modelTier) => {
+      mockImportableTemplate();
+      const response = await POST(new Request("https://example.com/api/template", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ templateId: "tmpl_1", quality: "premium", modelTier }),
+      }) as never);
+
+      expect(response.status).toBe(200);
+      expect(chatRepoCreateChat).toHaveBeenCalledWith(
+        "proj_new", resolveEngineModelId(modelTier), undefined, undefined,
+        { database: "project-cap-tx", modelTier },
+      );
+      expect(persistImportedRepoInitialization).toHaveBeenCalledWith(expect.objectContaining({
+        modelTier,
+        model: resolveEngineModelId(modelTier),
+      }));
+    },
+  );
 
   it("nekar mallen över projekttaket innan krediter och import (SM-133)", async () => {
     mockImportableTemplate();

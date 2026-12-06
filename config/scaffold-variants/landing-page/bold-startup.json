@@ -34,7 +34,7 @@
   ],
   "signaturePatterns": {
     "layouts": [
-      "Use an asymmetric hero with oversized left-aligned headline, stacked CTAs, and a tilted product screenshot card anchored to the right.",
+      "Use an asymmetric hero with oversized left-aligned headline, stacked CTAs, and an image from the user's subject matter anchored to the right.",
       "Place a tight logo strip above three horizontal proof stats, then a feature grid of dark cards with one accent-highlighted centerpiece.",
       "Build a comparison section as a two-column split: punchy value copy on the left, benchmark metrics or migration wins on the right.",
       "Use a three-tier pricing block with the middle plan raised, glowing subtly, and framed by compact launch-oriented trust notes below.",

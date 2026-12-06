@@ -9,7 +9,7 @@ Aktuell katalog: [`docs/generated/capabilities.generated.md`](../generated/capab
 |---|---|
 | Urval + prompt-injection | [`dossier-selection-flow.md`](dossier-selection-flow.md) |
 | Skriva ny dossier | [`dossier-author-template.md`](dossier-author-template.md) |
-| Axlar / design–integration / mock | [`dossier-system.md` § Tre oberoende axlar](../contracts/dossier-system.md#tre-oberoende-axlar-läs-denna-innan-du-drar-en-slutsats-om-en-dossier) |
+| Axlar / design–integration / utan nyckel | [`dossier-system.md` § Tre oberoende axlar](../contracts/dossier-system.md#tre-oberoende-axlar-läs-denna-innan-du-drar-en-slutsats-om-en-dossier) |
 
 ## Tre axlar (kort)
 
@@ -18,7 +18,7 @@ Ingen följer av någon annan. Vanligaste felslutet: "Kopplad ⇒ kräver integr
 | Axel | Fråga | Källa |
 |---|---|---|
 | Kopplad / Fristående | Deklarerad provider-/integrationskoppling? | mappen `hard/` vs `soft/` |
-| Demoläge (`mock`) | Designläge utan livekonfiguration? | `manifest.mock` |
+| Utan nyckel (`demoDescription`) | Vad gör blockets kod utan nycklar? | `manifest.demoDescription` (svensk fritext) |
 | Kräver integrationsbygge | Eget integrationssteg? | `dossierRequiresF3()` (intern kodterm F3) |
 
 Exempel: `vercel-analytics` är Kopplad, har `envVars: []`, men kräver inte ett
@@ -35,8 +35,8 @@ SAJTMASKIN_DOSSIER_PIPELINE=false  # av (explicit opt-out)
 ## Lägg till dossier (minimum)
 
 1. Mapp `data/dossiers/<hard|soft>/<id>/` + `manifest.json` + `instructions.md`.
-2. `hard` → icke-tom `providers`; `soft` → utelämna fältet. Hard: `mock ≠ none`
-   om capabilityn inte står i `MOCKLESS_CAPABILITY_EXCEPTIONS`.
+2. `hard` → icke-tom `providers`; `soft` → utelämna fältet. Hard med `envVars`:
+   en svensk `demoDescription` om beteendet utan nyckel.
 3. Sätt `$schema` till `../../../../docs/schemas/strict/dossier.schema.json` för
    editorstöd och samma maskinläsbara kontrakt som runtime/backoffice använder.
 4. `npm run dossiers:validate-all` (CI-blockerande).

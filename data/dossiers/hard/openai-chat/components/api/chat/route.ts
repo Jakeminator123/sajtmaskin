@@ -109,7 +109,7 @@ export async function POST(req: Request) {
     }
 
     const result = streamText({
-      model: openai.responses("gpt-6.1-sol"),
+      model: openai.responses("gpt-6.2-sol"),
       system:
         "You are a helpful assistant for this site's visitors. Answer concisely. If a question is outside your knowledge, say so.",
       messages: modelMessages,

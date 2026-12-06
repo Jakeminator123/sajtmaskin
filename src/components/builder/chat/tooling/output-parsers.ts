@@ -13,7 +13,7 @@ import type {
   LiveReviewScreenshotSet,
   LiveReviewSkipReason,
 } from "@/lib/gen/verify/live-review-types";
-import { parseReviewDecision } from "@/lib/gen/verify/live-review-types";
+import { parseReviewDecision, PilotReviewAssessmentSchema } from "@/lib/gen/verify/live-review-types";
 
 export function resolveToolLabels(tool: Partial<ToolUIPart> & { type?: string }) {
   const rawToolType = typeof tool.type === "string" ? `${tool.type}` : "";
@@ -444,11 +444,14 @@ export function getLiveReviewResult(output: unknown): LiveReviewChatResult | nul
       : fromPostcheck && typeof fromPostcheck === "object"
         ? (fromPostcheck as Record<string, unknown>)
         : obj;
+  const parsedPilot = PilotReviewAssessmentSchema.safeParse(nested.pilot);
+  const pilot = parsedPilot.success ? { pilot: parsedPilot.data } : {};
   if (nested.status === "skipped" && typeof nested.reason === "string") {
     return {
       status: "skipped",
       reason: nested.reason as LiveReviewSkipReason,
       detail: typeof nested.detail === "string" ? nested.detail : undefined,
+      ...pilot,
     };
   }
   if (nested.status === "completed" && nested.decision) {
@@ -458,6 +461,7 @@ export function getLiveReviewResult(output: unknown): LiveReviewChatResult | nul
       durationMs: typeof nested.durationMs === "number" ? nested.durationMs : 0,
       modelId: typeof nested.modelId === "string" ? nested.modelId : "",
       screenshots: screenshotsFromLiveReviewOutput(obj, nested),
+      ...pilot,
     };
   }
   return null;

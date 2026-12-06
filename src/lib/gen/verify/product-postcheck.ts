@@ -1,4 +1,6 @@
 import type { Browser, Page, Response as PlaywrightResponse } from "playwright-core";
+import type { InitHeroChoice } from "@/lib/builder/init-build-choices";
+import { combineHeroViewports, HERO_VIEWPORT_WIDTHS, evaluateHeroMedia, observeHomepageHero, type HeroMediaCheck } from "./hero-media-check";
 import { randomUUID } from "node:crypto";
 import { load } from "cheerio";
 import {
@@ -27,10 +29,26 @@ import {
   type ProductDomSummary,
 } from "@/lib/gen/verify/live-review";
 
+import {
+  assessCustomerRender, type CustomerRenderObservation, type CustomerRenderPlan, type CustomerRenderReceipt,
+} from "./customer-render-evidence";
+import type { CustomerMotionLibraryEvidence } from "./customer-motion-library";
+import {
+  collectCustomerRenderObservation, customerRouteUrl, customerSiteRoute, probeCustomerControl, provesCustomerControl,
+} from "./customer-render-browser";
+import { collectPilotTypography, waitForPilotView } from "./live-review-pilot";
+import type { PilotTypography } from "./live-review-types";
+
+import { probeCustomerMotion } from "./customer-render-motion";
+
 export type ProductPostcheckWarningCode =
   | "broken_anchor"
   | "broken_image"
+  | "hero_media_mismatch"
   | "cta_no_handler"
+  | "customer_order_mismatch"
+  | "customer_order_unverified"
+  | "market_data_unverified"
   | "mobile_menu_failed"
   | "fake_form"
   | "runtime_crash"
@@ -51,9 +69,7 @@ export type ProductPostcheckWarningCode =
 
 // Re-export so existing verify/postcheck callers keep a stable import path.
 export {
-  classifyPreviewPageProbe,
   isPreviewHostBootPage,
-  type PreviewHostBootPageProbe,
 } from "@/lib/capture/preview-boot-page";
 
 export type ProductPostcheckSkipReason =
@@ -70,6 +86,7 @@ export type ProductPostcheckSkipReason =
    * ended. Retryable pending — must never carry an attestation.
    */
   | "preview_not_ready"
+  | "accepted_registry_section_unverified"
   | "capture_failed"
   /**
    * Chromium startade men dog innan navigeringen kom igång — `Target page,
@@ -191,6 +208,10 @@ export type ProductPostcheckResult = {
   domSummary?: ProductDomSummary | null;
   /** Critic verdict. Absent when the flag is off or the review was not eligible. */
   liveReview?: LiveReviewResult | null;
+  customerRender?: CustomerRenderReceipt;
+  pilotFunctionStatus?: CustomerRenderReceipt["status"];
+  pilotTypography?: PilotTypography;
+  heroMediaCheck?: HeroMediaCheck;
   /** Exact preview lifecycle/revision this result attests, set by the route. */
   attestation?: ProductPostcheckAttestation | null;
   /** A server-confirmed durable write, not a client-supplied permission. */
@@ -278,6 +299,100 @@ type MobileMenuCheck =
   | { status: "not_applicable" }
   | { status: "passed" }
   | { status: "failed"; reason: string };
+
+// Runs entirely in the mobile page so both attempts keep the same button and
+// its original panel relationship, even when the accessible label changes.
+async function probeMobileMenuInBrowser({ timeoutMs, graceMs }: {
+  timeoutMs: number;
+  graceMs: number;
+}): Promise<MobileMenuCheck> {
+  const visible = (element: Element) => {
+    if (!element.isConnected || element.closest('[hidden], [inert], [aria-hidden="true"]') ||
+        !element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 &&
+      rect.left < window.innerWidth && rect.top < window.innerHeight;
+  };
+  const button = Array.from(document.querySelectorAll<HTMLElement>("button, header details > summary:first-of-type, nav details > summary:first-of-type")).find((candidate) =>
+    /menu|meny|hamburger|navigation|nav/i.test([
+      candidate.getAttribute("aria-label"), candidate.textContent, candidate.className,
+    ].join(" ")) && visible(candidate),
+  );
+  if (!button) return { status: "not_applicable" };
+
+  const observe = async (changed: () => boolean, waitForLoad: boolean) => {
+    const start = Date.now();
+    let loadedAt = waitForLoad ? undefined : start;
+    while (!changed()) {
+      const now = Date.now();
+      if (document.readyState === "complete") loadedAt ??= now;
+      const remaining = Math.min(start + timeoutMs, (loadedAt ?? Infinity) + graceMs) - now;
+      if (remaining <= 0) return false;
+      await new Promise((resolve) => window.setTimeout(resolve, Math.min(75, remaining)));
+    }
+    return true;
+  };
+  if (button.tagName === "SUMMARY" && button.parentElement instanceof HTMLDetailsElement) {
+    const disclosure = button.parentElement;
+    // A programmatic click also toggles a summary hidden behind an overlay.
+    // Verify that a touch on its visible centre can reach the actual control.
+    const rect = button.getBoundingClientRect();
+    const x = (Math.max(0, rect.left) + Math.min(window.innerWidth, rect.right)) / 2;
+    const y = (Math.max(0, rect.top) + Math.min(window.innerHeight, rect.bottom)) / 2;
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || !button.contains(hit)) return { status: "failed", reason: "native_menu_trigger_obscured" };
+    const showsLinks = () => Array.from(disclosure.querySelectorAll("a[href]"))
+      .some((link) => !button.contains(link) && visible(link));
+    const wasOpen = disclosure.open;
+    const hadVisibleLinks = showsLinks();
+    button.click();
+    const changed = () => button.isConnected && button.parentElement === disclosure &&
+      disclosure.open !== wasOpen && showsLinks() === disclosure.open;
+    return hadVisibleLinks === wasOpen && await observe(changed, false)
+      ? { status: "passed" }
+      : { status: "failed", reason: "native_menu_did_not_toggle_navigation" };
+  }
+
+  const controls = button.getAttribute("aria-controls")?.trim() ?? "";
+  const ids = controls ? controls.split(/\s+/) : [];
+  const region = button.closest("header, nav, [role=navigation]") ?? button.parentElement;
+  const visibleTargets = () => {
+    if (ids.length) {
+      return ids.filter((id) => {
+        const panel = document.getElementById(id);
+        return panel && visible(panel);
+      }).length;
+    }
+    // Without aria-controls, look for navigation that actually appeared in the
+    // same header/container. A mutation elsewhere in the document is irrelevant.
+    if (!region || region === document.body) return 0;
+    return Array.from(region.querySelectorAll('nav, [role=navigation], [role=menu], [role=menuitem], a[href]'))
+      .filter((item) => !item.contains(button) && !button.contains(item) && visible(item)).length;
+  };
+  const expanded = button.getAttribute("aria-expanded");
+  const before = visibleTargets();
+  // An open modal can make its original trigger inert while its portal remains visible.
+  const sameControl = () => button.isConnected && (button.getAttribute("aria-controls")?.trim() ?? "") === controls;
+  const changed = () => {
+    if (!sameControl()) return false;
+    const after = visibleTargets();
+    if (after === before) return false;
+    const opened = after > before;
+    if (ids.length && after !== (opened ? ids.length : 0)) return false;
+    if (expanded === null) return true;
+    return expanded === String(!opened) && button.getAttribute("aria-expanded") === String(opened);
+  };
+  button.click();
+  if (await observe(changed, true)) return { status: "passed" };
+  // A second click is safe only if the original control still looks closed
+  // and neither it nor its panel reacted during load/hydration.
+  const stillClosed = expanded === "false" || (expanded === null && before === 0);
+  if (stillClosed && sameControl() && visible(button) && button.getAttribute("aria-expanded") === expanded && visibleTargets() === before) {
+    button.click();
+    if (await observe(changed, false)) return { status: "passed" };
+  }
+  return { status: "failed", reason: "hamburger_button_did_not_change_dom_or_aria" };
+}
 
 export type ProductDomEvaluation = {
   warnings: ProductPostcheckWarning[];
@@ -1306,6 +1421,7 @@ export type CapturePostcheckJpegOptions = {
   viewport?: "desktop" | "mobile";
   versionId?: string;
   chatId?: string;
+  deadlineAt?: number;
 };
 
 /**
@@ -1328,12 +1444,14 @@ export async function capturePostcheckJpeg(
   const attempts = Math.max(1, opts.attempts ?? 1);
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const timeout = Math.min(SCREENSHOT_TIMEOUT_MS, (opts.deadlineAt ?? Infinity) - Date.now());
+    if (timeout <= 0) break;
     try {
       return await page.screenshot({
         type: "jpeg",
         quality: 70,
         fullPage: false,
-        timeout: SCREENSHOT_TIMEOUT_MS,
+        timeout,
         caret: "initial",
       });
     } catch (error) {
@@ -1369,6 +1487,7 @@ function buildDomSummary(
 async function persistCapturedScreenshots(params: {
   chatId: string;
   versionId: string;
+  captureId: string;
   userId?: string;
   filesRevision?: string | null;
   desktop: Buffer | null;
@@ -1381,6 +1500,7 @@ async function persistCapturedScreenshots(params: {
           buffer: params.desktop,
           chatId: params.chatId,
           versionId: params.versionId,
+          captureId: params.captureId,
           viewport: "desktop",
           userId: params.userId,
           filesRevision: params.filesRevision,
@@ -1391,6 +1511,7 @@ async function persistCapturedScreenshots(params: {
           buffer: params.mobile,
           chatId: params.chatId,
           versionId: params.versionId,
+          captureId: params.captureId,
           viewport: "mobile",
           userId: params.userId,
           filesRevision: params.filesRevision,
@@ -1412,6 +1533,7 @@ export function shouldPersistPostcheckScreenshots(params: {
   liveReviewAllowed: boolean;
   versionNumber?: number | null;
   warnings: readonly Pick<ProductPostcheckWarning, "code" | "message">[];
+  pilot?: boolean;
 }): boolean {
   if (!params.captureEnabled) return false;
   return shouldRunLiveReview({
@@ -1419,6 +1541,7 @@ export function shouldPersistPostcheckScreenshots(params: {
     skipped: false,
     findings: params.warnings,
     isFollowUp: isChatFollowUpVersion(params.versionNumber),
+    pilot: params.pilot,
   }).run;
 }
 
@@ -1435,6 +1558,11 @@ export async function runProductPostcheck(params: {
   lifecycleToken?: string | null;
   versionNumber?: number | null;
   liveReviewAllowed?: boolean;
+  liveReviewPilotRoute?: string;
+  heroChoice?: InitHeroChoice;
+  customerRenderPlan?: CustomerRenderPlan;
+  customerRenderBefore?: Pick<CustomerRenderReceipt, "routesWithOpeningHours"> & { filesRevision: string };
+  customerMotionLibrary?: CustomerMotionLibraryEvidence;
 }): Promise<ProductPostcheckResult> {
   const startedAt = Date.now();
   const previewUrl = params.previewUrl.trim();
@@ -1492,7 +1620,25 @@ export async function runProductPostcheck(params: {
   let desktopServerCtaBaseline: ServerCtaBaseline = { labels: [] };
   let mobileServerCtaBaseline: ServerCtaBaseline = { labels: [] };
   let settled: ProductPostcheckResult | undefined;
+  const choice = params.heroChoice;
+  const unavailableHero = choice && evaluateHeroMedia(choice, null, previewUrl, params.chatId);
+  let desktopHero = unavailableHero;
+  let mobileHero = unavailableHero;
+  const readHero = async (viewport: Page) => {
+    const remaining = timeoutMs - (Date.now() - startedAt);
+    if (!choice || remaining <= 0) return unavailableHero;
+    const observed = await viewport.evaluate(observeHomepageHero, {
+      video: choice.kind === "video", timeoutMs: remaining,
+    }).catch(() => null);
+    return evaluateHeroMedia(choice, observed, previewUrl, params.chatId);
+  };
+  const heroCheck = () => desktopHero && mobileHero ? combineHeroViewports(desktopHero, mobileHero) : undefined;
   const settle = (result: ProductPostcheckResult): ProductPostcheckResult => {
+    const check = result.heroMediaCheck ?? heroCheck();
+    if (check && result.skippedReason !== "preview_superseded") {
+      if (result.skipped && check.status === "verified") check.status = "unverified";
+      result.heroMediaCheck = check;
+    }
     settled = result;
     return result;
   };
@@ -1552,7 +1698,7 @@ export async function runProductPostcheck(params: {
     logCaptureLifecycle("launched");
     capturePhase = "desktop_check";
     page = await browser.newPage({
-      viewport: { width: 1280, height: 900 },
+      viewport: { width: HERO_VIEWPORT_WIDTHS.desktop, height: 900 },
       userAgent:
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
       // Service-worker-requests går förbi route-interception (PR #426).
@@ -1826,6 +1972,7 @@ export async function runProductPostcheck(params: {
     },
       { meaningfulHrefSource: isMeaningfulCtaHref.toString(), fragmentTargetSource: hasHtmlFragmentTarget.toString() },
     );
+    if (choice) desktopHero = await readHero(page);
     snapshot.hydrationCtaLabels = await page
       .evaluate(captureHydrationCtaLabelsInBrowser)
       .catch(() => []);
@@ -1842,7 +1989,8 @@ export async function runProductPostcheck(params: {
     let domSummary: ProductDomSummary | null = null;
     let desktopCaptureMs = 0;
     const captureEnabled = params.captureEnabled === true;
-    if (captureEnabled) {
+    const routineCapture = captureEnabled && !params.liveReviewPilotRoute;
+    if (routineCapture) {
       // Start page, before the crawl walks desktop off the homepage.
       const captureStartedAt = Date.now();
       capturePhase = "desktop_screenshot";
@@ -1878,8 +2026,30 @@ export async function runProductPostcheck(params: {
         ),
       )
       .catch(() => [] as string[]);
+    const renderPlan = params.customerRenderPlan;
+    const renderObservations: CustomerRenderObservation[] = [];
+    const readCustomerRoute = async (target: Page, expectedRoute: string, viewport: "desktop" | "mobile") => {
+      if (!renderPlan || Date.now() >= startedAt + timeoutMs) return;
+      const observation = await collectCustomerRenderObservation({
+        page: target, previewUrl, expectedRoute, viewport, plan: renderPlan,
+        hasErrorOverlay: detectNextErrorOverlayInBrowser,
+      });
+      if (observation) renderObservations.push(observation);
+    };
+    await readCustomerRoute(page, "/", "desktop");
+    const requiredRenderRoutes = new Set([
+      ...(renderPlan?.focusedIllustration?.route ? [renderPlan.focusedIllustration.route] : []),
+      ...(renderPlan?.checks.flatMap(({ routes }) => routes) ?? []),
+      ...(renderPlan?.motion ? [renderPlan.motion.route] : []),
+      ...(params.customerRenderBefore?.routesWithOpeningHours.map(({ route }) => route) ?? []),
+      ...(renderPlan?.knownRoutes ?? []),
+    ]);
+    requiredRenderRoutes.delete("/");
+    const explicitRouteUrls = Array.from(requiredRenderRoutes)
+      .map((route) => customerRouteUrl(previewUrl, route))
+      .filter((url): url is string => url !== null);
     const crawlRoutes = selectCrawlRoutes(
-      Array.isArray(hrefsRaw) ? hrefsRaw : [],
+      [...explicitRouteUrls, ...(Array.isArray(hrefsRaw) ? hrefsRaw : [])],
       previewUrl,
       MAX_CRAWL_ROUTES,
     );
@@ -1888,9 +2058,9 @@ export async function runProductPostcheck(params: {
       try {
         currentRoute = pathnameOf(routeUrl);
         desktopLeftStartUrl = true;
-        await page.goto(routeUrl, {
+        const response = await page.goto(routeUrl, {
           waitUntil: "domcontentloaded",
-          timeout: Math.min(timeoutMs, CRAWL_DEADLINE_MS),
+          timeout: Math.max(1, Math.min(startedAt + timeoutMs - Date.now(), CRAWL_DEADLINE_MS)),
         });
         await page
           .waitForLoadState("networkidle", { timeout: Math.min(8_000, timeoutMs) })
@@ -1911,6 +2081,8 @@ export async function runProductPostcheck(params: {
             message: "Next.js-felöverlägg visas på undersidan.",
           });
         }
+        const siteRoute = customerSiteRoute(previewUrl, routeUrl);
+        if (!crawlOverlay && response?.ok() && siteRoute) await readCustomerRoute(page, siteRoute, "desktop");
         routesChecked += 1;
       } catch {
         // One bad extra route must not fail the whole check — skip and continue.
@@ -1922,7 +2094,7 @@ export async function runProductPostcheck(params: {
 
     capturePhase = "mobile_check";
     mobilePage = await browser.newPage({
-      viewport: { width: 375, height: 667 },
+      viewport: { width: HERO_VIEWPORT_WIDTHS.mobile, height: 667 },
       serviceWorkers: "block",
     });
     await applyCaptureRequestGate(mobilePage);
@@ -1941,10 +2113,11 @@ export async function runProductPostcheck(params: {
     await mobilePage
       .waitForLoadState("networkidle", { timeout: Math.min(8_000, timeoutMs) })
       .catch(() => {});
+    if (choice) mobileHero = await readHero(mobilePage);
     const mobileHydrationCtaLabels = await mobilePage
       .evaluate(captureHydrationCtaLabelsInBrowser)
       .catch(() => []);
-    if (captureEnabled) {
+    if (routineCapture) {
       capturePhase = "mobile_screenshot";
       logCaptureLifecycle("before_screenshot");
       mobileJpeg = await capturePostcheckJpeg(mobilePage, {
@@ -1956,27 +2129,9 @@ export async function runProductPostcheck(params: {
       logCaptureLifecycle("after_screenshot", { captured: Boolean(mobileJpeg) });
       capturePhase = "mobile_check";
     }
-    const mobileMenu = await mobilePage.evaluate<MobileMenuCheck>(async () => {
-      const candidates = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).filter((button) => {
-        const label = [
-          button.getAttribute("aria-label"),
-          button.textContent,
-          button.className?.toString?.(),
-        ].join(" ");
-        return /menu|meny|hamburger|navigation|nav/i.test(label);
-      });
-      const button = candidates[0];
-      if (!button) return { status: "not_applicable" };
-      const beforeExpanded = button.getAttribute("aria-expanded");
-      const beforeText = document.body.innerText;
-      button.click();
-      await new Promise((resolve) => window.setTimeout(resolve, 150));
-      const afterExpanded = button.getAttribute("aria-expanded");
-      const afterText = document.body.innerText;
-      if (beforeExpanded !== afterExpanded || beforeText !== afterText) {
-        return { status: "passed" };
-      }
-      return { status: "failed", reason: "hamburger_button_did_not_change_dom_or_aria" };
+    const mobileMenu = await mobilePage.evaluate(probeMobileMenuInBrowser, {
+      timeoutMs: Math.max(1, Math.min(8_000, timeoutMs)),
+      graceMs: 1_000,
     });
 
     // Mobile Next.js error-overlay probe (after the menu interaction) — a render
@@ -1998,14 +2153,105 @@ export async function runProductPostcheck(params: {
       issues: browserRuntimeIssues,
       startRoute: pathnameOf(previewUrl),
     });
+    if (mobileResponse?.ok()) await readCustomerRoute(mobilePage, "/", "mobile");
+    // Match the desktop's bounded route set so a stale mobile subpage does
+    // not inherit the desktop page's evidence.
+    if (renderPlan?.checks.length || renderPlan?.focusedIllustration?.route) {
+      for (const routeUrl of crawlRoutes) {
+        const siteRoute = customerSiteRoute(previewUrl, routeUrl);
+        if (!siteRoute || Date.now() >= startedAt + timeoutMs - 1_000) break;
+        if (!renderPlan.checks.length && siteRoute !== renderPlan.focusedIllustration?.route) continue;
+        try {
+          currentRoute = pathnameOf(routeUrl);
+          const response = await mobilePage.goto(routeUrl, {
+            waitUntil: "domcontentloaded", timeout: Math.max(1, Math.min(7_500, startedAt + timeoutMs - Date.now())),
+          });
+          await mobilePage.waitForLoadState("networkidle", { timeout: 750 }).catch(() => undefined);
+          if (response?.ok()) await readCustomerRoute(mobilePage, siteRoute, "mobile");
+        } catch {
+          // A route that cannot be read remains unobserved.
+        }
+      }
+    }
+    const routeWithControls = renderPlan?.controlRouteUnverified || renderPlan?.controlOptionsUnverified ? undefined : renderPlan?.controlRoute;
+    const motionPlan = renderPlan?.motionRouteUnverified ? undefined : renderPlan?.motion;
+    // Screenshots and the design review can be reused. Function evidence belongs to this run.
+    const pilotFunctionEnabled = Boolean(params.liveReviewPilotRoute && params.liveReviewAllowed);
+    const controlDeadline = Math.min(startedAt + timeoutMs, Date.now() + 15_000);
+    const [motion, control, mobileControl] = await Promise.all([
+      motionPlan ? probeCustomerMotion({ browser, previewUrl, plan: motionPlan,
+        deadlineAt: Math.min(startedAt + timeoutMs, Date.now() + 17_000) }).catch(() => undefined) : undefined,
+      routeWithControls ? probeCustomerControl({
+        browser, previewUrl, route: routeWithControls,
+        labels: renderPlan?.controlLabels, result: renderPlan?.controlResult, deadlineAt: controlDeadline,
+        ...(pilotFunctionEnabled ? { viewport: { width: HERO_VIEWPORT_WIDTHS.desktop, height: 900 } } : {}),
+      }).catch(() => null) : null,
+      routeWithControls && pilotFunctionEnabled ? probeCustomerControl({
+        browser, previewUrl, route: routeWithControls,
+        labels: renderPlan?.controlLabels, result: renderPlan?.controlResult, deadlineAt: controlDeadline,
+        viewport: { width: HERO_VIEWPORT_WIDTHS.mobile, height: 667 }, touch: true,
+      }).catch(() => null) : null,
+    ]);
+    const renderInput = renderPlan && { plan: renderPlan, observations: renderObservations, startRoute: "/",
+      motion, motionLibrary: params.customerMotionLibrary, control, before: params.customerRenderBefore };
+    const customerRender = renderInput ? assessCustomerRender(renderInput) : undefined;
+    const pilotFunctionStatus = renderInput && routeWithControls && pilotFunctionEnabled
+      ? assessCustomerRender({ ...renderInput, mobileControl }).status : customerRender?.status ?? "unverified";
     const warnings = [
-      ...evaluation.warnings,
+      ...evaluation.warnings.filter((item) =>
+        item.code !== "cta_no_handler" || !provesCustomerControl(control, item.text, "/")),
       ...runtimeEval.warnings,
       ...browserEval.warnings,
       ...hydrationDomEval.warnings,
     ];
-    // productBlocked comes ONLY from DOM + render-fatal evaluators — browser
-    // runtime issues are advisory-only by design.
+    for (const behavior of customerRender?.behaviors ?? []) {
+      if (behavior.status === "passed") continue;
+      const code = behavior.kind === "live_market_data" ? "market_data_unverified"
+        : behavior.status === "mismatch" ? "customer_order_mismatch" : "customer_order_unverified";
+      const messages = {
+        live_market_data: { mismatch: "Den beställda börsdatan saknas.",
+          unverified: renderPlan?.marketData === "possible_source"
+            ? "Ett livevärde från börsen har ännu inte verifierats."
+            : "Den beställda börskopplingen återstår. Välj Bygg integrationer för att ansluta datakällan." },
+        motion: { mismatch: "Den uppmätta rörelseeffekten avviker från beställningen.",
+          unverified: "Det gick inte att bekräfta den beställda rörelseeffekten." },
+        control: { mismatch: "Den beställda kontrollen ändrade inte innehållet som väntat.",
+          unverified: renderPlan?.controlOptionsUnverified ? "Filteralternativen gick inte att identifiera i beställningen."
+            : renderPlan?.controlOtherModesRequested
+              ? "Samtliga beställda lägen i den interaktiva kontrollen kunde inte bekräftas."
+              : "Det gick inte att bekräfta att den beställda kontrollen ändrar innehållet." },
+        framer_motion: { mismatch: "Källkoden använder inte Framer Motion enligt beställningen.",
+          unverified: "Det gick inte att bekräfta Framer Motion för den beställda effekten." },
+        illustration_text: { mismatch: "Den beställda texten syns inte i den markerade illustrationen.",
+          unverified: "Det gick inte att bekräfta den beställda texten i den markerade illustrationen." },
+        illustration_replacement: { mismatch: "Den tidigare texten syns fortfarande i den markerade illustrationen.",
+          unverified: "Det gick inte att bekräfta att den tidigare illustrationstexten försvann." },
+        illustration_interaction: { mismatch: "Illustrationens interaktion avviker från beställningen.",
+          unverified: "Det gick inte att bekräfta interaktionen i den markerade illustrationen." },
+      };
+      warnings.push(warning(code, messages[behavior.kind][behavior.status],
+        { ...(behavior.route ? { route: behavior.route } : {}), detection: behavior.kind }));
+    }
+    if (customerRender?.status === "mismatch") {
+      const missing = customerRender.checks.filter(({ status }) => status === "missing");
+      for (const row of missing.slice(0, 10)) {
+        const viewport = row.viewport === "mobile" ? "mobil" : "dator";
+        const message = row.kind === "accepted_registry_section"
+          ? "Det valda registerblocket visar inget innehåll på den beställda sidan (" + viewport + ")."
+          : "Den beställda uppgiften saknas i den renderade sidan (" + viewport + ").";
+        warnings.push(warning("customer_order_mismatch", message,
+          { route: row.route, detection: row.kind }));
+      }
+    } else if (customerRender?.status === "unverified" &&
+        (customerRender.checks.some(({ status }) => status === "unobserved") || renderPlan?.unsupported)) {
+      warnings.push(warning("customer_order_unverified", "Det renderade underlaget räcker inte för att bekräfta kundens ändring."));
+    }
+    const heroMediaCheck = heroCheck();
+    if (heroMediaCheck?.status === "mismatch") {
+      warnings.push(warning("hero_media_mismatch", "Startsidans hero avviker från den beställda medietypen, källan eller placeringen."));
+    }
+    // Product blocking requires a concrete DOM, render or customer-order mismatch.
+    // Advisory browser runtime findings and missing order observations are retained in the receipt.
     // This is the last point before capture buffers are uploaded under the
     // starting filesRevision. A same-version replacement must discard N
     // instead of attaching N+1 DOM/readiness to N's durable evidence.
@@ -2021,15 +2267,55 @@ export async function runProductPostcheck(params: {
     }
     capturePhase = "persist_screenshots";
     logCaptureLifecycle("before_persist");
-    const screenshots = shouldPersistPostcheckScreenshots({
+    const shouldPersist = shouldPersistPostcheckScreenshots({
       captureEnabled,
       liveReviewAllowed: params.liveReviewAllowed === true,
       versionNumber: params.versionNumber,
       warnings,
-    })
+      pilot: Boolean(params.liveReviewPilotRoute),
+    });
+    const pilotRoute = params.liveReviewPilotRoute;
+    const pilotTypography: PilotTypography = {};
+    const pilotDeadline = startedAt + timeoutMs;
+    if (shouldPersist && pilotRoute) {
+      const capturePilot = async (target: Page, viewport: "desktop" | "mobile") => {
+        const url = customerRouteUrl(previewUrl, pilotRoute);
+        const timeout = Math.min(7_500, pilotDeadline - Date.now());
+        if (!url || timeout <= 0) return null;
+        try {
+          const response = await target.goto(url, { waitUntil: "domcontentloaded", timeout });
+          if (!response?.ok() || !(await waitForPilotView(target, {
+            previewUrl, route: pilotRoute, deadlineAt: pilotDeadline,
+          })) || classifyPreviewPageProbe(await readPageProbe(target)) !== "live" ||
+            await target.evaluate(detectNextErrorOverlayInBrowser)) return null;
+          const jpeg = await capturePostcheckJpeg(target, {
+            viewport, versionId: params.versionId, chatId: params.chatId, deadlineAt: pilotDeadline,
+          });
+          if (!jpeg || customerSiteRoute(previewUrl, target.url()) !== pilotRoute) return null;
+          const typography = await collectPilotTypography(target, pilotDeadline);
+          if (customerSiteRoute(previewUrl, target.url()) !== pilotRoute) return null;
+          pilotTypography[viewport] = typography;
+          return jpeg;
+        } catch {
+          return null;
+        }
+      };
+      [desktopJpeg, mobileJpeg] = await Promise.all([
+        capturePilot(page, "desktop"),
+        capturePilot(mobilePage, "mobile"),
+      ]);
+      if (desktopJpeg && pilotRoute === "/") {
+        domSummary = buildDomSummary(snapshot, await readPageProbe(page));
+      }
+      if (!(await isExpectedPreviewTargetCurrent(params.chatId, params))) {
+        return settle(skippedResult("preview_superseded", Date.now() - startedAt, previewUrl, routesChecked));
+      }
+    }
+    const screenshots = shouldPersist
       ? await persistCapturedScreenshots({
           chatId: params.chatId,
           versionId: params.versionId,
+          captureId: captureDiagnostics.captureRunId,
           userId: params.captureUserId,
           filesRevision: params.filesRevision,
           desktop: desktopJpeg,
@@ -2054,12 +2340,15 @@ export async function runProductPostcheck(params: {
       warnings,
       warningCount: warnings.length,
       productBlocked:
-        evaluation.productBlocked || runtimeEval.productBlocked || hydrationDomEval.productBlocked,
+        evaluation.productBlocked || runtimeEval.productBlocked || hydrationDomEval.productBlocked || customerRender?.status === "mismatch",
       durationMs: Date.now() - startedAt,
       checkedUrl: previewUrl,
       routesChecked,
       screenshots,
+      heroMediaCheck,
       domSummary,
+      customerRender,
+      ...(pilotFunctionEnabled ? { pilotFunctionStatus, ...(captureEnabled ? { pilotTypography } : {}) } : {}),
     });
   } catch (err) {
     if (err instanceof PreviewTargetSupersededError) {

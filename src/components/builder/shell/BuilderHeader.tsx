@@ -6,6 +6,9 @@ import {
   isDefaultCustomInstructions,
 } from "@/lib/builder/defaults";
 import { Button } from "@/components/ui/button";
+import { GuidedAlinaReadButton } from "./GuidedAlinaRead";
+import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvider";
+import { OpenClawPowerChoices, useOpenClawPowerControls } from "@/components/openclaw/OpenClawPowersControl";
 import { useAuth } from "@/lib/auth/auth-store";
 import { SCAFFOLD_OFF_BASELINE_ID, type ScaffoldMode } from "@/lib/gen/scaffolds/types";
 import { SCAFFOLD_CLIENT_LIST } from "@/lib/gen/scaffolds/scaffold-client-list.generated";
@@ -217,6 +220,10 @@ export function BuilderHeader(props: {
   const isBusy = isAnyStreaming || isCreatingChat;
   const actionsLocked = isBusy || pipelineLocked;
   const isConfigLocked = isAnyStreaming;
+  const sajtagent = useSajtagent();
+  const agentConfigured = Boolean(sajtagent?.configured ?? sajtagent?.available);
+  const powerControls = useOpenClawPowerControls();
+  const showAgentPowers = agentConfigured && powerControls.editEnabled;
   const scaffoldButtonLabel =
     scaffoldMode === "off"
       ? "Av"
@@ -279,6 +286,7 @@ export function BuilderHeader(props: {
       </div>
 
       <div className={cn("flex flex-wrap items-center", compact ? "gap-1.5" : "gap-2")}>
+        <GuidedAlinaReadButton chatId={chatId} versionId={activeVersionId} />
         {compact && isBusy ? (
           <Button
             variant="outline"
@@ -370,11 +378,42 @@ export function BuilderHeader(props: {
 
             <DropdownMenuSeparator />
             <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={isConfigLocked}>
+              <DropdownMenuSubTrigger disabled={isConfigLocked && !showAgentPowers && !sajtagent?.fastMode}>
                 <Settings2 className="mr-2 h-4 w-4" />
                 Inställningar
               </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-56">
+              <DropdownMenuSubContent className="w-60">
+                {sajtagent?.fastMode ? (
+                  <DropdownMenuCheckboxItem
+                    checked={sajtagent.fastMode.enabled}
+                    onSelect={(event) => event.preventDefault()}
+                    onCheckedChange={(checked) => sajtagent.fastMode?.setEnabled(checked === true)}
+                  >
+                    <span>
+                      Snabbare svar från Alina
+                      <span className="block text-xs text-muted-foreground">
+                        OpenAI Fast · dubbelt tokenpris hos OpenAI
+                      </span>
+                    </span>
+                  </DropdownMenuCheckboxItem>
+                ) : null}
+                {showAgentPowers ? (
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>Alinas befogenheter</DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent className="w-72">
+                      <DropdownMenuCheckboxItem
+                        checked={powerControls.powersOn}
+                        onSelect={(event) => event.preventDefault()}
+                        onCheckedChange={(checked) => powerControls.changePowersOn(Boolean(checked))}
+                      >
+                        Låt agenten ändra
+                      </DropdownMenuCheckboxItem>
+                      <DropdownMenuSeparator />
+                      <OpenClawPowerChoices control={powerControls} />
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                ) : null}
+                {showAgentPowers || sajtagent?.fastMode ? <DropdownMenuSeparator /> : null}
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger disabled={isConfigLocked}>
                     <Layers className="mr-2 h-4 w-4" />
@@ -426,15 +465,14 @@ export function BuilderHeader(props: {
                           disabled={isConfigLocked}
                         >
                           <Wand2 className="mr-2 h-4 w-4" />
-                          Resonemang
+                          Visa resonemang
                         </DropdownMenuCheckboxItem>
                       </div>
                     </TooltipTrigger>
                     <TooltipContent side="left" className="max-w-xs">
                       <p className="text-xs">
-                        På: Låg/Mellan/Hög kör GPT-6.2 Sol med medium/high/xhigh enligt
-                        fasinställningarna; reglaget vid chatten väljer väg. Av: modellens
-                        lägsta resonemangsnivå.
+                        Visar en sammanfattning av modellens resonemang i chatten.
+                        Byggnivån styr hur mycket modellen tänker.
                       </p>
                     </TooltipContent>
                   </Tooltip>
@@ -596,7 +634,7 @@ export function BuilderHeader(props: {
 
                 <DropdownMenuSeparator />
                 <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
-                  Sajtagenten
+                  Alina
                 </DropdownMenuLabel>
                 <DropdownMenuCheckboxItem
                   checked={tipsEnabled}

@@ -289,6 +289,9 @@ async function routeRequest(req, res) {
       latest.installKind === "skipped"
         ? { installKind: latest.installKind }
         : {}),
+      ...(latest.installMetrics && typeof latest.installMetrics.installType === "string"
+        ? { installMetrics: latest.installMetrics }
+        : {}),
       ...(typeof latest.dependencyFingerprint === "string" &&
       /^[a-f0-9]{64}$/i.test(latest.dependencyFingerprint)
         ? { dependencyFingerprint: latest.dependencyFingerprint.toLowerCase() }

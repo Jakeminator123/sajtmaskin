@@ -1,3 +1,9 @@
+import { buildAutoFixPrompt } from "@/lib/hooks/chat/helpers-autofix-prompt";
+import {
+  checkPostBuildRepairHistory,
+  postBuildRepairAttemptPart,
+  readPostBuildRepairEvidence,
+} from "@/lib/openclaw/post-build-repair.server";
 /**
  * Follow-up chat stream handler (own-engine). Split out of the former
  * `chat-message-stream-post.ts` monolith — the phase/turn modules in this
@@ -5,6 +11,12 @@
  * brief, and generation work.
  */
 import { runWithGenerationWork } from "@/lib/gen/stream/generation-work";
+import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
+import { registryReferenceCustomerOrder } from "@/lib/openclaw/component-proposal";
+import { registryChoiceCustomerOrder } from "@/lib/openclaw/registry-choice";
+import { hasVerifiedRegistryChoice, readRegistryChoiceBase, readRegistryChoicePreviousSourceParts, registryBlockInstructions, resolveAcceptedRegistryBlock, wasRegistryChoiceSubmitted } from "@/lib/openclaw/registry-choice.server";
+import { readRegistryReferenceInstructions } from "@/lib/openclaw/registry-reference.server";
+import { OPENCLAW } from "@/lib/config";
 import { NextResponse } from "next/server";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
 import {
@@ -15,7 +27,12 @@ import { mergeDossierIdCapabilities } from "@/lib/builder/dossier-id-request";
 import { MAX_PROMPT_HANDOFF_CHARS } from "@/lib/builder/prompt-limits";
 import { orchestratePromptMessage } from "@/lib/builder/prompt-orchestration";
 import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
+import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, failBuildRequest, identifyBuildRequest, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
+import { getGuidedChoicesForFirstChat } from "@/lib/db/services/guided-chat-order";
+import { getConfirmedHeroSource } from "@/lib/db/services/version-hero-orders";
+import type { ConfirmedHeroOrder } from "@/lib/builder/init-build-choices";
+import { restoreGuidedInit } from "../restore-guided-init";
 import { isShellPageContent } from "@/lib/gen/build-spec";
 import { getDefaultThinkingEnabled } from "@/lib/gen/default-thinking";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
@@ -36,7 +53,7 @@ import {
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { PROMPT_SOURCE_UI_PART_TYPE } from "@/lib/builder/types";
 import { readRunStatusForChat } from "@/lib/logging/run-status-reader";
-import { DEFAULT_MODEL_ID, getBuildProfileId } from "@/lib/models/catalog";
+import { DEFAULT_MODEL_ID, getBuildProfileId, resolveChatModelTier } from "@/lib/models/catalog";
 import { resolveModelSelection } from "@/lib/models/selection";
 import {
   acquireChatGenerationLock,
@@ -70,6 +87,8 @@ import { createCommitCreditsOnce } from "../credits-handler";
 import { buildFollowUpFileContextDecision } from "../follow-up-file-context";
 import { parseChatRequestMeta } from "../parse-chat-request-meta";
 import { buildStreamErrorResponse } from "../stream-error-response";
+import { readCustomerIntentForPrompt, readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
+import { tryGenerateCustomerIntent } from "@/lib/builder/site-brief-generation";
 import { runCodegenTurn } from "./codegen-turn";
 import { runClearRedesignDeltaBriefPhase } from "./delta-brief-phase";
 import {
@@ -104,6 +123,8 @@ export async function handleMessageStreamRequest(
   const runHandler = () => runWithGenerationWork(async (generationComplete) => {
     let acquiredGenerationLock: ChatGenerationLock | null = null;
     let acquiredUserGenerationLock: ChatGenerationLock | null = null;
+    let acceptedBuildRequest: BuildRequest | null = null;
+    let generationStarted = false;
     try {
       const response = await runWithLlmUsageContext({ sessionId }, async () => {
         const promptStartedAt = Date.now();
@@ -122,29 +143,42 @@ export async function handleMessageStreamRequest(
         }
 
         const {
-          message,
+          message: requestedMessage,
           attachments,
           modelId,
           thinking,
           imageGenerations,
           materializeImages,
-          system,
+          system: requestSystem,
           meta,
           promptSource,
         } = validationResult.data;
         const requestAttachments = normalizeRequestAttachments(attachments);
-        const parsedMeta = parseChatRequestMeta(meta);
-        const modelSelection = resolveModelSelection({
-          requestedModelId: modelId,
-          requestedModelTier: parsedMeta.modelTier,
-          fallbackTier: DEFAULT_MODEL_ID,
-        });
+        if (!validBuildRequestId(req.headers.get("x-build-request-id"))) return attachSessionCookie(NextResponse.json({ error: "invalid_build_request_id" }, { status: 400 }));
+        let message = requestedMessage;
+        let system = requestSystem;
+        let parsedMeta = parseChatRequestMeta(meta);
+        const autofixOrder = parsedMeta.promptSourceKind === "autofix" ? parsedMeta.buildOrder : undefined;
+        const firstRepairOrder = meta?.postBuildRepairFilesRevision || meta?.postBuildRepairExecution
+          ? undefined : autofixOrder;
+        // Keep the original customer order as provenance. The existing technical
+        // repair prompt still controls what the engine repairs in this turn.
+        if (autofixOrder) {
+          parsedMeta = { ...parsedMeta, buildOrder: undefined, originalCustomerPrompt: undefined };
+        }
         const engineChat = await getEngineChatByIdForRequest(req, chatId, { sessionId });
         if (!engineChat) {
           return attachSessionCookie(
             NextResponse.json({ error: "Chat not found" }, { status: 404 }),
           );
         }
+        const modelSelection = resolveModelSelection({
+          requestedModelId: modelId,
+          requestedModelTier: parsedMeta.modelTier,
+          fallbackTier: modelId || parsedMeta.modelTier
+            ? DEFAULT_MODEL_ID
+            : resolveChatModelTier(engineChat) ?? DEFAULT_MODEL_ID,
+        });
         // Ägaren måste sättas HÄR, inte efter kreditkollen: intent-klassificeraren
         // och brief-deltat kör innan dess och skulle annars bli oattribuerade.
         // `getRequestUserId` ger `users.id` eller `guest:<sessionId>`. Uppslaget är
@@ -165,6 +199,20 @@ export async function handleMessageStreamRequest(
           );
         }
 
+        // The same order must keep its identity across the requested project
+        // move and a later refetch. Verify the destination before looking up
+        // its receipt, but leave the actual move behind the chat lock/gates.
+        const requestedProjectId = parsedMeta.appProjectId;
+        const ownedBuildTarget = requestedProjectId && requestedProjectId !== engineChat.project_id
+          ? await getAppProjectByIdForRequest(req, requestedProjectId, { sessionId }) : null;
+        if (requestedProjectId && requestedProjectId !== engineChat.project_id && !ownedBuildTarget) {
+          return attachSessionCookie(NextResponse.json({ error: "forbidden" }, { status: 403 }));
+        }
+        const buildRequestProjectId = ownedBuildTarget?.id ?? engineChat.project_id;
+        const buildRequest = buildRequestProjectId
+          ? identifyBuildRequest(req, usageOwnerId, buildRequestProjectId, validationResult.data) : null;
+        const replay = await replayBuildRequest(buildRequest);
+        if (replay) return attachSessionCookie(replay);
         const generationLockResult = await acquireChatGenerationLock(engineChat.id);
         if (generationLockResult.status !== "acquired") {
           return attachSessionCookie(
@@ -239,7 +287,6 @@ export async function handleMessageStreamRequest(
         const resolvedImageGenerations =
           typeof imageGenerations === "boolean" ? imageGenerations : true;
         const metaBuildMethod = parsedMeta.buildMethod;
-        const metaBuildIntent = parsedMeta.buildIntent;
         const metaPromptSourceKind = parsedMeta.promptSourceKind;
         const metaPromptSourceTechnical = parsedMeta.promptSourceTechnical;
         const metaPromptSourcePreservePayload = parsedMeta.promptSourcePreservePayload;
@@ -257,8 +304,6 @@ export async function handleMessageStreamRequest(
               null
             : null;
         const metaAppProjectId = parsedMeta.appProjectId;
-        const metaScaffoldMode = parsedMeta.scaffoldMode;
-        const metaScaffoldId = parsedMeta.scaffoldId;
         // Follow-ups do not carry the init brief inline. For clear-redesign
         // follow-ups, a delta-brief is generated below. Otherwise `metaBrief`
         // stays null — but the original brief still lives in the chat's
@@ -281,23 +326,103 @@ export async function handleMessageStreamRequest(
         // message is one of its quick-reply options, recover the ORIGINAL
         // detailed request — the option text alone must never become the
         // whole generation prompt.
-        const followUpClarificationAnswer = collectFollowUpClarificationAnswer(
-          engineChat.messages,
-          message,
-        );
-
-        if (metaAppProjectId && engineChat.project_id !== metaAppProjectId) {
+        const requestedProjectChange = metaAppProjectId && engineChat.project_id !== metaAppProjectId;
+        const registryOrder = parsedMeta.buildOrder;
+        const acceptedRegistryChoice = registryOrder?.registryChoice;
+        if (meta?.buildOrder?.registryChoice && (!acceptedRegistryChoice || importedRepoMode ||
+            requestedProjectChange || metaPlanMode || metaPromptSourceKind === "autofix" ||
+            parsedMeta.buildIntent !== "website" ||
+            metaEngineBaseVersionId !== acceptedRegistryChoice.versionId ||
+            message !== registryChoiceCustomerOrder(acceptedRegistryChoice) ||
+            parsedMeta.originalCustomerPrompt !== message || !registryOrder ||
+            !hasVerifiedRegistryChoice(chatId, registryOrder, OPENCLAW.gatewayToken))) {
+          return attachSessionCookie(NextResponse.json({
+            error: "invalid_registry_choice", message: "Blockvalet kunde inte bindas till byggordern.",
+          }, { status: 409 }));
+        }
+        // Referensvägen: ett valt block utan verifierad installation. Ordern
+        // är den text kunden godkände i förslagsytan; källan läses här, före
+        // lås och krediter, så ett oläsbart block aldrig startar ett bygge.
+        const acceptedRegistryReference = registryOrder?.registryReference;
+        if (meta?.buildOrder?.registryReference && (!acceptedRegistryReference ||
+            requestedProjectChange || metaPlanMode || metaPromptSourceKind === "autofix" ||
+            parsedMeta.buildIntent !== "website" ||
+            message !== registryReferenceCustomerOrder(acceptedRegistryReference) ||
+            parsedMeta.originalCustomerPrompt !== message)) {
+          return attachSessionCookie(NextResponse.json({
+            error: "invalid_registry_reference", message: "Blockvalet kunde inte bindas till byggordern.",
+          }, { status: 409 }));
+        }
+        const registryReferenceInstructions = acceptedRegistryReference
+          ? await readRegistryReferenceInstructions(acceptedRegistryReference, { signal: req.signal })
+          : null;
+        if (acceptedRegistryReference && !registryReferenceInstructions) {
+          return attachSessionCookie(NextResponse.json({
+            error: "registry_reference_unavailable",
+            message: "Blockets källa gick inte att läsa från registret just nu. Välj ett annat alternativ eller försök igen om en stund.",
+          }, { status: 409 }));
+        }
+        const heroCorrectionRevision = meta?.heroCorrectionFilesRevision;
+        const postBuildRepairRevision = meta?.postBuildRepairFilesRevision;
+        const repairExecution = meta?.postBuildRepairExecution;
+        const latestRepairBase = existingVersionsForChat[0];
+        if (postBuildRepairRevision || repairExecution) {
+          if (!postBuildRepairRevision || !repairExecution ||
+              (repairExecution.trigger === "automatic" && repairExecution.attemptId !== repairExecution.agentActionId)) {
+            return attachSessionCookie(NextResponse.json({
+              error: "post_build_repair_identity_required",
+              message: "Den ursprungliga kundturen och reparationsåtgärdens ID krävs.",
+            }, { status: 400 }));
+          }
+          if (requestedProjectChange || metaPlanMode || metaPromptSourceKind !== "autofix" || !latestRepairBase ||
+              latestRepairBase.id !== metaEngineBaseVersionId || latestRepairBase.files_revision !== postBuildRepairRevision) {
+            return attachSessionCookie(NextResponse.json({
+              error: "stale_post_build_repair",
+              message: "Det verifierade byggfelet hör inte längre till den senaste filrevisionen.",
+            }, { status: 409 }));
+          }
+          // The chat is already owner-verified and locked. Read its messages
+          // after the lock so a concurrent or earlier attempt can never be missed.
+          const repairChat = await chatRepo.getChat(engineChat.id);
+          const history = checkPostBuildRepairHistory(repairChat?.messages ?? [], latestRepairBase.message_id, repairExecution);
+          if (history !== "allowed") {
+            return attachSessionCookie(NextResponse.json({
+              error: history === "duplicate" ? "duplicate_post_build_repair" : "post_build_repair_origin_mismatch",
+              message: history === "duplicate"
+                ? "Reparationsförsöket är redan registrerat för kundturen."
+                : "Den sparade versionen hör till en annan kundtur eller åtgärd.",
+            }, { status: 409 }));
+          }
+          const repair = await readPostBuildRepairEvidence(latestRepairBase);
+          if (!repair || repair.filesRevision !== postBuildRepairRevision) {
+            return attachSessionCookie(NextResponse.json({
+              error: "stale_post_build_repair",
+              message: "Det verifierade byggfelet hör inte längre till den senaste filrevisionen.",
+            }, { status: 409 }));
+          }
+          // Rebuild from the approved current diagnostic rather than trusting prose
+          // supplied by the agent or client as the repair instruction.
+          message = buildAutoFixPrompt({
+            chatId, versionId: latestRepairBase.id, reasons: ["verified_post_build_failure"],
+            postBuildRepair: { ...repair, execution: repairExecution },
+          });
+        }
+        const followUpClarificationAnswer = collectFollowUpClarificationAnswer(engineChat.messages, message);
+        if (heroCorrectionRevision && requestedProjectChange) {
+          return attachSessionCookie(NextResponse.json({ error: "Korrigeringen hör till ett annat projekt." }, { status: 403 }));
+        }
+        if (requestedProjectChange) {
           // IDOR guard: the caller can request a re-mapping to any
           // project id, so we must independently verify they actually
           // own the target project before re-pointing the chat row.
-          const ownedTarget = await getAppProjectByIdForRequest(req, metaAppProjectId, {
-            sessionId,
-          });
+          const ownedTarget = ownedBuildTarget;
           if (!ownedTarget) {
             return attachSessionCookie(NextResponse.json({ error: "forbidden" }, { status: 403 }));
           }
           try {
-            await chatRepo.updateChatProjectId(engineChat.id, ownedTarget.id);
+            if (!await chatRepo.updateChatProjectId(engineChat.id, ownedTarget.id)) {
+              return attachSessionCookie(NextResponse.json({ error: "project_mapping_unavailable" }, { status: 503 }));
+            }
             engineChat.project_id = ownedTarget.id;
           } catch (error) {
             console.warn(
@@ -309,9 +434,98 @@ export async function handleMessageStreamRequest(
                 error: error instanceof Error ? error.message : String(error),
               },
             );
+            return attachSessionCookie(NextResponse.json({ error: "project_mapping_unavailable" }, { status: 503 }));
           }
         }
 
+        const previousBase = await resolveFollowUpPreviousBase(chatId, metaEngineBaseVersionId);
+        const previousFiles = previousBase.files;
+        // Refresh under the generation lock. The initial authorization read
+        // can predate a competing send whose stream has since released it.
+        const registryChat = acceptedRegistryChoice && versionsQuerySucceeded &&
+          !heroCorrectionRevision && !postBuildRepairRevision &&
+          previousBase.versionId === acceptedRegistryChoice.versionId &&
+          previousBase.filesRevision === acceptedRegistryChoice.filesRevision
+          ? await getEngineChatByIdForRequest(req, chatId, { sessionId })
+          : null;
+        const acceptedRegistryBlock = acceptedRegistryChoice && registryChat
+          ? resolveAcceptedRegistryBlock(acceptedRegistryChoice,
+              await readRegistryChoiceBase(registryChat.id, existingVersionsForChat[0], registryChat.messages),
+              previousFiles, registryOrder?.registryCustomerRequest,
+              readRegistryChoicePreviousSourceParts(existingVersionsForChat[0], existingVersionsForChat, registryChat.messages))
+          : null;
+        if (registryChat && parsedMeta.buildOrder) {
+          if (wasRegistryChoiceSubmitted(registryChat.messages, parsedMeta.buildOrder)) {
+            return attachSessionCookie(NextResponse.json({
+              error: "registry_choice_already_submitted", message: "Det här blockförslaget har redan skickats.",
+            }, { status: 409 }));
+          }
+          engineChat.messages = registryChat.messages;
+        }
+        if (acceptedRegistryChoice && !acceptedRegistryBlock) {
+          return attachSessionCookie(NextResponse.json({
+            error: "registry_choice_unavailable",
+            message: "Blockvalet går inte längre att bygga från den här versionen. Be om ett nytt förslag från den senaste designversionen.",
+          }, { status: 409 }));
+        }
+        if (postBuildRepairRevision && previousBase.filesRevision !== postBuildRepairRevision) {
+          return attachSessionCookie(NextResponse.json({
+            error: "stale_post_build_repair",
+            message: "Den senaste filrevisionen har ändrats. Granska den på nytt före reparation.",
+          }, { status: 409 }));
+        }
+        if (
+          !requestedProjectChange && engineChat.project_id &&
+          existingVersionsForChat.length === 0 &&
+          !previousBase.versionId && previousFiles.length === 0
+        ) {
+          let order: Awaited<ReturnType<typeof getGuidedChoicesForFirstChat>>;
+          try {
+            order = await getGuidedChoicesForFirstChat(engineChat.project_id, engineChat.id, usageOwnerId);
+            if (order && !versionsQuerySucceeded) {
+              // An empty base can also mean an existing version has unreadable files.
+              const versions = await chatRepo.getVersionsByChat(engineChat.id);
+              if (versions.length > 0) order = null;
+            }
+          } catch {
+            return attachSessionCookie(NextResponse.json({
+              error: "guided_order_unavailable",
+              message: "Det gick inte att kontrollera dina sparade byggval. Försök igen.",
+              retryable: true,
+            }, { status: 503 }));
+          }
+          if (order) {
+            ({ parsedMeta, system } = restoreGuidedInit(order, meta, parsedMeta, system));
+          }
+        }
+        let confirmedHeroOrder: ConfirmedHeroOrder | undefined;
+        if (meta?.heroCorrectionSource && !heroCorrectionRevision) {
+          return attachSessionCookie(NextResponse.json({ code: "hero_correction_unavailable" }, { status: 409 }));
+        }
+        if (heroCorrectionRevision) {
+          const latest = existingVersionsForChat[0];
+          // The chat is already owner-checked and locked. Require its actual newest row,
+          // the revision read with the base files, and an order for that exact revision.
+          if (versionsQuerySucceeded && !importedRepoMode && !metaPlanMode && metaPromptSourceKind !== "autofix" &&
+              parsedMeta.lifecycleStage === "design" && latest?.lifecycle_stage === "design" &&
+              metaEngineBaseVersionId && latest.id === metaEngineBaseVersionId &&
+              previousBase.versionId === latest.id && previousFiles.length &&
+              latest.files_revision === heroCorrectionRevision && previousBase.filesRevision === heroCorrectionRevision) {
+            const base = { versionId: latest.id, filesRevision: heroCorrectionRevision };
+            const source = meta?.heroCorrectionSource ?? base;
+            const choice = await getConfirmedHeroSource(engineChat.id, usageOwnerId, base, source);
+            if (choice) confirmedHeroOrder = { base, source, choice };
+          }
+          if (!confirmedHeroOrder) {
+            return attachSessionCookie(NextResponse.json({
+              error: "Herovalet hör inte längre till den aktuella filrevisionen. Öppna versionsdiagnostiken igen.",
+              code: "hero_correction_unavailable",
+            }, { status: 409 }));
+          }
+        }
+        const metaBuildIntent = parsedMeta.buildIntent;
+        const metaScaffoldMode = parsedMeta.scaffoldMode;
+        const metaScaffoldId = parsedMeta.scaffoldId;
         const promptOrchestration = orchestratePromptMessage({
           // On a consumed scope-clarification answer, orchestrate the ORIGINAL
           // request so the follow-up wrapping below carries the user's detailed
@@ -339,9 +553,6 @@ export async function handleMessageStreamRequest(
           optimizedMessage,
           engineChat.orchestration_snapshot ?? null,
         );
-
-        const previousBase = await resolveFollowUpPreviousBase(chatId, metaEngineBaseVersionId);
-        const previousFiles = previousBase.files;
 
         // 5-2 stale-base gate — mirrors finalize-design's `stale_design_version`
         // 409 (finalize-design/route.ts). A follow-up must not silently build
@@ -387,7 +598,8 @@ export async function handleMessageStreamRequest(
         // classify the reply and provisionally inherit the F3 stage for an
         // approving reply so the env-readiness gate + credit gate run
         // against the real F3 intent.
-        const f3ContinuationDecision = await resolveF3ContinuationPhaseA({
+        // The customer's version-bound design correction cannot approve a pending integration.
+        const f3ContinuationDecision = confirmedHeroOrder ? null : await resolveF3ContinuationPhaseA({
           chatId,
           message,
           engineChat,
@@ -461,6 +673,9 @@ export async function handleMessageStreamRequest(
           return attachSessionCookie(creditCheck.response);
         }
         acquiredUserGenerationLock = creditCheck.generationLock;
+        const accepted = await acceptBuildRequest(buildRequest, engineChat.id);
+        if (accepted) return attachSessionCookie(accepted);
+        acceptedBuildRequest = buildRequest;
         const { fileDerivedTier3BuildSpec, f3ResolvedBaseVersionId } = f3GateResult;
         // OMTAG Fas 2·A / E2: unified follow-up predicate. `isOrchestrationFollowUp`
         // drives routing + orchestration decisions in this function;
@@ -493,13 +708,14 @@ export async function handleMessageStreamRequest(
         // clear-redesign keeps its delta-brief/scaffold-unlock semantics on
         // turn 2.
         const followUpIntentMessage =
-          followUpClarificationAnswer?.sourceUserMessage ?? message;
+          acceptedRegistryBlock || registryReferenceInstructions ? message :
+            followUpClarificationAnswer?.sourceUserMessage ?? readOriginalCustomerPrompt(parsedMeta, message);
         // Backoffice 2.0 fas 6: strategy-aware classification. Default
         // manifest config is "keyword", so this resolves to the exact same
         // deterministic result as before; only an explicit `small-llm` opt-in
         // takes the LLM path (with fail-safe fallback to the same keyword
         // classifier). See follow-up-intent-router.ts.
-        const followUpIntent =
+        const followUpIntent = acceptedRegistryBlock || registryReferenceInstructions ? "clear-refine" :
           hasFollowUpBase && !skipIntentClassification
             ? followUpClarificationAnswer
               ? // The chosen quick-reply carries the intent the original prompt
@@ -585,15 +801,20 @@ export async function handleMessageStreamRequest(
           parsedMeta,
         });
         metaBrief = deltaBriefPhase.brief;
-
+        let versionExcerptBudget = 0;
         if (hasFollowUpBase) {
           const followUpFileContext = buildFollowUpFileContextDecision({
             message: followUpIntentMessage,
+            submittedOrder: parsedMeta.buildOrder ? message : undefined,
             previousFiles,
             followUpIntent,
             skipIntentClassification,
           });
           const fileCtx = followUpFileContext.fileContext;
+          if (!skipIntentClassification) {
+            // Current source has first claim on the file-context budget.
+            versionExcerptBudget = followUpFileContext.maxChars - fileCtx.summary.length - 2;
+          }
 
           // OMTAG Fas 2·A / E1: follow-up rules live in the system prompt's
           // `## Generation Mode: Follow-Up` block (intro.ts). Previously this
@@ -707,13 +928,34 @@ export async function handleMessageStreamRequest(
           scaffoldId: metaScaffoldId,
         });
 
+        const explicitOriginal = readOriginalCustomerPrompt(parsedMeta, "");
+        const originalCustomerPrompt = explicitOriginal || followUpIntentMessage;
+        const isPlanContinuation = !hasFollowUpBase && !metaPlanMode && Boolean(persistedScaffoldId);
+        const customerIntent = metaPromptSourceTechnical || confirmedHeroOrder || acceptedRegistryBlock ||
+          registryReferenceInstructions ||
+          (!explicitOriginal && (metaPromptSourcePreservePayload || isPlanContinuation))
+          ? null
+          : readCustomerIntentForPrompt(
+              deltaBriefPhase.skipReason === "structured_prompt" ? null : deltaBriefPhase.brief?.customerIntent,
+              originalCustomerPrompt,
+            ) ?? await tryGenerateCustomerIntent({
+              originalCustomerPrompt,
+              modelTier: resolvedModelTier,
+              assistModelHint: metaPromptAssistModel,
+              signal: req.signal,
+            });
+
         if (metaPlanMode) {
+          generationStarted = true;
           return runPlanModeTurn({
+            onCompleted: () => completeBuildRequest(acceptedBuildRequest),
             chatId,
             engineChat,
             message,
             optimizedMessage,
             followUpIntentMessage,
+            originalCustomerPrompt,
+            customerIntent,
             metaBuildIntent,
             metaScaffoldMode,
             parsedMeta,
@@ -749,8 +991,14 @@ export async function handleMessageStreamRequest(
         // risk table: "additivt metadatafält är säkrare än en ny roll").
         const userUiParts =
           metaPromptSourceKind === "autofix"
-            ? [{ type: PROMPT_SOURCE_UI_PART_TYPE, sourceKind: "autofix" }]
-            : undefined;
+            ? [
+                { type: PROMPT_SOURCE_UI_PART_TYPE, sourceKind: "autofix" },
+                ...(firstRepairOrder ? [agentBuildOrderPart(firstRepairOrder)] : []),
+                ...(postBuildRepairRevision && repairExecution
+                  ? [postBuildRepairAttemptPart(repairExecution, latestRepairBase.id, postBuildRepairRevision)]
+                  : []),
+              ]
+            : parsedMeta.buildOrder ? [agentBuildOrderPart(parsedMeta.buildOrder)] : undefined;
         await chatRepo.addMessage(engineChat.id, "user", message, undefined, userUiParts);
 
         // PHASE B — atomic F3-marker consume at the persistence boundary
@@ -766,6 +1014,7 @@ export async function handleMessageStreamRequest(
         // P2 F3-loop (åtgärd 1): the approval round must BUILD, not
         // re-propose (see `prepareF3ApprovalBuildRound`).
         const f3ApprovalRound = await prepareF3ApprovalBuildRound({
+          onCompleted: () => completeBuildRequest(acceptedBuildRequest),
           f3ApprovalBuildRound,
           f3ContinuationDecision,
           engineChat,
@@ -783,6 +1032,11 @@ export async function handleMessageStreamRequest(
         const { f3ApprovedDossierCapabilities, f3EffectiveApprovedProviders } = f3ApprovalRound;
 
         return await runCodegenTurn({
+          onGenerationStarted: () => { generationStarted = true; },
+          onConfirmedNoArtifact: () => failBuildRequest(acceptedBuildRequest),
+          onCompleted: (versionId) => completeBuildRequest(acceptedBuildRequest, versionId),
+          acceptedRegistryBlock,
+          confirmedHeroOrder,
           req,
           chatId,
           promptStartedAt,
@@ -790,8 +1044,14 @@ export async function handleMessageStreamRequest(
           engineChat,
           message,
           system,
-          optimizedMessage,
+          optimizedMessage: acceptedRegistryBlock
+            ? [optimizedMessage, registryBlockInstructions(acceptedRegistryBlock)].join("\n\n")
+            : registryReferenceInstructions
+              ? [optimizedMessage, registryReferenceInstructions].join("\n\n")
+              : appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null),
           followUpIntentMessage,
+          originalCustomerPrompt,
+          customerIntent,
           metaBuildIntent,
           metaBuildMethod,
           metaPromptSourceKind,
@@ -811,6 +1071,8 @@ export async function handleMessageStreamRequest(
           promptOrchestration,
           previousFiles,
           previousVersionId: hasFollowUpBase ? previousBase.versionId : null,
+          previousFilesRevision: hasFollowUpBase ? previousBase.filesRevision : null,
+          versionExcerptBudget,
           previousSelectedDossierEnvKeys: hasFollowUpBase
             ? previousBase.selectedDossierEnvKeys
             : undefined,
@@ -847,6 +1109,13 @@ export async function handleMessageStreamRequest(
         });
       }
     });
+      if (!response.ok && !generationStarted) await failBuildRequest(acceptedBuildRequest).catch(() => {});
+      if (acceptedBuildRequest) {
+        const work = generationComplete();
+        if (work) void work.then(() => settleBuildRequest(acceptedBuildRequest)).catch(() => {});
+        // A successful HTTP response alone is not proof of a persisted result.
+        else await settleBuildRequest(acceptedBuildRequest).catch(() => {});
+      }
       return bindUserGenerationLockToResponse(
         bindChatGenerationLockToResponse(response, acquiredGenerationLock),
         acquiredUserGenerationLock,

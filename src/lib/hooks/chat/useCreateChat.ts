@@ -1,11 +1,15 @@
 import { useCallback, useRef, useState } from "react";
+import { bindPendingBuildChat, buildRequestIntent, ConfirmedBuildFailure, finishBuildRequest, isBuildRequestPending, isDefiniteBuildRejection, pendingBuildRequest, followReplayedBuildRequest, restorePendingBuildChoices } from "./build-request";
 import { toast } from "sonner";
 import {
   buildInitBuildChoicesInstructions,
   buildInitBuildChoicesMeta,
   getCurrentInitBuildChoices,
+  readInitCompositionChoices,
   resetInitBuildChoices,
 } from "@/lib/builder/init-build-choices";
+import { applyBriefColorPalette } from "@/lib/builder/brief-build-choices";
+import { getThemeColors, normalizeDesignTheme, resolveThemePalette } from "@/lib/builder/theme-presets";
 import { appendStreamWarning } from "@/lib/builder/stream-warning";
 import { normalizePlanArtifact } from "@/lib/gen/plan/schema";
 import { isCompatibilityShimPreviewUrl } from "@/lib/gen/preview/legacy/compatibility-shim";
@@ -13,6 +17,7 @@ import { MODEL_LABELS, canonicalizeModelId, canonicalModelIdToOwnModelId, getBui
 import { debugLog } from "@/lib/utils/debug";
 import { STREAM_SAFETY_TIMEOUT_DEFAULT_MS } from "./constants";
 import type { MessageOptions, ChatMessagingParams } from "./types";
+import { dispatchBuilderVersionSaved } from "@/lib/builder/builder-version-saved-event";
 import {
   appendAttachmentPrompt,
   appendModelInfoPart,
@@ -55,6 +60,7 @@ export function useCreateChat(
   const {
     chatId: _chatId,
     setChatId,
+    onChatCreated,
     chatIdParam,
     router,
     appProjectId,
@@ -62,6 +68,9 @@ export function useCreateChat(
     selectedModelTier,
     enableImageGenerations,
     enableImageMaterialization = false,
+    blobMediaPreference,
+    imageGenerationPreference,
+    scaffoldSelectionChangedRef,
     enableThinking,
     chatPrivacy,
     designThemePreset,
@@ -74,7 +83,6 @@ export function useCreateChat(
     scaffoldMode,
     scaffoldId,
     themeColors,
-    paletteState,
     pendingBriefRef,
     promptHandoffId,
     isAuditHandoff = false,
@@ -110,7 +118,8 @@ export function useCreateChat(
   const pendingCreateKeyRef = useRef<string | null>(null);
 
   const createNewChat = useCallback(
-    async (initialMessage: string, options: MessageOptions = {}, systemPromptOverride?: string) => {
+    async (initialMessage: string, options: MessageOptions = {}, systemPromptOverride?: string,
+      onVersionSaved?: (id: string) => void) => {
       if (isCreatingChat || createChatInFlightRef.current) return false;
       if (!initialMessage?.trim()) {
         toast.error("Please enter a message to start a new chat");
@@ -128,6 +137,13 @@ export function useCreateChat(
       const baseSystemPrompt = systemPromptOverride ?? systemPrompt;
       const baseScaffoldMode = options.scaffoldModeOverride ?? scaffoldMode;
       const baseScaffoldId = options.scaffoldIdOverride ?? scaffoldId;
+      const orderScope = `${appProjectId ?? linkedProjectId ?? "new-chat"}:new`;
+      const orderControls = { selectedModelTier, enableImageGenerations, enableImageMaterialization, enableThinking,
+        systemPrompt: baseSystemPrompt?.trim() || undefined, designThemePreset, themeColors, scaffoldMode, scaffoldId, buildMethod, promptHandoffId, promptAssistModel,
+        ...(blobMediaPreference !== undefined && { blobMediaPreference }),
+        ...(imageGenerationPreference !== undefined && { imageGenerationPreference }) };
+      const recovery = restorePendingBuildChoices(orderScope, initialMessage, options, orderControls, undefined,
+        { projectId: appProjectId, scaffoldSelectionChanged: scaffoldSelectionChangedRef?.current });
 
       // Byggval (init controls): strukturerade signaler för denna skapning,
       // lästa från den delade storen (samma källa som panelens UI-state).
@@ -136,6 +152,13 @@ export function useCreateChat(
       // explicit override > header-manual > Byggval > auto.
       const activeInitChoices = getCurrentInitBuildChoices();
       const initChoicesMeta = buildInitBuildChoicesMeta(activeInitChoices);
+      // Auto surfaces depend on the final server-side variant. The three
+      // chosen brand colors are already known, as are surfaces for a pinned mode.
+      const initTheme = normalizeDesignTheme(designThemePreset);
+      const palette = initChoicesMeta.colorModeHint
+        ? resolveThemePalette(initTheme, initChoicesMeta.colorModeHint)
+        : getThemeColors(initTheme);
+      const requestBrief = applyBriefColorPalette(pendingBriefRef?.current ?? null, palette ?? themeColors ?? null);
       // Komplexitet går strukturerat (meta.complexityHint → BuildSpec) OCH
       // som sektionsdirektiv; färgläge/ton saknar pipeline-fält och åker som
       // svenska direktiv i custom-instructions-kanalen (body.system →
@@ -166,7 +189,8 @@ export function useCreateChat(
         setBuildIntent?.(effectiveBuildIntent);
       }
 
-      const createKey = buildCreateChatKey(
+      const guidedHandoffId = promptHandoffId?.startsWith("guided_") ? promptHandoffId : null;
+      const createKey = guidedHandoffId ? `guided:${appProjectId}:${guidedHandoffId}` : buildCreateChatKey(
         initialMessage,
         options,
         selectedModelTier,
@@ -181,7 +205,7 @@ export function useCreateChat(
           planMode: options.planMode,
           promptAssistModel,
           promptAssistDeep,
-          paletteState,
+          ...readInitCompositionChoices(initChoicesMeta),
           // Byggval-hints skiljer jobb åt även när text/system är identiska.
           pageCountHint: initChoicesMeta.pageCountHint ?? null,
           styleKeywordsHint: initChoicesMeta.styleKeywordsHint ?? null,
@@ -190,7 +214,8 @@ export function useCreateChat(
           colorModeHint: initChoicesMeta.colorModeHint ?? null,
         },
       );
-      const existingLock = getActiveCreateChatLock(createKey);
+      // A duplicated tab inherits sessionStorage. Let the server reopen the bound guided chat.
+      const existingLock = guidedHandoffId ? null : getActiveCreateChatLock(createKey);
       if (existingLock) {
         if (existingLock.chatId) {
           setChatId(existingLock.chatId);
@@ -220,9 +245,18 @@ export function useCreateChat(
       resetBeforeCreateChat();
 
       const now = Date.now();
+      const createdAt = new Date(now).toISOString();
       const userMessageId = `user-${now}`;
       const assistantMessageId = `assistant-${now}`;
       const canonicalTier = canonicalizeModelId(selectedModelTier) ?? "max";
+      let createdChatId: string | null = null;
+      let pendingOrder: ReturnType<typeof pendingBuildRequest> | undefined;
+      const setCreatedChatId = (id: string | null) => {
+        createdChatId = id;
+        if (id && pendingOrder) bindPendingBuildChat(pendingOrder.scope, pendingOrder.id, id);
+        if (id) onChatCreated?.(id, { modelTier: canonicalTier, imageGenerations: enableImageGenerations });
+        setChatId(id);
+      };
       const engineModel = canonicalModelIdToOwnModelId(canonicalTier);
       const buildProfileId = getBuildProfileId(canonicalTier);
 
@@ -240,6 +274,7 @@ export function useCreateChat(
       setMessages([
         {
           id: userMessageId,
+          createdAt,
           role: "user",
           content: initialMessage,
           uiParts: isAuditHandoff
@@ -256,6 +291,7 @@ export function useCreateChat(
         },
         {
           id: assistantMessageId,
+          createdAt,
           role: "assistant",
           content: "",
           thinking: "",
@@ -289,7 +325,7 @@ export function useCreateChat(
         const deepBriefVisibility = resolveDeepBriefVisibilityFields({
           briefUsedThisTurn,
           meta,
-          initBrief: pendingBriefRef?.current ?? null,
+          initBrief: requestBrief,
         });
         appendModelInfoPart(setMessages, assistantMessageId, {
           modelId:
@@ -407,7 +443,7 @@ export function useCreateChat(
           throw new Error("No chat ID returned from API");
         }
 
-        setChatId(String(newChatId));
+        setCreatedChatId(String(newChatId));
         if (newLinkedProjectId) {
           onLinkedProjectId?.(String(newLinkedProjectId));
         }
@@ -478,7 +514,7 @@ export function useCreateChat(
         // buildDynamicContext(). If it is absent, keep the raw user text;
         // Core Rules already carry the base constraints, so a mechanical
         // Prompt Assist wrapper would only add noise.
-        const hasBrief = Boolean(pendingBriefRef?.current);
+        const hasBrief = Boolean(requestBrief);
         const formattedMessage = initialMessage;
         debugLog("AI", "Prompt formatting result", {
           originalLength: initialMessage.length,
@@ -494,6 +530,8 @@ export function useCreateChat(
         const thinkingForTier = enableThinking;
         const trimmedSystemPrompt = effectiveSystemPrompt?.trim();
         const promptMeta: Record<string, unknown> = {
+          ...(options.buildOrder && { buildOrder: options.buildOrder }),
+          ...readInitCompositionChoices(initChoicesMeta),
           promptOriginal: initialMessage,
           promptFormatted: formattedMessage,
           formattedChanged: formattedMessage.trim() !== initialMessage.trim(),
@@ -514,7 +552,6 @@ export function useCreateChat(
         if (appProjectId) promptMeta.appProjectId = appProjectId;
         if (designThemePreset && designThemePreset !== "off") promptMeta.designTheme = designThemePreset;
         if (themeColors) promptMeta.themeColors = themeColors;
-        if (paletteState?.selections?.length) promptMeta.palette = paletteState;
         if (initChoicesMeta.pageCountHint) {
           promptMeta.pageCountHint = initChoicesMeta.pageCountHint;
         }
@@ -534,16 +571,17 @@ export function useCreateChat(
           promptMeta.complexityHint = initChoicesMeta.complexityHint;
         }
         if (options.planMode) promptMeta.planMode = true;
+        else promptMeta.engineOperation = "build";
         if (options.promptSourceMeta && options.promptSourceMeta.sourceKind !== "f3-kick") {
           promptMeta.promptSourceKind = options.promptSourceMeta.sourceKind;
           promptMeta.promptSourceTechnical = options.promptSourceMeta.isTechnical;
           promptMeta.promptSourcePreservePayload = options.promptSourceMeta.preservePayload;
         }
-        if (pendingBriefRef?.current) {
-          promptMeta.brief = pendingBriefRef.current;
+        if (requestBrief) {
+          promptMeta.brief = requestBrief;
           promptMeta.promptAssistDeep = true;
         }
-        if (promptHandoffId && (isAuditHandoff || buildMethod === "kostnadsfri")) {
+        if (promptHandoffId && (isAuditHandoff || buildMethod === "kostnadsfri" || guidedHandoffId)) {
           promptMeta.promptHandoffId = promptHandoffId;
         }
         requestIncludedBrief = Boolean(promptMeta.brief);
@@ -578,10 +616,15 @@ export function useCreateChat(
         streamAbortRef.current = streamController;
         startStreamSafetyTimer(STREAM_SAFETY_TIMEOUT_DEFAULT_MS);
 
-        const response = await fetch(`${ENGINE_CHATS_API_PREFIX}/stream`, {
+        const recoveredIntent = recovery && buildRequestIntent(initialMessage, { options, ...recovery.controls, buildIntent: effectiveBuildIntent });
+        const intent = recovery && recoveredIntent === recovery.order.intent && isBuildRequestPending(recovery.order.scope, recovery.order.id)
+          ? recovery.order.intent : buildRequestIntent(initialMessage, { options, ...orderControls, buildIntent: effectiveBuildIntent });
+        const order = pendingBuildRequest(orderScope, intent, `${ENGINE_CHATS_API_PREFIX}/stream`, requestBody);
+        pendingOrder = order;
+        const response = await fetch(order.url, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(requestBody),
+          headers: { "Content-Type": "application/json", "x-build-request-id": order.id },
+          body: JSON.stringify(order.body),
           signal: streamController.signal,
         });
         streamController.signal.throwIfAborted();
@@ -594,6 +637,9 @@ export function useCreateChat(
             // ignore
           }
           streamController.signal.throwIfAborted();
+          if (isDefiniteBuildRejection(response.status, errorData)) {
+            finishBuildRequest(orderScope, order.id);
+          }
           const recoveredChatId =
             typeof errorData?.chatId === "string" ? errorData.chatId.trim() : "";
           if (recoveredChatId) {
@@ -638,6 +684,7 @@ export function useCreateChat(
         // Byggval nollställs först när en riktig version landat — awaitingInput
         // och planartefakt behåller valen till det första bygget.
         let createdVersionId: string | null = null;
+        let savedVersionId: string | undefined;
         if (contentType.includes("text/event-stream")) {
           const streamResult = await handleSseStream(
             response,
@@ -648,7 +695,7 @@ export function useCreateChat(
               chatId: null,
               setMessages,
               touchStreamSafetyTimer,
-              setChatId,
+              setChatId: setCreatedChatId,
               chatIdParam,
               // Force Byggval-effective intent into SSE URL writes. Without this
               // the shared builder falls back to stale React state (landing
@@ -675,20 +722,49 @@ export function useCreateChat(
               promptAssistModel,
               promptAssistDeep,
               briefUsedThisTurn: requestIncludedBrief,
-              initBrief: pendingBriefRef?.current ?? null,
+              initBrief: requestBrief,
             },
             streamController.signal,
           );
           streamController.signal.throwIfAborted();
           createdVersionId = streamResult.versionIdFromStream;
+          savedVersionId = streamResult.savedVersionId;
         } else {
           const data = await response.json();
           streamController.signal.throwIfAborted();
+          if ((data.reusedGuidedChat === true || data.reusedBuildRequest === true) && typeof data.id === "string" && data.id) {
+            let replayedVersionId: string | undefined;
+            if (data.reusedBuildRequest === true) {
+              bindPendingBuildChat(orderScope, order.id, data.id);
+              const replayed = await followReplayedBuildRequest(data.id, order.id, streamController.signal, setMessages, touchStreamSafetyTimer);
+              replayedVersionId = replayed.versionId;
+              streamController.signal.throwIfAborted();
+            } else setMessages([]);
+            setChatId(data.id);
+            const params = buildBuilderParams({ chatId: data.id, project: appProjectId ?? undefined, buildIntent: effectiveBuildIntent });
+            router.replace(`/builder?${params.toString()}`);
+            clearPendingBuilderDraft();
+            finishBuildRequest(orderScope, order.id);
+            mutateVersions();
+            if (data.reusedBuildRequest === true) onGenerationComplete?.({ chatId: data.id, ...(replayedVersionId && { versionId: replayedVersionId }) });
+            if (replayedVersionId) {
+              resetInitBuildChoices();
+              onVersionSaved?.(replayedVersionId);
+              dispatchBuilderVersionSaved({
+                chatId: data.id, versionId: replayedVersionId,
+                actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
+                turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
+              });
+            }
+            return true;
+          }
           const nonStreamResult = await handleNonStreamingCreate(data);
           streamController.signal.throwIfAborted();
           createdVersionId = nonStreamResult.versionId;
+          if (typeof data.versionId === "string" && !data.awaitingInput) savedVersionId = data.versionId;
         }
         // Brief consumed by server — clear only on success so retries can reuse it.
+        finishBuildRequest(orderScope, order.id);
         if (pendingBriefRef?.current) {
           pendingBriefRef.current = null;
         }
@@ -697,8 +773,17 @@ export function useCreateChat(
         if (createdVersionId) {
           resetInitBuildChoices();
         }
+        if (savedVersionId && createdChatId) {
+          onVersionSaved?.(savedVersionId);
+          dispatchBuilderVersionSaved({
+            chatId: createdChatId, versionId: savedVersionId,
+            actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
+            turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
+          });
+        }
         clearPendingBuilderDraft();
       } catch (error) {
+        if (error instanceof ConfirmedBuildFailure && pendingOrder) finishBuildRequest(pendingOrder.scope, pendingOrder.id);
         if (isClientInitiatedAbort(error, streamController)) {
           debugLog("AI", "Create chat stream aborted by client");
           return true;
@@ -755,11 +840,15 @@ export function useCreateChat(
       selectedModelTier,
       enableImageGenerations,
       enableImageMaterialization,
+      blobMediaPreference,
+      imageGenerationPreference,
+      scaffoldSelectionChangedRef,
       enableThinking,
       designThemePreset,
       systemPrompt,
       setMessages,
       setChatId,
+      onChatCreated,
       chatIdParam,
       router,
       appProjectId,
@@ -780,7 +869,6 @@ export function useCreateChat(
       scaffoldMode,
       scaffoldId,
       themeColors,
-      paletteState,
       pendingBriefRef,
       promptHandoffId,
       isAuditHandoff,

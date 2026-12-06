@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getDefaultPaletteState } from "@/lib/builder/palette";
 
 const createProject = vi.hoisted(() => vi.fn());
 const getProject = vi.hoisted(() => vi.fn());
@@ -38,12 +37,9 @@ describe("useBuilderProjectHydration new entry", () => {
         forceNew: true,
         hasEntryParams: false,
         isAuthLoading: false,
-        paletteState: getDefaultPaletteState(),
         projectParam: null,
         autoProjectInitRef: ref(false),
-        lastPaletteSavedRef: ref<string | null>(null),
         lastProjectIdRef: ref<string | null>(null),
-        paletteLoadedRef: ref(false),
         router,
         searchParams: new URLSearchParams("new=1") as never,
         setAppProjectId: setAppProjectId as never,
@@ -51,7 +47,6 @@ describe("useBuilderProjectHydration new entry", () => {
         setAuthModalReason: setter(),
         setClearedPreviewVersionId: setter(),
         setEntryIntentActive: setter(),
-        setPaletteState: setter(),
         setServerProjectChatId: setter(),
         setServerProjectDemoUrl: setter(),
         setServerProjectMessages: setter(),
@@ -84,12 +79,9 @@ describe("useBuilderProjectHydration new entry", () => {
         forceNew: true,
         hasEntryParams: true,
         isAuthLoading: false,
-        paletteState: getDefaultPaletteState(),
         projectParam: "proj_1",
         autoProjectInitRef: ref(false),
-        lastPaletteSavedRef: ref<string | null>(null),
         lastProjectIdRef: ref<string | null>(null),
-        paletteLoadedRef: ref(false),
         router,
         searchParams: new URLSearchParams(
           "project=proj_1&promptId=prompt_1&buildMethod=freeform&new=1",
@@ -99,7 +91,6 @@ describe("useBuilderProjectHydration new entry", () => {
         setAuthModalReason: setter(),
         setClearedPreviewVersionId: setter(),
         setEntryIntentActive: setter(),
-        setPaletteState: setter(),
         setServerProjectChatId: setter(),
         setServerProjectDemoUrl: setter(),
         setServerProjectMessages: setter(),
@@ -128,12 +119,9 @@ describe("useBuilderProjectHydration new entry", () => {
         forceNew: true,
         hasEntryParams: false,
         isAuthLoading: false,
-        paletteState: getDefaultPaletteState(),
         projectParam: "proj_1",
         autoProjectInitRef: ref(false),
-        lastPaletteSavedRef: ref<string | null>(null),
         lastProjectIdRef: ref<string | null>(null),
-        paletteLoadedRef: ref(false),
         router,
         searchParams: new URLSearchParams(
           "project=proj_1&buildMethod=freeform&new=1&gclid=KeepMe",
@@ -143,7 +131,6 @@ describe("useBuilderProjectHydration new entry", () => {
         setAuthModalReason: setter(),
         setClearedPreviewVersionId: setter(),
         setEntryIntentActive: setter(),
-        setPaletteState: setter(),
         setServerProjectChatId: setter(),
         setServerProjectDemoUrl: setter(),
         setServerProjectMessages: setter(),
@@ -179,12 +166,9 @@ describe("useBuilderProjectHydration new entry", () => {
           forceNew: true,
           hasEntryParams: false,
           isAuthLoading: false,
-          paletteState: getDefaultPaletteState(),
           projectParam: null,
           autoProjectInitRef: ref(false),
-          lastPaletteSavedRef: ref<string | null>(null),
           lastProjectIdRef: ref<string | null>(null),
-          paletteLoadedRef: ref(false),
           router,
           searchParams: new URLSearchParams("new=1") as never,
           setAppProjectId: setAppProjectId as never,
@@ -192,7 +176,6 @@ describe("useBuilderProjectHydration new entry", () => {
           setAuthModalReason: setter(),
           setClearedPreviewVersionId: setter(),
           setEntryIntentActive: setter(),
-          setPaletteState: setter(),
           setServerProjectChatId: setter(),
           setServerProjectDemoUrl: setter(),
           setServerProjectMessages: setter(),
@@ -219,5 +202,51 @@ describe("useBuilderProjectHydration new entry", () => {
     for (const { router } of [first, second]) {
       expect(router.replace).not.toHaveBeenCalledWith(expect.stringContaining("project_old"));
     }
+  });
+
+  it("loads a saved project whose meta still carries an old palette payload without saving it back", async () => {
+    getProject.mockResolvedValue({
+      project: { name: "Gammalt projekt" },
+      data: {
+        chat_id: "chat_old",
+        meta: {
+          palette: { selections: [{ id: "dialog", label: "Dialog", source: "shadcn-component" }] },
+        },
+      },
+    });
+    const setter = () => vi.fn() as never;
+    const setAppProjectName = vi.fn();
+    const setServerProjectChatId = vi.fn();
+
+    renderHook(() =>
+      useBuilderProjectHydration({
+        appProjectId: "project_old",
+        chatId: null,
+        chatIdParam: null,
+        entryKind: "blank",
+        forceNew: false,
+        hasEntryParams: false,
+        isAuthLoading: false,
+        projectParam: "project_old",
+        autoProjectInitRef: ref(false),
+        lastProjectIdRef: ref<string | null>(null),
+        router: { replace: vi.fn() },
+        searchParams: new URLSearchParams("project=project_old") as never,
+        setAppProjectId: setter(),
+        setAppProjectName: setAppProjectName as never,
+        setAuthModalReason: setter(),
+        setClearedPreviewVersionId: setter(),
+        setEntryIntentActive: setter(),
+        setServerProjectChatId: setServerProjectChatId as never,
+        setServerProjectDemoUrl: setter(),
+        setServerProjectMessages: setter(),
+        setServerProjectPreviewOverrideUrl: setter(),
+        setServerProjectPreviewOverrideVersionId: setter(),
+      }),
+    );
+
+    await waitFor(() => expect(setAppProjectName).toHaveBeenCalledWith("Gammalt projekt"));
+    await waitFor(() => expect(setServerProjectChatId).toHaveBeenCalledWith("chat_old"));
+    expect(saveProjectData).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,75 @@
+{
+  "versionId": "e87c2962-d1c8-4f31-9f6b-97005808c8a7",
+  "versionNumber": 3,
+  "chatId": "5d377c91-8618-4ddd-ab01-b9bf28071580",
+  "measuredAt": "2026-11-30T05:40:13.471Z",
+  "atomicOrder": {
+    "present": true,
+    "assistantOwns": true,
+    "versionMatches": true,
+    "filesRevision": "67fd5a7e9f41ab023fa8d8d1035df8ea",
+    "revisionMatches": true,
+    "baseMatches": true,
+    "sourceMatches": true,
+    "choiceMatches": true
+  },
+  "priorV2": {
+    "versionId": "facc3de3-a279-4259-8678-cf115725eb93",
+    "filesRevision": "e26f8526977f5f31c4093dacff44d0de",
+    "unchanged": true,
+    "receipt": {
+      "requested": null,
+      "status": "unverified"
+    }
+  },
+  "filesRevision": "67fd5a7e9f41ab023fa8d8d1035df8ea",
+  "source": "responsive-browser",
+  "receipt": {
+    "requested": {
+      "kind": "video",
+      "placement": "after-title"
+    },
+    "status": "verified",
+    "viewports": {
+      "desktop": "verified",
+      "mobile": "verified"
+    },
+    "detail": "Webbläsaren spelade upp den valda videon efter rubriken med inbyggda kontroller."
+  },
+  "desktop": {
+    "width": 1280,
+    "visibleHeading": {
+      "width": 708.796875,
+      "height": 85.296875
+    },
+    "visibleMedia": {
+      "width": 874,
+      "height": 491.625
+    },
+    "status": "verified",
+    "reason": "matched",
+    "videoReady": true,
+    "controls": true,
+    "playback": true,
+    "dom": "after-title",
+    "visual": "after-title"
+  },
+  "mobile": {
+    "width": 375,
+    "visibleHeading": {
+      "width": 266.5,
+      "height": 105.03125
+    },
+    "visibleMedia": {
+      "width": 317,
+      "height": 178.3125
+    },
+    "status": "verified",
+    "reason": "matched",
+    "videoReady": true,
+    "controls": true,
+    "playback": true,
+    "dom": "after-title",
+    "visual": "after-title"
+  }
+}

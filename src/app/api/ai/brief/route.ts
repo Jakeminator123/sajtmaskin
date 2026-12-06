@@ -3,9 +3,11 @@ import { requireNotBot } from "@/lib/bot-protection";
 import { withRateLimit } from "@/lib/rate-limit";
 import { getRequestUserId } from "@/lib/tenant";
 import { debugLog, errorLog } from "@/lib/utils/debug";
+import { isProviderOutputSchemaRejected } from "@/lib/providers/own-engine/provider-error-messages";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { flushPendingUsageWrites, getLlmUsageContext, runWithLlmUsageContext, setLlmUsageContext } from "@/lib/observability/llm-usage";
 import { normalizeAssistModel } from "@/lib/builder/prompt-assist";
+import { splitStudioPageCopy } from "@/lib/builder/studio-page-outline";
 import {
   buildBriefTrace,
   briefRequestSchema,
@@ -17,6 +19,13 @@ import {
   type BriefBuildChoicesInput,
 } from "@/lib/builder/brief-build-choices";
 import { formatBriefBuildChoicesForPrompt } from "@/lib/builder/brief-build-choices-format";
+import {
+  buildVariantHintsForBrief,
+  formatDesignVariantChoices,
+  prepareInitDesignChoices,
+} from "@/lib/gen/scaffold-variants/variant-hints";
+import { matchScaffold, scaffoldForExplicitIntent } from "@/lib/gen/scaffolds/matcher";
+import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
 import {
   buildBriefCacheKey,
   readBriefCache,
@@ -110,7 +119,7 @@ export async function POST(req: Request) {
       }
 
       const {
-        prompt,
+        prompt: submittedPrompt,
         provider,
         model,
         temperature,
@@ -119,27 +128,44 @@ export async function POST(req: Request) {
         source,
         buildIntent,
         scaffoldId,
+        heroChoice, variantId, dossierIds, excludedDossierIds, primaryDossierId,
         pageCountHint,
         styleChoiceHint,
         styleKeywordsHint,
         toneKeywordsHint,
         colorModeHint,
         complexityHint,
+        designThemePreset,
+        themeColors,
       } = parsed.data;
+      const prompt = splitStudioPageCopy(submittedPrompt)?.customerPrompt ?? submittedPrompt;
       const normalizedModel = normalizeAssistModel(model);
       const briefSource = source?.trim() || "unspecified_client";
       const buildChoices: BriefBuildChoicesInput = {
         buildIntent,
         scaffoldId,
+        heroChoice, variantId, dossierIds, excludedDossierIds, primaryDossierId,
         pageCountHint,
         styleChoiceHint,
         styleKeywordsHint,
         toneKeywordsHint,
         colorModeHint,
         complexityHint,
+        designThemePreset,
+        themeColors,
       };
-      const buildChoicesExtras = briefBuildChoicesCacheExtras(buildChoices);
-      const buildChoicesHints = formatBriefBuildChoicesForPrompt(buildChoices);
+      const scaffoldMatch = scaffoldId ? getScaffoldById(scaffoldId) : matchScaffold(prompt, buildIntent);
+      const scaffold = buildIntent ? scaffoldForExplicitIntent(scaffoldMatch, buildIntent) : scaffoldMatch;
+      const { pinned, candidates } = prepareInitDesignChoices(scaffold, prompt, buildChoices);
+      const designVariantOptions = pinned ? [pinned.id] : candidates.map(({ id }) => id);
+      const buildChoicesExtras = {
+        ...briefBuildChoicesCacheExtras(buildChoices),
+        ...(designVariantOptions.length > 0 && { designVariantOptions: JSON.stringify(designVariantOptions) }),
+      };
+      const buildChoicesHints = [
+        formatBriefBuildChoicesForPrompt(buildChoices, buildVariantHintsForBrief(scaffold, pinned, prompt)),
+        formatDesignVariantChoices(candidates),
+      ].filter(Boolean).join("\n\n") || undefined;
       const trace = buildBriefTrace({
         source: briefSource,
         prompt,
@@ -269,6 +295,12 @@ export async function POST(req: Request) {
         });
       } catch (briefErr) {
         errorLog("AI", "AI brief generation failed", briefErr);
+        if (isProviderOutputSchemaRejected(briefErr)) {
+          return NextResponse.json({
+            code: "brief_schema_unavailable",
+            error: "Sajtmaskins briefsteg är tillfälligt otillgängligt.",
+          }, { status: 500 });
+        }
         return NextResponse.json(
           {
             error: "AI kunde inte generera brief. Försök igen eller förenkla prompten.",

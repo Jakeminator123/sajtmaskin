@@ -72,6 +72,13 @@ def load_workload(repo_root: Path, workload_id: str) -> dict[str, Any] | None:
     return None
 
 
+def resolve_model_alias(model: str) -> str:
+    model = model.strip()
+    if model in {"gpt-6.1-sol", "openai/gpt-6.1-sol"}:
+        return "gpt-6.2-sol"
+    return model
+
+
 def _string_list(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
@@ -92,7 +99,7 @@ def resolve_model_choices(repo_root: Path, workload_id: str) -> tuple[str, ...]:
         else []
     )
     ordered += _string_list(workload.get("fallbackModels"))
-    deduped = tuple(dict.fromkeys(ordered))
+    deduped = tuple(dict.fromkeys(resolve_model_alias(model) for model in ordered))
     return deduped or fallback
 
 
@@ -112,13 +119,13 @@ def resolve_vision_models(repo_root: Path, workload_id: str) -> frozenset[str]:
     workload = load_workload(repo_root, workload_id)
     if workload is None:
         return VISION_FALLBACKS.get(workload_id, frozenset())
-    return frozenset(_string_list(workload.get("visionModels")))
+    return frozenset(resolve_model_alias(model) for model in _string_list(workload.get("visionModels")))
 
 
 def model_supports_vision(repo_root: Path, workload_id: str, model: str) -> bool:
     """True bara när manifestet pekar ut exakt det modell-id:t som
     vision-kapabelt för workloaden."""
-    return model.strip() in resolve_vision_models(repo_root, workload_id)
+    return resolve_model_alias(model) in resolve_vision_models(repo_root, workload_id)
 
 
 def _bare_model_id(model: str) -> str:
@@ -130,8 +137,8 @@ def _bare_model_id(model: str) -> str:
 
 def resolve_reasoning_effort(repo_root: Path, workload_id: str, model: str) -> str | None:
     """Läs workloadens effort för de text- och bildmodeller som stöds här."""
-    model_id = _bare_model_id(model)
-    if model_id not in {"gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol"}:
+    model_id = _bare_model_id(resolve_model_alias(model))
+    if model_id not in {"gpt-6.2-sol", "gpt-6.1-terra"}:
         return None
     workload = load_workload(repo_root, workload_id)
     if workload is None:

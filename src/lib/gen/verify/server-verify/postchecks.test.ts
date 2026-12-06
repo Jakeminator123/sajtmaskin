@@ -49,7 +49,7 @@ describe("ONE generation/cron postchecks core", () => {
       version: { id: "v", chat_id: "c", files_revision: revision, files_json: JSON.stringify(files), lifecycle_stage: "design",
         edit_kind: null, release_state: "draft", verification_state: "pending", verification_summary: null,
         selected_dossier_env_keys: null, preview_url: null, created_at: new Date(NOW - 600_000).toISOString() } as never };
-    policy = { previewPolicy: "fidelity2", verificationPolicy: "standard", serverVerify: { run: false, reason: "design_preview_skip_verify" },
+    policy = { stage: "design", verificationPolicy: "standard", serverVerify: { run: false, reason: "design_preview_skip_verify" },
       preview: { canStartPreview: true, hasBuildBreakingFindings: false },
       postChecks: { materializeImages: true, willRunQualityGate: false, qualityGatePlanned: false } };
     vi.spyOn(repo, "getServerPostcheckTarget").mockImplementation(async () => ({ ...target, version: { ...target.version, files_revision: revision } }));
@@ -349,6 +349,62 @@ describe("ONE generation/cron postchecks core", () => {
     expect(budget.recordServerResumeHold).toHaveBeenCalledWith(expect.objectContaining({ runId: "holder", filesRevision: "r1" }), reason);
     expect(budget.reserveServerResumeAttempt).not.toHaveBeenCalled(); expect(images.prepareVersionImages).not.toHaveBeenCalled();
   });
+  it.each([[null, false], ["version_closed", false], ["attempts_exhausted", true]] as const)(
+    "releases a quick slot after a retryable resume failure according to the budget receipt (%s)", async (reason, terminal) => {
+      target.quickCampaign = true;
+      vi.mocked(preview.persistVersionPreviewOutcome).mockResolvedValueOnce(false);
+      vi.mocked(budget.settleServerResumeAttempt).mockResolvedValueOnce({ status: "resume_settled", snapshot: {
+        disposition: reason ? "terminal" : "backoff", terminal: reason,
+        attempts: [1, 2, 3].map(attemptId => ({ attemptId, outcome: "retryable_failure", settledFilesRevision: "r2" })),
+      } } as never);
+      expect(await runVersionPostchecks({ ...input, entry: "resume" })).toMatchObject({ reason: "preview_persist_failed", retryable: true });
+      expect(budget.settleServerResumeAttempt).toHaveBeenCalledWith(expect.anything(), 1, "retryable_failure");
+      expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+        chatId: "c", versionId: "v", userId: "u", quickVerificationTerminal: terminal,
+        quickVerificationRevision: terminal ? "r2" : undefined,
+      });
+    },
+  );
+  it.each([false, true])("lets the hold receipt decide whether the last quick reservation is terminal (%s)", async terminal => {
+    target.quickCampaign = true;
+    vi.mocked(probes.readProductPostcheckPreviewProbe).mockResolvedValueOnce({ versionId: "v", filesRevision: "r1",
+      running: false, readinessState: "failed" } as never);
+    vi.mocked(budget.recordServerResumeHold).mockResolvedValueOnce({ status: "resume_held", snapshot: {
+      disposition: terminal ? "terminal" : "backoff", terminal: terminal ? "holds_exhausted" : null,
+      boundedHolds: terminal ? 20 : 19, lastHold: { reason: "runtime_hold", filesRevision: "r1" },
+    } } as never);
+    expect(await runVersionPostchecks({ ...input, entry: "resume" })).toMatchObject({ reason: "runtime_hold", retryable: true });
+    expect(budget.recordServerResumeHold).toHaveBeenCalledWith(expect.anything(), "runtime_hold");
+    expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+      chatId: "c", versionId: "v", userId: "u", quickVerificationTerminal: terminal,
+      quickVerificationRevision: terminal ? "r1" : undefined,
+    });
+  });
+  it.each([
+    ["policy_stop", false], ["policy_stop", true], ["attempts_exhausted", false], ["attempts_exhausted", true],
+    ["holds_exhausted", false], ["holds_exhausted", true],
+  ] as const)("delayed resume replays a terminal %s only for its own revision (same=%s)", async (terminal, sameRevision) => {
+    target.quickCampaign = true;
+    revision = "new-working-revision";
+    const receiptRevision = sameRevision ? revision : "previous-revision";
+    const attempts = terminal === "policy_stop"
+      ? [{ attemptId: 1, runId: "earlier", filesRevision: receiptRevision, settledFilesRevision: receiptRevision, outcome: "terminal" }]
+      : terminal === "attempts_exhausted"
+        ? [1, 2, 3].map(attemptId => ({ attemptId, runId: "earlier", filesRevision: "previous-revision",
+          settledFilesRevision: receiptRevision, outcome: "retryable_failure" }))
+        : [];
+    vi.mocked(budget.readServerResumeControl).mockResolvedValueOnce({ status: "resume_control", snapshot: {
+      disposition: "terminal", terminal, attempts, boundedHolds: terminal === "holds_exhausted" ? 20 : 0,
+      lastHold: terminal === "holds_exhausted" ? { reason: "runtime_hold", filesRevision: receiptRevision } : undefined,
+    } } as never);
+
+    expect(await runVersionPostchecks({ ...input, entry: "resume" })).toMatchObject({ kind: "stop", reason: "resume_resume_control" });
+    expect(budget.reserveServerResumeAttempt).not.toHaveBeenCalled();
+    expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+      chatId: "c", versionId: "v", userId: "u", quickVerificationTerminal: sameRevision,
+      quickVerificationRevision: sameRevision ? revision : undefined,
+    });
+  });
   it("import control is non-paid/non-mutating, disables LR and preserves literal project files", async () => {
     target.imported = true; target.hasBilling = false; target.version.edit_kind = "imported_repo";
     vi.mocked(budget.readServerRepairBudget).mockResolvedValue({ status: "history_unknown" });
@@ -360,7 +416,7 @@ describe("ONE generation/cron postchecks core", () => {
   });
   it.each(["f2_qg", "f3_verify", "diagnostic_only"])("selects exactly ONE held gate for %s, never a promotive diagnostic fallback", async lane => {
     policy.postChecks.willRunQualityGate = true; policy.postChecks.qualityGatePlanned = true;
-    if (lane === "f3_verify") { target.version.lifecycle_stage = "integrations"; policy.previewPolicy = "fidelity3"; policy.serverVerify.run = true; }
+    if (lane === "f3_verify") { target.version.lifecycle_stage = "integrations"; policy.stage = "integrations"; policy.serverVerify.run = true; }
     if (lane === "diagnostic_only") { policy.serverVerify.run = true; policy.serverVerify.diagnosticOnly = true; }
     await runVersionPostchecks(input);
     expect(gate.runQualityGateOnExportable).toHaveBeenCalledTimes(1);
@@ -390,6 +446,23 @@ describe("ONE generation/cron postchecks core", () => {
       status: 200, kind: "continue", filesRevision: "r2", vmGatePassed: true, promoted: true, advisory: false }));
     expect(repo.promoteVersion).toHaveBeenCalledWith("v", "Automatic verification passed.", "holder");
     expect(budget.completeServerPostchecks).toHaveBeenCalledTimes(1);
+  });
+  it.each([true, false])("runs the final gate for quick builder follow-up even with skip policy (pass=%s)", async passed => {
+    target.quickCampaign = true;
+    const check = { check: "build", passed, exitCode: passed ? 0 : 1, output: "", durationMs: 1 };
+    vi.mocked(gate.runQualityGateOnExportable).mockResolvedValue({ results: [check], verifyLaneDurationMs: 1,
+      firstFailureCheck: passed ? null : "build", jobStartedAt: null, jobFinishedAt: null });
+    vi.mocked(promoteGuard.assertPromoteAllowed).mockResolvedValue({ allowed: true });
+    vi.mocked(repo.promoteVersion).mockResolvedValue(target.version);
+    const outcome = await runVersionPostchecks(input);
+    expect(gate.runQualityGateOnExportable).toHaveBeenCalledTimes(1);
+    expect(outcome).toMatchObject(passed ? { kind: "continue", promoted: true } : { kind: "stop", reason: "quality_gate_failed" });
+    expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+      chatId: "c", versionId: "v", userId: "u", quickVerificationTerminal: !passed,
+      quickVerificationRevision: passed ? undefined : "r2",
+    });
+    expect(vi.mocked(lease.releaseVerifyLease).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(billing.settleExistingGenerationBillingIfPresent).mock.invocationCallOrder[0]!);
   });
   it.each(["image", "preview", "persist", "product", "renew"])("original deadline exhausted during %s stops before another phase/model/gate", async phase => {
     const expire = () => vi.mocked(Date.now).mockReturnValue(deadline);

@@ -29,9 +29,12 @@
 import {
   BOOKING_APPOINTMENT_OBJECT_SOURCE,
   CAPABILITY_VOCABULARY,
+  GALLERY_LIGHTBOX_PATTERNS,
   type CapabilityVocabularyEntry,
 } from "./follow-up-capability-vocabulary";
-import { isCapabilityNegated, isTermFullyNegated } from "./prompt-negation";
+import { outsidePageSubject } from "./page-subject";
+import { explicitlyRequestsPlayableGame } from "./playable-game-intent";
+import { excludesPageImages, isCapabilityNegated, isTermFullyNegated } from "./prompt-negation";
 
 export type CapabilitySpecificityTier = "generic" | "specific" | "beyond-dossier";
 
@@ -125,11 +128,11 @@ const STRONG_ADD_VERB_PATTERNS: RegExp[] = [
   // Att önskeformen "skulle vilja SÄTTA IN" redan låg i mönstret nedan
   // gjorde luckan asymmetrisk: det artiga läget öppnade gaten, imperativen
   // gjorde det inte.
-  /(?<![\p{L}\p{N}_])(?:lägg(?:er|de)?\s+(?:till|in|dit)|sätt(?:er|te)?\s+(?:in|dit)|stoppa(?:r|de)?\s+in|infoga(?:r|de)?|inkludera(?:r|de)?|skapa(?:r|de)?|bygg(?:er|de)?|gör|designa(?:r|de)?|implementera(?:r|de)?|aktivera(?:r|de)?|koppla(?:r|de)?\s+(?:på|in))(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:lägg(?:er|de)?\s+(?:till|in|dit)|sätt(?:er|te)?\s+(?:in|dit)|stoppa(?:r|de)?\s+in|infoga(?:r|de)?|bädda(?:r|de)?\s+in|inkludera(?:r|de)?|skapa(?:r|de)?|bygg(?:er|de)?|gör|designa(?:r|de)?|implementera(?:r|de)?|aktivera(?:r|de)?|koppla(?:r|de)?\s+(?:på|in))(?![\p{L}\p{N}_])/iu,
   // Artigt önskeläge med efterföljande handlingsverb: "jag skulle vilja lägga
   // till / sätta in / koppla …". Rena önskeformer ligger i WEAK nedan.
   /(?<![\p{L}\p{N}_])skulle\s+vilja\s+(?:lägga\s+till|sätta\s+in|koppla|bygga|skapa|aktivera|integrera)(?![\p{L}\p{N}_])/iu,
-  /(?<![\p{L}\p{N}_])(?:add|insert|include|build|create|implement|set\s+up|wire\s+up|hook\s+up|enable|integrate)(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:add|insert|embed|include|build|create|implement|set\s+up|wire\s+up|hook\s+up|enable|integrate)(?![\p{L}\p{N}_])/iu,
   // Appointment actions express the addition themselves. Keep this phrase-
   // specific so a subject/modal sentence over the short-prompt budget
   // ("customers can schedule appointments online") opens the gate without
@@ -138,6 +141,10 @@ const STRONG_ADD_VERB_PATTERNS: RegExp[] = [
     String.raw`(?<![\p{L}\p{N}_])(?:boka|book|schedule)\s+${BOOKING_APPOINTMENT_OBJECT_SOURCE}(?![\p{L}\p{N}_])`,
     "iu",
   ),
+  // A desire with an indefinite object names something new ("Vi vill ha en
+  // karusell … och byt färg på knappen", "Kan vi få en karta …"). A refine
+  // elsewhere in the message is then a second wish, not the main act.
+  /(?<![\p{L}\p{N}_])(?:vill\s+ha|behöver|önskar|kan\s+(?:vi|ni|jag|man)\s+få|går\s+det\s+att\s+få)\s+(?:också\s+|även\s+)?(?:en|ett|några)(?![\p{L}\p{N}_])/iu,
 ];
 
 /**
@@ -153,11 +160,11 @@ const STRONG_ADD_VERB_PATTERNS: RegExp[] = [
  * direction, since the user then asks for a capability and silently gets none.
  */
 const WEAK_ADD_VERB_PATTERNS: RegExp[] = [
-  /(?<![\p{L}\p{N}_])(?:vi\s+)?(?:vill\s+ha|behöver|önskar|ska\s+(?:ha|kunna)|borde\s+ha|måste\s+ha)(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:vi\s+)?(?:vill\s+ha|behöver|önskar|ska\s+(?:ha|kunna)|(?:borde|bör|måste)\s+(?:ha|kunna)|kan\s+(?:vi|ni|jag|man)\s+få|går\s+det\s+att\s+få)(?![\p{L}\p{N}_])/iu,
   // V2 word order (prod 2026-07-31, "springa"-sajten): "Denna ska jag kunna
   // klicka på…" — subjektet hamnar MELLAN "ska" och "kunna", så
   // `ska\s+(?:ha|kunna)` ovan missar den vanligaste talspråksformen.
-  /(?<![\p{L}\p{N}_])ska(?:ll)?\s+(?:jag|vi|man|du|ni|hen|hon|han|den|det|de|besökar(?:e|na)|användar(?:e|na)|kunder(?:na)?)\s+(?:ha|kunna|få)(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:ska(?:ll)?|borde|bör)\s+(?:jag|vi|man|du|ni|hen|hon|han|den|det|de|besökar(?:e|na)|användar(?:e|na)|kunder(?:na)?)\s+(?:ha|kunna|få)(?![\p{L}\p{N}_])/iu,
   /(?<![\p{L}\p{N}_])skulle\s+vilja\s+(?:ha|kunna|testa|prova)(?![\p{L}\p{N}_])/iu,
   /(?<![\p{L}\p{N}_])(?:ha\s+(?:en|ett|några))(?![\p{L}\p{N}_])/iu,
   /(?<![\p{L}\p{N}_])(?:i\s+want|we\s+want|i\s+need|we\s+need|should\s+have|need\s+to\s+have|needs?\s+a)(?![\p{L}\p{N}_])/iu,
@@ -280,7 +287,7 @@ const SPECIFIC_BEHAVIOR_MARKERS: RegExp[] = [
 
 const GENERIC_TIER_WORD_BUDGET = 8;
 
-function uniquePreservingOrder<T>(values: Iterable<T>): T[] {
+export function uniquePreservingOrder<T>(values: Iterable<T>): T[] {
   const seen = new Set<T>();
   const out: T[] = [];
   for (const value of values) {
@@ -354,6 +361,20 @@ function resolveTier(params: {
   return "generic";
 }
 
+// A bare gallery is ambiguous as a positive request (it may be a venue), but
+// "utan galleri" can rule out a gallery proposed by the brief. Include the
+// lightbox vocabulary so a separate positive "klickbara bilder" still wins.
+const galleryMentions = [
+  /(?<![\p{L}\p{N}_])(?:galleri(?:et|er|erna)?|galler(?:y|ies))(?![\p{L}\p{N}_])/iu,
+  ...GALLERY_LIGHTBOX_PATTERNS,
+];
+
+export function excludesImageGallery(prompt: string): boolean {
+  const mentioned = galleryMentions.filter((term) => term.test(prompt));
+  if (mentioned.length) return mentioned.every((term) => isTermFullyNegated(prompt, term));
+  return excludesPageImages(prompt);
+}
+
 /**
  * Detect dossier-mappable capabilities in a follow-up prompt.
  *
@@ -366,14 +387,15 @@ export function detectFollowUpCapabilities(
   message: string,
   options?: { mode?: "followUp" | "init" },
 ): FollowUpCapabilityDetection {
-  const trimmed = String(message ?? "").trim();
-  const wordCount = countWords(trimmed);
+  const raw = String(message ?? "").trim();
+  const trimmed = options?.mode === "init" ? (outsidePageSubject(raw) ?? raw).trim() : raw;
+  const wordCount = countWords(raw);
   if (!trimmed) {
     return {
       capabilities: [],
       capabilityIds: [],
       tierByCapability: {},
-      wordCount: 0,
+      wordCount,
       referencesExistingCapability: false,
       modifyReferenceMatches: [],
     };
@@ -408,7 +430,7 @@ export function detectFollowUpCapabilities(
     (veryShortNounOnly && !refineOrMoveVerbPresent) ||
     modifyReferenceMatches.length > 0 ||
     hasIntegrationCredentialCue(trimmed);
-  if (!allowDetection) {
+  if (!allowDetection && !explicitlyRequestsPlayableGame(trimmed)) {
     return {
       capabilities: [],
       capabilityIds: [],
@@ -421,9 +443,12 @@ export function detectFollowUpCapabilities(
 
   const detections: DetectedCapability[] = [];
   for (const entry of CAPABILITY_VOCABULARY) {
+    if (!allowDetection && entry.capability !== "interactive-game") continue;
     const matchedKeywords = findMatches(trimmed, entry.patterns);
     if (matchedKeywords.length === 0) continue;
-    if (isCapabilityNegated(trimmed, entry.capability)) continue;
+    // A video forbidden in one section can still be explicitly requested on
+    // another page. The site-wide exclusion is resolved in the order contract.
+    if (entry.capability !== "video-embed" && isCapabilityNegated(trimmed, entry.capability)) continue;
     // Provider-negation, positiva träffar (Codex P2 på #445, spegelfallet):
     // "add a contact form, no postgres" matchar `database`-mönstret bara via
     // den NEGERADE providern — kräv minst ett mönster med en förekomst
@@ -454,7 +479,7 @@ export function detectFollowUpCapabilities(
   // the prompt would fall through to `clear-refine`, leaving Plan 07 with
   // nothing to build on.
   const detectedCapabilityIds = new Set(detections.map((d) => d.capability));
-  for (const [capability, markers] of Object.entries(BEYOND_DOSSIER_MARKERS)) {
+  for (const [capability, markers] of allowDetection ? Object.entries(BEYOND_DOSSIER_MARKERS) : []) {
     if (detectedCapabilityIds.has(capability)) continue;
     const beyondMatches = findMatches(trimmed, markers);
     if (beyondMatches.length === 0) continue;

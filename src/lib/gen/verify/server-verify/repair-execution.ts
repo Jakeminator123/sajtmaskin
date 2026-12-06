@@ -3,6 +3,7 @@ import {
   failVersionVerification,
   saveRepairedFiles,
   getChat,
+  getVersionById,
   markVersionSupersededByRepair,
   renewVersionLease,
   resetVersionVerificationToPending,
@@ -15,8 +16,16 @@ import {
   buildExportableProject,
   chatUsesVerbatimRepo,
 } from "@/lib/gen/export/build-exportable-project";
-import type { BuildSpecPreviewPolicy } from "@/lib/gen/build-spec";
+import type { PreviewLifecycleStage } from "@/lib/gen/build-spec";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
+import {
+  customerFormReplacementDrift,
+  isExclusiveHomepageContactFormOrder,
+  prepareCustomerFormReplacement,
+} from "@/lib/gen/context/customer-form-replacement";
+import { readVersionSnapshotSource } from "@/lib/gen/context/version-snapshot-source";
+import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
 import { createEngineVersionErrorLogs } from "@/lib/db/services/version-errors";
 import { emit as emitBusEvent } from "@/lib/logging/event-bus";
 import { devLogAppend } from "@/lib/logging/dev-log";
@@ -32,6 +41,8 @@ import {
 // below reaches both the legacy surfaces and the UI projection.
 import "@/lib/logging/event-bus-subscribers";
 import "@/lib/logging/event-bus-error-log-sink";
+import { customerContactRegressed } from "../customer-render-evidence";
+import { resolveUserRequestForVersion } from "../version-customer-order";
 import { resolveSameSignalGateChecks } from "../quality-gate-checks";
 import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { readServerRepairBudget, type ServerRepairBudgetSnapshot, type ServerRepairBudgetTarget } from "@/lib/db/services/server-repair-budget";
@@ -130,11 +141,11 @@ export async function tryServerRepairLoop(params: {
   /** Distributed-lease owner id (Plan C). Undefined = legacy Set-only path. */
   runId?: string;
   /**
-   * Version preview policy (F2 `"fidelity2"` / F3 `"fidelity3"`). Threaded into
+   * Version preview policy (F2 `"design"` / F3 `"integrations"`). Threaded into
    * `runRepairLoop` so the deterministic import-repair only (re)introduces
    * tier-3 backend SDK imports in F3. Omitted → F2-safe.
    */
-  previewPolicy?: BuildSpecPreviewPolicy;
+  stage?: PreviewLifecycleStage;
   /**
    * #260 Codex P2 (forced build gate): the re-verify that spawned this loop was
    * intentionally build-originated (`forceBuildCheck`). OR this into the local
@@ -187,7 +198,7 @@ export async function tryServerRepairLoop(params: {
     jobFinishedAt,
     onRepairAvailable,
     runId,
-    previewPolicy,
+    stage,
     forceBuildGate = false,
     contextRetryUsed = false,
     repairDeadlineEpochMs,
@@ -289,6 +300,27 @@ export async function tryServerRepairLoop(params: {
     verbatimRepo: repairVerbatimRepo,
   });
   const initialContent = serializeCodeProject(exportable);
+  const originatingChat = await getChat(chatId).catch(() => null);
+  const orderVersion = originatingChat?.messages?.length
+    ? await getVersionById(versionId).catch(() => null) : null;
+  const originalCustomerOrder = orderVersion?.chat_id === chatId
+    ? resolveUserRequestForVersion({ messages: originatingChat?.messages ?? [],
+        versionMessageId: orderVersion.message_id, versionCreatedAt: orderVersion.created_at,
+        versionId, versionEditKind: orderVersion.edit_kind, allowLatestFallback: false }).text
+    : "";
+  const orderMessage = originatingChat?.messages?.find((message) =>
+    message.id === orderVersion?.message_id && message.chat_id === chatId && message.role === "assistant");
+  const snapshotSource = readVersionSnapshotSource(orderMessage?.ui_parts, versionId);
+  const sourceRef = snapshotSource?.contactFormEdit || isExclusiveHomepageContactFormOrder(originalCustomerOrder)
+    ? snapshotSource : undefined;
+  const sourceVersion = sourceRef ? await getVersionById(sourceRef.versionId).catch(() => null) : null;
+  const sourceFiles = sourceVersion && orderVersion && sourceVersion.chat_id === chatId &&
+    sourceVersion.version_number < orderVersion.version_number && sourceVersion.files_revision === sourceRef?.filesRevision
+    ? parseStoredCodeFilesJson(sourceVersion.files_json)
+    : null;
+  const formReplacement = sourceFiles
+    ? prepareCustomerFormReplacement(originalCustomerOrder, sourceFiles, sourceRef?.contactFormEdit)
+    : null;
 
   async function tryPromoteAfterGate(
     projectContent: string,
@@ -327,7 +359,16 @@ export async function tryServerRepairLoop(params: {
       fallbackFiles: codeFiles,
     });
     const repairedFiles = reinjection.files;
-    if (previewPolicy === "fidelity3" && f3Readiness) {
+    if (sourceRef && (!sourceFiles || !formReplacement ||
+        customerFormReplacementDrift(formReplacement, sourceFiles, repairedFiles, codeFiles).length)) {
+      warnLog("engine", "Server repair would violate the ordered contact form replacement", { chatId, versionId, method });
+      return { promoted: false };
+    }
+    if (customerContactRegressed(originalCustomerOrder, codeFiles, repairedFiles)) {
+      warnLog("engine", "Server repair would remove an explicitly preserved contact", { chatId, versionId, method });
+      return { promoted: false };
+    }
+    if (stage === "integrations" && f3Readiness) {
       const repairedFilesJson = JSON.stringify(repairedFiles);
       const repairedRevision = resolveSnapshotFilesRevision({
         filesJson: repairedFilesJson,
@@ -506,7 +547,7 @@ export async function tryServerRepairLoop(params: {
           checks: resolveSameSignalGateChecks({
             originFailedChecks: failedOutputs.map((output) => output.check),
             buildOriginated,
-            previewPolicy,
+            stage,
           }),
           verifyDeadlineEpochMs,
         }),
@@ -629,7 +670,6 @@ export async function tryServerRepairLoop(params: {
     return { promoted };
   }
 
-  const originatingChat = await getChat(chatId).catch(() => null);
   const originatingTier = resolveChatModelTier(originatingChat);
   // Bug 01#3 (2026-04-22 audit): fallback till default-tier (pro) när chat-
   // modellen inte mappar till en känd canonical tier. Tidigare blev fixerModel
@@ -679,7 +719,10 @@ export async function tryServerRepairLoop(params: {
   loopResult = await runRepairLoop({
     initialContent,
     chatId,
-    previewPolicy,
+    stage,
+    // The saved version's own files (not the scaffold-merged export): what
+    // finalize let through is the integration wiring that is already built.
+    builtSdkModules: collectBuiltTier3SdkModules(codeFiles),
     verbatimRepo: repairVerbatimRepo,
     failedOutputs,
     contextLines: repairLogContext.contextLines,

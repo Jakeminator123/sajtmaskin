@@ -10,7 +10,7 @@
  * | Svar | Den gemensamma tidslinjen | `MessageList` (utlopp) |
  * | Bygglogg | F3-ytorna, senaste byggets läge, filer och arbetslogg | F3-ytorna (utlopp), `CubeBuildLogFace` |
  * | Verktyg | Befogenheter, modellnivå och byggval | `CubeToolsFace` |
- * | Avatar | Sajtagenten med röst och bild | `SajtagentAvatar` (scen) |
+ * | Alina | Alina med röst och bild (id `avatar`) | `SajtagentAvatar` (scen) |
  * | Sajtkarta | Sajtens sidor; ett klick visar sidan | `CubeSitemapFace` |
  *
  * Komposern, tidslinjen och F3-ytorna är samma instanser som i chattpanelen:
@@ -22,7 +22,7 @@
  * svar som inte har visats.
  */
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import {
   Bot,
   FolderTree,
@@ -37,7 +37,7 @@ import {
 import { BuilderCube, type CubeFaceSpec } from "@/components/builder/cube/BuilderCube";
 import { useCubeLayout } from "@/components/builder/cube/cube-layout-storage";
 import type { CubeFaceId } from "@/components/builder/cube/cube-model";
-import { CubeBuildLogFace } from "@/components/builder/cube/faces/CubeBuildLogFace";
+import { CubeBuildLogFace, type BuildLogPreview } from "@/components/builder/cube/faces/CubeBuildLogFace";
 import { CubeSitemapFace } from "@/components/builder/cube/faces/CubeSitemapFace";
 import { CubeToolsFace } from "@/components/builder/cube/faces/CubeToolsFace";
 import { RelocationOutlet, type RelocationSlot } from "@/components/builder/cube/relocation";
@@ -57,6 +57,8 @@ export interface BuilderCubeSlots {
 export interface BuilderCubeSurfaceProps {
   vm: BuilderViewModel;
   slots: BuilderCubeSlots;
+  openBuildLogRef?: Ref<(messageId: string) => void>;
+  preview?: BuildLogPreview;
   /** Ett bygge pågår eller builderns interaktion är låst. */
   locked: boolean;
   /**
@@ -77,6 +79,12 @@ export interface BuilderCubeSurfaceProps {
    * tillbaka till Chatt.
    */
   composerTurnsKept: number;
+  /** Använd hela chattytan med flikar, utan flyttbara kort. */
+  embedded?: boolean;
+  conversationTogether?: boolean;
+  /** Det omgivande skalets chattflik är synlig. */
+  visible?: boolean;
+  onShowPreview?: () => void;
   onExit: () => void;
 }
 
@@ -88,8 +96,8 @@ const FOCUS_AFTER_SWITCH = [
   '[role="tab"][aria-selected="true"]',
   // Kortlägets fält, när Chatt-kortet är nedfällt.
   '[role="toolbar"][aria-label="Kort"] button',
-  // Panelen med den flytande inmatningen hopfälld.
-  'button[aria-label^="Visa inmatningen"]',
+  // Sidopanelens kubknapp, om inmatningen är spärrad just nu.
+  'button[aria-label="Öppna byggkuben"]',
 ] as const;
 
 /**
@@ -112,14 +120,21 @@ const FACE_BUTTON_CLASS =
 export function BuilderCubeSurface({
   vm,
   slots,
+  openBuildLogRef,
+  preview,
   locked,
   statusText,
   noticesPending,
   composerTurns,
   composerTurnsKept,
+  embedded = false,
+  conversationTogether = false,
+  visible = true,
+  onShowPreview,
   onExit,
 }: BuilderCubeSurfaceProps) {
   const { layout, setLayout, resetLayout } = useCubeLayout();
+  const cardsMode = !embedded && layout.mode === "cards";
   // Ett bygge som redan pågår när kuben visas (en ny chatts första bygge, en
   // omladdning mitt i ett bygge) börjar på svaren, där det syns.
   const [activeFace, setActiveFace] = useState<CubeFaceId>(() =>
@@ -149,7 +164,7 @@ export function BuilderCubeSurface({
   const [trackedTurns, setTrackedTurns] = useState(composerTurns);
   if (trackedTurns !== composerTurns) {
     setTrackedTurns(composerTurns);
-    if (composerTurns > trackedTurns && layout.mode === "cube" && activeFace === "chat") {
+    if (!conversationTogether && composerTurns > trackedTurns && !cardsMode && activeFace === "chat") {
       setActiveFace("answers");
     }
   }
@@ -158,7 +173,7 @@ export function BuilderCubeSurface({
   const [trackedKept, setTrackedKept] = useState(composerTurnsKept);
   if (trackedKept !== composerTurnsKept) {
     setTrackedKept(composerTurnsKept);
-    if (composerTurnsKept > trackedKept && layout.mode === "cube" && activeFace === "answers") {
+    if (!conversationTogether && composerTurnsKept > trackedKept && !cardsMode && activeFace === "answers") {
       setActiveFace("chat");
     }
   }
@@ -170,8 +185,11 @@ export function BuilderCubeSurface({
     // oläst.
     if (trackedCount === 0) setSeenCount(messageCount);
   }
-  const answersVisible =
-    layout.mode === "cards" ? !layout.folded.includes("answers") : activeFace === "answers";
+  const inlineConversation = conversationTogether && !cardsMode;
+  const timelineInChat = inlineConversation && activeFace !== "answers";
+  const composerInHistory = inlineConversation && activeFace === "answers";
+  const answersVisible = visible &&
+    (cardsMode ? !layout.folded.includes("answers") : activeFace === "answers" || (inlineConversation && activeFace === "chat"));
   if (answersVisible && seenCount !== messageCount) setSeenCount(messageCount);
   const unread = answersVisible ? 0 : Math.max(0, messageCount - seenCount);
 
@@ -180,7 +198,7 @@ export function BuilderCubeSurface({
   const revealFace = useCallback(
     (face: CubeFaceId) => {
       setLayout((current) => {
-        if (current.mode !== "cards") return current;
+        if (embedded || current.mode !== "cards") return current;
         const folded = current.folded.includes(face)
           ? current.folded.filter((id) => id !== face)
           : current.folded;
@@ -194,15 +212,30 @@ export function BuilderCubeSurface({
       });
       setActiveFace(face);
     },
-    [setLayout],
+    [embedded, setLayout],
   );
   const showChat = useCallback(() => revealFace("chat"), [revealFace]);
-  const showBuildLog = useCallback(() => revealFace("buildlog"), [revealFace]);
+  const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
+  const logContainer = useRef<HTMLDivElement>(null);
+  const openBuildLog = useCallback((messageId: string | null) => {
+    setSelectedLogId(messageId);
+    revealFace("buildlog");
+    requestAnimationFrame(() => {
+      const panel = logContainer.current?.closest<HTMLElement>("[data-cube-face]");
+      if (!panel) return;
+      // The cube face is inert during the turn animation. Its dock tab is already usable.
+      const tabId = panel.getAttribute("aria-labelledby");
+      const target = panel.hasAttribute("inert") && tabId ? document.getElementById(tabId) : panel;
+      target?.focus({ preventScroll: true });
+    });
+  }, [revealFace]);
+  const showBuildLog = useCallback(() => openBuildLog(null), [openBuildLog]);
+  useImperativeHandle(openBuildLogRef, () => openBuildLog, [openBuildLog]);
 
   const isStreaming = vm.isAnyStreaming;
   const composerStatus = isStreaming ? "Bygger …" : statusText;
-  const sitemapVisible =
-    layout.mode === "cards" ? !layout.folded.includes("sitemap") : activeFace === "sitemap";
+  const sitemapVisible = visible &&
+    (cardsMode ? !layout.folded.includes("sitemap") : activeFace === "sitemap");
 
   const faces = useMemo<Record<CubeFaceId, CubeFaceSpec>>(
     () => ({
@@ -214,7 +247,9 @@ export function BuilderCubeSurface({
           // komposern slutjusteras: innehåll som svämmar över uppåt i en
           // slutjusterad flexbox går inte att rulla till.
           <div className="flex h-full min-h-0 flex-col overflow-y-auto">
-            {layout.mode === "cube" ? (
+            {timelineInChat ? (
+              <RelocationOutlet slot={slots.timeline} className="relative min-h-0 flex-1 overflow-hidden" />
+            ) : !cardsMode && !inlineConversation ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-4 text-center">
                 <span className="bg-primary/10 text-primary flex size-10 items-center justify-center rounded-full">
                   <MessageSquare className="size-5" aria-hidden="true" />
@@ -250,22 +285,24 @@ export function BuilderCubeSurface({
                   </button>
                 </div>
               ) : null}
-              <RelocationOutlet slot={slots.composer} />
+              {!composerInHistory && <RelocationOutlet slot={slots.composer} />}
             </div>
           </div>
         ),
       },
       answers: {
-        label: "Svar",
+        label: inlineConversation ? "Historik" : "Svar",
         icon: <Bot />,
         badge: unread > 0 ? unread : undefined,
         content: (
           <div className="flex h-full min-h-0 flex-col">
-            <RelocationOutlet
+            {!timelineInChat && <RelocationOutlet
               slot={slots.timeline}
               className="relative min-h-0 flex-1 overflow-hidden"
-            />
-            {layout.mode === "cube" ? (
+            />}
+            {composerInHistory ? (
+              <RelocationOutlet slot={slots.composer} />
+            ) : !cardsMode && !inlineConversation ? (
               <div className="border-border/60 shrink-0 border-t p-2">
                 <button type="button" onClick={showChat} className={`${FACE_BUTTON_CLASS} w-full`}>
                   <PenLine className="size-3" aria-hidden="true" />
@@ -284,8 +321,14 @@ export function BuilderCubeSurface({
           <div className="flex h-full min-h-0 flex-col">
             {/* F3-ytorna bär sina egna marginaler; tomt utlopp tar ingen plats. */}
             <RelocationOutlet slot={slots.notices} className="max-h-1/2 shrink-0 overflow-y-auto" />
-            <div className="min-h-0 flex-1">
-              <CubeBuildLogFace messages={vm.messages} isStreaming={isStreaming} />
+            <div ref={logContainer} className="min-h-0 flex-1">
+              <CubeBuildLogFace
+                messages={vm.messages}
+                isStreaming={isStreaming}
+                selectedMessageId={selectedLogId}
+                preview={preview}
+                onShowLatest={showBuildLog}
+              />
             </div>
           </div>
         ),
@@ -310,9 +353,9 @@ export function BuilderCubeSurface({
         ),
       },
       avatar: {
-        label: "Avatar",
+        label: "Alina",
         icon: <Video />,
-        content: <SajtagentAvatar variant="stage" chatId={vm.chatId} />,
+        content: <SajtagentAvatar variant="stage" />,
       },
       sitemap: {
         label: "Sajtkarta",
@@ -324,6 +367,7 @@ export function BuilderCubeSurface({
             previewUrl={vm.currentPreviewUrl}
             refreshToken={vm.previewRefreshToken}
             visible={sitemapVisible}
+            onNavigate={onShowPreview}
           />
         ),
       },
@@ -332,10 +376,16 @@ export function BuilderCubeSurface({
       agent?.available,
       agent?.configured,
       composerStatus,
+      inlineConversation,
+      timelineInChat,
+      composerInHistory,
       isStreaming,
-      layout.mode,
+      cardsMode,
       locked,
       noticesPending,
+      onShowPreview,
+      selectedLogId,
+      preview,
       showBuildLog,
       showChat,
       sitemapVisible,
@@ -372,6 +422,7 @@ export function BuilderCubeSurface({
       size={{ width: layout.cube.width, height: layout.cube.height }}
       onSizeChange={(size) => setLayout((l) => ({ ...l, cube: { ...l.cube, ...size } }))}
       mode={layout.mode}
+      embedded={embedded}
       onModeChange={(mode) => setLayout((l) => ({ ...l, mode }))}
       cards={{ rects: layout.cards, folded: layout.folded, order: layout.order }}
       onCardsChange={(cards) =>

@@ -29,7 +29,7 @@ const inspirationMocks = vi.hoisted(() => {
   };
   return {
     fixture,
-    resolveVariantTemplateInspiration: vi.fn(async () => fixture),
+    resolve: vi.fn<typeof import("../scaffold-variants").resolveVariantTemplateInspirationWithDecision>(),
   };
 });
 
@@ -45,7 +45,7 @@ vi.mock("../scaffold-variants", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../scaffold-variants")>();
   return {
     ...actual,
-    resolveVariantTemplateInspiration: inspirationMocks.resolveVariantTemplateInspiration,
+    resolveVariantTemplateInspirationWithDecision: inspirationMocks.resolve,
   };
 });
 
@@ -113,6 +113,31 @@ async function finalizeFollowUp(overrides: Record<string, unknown> = {}) {
   const base = await resolveOrchestrationBase(input);
   return finalizeOrchestrationPrompts(base, input);
 }
+
+describe("explicit contact in generator prompts", () => {
+  it.each([
+    { mode: "init", original: "Bygg Tenn & Tons startsida och visa kontakt via verkstad@tennochton.example.", expected: "verkstad@tennochton.example" },
+    { mode: "followUp", original: "Byt kontaktmejlen från verkstad@tennochton.example till service@tennochton.example som klickbar e-postadress.", expected: "service@tennochton.example" },
+    { mode: "followUp", original: "Byt kontaktmejlen: hej@firman.se", expected: "hej@firman.se" },
+    { mode: "followUp", original: "Ändra e-postadressen: hej@firman.se", expected: "hej@firman.se" },
+  ] as const)("carries the exact original address through $mode assembly", async ({ mode, original, expected }) => {
+    const input = {
+      ...followUpInput(mode === "init" ? { previousFilesCount: 0 } : {}),
+      generationMode: mode,
+      rawPrompt: "Visa kontakt via rewritten@example.com.",
+      originalCustomerPrompt: original,
+    };
+    const base = await resolveOrchestrationBase(input);
+    if (mode === "init") inspirationMocks.resolve.mockReturnValueOnce({
+      inspiration: inspirationMocks.fixture,
+      decision: { status: "selected", templateId: inspirationMocks.fixture.templateId, reason: "Testval." },
+    });
+    const { engineSystemPrompt } = await finalizeOrchestrationPrompts(base, input);
+    expect(engineSystemPrompt).toContain("## Explicit customer contact address");
+    expect(engineSystemPrompt).toContain("Show " + JSON.stringify(expected) + " as visible, readable text");
+    expect(engineSystemPrompt).not.toContain('Show "rewritten@example.com" as visible');
+  });
+});
 
 describe("shouldResolveVariantTemplateInspiration", () => {
   it("matches init and clear-redesign, and stays closed for regular follow-ups", () => {
@@ -185,8 +210,56 @@ describe("shouldResolveVariantTemplateInspiration", () => {
 
 describe("finalizeOrchestrationPrompts variant inspiration", () => {
   beforeEach(() => {
-    inspirationMocks.resolveVariantTemplateInspiration.mockClear();
-    inspirationMocks.resolveVariantTemplateInspiration.mockResolvedValue(inspirationMocks.fixture);
+    inspirationMocks.resolve.mockClear();
+    inspirationMocks.resolve.mockReturnValue({
+      inspiration: inspirationMocks.fixture,
+      decision: {
+        status: "selected",
+        templateId: inspirationMocks.fixture.templateId,
+        reason: "Testval.",
+      },
+    });
+  });
+
+  it("carries the actual abstention from init through the dump and sanitized chat snapshot", async () => {
+    const { resolveVariantTemplateInspirationWithDecision } =
+      await vi.importActual<typeof import("../scaffold-variants")>("../scaffold-variants");
+    inspirationMocks.resolve.mockImplementationOnce(resolveVariantTemplateInspirationWithDecision);
+    const input = {
+      prompt: "Undvik Task Manager.",
+      rawPrompt: "Välj stilvariant clean-utility. Undvik Task Manager.",
+      buildIntent: "app" as const,
+      generationMode: "init" as const,
+      scaffoldMode: "manual" as const,
+      scaffoldId: "app-shell",
+      embeddingScaffoldMatch: false,
+      capabilities: noCapabilities,
+    };
+    const base = await resolveOrchestrationBase(input);
+    const finalized = await finalizeOrchestrationPrompts(base, input);
+    expect(inspirationMocks.resolve).toHaveBeenCalledTimes(1);
+    expect(finalized.variantId).toBe("clean-utility");
+    expect(finalized.variantTemplateId).toBeNull();
+    expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
+    expect(finalized.sources.filter((source) => source.kind === "variant-reference")).toEqual([]);
+    const pkg = buildGenerationInputPackage(base, input, finalized);
+    const dump = serializePackageForDump(pkg);
+    expect(pkg.variantSelection.templateDecision).toEqual({
+      status: "abstained",
+      templateId: null,
+      reason: expect.stringContaining("positiv träff"),
+    });
+    expect(dump.variantSelection).toEqual(pkg.variantSelection);
+    const snapshot = sanitizeOrchestrationSnapshotForStorage({
+      variantSelection: dump.variantSelection,
+      variantTemplateId: dump.variantTemplateId,
+    });
+    expect(
+      mergePersistedOrchestrationSnapshots({ variantTemplateId: "old" }, snapshot),
+    ).toMatchObject({
+      variantTemplateId: null,
+      variantSelection: { templateDecision: pkg.variantSelection.templateDecision },
+    });
   });
 
   it("the actual finalizer uses only the raw directive, not the file-context-wrapped prompt or init hint", async () => {
@@ -233,9 +306,83 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     expect(finalized.variantId).not.toBe("hero-fullbleed-bg");
   });
 
-  it("a neutral follow-up keeps the accepted variant despite a conflicting raw directive", async () => {
-    const finalized = await finalizeFollowUp({ prompt: "Use variant hero-fullbleed-bg.", rawPrompt: "Use variant hero-fullbleed-bg.", followUpIntent: "neutral" });
+  it("a neutral follow-up keeps the accepted variant even when file context contains a variant directive", async () => {
+    const finalized = await finalizeFollowUp({ prompt: "Use variant hero-fullbleed-bg.", rawPrompt: "Justera kontakttexten.", followUpIntent: "neutral" });
     expect(finalized.variantSelection).toMatchObject({ source: "follow-up-lock", finalId: "editorial-lux" });
+  });
+
+  it("uses a compatible shortlist decision in the code prompt while keeping the brief palette and fonts", async () => {
+    const input = {
+      prompt: "Build a website for a lamp maker.", rawPrompt: "Ljus bakgrund och Geist som typsnitt.",
+      buildIntent: "website" as const, generationMode: "init" as const,
+      scaffoldMode: "manual" as const, scaffoldId: "landing-page",
+      variantHintId: "asymmetric-stack",
+      variantBriefCandidateIds: ["asymmetric-stack", "futuristic-investment-landing", "corporate-grid"],
+      brief: {
+        visualDirection: {
+          styleKeywords: ["variant:futuristic-investment-landing", "precise"],
+          colorPalette: { background: "#fdfaf2", text: "#341d09" },
+          typography: { headings: "Geist", body: "Geist" },
+        },
+      },
+      embeddingScaffoldMatch: false, capabilities: noCapabilities,
+    };
+    const finalized = await finalizeOrchestrationPrompts(await resolveOrchestrationBase(input), input);
+    expect(finalized.variantSelection).toMatchObject({
+      source: "brief-design", finalId: "futuristic-investment-landing", changedFromHint: true,
+    });
+    expect(finalized.engineSystemPrompt).toContain("#fdfaf2");
+    expect(finalized.engineSystemPrompt).toContain("Geist");
+    expect(finalized.engineSystemPrompt).not.toContain("variant:futuristic-investment-landing");
+    expect(finalized.engineSystemPrompt).not.toMatch(/mörkt|guldton/iu);
+  });
+
+  it("adjusts visual advice when a brief's variant does not fit the final scaffold", async () => {
+    const input = {
+      prompt: "Build a website", buildIntent: "website" as const, generationMode: "init" as const,
+      scaffoldMode: "manual" as const, scaffoldId: "landing-page",
+      variantBriefCandidateIds: ["clean-utility"],
+      brief: { visualDirection: { styleKeywords: ["variant:clean-utility"], typography: { headings: "Geist" } } },
+      embeddingScaffoldMatch: false, capabilities: noCapabilities,
+    };
+    const finalized = await finalizeOrchestrationPrompts(await resolveOrchestrationBase(input), input);
+    expect(finalized.variantId).not.toBe("clean-utility");
+    const finalVariantCue = finalized.engineSystemPrompt.split("\n").find((line) => line.startsWith("- **Variant:** "));
+    expect(finalVariantCue).toContain(`(\`${finalized.variantId}\`)`);
+    expect(finalized.engineSystemPrompt).toContain(
+      "Use the selected composition for layout and visual treatment where the customer leaves choices open. " +
+      "Automatic scaffold variant cues and brief styling suggestions support that composition.",
+    );
+    expect(finalized.engineSystemPrompt).not.toContain("Use the final scaffold variant for composition and layout");
+    expect(finalized.engineSystemPrompt).toContain("Geist");
+  });
+
+  it("takes a named variant change from the original order and preserves site scope", async () => {
+    const input = {
+      rawPrompt: "Use variant corporate-grid.",
+      originalCustomerPrompt: "Byt från variant editorial-lux till variant hero-fullbleed-bg. Behåll texter och sidor.",
+      followUpIntent: "neutral" as const,
+    };
+    const finalized = await finalizeFollowUp(input);
+    expect(finalized.variantSelection).toMatchObject({ source: "explicit", finalId: "hero-fullbleed-bg" });
+    expect(finalized.engineSystemPrompt).toContain("Preserve its content, facts, functionality and routes");
+  });
+
+  it("finds a Swedish visual direction without a variant id and preserves a minor edit", async () => {
+    const redesign = "Gör om hela sajtens uttryck till en ljus redaktionell tidskrift";
+    const changed = await finalizeFollowUp({
+      prompt: redesign, rawPrompt: redesign, followUpIntent: "neutral",
+      persistedVariantId: "corporate-grid",
+    });
+    expect(["warm-editorial", "minimalist-mag"]).toContain(changed.variantId);
+    expect(changed.engineSystemPrompt).toContain("Preserve its content, facts, functionality and routes");
+    const edit = "Låt loggan glimma.";
+    const preserved = await finalizeFollowUp({
+      prompt: edit, rawPrompt: edit, followUpIntent: "neutral",
+      persistedVariantId: changed.variantId,
+    });
+    expect(preserved.variantSelection).toMatchObject({ source: "follow-up-lock", finalId: changed.variantId });
+    expect(preserved.variantTemplateReferenceAttachments).toEqual([]);
   });
 
   it("clear-redesign may use the raw directive under the existing unlock policy", async () => {
@@ -277,6 +424,8 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
 
     expect(finalized.variantSelection.source).toBe("keyword");
     expect(finalized.variantSelection.hintId).toBe("nature-flow");
+    expect(finalized.variantSelection.hintScore).toBe(0);
+    expect(finalized.variantSelection.runnerUpId).toBeTruthy();
     expect(finalized.variantSelection.finalId).toBeTruthy();
     expect(finalized.variantSelection.changedFromHint).toBe(
       finalized.variantSelection.finalId !== "nature-flow",
@@ -320,6 +469,7 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     expect(first.variantId).toBe(second.variantId);
     expect(first.variantSelection.source).toBe("keyword");
     expect(first.variantSelection.changedFromHint).toBe(true);
+    expect(first.variantSelection).not.toHaveProperty("hintScore");
   });
 
   it("receipts a neutral accepted follow-up as a lock", async () => {
@@ -348,6 +498,8 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     });
 
     expect(finalized.variantId).toBe("editorial-lux");
+    expect(finalized.variantSelection).not.toHaveProperty("runnerUpId");
+    expect(finalized.variantSelection).not.toHaveProperty("hintScore");
     expect(finalized.variantSelection).toMatchObject({
       source: "follow-up-lock",
       score: null,
@@ -382,16 +534,20 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
       ignorePersistedScaffoldForMatch: true,
     });
 
-    expect(inspirationMocks.resolveVariantTemplateInspiration).toHaveBeenCalledTimes(1);
-    expect(inspirationMocks.resolveVariantTemplateInspiration).toHaveBeenCalledWith(
+    expect(inspirationMocks.resolve).toHaveBeenCalledTimes(1);
+    expect(inspirationMocks.resolve).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
+        searchCatalog: true,
         selectionContext: expect.objectContaining({
           prompt: "Gör om hela sajten i en mörk editorial stil",
         }),
       }),
     );
     expect(finalized.variantTemplateId).toBe("k3-redesign-fixture");
+    expect(finalized.variantSelection.templateDecision).toEqual({
+      status: "selected", templateId: "k3-redesign-fixture", reason: "Testval.",
+    });
     expect(finalized.variantTemplateReferenceAttachments).toEqual([
       expect.objectContaining({
         type: "system_reference",
@@ -423,7 +579,8 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     async (followUpIntent) => {
       const finalized = await finalizeFollowUp({ followUpIntent });
 
-      expect(inspirationMocks.resolveVariantTemplateInspiration).not.toHaveBeenCalled();
+      expect(inspirationMocks.resolve).not.toHaveBeenCalled();
+      expect(finalized.variantSelection.templateDecision).toMatchObject({ status: "skipped", templateId: null });
       expect(finalized.variantTemplateId).toBeNull();
       expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
       expect(finalized.dynamicContext).not.toContain("## Variant Template Inspiration");
@@ -438,7 +595,7 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
       ignorePersistedScaffoldForMatch: true,
     });
 
-    expect(inspirationMocks.resolveVariantTemplateInspiration).not.toHaveBeenCalled();
+    expect(inspirationMocks.resolve).not.toHaveBeenCalled();
     expect(finalized.variantTemplateId).toBeNull();
     expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
     expect(finalized.dynamicContext).not.toContain("## Variant Template Inspiration");
@@ -454,7 +611,7 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
       ignorePersistedScaffoldForMatch: true,
     });
 
-    expect(inspirationMocks.resolveVariantTemplateInspiration).not.toHaveBeenCalled();
+    expect(inspirationMocks.resolve).not.toHaveBeenCalled();
     expect(finalized.variantTemplateId).toBeNull();
     expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
     expect(finalized.dynamicContext).not.toContain("## Variant Template Inspiration");
@@ -471,7 +628,7 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
       ignorePersistedScaffoldForMatch: true,
     });
 
-    expect(inspirationMocks.resolveVariantTemplateInspiration).not.toHaveBeenCalled();
+    expect(inspirationMocks.resolve).not.toHaveBeenCalled();
     expect(finalized.variantTemplateId).toBeNull();
     expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
     expect(finalized.dynamicContext).not.toContain("## Variant Template Inspiration");
@@ -499,5 +656,77 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
 
     expect(merged.variantTemplateId).toBe("k3-redesign-fixture");
     expect(merged.variantTemplateId).not.toBe("stale-init-template");
+  });
+});
+
+describe("Byggval look (look-* in designThemePreset)", () => {
+  const init = {
+    prompt: "En hemsida för en liten vinbar i Malmö",
+    buildIntent: "website" as const,
+    generationMode: "init" as const,
+    scaffoldMode: "manual" as const,
+    scaffoldId: "landing-page",
+    variantHintId: "warm-local",
+    embeddingScaffoldMatch: false,
+    capabilities: noCapabilities,
+  };
+
+  async function finalizeInit(overrides: Record<string, unknown> = {}) {
+    const input = { ...init, ...overrides };
+    return finalizeOrchestrationPrompts(await resolveOrchestrationBase(input), input);
+  }
+
+  it("locks the look's palette, radius and font pair on init", async () => {
+    const { DESIGN_LOOKS } = await import("@/lib/builder/design-looks");
+    const sera = DESIGN_LOOKS["look-sera"];
+    const { engineSystemPrompt, lookFontPair } = await finalizeInit({
+      designThemePreset: "look-sera",
+      colorModeHint: "dark",
+      brief: { visualDirection: { typography: { headings: "Lora", body: "Karla" } } },
+    });
+    expect(engineSystemPrompt).toContain("## Locked Color Palette");
+    expect(engineSystemPrompt).toContain("(Redaktionell & elegant)");
+    expect(lookFontPair).toEqual(sera.fonts);
+    expect(engineSystemPrompt).toContain(`--color-background: ${sera.dark.background}`);
+    expect(engineSystemPrompt).toContain("## Locked Look");
+    expect(engineSystemPrompt).toContain("`--radius: 0rem`");
+    expect(engineSystemPrompt).toContain('import { Playfair_Display, Inter } from "next/font/google"');
+    // One font pair in the whole prompt: the brief's own pair is replaced, not left to compete.
+    expect(engineSystemPrompt).toContain("headings Playfair Display, body Inter");
+    expect(engineSystemPrompt).not.toContain("Lora");
+    expect(engineSystemPrompt).not.toContain("Karla");
+    expect(engineSystemPrompt).toContain("Radius, typography and spacing come from the Locked Look block below");
+  });
+
+  it("keeps the customer's own typeface over the look's pair", async () => {
+    const { engineSystemPrompt, lookFontPair } = await finalizeInit({
+      prompt: "En hemsida för en liten vinbar i Malmö. Använd typsnittet Lato i rubrikerna.",
+      designThemePreset: "look-sera",
+      colorModeHint: "light",
+    });
+    expect(engineSystemPrompt).toContain("## Locked Look");
+    expect(engineSystemPrompt).toContain("`--radius: 0rem`");
+    expect(engineSystemPrompt).not.toContain("Playfair_Display");
+    expect(lookFontPair).toBeNull();
+  });
+
+  /** Same rule as the palette: the look is baked into the project after init. */
+  it("does not re-assert the look on a follow-up", async () => {
+    const { engineSystemPrompt, lookFontPair } = await finalizeFollowUp({ designThemePreset: "look-sera" });
+    expect(lookFontPair).toBeUndefined();
+    expect(engineSystemPrompt).not.toContain("## Locked Look");
+    expect(engineSystemPrompt).not.toContain("## Locked Color Palette");
+    expect(engineSystemPrompt).toContain("- **Internal theme preset:** look-sera");
+  });
+
+  it("renders the same init prompt for Auto, `off` and an unknown look id", async () => {
+    const auto = (await finalizeInit()).engineSystemPrompt;
+    expect(auto).not.toContain("## Locked Look");
+    const unknown = (await finalizeInit({ designThemePreset: "look-finns-inte" })).engineSystemPrompt;
+    expect(unknown).not.toContain("## Locked Look");
+    expect(unknown).not.toContain("## Locked Color Palette");
+    expect(unknown.replace("- **Internal theme preset:** look-finns-inte\n", "")).toContain(
+      auto.slice(auto.indexOf("## Scaffold Variant"), auto.indexOf("## Scaffold Variant") + 400),
+    );
   });
 });

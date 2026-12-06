@@ -25,13 +25,11 @@ function makeRoutePlan(): RoutePlan {
 
 type MutableRecurringFlags = {
   recurringPatternsInMainPrompt: boolean;
-  recurringPatternsInCreatePrompt: boolean;
 };
 
 describe("renderRoutePlanBlock recurring-pattern gating", () => {
   const mutableFlags = FEATURES as unknown as MutableRecurringFlags;
   const originalMain = mutableFlags.recurringPatternsInMainPrompt;
-  const originalCreate = mutableFlags.recurringPatternsInCreatePrompt;
 
   beforeEach(() => {
     renderRecurringFailuresBlockLinesMock.mockReset();
@@ -39,12 +37,10 @@ describe("renderRoutePlanBlock recurring-pattern gating", () => {
 
   afterEach(() => {
     mutableFlags.recurringPatternsInMainPrompt = originalMain;
-    mutableFlags.recurringPatternsInCreatePrompt = originalCreate;
   });
 
   it("includes recurring patterns on follow-up when main flag is enabled", () => {
     mutableFlags.recurringPatternsInMainPrompt = true;
-    mutableFlags.recurringPatternsInCreatePrompt = false;
     renderRecurringFailuresBlockLinesMock.mockReturnValue([
       "### Recurring failures on this site",
       "- `missing-h1` ×3",
@@ -63,29 +59,8 @@ describe("renderRoutePlanBlock recurring-pattern gating", () => {
     expect(renderRecurringFailuresBlockLinesMock).toHaveBeenCalledWith("chat_123");
   });
 
-  it("includes recurring patterns on create when create-flag is enabled and chatId exists", () => {
+  it("does not include recurring patterns on create (init has no history)", () => {
     mutableFlags.recurringPatternsInMainPrompt = true;
-    mutableFlags.recurringPatternsInCreatePrompt = true;
-    renderRecurringFailuresBlockLinesMock.mockReturnValue([
-      "### Recurring failures on this site",
-    ]);
-
-    const lines = renderRoutePlanBlock({
-      routePlan: makeRoutePlan(),
-      buildSpec: null,
-      isFollowUp: false,
-      chatId: "chat_456",
-      userPrompt: "create page",
-      resolvedScaffold: null,
-    });
-
-    expect(lines.join("\n")).toContain("### Recurring failures on this site");
-    expect(renderRecurringFailuresBlockLinesMock).toHaveBeenCalledWith("chat_456");
-  });
-
-  it("does not include recurring patterns on create when create-flag is disabled", () => {
-    mutableFlags.recurringPatternsInMainPrompt = true;
-    mutableFlags.recurringPatternsInCreatePrompt = false;
     renderRecurringFailuresBlockLinesMock.mockReturnValue([
       "### Recurring failures on this site",
     ]);
@@ -105,7 +80,6 @@ describe("renderRoutePlanBlock recurring-pattern gating", () => {
 
   it("renders compact route plan mode for follow-up deltas", () => {
     mutableFlags.recurringPatternsInMainPrompt = false;
-    mutableFlags.recurringPatternsInCreatePrompt = false;
 
     const lines = renderRoutePlanBlock({
       routePlan: {

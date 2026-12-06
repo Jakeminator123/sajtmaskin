@@ -24,7 +24,7 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 _MODE_FREE = "Gratis (follow-up + scaffold, noll kostnad)"
 _MODE_SMOKE = "Smoke (gratis + 3 codegen-prompts, kostar OPENAI-quota)"
-_MODE_FULL = "Full (gratis + 18 codegen-prompts, kostar OPENAI-quota)"
+_MODE_FULL = "Full (gratis + hela codegensviten, kostar OPENAI-quota)"
 
 
 def _load_env_file(path: Path, env: dict[str, str]) -> None:
@@ -273,25 +273,28 @@ def render(ctx: BackofficeContext) -> None:
         results = eval_data.get("results", [])
         summary = eval_data.get("summary", {})
         col1, col2, col3, col4 = st.columns(4)
-        col1.metric("Total cases", summary.get("total", len(results)))
+        col1.metric("Beställningar", summary.get("total", len(results)))
         col2.metric(
-            "Keyword Top-1",
+            "Godtagbart förstaval med nyckelord",
             f"{summary.get('keywordTop1Accuracy', 0):.1f}%"
             if isinstance(summary.get("keywordTop1Accuracy"), (int, float))
             else "?",
         )
         col3.metric(
-            "Semantic Top-1",
+            "Godtagbart förstaval i mallväljaren",
             f"{summary.get('semanticTop1Accuracy', 0):.1f}%"
             if isinstance(summary.get("semanticTop1Accuracy"), (int, float))
             else "?",
         )
         col4.metric(
-            "Semantic Top-3",
+            "Godtagbar mall bland de tre första",
             f"{summary.get('semanticTop3Accuracy', 0):.1f}%"
             if isinstance(summary.get("semanticTop3Accuracy"), (int, float))
             else "?",
         )
+        unavailable = summary.get("semanticUnavailableRate")
+        if isinstance(unavailable, (int, float)):
+            st.caption(f"Semantisk sökning var otillgänglig för {unavailable:.1f} % av beställningarna.")
         if results:
             rows = []
             for r in results:

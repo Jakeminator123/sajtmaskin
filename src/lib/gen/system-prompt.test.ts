@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { BuildSpec } from "./build-spec";
+import {
+  MAX_UI_RECIPES_PER_GENERATION,
+  UI_RECIPE_EXCERPT_LIMITS,
+} from "./data/shadcn-ui-recipe-limits";
 import { buildDynamicContext } from "./system-prompt";
 
 const lightFollowUpSpec: BuildSpec = {
@@ -10,7 +14,7 @@ const lightFollowUpSpec: BuildSpec = {
   routePlanSummary: "prompt:one-page:/",
   stylePack: "brand-led",
   qualityTarget: "standard",
-  previewPolicy: "fidelity2",
+  stage: "design",
   verificationPolicy: "fast",
   contextPolicy: "light",
   referenceCategories: ["marketing-sites"],
@@ -422,7 +426,84 @@ describe("buildDynamicContext", () => {
       expect(context).toContain("## UI Recipes");
       expect(context).toContain("Useful file/API patterns");
       expect(context).toContain("HugeExample");
-      expect(context).not.toContain("x".repeat(100));
+      // A 20 000-character line is clipped at the per-line limit, never pasted.
+      expect(context).toContain("x".repeat(UI_RECIPE_EXCERPT_LIMITS.maxLineChars));
+      expect(context).not.toContain("x".repeat(UI_RECIPE_EXCERPT_LIMITS.maxLineChars + 1));
+      expect(context).toContain("// ... line truncated");
+    });
+
+    it("lets a recipe excerpt reach the markup with its class lists intact", async () => {
+      const classList =
+        "mx-auto grid max-w-6xl grid-cols-1 gap-8 px-6 py-24 text-balance sm:grid-cols-2 lg:grid-cols-3 lg:gap-12";
+      expect(classList.length).toBeGreaterThan(80);
+      const block = [
+        'import { Button } from "@/components/ui/button";',
+        "",
+        // Data first, as in real pricing/contact blocks: the markup starts past line 32.
+        "const plans = [",
+        ...Array.from({ length: 40 }, (_, index) => `  { name: "Plan ${index}", price: ${index} },`),
+        "];",
+        "",
+        "export function PricingBlock() {",
+        `  return <section className="${classList}">`,
+        "    <Button>Välj</Button>",
+        "  </section>;",
+        "}",
+      ].join("\n");
+
+      const { context } = await buildDynamicContext({
+        intent: "website",
+        generationMode: "init",
+        buildSpec: lightFollowUpSpec,
+        uiRecipes: [
+          {
+            name: "@example/pricing",
+            source: "community",
+            itemType: "community",
+            files: [{ path: "registry/community/pricing.tsx", content: block }],
+            reason: "test",
+          },
+        ],
+      });
+
+      expect(context).toContain(`className="${classList}"`);
+      expect(context).toContain("<Button>Välj</Button>");
+    });
+
+    it("renders every resolved recipe up to the per-generation limit and bounds each excerpt", async () => {
+      const body = Array.from({ length: 400 }, (_, index) => `  const row${index} = "${"y".repeat(60)}";`);
+      const uiRecipes = Array.from({ length: MAX_UI_RECIPES_PER_GENERATION + 2 }, (_, index) => ({
+        name: `@example/block-${index}`,
+        source: "community" as const,
+        itemType: "community" as const,
+        files: [
+          {
+            path: `registry/community/block-${index}.tsx`,
+            content: [`export function Block${index}() {`, ...body, "  return null;", "}"].join("\n"),
+          },
+        ],
+        reason: "test",
+      }));
+
+      const { context } = await buildDynamicContext({
+        intent: "website",
+        generationMode: "init",
+        buildSpec: lightFollowUpSpec,
+        uiRecipes,
+      });
+
+      for (let index = 0; index < MAX_UI_RECIPES_PER_GENERATION; index += 1) {
+        expect(context).toContain(`(\`@example/block-${index}\`)`);
+      }
+      expect(context).not.toContain(`@example/block-${MAX_UI_RECIPES_PER_GENERATION}`);
+
+      const fences = context.split("```tsx").slice(1).map((part) => part.split("```")[0] ?? "");
+      expect(fences).toHaveLength(MAX_UI_RECIPES_PER_GENERATION);
+      for (const fence of fences) {
+        // Fence header line + excerpt + the truncation marker.
+        expect(fence.length).toBeLessThanOrEqual(UI_RECIPE_EXCERPT_LIMITS.maxChars + 120);
+        expect(fence).toContain("// ... truncated");
+      }
     });
 
     it("describes follow-up work as editing the current project state", async () => {
@@ -442,6 +523,15 @@ describe("buildDynamicContext", () => {
       const { context, pruning, blocks } = await buildDynamicContext({
         intent: "website",
         generationMode: "init",
+        customInstructions: "Keep these instructions. ".repeat(300) + "END_OF_INSTRUCTIONS",
+        variantTemplateInspiration: {
+          templateId: "budget-fixture",
+          title: "Optional reference",
+          category: "landing-pages",
+          archiveUrl: "https://example.com/reference.zip",
+          stillImageUrl: "https://example.com/still.png",
+          structuralReferences: [],
+        },
         brief: {
           projectTitle: "Acme",
           pages: [{ name: "Home", path: "/", purpose: "Marketing", sections: [{ type: "hero", heading: "Welcome" }] }],
@@ -464,9 +554,13 @@ describe("buildDynamicContext", () => {
       });
 
       expect(pruning.budgetTokens).toBe(900);
-      expect(pruning.usedTokens).toBeGreaterThan(0);
-      expect(context.length).toBeGreaterThan(0);
-      expect(pruning.droppedBlockKeys.length + pruning.keptBlockKeys.length).toBeGreaterThan(0);
+      const customKey = "custom_instructions_from_the_user";
+      expect(pruning.keptBlockKeys).toContain(customKey);
+      expect(pruning.truncatedBlockKeys).toEqual([customKey]);
+      expect(pruning.droppedBlockKeys).toContain("variant_template_inspiration");
+      expect(context).toContain("Keep these instructions.");
+      expect(context).not.toContain("END_OF_INSTRUCTIONS");
+      expect(context).not.toContain("Optional reference");
       expect(blocks.length).toBeGreaterThan(0);
       expect(blocks.some((block) => block.title === "Build Intent: Website")).toBe(true);
       expect(blocks.some((block) => block.kept)).toBe(true);

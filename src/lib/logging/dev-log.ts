@@ -351,7 +351,7 @@ function buildConsoleSummary(entry: DevLogEntry, target: DevLogTarget): string |
       break;
     case "preview_start_outcome":
       if (readString(entry, "outcome")) details.push(`outcome=${readString(entry, "outcome")}`);
-      if (readString(entry, "previewPolicy")) details.push(`policy=${readString(entry, "previewPolicy")}`);
+      if (readString(entry, "lifecycleStage")) details.push(`stage=${readString(entry, "lifecycleStage")}`);
       if (readString(entry, "tier2Provider")) details.push(`provider=${readString(entry, "tier2Provider")}`);
       break;
     case "preview_ready":

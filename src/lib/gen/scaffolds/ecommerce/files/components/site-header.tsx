@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Menu, Search } from "lucide-react";
@@ -15,8 +14,6 @@ const navItems = [
 ];
 
 export function SiteHeader() {
-  const [open, setOpen] = useState(false);
-
   return (
     <header className="bg-background/90 sticky top-0 z-50 border-b backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
@@ -47,34 +44,25 @@ export function SiteHeader() {
             <Search className="h-4 w-4" />
           </Button>
           <CartDrawer />
-          <button
-            type="button"
-            aria-label="Meny"
-            aria-expanded={open}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full border md:hidden"
-            onClick={() => setOpen((v) => !v)}
-          >
-            <Menu className="h-4 w-4" />
-          </button>
+          <details className="md:hidden">
+            <summary aria-label="Meny" className="inline-flex h-10 w-10 cursor-pointer list-none items-center justify-center rounded-full border [&::-webkit-details-marker]:hidden">
+              <Menu aria-hidden="true" className="h-4 w-4" />
+            </summary>
+            <nav aria-label="Mobilmeny" className="absolute inset-x-0 top-full flex flex-col gap-3 border-y bg-background px-6 py-4">
+              {navItems.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className="text-muted-foreground text-sm"
+                  onClick={(event) => event.currentTarget.closest("details")?.removeAttribute("open")}
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+          </details>
         </div>
       </div>
-
-      {open && (
-        <div className="border-t px-6 py-4 md:hidden">
-          <nav className="flex flex-col gap-3">
-            {navItems.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="text-muted-foreground text-sm"
-                onClick={() => setOpen(false)}
-              >
-                {item.label}
-              </Link>
-            ))}
-          </nav>
-        </div>
-      )}
     </header>
   );
 }

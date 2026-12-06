@@ -1,24 +1,18 @@
-import type { SelectedSourcePage } from "./source-page";
+import { isExplicitOpenClawSiteReview } from "@/lib/builder/composer-route";
+import { isExplicitOpenClawWebSearch, type SelectedSourcePage } from "./source-page";
 
 export interface OpenClawReadTask {
   search?: boolean;
+  reviewCurrentSite?: boolean;
   attachmentIds?: number[];
   source?: SelectedSourcePage;
 }
 
-const WEB_ADDRESS_SPAN = /\b(?:https?:\/\/|www\.)[^\s<>"']+/giu;
-
-export function requestedWebAddresses(text: string): string[] {
-  return [...text.matchAll(WEB_ADDRESS_SPAN)].map(([address]) => address);
-}
-
-export function isExplicitOpenClawWebSearch(text: string): boolean {
-  const intentText = text.replace(WEB_ADDRESS_SPAN, " URL ").trim();
-  return /^(?:(?:kan du|vänligen)\s+)?(?:sök(?:a)?(?:\s+(?:efter\s+[^\n!?]{1,350})?)?\s+(?:på|via)\s+(?:webben|internet|nätet)|webbsök|googla)(?:[\s:?!.,]|$)/iu.test(intentText);
-}
-
 export function resolveOpenClawReadTask(text: string, task?: OpenClawReadTask): OpenClawReadTask | undefined {
-  return isExplicitOpenClawWebSearch(text) ? { ...task, search: true } : task;
+  const search = isExplicitOpenClawWebSearch(text);
+  const reviewCurrentSite = isExplicitOpenClawSiteReview(text);
+  if (!search && !reviewCurrentSite) return task;
+  return { ...task, ...(search ? { search: true } : {}), ...(reviewCurrentSite ? { reviewCurrentSite: true } : {}) };
 }
 
 export function readTaskAttachmentIds(files: ReadonlyArray<{ id: string; status: string; mimeType: string }>): number[] {

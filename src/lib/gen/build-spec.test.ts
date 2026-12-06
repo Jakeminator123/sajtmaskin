@@ -121,7 +121,7 @@ describe("deriveBuildSpec", () => {
     expect(spec.buildIntent).toBe("website");
     expect(spec.generationMode).toBe("init");
     expect(spec.changeScope).toBe("redesign");
-    expect(spec.previewPolicy).toBe("fidelity2");
+    expect(spec.stage).toBe("design");
     expect(spec.verificationPolicy).toBe("standard");
     expect(spec.contextPolicy).toBe("normal");
     expect(spec.tokenBudgets.scaffoldTokens).toBe(22_000);
@@ -211,7 +211,7 @@ describe("deriveBuildSpec", () => {
     expect(spec.forbiddenPatterns).toContain("unrequested_full_redesign");
   });
 
-  it("enters F3 only via explicit previewPolicyOverride and forces release-candidate", () => {
+  it("enters integrations only via explicit stageOverride and makes the build premium", () => {
     const params = {
       prompt: "Gör detta deploy-ready och ready for production med billing och auth.",
       buildIntent: "app" as const,
@@ -244,13 +244,12 @@ describe("deriveBuildSpec", () => {
     };
 
     const f2 = deriveBuildSpec(params);
-    expect(f2.previewPolicy).toBe("fidelity2");
-    expect(f2.qualityTarget).not.toBe("release-candidate");
+    expect(f2.stage).toBe("design");
 
-    const f3 = deriveBuildSpec({ ...params, previewPolicyOverride: "fidelity3" });
-    expect(f3.qualityTarget).toBe("release-candidate");
-    expect(f3.previewPolicy).toBe("fidelity3");
-    expect(f3.verificationPolicy).toBe("strict");
+    const f3 = deriveBuildSpec({ ...params, stageOverride: "integrations" });
+    expect(f3.qualityTarget).toBe("premium");
+    expect(f3.stage).toBe("integrations");
+    expect(f3.verificationPolicy).toBe("standard");
     expect(f3.referenceCategories).toContain("backend");
   });
 
@@ -303,7 +302,7 @@ describe("deriveBuildSpec", () => {
     expect(spec.changeScope).toBe("copy");
     expect(spec.contextPolicy).toBe("normal");
     expect(spec.verificationPolicy).toBe("standard");
-    expect(spec.previewPolicy).toBe("fidelity2");
+    expect(spec.stage).toBe("design");
   });
 
   it("keeps targeted repair follow-ups at least normal context", () => {
@@ -452,7 +451,7 @@ Persisted errors for this version:
     });
     expect(spec.qualityTarget).toBe("standard");
     expect(spec.contextPolicy).toBe("normal");
-    expect(spec.previewPolicy).toBe("fidelity2");
+    expect(spec.stage).toBe("design");
 
     if (original === undefined) {
       delete process.env.SAJTMASKIN_DEFER_EXTRA_ROUTES_ON_INIT;

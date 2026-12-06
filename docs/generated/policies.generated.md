@@ -8,9 +8,9 @@
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
 <!-- source-fingerprint: config/ai_models/manifest.json#qualityGateTiers sha256:35ec9a07b2bbf971 -->
-<!-- source-fingerprint: config/env-policy.json sha256:e0ca6de6f156be35 -->
-<!-- source-fingerprint: data/dossiers/{hard,soft}/*/manifest.json#env-policy sha256:906768b4c309ab32 -->
-<!-- source-fingerprint: config/control-plane/*-registry.json sha256:ed83b142db793efe -->
+<!-- source-fingerprint: config/env-policy.json sha256:8052fde1f463a93a -->
+<!-- source-fingerprint: data/dossiers/{hard,soft}/*/manifest.json#env-policy sha256:362037f9dbc3de92 -->
+<!-- source-fingerprint: config/control-plane/*-registry.json sha256:9e8f0f239ab04b7f -->
 
 # Policies
 
@@ -32,7 +32,8 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `ADMIN_CREDENTIALS`                                  | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `ADMIN_EMAILS`                                       | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `ADMIN_HANDOFF_SECRET`                               | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
-| `AUDIT_WEB_SEARCH`                                   | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
+| `ALINA_BRIDGE_TOKEN`                                 | `optional_runtime`     | `preview`, `production`                | No            | No           |
+| `ALINA_STUDIO_URL`                                   | `optional_runtime`     | `preview`, `production`                | No            | No           |
 | `AUTH_DEBUG`                                         | `local_only`           | —                                      | Yes           | No           |
 | `BACKOFFICE_PASSWORD`                                | `environment_specific` | `preview`, `production`                | Yes           | No           |
 | `BACKOFFICE_SESSION_VERSION`                         | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
@@ -45,11 +46,10 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `DB_SSL_CA_CERT`                                     | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `DB_SSL_REJECT_UNAUTHORIZED`                         | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `DEBUG`                                              | `local_only`           | —                                      | Yes           | No           |
-| `DESIGN_SYSTEM_ID`                                   | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `DID_API_KEY`                                        | `local_only`           | —                                      | No            | No           |
-| `DID_CONVERSATION_WEBHOOK_SECRET`                    | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
+| `DOMAIN_CONNECT_PRIVATE_KEY`                         | `optional_runtime`     | `preview`, `production`                | Yes           | No           |
+| `DOMAIN_CONNECT_TRUSTED_ORIGINS`                     | `optional_runtime`     | `preview`, `production`                | Yes           | No           |
 | `EMAIL_FROM`                                         | `optional_runtime`     | `development`, `preview`, `production` | No            | Yes          |
-| `ENABLE_PEXELS`                                      | `optional_runtime`     | `development`, `preview`, `production` | No            | Yes          |
 | `ENV_VAR_ENCRYPTION_KEY`                             | `shared_runtime`       | `development`, `preview`, `production` | No            | No           |
 | `FIGMA_ACCESS_TOKEN`                                 | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `GENERATIONSLOGG`                                    | `local_only`           | —                                      | No            | Yes          |
@@ -62,7 +62,6 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `GITHUB_REDIRECT_URI`                                | `optional_runtime`     | —                                      | Yes           | No           |
 | `GITHUB_SITES_ORG`                                   | `optional_runtime`     | `preview`, `production`                | Yes           | No           |
 | `GITHUB_TOKEN`                                       | `local_only`           | —                                      | No            | No           |
-| `GITHUB_WORKFLOW_TOKEN`                              | `local_only`           | —                                      | No            | No           |
 | `GOOGLE_CLIENT_ID`                                   | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `GOOGLE_CLIENT_ID_DEV`                               | `optional_runtime`     | `development`                          | Yes           | No           |
 | `GOOGLE_CLIENT_SECRET_DEV`                           | `optional_runtime`     | `development`                          | Yes           | No           |
@@ -70,16 +69,12 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `IMPLEMENT_UNDERSCORE_CLAW`                          | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `JWT_SECRET`                                         | `shared_runtime`       | `development`, `preview`, `production` | No            | No           |
 | `KV_URL`                                             | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
-| `LEGACY_EMAIL_AUTO_VERIFY_BEFORE`                    | `optional_runtime`     | `development`, `preview`, `production` | No            | Yes          |
-| `LOG_PROMPTS`                                        | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `LOOPIA_API_PASSWORD`                                | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `LOOPIA_API_USER`                                    | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
+| `LOOPIA_SE_RESELLER_TARIFF`                          | `optional_runtime`     | `preview`, `production`                | Yes           | No           |
 | `MAX_GEN_LOGS`                                       | `local_only`           | —                                      | No            | No           |
 | `NEXT_PHASE`                                         | `vercel_managed`       | —                                      | No            | Yes          |
 | `NEXT_PUBLIC_APP_URL`                                | `environment_specific` | `preview`, `production`                | No            | No           |
-| `NEXT_PUBLIC_AVATAR_AGENT_ID`                        | `environment_specific` | `production`, `preview`                | No            | No           |
-| `NEXT_PUBLIC_AVATAR_CLIENT_KEY`                      | `environment_specific` | `production`, `preview`                | No            | No           |
-| `NEXT_PUBLIC_AVATAR_ENABLED`                         | `environment_specific` | `production`, `preview`                | No            | No           |
 | `NEXT_PUBLIC_BASE_URL`                               | `environment_specific` | `preview`, `production`                | No            | No           |
 | `NEXT_PUBLIC_GOOGLE_ADS_ACCOUNT_CREATED_LABEL`       | `optional_runtime`     | `production`                           | Yes           | No           |
 | `NEXT_PUBLIC_GOOGLE_ADS_BUILDER_START_LABEL`         | `optional_runtime`     | `production`                           | Yes           | No           |
@@ -88,9 +83,7 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `NEXT_PUBLIC_GOOGLE_ADS_ID`                          | `optional_runtime`     | `production`                           | Yes           | No           |
 | `NEXT_PUBLIC_OPENAI_ADS_ENABLED`                     | `optional_runtime`     | `preview`                              | Yes           | No           |
 | `NEXT_PUBLIC_OPENAI_ADS_PIXEL_ID`                    | `optional_runtime`     | `production`                           | Yes           | No           |
-| `NEXT_PUBLIC_SAJTMASKIN_ADD_PANEL`                   | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `NEXT_PUBLIC_SAJTMASKIN_PREVIEW_ORIGIN_DOMAIN`       | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
-| `NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE`             | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `NEXT_PUBLIC_SAJTMASKIN_TIER2_PREVIEW_HOST_SUFFIXES` | `environment_specific` | `development`, `preview`, `production` | Yes           | No           |
 | `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`                 | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `NODE_ENV`                                           | `vercel_managed`       | —                                      | No            | Yes          |
@@ -114,9 +107,11 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `POSTGRES_POOL_MAX`                                  | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `POSTGRES_URL`                                       | `shared_runtime`       | `development`, `preview`, `production` | No            | No           |
 | `POSTGRES_URL_NON_POOLING`                           | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
+| `QUICK_KOSTNADSFRI`                                  | `optional_runtime`     | `preview`, `production`                | No            | No           |
 | `REDIS_URL`                                          | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `RENDER`                                             | `local_only`           | —                                      | No            | Yes          |
 | `RESEND_API_KEY`                                     | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
+| `RUNWAY_API_KEY`                                     | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `SAJTMASKIN_ASSIST_MODEL`                            | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `SAJTMASKIN_AUTO_REPAIR_BUILD_ERROR`                 | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `SAJTMASKIN_BLOCKING_ESLINT`                         | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
@@ -129,6 +124,7 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `SAJTMASKIN_CUSTOMER_DOMAIN_WRITES`                  | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `SAJTMASKIN_DEFAULT_THINKING`                        | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `SAJTMASKIN_DEFER_EXTRA_ROUTES_ON_INIT`              | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
+| `SAJTMASKIN_DEPLOY_DISABLE_AUTO_FIX`                 | `optional_runtime`     | —                                      | No            | No           |
 | `SAJTMASKIN_DEV_LOG`                                 | `local_only`           | —                                      | No            | Yes          |
 | `SAJTMASKIN_DISABLE_QUALITY_GATE`                    | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `SAJTMASKIN_DISABLE_SERVER_AUTO_BRIEF`               | `environment_specific` | `development`, `preview`, `production` | No            | No           |
@@ -137,9 +133,11 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `SAJTMASKIN_F2_PRODUCT_POSTCHECK`                    | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `SAJTMASKIN_LIVE_REVIEW`                             | `environment_specific` | `preview`, `production`                | No            | Yes          |
 | `SAJTMASKIN_LIVE_REVIEW_AUTO_GRANT`                  | `environment_specific` | `preview`, `production`                | No            | Yes          |
+| `SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS`              | `environment_specific` | `preview`                              | No            | Yes          |
 | `SAJTMASKIN_LIVE_SITE_DOMAIN`                        | `environment_specific` | `development`, `preview`, `production` | No            | No           |
 | `SAJTMASKIN_LLM_FIXER_TIMEOUT_MS`                    | `environment_specific` | `development`, `preview`, `production` | Yes           | No           |
 | `SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS`              | `environment_specific` | `development`, `preview`, `production` | Yes           | No           |
+| `SAJTMASKIN_MATCH_FOLLOW_UP_INTENT`                  | `environment_specific` | `preview`                              | Yes           | No           |
 | `SAJTMASKIN_MAX_AI_BRIEF_PROMPT_CHARS`               | `environment_specific` | `production`                           | No            | No           |
 | `SAJTMASKIN_MAX_PROMPT_HANDOFF_CHARS`                | `environment_specific` | `production`                           | No            | No           |
 | `SAJTMASKIN_MAX_SYSTEM_LENGTH`                       | `environment_specific` | `production`                           | No            | No           |
@@ -152,8 +150,6 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `SAJTMASKIN_MODEL_ULTRA`                             | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `SAJTMASKIN_PHASE_FORCE_AUDIT_CHARS`                 | `environment_specific` | `production`                           | No            | No           |
 | `SAJTMASKIN_PHASE_FORCE_CHARS`                       | `environment_specific` | `production`                           | No            | No           |
-| `SAJTMASKIN_PLAN_MODE_MAX_PLAN_CHARS`                | `environment_specific` | `production`                           | No            | No           |
-| `SAJTMASKIN_PLAN_MODE_PHASE_THRESHOLD_CHARS`         | `environment_specific` | `production`                           | No            | No           |
 | `SAJTMASKIN_POSTCHECKS_SCHEDULE_ENABLED`             | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `SAJTMASKIN_PRE_VM_TYPECHECK`                        | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `SAJTMASKIN_PRE_VM_TYPECHECK_CACHE_ROOT`             | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
@@ -165,7 +161,8 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `SAJTMASKIN_RATE_LIMIT_ALLOW_MEMORY_IN_PROD`         | `optional_runtime`     | —                                      | Yes           | No           |
 | `SAJTMASKIN_REFUSE_DOSSIER_STUBS`                    | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `SAJTMASKIN_SANITY_ALLOW_UNRESOLVED_IMPORT_WARNINGS` | `optional_runtime`     | —                                      | Yes           | No           |
-| `SAJTMASKIN_SHADCN_RESOLVER_SEARCH`                  | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
+| `SAJTMASKIN_SCAFFOLD_EMBED_VS_KEYWORD_BIAS`          | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
+| `SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH`                  | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `SAJTMASKIN_SHIM_PREVIEW_DISABLED`                   | `optional_runtime`     | `preview`, `production`                | No            | No           |
 | `SAJTMASKIN_SOFT_TARGET_APP_CHARS`                   | `environment_specific` | `production`                           | No            | No           |
 | `SAJTMASKIN_SOFT_TARGET_AUDIT_CHARS`                 | `environment_specific` | `production`                           | No            | No           |
@@ -175,6 +172,7 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `SAJTMASKIN_SOFT_TARGET_TEMPLATE_CHARS`              | `environment_specific` | `production`                           | No            | No           |
 | `SAJTMASKIN_SOFT_TARGET_WIZARD_CHARS`                | `environment_specific` | `production`                           | No            | No           |
 | `SAJTMASKIN_STRICT_GENERATED_ARTIFACTS`              | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
+| `SAJTMASKIN_STRICT_SYSTEM_PROMPT_ASSERT`             | `optional_runtime`     | —                                      | No            | No           |
 | `SAJTMASKIN_TRUST_X_FORWARDED_FOR`                   | `optional_runtime`     | —                                      | No            | No           |
 | `SAJTMASKIN_VERIFIER_MAX_OUTPUT_TOKENS`              | `environment_specific` | `production`                           | No            | No           |
 | `SAJTMASKIN_VERIFIER_PASS`                           | `environment_specific` | `development`, `preview`, `production` | No            | No           |
@@ -208,92 +206,96 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 
 ## Dossier environment enforcement
 
-| Dossier                | Capability             | Key                                  | Required | Enforcement       | Demoläge  |
-| ---------------------- | ---------------------- | ------------------------------------ | -------- | ----------------- | --------- |
-| `calcom-booking`       | `booking`              | `NEXT_PUBLIC_CALCOM_LINK`            | Yes      | `feature-runtime` | `visual`  |
-| `clerk-auth`           | `auth`                 | `CLERK_SECRET_KEY`                   | Yes      | `feature-runtime` | `visual`  |
-| `clerk-auth`           | `auth`                 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`  | Yes      | `feature-runtime` | `visual`  |
-| `clerk-auth`           | `auth`                 | `NEXT_PUBLIC_CLERK_SIGN_IN_URL`      | No       | `warn-only`       | `visual`  |
-| `clerk-auth`           | `auth`                 | `NEXT_PUBLIC_CLERK_SIGN_UP_URL`      | No       | `warn-only`       | `visual`  |
-| `mailchimp-newsletter` | `newsletter-subscribe` | `MAILCHIMP_API_KEY`                  | Yes      | `feature-runtime` | `success` |
-| `mailchimp-newsletter` | `newsletter-subscribe` | `MAILCHIMP_AUDIENCE_ID`              | Yes      | `feature-runtime` | `success` |
-| `mailchimp-newsletter` | `newsletter-subscribe` | `MAILCHIMP_DC`                       | No       | `warn-only`       | `success` |
-| `openai-chat`          | `ai-chat`              | `OPENAI_API_KEY`                     | Yes      | `feature-runtime` | `canned`  |
-| `postgres-drizzle`     | `database`             | `DATABASE_URL`                       | Yes      | `feature-runtime` | `seed`    |
-| `resend-contact-form`  | `contact-form`         | `CONTACT_EMAIL_TO`                   | Yes      | `feature-runtime` | `success` |
-| `resend-contact-form`  | `contact-form`         | `EMAIL_FROM`                         | Yes      | `feature-runtime` | `success` |
-| `resend-contact-form`  | `contact-form`         | `RESEND_API_KEY`                     | Yes      | `feature-runtime` | `success` |
-| `stripe-checkout`      | `payments`             | `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | No       | `warn-only`       | `visual`  |
-| `stripe-checkout`      | `payments`             | `STRIPE_SECRET_KEY`                  | Yes      | `feature-runtime` | `visual`  |
-| `supabase-auth`        | `auth`                 | `NEXT_PUBLIC_SUPABASE_ANON_KEY`      | Yes      | `feature-runtime` | `visual`  |
-| `supabase-auth`        | `auth`                 | `NEXT_PUBLIC_SUPABASE_URL`           | Yes      | `feature-runtime` | `visual`  |
-| `vercel-blob-media`    | `media-storage`        | `BLOB_READ_WRITE_TOKEN`              | Yes      | `feature-runtime` | `seed`    |
-| `visitor-counter`      | `analytics`            | `UPSTASH_REDIS_REST_TOKEN`           | Yes      | `feature-runtime` | `seed`    |
-| `visitor-counter`      | `analytics`            | `UPSTASH_REDIS_REST_URL`             | Yes      | `feature-runtime` | `seed`    |
+| Dossier                | Capability             | Key                                  | Required | Enforcement       | Key-less description |
+| ---------------------- | ---------------------- | ------------------------------------ | -------- | ----------------- | -------------------- |
+| `calcom-booking`       | `booking`              | `NEXT_PUBLIC_CALCOM_LINK`            | Yes      | `feature-runtime` | Yes                  |
+| `clerk-auth`           | `auth`                 | `CLERK_SECRET_KEY`                   | Yes      | `feature-runtime` | Yes                  |
+| `clerk-auth`           | `auth`                 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`  | Yes      | `feature-runtime` | Yes                  |
+| `clerk-auth`           | `auth`                 | `NEXT_PUBLIC_CLERK_SIGN_IN_URL`      | No       | `warn-only`       | Yes                  |
+| `clerk-auth`           | `auth`                 | `NEXT_PUBLIC_CLERK_SIGN_UP_URL`      | No       | `warn-only`       | Yes                  |
+| `mailchimp-newsletter` | `newsletter-subscribe` | `MAILCHIMP_API_KEY`                  | Yes      | `feature-runtime` | Yes                  |
+| `mailchimp-newsletter` | `newsletter-subscribe` | `MAILCHIMP_AUDIENCE_ID`              | Yes      | `feature-runtime` | Yes                  |
+| `mailchimp-newsletter` | `newsletter-subscribe` | `MAILCHIMP_DC`                       | No       | `warn-only`       | Yes                  |
+| `openai-chat`          | `ai-chat`              | `OPENAI_API_KEY`                     | Yes      | `feature-runtime` | Yes                  |
+| `postgres-drizzle`     | `database`             | `DATABASE_URL`                       | Yes      | `feature-runtime` | Yes                  |
+| `resend-contact-form`  | `contact-form`         | `CONTACT_EMAIL_TO`                   | Yes      | `feature-runtime` | Yes                  |
+| `resend-contact-form`  | `contact-form`         | `EMAIL_FROM`                         | Yes      | `feature-runtime` | Yes                  |
+| `resend-contact-form`  | `contact-form`         | `RESEND_API_KEY`                     | Yes      | `feature-runtime` | Yes                  |
+| `stripe-checkout`      | `payments`             | `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | No       | `warn-only`       | Yes                  |
+| `stripe-checkout`      | `payments`             | `STRIPE_SECRET_KEY`                  | Yes      | `feature-runtime` | Yes                  |
+| `supabase-auth`        | `auth`                 | `NEXT_PUBLIC_SUPABASE_ANON_KEY`      | Yes      | `feature-runtime` | Yes                  |
+| `supabase-auth`        | `auth`                 | `NEXT_PUBLIC_SUPABASE_URL`           | Yes      | `feature-runtime` | Yes                  |
+| `vercel-blob-media`    | `media-storage`        | `BLOB_READ_WRITE_TOKEN`              | Yes      | `feature-runtime` | Yes                  |
+| `visitor-counter`      | `analytics`            | `UPSTASH_REDIS_REST_TOKEN`           | Yes      | `feature-runtime` | Yes                  |
+| `visitor-counter`      | `analytics`            | `UPSTASH_REDIS_REST_URL`             | Yes      | `feature-runtime` | Yes                  |
 
 ## Control-plane registry
 
-This index contains 60 control-plane entries. It is a map to canonical owners, not a runtime policy layer.
+This index contains 64 control-plane entries. It is a map to canonical owners, not a runtime policy layer.
 
-| ID                                            | Type                | Canonical source                                                  | Validator               | CI status | Runtime status  | Runtime enforced |
-| --------------------------------------------- | ------------------- | ----------------------------------------------------------------- | ----------------------- | --------- | --------------- | ---------------- |
-| `agent-context-policy`                        | `rule`              | `AGENTS.md`                                                       | `check:agent-context`   | `hard`    | `n/a`           | No               |
-| `agent-workflow-policy`                       | `rule`              | `config/agent-workflow.json`                                      | `workflow:contract`     | `hard`    | `n/a`           | No               |
-| `ai-model-pricing`                            | `policy`            | `config/ai_models/pricing.json`                                   | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `backoffice-domain-map`                       | `rule`              | `config/backoffice/domain-map.json`                               | `test:ci`               | `hard`    | `n/a`           | No               |
-| `build-spec-policy-inference`                 | `policy`            | `src/lib/gen/build-spec/policy-inference.ts`                      | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `dependabot-automerge-policy`                 | `rule`              | `config/dependabot-automerge.json`                                | `workflow:contract`     | `hard`    | `n/a`           | No               |
-| `domain-rules`                                | `policy`            | `config/domain-rules.json`                                        | `backoffice:test`       | `hard`    | `wired`         | Yes              |
-| `dossier-verbatim-policy`                     | `policy`            | `src/lib/gen/dossiers/verbatim-policy.ts`                         | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `embeddings-blob-manifest-runtime`            | `runtime-authority` | `src/lib/gen/embeddings/embeddings-storage.ts`                    | `embeddings:ensure`     | `hard`    | `wired`         | Yes              |
-| `env-policy`                                  | `policy`            | `config/env-policy.json`                                          | `env:audit`             | `manual`  | `declared-only` | No               |
-| `finalize-version-policy`                     | `policy`            | `src/lib/gen/stream/finalize-version/policy.ts`                   | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `generated-site-placeholders`                 | `policy`            | `config/ai_models/40-harmless-placeholders.env.txt`               | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `generated-site-tier3-stub-placeholders`      | `policy`            | `config/ai_models/41-tier3-stub-placeholders.env.txt`             | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `manifest-per-tier-briefing`                  | `policy`            | `config/ai_models/manifest.json#perTierBriefing`                  | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `manifest-pre-generation-contracts`           | `policy`            | `config/ai_models/manifest.json#preGenerationContracts`           | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `manifest-quality-gate-tiers`                 | `policy`            | `config/ai_models/manifest.json#qualityGateTiers`                 | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `manifest-repair-policies`                    | `policy`            | `config/ai_models/manifest.json#repairPolicies`                   | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `naming-dictionary`                           | `policy`            | `config/naming-dictionary.json`                                   | `check:terms:contract`  | `hard`    | `n/a`           | No               |
-| `openclaw-builder-prompt-tips`                | `policy`            | `data/openclaw/builder-prompt-tips.md`                            | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `openclaw-chat-context-policy`                | `policy`            | `src/lib/openclaw/chat-context-policy.ts`                         | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `orchestration-policy-helpers`                | `policy`            | `src/lib/gen/orchestrate/policy-helpers.ts`                       | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `placeholder-harmless`                        | `policy`            | `src/lib/integrations/placeholder-harmless.ts`                    | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `prompt-heuristic-tokens`                     | `policy`            | `config/prompt-heuristic-tokens.json`                             | `backoffice:test`       | `hard`    | `wired`         | Yes              |
-| `server-auto-brief-policy`                    | `policy`            | `src/lib/builder/server-auto-brief-policy.ts`                     | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `server-repair-policy`                        | `policy`            | `src/lib/gen/verify/server-repair-policy.ts`                      | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `shadcn-mirror-audit-policy`                  | `policy`            | `config/shadcn-mirror-audit-policy.json`                          | `mirror:audit`          | `manual`  | `declared-only` | No               |
-| `tier3-sdk-deny`                              | `policy`            | `config/integrations/tier3-sdk-deny.json`                         | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `variant-template-addenda-runtime`            | `runtime-authority` | `src/lib/gen/scaffold-variants/variant-template-addendum.ts`      | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `agent-workflow-schema`                       | `schema`            | `docs/schemas/strict/agent-workflow.schema.json`                  | `workflow:contract`     | `hard`    | `n/a`           | No               |
-| `ai-models-manifest`                          | `schema`            | `config/ai_models/manifest.json`                                  | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `ai-models-manifest-jsonschema`               | `schema`            | `config/ai_models/manifest.schema.json`                           | —                       | `none`    | `n/a`           | No               |
-| `backoffice-domain-map-schema`                | `schema`            | `docs/schemas/strict/backoffice-domain-map.schema.json`           | `test:ci`               | `hard`    | `n/a`           | No               |
-| `chat-request-schemas`                        | `runtime-authority` | `src/lib/validations/chat-schemas.ts`                             | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `control-plane-registry-schema`               | `schema`            | `docs/schemas/strict/control-plane-registry.schema.json`          | `control-plane:check`   | `hard`    | `n/a`           | No               |
-| `db-health-report-schema`                     | `schema`            | `docs/schemas/strict/db-health-check-report.schema.json`          | `test:ci`               | `hard`    | `declared-only` | No               |
-| `db-performance-audit-line-schema`            | `schema`            | `docs/schemas/strict/db-perf-indexes-audit-line.schema.json`      | `test:ci`               | `hard`    | `declared-only` | No               |
-| `db-schema`                                   | `runtime-authority` | `src/lib/db/schema.ts`                                            | `db:schema-drift`       | `hard`    | `wired`         | Yes              |
-| `domain-rules-schema`                         | `schema`            | `docs/schemas/strict/domain-rules.schema.json`                    | `backoffice:test`       | `hard`    | `n/a`           | No               |
-| `dossier-manifest-schema`                     | `schema`            | `docs/schemas/strict/dossier.schema.json`                         | `dossiers:validate-all` | `hard`    | `wired`         | Yes              |
-| `dossier-stub-created-schema`                 | `schema`            | `docs/schemas/strict/dossier-stub-created.schema.json`            | `docs:test`             | `hard`    | `declared-only` | No               |
-| `dossier-verbatim-restored-telemetry-schema`  | `schema`            | `docs/schemas/strict/dossier-verbatim-restored.schema.json`       | `test:ci`               | `hard`    | `declared-only` | No               |
-| `embeddings-blob-manifest-schema`             | `schema`            | `docs/schemas/strict/embeddings-blob-manifest.schema.json`        | `test:ci`               | `hard`    | `n/a`           | No               |
-| `env-policy-schema`                           | `schema`            | `docs/schemas/strict/env-policy.schema.json`                      | `test:ci`               | `hard`    | `n/a`           | No               |
-| `env-server-schema`                           | `runtime-authority` | `src/lib/env.ts`                                                  | `typecheck`             | `hard`    | `wired`         | Yes              |
-| `image-replaced-with-placeholder-schema`      | `schema`            | `docs/schemas/strict/image-replaced-with-placeholder.schema.json` | `docs:test`             | `hard`    | `declared-only` | No               |
-| `integration-manifest-schema`                 | `runtime-authority` | `src/lib/integrations/integration-manifest.ts`                    | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `llm-fixer-aborted-telemetry-schema`          | `schema`            | `docs/schemas/strict/llm-fixer-aborted.schema.json`               | `test:ci`               | `hard`    | `declared-only` | No               |
-| `llm-fixer-partial-response-telemetry-schema` | `schema`            | `docs/schemas/strict/llm-fixer-partial-response.schema.json`      | `test:ci`               | `hard`    | `declared-only` | No               |
-| `llm-repair-gate-deduped-telemetry-schema`    | `schema`            | `docs/schemas/strict/llm-repair-gate-deduped.schema.json`         | `docs:test`             | `hard`    | `declared-only` | No               |
-| `plan-artifact-schema`                        | `runtime-authority` | `src/lib/gen/plan/schema.ts`                                      | `test:ci`               | `hard`    | `wired`         | Yes              |
-| `preview-session-contract-spec`               | `schema`            | `docs/schemas/strict/preview-session-contract.schema.json`        | `docs:test`             | `hard`    | `n/a`           | No               |
-| `product-postcheck-telemetry-schema`          | `schema`            | `docs/schemas/strict/product-postcheck.schema.json`               | `test:ci`               | `hard`    | `declared-only` | No               |
-| `prompt-heuristic-tokens-schema`              | `schema`            | `docs/schemas/strict/prompt-heuristic-tokens.schema.json`         | `backoffice:test`       | `hard`    | `n/a`           | No               |
-| `redis-health-report-schema`                  | `schema`            | `docs/schemas/strict/redis-health-check-report.schema.json`       | `test:ci`               | `hard`    | `declared-only` | No               |
-| `scaffold-manifests`                          | `runtime-authority` | `src/lib/gen/scaffolds/*/manifest.ts`                             | `scaffolds:validate`    | `hard`    | `wired`         | Yes              |
-| `scaffold-variant-schema`                     | `schema`            | `docs/schemas/strict/scaffold-variant.schema.json`                | `backoffice:test`       | `hard`    | `n/a`           | No               |
-| `site-aborted-telemetry-schema`               | `schema`            | `docs/schemas/strict/site-aborted.schema.json`                    | `test:ci`               | `hard`    | `declared-only` | No               |
-| `site-done-telemetry-schema`                  | `schema`            | `docs/schemas/strict/site-done-telemetry.schema.json`             | `test:ci`               | `hard`    | `declared-only` | No               |
-| `tier3-sdk-deny-schema`                       | `schema`            | `docs/schemas/strict/tier3-sdk-deny.schema.json`                  | `test:ci`               | `hard`    | `n/a`           | No               |
-| `variant-template-addenda-schema`             | `schema`            | `docs/schemas/strict/variant-template-addenda.schema.json`        | `test:ci`               | `hard`    | `n/a`           | No               |
+| ID                                            | Type                | Canonical source                                                  | Validator                  | CI status | Runtime status  | Runtime enforced |
+| --------------------------------------------- | ------------------- | ----------------------------------------------------------------- | -------------------------- | --------- | --------------- | ---------------- |
+| `agent-context-policy`                        | `rule`              | `AGENTS.md`                                                       | `check:agent-context`      | `hard`    | `n/a`           | No               |
+| `agent-workflow-policy`                       | `rule`              | `config/agent-workflow.json`                                      | `workflow:contract`        | `hard`    | `n/a`           | No               |
+| `ai-model-pricing`                            | `policy`            | `config/ai_models/pricing.json`                                   | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `backoffice-domain-map`                       | `rule`              | `config/backoffice/domain-map.json`                               | `test:ci`                  | `hard`    | `n/a`           | No               |
+| `build-spec-policy-inference`                 | `policy`            | `src/lib/gen/build-spec/policy-inference.ts`                      | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `community-registries`                        | `policy`            | `config/community-registries.json`                                | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `db-targets`                                  | `policy`            | `config/db-targets.json`                                          | `db:check-target`          | `hard`    | `n/a`           | No               |
+| `dependabot-automerge-policy`                 | `rule`              | `config/dependabot-automerge.json`                                | `workflow:contract`        | `hard`    | `n/a`           | No               |
+| `domain-pricing`                              | `policy`            | `config/domain-pricing.json`                                      | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `domain-rules`                                | `policy`            | `config/domain-rules.json`                                        | `backoffice:test`          | `hard`    | `wired`         | Yes              |
+| `dossier-verbatim-policy`                     | `policy`            | `src/lib/gen/dossiers/verbatim-policy.ts`                         | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `dossier-verification-policy`                 | `policy`            | `config/dossier-verification-policy.json`                         | `dossiers:check-freshness` | `hard`    | `n/a`           | No               |
+| `embeddings-blob-manifest-runtime`            | `runtime-authority` | `src/lib/gen/embeddings/embeddings-storage.ts`                    | `embeddings:ensure`        | `hard`    | `wired`         | Yes              |
+| `env-policy`                                  | `policy`            | `config/env-policy.json`                                          | `env:audit`                | `manual`  | `declared-only` | No               |
+| `finalize-version-policy`                     | `policy`            | `src/lib/gen/stream/finalize-version/policy.ts`                   | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `generated-site-placeholders`                 | `policy`            | `config/ai_models/40-harmless-placeholders.env.txt`               | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `generated-site-tier3-stub-placeholders`      | `policy`            | `config/ai_models/41-tier3-stub-placeholders.env.txt`             | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `local-development`                           | `policy`            | `config/local-development.json`                                   | `test:ci`                  | `hard`    | `n/a`           | No               |
+| `manifest-per-tier-briefing`                  | `policy`            | `config/ai_models/manifest.json#perTierBriefing`                  | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `manifest-pre-generation-contracts`           | `policy`            | `config/ai_models/manifest.json#preGenerationContracts`           | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `manifest-quality-gate-tiers`                 | `policy`            | `config/ai_models/manifest.json#qualityGateTiers`                 | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `manifest-repair-policies`                    | `policy`            | `config/ai_models/manifest.json#repairPolicies`                   | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `naming-dictionary`                           | `policy`            | `config/naming-dictionary.json`                                   | `check:terms:contract`     | `hard`    | `n/a`           | No               |
+| `openclaw-builder-prompt-tips`                | `policy`            | `data/openclaw/builder-prompt-tips.md`                            | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `openclaw-chat-context-policy`                | `policy`            | `src/lib/openclaw/chat-context-policy.ts`                         | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `orchestration-policy-helpers`                | `policy`            | `src/lib/gen/orchestrate/policy-helpers.ts`                       | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `placeholder-harmless`                        | `policy`            | `src/lib/integrations/placeholder-harmless.ts`                    | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `prompt-heuristic-tokens`                     | `policy`            | `config/prompt-heuristic-tokens.json`                             | `backoffice:test`          | `hard`    | `wired`         | Yes              |
+| `server-auto-brief-policy`                    | `policy`            | `src/lib/builder/server-auto-brief-policy.ts`                     | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `server-repair-policy`                        | `policy`            | `src/lib/gen/verify/server-repair-policy.ts`                      | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `tier3-sdk-deny`                              | `policy`            | `config/integrations/tier3-sdk-deny.json`                         | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `variant-template-addenda-runtime`            | `runtime-authority` | `src/lib/gen/scaffold-variants/variant-template-addendum.ts`      | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `agent-workflow-schema`                       | `schema`            | `docs/schemas/strict/agent-workflow.schema.json`                  | `workflow:contract`        | `hard`    | `n/a`           | No               |
+| `ai-models-manifest`                          | `schema`            | `config/ai_models/manifest.json`                                  | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `ai-models-manifest-jsonschema`               | `schema`            | `config/ai_models/manifest.schema.json`                           | —                          | `none`    | `n/a`           | No               |
+| `backoffice-domain-map-schema`                | `schema`            | `docs/schemas/strict/backoffice-domain-map.schema.json`           | `test:ci`                  | `hard`    | `n/a`           | No               |
+| `chat-request-schemas`                        | `runtime-authority` | `src/lib/validations/chat-schemas.ts`                             | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `control-plane-registry-schema`               | `schema`            | `docs/schemas/strict/control-plane-registry.schema.json`          | `control-plane:check`      | `hard`    | `n/a`           | No               |
+| `db-health-report-schema`                     | `schema`            | `docs/schemas/strict/db-health-check-report.schema.json`          | `test:ci`                  | `hard`    | `declared-only` | No               |
+| `db-performance-audit-line-schema`            | `schema`            | `docs/schemas/strict/db-perf-indexes-audit-line.schema.json`      | `test:ci`                  | `hard`    | `declared-only` | No               |
+| `db-schema`                                   | `runtime-authority` | `src/lib/db/schema.ts`                                            | `db:schema-drift`          | `hard`    | `wired`         | Yes              |
+| `domain-rules-schema`                         | `schema`            | `docs/schemas/strict/domain-rules.schema.json`                    | `backoffice:test`          | `hard`    | `n/a`           | No               |
+| `dossier-manifest-schema`                     | `schema`            | `docs/schemas/strict/dossier.schema.json`                         | `dossiers:validate-all`    | `hard`    | `wired`         | Yes              |
+| `dossier-stub-created-schema`                 | `schema`            | `docs/schemas/strict/dossier-stub-created.schema.json`            | `docs:test`                | `hard`    | `declared-only` | No               |
+| `dossier-verbatim-restored-telemetry-schema`  | `schema`            | `docs/schemas/strict/dossier-verbatim-restored.schema.json`       | `test:ci`                  | `hard`    | `declared-only` | No               |
+| `embeddings-blob-manifest-schema`             | `schema`            | `docs/schemas/strict/embeddings-blob-manifest.schema.json`        | `test:ci`                  | `hard`    | `n/a`           | No               |
+| `env-policy-schema`                           | `schema`            | `docs/schemas/strict/env-policy.schema.json`                      | `test:ci`                  | `hard`    | `n/a`           | No               |
+| `env-server-schema`                           | `runtime-authority` | `src/lib/env.ts`                                                  | `typecheck`                | `hard`    | `wired`         | Yes              |
+| `image-replaced-with-placeholder-schema`      | `schema`            | `docs/schemas/strict/image-replaced-with-placeholder.schema.json` | `docs:test`                | `hard`    | `declared-only` | No               |
+| `integration-manifest-schema`                 | `runtime-authority` | `src/lib/integrations/integration-manifest.ts`                    | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `llm-fixer-aborted-telemetry-schema`          | `schema`            | `docs/schemas/strict/llm-fixer-aborted.schema.json`               | `test:ci`                  | `hard`    | `declared-only` | No               |
+| `llm-fixer-partial-response-telemetry-schema` | `schema`            | `docs/schemas/strict/llm-fixer-partial-response.schema.json`      | `test:ci`                  | `hard`    | `declared-only` | No               |
+| `llm-repair-gate-deduped-telemetry-schema`    | `schema`            | `docs/schemas/strict/llm-repair-gate-deduped.schema.json`         | `docs:test`                | `hard`    | `declared-only` | No               |
+| `plan-artifact-schema`                        | `runtime-authority` | `src/lib/gen/plan/schema.ts`                                      | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `preview-session-contract-spec`               | `schema`            | `docs/schemas/strict/preview-session-contract.schema.json`        | `docs:test`                | `hard`    | `n/a`           | No               |
+| `product-postcheck-telemetry-schema`          | `schema`            | `docs/schemas/strict/product-postcheck.schema.json`               | `test:ci`                  | `hard`    | `declared-only` | No               |
+| `prompt-heuristic-tokens-schema`              | `schema`            | `docs/schemas/strict/prompt-heuristic-tokens.schema.json`         | `backoffice:test`          | `hard`    | `n/a`           | No               |
+| `redis-health-report-schema`                  | `schema`            | `docs/schemas/strict/redis-health-check-report.schema.json`       | `test:ci`                  | `hard`    | `declared-only` | No               |
+| `scaffold-manifests`                          | `runtime-authority` | `src/lib/gen/scaffolds/*/manifest.ts`                             | `scaffolds:validate`       | `hard`    | `wired`         | Yes              |
+| `scaffold-variant-schema`                     | `schema`            | `docs/schemas/strict/scaffold-variant.schema.json`                | `backoffice:test`          | `hard`    | `n/a`           | No               |
+| `site-aborted-telemetry-schema`               | `schema`            | `docs/schemas/strict/site-aborted.schema.json`                    | `test:ci`                  | `hard`    | `declared-only` | No               |
+| `site-done-telemetry-schema`                  | `schema`            | `docs/schemas/strict/site-done-telemetry.schema.json`             | `test:ci`                  | `hard`    | `declared-only` | No               |
+| `tier3-sdk-deny-schema`                       | `schema`            | `docs/schemas/strict/tier3-sdk-deny.schema.json`                  | `test:ci`                  | `hard`    | `n/a`           | No               |
+| `variant-template-addenda-schema`             | `schema`            | `docs/schemas/strict/variant-template-addenda.schema.json`        | `test:ci`                  | `hard`    | `n/a`           | No               |

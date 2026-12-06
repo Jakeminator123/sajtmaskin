@@ -81,12 +81,16 @@ const CAPABILITY_TO_GROUP_ID: Record<string, DossierGroupId> = {
   "ai-chat": "ai",
   // Search & maps: local site search + map display are key-free demo-first
   // capabilities; command-palette (f.d. command-search) is the cmd+k surface.
+  "reading-progress": "data-content",
+  "content-comparison": "data-content",
+  "playable-piano": "interactive",
   "site-search": "search-maps",
   "map-display": "search-maps",
   "command-palette": "search-maps",
   // Media & gallery: showing images — click-to-enlarge vs swipe slider — and
   // the owner's own hosted heavy media (vercel-blob-media, 2026-09-02).
   "gallery-lightbox": "media",
+  "video-embed": "media",
   carousel: "media",
   "media-storage": "media",
   // Interactive & 3D: motion/3D/games/data-viz where presentation is the point.
@@ -104,6 +108,22 @@ const CAPABILITY_TO_GROUP_ID: Record<string, DossierGroupId> = {
   // Operations: fire-and-forget observability. `realtime`, `error-tracking`
   // and `image-generation` left the map 2026-08-06 when their sole provider
   // dossiers were parked 2026-08-06 (träd borttaget 2026-08-10; git-historik).
+  "record-csv-export": "data-content",
+  "password-requirements": "auth",
+  "product-comparison": "commerce",
+  "local-text-draft": "data-content",
+  // Capability-bound packages (2026-12-03): baseline holds what every site needs,
+  // the rest arrives through a dossier only when the customer asks.
+  "theme-toggle": "interactive",
+  motion: "interactive",
+  "data-table": "data-content",
+  "markdown-content": "data-content",
+  "before-after-slider": "media",
+  "qr-code": "contact",
+  // B5 (2026-12-03): the animated logo has one capability with three sibling
+  // dossiers (SVG default, Lottie, Rive); consent gates what `ops` measures.
+  "animated-logo": "interactive",
+  "cookie-consent": "ops",
   analytics: "ops",
 };
 

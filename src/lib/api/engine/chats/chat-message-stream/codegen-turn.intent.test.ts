@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAiModelsManifest } from "@/lib/ai-models/load-manifest";
+import type { Version } from "@/lib/db/chat-repository/types";
+import { buildVersionSnapshotSourcePart } from "@/lib/gen/context/version-snapshot-source";
 
 const resolvedEngineBudget = vi.hoisted(() => ({ seconds: undefined as number | undefined }));
 vi.mock("@/lib/gen/defaults", async (importOriginal) => {
@@ -124,6 +126,135 @@ describe("codegen consumes the same effective metadata without late promotion", 
     vi.clearAllMocks();
     vi.mocked(resolveOrchestrationBase).mockRejectedValue(stopAtBoundary);
   });
+  it("passes the outstanding quote order from the selected F2 parent to the actual F3 generator", async () => {
+    const input = params("freeform");
+    const revision = "a".repeat(32);
+    const marketOrder = "Koppla graferna till aktiekurser i realtid";
+    const previousFiles = [{ path: "lib/stock-quotes.ts", language: "ts", content: "export const demoQuotes = [120];" }];
+    const message = { chat_id: input.chatId, created_at: "", token_count: null };
+    input.engineChat.messages.push(
+      { ...message, id: "u", role: "user", content: marketOrder },
+      { ...message, id: "a", role: "assistant", content: "Design" },
+      { ...message, id: "later", role: "user", content: "Bygg en helt annan sida." },
+    );
+    vi.mocked(resolveOrchestrationBase).mockResolvedValue({
+      resolvedScaffold: null, routePlan: { routes: [] },
+      preGenerationContracts: { contracts: { dataMode: "none", integrations: [], envVars: [] }, unresolvedDecisions: [] },
+      buildSpec: { qualityTarget: "standard", contextPolicy: "normal" },
+    } as never);
+    vi.mocked(finalizeOrchestrationPrompts).mockResolvedValue({
+      engineSystemPrompt: "fixed prompt", variantId: null, variantTemplateReferenceAttachments: [],
+    } as never);
+    vi.mocked(buildGenerationInputPackage).mockReturnValue({} as never);
+    vi.mocked(createOwnEnginePipelineAndGenerationStream).mockImplementation(() => { throw stopAtBoundary; });
+    await expect(runCodegenTurn({
+      ...input, hasFollowUpBase: true, previousVersionId: "design", previousFilesRevision: revision, previousFiles,
+      parsedMeta: { ...input.parsedMeta, lifecycleStage: "integrations", parentVersionId: "design" },
+      f3ResolvedBaseVersionId: "design", optimizedMessage: "Bygg integrationer",
+      existingVersionsForChat: [{ id: "design", chat_id: input.chatId, message_id: "a", files_revision: revision,
+        files_json: JSON.stringify(previousFiles), version_number: 1 } as Version],
+    })).rejects.toBe(stopAtBoundary);
+    const generated = vi.mocked(createOwnEnginePipelineAndGenerationStream).mock.calls[0][0];
+    expect(generated.pipeline.prompt).toContain(marketOrder);
+    expect(generated.pipeline.prompt).not.toContain("helt annan sida");
+    expect(generated.lifecycleParentVersionId).toBe("design");
+  });
+  it("passes historical excerpts only to codegen and leaves the active base intact", async () => {
+    const input = params("audit");
+    const request = "Sätt tillbaka loggan och behåll de nya navigatorknapparna";
+    const originalCustomerPrompt = "Återställ bara loggan och låt navigeringen vara.";
+    const previousFiles = [{ path: "components/header.tsx", content: "<nav>Two buttons</nav>", language: "tsx" }];
+    const olderFiles = [{ ...previousFiles[0], content: '<nav><img src="/logo.svg" /></nav>' }];
+    const activeRevision = "a".repeat(32);
+    const sourceRevision = "b".repeat(32);
+    const makeVersion = (id: string, version_number: number, files: typeof previousFiles) => ({
+      id, version_number, files_json: JSON.stringify(files), chat_id: input.chatId, message_id: "m-" + id,
+      files_revision: id === "current" ? activeRevision : sourceRevision,
+    }) as Version;
+    input.engineChat.messages.push({
+      chat_id: input.chatId, id: "m-current", role: "assistant", content: "Navigation updated.",
+      token_count: null, created_at: "",
+      ui_parts: [buildVersionSnapshotSourcePart("current", { versionId: "older", filesRevision: sourceRevision })],
+    });
+    vi.mocked(resolveOrchestrationBase).mockResolvedValue({
+      resolvedScaffold: null, routePlan: { routes: [] },
+      preGenerationContracts: { contracts: { dataMode: "none", integrations: [], envVars: [] }, unresolvedDecisions: [] },
+      buildSpec: { qualityTarget: "standard", contextPolicy: "normal" },
+    } as never);
+    vi.mocked(finalizeOrchestrationPrompts).mockResolvedValue({
+      engineSystemPrompt: "fixed prompt", variantId: null, variantTemplateReferenceAttachments: [],
+    } as never);
+    vi.mocked(buildGenerationInputPackage).mockReturnValue({} as never);
+    const stop = new Error("generator prompt captured");
+    vi.mocked(createOwnEnginePipelineAndGenerationStream).mockImplementation(() => { throw stop; });
+    await expect(runCodegenTurn({
+      ...input,
+      message: request,
+      followUpIntentMessage: request,
+      originalCustomerPrompt,
+      optimizedMessage: "## Current Project Files\n" + previousFiles[0].content + "\n\n" + request,
+      hasFollowUpBase: true,
+      previousVersionId: "current",
+      previousFilesRevision: activeRevision,
+      versionExcerptBudget: 600,
+      previousFiles,
+      existingVersionsForChat: [
+        makeVersion("current", 5, previousFiles),
+        makeVersion("older", 2, olderFiles),
+      ],
+    })).rejects.toBe(stop);
+    const generated = vi.mocked(createOwnEnginePipelineAndGenerationStream).mock.calls[0][0];
+    expect(generated.pipeline.prompt).toContain('Version 2 · "components/header.tsx"');
+    expect(generated.pipeline.prompt).toContain('src="/logo.svg"');
+    expect(generated.pipeline.prompt).toContain("<nav>Two buttons</nav>");
+    expect(generated.pipeline.prompt.endsWith(request)).toBe(true);
+    expect(generated.rawPrompt).toBe(originalCustomerPrompt);
+    expect(generated.previousVersionId).toBe("current");
+    expect(generated.previousFilesRevision).toBe(activeRevision);
+    expect(generated.previousFiles).toBe(previousFiles);
+    expect(resolveOrchestrationBase).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: expect.not.stringContaining("/logo.svg") }),
+    );
+  });
+  it.each([false, true])("clarifies an unverified historical restore with unrelated history=%s", async (unrelatedHistory) => {
+    const actual = await vi.importActual<typeof import("./qa-short-circuit")>("./qa-short-circuit");
+    vi.mocked(buildQaShortCircuitStream).mockImplementationOnce(actual.buildQaShortCircuitStream);
+    vi.mocked(addMessage).mockResolvedValueOnce(undefined as never);
+    const input = {
+      ...params("audit"),
+      hasFollowUpBase: true,
+      previousVersionId: "current",
+      previousFilesRevision: "a".repeat(32),
+      followUpIntentMessage: "Återställ header från en tidigare version och behåll ändringen i sidfoten.",
+      versionExcerptBudget: 600,
+    };
+    if (unrelatedHistory) {
+      const historicalRevision = "b".repeat(32);
+      const currentPage = { path: "app/page.tsx", language: "tsx",
+        content: "export default () => <><header>Ny logo</header><footer>Ny adress</footer></>" };
+      input.previousFiles = [currentPage];
+      input.existingVersionsForChat = [
+        { id: "current", chat_id: input.chatId, message_id: "m-current", version_number: 2,
+          files_revision: input.previousFilesRevision, files_json: JSON.stringify([currentPage]) } as Version,
+        { id: "older", chat_id: input.chatId, version_number: 1, files_revision: historicalRevision,
+          files_json: JSON.stringify([{ ...currentPage, content: currentPage.content.replace("Ny adress", "Gammal adress") }]) } as Version,
+      ];
+      input.engineChat.messages.push({
+        chat_id: input.chatId, id: "m-current", role: "assistant", content: "Ändrade sidfoten.", token_count: null, created_at: "",
+        ui_parts: [buildVersionSnapshotSourcePart("current", { versionId: "older", filesRevision: historicalRevision })],
+      });
+    }
+
+    const response = await runCodegenTurn(input);
+    const body = await response.text();
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    expect(body).toContain("Jag kunde inte verifiera källan i en tidigare version");
+    expect(body).toContain('"versionId":null');
+    expect(addMessage).toHaveBeenCalledWith(input.chatId, "assistant", expect.stringContaining("Den aktuella sajten är kvar"));
+    expect(resolveOrchestrationBase).not.toHaveBeenCalled();
+    expect(createOwnEnginePipelineAndGenerationStream).not.toHaveBeenCalled();
+  });
+
   it.each([120, 1800])("preserves the original followup deadline with resolved env budget %is", async (seconds) => {
     resolvedEngineBudget.seconds = seconds;
     vi.spyOn(Date, "now").mockReturnValue(120_000);
@@ -210,8 +341,33 @@ describe("qa-or-score does not fall through into codegen", () => {
     vi.mocked(logRequestKindClassification).mockReturnValue({ kind: "qa-or-score" } as never);
   });
 
+  it.each([
+    ["composer build", { engineOperation: "build" }],
+    ["agent order from an older client", { buildOrder: {
+      originalCustomerPrompt: "Vad gick snett?", agentCustomerTurnId: "customer", agentActionId: "action",
+    } }],
+    ["integration build", { lifecycleStage: "integrations", parentVersionId: "design" }],
+  ])("sends a %s to the generator even when the classifier reports a question", async (_label, meta) => {
+    const input = { ...qaTurn(), parsedMeta: parseChatRequestMeta(meta) };
+    vi.mocked(resolveOrchestrationBase).mockResolvedValue({
+      resolvedScaffold: null, routePlan: { routes: [] },
+      preGenerationContracts: { contracts: { dataMode: "none", integrations: [], envVars: [] }, unresolvedDecisions: [] },
+      buildSpec: { qualityTarget: "standard", contextPolicy: "normal" },
+    } as never);
+    vi.mocked(finalizeOrchestrationPrompts).mockResolvedValue({
+      engineSystemPrompt: "build instructions", variantId: null, variantTemplateReferenceAttachments: [],
+    } as never);
+    vi.mocked(buildGenerationInputPackage).mockReturnValue({} as never);
+    vi.mocked(createOwnEnginePipelineAndGenerationStream).mockImplementation(() => { throw stopAtBoundary; });
+    await expect(runCodegenTurn(input)).rejects.toBe(stopAtBoundary);
+    expect(createOwnEnginePipelineAndGenerationStream).toHaveBeenCalledOnce();
+    expect(generateQaShortCircuitText).not.toHaveBeenCalled();
+    expect(buildQaShortCircuitStream).not.toHaveBeenCalled();
+  });
+
   it("persists one assistant answer and does not build", async () => {
-    const input = qaTurn();
+    const onCompleted = vi.fn(async () => {});
+    const input = { ...qaTurn(), onCompleted };
     vi.mocked(generateQaShortCircuitText).mockResolvedValue("Kort svar om parallax.");
     vi.mocked(buildQaShortCircuitStream).mockReturnValue(
       new ReadableStream({
@@ -232,10 +388,23 @@ describe("qa-or-score does not fall through into codegen", () => {
     });
     expect(addMessage).toHaveBeenCalledTimes(1);
     expect(addMessage).toHaveBeenCalledWith("test", "assistant", "Kort svar om parallax.");
+    expect(onCompleted).toHaveBeenCalledOnce();
+    expect(vi.mocked(addMessage).mock.invocationCallOrder[0]).toBeLessThan(onCompleted.mock.invocationCallOrder[0]);
     expect(buildQaShortCircuitStream).toHaveBeenCalledTimes(1);
     expect(resolveOrchestrationBase).not.toHaveBeenCalled();
     expect(finalizeOrchestrationPrompts).not.toHaveBeenCalled();
     expect(buildGenerationInputPackage).not.toHaveBeenCalled();
+    expect(createOwnEnginePipelineAndGenerationStream).not.toHaveBeenCalled();
+  });
+
+  it.each(["persist", "receipt"])("keeps a short answer successful when %s observation fails", async failure => {
+    const onCompleted = vi.fn(async () => { if (failure === "receipt") throw new Error("Receipt unavailable"); });
+    vi.mocked(generateQaShortCircuitText).mockResolvedValue("Kort svar.");
+    vi.mocked(buildQaShortCircuitStream).mockReturnValue(new ReadableStream({ start(controller) { controller.close(); } }));
+    if (failure === "persist") vi.mocked(addMessage).mockRejectedValueOnce(new Error("Persistence unavailable"));
+    else vi.mocked(addMessage).mockResolvedValueOnce({} as never);
+    expect((await runCodegenTurn({ ...qaTurn(), onCompleted })).status).toBe(200);
+    expect(onCompleted).toHaveBeenCalledTimes(failure === "receipt" ? 1 : 0);
     expect(createOwnEnginePipelineAndGenerationStream).not.toHaveBeenCalled();
   });
 

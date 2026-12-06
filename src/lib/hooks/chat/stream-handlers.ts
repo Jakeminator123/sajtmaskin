@@ -33,7 +33,6 @@ import type {
 } from "./stream-handlers-types";
 
 export type { StreamContext } from "./stream-handlers-types";
-export type { ProgressPartState } from "./stream-handlers-progress";
 export { resolveProgressPartState } from "./stream-handlers-progress";
 
 export async function handleSseStream(
@@ -214,5 +213,6 @@ export async function handleSseStream(
     chatIdFromStream: state.chatIdFromStream,
     hasRecoveredArtifact: state.recoveredArtifactSignal,
     versionIdFromStream: state.versionIdFromStream,
+    ...(state.savedVersionId && { savedVersionId: state.savedVersionId }),
   };
 }

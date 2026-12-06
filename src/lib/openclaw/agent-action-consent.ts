@@ -20,10 +20,8 @@
  *   medgivande, och det återkallar äldre medgivanden.
  * - Varje uppdrag har en budget: högst {@link AGENT_MISSION_ACTION_BUDGET}
  *   automatiska åtgärder. Därefter blir nästa åtgärd ett kort.
- * - En maskintur (`[Byggresultat]`) ger medgivande bara när providern själv
- *   bundit den till ett pågående uppdrag — det bygge som just blev klart
- *   startades av agenten under samma uppdrag. Annars kunde sammanfattningen
- *   efter användarens eget bygge starta nästa.
+ * - En maskintur efter ett bygge får enbart reparera ett verifierat,
+ *   aktuellt fel från agentens eget bygge under samma kundtur.
  * - En rad från sparad historik (`hydrated`) agerar aldrig igen.
  *
  * Bokföringen är modulbunden, som de övriga kvittona i `OpenClawMessage`:
@@ -31,7 +29,7 @@
  * ofarliga och en omladdning börjar på noll.
  */
 import { composerAllowsAgentBuild } from "@/lib/builder/composer-route";
-import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
+import { classifyAgentMessage, isPostBuildDigestTurn } from "@/lib/openclaw/agent-message-kind";
 import type { OpenClawMessage } from "@/lib/openclaw/openclaw-store";
 import { READ_FILES_TURN_PREFIX } from "@/lib/openclaw/read-files";
 
@@ -44,18 +42,6 @@ export const AGENT_MISSION_ACTION_BUDGET = 3;
  * när nästa, orelaterade bygge blir klart långt senare.
  */
 export const AGENT_MISSION_RESULT_TTL_MS = 30 * 60 * 1000;
-
-/**
- * Byggströmmen som för uppdraget vidare måste ha startat i anslutning till
- * agentens åtgärd. Väntan markeras i samma stund som åtgärden skickas, så
- * strömmen startar alltid EFTER markeringen: direkt för ett direktbygge, några
- * sekunder senare för en reparation (den skickas som en händelse och samlar
- * först sitt underlag). Utanför fönstret hör strömmen till något annat — till
- * exempel ett bygge användaren själv startade efter en reparation som aldrig
- * kom igång. `LEAD` täcker bara klockans upplösning mellan två effekter.
- */
-export const AGENT_MISSION_STREAM_LEAD_MS = 2_000;
-export const AGENT_MISSION_STREAM_LAG_MS = 90_000;
 
 export type AgentActionDenial =
   /** Svaret hittades inte, eller ingen användartur föregår det. */
@@ -78,12 +64,15 @@ export interface AgentActionConsent {
   denial: AgentActionDenial | null;
   /** Automatiska åtgärder kvar i uppdraget (0 när inget uppdrag finns). */
   remaining: number;
+  /** A verified post-build failure authorizes only the repair action. */
+  repairOnly?: true;
 }
 
 const missionActionCounts = new Map<string, number>();
 /** Turer (riktiga eller interna) som redan besvarats med en automatisk åtgärd. */
 const answeredTurns = new Set<string>();
-let awaitingMissionResult: { missionTurnId: string; scopeKey: string; at: number } | null = null;
+const missionsWithPostBuildRepair = new Set<string>();
+let awaitingMissionResult: { missionTurnId: string; scopeKey: string; at: number; actionId?: string; versionId?: string } | null = null;
 
 function denied(
   denial: AgentActionDenial,
@@ -106,7 +95,7 @@ function isLiveConsentTurn(message: OpenClawMessage | undefined): boolean {
       classifyAgentMessage(message) === "chat" &&
       message.allowBuild === true &&
       !message.hydrated &&
-      composerAllowsAgentBuild({ mode: "auto", text: message.content }),
+      composerAllowsAgentBuild({ mode: "auto", text: message.content, proposalInstruction: message.proposalInstruction }),
   );
 }
 
@@ -120,6 +109,7 @@ export function resolveAgentActionConsent(
 ): AgentActionConsent {
   const index = messages.findIndex((message) => message.id === messageId);
   if (index === -1) return denied("no-user-turn", null);
+  if (messages[index].hydrated) return denied("hydrated", null);
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
     const candidate = messages[cursor];
     if (candidate.role !== "user") continue;
@@ -131,6 +121,8 @@ export function resolveAgentActionConsent(
     if (candidate.allowBuild !== true) {
       return denied(isChatTurn ? "no-consent" : "machine-turn", candidate.id);
     }
+    const isPostBuildDigest = isPostBuildDigestTurn(candidate);
+    if (isPostBuildDigest && !candidate.postBuildRepair) return denied("machine-turn", candidate.id);
     const missionTurnId = isChatTurn ? candidate.id : (candidate.missionTurnId ?? null);
     if (!missionTurnId) return denied("machine-turn", candidate.id);
     const missionTurn = isChatTurn
@@ -143,7 +135,10 @@ export function resolveAgentActionConsent(
     }
     const remaining = remainingMissionActions(missionTurnId);
     if (remaining <= 0) return denied("budget-spent", candidate.id, missionTurnId);
-    return { allowed: true, missionTurnId, userTurnId: candidate.id, denial: null, remaining };
+    return {
+      allowed: true, missionTurnId, userTurnId: candidate.id, denial: null, remaining,
+      ...(isPostBuildDigest && { repairOnly: true }),
+    };
   }
   return denied("no-user-turn", null);
 }
@@ -158,9 +153,15 @@ export function resolveAgentActionConsent(
 export function isAgentActionConsentLive(
   messages: readonly OpenClawMessage[],
   messageId: string,
+  action: "request_repair" | "start_build" | "apply_quick_edit",
 ): boolean {
   const consent = resolveAgentActionConsent(messages, messageId);
-  return consent.allowed || consent.denial === "budget-spent";
+  if (!consent.allowed && consent.denial !== "budget-spent") return false;
+  const answered = messages.find((message) => message.id === consent.userTurnId);
+  if (answered && isPostBuildDigestTurn(answered) && action !== "request_repair") return false;
+  const latestCustomer = messages.findLast((message) => message.role === "user" &&
+    classifyAgentMessage(message) === "chat");
+  return latestCustomer?.id === consent.missionTurnId;
 }
 
 /**
@@ -171,14 +172,15 @@ export function isAgentActionConsentLive(
  * på samma fråga. Reservationen görs innan något skickas, så två svar som
  * monteras samtidigt inte båda kan köra.
  */
-export function claimMissionAction(missionTurnId: string, answeredTurnId: string | null): boolean {
+export function claimMissionAction(missionTurnId: string, answeredTurnId: string | null, repairOnly = false): boolean {
   const used = missionActionCounts.get(missionTurnId) ?? 0;
-  if (used >= AGENT_MISSION_ACTION_BUDGET) return false;
+  if (used >= AGENT_MISSION_ACTION_BUDGET || (repairOnly && missionsWithPostBuildRepair.has(missionTurnId))) return false;
   if (answeredTurnId) {
     if (answeredTurns.has(answeredTurnId)) return false;
     answeredTurns.add(answeredTurnId);
   }
   missionActionCounts.set(missionTurnId, used + 1);
+  if (repairOnly) missionsWithPostBuildRepair.add(missionTurnId);
   return true;
 }
 
@@ -191,8 +193,19 @@ export function markMissionAwaitingResult(
   missionTurnId: string,
   scopeKey: string,
   now: number = Date.now(),
+  actionId?: string,
 ): void {
-  awaitingMissionResult = { missionTurnId, scopeKey, at: now };
+  awaitingMissionResult = { missionTurnId, scopeKey, at: now, actionId };
+}
+
+/** Bind a persistence receipt to the exact action that requested the build. */
+export function bindMissionResultVersion(
+  missionTurnId: string, scopeKey: string, actionId: string, versionId: string,
+): void {
+  const waiting = awaitingMissionResult;
+  if (waiting?.missionTurnId === missionTurnId && waiting.scopeKey === scopeKey && waiting.actionId === actionId && !waiting.versionId) {
+    waiting.versionId = versionId;
+  }
 }
 
 /**
@@ -208,49 +221,55 @@ export function hasMissionAwaitingResult(scopeKey: string, now: number = Date.no
 }
 
 /** Släpp väntan: bygget startade aldrig, avbröts, eller uppdraget återkallades. */
-export function clearMissionAwaitingResult(missionTurnId?: string): void {
-  if (!missionTurnId || awaitingMissionResult?.missionTurnId === missionTurnId) {
+export function clearMissionAwaitingResult(missionTurnId?: string, actionId?: string): void {
+  if ((!missionTurnId || awaitingMissionResult?.missionTurnId === missionTurnId) &&
+      (!actionId || awaitingMissionResult?.actionId === actionId)) {
     awaitingMissionResult = null;
   }
 }
 
-/**
- * Avgör om sammanfattningen efter ett bygge får fortsätta uppdraget, och
- * förbrukar i så fall väntan (ett resultat ger högst en fortsättning).
- * `null` → vanlig sammanfattning utan åtgärd.
- */
-export function takeMissionContinuation(input: {
+type MissionResultInput = {
   messages: readonly OpenClawMessage[];
   scopeKey: string;
-  /** När byggströmmen som gav resultatet startade (klientklocka). */
-  streamStartedAt: number | null;
+  versionId: string;
+  actionId?: string;
   now?: number;
-}): { missionTurnId: string; remaining: number } | null {
+};
+
+function findWaitingMission(input: MissionResultInput) {
   const waiting = awaitingMissionResult;
+  return waiting?.scopeKey === input.scopeKey && waiting.actionId &&
+    waiting.actionId === input.actionId && waiting.versionId === input.versionId ? waiting : null;
+}
+
+/** Read permission before dispatch. A rejected request leaves the mission intact. */
+export function peekMissionContinuation(input: MissionResultInput): { missionTurnId: string; remaining: number } | null {
+  const waiting = findWaitingMission(input);
   if (!waiting) return null;
-  // En annan chatts väntan rörs inte: ett byggresultat här får inte tyst
-  // avsluta ett uppdrag där. Tidsgränsen och strömfönstret skyddar den chatten.
-  if (waiting.scopeKey !== input.scopeKey) return null;
-  awaitingMissionResult = null;
   const now = input.now ?? Date.now();
   if (now - waiting.at > AGENT_MISSION_RESULT_TTL_MS) return null;
-  if (
-    input.streamStartedAt === null ||
-    input.streamStartedAt < waiting.at - AGENT_MISSION_STREAM_LEAD_MS ||
-    input.streamStartedAt > waiting.at + AGENT_MISSION_STREAM_LAG_MS
-  ) {
-    return null;
-  }
-  if (!isLiveConsentTurn(input.messages.find((message) => message.id === waiting.missionTurnId))) {
+  const latestCustomer = input.messages.findLast((message) =>
+    message.role === "user" && classifyAgentMessage(message) === "chat");
+  if (latestCustomer?.id !== waiting.missionTurnId || !isLiveConsentTurn(latestCustomer)) {
     return null;
   }
   const remaining = remainingMissionActions(waiting.missionTurnId);
-  return remaining > 0 ? { missionTurnId: waiting.missionTurnId, remaining } : null;
+  return remaining > 0 && !missionsWithPostBuildRepair.has(waiting.missionTurnId)
+    ? { missionTurnId: waiting.missionTurnId, remaining }
+    : null;
+}
+
+/** Settle only this exact action after the digest has been accepted or displayed. */
+export function takeMissionContinuation(input: MissionResultInput) {
+  const continuation = peekMissionContinuation(input);
+  if (findWaitingMission(input)) awaitingMissionResult = null;
+  return continuation;
 }
 
 /** Modulbunden bokföring överlever mellan tester — nollställ per test. */
 export function resetAgentMissionLedgerForTests(): void {
   missionActionCounts.clear();
   answeredTurns.clear();
+  missionsWithPostBuildRepair.clear();
   awaitingMissionResult = null;
 }

@@ -30,7 +30,7 @@ export type PreviewLifecycleTelemetryEvent =
       chatId: string;
       versionId?: string | null;
       outcome: "resumed" | "recreated";
-      previewPolicy?: string | null;
+      lifecycleStage?: string | null;
       verificationPolicy?: string | null;
       tier2Provider?: "preview_host";
     }
@@ -50,7 +50,7 @@ export type PreviewLifecycleTelemetryEvent =
       fidelityTier: 2 | 3;
       prodBuildVerified?: boolean;
       startOutcome: "resumed" | "recreated";
-      previewPolicy?: string | null;
+      lifecycleStage?: string | null;
       verificationPolicy?: string | null;
       msSinceEngineStart: number;
     }
@@ -70,7 +70,7 @@ export type PreviewLifecycleTelemetryEvent =
       fidelityTier: 2 | 3;
       prodBuildVerified?: boolean;
       startOutcome: "resumed" | "recreated";
-      previewPolicy?: string | null;
+      lifecycleStage?: string | null;
       verificationPolicy?: string | null;
       msSinceEngineStart: number;
     }
@@ -81,7 +81,7 @@ export type PreviewLifecycleTelemetryEvent =
       stage: string;
       failureCode?: string;
       detail?: string;
-      previewPolicy?: string | null;
+      lifecycleStage?: string | null;
       verificationPolicy?: string | null;
       msSinceEngineStart: number;
       tier2Provider?: "preview_host";

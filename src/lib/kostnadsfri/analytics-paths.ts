@@ -7,7 +7,8 @@
  * slug, how far each invited company got — without a second event table:
  * `verifierad` (password verified) and `skapad` (prompt handoff created after
  * login) server-side; `wizard` (wizard done, Sajtagenten step reached) and
- * `konto` (login/register wall shown) client-reported.
+ * `konto` (login/register wall shown) client-reported. Quick demo events
+ * have separate server-authored counters.
  *
  * Client-safe: no Node imports (the flow page bundles this file).
  */
@@ -17,17 +18,62 @@ export const KOSTNADSFRI_PATH_PREFIX = "/kostnadsfri/";
 /** Invite-only offer page. Sibling of the slug prefix, not a funnel path. */
 export const KOSTNADSFRI_INFORMATION_PATH = "/kostnadsfri-information";
 
-export type KostnadsfriAnalyticsEvent = "besok" | "verifierad" | "wizard" | "konto" | "skapad";
+export const QUICK_EVENT_METRIC = {
+  snabbvisning: "views",
+  demokonto: "accounts",
+  nedladdning: "downloads",
+  demoonskemal: "requests",
+  demoandring: "edits",
+  demofel: "errors",
+} as const;
+
+export type KostnadsfriQuickEvent = keyof typeof QUICK_EVENT_METRIC;
+export type KostnadsfriQuickStats = Record<(typeof QUICK_EVENT_METRIC)[KostnadsfriQuickEvent], number>;
+export type QuickMailStatus = "confirmed" | "reported" | "unattributed";
+export type QuickMailCorrelation = {
+  messageId: string;
+  variant: "text" | "animated" | null;
+  status: "reported" | "confirmed";
+};
+
+const MAIL_ID = /^[0-9a-f]{32}$/i;
+
+export function quickMailCorrelationReferrer(mailId: string | null, variant: string | null): string | undefined {
+  if (!mailId || mailId.length !== 32 || !MAIL_ID.test(mailId)) return undefined;
+  const segment = variant === "text" || variant === "rent" ? "rent" : variant === "animated" ? "animated" : "okand";
+  return `kostnadsfri-klick/${segment}/${mailId.toLowerCase()}`;
+}
+
+export function readQuickMailCorrelation(referrer: string | null, acceptedVariant: string | null): QuickMailCorrelation | null {
+  if (!referrer) return null;
+  const [source, variant, messageId, ...rest] = referrer.split("/");
+  if (rest.length || !messageId || messageId.length !== 32 || !MAIL_ID.test(messageId)) return null;
+  const isClick = source === "kostnadsfri-klick" && (variant === "rent" || variant === "animated" || variant === "okand");
+  const isLegacy = source === "kostnadsfri-mail" && (variant === "text" || variant === "animated");
+  if (!isClick && !isLegacy) return null;
+  if (acceptedVariant === "text" || acceptedVariant === "animated") {
+    return { messageId: messageId.toLowerCase(), variant: acceptedVariant, status: "confirmed" };
+  }
+  return {
+    messageId: messageId.toLowerCase(),
+    variant: variant === "okand" ? null : variant === "animated" ? "animated" : "text",
+    status: "reported",
+  };
+}
+
+export const EMPTY_QUICK_STATS: Readonly<KostnadsfriQuickStats> = {
+  views: 0, accounts: 0, downloads: 0, requests: 0, edits: 0, errors: 0,
+};
+
+export type KostnadsfriAnalyticsEvent =
+  | "besok" | "verifierad" | "wizard" | "konto" | "skapad" | KostnadsfriQuickEvent;
 
 /** How a `/kostnadsfri/<slug>` visit relates to the send register. */
 export type KostnadsfriSlugKind = "utskick" | "ej_utskick" | "skrap";
 
-const EVENT_SEGMENTS: Record<Exclude<KostnadsfriAnalyticsEvent, "besok">, string> = {
-  verifierad: "verifierad",
-  wizard: "wizard",
-  konto: "konto",
-  skapad: "skapad",
-};
+export function isQuickEvent(segment: string): segment is KostnadsfriQuickEvent {
+  return Object.hasOwn(QUICK_EVENT_METRIC, segment);
+}
 
 /** Same shape the dash lookup accepts: lowercase company slugs, not arbitrary tokens. */
 const INVITE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -57,7 +103,7 @@ export function kostnadsfriEventPath(
   slug: string,
   event: Exclude<KostnadsfriAnalyticsEvent, "besok">,
 ): string {
-  return `${KOSTNADSFRI_PATH_PREFIX}${slug}/${EVENT_SEGMENTS[event]}`;
+  return `${KOSTNADSFRI_PATH_PREFIX}${slug}/${event}`;
 }
 
 /**
@@ -71,7 +117,7 @@ export function kostnadsfriEventPath(
  */
 export function isServerOnlyKostnadsfriPath(path: string): boolean {
   const event = parseKostnadsfriAnalyticsPath(path)?.event;
-  return event === "verifierad" || event === "skapad";
+  return event !== undefined && event !== "besok" && event !== "wizard" && event !== "konto";
 }
 
 /**
@@ -88,9 +134,8 @@ export function parseKostnadsfriAnalyticsPath(
   const [slug, segment, ...deeper] = rest.split("/");
   if (!slug || deeper.length > 0) return null;
   if (segment === undefined || segment === "") return { slug, event: "besok" };
-  if (segment === EVENT_SEGMENTS.verifierad) return { slug, event: "verifierad" };
-  if (segment === EVENT_SEGMENTS.wizard) return { slug, event: "wizard" };
-  if (segment === EVENT_SEGMENTS.konto) return { slug, event: "konto" };
-  if (segment === EVENT_SEGMENTS.skapad) return { slug, event: "skapad" };
+  if (segment === "verifierad" || segment === "wizard" || segment === "konto" || segment === "skapad" || isQuickEvent(segment)) {
+    return { slug, event: segment };
+  }
   return null;
 }

@@ -218,6 +218,60 @@ describe("detectDroppedElements", () => {
     ];
     expect(detectDroppedElements(prev, next)).toHaveLength(0);
   });
+
+  // A class name or an identifier is a hint for the prompt inventory, not
+  // evidence that something was removed.
+  it("never reports a kind that is only inferred from a name", () => {
+    const prev = [
+      makeFile("app/page.tsx", `<section className="hero-grid"><button className="play-button">Start</button></section>`),
+    ];
+    const next = [makeFile("app/page.tsx", `<section aria-labelledby="hero-title"><button>Start</button></section>`)];
+    expect(extractStructuralElements(prev[0].content).map((e) => e.kind)).toEqual(
+      expect.arrayContaining(["section-hero", "play-button-ui"]),
+    );
+    expect(detectDroppedElements(prev, next)).toHaveLength(0);
+  });
+
+  it("treats an element that arrives in another emitted file as moved, not dropped", () => {
+    const prev = [makeFile("app/page.tsx", `<main><form><input /></form></main>`)];
+    const next = [
+      makeFile("app/page.tsx", `import ContactForm from "@/components/contact-form";\nexport default function Page() { return <main><ContactForm /></main>; }`),
+      makeFile("components/contact-form.tsx", `<form><input /></form>`),
+    ];
+    expect(detectDroppedElements(prev, next)).toHaveLength(0);
+  });
+
+  it.each([
+    ["a JSX string", `<pre>{'<form method="post">'}</pre>`],
+    ["a JSX comment", `<div>{/* <form method="post"> */}Ring oss.</div>`],
+    ["a quoted attribute", `<pre data-example={'<form method="post">'} />`],
+    ["an escaped JSX example", `<pre>&lt;form method="post"&gt;</pre>`],
+  ])("still reports a real form removed when another file contains %s", (_kind, example) => {
+    const path = "app/contact/page.tsx";
+    const previous = [makeFile(path, "<form><input /></form>")];
+    const next = [
+      makeFile(path, "<main>Ring oss.</main>"),
+      makeFile("src/docs.tsx", `export default function Docs() { return ${example}; }`),
+    ];
+
+    expect(detectDroppedElements(previous, next)).toEqual([
+      expect.objectContaining({ file: path, droppedElements: [{ kind: "form", label: "form" }] }),
+    ]);
+  });
+
+  it("reports the drop when fewer emitted files hold the element than before", () => {
+    const prev = [
+      makeFile("app/page.tsx", `<main><form><input /></form></main>`),
+      makeFile("app/kontakt/page.tsx", `<main><form><input /></form></main>`),
+    ];
+    const next = [
+      makeFile("app/page.tsx", `<main><p>Ring oss.</p></main>`),
+      makeFile("app/kontakt/page.tsx", `<main><form><input /></form></main>`),
+    ];
+    const warnings = detectDroppedElements(prev, next);
+    expect(warnings.map((warning) => warning.file)).toEqual(["app/page.tsx"]);
+    expect(warnings[0].droppedElements.map((e) => e.kind)).toEqual(["form"]);
+  });
 });
 
 describe("buildFileStructuralInventory", () => {

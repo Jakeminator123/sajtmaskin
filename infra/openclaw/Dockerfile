@@ -32,10 +32,19 @@ RUN --mount=type=bind,source=openclaw-2026.10.34-fast.patch,target=/tmp/fast.pat
  && git apply --check /tmp/fast.patch \
  && git apply /tmp/fast.patch
 
+# Reclaim idle worker memory earlier on the 2 GiB Render gateway.
+RUN --network=none --mount=type=bind,source=openclaw-2026.10.34-render-memory.patch,target=/tmp/render-memory.patch \
+    --mount=type=bind,source=check-render-memory.mjs,target=/tmp/check-render-memory.mjs \
+    cd "$(npm root -g)/openclaw" \
+ && echo 'f757cbe894b1b53477cb0614c809406db67844a21bbe87a8e49fd9af29aea7c8  dist/diagnostic-IOLFOMuf.mjs' | sha256sum -c - \
+ && git apply --unidiff-zero /tmp/render-memory.patch \
+ && node --test /tmp/check-render-memory.mjs
+
 # Seed files (IDENTITY.md, workspace skills) â€” no secrets in image
 RUN mkdir -p /app/seed/workspace
 COPY config/agents/sajtagenten/agent/IDENTITY.md /app/seed/IDENTITY.md
 COPY config/workspace/ /app/seed/workspace/
+COPY config/alina-init/ /app/seed/alina-init/
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY docker-healthcheck.sh /usr/local/bin/docker-healthcheck.sh
@@ -46,7 +55,8 @@ COPY generate-config.mjs /usr/local/lib/openclaw/generate-config.mjs
 
 # Check the generated config with the exact package in the image, without provider credentials.
 RUN config_check_dir="$(mktemp -d)" \
- && OPENCLAW_GATEWAY_TOKEN=image-config-check node /usr/local/lib/openclaw/generate-config.mjs "$config_check_dir/openclaw.json" "$config_check_dir" \
+ && OPENCLAW_GATEWAY_TOKEN=image-config-check \
+      node /usr/local/lib/openclaw/generate-config.mjs "$config_check_dir/openclaw.json" "$config_check_dir" \
  && OPENCLAW_STATE_DIR="$config_check_dir" OPENCLAW_CONFIG_PATH="$config_check_dir/openclaw.json" openclaw config validate \
  && rm -rf -- "$config_check_dir"
 

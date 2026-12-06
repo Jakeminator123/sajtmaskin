@@ -7,6 +7,11 @@
  * scoring logic; this module is data-only.
  */
 
+import {
+  SCAFFOLD_ECOMMERCE_DOMAIN_KEYWORDS,
+  STRONG_ECOMMERCE_INTENT,
+} from "@/lib/builder/domain-keywords";
+
 /**
  * The legacy content-marketing scaffold was merged into `landing-page`
  * 2026-04-23 (OMTAG fas 2·B / M1). Its former keyword bank
@@ -79,9 +84,8 @@ export const PORTFOLIO_KEYWORDS = [
   "developer",
   "photographer",
   "photo studio",
-  "creative",
   "creator",
-  "personal",
+  "personal brand",
   "resume",
   "cv",
   "selected work",
@@ -98,7 +102,7 @@ export const PORTFOLIO_KEYWORDS = [
   "fotograf",
   "fotostudio",
   "kreatör",
-  "personlig",
+  "personligt varumärke",
   "case",
 ];
 
@@ -116,12 +120,15 @@ export const PORTFOLIO_MEDIA_KEYWORDS = [
   "photography",
 ];
 
-export const PORTFOLIO_ART_DIRECTION_KEYWORDS = [
+export const PORTFOLIO_GALLERY_KEYWORDS = [
   "gallery",
   "galleri",
-  "editorial",
   "utställning",
   "exhibition",
+];
+
+export const PORTFOLIO_ART_DIRECTION_KEYWORDS = [
+  "editorial",
   "visuell",
   "visual",
   "estetisk",
@@ -228,103 +235,18 @@ export const AUTH_KEYWORDS = [
 ];
 
 export const ECOMMERCE_KEYWORDS = [
-  "ecommerce",
-  "e-commerce",
-  "e-handel",
-  "webshop",
-  "webbshop",
-  "shop",
-  "butik",
-  "store",
-  "online store",
-  "nätbutik",
-  "product",
-  "produkt",
-  "produkter",
-  "cart",
-  "varukorg",
-  "kundvagn",
-  "checkout",
-  "kassa",
-  "betalning",
-  "order",
-  "beställning",
-  "inventory",
-  "lager",
-  "catalog",
-  "katalog",
-  "storefront",
-];
-
-
-/**
- * Domain keywords that indicate the site is a service/hospitality business,
- * NOT an online store. When these are present and ecommerce intent is weak,
- * the ecommerce scaffold should be vetoed in favor of landing-page.
- */
-export const HOSPITALITY_SERVICE_KEYWORDS = [
-  "restaurang",
-  "restaurant",
-  "café",
-  "cafe",
-  "kafé",
-  "bistro",
-  "bar",
-  "pub",
-  "bakeri",
-  "bageri",
-  "bakery",
-  "konditori",
-  "pizzeria",
-  "hotell",
-  "hotel",
-  "hostel",
-  "bed and breakfast",
-  "b&b",
-  "spa",
-  "salong",
-  "salon",
-  "frisör",
-  "barber",
-  "tandläkare",
-  "dentist",
-  "clinic",
-  "klinik",
-  "veterinär",
-  "gym",
-  "yoga",
-  "pilates",
-  "massage",
-  "terapeut",
-  "therapist",
-  "catering",
-  "food truck",
-  "matrestaurang",
-  "meny",
-  "menu",
-  "boka bord",
-  "book a table",
-  "reservation",
-  "öppettider",
-  "opening hours",
-];
-
-/**
- * Strong ecommerce-intent keywords that override the hospitality veto.
- * Only if these appear alongside hospitality words should ecommerce still win.
- */
-export const STRONG_ECOMMERCE_INTENT = [
-  "webshop",
-  "webbshop",
-  "e-handel",
-  "ecommerce",
-  "e-commerce",
-  "varukorg",
-  "kundvagn",
-  "cart",
-  "checkout",
-  "kassa",
-  "storefront",
-  "nätbutik",
-  "online store",
+  ...new Set([
+    ...STRONG_ECOMMERCE_INTENT,
+    ...SCAFFOLD_ECOMMERCE_DOMAIN_KEYWORDS,
+    "butik",
+    "produkt",
+    "produkter",
+    "betalning",
+    "order",
+    "beställning",
+    "inventory",
+    "lager",
+    "catalog",
+    "katalog",
+  ]),
 ];

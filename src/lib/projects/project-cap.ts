@@ -31,7 +31,7 @@ import { invalidateProjectListCache } from "./project-list-cache";
 import type { ProjectCapCheck, ProjectCapOwner, ProjectLimitDenial } from "./project-limit";
 
 type ReadDatabase = Pick<typeof db, "select">;
-type ChatWriteDatabase = Pick<typeof db, "select" | "insert">;
+type ChatWriteDatabase = Pick<typeof db, "select" | "insert" | "update">;
 
 async function hasChat(projectId: string, database: ReadDatabase): Promise<boolean> {
   const rows = await database
@@ -73,6 +73,15 @@ function ownerLockKey(owner: ProjectCapOwner): string | null {
   return null;
 }
 
+/** Use inside an existing transaction that also inserts the first chat. */
+export async function checkFirstChatCapUnderLock(
+  database: Pick<typeof db, "select" | "execute">, projectId: string, owner: ProjectCapOwner,
+): Promise<ProjectCapCheck> {
+  const key = ownerLockKey(owner);
+  if (key) await database.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+  return checkProjectCapForFirstChat(projectId, owner, database);
+}
+
 /**
  * Skapar projektets första chatt bara om taket tillåter det, i samma
  * transaktion som kontrollen. `createChat` får transaktionen och ska skriva
@@ -84,13 +93,8 @@ export async function createFirstChatWithinProjectCap<T>(params: {
   owner: ProjectCapOwner;
   createChat: (database: ChatWriteDatabase) => Promise<T>;
 }): Promise<{ status: "created"; chat: T } | { status: "project_limit"; denial: ProjectLimitDenial }> {
-  const lockKey = ownerLockKey(params.owner);
   const result = await db.transaction(async (tx) => {
-    if (lockKey) {
-      // Håller bara under transaktionen: kontroll + INSERT, inget annat.
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
-    }
-    const check = await checkProjectCapForFirstChat(params.projectId, params.owner, tx);
+    const check = await checkFirstChatCapUnderLock(tx, params.projectId, params.owner);
     if (!check.allowed) return { status: "project_limit" as const, denial: check };
     return { status: "created" as const, chat: await params.createChat(tx) };
   });

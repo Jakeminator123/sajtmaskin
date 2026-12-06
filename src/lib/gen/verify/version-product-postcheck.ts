@@ -1,3 +1,6 @@
+import { getTelemetryForVersion, getVersionHeroChoice } from "@/lib/db/services/generation-telemetry";
+import { readVersionDesignPlan } from "@/lib/builder/design-plan";
+import { evaluateHeroMedia } from "./hero-media-check";
 import { FEATURES } from "@/lib/config";
 import {
   acquireVersionLease, getChat, getVersionById, leaseTableExists,
@@ -7,26 +10,35 @@ import {
   claimProductPostcheckRun, lookupProductPostcheckRun,
   normalizeProductPostcheckMutationRevision, type ProductPostcheckClaimKey,
 } from "@/lib/db/services/product-postcheck-runs";
-import { commitProductPostcheckResult, storeProductPostcheckPolicySkip } from "@/lib/db/services/version-errors";
+import { commitProductPostcheckResult, getLatestEngineVersionErrorLogForCategory, storeProductPostcheckPolicySkip } from "@/lib/db/services/version-errors";
 import {
   abandonLiveReviewRun, deleteLiveReviewScreenshotUrls,
   isLiveReviewHeldContext, type LiveReviewHeldContext,
 } from "@/lib/db/services/live-review-runs";
 import { emit as emitBusEvent } from "@/lib/logging/event-bus";
 import { getActivePreviewSessionAsync } from "@/lib/gen/preview/session-store";
+import { extractAppRoutePathsFromFilePaths } from "@/lib/gen/route-plan/path-utils";
 import { getPreviewHostBaseUrl } from "@/lib/gen/preview/tier2-config";
-import { readProductPostcheckVerdictForVersion } from "@/lib/integrations/tier3-readiness-gate";
+import { readProductPostcheckVerdictForVersion } from "@/lib/gen/verify/tier3-readiness";
 import { isLiveReviewEnabled } from "@/lib/openclaw/live-review-access";
 import { runProductPostcheck, type ProductPostcheckResult } from "./product-postcheck";
 import { beginLiveReviewSession, finishLiveReviewSession, type LiveReviewSession } from "./live-review-session";
-import { LIVE_REVIEW_TOTAL_TIMEOUT_MS, resolveUserRequestForVersion, summarizeBrief } from "./live-review";
+import { LIVE_REVIEW_TOTAL_TIMEOUT_MS, summarizeBrief } from "./live-review";
+import { resolveUserRequestForVersion } from "./version-customer-order";
+import { inspectMarketDataSource, marketDataOrderForVersion } from "./market-data-order";
+import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
 import {
   PRODUCT_POSTCHECK_ROUTE_BUDGET_MS, productPostcheckPreviewWaitBudgetMs,
   readProductPostcheckPreviewProbe, waitForProductPostcheckPreviewRunning,
   type ProductPostcheckPreviewProbe,
 } from "./product-postcheck-preview-wait";
 import { formatProductPostcheckSkippedMessage, isNonFinalProductPostcheckSkipReason } from "./product-postcheck-skip";
-import { isNonBlockingPreviewBootResult, productPostcheckResultFromVerdict } from "./product-postcheck-verdict";
+import { assessCustomerRender, createCustomerRenderPlan, readAcceptedRegistryRenderTarget, readObservedOpeningHours, type CustomerRenderReceipt } from "./customer-render-evidence";
+import { assessMotionLibrarySource } from "./customer-motion-library";
+import { customerFocusRoute } from "./customer-render-browser";
+import { filesRevisionFromPostcheckMeta, isNonBlockingPreviewBootResult, productPostcheckResultFromVerdict, PRODUCT_POSTCHECK_SUMMARY_CATEGORY } from "./product-postcheck-verdict";
+import { pilotReviewRoute } from "./live-review-pilot";
+import { PILOT_EVIDENCE_REVISION, PilotReviewAssessmentSchema, type LiveReviewBaseline, type LiveReviewResult } from "./live-review-types";
 
 export type VersionProductPostcheckOutcome =
   | { kind: "result"; result: ProductPostcheckResult }
@@ -44,6 +56,59 @@ type VersionProductPostcheckInput = {
 
 // Within the existing 280s budget, leave time for bounded persistence + release.
 const PERSIST_RELEASE_RESERVE_MS = 10_000;
+
+type CustomerRenderBefore = Pick<CustomerRenderReceipt, "routesWithOpeningHours"> & { filesRevision: string };
+
+async function readReviewBaseline(chatId: string, versionId: string): Promise<LiveReviewBaseline | null> {
+  const telemetry = await getTelemetryForVersion(versionId);
+  const source = telemetry.map(({ meta }) => (meta as {
+    customerRenderSource?: { versionId?: unknown; filesRevision?: unknown };
+  } | null)?.customerRenderSource).find(Boolean);
+  if (!source || typeof source.versionId !== "string" || typeof source.filesRevision !== "string" ||
+      source.versionId === versionId) return null;
+  const previous = await getVersionById(source.versionId);
+  if (previous?.chat_id !== chatId || previous.files_revision !== source.filesRevision) return null;
+  return { id: previous.id, filesRevision: previous.files_revision, filesJson: previous.files_json };
+}
+
+async function readCustomerRenderBefore(baseline: LiveReviewBaseline): Promise<CustomerRenderBefore | undefined> {
+  if (!baseline.filesRevision) return undefined;
+  const log = await getLatestEngineVersionErrorLogForCategory(baseline.id, PRODUCT_POSTCHECK_SUMMARY_CATEGORY);
+  if (filesRevisionFromPostcheckMeta(log?.meta) !== baseline.filesRevision) return undefined;
+  const before = (log?.meta as { customerRender?: Partial<CustomerRenderReceipt> } | null)?.customerRender;
+  if (!Array.isArray(before?.routesWithOpeningHours)) return undefined;
+  const routesWithOpeningHours = before.routesWithOpeningHours.filter((row) =>
+    typeof row?.route === "string" && (row.viewport === "desktop" || row.viewport === "mobile")).slice(0, 20)
+    .map(({ route, viewport, observedHours: value }) => {
+      const observedHours = readObservedOpeningHours(value);
+      return { route, viewport, ...(observedHours ? { observedHours } : {}) };
+    });
+  return { filesRevision: baseline.filesRevision, routesWithOpeningHours };
+}
+
+function knownCustomerPageRoutes(filesJson: string): string[] | undefined {
+  try {
+    const files: unknown = JSON.parse(filesJson);
+    if (!Array.isArray(files)) return undefined;
+    const routes = extractAppRoutePathsFromFilePaths(files.flatMap((file) =>
+      typeof file?.path === "string" ? [file.path] : []));
+    // A dynamic route cannot prove exhaustive contact coverage by its
+    // template pathname. Continue with observable explicit/linked routes.
+    return routes.length && !routes.some((route) => route.includes("[")) ? routes : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function snapshotIntentEvidence(
+  snapshot: Record<string, unknown> | null | undefined, versionId: string, field: "preserve" | "requested",
+): string[] {
+  if (snapshot?.customerIntentVersionId !== versionId) return [];
+  const evidence = (snapshot.customerIntent as Partial<Record<typeof field, unknown>> | null | undefined)?.[field];
+  if (!Array.isArray(evidence)) return [];
+  return evidence.flatMap((item) =>
+    item && typeof item.evidence === "string" ? [item.evidence] : []).slice(0, 20);
+}
 const unavailable = (code: "claim_unavailable" | "lease_unavailable"): VersionProductPostcheckOutcome => ({ kind: "unavailable", code });
 const outcome = (result: ProductPostcheckResult): VersionProductPostcheckOutcome => ({ kind: "result", result });
 function skipped(reason: ProductPostcheckResult["skippedReason"], previewUrl: string | null, durationMs = 0): ProductPostcheckResult {
@@ -91,10 +156,42 @@ function claimKey(versionId: string, target: ProductPostcheckTarget, mutationRev
 
 async function replay(versionId: string, runId: string, status: string, previewUrl: string, target: ProductPostcheckTarget): Promise<VersionProductPostcheckOutcome> {
   const read = await readProductPostcheckVerdictForVersion(versionId, { claim: { status } });
-  return outcome(productPostcheckResultFromVerdict({
+  const result = productPostcheckResultFromVerdict({
     verdict: read.verdict, runId, claimStatus: status as ProductPostcheckResult["claimStatus"], previewUrl,
     attestation: ["passed", "blocked", "allowed_skip"].includes(read.verdict) ? target : null,
-  }));
+  });
+  if (result.attestation) {
+    const category = result.skipped ? "product_postcheck.skipped" : PRODUCT_POSTCHECK_SUMMARY_CATEGORY;
+    const readMatchingMeta = async (category: string) => {
+      const saved = await getLatestEngineVersionErrorLogForCategory(versionId, category).catch(() => null);
+      const meta = saved?.meta as {
+        verificationRunId?: string; attestedPreviewSessionId?: string;
+        attestedLifecycleToken?: string | null; liveReview?: LiveReviewResult; customerRender?: CustomerRenderReceipt;
+      } | null | undefined;
+      return meta?.verificationRunId === runId && meta.attestedPreviewSessionId === target.previewSessionId &&
+        meta.attestedLifecycleToken === target.lifecycleToken && filesRevisionFromPostcheckMeta(meta) === target.filesRevision
+        ? meta : undefined;
+    };
+    const [saved, live] = await Promise.all([
+      readMatchingMeta(category),
+      process.env.VERCEL_ENV === "preview" && !result.skipped ? readMatchingMeta("product_postcheck.live_review") : undefined,
+    ]);
+    if (saved?.customerRender) result.customerRender = saved.customerRender;
+    const liveReview = live?.liveReview ?? (result.skipped && process.env.VERCEL_ENV === "preview" ? saved?.liveReview : undefined);
+    if (liveReview?.pilot?.evidenceRevision === PILOT_EVIDENCE_REVISION &&
+        PilotReviewAssessmentSchema.safeParse(liveReview.pilot).success) {
+      result.liveReview = liveReview;
+    }
+  }
+  return outcome(result);
+}
+
+function findVersionMessage(
+  chat: Awaited<ReturnType<typeof getChat>>,
+  version: NonNullable<Awaited<ReturnType<typeof getVersionById>>>,
+) {
+  return chat?.messages.find((message) =>
+    message.id === version.message_id && message.chat_id === version.chat_id && message.role === "assistant");
 }
 
 /** Public server wrapper. Authorization belongs to its HTTP/parent caller. */
@@ -106,7 +203,7 @@ export async function runVersionProductPostcheck(input: VersionProductPostcheckI
     const revision = version.files_revision?.trim() || null;
     if (input.filesRevision && input.filesRevision !== revision) return outcome(skipped("preview_superseded", input.previewUrl?.trim() || ""));
     if (!revision) return outcome(skipped("preview_not_running", input.previewUrl?.trim() || null));
-    if (!FEATURES.f2ProductPostcheck) return await storedPolicySkip(input, revision);
+    if (!FEATURES.f2ProductPostcheck) return await storedPolicySkip(input, version, revision);
     const session = await getActivePreviewSessionAsync(input.chatId);
     const target = bindProductPostcheckTarget(session, input.versionId, revision);
     // Replay takes neither versionslease nor new productclaim.
@@ -135,7 +232,19 @@ export async function runVersionProductPostcheck(input: VersionProductPostcheckI
   }
 }
 
-async function storedPolicySkip(input: VersionProductPostcheckInput, revision: string): Promise<VersionProductPostcheckOutcome> {
+async function storedPolicySkip(
+  input: VersionProductPostcheckInput,
+  version: NonNullable<Awaited<ReturnType<typeof getVersionById>>>,
+  revision: string,
+): Promise<VersionProductPostcheckOutcome> {
+  const message = findVersionMessage(await getChat(input.chatId), version);
+  const acceptedRegistrySection = readAcceptedRegistryRenderTarget({
+    uiParts: message?.ui_parts, versionId: version.id, filesRevision: revision,
+    planRevision: readVersionDesignPlan(message?.ui_parts, version.id)?.revision, filesJson: version.files_json,
+  });
+  if (acceptedRegistrySection !== undefined) {
+    return outcome(skipped("accepted_registry_section_unverified", input.previewUrl?.trim() || null));
+  }
   const receipt = await storeProductPostcheckPolicySkip({ chatId: input.chatId, versionId: input.versionId, expectedFilesRevision: revision });
   if (receipt.status === "superseded") return outcome(skipped("preview_superseded", input.previewUrl?.trim() || null));
   if (receipt.status !== "stored") return unavailable("claim_unavailable");
@@ -194,7 +303,7 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
     const version = await getVersionById(input.versionId);
     if (!version || version.chat_id !== input.chatId || version.files_revision?.trim() !== input.held.filesRevision) return await discard();
     if (input.filesRevision && input.filesRevision !== input.held.filesRevision) return await discard();
-    if (!FEATURES.f2ProductPostcheck) return await storedPolicySkip(input, input.held.filesRevision);
+    if (!FEATURES.f2ProductPostcheck) return await storedPolicySkip(input, version, input.held.filesRevision);
     let waitedProbe: ProductPostcheckPreviewProbe | null = null;
     const reviewAllowed = input.liveReviewPolicy !== "disabled";
     const reviewReserveMs = reviewAllowed && isLiveReviewEnabled() ? LIVE_REVIEW_TOTAL_TIMEOUT_MS : 0;
@@ -221,15 +330,25 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
     if (!target) return await discard();
     mutationRevision = normalizeProductPostcheckMutationRevision(session?.mutationRevision ?? activeSession?.mutationRevision);
     previewUrl = session?.previewUrl?.trim() || previewUrl;
+    // A read failure must leave the tuple immediately retryable. Only a successful
+    // read returning undefined means this revision did not request a hero.
+    const [heroChoice, chat] = await Promise.all([
+      getVersionHeroChoice(input.versionId, target.filesRevision),
+      getChat(input.chatId),
+    ]);
     if (!(await current())) return await discard();
     const key = claimKey(input.versionId, target, mutationRevision);
-    const claim = await claimProductPostcheckRun({ chatId: input.chatId, owner: input.userId, key });
+    const claim = await claimProductPostcheckRun({ chatId: input.chatId, owner: input.userId, key,
+      requireHeroReceipt: Boolean(heroChoice) });
     if (claim.kind === "unavailable") return unavailable("claim_unavailable");
     if (claim.kind === "busy" || claim.kind === "settled") return await replay(input.versionId, claim.runId, claim.status, previewUrl, target);
     const verificationRunId = claim.runId;
     const commit = async (result: ProductPostcheckResult): Promise<VersionProductPostcheckOutcome> => {
       if (!(await current(input.deadlineAt))) return await discard();
       result.verificationRunId = verificationRunId;
+      if (heroChoice && !result.heroMediaCheck) {
+        result.heroMediaCheck = evaluateHeroMedia(heroChoice, null, previewUrl, input.chatId);
+      }
       const stored = await commitProductPostcheckResult({ held: input.held, key, claim, result, deadlineAt: input.deadlineAt });
       if (stored.status === "superseded") return await discard();
       if (stored.status !== "stored") return unavailable("claim_unavailable");
@@ -241,7 +360,7 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       } else if (result.productBlocked && result.attestation) {
         emitPostcheckBlocked({ versionId: input.versionId, chatId: input.chatId, warningCount: result.warningCount,
           blockingCodes: Array.from(new Set(result.warnings.map(w => w.code).filter(code =>
-            ["mobile_menu_failed", "broken_anchor", "runtime_crash", "preview_boot_page", "hydration_dom_loss"].includes(code)))),
+            ["mobile_menu_failed", "broken_anchor", "runtime_crash", "preview_boot_page", "hydration_dom_loss", "customer_order_mismatch"].includes(code)))),
           checkedUrl: result.checkedUrl ?? null, durationMs: result.durationMs,
           attestation: result.attestation, verificationRunId });
       }
@@ -252,8 +371,64 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       result.attestation = target;
       return await commit(result);
     }
+    const pilotRequested = process.env.VERCEL_ENV === "preview" &&
+      process.env.SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS?.split(",").some((id) => id.trim() === input.chatId) === true;
     liveReviewSession = reviewAllowed ? await beginLiveReviewSession({ chatId: input.chatId, versionId: input.versionId,
-      filesRevision: input.held.filesRevision, userId: input.userId, held: input.held, deadlineAt: workDeadlineAt }) : null;
+      filesRevision: input.held.filesRevision, userId: input.userId, held: input.held, deadlineAt: workDeadlineAt,
+      pilotRequested }) : null;
+    if (!(await current())) return await discard();
+    // Use the actual version's user message and prior receipt, never the latest
+    // prompt or a different checkout's render. Legacy versions can be unobserved.
+    const versionMessage = findVersionMessage(chat, version);
+    const isLiveReviewPilot = pilotRequested && liveReviewSession?.pilotGranted === true;
+    // F3 copies can have no message. The repository checks the exact saved revision and parent.
+    const designPlan = readVersionDesignPlan(versionMessage?.ui_parts, version.id) ?? (
+      isLiveReviewPilot && version.lifecycle_stage === "integrations" &&
+      version.message_id === null && version.parent_version_id
+        ? await import("@/lib/db/chat-repository/versions").then(({ readStoredVersionDesignPlan }) =>
+          readStoredVersionDesignPlan(input.chatId, version.id, input.held.filesRevision)).catch(() => null)
+        : null
+    );
+    const acceptedRegistrySection = readAcceptedRegistryRenderTarget({
+      uiParts: versionMessage?.ui_parts, versionId: version.id, filesRevision: input.held.filesRevision,
+      planRevision: designPlan?.revision, filesJson: version.files_json,
+    });
+    const userRequest = resolveUserRequestForVersion({ messages: chat?.messages ?? [],
+      versionMessageId: version.message_id, versionCreatedAt: version.created_at,
+      versionId: version.id, versionEditKind: version.edit_kind, allowLatestFallback: false });
+    const checkCustomerOrder = version.edit_kind !== "imported_repo" &&
+      (version.edit_kind !== "quick_edit" || userRequest.source === "version_message_id");
+    const baseline = checkCustomerOrder && version.version_number > 1
+      ? await readReviewBaseline(input.chatId, input.versionId).catch(() => null)
+      : null;
+    const customerRenderBefore = baseline
+      ? await readCustomerRenderBefore(baseline).catch(() => undefined)
+      : undefined;
+    const customerRenderPlan = checkCustomerOrder ? createCustomerRenderPlan({
+      prompt: userRequest.text,
+      marketData: marketDataOrderForVersion(chat?.messages ?? [], version, chat?.quick_edit_version_ids)
+        ? inspectMarketDataSource(parseStoredCodeFilesJson(version.files_json) ?? []) : undefined,
+      preserveEvidence: snapshotIntentEvidence(chat?.orchestration_snapshot, version.id, "preserve"),
+      requestedEvidence: snapshotIntentEvidence(chat?.orchestration_snapshot, version.id, "requested"),
+      acceptedRegistrySection: acceptedRegistrySection ?? undefined,
+      isFollowUp: version.version_number > 1,
+      knownRoutes: knownCustomerPageRoutes(version.files_json),
+      ...(userRequest.source === "version_message_id" && {
+        resolveFocusRoute: (captureUrl) => customerFocusRoute(previewUrl, captureUrl),
+      }),
+    }) : undefined;
+    const customerMotionLibrary = customerRenderPlan?.motionLibrary && customerRenderPlan.motion
+      ? assessMotionLibrarySource({ requirement: customerRenderPlan.motionLibrary, motion: customerRenderPlan.motion,
+        filesJson: version.files_json, baselineFilesJson: baseline?.filesJson ?? undefined })
+      : undefined;
+    const withoutRenderObservation = customerRenderPlan &&
+      (customerRenderPlan.motion || customerRenderPlan.controlRoute || customerRenderPlan.focusedIllustration || customerRenderPlan.marketData)
+      ? () => assessCustomerRender({ plan: customerRenderPlan, observations: [], startRoute: "/",
+        motionLibrary: customerMotionLibrary, before: customerRenderBefore })
+      : undefined;
+    const liveReviewPilotRoute = isLiveReviewPilot
+      ? pilotReviewRoute(customerRenderPlan, designPlan)
+      : undefined;
     if (!(await current())) return await discard();
     // No minimum duration can manufacture time after an exhausted deadline.
     const timeoutMs = workDeadlineAt - Date.now() - reviewReserveMs;
@@ -265,23 +440,47 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
     }
     try {
       productResult = await runProductPostcheck({ previewUrl, chatId: input.chatId, versionId: input.versionId,
-        verificationRunId, timeoutMs, captureEnabled: liveReviewSession?.captureEnabled ?? false,
+        heroChoice, verificationRunId, timeoutMs, captureEnabled: liveReviewSession?.captureEnabled ?? false,
         captureUserId: input.userId === "anonymous" ? undefined : input.userId,
         filesRevision: input.held.filesRevision, previewSessionId: target.previewSessionId,
         lifecycleToken: target.lifecycleToken, versionNumber: version.version_number,
-        liveReviewAllowed: liveReviewSession?.allowed === true });
+        liveReviewAllowed: liveReviewSession?.allowed === true,
+        ...(liveReviewPilotRoute ? { liveReviewPilotRoute } : {}),
+        ...(customerRenderPlan ? { customerRenderPlan, customerRenderBefore, customerMotionLibrary } : {}) });
       if (!(await current())) return await discard();
+      if (acceptedRegistrySection !== undefined && !productResult.productBlocked &&
+          productResult.skippedReason !== "preview_superseded" &&
+          productResult.skippedReason !== "preview_not_ready" && !isNonBlockingPreviewBootResult(productResult)) {
+        const customerRender = productResult.customerRender ?? (customerRenderPlan && assessCustomerRender({
+          plan: customerRenderPlan, observations: [], startRoute: "/",
+        }));
+        const verified = new Set(customerRender?.checks.filter(({ kind, route, status }) =>
+          kind === "accepted_registry_section" && route === acceptedRegistrySection?.route && status === "present")
+          .map(({ viewport }) => viewport));
+        if (!verified.has("desktop") || !verified.has("mobile")) {
+          productResult = { ...productResult, customerRender, skipped: true, skippedReason: "accepted_registry_section_unverified" };
+        }
+      }
       if (liveReviewSession) {
-        const chat = await getChat(input.chatId);
         if (!chat || chat.id !== input.chatId) return await discard();
-        const userRequest = resolveUserRequestForVersion({ messages: chat.messages,
-          versionMessageId: version.message_id, versionCreatedAt: version.created_at, versionId: version.id });
         productResult.liveReview = await finishLiveReviewSession(liveReviewSession, {
           skipped: productResult.skipped, findings: productResult.warnings.map(w => ({ code: w.code, message: w.message })),
           screenshots: productResult.screenshots, domSummary: productResult.domSummary,
           versionNumber: version.version_number, filesJson: version.files_json,
           userRequest: userRequest.text, userRequestSource: userRequest.source,
-          briefSummary: summarizeBrief(chat.orchestration_snapshot), isTargetCurrent: current,
+          briefSummary: chat.orchestration_snapshot?.customerIntentVersionId === version.id
+            ? summarizeBrief(chat.orchestration_snapshot)
+            : "",
+          designPlan,
+          baseline,
+          ...(liveReviewPilotRoute ? {
+            pilot: { route: liveReviewPilotRoute,
+              functionStatus: productResult.pilotFunctionStatus ?? "unverified",
+              comparePrevious: version.version_number > 1,
+              ...(productResult.pilotTypography ? { typography: productResult.pilotTypography } : {}),
+            },
+          } : {}),
+          isTargetCurrent: current,
         });
       }
     } catch (error) {
@@ -300,6 +499,9 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       productResult = skipped("preview_not_ready", previewUrl, productResult.durationMs);
     } else {
       productResult.attestation = target;
+      if (productResult.skipped && !productResult.customerRender && withoutRenderObservation) {
+        productResult.customerRender = withoutRenderObservation();
+      }
     }
     return await commit(productResult);
   } catch (error) {

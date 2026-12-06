@@ -2,7 +2,16 @@
 // admission/context and downstream generation are stubbed; scaffold matching,
 // request intent, variants and hint formatting remain the production owners.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+const buildOrders = vi.hoisted(() => ({ replay: vi.fn(async () => null as Response | null), accept: vi.fn<(order: unknown) => Promise<Response | null>>(async () => null), fail: vi.fn(async () => {}) }));
+vi.mock("@/lib/db/services/build-request", async (original) => ({
+  ...await original<typeof import("@/lib/db/services/build-request")>(),
+  replayBuildRequest: buildOrders.replay, acceptBuildRequest: buildOrders.accept, failBuildRequest: buildOrders.fail,
+}));
 
+vi.mock("@/lib/config", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/config")>();
+  return { ...actual, FEATURES: { ...actual.FEATURES, useDossierPipeline: true } };
+});
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: Request, _key: string, run: () => unknown) => run(),
 }));
@@ -24,6 +33,10 @@ vi.mock("@/lib/auth/session", () => ({
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser: vi.fn(async () => null) }));
 vi.mock("@/lib/bot-protection", () => ({ requireNotBot: () => null }));
 vi.mock("@/lib/tenant", () => ({ resolveAppProjectIdForRequest: vi.fn(async () => null) }));
+vi.mock("@/lib/db/services/guided-chat-start", () => ({
+  GuidedChatStartError: class extends Error {},
+  readGuidedChatStart: vi.fn(async () => null),
+}));
 vi.mock("@/lib/credits/generation-admission", () => ({
   prepareGenerationCredits: vi.fn(async () => ({
     ok: true,
@@ -62,6 +75,7 @@ vi.mock("@/lib/builder/server-auto-brief-policy", () => ({
   createServerAutoBriefSignal: (signal: AbortSignal) => signal,
 }));
 vi.mock("@/lib/builder/site-brief-generation", () => ({
+  tryGenerateCustomerIntent: vi.fn(async () => null),
   tryGenerateServerAutoBrief: vi.fn(async () => {
     throw new Error("keyless brief boundary");
   }),
@@ -132,16 +146,58 @@ vi.mock("./create-chat-plan-mode-trace", () => ({
 
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { buildVariantHintsForBrief } from "@/lib/gen/scaffold-variants/variant-hints";
+import { getVariantById } from "@/lib/gen/scaffold-variants/registry";
 import { handleCreateChatStreamPost } from "./create-chat-stream-post";
 import { resolveAppProjectIdForRequest } from "@/lib/tenant";
 import { resolveConfiguredEnvKeys } from "./configured-env-keys";
 import { resolveOrchestrationBase, finalizeOrchestrationPrompts, buildGenerationInputPackage } from "@/lib/gen/orchestrate";
 import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
+import { getCurrentUser } from "@/lib/auth/auth";
 import { appendHydratedTextAttachmentExcerpts } from "@/lib/gen/attachment-text-hydrate";
 import { rehostAuditSourceImages } from "@/lib/media/rehost-remote-image";
+import { createInitialVersion } from "@/app/demo/_lib/mock-data";
+import { sketchOrder } from "@/app/demo/_lib/studio-order";
+import { buildInitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
+import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
+import { buildRoutePlan } from "@/lib/gen/route-plan";
 
 const landingPrompt = "Bygg en landing page med hero och call to action för ett lokalt företag";
 const dashboardPrompt = "Bygg en dashboard med analytics, charts, metrics, kpi och reports";
+
+describe("ordinary initial full-build receipt placement", () => {
+  const request = () => new Request("https://example.com/api/engine/chats/stream", {
+    method: "POST", headers: { "content-type": "application/json", "x-build-request-id": "11111111-1111-4111-8111-111111111111" },
+    body: JSON.stringify({ message: landingPrompt, meta: { appProjectId: "fixture-project", engineOperation: "build" } }),
+  });
+  it("replays a saved ordinary full order before credits, brief, chat insertion or generation", async () => {
+    vi.mocked(getCurrentUser).mockResolvedValueOnce({ id: "fixture-user" } as never);
+    buildOrders.replay.mockResolvedValueOnce(Response.json({ id: "saved-chat", reusedBuildRequest: true }));
+    const response = await handleCreateChatStreamPost(request());
+    expect(await response.json()).toMatchObject({ id: "saved-chat", reusedBuildRequest: true });
+    expect(prepareGenerationCredits).not.toHaveBeenCalled();
+    expect(tryGenerateServerAutoBrief).not.toHaveBeenCalled();
+    expect(buildOrders.accept).not.toHaveBeenCalled();
+  });
+  it("does not claim a rejected unauthenticated/credit order; the same request can be repaired", async () => {
+    vi.mocked(prepareGenerationCredits).mockResolvedValueOnce({ ok: false, response: Response.json({ requiresAuth: true }, { status: 401 }) } as never);
+    expect((await handleCreateChatStreamPost(request())).status).toBe(401);
+    expect(buildOrders.accept).not.toHaveBeenCalled();
+    await handleCreateChatStreamPost(request());
+    expect(buildOrders.accept).toHaveBeenCalledTimes(1);
+    expect(buildOrders.accept.mock.calls[0][0]).toMatchObject({ userId: "fixture-user", projectId: "fixture-project" });
+  });
+  it("does not touch a private receipt until project ownership is resolved", async () => {
+    vi.mocked(resolveAppProjectIdForRequest).mockResolvedValueOnce(null);
+    expect((await handleCreateChatStreamPost(request())).status).toBe(400);
+    expect(buildOrders.replay).not.toHaveBeenCalled();
+    expect(buildOrders.accept).not.toHaveBeenCalled();
+  });
+  it("marks an accepted init's pre-stream failure without reporting its bound chat as a completed build", async () => {
+    await handleCreateChatStreamPost(request()); // Existing fixture fails at the initial brief boundary.
+    expect(buildOrders.accept).toHaveBeenCalledOnce();
+    expect(buildOrders.fail).toHaveBeenCalledOnce();
+  });
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -149,6 +205,123 @@ beforeEach(() => {
 });
 
 describe("create handler — actual scaffold/variant hints before the brief", () => {
+  it.each(["sketch copy only", "sketch booking keyword", "saved legacy order", "explicit request", "explicit selection"] as const)(
+    "resolves the Bankkollen init from customer requirements and choices: %s",
+    async (scenario) => {
+      const idea = "En sajt som heter Bankkollen där besökare kan jämföra och betygsätta banker.";
+      const sketchBookingKeyword = scenario === "sketch booking keyword";
+      const outline = {
+        mode: "comparison" as const,
+        headline: "Bankkollen – jämför banker och sätt ditt eget betyg",
+        intro: "Jämför hur du får hjälp hos de fiktiva exempelbankerna nedan.",
+        collectionTitle: "Tre exempelbanker – så når du kundservice",
+        items: [
+          { name: "Exempelbank A – i appen", detail: "Ställ din fråga i appens chatt." },
+          { name: "Exempelbank B – på kontoret", detail: sketchBookingKeyword
+            ? "Boka tid på kontoret hos banken eller ring kundservice."
+            : "Boka ett möte på ett kontor eller ring kundservice." },
+          { name: "Exempelbank C – på distans", detail: "Välj chatt eller ett bokat videomöte med en rådgivare." },
+        ],
+      };
+      const requested = scenario === "explicit request";
+      const selected = scenario === "explicit selection";
+      const version = createInitialVersion(idea, "auto");
+      const order = sketchOrder({ ...version, sketchChoices: {
+        idea, access: "open", pageOutline: outline,
+        requests: requested ? ["Lägg till en sida där besökare kan boka tid för rådgivning direkt på sajten."] : [],
+        features: selected ? [{ id: "calcom-booking", label: "Tidsbokning", status: "Vald" }] : [],
+        design: { id: "starter-neutral", label: "Neutral", scaffoldId: "base-nextjs", headingFont: "Geist", bodyFont: "Geist", dark: true, colors: {} },
+      } }, "site");
+      const message = scenario === "saved legacy order" ? [
+        idea,
+        `Startsidan som kunden har sett i skissen: ${outline.headline}. ${outline.intro}`,
+        `${outline.collectionTitle}. Låt besökaren välja två alternativ och jämföra dem. Dessa är illustrativa exempel: ` +
+          outline.items.map(({ name, detail }) => `${name} – ${detail}`).join(" / ") +
+          ". Märk exempeldata tydligt. Hitta inte på kundbetyg eller finansiella uppgifter.",
+        "Använd Geist för rubriker och Geist för brödtext.",
+        "Besökare får lämna omdömen utan konto.",
+      ].join("\n\n") : order.prompt;
+      expect(detectFollowUpCapabilities(message, { mode: "init" }).capabilityIds.includes("booking")).toBe(requested || sketchBookingKeyword);
+      expect(buildRoutePlan({ prompt: message, resolvedScaffold: null, generationMode: "init", buildIntent: "website" })
+        .routes.map(({ path }) => path)).toContain("/booking");
+
+      vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(null as never);
+      vi.mocked(resolveConfiguredEnvKeys).mockResolvedValueOnce(new Set());
+      vi.mocked(resolveOrchestrationBase).mockImplementationOnce(async (input) => {
+        const actual = await import("@/lib/gen/orchestrate/resolve-base");
+        return actual.resolveOrchestrationBase({ ...input, embeddingScaffoldMatch: false }, { includeRemoteUiRecipes: false });
+      });
+      vi.mocked(finalizeOrchestrationPrompts).mockImplementationOnce(async () => { throw new Error("keyless generation boundary"); });
+      await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message, meta: { ...buildInitBuildChoicesMeta(order.choices), scaffoldMode: "manual", buildMethod: "freeform" } }),
+      }));
+
+      const briefPrompt = vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].prompt;
+      expect(briefPrompt).toContain("Låt besökaren välja två alternativ och jämföra dem.");
+      expect(briefPrompt).toContain("Besökare får lämna omdömen utan konto.");
+      expect(briefPrompt).toContain("Använd Geist för rubriker och Geist för brödtext.");
+      expect(briefPrompt).not.toContain("Exempelbank");
+      const [base, input] = vi.mocked(finalizeOrchestrationPrompts).mock.calls[0];
+      expect(base.routePlan.routes.some(({ path }) => path === "/booking")).toBe(requested);
+      expect([...base.dossierRequestedCapabilities, ...(base.mutedCapabilities ?? [])].includes("booking")).toBe(requested || selected);
+      expect(input.initBuildChoices?.variantId).toBe("starter-neutral");
+      expect(input.initBuildChoices?.excludedDossierIds).toEqual(["clerk-auth", "supabase-auth"]);
+      expect(input.customInstructions).toContain("Only implement actions, pages and integrations if requested outside that copy or selected by the customer.");
+      for (const { name, detail } of outline.items) {
+        expect(input.prompt).toContain(name);
+        expect(input.prompt).toContain(detail);
+      }
+    },
+  );
+
+  it.each([
+    ["style choice", undefined, "warm-local"],
+    ["exact variant", "hero-fullbleed-bg", "hero-fullbleed-bg"],
+  ] as const)("passes the structured %s and auto color decision to the server brief", async (_label, variantId, expectedVariant) => {
+    await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: landingPrompt, meta: {
+        buildIntent: "website", buildIntentExplicit: true,
+        pageCountHint: 2, styleChoiceHint: "warm", complexityHint: "simple", variantId,
+        designTheme: "orange",
+      } }),
+    }));
+    const hints = vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].variantHints;
+    expect(hints).toContain("Build intent (user choice): website");
+    expect(hints).toContain("Page count ceiling (this round): 2");
+    expect(hints).toContain("Style choice: warm");
+    expect(hints).toContain("Complexity: simple");
+    expect(hints).toContain("Color theme family: orange");
+    expect(hints).toContain("Color mode: auto");
+    const [scaffold, pinned] = vi.mocked(buildVariantHintsForBrief).mock.calls[0];
+    expect(scaffold?.id).toBe("landing-page");
+    expect(pinned?.id).toBe(expectedVariant);
+    expect(hints).toContain(pinned?.signatureMotif);
+    expect(hints).not.toContain("Compare these design directions");
+  });
+
+  it("uses the customer's own order for matching and brief while preserving the agent's engineering plan", async () => {
+    const originalCustomerPrompt = "Gör en portfolio för en vävateljé, helt fritt från bokning och e-handel.";
+    const proposedMessage = "Lägg till onlinebokning och sätt en köpknapp i verkstadsportfolion.";
+    vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(null as never);
+    vi.mocked(resolveConfiguredEnvKeys).mockResolvedValueOnce(new Set());
+    await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: proposedMessage, meta: { buildMethod: "freeform", buildOrder: {
+        originalCustomerPrompt, agentCustomerTurnId: "customer-turn", agentActionId: "agent-action",
+      } } }),
+    }));
+    expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].prompt).toBe(originalCustomerPrompt);
+    const input = vi.mocked(resolveOrchestrationBase).mock.calls[0][0];
+    expect(input).toMatchObject({
+      originalCustomerPrompt, rawPrompt: originalCustomerPrompt, scaffoldMatchPrompt: originalCustomerPrompt,
+      capabilitiesPrompt: originalCustomerPrompt, routePlanPrompt: originalCustomerPrompt,
+    });
+    expect(input.prompt).toContain(proposedMessage);
+  });
+
   it.each([false, true])("rejects a missing/unowned project before paid work (planMode=%s)", async (planMode) => {
     vi.mocked(resolveAppProjectIdForRequest).mockResolvedValueOnce(null);
     const response = await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
@@ -195,7 +368,7 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
     [
       "website off",
       dashboardPrompt,
-      { scaffoldMode: "off", scaffoldId: "dashboard" },
+      { scaffoldMode: "off", scaffoldId: "dashboard", variantId: "neutral-core" },
       "projekt-bas-app",
     ],
     ["app off", dashboardPrompt, { buildIntent: "app", scaffoldMode: "off" }, "projekt-bas-app"],
@@ -225,6 +398,14 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
       "landing-page",
     ],
   ] as const)("%s", async (_label, message, selection, expectedScaffold) => {
+    vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(null as never);
+    vi.mocked(resolveConfiguredEnvKeys).mockResolvedValueOnce(new Set());
+    vi.mocked(resolveOrchestrationBase).mockImplementationOnce(async (input) => {
+      const actual = await import("@/lib/gen/orchestrate/resolve-base");
+      return actual.resolveOrchestrationBase({ ...input, embeddingScaffoldMatch: false }, { includeRemoteUiRecipes: false });
+    });
+    vi.mocked(finalizeOrchestrationPrompts).mockRejectedValueOnce(new Error("keyless generation boundary"));
+
     await handleCreateChatStreamPost(
       new Request("https://example.com/api/engine/chats/stream", {
         method: "POST",
@@ -241,12 +422,32 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
       }),
     );
     expect(buildVariantHintsForBrief).toHaveBeenCalledTimes(1);
-    const [scaffold, variant] = vi.mocked(buildVariantHintsForBrief).mock.calls[0];
+    const [scaffold, pinned] = vi.mocked(buildVariantHintsForBrief).mock.calls[0];
     expect(scaffold?.id ?? null).toBe(expectedScaffold);
-    expect(variant?.scaffoldId ?? null).toBe(expectedScaffold);
+    expect(pinned).toBeNull();
     expect(tryGenerateServerAutoBrief).toHaveBeenCalledTimes(1);
-    const briefInput = vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0];
-    if (expectedScaffold) expect(briefInput.variantHints).toContain(scaffold!.label);
-    else expect(briefInput.variantHints).toBeUndefined();
+    const hints = vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].variantHints ?? "";
+    const offeredIds = Array.from(hints.matchAll(/^- variant:([a-z0-9-]+) ·/gm), (match) => match[1]!);
+    expect(finalizeOrchestrationPrompts).toHaveBeenCalledTimes(1);
+    const [base, input] = vi.mocked(finalizeOrchestrationPrompts).mock.calls[0];
+    expect(base.resolvedScaffold?.id ?? null).toBe(expectedScaffold);
+    expect(input.variantBriefCandidateIds).toEqual(offeredIds);
+    expect(input.variantHintId).toBe(offeredIds[0] ?? null);
+
+    if (selection.scaffoldMode === "off") {
+      expect(offeredIds).toEqual([]);
+      expect(hints).not.toContain("Scaffold variant hint");
+      expect(hints).not.toContain("Compare these design directions");
+      expect(hints).not.toContain("Selected variant");
+      return;
+    }
+
+    expect(offeredIds.length).toBeGreaterThanOrEqual(2);
+    expect(offeredIds.length).toBeLessThanOrEqual(3);
+    expect(new Set(offeredIds).size).toBe(offeredIds.length);
+    expect(hints).toContain("Compare these design directions");
+    for (const id of offeredIds) {
+      expect(getVariantById(scaffold?.id, id)?.scaffoldId).toBe(expectedScaffold);
+    }
   });
 });

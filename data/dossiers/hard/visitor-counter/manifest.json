@@ -1,7 +1,7 @@
 {
   "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
   "id": "visitor-counter",
-  "mock": "seed",
+  "demoDescription": "Statistiksidan visar en trovärdig exempelserie och en diskret demonotis tills lagringen är kopplad.",
   "label": "Besöksräknare — egen statistiksida",
   "capability": "analytics",
   "providers": ["upstash"],
@@ -9,7 +9,7 @@
   "codeFidelity": "verbatim",
   "complexity": "advanced",
   "defaultForCapability": true,
-  "summary": "First-party visitor counter the site OWNER can actually see: an invisible <VisitBeacon /> in the root layout posts one hit per navigation to /api/visits, the server counts page views and visits per local day in Upstash Redis (plain REST, no SDK), and a standardized /statistik page renders today's numbers, totals and a 14-day bar chart via <VisitorStats />. Cookieless, no personal data. Demo mode (mock: seed): without a real store the counter ticks an in-memory sample series and the page shows an honest demo notice — never a crash, never a fake 'real' number.",
+  "summary": "First-party visitor counter the site OWNER can actually see: an invisible <VisitBeacon /> in the root layout posts one hit per navigation to /api/visits, the server counts page views and visits per local day in Upstash Redis (plain REST, no SDK), and a standardized /statistik page renders today's numbers, totals and a 14-day bar chart via <VisitorStats />. Cookieless, no personal data. Demo mode: without a real store the counter ticks an in-memory sample series and the page shows an honest demo notice — never a crash, never a fake 'real' number.",
   "summarySv": "En egen besöksräknare med en färdig statistiksida på /statistik: hur många som besökt sajten idag, totalt och per dag de senaste två veckorna. Räknar utan cookies och sparar inget om enskilda besökare. Tills statistiklagringen är kopplad visas exempelsiffror i demoläge med en tydlig notis; därefter räknas riktiga besök.",
   "envVars": [
     {

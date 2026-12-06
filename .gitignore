@@ -387,4 +387,7 @@ tmp-logg/
 # är borta — de låg före mönstret och kunde ändå inte göra något.
 # ===========================================================================
 
+# Lokalt atlasprov från backoffice.model_atlas --output
+/public/demo/atlas-lokalt.html
+
 .env*

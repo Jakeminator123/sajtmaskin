@@ -47,6 +47,12 @@
       "maxLength": 60,
       "description": "Human-readable display name (e.g. 'Corporate Grid', 'Warm Local')."
     },
+    "optionalDossierIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+      "description": "Optional dossier choices in addition to those inherited from the scaffold."
+    },
     "description": {
       "type": "string",
       "maxLength": 500,
@@ -120,6 +126,11 @@
           "description": "2-4 patterns the LLM should NOT use for this variant."
         }
       }
+    },
+    "lookId": {
+      "type": "string",
+      "pattern": "^look-[a-z]+(?:-[a-z]+)?$",
+      "description": "Optional base look from src/lib/builder/design-looks.ts. The registry fills the theme tokens this variant does not define from the look's palette (for the variant's colorMode) and radius; the variant's own themeTokens always win."
     },
     "themeTokens": {
       "type": "object",

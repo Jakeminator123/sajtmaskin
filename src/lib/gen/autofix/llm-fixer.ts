@@ -4,13 +4,14 @@ import { AUTOFIX_MAX_OUTPUT_TOKENS, LLM_FIXER_TIMEOUT_MS } from "../defaults";
 import type { ReasoningEffort, ReasoningMode } from "../engine";
 import { toAnthropicEffort } from "../engine";
 import { getOpenAIModel, isAnthropicModel } from "../models";
-import { parseCodeProject, serializeCodeProject, type CodeFile } from "../parser";
+import { findUnclosedCodeProjectFile, parseCodeProject, serializeCodeProject, type CodeFile } from "../parser";
+import { detectTruncationSign } from "./file-completeness";
 import {
   FIXER_SYSTEM_PROMPT,
   buildFixerUserPrompt,
   type RecurringFailurePattern,
 } from "./fixer-prompt";
-import { aliasRetiredModelId, canonicalModelIdToOwnModelId } from "@/lib/models/catalog";
+import { resolveOwnEngineModelId, canonicalModelIdToOwnModelId } from "@/lib/models/catalog";
 import {
   clampOpenAIReasoningEffort,
   resolveOpenAIReasoningEffort,
@@ -38,51 +39,6 @@ export interface FixerResult {
    */
   aborted?: boolean;
   durationMs: number;
-}
-
-/**
- * Detect partial / truncated files in LLM repair output BEFORE merging
- * them into the project. esbuild syntax-pass runs after merge, which is
- * too late — a truncated file with a missing `}` corrupts downstream
- * compilation while server-repair logs report "0 syntax errors remain".
- */
-function validateCompleteFiles(
-  originalByPath: Map<string, string>,
-  fixedFiles: CodeFile[],
-): { incomplete: Array<{ path: string; reason: string }> } {
-  const incomplete: Array<{ path: string; reason: string }> = [];
-  const tailPlaceholder =
-    /(\/\/\s*\.{3}|\/\*\s*(rest|remaining|unchanged|truncated)[^*]*\*\/|\.{3}\s*$|\/\/\s*rest\s+(of\s+)?(the\s+)?(code|file)\s+(unchanged|here)|\/\/\s*\(.*?unchanged.*?\))/i;
-
-  for (const fixed of fixedFiles) {
-    const path = fixed.path.trim();
-    if (!path) continue;
-    const orig = originalByPath.get(path);
-
-    // Reject substantial shrink; LLMs often skip "boring" middle parts.
-    if (orig && fixed.content.length < orig.length * 0.5 && orig.length > 200) {
-      incomplete.push({
-        path,
-        reason: `shrink_below_50pct (orig=${orig.length}, fixed=${fixed.content.length})`,
-      });
-      continue;
-    }
-
-    // Reject ellipsis / "rest unchanged" tail markers.
-    const tail = fixed.content.trimEnd().slice(-160);
-    if (tailPlaceholder.test(tail)) {
-      incomplete.push({ path, reason: "ellipsis_or_rest_unchanged_tail" });
-      continue;
-    }
-
-    // Naive delimiter balance check. False positives possible inside
-    // strings/regex but catches the common "missing }" truncation.
-    if (!balancedDelimiters(fixed.content)) {
-      incomplete.push({ path, reason: "unbalanced_delimiters" });
-      continue;
-    }
-  }
-  return { incomplete };
 }
 
 /** ~150 tok/s — a 110k output budget cannot finish inside LLM_FIXER_TIMEOUT_MS. */
@@ -145,86 +101,6 @@ export function isFixerAbortError(err: unknown, abortSignal?: AbortSignal): bool
   return false;
 }
 
-function balancedDelimiters(src: string): boolean {
-  let brace = 0;
-  let paren = 0;
-  let bracket = 0;
-  let inSingle = false;
-  let inDouble = false;
-  let inBacktick = false;
-  let inLineComment = false;
-  let inBlockComment = false;
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i];
-    const next = src[i + 1];
-    if (inLineComment) {
-      if (c === "\n") inLineComment = false;
-      continue;
-    }
-    if (inBlockComment) {
-      if (c === "*" && next === "/") {
-        inBlockComment = false;
-        i++;
-      }
-      continue;
-    }
-    if (inSingle) {
-      if (c === "\\") {
-        i++;
-        continue;
-      }
-      if (c === "'") inSingle = false;
-      continue;
-    }
-    if (inDouble) {
-      if (c === "\\") {
-        i++;
-        continue;
-      }
-      if (c === '"') inDouble = false;
-      continue;
-    }
-    if (inBacktick) {
-      if (c === "\\") {
-        i++;
-        continue;
-      }
-      if (c === "`") inBacktick = false;
-      continue;
-    }
-    if (c === "/" && next === "/") {
-      inLineComment = true;
-      i++;
-      continue;
-    }
-    if (c === "/" && next === "*") {
-      inBlockComment = true;
-      i++;
-      continue;
-    }
-    if (c === "'") {
-      inSingle = true;
-      continue;
-    }
-    if (c === '"') {
-      inDouble = true;
-      continue;
-    }
-    if (c === "`") {
-      inBacktick = true;
-      continue;
-    }
-    if (c === "{") brace++;
-    else if (c === "}") brace--;
-    else if (c === "(") paren++;
-    else if (c === ")") paren--;
-    else if (c === "[") bracket++;
-    else if (c === "]") bracket--;
-    if (brace < 0 || paren < 0 || bracket < 0) return false;
-  }
-  return brace === 0 && paren === 0 && bracket === 0;
-}
-
 type JsonValue = null | string | number | boolean | JsonObject | JsonValue[];
 type JsonObject = { [key: string]: JsonValue | undefined };
 type ProviderOptionsRecord = Record<string, JsonObject>;
@@ -260,7 +136,7 @@ export async function runLlmFixer(
       requiredFiles: options?.requiredFiles,
       recurringPatterns: options?.recurringPatterns,
     });
-    const resolvedModelId = aliasRetiredModelId(options?.model ?? DEFAULT_FIXER_MODEL);
+    const resolvedModelId = resolveOwnEngineModelId(options?.model ?? DEFAULT_FIXER_MODEL);
     const model = getOpenAIModel(resolvedModelId);
     const resolvedThinking = Boolean(options?.thinking);
     let providerOptions: ProviderOptionsRecord | undefined;
@@ -319,8 +195,9 @@ export async function runLlmFixer(
     });
     usageRecorded = true;
     const fixedProject = parseCodeProject(fixedText);
+    const unclosedFile = findUnclosedCodeProjectFile(fixedText);
 
-    if (fixedProject.files.length === 0) {
+    if (fixedProject.files.length === 0 && !unclosedFile) {
       return {
         fixedContent: content,
         fixedFiles: [],
@@ -333,19 +210,18 @@ export async function runLlmFixer(
       };
     }
 
-    // Pre-merge completeness check. If the LLM returned partial files,
-    // exclude them so we don't corrupt the project with truncated code.
-    const originalProject = parseCodeProject(content);
-    const originalByPath = new Map(originalProject.files.map((f) => [f.path.trim(), f.content]));
-    const { incomplete } = validateCompleteFiles(originalByPath, fixedProject.files);
-    const incompletePathSet = new Set(incomplete.map((i) => i.path));
-    const acceptedFixedFiles = fixedProject.files.filter(
-      (f) => !incompletePathSet.has(f.path.trim()),
-    );
+    // A repair may legitimately omit files that need no change. An explicitly
+    // incomplete response cannot be applied, since its edits may depend on one another.
+    const incomplete: FixerResult["incompleteFiles"] = fixedProject.files.flatMap((file) => {
+      const reason = detectTruncationSign(file);
+      return reason ? [{ path: file.path, reason }] : [];
+    });
+    if (unclosedFile) incomplete.push({ path: unclosedFile, reason: "unclosed_file_fence" });
+    const acceptedFixedFiles = incomplete.length > 0 ? [] : fixedProject.files;
 
     if (incomplete.length > 0) {
       console.warn(
-        "[llm-fixer] excluded incomplete files from merge:",
+        "[llm-fixer] discarded repair response with incomplete files:",
         incomplete.map((i) => `${i.path} (${i.reason})`).join(", "),
       );
       devLogAppend("in-progress", {

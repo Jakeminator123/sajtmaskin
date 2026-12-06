@@ -34,9 +34,8 @@ export type PricingContext = {
 
 // ─── Prompt costs by model tier ───────────────────────────────────
 // Base rate: 1 credit ≈ 3 SEK.
-// Extra hög (ultra) is an admission gate, not the charged price. Settlement
-// uses actual tokens × Astra rates ($10/$50 per 1M) × 2× markup. 50/30 keeps
-// roughly the same headroom as Mellan (10/6) given Astra's 5× token price.
+// Extra hög requires 50 credits to start and 30 to refine by default.
+// Settlement uses measured tokens and the rate for each model in the pricing registry.
 const PROMPT_CREATE_COSTS: Record<ModelTier, number> = {
   premium: 10,
   pro: 7,
@@ -321,7 +320,7 @@ export function getCreditDescription(action: CreditAction, context: PricingConte
     case "audit.advanced":
       return "Audit (advanced)";
     case "openclaw.tip":
-      return "AI-tip (Sajtagenten)";
+      return "AI-tip (Alina)";
     default:
       return "Kreditdrag";
   }

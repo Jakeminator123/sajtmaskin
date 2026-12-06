@@ -6,6 +6,7 @@ import { SERVER_REPAIR_MAX_PASSES } from "@/lib/gen/defaults";
 import type { RepairLedgerInvocation, RepairLedgerRecord } from "@/lib/gen/autofix/llm-repair-gate";
 import type { Version } from "@/lib/db/chat-repository/types";
 import type { BuildSpec } from "@/lib/gen/build-spec";
+import { isPreviewLifecycleStage, normalizeStoredBuildSpec } from "@/lib/gen/build-spec/normalize-stored";
 import type { BuildFinalizePreflightLogBundleParams } from "@/lib/gen/stream/finalize-preflight-logs";
 import type { ServerVerifyDecision } from "@/lib/gen/stream/post-finalize-policies";
 import { SERVER_REPAIR_BUDGET_LOG_CATEGORY } from "./version-errors";
@@ -40,7 +41,7 @@ export type ServerFinalizeBootstrap = {
   materializeImages?: boolean;
   finalize: RepairLedgerInvocation[];
 };
-type StartPolicy = Pick<BuildSpec, "previewPolicy" | "verificationPolicy"> & {
+type StartPolicy = Pick<BuildSpec, "stage" | "verificationPolicy"> & {
   serverVerify: ServerVerifyDecision;
   preview: { canStartPreview: boolean; hasBuildBreakingFindings: boolean };
   // A server-verify skip (normal F2) is NOT a skip of image/product/QG work.
@@ -121,8 +122,8 @@ function validHistory(value: unknown): value is ServerRepairBudgetHistory {
   return new Set(keys).size === keys.length && value.consumed.every((slot) => slot.slot !== "retry" || keys.includes(`${slot.passIndex}:primary`));
 }
 function validStartPolicy(value: unknown): value is StartPolicy {
-  return object(value) && ["fidelity2", "fidelity3"].includes(value.previewPolicy as string) &&
-    ["fast", "standard", "strict"].includes(value.verificationPolicy as string) &&
+  return object(value) && isPreviewLifecycleStage(value.stage) &&
+    ["fast", "standard"].includes(value.verificationPolicy as string) &&
     object(value.serverVerify) && typeof value.serverVerify.run === "boolean" && text(value.serverVerify.reason) &&
     (value.serverVerify.diagnosticOnly === undefined || typeof value.serverVerify.diagnosticOnly === "boolean") &&
     object(value.preview) && typeof value.preview.canStartPreview === "boolean" && typeof value.preview.hasBuildBreakingFindings === "boolean" &&
@@ -153,9 +154,11 @@ function readBudget(rows: Receipt[], target: ServerRepairBudgetTarget): { init: 
   const root = rows.find((row) => row.id === initId(target.versionId));
   if (!root || root.category !== SERVER_REPAIR_BUDGET_LOG_CATEGORY || !object(root.meta)) return null;
   const meta = root.meta;
+  // Legacy init rows carry `previewPolicy`; read them in the current shape.
+  const startPolicy = normalizeStoredBuildSpec(meta.startPolicy);
   if (meta.kind !== "init" || meta.schema !== 1 || meta.chatId !== target.chatId || meta.versionId !== target.versionId ||
-    !text(meta.scopeId) || !text(meta.filesRevision) || meta.maxPasses !== SERVER_REPAIR_MAX_PASSES || !validHistory(meta.history) || !validStartPolicy(meta.startPolicy)) return null;
-  const init = meta as Init;
+    !text(meta.scopeId) || !text(meta.filesRevision) || meta.maxPasses !== SERVER_REPAIR_MAX_PASSES || !validHistory(meta.history) || !validStartPolicy(startPolicy)) return null;
+  const init = { ...meta, startPolicy } as Init;
   const used: Used[] = init.history.consumed.map((slot) => ({ ...slot }));
   const outcomes: OutcomeReceipt[] = [];
   for (const row of rows) {
@@ -211,7 +214,7 @@ export async function writeServerFinalizeBootstrap(
     previewStart: input.preflight.previewStart,
   };
   const startPolicy: StartPolicy = {
-    previewPolicy: input.buildSpec.previewPolicy,
+    stage: input.buildSpec.stage,
     verificationPolicy: input.buildSpec.verificationPolicy,
     serverVerify: resolvePostFinalizeServerVerifyDecision({ buildSpec: input.buildSpec, finalized: { version, preflight } }),
     preview: { canStartPreview: input.preflight.previewStart.canStartPreview, hasBuildBreakingFindings: input.previewHasBuildBreakingFindings },
@@ -361,6 +364,56 @@ function resumeStateFromRows(rows: Receipt[], target: ServerResumeTarget, versio
   }
   return { authority, scopeId, originalCreatedAt, attempts: [], boundedHolds: 0,
     nextEligibleAt: originalCreatedAt + resumeMinAge({ authority }), terminal: null };
+}
+
+/** Count only the revision at the final settled attempt or bounded hold. */
+export function isTerminalServerResumeFailureForRevision(
+  state: Pick<ResumeState, "attempts" | "boundedHolds" | "terminal" | "lastHold">,
+  filesRevision: string,
+): boolean {
+  if (state.terminal === "policy_stop") {
+    const last = state.attempts.at(-1);
+    return last?.outcome === "terminal" && last.settledFilesRevision === filesRevision;
+  }
+  if (state.terminal === "attempts_exhausted") {
+    const last = state.attempts.at(-1);
+    return resumeUsed(state) === RESUME_MAX_ATTEMPTS && last?.outcome === "retryable_failure" &&
+      last.settledFilesRevision === filesRevision;
+  }
+  return state.terminal === "holds_exhausted" && state.boundedHolds === RESUME_MAX_HOLDS &&
+    (state.lastHold?.reason === "runtime_hold" || state.lastHold?.reason === "claim_busy") &&
+    state.lastHold.filesRevision === filesRevision;
+}
+
+/** Read a revision-bound failure or expiry while the caller holds the version lock. */
+export async function hasTerminalServerResumeFailure(database: Pick<BudgetTx, "select">,
+  version: Pick<BudgetVersion, "id" | "chatId" | "filesRevision" | "createdAt" | "lifecycleStage">): Promise<boolean> {
+  const createdAt = version.createdAt?.getTime();
+  if (version.lifecycleStage !== "design" || !integer(createdAt) || !text(version.filesRevision)) return false;
+  const target = { chatId: version.chatId, versionId: version.id, filesRevision: version.filesRevision, runId: "" };
+  const rows = await database.select({ id: engineVersionErrorLogs.id, category: engineVersionErrorLogs.category, meta: engineVersionErrorLogs.meta })
+    .from(engineVersionErrorLogs).where(and(eq(engineVersionErrorLogs.version_id, version.id),
+      eq(engineVersionErrorLogs.chat_id, version.chatId),
+      or(eq(engineVersionErrorLogs.category, SERVER_REPAIR_BUDGET_LOG_CATEGORY), like(engineVersionErrorLogs.id, `${RECEIPT_PREFIX}%`))));
+  const receipt = rows.find(row => row.id === resumeId(version.id));
+  const init = readBudget(rows, { ...target, scopeId: "read" })?.init;
+  if (!init) return false;
+  let resume: ResumeControl | undefined;
+  if (receipt) {
+    if (!validResumeReceipt(receipt, target) || receipt.meta.originalCreatedAt !== createdAt ||
+        receipt.meta.scopeId !== init.scopeId) return false;
+    resume = receipt.meta;
+  }
+  if (resume && isTerminalServerResumeFailureForRevision(resume, target.filesRevision)) return true;
+  if (Date.now() < createdAt + RESUME_MAX_AGE_MS || (init.filesRevision !== target.filesRevision &&
+      resume?.attempts.at(-1)?.settledFilesRevision !== target.filesRevision &&
+      resume?.lastHold?.filesRevision !== target.filesRevision)) return false;
+
+  // The caller holds the version row, which also fences lease acquisition.
+  // Lock the running job row so a concurrent heartbeat cannot move the deadline.
+  const [job] = await database.select({ live: sql<boolean>`${engineVersionJobs.leaseExpiresAt} > clock_timestamp()` })
+    .from(engineVersionJobs).where(and(eq(engineVersionJobs.versionId, version.id), eq(engineVersionJobs.status, "running"))).for("share");
+  return !job || job.live === false;
 }
 /** Selection hint only. The versions owner supplies DB rows; execution revalidates under lease. */
 export function isServerPostcheckResumeDue(version: BudgetVersion, rows: Receipt[], imported: boolean, now: number): boolean {

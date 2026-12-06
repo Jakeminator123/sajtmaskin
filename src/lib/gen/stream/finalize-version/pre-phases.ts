@@ -7,6 +7,7 @@
  */
 
 import type { BuildSpec } from "@/lib/gen/build-spec";
+import type { LookFontPair } from "@/lib/builder/design-looks";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import { runAutoFix } from "@/lib/gen/autofix/pipeline";
@@ -176,6 +177,9 @@ export async function runAutofixPrePhase(params: {
    * No-op when null/undefined.
    */
   variantId?: string | null;
+  lookFontPair?: LookFontPair | null;
+  /** Built SDK modules of the base version; the Design guard keeps them. */
+  builtSdkModules?: readonly string[];
   onProgress?: FinalizeProgressCallback;
   stepTelemetry: FinalizeStepTelemetryMap;
 }): Promise<AutofixPhaseResult> {
@@ -189,6 +193,8 @@ export async function runAutofixPrePhase(params: {
     resolvedScaffold,
     resolvedTier,
     variantId,
+    lookFontPair,
+    builtSdkModules,
     onProgress,
     stepTelemetry,
   } = params;
@@ -227,9 +233,11 @@ export async function runAutofixPrePhase(params: {
       model,
       requestedCapabilities,
       selectedDossierIds,
-      previewPolicy: buildSpec?.previewPolicy,
+      stage: buildSpec?.stage,
+      builtSdkModules,
       scaffoldId: resolvedScaffold?.id ?? null,
       variantId: variantId ?? null,
+      lookFontPair,
     });
     contentForVersion = autoFixResult.fixedContent;
     autofixSucceeded = true;

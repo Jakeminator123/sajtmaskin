@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-import { proxy } from "./proxy";
+import { config, proxy } from "./proxy";
 
 async function cspFor(url: string): Promise<string> {
   const res = await proxy(new NextRequest(new URL(url)));
@@ -77,6 +77,17 @@ describe("proxy duplicate public host redirect", () => {
 });
 
 describe("proxy auth gate — customer portal routes", () => {
+  it.each(["SCEN/index.html", "TAL/valkommen.mp4", "SCEN/kvall.webp"])(
+    "keeps hosted Alina assets private without a session (%s)", async asset => {
+      const response = await proxy(new NextRequest("https://sajtmaskin.example/video/alina/presenter-v2/" + asset));
+      expect(response.status).toBe(404);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+    },
+  );
+  it("runs the private gate for Alina's media, including the image files the general matcher skips", () => {
+    expect(config.matcher).toContain("/video/alina/presenter-v2/:path*");
+    expect(config.matcher.some((pattern) => pattern.includes("/video/aida/"))).toBe(false);
+  });
   it.each(["/projects", "/projects/abc123", "/projects/abc123/", "/buy-credits", "/konto"])(
     "redirects an anonymous visitor away from %s",
     async (path) => {
@@ -104,7 +115,7 @@ describe("proxy auth gate — customer portal routes", () => {
     expect(location.searchParams.get("returnTo")).toBe("/buy-credits?package=starter");
   });
 
-  it.each(["/admin", "/avatar"])(
+  it.each(["/admin", "/admin/alina"])(
     "still sends anonymous visitors of admin-only %s to the plain home page",
     async (path) => {
       const res = await proxy(new NextRequest(new URL(`https://sajtmaskin.example${path}`)));
@@ -511,9 +522,10 @@ describe("proxy Permissions-Policy", () => {
     const response = await proxy(new NextRequest("https://sajtmaskin.se/"));
     const policy = response.headers.get("Permissions-Policy") ?? "";
 
-    expect(policy).toContain('camera=(self "https://studio.d-id.com" "https://agent.d-id.com")');
-    expect(policy).toContain('microphone=(self "https://studio.d-id.com" "https://agent.d-id.com")');
-    expect(policy).toContain('autoplay=(self "https://studio.d-id.com" "https://agent.d-id.com")');
+    expect(policy).toContain("camera=(self)");
+    expect(policy).toContain("microphone=(self)");
+    expect(policy).toContain("autoplay=(self)");
+    expect(policy).not.toContain("d-id.com");
     expect(policy).toContain("fullscreen=(self)");
     expect(policy).not.toContain("camera=*");
     expect(policy).not.toContain("microphone=*");

@@ -1,3 +1,4 @@
+import { isExplicitOnePagePlan } from "@/lib/gen/route-plan/route-plan-types";
 /**
  * Consolidated sections:
  * - route-plan.ts
@@ -175,6 +176,12 @@ export function renderRoutePlanBlock(params: {
       "",
       "- Do not collapse this into a single long landing page. Create real App Router page files for the required routes unless the user explicitly asks to simplify.",
     );
+  } else if (isExplicitOnePagePlan(routePlan) && !isFollowUp) {
+    parts.push(
+      "",
+      "- **One-page order:** Build every requested section at `/` and give each navigable section a stable ID.",
+      "- Link all menus, buttons and footer links for those sections to their IDs (for example `#contact`). Do not emit separate page files, extra internal menu destinations or sitemap entries. Required API handlers are allowed.",
+    );
   } else {
     parts.push("", "- Keep the route structure compact unless the prompt clearly requires extra pages.");
   }
@@ -208,10 +215,7 @@ export function renderRoutePlanBlock(params: {
   // toggle is on, and only when there is real signal. Inserted right after
   // the canonical-route-paths block so the model sees both "where to go"
   // and "what not to repeat" together. See renderRecurringFailuresBlockLines.
-  if (
-    (isFollowUp || (FEATURES.recurringPatternsInCreatePrompt && chatId)) &&
-    FEATURES.recurringPatternsInMainPrompt
-  ) {
+  if (isFollowUp && FEATURES.recurringPatternsInMainPrompt) {
     const recurringLines = renderRecurringFailuresBlockLines(chatId);
     if (recurringLines.length > 0) {
       parts.push(...recurringLines);
@@ -552,6 +556,7 @@ export function renderHydrationDeterminismBlock(): string[] {
   return [
     "## Render determinism (hydration)",
     "",
+    "- For procedural SVG shared by server and browser, use fixed geometry or a seeded integer generator. Serialize computed path coordinates at a fixed precision (for example, two decimal places) so both renders produce identical attributes.",
     "- Do NOT call `Math.random()`, `Date.now()`, `new Date()` with no arguments, `performance.now()`, or `crypto.randomUUID()` in render scope (component body, JSX, `useState`/`useMemo` initializers). These are non-deterministic across server and client and cause React hydration mismatches. Use deterministic values, or move the call into `useEffect` after mount.",
     "- Do NOT put a raw `<script>` (including JSON-LD) or `<Analytics />` inside `ThemeProvider` or any other Client Component. React 19 then warns \"Encountered a script tag while rendering React component\" and the preview shows a hydration overlay. Place JSON-LD and Analytics as siblings of `ThemeProvider` under `<body>`, or in `<head>`.",
     "",

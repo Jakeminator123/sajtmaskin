@@ -6,6 +6,8 @@ import {
   SERVER_REPAIR_BUDGET_LOG_CATEGORY,
 } from "@/lib/db/services/version-errors";
 import { buildErrorLogSummary } from "./summary";
+import { buildVersionHeroReceipt } from "@/lib/builder/version-hero-receipt";
+import { buildVersionCustomerRenderReceipt } from "@/lib/builder/version-customer-render-receipt";
 import { getActivePreviewSessionAsync } from "@/lib/gen/preview/session-store";
 import {
   isProductPostcheckAttestation,
@@ -265,8 +267,40 @@ export async function GET(request: Request, ctx: RouteParams) {
     if (!scopedVersion) {
       return NextResponse.json({ error: "Version not found" }, { status: 404 });
     }
-    const logs = await getEngineVersionErrorLogs(scopedVersion.version.id);
-    return NextResponse.json({ success: true, stored: true, logs, summary: buildErrorLogSummary(logs) });
+    const { version } = scopedVersion;
+    const revision = version.files_revision;
+    const includeHero = new URL(request.url).searchParams.get("includeHero") === "1";
+    const readHero = async () => {
+      if (!includeHero || !revision) return {};
+      const { getVersionHeroChoice, findPreviousHeroSource } = await import("@/lib/db/services/version-hero-orders");
+      const order = await getVersionHeroChoice(version.id, revision);
+      const source = !order && version.lifecycle_stage === "design" && version.version_number > 1
+        ? await findPreviousHeroSource(scopedVersion.chat.id, { versionId: version.id, filesRevision: revision })
+        : undefined;
+      return { order, source };
+    };
+    const [logs, hero] = await Promise.all([
+      getEngineVersionErrorLogs(version.id),
+      readHero().catch(error => {
+        console.warn("[diagnostics] hero order read failed:", error);
+        return null;
+      }),
+    ]);
+    if (!hero) return NextResponse.json({
+      error: "Herovalet kunde inte hämtas. Försök igen.", retryable: true,
+    }, { status: 503, headers: { "Cache-Control": "private, no-store", "Retry-After": "3" } });
+    const { order, source } = hero;
+    const customerRenderReceipt = buildVersionCustomerRenderReceipt(logs, revision);
+    const summary = {
+      ...buildErrorLogSummary(logs),
+      ...(customerRenderReceipt && { customerRenderReceipt }),
+      ...(source && { heroCorrectionSource: source }),
+      ...(includeHero && { heroReceipt: buildVersionHeroReceipt(order, logs, revision) }),
+      ...((order || source) && revision && version.lifecycle_stage === "design" && { heroCorrectionRevision: revision }),
+    };
+    return NextResponse.json({ success: true, stored: true, logs, summary }, {
+      headers: { "Cache-Control": "private, no-store" },
+    });
   } catch (error) {
     console.error("[API] Failed to load version error logs:", error);
     return NextResponse.json({ error: "Failed to load version error logs" }, { status: 500 });

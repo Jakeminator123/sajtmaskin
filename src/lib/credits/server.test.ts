@@ -133,6 +133,24 @@ describe("prepareCredits kostnadsfri campaign", () => {
     expect(user.free_generation_available).toBe(true);
     expect(createTransaction).not.toHaveBeenCalled();
   });
+
+  it("treats a reserved last slot as verifying instead of exhausted or paid", async () => {
+    getCurrentUser.mockResolvedValue(account());
+    getKostnadsfriCampaignPolicy.mockResolvedValue({ entitlementId: "campaign_1", benefit: null, quickRemaining: 1, quickVerifying: 1 });
+    const options = { allowFreeGeneration: true, campaignProjectId: "project_1", campaignPhase: "continuation" as const, campaignChatId: "chat_1" };
+    const result = await prepareCredits(new Request("https://example.test"), "prompt.refine", {}, options);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.response.status).toBe(409);
+      expect(await result.response.json()).toMatchObject({ insufficientCredits: false, error: expect.stringContaining("verifieras") });
+    }
+
+    getKostnadsfriCampaignPolicy.mockResolvedValue({ entitlementId: "campaign_1", benefit: { entitlementId: "campaign_1", phase: "quick_followup_3" }, quickRemaining: 1, quickVerifying: 0 });
+    const afterFailure = await prepareCredits(new Request("https://example.test"), "prompt.refine", {}, options);
+    expect(afterFailure).toMatchObject({ ok: true, campaignBenefit: { phase: "quick_followup_3" } });
+    if (afterFailure.ok) await afterFailure.commit();
+    expect(createTransaction).not.toHaveBeenCalled();
+  });
 });
 
 describe("prepareCredits campaign accounts", () => {

@@ -9,6 +9,10 @@ import type { SendMessageOutcome } from "./types";
  * requires one — these mocks stand in for a send that started a generation.
  */
 const STARTED: SendMessageOutcome = { status: "started", via: "stream" };
+const EXECUTION = {
+  agentCustomerTurnId: "turn-tenn", agentActionId: "action-repair", baseActionId: "action-original",
+  attemptId: "action-repair", trigger: "automatic",
+} as const;
 
 describe("summarizeVersionLogsForAutoFix", () => {
   it("prioritizes blocking diagnostics and removes noisy success/info logs", () => {
@@ -203,6 +207,69 @@ describe("useAutoFix", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("uses only the verified revision's repair diagnosis and keeps the customer turn", async () => {
+    const sendMessage = vi.fn(async () => STARTED);
+    const { result } = renderHook(() => useAutoFix(sendMessage));
+    await act(async () => {
+      result.current.autoFixHandlerRef.current({
+        chatId: "chat_1", versionId: "ver_failed", reasons: ["openclaw_requested_repair"], manual: true,
+        postBuildRepair: { filesRevision: "rev-b", diagnosis: "CURRENT_B: app/page.tsx saknar SignalPanel.", execution: EXECUTION },
+        repair: { previousVersionErrors: ["OLDER_A: typografi"], scaffoldRetry: { suggestedScaffoldId: "landing-page", reason: "Older scaffold retry" } },
+        meta: { previousVersionId: "ver_older", agentCustomerTurnId: "turn-tenn", agentActionId: "action-repair" },
+      });
+      await vi.runAllTimersAsync();
+    });
+
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.stringContaining("CURRENT_B"),
+      expect.objectContaining({
+        engineBaseVersionIdOverride: "ver_failed", postBuildRepairFilesRevision: "rev-b",
+        postBuildRepairExecution: EXECUTION, agentCustomerTurnId: "turn-tenn", agentActionId: "action-repair",
+      }),
+    );
+    expect(JSON.stringify(sendMessage.mock.calls[0])).not.toMatch(/OLDER_A|scaffoldIdOverride/);
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/error-log"))).toBe(false);
+  });
+
+  it("stops a post-build repair without a concrete diagnosis", async () => {
+    const sendMessage = vi.fn(async () => STARTED);
+    const onComplete = vi.fn();
+    const { result } = renderHook(() => useAutoFix(sendMessage));
+    await act(async () => {
+      result.current.autoFixHandlerRef.current({
+        chatId: "chat_1", versionId: "ver_failed", reasons: ["openclaw_requested_repair"],
+        postBuildRepair: { filesRevision: "rev-b", diagnosis: " ", execution: EXECUTION }, onComplete,
+      });
+      await vi.runAllTimersAsync();
+    });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(onComplete).toHaveBeenCalledWith(null);
+  });
+
+  it("preserves the first customer repair order through the autofix send", async () => {
+    const sendMessage = vi.fn(async () => STARTED);
+    const { result } = renderHook(() => useAutoFix(sendMessage));
+    const buildOrder = {
+      originalCustomerPrompt: "Visa en signalpanel.",
+      agentCustomerTurnId: "turn-tenn",
+      agentActionId: "first-repair",
+    };
+    await act(async () => {
+      result.current.autoFixHandlerRef.current({
+        chatId: "chat_1", versionId: "ver_failed", reasons: ["openclaw_requested_repair"], manual: true,
+        meta: { agentCustomerTurnId: buildOrder.agentCustomerTurnId, agentActionId: buildOrder.agentActionId },
+        buildOrder,
+      });
+      await vi.runAllTimersAsync();
+    });
+
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("AUTO-FIX REQUEST"),
+      expect.objectContaining({ buildOrder, engineBaseVersionIdOverride: "ver_failed" }),
+    );
   });
 
   it("pins autofix follow-ups to the failing version and preserves scaffold retry overrides", async () => {

@@ -97,6 +97,9 @@ vi.mock("@/lib/gen/verify/verifier-pass", () => ({
   parseUndefinedJsxSymbolFinding: () => null,
   parseImportRepairRefsFromFinding: () => [] as Array<{ file: string; symbol: string }>,
   checkUndefinedJsxSymbols: () => [],
+  // The runner leaves this marker out of the chat receipt ("the review could
+  // not run" is not a finding about the site).
+  VERIFIER_LLM_UNAVAILABLE_FINDING_ID: "verifier-llm-unavailable",
   // Confirmation-rerun availability receipt. Legacy mocks omit the field and
   // stay completed (same helper as production).
   didVerifierLlmComplete: (result: { llmAvailability?: string }) =>
@@ -217,6 +220,7 @@ vi.mock("@/lib/observability/metrics", () => ({
 }));
 
 import { finalizeAndSaveVersion } from "./finalize-version";
+import { resolveFinalizePathPolicy, resolveVerifierPassPolicy } from "./finalize-version/policy";
 import { persistOrchestrationSnapshot } from "./finalize-version/persist-side-effects";
 import type { BuildSpec } from "@/lib/gen/build-spec";
 import type { GenerationFinalizeInput } from "@/lib/gen/generation-input-package";
@@ -249,7 +253,7 @@ function baseBuildSpec(overrides: Partial<BuildSpec> = {}): BuildSpec {
     routePlanSummary: "prompt:one-page:/",
     stylePack: "brand-led",
     qualityTarget: "premium",
-    previewPolicy: "fidelity2",
+    stage: "design",
     verificationPolicy: "standard",
     contextPolicy: "normal",
     referenceCategories: ["marketing-sites"],
@@ -409,10 +413,99 @@ describe("finalizeAndSaveVersion", () => {
     const args = () => ({ accumulatedContent: BASIC_GENERATED_CONTENT, chatId: "chat_1", model: "gpt-5.4",
       urlMap: {}, startedAt: Date.now() - 500, resolvedScaffold: null });
 
+    it.each([
+      "scoped", "paraphrased", "mixed", "ambiguous", "unquoted address", "preserved",
+      "preserved separately", "negated", "invalid revision",
+    ] as const)(
+      "uses the grounded contact form decision through finalize (%s)", async (kind) => {
+        const destination = "klickbara mejlet press@example.org och telefonnumret +46 8 123 45 67";
+        const order = "På /press vill jag ha " + destination + " i stället för formuläret för pressförfrågningar.";
+        const evidence = kind === "paraphrased"
+          ? "För pressförfrågningar på /press väljer jag direktkontakt via " + destination + ". Formuläret behövs inte längre."
+          : kind === "preserved"
+            ? "Behåll formuläret för pressförfrågningar på /press och visa även " + destination + "."
+            : kind === "negated"
+              ? "Formuläret för pressförfrågningar på /press ska inte ersättas. Visa även " + destination + "."
+              : order;
+        const extra = "Ändra också rubriken till Ny pressida.";
+        const keep = "Behåll formuläret för pressförfrågningar precis som det är.";
+        const originalPrompt = evidence + (kind === "mixed" ? " " + extra : kind === "preserved separately" ? " " + keep : "");
+        const form = '<form aria-label="Pressförfrågningar"><input type="email"/><textarea name="message"/></form>';
+        const search = '<form role="search"><input type="search"/><button>Sök</button></form>';
+        const events = '<form aria-label="Eventförfrågningar"><input type="email"/><textarea name="message"/></form>';
+        const home = { path: "app/page.jsx", language: "jsx",
+          content: 'export default function Home(){return <footer><a href="mailto:hej@example.org">hej@example.org</a></footer>}' };
+        const target = { path: "app/press/page.jsx", language: "jsx", content:
+          'export default function Press(){return <main><h1>Pressida</h1><section id="kontakt">'
+          + form + search + events + (kind === "ambiguous" ? form : "") + '</section></main>}' };
+        const edit = {
+          action: "replace" as const, kind: "form" as const, route: "/press", instance: "pressförfrågningar",
+          evidence, destination, contactLinks: { email: kind === "unquoted address" ? "inferred@example.org" : "press@example.org", phone: "+46 8 123 45 67" },
+        };
+        const generationInput = { ...input(), buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+          customerIntent: { subject: null, requested: kind === "mixed" ? [{ capability: null, evidence: extra, description: "Ny rubrik" }] : [],
+            excluded: [], preserve: kind === "preserved separately" ? [{ evidence: keep, description: "Behåll formuläret" }] : [],
+            references: [], structuralEdits: [edit] } };
+        const links = '<p><a href="mailto:press@example.org">press@example.org</a> · <a href="tel:+4681234567">+46 8 123 45 67</a></p>';
+        const preserveForm = kind === "preserved" || kind === "preserved separately" || kind === "negated";
+        const candidate = { ...target, content: preserveForm ? target.content.replace(form, links) :
+          target.content.replace("Pressida", "Ny pressida").replace(form, kind === "mixed" ? links : form) };
+        chatHasImportedRepoVersion.mockResolvedValueOnce(true);
+        const merge = await vi.importActual<typeof import("@/lib/gen/version-file-merge")>("@/lib/gen/version-file-merge");
+        mergeVersionFilesWithWarnings.mockImplementation(merge.mergeVersionFilesWithWarnings);
+        await finalizeAndSaveVersion({
+          ...args(), generationInput, accumulatedContent: mockFinalizeEmissions([candidate]),
+          previousFiles: [home, target], originalPrompt, previousVersionId: "v-source",
+          previousFilesRevision: kind === "invalid revision" ? "unverified" : "b".repeat(32),
+        });
+        const [, summary, bytes, options] = addAssistantMessageAndCreateDraftVersion.mock.calls[0];
+        const saved = JSON.parse(bytes) as CodeFile[];
+        if (kind === "scoped" || kind === "paraphrased") {
+          expect(saved).toEqual(expect.arrayContaining([home, { ...target, content: target.content.replace(form, links) }]));
+          expect(options.contactFormEdit).toEqual(edit);
+          expect(summary).toContain("Jag ersatte kontaktformuläret på /press");
+        } else {
+          expect(saved).toEqual(expect.arrayContaining([home, preserveForm ? target : candidate]));
+          expect(options.contactFormEdit).toBeUndefined();
+        }
+      },
+    );
+
+    it("carries the explicit order through the generation package, real preflight and saved version", async () => {
+      const { resolveOrchestrationBase } = await import("@/lib/gen/orchestrate/resolve-base");
+      const { buildGenerationInputPackage } = await import("@/lib/gen/orchestrate/generation-package");
+      const choice = { kind: "video", placement: "after-title", url: "https://example.test/selected.mp4" } as const;
+      const order = { source: { versionId: "v1", filesRevision: "a".repeat(32) },
+        base: { versionId: "v2", filesRevision: "b".repeat(32) }, choice };
+      const prompt = "Tillämpa herovalet från v1 på startsidan.";
+      const base = await resolveOrchestrationBase({ prompt, buildIntent: "website", scaffoldMode: "off",
+        generationMode: "followUp", previousFilesCount: 2 }, { includeRemoteUiRecipes: false });
+      expect(base.buildSpec.initBuildChoices).toBeUndefined();
+      const generationInput = buildGenerationInputPackage(base, { prompt, confirmedHeroOrder: order }, {
+        engineSystemPrompt: "", dynamicContext: "", dynamicContextBlocks: [],
+        dynamicContextPruning: { budgetTokens: 100, usedTokens: 0, keptBlockKeys: [], droppedBlockKeys: [] },
+        variantId: null, variantSelection: { source: "hash", score: null, runnerUpScore: null, margin: null, hintId: null, finalId: null, changedFromHint: false },
+        variantTemplateId: null, variantTemplateReferenceAttachments: [],
+      });
+      const page = { path: "src/app/page.tsx", language: "tsx",
+        content: 'export default function Page(){return <main><section data-sajtmaskin-hero=""><div className="grid lg:grid-cols-2"><video data-sajtmaskin-hero-media="" controls src="'
+          + choice.url + '"/><h1>Kafé</h1></div></section></main>}' };
+      const accumulatedContent = mockFinalizeEmissions([page]);
+      await finalizeAndSaveVersion({ ...args(), generationInput, accumulatedContent });
+      const [, , bytes, opts] = addAssistantMessageAndCreateDraftVersion.mock.calls[0];
+      const writtenPage = (JSON.parse(bytes) as CodeFile[]).find((file) => file.path.endsWith("app/page.tsx"))!.content;
+      expect(writtenPage).toContain(choice.url);
+      expect(writtenPage).toContain("lg:grid-cols-1");
+      expect(writtenPage.indexOf("<video")).toBeGreaterThan(writtenPage.indexOf("<h1"));
+      expect(opts.confirmedHeroOrder).toEqual(order);
+      expect(createGenerationTelemetryRecord).toHaveBeenCalledWith(expect.objectContaining({
+        assessedFilesJson: bytes, meta: expect.objectContaining({ buildSpec: expect.objectContaining({ initBuildChoices: { heroChoice: choice } }) }),
+      }));
+    });
     it("passes decided typed inputs and actual observations to the atomic creator before post-commit work", async () => {
       const generationInput = input();
       const result = await finalizeAndSaveVersion({ ...args(), generationInput,
-        buildSpec: baseBuildSpec({ previewPolicy: "fidelity3" }),
+        buildSpec: baseBuildSpec({ stage: "integrations" }),
         willRunQualityGate: true, qualityGatePlanned: true });
       const bootstrap = addAssistantMessageAndCreateDraftVersion.mock.calls[0][3].finalizeBootstrap;
       expect(bootstrap).toMatchObject({ source: "trusted_new_finalize", scopeId: "decided-lineage:root",
@@ -652,6 +745,176 @@ export default function Page() {
   });
 
   describe("turn summary", () => {
+    it("persists only actual changes and an honest receipt for a rejected marked illustration", async () => {
+      const actual = await vi.importActual<typeof import("@/lib/gen/version-file-merge")>("@/lib/gen/version-file-merge");
+      mergeVersionFilesWithWarnings.mockImplementation(actual.mergeVersionFilesWithWarnings);
+      const art = '<svg><text>Old print</text>' + '<path d="M0 0h640v360H0z" fill="none" stroke="black" />'.repeat(5) + '</svg>';
+      const home = { path: "app/page.tsx", language: "tsx", content:
+        'export default () => <main><section id="chosen-print">' + art + '</section><section id="other">' + art + '</section></main>;' };
+      const helper = { path: "components/print-trigger.tsx", language: "tsx", content: 'export default () => ' + art.replace("Old print", "New print") + ';' };
+      const proposal = { ...home, content:
+        'import Print from "../components/print-trigger"; export default () => <main><section id="chosen-print"><Print /></section></main>;' };
+      const contact = { path: "app/kontakt/page.tsx", language: "tsx", content: 'export default () => <h1>Contact</h1>;' };
+      const originalPrompt = 'Gör om denna bild så det står "New print" istället. Lägg till kontaktsidan.\n\n' +
+        'Användarens markerade fokuspunkter i preview:\n- CSS-selector: #chosen-print > svg > path:nth-of-type(3)';
+      const claimed = "Klart — jag sparade den nya illustrationen och lade till hela kontaktsidan.";
+      const result = await finalizeAndSaveVersion({
+        accumulatedContent: claimed + "\n\n" + mockFinalizeEmissions([proposal, helper, contact]),
+        chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null, urlMap: {}, previousFiles: [home], originalPrompt,
+        startedAt: Date.now() - 500, buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+      });
+      const [, persisted, saved] = addAssistantMessageAndCreateDraftVersion.mock.calls[0];
+      expect(JSON.parse(saved)).toEqual(expect.arrayContaining([home, contact]));
+      expect(JSON.parse(saved)).not.toContainEqual(helper);
+      expect(persisted).not.toContain(claimed);
+      expect(parseCodeProject(persisted).files).toContainEqual(contact);
+      expect(parseCodeProject(persisted).files).not.toContainEqual(proposal);
+      expect(result.turnSummary).not.toMatch(/^Klart/);
+      expect(result.turnSummary).toContain("Den markerade illustrationen är kvar som den var.");
+    });
+
+    it.each(["design", "integrations"] as const)("saves only the ordered homepage contact replacement with %s preflight", async (stage) => {
+      const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll rubriken Kontakt. Behåll arkivfilmen, 3D-scenen, huvudrubriken ”Sommarkväll vid kajen” och hela sidan /kontakt precis som de är. Ändra inget annat.";
+      const form = '<form><input name="customerEmail" /><button type="button">Skicka</button></form>';
+      const home = {
+        path: "app/page.jsx", language: "jsx",
+        content: 'export default function Page() { return <main><h1>Sommarkväll vid kajen</h1><video src="/arkiv.mp4" /><section id="kontakt"><h2>Kontakt</h2>' + form + '</section></main>; }',
+      };
+      const sibling = {
+        path: "app/kontakt/page.jsx", language: "jsx",
+        content: 'export default function Page() { return <main><h1>Kontakt</h1>Kontakta oss på plats.</main>; }',
+      };
+      const href = '<a href="mailto:atelje@example.org">atelje@example.org</a>';
+      const proposed = [
+        { ...home, content: home.content.replace(form, href + form.replace("<form>", '<form action="mailto:atelje@example.org">')) },
+        { ...sibling, content: sibling.content.replace("</main>", href + "</main>") },
+      ];
+      chatHasImportedRepoVersion.mockResolvedValueOnce(true);
+      mergeVersionFilesWithWarnings.mockImplementation((base: CodeFile[], files: CodeFile[]) => ({
+        files: [...new Map([...base, ...files].map((file) => [file.path, file])).values()],
+        warnings: [],
+      }));
+
+      const result = await finalizeAndSaveVersion({
+        accumulatedContent: "Jag har ändrat startsidan och sidan /kontakt enligt önskemål.\n\n" + serializeCodeProject(proposed),
+        chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null, urlMap: {},
+        previousFiles: [home, sibling], originalPrompt, startedAt: Date.now() - 500,
+        buildSpec: baseBuildSpec({ generationMode: "followUp", stage }),
+      });
+
+      const [, persisted, saved] = addAssistantMessageAndCreateDraftVersion.mock.calls[0];
+      const files = JSON.parse(saved);
+      expect(files.find(({ path }: { path: string }) => path === sibling.path)).toEqual(sibling);
+      const updatedHome = files.find(({ path }: { path: string }) => path === home.path).content;
+      expect(updatedHome).toBe(home.content.replace(form,
+        '<p><a href="tel:+12025550147">+1 202 555 0147</a> · ' + href + '</p>'));
+      expect(files.some(({ path }: CodeFile) => path === "sajtmaskin.integration-manifest.json"))
+        .toBe(stage === "integrations");
+      expect(persisted).not.toContain("och sidan /kontakt enligt önskemål");
+      expect(result.turnSummary).toContain("Jag ersatte kontaktformuläret på startsidan");
+    });
+
+    it("does not turn a single contact-form source mounted twice into two replacements", async () => {
+      const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org.";
+      const form = '<form aria-label="Kontaktformulär"><input type="email" /><button>Skicka meddelande</button></form>';
+      const home = { path: "app/page.jsx", language: "jsx",
+        content: 'function ContactForm(){return ' + form + ';} export default function Page(){return <section id="kontakt"><ContactForm/><aside><ContactForm/></aside></section>}' };
+      const faulty = { ...home, content: home.content.replace(form, '<p><a href="tel:+12025550147">+1 202 555 0147</a> <a href="mailto:atelje@example.org">atelje@example.org</a></p>') };
+      await expect(finalizeAndSaveVersion({
+        accumulatedContent: serializeCodeProject([faulty]), chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null,
+        urlMap: {}, previousFiles: [home], originalPrompt, startedAt: Date.now() - 500,
+        buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+      })).rejects.toThrow("Ingen ny version sparades");
+      expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+    });
+
+    it.each(["shared homepage", "search only", "newsletter only"])("does not save or report a completed exclusive replacement for %s", async (kind) => {
+      const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll hela sidan /kontakt precis som den är.";
+      const form = kind === "newsletter only"
+        ? '<form aria-label="Nyhetsbrev"><input type="email" name="subscriber" /><button>Prenumerera</button></form>'
+        : kind === "search only"
+          ? '<form role="search"><input type="search" /><button>Sök</button></form>'
+          : '<form><input name="customerEmail" type="email" /><button>Skicka</button></form>';
+      const home = { path: "app/page.jsx", language: "jsx",
+        content: 'export default function Page(){return <section id="kontakt">' + form + '</section>}' };
+      const sibling = { path: "app/kontakt/page.jsx", language: "jsx", content: kind === "shared homepage"
+        ? 'import Home from "../page"; export default function Contact(){return <Home />}' : 'export default function Contact(){return null}' };
+      const proposed = { ...home, content: 'export default function Page(){return <section id="kontakt">Ny kontakt</section>}' };
+      await expect(finalizeAndSaveVersion({
+        accumulatedContent: serializeCodeProject([proposed]), chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null,
+        urlMap: {}, previousFiles: [home, sibling], originalPrompt, startedAt: Date.now() - 500,
+        buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+      })).rejects.toThrow("Ingen ny version sparades");
+      expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["exact links", "default function"],
+      ["exact links", "named function"],
+      ["exact links", "named arrow"],
+      ["exact links", "default arrow alias"],
+      ["two mounts", "named function"],
+      ["two mounts", "named arrow"],
+      ["inert phone", "default function"],
+      ["form still wraps links", "default function"],
+      ["unexpected sibling", "default function"],
+    ] as const)(
+      "validates the ordinary contact component candidate (%s, %s)", async (kind, exportStyle) => {
+        const order = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll hela sidan /kontakt precis som den är.";
+        const form = '<form aria-label="Kontaktformulär"><input type="email" /><textarea name="message" /><button>Skicka meddelande</button></form>';
+        const exportSource = {
+          "default function": "export default function ContactForm(){return " + form + "}",
+          "named function": "export function ContactForm(){return " + form + "}",
+          "named arrow": "export const ContactForm = () => (" + form + ");",
+          "default arrow alias": "const ContactForm = () => (" + form + "); export default ContactForm;",
+        };
+        const component = { path: "components/contact-form.jsx", language: "jsx",
+          content: exportSource[exportStyle] };
+        const binding = exportStyle.startsWith("named") ? "{ContactForm}" : "ContactForm";
+        const secondMount = kind === "two mounts" ? "<aside><ContactForm /></aside>" : "";
+        const home = { path: "app/page.jsx", language: "jsx",
+          content: 'import ' + binding + ' from "../components/contact-form";export default function Page(){return <section id="kontakt"><h2>Kontakt</h2><ContactForm />' + secondMount + '</section>}' };
+        const sibling = { path: "app/kontakt/page.jsx", language: "jsx",
+          content: 'export default function Contact(){return <main>Öppettider</main>}' };
+        const links = '<p><a href="tel:+12025550147">+1 202 555 0147</a> · <a href="mailto:atelje@example.org">atelje@example.org</a></p>';
+        const replacement = kind === "inert phone" ? links.replace("href=", "data-href=")
+          : kind === "form still wraps links" ? "<form>" + links + "</form>" : links;
+        const changed = { ...component, content: component.content.replace(form, replacement) };
+        chatHasImportedRepoVersion.mockResolvedValueOnce(true);
+        const merge = await vi.importActual<typeof import("@/lib/gen/version-file-merge")>("@/lib/gen/version-file-merge");
+        mergeVersionFilesWithWarnings.mockImplementation(merge.mergeVersionFilesWithWarnings);
+        const proposed = kind === "unexpected sibling" ? [changed, { ...sibling, content: sibling.content.replace("Öppettider", "Nya öppettider") }] : [changed];
+        const finalize = finalizeAndSaveVersion({
+          accumulatedContent: mockFinalizeEmissions(proposed), chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null,
+          urlMap: {}, previousFiles: [home, sibling, component], originalPrompt: order, startedAt: Date.now() - 500,
+          buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+        });
+        if (kind === "exact links") {
+          const result = await finalize;
+          expect(JSON.parse(result.filesJson)).toEqual(expect.arrayContaining([home, sibling, changed]));
+          expect(result.turnSummary).toContain("Jag ersatte kontaktformuläret på startsidan");
+        } else {
+          await expect(finalize).rejects.toThrow("Ingen ny version sparades");
+          expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+        }
+      });
+
+    it("keeps the normal link-text change when the order also asks for a custom label", async () => {
+      const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll rubriken Kontakt och skriv Ring oss som telefonlänkens text.";
+      const form = '<form><input type="email" /><button>Skicka</button></form>';
+      const home = { path: "app/page.jsx", language: "jsx",
+        content: 'export default function Page(){return <section id="kontakt"><h2>Kontakt</h2>' + form + '</section>}' };
+      const proposed = { ...home, content: home.content.replace(form,
+        '<p><a href="tel:+12025550147">Ring oss</a> (+1 202 555 0147) <a href="mailto:atelje@example.org">atelje@example.org</a></p>') };
+      chatHasImportedRepoVersion.mockResolvedValueOnce(true);
+      const result = await finalizeAndSaveVersion({
+        accumulatedContent: mockFinalizeEmissions([proposed]), chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null,
+        urlMap: {}, previousFiles: [home], originalPrompt, startedAt: Date.now() - 500,
+        buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+      });
+      expect(JSON.parse(result.filesJson)).toContainEqual(proposed);
+    });
+
     const codeOnly =
       '```tsx file="src/app/page.tsx"\nexport default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }\n```';
 
@@ -693,6 +956,38 @@ export default function Page() {
       expect(result.turnSummary).toBeNull();
       const call = addAssistantMessageAndCreateDraftVersion.mock.calls[0];
       expect(call?.[1] as string).not.toContain("Klart — jag har byggt");
+    });
+
+    it.each([false, true])("returns remaining verifier findings for persistence and the stream (model prose: %s)", async (withProse) => {
+      const explanation = "Jag har byggt en landningssida med hero och tjänster för Acme.";
+      const detail = "Headerlänken till priser saknar fortfarande mål.";
+      runVerifierPass.mockResolvedValue({
+        blocking: [{ id: "navigation-placeholder-actions", detail }],
+        quality: [],
+        llmAvailability: "completed",
+      });
+
+      const result = await finalizeAndSaveVersion({
+        accumulatedContent: withProse ? `${explanation}\n\n${codeOnly}` : codeOnly,
+        chatId: "chat_1",
+        model: "gpt-5.4",
+        buildSpec: baseBuildSpec({ verificationPolicy: "standard" }),
+        resolvedScaffold: null,
+        urlMap: {},
+        startedAt: Date.now() - 500,
+      });
+
+      const persisted = addAssistantMessageAndCreateDraftVersion.mock.calls[0]?.[1] as string;
+      expect(result.turnSummary).toContain("Min automatiska kontroll hittade en sak");
+      expect(result.turnSummary).toContain(detail);
+      expect(persisted.trimEnd().endsWith(result.turnSummary as string)).toBe(true);
+      expect(result.contentForVersion).not.toContain(detail);
+      if (withProse) {
+        expect(persisted.split(explanation)).toHaveLength(2);
+        expect(result.turnSummary).not.toContain("Klart — jag har byggt");
+      } else {
+        expect(result.turnSummary).toContain("Klart — jag har byggt");
+      }
     });
 
     it("keeps the original Swedish explanation once when repaired files drop the raw prose", async () => {
@@ -1410,7 +1705,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -1462,7 +1757,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -1509,7 +1804,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -1556,7 +1851,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -1609,7 +1904,7 @@ export default function Page() {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "normal",
           referenceCategories: ["marketing-sites"],
@@ -1666,7 +1961,7 @@ export default function Page() {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "normal",
           referenceCategories: ["marketing-sites"],
@@ -1812,7 +2107,7 @@ export default function Page() {
           path: "src/app/page.tsx",
         }),
       ]),
-      { rejectSignificantShrinks: true, rejectDroppedStructuralElements: true },
+      { checkCompleteness: true, rejectDroppedStructuralElements: true },
     );
   });
 
@@ -2012,8 +2307,8 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity2",
-        verificationPolicy: "strict",
+        stage: "design",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -2082,8 +2377,8 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity2",
-        verificationPolicy: "strict",
+        stage: "design",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -2141,8 +2436,8 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity2",
-        verificationPolicy: "strict",
+        stage: "design",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -2203,8 +2498,8 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity2",
-        verificationPolicy: "strict",
+        stage: "design",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -2258,8 +2553,8 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity3",
-        verificationPolicy: "strict",
+        stage: "integrations",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -2305,7 +2600,7 @@ export default function Page() {
           language: "json",
         },
         {
-          path: "src/app/page.tsx",
+          path: "app/page.tsx",
           content:
             "export default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }",
           language: "tsx",
@@ -2320,7 +2615,7 @@ export default function Page() {
 
     const result = await finalizeAndSaveVersion({
       accumulatedContent:
-        '```tsx file="src/app/page.tsx"\nexport default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }\n```',
+        '```tsx file="app/page.tsx"\nexport default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }\n```',
       chatId: "chat_1",
       model: "gpt-5.4",
       buildIntent: "website",
@@ -2332,8 +2627,8 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity3",
-        verificationPolicy: "strict",
+        stage: "integrations",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -2388,7 +2683,7 @@ export default function Page() {
           language: "json",
         },
         {
-          path: "src/app/page.tsx",
+          path: "app/page.tsx",
           content:
             "export default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }",
           language: "tsx",
@@ -2403,7 +2698,7 @@ export default function Page() {
 
     const result = await finalizeAndSaveVersion({
       accumulatedContent:
-        '```tsx file="src/app/page.tsx"\nexport default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }\n```',
+        '```tsx file="app/page.tsx"\nexport default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }\n```',
       chatId: "chat_1",
       model: "gpt-5.4",
       buildIntent: "website",
@@ -2415,8 +2710,8 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity3",
-        verificationPolicy: "strict",
+        stage: "integrations",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -2572,8 +2867,8 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity2",
-        verificationPolicy: "strict",
+        stage: "design",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -2614,6 +2909,188 @@ export default function Page() {
     });
     // When the fixer succeeds, the version should NOT be marked verifier-blocked.
     expect(failVersionVerification).not.toHaveBeenCalled();
+  });
+
+  describe("follow-up file completeness", () => {
+    const page = parseCodeProject(BASIC_GENERATED_CONTENT).files[0];
+    const shorterPage = {
+      ...page,
+      content: [
+        "export default function Page() { return <main>",
+        "<h1>Acme works with independent shops</h1>",
+        "<p>Open your store, send customers an appointment link, and follow each booking from one shared calendar.</p>",
+        "<p>Our team helps you import existing bookings and teaches your colleagues how to update opening hours.</p>",
+        '<a href="/contact">Book a call with Acme</a>',
+        "</main>; }",
+      ].join("\n"),
+    };
+    const previousPage = {
+      ...page,
+      content: shorterPage.content.replace(
+        "</main>",
+        `<section><h2>Old directory</h2><p>${"Archived details for shops that no longer use Acme. ".repeat(20)}</p></section></main>`,
+      ),
+    };
+    const newFile = {
+      path: "components/new-banner.tsx", language: "tsx",
+      content: "export function NewBanner() { return <aside>News</aside>; }",
+    };
+    const previousBanner = {
+      path: "components/banner.tsx", language: "tsx",
+      content: "export function Banner() { return <aside>Original</aside>; }",
+    };
+    const baseParams = {
+      chatId: "chat_1",
+      model: "gpt-5.4",
+      resolvedScaffold: null,
+      urlMap: {},
+      previousFiles: [previousPage, previousBanner],
+      previousVersionId: "ver_previous",
+    };
+
+    beforeEach(async () => {
+      const actualMerge = await vi.importActual<typeof import("@/lib/gen/version-file-merge")>(
+        "@/lib/gen/version-file-merge",
+      );
+      mergeVersionFilesWithWarnings.mockImplementation(actualMerge.mergeVersionFilesWithWarnings);
+    });
+
+    it("persists an intentional deletion within a file alongside a new file despite net shrink", async () => {
+      const result = await finalizeAndSaveVersion({
+        ...baseParams,
+        accumulatedContent: mockFinalizeEmissions([shorterPage, newFile]),
+        startedAt: Date.now() - 500,
+      });
+
+      expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(result.filesJson)).toEqual(expect.arrayContaining([shorterPage, newFile, previousBanner]));
+      expect(result.rejectedShrinks).toEqual([]);
+      expect(runLlmFixer).not.toHaveBeenCalled();
+    });
+
+    it.each(["existing", "new"] as const)(
+      "keeps the previous saved version when the %s file is cut off and repair fails",
+      async (kind) => {
+        const cutOff = {
+          ...(kind === "existing" ? previousBanner : newFile),
+          content: "export function Banner() { return <aside>",
+        };
+        const independent = { ...newFile, path: "components/independent.tsx" };
+
+        await expect(finalizeAndSaveVersion({
+          ...baseParams,
+          accumulatedContent: mockFinalizeEmissions([shorterPage, independent, cutOff]),
+          startedAt: Date.now() - 500,
+        })).rejects.toMatchObject({
+          name: "PartialFileOutputError",
+          issues: [`${cutOff.path}: invalid_syntax`],
+        });
+
+        expect(runLlmFixer).toHaveBeenCalledWith(
+          expect.stringContaining(independent.path),
+          expect.any(Array),
+          expect.objectContaining({ requiredFiles: [cutOff.path] }),
+        );
+        expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+      },
+    );
+
+    it("preserves valid siblings and new files when the incomplete file can be repaired", async () => {
+      const cutOff = { ...previousBanner, content: "export function Banner() { return <aside>" };
+      const repaired = { ...previousBanner, content: previousBanner.content.replace("Original", "Repaired") };
+      const accumulatedContent = mockFinalizeEmissions([shorterPage, newFile, cutOff]);
+      runAutoFix.mockImplementation(async (content: string) => ({
+        fixedContent: content, fixes: [], warnings: [], dependencies: [],
+      }));
+      runLlmFixer.mockResolvedValueOnce({
+        fixedContent: serializeCodeProject([repaired]),
+        fixedFiles: [repaired.path],
+        missingFiles: [],
+        incompleteFiles: [],
+        partial: false,
+        success: true,
+        durationMs: 1200,
+      });
+
+      const result = await finalizeAndSaveVersion({
+        ...baseParams,
+        accumulatedContent,
+        startedAt: Date.now() - 500,
+      });
+
+      expect(JSON.parse(result.filesJson)).toEqual(expect.arrayContaining([shorterPage, newFile, repaired]));
+      expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledTimes(1);
+    });
+
+    it("cannot lose a new file whose fence never closes before autofix parses it", async () => {
+      const accumulatedContent = [
+        serializeCodeProject([shorterPage]),
+        '```tsx file="components/new-banner.tsx"\nexport function Banner() { return <aside>',
+      ].join("\n\n");
+
+      await expect(finalizeAndSaveVersion({
+        ...baseParams,
+        accumulatedContent,
+        startedAt: Date.now() - 500,
+      })).rejects.toMatchObject({
+        name: "PartialFileOutputError",
+        issues: ["components/new-banner.tsx: unclosed file fence"],
+      });
+
+      expect(runAutoFix).not.toHaveBeenCalled();
+      expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+    });
+
+    it("keeps the previous version when a new page follows an unclosed Markdown file", async () => {
+      const accumulatedContent = [
+        '```markdown file="README.md"',
+        "# Ny",
+        serializeCodeProject([shorterPage, newFile]),
+      ].join("\n");
+
+      expect(parseCodeProject(accumulatedContent).files).toEqual([shorterPage, newFile]);
+      await expect(finalizeAndSaveVersion({
+        ...baseParams,
+        accumulatedContent,
+        startedAt: Date.now() - 500,
+      })).rejects.toMatchObject({
+        name: "PartialFileOutputError",
+        issues: ["README.md: unclosed file fence"],
+      });
+      expect(runAutoFix).not.toHaveBeenCalled();
+      expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+    });
+
+    it("persists a Markdown file with fenced examples alongside the new page", async () => {
+      const readme = {
+        path: "README.md", language: "markdown", content: [
+          "# Ny",
+          "```sh",
+          "npm run dev",
+          "```",
+          "````markdown",
+          '```tsx file="app/sample-only/page.tsx"',
+          "export default function Sample() { return null; }",
+          "```",
+          "````",
+          "Exemplen beskriver hur appen fungerar.",
+        ].join("\n"),
+      };
+      const accumulatedContent = mockFinalizeEmissions([readme, shorterPage, newFile]);
+      expect(parseCodeProject(accumulatedContent).files).toEqual([readme, shorterPage, newFile]);
+
+      const result = await finalizeAndSaveVersion({
+        ...baseParams,
+        accumulatedContent,
+        startedAt: Date.now() - 500,
+      });
+
+      const persistedFiles = JSON.parse(result.filesJson) as CodeFile[];
+      expect(persistedFiles).toEqual(expect.arrayContaining([readme, shorterPage, newFile, previousBanner]));
+      expect(persistedFiles.some((file) => file.path === "app/sample-only/page.tsx")).toBe(false);
+      expect(runLlmFixer).not.toHaveBeenCalled();
+      expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("fails before persist when preflight detects partial file output", async () => {
@@ -2701,6 +3178,41 @@ export default function Page() {
     expect(JSON.parse(result.filesJson)).toContainEqual(expect.objectContaining(repairedFile));
   });
 
+  it.each([
+    ["app", "standard", "app_intent"],
+    ["website", "premium", "high_quality_target"],
+  ] as const)("retains verification on fast copy edits for %s / %s", (buildIntent, qualityTarget, reason) => {
+    const buildSpec = baseBuildSpec({
+      buildIntent, qualityTarget, generationMode: "followUp", changeScope: "copy",
+      verificationPolicy: "fast", contextPolicy: "light",
+    });
+    const finalizePath = resolveFinalizePathPolicy({ buildSpec, repairPassIndex: 0 });
+    expect(finalizePath.runDeepPath).toBe(true);
+    expect(resolveVerifierPassPolicy({ buildSpec, finalizePath, repairPassIndex: 0 })).toEqual({ run: true, reason });
+  });
+
+  it("runs the verifier for every integrations-stage build, even a standard-quality one", () => {
+    const buildSpec = baseBuildSpec({
+      stage: "integrations", qualityTarget: "standard", buildIntent: "website", generationMode: "followUp",
+      changeScope: "local-layout", verificationPolicy: "standard", contextPolicy: "light",
+    });
+    const finalizePath = resolveFinalizePathPolicy({ buildSpec, repairPassIndex: 0 });
+    expect(finalizePath.runDeepPath).toBe(true);
+    expect(resolveVerifierPassPolicy({ buildSpec, finalizePath, repairPassIndex: 0 })).toEqual({ run: true, reason: "integrations_stage" });
+    expect(resolveVerifierPassPolicy({ buildSpec: { ...buildSpec, stage: "design" }, finalizePath, repairPassIndex: 0 }))
+      .toEqual({ run: false, reason: "no_verifier_signal" });
+  });
+
+  it.each(["premium", "ultra"] as const)("keeps a generated copy edit on the selected %s verification path", (resolvedTier) => {
+    const buildSpec = baseBuildSpec({
+      qualityTarget: "standard", generationMode: "followUp", changeScope: "copy",
+      verificationPolicy: "fast", contextPolicy: "light",
+    });
+    const finalizePath = resolveFinalizePathPolicy({ resolvedTier, buildSpec, repairPassIndex: 0 });
+    expect(finalizePath).toEqual({ runDeepPath: true, reason: "high_quality_profile" });
+    expect(resolveVerifierPassPolicy({ buildSpec, finalizePath, repairPassIndex: 0 }).run).toBe(true);
+  });
+
   it("skips deep-path image materialization and verifier for light follow-up finalize", async () => {
     const progressEvents: Array<{ event: string; data: Record<string, unknown> }> = [];
 
@@ -2718,7 +3230,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "fast",
         contextPolicy: "light",
         referenceCategories: ["marketing-sites"],
@@ -2763,7 +3275,7 @@ export default function Page() {
           buildSpec: expect.objectContaining({
             generationMode: "followUp",
             changeScope: "copy",
-            previewPolicy: "fidelity2",
+            stage: "design",
             verificationPolicy: "fast",
             contextPolicy: "light",
           }),
@@ -2796,7 +3308,7 @@ export default function Page() {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "premium",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "normal",
           referenceCategories: ["marketing-sites"],
@@ -2824,7 +3336,7 @@ export default function Page() {
           meta: expect.objectContaining({
             buildSpec: expect.objectContaining({
               qualityTarget: "premium",
-              previewPolicy: "fidelity2",
+              stage: "design",
             }),
             finalizePath: "full",
             finalizePathReason: "default",
@@ -2867,7 +3379,7 @@ export default function Page() {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "normal",
           referenceCategories: ["marketing-sites"],
@@ -2922,7 +3434,7 @@ export default function Page() {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "fast",
           contextPolicy: "light",
           referenceCategories: ["marketing-sites"],
@@ -3145,8 +3657,8 @@ export default function Page() {
       routePlanSummary: "prompt:one-page:/",
       stylePack: "brand-led",
       qualityTarget: "premium" as const,
-      previewPolicy: "fidelity2" as const,
-      verificationPolicy: "strict" as const,
+      stage: "design" as const,
+      verificationPolicy: "standard" as const,
       contextPolicy: "normal" as const,
       referenceCategories: [],
       forbiddenPatterns: [],

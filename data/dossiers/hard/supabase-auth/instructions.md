@@ -8,7 +8,7 @@ Keep middleware and callback bytes; use server `getUser()` for protected decisio
 
 # Mock/demo mode
 
-`mock: visual` — the login SURFACE renders fully in demo mode, but no fake session is ever created (a fake session would misrepresent what the site does). Without real keys the dossier degrades:
+The login SURFACE renders fully in demo mode, but no fake session is ever created (a fake session would misrepresent what the site does). Without real keys the dossier degrades:
 
 - The env guard treats a missing value OR a preview stub (`..._placeholder_preview_not_real`, `dummy`, `changeme`, `your_...`) as NOT configured — on ALL keys, so a seeded F2 stub never reaches `createServerClient`/`createBrowserClient` as a real URL/key.
 - Render the login/signup UI as usual; gate submission on `isSupabaseAuthConfigured()` — when `false`, submitting shows `<SupabaseAuthNotice />` (the honest "Auth ej konfigurerat" notice) instead of calling the client. Visitors SEE the auth flow; nobody gets a pretend session.
@@ -37,4 +37,4 @@ Do not use `getSession()` alone, expose service keys, or invent provider setup.
 - Refresh the page and confirm the session persists through cookies.
 - Sign out and confirm protected routes redirect away from private content.
 - For OAuth, confirm the callback exchanges the code and redirects only to safe same-origin paths (try `?next=https://evil.example` — it must fall back to `/`).
-- Remove the Supabase env vars (or leave the preview stubs) and reload — the login UI still renders, submitting shows `<SupabaseAuthNotice />` ("Auth ej konfigurerat") instead of a 500, and no session is created (mock: visual).
+- Remove the Supabase env vars (or leave the preview stubs) and reload — the login UI still renders, submitting shows `<SupabaseAuthNotice />` ("Auth ej konfigurerat") instead of a 500, and no session is created.

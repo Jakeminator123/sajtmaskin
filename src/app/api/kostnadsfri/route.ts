@@ -4,6 +4,7 @@ import { hashPassword } from "@/lib/auth/auth";
 import {
   createKostnadsfriPage,
   createKostnadsfriPageWithMailEvent,
+  insertQuickInvitation,
   getKostnadsfriGenerationBySlug,
   getKostnadsfriPageBySlug,
   getKostnadsfriVisitStats,
@@ -15,7 +16,7 @@ import {
 import { unsubscribedAtFromExtra } from "@/lib/kostnadsfri/unsubscribe";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
 import { getAppBaseUrl } from "@/lib/app-url";
-import { kostnadsfriVisitPath } from "@/lib/kostnadsfri/analytics-paths";
+import { EMPTY_QUICK_STATS, kostnadsfriVisitPath, type KostnadsfriQuickStats } from "@/lib/kostnadsfri/analytics-paths";
 import {
   findPersonalIdentityViolations,
   hasInvalidOrgNumber,
@@ -23,6 +24,12 @@ import {
   sanitizeProfileViolationFields,
 } from "@/lib/kostnadsfri/company-profile";
 import { generateSlug } from "@/lib/kostnadsfri/index";
+import { newQuickDemo, quickEnabled, quickInviteUrl, readQuickDemo, sameQuickCompany } from "@/lib/kostnadsfri/quick-access";
+import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
+import { registerQuickMailLink } from "@/lib/db/services/kostnadsfri-quick-mail-link";
+import { getKostnadsfriQuickBuilderBySlug } from "@/lib/db/services/kostnadsfri-quick-builder-stats";
+import { prepareQuickEmailImage } from "@/lib/kostnadsfri/quick-email-image";
+import type { QuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { buildKostnadsfriInvite, KostnadsfriInviteError } from "@/lib/kostnadsfri/invite";
 import { normalizeKostnadsfriOpenClawConfig } from "@/lib/kostnadsfri/openclaw-config";
 import {
@@ -30,6 +37,7 @@ import {
   KOSTNADSFRI_MAIL_SOURCE_TEXT,
   UNKNOWN_KOSTNADSFRI_GENERATION,
   type KostnadsfriGeneration,
+  type KostnadsfriQuickBuilderStats,
 } from "@/lib/kostnadsfri/mail-register-contract";
 
 /**
@@ -46,6 +54,11 @@ import {
  */
 
 const createSchema = z.object({
+  quickPreview: z.boolean().optional(),
+  quickMailTrace: z.object({
+    mailId: z.string().length(32).regex(/^[a-f0-9]{32}$/),
+    variant: z.enum(["rent", "animated"]),
+  }).strict().optional(),
   companyName: z.string().trim().min(1, "Company name is required").max(200),
   industry: z.string().trim().max(200).optional(),
   website: z.string().max(2_048).optional(),
@@ -143,10 +156,11 @@ function toIso(value: Date | string | null): string | null {
  */
 function serializePage(
   page: KostnadsfriPage,
-  visits?: { visits: number; verified: number; started: number },
+  visits?: { visits: number; verified: number; started: number; quick: KostnadsfriQuickStats },
   options: {
     analyticsAvailable?: boolean;
     generation?: KostnadsfriGeneration;
+    quickBuilder?: KostnadsfriQuickBuilderStats | null;
   } = {},
 ) {
   const analyticsAvailable = options.analyticsAvailable !== false;
@@ -164,7 +178,11 @@ function serializePage(
     visits: analyticsAvailable ? (visits?.visits ?? 0) : null,
     verified: analyticsAvailable ? (visits?.verified ?? 0) : null,
     started: analyticsAvailable ? (visits?.started ?? 0) : null,
+    ...(options.analyticsAvailable !== undefined && {
+      quick: analyticsAvailable ? (visits?.quick ?? EMPTY_QUICK_STATS) : null,
+    }),
     generation: options.generation ?? { ...UNKNOWN_KOSTNADSFRI_GENERATION },
+    ...(options.quickBuilder !== undefined && { quickBuilder: options.quickBuilder }),
   };
 }
 
@@ -195,7 +213,12 @@ export async function POST(request: NextRequest) {
       openclaw,
       profile,
       mailEvent,
+      quickMailTrace,
     } = validation.data;
+
+    if (quickMailTrace && (validation.data.quickPreview !== true || sentAt || mailEvent)) {
+      return NextResponse.json({ success: false, error: "quickMailTrace requires an unsent quick preview request" }, { status: 400 });
+    }
 
     const expectedMailSource = mailEvent
       ? mailEvent.variant === "text"
@@ -269,7 +292,38 @@ export async function POST(request: NextRequest) {
     }
 
     const existing = await getKostnadsfriPageBySlug(slug);
+    const preparingQuick = validation.data.quickPreview === true && !sentAt && !mailEvent && quickEnabled();
+    const quickLinks = async (row: KostnadsfriPage, draft: QuickDemo) => {
+      const quickPreviewUrl = quickInviteUrl(row, draft);
+      if (!quickMailTrace) return { quickPreviewUrl };
+      const linked = await registerQuickMailLink(row.slug, {
+        name: companyName, orgNumber: companyProfile?.orgNumber, email: contactEmail,
+      }, quickMailTrace);
+      if (!linked) return null;
+      const fallback = new URL(quickInviteUrl(linked.page, linked.draft));
+      const mailUrl = new URL(`/q/${linked.view}`, fallback.origin);
+      mailUrl.hash = fallback.hash;
+      const imageStatus = await prepareQuickEmailImage(linked.image, linked.draft.site).catch(() => "unavailable");
+      return {
+        quickPreviewUrl: fallback.href, quickMailUrl: mailUrl.href,
+        ...(imageStatus === "ready" && { quickPreviewImageUrl: new URL(`/q-image/${linked.image}`, fallback.origin).href }),
+        ...(imageStatus === "pending" && { quickPreviewImagePending: true }),
+      };
+    };
+    const quickRetry = async (row: KostnadsfriPage) => {
+      const draft = readQuickDemo(row);
+      if (!draft || !sameQuickCompany(row, companyName, companyProfile?.orgNumber, contactEmail)) return null;
+      const links = await quickLinks(row, draft);
+      if (!links) return null;
+      return NextResponse.json({ success: true, updated: true, ...links,
+        page: { id: row.id, ...serializePage(row), url: getAppBaseUrl() + kostnadsfriVisitPath(slug) } },
+        { headers: { "Cache-Control": "private, no-store" } });
+    };
     if (existing) {
+      if (preparingQuick) {
+        const retry = await quickRetry(existing);
+        if (retry) return retry;
+      }
       // Without `sentAt` this route stays create-only, so a known slug is a
       // conflict exactly like before.
       if (!sentAt && !mailEvent) {
@@ -419,6 +473,11 @@ export async function POST(request: NextRequest) {
     const extraData: Record<string, unknown> = {};
     if (openclawConfig) extraData.openclaw = openclawConfig;
     if (companyProfile) extraData.profile = companyProfile;
+    const quickSite = preparingQuick ? prepareQuickSite({
+      companyName, industry, businessDescription: companyProfile?.businessDescription,
+    }) : null;
+    const quick = quickSite ? newQuickDemo(quickSite, expiresAt) : null;
+    if (quick) extraData.quickDemo = quick;
 
     const pageInput = {
       slug,
@@ -461,13 +520,23 @@ export async function POST(request: NextRequest) {
       }
       page = created.page;
       mailReceipt = { status: created.status, event: created.event };
+    } else if (quick) {
+      const inserted = await insertQuickInvitation(pageInput);
+      if (!inserted) {
+        const winner = await getKostnadsfriPageBySlug(slug);
+        return (winner && await quickRetry(winner)) || NextResponse.json({ success: false, error: "Inbjudan finns redan." }, { status: 409 });
+      }
+      page = inserted;
     } else {
       page = await createKostnadsfriPage(pageInput);
     }
 
+    const links = quick ? await quickLinks(page, quick) : {};
+    if (!links) return NextResponse.json({ success: false, error: "Inbjudan är inte tillgänglig." }, { status: 409 });
     return NextResponse.json({
       success: true,
       updated: false,
+      ...links,
       ...(mailReceipt
         ? { mailEvent: { messageId: mailReceipt.event.message_id, status: mailReceipt.status } }
         : {}),
@@ -479,7 +548,7 @@ export async function POST(request: NextRequest) {
         openclaw: openclawConfig,
         profile: companyProfile,
       },
-    });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error: unknown) {
     // Aldrig `error.message` ut, och aldrig hela felobjektet i loggen: ett
     // Drizzle-fel bär SQL:ens parametrar, och de innehåller här profil,
@@ -521,20 +590,17 @@ export async function GET(request: NextRequest) {
     const hasMore = rowBatch.length > pageLimit;
     const rows = rowBatch.slice(0, pageLimit);
     // Only the entitlements for the rows on this page, not the whole table.
-    const generations = await getKostnadsfriGenerationBySlug(rows.map((row) => row.slug)).catch(
-      () => null,
-    );
-    const visitsBySlug = new Map(
-      (visitStats?.perSlug ?? []).map((stat) => [
-        stat.slug,
-        { visits: stat.visits, verified: stat.verified, started: stat.started },
-      ]),
-    );
+    const [generations, quickBuilders] = await Promise.all([
+      getKostnadsfriGenerationBySlug(rows.map((row) => row.slug)).catch(() => null),
+      getKostnadsfriQuickBuilderBySlug(rows),
+    ]);
+    const visitsBySlug = new Map((visitStats?.perSlug ?? []).map((stat) => [stat.slug, stat]));
     return NextResponse.json({
       success: true,
       pages: rows.map((row) =>
         serializePage(row, visitsBySlug.get(row.slug), {
           analyticsAvailable: visitStats !== null,
+          quickBuilder: quickBuilders.get(row.slug) ?? null,
           generation:
             generations?.get(row.slug) ??
             (generations ? { state: "not-started", completedAt: null, siteId: null } : undefined),

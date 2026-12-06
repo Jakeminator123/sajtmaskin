@@ -32,6 +32,7 @@ vi.mock("@/lib/utils/debug", () => ({
 }));
 
 import { runQuickEdit } from "./service";
+import { QuickEditBaseChangedError } from "./types";
 import type { Version } from "@/lib/db/chat-repository-pg";
 
 const baseVersion = {
@@ -52,11 +53,23 @@ const ops = [
   },
 ];
 
+it("returns a stale revision conflict and never touches preview when the repository declines the snapshot under lock", async () => {
+  acquireVersionLease.mockResolvedValueOnce({ runId: "owned" });
+  releaseVersionLease.mockResolvedValueOnce(true);
+  addAssistantMessageAndCreateDraftVersion.mockRejectedValueOnce(new QuickEditBaseChangedError("stale_base_revision"));
+  await expect(runQuickEdit(runParams())).resolves.toMatchObject({ ok: false, reason: "stale_base_revision" });
+  expect(releaseVersionLease).toHaveBeenCalledWith("ver_base", "owned");
+  expect(tryPatchPreviewSession).not.toHaveBeenCalled();
+  expect(startPreviewSession).not.toHaveBeenCalled();
+  vi.clearAllMocks();
+});
+
 function runParams() {
   return {
     chatId: "chat_1",
     baseVersion,
     baseFiles,
+    baseFilesRevision: "1".repeat(32),
     ops,
     appProjectId: null,
   };
@@ -67,7 +80,7 @@ beforeEach(() => {
   acquireVersionLease.mockResolvedValue({ runId: "run_1" });
   releaseVersionLease.mockResolvedValue(undefined);
   addAssistantMessageAndCreateDraftVersion.mockResolvedValue({
-    version: { id: "ver_new" },
+    version: { id: "ver_new", files_revision: "revision_new" },
     message: { id: "msg_new" },
   });
   updateVersionPreviewUrl.mockResolvedValue(true);
@@ -83,7 +96,7 @@ beforeEach(() => {
 describe("runQuickEdit — base-version lease (M#qe1)", () => {
   it("acquires the lease on the base version before persisting and releases it after", async () => {
     const result = await runQuickEdit(runParams());
-    expect(result.ok).toBe(true);
+    expect(result).toMatchObject({ ok: true, versionId: "ver_new", filesRevision: "revision_new" });
     expect(acquireVersionLease).toHaveBeenCalledWith("ver_base", "quick_edit");
     expect(releaseVersionLease).toHaveBeenCalledWith("ver_base", "run_1");
     expect(acquireVersionLease.mock.invocationCallOrder[0]).toBeLessThan(
@@ -136,6 +149,8 @@ describe("runQuickEdit — textändring blir en ny minorversion", () => {
     expect(options).toMatchObject({
       editKind: "quick_edit",
       parentVersionId: "ver_base",
+      sourceVersionId: "ver_base",
+      sourceFilesRevision: "1".repeat(32),
       lifecycleStage: "design",
     });
     // Den nya versionen bär den ändrade filen ...

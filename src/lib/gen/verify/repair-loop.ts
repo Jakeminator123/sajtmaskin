@@ -14,7 +14,7 @@ import {
   repairLoopLlmFixLesson,
 } from "@/lib/logging/error-log-fix-lessons";
 import { runDeterministicImportRepair } from "@/lib/gen/autofix/deterministic-import-repair";
-import type { BuildSpecPreviewPolicy } from "@/lib/gen/build-spec";
+import type { PreviewLifecycleStage } from "@/lib/gen/build-spec";
 import type { RecurringFailurePattern } from "@/lib/gen/autofix/fixer-prompt";
 import { parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
 import {
@@ -43,8 +43,6 @@ export type RepairEarlyStopReason =
   | "blocker_regression"
   | "blocker_unresolved"
   | null;
-
-export type { RepairFailedOutput } from "./repair-loop/diagnostics-parser";
 import type { RepairFailedOutput } from "./repair-loop/diagnostics-parser";
 import {
   buildStructuredOriginDiagnostics,
@@ -107,11 +105,21 @@ export type RunRepairLoopParams<TPayload = unknown> = {
    */
   chatId?: string;
   /**
-   * Version preview policy (F2 `"fidelity2"` / F3 `"fidelity3"`). Gates the
+   * Version preview policy (F2 `"design"` / F3 `"integrations"`). Gates the
    * deterministic import-repair: tier-3 backend SDK imports are only
    * (re)introduced in F3. Omitted → treated as F2-safe (never adds tier-3).
    */
-  previewPolicy?: BuildSpecPreviewPolicy;
+  stage?: PreviewLifecycleStage;
+  /**
+   * Deny-listed SDK modules the version under repair already imports
+   * (`collectBuiltTier3SdkModules(<saved version files>)`). The saved version
+   * has been through finalize, where the Design SDK guard removed every
+   * tier-3 import the base version had not built, so what is left is built
+   * integration wiring. Threaded into every mechanical `runAutoFix` pass so a
+   * repair of a Design follow-up on an integration version keeps Stripe/Clerk
+   * instead of stripping them. Omitted → nothing built (guard strips all).
+   */
+  builtSdkModules?: readonly string[];
   /**
    * True for verbatim imported repos (v0 template / ZIP). Threaded into the
    * deterministic prepass and later mechanical `runAutoFix` calls so scoped
@@ -615,7 +623,9 @@ export type DeterministicRepairPrepassResult = {
 export async function runDeterministicRepairPrepass(params: {
   initialContent: string;
   failedOutputs: RepairFailedOutput[];
-  previewPolicy?: BuildSpecPreviewPolicy;
+  stage?: PreviewLifecycleStage;
+  /** See `RunRepairLoopParams.builtSdkModules`. */
+  builtSdkModules?: readonly string[];
   chatId?: string;
   /**
    * True for verbatim imported repos. Threaded into the mechanical pass so the
@@ -624,7 +634,7 @@ export async function runDeterministicRepairPrepass(params: {
    */
   verbatimRepo?: boolean;
 }): Promise<DeterministicRepairPrepassResult> {
-  // Thread the version's `previewPolicy` so the F2 SDK guard
+  // Thread the version's `stage` so the F2 SDK guard
   // (`tier3-sdk-guard-fixer`) only strips tier-3 backend SDK imports in F2.
   // Without it, an F3/integrations version entering the loop with a gate
   // failure unrelated to those imports would have its valid backend SDK
@@ -632,7 +642,8 @@ export async function runDeterministicRepairPrepass(params: {
   // same policy the deterministic pre-pass already honours (Codex P1).
   let content = (
     await runAutoFix(params.initialContent, {
-      previewPolicy: params.previewPolicy,
+      stage: params.stage,
+      builtSdkModules: params.builtSdkModules,
       verbatimRepo: params.verbatimRepo,
     })
   ).fixedContent;
@@ -649,7 +660,7 @@ export async function runDeterministicRepairPrepass(params: {
   const importRepair = runDeterministicImportRepair(
     content,
     params.failedOutputs.flatMap(parseDiagnosticsFromFailure),
-    { previewPolicy: params.previewPolicy },
+    { stage: params.stage },
   );
   if (importRepair.fixed) {
     content = importRepair.content;
@@ -698,7 +709,8 @@ export async function runRepairLoop<TPayload = unknown>(
   const prepass = await runDeterministicRepairPrepass({
     initialContent: params.initialContent,
     failedOutputs: params.failedOutputs,
-    previewPolicy: params.previewPolicy,
+    stage: params.stage,
+    builtSdkModules: params.builtSdkModules,
     chatId: params.chatId,
     verbatimRepo: params.verbatimRepo,
   });
@@ -988,7 +1000,8 @@ export async function runRepairLoop<TPayload = unknown>(
       if (!result.partial || result.fixedFiles.length === 0) return;
       const fixerOutput = bundle ? bundle.mergeBack(result.fixedContent) : result.fixedContent;
       const reFixed = await runAutoFix(fixerOutput, {
-        previewPolicy: params.previewPolicy,
+        stage: params.stage,
+        builtSdkModules: params.builtSdkModules,
         verbatimRepo: params.verbatimRepo,
       });
       content = reFixed.fixedContent;
@@ -1135,10 +1148,11 @@ export async function runRepairLoop<TPayload = unknown>(
       : fixerResult.fixedContent;
     // post-LLM mechanical pass: normalizes the fixer output before the next
     // validate iteration. Required after every LLM pass. Carries the same
-    // `previewPolicy` as the initial pass so an F3 LLM-fix that re-emits a
+    // `stage` as the initial pass so an F3 LLM-fix that re-emits a
     // valid backend SDK import is not stripped by the F2 guard.
     const reFixed = await runAutoFix(fixerOutput, {
-      previewPolicy: params.previewPolicy,
+      stage: params.stage,
+      builtSdkModules: params.builtSdkModules,
       verbatimRepo: params.verbatimRepo,
     });
     content = reFixed.fixedContent;

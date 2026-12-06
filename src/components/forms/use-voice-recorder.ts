@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 type RecordingSession = {
   controller: AbortController;
@@ -67,6 +67,12 @@ export function useVoiceRecorder({
   const [audioLevel, setAudioLevel] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const sessionRef = useRef<RecordingSession | null>(null);
+  // Delivery uses the currently committed chat and composer mode, even when
+  // the recording or transcription started before the user changed them.
+  const transcriptHandler = useRef(onTranscript);
+  useLayoutEffect(() => {
+    transcriptHandler.current = onTranscript;
+  }, [onTranscript]);
 
   useEffect(
     () => () => {
@@ -171,7 +177,7 @@ export function useVoiceRecorder({
           }
           const transcript =
             typeof data.transcript === "string" ? data.transcript.trim() : "";
-          if (transcript) onTranscript(transcript);
+          if (transcript) transcriptHandler.current(transcript);
           else setError("Inget tal upptäcktes. Försök igen.");
         } catch (err) {
           if (ownsSession()) {
@@ -230,7 +236,7 @@ export function useVoiceRecorder({
           : "Kunde inte starta inspelning. Kontrollera din mikrofon.",
       );
     }
-  }, [disabled, language, onRecordingChange, onTranscript]);
+  }, [disabled, language, onRecordingChange]);
 
   const stopRecording = useCallback(() => {
     const session = sessionRef.current;

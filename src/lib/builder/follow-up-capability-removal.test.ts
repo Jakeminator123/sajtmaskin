@@ -183,6 +183,36 @@ describe("detectCapabilityRemoval — clause scoping (Codex on #447)", () => {
   });
 });
 
+describe("detectCapabilityRemoval — game and video instructions", () => {
+  it.each([
+    ["Ta bort videon från startsidan.", "video-embed"],
+    ["Remove the video from the page.", "video-embed"],
+    ["Ta bort Pac-Man.", "interactive-game"],
+    ["Ta bort Tetris från startsidan.", "interactive-game"],
+  ])("removes the feature in %s", (message, capability) => {
+    expect(detectCapabilityRemoval(message).removedCapabilities).toEqual([capability]);
+  });
+
+  it.each([
+    "Ta bort videoknappen från startsidan.",
+    "Ta bort video-knappen från startsidan.",
+    "Ta bort knappen för videon från startsidan.",
+    "Ta bort Pac-Man-knappen från spelsidan.",
+    "Remove the Pac-Man button from the page.",
+    "Ta bort betalningsknappen från startsidan.",
+    "Ta bort texten \"before the game begins\" från rubriken.",
+  ])("keeps the capability after a control or copy change in %s", (message) => {
+    expect(detectCapabilityRemoval(message).removedCapabilities).toEqual([]);
+  });
+
+  it.each(["Restore the Stripe accent colors.", "Lägg tillbaka Pac-Man-knappen."])(
+    "keeps the removal marker when restoring a visual detail in %s",
+    (message) => {
+      expect(detectCapabilityRemoval(message).readdedCapabilities).toEqual([]);
+    },
+  );
+});
+
 describe("detectCapabilityRemoval — readdedCapabilities (explicit re-activation)", () => {
   it("surfaces an explicit re-add with no removal verb", () => {
     const result = detectCapabilityRemoval("Lägg tillbaka Stripe-betalningen");
@@ -292,6 +322,17 @@ describe("detectCapabilityRemoval — readdedCapabilities (explicit re-activatio
     expect(
       detectCapabilityRemoval("Lägg tillbaka Stripe-loggan i sidfoten").readdedCapabilities,
     ).toEqual([]);
+  });
+
+  it.each([
+    "Remove Stripe's old logo.",
+    "Restore Stripe's old logo.",
+    "Ta bort Stripe gröna loggan från foten.",
+    "Lägg tillbaka Stripe gröna loggan i sidfoten.",
+  ])("keeps the integration state unchanged for the branding edit %s", (message) => {
+    const result = detectCapabilityRemoval(message);
+    expect(result.removedCapabilities).toEqual([]);
+    expect(result.readdedCapabilities).toEqual([]);
   });
 
   it("unambiguous restore phrasings count as re-adds", () => {

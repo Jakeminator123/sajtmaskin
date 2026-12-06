@@ -1,6 +1,6 @@
-import { stepCountIs, streamText, type ModelMessage, type ToolSet } from "ai";
+import { stepCountIs, streamText, type ModelMessage, type SystemModelMessage, type ToolSet } from "ai";
 
-import { aliasRetiredModelId } from "@/lib/models/catalog";
+import { resolveOwnEngineModelId } from "@/lib/models/catalog";
 import {
   clampOpenAIReasoningEffort,
   minimumOpenAIReasoningEffort,
@@ -9,6 +9,7 @@ import { ENGINE_MAX_OUTPUT_TOKENS } from "./defaults";
 import { getDefaultThinkingEnabled } from "./default-thinking";
 import { getOpenAIModel, DEFAULT_MODEL, isAnthropicModel } from "./models";
 import { buildUserPromptContent, type RequestAttachment } from "./request-metadata";
+import { splitCacheableSystemPrompt } from "./system-prompt/compose";
 import { createCodeGenSSEStream, type StreamMeta } from "./stream/stream-format";
 import {
   assertSystemPromptShape,
@@ -60,6 +61,8 @@ export interface GenerateOptions {
   model?: string;
   chatHistory?: ModelMessage[];
   thinking?: boolean;
+  /** Display the provider's reasoning summary in the chat stream. */
+  showReasoningSummary?: boolean;
   reasoningEffort?: ReasoningEffort;
   reasoningMode?: ReasoningMode;
   maxTokens?: number;
@@ -120,7 +123,8 @@ export function generateCode(
     usagePhase,
   } = options;
   const resolvedThinking = thinking ?? defaultThinkingEnabled;
-  const resolvedId = aliasRetiredModelId(modelId ?? DEFAULT_MODEL);
+  const showReasoningSummary = resolvedThinking && (options.showReasoningSummary ?? true);
+  const resolvedId = resolveOwnEngineModelId(modelId ?? DEFAULT_MODEL);
   const model = getOpenAIModel(resolvedId);
 
   const messages = [
@@ -166,7 +170,7 @@ export function generateCode(
         // the comprehensive summarizer. Non-reasoning models only get a
         // warning from @ai-sdk/openai (the param is omitted). Anthropic
         // never reaches this branch.
-        reasoningSummary: "detailed",
+        ...(showReasoningSummary ? { reasoningSummary: "detailed" } : {}),
         ...(reasoningMode ? { reasoningMode } : {}),
       },
     };
@@ -195,9 +199,14 @@ export function generateCode(
   });
 
   // Public `maxSteps` is the tool budget. AI SDK 6 reads it from `stopWhen`.
+  const parts = anthropic ? splitCacheableSystemPrompt(systemPrompt) : null;
+  const system: string | SystemModelMessage[] = parts ? [
+    { role: "system", content: parts.core, providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } },
+    { role: "system", content: parts.request },
+  ] : systemPrompt;
   const result = streamText({
     model,
-    system: systemPrompt,
+    system,
     messages: messages as ModelMessage[],
     maxOutputTokens: maxTokens ?? ENGINE_MAX_OUTPUT_TOKENS,
     abortSignal: resolvedAbortSignal,
@@ -206,7 +215,7 @@ export function generateCode(
   });
 
   return createCodeGenSSEStream(result, {
-    thinking: resolvedThinking,
+    thinking: showReasoningSummary,
     meta,
     abortController: internalAbortController ?? undefined,
     onAccumulatedThinking,
@@ -228,6 +237,8 @@ export interface PipelineOptions {
   model?: string;
   chatHistory?: GenerateOptions["chatHistory"];
   thinking?: boolean;
+  /** Display the provider's reasoning summary in the chat stream. */
+  showReasoningSummary?: boolean;
   reasoningEffort?: ReasoningEffort;
   reasoningMode?: ReasoningMode;
   maxTokens?: number;
@@ -248,6 +259,7 @@ export function createGenerationPipeline(options: PipelineOptions): ReadableStre
       model: options.model,
       chatHistory: options.chatHistory,
       thinking: options.thinking,
+      showReasoningSummary: options.showReasoningSummary,
       reasoningEffort: options.reasoningEffort,
       reasoningMode: options.reasoningMode,
       maxTokens: options.maxTokens,

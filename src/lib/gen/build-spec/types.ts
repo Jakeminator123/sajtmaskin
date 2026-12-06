@@ -8,8 +8,13 @@
  * `@/lib/gen/build-spec`.
  */
 
+import type { InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { ScaffoldId } from "../scaffolds/types";
+import type { PreviewLifecycleStage } from "@/lib/gen/preview/env-local";
+
+/** Lifecycle stage: `design` (F2, default) or `integrations` (F3, explicit). */
+export type { PreviewLifecycleStage };
 
 export type BuildSpecGenerationMode = "init" | "followUp";
 
@@ -38,7 +43,7 @@ export type BuildSpecChangeScope =
   | "page-addition"
   | "redesign"
   | "integration";
-export type BuildSpecQualityTarget = "standard" | "premium" | "release-candidate";
+export type BuildSpecQualityTarget = "standard" | "premium";
 /**
  * Byggval (init controls): structured user-chosen complexity. `complex`
  * floors qualityTarget at premium and biases contextPolicy heavier;
@@ -47,8 +52,7 @@ export type BuildSpecQualityTarget = "standard" | "premium" | "release-candidate
  * `medium` is a recorded no-op. Init-only.
  */
 export type BuildSpecComplexityHint = "simple" | "medium" | "complex";
-export type BuildSpecPreviewPolicy = "fidelity2" | "fidelity3";
-export type BuildSpecVerificationPolicy = "fast" | "standard" | "strict";
+export type BuildSpecVerificationPolicy = "fast" | "standard";
 export type BuildSpecContextPolicy = "light" | "normal" | "heavy";
 
 /**
@@ -112,6 +116,9 @@ export interface BuildSpecCapabilityFlags {
 }
 
 export interface BuildSpec {
+  designPlan?: import("@/lib/builder/design-plan").DesignPlan;
+  /** Explicit init selections retained separately from the inferred result. */
+  initBuildChoices?: InitBuildChoicesMeta;
   buildIntent: BuildIntent;
   generationMode: BuildSpecGenerationMode;
   changeScope: BuildSpecChangeScope;
@@ -134,7 +141,7 @@ export interface BuildSpec {
    */
   stylePackSecondary?: string | null;
   qualityTarget: BuildSpecQualityTarget;
-  previewPolicy: BuildSpecPreviewPolicy;
+  stage: PreviewLifecycleStage;
   verificationPolicy: BuildSpecVerificationPolicy;
   contextPolicy: BuildSpecContextPolicy;
   /**

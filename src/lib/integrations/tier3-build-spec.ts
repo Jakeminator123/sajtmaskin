@@ -312,8 +312,9 @@ function buildDossierRequirement(
   const warnOnlyEnvKeys: string[] = [];
 
   // Exact dossier paths are governed solely by manifest enforcement. Global
-  // harmless-placeholder classification must never demote e.g. Clerk's public
-  // build key or Sanity's public feature-runtime keys.
+  // harmless-placeholder classification must never demote a manifest-declared
+  // key (e.g. Clerk's public `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, which is
+  // `feature-runtime`).
   for (const env of entry.envVars ?? []) {
     switch (env.enforcement ?? "build") {
       case "feature-runtime":
@@ -343,7 +344,9 @@ function buildDossierRequirement(
       `Use the injected \`${entry.id}\` dossier as the exact implementation contract: ${entry.summary}`,
       `Materialize and wire only its declared files: ${declaredFiles || "(no shipped files)"}.`,
       `Mount its declared exports in the existing design: ${declaredExports || "(no declared exports)"}.`,
-      `Preserve the dossier's \`${entry.mock ?? "none"}\` F2 fallback while activating the real provider path.`,
+      entry.demoDescription
+        ? `Preserve the dossier's key-less behaviour while activating the real provider path: ${entry.demoDescription}`
+        : "Keep the dossier's own key-less behaviour while activating the real provider path.",
     ],
     setupGuide: manifestSetupGuide(entry),
     hasConfigNoticeComponent: dossierShipsConfigNotice(entry),

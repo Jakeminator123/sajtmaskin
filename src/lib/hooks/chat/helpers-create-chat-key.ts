@@ -1,3 +1,4 @@
+import type { InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
 import type { MessageOptions } from "./types";
 
 function normalizePrompt(value: string): string {
@@ -13,7 +14,7 @@ export function hashString(value: string): string {
 }
 
 /** Extra fields so two distinct create jobs never share the same sessionStorage dedupe key. */
-export type CreateChatKeyJobFields = {
+export type CreateChatKeyJobFields = Pick<InitBuildChoicesMeta, "heroChoice" | "variantId" | "dossierIds" | "excludedDossierIds" | "primaryDossierId"> & {
   scaffoldMode?: string | null;
   scaffoldId?: string | null;
   buildMethod?: string | null;
@@ -26,8 +27,6 @@ export type CreateChatKeyJobFields = {
   planMode?: boolean;
   promptAssistModel?: string | null;
   promptAssistDeep?: boolean;
-  /** Serialized palette / theme snapshot (caller passes stable JSON-able value). */
-  paletteState?: unknown;
   /** Byggval: structured page-count hint — distinct hints are distinct jobs. */
   pageCountHint?: number | null;
   /** Byggval: structured style keywords — distinct hints are distinct jobs. */
@@ -39,15 +38,6 @@ export type CreateChatKeyJobFields = {
   /** Byggval: ljust/mörkt — selects a different color palette, so a different job. */
   colorModeHint?: string | null;
 };
-
-function stablePaletteFingerprint(paletteState: unknown): string {
-  if (paletteState === undefined || paletteState === null) return "";
-  try {
-    return JSON.stringify(paletteState);
-  } catch {
-    return String(paletteState);
-  }
-}
 
 export function buildCreateChatKey(
   message: string,
@@ -85,12 +75,16 @@ export function buildCreateChatKey(
     `planMode:${planMode ? "1" : "0"}`,
     `promptAssistModel:${job?.promptAssistModel ?? ""}`,
     `promptAssistDeep:${job?.promptAssistDeep ? "1" : "0"}`,
-    `palette:${stablePaletteFingerprint(job?.paletteState)}`,
     `pageCountHint:${job?.pageCountHint ?? ""}`,
     `styleKeywordsHint:${(job?.styleKeywordsHint ?? []).join("|")}`,
     `styleChoiceHint:${job?.styleChoiceHint ?? ""}`,
     `toneKeywordsHint:${(job?.toneKeywordsHint ?? []).join("|")}`,
     `colorModeHint:${job?.colorModeHint ?? ""}`,
+    ...(job?.heroChoice ? [`hero:${JSON.stringify(job.heroChoice)}`] : []),
+    ...(job?.variantId ? [`variant:${job.variantId}`] : []),
+    ...(job?.dossierIds?.length ? [`dossiers:${job.dossierIds.join("|")}`] : []),
+    ...(job?.excludedDossierIds?.length ? ["excluded-dossiers:" + job.excludedDossierIds.join("|")] : []),
+    ...(job?.primaryDossierId ? ["primary-dossier:" + job.primaryDossierId] : []),
   ].join("::");
   return hashString(fingerprint);
 }

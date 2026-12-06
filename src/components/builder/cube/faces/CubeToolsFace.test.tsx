@@ -28,7 +28,7 @@ describe("CubeToolsFace", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Kommenterar efter varje bygge" }));
     expect(props.onDigestEnabledChange).toHaveBeenCalledWith(false);
 
-    fireEvent.click(screen.getByRole("switch", { name: "Resonemang" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Visa resonemang" }));
     expect(props.onEnableThinkingChange).toHaveBeenCalledWith(true);
 
     fireEvent.click(screen.getByRole("switch", { name: "AI-bilder" }));
@@ -42,7 +42,7 @@ describe("CubeToolsFace", () => {
 
   it("locks the build choices while a build runs", () => {
     setup({ locked: true });
-    for (const name of ["Kommenterar efter varje bygge", "Resonemang", "AI-bilder"]) {
+    for (const name of ["Kommenterar efter varje bygge", "Visa resonemang", "AI-bilder"]) {
       expect((screen.getByRole("switch", { name }) as HTMLButtonElement).disabled).toBe(true);
     }
   });
@@ -59,8 +59,8 @@ describe("CubeToolsFace", () => {
 
   it("leaves the agent section out where the agent is not configured", () => {
     setup({ agentConfigured: false });
-    expect(screen.queryByText(/Vad Sajtagenten får göra/)).toBeNull();
+    expect(screen.queryByText(/Vad Alina får göra/)).toBeNull();
     expect(screen.queryByRole("switch", { name: "Kommenterar efter varje bygge" })).toBeNull();
-    expect(screen.getByRole("switch", { name: "Resonemang" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Visa resonemang" })).toBeTruthy();
   });
 });

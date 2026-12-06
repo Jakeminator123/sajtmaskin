@@ -23,18 +23,22 @@ import type { OrchestrationContract } from "@/lib/gen/orchestration-contract";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { isEnvArtifactPath } from "@/lib/integrations/stub-env-filter";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { mergeVersionFilesWithWarnings } from "@/lib/gen/version-file-merge";
 import { serializeProjectCandidateForVerifier, updateEmittedFilesAfterRepair } from "../finalize-merge";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import type { RoutePlan } from "@/lib/gen/route-plan";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import { runAutoFix } from "@/lib/gen/autofix/pipeline";
+import { customerContactRegressed, requiredContactLiterals } from "@/lib/gen/verify/customer-render-evidence";
+import { customerFormReplacementDrift } from "@/lib/gen/context/customer-form-replacement";
 import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { validateAndFix } from "@/lib/gen/autofix/validate-and-fix";
-import { materializeImages } from "@/lib/gen/post-process/image-materializer";
+import { preserveCopyEditPhotos } from "@/lib/gen/post-process/stock-photo-sources";
+import { applyMaterializedPhotoCredits, runDeepImageMaterialization, type MaterializedPhotoCredits } from "./image-phase";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { devLogAppend } from "@/lib/logging/dev-log";
-import { applyKnownImageReplacementsToContent } from "@/lib/utils/image-validator";
+import { applyKnownImageReplacementsToContent, type KnownImageReplacementMap } from "@/lib/utils/image-validator";
 import { createFinalizeStepTelemetry } from "./step-telemetry";
 import {
   ensureNonEmptyGenerationContent,
@@ -104,6 +108,9 @@ export async function runFinalizeFastPath(params: {
   routePlan?: RoutePlan | null;
   orchestrationContract?: OrchestrationContract | null;
   previousFiles?: CodeFile[];
+  formReplacement?: import("@/lib/gen/context/customer-form-replacement").CustomerFormReplacement;
+  structuralEdits?: readonly import("@/lib/builder/customer-intent").CustomerStructuralEdit[];
+  focusedIllustration?: import("@/lib/gen/context/focused-illustration").FocusedIllustration;
   previousVersionId?: string | null;
   previousSelectedDossierEnvKeys?: string[];
   onProgress?: FinalizeProgressCallback;
@@ -176,6 +183,9 @@ export async function runFinalizeFastPath(params: {
     routePlan,
     orchestrationContract,
     previousFiles,
+    formReplacement,
+    structuralEdits,
+    focusedIllustration,
     previousVersionId,
     previousSelectedDossierEnvKeys,
     onProgress,
@@ -226,6 +236,9 @@ export async function runFinalizeFastPath(params: {
     previousFiles,
     stage: "before_validation",
   });
+  // A Design follow-up on an integration version keeps the SDK imports the
+  // base version already built (Design SDK guard exemption).
+  const builtSdkModules = collectBuiltTier3SdkModules(previousFiles ?? []);
 
   // ── Phase 1: validate syntax ────────────────────────────────────────────
   const validateStartedAt = Date.now();
@@ -234,13 +247,14 @@ export async function runFinalizeFastPath(params: {
     chatId,
     model,
     resolvedTier,
-    previewPolicy: buildSpec?.previewPolicy,
+    stage: buildSpec?.stage,
+    builtSdkModules,
     alreadyMechanicallyFixed,
     // Wave 3 consolidation: the warm-tsc pass now lives inside
     // `validateAndFix` and runs after esbuild reaches `passed`. F3 keeps
     // forcing it on so the integrations build always pays for the check.
     resolvedScaffold,
-    forceTsc: !skipWarmTsc && buildSpec?.previewPolicy === "fidelity3",
+    forceTsc: !skipWarmTsc && buildSpec?.stage === "integrations",
     skipWarmTsc,
     repairLedger,
     repairScopeId,
@@ -294,8 +308,14 @@ export async function runFinalizeFastPath(params: {
     stage: "after_validation",
   });
 
+  const isCopyFollowUp = buildSpec?.generationMode === "followUp" && buildSpec.changeScope === "copy";
+  if (isCopyFollowUp) {
+    contentForVersion = preserveCopyEditPhotos(contentForVersion, previousFiles ?? [], originalPrompt);
+  }
+
+  let knownImageReplacements: KnownImageReplacementMap = {};
   try {
-    const knownImageReplacements = await chatRepo.getKnownBrokenImageReplacements(chatId);
+    knownImageReplacements = await chatRepo.getKnownBrokenImageReplacements(chatId);
     const knownImageHeal = applyKnownImageReplacementsToContent(
       contentForVersion,
       knownImageReplacements,
@@ -314,32 +334,40 @@ export async function runFinalizeFastPath(params: {
   }
 
   // ── Phase 2: materialize images (deep path only) ────────────────────────
+  let photoCredits: MaterializedPhotoCredits | undefined;
   if (finalizePath.runDeepPath) {
     const imageStartedAt = Date.now();
     const maxReplacements = resolveImageMaterializationLimit(buildSpec);
     onProgress?.("materialize_images", { phase: "start" });
     try {
-      const imgResult = await materializeImages(contentForVersion, { maxReplacements });
+      const imgResult = await runDeepImageMaterialization({
+        content: contentForVersion, previousFiles, buildSpec, originalPrompt, maxReplacements,
+      });
+      const imageCounts = {
+        replacedCount: imgResult.replacedCount,
+        searchHitCount: imgResult.searchHitCount,
+        fallbackCount: imgResult.fallbackCount,
+        skippedCount: imgResult.skippedCount,
+      };
       if (imgResult.replacedCount > 0) {
         contentForVersion = imgResult.content;
+        const { credits, galleryCredits, galleryFallbacks } = imgResult;
+        photoCredits = { credits, galleryCredits, galleryFallbacks };
         devLogAppend("in-progress", {
           type: "image-materialization",
           chatId,
-          replacedCount: imgResult.replacedCount,
-          skippedCount: imgResult.skippedCount,
+          ...imageCounts,
           queries: imgResult.queries.slice(0, 10),
         });
       }
       onProgress?.("materialize_images", {
         phase: "done",
         durationMs: Date.now() - imageStartedAt,
-        replacedCount: imgResult.replacedCount,
-        skippedCount: imgResult.skippedCount,
+        ...imageCounts,
       });
       stepTelemetry.materialize_images = createFinalizeStepTelemetry(imageStartedAt, "done", {
         maxReplacements,
-        replacedCount: imgResult.replacedCount,
-        skippedCount: imgResult.skippedCount,
+        ...imageCounts,
       });
     } catch (imgErr) {
       console.warn("[image-materializer] Non-fatal error, continuing with placeholders:", imgErr);
@@ -352,9 +380,11 @@ export async function runFinalizeFastPath(params: {
       reason: finalizePath.reason,
     });
   }
+  contentForVersion = applyMaterializedPhotoCredits(contentForVersion, photoCredits);
 
   // ── Phase 3: verifier pass (+ optional LLM-fixer rerun) ─────────────────
   const verifierTier = resolvedTier ?? "pro";
+  const protectedContacts = requiredContactLiterals(originalPrompt ?? "");
   const verifierPolicy = resolveVerifierPassPolicy({
     buildSpec,
     finalizePath,
@@ -381,13 +411,18 @@ export async function runFinalizeFastPath(params: {
   const preflightParams = {
     chatId, model, resolvedTier, originalPrompt, buildIntent, buildSpec,
     resolvedScaffold, routePlan, orchestrationContract, previousFiles,
+    ...(formReplacement ? { formReplacement } : {}),
+    ...(structuralEdits?.length ? { structuralEdits } : {}),
+    ...(focusedIllustration && { focusedIllustration }),
     previousVersionId, previousSelectedDossierEnvKeys, onProgress,
     selectedDossiers, preservedDossiers, removedDossiers, repairLedger, repairScopeId,
   };
   let preflightOutcome = await runPreflightPhase({ ...preflightParams, contentForVersion });
   let generationContentForVersion = preflightOutcome.contentForVersion;
   const verifierSkippedBySafeFixesOnly =
-    verifierPolicy.run && hasSafeOnlyFixes && !has3DSignal && !hasLlmFixesInValidate && !preflightOutcome.candidateChangedByPreflight;
+    verifierPolicy.run && finalizePath.reason !== "high_quality_profile" &&
+    !protectedContacts.length &&
+    hasSafeOnlyFixes && !has3DSignal && !hasLlmFixesInValidate && !preflightOutcome.candidateChangedByPreflight;
   const verifierReason = verifierSkippedBySafeFixesOnly
     ? "safe_fixes_only"
     : verifierPolicy.run && hasRiskyFixes
@@ -409,15 +444,24 @@ export async function runFinalizeFastPath(params: {
     enabled: verifierPolicy.run && !verifierSkippedBySafeFixesOnly,
     reason: verifierReason,
     chatId, model, resolvedTier, verifierTier, buildSpec, resolvedScaffold,
+    protectedContacts,
     repairPassIndex, onProgress, repairLedger, repairScopeId,
     contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(preflightOutcome.filesJson) as CodeFile[]),
     runAutoFix: (content) =>
-      runAutoFix(content, { chatId, model, previewPolicy: buildSpec?.previewPolicy }),
+      runAutoFix(content, { chatId, model, stage: buildSpec?.stage, builtSdkModules }),
     prepareCandidate: async (repairedContent, source) => {
       const currentFiles = JSON.parse(preflightOutcome.filesJson) as CodeFile[];
       // The model sees env keys only. Never replace persisted env bytes with
       // that redacted view, or accept model-written values as configured secrets.
-      const repairedFiles = parseCodeProject(repairedContent).files.filter((file) => !isEnvArtifactPath(file.path));
+      // Copy repair starts from the photo already selected and credited in the
+      // prepared candidate, including a source that changed during this turn.
+      const repairWithSavedPhotos = isCopyFollowUp
+        ? preserveCopyEditPhotos(repairedContent, currentFiles)
+        : repairedContent;
+      const healedRepair = applyKnownImageReplacementsToContent(repairWithSavedPhotos, knownImageReplacements);
+      const credited = applyMaterializedPhotoCredits(healedRepair.content, photoCredits);
+      const repairedFiles = parseCodeProject(credited).files
+        .filter((file) => !isEnvArtifactPath(file.path));
       const emittedFiles = updateEmittedFilesAfterRepair(
         preflightOutcome.emittedFiles, currentFiles, repairedFiles, source,
       );
@@ -428,10 +472,34 @@ export async function runFinalizeFastPath(params: {
         emittedFiles,
         importedRepoModeHint: preflightOutcome.importedRepoMode,
       });
-      const verifierContent = serializeProjectCandidateForVerifier(JSON.parse(prepared.filesJson) as CodeFile[]);
-      preflightOutcome = prepared;
-      generationContentForVersion = serializeProjectCandidateForVerifier(prepared.emittedFiles);
-      return verifierContent;
+      const preparedFiles = JSON.parse(prepared.filesJson) as CodeFile[];
+      const content = serializeProjectCandidateForVerifier(preparedFiles);
+      return {
+        content,
+        preflightRegressed: Boolean(prepared.previewBlockingReason && prepared.previewBlockingReason !== preflightOutcome.previewBlockingReason) ||
+          Boolean(formReplacement && previousFiles &&
+            customerFormReplacementDrift(formReplacement, previousFiles, preparedFiles).length) ||
+          customerContactRegressed(originalPrompt ?? "", currentFiles, preparedFiles),
+        accept() {
+          // A repair of another file does not undo a change the first merge rejected.
+          const before = new Map(currentFiles.map((file) => [file.path, file.content]));
+          const after = new Map(preparedFiles.map((file) => [file.path, file.content]));
+          function retained<T extends { file: string }>(previous: T[], next: T[]): T[] {
+            const reported = new Set(next.map((issue) => issue.file));
+            const unchanged = previous.filter(({ file }) =>
+              !reported.has(file) && after.has(file) && after.get(file) === before.get(file),
+            );
+            return [...unchanged, ...next];
+          }
+          preflightOutcome = {
+            ...prepared,
+            rejectedShrinks: retained(preflightOutcome.rejectedShrinks, prepared.rejectedShrinks),
+            rejectedStructural: retained(preflightOutcome.rejectedStructural, prepared.rejectedStructural),
+          };
+          generationContentForVersion = serializeProjectCandidateForVerifier(prepared.emittedFiles);
+          return content;
+        },
+      };
     },
   });
   stepTelemetry.verifier = verifierOutcome.stepTelemetry;

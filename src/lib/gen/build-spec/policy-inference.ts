@@ -1,5 +1,5 @@
 /**
- * Policy inference: changeScope, qualityTarget, previewPolicy,
+ * Policy inference: changeScope, qualityTarget, stage,
  * verificationPolicy, contextPolicy + the small-follow-up helper used
  * by `deriveFollowUpContextPolicy`.
  *
@@ -23,6 +23,8 @@ import { effectiveInitRouteCount } from "./route-realization";
 import {
   COPY_GUARD_PATTERNS,
   COPY_PATTERNS,
+  FACT_EDIT_PATTERNS,
+  FACT_EDIT_WITH_SECTION_LOCATION,
   IMAGERY_FOLLOWUP_ESCAPE_PATTERNS,
   INTEGRATION_PATTERNS,
   LAYOUT_PATTERNS,
@@ -39,7 +41,7 @@ import type {
   BuildSpecComplexityHint,
   BuildSpecContextPolicy,
   BuildSpecGenerationMode,
-  BuildSpecPreviewPolicy,
+  PreviewLifecycleStage,
   BuildSpecQualityTarget,
   BuildSpecVerificationPolicy,
   RouteRealizationPolicy,
@@ -174,9 +176,10 @@ export function inferChangeScope(params: {
   ) {
     return "page-addition";
   }
+  const layoutPrompt = promptLower.replace(FACT_EDIT_WITH_SECTION_LOCATION, "$1");
   if (
-    includesAny(COPY_PATTERNS, promptLower) &&
-    (!includesAny(LAYOUT_PATTERNS, promptLower) || includesAny(COPY_GUARD_PATTERNS, promptLower))
+    (includesAny(COPY_PATTERNS, promptLower) || includesAny(FACT_EDIT_PATTERNS, promptLower)) &&
+    (!includesAny(LAYOUT_PATTERNS, layoutPrompt) || includesAny(COPY_GUARD_PATTERNS, promptLower))
   ) {
     return "copy";
   }
@@ -192,8 +195,8 @@ export function inferQualityTarget(params: {
   routePlan: RoutePlan;
   routeRealization: RouteRealizationPolicy;
   preGenerationContracts: PreGenerationContractContext;
-  /** Explicit override — F3 lifecycle stage forces release-candidate. */
-  previewPolicy: BuildSpecPreviewPolicy;
+  /** Lifecycle stage — an integrations build is never below premium. */
+  stage: PreviewLifecycleStage;
   isFirstCodeGeneration?: boolean | null;
   brief?: BuildSpecBriefSignals;
   /** Byggval (init controls): structured complexity choice. */
@@ -207,12 +210,12 @@ export function inferQualityTarget(params: {
     routePlan,
     routeRealization,
     preGenerationContracts,
-    previewPolicy,
+    stage,
     isFirstCodeGeneration,
     brief,
     complexityHint,
   } = params;
-  if (previewPolicy === "fidelity3") return "release-candidate";
+  if (stage === "integrations") return "premium";
 
   // Byggval: ett explicit "Komplex"-val golvar init-kvaliteten på premium —
   // samma styrka som brief.qualityBar. "simple" demotar MEDVETET inte:
@@ -300,33 +303,23 @@ export function inferQualityTarget(params: {
   return premiumSignals ? "premium" : "standard";
 }
 
-/**
- * Default `previewPolicy`. **Always returns `fidelity2`.** F3 is opt-in via
- * `DeriveBuildSpecParams.previewPolicyOverride`, set explicitly by the
- * "Bygg integrationer" button (`POST .../finalize-design`). Auto-promotion
- * by prompt content or buildIntent shape was removed 2026-04 because it
- * caused unwanted F3 builds whenever a prompt happened to mention "deploy"
- * or "production".
- */
-export function inferPreviewPolicy(): BuildSpecPreviewPolicy {
-  return "fidelity2";
-}
-
 export function inferVerificationPolicy(params: {
   generationMode: BuildSpecGenerationMode;
   changeScope: BuildSpecChangeScope;
-  previewPolicy: BuildSpecPreviewPolicy;
+  stage: PreviewLifecycleStage;
   capabilityHeavy: boolean;
   scaffoldUnlockedForMatch?: boolean | null;
 }): BuildSpecVerificationPolicy {
   const {
     generationMode,
     changeScope,
-    previewPolicy,
+    stage,
     capabilityHeavy,
     scaffoldUnlockedForMatch,
   } = params;
-  if (previewPolicy === "fidelity3") return "strict";
+  // The integrations stage never takes the fast path; its stricter checks
+  // are switched on by readers of `stage`, not by a third policy value.
+  if (stage === "integrations") return "standard";
   if (generationMode === "followUp" && scaffoldUnlockedForMatch) return "standard";
   if (generationMode === "followUp" && capabilityHeavy) return "standard";
   if (generationMode === "followUp" && changeScope === "copy") {

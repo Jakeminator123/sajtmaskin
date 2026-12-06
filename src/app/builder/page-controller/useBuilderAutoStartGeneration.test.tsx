@@ -9,6 +9,7 @@ import {
   setCurrentInitBuildChoices,
 } from "@/lib/builder/init-build-choices";
 import { useBuilderAutoStartGeneration } from "./useBuilderAutoStartGeneration";
+import { startGuidedBuild } from "@/lib/builder/guided-build-handoff";
 
 type HookProps = Parameters<typeof useBuilderAutoStartGeneration>[0];
 
@@ -229,5 +230,27 @@ describe("useBuilderAutoStartGeneration", () => {
     );
 
     expect(setSelectedModelTier).toHaveBeenCalledWith("max");
+  });
+
+  it("submits a guided click once after the matching server handoff hydrates", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ success: true, projectId: "guided-project", promptId: "guided-prompt" }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await startGuidedBuild({ prompt: "Bygg ett galleri", choices: DEFAULT_INIT_BUILD_CHOICES });
+      const requestCreateChat = vi.fn();
+      const props = baseProps({
+        buildMethod: "freeform", resolvedPrompt: "Bygg ett galleri", guidedProjectId: "guided-project",
+        promptId: "guided-prompt", promptActions: { requestCreateChat },
+      });
+      const { rerender } = renderHook(useBuilderAutoStartGeneration, { initialProps: props });
+      rerender({ ...props, hydratedPromptId: "annan-beställning" });
+      expect(requestCreateChat).not.toHaveBeenCalled();
+      rerender({ ...props, hydratedPromptId: "guided-prompt" });
+      rerender({ ...props, hydratedPromptId: "guided-prompt" });
+      expect(requestCreateChat).toHaveBeenCalledExactlyOnceWith("Bygg ett galleri");
+      expect(props.setSelectedModelTier).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

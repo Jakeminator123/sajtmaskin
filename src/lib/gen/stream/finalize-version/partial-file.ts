@@ -63,7 +63,9 @@ export async function tryRepairPartialFileOutput(params: {
   chatId: string;
   resolvedTier?: CanonicalModelId;
   partialFileIssues: string[];
-  previewPolicy?: BuildSpec["previewPolicy"];
+  stage?: BuildSpec["stage"];
+  /** Built SDK modules of the base version; the Design guard keeps them. */
+  builtSdkModules?: readonly string[];
   repairLedger?: RepairLedger;
   repairScopeId?: string;
 }): Promise<{
@@ -77,7 +79,8 @@ export async function tryRepairPartialFileOutput(params: {
     chatId,
     resolvedTier,
     partialFileIssues,
-    previewPolicy,
+    stage,
+    builtSdkModules,
     repairLedger: providedRepairLedger,
     repairScopeId,
   } = params;
@@ -128,7 +131,7 @@ export async function tryRepairPartialFileOutput(params: {
       // post-LLM mechanical pass on partial-file repair output. Required
       // because LLM fixer may emit imports/structure that need normalization
       // before parse/merge runs again.
-      const reFixed = await runAutoFix(result.fixedContent, { previewPolicy });
+      const reFixed = await runAutoFix(result.fixedContent, { stage, builtSdkModules });
       devLogAppend("in-progress", {
         type: "partial-file-repair.outcome",
         chatId,

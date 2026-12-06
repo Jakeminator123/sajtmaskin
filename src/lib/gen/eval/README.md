@@ -8,11 +8,13 @@ Kanonisk kod: den här mappen. Kanonisk regel: `.cursor/rules/evals.mdc`.
 
 ## TL;DR
 
+Ett guidat prov kan köra Deep Brief, kodgenerering och fotoval för en namngiven brief. Sätt miljövariabeln `SAJTMASKIN_EVAL_GUIDED_PROMPT` till briefens id och kör exempelvis `npm run eval -- --prompts=editorial-workspace --dump-files=all`. Provet använder modell- och bildtjänsterna. Loggen visar designbeslutet, vilka recept som erbjöds och hämtades samt utfallet för bildplatserna.
+
 | Vill du … | Kör | Tid | Pengar |
 |---|---|---|---|
 | Köra de avgiftsfria lanerna | `npm run eval` | ~10–20 sek | Noll. Kräver inte `OPENAI_API_KEY` eller `POSTGRES_URL`. |
 | Samma + 3 codegen-prompts (smoke) | `npm run eval -- --codegen` | ~3–8 min | OPENAI-quota för 3 prompts + DB |
-| Samma + alla 18 codegen-prompts | `npm run eval -- --full` | ~15+ min | OPENAI-quota för 18 prompts + DB |
+| Samma + hela codegensviten | `npm run eval -- --full` | ~15+ min | OPENAI-quota per prompt + DB |
 | En namngiven prompt + dump failande filer | `npm run eval -- --prompts=arcade-with-klarna --dump-files` | ~1–4 min | OPENAI-quota för den prompten + DB |
 | Maskinläsbar utskrift (Backoffice) | lägg till `--json` | samma | samma som läget ovan |
 | Jämföra avancerad audit, current vs low verbosity | `npm run eval -- --audit-latency=https://example.se --dump-files=all` | två avancerade audits per URL | Betalda Responses-anrop, ingen DB |
@@ -25,12 +27,14 @@ Varje körning returnerar **separata** delresultat. Slå inte ihop tre procentta
 
 | Lane | Default | Vad den mäter | Kräver |
 |---|---|---|---|
-| `followup` | alltid | Follow-up-context och promptstorlek via `prepareGenerationContext`, utan LLM-codegen | inget |
+| `followup` | alltid | Follow-up-context och promptstorlek via `prepareGenerationContext`, inklusive sex kundorder på revisionskontrollerade basfiler från Tenn, Linje och Lyktrutan. [Beställningar och föreprov](./fixtures/byggkvalitet/README.md) | inget |
 | `scaffold` | alltid | Att `matchScaffoldAuto()` väljer rätt scaffold. Skriver `data/scaffold-eval/reports/scaffold-selection-latest.json` (samma path canvas + Backoffice "Eval exact-hit" redan läser) | inget. Semantisk ranking används bara om nyckel + embeddings redan finns; saknas de degraderar semantiken till keyword, vilket inte failar lanen |
-| `codegen` | av | Hela orkestreringen + LLM-codegen + 12 checks för 3 eller 18 prompts | `OPENAI_API_KEY` + `POSTGRES_URL` |
+| `codegen` | av | Hela orkestreringen + LLM-codegen + 12 checks för den valda provmängden | `OPENAI_API_KEY` + `POSTGRES_URL` |
 | `auditLatency` | av | Samma avancerade audit-runtime med current respektive `text.verbosity=low` | uttryckliga URLer + `OPENAI_API_KEY`, Responses API aktivt |
 
 Topputfall: `PASS` / `FAIL` / `PROVIDER_ERROR` / `INFRA_ERROR`. Exit 0 / 1 / 2 följer `resolveEvalRunOutcome` + `evalExitCode` i `outcome.ts` för codegen, och `resolveCanonicalOutcome` i `canonical.ts` för hela körningen. Ett provider-/infra-fel i codegen vinner över en kvalitetsmiss.
+
+Ett godtagbart förstaval är den förväntade mallen eller ett uttryckligen godkänt alternativ för beställningen. En exakt träff kräver den förväntade mallen. Den avgiftsfria körningen mäter mallval och kontext för följdändringar. Visuell kvalitet kräver granskning av ett faktiskt bygge.
 
 Scaffold-lanens utfall härleds ur `keywordTop1Accuracy` mot
 `SCAFFOLD_LANE_MIN_KEYWORD_TOP1_PERCENT` i `canonical.ts` (ägbar policy,
@@ -87,7 +91,7 @@ Miljövariabeln för codegen-dump aktiverar inte audit-dumpen.
 
 ## Codegen-lanen
 
-18 fasta prompts i `prompts.ts`: `coffee-shop`, `dashboard`, `portfolio`, `blog`, `pricing`, `auth`, `ecommerce`, `restaurant`, `agency`, `settings`, `booking-service`, `multi-page-brochure`, `saas-dashboard`, `content-heavy-blog`, `consultant-landing`, `realtor-multipage`, `dog-daycare`, `arcade-with-klarna`. `--codegen` kör smoke-delmängden `coffee-shop`, `restaurant`, `portfolio`. `--full` kör alla 18.
+Fasta prompts i `prompts.ts`: `coffee-shop`, `dashboard`, `editorial-workspace`, `portfolio`, `blog`, `pricing`, `auth`, `ecommerce`, `restaurant`, `agency`, `settings`, `booking-service`, `multi-page-brochure`, `saas-dashboard`, `content-heavy-blog`, `consultant-landing`, `realtor-multipage`, `dog-daycare`, `arcade-with-klarna`. `--codegen` kör smoke-delmängden `coffee-shop`, `restaurant`, `portfolio`. `--full` kör hela listan.
 
 En failad gratislane **stoppar** den betalda codegen-lanen. Follow-up och scaffold är maskineriet codegen bygger på — är de trasiga mäter en körning för 20–25 USD skräp. Topputfallet är då `FAIL` (exit 1); codegen blir `SKIPPED` med `skipReason: "blocked_by_failed_free_lane"`, inte ett tyst vanligt skip. `--force` kör den betalda lanen ändå och sätter `forced: true` i JSON/utskrift.
 

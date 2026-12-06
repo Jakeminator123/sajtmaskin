@@ -36,7 +36,12 @@ vi.mock("@/lib/utils/debug", () => ({
   warnLog: vi.fn(),
 }));
 
+import { DEFAULT_INIT_BUILD_CHOICES, resetInitBuildChoices, setCurrentInitBuildChoices } from "@/lib/builder/init-build-choices";
 import { useSendMessage } from "./useSendMessage";
+import { ConfirmedBuildFailure, isBuildRequestPending } from "./build-request";
+import { getLatestPendingReply } from "@/components/builder/chat/tooling/pending-replies";
+import { toAIElementsFormat } from "@/lib/builder/message-adapter";
+import { resolveComposerDecision } from "@/lib/builder/composer-route";
 
 let capturedBody: Record<string, unknown> | null = null;
 const fetchMock = vi.fn();
@@ -104,6 +109,41 @@ function createHarness(
 }
 
 describe("send cancellation ownership", () => {
+  it.each([0, 1])("settles only the replaced message when sends are %d ms apart", async (delay) => {
+    let timestamp = 1_800_000_000_000;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => timestamp);
+    try {
+      let finishFirst!: (response: Response) => void;
+      let finishSecond!: (response: Response) => void;
+      fetchMock
+        .mockReturnValueOnce(new Promise<Response>((resolve) => { finishFirst = resolve; }))
+        .mockReturnValueOnce(new Promise<Response>((resolve) => { finishSecond = resolve; }));
+      const { result, messagesBox, clearStreamSafetyTimer } = createHarness();
+      let first!: Promise<SendMessageOutcome>;
+      let second!: Promise<SendMessageOutcome>;
+      await act(async () => { first = result.current.sendMessage("First edit"); });
+      timestamp += delay;
+      await act(async () => { second = result.current.sendMessage("Second edit"); });
+
+      await act(async () => {
+        finishFirst(sseResponse());
+        expect(await first).toEqual({ status: "aborted", by: "client" });
+      });
+      expect(messagesBox.current.filter((message) => message.role === "assistant")
+        .map((message) => message.isStreaming)).toEqual([false, true]);
+      expect(clearStreamSafetyTimer).not.toHaveBeenCalled();
+
+      await act(async () => {
+        finishSecond(sseResponse());
+        expect(await second).toEqual({ status: "started", via: "stream" });
+      });
+      expect(messagesBox.current.some((message) => message.isStreaming)).toBe(false);
+      expect(clearStreamSafetyTimer).toHaveBeenCalledTimes(1);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it.each(["fetch", "json"])("ignores a late %s response without clearing a newer stream's timer", async (boundary) => {
     let releaseFetch!: (response: Response) => void;
     let releaseJson!: (data: Record<string, unknown>) => void;
@@ -163,6 +203,40 @@ afterEach(() => {
 });
 
 describe("useSendMessage 5-2 stale-base gate (client half)", () => {
+  it.each([undefined, "version_1"])("only sends the selected hero on first codegen with base %s", async (activeVersionId) => {
+    const hero = { kind: "video", placement: "after-title", url: "https://assets.test/herofilm.mp4" } as const;
+    setCurrentInitBuildChoices({ ...DEFAULT_INIT_BUILD_CHOICES, hero });
+    try {
+      fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+        capturedBody = JSON.parse(String(init?.body));
+        return new Response(null, { status: 200 });
+      });
+      const { result } = createHarness({ activeVersionId });
+      await send(result, "Bygg förslaget");
+      if (activeVersionId) expect(capturedBody?.meta).not.toHaveProperty("heroChoice");
+      else expect(capturedBody).toMatchObject({ meta: { heroChoice: hero } });
+    } finally {
+      resetInitBuildChoices();
+    }
+  });
+
+  it.each([false, true])("sends a model selection only once chat preferences are ready (%s)", async (modelTierReady) => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body));
+      return new Response(null, { status: 200 });
+    });
+    handleSseStream.mockResolvedValue(undefined);
+    const { result } = createHarness({ selectedModelTier: "ultra", isModelTierReady: () => modelTierReady });
+    await send(result, "Uppdatera rubriken");
+
+    if (modelTierReady) {
+      expect(capturedBody).toMatchObject({ modelId: "ultra", meta: { modelTier: "ultra" } });
+    } else {
+      expect(capturedBody).not.toHaveProperty("modelId");
+      expect(capturedBody?.meta).not.toHaveProperty("modelTier");
+    }
+  });
+
   it.each([[true, false], [false, true], [true, true], [undefined, false]] as const)(
     "sends Blob materialization %s independently of image generations %s", async (materializeImages, imageGenerations) => {
       fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
@@ -296,6 +370,46 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
     const meta = (capturedBody?.meta ?? {}) as Record<string, unknown>;
     expect(meta.engineBaseVersionId).toBe("ver_current");
     expect(meta.engineLatestKnownVersionId).toBe("ver_current");
+    expect(meta.heroCorrectionFilesRevision).toBeUndefined();
+  });
+
+  it("pins a version and its confirmed hero revision without auto-rebasing a stale correction", async () => {
+    const revision = "a".repeat(32);
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body));
+      return Response.json({ error: "Herovalet har ändrats.", code: "hero_correction_unavailable" }, { status: 409 });
+    });
+    const { result } = createHarness({ activeVersionId: "ver_current" });
+    const outcome = await send(result, "Tillämpa mitt heroval på startsidan.", {
+      engineBaseVersionIdOverride: "ver_current", heroCorrectionFilesRevision: revision,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(capturedBody?.meta).toMatchObject({ engineBaseVersionId: "ver_current", heroCorrectionFilesRevision: revision });
+    expect(outcome).toEqual({ status: "rejected", reason: "hero_correction_unavailable", turnRecorded: false });
+  });
+
+  it("sends the original customer and repair attempt IDs with the protected repair revision", async () => {
+    const revision = "a".repeat(32);
+    const execution = {
+      agentCustomerTurnId: "turn-tenn", agentActionId: "repair-tenn", baseActionId: "build-tenn",
+      attemptId: "repair-tenn", trigger: "automatic",
+    } as const;
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(null, { status: 200 });
+    });
+    handleSseStream.mockResolvedValue(undefined);
+    const { result } = createHarness({ activeVersionId: "ver_current" });
+    await send(result, "Reparera verifierat byggfel", {
+      engineBaseVersionIdOverride: "ver_current", postBuildRepairFilesRevision: revision,
+      postBuildRepairExecution: execution,
+      promptSourceMeta: { sourceKind: "autofix", isTechnical: true, preservePayload: true },
+    });
+
+    expect(capturedBody?.meta).toMatchObject({
+      engineBaseVersionId: "ver_current", postBuildRepairFilesRevision: revision,
+      postBuildRepairExecution: execution, promptSourceKind: "autofix",
+    });
   });
 
   // S3 client half: an explicit base override (F3 "Bygg integrationer" /
@@ -350,9 +464,10 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
 
     const { result } = createHarness();
 
-    await send(result, "Uppdatera CTA-knappen");
+    await send(result, "Varför visar bilden fortfarande den gamla titeln?");
 
     expect(capturedBody).not.toBeNull();
+    expect(capturedBody?.meta).toMatchObject({ engineOperation: "build" });
     expect("promptSource" in (capturedBody ?? {})).toBe(false);
   });
 
@@ -361,7 +476,7 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
   // `sendMessage(..., { lifecycleStageOverride: "integrations", ... })`, and
   // the request body must actually carry `meta.lifecycleStage: "integrations"`
   // + `meta.parentVersionId` for the server (`parseChatRequestMeta.ts` →
-  // `orchestrate.ts` → `buildSpec.previewPolicy: "fidelity3"`) to route the
+  // `orchestrate.ts` → `buildSpec.stage: "integrations"`) to route the
   // stream into the F3 lane instead of silently defaulting to F2.
   it("forwards lifecycleStageOverride + parentVersionIdOverride as meta.lifecycleStage/parentVersionId (F3 'Bygg integrationer' kick)", async () => {
     fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
@@ -383,6 +498,7 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
 
     const meta = (capturedBody?.meta ?? {}) as Record<string, unknown>;
     expect(meta.lifecycleStage).toBe("integrations");
+    expect(meta.engineOperation).toBe("build");
     expect(meta.parentVersionId).toBe("ver_f2_parent");
     expect(meta.engineBaseVersionId).toBe("ver_f2_parent");
   });
@@ -416,6 +532,30 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
     expect(meta.promptSourceKind).toBeUndefined();
     expect(meta.promptSourceTechnical).toBeUndefined();
     expect(meta.promptSourcePreservePayload).toBeUndefined();
+  });
+
+  it("sends the original order alongside the agent proposal and emits only the version finalized by this turn", async () => {
+    const buildOrder = { originalCustomerPrompt: "Behåll mejlen. Gör om loggan.", agentCustomerTurnId: "kund", agentActionId: "order" };
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body));
+      return sseResponse();
+    });
+    const saved = vi.fn();
+    window.addEventListener("sajtmaskin:builder-version-saved", saved);
+    try {
+      const { result } = createHarness({ activeVersionId: "base" });
+      handleSseStream.mockResolvedValue({ versionIdFromStream: "base" });
+      const carried = await send(result, "Ändra typografin.", { buildOrder });
+      expect(capturedBody).toMatchObject({ message: "Ändra typografin.", meta: { buildOrder } });
+      expect(carried).not.toHaveProperty("versionId");
+      expect(saved).not.toHaveBeenCalled();
+      handleSseStream.mockResolvedValue({ versionIdFromStream: "new", savedVersionId: "new" });
+      const confirmed = await send(result, "Ändra typografin.", { buildOrder });
+      expect(confirmed).toMatchObject({ status: "started", versionId: "new" });
+      expect(saved.mock.calls[0]?.[0].detail).toEqual({ chatId: "chat_1", baseVersionId: "base", versionId: "new", actionId: "order", turnId: "kund" });
+    } finally {
+      window.removeEventListener("sajtmaskin:builder-version-saved", saved);
+    }
   });
 
   it("still forwards promptMeta.promptSourceKind for an autofix send", async () => {
@@ -675,6 +815,128 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
  * Every exit path of `sendMessage` is pinned here.
  */
 describe("useSendMessage outcome contract", () => {
+  it.each(["fetch", "stream", "unknown-done", "server-abort"] as const)(
+    "keeps the builder question routable after an uncertain %s and replays its receipt",
+    async (boundary) => {
+      const question: ChatMessage = { id: "builder-question", role: "assistant", content: "Vill du fortsätta?",
+        uiParts: [{ type: "tool:awaiting-input", state: "input-available", output: { question: "Vill du fortsätta?" } }],
+      };
+      const reply = "Ja";
+      const { result, messagesBox } = createHarness({ appProjectId: crypto.randomUUID() });
+      messagesBox.current = [question];
+      if (boundary === "fetch") fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      else {
+        const realStream = await vi.importActual<typeof import("./stream-handlers")>("./stream-handlers");
+        handleSseStream.mockImplementationOnce(realStream.handleSseStream);
+        const body = boundary === "unknown-done"
+          ? 'event: error\ndata: {"message":"Provider failed"}\n\nevent: done\ndata: {"buildRequestOutcome":"unknown"}\n\n'
+          : new ReadableStream({ pull(controller) {
+            controller.error(boundary === "server-abort" ? new DOMException("stream aborted", "AbortError") : new TypeError("network error"));
+          } });
+        fetchMock.mockResolvedValueOnce(new Response(body, { headers: { "content-type": "text/event-stream" } }));
+      }
+      expect((await send(result, reply)).status).not.toBe("started");
+      const original = fetchMock.mock.calls[0][1] as RequestInit;
+      const pending = getLatestPendingReply(messagesBox.current.map(toAIElementsFormat));
+      expect(pending?.messageId).toBe(question.id);
+      expect(messagesBox.current.find((message) => message.role === "user")).toMatchObject({
+        content: reply, pendingBuildRequestId: (original.headers as Record<string, string>)["x-build-request-id"],
+      });
+      const routing = { mode: "auto" as const, text: reply, hasChat: true, hasAttachments: false,
+        agentAvailable: true, builderAwaitingReply: Boolean(pending) };
+      expect(resolveComposerDecision(routing)).toEqual({ route: "build", answersBuilder: true });
+      expect(resolveComposerDecision({ ...routing, text: "Vad tycker du om färgerna?" })).toEqual({ route: "agent" });
+      // Changing chat supplies that chat's messages, never the old pending question.
+      expect(resolveComposerDecision({ ...routing, builderAwaitingReply: Boolean(getLatestPendingReply([])) })).toEqual({ route: "agent" });
+
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", reusedBuildRequest: true }));
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { state: "completed" }));
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", messages: [question,
+        { id: "saved-user", role: "user", content: reply }, { id: "saved-answer", role: "assistant", content: "Klar" },
+      ] }));
+      expect(await send(result, reply)).toMatchObject({ status: "started" });
+      const recovered = fetchMock.mock.calls[1][1] as RequestInit;
+      expect(recovered.headers).toEqual(original.headers);
+      expect(recovered.body).toEqual(original.body);
+      expect(messagesBox.current.map((message) => message.id)).toEqual([question.id, "saved-user", "saved-answer"]);
+      expect(messagesBox.current.some((message) => message.pendingBuildRequestId)).toBe(false);
+      expect(getLatestPendingReply(messagesBox.current.map(toAIElementsFormat))).toBeNull();
+    },
+  );
+
+  it("a confirmed failed attempt still consumes the question instead of reviving an old one", async () => {
+    const { result, messagesBox } = createHarness({ appProjectId: crypto.randomUUID() });
+    messagesBox.current = [{ id: "question", role: "assistant", content: "Vill du bygga?",
+      uiParts: [{ type: "tool:awaiting-input", output: { question: "Vill du bygga?" } }],
+    }];
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockRejectedValueOnce(new ConfirmedBuildFailure("Generation failed"));
+    expect(await send(result, "Ja")).toMatchObject({ status: "failed" });
+    expect(messagesBox.current.find((message) => message.role === "user")?.pendingBuildRequestId).toBeUndefined();
+    expect(getLatestPendingReply(messagesBox.current.map(toAIElementsFormat))).toBeNull();
+  });
+
+  it.each(["failed", "unknown"] as const)("uses the real SSE reader and preserves only an uncertain full-follow-up attempt (%s)", async (outcome) => {
+    const realStream = await vi.importActual<typeof import("./stream-handlers")>("./stream-handlers");
+    handleSseStream.mockImplementationOnce(realStream.handleSseStream);
+    fetchMock.mockResolvedValueOnce(new Response(`event: error\ndata: {"message":"Provider failed"}\n\nevent: done\ndata: {"buildRequestOutcome":"${outcome}"}\n\n`, { headers: { "content-type": "text/event-stream" } }));
+    const { result } = createHarness({ appProjectId: crypto.randomUUID() });
+    expect(await send(result, "Bygg sidan")).toMatchObject({ status: "failed" });
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockResolvedValueOnce({});
+    await send(result, "Bygg sidan");
+    const next = fetchMock.mock.calls[1][1] as RequestInit;
+    if (outcome === "failed") expect(next.headers).not.toEqual(first.headers);
+    else { expect(next.headers).toEqual(first.headers); expect(next.body).toEqual(first.body); }
+  });
+  it("does not report a replayed terminal pre-stream failure as started, and allows the next deliberate order", async () => {
+    const { result } = createHarness({ appProjectId: crypto.randomUUID() });
+    fetchMock.mockResolvedValueOnce(jsonResponse(409, { reason: "build_request_failed", message: "Försöket misslyckades" }));
+    expect(await send(result, "Bygg sidan")).toMatchObject({ status: "failed" });
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockResolvedValueOnce({});
+    expect(await send(result, "Bygg sidan")).toMatchObject({ status: "started" });
+    expect((fetchMock.mock.calls[1][1] as RequestInit).headers).not.toEqual(first.headers);
+  });
+  it("gives a deliberate identical full follow-up a new UUID after confirmed error→done", async () => {
+    const { result } = createHarness({ appProjectId: crypto.randomUUID() });
+    fetchMock.mockResolvedValue(sseResponse());
+    handleSseStream.mockRejectedValueOnce(new ConfirmedBuildFailure("Generation failed"));
+    await send(result, "Bygg sidan");
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    handleSseStream.mockResolvedValueOnce({});
+    await send(result, "Bygg sidan");
+    expect((fetchMock.mock.calls[1][1] as RequestInit).headers).not.toEqual(first.headers);
+  });
+  it("reuses the order and original payload after a full-build stream drops, then reloads saved messages", async () => {
+    const scope = `project_${crypto.randomUUID()}`;
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockRejectedValueOnce(new TypeError("network error"));
+    const { result, messagesBox } = createHarness({ appProjectId: scope });
+    await send(result, "Bygg en ny sida");
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", reusedBuildRequest: true }));
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { state: "completed" }));
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", messages: [{ id: "saved-user", role: "user", content: "Bygg en ny sida" }, { id: "saved-answer", role: "assistant", content: "Klar" }] }));
+    expect(await send(result, "Bygg en ny sida")).toMatchObject({ status: "started" });
+    const retry = fetchMock.mock.calls[1][1] as RequestInit;
+    expect(retry.headers).toEqual(first.headers);
+    expect(retry.body).toEqual(first.body);
+    expect(messagesBox.current.map(message => message.id)).toEqual(["saved-user", "saved-answer"]);
+    expect(handleSseStream).toHaveBeenCalledTimes(1);
+  });
+  it("keeps the identity when a concurrent retry hits the generation lock before claim", async () => {
+    const { result } = createHarness({ appProjectId: crypto.randomUUID() });
+    fetchMock.mockResolvedValueOnce(jsonResponse(409, { reason: "generation_in_progress" }));
+    await send(result, "Bygg samma order");
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockResolvedValueOnce({});
+    await send(result, "Bygg samma order");
+    expect((fetchMock.mock.calls[1][1] as RequestInit).headers).toEqual(first.headers);
+  });
   it("reports started/stream when the SSE turn runs", async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
     handleSseStream.mockResolvedValue(undefined);
@@ -684,6 +946,49 @@ describe("useSendMessage outcome contract", () => {
       status: "started",
       via: "stream",
     });
+  });
+
+  // Kompositören höll utkastet tills hela bygget var klart: rutan visade den
+  // skickade texten och var låst i minuter. Beskedet kommer nu när servern
+  // tagit emot turen, före strömmen.
+  it("tells the caller the turn was accepted before the build stream is read", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
+    const order: string[] = [];
+    handleSseStream.mockImplementation(async () => { order.push("stream"); });
+    const onTurnAccepted = vi.fn(() => { order.push("accepted"); });
+    const { result } = createHarness();
+
+    await send(result, "Uppdatera hero copy", { onTurnAccepted });
+    expect(onTurnAccepted).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(["accepted", "stream"]);
+  });
+
+  // Agentens byggprompt renderades som kundens egen bubbla: den optimistiska
+  // raden saknade märkningen som servern sparar på samma rad.
+  it("marks the optimistic row of an agent build order as the agent's", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
+    handleSseStream.mockResolvedValue(undefined);
+    const { result, messagesBox } = createHarness();
+    const buildOrder = { originalCustomerPrompt: "Kan du lägga till en karta?", agentCustomerTurnId: "u1", agentActionId: "a1" };
+
+    await send(result, "Lägg till en inbäddad karta.", { buildOrder });
+    const userRow = messagesBox.current.find((message) => message.role === "user");
+    expect(userRow?.uiParts).toEqual([{ type: "sajtagent-build-order", ...buildOrder }]);
+
+    await send(result, "Byt rubriken till Välkommen");
+    expect(messagesBox.current.filter((message) => message.role === "user").at(-1)?.uiParts).toBeUndefined();
+  });
+
+  it("does not report acceptance for a refusal the server never wrote down", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(409, { error: "stale_base_version", reason: "stale_base_version", latestVersionId: "ver_new" }),
+    );
+    const onTurnAccepted = vi.fn();
+    const { result } = createHarness({ activeVersionId: "ver_old", latestKnownVersionId: "ver_old" });
+
+    const outcome = await send(result, "Uppdatera hero copy", { onTurnAccepted });
+    expect(outcome).toMatchObject({ status: "rejected", turnRecorded: false });
+    expect(onTurnAccepted).not.toHaveBeenCalled();
   });
 
   it("reports started/new_chat when no chat existed yet", async () => {
@@ -1151,4 +1456,71 @@ describe("useSendMessage outcome contract", () => {
     expect(outcome.status).toBe("failed");
     expect(outcome).toMatchObject({ message: expect.stringContaining("boom") });
   });
+});
+
+
+describe("following a still-running accepted full build", () => {
+  it.each([undefined, "saved-by-this-order"])("selects the replayed order's version over an old selection and another run (%s)", async versionId => {
+    const completed = vi.fn();
+    const { result } = createHarness({ appProjectId: crypto.randomUUID(), activeVersionId: "selected-old", latestKnownVersionId: "other-run-latest", onGenerationComplete: completed });
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", reusedBuildRequest: true }))
+      .mockResolvedValueOnce(jsonResponse(200, { state: "completed", ...(versionId && { versionId }) }))
+      .mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", messages: [{ id: "other-run", role: "assistant", content: "Other run", versionId: "other-run-latest" }] }));
+    expect(await send(result, "Bygg sidan")).toEqual({ status: "started", via: "stream", ...(versionId && { versionId }) });
+    expect(completed).toHaveBeenCalledExactlyOnceWith({ chatId: "chat_1", ...(versionId && { versionId }) });
+  });
+  it.each(["question", "version"])("keeps its receipt until the later %s is read without a reload", async (ending) => {
+    vi.useFakeTimers();
+    const project = crypto.randomUUID();
+    const { result, messagesBox } = createHarness({ appProjectId: project });
+    let generatorStarts = 0;
+    let postCount = 0;
+    let completed = false;
+    const question: ChatMessage = { id: "later-question", role: "assistant", content: "Vilken e-post ska formuläret använda?",
+      uiParts: [{ type: "tool:awaiting-input", output: { question: "Vilken e-post ska formuläret använda?" } }] };
+    const terminal = ending === "question" ? question : { id: "later-version", role: "assistant" as const, content: "Sidan är klar" };
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        postCount++;
+        if (postCount === 1) { generatorStarts++; return sseResponse(); }
+        return jsonResponse(200, { id: "chat_1", reusedBuildRequest: true });
+      }
+      if (url.endsWith("/build-request")) return jsonResponse(200, { state: completed ? "completed" : "pending" });
+      if (!completed) throw new Error("A snapshot before terminal status must not end the order");
+      return jsonResponse(200, { id: "chat_1", messages: [terminal] });
+    });
+    handleSseStream.mockRejectedValueOnce(new TypeError("network error"));
+    try {
+      await send(result, "Bygg integrationen");
+      const first = fetchMock.mock.calls[0][1] as RequestInit;
+      const id = (first.headers as Record<string, string>)["x-build-request-id"];
+      let retry!: Promise<SendMessageOutcome>;
+      await act(async () => { retry = result.current.sendMessage("Bygg integrationen"); });
+      expect(isBuildRequestPending(`${project}:chat_1`, id)).toBe(true);
+      expect(messagesBox.current.some(m => m.id === terminal.id)).toBe(false);
+      completed = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); await retry; });
+      expect(messagesBox.current).toEqual([terminal]);
+      expect(isBuildRequestPending(`${project}:chat_1`, id)).toBe(false);
+      expect(generatorStarts).toBe(1);
+      expect(postCount).toBe(2); // Original + the user-requested replay; polling is GET only.
+      expect(handleSseStream).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+
+it.each([401, 403, 404, 503, "unknown"])("keeps the receipt after a rejected or uncertain observation (%s)", async status => {
+  const project = crypto.randomUUID();
+  const { result } = createHarness({ appProjectId: project });
+  fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", reusedBuildRequest: true }))
+    .mockResolvedValueOnce(jsonResponse(typeof status === "number" ? status : 200, { state: "unknown" }));
+  expect(await send(result, "Bygg samma order")).toMatchObject({ status: "failed" });
+  const first = fetchMock.mock.calls[0][1] as RequestInit;
+  const id = (first.headers as Record<string, string>)["x-build-request-id"];
+  expect(isBuildRequestPending(`${project}:chat_1`, id)).toBe(true);
+  fetchMock.mockResolvedValueOnce(sseResponse());
+  handleSseStream.mockResolvedValueOnce({});
+  await send(result, "Bygg samma order");
+  expect((fetchMock.mock.calls[2][1] as RequestInit).headers).toEqual(first.headers);
 });

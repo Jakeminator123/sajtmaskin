@@ -676,11 +676,9 @@ describe("renderDossierBlocks — compact dossier instructions", () => {
     expect(text).toContain("…");
   });
 
-  // Våg 2: the manifest `mock` field is threaded into the compact dossier
-  // instructions as a one-line demo-mode hint (hard dossiers only).
-  function hardMockSelection(
-    mock: "canned" | "seed" | "success" | "visual" | "none" | undefined,
-  ): DossierSelectionResult {
+  // The manifest's Swedish `demoDescription` is threaded into the compact
+  // dossier instructions as a one-line key-less hint (hard dossiers only).
+  function hardMockSelection(demoDescription: string | undefined): DossierSelectionResult {
     return {
       poolSize: 1,
       byCapability: { "ai-chat": ["openai-chat"] },
@@ -709,9 +707,9 @@ describe("renderDossierBlocks — compact dossier instructions", () => {
             files: [],
             exposes: [],
             lastVerified: "2026-04-20",
-            mock,
+            ...(demoDescription ? { demoDescription } : {}),
             // Presence of instructions triggers the compact-instructions block
-            // where the mock-mode hint line is rendered.
+            // where the key-less hint line is rendered.
             instructions: "When to use: a chat assistant. How to integrate: mount <ChatPanel/>.",
           },
         },
@@ -719,49 +717,33 @@ describe("renderDossierBlocks — compact dossier instructions", () => {
     };
   }
 
-  it("emits the mock-mode hint line for a hard dossier (mock: canned)", () => {
-    const text = renderDossierBlocks(hardMockSelection("canned"), { generationMode: "init" }).join(
+  const CANNED = "Chatten strömmar ett förberett demosvar tills OpenAI-nyckeln är sparad.";
+
+  it("emits the key-less hint line with the manifest demoDescription for a hard dossier", () => {
+    const text = renderDossierBlocks(hardMockSelection(CANNED), { generationMode: "init" }).join(
       "\n",
     );
-    expect(text).toContain("mock: canned");
-    expect(text).toContain("without a real key");
+    expect(text).toContain("Without keys the dossier's own code already does this");
+    expect(text).toContain(CANNED);
   });
 
-  it("emits the mock: success hint for a success-mode hard dossier", () => {
-    const text = renderDossierBlocks(hardMockSelection("success"), { generationMode: "init" }).join(
-      "\n",
-    );
-    expect(text).toContain("mock: success");
-  });
-
-  it("emits the mock: visual hint (full interactive surface, honest demo action)", () => {
-    // Taxonomy 2026-07-22: stripe-checkout/clerk-auth/supabase-auth/
-    // paddle-billing/ably-realtime render the full surface; the action opens
-    // an honest demo notice instead of performing the real operation.
-    const text = renderDossierBlocks(hardMockSelection("visual"), { generationMode: "init" }).join(
-      "\n",
-    );
-    expect(text).toContain("mock: visual — render the full interactive surface");
-    expect(text).toContain("Never fabricate sessions, charges or live transport");
-  });
-
-  it("falls back to mock: none when the manifest omits mock", () => {
+  it("emits no key-less line when the manifest has no demoDescription", () => {
     const text = renderDossierBlocks(hardMockSelection(undefined), { generationMode: "init" }).join(
       "\n",
     );
-    expect(text).toContain("mock: none");
+    expect(text).not.toContain("Without keys");
   });
 
-  it("does NOT emit a mock line for soft dossiers", () => {
+  it("does NOT emit a key-less line for soft dossiers", () => {
     const text = renderDossierBlocks(threeFiberSelection, { generationMode: "init" }).join("\n");
-    expect(text).not.toContain("mock: ");
+    expect(text).not.toContain("Without keys");
   });
 
   // Task 5(a): the AI-SDK v4-drift guardrail is scoped to rounds that select an
   // AI dossier (`ai-chat` / openai-chat), so freeform codegen
   // stops emitting stale v4 APIs — without bloating non-AI prompts.
   it("emits the AI SDK 6 guardrail when an AI dossier is selected", () => {
-    const text = renderDossierBlocks(hardMockSelection("canned"), {
+    const text = renderDossierBlocks(hardMockSelection(CANNED), {
       generationMode: "init",
     }).join("\n");
     expect(text).toContain("AI SDK version contract");

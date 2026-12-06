@@ -8,11 +8,16 @@
  */
 
 import type { BuildIntent } from "@/lib/builder/build-intent";
+import { SHADCN_STYLES, type DesignLook } from "@/lib/builder/design-looks";
 import type { ThemeColors, ThemePalette } from "@/lib/builder/theme-presets";
-import { isDomainProfile } from "@/lib/builder/domain-inference";
+import { hasNegatedPaymentIntent, isTermFullyNegated } from "@/lib/builder/prompt-negation";
+import { detectLiteralCustomerExclusions } from "../../orchestrate/customer-intent";
 import { resolveGuidanceBlocks, type ColorPalette } from "../../guidance-resolvers";
+import { proposesBooking } from "../../build-spec/design-exclusions";
 import type { Brief, DesignReferenceAsset, MediaCatalogItem } from "../types";
 import type { ShadcnUiRecipe } from "../../data/shadcn-ui-recipes";
+import { UI_RECIPE_EXCERPT_LIMITS } from "../../data/shadcn-ui-recipe-limits";
+import { resolveGoogleFontImportName } from "../../data/google-font-registry";
 
 function str(v: unknown): string {
   return typeof v === "string" ? v.trim() : "";
@@ -107,8 +112,10 @@ export function renderBriefBlocks(brief: Brief | null | undefined): string[] {
 export function renderBriefLockedDesignValuesBlock(params: {
   brief: Brief | null | undefined;
   themeOverride: ThemeColors | null | undefined;
+  paletteSuggested?: boolean;
+  typographySuggested?: boolean;
 }): string[] {
-  const { brief, themeOverride } = params;
+  const { brief, themeOverride, paletteSuggested = false, typographySuggested = false } = params;
   if (!brief) return [];
 
   const styleKeywords = strList(brief.visualDirection?.styleKeywords).slice(0, 10);
@@ -143,7 +150,7 @@ export function renderBriefLockedDesignValuesBlock(params: {
   const parts: string[] = [
     "## Brief-Locked Design Values",
     "",
-    "These values are the highest design source for this generation after user-locked theme tokens. Use scaffold variant cues only as fallback or structural inspiration when they do not conflict.",
+    "Follow explicit customer choices and user-locked theme tokens. Treat values labelled as suggestions as optional guidance alongside the scaffold variant.",
   ];
 
   if (hasThemeOverride) {
@@ -161,10 +168,10 @@ export function renderBriefLockedDesignValuesBlock(params: {
       palette.background ? `background ${palette.background}` : null,
       palette.text ? `text ${palette.text}` : null,
     ].filter(Boolean);
-    if (paletteParts.length > 0) parts.push(`- **Palette:** ${paletteParts.join(", ")}`);
+    if (paletteParts.length > 0) parts.push(`- **Palette${paletteSuggested ? " suggestion" : ""}:** ${paletteParts.join(", ")}`);
   }
   if (typography?.headings || typography?.body) {
-    parts.push(`- **Typography:** headings ${typography.headings || "system"}, body ${typography.body || "system"}`);
+    parts.push(`- **Typography${typographySuggested ? " suggestion" : ""}:** headings ${typography.headings || "system"}, body ${typography.body || "system"}`);
   }
   if (domainProfile) parts.push(`- **Domain profile:** ${domainProfile}`);
   // General requirements belong to the required Must Have section (priority
@@ -173,7 +180,7 @@ export function renderBriefLockedDesignValuesBlock(params: {
   if (avoid.length > 0) parts.push(`- **Avoid:** ${avoid.join("; ")}`);
 
   parts.push(
-    "- **Rule:** Do not let scaffold variant theme tokens, font pairings, prompt hints, motifs, or anti-patterns weaken these values.",
+    "- **Rule:** Keep the customer's explicit theme, font choices and accepted composition when applying variant cues.",
     "- **Rule:** If the variant says dark/corporate/minimal but the brief says warm/editorial/lively/premium, follow the brief.",
     "",
   );
@@ -193,6 +200,7 @@ export function renderBriefLockedDesignValuesBlock(params: {
 export function renderLockedColorPaletteBlock(
   palette: ThemePalette | null | undefined,
   clusterLabel: string | null | undefined,
+  options?: { hasLook?: boolean },
 ): string[] {
   if (!palette) return [];
 
@@ -227,10 +235,56 @@ export function renderLockedColorPaletteBlock(
     "",
     "- Keep the `--color-` prefix exactly as written: that is the Tailwind v4 form the scaffold uses, and it is what makes `bg-background`, `text-foreground` and `border-border` resolve.",
     "- Derive any additional shade from these values (e.g. `color-mix(in oklab, var(--color-primary) 12%, transparent)`) instead of introducing an unrelated hue.",
-    "- Keep the variant's radius, typography, spacing rhythm and signature motifs — this block governs color only.",
+    options?.hasLook
+      ? "- This block governs color only. Radius, typography and spacing come from the Locked Look block below; the variant keeps its layout and signature motifs."
+      : "- Keep the variant's radius, typography, spacing rhythm and signature motifs — this block governs color only.",
     "- Do not fall back to a neutral grey surface: `--color-background` and `--color-card` above are the surface.",
     "",
   ];
+}
+
+/**
+ * Byggval look (`look-*`) — the geometry and typography half of the choice whose
+ * colors `renderLockedColorPaletteBlock` locks.
+ *
+ * A look is a shadcn style translated to tokens and directives. It never swaps
+ * the component source: the project keeps its installed `components/ui/*`, so
+ * the block says so explicitly rather than letting the model "apply Sera" by
+ * rewriting primitives.
+ *
+ * `fonts` is `null` when the customer named a typeface in the prompt — their
+ * wording outranks the look's pair, while radius and style still apply.
+ */
+export function renderLockedLookBlock(
+  look: DesignLook | null | undefined,
+  fonts: DesignLook["fonts"] | null,
+): string[] {
+  if (!look) return [];
+  const style = SHADCN_STYLES[look.style];
+  const lines: string[] = [
+    "## Locked Look",
+    "",
+    `The user picked the look "${look.label}" explicitly: shadcn style **${style.label}** on the **${look.baseColor}** base color. It **supersedes the Scaffold Variant's radius and font pairings**. The variant still owns layout, section order and signature motifs; where a motif names a radius or typeface, this block wins.`,
+    "",
+    `- **Radius:** emit \`--radius: ${look.radius}\` in \`app/globals.css\` and derive every corner from it (\`rounded-lg\`, \`rounded-md\`, \`rounded-sm\`), not from hardcoded pixel radii.`,
+  ];
+  if (fonts) {
+    const heading = resolveGoogleFontImportName(fonts.heading) ?? fonts.heading;
+    const body = resolveGoogleFontImportName(fonts.body) ?? fonts.body;
+    lines.push(
+      heading === body
+        ? `- **Typography:** ${fonts.body} for headings and body — \`import { ${body} } from "next/font/google"\` in \`app/layout.tsx\`, exposed as \`--font-sans\`.`
+        : `- **Typography:** headings ${fonts.heading}, body ${fonts.body} — \`import { ${heading}, ${body} } from "next/font/google"\` in \`app/layout.tsx\`, heading on \`--font-display\`, body on \`--font-sans\`. Use the heading face for h1–h3 only.`,
+    );
+  }
+  lines.push(
+    `- **Density:** ${style.density}`,
+    `- **Surfaces:** ${style.surfaces}`,
+    `- **Type scale:** ${style.typeScale}`,
+    "- Express the style through these tokens and utility classes. Keep the installed `components/ui/*` primitives as they are — do not rewrite or re-install them to match the style name.",
+    "",
+  );
+  return lines;
 }
 
 export function renderVisualIdentityBlock(params: {
@@ -296,12 +350,20 @@ export function renderGuidanceBlocks(params: {
   themeOverride: ThemeColors | null | undefined;
   toneKeywords: string[];
   styleKeywords: string[];
+  excludedCapabilities?: readonly string[];
+  storefrontSelected?: boolean;
 }): string[] {
   const { userPrompt, intent, brief, themeOverride, toneKeywords, styleKeywords } = params;
   // ── Guidance blocks (domain, motion, quality bar) ────────────────────────
   // Level 3 (INFERRED): guidance-resolvers provide deterministic heuristics.
   // Level 4 (DEFAULT): directive file text is used when resolvers have no signal.
   if (!userPrompt) return [];
+
+  const excludedCapabilities = new Set([
+    ...params.excludedCapabilities ?? [],
+    ...detectLiteralCustomerExclusions(userPrompt),
+    ...(hasNegatedPaymentIntent(userPrompt) ? ["payments"] : []),
+  ]);
 
   const briefPalette = brief?.visualDirection?.colorPalette;
   const briefPaletteForGuidance: ColorPalette = briefPalette
@@ -329,6 +391,8 @@ export function renderGuidanceBlocks(params: {
       .filter(Boolean)
       .join(" "),
     briefDomainProfile: str(brief?.domainProfile) || undefined,
+    storefrontSelected: params.storefrontSelected,
+    excludedCapabilities: [...excludedCapabilities],
     briefMotionLevel: brief?.motionLevel,
     briefQualityBar: brief?.qualityBar,
     briefSeasonalHints: brief?.seasonalHints?.filter(Boolean),
@@ -337,9 +401,8 @@ export function renderGuidanceBlocks(params: {
   const parts: string[] = [];
 
   if (guidance.domainProfile !== "general") {
-    const domainSource = brief?.domainProfile && isDomainProfile(brief.domainProfile)
-      ? "from brief"
-      : "inferred from prompt keywords";
+    const domainSource = params.storefrontSelected && guidance.domainProfile === "ecommerce" ? "from site choice"
+      : brief?.domainProfile === guidance.domainProfile ? "from brief" : "inferred from prompt keywords";
     parts.push(
       "## Domain Inference",
       "",
@@ -347,19 +410,27 @@ export function renderGuidanceBlocks(params: {
       "",
     );
   }
-  if (guidance.domainStructureHints.length > 0) {
+  const isPositive = (hint: string, terms: RegExp) => terms.test(hint) && !isTermFullyNegated(hint, terms);
+  const keepHint = (hint: string) =>
+    (!excludedCapabilities.has("booking") || !proposesBooking(hint)) &&
+    (!excludedCapabilities.has("contact-form") || !isPositive(hint, /\bcontact forms?\b/i)) &&
+    (!excludedCapabilities.has("ecommerce") || !isPositive(hint, /\b(?:storefront|online store|cart|checkout)\b/i)) &&
+    (!excludedCapabilities.has("payments") || !isPositive(hint, /\b(?:checkout|stripe|payments?|payment.providers?)\b/i));
+  const structure = guidance.domainStructureHints.filter(keepHint);
+  const contracts = guidance.domainContractHints.filter(keepHint);
+  if (structure.length > 0) {
     parts.push(
       "## Structure Hints",
       "",
-      ...guidance.domainStructureHints.map((h) => `- ${h}`),
+      ...structure.map((h) => `- ${h}`),
       "",
     );
   }
-  if (guidance.domainContractHints.length > 0) {
+  if (contracts.length > 0) {
     parts.push(
       "## Contract & Backend Hints",
       "",
-      ...guidance.domainContractHints.map((h) => `- ${h}`),
+      ...contracts.map((h) => `- ${h}`),
       "",
     );
   }
@@ -454,41 +525,62 @@ function summarizeExports(code: string): string[] {
 }
 
 function excerptCode(code: string): string {
+  const { maxImportLines, maxBodyLines, maxLineChars, maxChars } = UI_RECIPE_EXCERPT_LIMITS;
   const lines = code.split("\n");
   const clipLine = (line: string) =>
-    line.length > 80 ? `${line.slice(0, 80)} // ... line truncated` : line;
+    line.length > maxLineChars ? `${line.slice(0, maxLineChars)} // ... line truncated` : line;
   const importLines = lines
     .filter((line) => line.trim().startsWith("import "))
-    .slice(0, 10)
+    .slice(0, maxImportLines)
     .map(clipLine);
   const bodyLines = lines
     .filter((line) => !line.trim().startsWith("import "))
-    .slice(0, 32)
+    .slice(0, maxBodyLines)
     .map(clipLine);
   const excerpt = [...importLines, "", ...bodyLines].join("\n").trim();
-  return excerpt.length > 2_400 ? `${excerpt.slice(0, 2_400)}\n// ... truncated` : excerpt;
+  return excerpt.length > maxChars ? `${excerpt.slice(0, maxChars)}\n// ... truncated` : excerpt;
 }
 
-export function renderUiRecipesBlock(uiRecipes: ShadcnUiRecipe[] | undefined): string[] {
-  if (!uiRecipes || uiRecipes.length === 0) return [];
-  const parts: string[] = [
+/** Heading followed by one fragment group per recipe, in resolver order. */
+export function renderUiRecipeGroups(uiRecipes: ShadcnUiRecipe[]): string[][] {
+  if (uiRecipes.length === 0) return [];
+  const shortlist = uiRecipes.filter(({ selection }) => selection);
+  if (shortlist.length === uiRecipes.length) {
+    const heading = [
+      "## UI Recipes",
+      "",
+      "Optional reference candidates for the selected composition. Compare their section fit, media, text space, density and mobile behavior. Unknown attributes still need judgment.",
+      "Use readUiRecipeSource once, for one or two candidate IDs, if a reference will improve the implementation. Otherwise build the section directly. Adapt any source to the project and use only media allowed and available in the customer order.",
+      "",
+    ];
+    return [heading, ...shortlist.map(({ name, title, description, selection }) => [
+      `### ${name}`,
+      `- Section: ${selection!.section}${selection!.route ? ` (${selection!.route})` : ""}.`,
+      `- ${[title !== name ? title : null, description].filter(Boolean).join(" — ").replace(/\s+/gu, " ").slice(0, 360)}`,
+      ...(selection!.toolkit ? [`- Existing shadcn primitive at @/components/ui/${name}.`] : []),
+      `- Media: ${selection!.media === "slot" ? "caller-supplied content" : selection!.media ?? "unknown"}${selection!.kind ? ` (${selection!.kind})` : ""}; text space: ${selection!.textSpace ?? "unknown"}; density: ${selection!.density ?? "unknown"}; mobile: ${selection!.mobile ?? "unknown"}; preview: ${selection!.previewUrl ?? "unverified"}.`,
+      ...(selection!.avoidImages ? ["- Use an image-free section for this request."] : []),
+      "",
+    ])];
+  }
+  const heading = [
     "## UI Recipes",
     "",
     "Curated shadcn registry patterns for this request. Use them with `## Your Toolkit`: adapt the UX and imports to the generated project, but do not blindly paste entire blocks when a smaller composition is enough.",
     "",
   ];
 
-  for (const recipe of uiRecipes.slice(0, 3)) {
+  const recipeGroups = uiRecipes.map((recipe) => {
     const deps = recipe.dependencies?.length ? recipe.dependencies.join(", ") : "";
     const registryDeps = recipe.registryDependencies?.length
       ? recipe.registryDependencies.join(", ")
       : "";
     const description = recipe.description ? ` — ${recipe.description}` : "";
-    parts.push(
+    const parts = [
       `### ${recipe.title || recipe.name} (\`${recipe.name}\`)`,
       "",
       `- Source: ${recipe.source}; type: ${recipe.itemType}; reason: ${recipe.reason}.${description}`,
-    );
+    ];
     if (registryDeps) parts.push(`- Registry dependencies: ${registryDeps}.`);
     if (deps) parts.push(`- npm dependencies if used: ${deps}.`);
 
@@ -515,9 +607,10 @@ export function renderUiRecipesBlock(uiRecipes: ShadcnUiRecipe[] | undefined): s
         parts.push("```", "");
       }
     }
-  }
+    return parts;
+  });
 
-  return parts;
+  return [heading, ...recipeGroups];
 }
 
 export function renderSeoBlock(brief: Brief | null | undefined): string[] {

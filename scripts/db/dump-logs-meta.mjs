@@ -48,6 +48,11 @@ export function truncateMetaStrings(value, depth = 0) {
  * Fält från provider-payloaden som `recordLlmUsage.meta` kan bära.
  * `parentRunId` är valfri och tas bara med när nyckeln faktiskt finns.
  * `run_id`-kolumnen äger körningsrelationen; den här listan härleder inget.
+ *
+ * `llmIntent` / `keywordIntent` skrivs av intent-klassificeraren
+ * (`follow-up-intent-llm-classifier.ts`): etiketter ur en sluten mängd, aldrig
+ * meddelandetext. De är hela underlaget för att mäta hur ofta modellen och
+ * ordlistan är oense, så exporten får inte tappa dem.
  */
 const LLM_USAGE_EXPORT_META_KEYS = [
   "requestedModelId",
@@ -56,6 +61,8 @@ const LLM_USAGE_EXPORT_META_KEYS = [
   "effectiveReasoningEffort",
   "reasoningClampReason",
   "parentRunId",
+  "llmIntent",
+  "keywordIntent",
 ];
 
 /** `sk-` / `sk_` och bearer-token. Matchas mot hela strängen före eventuell kapning. */

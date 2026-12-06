@@ -13,8 +13,10 @@
  *   nådde nätet.
  * - Aldrig downgrade. Om vi inte kan verifiera, behåll som är.
  * - Hanterar både `dependencies` och `devDependencies` separat.
+ * - Baslinjens exakta pins (`project-scaffold.ts`) frågas aldrig mot registret.
  */
 
+import { getBaselinePackagePins } from "@/lib/gen/export/project-scaffold";
 import { isVersionSpecValid, resolveLatestVersion } from "./npm-registry";
 
 export interface DepCorrection {
@@ -40,9 +42,12 @@ async function validateMap(
 ): Promise<{ next: Record<string, string>; corrections: DepCorrection[] }> {
   const next: Record<string, string> = { ...input };
   const corrections: DepCorrection[] = [];
+  const baselinePins = getBaselinePackagePins();
 
   await Promise.all(
     Object.entries(input).map(async ([pkg, spec]) => {
+      // Exact baseline pins are verified offline (baseline-deps:verify).
+      if (baselinePins[pkg] === spec) return;
       try {
         const valid = await isVersionSpecValid(pkg, spec);
         if (valid) return;

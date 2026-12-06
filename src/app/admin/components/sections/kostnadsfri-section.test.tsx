@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAdminResource } from "../../lib/use-admin-resource";
 import type { KostnadsfriAdminPayload } from "../types";
+import { EMPTY_QUICK_STATS } from "@/lib/kostnadsfri/analytics-paths";
 import { KostnadsfriSection } from "./kostnadsfri-section";
 
 vi.mock("../../lib/use-admin-resource", () => ({ useAdminResource: vi.fn() }));
@@ -39,6 +40,8 @@ function payload(): KostnadsfriAdminPayload {
       sentAt: checkedAt,
       source: "render-mail-flow:text",
       mailType: "text",
+      quickBuilder: index ? { activated: true, completedEdits: 2, mailMessageId: "a".repeat(32) }
+        : { activated: false, completedEdits: 0, mailMessageId: null },
       generation: { state: "succeeded", completedAt: checkedAt, siteId: `site_${index}` },
     })),
     stats: [
@@ -50,6 +53,12 @@ function payload(): KostnadsfriAdminPayload {
         wizardDone: 1,
         authShown: 1,
         started: 1,
+        quick: { views: 2, accounts: 1, downloads: 0, requests: 1, edits: 1, errors: 0 },
+        quickByMail: {
+          confirmed: { ...EMPTY_QUICK_STATS },
+          reported: { ...EMPTY_QUICK_STATS, views: 1 },
+          unattributed: { views: 1, accounts: 1, downloads: 0, requests: 1, edits: 1, errors: 0 },
+        },
         firstSeen: checkedAt,
         lastSeen: checkedAt,
       },
@@ -69,9 +78,60 @@ beforeEach(() => {
     reload: vi.fn(),
   }));
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("KostnadsfriSection data-quality regressions", () => {
+  it("expires the evidence while the same admin response is still on screen", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(checkedAt));
+    const view = render(<KostnadsfriSection />);
+    const replyCard = () => screen.getByText("Matchade svar").closest("[data-slot='card']");
+    expect(replyCard()?.textContent).toContain("—");
+    data.mailboxFeedback = {
+      mailboxes: [{ mailbox: "mikael@sajtmaskin.se", hasAcceptedMail: true, checked_at: checkedAt }],
+      counts: {}, recent: [],
+    };
+    view.rerender(<KostnadsfriSection />);
+    expect(replyCard()?.textContent).toContain("0");
+    act(() => vi.advanceTimersByTime(15 * 60_000 - 1));
+    expect(replyCard()?.textContent).toContain("0");
+    act(() => vi.advanceTimersByTime(1));
+    expect(replyCard()?.textContent).toContain("—");
+    expect(screen.getByText(/Inkorgskontrollen är försenad/)).toBeTruthy();
+    data.mailboxFeedback.mailboxes[0].checked_at = new Date(Date.now()).toISOString();
+    view.rerender(<KostnadsfriSection />);
+    expect(replyCard()?.textContent).toContain("0");
+    expect(screen.queryByText(/Inkorgskontrollen är försenad/)).toBeNull();
+  });
+
+  it("keeps global zeros unknown until every historical sender is covered", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(checkedAt));
+    data.mailStats.accepted = 2;
+    data.mailStats.replied = 1;
+    const formerSender = { mailbox: "tidigare@example.test", hasAcceptedMail: true, checked_at: null as string | null };
+    data.mailboxFeedback = {
+      mailboxes: [
+        formerSender,
+        { mailbox: "nuvarande@example.test", hasAcceptedMail: true, checked_at: checkedAt },
+        { mailbox: "oanvand@example.test", hasAcceptedMail: false, checked_at: "2020-01-01T00:00:00Z" },
+      ],
+      counts: {}, recent: [],
+    };
+    const view = render(<KostnadsfriSection />);
+    const card = (label: string) => screen.getByText(label).closest("[data-slot='card']")?.textContent;
+    expect(card("Accepterade av SMTP")).toContain("2");
+    expect(card("Matchade svar")).toContain("1");
+    expect(card("Autosvar")).toContain("—");
+    expect(screen.getByText(/tidigare@example\.test · Ingen slutförd kontroll/)).toBeTruthy();
+    formerSender.checked_at = checkedAt;
+    view.rerender(<KostnadsfriSection />);
+    expect(card("Autosvar")).toContain("0");
+    expect(screen.queryByText(/Kontroll saknas/)).toBeNull();
+  });
   it("does not present historical generations as a ratio of mail-event companies", () => {
     render(<KostnadsfriSection />);
     expect(screen.queryAllByText("av 0 accepterade första mejl")).toHaveLength(0);
@@ -101,6 +161,7 @@ describe("KostnadsfriSection data-quality regressions", () => {
       recent: (["wizard", "konto", "skapad"] as const).map((event) => ({
         slug: "nytt-ab",
         event,
+        mail: null,
         at: checkedAt,
         userEmail: null,
         userId: null,
@@ -123,6 +184,65 @@ describe("KostnadsfriSection data-quality regressions", () => {
     expect(recent.getByText("Klar med wizarden")).toBeTruthy();
     expect(recent.getByText("Fick inloggningsrutan")).toBeTruthy();
     expect(recent.getByText("Skickades till buildern")).toBeTruthy();
+  });
+
+  it("shows quick activity per company and keeps older invitations at zero", () => {
+    data.stats[0].visits = 0;
+    render(<KostnadsfriSection />);
+    const table = within(screen.getAllByRole("table")[0]);
+    expect(table.getByRole("columnheader", { name: "Snabbspår" })).toBeTruthy();
+    expect(within(table.getByRole("row", { name: /Historik AB/ })).getByText("Händelser (0)")).toBeTruthy();
+    const current = within(table.getByRole("row", { name: /Nytt AB/ }));
+    expect(current.getByText("Händelser (5)")).toBeTruthy();
+    expect(current.getByText("Visningar").nextElementSibling?.textContent).toBe("2");
+    expect(current.getByText("Sparade textändringar").nextElementSibling?.textContent).toBe("1");
+    expect(screen.getByText("Länkar med besök").parentElement?.nextElementSibling?.textContent).toBe("0");
+  });
+
+  it("distinguishes completed builder versions from text edits, earlier companies and unknown data", () => {
+    data.pages.push({ ...data.pages[0], slug: "okant-ab", companyName: "Okänt AB", quickBuilder: null });
+    render(<KostnadsfriSection />);
+    const table = within(screen.getAllByRole("table")[0]);
+    const current = within(table.getByRole("row", { name: /Nytt AB/ }));
+    expect(current.getByText("Aktiverat · 2 kodändringar")).toBeTruthy();
+    expect(current.getByText("Grundversion sparad")).toBeTruthy();
+    expect(current.getByText(`Mejlkvitto ${"a".repeat(32)}`)).toBeTruthy();
+    expect(within(table.getByRole("row", { name: /Historik AB/ })).getByText("Ej aktiverat")).toBeTruthy();
+    expect(within(table.getByRole("row", { name: /Okänt AB/ })).getByText("Uppgift saknas")).toBeTruthy();
+    expect(screen.getByText(/Uppgifter saknas för 1 företag/)).toBeTruthy();
+  });
+
+  it("marks lifetime totals as unknown when every builder binding is unreadable", () => {
+    for (const page of data.pages) page.quickBuilder = null;
+    render(<KostnadsfriSection />);
+    expect(screen.getByText("Sparade kodändringar").nextElementSibling?.textContent).toBe("—");
+    expect(screen.getByText("Aktiverade projekt").nextElementSibling?.textContent).toBe("—");
+  });
+
+  it("shows queued activity separately from registered sends and reconciled SMTP events", () => {
+    const id = "c".repeat(32);
+    data.pages[1].sentAt = null;
+    const common = { slug: "nytt-ab", at: checkedAt, event: "snabbvisning" as const, userEmail: null, userId: null, sessionId: null, ipAddress: null, userAgent: null };
+    data.recent = [
+      { ...common, mail: { messageId: id, status: "reported", variant: null } },
+      { ...common, mail: { messageId: id, status: "confirmed", variant: "animated" } },
+      { ...common, mail: null },
+    ];
+    render(<KostnadsfriSection />);
+    expect(screen.getByText("Företag med skickatdatum").parentElement?.nextElementSibling?.textContent).toBe("1");
+    expect(screen.getByText("Länkar med besök").parentElement?.nextElementSibling?.textContent).toBe("0");
+    const sourceGroup = screen.getByRole("group", { name: "Mejlkoppling i snabbspåret" });
+    const summary = within(sourceGroup.parentElement!);
+    expect(summary.getByText("Visningar").nextElementSibling?.textContent).toBe("0");
+    fireEvent.click(within(sourceGroup).getByRole("button", { name: "Rapporterat mejl-id" }));
+    expect(summary.getByText("Visningar").nextElementSibling?.textContent).toBe("1");
+    fireEvent.click(within(sourceGroup).getByRole("button", { name: "Utan mejl-id" }));
+    expect(summary.getByText("Kontokopplingar").nextElementSibling?.textContent).toBe("1");
+    const recent = within(screen.getAllByRole("table")[1]);
+    expect(recent.getByText("Matchat SMTP-kvitto · Animerat")).toBeTruthy();
+    expect(recent.getByText("Rapporterat mejl-id · Okänd variant")).toBeTruthy();
+    expect(recent.getByText("Utan mejl-id · okänd källa")).toBeTruthy();
+    expect(recent.getAllByText(id)).toHaveLength(2);
   });
 
   it.each([

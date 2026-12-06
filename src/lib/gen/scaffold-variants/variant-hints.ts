@@ -1,18 +1,9 @@
-/**
- * Compact variant summary for Brief-LLM consumption.
- *
- * Used by the "pre-match" step in create-chat-stream-post: a fast,
- * keyword-only scaffold+variant pick that runs *before* brief generation
- * so the Brief-LLM can harmonize its design choices with the variant's
- * defaults (fonts, color mode, motif, curated style rules).
- *
- * The pre-match is a hint — the real scaffold/variant selection runs
- * later in resolveOrchestrationBase / finalizeOrchestrationPrompts with
- * full embedding + brief context.
- */
-
+import type { BriefBuildChoicesInput } from "@/lib/builder/brief-build-choices";
 import type { ScaffoldVariant, ScaffoldVariantThemeTokens } from "./types";
-import type { ScaffoldManifest } from "../scaffolds/types";
+import { SCAFFOLD_OFF_BASELINE_ID, type ScaffoldManifest } from "../scaffolds/types";
+import { resolveExplicitDesignVariant, shortlistDesignVariants } from "./matcher";
+import { getVariantById } from "./registry";
+import { resolveVariantForStyleChoice } from "./style-choice-variants";
 import { selectVariantTemplateReference } from "./template-inspiration";
 
 /**
@@ -94,9 +85,10 @@ function pickTokenHints(
 export function buildVariantHintsForBrief(
   scaffold: ScaffoldManifest | null,
   variant: ScaffoldVariant | null,
+  request?: string,
 ): VariantHints | null {
   if (!variant) return null;
-  const sourceTemplate = selectVariantTemplateReference(variant);
+  const sourceTemplate = selectVariantTemplateReference(variant, { selectionContext: { prompt: request } });
   return {
     scaffoldLabel: scaffold?.label ?? variant.scaffoldId,
     colorMode: variant.colorMode,
@@ -177,4 +169,81 @@ export function formatVariantHintsForPrompt(hints: VariantHints): string {
     }
   }
   return lines.join("\n");
+}
+
+const DESIGN_VARIANT_MARKER = /^variant:([a-z0-9-]+)$/;
+
+export function prepareInitDesignChoices(
+  scaffold: ScaffoldManifest | null,
+  request: string,
+  choices: BriefBuildChoicesInput,
+) {
+  const scaffoldId = scaffold?.id;
+  if (scaffoldId === SCAFFOLD_OFF_BASELINE_ID) return { pinned: null, candidates: [] };
+  const pinned = (choices.variantId ? getVariantById(scaffoldId, choices.variantId) : null) ??
+    resolveVariantForStyleChoice(scaffoldId, choices.styleChoiceHint) ??
+    resolveExplicitDesignVariant(request, scaffoldId);
+  const candidates = pinned ? [] : shortlistDesignVariants({
+    prompt: request,
+    scaffoldId,
+    styleKeywords: choices.styleKeywordsHint,
+    toneKeywords: choices.toneKeywordsHint,
+  });
+  return { pinned, candidates };
+}
+
+export function formatDesignVariantChoices(variants: readonly ScaffoldVariant[]): string | undefined {
+  if (!variants.length) return undefined;
+  return [
+    "Compare these design directions against the original request, audience, palette, typography, visual motif, mobile composition and requested interactions. Choose one direction; make the brief coherent with it and record its exact variant:<id> token as the first visualDirection.styleKeywords item.",
+    "User-specified style, fonts, colors, imagery, interaction and content take priority. For a style change, keep existing facts, content, routes and the features that the user did not ask to change.",
+    ...variants.map((variant) => {
+      const fonts = variant.fontPairings[0];
+      const layout = variant.signaturePatterns?.layouts[0];
+      const visualDetail = variant.signaturePatterns?.motifs[0];
+      return [
+        `- variant:${variant.id} · ${variant.label} (${variant.colorMode})`,
+        variant.signatureMotif,
+        layout,
+        visualDetail,
+        fonts && `Typography: ${fonts.heading} + ${fonts.body}.`,
+      ].filter(Boolean).join(" ");
+    }),
+  ].join("\n");
+}
+
+export function readBriefDesignVariant(brief: Record<string, unknown> | null): string | null {
+  const visual = brief?.visualDirection as { styleKeywords?: unknown } | undefined;
+  const keywords = Array.isArray(visual?.styleKeywords) ? visual.styleKeywords : [];
+  const ids = keywords.flatMap((keyword) => {
+    const match = typeof keyword === "string" ? DESIGN_VARIANT_MARKER.exec(keyword.trim()) : null;
+    return match ? [match[1]!] : [];
+  });
+  return ids.length === 1 ? ids[0]! : null;
+}
+
+export function removeBriefDesignVariant(
+  brief: Record<string, unknown> | null,
+): Record<string, unknown> | null {
+  const visual = brief?.visualDirection as { styleKeywords?: unknown[] } | undefined;
+  if (!Array.isArray(visual?.styleKeywords)) return brief;
+  const styleKeywords = visual.styleKeywords.filter(
+    (keyword) => typeof keyword !== "string" || !DESIGN_VARIANT_MARKER.test(keyword.trim()),
+  );
+  if (styleKeywords.length === visual.styleKeywords.length) return brief;
+  return {
+    ...brief,
+    visualDirection: {
+      ...visual,
+      styleKeywords,
+    },
+  };
+}
+
+/** Design reads the customer's order when the request also carries an agent-generated draft. */
+export function canonicalDesignRequest(request: object, fallback: string): string {
+  if ("originalCustomerPrompt" in request && typeof request.originalCustomerPrompt === "string") {
+    return request.originalCustomerPrompt.trim() || fallback;
+  }
+  return fallback;
 }

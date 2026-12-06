@@ -4,7 +4,6 @@ import {
   type PlacementOption,
 } from "@/lib/builder/placement-utils";
 import {
-  buildShadcnDocsUrl as buildDocsUrlFromRegistry,
   getRegistryBaseUrl,
   resolveRegistryStyle,
 } from "@/lib/shadcn/registry-url";
@@ -29,17 +28,6 @@ function getLanguageFromPath(path: string): string {
   if (ext === "css") return "css";
   if (ext === "json") return "json";
   return "tsx";
-}
-
-function truncateLines(code: string, maxLines: number) {
-  const lines = code.split(/\r?\n/);
-  if (lines.length <= maxLines) {
-    return { text: code, isTruncated: false };
-  }
-  return {
-    text: lines.slice(0, maxLines).join("\n"),
-    isTruncated: true,
-  };
 }
 
 export function rewriteRegistryImports(content: string, style: string = DEFAULT_STYLE): string {
@@ -71,59 +59,6 @@ export function mapRegistryFilePath(filePath: string): string {
     return `src/components/blocks/${withoutRegistry.slice("blocks/".length)}`;
   }
   return `src/components/blocks/${withoutRegistry}`;
-}
-
-export function resolveShadcnPreviewStyle(style?: string): string {
-  return resolveRegistryStyle(style, REGISTRY_BASE_URL);
-}
-
-export function buildShadcnPreviewUrl(blockName: string, style?: string): string {
-  const previewStyle = resolveShadcnPreviewStyle(style);
-  return `${REGISTRY_BASE_URL}/view/${previewStyle}/${blockName}`;
-}
-
-/** Docs deep-link for a shadcn/ui component slug. */
-export function buildShadcnDocsUrl(componentName: string): string {
-  return buildDocsUrlFromRegistry(componentName, { baseUrl: REGISTRY_BASE_URL });
-}
-
-export function buildRegistryMarkdownPreview(
-  item: ShadcnRegistryItem,
-  options: { style?: string; maxLines?: number } = {},
-): string {
-  const style = options.style ?? DEFAULT_STYLE;
-  const maxLines = options.maxLines ?? 120;
-  const lines: string[] = [];
-
-  lines.push(`# ${item.name || "block"}`);
-
-  if (item.description) {
-    lines.push(item.description);
-  }
-
-  if (item.registryDependencies?.length) {
-    lines.push(`**Dependencies:** ${item.registryDependencies.join(", ")}`);
-  }
-
-  const files = item.files ?? [];
-  if (files.length > 0) {
-    lines.push("## Files");
-    files.forEach((file) => {
-      const targetPath = mapRegistryFilePath(file.path);
-      const language = getLanguageFromPath(file.path);
-      const rewritten = rewriteRegistryImports(file.content ?? "", style);
-      const { text, isTruncated } = truncateLines(rewritten, maxLines);
-      lines.push(`### ${targetPath}`);
-      lines.push(`\`\`\`${language}`);
-      lines.push(text || "// (empty)");
-      if (isTruncated) {
-        lines.push("// ... truncated");
-      }
-      lines.push("```");
-    });
-  }
-
-  return lines.join("\n\n");
 }
 
 import type { DetectedSection } from "@/lib/builder/section-analyzer";

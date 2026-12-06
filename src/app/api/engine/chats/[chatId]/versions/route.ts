@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isPostBuildRepairPending, readPostBuildRepairEvidence } from "@/lib/openclaw/post-build-repair.server";
 import { db } from "@/lib/db/client";
 import { engineVersionErrorLogs, versions } from "@/lib/db/schema";
 import { and, eq, desc, inArray } from "drizzle-orm";
@@ -8,8 +9,7 @@ import {
   getEngineVersionForChatByIdForRequest,
 } from "@/lib/tenant";
 import {
-  addMessage,
-  createDraftVersion,
+  addAssistantMessageAndCreateDraftVersion,
   getVersionsByChat,
   maybeAutoAcceptTimedOutRepair,
   updateVersionPreviewUrl,
@@ -306,8 +306,18 @@ export async function GET(req: Request, ctx: { params: Promise<{ chatId: string 
           canPin: false,
       };
       });
+      const requestedRepairId = new URL(req.url).searchParams.get("agentRepairVersionId");
+      const latestVersion = engineVersions[0];
+      const repairVersion = requestedRepairId === latestVersion?.id ? latestVersion : null;
+      const repairEvidence = repairVersion ? await readPostBuildRepairEvidence(repairVersion) : null;
       return NextResponse.json({
         versions: versionsList,
+        ...(requestedRepairId && {
+          agentRepair: repairEvidence
+            ? { status: "verified", versionId: requestedRepairId, ...repairEvidence }
+            : { status: repairVersion && isPostBuildRepairPending(repairVersion) ? "pending" : "unavailable",
+                versionId: requestedRepairId },
+        }),
         chatStatus: buildChatRunStatus(engineChat.id, true),
       });
     }
@@ -458,24 +468,20 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
       return NextResponse.json({ error: "Version not found for chat" }, { status: 404 });
     }
 
-    const assistantMessage = await addMessage(
-      engineChat.id,
-      "assistant",
-      action === "rollback"
-        ? `Rolled back to snapshot from version ${versionToRestore.version_number}.`
-        : `Restored snapshot from version ${versionToRestore.version_number}.`,
-    );
     // Provenance marker: restore/rollback drafts are intentional user drafts,
     // not stranded generation output — the browser resume-verify lane must not
     // auto-promote them (they follow the manual verify/publish flow). Same
     // nullable edit_kind column as "quick_edit"/"imported_repo".
-    const restoredVersion = await createDraftVersion(
+    const { version: restoredVersion } = await addAssistantMessageAndCreateDraftVersion(
       engineChat.id,
-      assistantMessage.id,
+      action === "rollback"
+        ? `Rolled back to snapshot from version ${versionToRestore.version_number}.`
+        : `Restored snapshot from version ${versionToRestore.version_number}.`,
       versionToRestore.files_json,
-      undefined,
       {
         editKind: "restore",
+        sourceVersionId: versionToRestore.id,
+        sourceFilesRevision: versionToRestore.files_revision,
         // Exact-file copy carries the source version's persisted dossier env
         // keys, so a preview of the restored draft keeps the F2 mock-seed
         // (demo mode) the source version's preview had.

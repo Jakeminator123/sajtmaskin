@@ -1,6 +1,6 @@
 import { getDefaultVariantForScaffold, getVariantsForScaffold, getVariantById } from "./registry";
 import type { PickScaffoldVariantInput, ScaffoldVariant, VariantSelection } from "./types";
-import { cosineSimilarity } from "@/lib/gen/embeddings/cosine";
+import { cosineSimilarityOrNull } from "@/lib/gen/embeddings/cosine";
 import {
   invalidateEmbeddingsArtifactCache,
   loadEmbeddingsArtifact,
@@ -288,6 +288,10 @@ function explicitVariantFromPrompt(
       break;
     }
   }
+  return variantFromIdentity(identity, variants);
+}
+
+function variantFromIdentity(identity: string, variants: readonly ScaffoldVariant[]) {
   const normalize = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
   const requested = normalize(identity);
   const matches = variants.filter((variant) =>
@@ -296,18 +300,85 @@ function explicitVariantFromPrompt(
   return matches.length === 1 ? matches[0]! : null;
 }
 
+export function resolveExplicitDesignVariant(source: string, scaffoldId: PickScaffoldVariantInput["scaffoldId"]) {
+  return explicitVariantFromPrompt(source, getVariantsForScaffold(scaffoldId));
+}
+
+/** A visual change within the active scaffold can leave the rest of the site frozen. */
+export function resolveFollowUpDesignChange(source: string, scaffoldId: PickScaffoldVariantInput["scaffoldId"]) {
+  const variants = getVariantsForScaffold(scaffoldId);
+  if (!variants.length) return null;
+  const explicit = explicitVariantFromPrompt(source, variants);
+  if (explicit) return { variant: explicit };
+
+  const clauses = source.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)/g, "")
+    .split(/[.!;\r\n]+/u);
+  const changes = clauses.flatMap<{ variant: ScaffoldVariant | null }>((clause) => {
+    const command = clause.trim().replace(/^(?:please|vänligen)\s+/iu, "");
+    if (/^(?:gör om|förnya|byt)\s+(?:hela\s+)?(?:sajtens|hemsidans|webbplatsens)\s+(?:uttryck|design|stil|utseende)\s+(?:till|med)\s+[^?]+$/iu.test(command)) {
+      return [{ variant: null }];
+    }
+    const match = command.match(
+      /^(?:byt(?:\s+(?:stil(?:variant)?|variant)(?:en)?)?|switch(?:\s+(?:the\s+)?(?:style\s+)?variant)?|change\s+(?:the\s+)?(?:style\s+)?variant)(?:\s+(?:från|from)\s+.+?)?\s+(?:till|to)\s+(.+)$/iu,
+    );
+    if (match) {
+      const target = match[1]!.trim();
+      if (/^(?:(?:en|a)\s+)?(?:annan|ny|different|new)\s+(?:stilvariant|variant|style variant)$/iu.test(target)) {
+        return [{ variant: null }];
+      }
+      const identity = target.replace(/^(?:(?:stilvariant(?:en)?|style variant|variant(?:en)?)\s*[:=]?\s+)/iu, "")
+        .replace(/^["'`“‘]|["'`”’]$/gu, "");
+      const variant = variantFromIdentity(identity, variants);
+      return variant ? [{ variant }] : [];
+    }
+    return /^(?:byt\s+(?:stil)?variant(?:en)?|switch\s+(?:style\s+)?variants?|change\s+(?:the\s+)?(?:style\s+)?variant)$/iu.test(command)
+      ? [{ variant: null }]
+      : [];
+  });
+  return changes.length === 1 ? changes[0]! : null;
+}
+
+export function shortlistDesignVariants(
+  input: PickScaffoldVariantInput,
+  excludeVariantId?: string | null,
+): ScaffoldVariant[] {
+  const prompt = input.prompt.toLowerCase();
+  const style = [
+    ...(input.styleKeywords ?? []).map((value) => value.toLowerCase()),
+    ...(/(?<!\p{L})(?:redaktionell\p{L}*|tidskrift\p{L}*)(?!\p{L})/u.test(prompt)
+      ? ["editorial", "magazine"]
+      : []),
+  ];
+  const candidates = getVariantsForScaffold(input.scaffoldId)
+    .filter((variant) => variant.id !== excludeVariantId);
+  const first = pickScaffoldVariant({ ...input, styleKeywords: style });
+  const tone = (input.toneKeywords ?? []).map((value) => value.toLowerCase());
+  const ranked = candidates
+    .map((variant) => ({ variant, score: scoreVariant(variant, prompt, style, tone) }))
+    .sort((a, b) => b.score - a.score || a.variant.id.localeCompare(b.variant.id));
+  // Give two alternatives even when jargon yields no signal. Rotate zero-score
+  // candidates deterministically instead of always surfacing the first ids.
+  const offset = ranked.length ? hashSeed(buildVariantSeedKey(input)) % ranked.length : 0;
+  const positive = ranked.filter((candidate) => candidate.score > 0);
+  const order = [...positive, ...ranked.slice(offset), ...ranked.slice(0, offset)];
+  const distinct = new Map<string, ScaffoldVariant>();
+  if (first && first.id !== excludeVariantId) distinct.set(first.id, first);
+  for (const { variant } of order) distinct.set(variant.id, variant);
+  return [...distinct.values()].slice(0, 3);
+}
+
 export function pickScaffoldVariantWithReceipt(input: PickScaffoldVariantInput): {
   variant: ScaffoldVariant | null;
   selection: VariantSelection;
 } {
   const variants = getVariantsForScaffold(input.scaffoldId);
   if (variants.length === 0) {
-    return { variant: null, selection: matcherReceipt("hash", null, null, null) };
+    return { variant: null, selection: matcherReceipt("hash", null, null, null, input.hintId) };
   }
 
   const explicit = explicitVariantFromPrompt(input.rawPrompt ?? input.prompt, variants);
   if (explicit) {
-    return { variant: explicit, selection: matcherReceipt("explicit", explicit, null, null) };
+    return { variant: explicit, selection: matcherReceipt("explicit", explicit, null, null, input.hintId) };
   }
 
   const promptLower = input.prompt.toLowerCase();
@@ -334,7 +405,7 @@ export function pickScaffoldVariantWithReceipt(input: PickScaffoldVariantInput):
     const variant = ranked[hash % ranked.length]?.variant ?? variants[0] ?? null;
     return {
       variant,
-      selection: rankedMatcherReceipt("hash", variant, ranked),
+      selection: rankedMatcherReceipt("hash", variant, ranked, input.hintId),
     };
   }
 
@@ -345,7 +416,7 @@ export function pickScaffoldVariantWithReceipt(input: PickScaffoldVariantInput):
   if (positive.length === 1 || top.score - positive[1]!.score >= VARIANT_DOMINANT_MARGIN) {
     return {
       variant: top.variant,
-      selection: rankedMatcherReceipt("keyword", top.variant, ranked),
+      selection: rankedMatcherReceipt("keyword", top.variant, ranked, input.hintId),
     };
   }
   const tiedCandidates = positive
@@ -355,18 +426,24 @@ export function pickScaffoldVariantWithReceipt(input: PickScaffoldVariantInput):
   const variant = tiedCandidates[hash % tiedCandidates.length]?.variant ?? top.variant;
   return {
     variant,
-    selection: rankedMatcherReceipt("hash", variant, positive),
+    selection: rankedMatcherReceipt("hash", variant, ranked, input.hintId),
   };
 }
 
 function rankedMatcherReceipt(
   source: VariantSelection["source"],
   variant: ScaffoldVariant | null,
-  ranked: Array<{ variant: ScaffoldVariant; score: number }>,
+  ranked: Array<{ variant: ScaffoldVariant; score: number; measured?: boolean }>,
+  hintId?: string,
 ): VariantSelection {
   const selected = ranked.find((entry) => entry.variant.id === variant?.id);
   const runnerUp = ranked.find((entry) => entry.variant.id !== variant?.id);
-  return matcherReceipt(source, variant, selected?.score ?? null, runnerUp?.score ?? null);
+  const hint = hintId ? ranked.find((entry) => entry.variant.id === hintId) : undefined;
+  return {
+    ...matcherReceipt(source, variant, selected?.score ?? null, runnerUp?.score ?? null, hintId),
+    ...(runnerUp && runnerUp.measured !== false && { runnerUpId: runnerUp.variant.id }),
+    ...(hint && hint.measured !== false && { hintScore: hint.score }),
+  };
 }
 
 function matcherReceipt(
@@ -374,15 +451,16 @@ function matcherReceipt(
   variant: ScaffoldVariant | null,
   score: number | null,
   runnerUpScore: number | null,
+  hintId?: string,
 ): VariantSelection {
   return {
     source,
     score,
     runnerUpScore,
     margin: score !== null && runnerUpScore !== null ? score - runnerUpScore : null,
-    hintId: null,
+    hintId: hintId ?? null,
     finalId: variant?.id ?? null,
-    changedFromHint: false,
+    changedFromHint: Boolean(hintId && variant?.id !== hintId),
   };
 }
 
@@ -451,7 +529,7 @@ export async function pickScaffoldVariantAsyncWithReceipt(
 
   const explicit = explicitVariantFromPrompt(input.rawPrompt ?? input.prompt, variants);
   if (explicit) {
-    return { variant: explicit, selection: matcherReceipt("explicit", explicit, null, null) };
+    return { variant: explicit, selection: matcherReceipt("explicit", explicit, null, null, input.hintId) };
   }
 
   const embeddingsFile = await loadVariantEmbeddings();
@@ -502,13 +580,12 @@ export async function pickScaffoldVariantAsyncWithReceipt(
   const ranked = variants
     .map((variant) => {
       const vec = variantVecsById.get(variant.id);
-      const cos = vec ? cosineSimilarity(queryVec!, vec) : 0;
+      const cos = vec ? cosineSimilarityOrNull(queryVec!, vec) : null;
       // Tidigare: `cos + (variant.default ? 0.05 : 0)` — när alla varianters
       // cosine låg nära varandra (vanligt vid prompts som inte träffar någon
       // variant tydligt) tippade +0.05 över till default-varianten. Nu får
       // semantik bestämma ensamt; det ger LLM/embedding större roll.
-      const score = cos;
-      return { variant, score };
+      return { variant, score: cos ?? 0, measured: cos !== null };
     })
     .sort((a, b) => b.score - a.score || a.variant.id.localeCompare(b.variant.id));
 
@@ -546,7 +623,7 @@ export async function pickScaffoldVariantAsyncWithReceipt(
   if (qualifying.length === 1 || top.score - qualifying[1]!.score >= VARIANT_DOMINANT_MARGIN) {
     return {
       variant: top.variant,
-      selection: rankedMatcherReceipt("embedding", top.variant, ranked),
+      selection: rankedMatcherReceipt("embedding", top.variant, ranked, input.hintId),
     };
   }
   const tiedCandidates = qualifying
@@ -556,6 +633,6 @@ export async function pickScaffoldVariantAsyncWithReceipt(
   const variant = tiedCandidates[hash % tiedCandidates.length]?.variant ?? top.variant;
   return {
     variant,
-    selection: rankedMatcherReceipt("hash", variant, qualifying),
+    selection: rankedMatcherReceipt("hash", variant, ranked, input.hintId),
   };
 }

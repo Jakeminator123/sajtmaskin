@@ -4,7 +4,7 @@ export interface OpenClawChatMessageLike {
 }
 
 export type OpenClawCodeContextMode = "none" | "light" | "manifest" | "full";
-export type OpenClawRoutingIntent = "general" | "review";
+export type OpenClawRoutingIntent = "general" | "review" | "greeting" | "explanation" | "complex_build";
 
 export const OPENCLAW_ROUTING_STRATEGY = "internal_review_escalation";
 
@@ -119,7 +119,20 @@ const EDIT_CODE_CONTEXT_TERMS = [
  */
 const REVIEW_WORD = /(?<![\p{L}\p{N}_])review/u;
 
+// Match the entire turn. A greeting followed by a build or review request needs normal routing.
+const GREETING = /^(?:(?:hej|hejsan|hallå|tjena|hello|hi|hey)[!,.?\s]*)?(?:hur (?:är|ar) läget|hur är det med dig|hur mår du|how are you)[!.?\s]*$|^(?:hej|hejsan|hallå|tjena|hello|hi|hey)[!.?\s]*$/u;
+
+const EXPLANATION = /^(?:vad (?:är|betyder)|hur fungerar|what (?:is|does)|how does)\s/u;
+const ACTION_VERB = /(?<![\p{L}\p{N}_])(?:bygg|skapa|ändra|byt|uppdatera|lägg|ta bort|fixa|gör|build|create|change|update|add|remove|fix)(?![\p{L}\p{N}_])/u;
+
+const BUILD_VERB = /(?<![\p{L}\p{N}_])(?:bygg(?:a)?|skapa|utveckla|implementera|build|implement|develop)(?![\p{L}\p{N}_])/u;
+const COMPLEX_BUILD = /(?:avancerad|komplex|komplicerad|realtid|fleranvändar|behörighetsmodell|multi-tenant|real[- ]time|role-based|complex|distributed)/u;
+
 const REVIEW_INTENT_TERMS = [
+  "rotorsak",
+  "root cause",
+  "felsök",
+  "troubleshoot",
   "granska",
   REVIEW_WORD,
   "debug",
@@ -176,8 +189,12 @@ export function decideOpenClawRoutingIntent(params: {
   messages: OpenClawChatMessageLike[];
 }): OpenClawRoutingIntent {
   const latestUserText = getLatestOpenClawUserText(params.messages);
+  if (GREETING.test(latestUserText)) return "greeting";
   if (!latestUserText) return "general";
-  return hasAnyTerm(latestUserText, REVIEW_INTENT_TERMS) ? "review" : "general";
+  if (hasAnyTerm(latestUserText, REVIEW_INTENT_TERMS)) return "review";
+  if (BUILD_VERB.test(latestUserText) && COMPLEX_BUILD.test(latestUserText)) return "complex_build";
+  if (EXPLANATION.test(latestUserText) && !ACTION_VERB.test(latestUserText)) return "explanation";
+  return "general";
 }
 
 export function decideOpenClawCodeContextMode(params: {
@@ -201,7 +218,7 @@ export function decideOpenClawCodeContextMode(params: {
 }): OpenClawCodeContextMode {
   const { messages, page, chatId, currentCode, debug, edit, navigate } = params;
   const latestUserText = getLatestOpenClawUserText(messages);
-  if (!latestUserText) return "none";
+  if (!latestUserText || GREETING.test(latestUserText)) return "none";
 
   const onBuilderPage = page === "builder";
   const hasChatId = typeof chatId === "string" && chatId.trim().length > 0;

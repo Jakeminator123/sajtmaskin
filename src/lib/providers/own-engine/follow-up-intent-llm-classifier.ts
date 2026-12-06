@@ -2,9 +2,11 @@
  * Backoffice 2.0 fas 6 — small-LLM follow-up intent classifier.
  *
  * Self-contained `generateObject` classifier that maps a follow-up message
- * onto a single {@link FollowUpIntentMode} label. It is ONLY reached when
- * `config/ai_models/manifest.json` `matching.followUpIntent` is explicitly set
- * to `"small-llm"` (see {@link classifyFollowUpIntentWithStrategy}). The caller
+ * onto a single {@link FollowUpIntentMode} label. It is ONLY reached when the
+ * `followUpIntent` strategy is explicitly `"small-llm"`: in
+ * `config/ai_models/manifest.json` `matching.followUpIntent`, or for one
+ * deployment through `SAJTMASKIN_MATCH_FOLLOW_UP_INTENT`
+ * (see {@link classifyFollowUpIntentWithStrategy}). The caller
  * always wraps this in a try/catch and falls back to the deterministic keyword
  * classifier, so any throw here (missing API key, timeout, schema mismatch,
  * provider error) is fail-safe.
@@ -61,6 +63,7 @@ const SYSTEM_PROMPT = [
   '- "capability-add": asks to ADD a feature/section that is a distinct capability (contact form, booking, 3D scene, payments, gallery).',
   '- "capability-modify": references an existing on-page element/feature and asks to change/transform it ("turn the dot into a coffee cup", "ändra den befintliga scenen").',
   '- "neutral": no classifiable signal.',
+  "Design and layout mentioned in a keep/preserve instruction are constraints. A redesign or new style must be separately requested. Preserve unrelated elements when an explicit redesign is requested.",
   "If multiple could apply, pick the most specific one. Prefer capability-modify over capability-add when the user points at something that already exists.",
 ].join("\n");
 
@@ -68,6 +71,27 @@ export interface LlmClassifyFollowUpIntentOptions {
   timeoutMs?: number;
   /** Override the manifest workload model (mainly for tests/tuning). */
   model?: string;
+  /**
+   * What the deterministic keyword classifier says about the same message.
+   * Stored on this call's `llm_usage` row together with the LLM label, so the
+   * disagreement rate can be read from the database before the classifier is
+   * trusted anywhere else. Labels only — never message text.
+   */
+  keywordIntent?: FollowUpIntentMode;
+}
+
+/**
+ * Comparison fields for the usage row. Both values come from the closed label
+ * set, so free model text can never reach `meta`.
+ */
+function intentComparisonMeta(
+  llmIntent: FollowUpIntentMode | null,
+  keywordIntent: FollowUpIntentMode | undefined,
+): Record<string, string> | null {
+  const meta: Record<string, string> = {};
+  if (llmIntent) meta.llmIntent = llmIntent;
+  if (keywordIntent && FOLLOW_UP_INTENT_MODES.has(keywordIntent)) meta.keywordIntent = keywordIntent;
+  return Object.keys(meta).length > 0 ? meta : null;
 }
 
 /**
@@ -97,9 +121,7 @@ export async function llmClassifyFollowUpIntent(
   );
 
   const classifierStartedAt = Date.now();
-  // Ett API-anrop = EN rad. Valideringen nedan kan kasta EFTER att den lyckade
-  // raden skrivits, och då skulle catch-vägen skriva en andra rad för samma anrop.
-  let usageRecorded = false;
+  let responseUsage: unknown;
   try {
     const result = await generateObject({
       model,
@@ -116,19 +138,23 @@ export async function llmClassifyFollowUpIntent(
       ...workloadOpenAIProviderOptions(MATCH_CLASSIFIER_WORKLOAD_ID, modelId),
     });
 
+    responseUsage = result.usage;
+    const intent = result.object.intent;
+    if (!FOLLOW_UP_INTENT_MODES.has(intent)) {
+      const error = new Error("[match_classifier] unexpected intent label");
+      error.name = "UnexpectedFollowUpIntent";
+      throw error;
+    }
+    const meta = intentComparisonMeta(intent, opts.keywordIntent);
     recordLlmUsage({
       phase: "classifier",
       workload: "match_classifier",
       model: modelId,
-      usage: result.usage,
+      usage: responseUsage,
+      retainWithoutTokens: Boolean(meta?.keywordIntent),
       durationMs: Date.now() - classifierStartedAt,
+      meta,
     });
-    usageRecorded = true;
-
-    const intent = result.object.intent;
-    if (!FOLLOW_UP_INTENT_MODES.has(intent)) {
-      throw new Error(`[match_classifier] unexpected intent label: ${intent}`);
-    }
     return intent;
   } catch (err) {
     // Timeout, schemafel och providerfel har ändå kostat tokens (och AI SDK:s
@@ -136,18 +162,19 @@ export async function llmClassifyFollowUpIntent(
     // deterministiska klassificeraren; kostnaden ska ändå synas.
     const errorObject =
       err && typeof err === "object" ? (err as { usage?: unknown; name?: unknown }) : null;
-    if (!usageRecorded) {
-      recordLlmUsage({
-        phase: "classifier",
-        workload: "match_classifier",
-        model: modelId,
-        usage: errorObject?.usage,
-        durationMs: Date.now() - classifierStartedAt,
-        ok: false,
-        errorCode:
-          typeof errorObject?.name === "string" ? errorObject.name : "classifier_failed",
-      });
-    }
+    recordLlmUsage({
+      phase: "classifier",
+      workload: "match_classifier",
+      model: modelId,
+      usage: responseUsage ?? errorObject?.usage,
+      durationMs: Date.now() - classifierStartedAt,
+      ok: false,
+      errorCode:
+        typeof errorObject?.name === "string" ? errorObject.name : "classifier_failed",
+      // The label the caller falls back to, so failed calls stay countable
+      // per keyword outcome.
+      meta: intentComparisonMeta(null, opts.keywordIntent),
+    });
     throw err;
   } finally {
     clearTimeout(timeoutId);

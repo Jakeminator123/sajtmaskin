@@ -1,4 +1,14 @@
 import { useCallback } from "react";
+import {
+  buildRequestIntent,
+  ConfirmedBuildFailure,
+  finishBuildRequest,
+  isBuildRequestPending,
+  isDefiniteBuildRejection,
+  pendingBuildRequest,
+  followReplayedBuildRequest,
+  restorePendingBuildChoices,
+} from "./build-request";
 import { toast } from "sonner";
 import { MODEL_LABELS, canonicalizeModelId, canonicalModelIdToOwnModelId, getBuildProfileId } from "@/lib/models/catalog";
 import { debugLog, errorLog } from "@/lib/utils/debug";
@@ -32,8 +42,14 @@ import {
   buildInitBuildChoicesInstructions,
   buildInitBuildChoicesMeta,
   getCurrentInitBuildChoices,
+  readInitCompositionChoices,
   resetInitBuildChoices,
 } from "@/lib/builder/init-build-choices";
+
+import { dispatchBuilderVersionSaved } from "@/lib/builder/builder-version-saved-event";
+import { agentBuildOrderPart } from "@/lib/openclaw/agent-build-order";
+
+let nextOptimisticSendId = 0;
 
 export function useSendMessage(
   params: ChatMessagingParams,
@@ -42,6 +58,7 @@ export function useSendMessage(
       initialMessage: string,
       options?: MessageOptions,
       systemPromptOverride?: string,
+      onVersionSaved?: (id: string) => void,
     ) => Promise<boolean>;
     streamAbortRef: React.MutableRefObject<AbortController | null>;
     lastSentSystemPromptRef: React.MutableRefObject<string | null>;
@@ -53,11 +70,16 @@ export function useSendMessage(
   const {
     chatId,
     activeVersionId,
+    userVersionSelection,
     latestKnownVersionId,
     appProjectId,
     selectedModelTier,
+    isModelTierReady,
     enableImageGenerations,
     enableImageMaterialization = false,
+    blobMediaPreference,
+    imageGenerationPreference,
+    scaffoldSelectionChangedRef,
     enableThinking,
     designThemePreset,
     systemPrompt,
@@ -66,10 +88,10 @@ export function useSendMessage(
     buildIntent,
     setBuildIntent,
     buildMethod,
+    promptHandoffId,
     scaffoldMode,
     scaffoldId,
     themeColors,
-    paletteState,
     pendingBriefRef: _pendingBriefRef,
     mutateVersions,
     setCurrentPreviewUrl,
@@ -115,16 +137,28 @@ export function useSendMessage(
       }
 
       if (!chatId) {
-        if (!(await createNewChat(messageText, options))) {
+        let versionId: string | undefined;
+        if (!(await createNewChat(messageText, options, undefined, (id) => { versionId = id; }))) {
           return { status: "rejected", reason: "create_chat_failed", turnRecorded: false };
         }
         clearPendingBuilderDraft();
-        return { status: "started", via: "new_chat" };
+        return { status: "started", via: "new_chat", ...(versionId && { versionId }) };
       }
 
+      const orderScope = `${appProjectId ?? "project"}:${chatId}`;
+      const orderControls = { selectedModelTier, enableImageGenerations, enableImageMaterialization, enableThinking,
+        systemPrompt: systemPrompt?.trim() || undefined, designThemePreset, themeColors, scaffoldMode, scaffoldId, buildMethod, promptHandoffId, promptAssistModel,
+        ...(blobMediaPreference !== undefined && { blobMediaPreference }),
+        ...(imageGenerationPreference !== undefined && { imageGenerationPreference }) };
+      const recovery = restorePendingBuildChoices(orderScope, messageText, options, orderControls,
+        appProjectId ? { scope: `${appProjectId}:new`, chatId } : undefined,
+        { projectId: appProjectId, chatId, scaffoldSelectionChanged: scaffoldSelectionChangedRef?.current, versionSelection: userVersionSelection });
+
       const now = Date.now();
-      const userMessageId = `user-${now}`;
-      const assistantMessageId = `assistant-${now}`;
+      const createdAt = new Date(now).toISOString();
+      const requestId = `${now}-${++nextOptimisticSendId}`;
+      const userMessageId = `user-${requestId}`;
+      const assistantMessageId = `assistant-${requestId}`;
 
       /**
        * Settle a rejection the server did NOT write down (`turnRecorded:
@@ -188,6 +222,7 @@ export function useSendMessage(
         settleRejectedTurn("Kunde inte starta generationen just nu — försök igen om en stund.");
         return true;
       };
+      const modelTierReady = isModelTierReady?.() ?? true;
       const canonicalTier = canonicalizeModelId(selectedModelTier) ?? "max";
       const engineModel = canonicalModelIdToOwnModelId(canonicalTier);
       const buildProfileId = getBuildProfileId(canonicalTier);
@@ -195,10 +230,9 @@ export function useSendMessage(
       debugLog("AI", "Send message requested", {
         messageLength: messageText.length,
         attachments: options.attachments?.length ?? 0,
-        buildProfile: MODEL_LABELS[canonicalTier],
-        buildProfileId,
-        internalModelSelection: canonicalTier,
-        engineModel,
+        ...(modelTierReady
+          ? { buildProfile: MODEL_LABELS[canonicalTier], buildProfileId, internalModelSelection: canonicalTier, engineModel }
+          : { modelSelection: "server" }),
       });
 
       // Synthetic sends (auto-repair, F3 kick) carry a `prompt-source`
@@ -212,18 +246,27 @@ export function useSendMessage(
         promptSourceKind === "autofix" || promptSourceKind === "f3-kick"
           ? { type: PROMPT_SOURCE_UI_PART_TYPE, sourceKind: promptSourceKind }
           : undefined;
+      // Sajtagentens byggorder: prompten är agentens, inte kundens. Servern
+      // sparar samma del på raden (`agentBuildOrderPart`), så den renderas som
+      // en systemrad både nu och efter en omladdning.
+      const buildOrderUiPart = options.buildOrder ? agentBuildOrderPart(options.buildOrder) : undefined;
+      const optimisticUserParts = [promptSourceUiPart, buildOrderUiPart].filter(
+        (part): part is NonNullable<typeof part> => Boolean(part),
+      );
       setPreviewBuildError?.(null);
       setPreviewProdBuild?.(null);
       setMessages((prev) => [
         ...prev,
         {
           id: userMessageId,
+          createdAt,
           role: "user",
           content: messageText,
-          uiParts: promptSourceUiPart ? [promptSourceUiPart] : undefined,
+          uiParts: optimisticUserParts.length > 0 ? optimisticUserParts : undefined,
         },
         {
           id: assistantMessageId,
+          createdAt,
           role: "assistant",
           content: "",
           thinking: "",
@@ -233,6 +276,7 @@ export function useSendMessage(
       ]);
 
       let requestBody: Record<string, unknown> | null = null;
+      let pendingOrder: ReturnType<typeof pendingBuildRequest> | undefined;
       // Hoisted so the catch block can distinguish between client-initiated
       // aborts (we cancelled this controller) vs server/provider-initiated
       // aborts (controller still un-aborted but `fetch` rejected).
@@ -279,6 +323,7 @@ export function useSendMessage(
         }
         const thinkingForTier = enableThinking;
         const promptMeta: Record<string, unknown> = {
+          ...readInitCompositionChoices(initChoicesMeta),
           promptOriginal: messageText,
           promptFormatted: formattedMessage,
           formattedChanged: formattedMessage.trim() !== messageText.trim(),
@@ -297,7 +342,6 @@ export function useSendMessage(
         if (appProjectId) promptMeta.appProjectId = appProjectId;
         if (designThemePreset && designThemePreset !== "off") promptMeta.designTheme = designThemePreset;
         if (themeColors) promptMeta.themeColors = themeColors;
-        if (paletteState?.selections?.length) promptMeta.palette = paletteState;
         if (initChoicesMeta?.pageCountHint) {
           promptMeta.pageCountHint = initChoicesMeta.pageCountHint;
         }
@@ -317,6 +361,8 @@ export function useSendMessage(
           promptMeta.complexityHint = initChoicesMeta.complexityHint;
         }
         if (options.planMode) promptMeta.planMode = true;
+        else promptMeta.engineOperation = "build";
+        if (options.buildOrder) promptMeta.buildOrder = options.buildOrder;
         if (options.promptSourceMeta && options.promptSourceMeta.sourceKind !== "f3-kick") {
           promptMeta.promptSourceKind = options.promptSourceMeta.sourceKind;
           promptMeta.promptSourceTechnical = options.promptSourceMeta.isTechnical;
@@ -337,6 +383,14 @@ export function useSendMessage(
           : activeVersionId?.trim();
         if (trimmedVersionId) {
           promptMeta.engineBaseVersionId = trimmedVersionId;
+        }
+        if (usedEngineBaseVersionOverride && (options.postBuildRepairFilesRevision || options.postBuildRepairExecution)) {
+          promptMeta.postBuildRepairFilesRevision = options.postBuildRepairFilesRevision;
+          promptMeta.postBuildRepairExecution = options.postBuildRepairExecution;
+        }
+        if (options.heroCorrectionFilesRevision && usedEngineBaseVersionOverride) {
+          promptMeta.heroCorrectionFilesRevision = options.heroCorrectionFilesRevision;
+          if (options.heroCorrectionSource) promptMeta.heroCorrectionSource = options.heroCorrectionSource;
         }
         // 5-2 stale-base gate (client half): on a regular follow-up the base is
         // the user's current builder selection, so tell the server which
@@ -360,16 +414,18 @@ export function useSendMessage(
         if (trimmedParentVersionId) {
           promptMeta.parentVersionId = trimmedParentVersionId;
         }
-        promptMeta.modelTier = selectedModelTier;
-        promptMeta.modelTierId = canonicalTier;
-        promptMeta.buildProfile = MODEL_LABELS[canonicalTier];
-        promptMeta.buildProfileId = buildProfileId;
-        promptMeta.modelId = engineModel;
+        if (modelTierReady) {
+          promptMeta.modelTier = selectedModelTier;
+          promptMeta.modelTierId = canonicalTier;
+          promptMeta.buildProfile = MODEL_LABELS[canonicalTier];
+          promptMeta.buildProfileId = buildProfileId;
+          promptMeta.modelId = engineModel;
+        }
         promptMeta.imageGenerations = enableImageGenerations;
 
         requestBody = {
           message: finalMessage,
-          modelId: selectedModelTier,
+          ...(modelTierReady ? { modelId: selectedModelTier } : {}),
           thinking: thinkingForTier,
           imageGenerations: enableImageGenerations,
           materializeImages: enableImageMaterialization,
@@ -403,10 +459,17 @@ export function useSendMessage(
         startStreamSafetyTimer(STREAM_SAFETY_TIMEOUT_DEFAULT_MS);
 
         const streamRequestStartedAt = Date.now();
-        let response = await fetch(`${engineChatBaseUrl(chatId)}/stream`, {
+        const recoveredIntent = recovery && buildRequestIntent(messageText, { options, ...recovery.controls, buildIntent: effectiveBuildIntent });
+        const reconnect = recovery && recoveredIntent === recovery.order.intent && isBuildRequestPending(recovery.order.scope, recovery.order.id) ? recovery : undefined;
+        const intent = reconnect ? reconnect.order.intent : buildRequestIntent(messageText, { options, ...orderControls, buildIntent: effectiveBuildIntent });
+        let order = pendingBuildRequest(reconnect ? reconnect.order.scope : orderScope, intent,
+          `${engineChatBaseUrl(chatId)}/stream`, requestBody,
+          !reconnect && appProjectId ? { scope: `${appProjectId}:new`, chatId } : undefined, userVersionSelection);
+        pendingOrder = order;
+        let response = await fetch(order.url, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(requestBody),
+          headers: { "Content-Type": "application/json", "x-build-request-id": order.id },
+          body: JSON.stringify(order.body),
           signal: streamController.signal,
         });
         streamController.signal.throwIfAborted();
@@ -444,9 +507,12 @@ export function useSendMessage(
                 "En nyare version hade hunnit skapas — din ändring appliceras på den i stället.",
             });
             mutateVersions();
+            finishBuildRequest(order.scope, order.id);
+            order = pendingBuildRequest(orderScope, intent, `${engineChatBaseUrl(chatId)}/stream`, requestBody, undefined, userVersionSelection);
+            pendingOrder = order;
             response = await fetch(`${engineChatBaseUrl(chatId)}/stream`, {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json", "x-build-request-id": order.id },
               body: JSON.stringify(requestBody),
               signal: streamController.signal,
             });
@@ -462,6 +528,9 @@ export function useSendMessage(
             // ignore
           }
           streamController.signal.throwIfAborted();
+          if (isDefiniteBuildRejection(response.status, errorData)) {
+            finishBuildRequest(order.scope, order.id);
+          }
           if (handleGenerationLockUnavailable(response.status, errorData)) {
             return { status: "rejected", reason: "generation_lock_unavailable", turnRecorded: false };
           }
@@ -633,6 +702,13 @@ export function useSendMessage(
           if (handleStaleBaseVersion(response.status, errorData)) {
             return { status: "rejected", reason: "stale_base_version", turnRecorded: false };
           }
+          if (response.status === 409 && errorData?.code === "hero_correction_unavailable") {
+            const message = "Öppna versionsdiagnostiken igen för att kontrollera det aktuella herovalet.";
+            toast.error(message);
+            mutateVersions();
+            settleRejectedTurn(message);
+            return { status: "rejected", reason: "hero_correction_unavailable", turnRecorded: false };
+          }
           if (isSajtmaskinAuthRequired(errorData)) {
             savePendingBuilderDraft({
               text: messageText,
@@ -653,6 +729,30 @@ export function useSendMessage(
           );
         }
 
+        if (response.headers.get("content-type")?.includes("application/json")) {
+          const reused = await response.json();
+          if (reused.reusedBuildRequest === true && reused.id === chatId) {
+            options.onTurnAccepted?.();
+            const replayed = await followReplayedBuildRequest(chatId, order.id, streamController.signal, setMessages, touchStreamSafetyTimer);
+            streamController.signal.throwIfAborted();
+            finishBuildRequest(order.scope, order.id);
+            mutateVersions();
+            onGenerationComplete?.({ chatId, ...replayed });
+            clearPendingBuilderDraft();
+            if (isFirstBuildAfterGate && replayed.versionId) resetInitBuildChoices();
+            const versionId = replayed.versionId !== trimmedVersionId ? replayed.versionId : undefined;
+            if (versionId) dispatchBuilderVersionSaved({
+              chatId, versionId, baseVersionId: trimmedVersionId || undefined,
+              actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
+              turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
+            });
+            return { status: "started", via: "stream", ...(versionId && { versionId }) };
+          }
+          throw new Error("Ogiltigt svar från byggströmmen");
+        }
+        // Servern har tagit emot turen: prompten bor i tråden från och med nu.
+        // Bygget tar minuter, så den som håller ett utkast får veta det direkt.
+        options.onTurnAccepted?.();
         const streamResult = await handleSseStream(
           response,
           {
@@ -677,6 +777,7 @@ export function useSendMessage(
           streamController.signal,
         );
         streamController.signal.throwIfAborted();
+        finishBuildRequest(order.scope, order.id);
         // Byggval consumed on the answering turn — clear once a real version
         // lands so abandoned plan/contract choices cannot leak into the next
         // new chat in the same SPA session.
@@ -684,8 +785,19 @@ export function useSendMessage(
           resetInitBuildChoices();
         }
         clearPendingBuilderDraft();
-        return { status: "started", via: "stream" };
+        const versionId = streamResult?.savedVersionId !== trimmedVersionId ? streamResult?.savedVersionId : undefined;
+        if (versionId) dispatchBuilderVersionSaved({
+          chatId, versionId, baseVersionId: trimmedVersionId || undefined,
+          actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
+          turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
+        });
+        return { status: "started", via: "stream", ...(versionId && { versionId }) };
       } catch (error) {
+        if (error instanceof ConfirmedBuildFailure && pendingOrder) finishBuildRequest(pendingOrder.scope, pendingOrder.id);
+        if (pendingOrder && isBuildRequestPending(pendingOrder.scope, pendingOrder.id)) {
+          const pendingBuildRequestId = pendingOrder.id;
+          setMessages((prev) => prev.map((m) => m.id === userMessageId ? { ...m, pendingBuildRequestId } : m));
+        }
         if (isClientInitiatedAbort(error, streamController)) {
           debugLog("AI", "Streaming send aborted by client");
           return { status: "aborted", by: "client" };
@@ -725,22 +837,27 @@ export function useSendMessage(
         );
         return { status: "failed", message };
       } finally {
-        if (!streamController || streamAbortRef.current === streamController) {
+        if (streamController && streamAbortRef.current === streamController) {
           clearStreamSafetyTimer();
-          setMessages((prev) =>
-            prev.map((m) => (m.id === assistantMessageId ? { ...m, isStreaming: false } : m)),
-          );
         }
+        // The timer is shared, but each request owns its own optimistic row.
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantMessageId && m.isStreaming ? { ...m, isStreaming: false } : m)),
+        );
       }
     },
     [
       chatId,
       activeVersionId,
+      userVersionSelection,
       latestKnownVersionId,
       appProjectId,
       createNewChat,
       enableImageGenerations,
       enableImageMaterialization,
+      blobMediaPreference,
+      imageGenerationPreference,
+      scaffoldSelectionChangedRef,
       enableThinking,
       designThemePreset,
       systemPrompt,
@@ -754,13 +871,14 @@ export function useSendMessage(
       onGenerationComplete,
       onPreviewSessionMeta,
       selectedModelTier,
+      isModelTierReady,
       buildIntent,
       setBuildIntent,
       buildMethod,
+      promptHandoffId,
       scaffoldMode,
       scaffoldId,
       themeColors,
-      paletteState,
       promptAssistModel,
       promptAssistDeep,
       mutateVersions,

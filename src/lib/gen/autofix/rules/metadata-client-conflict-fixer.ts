@@ -9,7 +9,7 @@
 
 import type { FixEntry } from "../types";
 import ts from "typescript";
-import { createTsxSourceFile } from "./import-binding-ast";
+import { createTsxSourceFile, findUseClientDirective } from "./import-binding-ast";
 import { indexIdentifierUsage } from "./type-value-position";
 
 const CLIENT_HOOKS = new Set([
@@ -147,13 +147,6 @@ function isStaticSpreadValue(expression: ts.Expression, props = false): boolean 
     if (name === undefined || (props && /^on[A-Z]/.test(name))) return false;
     return isStaticSpreadValue(property.initializer);
   });
-}
-
-function findClientDirective(sourceFile: ts.SourceFile): ts.ExpressionStatement | undefined {
-  for (const statement of sourceFile.statements) {
-    if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) break;
-    if (statement.expression.text === "use client") return statement;
-  }
 }
 
 function isExported(statement: ts.VariableStatement | ts.FunctionDeclaration): boolean {
@@ -415,7 +408,7 @@ export function fixMetadataClientConflict(
   filePath: string,
 ): { code: string; fixed: boolean; fixes: FixEntry[] } {
   const sourceFile = createTsxSourceFile(filePath, code);
-  const directive = findClientDirective(sourceFile);
+  const directive = findUseClientDirective(sourceFile);
   if (!directive || !hasMetadataExport(sourceFile)) {
     return { code, fixed: false, fixes: [] };
   }

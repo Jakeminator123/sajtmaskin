@@ -1,28 +1,45 @@
-"use client";
+import { redirect } from "next/navigation";
+import { GuidedAlinaProjectProvider } from "@/components/builder/shell/GuidedAlinaRead";
+import { GUIDED_BUILD_SOURCE } from "@/lib/builder/guided-build-choices";
+import { classicBuilderHref, type BuilderSearchParams } from "@/lib/builder/studio-ui";
+import { isRosaAlinaTextAvailable } from "@/lib/openclaw/alina-rosa-availability";
+import { BuilderPageClient } from "./BuilderPageClient";
 
-import { Loader2 } from "lucide-react";
-import { Suspense } from "react";
-import { BuilderShellContent } from "./BuilderShellContent";
-import { useBuilderPageController } from "./useBuilderPageController";
-
-function BuilderContent() {
-  const vm = useBuilderPageController();
-  return <BuilderShellContent {...vm} />;
-}
-
-export default function BuilderPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="bg-muted/30 flex h-screen items-center justify-center supports-[height:100dvh]:h-dvh">
-          <div className="text-center">
-            <Loader2 className="text-primary mx-auto h-8 w-8 animate-spin" />
-            <p className="text-muted-foreground mt-4 text-sm">Laddar byggaren…</p>
-          </div>
-        </div>
+export default async function BuilderPage({
+  searchParams,
+}: {
+  searchParams: Promise<BuilderSearchParams>;
+}) {
+  const params = await searchParams;
+  if ([params.ui].flat().includes("studio")) redirect(classicBuilderHref(params));
+  if (
+    params.source === GUIDED_BUILD_SOURCE &&
+    typeof params.project === "string" &&
+    params.project &&
+    isRosaAlinaTextAvailable()
+  ) {
+    const { getAdminUserForPage } = await import("@/lib/auth/admin");
+    const admin = await getAdminUserForPage();
+    if (admin.ok) {
+      const { getProjectByIdForOwner } = await import("@/lib/db/services/projects");
+      const project = await getProjectByIdForOwner(params.project, { userId: admin.user.id }).catch(
+        (error) => {
+          console.error("[builder] Could not verify guided Alina project", error);
+          return null;
+        },
+      );
+      if (
+        project &&
+        project.user_id === admin.user.id &&
+        project.category === GUIDED_BUILD_SOURCE
+      ) {
+        return (
+          <GuidedAlinaProjectProvider projectId={project.id}>
+            <BuilderPageClient />
+          </GuidedAlinaProjectProvider>
+        );
       }
-    >
-      <BuilderContent />
-    </Suspense>
-  );
+    }
+  }
+  return <BuilderPageClient />;
 }

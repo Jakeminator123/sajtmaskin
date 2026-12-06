@@ -6,7 +6,6 @@
  * Grouped during OMTAG-03 style refactor — no behavior change.
  */
 
-import type { PaletteState } from "@/lib/builder/palette";
 import type { ScaffoldVariant, VariantTemplateInspiration } from "../../scaffold-variants";
 import { resolveGoogleFontImportName } from "../../data/google-font-registry";
 import { formatBodyBackgroundRecipeLines, formatThemeTokenLines } from "../theme-token";
@@ -57,7 +56,7 @@ export function renderScaffoldVariantBlock(
     `- **Variant:** ${effectiveVariant.label} (\`${effectiveVariant.id}\`)`,
     `- **Scaffold:** \`${effectiveVariant.scaffoldId}\``,
     `- **Color mode:** ${effectiveVariant.colorMode}`,
-    `- **Signature motif:** ${effectiveVariant.signatureMotif}`,
+    ...(effectiveVariant.signatureMotif ? [`- **Signature motif:** ${effectiveVariant.signatureMotif}`] : []),
   ];
   if (effectiveVariant.description) {
     parts.push(`- **Variant purpose:** ${effectiveVariant.description}`);
@@ -182,7 +181,7 @@ export function renderDesignPriorityBlock(): string[] {
     "",
     "When multiple sources suggest different colors, fonts, or visual direction, follow this order:",
     "1. User-locked theme tokens (if set in builder UI) — absolute, never override",
-    "2. Brief visual direction (colorPalette, typography, tone, domainProfile) — primary design intent",
+    "2. Colors and visual direction explicitly requested by the user, then the brief (colorPalette, typography, tone, domainProfile)",
     "3. Scaffold Variant defaults (theme tokens, font pairings, signature motif, prompt hints) — fallback when brief is silent",
     "4. Static core defaults — fallback values from Core Rules when neither brief nor variant provides guidance",
     "",
@@ -245,10 +244,9 @@ function buildShadcnToolkitSummary(ctx?: { scaffoldId?: ScaffoldId | null }): st
 export function renderToolkitBlock(params: {
   resolvedScaffold: ScaffoldManifest | null | undefined;
   capabilityHints: string | undefined;
-  componentPalette: PaletteState | null | undefined;
   compact?: boolean;
 }): string[] {
-  const { resolvedScaffold, capabilityHints, componentPalette, compact } = params;
+  const { resolvedScaffold, capabilityHints, compact } = params;
   const capabilityLines = extractCapabilityHintLines(capabilityHints);
   if (compact) {
     const compactLines: string[] = [
@@ -269,11 +267,6 @@ export function renderToolkitBlock(params: {
     compactLines.push("");
     return compactLines;
   }
-  const paletteSelections = componentPalette?.selections ?? [];
-  const paletteLines = paletteSelections.slice(0, 12).map((selection) => {
-    const tags = selection.tags?.length ? ` (${selection.tags.slice(0, 3).join(", ")})` : "";
-    return `  - ${selection.label} [${selection.source}]${tags}`;
-  });
   const toolkitLines: string[] = [
     "## Your Toolkit",
     "",
@@ -287,10 +280,6 @@ export function renderToolkitBlock(params: {
   if (capabilityLines.length > 0) {
     toolkitLines.push("", "- Capability-driven additions for this request:");
     toolkitLines.push(...capabilityLines.map((line) => `  - ${line.slice(2)}`));
-  }
-  if (paletteLines.length > 0) {
-    toolkitLines.push("", "- Curated component palette from builder context:");
-    toolkitLines.push(...paletteLines);
   }
   toolkitLines.push("");
   return toolkitLines;

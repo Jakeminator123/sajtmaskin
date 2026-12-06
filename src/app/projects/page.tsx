@@ -17,6 +17,7 @@ import {
   Project,
 } from "@/lib/projects/project-client";
 import { ProjectCard } from "@/components/projects/project-card";
+import { explicitBuilderUi } from "@/lib/builder/studio-ui";
 import {
   countProjectListSegments,
   matchesProjectListSegment,
@@ -51,6 +52,7 @@ function ProjectsPageInner() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const builderUi = explicitBuilderUi(searchParams.get("ui"));
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -335,6 +337,7 @@ function ProjectsPageInner() {
                   {visibleProjects.map((project) => (
                     <ProjectCard
                       key={project.id}
+                      builderUi={builderUi}
                       project={project}
                       site={sitesById[project.id]}
                       onDelete={openDeleteDialog}

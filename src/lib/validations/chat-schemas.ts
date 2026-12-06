@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { acceptedRegistryChoiceSchema, registryCustomerRequestSchema } from "@/lib/openclaw/registry-choice";
+import { verifiedRegistryChoicesSchema } from "@/lib/openclaw/registry-advice-receipt";
+import { acceptedRegistryReferenceSchema } from "@/lib/openclaw/component-proposal";
 import { MAX_CHAT_MESSAGE_CHARS, MAX_CHAT_SYSTEM_CHARS } from "@/lib/builder/prompt-limits";
 import {
   ACCEPTED_MODEL_IDS,
@@ -32,6 +35,28 @@ const MAX_PROMPT_META_LABEL_CHARS = 200;
 
 const promptMetaSchema = z
   .object({
+    // The composer has already routed this send to code generation. Read-only
+    // questions use Sajtagent's chat endpoint.
+    engineOperation: z.literal("build").optional(),
+    heroCorrectionSource: z.strictObject({
+      versionId: z.string().min(1).max(128),
+      filesRevision: z.string().regex(/^[0-9a-f]{32}$/),
+    }).optional(),
+    heroCorrectionFilesRevision: z.string().regex(/^[0-9a-f]{32}$/).optional(),
+    postBuildRepairFilesRevision: z.string().regex(/^[0-9a-f]{32}$/).optional(),
+    postBuildRepairExecution: z.strictObject({
+      agentCustomerTurnId: z.string().trim().min(1).max(200),
+      agentActionId: z.string().trim().min(1).max(200),
+      baseActionId: z.string().trim().min(1).max(200),
+      attemptId: z.string().trim().min(1).max(200),
+      trigger: z.enum(["automatic", "explicit"]),
+    }).optional(),
+    buildOrder: z.object({
+      registryChoice: acceptedRegistryChoiceSchema.optional(),
+      registryAdviceReceipt: verifiedRegistryChoicesSchema.optional(),
+      registryCustomerRequest: registryCustomerRequestSchema.optional(),
+      registryReference: acceptedRegistryReferenceSchema.optional(),
+    }).passthrough().optional(),
     promptOriginal: z.string().max(MAX_PROMPT_META_TEXT_CHARS).optional(),
     promptFormatted: z.string().max(MAX_PROMPT_META_TEXT_CHARS).optional(),
     promptAssistModel: z.string().max(MAX_PROMPT_META_LABEL_CHARS).optional(),
@@ -56,7 +81,11 @@ const promptMetaSchema = z
     complexityHint: z.enum(["simple", "medium", "complex"]).optional(),
   })
   .partial()
-  .passthrough();
+  .passthrough()
+  .refine((meta) => !(meta.engineOperation === "build" && meta.planMode), {
+    path: ["engineOperation"],
+    message: "A build command cannot also request plan mode.",
+  });
 
 export const createChatSchema = z.object({
   message: z

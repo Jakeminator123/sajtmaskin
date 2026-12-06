@@ -111,7 +111,7 @@ function refreshWorkspaceAfterAdoptedPatch(chatId, workspaceDir, bootSnapshot, a
     removedPaths: removed.length,
   };
 }
-const { runInstallCommand } = require("./package-install.js");
+const { pickInstallMetricDetails, runInstallCommand } = require("./package-install.js");
 // Ingen load-cykel: storage-cleanup kräver denna modul enbart via en lazy
 // require inuti stopStaleRuntimes (körs långt efter att allt laddats).
 const { withNoSpaceCleanupRetry } = require("./storage-cleanup.js");
@@ -1260,6 +1260,7 @@ async function bootRuntimeForSession(session, options = {}) {
     delete stored.usedLegacyPeerDeps;
     delete stored.peerConflictDetected;
     delete stored.installKind;
+    delete stored.installMetrics;
     delete stored.dependencyFingerprint;
     stored.updatedAt = nowIso();
   });
@@ -1354,6 +1355,15 @@ async function bootRuntimeForSession(session, options = {}) {
           stored.installKind = installOutcome.installKind;
         } else if (installOutcome && installOutcome.skipped === true) {
           stored.installKind = "skipped";
+        }
+        if (installOutcome && typeof installOutcome.installType === "string") {
+          stored.installMetrics = {
+            installType: installOutcome.installType,
+            durationMs:
+              typeof installOutcome.durationMs === "number" ? installOutcome.durationMs : null,
+            seededFrom: installOutcome.seededFrom ?? null,
+            ...pickInstallMetricDetails(installOutcome),
+          };
         }
         if (
           installOutcome &&
@@ -1670,8 +1680,8 @@ function takeRestartBootsQueuedForTesting() {
   return count;
 }
 
-function getRuntimeStateForChat(chatId) {
-  const session = findSessionByChatId(readStoreSync(), chatId);
+function getRuntimeStateForChat(chatId, store = readStoreSync()) {
+  const session = findSessionByChatId(store, chatId);
   if (!session) {
     return {
       session: null,

@@ -12,7 +12,7 @@ import {
   curationTransactionArgs,
   CURATION_CLASS_RULE,
   CURATION_MAX_COMPLETION_TOKENS,
-  CURATION_MOCK_RULE,
+  CURATION_DEMO_DESCRIPTION_RULE,
   CURATION_WORKLOAD_ID,
   parseArgs,
   resolveCurationModel,
@@ -55,6 +55,10 @@ describe("curation model resolution", () => {
     expect(parseArgs(BASE_ARGV).model).toBe(
       getWorkloadDefaultModelFromManifest(CURATION_WORKLOAD_ID),
     );
+  });
+
+  it.each(["gpt-6.1-sol", "openai/gpt-6.1-sol"])("upgrades saved Sol selection %s", (id) => {
+    expect(resolveCurationModel(id)).toBe("gpt-6.2-sol");
   });
 
   it("accepts every id the manifest entry lists", () => {
@@ -161,8 +165,8 @@ describe("curator capability enforcement", () => {
   });
 
   it("describes mock behavior without inventing an env key", () => {
-    expect(CURATION_MOCK_RULE).toContain("WITHOUT live configuration");
-    expect(CURATION_MOCK_RULE).not.toMatch(/without a real key/i);
+    expect(CURATION_DEMO_DESCRIPTION_RULE).toContain("WITHOUT live configuration");
+    expect(CURATION_DEMO_DESCRIPTION_RULE).not.toMatch(/without a real key/i);
   });
 
   it("omits envVars for soft curation and scopes hard envVars to used source keys", () => {

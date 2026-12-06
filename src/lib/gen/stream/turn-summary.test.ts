@@ -3,6 +3,7 @@ import { appendStreamWarning } from "@/lib/builder/stream-warning";
 import {
   appendTurnSummary,
   buildTurnSummary,
+  buildTurnSummaryReceipt,
   composePersistedAssistantContent,
   extractUsefulModelProse,
   hasModelProseSummary,
@@ -72,12 +73,19 @@ describe("buildTurnSummary", () => {
       userPrompt: "Bygg en modern kundplattform för Content Online.",
       files: [
         file("app/page.tsx", "x"),
+        file("app/subscriptions/page.tsx", "x"),
         file("app/usage/page.tsx", "x"),
+        file("app/requests/page.tsx", "x"),
         file("components/stats-card.tsx", "x"),
         file("package.json", "{}"),
         file("tsconfig.json", "{}"),
       ],
-      routeNames: ["Overview", "Subscriptions", "Usage", "Requests"],
+      plannedRoutes: [
+        { path: "/", name: "Overview" },
+        { path: "/subscriptions", name: "Subscriptions" },
+        { path: "/usage", name: "Usage" },
+        { path: "/requests", name: "Requests" },
+      ],
       dossierLabels: ["Dashboard-diagram"],
       autofixFixCount: 20,
     });
@@ -97,19 +105,38 @@ describe("buildTurnSummary", () => {
     expect(main).not.toMatch(/autofix|preflight|scaffold|dossier|tsx|småfel|filer/i);
     // Housekeeping files (package.json, tsconfig.json) are not "files I made".
     expect(technical).toBe(
-      "Projektet har nu 3 filer totalt. Jag rättade 20 småfel i koden automatiskt (sådant som saknade importer).",
+      "Projektet har nu 5 filer totalt. Jag rättade 20 småfel i koden automatiskt (sådant som saknade importer).",
     );
   });
 
-  it("names common English routes in Swedish and counts the whole project, not the answer (V-12)", () => {
+  it("uses names only for saved pages and still counts an unplanned page", () => {
     const summary = buildTurnSummary({
       generationMode: "init",
-      files: [file("app/page.tsx", "x"), file("app/pricing/page.tsx", "x")],
-      routeNames: ["Startsida", "About us", "Pricing", "Contact", "Våra bullar"],
+      files: [
+        file("src/app/page.tsx", "x"),
+        file("src/app/(marketing)/pricing/page.tsx", "x"),
+        file("src/app/(marketing)/varsam-service/page.jsx", "x"),
+        file("src/app/(marketing)/homepage.tsx", "x"),
+      ],
+      plannedRoutes: [
+        { path: "/", name: "Startsida" },
+        { path: "pricing/", name: "Pricing" },
+        { path: "/kontakt", name: "Contact" },
+      ],
     });
-    expect(summary).toContain("5 sidor: Startsida, Om oss, Priser, Kontakt och Våra bullar.");
-    expect(summary).toContain("Projektet har nu 2 filer totalt.");
+    expect(summary).toContain("3 sidor: Startsida, Priser och /varsam-service.");
+    expect(summary).toContain("Projektet har nu 4 filer totalt.");
     expect(summary).not.toContain("skapades");
+  });
+
+  it("counts the Tenn draft as one page when contact was only planned and a placeholder API exists", () => {
+    const summary = buildTurnSummary({
+      generationMode: "init",
+      files: [file("app/api/placeholder/route.ts", "x"), file("app/page.tsx", "x")],
+      plannedRoutes: [{ path: "/", name: "Startsida" }, { path: "/kontakt", name: "Kontakt" }],
+    });
+    expect(summary).toContain("Sajten har 1 sida: Startsida.");
+    expect(summary).not.toContain("Kontakt.");
   });
 
   it("describes a follow-up by the parts of the site that changed, without quoting the request", () => {
@@ -217,7 +244,9 @@ describe("buildTurnSummary", () => {
       previousFiles: previous,
       rejectedStructural: [{ file: "components/hero.tsx" }],
     });
-    expect(summary).toContain("jag behöll den tidigare versionen av hero.tsx");
+    expect(summary).toContain("Jag sparade de delar av ändringen som kunde genomföras.");
+    expect(summary).toContain("Jag utelämnade ändringarna i hero.tsx");
+    expect(summary).not.toContain("Klart");
   });
 
   it("says so when nothing changed", () => {
@@ -256,6 +285,55 @@ describe("buildTurnSummary", () => {
     });
     expect(summary).toContain("Jag rättade ett småfel i koden automatiskt");
     expect(summary).not.toContain("1 småfel");
+  });
+
+  it("names residual verifier findings without burying them as 'Klart'", () => {
+    const summary = buildTurnSummary({
+      generationMode: "followUp",
+      userPrompt: "fixa menyer",
+      files: [file("app/page.tsx", "new")],
+      previousFiles: [file("app/page.tsx", "old")],
+      unresolvedFindings: [
+        {
+          id: "navigation-placeholder-actions",
+          detail: "Headerlänkar pekar fortfarande på href=\"#\".",
+        },
+      ],
+    });
+    expect(summary).toContain("Min automatiska kontroll hittade en sak som jag inte lyckades rätta");
+    expect(summary).toContain("Kvar att rätta: Headerlänkar pekar fortfarande på href=\"#\".");
+  });
+
+  it("skips unresolved findings on automatic repair passes", () => {
+    const summary = buildTurnSummary({
+      generationMode: "followUp",
+      repairPassIndex: 1,
+      files: [file("app/page.tsx", "fixed")],
+      previousFiles: [file("app/page.tsx", "old")],
+      unresolvedFindings: [{ id: "footer-dead-links", detail: "Footern har döda länkar." }],
+    });
+    expect(summary).not.toContain("Min automatiska kontroll");
+    expect(summary).not.toContain("Kvar att rätta");
+  });
+
+  it("counts in correct Swedish and keeps file names in the details drawer", () => {
+    const summary = buildTurnSummary({
+      generationMode: "followUp",
+      files: [file("app/page.tsx", "new")],
+      previousFiles: [file("app/page.tsx", "old")],
+      unresolvedFindings: [
+        { id: "footer-dead-links", detail: "components/site-footer.tsx: /#filosofi saknar mål" },
+        { id: "missing-required-prop", detail: "components/site-header.tsx: knapp utan text." },
+        { id: "a", detail: "tredje" },
+        { id: "b", detail: "fjärde" },
+      ],
+    }) as string;
+    const [visible, technical] = summary.split("\n\n");
+    expect(visible).toContain("hittade 4 saker som jag inte lyckades rätta");
+    expect(visible).not.toContain("site-footer");
+    expect(technical).toContain(
+      "Kvar att rätta: (1) components/site-footer.tsx: /#filosofi saknar mål. (2) components/site-header.tsx: knapp utan text. (3) tredje. Och 1 till.",
+    );
   });
 });
 
@@ -369,6 +447,24 @@ describe("composePersistedAssistantContent", () => {
     expect(content).not.toContain("ORIGINAL_UNREPAIRED_HERO");
     expect(content).toContain("REPAIRED_FINAL_HERO");
     expect(content).not.toContain("Klart — jag har byggt");
+  });
+
+  it("keeps protected merge results beside final model prose", () => {
+    const receipt = buildTurnSummaryReceipt({
+      generationMode: "followUp",
+      files: [file("app/page.tsx", "same")],
+      previousFiles: [file("app/page.tsx", "same")],
+      rejectedStructural: [{ file: "app/page.tsx" }],
+    });
+    const { content, turnSummary } = composePersistedAssistantContent({
+      rawContent: original,
+      rebuiltContent: `${EXPLANATION}\n\n${repaired}`,
+      ...receipt,
+    });
+    expect(turnSummary).toContain("utelämnade ändringarna i page.tsx");
+    expect(turnSummary).not.toContain("inga filer behövde ändras");
+    expect(content.trimEnd().endsWith(turnSummary as string)).toBe(true);
+    expect(times(content, EXPLANATION)).toBe(1);
   });
 
   it("recovers adequate raw prose once and keeps a stream warning once", () => {

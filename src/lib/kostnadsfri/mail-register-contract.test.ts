@@ -45,6 +45,33 @@ describe("kostnadsfri mail register contract", () => {
     ).toBe("unknown");
   });
 
+  it("preserves quick counters when present and accepts legacy records without them", () => {
+    const snapshot = structuredClone(fixture) as { pages: Record<string, unknown>[] };
+    const quick = { views: 4, accounts: 1, downloads: 2, requests: 2, edits: 1, errors: 1 };
+    snapshot.pages[0].quick = quick;
+    const pages = parseKostnadsfriRegisterResponse(snapshot);
+    expect(pages[0].quick).toEqual(quick);
+    expect(pages[1].quick).toBeUndefined();
+  });
+
+  it("preserves unavailable and legacy builder data separately and rejects impossible counts or identifiers", () => {
+    const snapshot = structuredClone(fixture) as { pages: Record<string, unknown>[] };
+    snapshot.pages[0].quickBuilder = { activated: true, completedEdits: 3, mailMessageId: "b".repeat(32) };
+    snapshot.pages[1].quickBuilder = null;
+    const pages = parseKostnadsfriRegisterResponse(snapshot);
+    expect(pages[0].quickBuilder).toEqual(snapshot.pages[0].quickBuilder);
+    expect(pages[1].quickBuilder).toBeNull();
+    expect(pages[2].quickBuilder).toBeUndefined();
+    for (const invalid of [
+      { activated: true, completedEdits: 4, mailMessageId: null },
+      { activated: false, completedEdits: 1, mailMessageId: null },
+      { activated: true, completedEdits: 0, mailMessageId: "unverified-id" },
+    ]) {
+      snapshot.pages[0].quickBuilder = invalid;
+      expect(() => parseKostnadsfriRegisterResponse(snapshot)).toThrow();
+    }
+  });
+
   it("does not infer an accepted mail or generation from URL correlation fields", () => {
     const pages = parseKostnadsfriRegisterResponse({
       ...(fixture as Record<string, unknown>),

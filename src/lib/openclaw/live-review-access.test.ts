@@ -136,7 +136,7 @@ describe("shouldAttachOpenClawLiveReviewContext", () => {
     ).toBe(true);
   });
 
-  it("auto-grant kräver huvudflaggan för vanlig Sajtagent-chatt", () => {
+  it("auto-grant kräver huvudflaggan för vanlig Alina-chatt", () => {
     expect(
       shouldAttachOpenClawLiveReviewContext({
         routingIntent: "guide",

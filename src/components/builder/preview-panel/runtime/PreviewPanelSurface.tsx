@@ -2,15 +2,11 @@
 
 import dynamic from "next/dynamic";
 import { Loader2 } from "lucide-react";
-import type { Dispatch, DragEvent, MouseEventHandler, RefObject, SetStateAction } from "react";
+import type { Dispatch, MouseEventHandler, RefObject, SetStateAction } from "react";
 import { Button } from "@/components/ui/button";
 import type { FileNode, ElementMapItem } from "@/lib/builder/types";
 import { buildJsxElementRegistry, type RegistryMatch } from "@/lib/builder/jsx-element-registry";
 import type { InsertionPoint } from "@/lib/builder/section-analyzer";
-import {
-  PreviewPanelComposerOverlay,
-  PreviewPanelComposerPalette,
-} from "../composer/PreviewPanelComposer";
 import { PreviewPanelAddPanel } from "../composer/PreviewPanelAddPanel";
 import type { ShadcnPlacementPicker } from "@/lib/builder/shadcn-insert";
 import { PreviewPanelChrome } from "./PreviewPanelChrome";
@@ -93,10 +89,7 @@ type PreviewPanelSurfaceProps = {
   codeDrafts: CodeDrafts;
   selectedRegistryLine: number | null;
   composerMode: boolean;
-  addPanelEnabled: boolean;
   placementMode: boolean;
-  composerHistoryBusy: boolean;
-  setIsComposerDragging: Dispatch<SetStateAction<boolean>>;
   onShadcnItemInsert?: PreviewPanelProps["onShadcnItemInsert"];
   onPickPlacement?: ShadcnPlacementPicker;
   isLoading: boolean;
@@ -108,23 +101,19 @@ type PreviewPanelSurfaceProps = {
   iframeRef: RefObject<HTMLIFrameElement | null>;
   handleIframeLoad: () => void;
   handleIframeError: () => void;
+  /** Vidarebefordras till `PreviewPanelFrame`s rörelselager. */
+  isGenerating?: boolean;
+  generationLabel?: string;
+  versionId?: string | null;
+  versionOnScreen?: boolean;
   versionMismatchPayload: PreviewPanelProps["versionMismatchPayload"];
   onForcePreviewResync?: PreviewPanelProps["onForcePreviewResync"];
   onPreviewSessionSuspect?: PreviewPanelProps["onPreviewSessionSuspect"];
-  showComposerOverlay: boolean;
   iframeLoading: boolean;
   externalLoading: boolean;
-  isComposerDragging: boolean;
   hoveredPlacement: InsertionPoint | null;
-  handleComposerDragOver: (e: DragEvent<HTMLDivElement>) => void;
   setHoveredPlacement: Dispatch<SetStateAction<InsertionPoint | null>>;
-  handleComposerDrop: (e: DragEvent<HTMLDivElement>) => void | Promise<void>;
   handlePlacementMouseMove: MouseEventHandler<HTMLDivElement>;
-  lastComposerActionLabel: string | null;
-  composerUndoStackLength: number;
-  composerRedoStackLength: number;
-  handleComposerUndo: () => void | Promise<void>;
-  handleComposerRedo: () => void | Promise<void>;
   shouldRenderInspectorDev: boolean;
   showPlacementOverlay: boolean;
   showInspectOverlay: boolean;
@@ -212,11 +201,8 @@ export function PreviewPanelSurface(props: PreviewPanelSurfaceProps) {
     codeDrafts,
     selectedRegistryLine,
     composerMode,
-    addPanelEnabled,
     placementMode,
     onPickPlacement,
-    composerHistoryBusy,
-    setIsComposerDragging,
     onShadcnItemInsert,
     isLoading,
     iframeDiagnosticCode,
@@ -227,23 +213,18 @@ export function PreviewPanelSurface(props: PreviewPanelSurfaceProps) {
     iframeRef,
     handleIframeLoad,
     handleIframeError,
+    isGenerating,
+    generationLabel,
+    versionId,
+    versionOnScreen,
     versionMismatchPayload,
     onForcePreviewResync,
     onPreviewSessionSuspect,
-    showComposerOverlay,
     iframeLoading,
     externalLoading,
-    isComposerDragging,
     hoveredPlacement,
-    handleComposerDragOver,
     setHoveredPlacement,
-    handleComposerDrop,
     handlePlacementMouseMove,
-    lastComposerActionLabel,
-    composerUndoStackLength,
-    composerRedoStackLength,
-    handleComposerUndo,
-    handleComposerRedo,
     shouldRenderInspectorDev,
     showPlacementOverlay,
     showInspectOverlay,
@@ -396,21 +377,12 @@ export function PreviewPanelSurface(props: PreviewPanelSurfaceProps) {
       ) : (
         <div className="flex min-h-0 flex-1 flex-row overflow-hidden">
           {composerMode ? (
-            addPanelEnabled ? (
-              <PreviewPanelAddPanel
-                disabled={!previewUrl || Boolean(placementMode) || composerHistoryBusy}
-                onDragStart={() => setIsComposerDragging(true)}
-                onDragEnd={() => setIsComposerDragging(false)}
-                onInsertShadcnItem={onShadcnItemInsert}
-                onPickPlacement={onPickPlacement}
-              />
-            ) : (
-              <PreviewPanelComposerPalette
-                disabled={!previewUrl || Boolean(placementMode) || composerHistoryBusy}
-                onDragStart={() => setIsComposerDragging(true)}
-                onDragEnd={() => setIsComposerDragging(false)}
-              />
-            )
+            <PreviewPanelAddPanel
+              disabled={!previewUrl || Boolean(placementMode)}
+              currentRoute={activePreviewRoute}
+              onInsertShadcnItem={onShadcnItemInsert}
+              onPickPlacement={onPickPlacement}
+            />
           ) : null}
           <div className="relative min-h-0 min-w-0 flex-1">
             <PreviewSurface
@@ -429,26 +401,11 @@ export function PreviewPanelSurface(props: PreviewPanelSurfaceProps) {
               bypassLoadingHardCap={isTier2LivePreview && iframeLoading && !externalLoading}
               versionMismatchPayload={versionMismatchPayload}
               onForceRestart={onForcePreviewResync ?? onPreviewSessionSuspect}
+              isGenerating={isGenerating}
+              generationLabel={generationLabel}
+              versionId={versionId}
+              versionOnScreen={versionOnScreen}
             >
-              {showComposerOverlay ? (
-                <PreviewPanelComposerOverlay
-                  show
-                  iframeLoading={iframeLoading}
-                  externalLoading={externalLoading}
-                  isDraggingBlock={isComposerDragging}
-                  hoveredPlacement={hoveredPlacement}
-                  onDragOver={handleComposerDragOver}
-                  onDragLeave={() => setHoveredPlacement(null)}
-                  onDrop={(ev) => void handleComposerDrop(ev)}
-                  onMouseMove={handlePlacementMouseMove}
-                  lastActionLabel={lastComposerActionLabel}
-                  canUndo={composerUndoStackLength > 0}
-                  canRedo={composerRedoStackLength > 0}
-                  historyBusy={composerHistoryBusy}
-                  onUndo={() => void handleComposerUndo()}
-                  onRedo={() => void handleComposerRedo()}
-                />
-              ) : null}
               {shouldRenderInspectorDev ? (
                 <PreviewPanelInspectorDev
                   showPlacementOverlay={showPlacementOverlay}

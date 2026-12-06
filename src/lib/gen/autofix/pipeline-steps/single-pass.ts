@@ -29,6 +29,7 @@ import {
 import { fixTailwindApplyOfComponents } from "../rules/tailwind-apply-component-fixer";
 import { fixAsConstBooleanKeys } from "../rules/as-const-boolean-keys";
 import { fixFooterCopyrightYear } from "../rules/footer-copyright-year-fixer";
+import { fixSvgSeededNoise } from "../rules/svg-seeded-noise-fixer";
 import { fixR3FVectorTuples } from "../rules/r3f-vector-tuple-fixer";
 import { fixZodV4Params } from "../rules/zod-v4-params-fixer";
 import { fixTypeOnlyImports } from "../rules/type-only-import-fixer";
@@ -51,6 +52,7 @@ import {
   resolveCapabilityDependencies,
   runDepCompleter,
 } from "../dep-completer";
+import { withoutUnusedThreeStack } from "@/lib/gen/export/project-scaffold";
 import { validateAndUpgradeDeps } from "../dep-version-validator";
 import { runSecurityChecks } from "../../security/run-security-checks";
 import { toFixEntries, type FixEntryDraft } from "../types";
@@ -187,9 +189,10 @@ export async function runAutoFixSinglePass(
   const defaultExportIndex = buildProjectDefaultExportIndex(project.files);
   // F2 SDK guard runs whenever we are NOT in F3. Backend SDK imports leaking
   // into a design-phase build are a hard preview-blocker, so absent
-  // `previewPolicy` defaults to "guard on" — legacy callers that genuinely
+  // `stage` defaults to "guard on" — legacy callers that genuinely
   // want F3 semantics must opt in explicitly.
-  const tier3GuardActive = context?.previewPolicy !== "fidelity3";
+  const tier3GuardActive = context?.stage !== "integrations";
+  const builtSdkModules = new Set(context?.builtSdkModules ?? []);
   // Verbatim repos manage scoped @radix-ui/* in their own manifest; rewriting
   // their imports to "radix-ui" targets a package the manifest never declared.
   // The explicit lane flag wins; without it, judge the manifest that travels
@@ -277,7 +280,7 @@ export async function runAutoFixSinglePass(
     // doesn't try to "fix" imports we're about to remove.
     if (tier3GuardActive && isTsxOrJsx) {
       try {
-        const guardResult = fixTier3SdkImports(currentCode);
+        const guardResult = fixTier3SdkImports(currentCode, builtSdkModules);
         if (guardResult.removedModules.length > 0) {
           currentCode = guardResult.code;
           allFixes.push({
@@ -803,6 +806,7 @@ export async function runAutoFixSinglePass(
           const fontResult2 = fixFontImport(currentCode, file.path, {
             scaffoldId: context?.scaffoldId ?? null,
             variantId: context?.variantId ?? null,
+            lookFontPair: context?.lookFontPair,
           });
           if (fontResult2.fixed) {
             currentCode = fontResult2.code;
@@ -923,6 +927,10 @@ export async function runAutoFixSinglePass(
           );
         }
       }
+
+      const svgNoise = fixSvgSeededNoise(currentCode, file.path);
+      currentCode = svgNoise.code;
+      allFixes.push(...svgNoise.fixes);
 
       // 5. syntax-validator (esbuild transform check)
       try {
@@ -1074,9 +1082,11 @@ export async function runAutoFixSinglePass(
   // Capability-driven dependency injection (plan-07 short): when the
   // orchestration metadata marks e.g. `visual-3d`, inject the dossier deps
   // deterministically even if the LLM forgot the imports.
-  const capabilityDependencies = resolveCapabilityDependencies(
-    context?.requestedCapabilities,
-    context?.selectedDossierIds,
+  // The React-Three stack is only kept when the code imports it; filtering here
+  // avoids injecting it just for the baseline merge to strip it again.
+  const capabilityDependencies = withoutUnusedThreeStack(
+    resolveCapabilityDependencies(context?.requestedCapabilities, context?.selectedDossierIds),
+    allDependencies,
   );
   if (Object.keys(capabilityDependencies).length > 0) {
     allDependencies = { ...capabilityDependencies, ...allDependencies };

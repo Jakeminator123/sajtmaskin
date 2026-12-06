@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  renderToolkitBlock,
   renderScaffoldResearchBlock,
   renderScaffoldVariantBlock,
   renderVariantTemplateInspirationBlock,
@@ -138,5 +139,16 @@ describe("renderVariantTemplateInspirationBlock", () => {
     } as never).join("\n");
     expect(rendered).toContain("Strong hierarchy");
     expect(rendered).toContain("Sharper composition");
+  });
+});
+
+describe("renderToolkitBlock", () => {
+  it("lists the shadcn layer but no builder-chosen component palette", () => {
+    const text = renderToolkitBlock({
+      resolvedScaffold: null,
+      capabilityHints: undefined,
+    }).join("\n");
+    expect(text).toContain("## Your Toolkit");
+    expect(text).not.toMatch(/Curated component palette/);
   });
 });

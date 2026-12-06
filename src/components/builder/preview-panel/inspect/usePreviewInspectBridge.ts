@@ -2,6 +2,7 @@
 
 import { INSPECT_BRIDGE_MESSAGE } from "@/lib/builder/inspect-bridge-feature";
 import { dispatchInspectCaptureEvent } from "@/lib/builder/inspect-events";
+import { readInspectSvgTarget, type InspectSvgTarget } from "@/lib/builder/inspect-svg-target";
 import type { BridgeSectionCandidate } from "@/lib/builder/section-analyzer";
 import {
   matchCapturedElement,
@@ -38,6 +39,7 @@ export type BridgeElement = {
   nearestHeading?: string | null;
   /** From `data-sajtmaskin-source` when the preview annotates DOM nodes. */
   sourcePath?: string | null;
+  svgTarget?: InspectSvgTarget;
   rect?: BridgeRect;
   viewport?: { w: number; h: number };
   /** Faktisk klickpunkt i viewport-koordinater (B-fix #164/#197). */
@@ -73,6 +75,9 @@ type BridgeIdentityStamp = {
   previewSessionId?: unknown;
   lifecycleToken?: unknown;
 };
+
+const WRONG_IDENTITY_STATUS = "Inspector-bron svarade med fel preview-identitet — ladda om previewn för att inspektera.";
+const READY_TIMEOUT_STATUS = "Inspector-bron svarade inte — växlar till kartläge.";
 
 export function bridgeIdentityStampMatches(
   stamp: BridgeIdentityStamp | null | undefined,
@@ -134,6 +139,7 @@ export function dispatchBridgeInspectPoint(pick: BridgePick, previewUrl: string 
   const yPercent = Number(((click.y / vh) * 100).toFixed(2));
   const sourcePath = match?.item.filePath || element.sourcePath || null;
   const sourceLine = match?.item.lineNumber ?? null;
+  const svgTarget = readInspectSvgTarget(element.svgTarget);
   const matchHint = sourcePath
     ? ` → ${sourcePath}${sourceLine != null ? `:${sourceLine}` : ""}`
     : "";
@@ -158,6 +164,7 @@ export function dispatchBridgeInspectPoint(pick: BridgePick, previewUrl: string 
       nearestHeading: element.nearestHeading ?? null,
       sourcePath,
       sourceLine,
+      ...(svgTarget && { svgTarget }),
     },
     source: "local",
   });
@@ -254,6 +261,7 @@ export function usePreviewInspectBridge(options: {
   } = options;
 
   const childReadyRef = useRef(false);
+  const handshake = useRef({ mismatch: false, timedOut: false });
   const liveRef = useRef(false);
   useEffect(() => {
     liveRef.current = enabled && active && inspectMode;
@@ -294,7 +302,8 @@ export function usePreviewInspectBridge(options: {
   // Ny preview-laddning → scriptet måste re-announcera 'ready'.
   useEffect(() => {
     childReadyRef.current = false;
-  }, [previewUrl, versionId, previewSessionId, lifecycleToken]);
+    handshake.current = { mismatch: false, timedOut: false };
+  }, [enabled, identityCurrent, previewUrl, versionId, previewSessionId, lifecycleToken]);
 
   // Pusha läget till barnet när toggeln ändras (om redan ready).
   useEffect(() => {
@@ -330,17 +339,23 @@ export function usePreviewInspectBridge(options: {
   useEffect(() => {
     onClientErrorRef.current = onClientError;
   }, [onClientError]);
+  const reportIdentityMismatch = useCallback(() => {
+    console.warn("[inspect-bridge] ready avvisades: identitetsstämpeln matchar inte aktiv preview-session");
+    setInspectStatus(WRONG_IDENTITY_STATUS);
+  }, [setInspectStatus]);
   useEffect(() => {
-    if (!enabled || !active || !inspectMode) return;
+    if (!enabled || !identityCurrent || !active || !inspectMode) return;
     if (childReadyRef.current) return;
     const READY_TIMEOUT_MS = 5000;
     const timer = setTimeout(() => {
       if (childReadyRef.current) return;
-      setInspectStatus("Inspector-bron svarade inte — växlar till kartläge.");
+      handshake.current.timedOut = true;
+      if (handshake.current.mismatch) reportIdentityMismatch();
+      else setInspectStatus(READY_TIMEOUT_STATUS);
       onBridgeUnavailableRef.current?.();
     }, READY_TIMEOUT_MS);
     return () => clearTimeout(timer);
-  }, [enabled, active, inspectMode, previewUrl, setInspectStatus]);
+  }, [enabled, identityCurrent, active, inspectMode, previewUrl, versionId, previewSessionId, lifecycleToken, setInspectStatus, reportIdentityMismatch]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -388,18 +403,19 @@ export function usePreviewInspectBridge(options: {
         // inspektorn dog spårlöst ner i det i prod döda kartläget. Diagnosen
         // ska synas för användaren utan att grinden öppnas.
         if (data.type === INSPECT_BRIDGE_MESSAGE.ready) {
-          console.warn(
-            "[inspect-bridge] ready avvisades: identitetsstämpeln matchar inte aktiv preview-session",
-          );
-          setInspectStatus(
-            "Inspector-bron svarade med fel preview-identitet — ladda om previewn för att inspektera.",
-          );
+          if (!childReadyRef.current && !handshake.current.mismatch && handshake.current.timedOut) {
+            reportIdentityMismatch();
+          }
+          handshake.current.mismatch = true;
         }
         return;
       }
 
       if (data.type === INSPECT_BRIDGE_MESSAGE.ready) {
         childReadyRef.current = true;
+        handshake.current = { mismatch: false, timedOut: false };
+        setInspectStatus((previous) =>
+          previous === WRONG_IDENTITY_STATUS || previous === READY_TIMEOUT_STATUS ? null : previous);
         onBridgeReadyRef.current?.();
         postMode(liveRef.current);
         // Placement kan redan vara aktiv när bron blir ready.
@@ -515,6 +531,7 @@ export function usePreviewInspectBridge(options: {
     elementRegistryRef,
     fetchFilesForRegistry,
     setInspectStatus,
+    reportIdentityMismatch,
     setLastCodeMatch,
     postMode,
     postRequestSections,
@@ -523,4 +540,17 @@ export function usePreviewInspectBridge(options: {
     onRegion,
     onSections,
   ]);
+
+  // A tier-2 iframe can finish loading before the parent knows its version.
+  // Ask the current document to announce its own complete identity again.
+  useEffect(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (!enabled || !identityCurrent || !win || !targetOrigin) return;
+    if (!previewSessionId || !versionId || lifecycleToken === undefined) return;
+    try {
+      win.postMessage({ type: INSPECT_BRIDGE_MESSAGE.requestReady }, targetOrigin);
+    } catch {
+      // The next document still announces itself when its script loads.
+    }
+  }, [enabled, identityCurrent, previewUrl, versionId, previewSessionId, lifecycleToken, iframeRef, targetOrigin]);
 }

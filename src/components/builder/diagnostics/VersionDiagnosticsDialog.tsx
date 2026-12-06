@@ -5,6 +5,8 @@ import { AlertCircle, KeyRound, Loader2, RefreshCw, Wrench } from "lucide-react"
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
+import type { VersionHeroReceipt } from "@/lib/builder/version-hero-receipt";
+import type { VersionCustomerRenderReceipt } from "@/lib/builder/version-customer-render-receipt";
 import {
   partitionErrorLogsByPass,
   selectActiveErrorLogs,
@@ -13,6 +15,8 @@ import type { EngineVersionLifecycleStage } from "@/lib/db/engine-version-lifecy
 import { openDossiersPanel } from "@/lib/builder/project-env-events";
 import { describePreviewDiagnosticCode } from "@/lib/gen/preview/diagnostics";
 import { dispatchAutoFixEvent } from "@/lib/hooks/chat/auto-fix-events";
+import { getBuilderBridge } from "@/lib/openclaw/builder-bridge";
+import { toast } from "sonner";
 import {
   Dialog,
   DialogContent,
@@ -33,6 +37,10 @@ type VersionDiagnosticsLog = {
 };
 
 type DiagnosticsSummary = {
+  customerRenderReceipt?: VersionCustomerRenderReceipt;
+  heroReceipt?: VersionHeroReceipt;
+  heroCorrectionRevision?: string;
+  heroCorrectionSource?: { versionId: string; filesRevision: string; versionNumber: number };
   total: number;
   activeTotal?: number;
   latestPassId?: string | null;
@@ -61,12 +69,42 @@ type DiagnosticsResponse = {
   error?: string;
 };
 
+const heroStatusLabels = {
+  verified: "Verifierat",
+  mismatch: "Avviker",
+  unverified: "Kan ej verifieras",
+};
+
+const customerRenderStatusLabels = {
+  passed: "Verifierat",
+  mismatch: "Avviker",
+  unverified: "Obekräftat",
+};
+
+const customerRenderBehaviorLabels = {
+  live_market_data: "Beställda livekurser",
+  motion: "Rörelseeffekt",
+  control: "Filter eller annan interaktiv kontroll",
+  framer_motion: "Framer Motion för rörelseeffekten",
+  illustration_text: "Synlig text i markerad illustration",
+  illustration_replacement: "Borttagen tidigare illustrationstext",
+  illustration_interaction: "Interaktion i markerad illustration",
+};
+
+function formatHeroOrder(order: VersionHeroReceipt["requested"]) {
+  if (!order) return "Beställningsuppgift saknas för den här filrevisionen.";
+  if (order.kind === "none") return "Beställt: endast text.";
+  const medium = order.kind === "image" ? "bild" : "video";
+  return "Beställt: " + medium + (order.placement === "before-title" ? " före rubriken." : " efter rubriken.");
+}
+
 const EMPTY_DIAGNOSTICS_LOGS: VersionDiagnosticsLog[] = [];
 
 type Props = {
   chatId: string | null;
   versionId: string | null;
   versionLabel?: string | null;
+  isLatestVersion?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /**
@@ -170,7 +208,7 @@ function DiagnosticsLogGroups({ logs }: { logs: VersionDiagnosticsLog[] }) {
             </div>
             <div className="mt-1 text-sm text-foreground">{log.message}</div>
             {log.meta ? (
-              <pre className="mt-2 overflow-x-auto rounded bg-black/30 p-2 text-[11px] text-muted-foreground">
+              <pre className="mt-2 overflow-x-auto rounded bg-black/30 p-2 text-[11px] whitespace-pre-wrap text-muted-foreground">
                 {JSON.stringify(log.meta, null, 2)}
               </pre>
             ) : null}
@@ -185,6 +223,7 @@ export function VersionDiagnosticsDialog({
   chatId,
   versionId,
   versionLabel = null,
+  isLatestVersion = false,
   open,
   onOpenChange,
   lifecycleStage = null,
@@ -217,7 +256,7 @@ export function VersionDiagnosticsDialog({
       setDataIdentity(null);
       try {
         const response = await fetch(
-          `${engineChatBaseUrl(chatId)}/versions/${encodeURIComponent(versionId)}/error-log`,
+          `${engineChatBaseUrl(chatId)}/versions/${encodeURIComponent(versionId)}/error-log?includeHero=1`,
           { signal: controller.signal },
         );
         const data = (await response.json().catch(() => null)) as DiagnosticsResponse | null;
@@ -388,6 +427,26 @@ export function VersionDiagnosticsDialog({
     log.category !== "product_postcheck.skipped";
   const canAutoFix = activeLogs.some(isAutoFixableLog);
 
+  const source = currentSummary?.heroCorrectionSource;
+  const correctionRevision = isLatestVersion && (currentSummary?.heroReceipt?.requested || source)
+    ? currentSummary.heroCorrectionRevision
+    : null;
+  const handleHeroCorrection = () => {
+    if (!chatId || !versionId || !correctionRevision) return;
+    const bridge = getBuilderBridge();
+    if (!bridge || bridge.getChatId() !== chatId || bridge.getActiveVersionId() !== versionId || !bridge.canSend()) {
+      toast.error("Välj den senaste versionen och vänta tills byggaren är ledig.");
+      return;
+    }
+    onOpenChange(false);
+    const message = source ? `Tillämpa herovalet från v${source.versionNumber} på startsidan.` : "Tillämpa mitt heroval på startsidan.";
+    void bridge.sendMessage(message, {
+      engineBaseVersionIdOverride: versionId,
+      heroCorrectionFilesRevision: correctionRevision,
+      ...(source && { heroCorrectionSource: { versionId: source.versionId, filesRevision: source.filesRevision } }),
+    }).catch(() => toast.error("Korrigeringen kunde inte skickas."));
+  };
+
   const handleAutoFix = () => {
     if (!chatId || !versionId) return;
     const reasons = Array.from(
@@ -413,7 +472,7 @@ export function VersionDiagnosticsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-3xl grid-cols-1 overflow-y-auto wrap-anywhere">
         <DialogHeader>
           <DialogTitle>Versionsdiagnostik</DialogTitle>
           <DialogDescription>
@@ -447,6 +506,40 @@ export function VersionDiagnosticsDialog({
           ) : null}
         </div>
 
+        {currentSummary?.customerRenderReceipt && (
+          <section aria-label="Kontroll av din beställning" className="rounded-md border px-3 py-2 text-sm">
+            <h3 className="font-semibold">Kontroll av din beställning</h3>
+            <p>
+              {currentSummary.customerRenderReceipt.behaviors.length ? "Samlat resultat" : "Sparat kontrollresultat"}
+              {" · "}{customerRenderStatusLabels[currentSummary.customerRenderReceipt.status]}
+            </p>
+            {currentSummary.customerRenderReceipt.behaviors.length > 0 && (
+              <ul className="mt-1 space-y-1">
+                {currentSummary.customerRenderReceipt.behaviors.map(({ kind, route, status }) => (
+                  <li key={kind + route}>
+                    {customerRenderBehaviorLabels[kind]} {route && route !== "/" && `på ${route}`} · {customerRenderStatusLabels[status]}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+        {currentSummary?.heroReceipt && (
+          <section aria-label="Ditt heroval" className="rounded-md border px-3 py-2 text-sm">
+            <h3 className="font-semibold">Ditt heroval</h3>
+            <p>{formatHeroOrder(currentSummary.heroReceipt.requested)}</p>
+            <p>Kontroll av den här filrevisionen · {heroStatusLabels[currentSummary.heroReceipt.status]}</p>
+            {currentSummary.heroReceipt.viewports && (
+              <p>Dator · {heroStatusLabels[currentSummary.heroReceipt.viewports.desktop]} / Mobil · {heroStatusLabels[currentSummary.heroReceipt.viewports.mobile]}</p>
+            )}
+            {currentSummary.heroReceipt.detail && <p>{currentSummary.heroReceipt.detail}</p>}
+            {correctionRevision && (
+              <Button type="button" size="sm" variant="outline" className="mt-2" onClick={handleHeroCorrection}>
+                {source ? `Tillämpa herovalet från v${source.versionNumber}` : "Tillämpa mitt heroval"}
+              </Button>
+            )}
+          </section>
+        )}
         {latestPreviewDescription ? (
           <div className="rounded-md border border-blue-500/20 bg-blue-500/5 px-3 py-2 text-sm text-blue-100">
             Senaste preview-diagnos: {latestPreviewDescription}

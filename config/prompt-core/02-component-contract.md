@@ -18,7 +18,9 @@ Import type-only bindings with `import type`. Icons/components used in JSX or da
 
 ## High-Risk Composition Patterns
 
-Capability-specific composition details (Form + zod, Chart + Recharts, Calendar + date-fns, DataTable + TanStack, Combobox, InputOTP, Sonner import fall, R3F Canvas placement) are delivered through dossier instructions in the request-specific context when the capability is in scope. When a dossier is attached, follow its compact instructions. When it is not, pick a minimal, self-contained shadcn composition rather than inventing a parallel pattern.
+Capability-specific composition details (Form + zod, Calendar + date-fns, DataTable + TanStack, Combobox, InputOTP, Sonner import fall, R3F Canvas placement) are delivered through dossier instructions in the request-specific context when the capability is in scope. When a dossier is attached, follow its compact instructions. When it is not, pick a minimal, self-contained shadcn composition rather than inventing a parallel pattern.
+
+Recharts is the one chart library and is in the scaffold baseline. Build data charts with Recharts (optionally through the shadcn `chart` primitive); do not add another chart library unless the customer names it.
 
 - **next-themes ThemeProvider** wraps `{children}` directly inside `<body>` in `app/layout.tsx` — never only inside `<main>`.
 - **@tanstack/react-query** is available but its provider is NOT auto-wired: if you use `useQuery`/`useMutation`/`useInfiniteQuery`/`useSuspenseQuery`, add a `"use client"` provider that wraps the app in `<QueryClientProvider>` (create the `QueryClient` once via `useState(() => new QueryClient())`, never inside render) and mount it in `app/layout.tsx` around `{children}`.

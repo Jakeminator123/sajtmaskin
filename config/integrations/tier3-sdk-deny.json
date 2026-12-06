@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "purpose": "Single source of truth for the F2 (design-stage) deny-list of tier-3 backend SDKs. Read by `src/lib/integrations/tier3-sdk-deny.ts`, which feeds both the autofix `tier3-sdk-guard-fixer` (mechanical strip) and the dynamic 'F2 / Design Stage Contract (HARD)' block in `src/lib/gen/system-prompt/` (post-Omtag 03 the legacy `system-prompt.ts` was split into a package — the contract block is rendered by `system-prompt/build-dynamic-context.ts`). Add a module here and both consumers pick it up. Categories drive the prompt rendering (one bullet per category); the flat module list drives the autofix matcher.",
+    "purpose": "REST LIST of the Design-stage (F2) SDK deny-list: SDKs of providers WITHOUT a dossier (model-built integrations stay supported) plus client SDKs no dossier manifest declares. The packages of hard dossiers in an integration-step capability are DERIVED from their manifests' `dependencies` by `src/lib/integrations/tier3-sdk-deny.ts` and must NOT be repeated here (tier3-sdk-deny.schema.test.ts guards that). The merged list feeds the autofix `tier3-sdk-guard-fixer` (mechanical strip) and the dynamic 'F2 / Design Stage Contract (HARD)' block rendered by `src/lib/gen/system-prompt/sections/session-contracts.ts`. Categories drive the prompt rendering (one bullet per category); the flat module list drives the autofix matcher.",
     "consumers": [
       "src/lib/gen/autofix/rules/tier3-sdk-guard-fixer.ts",
       "src/lib/gen/system-prompt/build-dynamic-context.ts (F2 design stage contract block)"
@@ -9,12 +9,11 @@
   "categories": [
     {
       "label": "Payments",
-      "modules": ["stripe", "@stripe/stripe-js", "@stripe/react-stripe-js"]
+      "modules": ["@stripe/stripe-js", "@stripe/react-stripe-js"]
     },
     {
       "label": "Auth",
       "modules": [
-        "@clerk/nextjs",
         "@clerk/clerk-sdk-node",
         "@clerk/clerk-react",
         "next-auth",
@@ -26,27 +25,15 @@
     },
     {
       "label": "Database",
-      "modules": [
-        "@supabase/supabase-js",
-        "@supabase/ssr",
-        "@supabase/auth-helpers-nextjs",
-        "mongodb",
-        "mongoose"
-      ]
+      "modules": ["@supabase/auth-helpers-nextjs", "mongodb", "mongoose"]
     },
     {
       "label": "Cache/queues",
-      "modules": [
-        "redis",
-        "ioredis",
-        "@upstash/redis",
-        "@upstash/ratelimit",
-        "@upstash/qstash"
-      ]
+      "modules": ["redis", "ioredis", "@upstash/redis", "@upstash/ratelimit", "@upstash/qstash"]
     },
     {
       "label": "Email",
-      "modules": ["resend", "@react-email/render"]
+      "modules": ["@react-email/render"]
     },
     {
       "label": "AI",
@@ -73,12 +60,7 @@
     },
     {
       "label": "Vercel managed",
-      "modules": [
-        "@vercel/blob",
-        "@vercel/kv",
-        "@vercel/postgres",
-        "@vercel/edge-config"
-      ]
+      "modules": ["@vercel/kv", "@vercel/postgres", "@vercel/edge-config"]
     },
     {
       "label": "CMS",

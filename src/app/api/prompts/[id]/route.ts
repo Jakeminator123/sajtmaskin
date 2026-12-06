@@ -8,6 +8,7 @@ import {
 import { getCurrentUser } from "@/lib/auth/auth";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
 import { publicAuditHandoffView } from "@/lib/builder/audit-handoff";
+import { GUIDED_BUILD_SOURCE, readGuidedChoices } from "@/lib/builder/guided-build-choices";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -40,8 +41,7 @@ function canUseCachedPrompt(
 export async function GET(request: NextRequest, { params }: RouteParams) {
   const session = ensureSessionIdFromRequest(request);
   const attachSessionCookie = (response: Response) => {
-    const setCookies =
-      session.setCookies ?? (session.setCookie ? [session.setCookie] : []);
+    const setCookies = session.setCookies ?? (session.setCookie ? [session.setCookie] : []);
     for (const setCookie of setCookies) {
       response.headers.append("Set-Cookie", setCookie);
     }
@@ -70,44 +70,55 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const cached = await getCachedPromptHandoff(promptId);
     const cachedPrompt = canUseCachedPrompt(cached, ownerScope) ? cached!.prompt : null;
     const consumed = await consumePromptHandoffForOwner(promptId, ownerScope);
-    if (!consumed) {
-      const existing = await getPromptHandoffByIdForOwner(promptId, ownerScope);
-      if (!existing) {
-        await deletePromptHandoffCache(promptId);
-        console.warn("[API/prompts] Prompt handoff not found:", promptId);
-        return attachSessionCookie(
-          NextResponse.json({ success: false, error: "Prompt not found" }, { status: 404 }),
-        );
-      }
-
-      await deletePromptHandoffCache(promptId);
-
-      const publicView = publicAuditHandoffView(existing.source, existing.payload);
+    const row = consumed ?? (await getPromptHandoffByIdForOwner(promptId, ownerScope));
+    await deletePromptHandoffCache(promptId);
+    if (!row || (row.source === GUIDED_BUILD_SOURCE && (!user?.id || row.user_id !== user.id))) {
+      console.warn("[API/prompts] Prompt handoff not found:", promptId);
       return attachSessionCookie(
-        NextResponse.json({
-          success: true,
-          prompt: cachedPrompt ?? existing.prompt,
-          source: existing.source || null,
-          projectId: existing.project_id || null,
-          consumedAt: existing.consumed_at ? String(existing.consumed_at) : null,
-          alreadyConsumed: Boolean(existing.consumed_at),
-          payloadKind: publicView.payloadKind,
-          domain: publicView.domain,
-        }),
+        NextResponse.json({ success: false, error: "Prompt not found" }, { status: 404 }),
       );
     }
-
-    await deletePromptHandoffCache(promptId);
-
-    const publicView = publicAuditHandoffView(consumed.source, consumed.payload);
+    const publicView = publicAuditHandoffView(row.source, row.payload);
+    let guided = null;
+    if (row.source === GUIDED_BUILD_SOURCE) {
+      const guidedChoices = readGuidedChoices(row.source, row.payload);
+      if (!guidedChoices || !row.project_id) {
+        return attachSessionCookie(
+          NextResponse.json(
+            {
+              success: false,
+              code: "GUIDED_HANDOFF_INVALID",
+              error: "Beställningens sparade byggval kunde inte läsas.",
+            },
+            { status: 409 },
+          ),
+        );
+      }
+      const { getOwnedGuidedProject } = await import("@/lib/db/services/audit-build-handoff");
+      const project = await getOwnedGuidedProject(row.project_id, row.user_id!, undefined, row.payload);
+      if (!project) {
+        return attachSessionCookie(
+          NextResponse.json(
+            {
+              success: false,
+              code: "GUIDED_PROJECT_MISSING",
+              error: "Projektet för byggförsöket finns inte längre.",
+            },
+            { status: 409 },
+          ),
+        );
+      }
+      guided = { guidedChoices, chatId: project.pendingMessage ? null : project.chatId, prompt: project.pendingMessage ?? row.prompt };
+    }
     return attachSessionCookie(
       NextResponse.json({
         success: true,
-        prompt: cachedPrompt ?? consumed.prompt,
-        source: consumed.source || null,
-        projectId: consumed.project_id || null,
-        consumedAt: consumed.consumed_at ? String(consumed.consumed_at) : null,
-        alreadyConsumed: false,
+        prompt: cachedPrompt ?? row.prompt,
+        source: row.source || null,
+        projectId: row.project_id || null,
+        consumedAt: row.consumed_at ? String(row.consumed_at) : null,
+        alreadyConsumed: !consumed && Boolean(row.consumed_at),
+        ...guided,
         payloadKind: publicView.payloadKind,
         domain: publicView.domain,
       }),

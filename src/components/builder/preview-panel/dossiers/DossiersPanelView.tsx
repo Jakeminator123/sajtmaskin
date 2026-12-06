@@ -21,7 +21,6 @@ import {
 import {
   DOSSIER_ENV_ENFORCEMENT_LABELS,
   describeDossierClass,
-  describeDossierMockMode,
 } from "@/lib/builder/dossier-axes";
 import { resolveDossierGroup } from "@/lib/builder/dossier-groups";
 import { cn } from "@/lib/utils";
@@ -116,7 +115,6 @@ export function DossiersPanelView({
   const renderRow = (entry: DossierOverviewEntry) => {
     const descriptor = describeDossierStatus(entry.status, stage, entry.class);
     const classDescriptor = describeDossierClass(entry.class);
-    const mockDescriptor = describeDossierMockMode(entry.mock);
     const nextAction = describeDossierNextAction(entry, descriptor);
     const isExpanded = expandedId === entry.id;
     const labelId = `dossier-label-${entry.id}`;
@@ -167,9 +165,9 @@ export function DossiersPanelView({
               <span className="rounded-md bg-gray-800/60 px-2 py-1" title={classDescriptor.hint}>
                 {classDescriptor.label}
               </span>
-              {entry.class === "hard" ? (
-                <span className="rounded-md bg-gray-800/60 px-2 py-1" title={mockDescriptor.hint}>
-                  Demoläge: {mockDescriptor.label}
+              {entry.demoDescription ? (
+                <span className="rounded-md bg-gray-800/60 px-2 py-1">
+                  Utan nyckel: {entry.demoDescription}
                 </span>
               ) : null}
               <span className="rounded-md bg-gray-800/60 px-2 py-1">

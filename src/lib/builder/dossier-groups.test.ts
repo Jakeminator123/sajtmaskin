@@ -74,10 +74,14 @@ describe("resolveDossierGroup", () => {
       "newsletter-subscribe": "contact",
       booking: "contact",
       "ai-chat": "ai",
+      "reading-progress": "data-content",
+      "content-comparison": "data-content",
+      "playable-piano": "interactive",
       "site-search": "search-maps",
       "map-display": "search-maps",
       "command-palette": "search-maps",
       "gallery-lightbox": "media",
+      "video-embed": "media",
       carousel: "media",
       "media-storage": "media",
       "visual-3d": "interactive",
@@ -89,6 +93,18 @@ describe("resolveDossierGroup", () => {
       "spatial-canvas": "interactive",
       // realtime / error-tracking / image-generation left the table
       // 2026-08-06 with their parked sole-provider dossiers.
+      "record-csv-export": "data-content",
+      "password-requirements": "auth",
+      "product-comparison": "commerce",
+      "local-text-draft": "data-content",
+      "theme-toggle": "interactive",
+      motion: "interactive",
+      "data-table": "data-content",
+      "markdown-content": "data-content",
+      "before-after-slider": "media",
+      "qr-code": "contact",
+      "animated-logo": "interactive",
+      "cookie-consent": "ops",
       analytics: "ops",
     };
 

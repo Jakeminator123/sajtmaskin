@@ -1,4 +1,3 @@
-import { normalizePaletteState, type PaletteState } from "@/lib/builder/palette";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
 
 import type { DesignReferenceAsset } from "./system-prompt";
@@ -241,7 +240,7 @@ function formatEmbeddableMediaReferences(attachments: RequestAttachment[]): stri
 
   if (videos.length > 0) {
     lines.push(
-      '**Videos** — embed with `<video controls playsInline src="<url>" …>` (or a `<source>` child) using the exact URL; add a subject-relevant `poster` and graceful fallback copy:',
+      '**Videos** — embed with `<video controls playsInline src="<url>" …>` (or a `<source>` child) using the exact URL; use a subject-relevant `poster` if available and provide graceful fallback copy:',
       "",
     );
     for (const a of videos) lines.push(...describe(a, "video"));
@@ -316,6 +315,7 @@ export function summarizeDesignReferences(
   return visualAttachments.map((attachment, index) => {
     const filename =
       asTrimmedString(attachment.filename) || getFilenameFromUrl(attachment.url) || `reference-${index + 1}`;
+    const purpose = asTrimmedString(attachment.purpose).slice(0, 240);
     if (attachment.purpose === "figma-reference") {
       return {
         kind: "figma",
@@ -327,6 +327,10 @@ export function summarizeDesignReferences(
     return {
       kind: "image",
       label: filename,
+      ...(purpose && { purpose }),
+      ...(!isVariantTemplateStyleReference(attachment) && /^https:\/\/[^\s<>"`\\]+$/u.test(attachment.url)
+        ? { url: attachment.url }
+        : {}),
       note: "Use it as a visual reference for composition, style, or UI treatment when relevant.",
     };
   });
@@ -356,12 +360,6 @@ export function extractDesignThemePresetFromMeta(meta: unknown): string | null {
   const value = asTrimmedString(meta.designTheme) || asTrimmedString(meta.designThemePreset);
   if (!value || value.toLowerCase() === "off") return null;
   return value;
-}
-
-export function extractPaletteStateFromMeta(meta: unknown): PaletteState | null {
-  if (!isRecord(meta)) return null;
-  const normalized = normalizePaletteState(meta.palette);
-  return normalized.selections.length > 0 ? normalized : null;
 }
 
 export function extractAppProjectIdFromMeta(meta: unknown): string {

@@ -3,10 +3,13 @@
  * successful version save so follow-up prompts can recover tier/contract/strategy
  * signals without duplicating the full optimized prompt.
  */
+import { normalizeStoredBuildSpec } from "@/lib/gen/build-spec/normalize-stored";
 import type { BuildSpecQualityTarget } from "./build-spec";
+import { customerIntentSchema } from "@/lib/builder/customer-intent";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import { filterProvidersForRemovedCapabilities } from "./capability-removal";
-import { getDossierById } from "./dossiers/registry";
+import { getDossierById, getInstructionOnlyCapabilities } from "./dossiers/registry";
+import { normalizeCapabilityId } from "./dossiers/select";
 import { PROMPT_WRAPPER_HEADINGS, wrapWithSection } from "./prompt-wrapper-contract";
 import {
   normalizePlanIntegrationContract,
@@ -109,6 +112,13 @@ export function sanitizeOrchestrationSnapshotForStorage(
   // (for example buildSpec/integrations) consume the key budget.
   const capabilitySignalsWritten = new Set<string>();
   if (depth === 0) {
+    if ("customerIntent" in input) {
+      const intent = customerIntentSchema.safeParse(input.customerIntent);
+      out.customerIntent = intent.success ? intent.data : null;
+      out.customerIntentVersionId = intent.success && typeof input.customerIntentVersionId === "string"
+        ? truncateString(input.customerIntentVersionId)
+        : null;
+    }
     for (const key of PROTECTED_TOP_LEVEL_KEYS) {
       if (!(key in input)) continue;
       const value = input[key];
@@ -146,6 +156,8 @@ export function sanitizeOrchestrationSnapshotForStorage(
   }
   if (keyCount.n > MAX_KEYS) return out;
   for (const [k, v] of Object.entries(input)) {
+    // Per-run block decisions live in version telemetry. The continuity snapshot caps arrays.
+    if (depth === 0 && (k === "dynamicContextPruning" || k === "customerIntent" || k === "customerIntentVersionId")) continue;
     if (depth === 0 && PROTECTED_TOP_LEVEL_KEY_SET.has(k)) continue;
     if (depth === 0 && (capabilitySignalsWritten.has(k) || k === "contractIntegrations")) continue;
     if (keyCount.n > MAX_KEYS) break;
@@ -195,6 +207,7 @@ export function buildPersistedOrchestrationSnapshot(params: {
 }): Record<string, unknown> {
   const base = sanitizeOrchestrationSnapshotForStorage({
     ...params.streamMeta,
+    customerIntentVersionId: params.versionId,
     lastVersionId: params.versionId,
     lastChatId: params.chatId,
     buildIntent: params.buildIntent ?? null,
@@ -250,7 +263,12 @@ export function mergePersistedOrchestrationSnapshots(
   if (typeof base.variantId === "string" && next.variantId === null) {
     merged.variantId = base.variantId;
   }
-  if (typeof base.variantTemplateId === "string" && next.variantTemplateId === null) {
+  const templateDecision = isPlainObjectRecord(next.variantSelection)
+    ? next.variantSelection.templateDecision
+    : null;
+  // An evaluated redesign may deliberately clear the previous template.
+  const abstained = isPlainObjectRecord(templateDecision) && templateDecision.status === "abstained";
+  if (typeof base.variantTemplateId === "string" && next.variantTemplateId === null && !abstained) {
     merged.variantTemplateId = base.variantTemplateId;
   }
   if (typeof base.scaffoldId === "string" && next.scaffoldId === null) {
@@ -645,9 +663,17 @@ export function buildFollowUpBriefFromSnapshot(
   const summary = extractBriefSummaryFromSnapshot(snapshot);
   if (!summary) return null;
   const out: Record<string, unknown> = {};
-  if (summary.requestedCapabilities && summary.requestedCapabilities.length > 0) {
-    out.requestedCapabilities = summary.requestedCapabilities;
-  }
+  // A saved brief can nominate a dossier again even when the floor drops it.
+  // Reuse durable capabilities only, and respect explicit removals in old briefs.
+  const excludedCapabilities = new Set([
+    ...getInstructionOnlyCapabilities(),
+    ...readRemovedCapabilitiesFromSnapshot(snapshot).map(normalizeCapabilityId),
+  ]);
+  const requestedCapabilities = (summary.requestedCapabilities ?? []).filter(
+    (capability) =>
+      typeof capability === "string" && !excludedCapabilities.has(normalizeCapabilityId(capability)),
+  );
+  if (requestedCapabilities.length > 0) out.requestedCapabilities = requestedCapabilities;
   // 2026-04-22 follow-up audit: snapshot sparar `domainProfile` som object
   // `{ domain, industry }` (se `extractBriefSummary` i
   // `own-engine-build-session.ts`), men `system-prompt/` deklarerar
@@ -713,7 +739,6 @@ export function buildFollowUpBriefFromSnapshot(
 const FOLLOW_UP_QUALITY_TARGETS = [
   "standard",
   "premium",
-  "release-candidate",
 ] as const satisfies readonly BuildSpecQualityTarget[];
 
 /**
@@ -802,11 +827,7 @@ function resolveContractQualityTarget(
   snapshot: Record<string, unknown> | null | undefined,
 ): BuildSpecQualityTarget | null {
   if (priorQualityTarget) return priorQualityTarget;
-  const buildSpec =
-    snapshot && typeof snapshot.buildSpec === "object" && snapshot.buildSpec !== null
-      ? (snapshot.buildSpec as Record<string, unknown>)
-      : null;
-  const raw = buildSpec?.qualityTarget;
+  const raw = normalizeStoredBuildSpec(snapshot?.buildSpec)?.qualityTarget;
   if (typeof raw === "string" && (FOLLOW_UP_QUALITY_TARGETS as readonly string[]).includes(raw)) {
     return raw as BuildSpecQualityTarget;
   }
@@ -933,10 +954,7 @@ export function prependOrchestrationContinuityToFollowUp(
   const scid = typeof snapshot.scaffoldId === "string" ? snapshot.scaffoldId : null;
   const lastV = typeof snapshot.lastVersionId === "string" ? snapshot.lastVersionId : null;
   const buildIntent = typeof snapshot.buildIntent === "string" ? snapshot.buildIntent : null;
-  const buildSpec =
-    snapshot.buildSpec && typeof snapshot.buildSpec === "object"
-      ? (snapshot.buildSpec as Record<string, unknown>)
-      : null;
+  const buildSpec = normalizeStoredBuildSpec(snapshot.buildSpec);
   const lines: string[] = [];
   if (tier) lines.push(`- Previous model tier: ${tier}`);
   if (strat) lines.push(`- Previous prompt strategy: ${strat}`);
@@ -949,8 +967,8 @@ export function prependOrchestrationContinuityToFollowUp(
   if (typeof buildSpec?.contextPolicy === "string") {
     lines.push(`- Previous context policy: ${buildSpec.contextPolicy}`);
   }
-  if (typeof buildSpec?.previewPolicy === "string") {
-    lines.push(`- Previous preview policy: ${buildSpec.previewPolicy}`);
+  if (typeof buildSpec?.stage === "string") {
+    lines.push(`- Previous lifecycle stage: ${buildSpec.stage}`);
   }
   if (typeof buildSpec?.stylePack === "string") {
     lines.push(`- Previous style pack: ${buildSpec.stylePack}`);

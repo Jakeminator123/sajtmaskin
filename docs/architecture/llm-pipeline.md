@@ -12,11 +12,78 @@ om generationen. Deep Brief, Byggval och tidigare versionsunderlag matas till
 [orchestrate.ts](../../src/lib/gen/orchestrate.ts). Vanlig follow-up återanvänder
 Snapshot-Brief; `clear-redesign` kan begära ny brief.
 
+I Auto väljer Alina snabbändring eller byggkommando även för tydliga
+ändringsorder när agenten är tillgänglig och chatten har befogenhet att agera.
+Explicit Bygg, init, svar på byggmotorns motfrågor och bilagebundna ändringar
+följer byggmotorn. Ägare är
+[composer-route.ts](../../src/lib/builder/composer-route.ts).
+
+Planering och kod följer den valda [byggprofilen](../../config/ai_models/10-own-engine.md).
+Builderns reglage **Visa resonemang** styr sammanfattningen. Appändringar,
+ändringar med högt kvalitetsmål och genererade ändringar på Hög eller Extra hög
+går igenom den fördjupade slutkontrollen även
+när en enskild textändring klassas som snabb.
+
+
+Vid omdesign återanvänder
+[delta-brief-phase.ts](../../src/lib/api/engine/chats/chat-message-stream/delta-brief-phase.ts)
+en förberedd JSON-brief i det aktuella meddelandet efter validering med
+`siteBriefSchema`. Den skrivs till samma brief som orkestreringen läser.
+Vanlig formaterad text tar briefsteget så färg, typografi, sidor och funktioner
+får typade värden före scaffold- och dossierval.
+
+[Briefens Byggval-formatter](../../src/lib/builder/brief-build-choices-format.ts)
+förmedlar samma strukturerade val till klientbrief och serverbrief. Temafamilj
+och uttryckligt färgläge påverkar briefens färgpalett. Med Auto beslutar briefen
+bakgrund och textfärg utifrån innehållet. [Promptfinaliseringen](../../src/lib/gen/orchestrate/finalize-prompts.ts)
+bevarar de beslutade ytorna och tillämpar vald temafamiljs accentfärger. Saknas
+en fullständig briefpalett används variantens färgläge som utgångspunkt.
+
+[Capability-bryggan](../../src/lib/gen/capability-dossier-bridge.ts) undertrycker
+kontaktleverans när formulärsignalen enbart kommer från identifierade
+autentiseringsformulär i samma klausul. Separata formulär efter exempelvis
+`login, then` behåller den ordinarie bryggan.
+Tidigare briefval följer den ordinarie capability-unionen och F2/F3-scope.
+
+[Den typade kundordern](../../src/lib/builder/customer-intent.ts) skiljer
+ämnet från funktioner som kunden vill ha, uttryckliga bortval, bevaranden och
+namngivna komponenter. Deep Brief tolkar kundtexten i samma strukturerade
+modellanrop. Vanliga uppföljningar och byggstarter utan en aktuell serverbrief
+gör en kort separat tolkning. Varje punkt måste citera ett ordagrant utdrag
+från den aktuella kundordern för att tolkningen ska styra bygget.
+
+Funktions- och recepturvalet använder positiva önskemål. Bortval gäller även
+efter att dossierförslagen har förenats. Kända bortval finns kvar i
+versionskontinuiteten tills kunden aktivt ber om funktionen igen. Den typade
+ordern följer med i systemprompten och versionsmärks i orkestreringssnapshoten.
+Om tolkningen inte går att validera används befintlig inferens.
+
+Vid uppföljningar går uttryckligt beställda ämnessidor till planeringen för
+namngivna rutter. Tilläggsavsikten knyts till varje ämnesklausul, så ett samtidigt
+redigeringsmål inte blir en ny rutt. Välkända sidtyper återanvänder befintliga rutemönster och
+övriga ämnen får en innehållsrutt från ämnesnamnet. Den första sidans
+innehållsämne kan därmed planeras separat från senare beställda undersidor.
+Inloggningsformulär behåller formulärvalidering. Kontaktmejl följer det separat
+beställda kontaktbehovet, med sparade briefval och versionsförmågor i den
+befintliga dossierunionen.
+
 Den råa användartexten, user message och chatthistoriken är requestunderlag.
 User prompt ska inte dupliceras som systemkontext. Typen
 [GenerationInputPackage](../../src/lib/gen/generation-input-package.ts) äger
 de beslutade orkestrerings-/systemdelarna; hela modellrequesten ägs fortfarande
 av requestlagret.
+
+## Alinas roll i ett bygge
+
+Alina kan besvara en fråga, föreslå en snabbändring eller beställa en ny byggtur med `start_build`. En byggorder innehåller prompt, etikett och motivering. Byggmotorn använder valt byggläge, validerad brief, tidigare version och sparad variant för att välja scaffold, variant, dossier och tillägg i systemprompten. En order går genom samma orkestrering som ett manuellt bygge. Direkt snabbändring har en separat, avgränsad filväg med chattens medgivande.
+
+Modellreglaget väljer resursnivå. **Extra hög** använder Astra i byggmotorn. En vanlig hälsning går till gatewayens snabba Sol när modellroutning är på. En granskning av fel går till Astra. En uttrycklig fråga om sajtens utseende kan i stället gå direkt till Responses med versionsägda skärmbilder. Kodgranskning, skärmbildsbedömning och verifierad interaktion är olika underlag. [Modellöversikt](../../config/ai_models/00-overview.md)
+
+### Parallella underagenter via Responses
+
+Dagens generator använder en modellström per anrop. `stepCountIs` begränsar verktygssteg i samma tur. OpenAI erbjuder separat delegering genom `client.beta.responses.create` med `betas: ["responses_multi_agent=v1"]` och `multi_agent.enabled`. Det installerade OpenAI-SDK:t stöder betan. Sajtmaskins nuvarande AI SDK-adapter för generatorn exponerar inte dessa agenthändelser.
+
+Ett första jämförelseprov kan låta två underagenter läsa samma frysta byggunderlag och oberoende granska mobil layout respektive användarflöden. En huvudagent väger ihop fynden och står ensam för filändringar. Vid ett senare prov med parallell kod ska varje uppgift ha egna filer och lämna ett ändringsförslag till huvudagenten. Integrationen behöver attribuera svar och verktygsanrop till rätt agent, avbryta hela trädet och koppla sammanlagd tokenförbrukning till samma byggversion. Ett tak på samtidiga underagenter begränsar samtidighet. Det behövs också ett tak för kostnad och körtid. Jämför samma beställning på en agent och flera med funktion, mobil/desktop, latens och API-kostnad som utfall. [OpenAI:s guide till multi-agent](https://developers.openai.com/api/docs/guides/responses-multi-agent)
 
 ## Fas 2 — Orkestrering och codegen
 
@@ -44,6 +111,10 @@ den publicerar ingen version, preview-URL eller sessionpekare före finalize.
 En förvärmd installation bevisar aldrig readiness. Lease, åtkomst och
 övertagande följer [preview-session-contract](../schemas/preview-session-contract.md)
 och [ENV](../ENV.md); aktivering kräver dess befintliga flagga.
+Skelettets `package.json` är baslinjen plus de valda dossierernas
+manifestberoenden (scaffolds tillför inga paket). Flaggan är av som standard och
+ska mätas med installtelemetrin (`installType`, `durationMs`, `seededFrom`)
+innan den slås på.
 
 ## Fas 3 — Finalize, verifiering och preview
 
@@ -67,6 +138,22 @@ Env-krav får granskas, men env-värden redakteras ur modellvyn och den vyn
 får aldrig skriva över persisterade env-bytes. Modell-emissioner och
 deterministiska tillskott hålls isär. Ägare: [fast-path.ts](../../src/lib/gen/stream/finalize-version/fast-path.ts)
 och [verifier-phase.ts](../../src/lib/gen/stream/finalize-version/verifier-phase.ts).
+
+Verifiern får veta vilket läge bygget är i. I designläget räcker lokal
+bekräftelse för ett formulär märkt `data-demo-only`. Verifiern kan stryka ett
+fynd om utebliven leverans när fyndets källposition matchar ett märkt formulär
+i en klientkomponent under en App Router-rot som monterar Sonner Toaster.
+Hanteraren ska enbart avbryta standardsubmit och visa en Sonner-toast.
+Trasiga kontroller och övriga fynd
+rapporteras som vanligt. I integrationsläget krävs riktig leverans.
+
+På vanliga byggturer visas kvarstående verifierarfynd i chattkvittot, med
+detaljerna i dess tekniska del. Finns modellprosa kompletteras den med
+kvarstående fynd, behållna filer eller blockerad förhandsvisning när det
+behövs. Samma tillägg sparas i meddelandet och skickas som `turn-summary`.
+Ägare
+`buildVerifierSystemPrompt` i [verifier-pass.ts](../../src/lib/gen/verify/verifier-pass.ts)
+och [turn-summary.ts](../../src/lib/gen/stream/turn-summary.ts).
 
 [RepairGate](../../src/lib/gen/autofix/llm-repair-gate.ts) används för residual
 efter deterministiska kontroller; samma `RepairLedger` deduplicerar arbetet
@@ -93,7 +180,10 @@ Dossier-scopade `env.example` och pipeline-`.env.local` beskrivs i
 bevarande, redesign-upplåsning och F3-capability-scope. Scaffold och variant
 fryses normalt, routes är ett golv och capabilities bevaras. Explicit
 borttagning vinner över promptinferens, tidigare brief, filbevis och
-godkännanden; delade dossierpaths behålls för kvarvarande ägare.
+godkännanden; delade dossierpaths behålls för kvarvarande ägare. En capability
+vars alla dossiers bara är instruktioner (inga filer, env-nycklar eller
+beroenden) återställs inte av golvet: den har inget eget att tappa, och
+instruktionerna hör bara hemma i den runda som ber om saken.
 
 I F3 begränsas capability-golvet till aktuell beställning, durabla
 godkännanden och basversionens filbevis, även när resultatet är tomt.
@@ -107,6 +197,8 @@ Bakgrundsverifiering (`verifying`) låser inte när versionens förhandsvisning
 redan är live; en ny send avbryter då den gamla verifieringen.
 Redis-låsfel stänger generationen med ett explicit fel. Gate/readiness använder
 föredragen version så en misslyckad F3-head inte ersätter en fungerande F2-design.
+
+Versionens `generation_telemetry.meta.dynamicContextPruning` innehåller `keptBlockKeys`, `droppedBlockKeys` och på nya körningar `truncatedBlockKeys`. Kortade nycklar ingår i behållna. För äldre kvitton utan kortningsfältet är det okänt om ett behållet block kom med i sin helhet. Uppskattade tokens kommer från packaren. Faktisk förbrukning finns i leverantörens usage. Källkvittot redovisar mallbild och textkanal var för sig. Ett gemensamt dossierblock visar inte exakt vilka filer som överlevde en kortning. Se [scaffoldkontraktet](../contracts/scaffold-system.md).
 
 ## F2/F3-regler
 

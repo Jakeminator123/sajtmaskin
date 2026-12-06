@@ -69,6 +69,11 @@ const REGISTRIES = [
       "generated-site-tier3-stub-placeholders",
       "ai-model-pricing",
       "openclaw-builder-prompt-tips",
+      "community-registries",
+      "db-targets",
+      "domain-pricing",
+      "dossier-verification-policy",
+      "local-development",
     ],
   },
 ];

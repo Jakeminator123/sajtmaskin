@@ -2,12 +2,10 @@ import type { CodeFile } from "../parser";
 import {
   buildCompleteProject,
   buildPlaceholderEnvLocalBody,
-  PLACEHOLDER_API_ROUTE,
 } from "./project-scaffold";
+import { resolveRuntimePlaceholderRoute } from "./placeholder-route";
 import { repairGeneratedFiles } from "../autofix/repair-generated-files";
 import { isPipelineAuthoredEnvLocal } from "../preview/env-local";
-
-export type { UiComponent } from "./project-scaffold-ui-reader";
 
 /**
  * Resolve whether `chatId` should be treated as a verbatim imported repo
@@ -67,21 +65,9 @@ export async function buildExportableProject(
     // injects the placeholder API route into the VM when the repo lacks it,
     // so verify/export must ship the same file — otherwise RenderGate would
     // build a project missing a route the live preview actually serves.
-    const hasPlaceholderRoute = filesForRuntimeAssembly.some(
-      (file) =>
-        file.path === "app/api/placeholder/route.ts" ||
-        file.path === "app/api/placeholder/route.js",
-    );
-    const verbatimFiles = hasPlaceholderRoute
-      ? [...filesForRuntimeAssembly]
-      : [
-          ...filesForRuntimeAssembly,
-          {
-            path: "app/api/placeholder/route.ts",
-            content: PLACEHOLDER_API_ROUTE,
-            language: "ts",
-          },
-        ];
+    const placeholderRoute = resolveRuntimePlaceholderRoute(filesForRuntimeAssembly);
+    const verbatimFiles = [...filesForRuntimeAssembly];
+    if (placeholderRoute) verbatimFiles.push(placeholderRoute);
     // Preview↔verify parity for env too (Codex P2 on #594): live preview
     // (`startPreviewSession` skipProjectScaffold) writes a runtime `.env.local`,
     // but this branch used to return only the repo files — quality-gate /

@@ -4,8 +4,8 @@ import { useSyncExternalStore } from "react";
 import type { VersionDisplayStatus } from "@/lib/builder/version-status-display";
 
 /**
- * Display tokens that mean "a generation / verify / repair is still in
- * flight for this version". Composer send and version-switching should wait.
+ * Display tokens for generation and repair that can still change this version.
+ * Background verification runs independently of the preview and composer.
  *
  * Intentionally excludes `retrying` (also used for terminal `superseded`)
  * and every finished token (`ready` / `promoted` / `failed` / `degraded` /
@@ -18,18 +18,12 @@ export const PIPELINE_LOCK_DISPLAY_STATUSES: ReadonlySet<VersionDisplayStatus> =
     "autofixing",
     "validating",
     "preflighting",
-    "verifying",
     "repairing",
   ]);
 
 export function isPipelineInteractionLocked(
   status: VersionDisplayStatus | null | undefined,
-  options: { previewVisible?: boolean } = {},
 ): boolean {
-  // Background server verification never blocks once the version's preview
-  // is on screen (prod 2026-11-11: 4-5 min lock after the site was visible).
-  // A new send aborts the old verify lane server-side (generation lock).
-  if (status === "verifying" && options.previewVisible === true) return false;
   return Boolean(status && PIPELINE_LOCK_DISPLAY_STATUSES.has(status));
 }
 

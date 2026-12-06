@@ -99,16 +99,16 @@ export function CubeToolsFace({
   return (
     <div className="h-full min-h-0 space-y-5 overflow-y-auto px-3 py-3" data-testid="cube-tools">
       {agentConfigured ? (
-        <ToolSection title="Sajtagenten">
+        <ToolSection title="Alina">
           <ToolSwitch
             label="Kommenterar efter varje bygge"
-            description="Sajtagenten säger kort vad som ändrades och föreslår ett nästa steg."
+            description="Alina säger kort vad som ändrades och föreslår ett nästa steg."
             checked={digestEnabled}
             onCheckedChange={onDigestEnabledChange}
             disabled={locked}
           />
           <p className="text-muted-foreground text-[11px] leading-4">
-            Vad Sajtagenten får göra väljer du vid inmatningen, under Chatt.
+            Vad Alina får göra väljer du vid inmatningen, under Chatt.
           </p>
         </ToolSection>
       ) : null}
@@ -121,8 +121,8 @@ export function CubeToolsFace({
           className="w-full"
         />
         <ToolSwitch
-          label="Resonemang"
-          description="Modellen tänker igenom uppgiften innan den skriver. Ger ofta bättre resultat, men tar längre tid."
+          label="Visa resonemang"
+          description="Visa modellens sammanfattning i chatten. Byggnivån styr hur mycket modellen tänker."
           checked={enableThinking}
           onCheckedChange={onEnableThinkingChange}
           disabled={locked}

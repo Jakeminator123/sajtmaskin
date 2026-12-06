@@ -565,11 +565,9 @@ describe("useVersionStatus — perpetual-spinner client backstop", () => {
 });
 
 /**
- * The 15-minute non-terminal cap and the 16-minute `failed` recheck are
- * separate clocks. A transport failure while `failed` is open must not
- * restart the failed window or arm the older cap, or a repair that lands
- * just after 15 minutes is never fetched. A version that never reaches
- * `failed` still stops at 15 minutes.
+ * The non-terminal cap and `failed` recheck have separate clocks. A transport
+ * failure while `failed` is open must preserve the window measured from the
+ * first observed failure so a late repair can still be fetched.
  */
 describe("useVersionStatus — failed window vs non-terminal cap", () => {
   const MINUTE = 60_000;
@@ -696,7 +694,7 @@ describe("useVersionStatus — failed window vs non-terminal cap", () => {
     expect(result.current.status?.done).toBe(true);
   });
 
-  it("still stops at 15 minutes when the projection never becomes failed", async () => {
+  it("stops after the verify/repair route budget if the projection stays nonterminal", async () => {
     const verifying = vs({ phase: "verifying", done: false, eventCount: 1 });
     const fetchMock = sequenceFetch([verifying]);
     vi.stubGlobal("fetch", fetchMock);
@@ -716,7 +714,7 @@ describe("useVersionStatus — failed window vs non-terminal cap", () => {
     expect(result.current.error).toBeNull();
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(15 * MINUTE);
+      await vi.advanceTimersByTimeAsync(16 * MINUTE);
     });
     expect(result.current.error).toBeNull();
     expect(result.current.status?.phase).toBe("verifying");

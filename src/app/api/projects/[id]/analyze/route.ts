@@ -1,7 +1,9 @@
+import { resolveOwnEngineModelId } from "@/lib/models/catalog";
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { getProjectByIdForOwner, getProjectData } from "@/lib/db/services/projects";
-import OpenAI from "openai";
+import type OpenAI from "openai";
+import { createOpenAIClient } from "@/lib/openai/client";
 import { PROJECT_ANALYZE_DEFAULT_MODEL } from "@/lib/gen/defaults";
 import { workloadResponsesReasoning } from "@/lib/ai-models/workload-reasoning";
 
@@ -27,27 +29,6 @@ interface RouteParams {
 }
 
 const MAX_PROJECT_ID_CHARS = 200;
-
-function getDirectApiKey(): string | null {
-  const key = process.env.OPENAI_API_KEY;
-  return key?.trim() || null;
-}
-
-type OpenAIClientConfig = {
-  client: OpenAI;
-  modelId: string;
-};
-
-function getOpenAIClientConfig(model: string): OpenAIClientConfig {
-  const directApiKey = getDirectApiKey();
-  if (!directApiKey) {
-    throw new Error("OPENAI_API_KEY is required.");
-  }
-  return {
-    client: new OpenAI({ apiKey: directApiKey }),
-    modelId: model.replace(/^openai\//, ""),
-  };
-}
 
 // Analysis system prompt
 const ANALYSIS_SYSTEM_PROMPT = `You are an expert web developer and code analyst.
@@ -197,10 +178,14 @@ Ge en strukturerad analys enligt formatet.`;
     console.info("[Analyze] Sending to OpenAI, context length:", totalChars);
 
     // 7. Call OpenAI Responses API
-    const openAiConfig = getOpenAIClientConfig(PROJECT_ANALYZE_DEFAULT_MODEL);
-    const response = await openAiConfig.client.responses.create({
-      model: openAiConfig.modelId,
-      ...workloadResponsesReasoning("project_analyze", openAiConfig.modelId),
+    const openai = createOpenAIClient();
+    if (!openai) {
+      throw new Error("OPENAI_API_KEY is required.");
+    }
+    const modelId = resolveOwnEngineModelId(PROJECT_ANALYZE_DEFAULT_MODEL);
+    const response = await openai.responses.create({
+      model: modelId,
+      ...workloadResponsesReasoning("project_analyze", modelId),
       instructions: ANALYSIS_SYSTEM_PROMPT,
       input: analysisPrompt,
       store: false, // Don't store analysis for privacy

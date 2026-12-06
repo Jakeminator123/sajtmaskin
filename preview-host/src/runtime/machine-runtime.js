@@ -32,6 +32,8 @@ const {
   INSTALL_TIMEOUT_MS,
   classifyInstallFailure,
   dependencyFingerprint,
+  canInstallOnWarmBase,
+  installMetrics,
   isNoSpaceInstallFailure,
   isPeerDependencyInstallFailure,
   resolveInstallCommand,
@@ -176,6 +178,7 @@ async function runInstallAttemptsInGuest(guest, workspace, install) {
  */
 async function installInGuest({ guest, workspace, filesJson, previewSessionId, log }) {
   const emit = log ?? (previewSessionId ? (message) => appendRuntimeLog(previewSessionId, message) : async () => {});
+  const startedAtMs = Date.now();
   const fingerprint = dependencyFingerprint(filesJson);
   const install = resolveInstallCommand(filesJson);
   const state = await guest.state(workspace);
@@ -194,12 +197,13 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
       peerConflictDetected: false,
       installKind: "skipped",
       dependencyFingerprint: fingerprint,
+      ...installMetrics("skip", startedAtMs),
     };
   }
   if (!install.lockfileStale) {
     const seeded = await guest.seedNodeModules(workspace, { fingerprint, from: "warm" }).catch(() => null);
     if (seeded?.seeded) {
-      await emit(`Seeded node_modules from the guest image's warm layer (fingerprint ${fingerprint.slice(0, 12)}).`);
+      await emit(`Seeded node_modules from the guest image's warm layer (fingerprint ${fingerprint.slice(0, 12)}, ${seeded.method ?? "copy"}).`);
       return {
         installed: true,
         skipped: false,
@@ -207,14 +211,66 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
         peerConflictDetected: false,
         installKind: "strict_pass",
         dependencyFingerprint: fingerprint,
-        seededFrom: "warm",
+        ...installMetrics("warm-seed", startedAtMs, "warm", {
+          seedMethod: seeded.method,
+          seedDurationMs: seeded.durationMs,
+        }),
       };
     }
   }
-  await emit(
-    `Dependency fingerprint changed in guest (prior=${priorFingerprint ? priorFingerprint.slice(0, 12) : "none"}, next=${fingerprint.slice(0, 12)}); installing with ${install.logLabel}.`,
-  );
-  const installResult = await runInstallAttemptsInGuest(guest, workspace, install);
+  // Base seed: the project is the warm baseline plus extra packages. Start from
+  // the baseline tree and let the package manager install only what is missing
+  // (from the image's npm cache). An older guest image ignores `mode` and
+  // answers `seeded: false`, which leaves the full install below unchanged.
+  let baseSeed = null;
+  // Not when node_modules already exists: `npm install` on the project's own
+  // tree is already a delta install, and replacing it would redo earlier work.
+  if (state?.hasNodeModules !== true && canInstallOnWarmBase(filesJson, install)) {
+    const seeded = await guest
+      .seedNodeModules(workspace, { fingerprint, from: "warm", mode: "base" })
+      .catch(() => null);
+    if (seeded?.seeded === true && seeded.mode === "base") {
+      baseSeed = {
+        seedMethod: seeded.method,
+        seedDurationMs: seeded.durationMs,
+        deltaPackageCount: Array.isArray(seeded.deltaPackages) ? seeded.deltaPackages.length : undefined,
+      };
+      await emit(
+        `Seeded the warm baseline node_modules (${seeded.method ?? "copy"}); installing ${baseSeed.deltaPackageCount ?? "the"} extra package(s) on top with ${install.logLabel}.`,
+      );
+    }
+  }
+  if (!baseSeed) {
+    await emit(
+      `Dependency fingerprint changed in guest (prior=${priorFingerprint ? priorFingerprint.slice(0, 12) : "none"}, next=${fingerprint.slice(0, 12)}); installing with ${install.logLabel}.`,
+    );
+  }
+  const checkPostcondition = () =>
+    verifyInstalledDependencies(null, filesJson, {
+      packageManager: install.packageManager,
+      commandRunner: (command, options) =>
+        guest.exec(workspace, { command, timeoutMs: options?.timeoutMs ?? 60_000, env: { NODE_ENV: "development" } }),
+      existsProbe: async (name) => {
+        const probe = `node_modules/${name}`;
+        const probed = await guest.state(workspace, { probes: [probe] });
+        return probed?.probes?.[probe] === true;
+      },
+    });
+  let installResult = await runInstallAttemptsInGuest(guest, workspace, install);
+  let postcondition = installResult.passed ? await checkPostcondition() : null;
+  if (baseSeed && (!installResult.passed || !postcondition?.ok)) {
+    // The seeded tree must never be the reason a boot fails: drop it and run
+    // the same full install an unseeded workspace gets.
+    await emit(
+      `Install on the warm baseline did not hold (${installResult.passed ? `missing ${postcondition.missing.join(", ")}` : (installResult.failureReason ?? "install failed")}); removing node_modules and running a full install.`,
+    );
+    await guest.patchWorkspace(workspace, {}, ["node_modules"]);
+    baseSeed = null;
+    installResult = await runInstallAttemptsInGuest(guest, workspace, install);
+    postcondition = installResult.passed ? await checkPostcondition() : null;
+  }
+  const installType = baseSeed ? "base-seed" : "cold-install";
+  const metrics = () => installMetrics(installType, startedAtMs, baseSeed ? "warm" : null, baseSeed);
   if (!installResult.passed) {
     const failureReason = installResult.failureReason ?? "unknown";
     const priorReason =
@@ -231,19 +287,10 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
       failureReason,
       runtime: "machine",
       npmDebugLog: null,
+      ...metrics(),
     };
     throw error;
   }
-  const postcondition = await verifyInstalledDependencies(null, filesJson, {
-    packageManager: install.packageManager,
-    commandRunner: (command, options) =>
-      guest.exec(workspace, { command, timeoutMs: options?.timeoutMs ?? 60_000, env: { NODE_ENV: "development" } }),
-    existsProbe: async (name) => {
-      const probe = `node_modules/${name}`;
-      const probed = await guest.state(workspace, { probes: [probe] });
-      return probed?.probes?.[probe] === true;
-    },
-  });
   if (!postcondition.ok) {
     await emit(
       `${install.logLabel} exited 0 in guest but the dependency postcondition failed (checked via ${postcondition.checkedWith}): missing ${postcondition.missing.join(", ")}.`,
@@ -267,6 +314,7 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
     installKind: installResult.usedFallback ? "fallback" : "strict_pass",
     dependencyFingerprint: fingerprint,
     installOutput: installResult.output,
+    ...metrics(),
   };
   if (install.lockfileStale) {
     for (const name of install.packageManager === "pnpm"

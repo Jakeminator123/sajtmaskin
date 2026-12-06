@@ -44,6 +44,96 @@ afterEach(() => {
 });
 
 describe("useOpenClawChat — turn ownership", () => {
+  it.each([
+    "Visa två menyblock för en kvällskrog",
+    "Nej tack, jag avstår båda",
+    "Visa två menyblock och använd tydlig svenska i ditt svar.",
+    "Visa hur man kan använda det första av två menyblock på startsidan.",
+    "Visa två menyblock och använd det första på startsidan, om vi väljer det.",
+    "Visa två menyblock. Om vi väljer det första, använd det på startsidan.",
+  ])(
+    "keeps registry advice and rejection read-only even when the gateway emits a build action (%s)",
+    async (prompt) => {
+      // Svaret behåller sitt action-block (ett propose_components måste
+      // överleva), men turen saknar byggmedgivande: ett start_build blir
+      // högst ett kort som kunden själv måste klicka på.
+      const action = '<openclaw-action>{"type":"start_build","prompt":"Bygg menyn"}</openclaw-action>';
+      const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        reply("Här är ett svar. " + action),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      useOpenClawStore.setState({
+        editEnabled: true,
+        powersOn: true,
+        grantedPowers: ["armed_autonomy"],
+      });
+      const { result } = renderHook(() => useOpenClawChat());
+      await act(async () => { await result.current.send(prompt, { allowBuild: true }); });
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).buildConsent).toBe(false);
+      expect(useOpenClawStore.getState().messages).toEqual([
+        expect.objectContaining({ role: "user", allowBuild: false }),
+        expect.objectContaining({ role: "assistant", content: "Här är ett svar. " + action, consentAtSend: false }),
+      ]);
+    },
+  );
+
+  it.each([
+    "Visa två menyblock från registret och använd det första på startsidan.",
+    "Hitta två menyblock och använd det första på startsidan.",
+    "Hitta två menyblock och använd det första i menysektionen.",
+    "Hitta två menyblock och använd det första på /meny.",
+  ])("keeps build consent and a build action for an explicit registry order (%s)", async (prompt) => {
+    const action = '<openclaw-action>{"type":"start_build","prompt":"Bygg menyn"}</openclaw-action>';
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      reply("Jag använder det första menyblocket. " + action),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    useOpenClawStore.setState({
+      editEnabled: true,
+      powersOn: true,
+      grantedPowers: ["armed_autonomy"],
+    });
+    const { result } = renderHook(() => useOpenClawChat());
+    await act(async () => { await result.current.send(prompt, { allowBuild: true }); });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).buildConsent).toBe(true);
+    expect(useOpenClawStore.getState().messages).toEqual([
+      expect.objectContaining({ role: "user", allowBuild: true }),
+      expect.objectContaining({ role: "assistant", content: expect.stringContaining(action), consentAtSend: true }),
+    ]);
+  });
+
+  it("ends an older mission when the customer rejects both menu proposals", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      reply('Jag förstår. <openclaw-action>{"type":"start_build","prompt":"Bygg menyblocket"}</openclaw-action>'),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    useOpenClawStore.setState({
+      editEnabled: true,
+      powersOn: true,
+      grantedPowers: ["armed_autonomy"],
+      armedMandate: { mode: "followups", remaining: 2, createdAt: Date.now(), reason: "Tidigare order" },
+      armedContinuation: createArmedContinuationWatch(null),
+      messages: [
+        { id: "older-build", role: "user", kind: "chat", content: "Bygg en restaurangsajt", timestamp: 1, allowBuild: true },
+        { id: "compare", role: "user", kind: "chat", content: "Visa två sätt att presentera menyn.", timestamp: 2, allowBuild: false },
+        { id: "options", role: "assistant", kind: "chat", content: "1. @sajtmaskin/restaurant-menu-list\n2. @sajtmaskin/restaurant-menu-tabs", timestamp: 3 },
+      ],
+    });
+    const { result } = renderHook(() => useOpenClawChat());
+    await act(async () => {
+      await result.current.send("Nej tack, jag vill inte ha något av förslagen.", { allowBuild: true });
+    });
+    const state = useOpenClawStore.getState();
+    expect(state.messages[0].allowBuild).toBe(false);
+    expect(state.armedMandate).toBeNull();
+    expect(state.armedContinuation).toBeNull();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).buildConsent).toBe(false);
+    expect(state.messages.at(-1)).toMatchObject({ content: expect.stringContaining("Jag förstår."), consentAtSend: false });
+  });
+
   it("internal README examples cannot revoke a real user's grants or bounded continuation", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply("Råd efter filläsning")));
     const mandate = { mode: "followups" as const, remaining: 2, createdAt: Date.now() - 1000, reason: "Explicit old order" };
@@ -93,7 +183,9 @@ describe("useOpenClawChat — turn ownership", () => {
     ["Byt rubriken till Välkommen", true, ["armed_autonomy"], true],
     ["Kan du lägga till en karta på kontaktsidan", true, ["armed_autonomy"], true],
     ["Kan du lägga till en karta på kontaktsidan?", true, ["armed_autonomy"], true],
-    ["Kan du göra punkt 2", true, ["armed_autonomy"], true],
+    ["Kan du göra punkt 2", true, ["armed_autonomy"], false],
+    ["Läs koden", true, ["armed_autonomy"], false],
+    ["Ja", true, ["armed_autonomy"], false],
     ["Byt rubriken till Välkommen", true, ["quick_edit"], true],
     ["Vad tycker du om sidan?", true, ["armed_autonomy"], false],
     ["Byt rubriken till Välkommen", undefined, ["armed_autonomy"], false],
@@ -150,6 +242,22 @@ describe("useOpenClawChat — turn ownership", () => {
     expect(useOpenClawStore.getState().messages[0].allowBuild).toBe(false);
   });
 
+  it("saves a version-bound receipt when a completed digest proposes another build", async () => {
+    const action = '{"type":"start_build","label":"Byt typsnitt","prompt":"Byt typsnitt i alla sektioner och behåll resten av sajten."}';
+    vi.stubGlobal("fetch", vi.fn(async () => reply(`Jag startar bygget nu. <openclaw-action>${action}</openclaw-action>`)));
+    const { result } = renderHook(() => useOpenClawChat());
+    const settled = vi.fn();
+    await act(async () => {
+      await result.current.send("[Byggresultat] Builderturen är klar och godkänd.", {
+        internal: true, builderTarget: { chatId: "chat-1", versionId: "v3" },
+        onConversationSettled: settled,
+      });
+    });
+    const answer = useOpenClawStore.getState().messages.at(-1);
+    expect(answer?.content).toBe("Byggresultat för version v3. Alina avvisade den föreslagna åtgärden.");
+    expect(settled).toHaveBeenLastCalledWith(expect.arrayContaining([answer]));
+  });
+
   it("binds a build-result turn to its mission only while the mission's own turn carries consent", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply("Jag lagar felet.")));
     useOpenClawStore.setState({
@@ -157,9 +265,10 @@ describe("useOpenClawChat — turn ownership", () => {
     });
     const { result } = renderHook(() => useOpenClawChat());
     const internal = { internal: true, allowArming: false, countTowardCampaignQuota: false } as const;
+    const repair = { chatId: "chat-1", versionId: "v1", filesRevision: "r1", diagnosis: "Typecheck saknar signalpanelen.", baseActionId: "build-first" };
 
     await act(async () => {
-      await result.current.send("[Byggresultat] Builderturen är misslyckad.", { ...internal, mission: { rootTurnId: "order" } });
+      await result.current.send("[Byggresultat] Builderturen är misslyckad.", { ...internal, mission: { rootTurnId: "order", repair } });
     });
     const carried = useOpenClawStore.getState().messages.find((message) => message.content.startsWith("[Byggresultat]"));
     expect(carried).toMatchObject({ kind: "internal", allowBuild: true, missionTurnId: "order" });
@@ -171,7 +280,7 @@ describe("useOpenClawChat — turn ownership", () => {
       });
     });
     await act(async () => {
-      await result.current.send("[Byggresultat] Builderturen är klar.", { ...internal, mission: { rootTurnId: "revoked" } });
+      await result.current.send("[Byggresultat] Builderturen är klar.", { ...internal, mission: { rootTurnId: "revoked", repair } });
     });
     await act(async () => {
       await result.current.send("[Byggresultat] Builderturen är klar igen.", internal);
@@ -288,6 +397,30 @@ describe("useOpenClawChat — turn ownership", () => {
     expect(useOpenClawStore.getState().messages.at(-1)?.content).not.toBe(
       "För sent",
     );
+  });
+
+  it("keeps a stopped source request uncertain when browser abort prevents a server receipt", async () => {
+    const outcome = vi.fn();
+    let requestSignal: AbortSignal | undefined;
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      requestSignal = init?.signal ?? undefined;
+      requestSignal!.addEventListener("abort", () => reject(new DOMException("Stopped", "AbortError")), { once: true });
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useOpenClawChat());
+    let send!: Promise<void>;
+    act(() => {
+      send = result.current.send("Sammanfatta källan.", {
+        readTask: { source: { url: "https://example.org", passage: "Underlag." } }, onDispatchOutcome: outcome,
+      });
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).readTask).toMatchObject({ source: { passage: "Underlag." } });
+    await act(async () => { result.current.stop(); await send; });
+    expect(requestSignal!.aborted).toBe(true);
+    expect(outcome).toHaveBeenCalledExactlyOnceWith("uncertain");
+    expect(useOpenClawStore.getState().messages.at(-1)?.delivery).toBe("interrupted");
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("unmount aborts the owned request and leaves the next surface usable", async () => {

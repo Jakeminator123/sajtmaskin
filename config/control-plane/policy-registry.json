@@ -118,7 +118,7 @@
         "danger": "low"
       },
       "mobility": "risky",
-      "notes": "read by src/lib/builder/domain-inference.ts. Structurally validated by docs/schemas/strict/domain-rules.schema.json via backoffice/test_validate_matching_config.py (npm run backoffice:test, blocking in CI). See schema-registry id domain-rules-schema."
+      "notes": "Domain classification plus explicitly shared vocabulary used by capability inference and scaffold ecommerce matching. Structurally validated by docs/schemas/strict/domain-rules.schema.json via backoffice/test_validate_matching_config.py (npm run backoffice:test, blocking in CI). See schema-registry id domain-rules-schema."
     },
     {
       "id": "prompt-heuristic-tokens",
@@ -170,23 +170,6 @@
       },
       "mobility": "safe",
       "notes": "CI/tooling-only: check:terms:contract blocks glossary ownership and active-doc alias drift; the broader check:terms scan remains advisory. Not app runtime."
-    },
-    {
-      "id": "shadcn-mirror-audit-policy",
-      "sourceOfTruth": "config/shadcn-mirror-audit-policy.json",
-      "type": "policy",
-      "validator": "mirror:audit",
-      "ciStatus": "manual",
-      "runtimeEnforced": false,
-      "runtimeStatus": "declared-only",
-      "backoffice": {
-        "surface": "shadcn-audit",
-        "editable": true,
-        "writePath": "config/shadcn-mirror-audit-policy.json",
-        "danger": "low"
-      },
-      "mobility": "safe",
-      "notes": "research audit only."
     },
     {
       "id": "placeholder-harmless",
@@ -431,6 +414,91 @@
       "backoffice": { "surface": null, "editable": false, "writePath": null, "danger": "medium" },
       "mobility": "risky",
       "notes": "Canonical OpenClaw chat-context selection and routing policy."
+    },
+    {
+      "id": "community-registries",
+      "sourceOfTruth": "config/community-registries.json",
+      "type": "policy",
+      "validator": "test:ci",
+      "ciStatus": "hard",
+      "runtimeEnforced": true,
+      "runtimeStatus": "wired",
+      "backoffice": {
+        "surface": null,
+        "editable": false,
+        "writePath": null,
+        "danger": "medium"
+      },
+      "mobility": "risky",
+      "notes": "Registry descriptors (src/lib/shadcn/registry-descriptors.ts): URL, index, key, surfaces, install mode, caps, seed and overrides per registry, read by the resolver, search, item/index routes and builder catalog. registry-descriptors.test.ts locks components.json to it; shadcn:health checks live upstream availability."
+    },
+    {
+      "id": "db-targets",
+      "sourceOfTruth": "config/db-targets.json",
+      "type": "policy",
+      "validator": "db:check-target",
+      "ciStatus": "hard",
+      "runtimeEnforced": false,
+      "runtimeStatus": "n/a",
+      "backoffice": {
+        "surface": null,
+        "editable": false,
+        "writePath": null,
+        "danger": "high"
+      },
+      "mobility": "risky",
+      "notes": "Database identity and Vercel environment mapping for prebuild, CI and database guard scripts. Backoffice operations use it for target safety and confirmation without offering a config reader or editor. The Next.js app does not load it at runtime."
+    },
+    {
+      "id": "domain-pricing",
+      "sourceOfTruth": "config/domain-pricing.json",
+      "type": "policy",
+      "validator": "test:ci",
+      "ciStatus": "hard",
+      "runtimeEnforced": true,
+      "runtimeStatus": "wired",
+      "backoffice": {
+        "surface": null,
+        "editable": false,
+        "writePath": null,
+        "danger": "high"
+      },
+      "mobility": "risky",
+      "notes": "src/lib/domains/pricing.ts reads per-TLD reference figures and seed/fallback settings. The pricing_settings database row owns live markup and exchange rate. Binding prices require a registrar quote. Next.js admin uses the defaults and a reference example; editing effective settings there writes to the database."
+    },
+    {
+      "id": "dossier-verification-policy",
+      "sourceOfTruth": "config/dossier-verification-policy.json",
+      "type": "policy",
+      "validator": "dossiers:check-freshness",
+      "ciStatus": "hard",
+      "runtimeEnforced": false,
+      "runtimeStatus": "n/a",
+      "backoffice": {
+        "surface": null,
+        "editable": false,
+        "writePath": null,
+        "danger": "medium"
+      },
+      "mobility": "risky",
+      "notes": "The dossier acceptance workflow checks hard/soft evidence age, the warning window and missing or invalid evidence. It blocks matrix runs that require current evidence. App runtime does not load this file."
+    },
+    {
+      "id": "local-development",
+      "sourceOfTruth": "config/local-development.json",
+      "type": "policy",
+      "validator": "test:ci",
+      "ciStatus": "hard",
+      "runtimeEnforced": false,
+      "runtimeStatus": "n/a",
+      "backoffice": {
+        "surface": null,
+        "editable": false,
+        "writePath": null,
+        "danger": "medium"
+      },
+      "mobility": "risky",
+      "notes": "Local setup and env:pull enforce repository and Vercel project identity; the Render identity is a documented reference. Local-setup tests exercise the linked-project and env-pull guards offline. No Next.js runtime consumer."
     }
   ]
 }

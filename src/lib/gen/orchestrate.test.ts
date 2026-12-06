@@ -21,7 +21,7 @@ function makeBuildSpec(overrides: Partial<BuildSpec> = {}): BuildSpec {
     routePlanSummary: "",
     stylePack: "neutral",
     qualityTarget: "standard",
-    previewPolicy: "fidelity2",
+    stage: "design",
     verificationPolicy: "standard",
     contextPolicy: "light",
     referenceCategories: [],
@@ -187,16 +187,6 @@ describe("inheritQualityTargetFromPriorVersion (P22)", () => {
     expect(result.qualityTarget).toBe("premium");
   });
 
-  it("does NOT inherit when prior would lower release-candidate (F3) → premium", () => {
-    const baseSpec = makeBuildSpec({
-      generationMode: "followUp",
-      qualityTarget: "release-candidate",
-    });
-    const result = inheritQualityTargetFromPriorVersion("chat-1", baseSpec, "premium");
-    expect(result).toBe(baseSpec);
-    expect(result.qualityTarget).toBe("release-candidate");
-  });
-
   it("leaves baseSpec untouched when no prior qualityTarget is provided", () => {
     const baseSpec = makeBuildSpec({
       generationMode: "followUp",
@@ -209,11 +199,11 @@ describe("inheritQualityTargetFromPriorVersion (P22)", () => {
   it("does not inherit on init runs even when a prior target is given", () => {
     const baseSpec = makeBuildSpec({
       generationMode: "init",
-      qualityTarget: "premium",
+      qualityTarget: "standard",
     });
-    const result = inheritQualityTargetFromPriorVersion("chat-1", baseSpec, "release-candidate");
+    const result = inheritQualityTargetFromPriorVersion("chat-1", baseSpec, "premium");
     expect(result).toBe(baseSpec);
-    expect(result.qualityTarget).toBe("premium");
+    expect(result.qualityTarget).toBe("standard");
   });
 
   it("is a no-op when prior target equals current target", () => {
@@ -344,7 +334,7 @@ describe("filterDossierCapabilitiesForPrompt (#198 physics-3d invariant)", () =>
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: ["physics-3d", "visual-3d"],
       prompt: "a cinematic landing page for a law firm",
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     // visual-3d is dropped (no explicit 3D request) → physics-3d must follow,
     // otherwise we ship a physics dossier with no Three.js renderer.
@@ -356,7 +346,7 @@ describe("filterDossierCapabilitiesForPrompt (#198 physics-3d invariant)", () =>
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: ["physics-3d", "visual-3d"],
       prompt: "a three.js webgl scene with gravity and falling objects",
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(result).toContain("visual-3d");
     expect(result).toContain("physics-3d");
@@ -368,7 +358,7 @@ describe("filterDossierCapabilitiesForPrompt (#198 physics-3d invariant)", () =>
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: ["gallery-lightbox", "command-search"],
       prompt: "a marketing site",
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(result).toEqual(["gallery-lightbox", "command-palette"]);
   });
@@ -384,7 +374,7 @@ describe("filterDossierCapabilitiesForPrompt (auth after the 2026-07-22 merge)",
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: ["supabase-auth", "auth"],
       prompt: "medlemssida med supabase login",
-      previewPolicy: "fidelity3",
+      stage: "integrations",
     });
     expect(result.filter((cap) => cap === "auth")).toHaveLength(1);
     expect(result).not.toContain("supabase-auth");
@@ -394,7 +384,7 @@ describe("filterDossierCapabilitiesForPrompt (auth after the 2026-07-22 merge)",
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: ["auth"],
       prompt: "medlemssida med inloggning",
-      previewPolicy: "fidelity3",
+      stage: "integrations",
     });
     expect(result).toContain("auth");
   });
@@ -406,7 +396,7 @@ describe("filterDossierCapabilitiesForPrompt (auth after the 2026-07-22 merge)",
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: ["supabase-auth"],
       prompt: "medlemssida med supabase login",
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(result).toEqual([]);
   });
@@ -415,7 +405,7 @@ describe("filterDossierCapabilitiesForPrompt (auth after the 2026-07-22 merge)",
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: ["auth"],
       prompt: "medlemssida med supabase login",
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(result).not.toContain("auth");
   });
@@ -428,7 +418,7 @@ describe("filterDossierCapabilitiesForPrompt (no implicit companions)", () => {
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: ["payments"],
       prompt: "lägg till stripe-checkout",
-      previewPolicy: "fidelity3",
+      stage: "integrations",
     });
     expect(result).toEqual(["payments"]);
   });
@@ -437,7 +427,7 @@ describe("filterDossierCapabilitiesForPrompt (no implicit companions)", () => {
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: ["subscriptions", "payments"],
       prompt: "lägg till återkommande medlemskap med paddle",
-      previewPolicy: "fidelity3",
+      stage: "integrations",
     });
     expect(result).toContain("payments");
   });
@@ -446,7 +436,7 @@ describe("filterDossierCapabilitiesForPrompt (no implicit companions)", () => {
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: ["ai-tool-calling", "ai-chat"],
       prompt: "lägg till en AI-assistent med verktyg",
-      previewPolicy: "fidelity3",
+      stage: "integrations",
     });
     expect(result).toContain("ai-chat");
     // A stale parked id is preserved by normalization but selects nothing
@@ -546,7 +536,7 @@ describe("F2/F3 integration mute (contract-derived + policy residual)", () => {
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: integrationCaps,
       prompt: "a bakery site with a checkout, login, analytics and a chatbot",
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     for (const cap of integrationCaps) {
       expect(result).not.toContain(cap);
@@ -557,7 +547,7 @@ describe("F2/F3 integration mute (contract-derived + policy residual)", () => {
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: integrationCaps,
       prompt: "a bakery site with a checkout, login, analytics and a chatbot",
-      previewPolicy: "fidelity3",
+      stage: "integrations",
     });
     for (const cap of integrationCaps) {
       expect(result).toContain(cap);
@@ -568,7 +558,7 @@ describe("F2/F3 integration mute (contract-derived + policy residual)", () => {
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: ["interactive-game"],
       prompt: "a landing page with a snake game about beer barrels",
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(result).toContain("interactive-game");
   });
@@ -583,7 +573,7 @@ describe("F2/F3 integration mute (contract-derived + policy residual)", () => {
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: ["contact-form"],
       prompt: "Skapa en kontaktsida som skickar mejl till oss med Resend",
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(result).not.toContain("contact-form");
   });

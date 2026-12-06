@@ -58,6 +58,7 @@ function initParams(): Parameters<typeof startTracedCreateChatPlanModeResponse>[
     plannerSettings: {
       modelId: "test-planner-model",
       thinking: true,
+      showReasoningSummary: true,
       reasoningEffort: "medium",
     },
     planModel: "test-planner-model",
@@ -75,7 +76,7 @@ function initParams(): Parameters<typeof startTracedCreateChatPlanModeResponse>[
       routePlanSummary: "prompt:one-page:/",
       stylePack: "brand-led",
       qualityTarget: "standard",
-      previewPolicy: "fidelity2",
+      stage: "design",
       verificationPolicy: "standard",
       contextPolicy: "normal",
       referenceCategories: ["marketing-sites"],
@@ -191,4 +192,64 @@ describe("startTracedCreateChatPlanModeResponse — init-spår", () => {
       upstreamError: "planner boom",
     });
   });
+});
+
+
+describe("plan order terminal receipt", () => {
+  beforeEach(resetInitMocks);
+
+  it.each(["plan", "question", "text", "empty", "provider-error", "partial-error", "persist-error", "receipt-error", "billing-error"])("confirms only acknowledged saved output after billing (%s)", async ending => {
+    const onCompleted = vi.fn(async () => { if (ending === "receipt-error") throw new Error("Receipt acknowledgement lost"); });
+    const credit = vi.fn(async () => { if (ending === "billing-error") throw new Error("Billing acknowledgement lost"); });
+    const events = ending === "text"
+      ? [{ event: "content", data: { text: "En riktig rekommendation om sidans struktur." } }, { event: "done", data: {} }]
+      : ending === "empty" ? [{ event: "done", data: {} }]
+      : ending === "provider-error" ? [{ event: "error", data: { message: "Planner failed" } }]
+      : [{ event: "tool-call", data: { toolName: "emitPlanArtifact", args: {
+          goal: "Planera butiken", scope: ["hero"], pages: [{ path: "/", name: "Start", intent: "sälja" }],
+          ...(ending === "question" ? { blockers: [{ question: "Vilket företagsnamn ska visas?", options: ["Solrosen", "Annat"] }] } : {}),
+        } } }, ending === "partial-error" ? { event: "error", data: { message: "Planner result incomplete" } } : { event: "done", data: {} }];
+    vi.mocked(createPlanModePipelineStream).mockReturnValue(pipelineStream(events) as ReturnType<typeof createPlanModePipelineStream>);
+    vi.mocked(chatRepo.addMessage).mockImplementation(async (_chatId, role) => {
+      if (role === "assistant" && ending === "persist-error") throw new Error("Persistence acknowledgement lost");
+      return {} as never;
+    });
+    const input = { ...initParams(), onCompleted, commitCredits: credit };
+    const response = await startTracedCreateChatPlanModeResponse(input);
+    if (ending === "billing-error") await expect(response.text()).rejects.toThrow("Billing acknowledgement lost");
+    else expect(await response.text()).toContain("event: done");
+    const confirmed = ["plan", "question", "text", "receipt-error"].includes(ending);
+    expect(onCompleted).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+    expect(credit).toHaveBeenCalledTimes(["provider-error", "partial-error"].includes(ending) ? 0 : 1);
+    if (confirmed) expect(credit.mock.invocationCallOrder[0]).toBeLessThan(onCompleted.mock.invocationCallOrder[0]);
+    expect(createPlanModePipelineStream).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the receipt pending during persistence, then confirms without any SSE reader", async () => {
+    const { runWithGenerationWork } = await import("@/lib/gen/stream/generation-work");
+    const onCompleted = vi.fn(async () => {});
+    let release!: () => void;
+    const persistence = new Promise<void>(resolve => { release = resolve; });
+    let started!: () => void;
+    const saving = new Promise<void>(resolve => { started = resolve; });
+    vi.mocked(chatRepo.addMessage).mockImplementation(async (_chatId, role) => {
+      if (role === "assistant") { started(); await persistence; }
+      return {} as never;
+    });
+    vi.mocked(createPlanModePipelineStream).mockReturnValue(pipelineStream([
+      { event: "tool-call", data: { toolName: "emitPlanArtifact", args: { goal: "En butik", scope: ["hero"], pages: [{ path: "/", name: "Start", intent: "sälja" }] } } },
+      { event: "done", data: {} },
+    ]) as ReturnType<typeof createPlanModePipelineStream>);
+    await runWithGenerationWork(async completion => {
+      const response = await startTracedCreateChatPlanModeResponse({ ...initParams(), onCompleted });
+      await saving;
+      expect(onCompleted).not.toHaveBeenCalled();
+      release();
+      await completion();
+      expect(onCompleted).toHaveBeenCalledOnce();
+      await response.body?.cancel();
+    });
+    expect(createPlanModePipelineStream).toHaveBeenCalledOnce();
+  });
+
 });

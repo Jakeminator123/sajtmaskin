@@ -24,8 +24,17 @@
  * regex banks across these three files.
  */
 
+import {
+  buildDomainKeywordPattern,
+  HOSPITALITY_KEYWORDS,
+  STRONG_ECOMMERCE_INTENT,
+} from "@/lib/builder/domain-keywords";
+import { outsidePageSubject } from "@/lib/builder/page-subject";
+import { permitsStorefrontGuidance, withoutStorefrontDepictions } from "@/lib/builder/domain-inference";
+import { PLAYABLE_GAME_ORDER_PATTERNS } from "@/lib/builder/playable-game-intent";
 import { uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import {
+  CHECKOUT_FLOW_TERMS,
   CLAUSE_BOUNDARY_RE,
   hasNegatedAuthIntent,
   hasNegatedBackendIntent,
@@ -35,6 +44,9 @@ import {
   isVisualOnlyFollowUpPrompt,
   negatedWindowRanges,
 } from "@/lib/builder/prompt-negation";
+
+const HOSPITALITY_VETO = buildDomainKeywordPattern(HOSPITALITY_KEYWORDS);
+const STRONG_ECOMMERCE_PATTERN = buildDomainKeywordPattern(STRONG_ECOMMERCE_INTENT);
 
 export interface InferredCapabilities {
   needsMotion: boolean;
@@ -116,6 +128,7 @@ export const NEEDS_3D_PATTERNS: RegExp[] = [
   /\b(3d|three\.?js|webgl|mesh|orb|sphere|particle|three-fiber|@react-three|drei|3d-?model)\b/i,
   /\b(3d[-\s]?(canvas|scene|scen)|webgl[-\s]?(canvas|scene)|three[-\s]?(canvas|scene))\b/i,
   /\b3d[a-zåäö-]+\b/i,
+  /(?<![\p{L}\p{N}_])tre[-\s]*dimensionell(?:a|t)?(?![\p{L}\p{N}_])/iu,
   /\b(rotat.*?3d|tilt|perspect.*?card|floating.*?object)\b/i,
   /\b(gltf|glb|usegltf)\b/i,
 ];
@@ -356,14 +369,7 @@ const RULES: CapabilityRule[] = [
       /\b(form|contact.?form|booking.?form|boka.?bord|survey|questionnaire|formulär|kontaktformulär|wizard.?form|multi.?step.?form)\b/i,
     ],
   },
-  {
-    key: "needsGame",
-    patterns: [
-      /(?:^|[^\p{L}\p{N}])(?:spel|tv-?spel|minigame|mini-?game|game|playable|arcade|pacman|pac-man|platformer|snake|tetris|quiz.?game|interactive.?game)(?=[^\p{L}\p{N}]|$)/iu,
-      uWordRegex("platformer-?spel|pac-?man-?spel|pacmanspel|snake-?spel|tetris-?spel|quiz-?spel|arkadspel|minispel", "iu"),
-      /(?:^|[^\p{L}\p{N}])(?:spelbar|interaktivt spel|interactive canvas game|playable canvas)(?=[^\p{L}\p{N}]|$)/iu,
-    ],
-  },
+  { key: "needsGame", patterns: PLAYABLE_GAME_ORDER_PATTERNS },
   {
     key: "needsEcommerce",
     patterns: [
@@ -408,7 +414,9 @@ const RULES: CapabilityRule[] = [
   },
 ];
 
-export function inferCapabilities(prompt: string): InferredCapabilities {
+export function inferCapabilities(message: string): InferredCapabilities {
+  const prompt = outsidePageSubject(message) ?? message;
+  const commerceText = withoutStorefrontDepictions(prompt);
   const result: InferredCapabilities = {
     needsMotion: false,
     needs3D: false,
@@ -433,10 +441,11 @@ export function inferCapabilities(prompt: string): InferredCapabilities {
 
   for (const rule of RULES) {
     const ignoreFullyNegated = NEGATED_OCCURRENCE_KEYS.has(rule.key);
+    const text = rule.key === "needsEcommerce" ? commerceText : prompt;
     for (const pattern of rule.patterns) {
       const matched = ignoreFullyNegated
-        ? hasUnnegatedPatternMatch(prompt, pattern)
-        : pattern.test(prompt);
+        ? hasUnnegatedPatternMatch(text, pattern)
+        : pattern.test(text);
       if (matched) {
         result[rule.key] = true;
         break;
@@ -452,7 +461,14 @@ export function inferCapabilities(prompt: string): InferredCapabilities {
   // needsEcommerce had no negation guard (unlike payments/auth/backend), so a
   // prompt like "en butik utan varukorg/betalning" still inferred Ecommerce
   // and dragged in cart/checkout scaffolding (prod chat 8bf59f13, 2026-07-01).
-  if (visualOnlyFollowUp || hasNegatedEcommerceIntent(prompt)) result.needsEcommerce = false;
+  const excludesCartAndCheckout = isTermFullyNegated(prompt, uWordRegex("cart|varukorg(?:en)?|kundvagn(?:en)?")) &&
+    isTermFullyNegated(prompt, CHECKOUT_FLOW_TERMS);
+  const storefrontRequested = !excludesCartAndCheckout && permitsStorefrontGuidance(prompt, false, undefined);
+  if (visualOnlyFollowUp || (hasNegatedEcommerceIntent(prompt) && !storefrontRequested)) {
+    result.needsEcommerce = false;
+  } else if (storefrontRequested) {
+    result.needsEcommerce = true;
+  }
   if (visualOnlyFollowUp || hasNegatedBackendIntent(prompt)) {
     result.needsDatabase = false;
     result.needsDataUI = false;
@@ -494,23 +510,35 @@ export function inferCapabilities(prompt: string): InferredCapabilities {
   // framer-motion) still trigger when only parallax was matched.
   if (result.needsParallax) result.needsMotion = true;
 
-  if (result.needsEcommerce) {
-    // Unicode-aware boundaries: JS `\b` is ASCII-only, so `\bcafé\b` would
-    // never match `café ` (the `é` isn't a word char). Mirrors the pattern
-    // used in `gen/scaffolds/matcher.ts`. Note: this list is duplicated in
-    // `matcher.ts` (HOSPITALITY_SERVICE_KEYWORDS / STRONG_ECOMMERCE_INTENT)
-    // and `config/domain-rules.json`. Keep them in sync until the embedding
-    // migration replaces keyword lookup.
-    const hospitalityVeto =
-      /(^|[^\p{L}\p{N}])(?:restaurang|restaurant|café|cafe|kafé|bistro|hotell|hotel|spa|salong|salon|klinik|clinic|bakeri|bageri|bakery|pizzeria|catering|matrestaurang|boka bord|book a table|meny|menu|öppettider|opening hours)(?=[^\p{L}\p{N}]|$)/iu;
-    const strongEcommerceIntent =
-      /(^|[^\p{L}\p{N}])(?:webshop|webbshop|e-handel|ecommerce|e-commerce|varukorg|kundvagn|cart|checkout|kassa|storefront|nätbutik|online store)(?=[^\p{L}\p{N}]|$)/iu;
-    if (hospitalityVeto.test(prompt) && !strongEcommerceIntent.test(prompt)) {
-      result.needsEcommerce = false;
-    }
+  // Domain context includes the page subject, while store intent must come
+  // from the structural prompt.
+  if (
+    result.needsEcommerce &&
+    HOSPITALITY_VETO.test(message) &&
+    !STRONG_ECOMMERCE_PATTERN.test(commerceText)
+  ) {
+    result.needsEcommerce = false;
   }
 
   return result;
+}
+
+/** Auth forms are removed before the normal form detector checks the remainder. */
+export function hasOnlyAuthenticationForms(message: string): boolean {
+  const subject = "login|log[-\\s]?in|logga\\s+in|sign[-\\s]?(?:in|up)|" +
+    "auth(?:entication)?|registration|register|registrering(?:s)?|inloggning(?:s)?|" +
+    "password[-\\s]?reset|reset[-\\s]?password|forgot[-\\s]?password|lösenordsåterställning(?:s)?";
+  const separateFormObject = String.raw`(?:(?:(?:an?|another|en|ett)\s+)[^.;:!?\n]{0,60}?)?(?:form|formulär)(?![\p{L}\p{N}_])`;
+  const formRequestJoin = String.raw`(?:,\s*|\b(?:and|och|samt|plus)\s+)`;
+  const optionalFormVerb = String.raw`(?:(?:(?:please|also|vänligen)\s+)?(?:add|create|make|lägg\s+till|skapa)\s+)?`;
+  const separateFormClause = `${formRequestJoin}${optionalFormVerb}${separateFormObject}`;
+  const formContext = String.raw`(?:(?!(?:\b(?:then|sedan|survey|questionnaire|feedback|booking|newsletter)\b|${separateFormClause}))[^.;:!?\n]){0,80}?`;
+  const authenticationForms = uWordRegex(
+    `(?:(?:${subject})${formContext}(?:form|formulär)|(?:form|formulär)\\s+(?:for|to|för)\\s+(?:${subject}))`,
+    "giu",
+  );
+  const remainder = message.replace(authenticationForms, " ");
+  return remainder !== message && !inferCapabilities(remainder).needsForms;
 }
 
 /**
@@ -634,12 +662,12 @@ export function buildCapabilityHints(
   }
   if (caps.needsCharts) {
     lines.push(
-      "- **Charts/data visualization requested**: Use Recharts with shadcn ChartContainer. Provide realistic mock data (10-12 points).",
+      "- **Charts/data visualization requested**: Choose the measure and comparison the visitor needs. Use Recharts with shadcn ChartContainer for interactive charts. Plot the supplied values and units; label sample data as demo when the order calls for a demonstration.",
     );
   }
   if (caps.needsCarousel) {
     lines.push(
-      "- **Carousel/slider requested**: Use shadcn Carousel (wraps embla-carousel-react). Add embla-carousel-autoplay for auto-rotation.",
+      "- **Carousel/slider requested**: shadcn Carousel wraps embla-carousel-react. Keep the active item, caption and previous/next controls usable by touch and keyboard. Enable autoplay only for a requested automated sequence, with pause and reduced-motion support.",
     );
   }
   if (caps.needsPremiumVisuals) {
@@ -690,7 +718,7 @@ export function buildCapabilityHints(
   }
   if (caps.needsAppShell) {
     lines.push(
-      "- **App shell requested**: Use a sidebar + top-bar layout with shadcn Sheet/Sidebar. Include settings, account, and navigation affordances. Dashboards typically combine Chart, Table, Progress, and Skeleton for loading states.",
+      "- **App shell requested**: Organize the workspace around the user's primary task, the items they work on and the action or decision they take. Choose navigation, density and mobile controls for those items. Use charts for measured trends, a comparison view for alternatives, or an ordered collection for browsing when those serve the task. Include account or settings screens only when called for by the order or route plan.",
     );
   }
   if (caps.needsDataUI) {

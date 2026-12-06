@@ -47,6 +47,7 @@ interface BuilderPreviewToolsProps {
   onF3Status?: PreviewPanelF3TriggerProps["onStatus"];
   /** Ö4a: readiness-buren väg för "Bygg integrationer" (kostnads-tooltip). */
   f3RequiresRealBuildKeys?: PreviewPanelF3TriggerProps["requiresRealBuildKeys"];
+  f3Readiness?: PreviewPanelF3TriggerProps["readiness"];
   /**
    * Lucka 3 (ägarbeslut 2026-08-11): Byggblock-panelens senaste counts,
    * vävda vidare till F3-statusradens framgångstitel via shell-lagret —
@@ -83,6 +84,7 @@ export function BuilderPreviewTools({
   onF3ReleaseSettled,
   onF3Status,
   f3RequiresRealBuildKeys = null,
+  f3Readiness,
   onDossierCountsChange,
   activeVersionMeta,
   className,
@@ -131,6 +133,7 @@ export function BuilderPreviewTools({
           onReleaseSettled={onF3ReleaseSettled}
           isBusy={isBusy}
           requiresRealBuildKeys={f3RequiresRealBuildKeys}
+          readiness={f3Readiness}
           iconOnly
           className="h-8 w-8 bg-violet-600 p-0 text-white hover:bg-violet-500"
         />

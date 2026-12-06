@@ -120,10 +120,10 @@ export async function runOwnEngineStreamPostFinalize(params: {
   engineStartedAt: number;
   /** Original request deadline; servercore consumes it, never a fresh finalize budget. */
   requestDeadlineEpochMs: number;
-  commitCredits: (target?: { chatId: string; versionId: string }) => Promise<void>;
+  commitCredits: (target?: { chatId: string; versionId: string; campaignGenerationEligible?: boolean }) => Promise<void>;
   buildSpec: BuildSpec;
   /** Called immediately after the persisted-version `done` SSE is enqueued. */
-  onDoneEmitted?: () => void;
+  onDoneEmitted?: () => void | Promise<void>;
   /** Stream ended without a normal `done` event; prefer parsing raw accumulated SSE text for preview files. */
   recoveredAfterStreamAbort?: boolean;
   /** 0 = first generation, 1+ = quality-gate-triggered repair pass. */
@@ -148,7 +148,9 @@ export async function runOwnEngineStreamPostFinalize(params: {
   // billing work marker exists. Attribution/settlement failures remain
   // recoverable from that marker, while marker failure itself propagates and
   // prevents a misleading `done` event.
-  await commitCredits({ chatId, versionId: finalized.version.id });
+  const previewBlockedState = resolvePostFinalizePreviewBlockedState({ finalized });
+  await commitCredits({ chatId, versionId: finalized.version.id,
+    campaignGenerationEligible: !recoveredAfterStreamAbort && !previewBlockedState.previewBlocked });
 
   const requestedCapabilities = normalizeRequestedCapabilities(
     (finalized as FinalizeResult & { requestedCapabilities?: unknown }).requestedCapabilities,
@@ -160,7 +162,7 @@ export async function runOwnEngineStreamPostFinalize(params: {
   // `integration`-SSE direkt till chatten utan lifecycle-gate. I F2
   // (design) hör de hemma i `env.example`-filen tyst, inte i chatten.
   // I F3 (integrations) får de fram som vanligt.
-  const isIntegrationsStage = buildSpec.previewPolicy === "fidelity3";
+  const isIntegrationsStage = buildSpec.stage === "integrations";
   const newDetected = getUnsignaledDetectedIntegrations(accumulatedContent, toolSignaledProviders);
   if (newDetected.length > 0) {
     if (isIntegrationsStage) {
@@ -216,7 +218,6 @@ export async function runOwnEngineStreamPostFinalize(params: {
   // ORs that signal on top of the existing preflight `previewBlocked` so
   // the SSE `done` envelope, devLog, and downstream UI status all see one
   // coherent decision (and the same `previewBlockingReason` string).
-  const previewBlockedState = resolvePostFinalizePreviewBlockedState({ finalized });
   const previewBlocked = previewBlockedState.previewBlocked;
   const previewWillRun = shouldTriggerPostFinalizePreview({
     finalized,
@@ -275,7 +276,7 @@ export async function runOwnEngineStreamPostFinalize(params: {
       }),
     ),
   );
-  onDoneEmitted?.();
+  await onDoneEmitted?.();
 
   // Cross-file import repair diagnostics: stubs are shippable-but-hollow and
   // rewires are shippable-but-worth-surfacing. Keep both as warning rows, not
@@ -414,7 +415,7 @@ export async function runOwnEngineStreamPostFinalize(params: {
           previewMode: receipt.previewMode, fidelityTier: receipt.fidelityTier,
           prodBuildVerified: receipt.prodBuildVerified,
           startOutcome: receipt.startOutcome,
-          previewPolicy: buildSpec.previewPolicy, verificationPolicy: buildSpec.verificationPolicy,
+          lifecycleStage: buildSpec.stage, verificationPolicy: buildSpec.verificationPolicy,
           msSinceEngineStart: Math.max(0, Date.now() - engineStartedAt),
         });
         }

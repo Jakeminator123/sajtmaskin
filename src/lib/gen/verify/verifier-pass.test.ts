@@ -17,7 +17,33 @@ import {
   resolveVerifierProviderOptions,
   suppressTier3StrippedImportFindings,
   suppressValidInPageAnchorNavigationFindings,
+  buildVerifierSystemPrompt,
 } from "./verifier-pass";
+
+// A prompt cannot be unit-tested for model behaviour. What can be pinned is
+// that the review is told about the stage at all, and only in the stage where
+// demo flows are the contract.
+describe("buildVerifierSystemPrompt", () => {
+  it.each([undefined, null, "design"])(
+    "tells a design-stage review (%s) that labelled demo flows are expected",
+    (stage) => {
+      const prompt = buildVerifierSystemPrompt(stage);
+      expect(prompt).toContain("Stage: DESIGN PREVIEW");
+      expect(prompt).toContain("data-demo-only");
+      // Real defects stay reportable in the same breath.
+      expect(prompt).toContain("links whose target does not exist");
+      expect(prompt).toContain("navigation-placeholder-actions");
+    },
+  );
+
+  it("keeps the integration-stage review strict", () => {
+    const prompt = buildVerifierSystemPrompt("integrations");
+    expect(prompt).not.toContain("DESIGN PREVIEW");
+    expect(prompt).not.toContain("data-demo-only");
+    expect(prompt).toContain("navigation-placeholder-actions");
+    expect(prompt).toContain("footer-dead-links");
+  });
+});
 
 describe("promoteForcedBlockingFindings", () => {
   // F2 init has no server-verify backstop: a build-breaking finding the LLM
@@ -1188,7 +1214,7 @@ describe("suppressTier3StrippedImportFindings", () => {
         ],
         quality: [],
       },
-      { previewPolicy: "fidelity2" },
+      { stage: "design" },
     );
 
     expect(findings.blocking).toEqual([]);
@@ -1205,7 +1231,7 @@ describe("suppressTier3StrippedImportFindings", () => {
         ],
         quality: [],
       },
-      { previewPolicy: "fidelity2" },
+      { stage: "design" },
     );
 
     expect(findings.blocking).toEqual([]);
@@ -1223,7 +1249,7 @@ describe("suppressTier3StrippedImportFindings", () => {
         ],
         quality: [],
       },
-      { previewPolicy: "fidelity3" },
+      { stage: "integrations" },
     );
 
     expect(findings.blocking).toHaveLength(1);
@@ -1241,7 +1267,7 @@ describe("suppressTier3StrippedImportFindings", () => {
         ],
         quality: [],
       },
-      { previewPolicy: "fidelity2" },
+      { stage: "design" },
     );
 
     expect(findings.blocking).toHaveLength(1);
@@ -1259,7 +1285,7 @@ describe("suppressTier3StrippedImportFindings", () => {
         ],
         quality: [],
       },
-      { previewPolicy: "fidelity2" },
+      { stage: "design" },
     );
 
     // Dropping this wholesale would take the legitimate zod error with it.
@@ -1277,7 +1303,7 @@ describe("suppressTier3StrippedImportFindings", () => {
         ],
         quality: [],
       },
-      { previewPolicy: "fidelity2" },
+      { stage: "design" },
     );
 
     expect(findings.blocking).toHaveLength(1);

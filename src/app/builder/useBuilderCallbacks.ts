@@ -1,5 +1,6 @@
 "use client";
 
+import { builderResetHref } from "@/lib/builder/studio-ui";
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { resolveInboundPreviewUrl } from "@/lib/api/preview-url-contract";
@@ -62,6 +63,7 @@ type UseBuilderCallbacksArgs = {
   appliedPreviewHandoffKeysRef?: MutableRefObject<Set<string>>;
   setCurrentPreviewUrl: Dispatch<SetStateAction<string | null>>;
   setSelectedVersionId: Dispatch<SetStateAction<string | null>>;
+  onUserVersionSelect?: (versionId: string) => void;
   setIsVersionPanelCollapsed: Dispatch<SetStateAction<boolean>>;
 };
 
@@ -75,12 +77,9 @@ export function useBuilderCallbacks({
   appliedPreviewHandoffKeysRef,
   setCurrentPreviewUrl,
   setSelectedVersionId,
+  onUserVersionSelect,
   setIsVersionPanelCollapsed,
 }: UseBuilderCallbacksArgs) {
-  const handleClearPreview = useCallback(() => {
-    setCurrentPreviewUrl(null);
-  }, [setCurrentPreviewUrl]);
-
   const handleFixPreview = useCallback(async () => {
     if (!chatId) {
       toast.error("Ingen chat att reparera ännu.");
@@ -116,10 +115,7 @@ export function useBuilderCallbacks({
   // future enhancement and is out of scope for the P0 UX fix.
   const handleRestartGeneration = useCallback(() => {
     if (typeof window === "undefined") return;
-    const params = new URLSearchParams();
-    if (chatId) params.set("restartedFrom", chatId);
-    const search = params.toString();
-    window.location.href = search.length > 0 ? `/builder?${search}` : "/builder";
+    window.location.href = builderResetHref(new URLSearchParams(window.location.search), chatId);
   }, [chatId]);
 
   const handleVersionSelect = useCallback(
@@ -128,6 +124,7 @@ export function useBuilderCallbacks({
       const match = effectiveVersionsList.find(
         (version) => version.versionId === versionId || version.id === versionId,
       );
+      if (match) onUserVersionSelect?.(versionId);
 
       if (isOwnEngineVersionRow(match)) {
         const next = pickEngineIframeUrl(match!, demoUrl);
@@ -180,6 +177,7 @@ export function useBuilderCallbacks({
       appliedPreviewHandoffKeysRef,
       setCurrentPreviewUrl,
       setSelectedVersionId,
+      onUserVersionSelect,
     ],
   );
 
@@ -188,7 +186,6 @@ export function useBuilderCallbacks({
   }, [setIsVersionPanelCollapsed]);
 
   return {
-    handleClearPreview,
     handleFixPreview,
     handleRestartGeneration,
     handleVersionSelect,

@@ -1,10 +1,15 @@
 # Templates (v0-mallar) — canonical flow
 
-Hur "Templates" (förstasidan → **Templates** → kategori) faktiskt existerar och används. Detta är en **helt annan väg** än fritext-generering: en importerad template är ett färdigt v0-repo som körs **ordagrant (verbatim)**, medan fritext-sajter genereras av `own-engine` mot en fast scaffold-baseline.
+Samma Template kan vara ett helt startprojekt i galleriet eller en designreferens i ett fritextbygge. Användarens ingång avgör vilket material byggaren får.
+
+| Ingång | Vad händer? |
+| --- | --- |
+| **Templates → Redigera** | Galleriet skickar ett `templateId`. Byggaren importerar projektfilerna från mallens ZIP och använder dess `package.json`. [Importrouten](../../src/app/api/template/route.ts) |
+| **Fritext i byggaren** | Byggmotorn väljer scaffold och variant. Den kan lägga till en stillbild och avgränsade kodutdrag från en inspirationsmall. Modellen skriver sajtens egna filer. [Urvalet i byggmotorn](../../src/lib/gen/orchestrate/finalize-prompts.ts) |
+| **Byggknappen på en branschsida** | Exempelvis `/hemsida-restaurang` visar ett restaurangupplägg. Knappen leder till `/builder?new=1`, en ny byggchatt utan förvalt mall-ID. [Branschsidans knapp](../../src/lib/seo-landing-pages/industry-landing.tsx) · [Knappens destination](../../src/lib/seo-landing-pages/registry.ts) |
+| **Snabbförslaget i ett kostnadsfrimejl** | Företagsuppgifter kan matcha en av snabbspårets egna branschmallar, till exempel café eller barberare. Mottagaren öppnar förslaget och kan sedan välja att fortsätta i byggaren. [Snabbspårets mallval](../../src/lib/kostnadsfri/quick-site.ts) · [Mejlflödet](../contracts/kostnadsfri-mail-register.md) |
 
 User-synlig copy säger **Template/Templates** sedan 2026-08-18 (tidigare "Mall/Mallar" — kodidentifierare, kataloggenererade kategorititlar och scripts behåller legacy-namnen per terminologiregeln).
-
-> Kod är source of truth. Denna doc speglar runtime per 2026-08-18; verifiera mot koden vid tvekan.
 
 ## 1. Två dataset, länkade via `id`
 
@@ -46,7 +51,7 @@ Båda länkas via mall-`id`. Alla tre filerna **genereras** — se §5. Klientko
 | Aspekt                | Template (denna väg)                              | Fritext / scaffold                    |
 | --------------------- | ------------------------------------------------- | ------------------------------------- |
 | Innehåll              | Färdig ZIP från Blob                              | `own-engine` genererar filer          |
-| package.json          | Mallens **egna** versioner                        | Fast baseline (`project-scaffold.ts`) |
+| package.json          | Mallens **egna** versioner                        | Gemensamma grundpaket, kompletterade utifrån sajtens importer och valda dossiers. [Export](../../src/lib/gen/export/project-scaffold.ts) · [Paketval](../../src/lib/gen/autofix/dep-completer.ts) |
 | LLM vid init          | Nej                                               | Ja                                    |
 | Repair/scaffold-merge | Hoppas över (`skipRepair`, `skipProjectScaffold`) | Körs (`buildCompleteProject`)         |
 | Provenance            | `editKind: "imported_repo"`                       | normal                                |
@@ -210,27 +215,32 @@ Dossiers har inga kategorier, inga thumbnails och syns aldrig i template-galleri
 
 ### Variant-inspiration från Blob
 
-Fritextgenerering importerar inte en template verbatim. Den valda scaffold-
-varianten får i stället välja högst en av sina `sourceTemplateIds`, och bara om
-manifestkategorin tydligt avser ett helt projekt. Stillbilden skickas till
-modellens visionkanal men markeras som icke-inbäddningsbar.
+Vid första bygget och vid en uttrycklig omdesign kan byggaren välja högst en
+helprojektsmall. Den prövar först variantens `sourceTemplateIds` mot kundens
+text och brief. Ett uttryckligt mallnamn utanför varianten, eller konkreta
+önskemål som dess kandidater inte täcker, kan öppna en bredare sökning efter
+mallar med giltiga kodutdrag. Ett uttryckligt bortval respekteras. Utan
+informativa ord väljer byggaren i första hand bland preview-kompatibla kandidater.
+[Mallväljaren](../../src/lib/gen/scaffold-variants/template-inspiration.ts)
 
-Kandidater med `disabled` addendum utesluts helt (se nedan). Bland de
-användbara är de preview-kompatibla primär kohort och rangordnas
-deterministiskt med prompten och Deep Briefens domän-, innehålls- och
-stilsignaler; användbara SHA-addenda premieras och variantens källordning är
-stabil tie-breaker. En användbar `previewFits:false`-kandidat är fallback bara
-när kohorten är tom — flaggan gäller verbatim-import av arkivet, som
-inspirationsvägen aldrig läser, så mallen duger som bild-/kodinspiration men
-ska inte tränga ut ett fungerande val. Ingen extra LLM används för urvalet.
-Det här är helprojektsinspiration; fristående shadcn/community-blocks väljs
-separat av UI Recipe-resolvern utifrån den aktuella beställningen.
+Scaffold och variant kan väljas med semantisk textmatchning. Den konkreta
+inspirationsmallen rangordnas sedan med namn, ord och visuella motiv. Exempelvis
+kan en svensk restaurangbeställning välja **Foodie wagon** (`GN3Z2rw5BZz`)
+från `warm-local`, även om ZIP:ens storlek gör att mallen saknas i galleriet.
+Stillbilden ger modellen en visuell referens. Fristående shadcn- och
+communitykomponenter kommer via UI Recipes. [Variantens mall-ID:n](../../config/scaffold-variants/landing-page/warm-local.json) · [Restaurangprovet](../../src/lib/gen/scaffold-variants/template-inspiration.test.ts)
 
 Kodunderlaget kommer i första hand från den SHA-bundna och versionsstyrda posten
 i `config/variant-template-addenda.json`. Postens `structuralReferences` är
 exakt de frontendutdrag som renderas i modellblocket `## Variant Template
 Inspiration`; filen är därför den granskningsbara ytan för att se och redigera
 vad modellen får. Högst tre utdrag och totalt 9 000 tecken accepteras.
+
+Vid export kan projektets egna importer komplettera manifestet med paket som
+har en känd eller dossierdeklarerad version. Dossierkrav kan också lägga till
+paket. `leva` i startsidesutdraget från **Skal Ventures Template**
+(`tnZGzubtsTc`) saknar en sådan version, och granskningsnoten avråder från att
+kopiera importen. [Källutdragen](../../config/variant-template-addenda.json) · [Paketvalet](../../src/lib/gen/autofix/dep-completer.ts)
 
 `reviewStatus` har tre lägen:
 
@@ -240,12 +250,8 @@ vad modellen får. Högst tre utdrag och totalt 9 000 tecken accepteras.
   granskat posten.
 - `reviewed` — manuellt bedömda utdrag, ev. redigerade, bevarade av generatorn
   så länge ZIP-SHA:n är oförändrad.
-- `disabled` — kuratorns dom över hela mallen som inspiration (generisk,
-  fel sorts inspiration eller läckande varumärke). Schemat kräver tom
-  `structuralReferences`. Kandidaten väljs aldrig: en användbar kandidat
-  vinner alltid, och är variantens alla kandidater disabled skickas varken
-  utdrag eller stillbild — hellre ingen mallinspiration än en mall som
-  uttryckligen dömts bort. Återaktivera inte en post för att fylla ett hål.
+- `disabled` — kuratorn har valt bort hela mallen som inspiration. Schemat
+  kräver tom `structuralReferences`. Bortvalet gäller även vid bred katalogsökning.
 
 Runtime behandlar `generated` och `reviewed` likadant som `hit` — skillnaden
 är kvalitet, inte wiring.

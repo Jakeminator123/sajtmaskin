@@ -11,10 +11,6 @@ import {
 import { deriveBuilderEntryState } from "./builder-entry";
 import { noteBuilderStartFromLocation } from "@/lib/ads/fire-google-ads-conversion";
 import type { ScaffoldMode } from "@/lib/gen/scaffolds/types";
-import {
-  getDefaultPaletteState,
-  type PaletteState,
-} from "@/lib/builder/palette";
 import { DEFAULT_DESIGN_THEME, getThemeColors, type DesignTheme } from "@/lib/builder/theme-presets";
 import {
   DEFAULT_IMAGE_GENERATIONS,
@@ -97,9 +93,6 @@ export function useBuilderState(searchParams: ReadonlyURLSearchParams) {
   const [appProjectId, setAppProjectId] = useState<string | null>(projectParam);
   const [appProjectName, setAppProjectName] = useState<string | null>(null);
   const [pendingProjectName, setPendingProjectName] = useState<string | null>(null);
-  const [paletteState, setPaletteState] = useState<PaletteState>(() => getDefaultPaletteState());
-  const paletteLoadedRef = useRef(false);
-  const lastPaletteSavedRef = useRef<string | null>(null);
   const lastProjectIdRef = useRef<string | null>(appProjectId ?? null);
   const [deployNameDialogOpen, setDeployNameDialogOpen] = useState(false);
   const [deployNameInput, setDeployNameInput] = useState("");
@@ -129,8 +122,6 @@ export function useBuilderState(searchParams: ReadonlyURLSearchParams) {
   const lastActiveVersionIdRef = useRef<string | null>(null);
   const promptFetchInFlightRef = useRef<string | null>(null);
   const promptFetchDoneRef = useRef<string | null>(null);
-  const loadedGenerationSettingsChatRef = useRef<string | null>(null);
-  const applyingGenerationSettingsRef = useRef(false);
   const templateInitAttemptKeyRef = useRef<string | null>(null);
 
   const [scaffoldMode, setScaffoldMode] = useState<ScaffoldMode>(DEFAULT_SCAFFOLD_MODE);
@@ -248,10 +239,6 @@ export function useBuilderState(searchParams: ReadonlyURLSearchParams) {
     setAppProjectName,
     pendingProjectName,
     setPendingProjectName,
-    paletteState,
-    setPaletteState,
-    paletteLoadedRef,
-    lastPaletteSavedRef,
     lastProjectIdRef,
     deployNameDialogOpen,
     setDeployNameDialogOpen,
@@ -299,8 +286,6 @@ export function useBuilderState(searchParams: ReadonlyURLSearchParams) {
     lastActiveVersionIdRef,
     promptFetchInFlightRef,
     promptFetchDoneRef,
-    loadedGenerationSettingsChatRef,
-    applyingGenerationSettingsRef,
     templateInitAttemptKeyRef,
     scaffoldMode,
     setScaffoldMode,

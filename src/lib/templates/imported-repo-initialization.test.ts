@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ImportedRepoBaselineSnapshot } from "./imported-repo-contract";
+import { resolveChatModelTier } from "@/lib/models/catalog";
 
 const updateChatOrchestrationSnapshot = vi.hoisted(() => vi.fn());
 const createGenerationTelemetryRecord = vi.hoisted(() => vi.fn());
@@ -108,6 +109,15 @@ describe("persistImportedRepoInitialization", () => {
         .meta.packageTreeEresolve,
     ).toBeUndefined();
   });
+
+  it.each(["pro", "premium", "ultra", "anthropic", "codex"] as const)(
+    "återställer exakt %s efter import utan webbläsarens lokala val",
+    async (modelTier) => {
+      await persistImportedRepoInitialization({ ...initializationInput(), modelTier });
+      const snapshot = updateChatOrchestrationSnapshot.mock.calls[0][1];
+      expect(resolveChatModelTier({ model: "gpt-6.2-sol", orchestration_snapshot: snapshot })).toBe(modelTier);
+    },
+  );
 
   it("records the incident Next/React ERESOLVE tree on import telemetry", async () => {
     const { INCIDENT_V0_PACKAGE_JSON } = await import(

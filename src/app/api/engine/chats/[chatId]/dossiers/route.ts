@@ -57,27 +57,39 @@ import { withRateLimit } from "@/lib/rate-limit";
 import { getEngineChatByIdForRequest, getEngineVersionForChatByIdForRequest } from "@/lib/tenant";
 import { getLatestVersion, getPreferredVersion } from "@/lib/db/chat-repository-pg";
 import { selectDossiersForRequest } from "@/lib/gen/dossiers/select";
+import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
+import { getVariantById } from "@/lib/gen/scaffold-variants/registry";
+import { resolveScaffoldOptionalDossiers } from "@/lib/gen/scaffolds/optional-dossiers";
 import {
   resolveDossiersPresentInVersion,
   resolveSelectedDossiersWithVersionPresence,
 } from "@/lib/gen/dossiers/version-presence";
 import {
+  dossierIsInstructionOnly,
+  getInstructionOnlyCapabilities,
+  isDossierConfigured,
   isPlannedDossierCoveredByModelBuiltBlock,
+  normalizeCapabilityId,
   preferPendingIntegrationDossiers,
   resolveDossierLifecycle,
   resolvePendingIntegrationDossiers,
 } from "@/lib/gen/dossiers";
+import {
+  readInstructionDossierIds,
+  resolveInstructionDossierEntries,
+} from "@/lib/gen/dossiers/instruction-selection";
 import { getVersionFiles } from "@/lib/gen/version-manager";
 import type { SelectedDossier } from "@/lib/gen/dossiers/types";
 import {
   extractBriefSummaryFromSnapshot,
   readMutedCapabilitiesFromSnapshot,
   readProviderContractsFromSnapshot,
+  readRemovedCapabilitiesFromSnapshot,
 } from "@/lib/gen/orchestration-snapshot";
 import { buildDossierIntegrationPlan } from "@/lib/gen/contract/provider-compatibility";
 import { detectProjectProviderEvidence } from "@/lib/gen/contract/project-provider-evidence";
 import { getPreGenerationContractsConfigFromManifest } from "@/lib/ai-models/load-manifest";
-import { deriveTier3BuildSpecForVersion } from "@/lib/integrations/tier3-readiness-gate";
+import { deriveTier3BuildSpecForVersion } from "@/lib/gen/verify/tier3-readiness";
 import {
   mapProviderKeysToDossierCapabilities,
   validateTier3Readiness,
@@ -155,7 +167,7 @@ async function buildDossierOverview(
     : [];
   const presentDossierIds = new Set(presentInVersionDossiers.map((selected) => selected.entry.id));
   const initialSelectedDossiers = preferPendingIntegrationDossiers({
-    selected: snapshotAndPresenceDossiers,
+    selected: snapshotAndPresenceDossiers.filter(({ entry }) => !dossierIsInstructionOnly(entry)),
     pending: pendingDossiers,
     preserveDossierIds: presentDossierIds,
   });
@@ -191,12 +203,17 @@ async function buildDossierOverview(
   // for, so a newsletter requested in a follow-up ("koppla på Mailchimp")
   // showed up nowhere — the mute dropped it from the floor and the user got
   // no sign that it was registered at all.
+  const excludedPlannedCapabilities = new Set([
+    ...getInstructionOnlyCapabilities(),
+    ...readRemovedCapabilitiesFromSnapshot(chat.orchestration_snapshot).map(normalizeCapabilityId),
+  ]);
   const plannedCapabilities = [
     ...(briefSummary?.requestedCapabilities ?? []).filter(
       (capability): capability is string => typeof capability === "string",
     ),
     ...readMutedCapabilitiesFromSnapshot(chat.orchestration_snapshot),
-  ].map((capability) => capability.toLowerCase());
+  ].map((capability) => capability.trim().toLowerCase())
+    .filter((capability) => !excludedPlannedCapabilities.has(normalizeCapabilityId(capability)));
   const detectedCapabilities = provisionalSpec
     ? mapProviderKeysToDossierCapabilities(
         provisionalSpec.requirements.map((requirement) => requirement.key),
@@ -329,7 +346,39 @@ async function buildDossierOverview(
 
   const pendingDossierIds = new Set(pendingDossiers.map((pending) => pending.entry.id));
 
-  const dossiers: DossierOverviewEntry[] = selectedDossiers.map((selected) => {
+  // A file-less instruction has no materialization evidence. Use the
+  // record on the selected version's own assistant message, including for
+  // historical branches; neither the chat-wide floor nor the brief proves a choice.
+  const instructionSource =
+    version?.chat_id === chat.id &&
+    version.lifecycle_stage === "integrations" &&
+    !version.message_id &&
+    version.parent_version_id
+      // The deterministic F3 fork copies its design and creates no assistant message.
+      ? await getEngineVersionForChatByIdForRequest(request, chat.id, version.parent_version_id)
+      : null;
+  const instructionVersion = instructionSource?.version ?? version;
+  const instructionChat = instructionSource?.chat ?? requestedVersion?.chat ?? chat;
+  const versionMessage = instructionVersion?.chat_id === chat.id && instructionVersion.message_id
+    ? instructionChat.messages?.find((message) =>
+        message.id === instructionVersion.message_id &&
+        message.chat_id === chat.id &&
+        message.role === "assistant",
+      )
+    : undefined;
+  const instructionEntries = versionMessage && instructionVersion
+    ? resolveInstructionDossierEntries(readInstructionDossierIds(versionMessage.ui_parts, instructionVersion.id))
+    : [];
+  const visibleSelections: SelectedDossier[] = [
+    ...selectedDossiers.filter(({ entry }) => !dossierIsInstructionOnly(entry)),
+    ...instructionEntries.map((entry): SelectedDossier => ({
+      entry,
+      configured: isDossierConfigured(entry, configuredEnvKeys),
+      reason: "capability-match",
+    })),
+  ];
+
+  const dossiers: DossierOverviewEntry[] = visibleSelections.map((selected) => {
     const { entry } = selected;
     const lifecycle = resolveDossierLifecycle({
       entry,
@@ -349,7 +398,7 @@ async function buildDossierOverview(
       summarySv: entry.summarySv,
       complexity: entry.complexity,
       requiresF3: lifecycle.requiresF3,
-      mock: entry.mock,
+      ...(entry.demoDescription ? { demoDescription: entry.demoDescription } : {}),
       configured: selected.configured,
       dependencies: entry.dependencies ?? [],
       envVars: (entry.envVars ?? []).map((env) => ({
@@ -410,6 +459,22 @@ async function buildDossierOverview(
     planned: visibleDossiers.filter((d) => d.status === "planned").length,
   };
 
+  // Recommendations use only the snapshot bound to the displayed version.
+  // Older versions without design identity can still browse the full catalog.
+  const snapshot = chat.orchestration_snapshot;
+  const boundSnapshot = version && snapshot?.lastVersionId === version.id ? snapshot : null;
+  const scaffold = typeof boundSnapshot?.scaffoldId === "string"
+    ? getScaffoldById(boundSnapshot.scaffoldId)
+    : null;
+  const variant = scaffold && typeof boundSnapshot?.variantId === "string"
+    ? getVariantById(scaffold.id, boundSnapshot.variantId)
+    : null;
+  const recommendedDossierIds = scaffold
+    ? resolveScaffoldOptionalDossiers(scaffold, variant)
+        .filter((entry) => !visibleDossiers.some((existing) => existing.id === entry.id))
+        .map((entry) => entry.id)
+    : [];
+
   return {
     ok: true,
     response: {
@@ -420,6 +485,7 @@ async function buildDossierOverview(
       versionFilesAvailable,
       counts,
       dossiers: visibleDossiers,
+      ...(recommendedDossierIds.length > 0 && { recommendedDossierIds }),
     },
   };
 }

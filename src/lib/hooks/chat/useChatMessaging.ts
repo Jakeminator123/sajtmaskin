@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import { GUIDED_BUILD_SOURCE } from "@/lib/builder/guided-build-choices";
 import { toast } from "sonner";
 import { warnLog } from "@/lib/utils/debug";
 import { STREAM_SAFETY_TIMEOUT_DEFAULT_MS } from "./constants";
@@ -84,9 +85,14 @@ export function useChatMessaging(params: ChatMessagingParams): ChatMessagingRetu
       // React state has caught up.
       if (params.buildIntent && !p.has("buildIntent")) p.set("buildIntent", params.buildIntent);
       if (params.buildMethod && !p.has("buildMethod")) p.set("buildMethod", params.buildMethod);
+      if (params.builderUi) p.set("ui", params.builderUi);
+      const current = new URLSearchParams(window.location.search);
+      if (p.has("project") && current.get("project") === p.get("project") && current.get("source") === GUIDED_BUILD_SOURCE) {
+        p.set("source", GUIDED_BUILD_SOURCE);
+      }
       return p;
     },
-    [params.buildIntent, params.buildMethod],
+    [params.buildIntent, params.buildMethod, params.builderUi],
   );
 
   const sharedDeps = {

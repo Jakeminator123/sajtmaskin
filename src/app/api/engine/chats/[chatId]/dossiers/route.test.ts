@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SelectedDossier } from "@/lib/gen/dossiers/types";
+import { buildInstructionDossierPart, readInstructionDossierIds, updateInstructionDossierIds } from "@/lib/gen/dossiers/instruction-selection";
+import { getDossierById } from "@/lib/gen/dossiers/registry";
 import type { PlanIntegrationContract } from "@/lib/gen/plan/schema";
 import type { ProjectProviderEvidence } from "@/lib/gen/contract/project-provider-evidence";
 
@@ -88,15 +90,19 @@ vi.mock("@/lib/gen/dossiers/version-presence", () => ({
   },
 }));
 
-vi.mock("@/lib/gen/orchestration-snapshot", () => ({
-  extractBriefSummaryFromSnapshot,
-  readF3ApprovedFromSnapshot,
-  readMutedCapabilitiesFromSnapshot,
-  readMutedDossierIdsFromSnapshot,
-  readProviderContractsFromSnapshot,
-}));
+vi.mock("@/lib/gen/orchestration-snapshot", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/gen/orchestration-snapshot")>();
+  return {
+    ...actual,
+    extractBriefSummaryFromSnapshot,
+    readF3ApprovedFromSnapshot,
+    readMutedCapabilitiesFromSnapshot,
+    readMutedDossierIdsFromSnapshot,
+    readProviderContractsFromSnapshot,
+  };
+});
 
-vi.mock("@/lib/integrations/tier3-readiness-gate", () => ({
+vi.mock("@/lib/gen/verify/tier3-readiness", () => ({
   deriveTier3BuildSpecForVersion,
 }));
 
@@ -254,6 +260,40 @@ describe("GET dossiers overview", () => {
     resolveDossiersPresentInVersion.mockReturnValue([]);
   });
 
+  it("recommends inherited choices only from the displayed version's snapshot", async () => {
+    getEngineChatByIdForRequest.mockResolvedValue({
+      id: "chat_1",
+      project_id: null,
+      orchestration_snapshot: {
+        lastVersionId: "ver_1",
+        scaffoldId: "landing-page",
+        variantId: "futuristic-investment-landing",
+      },
+    });
+    resolveSelectedDossiersFromSnapshot.mockReturnValue([]);
+    resolveDossierIdsPresentInVersion.mockReturnValue([]);
+    deriveTier3BuildSpecForVersion.mockResolvedValue(null);
+    getEngineVersionForChatByIdForRequest.mockResolvedValue({
+      version: { id: "ver_0", chat_id: "chat_1", lifecycle_stage: "design" },
+    });
+
+    const current = await GET(request(), ctx);
+    expect(current.status).toBe(200);
+    const currentData = await current.json();
+    expect(currentData).toMatchObject({
+      versionId: "ver_1",
+      recommendedDossierIds: expect.arrayContaining(["maplibre-map", "three-fiber-canvas"]),
+      dossiers: [],
+    });
+    expect(currentData.recommendedDossierIds).not.toContain("playable-piano");
+
+    const older = await GET(request("ver_0"), ctx);
+    expect(older.status).toBe(200);
+    const data = await older.json();
+    expect(data.versionId).toBe("ver_0");
+    expect(data.recommendedDossierIds).toBeUndefined();
+  });
+
   it("does not expose unexpected internal errors", async () => {
     const res = await GET(request(), {
       params: Promise.reject(new Error("postgres://user:secret@private-db/internal")),
@@ -285,6 +325,99 @@ describe("GET dossiers overview", () => {
     expect(res.status).toBe(404);
     // Must not silently fall back to preferred/latest for a requested-but-missing version.
     expect(resolveSelectedDossiersFromSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("keeps game and video through a neutral edit and branch switch and removes them only from the edited branch", async () => {
+    const selected = {
+      id: "ver_with_game", chat_id: "chat_1", lifecycle_stage: "design", message_id: "msg_with_game",
+    };
+    const neutral = {
+      id: "ver_neutral_copy", chat_id: "chat_1", lifecycle_stage: "design", message_id: "msg_neutral_copy",
+    };
+    const removed = {
+      id: "ver_without_game", chat_id: "chat_1", lifecycle_stage: "design", message_id: "msg_without_game",
+    };
+    const legacy = {
+      id: "ver_legacy", chat_id: "chat_1", lifecycle_stage: "design", message_id: "msg_legacy",
+    };
+    const f3Fork = {
+      id: "ver_f3_fork", chat_id: "chat_1", lifecycle_stage: "integrations",
+      message_id: null, parent_version_id: selected.id,
+    };
+    const selectedIds = ["interactive-game-loop", "native-video-embed"];
+    const chosenPart = buildInstructionDossierPart(selected.id, updateInstructionDossierIds([], selectedIds, []));
+    const neutralPart = buildInstructionDossierPart(neutral.id, updateInstructionDossierIds(
+      readInstructionDossierIds([chosenPart], selected.id), [], [],
+    ));
+    const afterRemoval = updateInstructionDossierIds(
+      readInstructionDossierIds([neutralPart], neutral.id), selectedIds, ["interactive-game", "video-embed"],
+    );
+    expect(afterRemoval).toEqual([]);
+
+    getEngineChatByIdForRequest.mockResolvedValue({
+      id: "chat_1",
+      project_id: "proj_1",
+      orchestration_snapshot: {
+        requestedCapabilities: ["interactive-game"],
+        removedCapabilities: ["interactive-game", "payments"],
+      },
+      messages: [
+        {
+          id: "msg_with_game",
+          chat_id: "chat_1",
+          role: "assistant",
+          ui_parts: [chosenPart],
+        },
+        {
+          id: "msg_neutral_copy",
+          chat_id: "chat_1",
+          role: "assistant",
+          ui_parts: [neutralPart],
+        },
+        {
+          id: "msg_without_game",
+          chat_id: "chat_1",
+          role: "assistant",
+          content: "Föreningen spelar in video om brädspel men visar ingen spelare.",
+          ui_parts: afterRemoval.length ? [buildInstructionDossierPart(removed.id, afterRemoval)] : [],
+        },
+        {
+          id: "msg_legacy",
+          chat_id: "chat_1",
+          role: "user",
+          ui_parts: [buildInstructionDossierPart(legacy.id, ["interactive-game-loop"])],
+        },
+      ],
+    });
+    extractBriefSummaryFromSnapshot.mockReturnValue({
+      requestedCapabilities: ["interactive-game", "video-embed", "payments"],
+    });
+    resolveSelectedDossiersFromSnapshot.mockReturnValue(selectedIds.map((id) => ({
+      entry: getDossierById(id)!,
+      configured: true,
+      reason: "capability-match",
+    })));
+    deriveTier3BuildSpecForVersion.mockResolvedValue({ requirements: [] });
+    getEngineVersionForChatByIdForRequest.mockImplementation(async (_request, _chatId, versionId) => ({
+      version: [selected, neutral, removed, legacy, f3Fork].find((version) => version.id === versionId),
+    }));
+
+    for (const version of [selected, neutral, f3Fork, removed, selected, legacy]) {
+      const result = await GET(request(version.id), ctx);
+      expect(result.status).toBe(200);
+      const body = await result.json() as DossierOverviewResponse;
+      expect(body.versionId).toBe(version.id);
+      if (version === removed || version === legacy) {
+        expect(body.dossiers).toEqual([]);
+      } else {
+        expect(body.counts).toMatchObject({ total: 2, builtLive: 0, builtDemo: 0, planned: 0 });
+        expect(body.dossiers).toHaveLength(2);
+        expect(body.dossiers).toEqual(expect.arrayContaining(selectedIds.map((id) => expect.objectContaining({
+          id, status: "instruction-selected", requiresF3: false,
+        }))));
+      }
+    }
+    expect(selectDossiersForRequest).not.toHaveBeenCalled();
   });
 
   it("marks a hard dossier blocked-build when detected but missing real BUILD env values", async () => {

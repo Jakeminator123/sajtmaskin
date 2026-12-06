@@ -5,11 +5,19 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
+const agent = vi.hoisted(() => ({
+  configured: true,
+  fastMode: undefined as { enabled: boolean; setEnabled: (enabled: boolean) => void } | undefined,
+}));
+vi.mock("@/components/builder/chat/sajtagent/SajtagentProvider", () => ({
+  useSajtagent: () => agent,
+}));
 vi.mock("@/lib/auth/auth-store", () => ({
   useAuth: () => ({ isAuthenticated: true, logout: vi.fn() }),
 }));
 
 import { BuilderHeader } from "./BuilderHeader";
+import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 
 type HeaderProps = React.ComponentProps<typeof BuilderHeader>;
 
@@ -91,6 +99,9 @@ describe("BuilderHeader", () => {
 
   afterEach(() => {
     cleanup();
+    agent.fastMode = undefined;
+    sessionStorage.clear();
+    useOpenClawStore.setState({ editEnabled: false, armedMandate: null, powersOn: false, grantedPowers: [] });
     restoreViewport?.();
     restoreViewport = undefined;
   });
@@ -135,6 +146,34 @@ describe("BuilderHeader", () => {
     restoreViewport = stubViewport(false);
     render(<BuilderHeader {...props({ isAnyStreaming: true })} />);
     expect(screen.getByRole("button", { name: "Avbryt pågående generering" })).toBeTruthy();
+  });
+
+  it("lets the user opt in to OpenAI Fast from Settings on mobile", () => {
+    restoreViewport = stubViewport(false);
+    const setEnabled = vi.fn();
+    agent.fastMode = { enabled: false, setEnabled };
+    render(<BuilderHeader {...props()} />);
+    openMoreMenu();
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Inställningar" }), { key: "ArrowRight" });
+    const item = screen.getByRole("menuitemcheckbox", { name: /Snabbare svar från Alina.*dubbelt tokenpris/ });
+    expect(item.getAttribute("aria-checked")).toBe("false");
+    fireEvent.keyDown(item, { key: "Enter" });
+    expect(setEnabled).toHaveBeenCalledWith(true);
+  });
+
+  it("visar sköldens tre val med samma huvudspärr i Inställningar", () => {
+    restoreViewport = stubViewport(true);
+    useOpenClawStore.setState({ editEnabled: true, powersOn: true, grantedPowers: ["quick_edit"] });
+    render(<BuilderHeader {...props()} />);
+    openMoreMenu();
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Inställningar" }), { key: "ArrowRight" });
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Alinas befogenheter" }), { key: "ArrowRight" });
+    expect(screen.getByRole("menuitemcheckbox", { name: /Snabbändringar/ }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("menuitemcheckbox", { name: /Agerar direkt/ })).toBeTruthy();
+    expect(screen.getByRole("menuitemcheckbox", { name: /Granskar sajten live/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Låt agenten ändra" }));
+    expect(useOpenClawStore.getState().powersOn).toBe(false);
+    expect(screen.getByRole("menuitemcheckbox", { name: /Snabbändringar/ }).getAttribute("aria-disabled")).toBe("true");
   });
 
   it("behåller desktopheadern: previewverktyg, Ny chatt och Logga ut som knappar", () => {

@@ -34,7 +34,12 @@ import { getCurrentUser } from "@/lib/auth/auth";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
 import { prepareCredits } from "@/lib/credits/server";
 import { withRateLimit } from "@/lib/rate-limit";
-import { DEFAULT_MODEL_ID, type QualityLevel } from "@/lib/models/catalog";
+import {
+  DEFAULT_MODEL_ID,
+  isCanonicalModelId,
+  type CanonicalModelId,
+  type QualityLevel,
+} from "@/lib/models/catalog";
 import { resolveEngineModelId } from "@/lib/models/selection";
 import {
   getTemplateById,
@@ -211,6 +216,7 @@ const PREVIEW_START_FAILED_MESSAGE =
 async function initializeLocalTemplateProject(params: {
   projectId: string;
   template: Template;
+  modelTier: CanonicalModelId;
   /** Projekttaket prövas när mallen ger projektet sin första chatt (SM-133). */
   owner: ProjectCapOwner;
 }): Promise<{
@@ -270,7 +276,7 @@ async function initializeLocalTemplateProject(params: {
     );
   }
 
-  const engineModel = resolveEngineModelId(DEFAULT_MODEL_ID);
+  const engineModel = resolveEngineModelId(params.modelTier);
   const categoryId = getTemplateCategoryId(template);
   const categoryTitle = getTemplateCategoryTitle(template);
   const templateBuildIntent =
@@ -280,7 +286,7 @@ async function initializeLocalTemplateProject(params: {
     projectId,
     owner: params.owner,
     createChat: (database) =>
-      chatRepo.createChat(projectId, String(engineModel), undefined, undefined, { database }),
+      chatRepo.createChat(projectId, String(engineModel), undefined, undefined, { database, modelTier: params.modelTier }),
   });
   if (created.status === "project_limit") throw new ProjectLimitError(created.denial);
   const chat = created.chat;
@@ -323,6 +329,7 @@ async function initializeLocalTemplateProject(params: {
     versionId: version.id,
     filesRevision: version.files_revision ?? null,
     model: String(engineModel),
+    modelTier: params.modelTier,
     buildIntent: templateBuildIntent,
     files: preparedFiles,
     origin: importedRepoOrigin,
@@ -473,6 +480,15 @@ export async function POST(request: NextRequest) {
         );
       }
       const quality = rawQuality as QualityLevel;
+      const requestedModelTier = body.modelTier === undefined ? DEFAULT_MODEL_ID : body.modelTier;
+      const modelTier = typeof requestedModelTier === "string" && isCanonicalModelId(requestedModelTier)
+        ? requestedModelTier
+        : null;
+      if (!modelTier) {
+        return attachSessionCookie(
+          NextResponse.json({ success: false, error: "Invalid model tier" }, { status: 400 }),
+        );
+      }
       if (
         body.projectId !== undefined &&
         body.projectId !== null &&
@@ -848,6 +864,7 @@ export async function POST(request: NextRequest) {
         const imported = await initializeLocalTemplateProject({
           projectId,
           template: templateMeta,
+          modelTier,
           owner: templateCapOwner,
         });
         let recorded: boolean;

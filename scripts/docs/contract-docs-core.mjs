@@ -365,7 +365,6 @@ function renderCapabilities(dossiers, dossierRequiresF3, resolveDossierGroup, f2
       const defaultDossier = sorted.find((entry) => entry.defaultForCapability);
       const classes = [...new Set(sorted.map((entry) => entry.class))].sort(compareText);
       const f3Dossiers = sorted.filter(dossierRequiresF3).map((entry) => entry.id);
-      const mockModes = [...new Set(sorted.map((entry) => entry.mock ?? "none"))].sort(compareText);
       const group = resolveDossierGroup(capability);
       const f2Disposition = f2MutedCapabilities.has(capability)
         ? "Planned (deferred)"
@@ -373,7 +372,7 @@ function renderCapabilities(dossiers, dossierRequiresF3, resolveDossierGroup, f2
 
       return `| ${code(group.id)} (${group.label}) | ${code(capability)} | ${f2Disposition} | ${list(sorted.map((entry) => entry.id))} | ${
         defaultDossier ? code(defaultDossier.id) : "—"
-      } | ${list(classes)} | ${list(mockModes)} | ${list(f3Dossiers)} |`;
+      } | ${list(classes)} | ${list(f3Dossiers)} |`;
     });
 
   return [
@@ -401,8 +400,8 @@ function renderCapabilities(dossiers, dossierRequiresF3, resolveDossierGroup, f2
     "Capability is the selection key. Dossier groups are presentation only. Designläge disposition and the integrationsbygge/build-server contract are independent: Analytics is currently planned in designläge while having no build/server requirement.",
     "Canonical owners: dossier manifest `capability`; `resolveDossierGroup()` for presentation groups; `getF2MutedIntegrationCapabilities()` for designläge disposition; `dossierRequiresF3()` for the build/server contract.",
     "",
-    "| Group | Capability | Designläge | Dossiers | Default dossier | Classes | Manifest mock modes | Build/server-required dossiers |",
-    "|---|---|---|---|---|---|---|---|",
+    "| Group | Capability | Designläge | Dossiers | Default dossier | Classes | Build/server-required dossiers |",
+    "|---|---|---|---|---|---|---|",
     ...rows,
     "",
   ].join("\n");
@@ -444,7 +443,7 @@ function renderDossiers(dossiers, dossierRequiresF3, resolveDossierGroup, f2Mute
           dossier.class,
         )} | ${list(dossier.providers ?? [])} | ${
           f2MutedCapabilities.has(dossier.capability) ? "Planned (deferred)" : "Available"
-        } | ${code(dossier.mock ?? "none")} | ${yesNo(
+        } | ${yesNo(Boolean(dossier.demoDescription))} | ${yesNo(
           dossierRequiresF3(dossier),
         )} | ${yesNo(dossier.defaultForCapability)} | ${renderEnvVars(dossier)} | ${list(
           dossier.dependencies ?? [],
@@ -470,10 +469,10 @@ function renderDossiers(dossiers, dossierRequiresF3, resolveDossierGroup, f2Mute
     "# Dossiers",
     "",
     `This catalog contains ${dossiers.length} manifests accepted by the runtime dossier registry.`,
-    "Env values and instruction text are intentionally excluded. Manifest mock mode describes behavior after dossier materialization without live configuration; it does not mean the dossier is injected during normal designläge.",
+    "Env values and instruction text are intentionally excluded. `Key-less description` says whether the manifest's `demoDescription` describes what the materialized dossier does without live configuration; it does not mean the dossier is injected during normal designläge.",
     "Canonical owners: dossier manifests; designläge disposition in `getF2MutedIntegrationCapabilities()`; build/server requirement in `dossierRequiresF3()`; presentation group in `resolveDossierGroup()`. Validator/schema mirror: runtime manifest validation and the strict dossier schema.",
     "",
-    "| Group | Capability | ID | Label | Class | Providers | Designläge | Manifest mock | Build/server requirement | Default | Env contract | Dependencies | File roles | Verification status | Last verified |",
+    "| Group | Capability | ID | Label | Class | Providers | Designläge | Key-less description | Build/server requirement | Default | Env contract | Dependencies | File roles | Verification status | Last verified |",
     "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ...rows,
     "",
@@ -489,7 +488,7 @@ function renderScaffolds(scaffolds) {
           scaffold.siteKind ? code(scaffold.siteKind) : "—"
         } | ${scaffold.complexity ? code(scaffold.complexity) : "—"} | ${list(
           scaffold.allowedBuildIntents,
-        )} | ${list(scaffold.features ?? [])} | ${scaffold.files.length} |`,
+        )} | ${list(scaffold.features ?? [])} | ${list(scaffold.optionalDossierIds ?? [])} | ${scaffold.files.length} |`,
     );
 
   return [
@@ -500,14 +499,15 @@ function renderScaffolds(scaffolds) {
     "Scaffold file contents and prompt hints are intentionally excluded.",
     "Canonical owner: scaffold manifests registered by the runtime scaffold registry. The registry is the runtime consumer and validator boundary.",
     "",
-    "| ID | Label | Site kind | Complexity | Build intents | Features | Runtime files |",
-    "|---|---|---|---|---|---|---|",
+    "| ID | Label | Site kind | Complexity | Build intents | Features | Optional dossiers | Runtime files |",
+    "|---|---|---|---|---|---|---|---|",
     ...rows,
     "",
   ].join("\n");
 }
 
-function renderVariants(variants, scaffoldCount) {
+function renderVariants(variants, scaffolds) {
+  const choicesByScaffold = new Map(scaffolds.map((scaffold) => [scaffold.id, scaffold.optionalDossierIds ?? []]));
   const sortedVariants = variants.toSorted(
     (left, right) =>
       compareText(left.scaffoldId, right.scaffoldId) || compareText(left.id, right.id),
@@ -519,7 +519,7 @@ function renderVariants(variants, scaffoldCount) {
         "\\|",
       )} | ${code(variant.colorMode)} | ${yesNo(variant.default)} | ${list(
         variant.fontPairings.map((pairing) => `${pairing.heading} / ${pairing.body}`),
-      )} | ${variant.signatureMotif.replaceAll("|", "\\|")} |`,
+      )} | ${variant.signatureMotif.replaceAll("|", "\\|")} | ${list([...new Set([...(choicesByScaffold.get(variant.scaffoldId) ?? []), ...(variant.optionalDossierIds ?? [])])])} |`,
   );
 
   return [
@@ -534,11 +534,11 @@ function renderVariants(variants, scaffoldCount) {
     "",
     "# Scaffold variants",
     "",
-    `This catalog contains ${sortedVariants.length} variants accepted by the runtime registry for ${scaffoldCount} registered scaffolds.`,
+    `This catalog contains ${sortedVariants.length} variants accepted by the runtime registry for ${scaffolds.length} registered scaffolds.`,
     "Canonical owner: variant JSON files. Runtime consumer/parser: scaffold-variant registry. Strict shape validator: backoffice:test.",
     "",
-    "| Scaffold | Variant | Label | Color mode | Default | Font pairings | Signature motif |",
-    "|---|---|---|---|---|---|---|",
+    "| Scaffold | Variant | Label | Color mode | Default | Font pairings | Signature motif | Optional dossiers (including inherited) |",
+    "|---|---|---|---|---|---|---|---|",
     ...rows,
     "",
   ].join("\n");
@@ -681,7 +681,7 @@ function dossierEnvPolicyProjection(dossiers) {
         key: envVar.key,
         required: envVar.required,
         enforcement: envVar.enforcement ?? "build",
-        mock: dossier.mock ?? "none",
+        hasDemoDescription: Boolean(dossier.demoDescription),
       })),
     )
     .sort(
@@ -722,7 +722,7 @@ function renderPolicies(entries, envPolicy, dossiers, manifest, strictSchemas) {
     (entry) =>
       `| ${code(entry.dossierId)} | ${code(entry.capability)} | ${code(entry.key)} | ${yesNo(
         entry.required,
-      )} | ${code(entry.enforcement)} | ${code(entry.mock)} |`,
+      )} | ${code(entry.enforcement)} | ${yesNo(entry.hasDemoDescription)} |`,
   );
   const previewSchema = strictSchemas.find(
     (entry) => entry.path === "docs/schemas/strict/preview-session-contract.schema.json",
@@ -768,7 +768,7 @@ function renderPolicies(entries, envPolicy, dossiers, manifest, strictSchemas) {
     "",
     "## Dossier environment enforcement",
     "",
-    "| Dossier | Capability | Key | Required | Enforcement | Demoläge |",
+    "| Dossier | Capability | Key | Required | Enforcement | Key-less description |",
     "|---|---|---|---|---|---|",
     ...dossierRows,
     "",
@@ -870,7 +870,6 @@ export async function buildGeneratedDocs(overrides = {}) {
   const {
     dossiers,
     scaffolds,
-    scaffoldIds,
     variants,
     modelManifest,
     dossierRequiresF3,
@@ -895,7 +894,7 @@ export async function buildGeneratedDocs(overrides = {}) {
       renderDossiers(dossiers, dossierRequiresF3, resolveDossierGroup, f2MutedCapabilities),
     ],
     [GENERATED_DOC_FAMILIES.scaffolds.output, renderScaffolds(scaffolds)],
-    [GENERATED_DOC_FAMILIES.variants.output, renderVariants(variants, scaffoldIds.length)],
+    [GENERATED_DOC_FAMILIES.variants.output, renderVariants(variants, scaffolds)],
     [GENERATED_DOC_FAMILIES.models.output, renderModels(modelManifest, phaseCallers)],
     [
       GENERATED_DOC_FAMILIES.policies.output,

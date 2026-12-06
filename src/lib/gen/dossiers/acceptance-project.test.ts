@@ -6,6 +6,7 @@ import {
   parseManifestDependencySpec,
   resolveExportableVersion,
 } from "@/lib/gen/autofix/dep-completer";
+import { getBaselinePackagePins } from "@/lib/gen/export/project-scaffold";
 import { getAllDossiers, getDossierFileContent } from "./registry";
 import * as registry from "./registry";
 import { mapDossierPathToOutput } from "./output-path";
@@ -44,6 +45,7 @@ describe("keyless dossier acceptance project", () => {
       "soft dossiers with files must be covered — maplibre-map's broken verbatim import rotted unnoticed under the former hard-only matrix",
     ).toBe(true);
 
+    const baselinePins = getBaselinePackagePins();
     for (const dossier of fileShippingDossiers) {
       const project = buildDossierAcceptanceProject(dossier.id);
       const byPath = new Map(project.files.map((file) => [file.path, file.content]));
@@ -73,8 +75,10 @@ describe("keyless dossier acceptance project", () => {
       for (const raw of dossier.dependencies ?? []) {
         const { pkg } = parseManifestDependencySpec(raw);
         if (!pkg || isBuiltinPackage(pkg)) continue;
+        // Baslinjens exakta pin vinner (warm-lagret kräver byte-lika
+        // package.json); övriga paket får exportens deterministiska intervall.
         expect(packageJson.dependencies?.[pkg], `${dossier.id}: ${pkg}`).toBe(
-          resolveExportableVersion(pkg),
+          baselinePins[pkg] ?? resolveExportableVersion(pkg),
         );
       }
     }

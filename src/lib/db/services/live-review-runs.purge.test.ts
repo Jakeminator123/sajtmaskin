@@ -70,6 +70,23 @@ describe("deletePreviousLiveReviewBlobs", () => {
     expect(updateWhere).toHaveBeenCalled();
   });
 
+  it("protects the retained version even when restore reused the same file revision or a legacy path", async () => {
+    const shared = "user/projects/chat/media/live-review-desktop-rev_old.jpg";
+    const keptMobile = "https://abc.blob.vercel-storage.com/user/projects/chat/media/live-review-mobile-v1-rev_old-capture.jpg";
+    rows.value = [{
+      ...oldRow, desktopUrl: "https://abc.blob.vercel-storage.com/" + shared, desktopBlobPath: shared,
+    }, {
+      ...oldRow, id: "lr_kept", versionId: "v1", desktopUrl: "https://abc.blob.vercel-storage.com/" + shared,
+      desktopBlobPath: shared, mobileUrl: keptMobile, mobileBlobPath: null,
+    }];
+    const deleted = await deletePreviousLiveReviewBlobs({ chatId: "chat_1", keepVersionId: "v1", keepFilesRevision: "rev_old" });
+    expect(deleted).toBe(1);
+    expect(updateWhere).toHaveBeenCalledOnce();
+    expect(deleteBlob).toHaveBeenCalledTimes(2);
+    expect(deleteBlob).toHaveBeenCalledWith(oldRow.mobileUrl);
+    expect(deleteBlob).toHaveBeenCalledWith(oldRow.mobileBlobPath);
+  });
+
   it("behåller blob-refs om Blob-delete misslyckas", async () => {
     deleteBlob.mockResolvedValue(false);
     const deleted = await deletePreviousLiveReviewBlobs({

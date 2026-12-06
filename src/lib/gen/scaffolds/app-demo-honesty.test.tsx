@@ -21,13 +21,14 @@ const families = [
   { manifest: dashboardManifest, Sidebar: DashboardSidebar, Settings: DashboardSettings },
   { manifest: appShellManifest, Sidebar: AppSidebar, Settings: AppSettings },
 ];
+const visibleDemoInstruction = /visibly labelled as demo|label demo data visibly/i;
 
 describe("app scaffold demo boundaries", () => {
   it.each(families)(
     "$manifest.id does not advertise implemented authentication",
     ({ manifest }) => {
       expect(manifest.features).not.toContain("auth");
-      expect(manifest.promptHints.join(" ")).toContain("visibly labelled as demo");
+      expect(manifest.promptHints.join(" ")).toMatch(visibleDemoInstruction);
       expect(manifest.promptHints.join(" ")).toContain("verified sources");
     },
   );
@@ -73,7 +74,7 @@ describe("app scaffold materialization", () => {
     ({ manifest }) => {
       const runtime = getScaffoldById(manifest.id)!;
       const prompt = serializeScaffoldForPrompt(runtime, "structural");
-      expect(prompt).toContain("visibly labelled as demo");
+      expect(prompt).toMatch(visibleDemoInstruction);
       expect(prompt).toContain("verified sources");
       expect(prompt).toContain("Keep unavailable actions disabled");
       const files = runtime.files.map((file) => ({

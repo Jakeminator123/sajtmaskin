@@ -4,10 +4,11 @@
  * `registerBuilderBridge` i stället för DOM-ifyllning, och varken hydrerade
  * rader eller svar på interna turer får starta något.
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
+import { AUTO_FIX_EVENT_NAME } from "@/lib/hooks/chat/auto-fix-events";
+import type { AutoFixPayload, SendMessageOutcome } from "@/lib/hooks/chat/types";
 import {
   registerBuilderBridge,
   resetBuilderBridgeForTests,
@@ -29,6 +30,8 @@ import {
   hasMissionAwaitingResult,
   resolveAgentActionConsent,
 } from "@/lib/openclaw/agent-action-consent";
+import { registryReferenceCustomerOrder } from "@/lib/openclaw/component-proposal";
+import { registryChoiceCustomerOrder } from "@/lib/openclaw/registry-choice";
 import { OpenClawMessage, resetOpenClawActionLedgersForTests } from "./OpenClawMessage";
 
 vi.mock("@/lib/openclaw/text-field-actions", async (importOriginal) => {
@@ -365,6 +368,155 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
     expect(bridge.sendMessage).toHaveBeenCalledTimes(1);
   });
 
+  // Bryggans `sendMessage` löser först när hela bygget är klart. Kortet stod
+  // på «Skickar till buildern…» under bygget och sa «startat» när det var över.
+  it("säger «startat» när buildern tagit emot turen, inte när bygget är klart", async () => {
+    grantPowers();
+    let accept: (() => void) | undefined;
+    let finish: (outcome: unknown) => void = () => {};
+    const bridge = makeBridge({
+      sendMessage: vi.fn((_text: string, options?: { onTurnAccepted?: () => void }) => {
+        accept = options?.onTurnAccepted;
+        return new Promise((resolve) => { finish = resolve; });
+      }) as never,
+    });
+    registerBuilderBridge(bridge);
+    const reply = startBuildReply("sb-accepted");
+    act(() => {
+      useOpenClawStore.setState({ messages: [userTurn("u1", "Gör hero tydligare"), reply] });
+    });
+    const view = render(<OpenClawMessage msg={reply} />);
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    expect(screen.getByText(/Skickar till buildern/)).toBeTruthy();
+
+    act(() => accept?.());
+    expect(screen.getByText(/Bygget är startat/)).toBeTruthy();
+    expect(screen.queryByText(/Skickar till buildern/)).toBeNull();
+
+    // En remount under bygget visar samma kvitto och startar inget nytt.
+    view.unmount();
+    render(<OpenClawMessage msg={reply} />);
+    expect(screen.getByText(/Bygget är startat/)).toBeTruthy();
+    expect(bridge.sendMessage).toHaveBeenCalledTimes(1);
+    await act(async () => { finish({ status: "started", via: "stream" }); });
+    expect(screen.getByText(/Bygget är startat/)).toBeTruthy();
+  });
+
+  it("säger att bygget avbröts, inte att det aldrig startade, när det avbryts under bygget", async () => {
+    grantPowers();
+    let accept: (() => void) | undefined;
+    let finish: (outcome: unknown) => void = () => {};
+    const bridge = makeBridge({
+      sendMessage: vi.fn((_text: string, options?: { onTurnAccepted?: () => void }) => {
+        accept = options?.onTurnAccepted;
+        return new Promise((resolve) => { finish = resolve; });
+      }) as never,
+    });
+    registerBuilderBridge(bridge);
+    const reply = startBuildReply("sb-aborted");
+    act(() => {
+      useOpenClawStore.setState({ messages: [userTurn("u1", "Gör hero tydligare"), reply] });
+    });
+    render(<OpenClawMessage msg={reply} />);
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    act(() => accept?.());
+    await act(async () => { finish({ status: "aborted", by: "client" }); });
+    expect(await screen.findByText("Bygget avbröts.")).toBeTruthy();
+    expect(screen.queryByText(/innan det startade/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Försök igen" })).toBeTruthy();
+  });
+
+  // Kortet läser «startat» ur liggaren när det monteras om under bygget
+  // (chatten fälls ihop, kuben öppnas). Det måste ändå få veta om bygget
+  // sedan avbryts, annars står det kvar på «startat» utan «Försök igen».
+  it("visar avbrottet och «Försök igen» även när kortet monterats om under bygget", async () => {
+    grantPowers();
+    let accept: (() => void) | undefined;
+    let finish: (outcome: unknown) => void = () => {};
+    const bridge = makeBridge({
+      sendMessage: vi.fn((_text: string, options?: { onTurnAccepted?: () => void }) => {
+        accept = options?.onTurnAccepted;
+        return new Promise((resolve) => { finish = resolve; });
+      }) as never,
+    });
+    registerBuilderBridge(bridge);
+    const reply = startBuildReply("sb-remount-abort");
+    act(() => {
+      useOpenClawStore.setState({ messages: [userTurn("u1", "Gör hero tydligare"), reply] });
+    });
+    const view = render(<OpenClawMessage msg={reply} />);
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    act(() => accept?.());
+    view.unmount();
+    render(<OpenClawMessage msg={reply} />);
+    expect(screen.getByText(/Bygget är startat/)).toBeTruthy();
+
+    await act(async () => { finish({ status: "aborted", by: "client" }); });
+    expect(await screen.findByText("Bygget avbröts.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Försök igen" })).toBeTruthy();
+    expect(bridge.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  // Ett misslyckat automatiskt bygge låg kvar i liggaren. Efter ett lyckat
+  // «Försök igen» visade en ommontering det gamla felet och en ny knapp.
+  it("behåller «startat» efter ett lyckat nytt försök även när kortet monteras om", async () => {
+    grantPowers();
+    const sendMessage = vi
+      .fn()
+      .mockResolvedValueOnce({ status: "rejected", reason: "credit_gate", turnRecorded: false })
+      .mockResolvedValueOnce({ status: "started", via: "stream" });
+    const bridge = makeBridge({ sendMessage: sendMessage as never });
+    registerBuilderBridge(bridge);
+    const reply = startBuildReply("sb-retry-remount");
+    act(() => {
+      useOpenClawStore.setState({ messages: [userTurn("u1", "Gör hero tydligare"), reply] });
+    });
+    const view = render(<OpenClawMessage msg={reply} />);
+    expect(await screen.findByText(/Buildern tog inte emot bygget \(credit_gate\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    expect(await screen.findByText(/Bygget är startat/)).toBeTruthy();
+
+    view.unmount();
+    render(<OpenClawMessage msg={reply} />);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    expect(screen.getByText(/Bygget är startat/)).toBeTruthy();
+    expect(screen.queryByText(/credit_gate/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Försök igen" })).toBeNull();
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  // Ett manuellt startat bygge har ingen post i uppdragets liggare. Monteras
+  // kortet om under bygget måste det ändå få veta att bygget avbröts.
+  it("visar avbrottet för ett manuellt startat bygge även när kortet monterats om", async () => {
+    // Utan befogenhet är åtgärden ett förslag som användaren startar själv.
+    let accept: (() => void) | undefined;
+    let finish: (outcome: unknown) => void = () => {};
+    const bridge = makeBridge({
+      sendMessage: vi.fn((_text: string, options?: { onTurnAccepted?: () => void }) => {
+        accept = options?.onTurnAccepted;
+        return new Promise((resolve) => { finish = resolve; });
+      }) as never,
+    });
+    registerBuilderBridge(bridge);
+    const reply = startBuildReply("sb-manual-remount");
+    act(() => {
+      useOpenClawStore.setState({ messages: [userTurn("u1", "Gör hero tydligare"), reply] });
+    });
+    const view = render(<OpenClawMessage msg={reply} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Starta bygget" }));
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    act(() => accept?.());
+    expect(screen.getByText(/Bygget är startat/)).toBeTruthy();
+
+    view.unmount();
+    render(<OpenClawMessage msg={reply} />);
+    expect(screen.getByText(/Bygget är startat/)).toBeTruthy();
+    await act(async () => { finish({ status: "aborted", by: "client" }); });
+    expect(await screen.findByText("Bygget avbröts.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Försök igen" })).toBeTruthy();
+    expect(bridge.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
   it("visar builderns avslag i stället för «startat»", async () => {
     grantPowers();
     const bridge = makeBridge({
@@ -504,7 +656,7 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
   it.each([
     "Kan du göra hero-sektionen tydligare?",
     "Jag vill ha en rosa knapp i headern",
-    "Blåare knappar",
+    "Gör knapparna blå",
   ])("startar bygget direkt på en artig eller kort begäran: %s", async (text) => {
     grantPowers();
     const bridge = makeBridge();
@@ -550,17 +702,19 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
     expect(hasMissionAwaitingResult(scopeKey)).toBe(false);
   });
 
-  it("för uppdraget vidare på ett byggresultat som providern bundit till uppdraget", async () => {
+  it("stoppar ett extra Tenn-bygge efter det godkända panelresultatet", async () => {
     grantPowers();
     const bridge = makeBridge();
     registerBuilderBridge(bridge);
-    const reply = startBuildReply("sb-continue");
+    const reply = startBuildReply("sb-continue", {
+      turnId: "d-mission", originatingTurnId: "u-mission", builderTarget: { chatId: "chat_1", versionId: "v3" },
+    });
     act(() => {
       useOpenClawStore.setState({
         messages: [
           userTurn("u-mission", "Gör om kontaktsidan"),
           { id: "a-first", role: "assistant", content: "Jag startar bygget.", timestamp: Date.now() },
-          userTurn("d-mission", "[Byggresultat] Builderturen är misslyckad.", "internal", {
+          userTurn("d-mission", "[Byggresultat] Builderturen är klar och godkänd (status: promoted). Versionen är v3.", "internal", {
             allowBuild: true,
             missionTurnId: "u-mission",
           }),
@@ -568,9 +722,105 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
         ],
       });
     });
-    render(<OpenClawMessage msg={reply} />);
-    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText(/Bygget är startat/)).toBeTruthy();
+    const { rerender } = render(<OpenClawMessage msg={reply} />);
+    const rejected = "Byggresultat för version v3. Alina avvisade den föreslagna åtgärden.";
+    expect(screen.getByText(rejected)).toBeTruthy();
+    expect(screen.queryByText("Jag startar bygget.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Starta bygget" })).toBeNull();
+
+    // A legacy stored reply can still contain the original action and prose.
+    rerender(<OpenClawMessage msg={{ ...reply, hydrated: true }} />);
+    expect(screen.getByText(rejected)).toBeTruthy();
+    expect(screen.queryByText("Jag startar bygget.")).toBeNull();
+    expect(screen.queryByText("Tydligare hero")).toBeNull();
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("skickar ursprunglig kundorder med den första reparationsåtgärden", async () => {
+    grantPowers();
+    window.__SITEMASKIN_CONTEXT = { page: "builder", chatId: "chat_1", activeVersionId: "v2" };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ versions: [{ versionId: "v2" }] })));
+    const original = userTurn("original", "Laga signalpanelen.");
+    const reply = {
+      ...startBuildReply("first-repair", { turnId: original.id, originatingTurnId: original.id }),
+      content: 'Jag lagar panelen. <openclaw-action>{"type":"request_repair","label":"Laga panelen","reason":"Panelen laddar inte"}</openclaw-action>',
+    };
+    const dispatched = vi.fn<(payload: AutoFixPayload) => void>();
+    const listen = (event: Event) => dispatched((event as CustomEvent<AutoFixPayload>).detail);
+    window.addEventListener(AUTO_FIX_EVENT_NAME, listen);
+    try {
+      useOpenClawStore.setState({ messages: [original, reply] });
+      render(<OpenClawMessage msg={reply} />);
+      await waitFor(() => expect(dispatched).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        chatId: "chat_1",
+        versionId: "v2",
+        buildOrder: {
+          originalCustomerPrompt: original.content,
+          agentCustomerTurnId: original.id,
+          agentActionId: reply.id,
+        },
+        meta: { agentCustomerTurnId: original.id, agentActionId: reply.id },
+      })));
+    } finally {
+      window.removeEventListener(AUTO_FIX_EVENT_NAME, listen);
+      delete window.__SITEMASKIN_CONTEXT;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("skickar en verifierad reparation med rätt filrevision och ett uttryckligt återförsök", async () => {
+    grantPowers();
+    window.__SITEMASKIN_CONTEXT = { page: "builder", chatId: "chat_1", activeVersionId: "v3" };
+    const fetchVersions = vi.fn(async () => Response.json({ versions: [{ versionId: "v3" }] }));
+    vi.stubGlobal("fetch", fetchVersions);
+    const repair = { chatId: "chat_1", versionId: "v3", filesRevision: "rev3", diagnosis: "Typecheck saknar signalpanelen.", baseActionId: "build-original" };
+    const reply = {
+      ...startBuildReply("repair-reply", { turnId: "digest", originatingTurnId: "original" }),
+      content: 'Jag lagar det verifierade felet. <openclaw-action>{"type":"request_repair","label":"Laga panelen","reason":"Typecheck misslyckades"}</openclaw-action>',
+    };
+    const dispatched: AutoFixPayload[] = [];
+    const listen = (event: Event) => {
+      const payload = (event as CustomEvent<AutoFixPayload>).detail;
+      dispatched.push(payload);
+      payload.onComplete?.(dispatched.length === 1 ? null : { status: "started", via: "stream", versionId: "v4" });
+    };
+    window.addEventListener(AUTO_FIX_EVENT_NAME, listen);
+    try {
+      useOpenClawStore.setState({
+        messages: [
+          userTurn("original", "Lägg till signalpanelen"),
+          userTurn("digest", "[Byggresultat] Verifieringen misslyckades.", "internal", {
+            allowBuild: true, missionTurnId: "original", postBuildRepair: repair,
+          }),
+          reply,
+        ],
+      });
+      render(<OpenClawMessage msg={reply} />);
+      expect(await screen.findByText("Ingen sparad reparationsversion kunde bekräftas.")).toBeTruthy();
+      await waitFor(() => expect(dispatched).toHaveLength(1));
+      expect(dispatched[0]).toMatchObject({
+        chatId: "chat_1", versionId: "v3",
+        postBuildRepair: {
+          filesRevision: "rev3", diagnosis: repair.diagnosis,
+          execution: {
+            agentCustomerTurnId: "original", agentActionId: "repair-reply", baseActionId: "build-original",
+            attemptId: "repair-reply", trigger: "automatic",
+          },
+        },
+        meta: { agentActionId: "repair-reply", agentCustomerTurnId: "original" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+      expect(await screen.findByText("Reparationen sparades som version v4.")).toBeTruthy();
+      expect(dispatched).toHaveLength(2);
+      expect(dispatched[1].postBuildRepair?.execution).toMatchObject({
+        agentCustomerTurnId: "original", agentActionId: "repair-reply", baseActionId: "build-original", trigger: "explicit",
+      });
+      expect(dispatched[1].postBuildRepair?.execution.attemptId).not.toBe("repair-reply");
+    } finally {
+      window.removeEventListener(AUTO_FIX_EVENT_NAME, listen);
+      delete window.__SITEMASKIN_CONTEXT;
+      vi.unstubAllGlobals();
+    }
   });
 
   it("gör nästa steg till ett förslag när uppdragets automatiska steg är slut", async () => {
@@ -585,7 +835,7 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
       useOpenClawStore.setState({
         messages: [
           userTurn("u-spent", "Gör om kontaktsidan"),
-          userTurn("d-spent", "[Byggresultat] Builderturen är klar.", "internal", {
+          userTurn("d-spent", "[Automatisk fortsättning] Begärt steg.", "internal", {
             allowBuild: true,
             missionTurnId: "u-spent",
           }),
@@ -1040,5 +1290,189 @@ describe("OpenClawMessage — armerad auto-send via bryggan", () => {
     render(<OpenClawMessage msg={armedFillReply("armed-dom")} />);
     await waitFor(() => expect(domSendMock).toHaveBeenCalledTimes(1));
     expect(domFillMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("komponentförslag från Alina (propose_components)", () => {
+  const filesRevision = "a".repeat(32);
+  const planRevision = "b".repeat(64);
+  const sourceRevision = "e".repeat(64);
+  const question = "Visa några sätt att presentera våra priser.";
+  const verifiedId = "@sajtmaskin/pricing-section";
+  const referenceId = "@shadcnblocks/pricing4";
+  const placement = { mode: "replace", anchor: "Priser" } as const;
+  const action = { type: "propose_components", need: "Tydligare prisdel", section: "Priser", route: "/", placement };
+  const receipt = {
+    itemIds: [verifiedId, referenceId], versionId: "version_1", filesRevision,
+    bodyDigest: "c".repeat(64), signature: "d".repeat(64),
+  };
+  const verifiedItem = {
+    id: verifiedId, title: "Prisdel med jämförelsekort", installMode: "verified",
+    preview: { kind: "none" }, sourceRevision,
+  } as const;
+  const referenceItem = {
+    id: referenceId, title: "Tre priskort", installMode: "reference", preview: { kind: "none" },
+  } as const;
+
+  function proposal(items: readonly object[] = [verifiedItem, referenceItem]) {
+    return {
+      proposalId: "a-1", versionId: "version_1", filesRevision, need: action.need,
+      section: "Priser", route: "/", placement, items, receipt,
+    };
+  }
+
+  function proposalReply(id: string, turnId: string, extra: Partial<Msg> = {}): Msg {
+    return {
+      id, role: "assistant", delivery: "complete", timestamp: Date.now(), turnId,
+      builderTarget: { chatId: "chat_1", versionId: "version_1" },
+      content: ["Jag tar fram några prisblock.", "<openclaw-action>", JSON.stringify(action), "</openclaw-action>"].join("\n"),
+      ...extra,
+    };
+  }
+
+  function stubProposalFetch(response: () => Response = () => Response.json({
+    ok: true, proposal: proposal(),
+    base: { versionId: "version_1", filesRevision, planRevision, routes: ["/", "/priser"] },
+  })) {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
+      String(url).endsWith("/component-proposals") ? response() : new Response(null, { status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  function renderProposal(options: { messages?: Msg[]; reply?: Msg; bridge?: BuilderBridge } = {}) {
+    const bridge = options.bridge ?? makeBridge();
+    registerBuilderBridge(bridge);
+    const turn = userTurn("u-1", question, "chat", { allowBuild: false });
+    const reply = options.reply ?? proposalReply("a-1", turn.id);
+    act(() => useOpenClawStore.setState({
+      scopeKey: "/builder::builder::chat_1",
+      messages: options.messages ?? [turn, reply],
+    }));
+    const view = render(<OpenClawMessage msg={reply} appearance="builder" />);
+    return { bridge, reply, view };
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("hämtar förslaget en gång, öppnar ytan en gång och visar installationssätt", async () => {
+    const fetchMock = stubProposalFetch();
+    const { bridge, reply, view } = renderProposal();
+    const dialog = await screen.findByRole("dialog");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toMatch(/\/chat_1\/component-proposals$/);
+    expect(JSON.parse(String(init?.body))).toEqual({
+      proposalId: "a-1", versionId: "version_1", customerRequest: question, action,
+    });
+    expect(within(dialog).getByText("Verifierad installation")).toBeTruthy();
+    expect(within(dialog).getByText("Förlaga som byggs om")).toBeTruthy();
+    expect(within(dialog).getByText("Tre priskort")).toBeTruthy();
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    view.unmount();
+    render(<OpenClawMessage msg={reply} appearance="builder" />);
+    await screen.findByRole("button", { name: "Visa förslagen" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [[verifiedItem, referenceItem], "Inget av dem"],
+    [[referenceItem], "Avstå"],
+  ])("skickar inget när kunden avstår (%#)", async (items, label) => {
+    const fetchMock = stubProposalFetch(() => Response.json({ ok: true, proposal: proposal(items), base: null }));
+    const { bridge } = renderProposal();
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: label }));
+    expect((await screen.findByRole("status")).textContent).toBe("Du avstod från förslagen. Inget ändrades.");
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("skickar ett verifierat block som registerval med kvitto och kundens ord", async () => {
+    stubProposalFetch();
+    const { bridge } = renderProposal();
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Sida" }), { target: { value: "/priser" } });
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Välj det här" })[0]);
+    const registryChoice = {
+      itemId: verifiedId, route: "/priser", section: "Priser",
+      versionId: "version_1", filesRevision, planRevision, sourceRevision,
+    } as const;
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    expect(bridge.sendMessage).toHaveBeenCalledWith(
+      registryChoiceCustomerOrder(registryChoice),
+      expect.objectContaining({ buildOrder: {
+        originalCustomerPrompt: registryChoiceCustomerOrder(registryChoice),
+        agentCustomerTurnId: "u-1", agentActionId: "a-1",
+        registryChoice, registryAdviceReceipt: receipt, registryCustomerRequest: question,
+      } }),
+    );
+    expect((await screen.findByRole("status")).textContent).toBe("Blockvalet skickades till byggmotorn.");
+  });
+
+  it("skickar ett referensblock med registryReference och serverns exakta ordertext", async () => {
+    stubProposalFetch();
+    const { bridge } = renderProposal();
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Välj det här" })[1]);
+    const registryReference = { itemId: referenceId, title: "Tre priskort", section: "Priser", route: "/", placement } as const;
+    const prompt = registryReferenceCustomerOrder(registryReference);
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    expect(bridge.sendMessage).toHaveBeenCalledWith(prompt, expect.objectContaining({ buildOrder: {
+      originalCustomerPrompt: prompt, agentCustomerTurnId: "u-1", agentActionId: "a-1", registryReference,
+    } }));
+  });
+
+  it("låter ett förslag för en tidigare kundfråga vara utan att hämta något", () => {
+    const fetchMock = stubProposalFetch();
+    const turn = userTurn("u-1", question, "chat", { allowBuild: false });
+    const reply = proposalReply("a-1", turn.id);
+    const { bridge } = renderProposal({ reply, messages: [turn, reply, userTurn("u-2", "Tack, något annat.")] });
+    expect(screen.getByRole("status").textContent).toContain("hör till en tidigare fråga");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("visar en hydrerad rad som skrivskyddad status utan hämtning", () => {
+    const fetchMock = stubProposalFetch();
+    renderProposal({ reply: proposalReply("a-1", "u-1", { hydrated: true }) });
+    expect(screen.getByRole("status").textContent).toContain("Blockförslag visades här");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [() => Response.json({ ok: false, error: "stale_version" }, { status: 409 }), "Sajten har en nyare version"],
+    [() => Response.json({ ok: false, error: "no_match" }), "Inget block i registren matchade"],
+    [() => Response.json({ ok: false, error: "proposal_failed" }, { status: 500 }), "Förslagen gick inte att hämta"],
+  ])("säger tydligt när förslaget inte går att visa (%#)", async (response, message) => {
+    stubProposalFetch(response);
+    const { bridge } = renderProposal();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain(message));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("ignorerar ett andra klick medan valet skickas", async () => {
+    stubProposalFetch();
+    let finish: (outcome: SendMessageOutcome) => void = () => undefined;
+    const bridge = makeBridge({
+      sendMessage: vi.fn(() => new Promise<SendMessageOutcome>((resolve) => { finish = resolve; })),
+    });
+    renderProposal({ bridge });
+    const dialog = await screen.findByRole("dialog");
+    const [first, second] = within(dialog).getAllByRole("button", { name: "Välj det här" });
+    act(() => {
+      fireEvent.click(first);
+      fireEvent.click(second);
+      fireEvent.click(first);
+    });
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    await act(async () => finish({ status: "started", via: "stream" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Blockvalet skickades till byggmotorn.");
+    expect(bridge.sendMessage).toHaveBeenCalledTimes(1);
   });
 });

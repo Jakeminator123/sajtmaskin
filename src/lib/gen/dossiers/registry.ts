@@ -12,7 +12,12 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { dossierRequiresF3, type DossierClass, type DossierEntry } from "./types";
+import {
+  dossierIsInstructionOnly,
+  dossierRequiresF3,
+  type DossierClass,
+  type DossierEntry,
+} from "./types";
 import { validateDossierManifest } from "./validate-manifest";
 import {
   findDivergentDossierOutputPathConflicts,
@@ -124,7 +129,7 @@ function loadEntry(klass: DossierClass, id: string): DossierEntry | null {
     sourceRepoUrl: data.sourceRepoUrl,
     notes: data.notes,
     promptInstructionMode: data.promptInstructionMode,
-    mock: data.mock,
+    demoDescription: data.demoDescription,
   };
   _entryCache.set(cacheKey, { mtimeMs: mtime, value: entry });
   return entry;
@@ -360,6 +365,30 @@ export function getF3RequiredCapabilities(): Set<string> {
   const caps = new Set<string>();
   for (const d of getAllDossiers()) {
     if (dossierRequiresF3(d)) caps.add(d.capability);
+  }
+  return caps;
+}
+
+/**
+ * Capabilities where EVERY dossier is instruction-only (see
+ * {@link dossierIsInstructionOnly}). One sibling with a file, env var or
+ * dependency is enough to keep the capability out: then something concrete can
+ * be lost, and the follow-up floor must keep protecting it. Today this
+ * resolves to `{interactive-game, video-embed}`. Cheap — `getAllDossiers()`
+ * is cached.
+ */
+export function getInstructionOnlyCapabilities(): Set<string> {
+  const allInstructionOnly = new Map<string, boolean>();
+  for (const d of getAllDossiers()) {
+    const capability = d.capability.toLowerCase();
+    allInstructionOnly.set(
+      capability,
+      (allInstructionOnly.get(capability) ?? true) && dossierIsInstructionOnly(d),
+    );
+  }
+  const caps = new Set<string>();
+  for (const [capability, instructionOnly] of allInstructionOnly) {
+    if (instructionOnly) caps.add(capability);
   }
   return caps;
 }

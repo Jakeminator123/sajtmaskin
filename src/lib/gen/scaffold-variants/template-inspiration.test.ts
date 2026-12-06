@@ -2,8 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CodeFile } from "../parser";
 import blobManifest from "../../templates/template-blob-manifest.json";
+import boldStartup from "../../../../config/scaffold-variants/landing-page/bold-startup.json";
+import warmLocal from "../../../../config/scaffold-variants/landing-page/warm-local.json";
+import cleanUtility from "../../../../config/scaffold-variants/app-shell/clean-utility.json";
 import {
   classifyVariantTemplateCandidate,
+  decideVariantTemplateReference,
   getVariantTemplateReviewReference,
   resolveVariantTemplateInspiration,
   selectVariantTemplateReference,
@@ -34,6 +38,23 @@ const hitWithExcerpt = (excerpt: string) => () => ({
 });
 
 describe("selectVariantTemplateReference", () => {
+  const restaurantOrder =
+    "Skapa en varm hemsida för vår lokala italienska restaurang med meny, öppettider, adress och bordsbokning.";
+
+  it.each([false, true])("matches the real Swedish restaurant order using its content (catalog=%s)", (searchCatalog) => {
+    const options = { searchCatalog };
+    const choose = (prompt: string) => decideVariantTemplateReference(warmLocal, {
+      ...options,
+      selectionContext: { prompt },
+    });
+    expect(choose(restaurantOrder).reference?.templateId).toBe("GN3Z2rw5BZz");
+    expect(choose("Skapa vår hemsida.").reference?.selectionReason).toContain("matches=0");
+    expect(choose("Skapa vår hemsida om marsvinsskötsel.").status).toBe("abstained");
+    expect(choose(`Använd Interior Design Landing. ${restaurantOrder}`).reference?.templateId).toBe("iBPsMqPGRTZ");
+    expect(choose(`Använd inga mallar. ${restaurantOrder}`).status).toBe("abstained");
+    expect(choose(`Undvik Foodie wagon. ${restaurantOrder}`).reference?.templateId).not.toBe("GN3Z2rw5BZz");
+  });
+
   // Fixtures: `Vt3PtqfiHkh`, `XOMN4texeRO`, `iBPsMqPGRTZ`, `ALfQrxyrJ8b`,
   // `zoQPxUaTqvE`, `fUqrRFEXLnm` are `hit`; `8QhCJAwn16K` (MindSpace) and
   // `8Y9E0cStKrW` (Flowly) are curator-`disabled` since K1.
@@ -66,8 +87,6 @@ describe("selectVariantTemplateReference", () => {
   });
 
   it("does not treat Deep Brief avoid values as positive match signals", () => {
-    // "stillpoint" matchar Stillpoint-templatens titel. Som `avoid`-värde får
-    // det ALDRIG bli en positiv token — då vinner källordningen (första id:t).
     const selected = selectVariantTemplateReference(
       { sourceTemplateIds: ["iBPsMqPGRTZ", "XOMN4texeRO"] },
       {
@@ -79,7 +98,94 @@ describe("selectVariantTemplateReference", () => {
       },
     );
 
-    expect(selected?.templateId).toBe("iBPsMqPGRTZ");
+    expect(selected).toBeNull();
+  });
+
+  it.each([
+    ["Undvik Task Manager.", null],
+    ["Avoid Task Manager and use Sales CRM design.", "m23KLm1bn8K"],
+    ["Välj Task Manager, men undvik Sales CRM design.", "FlR7JxdFesy"],
+    ["Avoid Shadcn Dashboard, use Simple dashboard.", "ZZFpa3jFqnO"],
+    ["Use Shadcn Dashboard", null],
+    ["Use Task Manager without charts.", "FlR7JxdFesy"],
+  ])(
+    "honours positive and negative clauses in the clean-utility catalog: %s",
+    async (prompt, id) => {
+      const options = { selectionContext: { prompt } };
+      const decision = decideVariantTemplateReference(cleanUtility, options);
+      expect(decision.reference?.templateId ?? null).toBe(id);
+      expect(decision.reason.length).toBeGreaterThan(0);
+      expect(decision.status).toBe(id ? "selected" : "abstained");
+      const inspiration = await resolveVariantTemplateInspiration(cleanUtility, options);
+      expect(inspiration?.templateId ?? null).toBe(id);
+    },
+  );
+
+  it.each([
+    ["Marsvinsskötsel för dvärguppfödare", null],
+    ["YoYo - AI Version Control", "W0v7PBF5ev4"],
+    ["Use Pointer AI landing page", "XQxxv76lK5w"],
+    ["Undvik Brillance men välj YoYo.", "W0v7PBF5ev4"],
+    ["Use Pointer, not Pointerology.", "XQxxv76lK5w"],
+    ["Create a website", "zdiN8dHwaaT"],
+  ])(
+    "uses real bold-startup alternatives, relevance and the unprompted default: %s",
+    (prompt, id) => {
+      const decision = decideVariantTemplateReference(boldStartup, {
+        selectionContext: { prompt },
+      });
+      expect(decision.reference?.templateId ?? null).toBe(id);
+      expect(decision.status).toBe(id ? "selected" : "abstained");
+    },
+  );
+
+  it("honours nested negative Brief values alongside an independently relevant reserve", () => {
+    const decision = decideVariantTemplateReference(boldStartup, {
+      selectionContext: { brief: { visualDirection: { avoid: ["Brillance"], example: "YoYo" } } },
+    });
+    expect(decision.reference).toMatchObject({ templateId: "W0v7PBF5ev4" });
+  });
+
+  it.each([
+    ["En vävstol i björk, med linnevarp och solvöga i närbild.", "iBPsMqPGRTZ"],
+    ["En svävande 3D-sfär som roterar vid skrollning, stor brutalistisk typografi.", "0brPGNpjNkt"],
+    ["Frostat glas med shader och videoklipp.", "ezmvVsZJxz8"],
+    ["Använd Modern Agency Website - Liquid Glass.", "ezmvVsZJxz8"],
+    ["Create a website", "zdiN8dHwaaT"],
+    ["Använd inga mallar i detta bygge. En svävande 3D-sfär vid skrollning.", null],
+    ["Använd MindSpace - SaaS Landing Page Template.", null],
+  ])("searches only permitted catalog references for %s", (prompt, id) => {
+    const decision = decideVariantTemplateReference(boldStartup, {
+      selectionContext: { prompt },
+      searchCatalog: true,
+    });
+    expect(decision.reference?.templateId ?? null).toBe(id);
+  });
+
+  it.each(["Använd inga mallar.", "Without template inspiration.", "Undvik Brillance."])(
+    "keeps a request veto even when the brief names the complete template: %s",
+    (prompt) => {
+      const decision = decideVariantTemplateReference(boldStartup, {
+        selectionContext: { prompt, brief: { projectTitle: "Brillance SaaS Landing Page" } },
+      });
+      expect(decision.status).toBe("abstained");
+      expect(decision.reference).toBeNull();
+    },
+  );
+
+  it("retains the curation and allowlist gates even for a verbatim title", () => {
+    expect(
+      decideVariantTemplateReference(cleanUtility, {
+        selectionContext: { prompt: "Shadcn" },
+        loadAddendum: (id) =>
+          id === "Pf7lw1nypu5"
+              ? { state: "disabled", structuralReferences: [] }
+            : { state: "missing", structuralReferences: null },
+      }).reference,
+    ).toBeNull();
+    expect(
+      decideVariantTemplateReference({ sourceTemplateIds: ["pCMjvDLPVe3"] }).reference,
+    ).toBeNull();
   });
 
   /**

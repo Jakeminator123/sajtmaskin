@@ -1,52 +1,66 @@
-# Sajtagenten i buildern
+# Alina i buildern
 
-Sajtagenten är samtalspartnern och orkestratorn i builderchatten. Byggmotorn
-(own-engine) bygger, verifierar och skapar versioner; Sajtagenten förklarar,
-granskar, navigerar i koden och får jobbet gjort genom byggmotorn: den startar
-byggen, reparationer och småändringar direkt när användaren ber om dem
-(ägarbeslut 2026-11-20). De delar en input och en tidslinje, men är två skilda
-LLM-flöden. Koden äger kontrakten — den här
-sidan är den mentala modellen. Plan och status:
-[`docs/plans/avklarat/2026-10-22-en-chatt-sajtagenten/`](../plans/avklarat/2026-10-22-en-chatt-sajtagenten/00-master-plan.md).
+Du beskriver, frågar och beställer i samma chatt. Alina kan diskutera en
+idé, läsa den aktuella sajten och formulera vad som ska ändras. Byggsystemet
+utför snabbändringar, genererar kod och sparar versioner. Resultatet kommer
+tillbaka i samma tidslinje. [Körplan för Alina och byggmotorn](../plans/active/2026-12-02-sajtagent-och-byggmotor/00-master-plan.md)
 
-## En chatt, två mottagare
+## Vad händer när du skickar?
 
 | Du skriver | Vem svarar | Varför |
 |---|---|---|
-| En fråga eller en granskning («Vad tycker du om startsidan?», «Granska före publicering») | Sajtagenten | Kostar inget bygge; agenten läser koden och svarar. |
-| En artig eller kort ändringsbegäran («Kan du lägga till en karta?», «Blåare knappar») | Sajtagenten | Agenten avgör att det är en ändring och startar bygget själv, utan kort att godkänna (se Handlingsmedgivande nedan). |
-| En uttrycklig ändring («Byt rubriken till Välkommen», «Lägg till en kontaktsida») | Byggmotorn | Skapar en ny version direkt, som i dag. |
-| Första bygget, eller en ändring med bilaga, Figma-länk eller inspect-punkter | Byggmotorn | Där finns ingen agentväg. |
-| En artig begäran med bilaga («Kan du lägga in den här loggan i sidhuvudet?») | Byggmotorn | Bilagan följer bara byggmotorn, och ett ändringsverb direkt efter «kan du» gör texten till en beställning. |
-| En fråga när Sajtagenten inte nås (okonfigurerad, otillgänglig eller med bilaga, t.ex. «Vad tycker du om bilden?») | Ingen: utskicket blockeras och utkastet ligger kvar | En fråga får aldrig tyst kosta ett bygge. Välj Bygg om texten är en ändring. |
+| En idé, fråga eller granskning i Auto på en befintlig sajt («Jag funderar på en mörkare startsida», «Läs koden») | Alina | Ni kan diskutera förslag medan sajten ligger kvar på samma version. |
+| En beställning i Auto («Kan du byta rubriken till Välkommen?») | Alina kan välja snabbändring eller ett bygge när den har rätt att agera. | En snabbändring använder byggarens gemensamma filtjänst och skapar en version. Ett större arbete går till kodgeneratorn. |
+| Ett uttryckligt första bygge, eller en ändring som behöver Figma eller markerade delar i förhandsvisningen | Byggmotorn | Ordern går med det underlag du valde. |
+| En fråga med en läsbar bild eller ett dokument | Alina | Den kan granska den valda bilagan. Om frågan saknar en tillgänglig läsväg ligger utkastet kvar. |
+| Dialog i ett befintligt projekt när agenten är frånkopplad | Utkastet ligger kvar | Du kan fortsätta när anslutningen är tillbaka. |
 
-Lägesväljaren Auto · Fråga · Bygg i komposern tvingar mottagaren. Läget gäller
-per chatt; en ny chatt börjar i Auto. Regeln bor i
+Lägesväljaren Auto · Fråga · Bygg sitter intill Skicka i komposern och tvingar
+mottagaren. Läget gäller per chatt; en ny chatt börjar i Auto. Regeln bor i
 [`composer-route.ts`](../../src/lib/builder/composer-route.ts), och en etikett
-intill Skicka («Fråga – ändrar inget», «Till Sajtagenten – kan ändra sajten»,
+under komposern («Fråga – ändrar inget», «Till Alina – kan ändra sajten»,
 «Ändring – skapar en ny version») visar samma beslut innan du skickar. Den
 lovar «ändrar inget» bara när agenten faktiskt inte får agera på texten.
 
-När byggmotorn väntar på svar på en motfråga eller plan hör svaret fortsatt
-till byggmotorn i Auto-läget. Välj Fråga uttryckligen för att diskutera med
-Sajtagenten utan att besvara den väntande frågan.
+Svarar agenten inte (kallstart eller omstart av gatewayn) görs tre snabba
+försök. Därefter visar etiketten «Försök igen», som frågar agenten på nytt
+utan omladdning; samma koll görs när fliken blir synlig igen.
 
-## Avatar i samma samtal
+När byggmotorn väntar på ett val kan du besvara det i samma chatt. Du kan också
+ställa en ny fråga till Alina medan byggfrågan väntar. Om du till exempel
+skriver ett företagsnamn som svar finns **Svara på byggfrågan** i Auto.
 
-Avatar-knappen vid komposern aktiverar D-ID som röst och bild för Sajtagentens
-befintliga svar. Den skapar ingen egen chatt eller modellförfrågan. Text och
-mikrofon använder samma input, och historiken ligger kvar i samma tidslinje.
-Endast nya, färdiga svar läses upp; action-block, avbrutna svar och inläst
-historik läses inte upp. Chattbyte och «Endast text» avslutar anslutningen.
-Vid anslutningsfel fungerar textchatten vidare. Knappen finns bara när de
-befintliga publika D-ID-nycklarna och avatarflaggan är konfigurerade.
+## Alinas bild och röst i samma samtal
+
+Alinas scen (`SajtagentAvatar` → `AlinaStage`) läser upp hennes befintliga
+svar med röst och bild. Den skapar ingen egen chatt eller modellförfrågan och
+byter inte modellrouting: svaren kommer från samma sajtagent som i text. Text
+och mikrofon använder samma input, och historiken ligger kvar i samma
+tidslinje. Endast nya, färdiga svar läses upp; action-block, avbrutna, interna
+och inlästa svar läses inte upp. «Endast text» och chattbyte tar bort scenen.
+
+`/api/alina/config` är enda brytaren. Den svarar `enabled` när Alinas
+talserver är konfigurerad (`ALINA_STUDIO_URL` + `ALINA_BRIDGE_TOKEN`) och
+anroparen är admin, eller när den lokala studion körs i dev. Annars syns ingen
+Alina-knapp, kubens Alina-sida säger att hon svarar i text, och chatten är ren
+text. D-ID-avataren är borttagen.
+
+| Builderns läge | Var Alina syns |
+|---|---|
+| Chatten dockad till vänster (`lg`, standard) | Knappen **Alina** överst i komposern, ovanför textrutan. Påslagen visar den scenen som en kompakt 16:9-remsa (9rem hög, kan förstoras till 16rem) mellan knappen och textrutan. |
+| Byggkuben eller utfällda kort | Kubens översta pol, sidan **Alina** (id `avatar`). Scenen fyller sidan; som kort ligger den överst i högra kolumnen. Komposern visar då ingen egen knapp, så två scener aldrig läser upp samma svar. |
+| Hopfälld chatt (flytande inmatning) | Samma knapp och remsa följer komposern in i den flytande rutan, var den än dras. Kubknappen i rutan öppnar Alina-sidan. |
+| Mobil | Fliken Chatt: knappen ovanför textrutan. Med byggvyer: fliken **Alina**. Fliken Förhandsvisning visar ingen scen. |
+| `/demo`, `/demo/builder` | Ingen Alina, ingen scen och ingen koppling till sajtagenten. Demon har sin egen simulerade samtalsbild. |
 
 ## Byggkuben
 
-Från `lg` kan chattpanelen bytas mot byggkuben: en flyttbar panel över
-förhandsvisningen med sex sidor. Kubknappen sitter i raden ovanför
-inmatningen, och valet sparas per webbläsare. Under `lg` och utan chatt gäller
-panelen.
+Chattpanelen kan bytas mot byggkubens sex vyer. Från `lg` visas de i en
+flyttbar panel över förhandsvisningen. På mobil fyller de chattytan med sex
+flikar under **Byggvyer**, bredvid **Förhandsvisning**. **Vanlig chatt** går
+tillbaka till den klassiska chatten. Kubknappen ovanför inmatningen öppnar
+vyerna igen, och valet sparas per webbläsare. Utan chatt används den vanliga
+inmatningen.
 
 | Sida | Innehåll |
 |---|---|
@@ -54,7 +68,7 @@ panelen.
 | Svar | Tidslinjen. Svar som kommer medan en annan sida står fram räknas på fliken. |
 | Bygglogg | F3-ytorna, senaste byggets läge och filer; arbetsloggen bara för admin. |
 | Verktyg | Modellnivå, resonemang, AI-bilder och kommentar efter bygge. |
-| Avatar | D-ID-avataren som egen yta; knappen vid komposern visas då inte. |
+| Alina | Alinas scen som egen yta; knappen vid komposern visas då inte. |
 | Sajtkarta | Versionens sidor som träd; ett klick visar sidan i förhandsvisningen. |
 
 Kuben kan fällas ut till kort som dras, ändrar storlek och fälls ned till ett
@@ -64,7 +78,12 @@ flyttar DOM-noden, så ett layoutbyte tappar varken utkast, bilagor eller
 rulläge. Ytan ägs av
 [`cube-surface.tsx`](../../src/app/builder/builder-shell-content/cube-surface.tsx).
 
-## Vad Sajtagenten ser
+**Samla till vänster** återställer kubens läge, storlek och kortplaceringar och
+samlar alla sex vyer i kuben till vänster. Vald vy och pågående utkast finns
+kvar. Valet gäller även efter omladdning. **Samla till kub** använder kubens
+senast sparade plats. **Sidopanel** öppnar den vanliga chatten till vänster.
+
+## Vad Alina ser
 
 Allt skickas per tur till `/api/openclaw/chat`; servern verifierar att den som
 frågar äger chatten innan något versionsbundet läggs till.
@@ -77,7 +96,34 @@ frågar äger chatten innan något versionsbundet läggs till.
 | Verifierings- och reparationsfynd, tidslinje, live review | Vid gransknings-/felintention | `review-context.ts`, `findings-context.ts` |
 | Preview-VM:ens logg, bug-hunt-fynd, Sajtmaskins egen källkod | Bara `OC_DEBUG` (källkod kräver dessutom operatörstoken) | `preview-log-context.ts`, `repo-context.ts` |
 
-## Vad Sajtagenten kan göra
+## Vad Alina kan göra
+
+### Läsa källor och granska utseendet
+
+En uttrycklig webbsökning, en vald sidkälla eller en bild-/textbilaga använder
+en lästur. Samma personakärna används i chatt, avatar och lästur. Lästuren
+får upp till åtta tidigare meddelanden och byggkontext för den ägarverifierade
+aktiva versionen. Avataren får ett kort, pratbart svar med källänkar separat.
+
+Frågor som «Hur ser min sajt ut?» och «Granska designen på sajten» använder
+befintliga dator- och mobilskärmbilder från versionskontrollen. Servern
+kontrollerar ägarskap, version, filrevision och bildernas giltighetstid före
+bildläsningen. Saknas aktuella bilder ska svaret säga vilket bildunderlag som
+saknas. Läsningen använder ett modellanrop och kan lämna svar och källor.
+Ändringsbegäranden fortsätter genom byggmotorn och dess handlingsmedgivande.
+Den vanliga chatten får också den sparade granskningsdomen först när chatt,
+version, filrevision och giltighetstid stämmer.
+
+Ägarna är `read-task.ts`, `read-task-input.ts` och `persona.ts` under
+`src/lib/openclaw/`. Gatewayns direkta verktygskonfiguration ägs av
+`infra/openclaw/generate-config.mjs`.
+
+Ber kunden om block, till exempel ”Visa två menyblock för en kvällskrog”,
+svarar Alina med `propose_components`. Servern löser behovet till ett
+förslag med ett till fyra registerblock och kunden väljer i förslagsytan.
+Plusknappens Föreslå använder samma förslag och samma yta. Att visa eller avstå
+skapar noll versioner; bara ett val skickar en byggorder.
+[Förslagskatalogen](../../src/lib/openclaw/component-proposal-catalog.server.ts).
 
 Agenten svarar med text och högst ett `<openclaw-action>`-block per svar.
 Parsern i [`text-field-actions.ts`](../../src/lib/openclaw/text-field-actions.ts)
@@ -103,8 +149,8 @@ ett kort ([`agent-action-consent.ts`](../../src/lib/openclaw/agent-action-consen
 
 | Fråga | Svar |
 |---|---|
-| Vilka turer bär medgivande? | Det du skriver i läget Auto eller Bygg. Agenten avgör själv om texten är en ändring — «Kan du lägga till en karta?» räcker. |
-| Vilka gör det aldrig? | Läget Fråga, «ändra inget», ett stopp och text som öppnar med ett frågeord («Vad tycker du om startsidan?»): en fråga blir aldrig tyst ett bygge ([`composerAllowsAgentBuild`](../../src/lib/builder/composer-route.ts)). |
+| Vilka turer bär medgivande? | En uttrycklig ändringsorder kan ge Alina rätt att agera. Ett svar på ett agentförslag behöver kunna knytas till en konkret åtgärd på den valda versionen. Befogenheterna för chatten gäller fortfarande. |
+| När kan jag prata fritt? | Läget Fråga ger en lästur. I Auto behandlas också frågor, läsning och oklara idéer i ett befintligt projekt som samtal. [Komposerns medgivanderegel](../../src/lib/builder/composer-route.ts) |
 | Hur långt får agenten gå? | Ett **uppdrag** = ditt meddelande. Högst tre automatiska åtgärder per uppdrag, och högst en per besvarad tur. Nästa åtgärd blir ett kort som säger varför. |
 | Får den fortsätta efter ett bygge? | Bara efter ett bygge den själv startade inom uppdraget: då säger `[Byggresultat]` att den får laga eller ta nästa uttalade steg. Efter ett bygge du själv beställde ger den bara ett besked. |
 | Hur stoppar jag? | Skriv «stopp», tryck Stoppa eller headerns Avbryt, eller välj Fråga. Alla återkallar medgivandet: inget mer körs förrän du ber om något nytt. |
@@ -134,7 +180,7 @@ Läsning (`read_files`, manifest) är inte en befogenhet. Matrisen bor i
 
 När en builder-tur når ett terminalt läge väcks agenten en gång med
 `[Byggresultat]` och svarar kort: vad som ändrades och ett nästa steg. Styrs av
-inställningen «Sajtagenten kommenterar efter varje bygge». Startade agenten
+inställningen «Alina kommenterar efter varje bygge». Startade agenten
 själv bygget inom ett uppdrag med steg kvar väcks den oavsett inställningen,
 och får då agera direkt: laga ett misslyckat bygge eller ta nästa uttalade
 steg ([`post-build-digest.ts`](../../src/lib/openclaw/post-build-digest.ts)).
@@ -145,7 +191,7 @@ Under ett armerat mandat äger continuation-slingan väckningen i stället
 
 | Innehåll | Visas som |
 |---|---|
-| Din fråga och agentens svar | Vanliga rader med etiketten «Sajtagenten» / «Till Sajtagenten». |
+| Din fråga och agentens svar | Vanliga rader med etiketten «Alina» / «Till Alina». |
 | `[Automatisk fortsättning]`, `[Automatisk väckning]`, `[Byggresultat]`, `[Filinnehåll]` | En kort statusrad — aldrig en användarbubbla. |
 | Byggen, reparationer och småändringar | En kvittens när de kört direkt («Direktbygg», «Reparation», «Snabbändring»), annars ett kort med en knapp. |
 | Byggmotorns svar, kontroller och filer | Byggkortet som förut; detaljer under «Visa detaljer». |
@@ -157,8 +203,8 @@ köra kommandon igen efter en omladdning.
 
 ## Utanför buildern
 
-På landnings- och kampanjytor är Sajtagenten fortfarande den flytande bubblan
-(`OpenClawChat`) med text eller D-ID-avatar. Där finns ingen builderchatt, inga
+På landnings- och kampanjytor är Alina fortfarande den flytande bubblan
+(`OpenClawChat`) med text, och med Alinas scen när `/api/alina/config` svarar `enabled`. Där finns ingen builderchatt, inga
 filer och inga byggkommandon — bara samtal.
 
 ## Inte nu

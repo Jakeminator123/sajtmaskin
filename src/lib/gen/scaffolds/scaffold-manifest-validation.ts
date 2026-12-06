@@ -46,7 +46,7 @@ const VALID_FILE_SERIALIZATIONS: ReadonlySet<ScaffoldFileSerialization> = new Se
  *    `scaffold-aware-retry.ts` (`hasRouteCount`),
  *    `serialize.ts` (`scoreCriticalFile`),
  *    `finalize-preflight.ts` (`HOME_PAGE_REQUIRED_PATHS`),
- *    `builder/page-blocks-catalog.ts` (`PAGE_BLOCKS_TARGET_FILE_CANDIDATES`),
+ *    `builder/home-page-path.ts` (`HOME_PAGE_FILE_CANDIDATES`),
  *    plus editor + analyze paths. Do NOT remove `src/app/`-branches in those
  *    files — they exist because users may have v0-imported or pre-existing
  *    `src/app/`-rooted projects, and removing them would break those flows.

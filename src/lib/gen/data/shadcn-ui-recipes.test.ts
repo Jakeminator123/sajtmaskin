@@ -1,17 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  _clearShadcnUiRecipeCachesForTests,
-  _setShadcnUiRecipeCacheEntryForTests,
-  _shadcnUiRecipeCacheSizeForTests,
-  buildLegacyCandidates,
+  _setRecipeCatalogSourcesForTests,
+  loadRecipeCatalog,
   resolveShadcnUiRecipes,
+  type RecipeCatalogSources,
 } from "./shadcn-ui-recipes";
-import { _clearShadcnRecipeSearchStateForTests } from "./shadcn-recipe-search";
-import { clearRegistryMemoryCache } from "@/lib/shadcn/registry-memory-cache";
+import { fixtureRecipeCatalogSources } from "./shadcn-recipe-catalog-fixtures";
 import type { InferredCapabilities } from "../capability-inference";
-
-const mockFetch = vi.fn();
 
 function caps(overrides: Partial<InferredCapabilities> = {}): InferredCapabilities {
   return {
@@ -37,362 +33,236 @@ function caps(overrides: Partial<InferredCapabilities> = {}): InferredCapabiliti
   };
 }
 
-/**
- * The registry INDEX is fetched as `.../registry.json` on the server and via
- * the `/api/shadcn/registry/index` proxy in browser-like envs (vitest = jsdom).
- */
-function isIndexUrl(url: string): boolean {
-  return url.includes("registry.json") || url.includes("/api/shadcn/registry/index");
-}
+const offline: RecipeCatalogSources = {
+  officialIndex: vi.fn(async () => null),
+  registryIndex: vi.fn(async () => null),
+};
 
-function registryResponse(name: string, style: string, type = "registry:ui") {
-  return {
-    ok: true,
-    json: async () => ({
-      name,
-      type,
-      description: `${name} description`,
-      registryDependencies: ["button"],
-      dependencies: ["zod"],
-      files: [
-        {
-          path: `registry/${style}/ui/${name}.tsx`,
-          target: `components/ui/${name}.tsx`,
-          type: "registry:ui",
-          content: `import { cn } from "@/registry/${style}/lib/utils";\nexport function ${name.replace(/(^|-)(\w)/g, (_, _dash, char) => String(char).toUpperCase())}Demo() { return null }\n`,
-        },
-      ],
-    }),
-  };
+function registryOf(name: string): string | null {
+  return name.startsWith("@") ? name.split("/")[0]! : null;
 }
-
-beforeEach(() => {
-  _clearShadcnUiRecipeCachesForTests();
-  _clearShadcnRecipeSearchStateForTests();
-  clearRegistryMemoryCache();
-  mockFetch.mockReset();
-  vi.stubGlobal("fetch", mockFetch);
-});
 
 afterEach(() => {
-  vi.unstubAllGlobals();
+  _setRecipeCatalogSourcesForTests(null);
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
-describe("recipe memory cache", () => {
-  it("evicts oldest entries above the fixed capacity", () => {
-    for (let i = 0; i < 300; i++) {
-      _setShadcnUiRecipeCacheEntryForTests(`recipe-${i}`);
-    }
-
-    expect(_shadcnUiRecipeCacheSizeForTests()).toBe(256);
-  });
-});
-
-describe("resolveShadcnUiRecipes", () => {
-  it("selects payment UI recipes from official registry candidates", async () => {
-    mockFetch.mockResolvedValue(registryResponse("dialog", "new-york-v4"));
-
-    const result = await resolveShadcnUiRecipes({
-      capabilities: caps({ needsPayments: true }),
-      prompt: "bygg pricing med betalningsmodal",
-      maxRecipes: 1,
-    });
-
-    expect(result).toHaveLength(1);
-    expect(result[0]?.name).toBe("dialog");
-    expect(result[0]?.reason).toContain("payments");
-    expect(result[0]?.files[0]?.content).toContain("@/lib/utils");
-    expect(result[0]?.files[0]?.content).not.toContain("@/registry/");
+describe("loadRecipeCatalog (fixture indexes, the default under NODE_ENV=test)", () => {
+  it("offers the whole published shadcnblocks index when the key is set", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const catalog = await loadRecipeCatalog();
+    const names = catalog.items.map(({ name }) => name);
+    // hero2/hero4/pricing4 exist only in the index, not in the seed.
+    expect(names).toEqual(expect.arrayContaining([
+      "@shadcnblocks/hero2", "@shadcnblocks/hero4", "@shadcnblocks/pricing4", "@shadcnblocks/blog1",
+    ]));
+    expect(names).not.toContain("@shadcnblocks/hero-utils");
+    expect(catalog.origins).toMatchObject({ "@shadcn": "index", "@shadcnblocks": "index", "@tailark-oss": "seed", "@sajtmaskin": "in-process" });
+    const pricing = catalog.items.find(({ name }) => name === "@shadcnblocks/pricing4");
+    expect(pricing).toMatchObject({ groups: ["pricing"], description: expect.stringContaining("Plan comparison") });
+    const testimonial = catalog.items.find(({ name }) => name === "@shadcnblocks/testimonial1");
+    expect(testimonial?.groups).toEqual(["testimonials"]);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("falls back through shadcn styles when primary style is empty", async () => {
-    mockFetch
-      .mockResolvedValueOnce({ ok: false, status: 404 })
-      .mockResolvedValueOnce(registryResponse("form", "new-york"));
-
-    const result = await resolveShadcnUiRecipes({
-      capabilities: caps({ needsForms: true }),
-      prompt: "bygg ett kontaktformulär",
-      maxRecipes: 1,
-    });
-
-    expect(result).toHaveLength(1);
-    expect(result[0]?.name).toBe("form");
-    expect(result[0]?.files[0]?.content).toContain("@/lib/utils");
-  });
-
-  it("uses official registry for auth blocks instead of local example cache", async () => {
-    mockFetch.mockResolvedValue(registryResponse("login-03", "new-york-v4", "registry:block"));
-
-    const result = await resolveShadcnUiRecipes({
-      capabilities: caps({ needsAuth: true }),
-      prompt: "bygg login",
-      maxRecipes: 1,
-    });
-
-    expect(result).toHaveLength(1);
-    expect(result[0]?.source).toBe("official");
-    expect(result[0]?.name).toBe("login-03");
-  });
-
-  // -------------------------------------------------------------------------
-  // Fas 4: search-driven candidate generation (flag-gated, legacy fallback)
-  // -------------------------------------------------------------------------
-
-  it("P1: flag OFF preserves the exact legacy behavior (no index fetch, legacy candidate order)", async () => {
-    vi.stubEnv("SAJTMASKIN_SHADCN_RESOLVER_SEARCH", "0");
-    mockFetch.mockResolvedValue(registryResponse("login-03", "new-york-v4", "registry:block"));
-
-    const result = await resolveShadcnUiRecipes({
-      capabilities: caps({ needsAuth: true }),
-      prompt: "bygg login",
-      maxRecipes: 1,
-    });
-
-    expect(result).toHaveLength(1);
-    expect(result[0]?.name).toBe("login-03");
-    // The registry INDEX must never be fetched on the legacy path.
-    const fetchedUrls = mockFetch.mock.calls.map((call) => String(call[0]));
-    expect(fetchedUrls.some((url) => isIndexUrl(url))).toBe(false);
-    expect(fetchedUrls[0]).toContain("/login-03.json");
-    // And the candidate list itself matches the pre-Fas 4 hardcoded order.
-    const legacy = buildLegacyCandidates(caps({ needsAuth: true }), "bygg login");
-    expect(legacy.map((candidate) => candidate.name)).toEqual([
-      "login-03",
-      "login-04",
-      "signup-01",
+  it("keeps only publicly readable blocks without the key", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "");
+    const names = (await loadRecipeCatalog()).items
+      .filter(({ name }) => name.startsWith("@shadcnblocks/"))
+      .map(({ name }) => name)
+      .sort();
+    expect(names).toEqual([
+      "@shadcnblocks/faq1", "@shadcnblocks/feature1", "@shadcnblocks/gallery6",
+      "@shadcnblocks/hero1", "@shadcnblocks/hero3",
     ]);
   });
 
-  it("P1: flag ON with unreachable index degrades to legacy candidates (never empty on network failure)", async () => {
-    vi.stubEnv("SAJTMASKIN_SHADCN_RESOLVER_SEARCH", "1");
-    mockFetch.mockImplementation(async (input: unknown) => {
-      const url = String(input);
-      if (isIndexUrl(url)) throw new Error("offline");
-      return registryResponse("login-03", "new-york-v4", "registry:block");
-    });
+  it("falls back to the local catalog (toolkit, seeds, in-process) when indexes fail", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    _setRecipeCatalogSourcesForTests(offline);
+    const catalog = await loadRecipeCatalog();
+    expect(catalog.origins).toMatchObject({ "@shadcn": "offline", "@shadcnblocks": "seed", "@sajtmaskin": "in-process" });
+    const names = catalog.items.map(({ name }) => name);
+    expect(names).toEqual(expect.arrayContaining([
+      "table", "@sajtmaskin/pricing-section", "@tailark-oss/mist-pricing-1", "@shadcnblocks/pricing1",
+    ]));
+    expect(names).not.toContain("@shadcnblocks/hero2");
+  });
+});
 
-    const result = await resolveShadcnUiRecipes({
-      capabilities: caps({ needsAuth: true }),
-      prompt: "bygg login",
-      maxRecipes: 1,
+describe("resolveShadcnUiRecipes — one catalog, one ranker", () => {
+  it("serves a follow-up section request from the full index, capped per registry", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const recipes = await resolveShadcnUiRecipes({
+      capabilities: caps(), prompt: "Lägg till en prislista och vanliga frågor", maxRecipes: 5,
     });
-
-    expect(result).toHaveLength(1);
-    expect(result[0]?.name).toBe("login-03");
-    expect(result[0]?.source).toBe("official");
+    expect(recipes.length).toBeGreaterThan(0);
+    expect(recipes.every(({ files, selection }) => files.length === 0 && selection)).toBe(true);
+    expect(new Set(recipes.map(({ selection }) => selection?.section))).toEqual(new Set(["pricing", "faq"]));
+    const counts = new Map<string, number>();
+    for (const { name } of recipes) {
+      const registry = registryOf(name);
+      if (registry) counts.set(registry, (counts.get(registry) ?? 0) + 1);
+    }
+    expect(counts.get("@shadcnblocks") ?? 0).toBeLessThanOrEqual(3);
+    expect(counts.get("@tailark-oss") ?? 0).toBeLessThanOrEqual(2);
+    expect(counts.get("@sajtmaskin") ?? 0).toBeLessThanOrEqual(1);
   });
 
-  it("flag ON resolves candidates via index search (auth → real login block from the index)", async () => {
-    vi.stubEnv("SAJTMASKIN_SHADCN_RESOLVER_SEARCH", "1");
-    mockFetch.mockImplementation(async (input: unknown) => {
-      const url = String(input);
-      if (isIndexUrl(url)) {
-        return {
-          ok: true,
-          json: async () => ({
-            items: [
-              {
-                name: "login-01",
-                type: "registry:block",
-                description: "A simple login form.",
-                categories: ["authentication", "login"],
-              },
-              {
-                name: "dashboard-01",
-                type: "registry:block",
-                description: "A dashboard with sidebar, charts and data table.",
-                categories: ["dashboard"],
-              },
-            ],
-          }),
-        };
-      }
-      if (url.includes("/login-01.json")) {
-        return registryResponse("login-01", "new-york-v4", "registry:block");
-      }
-      return { ok: false, status: 404, text: async () => "" };
-    });
-
-    const result = await resolveShadcnUiRecipes({
-      capabilities: caps({ needsAuth: true }),
-      prompt: "bygg login",
-      maxRecipes: 1,
-    });
-
-    expect(result).toHaveLength(1);
-    expect(result[0]?.name).toBe("login-01");
-    expect(result[0]?.source).toBe("official");
-    expect(result[0]?.reason).toContain("auth");
-    // Import rewrite contract preserved on the search path.
-    expect(result[0]?.files[0]?.content).toContain("@/lib/utils");
-    expect(result[0]?.files[0]?.content).not.toContain("@/registry/");
+  it("is deterministic and still answers from the local catalog offline", async () => {
+    _setRecipeCatalogSourcesForTests(offline);
+    const run = () => resolveShadcnUiRecipes({ capabilities: caps(), prompt: "Lägg till en prislista" });
+    const first = await run();
+    expect(first.length).toBeGreaterThan(0);
+    expect(first.every(({ selection }) => selection?.section === "pricing")).toBe(true);
+    expect(await run()).toEqual(first);
   });
 
-  it("flag ON with no search intents never fetches the registry index", async () => {
-    vi.stubEnv("SAJTMASKIN_SHADCN_RESOLVER_SEARCH", "1");
-    mockFetch.mockResolvedValue(registryResponse("card", "new-york-v4"));
+  it("finds an official auth block from the index for a login follow-up", async () => {
+    _setRecipeCatalogSourcesForTests(fixtureRecipeCatalogSources);
+    const recipes = await resolveShadcnUiRecipes({
+      capabilities: caps({ needsAuth: true }), prompt: "lägg till inloggning",
+    });
+    expect(recipes[0]?.name).toMatch(/^login-/);
+    expect(recipes[0]?.source).toBe("official");
+  });
 
-    const result = await resolveShadcnUiRecipes({
+  it("keeps a modal request on the local dialog primitive", async () => {
+    _setRecipeCatalogSourcesForTests(offline);
+    const recipes = await resolveShadcnUiRecipes({ capabilities: caps(), prompt: "Add a modal" });
+    expect(recipes.map(({ name, selection }) => [name, selection?.toolkit])).toEqual([["dialog", true]]);
+  });
+
+  it("returns nothing and reads no index when nothing is requested", async () => {
+    const sources: RecipeCatalogSources = {
+      officialIndex: vi.fn(async () => null),
+      registryIndex: vi.fn(async () => null),
+    };
+    _setRecipeCatalogSourcesForTests(sources);
+    expect(await resolveShadcnUiRecipes({ capabilities: caps(), prompt: "gör något fint" })).toEqual([]);
+    expect(await resolveShadcnUiRecipes({ capabilities: caps(), prompt: "hero", maxRecipes: 0 })).toEqual([]);
+    expect(sources.officialIndex).not.toHaveBeenCalled();
+    expect(sources.registryIndex).not.toHaveBeenCalled();
+  });
+});
+
+describe("small-business sections (P0-1) on the committed catalog", () => {
+  it("gives hyphenated index families their section group, not their letter prefix", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const catalog = await loadRecipeCatalog();
+    const groupsOf = (name: string) => catalog.items.find((item) => item.name === name)?.groups;
+
+    expect(catalog.origins["@shadcnblocks"]).toBe("index");
+    expect(groupsOf("@shadcnblocks/cookie-banner1")).toEqual(["cookie-banner"]);
+    expect(groupsOf("@shadcnblocks/shopping-cart1")).toEqual(["cart"]);
+    expect(groupsOf("@shadcnblocks/book-a-call1")).toEqual(["book-a-call"]);
+    expect(groupsOf("@shadcnblocks/product-card1")).toEqual(["products"]);
+    // Same sections as features and testimonials: one word, one need.
+    expect(groupsOf("@shadcnblocks/services1")).toEqual(["features"]);
+    expect(groupsOf("@shadcnblocks/reviews1")).toEqual(["testimonials"]);
+    expect(groupsOf("@shadcnblocks/timeline1")).toEqual(["timeline"]);
+    expect(groupsOf("@shadcnblocks/compare1")).toEqual(["compare"]);
+    expect(groupsOf("@shadcnblocks/compare11")).toEqual(["compare", "before-after"]);
+  });
+
+  it("keeps verified section seeds available offline subject to registry access", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    _setRecipeCatalogSourcesForTests(offline);
+    const catalog = await loadRecipeCatalog();
+    const groupsOf = (name: string) => catalog.items.find((item) => item.name === name)?.groups;
+    expect(catalog.origins["@shadcnblocks"]).toBe("seed");
+    expect(groupsOf("@shadcnblocks/timeline1")).toContain("timeline");
+    expect(groupsOf("@shadcnblocks/cookie-banner1")).toContain("cookie-banner");
+    expect(groupsOf("@shadcnblocks/shopping-cart1")).toContain("cart");
+    expect(groupsOf("@shadcnblocks/compare-products4")).toContain("before-after");
+  });
+
+  it.each([
+    ["Lägg till en tidslinje över företagets historia", "timeline", "@shadcnblocks/timeline1"],
+    ["Lägg till en cookie-banner", "cookie-banner", "@shadcnblocks/cookie-banner1"],
+    ["Lägg till en kampanjbanner högst upp", "banner", "@shadcnblocks/banner1"],
+    ["Lägg till en varukorg", "cart", "@shadcnblocks/shopping-cart1"],
+    ["Lägg till en ruta där man kan boka samtal", "book-a-call", "@shadcnblocks/book-a-call1"],
+    ["Visa de senaste nyheterna: blogg", "blog", "@shadcnblocks/blog1"],
+    ["Visa våra produkter med pris", "products", "@shadcnblocks/product-card1"],
+  ])("%s → a %s block from the index", async (prompt, section, block) => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const recipes = await resolveShadcnUiRecipes({ capabilities: caps(), prompt, maxRecipes: 5 });
+
+    expect(recipes.map(({ name }) => name)).toContain(block);
+    expect(recipes.find(({ name }) => name === block)?.selection?.section).toBe(section);
+  });
+
+  // Services and reviews blocks share the features and testimonials needs,
+  // so they compete with the seeded blocks of those sections for the slots.
+  it.each([
+    ["Lägg till en sektion med våra tjänster", "features", "@shadcnblocks/services1"],
+    ["Visa recensioner från våra kunder", "testimonials", "@shadcnblocks/reviews1"],
+  ])("%s → ranks the %s family from the index among the candidates", async (prompt, section, block) => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const recipes = await resolveShadcnUiRecipes({ capabilities: caps(), prompt, maxRecipes: 12 });
+
+    expect(recipes.find(({ name }) => name === block)?.selection?.section).toBe(section);
+  });
+
+  it("spends one need per word, so later sections in the prompt keep their place", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const recipes = await resolveShadcnUiRecipes({
       capabilities: caps(),
-      prompt: "gör något fint",
-      maxRecipes: 1,
+      prompt: "Hemsida för en klinik med våra tjänster, recensioner, priser och vanliga frågor",
+      maxRecipes: 12,
     });
 
-    const fetchedUrls = mockFetch.mock.calls.map((call) => String(call[0]));
-    expect(fetchedUrls.some((url) => isIndexUrl(url))).toBe(false);
-    expect(result).toEqual([]);
+    expect(new Set(recipes.map(({ selection }) => selection?.section))).toEqual(
+      new Set(["pricing", "testimonials", "faq", "features"]),
+    );
   });
 
-  it("flag ON with zero search hits falls back to legacy candidates", async () => {
-    vi.stubEnv("SAJTMASKIN_SHADCN_RESOLVER_SEARCH", "1");
-    mockFetch.mockImplementation(async (input: unknown) => {
-      const url = String(input);
-      if (isIndexUrl(url)) {
-        // Index reachable but contains nothing matching auth queries.
-        return {
-          ok: true,
-          json: async () => ({
-            items: [{ name: "spinner", type: "registry:ui", description: "" }],
-          }),
-        };
-      }
-      if (url.includes("/login-03.json")) {
-        return registryResponse("login-03", "new-york-v4", "registry:block");
-      }
-      return { ok: false, status: 404, text: async () => "" };
-    });
+  it.each([
+    ["Visa våra öppettider", "contact"],
+    ["Lägg till en sektion: hitta hit", "contact"],
+    ["Visa recensioner från våra kunder", "testimonials"],
+    ["Lägg till en sektion med våra tjänster", "features"],
+    ["Visa logotyper från våra kunder", "logo-cloud"],
+  ])("%s → seeded %s blocks, also without any index", async (prompt, section) => {
+    _setRecipeCatalogSourcesForTests(offline);
+    const recipes = await resolveShadcnUiRecipes({ capabilities: caps(), prompt, maxRecipes: 5 });
+    const seeded = recipes.filter(({ selection }) => selection?.section === section);
 
-    const result = await resolveShadcnUiRecipes({
-      capabilities: caps({ needsAuth: true }),
-      prompt: "bygg login",
-      maxRecipes: 1,
-    });
-
-    expect(result).toHaveLength(1);
-    expect(result[0]?.name).toBe("login-03");
+    expect(seeded.length).toBeGreaterThan(0);
+    expect(seeded.every(({ name }) => name.startsWith("@"))).toBe(true);
   });
 
-  it("reserves one default slot for a richer planned community section", async () => {
-    vi.stubEnv("SAJTMASKIN_SHADCN_RESOLVER_SEARCH", "1");
-    mockFetch.mockImplementation(async (input: unknown) => {
-      const url = String(input);
-      if (isIndexUrl(url)) {
-        return {
-          ok: true,
-          json: async () => ({
-            items: [
-              { name: "card", type: "registry:ui", title: "Card" },
-              { name: "card-demo", type: "registry:example", title: "Card Demo" },
-              { name: "tabs", type: "registry:ui", title: "Tabs" },
-            ],
-          }),
-        };
-      }
-      if (
-        url.includes("shadcnblocks.com") ||
-        url.includes("oss.tailark.com") ||
-        url.includes("sajtmaskin.vercel.app")
-      ) {
-        const itemName = url.split("/").pop()?.replace(/\.json$/, "") ?? "pricing";
-        return {
-          ok: true,
-          json: async () => ({
-            name: itemName,
-            type: "registry:block",
-            files: [
-              {
-                path: `registry/community/${itemName}.tsx`,
-                type: "registry:component",
-                content: "export function PricingSection() { return null }",
-              },
-            ],
-          }),
-        };
-      }
-      const itemName = url.split("/").pop()?.replace(/\.json$/, "") ?? "card";
-      return registryResponse(itemName, "new-york-v4");
+  it("does not read a cookie banner as an opening or a campaign banner", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const recipes = await resolveShadcnUiRecipes({
+      capabilities: caps(), prompt: "Lägg till en cookie-banner", maxRecipes: 5,
     });
 
-    const result = await resolveShadcnUiRecipes({
-      capabilities: caps(),
-      prompt: "bygg en pricing-sektion med tre paket",
-      maxRecipes: 3,
-    });
-
-    expect(result).toHaveLength(3);
-    expect(result.slice(0, 2).every((recipe) => recipe.source === "official")).toBe(true);
-    expect(result[2]?.source).toBe("community");
-    expect(
-      mockFetch.mock.calls.some(([input]) =>
-        /shadcnblocks\.com|oss\.tailark\.com/.test(String(input)),
-      ),
-    ).toBe(true);
+    expect(new Set(recipes.map(({ selection }) => selection?.section))).toEqual(new Set(["cookie-banner"]));
   });
 
-  it("backfills the reserved slot from official candidates when community fetches fail", async () => {
-    vi.stubEnv("SAJTMASKIN_SHADCN_RESOLVER_SEARCH", "1");
-    mockFetch.mockImplementation(async (input: unknown) => {
-      const url = String(input);
-      if (isIndexUrl(url)) {
-        return {
-          ok: true,
-          json: async () => ({
-            items: [
-              { name: "card", type: "registry:ui", title: "Card" },
-              { name: "card-demo", type: "registry:example", title: "Card Demo" },
-              { name: "tabs", type: "registry:ui", title: "Tabs" },
-            ],
-          }),
-        };
-      }
-      if (
-        url.includes("shadcnblocks.com") ||
-        url.includes("oss.tailark.com") ||
-        url.includes("sajtmaskin.vercel.app")
-      ) {
-        return { ok: false, status: 503, text: async () => "" };
-      }
-      const itemName = url.split("/").pop()?.replace(/\.json$/, "") ?? "card";
-      return registryResponse(itemName, "new-york-v4");
-    });
+  it("keeps a hero banner an opening and still finds a campaign banner beside it", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const sections = async (prompt: string) => new Set((await resolveShadcnUiRecipes({
+      capabilities: caps(), prompt, maxRecipes: 5,
+    })).map(({ selection }) => selection?.section));
 
-    const result = await resolveShadcnUiRecipes({
-      capabilities: caps(),
-      prompt: "bygg en pricing-sektion med tre paket",
-      maxRecipes: 3,
-    });
-
-    expect(result).toHaveLength(3);
-    expect(result.every((recipe) => recipe.source === "official")).toBe(true);
-    expect(result.map((recipe) => recipe.name)).toContain("tabs");
+    expect(await sections("Byt till en större hero banner")).toEqual(new Set(["hero"]));
+    expect(await sections("En hero-banner och en kampanjbanner")).toEqual(new Set(["hero", "banner"]));
   });
 
-  it("uses community registries when no official candidate matched", async () => {
-    mockFetch.mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        name: "hero1",
-        type: "registry:block",
-        files: [
-          {
-            path: "registry/community/hero1.tsx",
-            type: "registry:component",
-            content: `import { cn } from "@/registry/community/lib/utils";\nexport function Hero1() { return null }\n`,
-          },
-        ],
-      }),
-    });
+  it.each([
+    "Vi är ett bageri som säljer cookies och bullar",
+    "En hemsida för min butik i Lund",
+    "Skolan sätter betyg varje termin",
+    "Vi förenklar en process för våra kunder",
+  ])("does not turn ordinary words into a section need: %s", async (prompt) => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const recipes = await resolveShadcnUiRecipes({ capabilities: caps(), prompt, maxRecipes: 5 });
 
-    const result = await resolveShadcnUiRecipes({
-      capabilities: caps(),
-      prompt: "bygg en hero med tydlig CTA",
-      maxRecipes: 1,
-    });
-
-    expect(result).toHaveLength(1);
-    expect(result[0]?.source).toBe("community");
-    expect(result[0]?.files[0]?.content).toContain("@/lib/utils");
+    expect(recipes).toEqual([]);
   });
 });

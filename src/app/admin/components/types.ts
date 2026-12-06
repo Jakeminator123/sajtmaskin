@@ -1,3 +1,6 @@
+import type { KostnadsfriAnalyticsEvent, KostnadsfriQuickStats, QuickMailCorrelation, QuickMailStatus } from "@/lib/kostnadsfri/analytics-paths";
+import type { KostnadsfriQuickBuilderStats } from "@/lib/kostnadsfri/mail-register-contract";
+
 /**
  * Shared payload types for the admin console.
  *
@@ -44,6 +47,11 @@ export interface KostnadsfriAdminPayload {
   registry: { available: boolean; complete: boolean; checkedAt: string; returned: number };
   analytics: { available: boolean; complete: boolean; windowDays: number; checkedAt: string };
   generationStatus: { available: boolean; checkedAt: string };
+  mailboxFeedback?: {
+    mailboxes: { mailbox: string; checked_at: string | null; hasAcceptedMail: boolean }[];
+    counts: Record<string, number>;
+    recent: { messageId: string; kind: string; at: string; recipient: string; slug: string }[];
+  } | null;
   mailStats: {
     available: boolean;
     total: number | null;
@@ -75,6 +83,7 @@ export interface KostnadsfriAdminPayload {
     /** Who registered the send, e.g. `python-utskick`. */
     source: string | null;
     mailType: "text" | "animated" | "unregistered";
+    quickBuilder: KostnadsfriQuickBuilderStats | null;
     generation: {
       state: "unknown" | "not-started" | "in-progress" | "succeeded" | "failed";
       completedAt: string | null;
@@ -89,12 +98,15 @@ export interface KostnadsfriAdminPayload {
     wizardDone: number;
     authShown: number;
     started: number;
+    quick: KostnadsfriQuickStats;
+    quickByMail: Record<QuickMailStatus, KostnadsfriQuickStats>;
     firstSeen: string;
     lastSeen: string;
   }[];
   recent: {
     slug: string;
-    event: "besok" | "verifierad" | "wizard" | "konto" | "skapad";
+    event: KostnadsfriAnalyticsEvent;
+    mail: QuickMailCorrelation | null;
     at: string;
     userEmail: string | null;
     userId: string | null;

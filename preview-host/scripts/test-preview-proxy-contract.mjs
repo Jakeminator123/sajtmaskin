@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
 import { once } from "node:events";
+import { mock } from "node:test";
+import fs from "node:fs";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import { createHash } from "node:crypto";
@@ -147,6 +149,9 @@ const largePrefix = Buffer.concat([
 ]);
 const splitEmoji = Buffer.from("🧪", "utf8");
 const largeDocumentTail = Buffer.from("TAIL</body></html>", "utf8");
+const publicImagePath = "/illustrations/skogs-glantan.svg";
+const publicImageBody = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>';
+const publicAliasWorkspace = join(dataDir, "public-alias-workspace");
 const upstream = http.createServer((req, res) => {
   lastUpstreamHeaders = req.headers;
   lastUpstreamUrl = req.url;
@@ -156,6 +161,16 @@ const upstream = http.createServer((req, res) => {
   req.on("end", () => {
     lastUpstreamBody = Buffer.concat(chunks).toString("utf8");
     const requestPath = new URL(req.url, "http://runtime.invalid").pathname;
+    if (requestPath.endsWith("/logo.svg")) {
+      res.writeHead(200, { "content-type": "image/svg+xml" });
+      res.end(readFileSync(join(publicAliasWorkspace, "public/logo.svg")));
+      return;
+    }
+    if (requestPath.endsWith(publicImagePath)) {
+      res.writeHead(200, { "content-type": "image/svg+xml" });
+      res.end(publicImageBody);
+      return;
+    }
     if (requestPath.endsWith("/no-content")) {
       res.writeHead(204, { "content-type": "text/html; charset=utf-8" });
       res.end();
@@ -862,6 +877,10 @@ async function runPreviewOriginContracts() {
     };
     previewSessionToSession[previewSessionId] = sessionId;
   }
+  const publicFilesA = sessions[`session-${chatA}`].filesJson;
+  publicFilesA[`public${publicImagePath}`] = publicImageBody;
+  publicFilesA["public/illustrations/blå bär.svg"] = publicImageBody;
+  publicFilesA["public/admin/metrics"] = "reserved";
   store.writeStoreAtomicSync({ sessions, logs: {}, previewSessionToSession, prewarmLeases: {} });
   for (const chatId of [chatA, chatB]) {
     runtime.__testing.setRuntimeStateForTesting({
@@ -1013,6 +1032,106 @@ async function runPreviewOriginContracts() {
     });
     assert.equal(spoofedReferer.status, 200);
     assert.equal(lastUpstreamUrl, `/${chatB}/api/chat`, "Host slug wins over Referer");
+
+    // A browser resolves an unprefixed <img src> on the preview origin.
+    const image = await onHost(hostA, `${publicImagePath}?v=1`);
+    assert.equal(image.status, 200, "serve the project's declared public SVG");
+    assert.equal(image.headers["content-type"], "image/svg+xml");
+    assert.equal(image.body, publicImageBody);
+    assert.equal(lastUpstreamUrl, `/${encA}${publicImagePath}?v=1`);
+    const storeRead = mock.method(fs, "readFileSync");
+    try {
+      for (const [pathname, status] of [[publicImagePath, 200], ["/illustrations/missing.svg", 404]]) {
+        storeRead.mock.resetCalls();
+        const response = await onHost(hostA, pathname);
+        assert.equal(response.status, status);
+        const reads = storeRead.mock.calls.filter(call => call.arguments[0] === store.getStoreFilePath());
+        assert.equal(reads.length, 1, `one current store snapshot for ${pathname}`);
+      }
+    } finally {
+      storeRead.mock.restore();
+    }
+    const encodedImage = "/illustrations/bl%C3%A5%20b%C3%A4r.svg";
+    assert.equal((await onHost(hostA, encodedImage, { method: "HEAD" })).status, 200);
+    assert.equal(lastUpstreamUrl, `/${encA}${encodedImage}`);
+    lastUpstreamUrl = null;
+    assert.equal((await onHost(hostB, publicImagePath)).status, 404);
+    assert.equal((await onHost(hostA, publicImagePath, { method: "POST" })).status, 404);
+    assert.equal(lastUpstreamUrl, null);
+
+    // Validation preserves these keys; runtime resolves them to the same disk
+    // file. Routing must recognize each alias, including collisions in either
+    // order, without choosing different content from the runtime's last write.
+    const { validateFilesJson } = require("../src/files-contract.js");
+    const { isDeclaredPublicFile } = require("../src/runtime/preview-proxy.js");
+    const publicRequest = { method: "GET", headers: {} };
+    const canonicalFiles = new Proxy({ "public/logo.svg": "canonical" }, {
+      ownKeys() { throw new Error("canonical public hit must not enumerate the manifest"); },
+    });
+    assert.equal(isDeclaredPublicFile(publicRequest, "/logo.svg", { filesJson: canonicalFiles }), true);
+    const nativePath = require("node:path");
+    const normalizeGuard = mock.method(nativePath.posix, "normalize", () => {
+      throw new Error("a canonical manifest miss must not normalize unrelated keys");
+    });
+    const resolveGuard = mock.method(nativePath, "resolve", () => {
+      throw new Error("a canonical manifest miss must not resolve unrelated keys");
+    });
+    try {
+      const canonicalManifest = Object.fromEntries(
+        Array.from({ length: 500 }, (_, index) => [`public/image-${index}.svg`, "canonical"]),
+      );
+      assert.equal(isDeclaredPublicFile(publicRequest, "/missing.svg", { filesJson: canonicalManifest }), false);
+      assert.equal(normalizeGuard.mock.callCount(), 0);
+      assert.equal(resolveGuard.mock.callCount(), 0);
+    } finally {
+      normalizeGuard.mock.restore();
+      resolveGuard.mock.restore();
+    }
+    const aliases = [
+      "public/logo.svg", "./public/logo.svg", "public//logo.svg", "public/nested/../logo.svg",
+      "public/logo.svg/", "./public/logo.svg/",
+    ];
+    if (sep === "\\") aliases.push("public\\logo.svg");
+    const aliasCases = [
+      ...aliases.map((key) => [[key, `SVG:${key}`]]),
+      aliases.map((key, index) => [key, `SVG:collision-${index}`]),
+      [...aliases].reverse().map((key, index) => [key, `SVG:reverse-${index}`]),
+    ];
+    const sessionA = sessions[`session-${chatA}`];
+    for (const entries of aliasCases) {
+      const files = validateFilesJson(Object.fromEntries(entries), "filesJson");
+      runtime.__testing.writeFilesIntoWorkspace(publicAliasWorkspace, files);
+      sessionA.filesJson = { ...publicFilesA, ...files };
+      store.writeStoreAtomicSync({ sessions, logs: {}, previewSessionToSession, prewarmLeases: {} });
+      const response = await onHost(hostA, "/logo.svg");
+      assert.equal(response.status, 200, `declared alias ${entries.map(([key]) => key).join(", ")}`);
+      assert.equal(response.body, entries.at(-1)[1], "runtime manifest order owns collision content");
+      assert.equal((await onHost(hostA, "/logo.svg", { method: "HEAD" })).status, 200);
+      lastUpstreamUrl = null;
+      assert.equal((await onHost(hostB, "/logo.svg")).status, 404, "aliases remain scoped to their owner");
+      assert.equal(lastUpstreamUrl, null);
+    }
+    if (sep === "/") {
+      // Linux materializes a literal backslash filename, not public/logo.svg.
+      const files = validateFilesJson({ "public\\logo.svg": "literal filename" }, "filesJson");
+      runtime.__testing.writeFilesIntoWorkspace(publicAliasWorkspace, files);
+      sessionA.filesJson = { ...publicFilesA, ...files };
+      store.writeStoreAtomicSync({ sessions, logs: {}, previewSessionToSession, prewarmLeases: {} });
+      lastUpstreamUrl = null;
+      assert.equal((await onHost(hostA, "/logo.svg")).status, 404);
+      assert.equal(lastUpstreamUrl, null);
+    }
+    for (const key of ["../public/logo.svg", "/public/logo.svg", "C:/public/logo.svg", "..\\public\\logo.svg"]) {
+      assert.throws(() => validateFilesJson({ [key]: "unsafe" }, "filesJson"), /unsafe path/);
+      // Even an unvalidated/legacy store entry must not gain routing authority.
+      sessionA.filesJson = { ...publicFilesA, [key]: "unsafe" };
+      store.writeStoreAtomicSync({ sessions, logs: {}, previewSessionToSession, prewarmLeases: {} });
+      lastUpstreamUrl = null;
+      assert.equal((await onHost(hostA, "/logo.svg")).status, 404, `reject unsafe manifest key ${key}`);
+      assert.equal(lastUpstreamUrl, null);
+    }
+    sessionA.filesJson = publicFilesA;
+    store.writeStoreAtomicSync({ sessions, logs: {}, previewSessionToSession, prewarmLeases: {} });
 
     // Root of a preview origin forwards to the chat; placeholder stays public.
     const rootRedirect = await onHost(hostA, "/?a=1");

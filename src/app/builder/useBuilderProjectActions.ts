@@ -1,8 +1,8 @@
 "use client";
 
+import { builderResetHref } from "@/lib/builder/studio-ui";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import type { ChatMessage } from "@/lib/builder/types";
-import type { PaletteState } from "@/lib/builder/palette";
 import {
   DEFAULT_IMAGE_GENERATIONS,
   DEFAULT_MODEL_TIER,
@@ -34,7 +34,6 @@ type Args = {
   resolvedPrompt: string | null;
   currentPreviewUrl: string | null;
   activeVersionId: string | null;
-  paletteState: PaletteState;
   pendingInstructionsRef: MutableRefObject<string | null>;
   pendingInstructionsOnceRef: MutableRefObject<boolean | null>;
   pendingBriefRef: MutableRefObject<Record<string, unknown> | null>;
@@ -81,7 +80,6 @@ export function useBuilderProjectActions({
   resolvedPrompt,
   currentPreviewUrl,
   activeVersionId,
-  paletteState,
   pendingInstructionsRef,
   pendingInstructionsOnceRef,
   pendingBriefRef,
@@ -211,7 +209,6 @@ export function useBuilderProjectActions({
         ...(currentPreviewUrl ? { previewUrl: currentPreviewUrl } : {}),
         files,
         messages,
-        meta: { palette: paletteState },
       });
       toast.success("Projekt sparat.");
     } catch (error) {
@@ -226,7 +223,6 @@ export function useBuilderProjectActions({
     activeVersionId,
     currentPreviewUrl,
     messages,
-    paletteState,
     pendingProjectName,
     router,
     searchParams,
@@ -255,7 +251,7 @@ export function useBuilderProjectActions({
     setCurrentPreviewUrl(null);
     setAppProjectId(null);
 
-    router.replace("/builder");
+    router.replace(builderResetHref(searchParams));
     startUiTransition(() => {
       setAppProjectId(null);
       setAppProjectName(null);
@@ -279,6 +275,7 @@ export function useBuilderProjectActions({
     });
   }, [
     router,
+    searchParams,
     chatId,
     startUiTransition,
     pendingInstructionsRef,

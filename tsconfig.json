@@ -27,7 +27,12 @@
       "@calcom/embed-react": ["./tests/stubs/calcom-embed-react.tsx"],
       "matter-js": ["./tests/stubs/matter-js.ts"],
       "@xyflow/react/dist/style.css": ["./tests/stubs/xyflow-react-style.css"],
-      "@xyflow/react": ["./tests/stubs/xyflow-react.tsx"]
+      "@xyflow/react": ["./tests/stubs/xyflow-react.tsx"],
+      "maplibre-gl": ["./tests/stubs/maplibre-gl.ts"],
+      "react-compare-slider": ["./tests/stubs/react-compare-slider.tsx"],
+      "qrcode.react": ["./tests/stubs/qrcode-react.tsx"],
+      "@lottiefiles/dotlottie-react": ["./tests/stubs/lottiefiles-dotlottie-react.tsx"],
+      "@rive-app/react-canvas": ["./tests/stubs/rive-app-react-canvas.tsx"]
     },
     "target": "ES2022",
     "forceConsistentCasingInFileNames": true

@@ -1,235 +1,187 @@
 # Glossary — Sajtmaskin
 
-Kort semantik för återkommande termer som lätt blandas ihop. Slå upp en term
-riktat; läs inte hela filen som generell startkontext.
-
-## Så används ordlistan
-
-Detta är den enda mänskliga semantikägaren. Exekverbart beteende ägs av
-respektive kod, manifest eller policy. Aktuella inventarier finns i
-`docs/generated/`; detaljerade körflöden finns i relevanta arkitekturdocs.
+Slå upp produktord i **Kärntermer**, adresser i **Publicering och URL-nivåer** och äldre namn i **Namnskuggor och legacy**. Kod, manifest och policy beskriver beteendet.
 
 ## Kärntermer
 
-| Term | Kort |
+| Term | Betydelse |
 |---|---|
-| own-engine | Sajtmaskins egna codegen-flöde för buildern. |
-| Init | Första riktiga genereringen i en chat; får välja projektets grund. |
-| Byggval | Strukturerade init-reglage; hårda val vinner över promptens tolkning. |
-| Företagsuppgifter | Kundens standardiserade öppettider och kontaktuppgifter per projekt (`project_data.meta.business`), redigeras på `/projects/[id]`. Går in i prompten som `## Business Facts` och skrivs om i sajtens `lib/business-facts.ts` vid varje publicering. Inte en Dossier och inte `company_profiles` (wizardens fritext). |
-| Follow-up | Delta på befintlig version. Ska bevara grund om inte användaren ändrar den. |
-| Briefing | Lagret före kodgeneratorn; ett produktlager, inte en modell. |
-| Deep Brief | LLM-läge i Briefing som strukturerar fritext före Orkestrering. |
-| Snapshot-Brief | LLM-fri återanvändning av föregående orchestration-snapshot vid vanlig Follow-up. |
-| Orkestrering | Deterministisk kod som väljer scaffold, ruttplan, kontrakt och BuildSpec; inte en modell eller agent. |
-| Scaffold | Registrerad runtime-startpunkt: manifest + baseline-filer som registret kan välja. |
-| Scaffold Variant | Visuellt uttryck **inom** en Scaffold (font, theme tokens, motif, prompt hints, `sourceTemplateIds`). |
-| Variant-Lock | Follow-up återanvänder persisterad scaffold/variant mot design-drift. |
-| `sourceTemplateIds` | Ordnad kandidatpool av riktiga v0-Blob-id:n på en variant. |
-| Variant-template inspiration | Style-only lager ovanpå Scaffold + variant: stillbild + SHA-validerade addendum-utdrag. |
-| Build profile | Produktprofil som resolvas till en default build-modell; aktuell lista ägs av modellmanifestet. |
-| `phaseRouting` | Produktens modellval per runtimefas; ägs av `config/ai_models/manifest.json`. |
-| Prompt-assist | Knappen bredvid **Plan** som förbättrar ett utkast i chattfältet; inte Deep Brief eller Orkestrering. |
-| Klargörande frågor | Blockerande frågekort i chatten (`tool:awaiting-input`). Används av F3-fortsättning (`f3-continuation.ts`) och kontraktsfrågor. Det gamla scope-kortet för följdprompter ("Tydlig redesign?" efter regex-klassning) togs bort 2026-09-05; `classifyFollowUpIntent` är numera bara intent-/telemetrisignal och följdprompter genererar alltid. |
-| Turn-sammanfattning | Deterministisk klartext-sammanfattning av en generationsomgång (`src/lib/gen/stream/turn-summary.ts`): vad som byggdes/ändrades, byggblock, autofixar, vad som inte tillämpades. Läggs sist i assistentmeddelandet och strömmas som SSE `turn-summary`. Ingen LLM. |
-| Capability | Intentnyckel för en förmåga, till exempel `auth`, `payments` eller `site-search`; capability styr valet, inte Dossier-gruppen. |
-| Capability source | Delad signal i init/follow-up: breda `InferredCapabilities` kompletteras med `detectFollowUpCapabilities` för named dossier-capabilities; båda når `requestedDossierCapabilities` före selection. |
-| Dossier | En konkret, återanvändbar implementation av en capability: manifest + LLM-instruktioner + eventuella filer, dependencies, env-kontrakt och exports (`data/dossiers/{hard,soft}/`). |
-| Kopplad / Fristående dossier | **Kopplad** deklarerar extern provider-/runtimekoppling; **Fristående** gör det inte. Separat axel från om integrationsbygge krävs. |
-| Dossier-grupp | UI-kategori för att presentera dossiers; den fattar inte capability- eller selection-beslut. |
-| Kräver integrationsbygge (dossier) | Tredje, oberoende axeln: måste den riktiga integrationen byggas i ett eget steg ("Bygg integrationer")? |
-| Version-presence | Filbevis för dossiers: en dossier "finns i versionen" när dess server-filer (och minst en särskiljande fil) ligger i versionens `files_json` (`version-presence.ts`). |
-| F3 capability-scope | Filter i orchestrate (`scopeF3DossierCapabilities`): integrationsbygget wirar bara capabilities från aktuellt meddelande ∪ godkända providers (durabelt via `f3ApprovedCapabilities` i snapshoten) ∪ filbevis. |
-| Parkerad dossier-identitet | Designläget sparar både behovet i `mutedCapabilities` och exakt provider-dossier i `mutedDossierIds` för senare integrationsbygge. |
-| Capability removal | Explicit follow-up-signal för att ta bort ett befintligt Byggblock/integration. |
-| F3 build plan | Strukturerad `Tier3BuildSpec` för integrations-codegen. |
-| Mock mode (dossier) | Deklarativt `mock`-fält ("demoläge": `canned`/`seed`/`success`/`visual`/`none`) på hard-dossiers som beskriver hur den visuella ytan fungerar i designläge/preview utan livekonfiguration. |
-| Template (v0-mall) | Färdigt helprojekt i galleriet (`/templates`, builderns Mallar-tab). |
-| Showcase-exempel | Publika exempel på `/exempel`: rekonstruktioner (`noindex`) och egna live-projekt. Inte kundcase, inte Preview-ytan och inte bevis för nuvarande codegen. Live-URL:er ägs av `src/lib/exempel/showcase-sites.ts`. Glass bara `glass-showcase-umber`. |
-| Importerat repo-läge | Runtimeläge för kompletta Template-/ZIP-/GitHub-importer; saknar Scaffold och är inte `Scaffold: Av`. |
-| Variant-template-addendum | Intern teknisk term för den SHA-bundna cachen av en v0-template som redan kan vara kandidat via `sourceTemplateIds`. |
-| Källpaket | Samlingen av valbara ingredienser före kodgeneratorn: variantreferens, UI Recipes, dossiers och media. |
-| Template-referens | Klonat upstream-repo under `_template_refs/dossier-references/` (syskonmapp till checkouten, utanför git) — input till **dossier**-kuration (AI-utkast), hör inte till template-galleriet trots namnet. |
-| BuildSpec | Runtime-policy för generationens scope, kvalitet, preview, verifiering och budget. |
-| Dynamic Context | Request-specifik promptdel. |
+| own-engine | Sajtmaskins kodgenerator i buildern. |
+| Init | Första genereringen i en chatt. Här väljs projektets grund. |
+| Byggval | Reglage för init. Användarens låsta val har företräde framför tolkningen av prompten. |
+| Företagsuppgifter | Projektets öppettider och kontaktuppgifter i `project_data.meta.business`. De ger promptens `Business Facts` och den publicerade sajtens `lib/business-facts.ts`. Wizardens fritext finns i `company_profiles`. |
+| Follow-up | Ändring av en befintlig version. Projektets grund följer med tills användaren ändrar den. |
+| Briefing | Produktlagret som tar fram underlaget för kodgeneratorn. |
+| Deep Brief | Briefingens modellsteg som strukturerar fritext inför Orkestrering. |
+| Snapshot-Brief | Underlag från föregående orkestrering, återanvänt utan modellanrop vid vanlig Follow-up. |
+| Orkestrering | Deterministiskt val av Scaffold, rutter, kontrakt och BuildSpec. |
+| Scaffold | Registrerad startpunkt med manifest och grundfiler. |
+| Scaffold Variant | Uttryck inom en Scaffold, med typsnitt, färgtokens, motiv, promptstöd och `sourceTemplateIds`. |
+| Variant-Lock | Återanvänder sparad Scaffold och variant vid Follow-up. |
+| `sourceTemplateIds` | Variantens ordnade lista över tillåtna v0-Blob-id:n. |
+| Variant-template inspiration | Visuell referens för en Scaffold Variant, med stillbild och SHA-validerade utdrag. |
+| Build profile | Produktprofil som anger förvald byggmodell. Profiler och modeller finns i modellmanifestet. |
+| `phaseRouting` | Modellrutt per runtimefas i `config/ai_models/manifest.json`. |
+| Prompt-assist | **Förbättra texten** bredvid **Plan** skriver om utkastet i chattfältet före sändning. |
+| Klargörande frågor | Frågekort som väntar på användarens svar (`tool:awaiting-input`) för till exempel integrationsbygge eller kontraktsval. Klassificering av Follow-up styr inget eget frågekort. |
+| Turn-sammanfattning | SSE-händelsen `turn-summary` avslutar svaret med byggda, ändrade eller utelämnade delar och automatiska rättningar. Sammanfattningen skapas i kod. |
+| Capability | Förmåga som styr urvalet, exempelvis `auth`, `payments` eller `site-search`. |
+| Capability source | Init och Follow-up för samman breda behov och namngivna dossierförmågor i `requestedDossierCapabilities`. |
+| Dossier | Återanvändbar implementation av en Capability. Manifest och instruktioner kan kompletteras med filer, beroenden, miljökrav och exporter. Heter **Byggblock** i UI. |
+| Kopplad / Fristående dossier | **Kopplad** deklarerar en extern tjänst eller runtimekoppling. **Fristående** saknar sådan koppling. |
+| Dossier-grupp | Kategori som grupperar Byggblock i UI. |
+| Kräver integrationsbygge (dossier) | Anger om Byggblocket behöver steget **Bygg integrationer**. Bedöms separat från providerkopplingen. |
+| Version-presence | Versionens `files_json` innehåller dossierns serverfiler och minst en särskiljande fil. |
+| F3 capability-scope | Integrationsbygget tar med behov i aktuellt meddelande, tidigare godkända förmågor (`f3ApprovedCapabilities`) och förmågor med filbevis. |
+| Parkerad dossier-identitet | Designläget sparar behovet i `mutedCapabilities` och exakt dossier i `mutedDossierIds` inför integrationsbygget. |
+| Capability removal | Användarens uttryckliga begäran i en Follow-up att ta bort ett Byggblock eller en integration. |
+| F3 build plan | `Tier3BuildSpec` beskriver vad integrationsbygget ska generera. |
+| Utan nyckel (dossier) | `demoDescription` beskriver en kopplad dossiers beteende utan nycklar. Fältet är informationstext. |
+| Template (v0-mall) | Färdigt helprojekt i galleriet `/templates` och builderns flik **Mallar**. |
+| Showcase-exempel | Rekonstruktioner (`noindex`) och egna liveprojekt på `/exempel`. Liveadresserna ägs av `src/lib/exempel/showcase-sites.ts`. |
+| <a name="importerat-repo-läge"></a>Importerat repo-läge | Komplett Template-, ZIP- eller GitHub-import där projektets egna filer utgör grunden. Importen saknar Scaffold. |
+| Variant-template-addendum | SHA-bunden cache av utdrag ur en v0-mall i variantens kandidatlista. |
+| Källpaket | Valbara ingredienser för kodgeneratorn, såsom variantreferens, UI Recipes, dossiers och media. |
+| Template-referens | Upstream-repo för dossier-kuration under `_template_refs/dossier-references/` utanför checkouten. |
+| BuildSpec | Generationens policy för omfattning, kvalitet, preview, verifiering och budget. |
+| Dynamic Context | Del av systemprompten som byggs för den aktuella förfrågan. |
 | Core Rules | Statiska produktregler i `config/prompt-core/`. |
-| System Prompt | Core Rules + Dynamic Context. |
-| Designläge / designversion | Design- och previewläge; legacy-alias F2. |
-| Integrationsbygge / integrationsversion | Explicit integration-, build- och deploybarhetsläge; legacy-alias F3. |
-| `setupUrl` / `sourceRepoUrl` | `envVars[].setupUrl` är användarhjälp: officiell provider-sida för att hämta just värdet. `sourceRepoUrl` är kurator-proveniens för dossierns källimplementation, inte provider-setup. |
-| Dossier-verifiering | `verificationStatus: "unverified"` betyder uttryckligen att `lastVerified` bara är import-/källdatum och **inte** acceptansbevis. |
-| dossierEnvScope | Preflight-scope som begränsar `env.example` och pipeline-skapad `.env.local` till valda dossiers relevanta env-nycklar. |
-| pipeline-authored `.env.local` | Placeholder-`.env.local` som Sajtmaskins scaffold-merge kan injicera i genererade projekt, identifierad via markörraden `PIPELINE_ENV_LOCAL_MARKER` (`env-local.ts`). |
-| buildBlockingKeys | Dossiernycklar med `enforcement: "build"` som saknar både riktigt värde och godkänd placeholder; de blockerar integrationspublicering. |
-| Preview / VM / preview_host | Live-runtime för **användarsajten** (preview-host). Inte samma sak som deploy, `preview`-grenen eller Preview-ytan. |
-| Preview-yta / PreviewPanel | Builderns högra yta där användarsajten visas i en iframe (`PreviewPanel` / `PreviewPanelFrame`). Jakob kan säga «preview-ytan» eller «iframen». |
-| preview-gren | Långlivad git-gren `preview` (samma namn Vercel redan trackar). Staging för **produkten** Sajtmaskin: `preview.sajtmaskin.se`. Inte användarsajter, inte Preview-ytan, inte trunk. BRA-restorepunkten hör i `archive/` eller `*BRA*`, inte här. Force-pusha den inte utan eget mandat. Promovera till `master` när något ska till produktion. |
-| Preview-förvärmning | Default-av latensoptimering som kan väcka preview-hosten och överlappa installationen med en ny chats första riktiga codegen. |
-| Normalize | Mekanisk kodstädning före LLM: URL-expansion, deterministiska fixers och diagnostikdriven import-repair. |
-| RepairGate | Den enda LLM-repair-porten i finalize när Normalize och statiska kontroller lämnar residual. |
-| Verifier | Produktens LLM-granskning efter codegen; inte en GitHub-/IDE-reviewbot. |
-| RenderGate | Designlägets gate som bevisar att preview bootar/renderar; typecheck är Advisory utom render-risk-koder. |
-| ReleaseGate | Integrationsbyggets gate för explicit integration, build och deploybarhet. |
-| Advisory | Synlig varning/degradation som inte blockerar promote/preview. |
-| Blocker | Fel som stoppar promote, preview eller integrationsrelease tills det är åtgärdat. |
-| CapabilitySmoke | Capability-specifik DOM-/renderkontroll, exempelvis för navigation, CTA, formulär eller runtimekrasch. |
-| Defektsignatur | Stabil nyckel per felklass i `engine_version_error_logs`, skriven som `meta.defect.{kind,signature}`. |
-| Safe/risky autofix | Riskklass för Normalize-fixar: `safe` = smal hygienfix, `risky` = struktur-, cross-file-, dependency- eller LLM-mutation som behåller verifier-behov. |
-| Finalize | Steget som gör LLM-output körbar, reparerad, verifierbar och sparbar. |
-| Preflight | Teknisk kontroll före preview/persist/promote. |
-| EngineEvent | Append-only runtime-händelse för versionens livscykel. |
-| VersionStatus | UI-/API-projektion av EngineEvents och terminal DB-state. |
-| Superseded ("Ersatt") | Terminal-neutralt `verification_state`: en nyare version tog över medan denna verifierades. |
-| Fast Edit Lane | Exakt deterministisk filändring utan LLM, sparad som minor-version. |
-| Minor-version | Quick-edit-version under en major, exempelvis `v3.1`. |
-| Sajtagenten / OpenClaw | Användarsynlig assistent; OpenClaw är agentplattformen bakom (gateway på Render). I buildern i samma chatt som byggmotorn, annars flytande bubbla. |
-| Gemensam chatt (builder) | En input och en tidslinje för byggmotor och Sajtagent; `composer-route.ts` väljer mottagare. Agenthistorik i `agent_messages`, aldrig `engine_messages`; `start_build` startar bygge. |
+| System Prompt | Core Rules tillsammans med Dynamic Context. |
+| Designläge / designversion | Byggläget **Design**, med renderbar preview som mål. Äldre namn är F2. |
+| Integrationsbygge / integrationsversion | Byggläget **Integrationer**, med fungerande integration, bygge och publicerbarhet som mål. Äldre namn är F3. |
+| `setupUrl` / `sourceRepoUrl` | `envVars[].setupUrl` leder till tjänsten där användaren hämtar ett värde. `sourceRepoUrl` anger dossierimplementationens ursprung. |
+| Dossier-verifiering | Vid `verificationStatus: "unverified"` anger `lastVerified` källans eller importens datum. Acceptans kräver separat bevis. |
+| dossierEnvScope | Avgränsar exempelvärden och pipeline-skapad `.env.local` till de valda dossierernas miljönycklar. |
+| pipeline-authored `.env.local` | Placeholderfil som scaffold-merge kan lägga i ett genererat projekt. Känns igen på `PIPELINE_ENV_LOCAL_MARKER`. |
+| buildBlockingKeys | Dossiernycklar med `enforcement: "build"` som saknar godtagbart värde och därmed blockerar integrationspublicering. |
+| Preview / VM / preview_host | Körmiljön där användarsajtens version förhandsvisas. |
+| Preview-yta / PreviewPanel | Builderns högra panel som visar användarsajten i en iframe. |
+| preview-gren | Git-grenen `preview` för staging av själva Sajtmaskin på `preview.sajtmaskin.se`. Produktens produktionsgren är `master`. |
+| Preview-förvärmning | Valbar optimering som väcker preview-hosten och överlappar installation med chattens första generering. |
+| Normalize | Mekanisk kodstädning, URL-expansion och importreparation före eventuell LLM-reparation. |
+| RepairGate | Modellsteget som reparerar kvarstående fel efter Normalize och statiska kontroller i Finalize. |
+| Verifier | Produktmodell som granskar den genererade koden. |
+| RenderGate | Designlägets kontroll av att preview startar och renderar. Typfel är rådgivande utom vid risk för renderingsfel. |
+| ReleaseGate | Integrationsbyggets kontroll av integrationer, bygge och publicerbarhet. |
+| Advisory | Synlig varning där preview eller promovering kan fortsätta. |
+| Blocker | Fel som stoppar preview, promovering eller integrationsrelease. |
+| CapabilitySmoke | Riktad kontroll i renderad sajt, till exempel av navigering, formulär eller runtimefel. |
+| Defektsignatur | Felklassens stabila nyckel i `engine_version_error_logs` under `meta.defect.{kind,signature}`. |
+| Safe/risky autofix | `safe` är en avgränsad hygienfix. `risky` ändrar struktur, flera filer eller beroenden, eller använder en modell, och kräver fortsatt verifiering. |
+| Finalize | Gör genererad kod körbar, verifierbar och klar att spara. |
+| Preflight | Teknisk kontroll före preview, lagring eller promovering. |
+| EngineEvent | Oföränderlig händelse i versionens livscykel. |
+| VersionStatus | Status för UI och API härledd ur EngineEvents och slutläge i databasen. |
+| Superseded ("Ersatt") | Neutral slutstatus när en nyare version tog över under verifieringen. |
+| Fast Edit Lane | Deterministisk filändring utan modellanrop, sparad som en minor-version. |
+| Minor-version | Snabbändring inom en major-version, till exempel `v3.1`. |
+| Alina (sajtagenten) / OpenClaw | Alina är Sajtmaskins assistent på OpenClaw. Hon delar chatt med byggmotorn i buildern och visas annars i en bubbla. `/api/alina/config` avgör om besökaren kan aktivera talserverns scen. Gatewayen behåller sina `sajtagenten`-id:n. |
+| Gemensam chatt (builder) | Byggmotorn och Alina delar inmatning och tidslinje. `composer-route.ts` väljer mottagare, `agent_messages` lagrar agenthistoriken och `start_build` startar bygget. |
 | Extra befogenheter (OpenClaw) | UI-opt-in ovanpå `OC_EDIT`: sköldknapp + `armed_autonomy` («Agerar direkt») / `quick_edit` / `live_review`; ny builderchatt får alla tre. |
-| Armerad autonomi | Sajtagentens follow-up-serie efter uttrycklig armering. Övriga åtgärder körs direkt enligt handlingsmedgivandet (`agent-action-consent.ts`). |
+| Armerad autonomi | Alina får göra en serie Follow-ups efter uttrycklig armering. Övriga åtgärder följer det ordinarie handlingsmedgivandet. |
 | Snabbändring (OpenClaw) | Befogenhet: `apply_quick_edit` med exakta filoperationer via Fast Edit Lane till en minor-version, direkt eller efter godkännande. |
-| False-green | Systemet visar grönt trots blocker/degradation. |
-| Innehållsrevision (`files_revision`) | Innehållsidentiteten för en `engine_versions`-rad: DB-genererad `md5(files_json)`. |
-| Error-log RAG | TF-IDF-retriever över historiska fault/fix-events. |
-| Internt `@sajtmaskin`-register | Sajtmaskins kuraterade, självbärande shadcn-kompatibla registry-källa. |
-| Registry Discovery | Läs-only sökning över shadcn-register (officiella + community) via HTTP (`registry-service`), inte program-API:t. |
-| Beskriv-flöde | Fritext blir registry-sökfrågor, verkliga Registry Discovery-träffar, LLM-rankning och valbara kandidater; modellen får inte hitta på registry-poster. |
-| Scout (agentroll) | Opt-in via `/scout`: läser och föreslår. |
-| Builder (agentroll) | Opt-in via `/builder`: skriver och lämnar PR. |
-| Steward (agentroll) | Opt-in via `/steward`: landar redo PR:er och städar (`tidy`). |
+| False-green | Grön status trots ett blockerande fel eller försämrad funktion. |
+| Innehållsrevision (`files_revision`) | Databasens `md5(files_json)` för aktuell version. `versionId` identifierar raden och `filesRevision` innehållet. |
+| Error-log RAG | TF-IDF-sökning i historiska fel och rättningar. |
+| Internt `@sajtmaskin`-register | Sajtmaskins kuraterade, självbärande register för shadcn-kompatibla block. |
+| Registry Discovery | Söker i officiella och externa shadcn-register via HTTP. |
+| Komponentförslag | `propose_components` eller **Föreslå** visar 1–4 verkliga registerblock. Kundens val skapar byggordern. |
+| Scout (agentroll) | `/scout` läser och föreslår ändringar. |
+| Builder (agentroll) | `/builder` skriver kod och lämnar PR. |
+| Steward (agentroll) | `/steward` landar färdiga PR:er och städar med `tidy`. |
 
 ## Auktoritetsordning
 
-1. uttryckliga användarkrav och låsta byggval,
-2. scaffold, befintliga filer, rutter, kontrakt och protected paths,
-3. Briefing,
-4. Scaffold Variant och övriga valbara Källpaket,
-5. Core Rules-defaults,
-6. modellens komplettering inom ovanstående ramar.
+Högst först: användarkrav och låsta Byggval → Scaffold, befintliga filer, rutter, kontrakt och skyddade sökvägar → Briefing → Scaffold Variant och övriga Källpaket → Core Rules-defaults → modellens kompletteringar.
+
+## Byggläge och blockstatus
+
+**Design** och **Integrationer** beskriver sajtversionen. **Demo** och **Live** beskriver ett Byggblock. Kriterier och kodägare finns i [dossiersystemet](../contracts/dossier-system.md#byggläge-och-blockstatus).
 
 ## Publicering och URL-nivåer
 
-| Term | Kort |
+| Term | Betydelse |
 |---|---|
-| `previewUrl` | Nivå 1: VM-/preview_host-länken ("Öppna" under bygge). Inte `preview.sajtmaskin.se`. |
-| `preview.sajtmaskin.se` | Stabil Vercel-URL för git-grenen `preview`. Produktens egen staging, inte en användarsajt. |
-| Vercel deploy-preview | Tillfällig `*.vercel.app`-deploy av en feature-PR eller annan oassignad branch. Inte `preview`-grenen och inte Preview-ytan. |
-| `liveUrl` | Nivå 2: aktuell publik produktions-URL. |
-| `customDomain` | Nivå 3: kundens verifierade egna domän, kopplad till samma hosting-projekt och vald som `liveUrl` när DNS/TLS är korrekt. |
-| `providerUrl` | Teknisk hosting-URL (t.ex. `*.vercel.app`) för status, felsökning och rollback. |
-| Publicera | Deploy av aktuell version till produktion (skapar/uppdaterar `liveUrl`). |
-| Domänkoppling | Koppla + verifiera en domän mot kundprojektets hosting. |
-| GitHubExport | Valfri export av en versions filer till användarens GitHub-repo (user eller org). |
-| SEO (release) | Valfri release-feature: granskning och deterministisk SEO-injektion vid publicering via `applySeoToProjectFiles` när **Optimera för Google** är på. |
+| `previewUrl` | Nivå 1. Länk till användarsajtens VM under byggandet. |
+| `preview.sajtmaskin.se` | Stabil adress till Sajtmaskins egen staging från `preview`-grenen. |
+| Vercel deploy-preview | Tillfällig `*.vercel.app`-deploy av en PR eller en annan gren utan fast domän. |
+| `liveUrl` | Nivå 2. Den publicerade användarsajtens aktuella adress. |
+| `customDomain` | Nivå 3. Kunddomän på samma hostingprojekt. Blir `liveUrl` när DNS och TLS är verifierade. |
+| `providerUrl` | Hostingens tekniska adress för status, felsökning och återställning. |
+| Publicera | Driftsätt aktuell version och skapa eller uppdatera `liveUrl`. |
+| Domänkoppling | Koppla och verifiera kundens domän mot hostingprojektet. |
+| GitHubExport | Valfri export av versionens filer till användarens eller organisationens GitHub-repo. |
+| SEO (release) | **Optimera för Google** aktiverar SEO-granskning och deterministiska tillägg vid publicering. |
 
 ## Byggval: reglage → signal → mottagare
 
-Semantiken för **Byggval** finns i raden ovan. Exakta fält och mottagare ska
-läsas från `PreviewPanelInitControls`, request-meta och deras runtimekonsumenter;
-ordlistan speglar inte den föränderliga matrisen.
+`PreviewPanelInitControls` och requestens metadata visar hur reglagen når kodgeneratorn.
 
 ### Färg och theme tokens (1:1 kod ↔ svenska)
 
-Kodfält och paletter ägs av `src/lib/builder/theme-presets.ts` och
-variantens `themeTokens`. Använd UI-etiketterna i buildern; döp inte om
-persisterade token- eller kluster-id:n utifrån ordlistan.
+Buildern visar UI-etiketterna. `src/lib/builder/theme-presets.ts` och variantens `themeTokens` äger paletter, kodfält och sparade id:n.
+
+**Look** är ett sparat `look-*`-val i **Sidans utseende**. Det anger palett, typsnittspar, radie och täthet enligt Sajtmaskins tolkning av en shadcn-stil. `src/lib/builder/design-looks.ts` äger valen. Look och färgkluster delar fältet `designTheme`.
 
 ## Aktuella runtime-kataloger — läs genererat
 
-| Fråga | Läs här |
-|---|---|
-| Scaffolds | `docs/generated/scaffolds.generated.md` |
-| Scaffold Variants | `docs/generated/variants.generated.md` |
-| Produktmodeller/profiler | `docs/generated/models.generated.md` |
-| Dossiers/Capabilities | `docs/generated/dossiers.generated.md` och `capabilities.generated.md` |
-| Dossierrelationer | Backoffice **Systemkarta** |
+Se [scaffolds](../generated/scaffolds.generated.md), [varianter](../generated/variants.generated.md), [modellprofiler](../generated/models.generated.md), [dossiers](../generated/dossiers.generated.md) och [capabilities](../generated/capabilities.generated.md). Dossierrelationerna visas i Backoffice **Systemkarta**.
 
 ## Namnskuggor och legacy
 
-| Undvik eller precisera | Använd |
+| Äldre eller flertydigt ord | Avsett begrepp |
 |---|---|
-| generatorn / v0-motorn | `own-engine` |
-| brief / AI-brief / strukturerad brief | `Briefing` för lagret; `Deep Brief` (LLM-steg) eller `Snapshot-Brief` (ingen LLM) för läget |
-| Ändringsbrief | Deep Brief som delta vid `clear-redesign` — inte Snapshot-Brief. |
-| saknad brief / ingen brief (om uppföljning) | Snapshot-Brief; LLM-delta bara vid `clear-redesign` |
-| `StructuredBrief` | `Deep Brief`; kodschemat heter `siteBriefSchema` |
-| scaffold family | `Scaffold Variant` |
-| kategori / grupp (om capability) | `Dossier-grupp` för UI-bucketen; `Capability` är det som styr selektionen |
-| mock / mockup / fallback (om dossier-demo) | `Demoläge` (manifestfältet `mock`) |
-| hård / mjuk dossier (i user-synlig copy) | `Kopplad` (hard) / `Fristående` (soft) |
-| dossier (i user-synlig UI-copy) | `Byggblock` — kodidentifierare och routes behåller `dossier` |
-| dashboard (om adminytan) | `backoffice/` eller `sajtmaskin_backoffice.py` |
-| context | `Dynamic Context` när promptblocket avses |
-| contracts | `Contract Plan` eller `Orchestration Contract` |
-| quality gate | `RenderGate` för designläge eller `ReleaseGate` för integrationsbygge |
-| autofix / mekanisk autofix | `Normalize` |
-| LLM-fix / syntax-fixer / verifier-fixer | `RepairGate` |
-| warning / soft fail / degraded | `Advisory` |
-| blocking / hard fail | `Blocker` |
-| product postcheck | `CapabilitySmoke` |
-| sandbox | `preview_host` när VM:en avses; inte preview-grenen och inte Preview-ytan |
-| template-library | `Scaffold`, `Dossier` eller `Template (v0-mall)` beroende på kontext |
-| mall / template (ospecificerat) | `Template (v0-mall)` för galleriet · `Scaffold` för runtime-startpunkt · `Dossier` för capability-modul · `Template-referens` för dossier-kurationsinput |
-| kundcase (om `/exempel` eller showcase-sajterna) | `Showcase-exempel` — rekonstruktioner och egna projekt, inte verifierade kunder |
-| showcase (ospecificerat) | Precisera: `Showcase-exempel` för `/exempel`, `Template (v0-mall)` för galleriet |
-| shadcn | `shadcn primitive` eller `UI Recipe` |
-| 3D/game | `visual-3d`, `physics-3d` eller `interactive-game` |
-| preview (ospecificerat) | Fråga eller slå upp: `preview-gren`, `Preview-yta`, `preview_host`/`previewUrl`, eller `Vercel deploy-preview` |
-| preview (om builder-iframe) | `Preview-yta` (`PreviewPanel`) |
-| preview (om preview.sajtmaskin.se eller staging) | `preview-gren` |
-| preview (om Vercels PR-deploys) | `Vercel deploy-preview` |
-| iframe (om builder-previewn) | `Preview-yta` |
-| publicerad | bara när `liveUrl` finns; en delad `previewUrl` är inte "publicerad" |
-| Vercel i användar-copy | skriv leverantörsneutralt ("publicera", "hosting", "domän") — Sajtmaskin är varumärket; Vercel är infrastruktur |
-| AI Gateway | Direkt provider / modellregistry |
-| prompt-static | `Core Rules` |
-| F2 / F3 (om produktläge) | designläge / designversion (`fidelity2`) · integrationsbygge / integrationsversion (`fidelity3`) — F2/F3 är legacy-alias, inte användarord |
-| tier 2 / tier 3 (om produktläge) | designläge / designversion (`fidelity2`) · integrationsbygge / integrationsversion (`fidelity3`) |
-| `command-search` | `command-palette` (capability-id sedan 2026-07-22) |
-| `supabase-auth` som capability | `auth` — `supabase-auth` är dossier-/leverantörs-id under den |
-| mallar / templates om runtime-startpunkter | `Scaffold` |
-| "templates" om capability-moduler | `Dossier` — Template (v0-mall) är ett separat system |
-| Vercel Sandbox som preview | VM / `preview_host` |
-| `demoUrl` för own-engine preview | `previewUrl` |
-| Spec-first-kedjan | Deep Brief + orchestration |
-| Directive Cascade | Core Rules + Dynamic Context + signalägare |
-| `serverVerify` som quality-gate-lane | `RenderGate` (`designPreview`) eller `ReleaseGate` (`integrationsBuild`) |
-| orkestrator / orkestreringsagent | `Orkestrering` — deterministisk kod, inte en modell |
-| Assist Model / assist-modell / `promptAssistModel` | Deep Brief-modellrutt (`briefing.defaults.assist`, `SAJTMASKIN_ASSIST_MODEL`). |
-| Prompt-assist som Deep Brief / brief-lane / «Assist aktiv» | `Deep Brief` för LLM-steget, `Briefing` för lagret. |
-| `SAJTMASKIN_ASSIST_MODEL` som knappens modell | **Fel variabel.** Den styr **Deep Brief** (`briefing.defaults.assist`). |
-| Briefing-lagret som «halvfärdigt» / `promptAssist` som toppnyckel | Funktionen är komplett. Manifestets enda toppnyckel för lagret är `briefing`. |
-| Polish / Skriv om / prompt rewrite | Död väg (borttagen 2026-04-21). Inte samma sak som `Prompt-assist` («Förbättra texten», 2026-08-19): den rättar utkastet i rutan och behåller naturligt språk. |
-| `deploy-assistant` som aktiv fas | Konfigurerad i `phaseRouting` och ModelTraceOverlay; ingen runtime-anropare |
-| `Scaffold: Av` / scaffold off | `ScaffoldMode: "off"` → `projekt-bas-app` för website/app-init; template-init förblir scaffold-löst. **Inte** Importerat repo-läge, som alltid saknar scaffold. |
-| syntetisk scaffold | Undvik som nulägesbegrepp. `projekt-bas-app` är en riktig registrerad Scaffold; variant-template inspiration är ett separat inspirationslager |
-| addendum (ospecificerat) | `Källpaket` för samlingen av valbara ingredienser; `Variant-template-addendum` när `config/variant-template-addenda.json` avses |
-| variant template / template snapshot | Precisera till `sourceTemplateIds`, `Variant-template inspiration` eller `Template (v0-mall)` beroende på om kandidatpool, inspiration eller helprojekt avses |
-| modell (ospecificerat) | Precisera `Sajtmaskins produktmodell`, `Cursor/IDE-modell` eller `Codex agentprofil`; de delar inte automatiskt modell-id eller routing |
-| fast (som aktuell build profile) | `premium`; `fast` får bara förekomma som dokumenterat legacy-/persistensalias. |
-| `hasRealBuildIntegrations` som "har externa integrationer" | Kostnadssignal: `true` = «Bygg integrationer» tar LLM-vägen (planerad dossier saknas i versionen, eller integrationen har ett verkligt buildkrav). |
-| `previewPending` som previewstatus | `/preview-status` äger previewstatusen. |
-| `canPin` som versionsegenskap | Legacy v0-fält. Own-engine-versioner har `canPin: false` och pin-försök svarar 409 |
-| `self-contained` som "fungerar utan externa tjänster" | **Ingår direkt** — inget separat integrationsbygge krävs; ordet är inte live- eller providerbevis. |
-| `built-live` som liveacceptans | **Konfigurerad** — den deklarerade projekt-/kodevidensen är uppfylld; ett externt provideranrop är inte liveverifierat. |
-| `filesRevision` som versionsidentitet | `versionId` = radens identitet, `filesRevision` = innehållets. |
-| Stewart / stewart | `Steward` (agentroll) |
-| Herde / mergare / merge-agent | `Steward` (agentroll) |
-| Explore-agent | `Scout` (agentroll) |
-| Builder-agent / författare (PR-agent) | `Builder` (agentroll) — inte produktens Builder-UI |
+| generatorn / v0-motorn | own-engine |
+| brief / AI-brief / strukturerad brief | Briefing är lagret. Deep Brief anropar en modell. Snapshot-Brief återanvänder underlaget. |
+| Ändringsbrief / saknad brief / ingen brief | Vanlig Follow-up får Snapshot-Brief. Vid uttrycklig redesign eller ändrat designval kan `delta-brief-phase.ts` ta fram ett nytt underlag. |
+| `StructuredBrief` | Deep Brief. Kodschemat heter `siteBriefSchema`. |
+| scaffold family | Scaffold Variant |
+| kategori / grupp (för dossiers) | Dossier-grupp i UI. Capability styr urvalet. |
+| mock / mockup / fallback / demoläge | Utan nyckel beskriver beteendet. Demo anger Byggblockets status. |
+| hård / mjuk dossier | Kopplad / Fristående. I UI heter en dossier **Byggblock**. |
+| dashboard (admin) | Backoffice i `backoffice/` och `sajtmaskin_backoffice.py`. |
+| context / prompt-static | Dynamic Context / Core Rules |
+| contracts | Contract Plan eller Orchestration Contract, beroende på kodägare. |
+| quality gate / `serverVerify` | RenderGate för Design (`designPreview`), ReleaseGate för Integrationer (`integrationsBuild`). |
+| autofix / mekanisk autofix | Normalize |
+| LLM-fix / syntax-fixer / verifier-fixer | RepairGate |
+| warning / soft fail / degraded | Advisory |
+| blocking / hard fail | Blocker |
+| product postcheck | CapabilitySmoke |
+| preview / sandbox / iframe | Git-staging = preview-gren. Builderns iframe = Preview-yta. Användarsajtens VM = preview_host. Tillfällig PR-deploy = Vercel deploy-preview. |
+| `demoUrl` / Vercel Sandbox (own-engine) | previewUrl för adressen, preview_host för körmiljön. |
+| mall / template / template-library | Template (v0-mall) för helprojekt, Scaffold för startpunkt, Dossier för byggblock, Template-referens för kurationskällan. |
+| kundcase / showcase (om `/exempel`) | Showcase-exempel. Galleriet innehåller Template (v0-mall). |
+| shadcn | shadcn primitive för grundkomponenten, UI Recipe för ett recept. |
+| 3D/game | `visual-3d`, `physics-3d` eller `interactive-game`. |
+| publicerad | Användarsajten har en `liveUrl`. |
+| Vercel i användartext | Skriv **publicera**, **hosting** eller **domän** om kundens åtgärd. |
+| AI Gateway | Direkt provider eller modellregister, beroende på sammanhang. |
+| F2 / F3 / `fidelity2/3` / tier 2 / tier 3 | Design / Integrationer (`stage`). `preview/tier2-config.ts` avser VM-preview. |
+| `command-search` | `command-palette` |
+| `supabase-auth` som capability | `auth` är förmågan. `supabase-auth` är en dossier. |
+| Spec-first-kedjan / orkestrator / orkestreringsagent | Deep Brief ger underlaget till Orkestrering. |
+| Directive Cascade | Core Rules, Dynamic Context och signalernas ägare. |
+| Assist Model / assist-modell / `promptAssistModel` / `SAJTMASKIN_ASSIST_MODEL` | Deep Brief använder `briefing.defaults.assist`. **Prompt-assist** är knappen som förbättrar utkastet. |
+| Polish / Skriv om / prompt rewrite | Äldre, borttagen väg. Nuvarande utkast redigeras med Prompt-assist. |
+| `deploy-assistant` | Fas i modellmanifestet. En manifestpost visar konfiguration, en anropare visar körning. |
+| `Scaffold: Av` / scaffold off / syntetisk scaffold | Webb- och app-init använder den registrerade `projekt-bas-app`. Kompletta importer har eget repo-läge. |
+| addendum / variant template / template snapshot | Källpaket är samlingen. `sourceTemplateIds` väljer kandidater, Variant-template-addendum lagrar utdrag och Variant-template inspiration använder referensen. |
+| fast (byggprofil) | `premium` är nuvarande profil för det sparade aliaset `fast`. |
+| `hasRealBuildIntegrations` | Kostnadssignal för LLM-vägen vid integrationsbygge, exempelvis när en planerad dossier saknas i versionen. |
+| `previewPending` | Aktuell previewstatus hämtas från `/preview-status`. |
+| `canPin` | Äldre v0-fält. Own-engine anger `false` och svarar 409 på pin-försök. |
+| `self-contained` / `instruction-selected` | **Ingår direkt** anger att separat integrationsbygge kan utelämnas. |
+| `built-live` | **Live** anger uppfyllda krav i projekt och kod. Verifierat anrop till en extern provider kräver eget bevis. |
+| `filesRevision` som versions-id | Innehållsrevision. `versionId` identifierar databasraden. |
+| Stewart / Herde / mergare / merge-agent | Steward (agentroll) |
+| Explore-agent | Scout (agentroll) |
+| Builder-agent / författare (PR-agent) | Builder (agentroll). Produktens builder är användargränssnittet. |
 
 ## Agent- och modellplan
 
-- **Cursor/IDE-agent:** arbetar i repot; regler i `.cursor/rules/`, skills i
-  `.agents/skills/`.
-- **Codex repo-agent:** arbetar i repot och läser `AGENTS.md` samt `.codex/`.
-- **GitHub/Vercel-bot:** review- eller deploysignal, inte produktens Verifier.
-- **Sajtmaskins produktmodell:** runtimeval i `config/ai_models/manifest.json`.
-- **Extern chatt/LLM:** har bara den kontext användaren uttryckligen ger den.
-
-Dessa modellplan delar inte automatiskt sluggar eller routing.
+Cursor och Codex arbetar i repot med dess regler. Sajtmaskins produktmodeller routas enligt `config/ai_models/manifest.json`. GitHub/Vercel-botar rapporterar review och deploy. En extern chatt ser den kontext användaren skickar dit.
 
 ## Förvaltning av ordlistan
 
-Ändra termens korta semantik här och beteendet hos dess faktiska runtime-owner.
-Struktur och ägarskap valideras av `npm run check:terms:contract`. Historiska
-formuleringar finns i git; skapa inte parallella backupordlistor.
+Uppdatera betydelsen här och beteendet hos kodägaren. `config/naming-dictionary.json` äger maskinmatchningen. Verifiera med `npm run check:terms:contract` och `npm run check:agent-context`.

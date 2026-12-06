@@ -3,6 +3,7 @@ import {
   type DetectedIntegration,
 } from "@/lib/gen/detect-integrations";
 import { resolveIntegrationIdentityKey } from "@/lib/integrations/suggestion-display";
+import { CustomerFormReplacementScopeError } from "./finalize-version/errors";
 
 import {
   EmptyGenerationError,
@@ -77,6 +78,7 @@ export interface FinalizeOrHandleEmptyGenerationParams {
   handlePartialFileOutput: (
     error: PartialFileOutputError,
   ) => Promise<void>;
+  handleCustomerFormScopeError?: (error: CustomerFormReplacementScopeError) => Promise<void>;
 }
 
 export async function finalizeOrHandleEmptyGeneration({
@@ -84,6 +86,7 @@ export async function finalizeOrHandleEmptyGeneration({
   emptyGenerationReason,
   handleEmptyGeneration,
   handlePartialFileOutput,
+  handleCustomerFormScopeError,
 }: FinalizeOrHandleEmptyGenerationParams): Promise<FinalizeResult | null> {
   try {
     return await finalizeAndSaveVersion(finalizeParams);
@@ -94,6 +97,10 @@ export async function finalizeOrHandleEmptyGeneration({
     }
     if (error instanceof PartialFileOutputError) {
       await handlePartialFileOutput(error);
+      return null;
+    }
+    if (error instanceof CustomerFormReplacementScopeError && handleCustomerFormScopeError) {
+      await handleCustomerFormScopeError(error);
       return null;
     }
     throw error;

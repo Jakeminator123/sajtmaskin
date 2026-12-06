@@ -7,7 +7,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import { buildFileTree } from "@/lib/builder/file-tree";
 import { isBuilderInspectorEnabled } from "@/lib/builder/inspector-feature";
@@ -17,16 +16,16 @@ import {
 } from "@/lib/builder/inspect-bridge-feature";
 import { reportPreviewClientError } from "@/lib/builder/preview-client-error-report";
 import type { PlacementSelectEventDetail } from "@/lib/builder/inspect-events";
-import { resolveHomePageFilePath } from "@/lib/builder/page-block-patch";
+import { resolveHomePageFilePath } from "@/lib/builder/home-page-path";
 import type {
   ShadcnInsertSelection,
   ShadcnPlacementPickResult,
 } from "@/lib/builder/shadcn-insert";
 import type { FileNode } from "@/lib/builder/types";
 import { buildJsxElementRegistry, type RegistryMatch } from "@/lib/builder/jsx-element-registry";
-import { isAddPanelEnabled } from "@/lib/builder/add-panel-feature";
 import { PreviewPanelEmptyState } from "./PreviewPanelEmptyState";
 import { PreviewPanelSurface } from "./runtime/PreviewPanelSurface";
+import { describeGenerationPill } from "./runtime/PreviewGenerationOverlay";
 import { describePreviewVersionIndicator } from "./runtime/preview-version-indicator";
 import type { PreviewDevice } from "./runtime/preview-device";
 import {
@@ -92,6 +91,7 @@ const PREVIEW_REFRESH_QUERY_PARAM = "__sm_refresh";
  * Public export surface is unchanged (`export function PreviewPanel`).
  */
 export function PreviewPanel({
+  studioDevice,
   chatId,
   mediaProjectId,
   versionId,
@@ -136,7 +136,6 @@ export function PreviewPanel({
   placementMode = false,
   pendingPlacementItem = null,
   onPlacementComplete,
-  onComposerAiFallback,
   onShadcnItemInsert,
   lifecycleStage = null,
   surface: surfaceProp,
@@ -157,14 +156,6 @@ export function PreviewPanel({
     runViewSwitch,
   } = surface;
   const isCodeView = viewMode !== "preview";
-  // "Lägg till"-ytan (tabbad panel) — flag-gated via NEXT_PUBLIC_SAJTMASKIN_ADD_PANEL.
-  // Server-snapshot false + klient-läsning undviker SSR/CSR-hydratmismatch (samma
-  // intent som inspect-bridge-flaggan). Flagga av = dagens fristående Composer-palette.
-  const addPanelEnabled = useSyncExternalStore(
-    () => () => {},
-    () => isAddPanelEnabled(),
-    () => false,
-  );
   const {
     files,
     setFiles,
@@ -466,7 +457,7 @@ export function PreviewPanel({
   const effectivePlacementMode = Boolean(placementMode || shadcnPlacementPickItem);
   const effectivePendingPlacementItem = pendingPlacementItem ?? shadcnPlacementPickItem;
 
-  // Startsida för kodbaserad sektionszon-fallback (drag/placement utan bridge-zoner).
+  // Startsida för kodbaserad sektionszon-fallback (placering utan bridge-zoner).
   const homePageCode = useMemo(() => {
     const flat: Array<{ name: string; content: string }> = [];
     const walk = (nodes: FileNode[]) => {
@@ -498,7 +489,6 @@ export function PreviewPanel({
     setHoveredPlacement,
     handleToggleInspect,
     sectionZones,
-    sectionZonesApproximate,
     applyBridgeSectionCandidates,
     handlePlacementMouseMove,
     handlePlacementClick,
@@ -700,10 +690,12 @@ export function PreviewPanel({
     setInspectStatus(null);
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [
+    chatId,
     previewUrl,
     versionId,
     activePreviewSessionId,
     activePreviewLifecycleToken,
+    frameLoadCount,
     hasVersionMismatch,
     isCodeView,
   ]);
@@ -725,32 +717,7 @@ export function PreviewPanel({
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [viewMode]);
 
-  const {
-    isComposerDragging,
-    setIsComposerDragging,
-    composerUndoStack,
-    composerRedoStack,
-    composerHistoryBusy,
-    lastComposerActionLabel,
-    composerBaseVersionRef,
-    handleComposerDragOver,
-    handleComposerUndo,
-    handleComposerRedo,
-    handleComposerDrop,
-  } = usePreviewPanelComposerActions({
-    chatId,
-    versionId,
-    composerMode,
-    sectionZones,
-    sectionZonesApproximate,
-    iframeLoading,
-    externalLoading,
-    handlePlacementMouseMove,
-    setHoveredPlacement,
-    onComposerAiFallback,
-    onShadcnItemInsert,
-    onFilesSaved,
-  });
+  const { composerBaseVersionRef } = usePreviewPanelComposerActions({ versionId });
 
   const elementRegistry = useMemo(() => buildJsxElementRegistry(files), [files]);
   // Sync ref to latest registry without mutating during render — async inspect callbacks read this.
@@ -794,6 +761,11 @@ export function PreviewPanel({
     chatId,
     versionId,
     previewUrl,
+    previewSessionId: activePreviewSessionId,
+    lifecycleToken: activePreviewLifecycleToken,
+    identityReady: previewIdentityCurrent,
+    frameLoadCount,
+    onPreviewIdentityStale: onPreviewSessionSuspect,
     isBlobConfigured,
     inspectMenu,
     setInspectMenu,
@@ -1059,8 +1031,6 @@ export function PreviewPanel({
   const previewCanHostInspector = previewIdentityCurrent;
   const showPlacementOverlay =
     inspectorEnabled && effectivePlacementMode && previewCanHostInspector;
-  const showComposerOverlay =
-    composerMode && previewCanHostInspector && !effectivePlacementMode && !isCodeView;
   // Bridge-engine renderar INTE den täckande overlayn — preview-iframen måste
   // få mus-eventen själv (det injicerade scriptet ritar highlight + postar pick).
   const showInspectOverlay =
@@ -1111,8 +1081,8 @@ export function PreviewPanel({
       previewBuildError={previewBuildError}
       previewProdBuild={previewProdBuild}
       versionIndicator={versionIndicator}
-      previewDevice={previewDevice}
-      onPreviewDeviceChange={setPreviewDevice}
+      previewDevice={studioDevice ?? previewDevice}
+      onPreviewDeviceChange={studioDevice ? undefined : setPreviewDevice}
       onRestartStalledPreview={
         startingTooLong && onForcePreviewResync ? handleRestartStalledPreview : undefined
       }
@@ -1149,10 +1119,7 @@ export function PreviewPanel({
       codeDrafts={codeDrafts}
       selectedRegistryLine={selectedRegistryLine}
       composerMode={composerMode}
-      addPanelEnabled={addPanelEnabled}
       placementMode={effectivePlacementMode}
-      composerHistoryBusy={composerHistoryBusy}
-      setIsComposerDragging={setIsComposerDragging}
       onShadcnItemInsert={onShadcnItemInsert}
       onPickPlacement={onShadcnItemInsert ? handlePickShadcnPlacement : undefined}
       isLoading={isLoading}
@@ -1164,23 +1131,23 @@ export function PreviewPanel({
       iframeRef={iframeRef}
       handleIframeLoad={handleFrameLoad}
       handleIframeError={handleIframeError}
+      isGenerating={isGenerating}
+      generationLabel={describeGenerationPill({
+        versionNumber: activeVersionNumber,
+        status: activeVersionStatus,
+        repairPassIndex: activeVersionRepairPassIndex,
+      })}
+      versionId={versionId}
+      // Samma bevis som versionsraden: "Visar version N" och inget annat.
+      versionOnScreen={versionIndicator?.tone === "live"}
       versionMismatchPayload={versionMismatchPayload}
       onForcePreviewResync={onForcePreviewResync}
       onPreviewSessionSuspect={onPreviewSessionSuspect}
-      showComposerOverlay={showComposerOverlay}
       iframeLoading={iframeLoading}
       externalLoading={externalLoading}
-      isComposerDragging={isComposerDragging}
       hoveredPlacement={hoveredPlacement}
-      handleComposerDragOver={handleComposerDragOver}
       setHoveredPlacement={setHoveredPlacement}
-      handleComposerDrop={handleComposerDrop}
       handlePlacementMouseMove={handlePlacementMouseMove}
-      lastComposerActionLabel={lastComposerActionLabel}
-      composerUndoStackLength={composerUndoStack.length}
-      composerRedoStackLength={composerRedoStack.length}
-      handleComposerUndo={handleComposerUndo}
-      handleComposerRedo={handleComposerRedo}
       shouldRenderInspectorDev={shouldRenderInspectorDev}
       showPlacementOverlay={showPlacementOverlay}
       showInspectOverlay={showInspectOverlay}

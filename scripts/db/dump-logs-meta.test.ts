@@ -222,6 +222,18 @@ describe("sanitizeLlmUsageMeta", () => {
     });
   });
 
+  it("behåller intent-klassificerarens två etiketter", () => {
+    // Utan dem går det inte att läsa ur exporten hur ofta modellen och
+    // ordlistan är oense om en uppföljning.
+    expect(
+      sanitizeLlmUsageMeta({
+        llmIntent: "clear-refine",
+        keywordIntent: "clear-redesign",
+        claimKey: "abc",
+      }),
+    ).toEqual({ llmIntent: "clear-refine", keywordIntent: "clear-redesign" });
+  });
+
   it("kapar långa säkra strängar och muterar inte indata", () => {
     const long = `m${"o".repeat(META_MAX_STRING + 20)}`;
     const capped = sanitizeLlmUsageMeta({ resolvedModelId: long }) as {
