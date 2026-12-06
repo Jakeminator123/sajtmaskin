@@ -161,7 +161,7 @@ export interface GenerationStreamParams {
   commitCredits: (target?: { chatId: string; versionId: string; campaignGenerationEligible?: boolean }) => Promise<void>;
   /** Durable receipt update, owned by execution rather than by delivery of SSE frames. */
   onConfirmedNoArtifact?: () => Promise<void>;
-  onCompleted?: () => Promise<void>;
+  onCompleted?: (versionId?: string) => Promise<void>;
   previousFiles?: CodeFile[];
   previousVersionId?: string | null;
   previousFilesRevision?: string | null;
@@ -280,8 +280,8 @@ export function createOwnEngineGenerationStream(
         await params.onConfirmedNoArtifact?.();
         return true;
       };
-      const confirmCompletion = async () => {
-        try { await params.onCompleted?.(); }
+      const confirmCompletion = async (versionId?: string) => {
+        try { await params.onCompleted?.(versionId); }
         catch { warnLog("engine", "Could not confirm build receipt completion", { chatId }); }
       };
       let fallbackVerificationSummary =
@@ -803,7 +803,7 @@ export function createOwnEngineGenerationStream(
             onDoneEmitted: async () => {
               doneEmitted = true;
               didSendDone = true;
-              await confirmCompletion();
+              await confirmCompletion(finalized.version.id);
             },
             recoveredAfterStreamAbort: options?.recoveredAfterStreamAbort === true,
             repairPassIndex: targetVersionId ? 1 : 0,

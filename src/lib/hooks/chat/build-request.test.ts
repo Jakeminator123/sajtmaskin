@@ -60,6 +60,15 @@ describe("build order identity across interrupted streams", () => {
 });
 
 describe("read-only receipt following", () => {
+  it.each([undefined, "this-order-version"])("returns only the receipt's version identity, independent of later chat snapshots (%s)", async versionId => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ state: "completed", ...(versionId && { versionId }) }))
+      .mockResolvedValueOnce(Response.json({ id: "chat", messages: [{ id: "other-run", role: "assistant", content: "Another run completed", versionId: "newer-unrelated-version" }] }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      expect(await followReplayedBuildRequest("chat", crypto.randomUUID(), new AbortController().signal, vi.fn(), vi.fn()))
+        .toEqual(versionId ? { versionId } : {});
+    } finally { vi.unstubAllGlobals(); }
+  });
   it("bounds polling with the shared backoff and retains the order at its deadline", async () => {
     vi.useFakeTimers();
     const scope = crypto.randomUUID();

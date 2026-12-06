@@ -186,7 +186,7 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
       return chatRoute.GET(new Request(`http://fixture.local${path}`), { params: Promise.resolve({ chatId }) });
     });
     const controller = new AbortController();
-    let following: Promise<void> | undefined;
+    let following: ReturnType<typeof followReplayedBuildRequest> | undefined;
     try {
       expect((await service.acceptBuildRequest(request, chatId))?.status).toBe(200);
       let observedPending!: () => void;
@@ -215,5 +215,26 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
       signedIn.mockRestore();
     }
   }, 30_000);
+
+  it("binds concurrent init and follow-up receipts to their saved versions, never a later chat version", async () => {
+    const initKey = randomUUID(), followKey = randomUUID(), legacyKey = randomUUID();
+    const init = order(initKey);
+    const follow = order(followKey, `/api/engine/chats/${chatId}/stream`);
+    const legacy = order(legacyKey);
+    const initVersion = randomUUID(), followVersion = randomUUID(), otherRunVersion = randomUUID();
+    await service.acceptBuildRequest(init);
+    await service.bindBuildRequestChat(init, chatId);
+    await service.acceptBuildRequest(follow, chatId);
+    await service.acceptBuildRequest(legacy, chatId);
+    await pool.query("insert into engine_versions (id, chat_id, version_number, files_json) values ($1,$4,2,'[]'),($2,$4,3,'[]'),($3,$4,4,'[]')",
+      [initVersion, followVersion, otherRunVersion, chatId]);
+    await Promise.all([service.completeBuildRequest(init, initVersion), service.completeBuildRequest(follow, followVersion), service.completeBuildRequest(legacy)]);
+    expect(await service.readBuildRequestOutcome(userId, projectId, initKey, chatId)).toEqual({ state: "completed", versionId: initVersion });
+    expect(await service.readBuildRequestOutcome(userId, projectId, followKey, chatId)).toEqual({ state: "completed", versionId: followVersion });
+    expect(await service.readBuildRequestOutcome(userId, projectId, legacyKey, chatId)).toEqual({ state: "completed" });
+    expect(await service.readBuildRequestOutcome("other-user", projectId, initKey, chatId)).toEqual({ state: "unknown" });
+    expect(await service.readBuildRequestOutcome(userId, otherProjectId, initKey, chatId)).toEqual({ state: "unknown" });
+    expect(await service.readBuildRequestOutcome(userId, projectId, initKey, "other-chat")).toEqual({ state: "unknown" });
+  });
 
 });

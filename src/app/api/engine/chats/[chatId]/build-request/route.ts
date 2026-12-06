@@ -1,7 +1,7 @@
 import { getCurrentUser } from "@/lib/auth/auth";
 import { getChatProjectId } from "@/lib/db/chat-repository/chats";
 import { getProjectByIdForOwner } from "@/lib/db/services/projects";
-import { readBuildRequestState, validBuildRequestId } from "@/lib/db/services/build-request";
+import { readBuildRequestOutcome, validBuildRequestId } from "@/lib/db/services/build-request";
 
 export const runtime = "nodejs";
 
@@ -14,6 +14,6 @@ export async function GET(req: Request, ctx: { params: Promise<{ chatId: string 
   const { chatId } = await ctx.params;
   const projectId = await getChatProjectId(chatId);
   if (!projectId || !await getProjectByIdForOwner(projectId, { userId: user.id })) return Response.json({ error: "Chat not found" }, { status: 404 });
-  const state = await readBuildRequestState(user.id, projectId, key, chatId);
-  return Response.json({ state }, { headers: { "Cache-Control": "no-store" } });
+  const outcome = await readBuildRequestOutcome(user.id, projectId, key, chatId);
+  return Response.json(outcome, { headers: { "Cache-Control": "no-store" } });
 }

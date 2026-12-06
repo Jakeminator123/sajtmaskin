@@ -65,7 +65,7 @@ export async function runCodegenTurn(params: {
   req: Request;
   onGenerationStarted?: () => void;
   onConfirmedNoArtifact?: () => Promise<void>;
-  onCompleted?: () => Promise<void>;
+  onCompleted?: (versionId?: string) => Promise<void>;
   chatId: string;
   promptStartedAt: number;
   attachSessionCookie: (response: Response) => Response;

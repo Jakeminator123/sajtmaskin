@@ -724,13 +724,20 @@ export function useSendMessage(
           const reused = await response.json();
           if (reused.reusedBuildRequest === true && reused.id === chatId) {
             options.onTurnAccepted?.();
-            await followReplayedBuildRequest(chatId, order.id, streamController.signal, setMessages, touchStreamSafetyTimer);
+            const replayed = await followReplayedBuildRequest(chatId, order.id, streamController.signal, setMessages, touchStreamSafetyTimer);
             streamController.signal.throwIfAborted();
             finishBuildRequest(order.scope, order.id);
             mutateVersions();
-            onGenerationComplete?.({ chatId });
+            onGenerationComplete?.({ chatId, ...replayed });
             clearPendingBuilderDraft();
-            return { status: "started", via: "stream" };
+            if (isFirstBuildAfterGate && replayed.versionId) resetInitBuildChoices();
+            const versionId = replayed.versionId !== trimmedVersionId ? replayed.versionId : undefined;
+            if (versionId) dispatchBuilderVersionSaved({
+              chatId, versionId, baseVersionId: trimmedVersionId || undefined,
+              actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
+              turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
+            });
+            return { status: "started", via: "stream", ...(versionId && { versionId }) };
           }
           throw new Error("Ogiltigt svar från byggströmmen");
         }

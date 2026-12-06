@@ -1190,7 +1190,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           const engineStream = createOwnEnginePipelineAndGenerationStream({
             onGenerationStarted: () => { generationStarted = true; },
             onConfirmedNoArtifact: () => failBuildRequest(acceptedBuildRequest),
-            onCompleted: () => completeBuildRequest(acceptedBuildRequest),
+            onCompleted: (versionId) => completeBuildRequest(acceptedBuildRequest, versionId),
             requestDeadlineEpochMs: requestStartedAt + Math.min(
               getAiModelsManifest().routeTimeouts.engineRouteMaxDurationSeconds.default,
               ENGINE_ROUTE_MAX_DURATION_SECONDS,

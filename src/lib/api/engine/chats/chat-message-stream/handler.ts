@@ -1033,7 +1033,7 @@ export async function handleMessageStreamRequest(
         return await runCodegenTurn({
           onGenerationStarted: () => { generationStarted = true; },
           onConfirmedNoArtifact: () => failBuildRequest(acceptedBuildRequest),
-          onCompleted: () => completeBuildRequest(acceptedBuildRequest),
+          onCompleted: (versionId) => completeBuildRequest(acceptedBuildRequest, versionId),
           acceptedRegistryBlock,
           confirmedHeroOrder,
           req,

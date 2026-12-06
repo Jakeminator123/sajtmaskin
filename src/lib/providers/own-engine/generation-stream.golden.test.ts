@@ -779,8 +779,14 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       await stream.cancel();
     });
     expect(onCompleted).toHaveBeenCalledOnce();
-    if (ending === "question") expect(addMessageMock.mock.invocationCallOrder[0]).toBeLessThan(onCompleted.mock.invocationCallOrder[0]);
-    else expect(finalizeAndSaveVersionMock.mock.invocationCallOrder[0]).toBeLessThan(onCompleted.mock.invocationCallOrder[0]);
+    if (ending === "question") {
+      expect(onCompleted).toHaveBeenCalledWith(undefined);
+      expect(addMessageMock.mock.invocationCallOrder[0]).toBeLessThan(onCompleted.mock.invocationCallOrder[0]);
+    } else {
+      const saved = await finalizeAndSaveVersionMock.mock.results[0].value;
+      expect(onCompleted).toHaveBeenCalledWith(saved.version.id);
+      expect(finalizeAndSaveVersionMock.mock.invocationCallOrder[0]).toBeLessThan(onCompleted.mock.invocationCallOrder[0]);
+    }
   });
 
   it.each(["question", "version"])("keeps a successful %s successful when receipt observation cannot be saved", async ending => {

@@ -8,7 +8,7 @@ vi.mock("@/lib/auth/auth", () => ({ getCurrentUser: currentUser }));
 vi.mock("@/lib/db/chat-repository/chats", () => ({ getChatProjectId: ownedChat }));
 vi.mock("@/lib/db/services/projects", () => ({ getProjectByIdForOwner: ownedProject }));
 vi.mock("@/lib/db/services/build-request", async importOriginal => ({
-  ...await importOriginal<typeof import("@/lib/db/services/build-request")>(), readBuildRequestState: readState,
+  ...await importOriginal<typeof import("@/lib/db/services/build-request")>(), readBuildRequestOutcome: readState,
 }));
 import { GET } from "./route";
 
@@ -21,7 +21,7 @@ describe("read-only build request observation", () => {
     currentUser.mockResolvedValue({ id: "signed-in-owner" });
     ownedChat.mockResolvedValue("owned-project");
     ownedProject.mockResolvedValue({ id: "owned-project" });
-    readState.mockResolvedValue("pending");
+    readState.mockResolvedValue({ state: "pending" });
   });
   it("uses the authenticated user and verified chat/project, without generation or admission", async () => {
     const response = await GET(request(), ctx);
@@ -38,6 +38,10 @@ describe("read-only build request observation", () => {
     ownedProject.mockResolvedValueOnce(null);
     expect((await GET(request(), ctx)).status).toBe(404);
     expect(readState).not.toHaveBeenCalled();
+  });
+  it("returns only the outcome of the owned order, including its exact saved version", async () => {
+    readState.mockResolvedValueOnce({ state: "completed", versionId: "order-version" });
+    expect(await (await GET(request(), ctx)).json()).toEqual({ state: "completed", versionId: "order-version" });
   });
   it("rejects malformed keys before reading private state", async () => {
     expect((await GET(request("bad"), ctx)).status).toBe(400);

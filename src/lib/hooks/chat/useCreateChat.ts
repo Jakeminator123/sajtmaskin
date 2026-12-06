@@ -725,9 +725,11 @@ export function useCreateChat(
           const data = await response.json();
           streamController.signal.throwIfAborted();
           if ((data.reusedGuidedChat === true || data.reusedBuildRequest === true) && typeof data.id === "string" && data.id) {
+            let replayedVersionId: string | undefined;
             if (data.reusedBuildRequest === true) {
               bindPendingBuildChat(orderScope, order.id, data.id);
-              await followReplayedBuildRequest(data.id, order.id, streamController.signal, setMessages, touchStreamSafetyTimer);
+              const replayed = await followReplayedBuildRequest(data.id, order.id, streamController.signal, setMessages, touchStreamSafetyTimer);
+              replayedVersionId = replayed.versionId;
               streamController.signal.throwIfAborted();
             } else setMessages([]);
             setChatId(data.id);
@@ -736,7 +738,16 @@ export function useCreateChat(
             clearPendingBuilderDraft();
             finishBuildRequest(orderScope, order.id);
             mutateVersions();
-            if (data.reusedBuildRequest === true) onGenerationComplete?.({ chatId: data.id });
+            if (data.reusedBuildRequest === true) onGenerationComplete?.({ chatId: data.id, ...(replayedVersionId && { versionId: replayedVersionId }) });
+            if (replayedVersionId) {
+              resetInitBuildChoices();
+              onVersionSaved?.(replayedVersionId);
+              dispatchBuilderVersionSaved({
+                chatId: data.id, versionId: replayedVersionId,
+                actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
+                turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
+              });
+            }
             return true;
           }
           const nonStreamResult = await handleNonStreamingCreate(data);

@@ -523,6 +523,17 @@ describe("useCreateChat auth gate", () => {
 
 
 describe("following a still-running accepted initial build", () => {
+  it.each([undefined, "saved-by-this-order"])("forwards only its replay receipt version through the normal completion callbacks (%s)", async versionId => {
+    const completed = vi.fn(), saved = vi.fn();
+    const { result } = createHarness({ appProjectId: crypto.randomUUID(), onGenerationComplete: completed });
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_replayed", reusedBuildRequest: true }))
+      .mockResolvedValueOnce(jsonResponse(200, { state: "completed", ...(versionId && { versionId }) }))
+      .mockResolvedValueOnce(jsonResponse(200, { id: "chat_replayed", messages: [{ id: "other-run", role: "assistant", content: "Other run", versionId: "other-run-latest" }] }));
+    await act(async () => { await result.current.createNewChat("Bygg en kaffesajt", {}, undefined, saved); });
+    expect(completed).toHaveBeenCalledExactlyOnceWith({ chatId: "chat_replayed", ...(versionId && { versionId }) });
+    if (versionId) expect(saved).toHaveBeenCalledExactlyOnceWith(versionId);
+    else expect(saved).not.toHaveBeenCalled();
+  });
   it.each(["question", "version"])("reads the later %s before clearing the initial order", async (ending) => {
     vi.useFakeTimers();
     const project = crypto.randomUUID();

@@ -43,7 +43,7 @@ export type OwnEnginePipelineAndGenerationInput = {
   commitCredits: () => Promise<void>;
   onGenerationStarted?: () => void;
   onConfirmedNoArtifact?: () => Promise<void>;
-  onCompleted?: () => Promise<void>;
+  onCompleted?: (versionId?: string) => Promise<void>;
   previousFiles?: CodeFile[];
   previousVersionId?: string | null;
   previousFilesRevision?: string | null;

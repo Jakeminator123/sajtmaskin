@@ -6,6 +6,7 @@ import { engineChats, promptHandoffs } from "@/lib/db/schema";
 export const BUILD_REQUEST_PREFIX = "build_request:";
 const SOURCE = "engine-build-request";
 export type BuildRequest = { id: string; userId: string; projectId: string; digest: string };
+export type BuildRequestOutcome = { state: "pending" | "completed" | "failed" | "unknown"; versionId?: string };
 export const validBuildRequestId = (id: string | null) => id === null || /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
 
 function canonical(value: unknown): unknown {
@@ -33,25 +34,31 @@ function condition(order: BuildRequest) {
 }
 
 /** Read-only observation: a chat binding is acceptance, never proof of completion. */
-export async function readBuildRequestState(userId: string, projectId: string, key: string, chatId: string): Promise<"pending" | "completed" | "failed" | "unknown"> {
-  if (!validBuildRequestId(key)) return "unknown";
+export async function readBuildRequestState(userId: string, projectId: string, key: string, chatId: string): Promise<BuildRequestOutcome["state"]> {
+  return (await readBuildRequestOutcome(userId, projectId, key, chatId)).state;
+}
+
+/** An artifact belongs to this completed order, never to the chat's current latest version. */
+export async function readBuildRequestOutcome(userId: string, projectId: string, key: string, chatId: string): Promise<BuildRequestOutcome> {
+  if (!validBuildRequestId(key)) return { state: "unknown" };
   const { db } = await import("@/lib/db/client");
   const id = BUILD_REQUEST_PREFIX + createHash("sha256").update(JSON.stringify([userId, projectId, key])).digest("hex");
   const [row] = await db.select({ payload: promptHandoffs.payload }).from(promptHandoffs)
     .where(condition({ id, userId, projectId, digest: "" })).limit(1);
-  if (row?.payload?.chatId !== chatId) return "unknown";
-  if (row.payload.failed === true) return "failed";
-  if (row.payload.pending === false) return "completed";
-  if (row.payload.pending === true && row.payload.settled !== true) return "pending";
+  if (row?.payload?.chatId !== chatId) return { state: "unknown" };
+  if (row.payload.failed === true) return { state: "failed" };
+  if (row.payload.pending === false) return { state: "completed",
+    ...(typeof row.payload.versionId === "string" && row.payload.versionId && { versionId: row.payload.versionId }) };
+  if (row.payload.pending === true && row.payload.settled !== true) return { state: "pending" };
   // Old receipts cannot tie a later message/version to this exact execution.
-  return "unknown";
+  return { state: "unknown" };
 }
 
 /** Called after a persisted terminal result, independently of response delivery. */
-export async function completeBuildRequest(order: BuildRequest | null) {
+export async function completeBuildRequest(order: BuildRequest | null, versionId?: string) {
   if (!order) return;
   const { db } = await import("@/lib/db/client");
-  await db.update(promptHandoffs).set({ payload: sql`${promptHandoffs.payload} || '{"pending": false}'::jsonb` }).where(condition(order));
+  await db.update(promptHandoffs).set({ payload: sql`${promptHandoffs.payload} || ${JSON.stringify({ pending: false, ...(versionId && { versionId }) })}::jsonb` }).where(condition(order));
 }
 
 /** Execution stopped without necessarily confirming persistence (e.g. a lost DB acknowledgement). */

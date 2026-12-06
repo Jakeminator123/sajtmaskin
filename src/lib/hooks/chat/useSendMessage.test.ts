@@ -1460,6 +1460,15 @@ describe("useSendMessage outcome contract", () => {
 
 
 describe("following a still-running accepted full build", () => {
+  it.each([undefined, "saved-by-this-order"])("selects the replayed order's version over an old selection and another run (%s)", async versionId => {
+    const completed = vi.fn();
+    const { result } = createHarness({ appProjectId: crypto.randomUUID(), activeVersionId: "selected-old", latestKnownVersionId: "other-run-latest", onGenerationComplete: completed });
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", reusedBuildRequest: true }))
+      .mockResolvedValueOnce(jsonResponse(200, { state: "completed", ...(versionId && { versionId }) }))
+      .mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", messages: [{ id: "other-run", role: "assistant", content: "Other run", versionId: "other-run-latest" }] }));
+    expect(await send(result, "Bygg sidan")).toEqual({ status: "started", via: "stream", ...(versionId && { versionId }) });
+    expect(completed).toHaveBeenCalledExactlyOnceWith({ chatId: "chat_1", ...(versionId && { versionId }) });
+  });
   it.each(["question", "version"])("keeps its receipt until the later %s is read without a reload", async (ending) => {
     vi.useFakeTimers();
     const project = crypto.randomUUID();

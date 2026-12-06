@@ -187,7 +187,7 @@ export async function readReplayedBuildChat(chatId: string, signal: AbortSignal)
 }
 
 /** Follow this receipt, never resubmit a generation while observing it. */
-export async function followReplayedBuildRequest(chatId: string, id: string, signal: AbortSignal, onSnapshot: (messages: ChatMessage[]) => void, onActivity: () => void): Promise<void> {
+export async function followReplayedBuildRequest(chatId: string, id: string, signal: AbortSignal, onSnapshot: (messages: ChatMessage[]) => void, onActivity: () => void): Promise<{ versionId?: string }> {
   const deadline = Date.now() + 20 * 60_000;
   let polls = 0;
   for (;;) {
@@ -196,7 +196,7 @@ export async function followReplayedBuildRequest(chatId: string, id: string, sig
       signal, cache: "no-store", headers: { "x-build-request-id": id },
     });
     if (!response.ok) throw new Error("Den sparade beställningen kunde inte följas. Försök återansluta igen.");
-    const { state } = await response.json();
+    const { state, versionId } = await response.json();
     signal.throwIfAborted();
     if (state === "failed") throw new ConfirmedBuildFailure("Det tidigare byggförsöket avslutades utan en ny artefakt. Försök igen.");
     // Read AFTER the terminal marker. A snapshot from before completion may
@@ -205,7 +205,7 @@ export async function followReplayedBuildRequest(chatId: string, id: string, sig
       const messages = await readReplayedBuildChat(chatId, signal);
       signal.throwIfAborted();
       onSnapshot(messages);
-      return;
+      return typeof versionId === "string" && versionId ? { versionId } : {};
     }
     if (state !== "pending") throw new Error("Byggförsökets utfall är fortfarande okänt. Samma order behålls för återanslutning.");
     if (Date.now() >= deadline) throw new Error("Beställningen följs fortfarande av servern. Försök återansluta igen.");
