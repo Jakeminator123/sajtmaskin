@@ -196,11 +196,12 @@ const BUILTIN_PACKAGES = new Set([
  * Keep majors aligned with `project-scaffold.ts` PACKAGE_JSON baseline —
  * `dep-completer.test.ts` enforces this automatically for all overlapping keys.
  *
- * NOTE: Sedan vi infört `dep-version-validator.ts` som kör mot live
- * npm-registret är denna tabell BARA en snabb fast-path för vanliga paket.
- * Om en post är stale (eller en major aldrig publicerats, t.ex. det historiska
- * `lucide-react: "^1"`-felet) så fångar validatorn det och bumpar till
- * `^latest`. Tabellen kan därmed vara mer "good enough" än "perfekt aktuell".
+ * Tabellen är också det granskade intervallet som `dep-version-validator.ts`
+ * väljer först när en deklarerad spec inte matchar någon publicerad version.
+ * Validatorn kontrollerar bara `package.json` som finns i autofix-passet; en
+ * pinne som pekar på ett paket eller en version som saknas på npm fångas av
+ * `npm run dossiers:check-dependencies:registry`, som kör alla poster här och
+ * i `RADIX_PRIMITIVE_RANGES` mot registret.
  */
 const CANONICAL_PROJECT_DEPENDENCY_PINS = {
   "radix-ui": "1.8.1",
@@ -260,7 +261,7 @@ export const KNOWN_PACKAGES: Record<string, string> = {
   "gsap": "^3",
   "lottie-react": "^2",
   // Animated-logo siblings (B5, 2026-12-03). Dossier-bound: installed only when
-  // the customer supplies a Lottie or Rive file. Ranges not yet checked against npm.
+  // the customer supplies a Lottie or Rive file. Registry-checked in promote PR #1942.
   "@lottiefiles/dotlottie-react": "^0.13.0",
   "@rive-app/react-canvas": "^4.18.0",
   // Package-only pins (no dossier): small helpers the model uses correctly.
@@ -286,7 +287,6 @@ export const KNOWN_PACKAGES: Record<string, string> = {
   "chart.js": "^4",
   "react-chartjs-2": "^5",
   "d3": "^7",
-  "visx": "^3",
   "mathjs": "^13",
   "katex": "^0.16",
   "stripe": "^20",
@@ -358,9 +358,8 @@ export const KNOWN_PACKAGES: Record<string, string> = {
   // deterministic version when it imports them.
   tokenlens: "^1",
   "@xyflow/react": "^12",
-  // Capability dossiers 2026-12-03 (before-after-slider, qr-code). Ranges come
-  // from memory: NOT verified against npm offline, check with
-  // `npm run dossiers:check-dependencies:registry` before release.
+  // Capability dossiers 2026-12-03 (before-after-slider, qr-code).
+  // Registry-checked in promote PR #1942.
   "react-compare-slider": "^3.1.0",
   "qrcode.react": "^4.2.0",
 };

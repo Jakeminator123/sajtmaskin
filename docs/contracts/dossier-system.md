@@ -245,7 +245,7 @@ kräver separat bevis.
 
 | Fidelity     | When                                                                                                                | Effect on prompt                                                                                                                                              |
 | ------------ | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `verbatim`   | Integration glue where paraphrasing breaks the integration: webhook signing, OAuth callbacks, SDK init, middleware. | The file is rendered into the system prompt under `## Dossier Files To Emit Verbatim`. The codegen LLM **must** emit it byte-exact in its CodeProject output. |
+| `verbatim`   | Integration glue where paraphrasing breaks the integration: webhook signing, OAuth callbacks, SDK init, middleware. | The file is rendered into the system prompt under `## Dossier Files To Emit Verbatim`. The codegen LLM **must** emit it byte-exact in its CodeProject output. On follow-ups, a server/shared file with a contract line renders as that line under `## Dossier Files Installed Automatically` instead, and the LLM must not emit it (see the prompt blocks below). |
 | `rewritable` | UI components, layout patterns, render glue the LLM should adapt to the project.                                    | The file is described via compact manifest-derived guidance in the prompt (see `promptInstructionMode` below) and the codegen LLM may paraphrase freely.      |
 
 The dossier-level `codeFidelity` is the default. Individual files can override via `files[].injectionMode`.
@@ -617,7 +617,7 @@ Output: `DossierSelectionResult` consumed by `src/lib/gen/system-prompt/` to ren
 
 - `## Available Dossiers` — compact list of selected dossiers.
 - `## Selected Dossier Instructions` — per-dossier runtime instructions, rendered per `promptInstructionMode`: `compact` (default; manifest-derived summary plus class, build step, `demoDescription`, env enforcement and compact env purpose), `selected-sections`, or `full` (the whole `instructions.md`). The full file is thus NOT injected by default. Instructions-only behavioral dossiers should use `selected-sections`; otherwise their actual rules never reach codegen.
-- `## Dossier Files To Emit Verbatim` — files whose effective injection mode is `verbatim`. Resolution: per-file `files[].injectionMode` overrides the dossier-level `codeFidelity`. So a `rewritable` dossier can still mark one file as `verbatim` (or vice-versa). On follow-ups, verbatim files already in the project render as pointers under `## Dossier Verbatim Files Already in Project`.
+- `## Dossier Files To Emit Verbatim` — files whose effective injection mode is `verbatim`. Resolution: per-file `files[].injectionMode` overrides the dossier-level `codeFidelity`. So a `rewritable` dossier can still mark one file as `verbatim` (or vice-versa). On follow-ups, verbatim files already in the project render as pointers under `## Dossier Verbatim Files Already in Project`, and server/shared verbatim files with a line in `src/lib/gen/dossiers/installed-file-contracts.ts` render as one contract line under `## Dossier Files Installed Automatically` instead of their body: `applyDossierVerbatimPolicy` installs them before the follow-up import check. First builds keep every body.
 
 ## Dossier, block eller bara paket
 

@@ -39,11 +39,11 @@ describe("LLM telemetri strict schemas", () => {
   describe("dossier-verbatim-restored.schema.json", () => {
     const validate = ajv.compile(loadSchema("dossier-verbatim-restored.schema.json"));
 
-    it("matchar canonical payload med båda reason-värden", () => {
+    it("matchar canonical payload med alla verbatim-reason-värden", () => {
       const payload = {
         type: "dossier_verbatim_restored",
         chatId: "test-chat",
-        count: 2,
+        count: 3,
         files: [
           {
             path: "components/clerk-provider-shell.tsx",
@@ -54,6 +54,11 @@ describe("LLM telemetri strict schemas", () => {
             path: "components/missing.tsx",
             dossierId: "stripe-checkout",
             reason: "verbatim_file_missing_in_llm_output",
+          },
+          {
+            path: "app/api/contact/route.ts",
+            dossierId: "resend-contact-form",
+            reason: "verbatim_installed_by_contract",
           },
         ],
       };

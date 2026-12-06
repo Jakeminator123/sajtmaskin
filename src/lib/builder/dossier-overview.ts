@@ -87,6 +87,13 @@ export interface DossierOverviewEntry {
    */
   missingLiveKeys: string[];
   lastVerified: string;
+  /**
+   * Catalog acceptance status from the manifest (`verificationStatus`;
+   * omitted there means accepted). `unverified` means the dossier's live
+   * acceptance pass is not done, so `lastVerified` is only a curation date.
+   * Display only: it never changes selection or `status` (H13).
+   */
+  verificationStatus?: "accepted" | "unverified";
 }
 
 export interface DossierOverviewResponse {
@@ -251,6 +258,25 @@ export function describeDossierStatus(
             : "Vald. I Design visas en attrapp. Kör \u201dBygg integrationer\u201d för den riktiga koden; nycklar läggs till separat.",
       };
   }
+}
+
+/**
+ * H13: extra badge for a dossier whose catalog acceptance is not done
+ * (`verificationStatus: "unverified"`); null when accepted. Shown next to the
+ * status badge. It never changes the status, the default pick or the selection.
+ */
+export function describeDossierVerification(
+  entry: Pick<DossierOverviewEntry, "verificationStatus" | "class">,
+): DossierStatusDescriptor | null {
+  if (entry.verificationStatus !== "unverified") return null;
+  return {
+    label: "Obekräftad koppling",
+    tone: "warning",
+    hint:
+      entry.class === "hard"
+        ? "Kopplingen till tjänsten är inte provad hela vägen ännu. Prova funktionen i förhandsvisningen innan du publicerar."
+        : "Byggblocket är inte slutprovat ännu. Prova funktionen i förhandsvisningen innan du publicerar.",
+  };
 }
 
 const OVERVIEW_STATUS_VALUES: ReadonlySet<string> = new Set<DossierStatus>([

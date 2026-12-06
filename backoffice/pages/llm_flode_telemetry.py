@@ -6,6 +6,7 @@ telemetri-events som introducerats i LLM-flöde-körplanen 2026-04-24:
 
   - ``llm_fixer_aborted``          (wave 1/5) — abort + duration + retry-signal
   - ``dossier_verbatim_restored``  (wave 6)   — säkerhetshygien: LLM korrumperade verbatim
+                                              (``verbatim_installed_by_contract`` = planerad installation, H13)
   - ``llm_fixer_partial_response`` (wave 1/5) — excludedFiles per session
   - ``llm_repair_gate.deduped``     (fas 5)    — RepairGate ledger-dedupe av upprepat repairförsök
   - ``site.done`` → ``warmTscSkipped``        (wave 7)   — latency-vinst-mätning
@@ -37,6 +38,11 @@ from backoffice.shared import BackofficeContext, load_latest_prompt_size_metrics
 
 _MAX_RUNS = 20
 _MAX_ROWS_PER_RUN = 500
+# Reasons där LLM bröt verbatim-kontraktet. `verbatim_installed_by_contract` och
+# `rewritable_file_missing_seeded` är planerade installationer, inga brott.
+_VERBATIM_BREACH_REASONS = frozenset(
+    {"verbatim_content_drift", "verbatim_file_missing_in_llm_output"}
+)
 
 
 # ---------------------------------------------------------------------------
@@ -224,8 +230,11 @@ def _render_site_aborted(run_dirs: list[Path]) -> None:
 def _render_dossier_verbatim_restored(run_dirs: list[Path]) -> None:
     st.subheader("Dossier verbatim-restore (`dossier_verbatim_restored`)")
     st.caption(
-        "Emitteras av `verbatim-policy.ts` när LLM modifierade innehållet i en verbatim-fil "
-        "och systemet tvingades återställa det. Signal: LLM ignorerade verbatim-kontraktet."
+        "Emitteras av `verbatim-policy.ts` när en dossierfil återställdes eller installerades. "
+        "Kontraktsbrott är bara `verbatim_content_drift` (LLM ändrade filen) och "
+        "`verbatim_file_missing_in_llm_output` (LLM glömde den). "
+        "`verbatim_installed_by_contract` är planerad installation: follow-up-prompten gav "
+        "filen som kontraktsrad och bad modellen att inte skriva ut den (H13)."
     )
     events = _collect_events_by_type(run_dirs, "dossier_verbatim_restored")
     if not events:
@@ -239,9 +248,16 @@ def _render_dossier_verbatim_restored(run_dirs: list[Path]) -> None:
         e.get("count", 0) if isinstance(e.get("count"), int) else 0
         for e in events
     )
-    col1, col2 = st.columns(2)
+    breach_files = sum(
+        1
+        for e in events
+        for f in (e.get("files") if isinstance(e.get("files"), list) else [])
+        if isinstance(f, dict) and f.get("reason") in _VERBATIM_BREACH_REASONS
+    )
+    col1, col2, col3 = st.columns(3)
     col1.metric("Körningar med restore", len(events))
     col2.metric("Totalt återställda filer", total_files)
+    col3.metric("Varav kontraktsbrott", breach_files)
 
     rows = []
     for e in events:

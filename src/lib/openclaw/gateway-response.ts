@@ -16,6 +16,9 @@ export const OPENCLAW_DISPATCH_HEADER = "X-OpenClaw-Dispatch";
 export const OPENCLAW_DISPATCH_NOT_STARTED = "not-started";
 export const OPENCLAW_DISPATCH_STARTED = "started";
 export const OPENCLAW_FAST_UNAVAILABLE = "fast_mode_unavailable";
+/** A refused turn whose `error` is a finished Swedish answer for the customer
+ * (Alina's daily caps, H04). The chat shows it as is, without an error code. */
+export const OPENCLAW_CHAT_LIMIT = "chat_limit";
 export type OpenClawDispatchOutcome = "not-started" | "started" | "uncertain";
 
 export interface GatewayErrorDescription {
@@ -77,6 +80,10 @@ const MAX_DETAIL_CHARS = 400;
 
 /** Terminal empty-state when a finished stream has nothing visible to show. */
 export const OPENCLAW_EMPTY_REPLY_COPY = "Alina skickade inget synligt svar.";
+
+/** Appended when the stream closed before `[DONE]` (H04): the reply is partial. */
+export const OPENCLAW_TRUNCATED_REPLY_COPY =
+  "Svaret avbröts innan Alina var klar. Försök gärna igen.";
 
 const FRIENDLY_MESSAGE: Record<GatewayErrorKind, string> = {
   rate_limit:
