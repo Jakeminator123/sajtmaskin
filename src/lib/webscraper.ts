@@ -139,7 +139,7 @@ type CheerioRoot = ReturnType<Awaited<ReturnType<typeof getCheerio>>["load"]>;
 function extractSiteImages(
   $: CheerioRoot,
   baseUrl: URL,
-  options?: { allowExtensionless: boolean },
+  options?: { allowExtensionless: boolean; faviconAsLogo?: boolean },
 ): ScrapedSiteImage[] {
   const seen = new Set<string>();
   const collected: ScrapedSiteImage[] = [];
@@ -180,6 +180,8 @@ function extractSiteImages(
   if (logoEl) {
     const node = $(logoEl);
     push(node.attr("src"), node.attr("alt"), "logo");
+  } else if (options?.faviconAsLogo === false) {
+    push($('link[rel="icon"][type^="image/"]').attr("href"), undefined, "content");
   } else {
     push($('link[rel="icon"][type^="image/"]').attr("href"), "logo", "logo");
   }
@@ -870,7 +872,11 @@ export async function readPublicSourcePage(url: string, signal?: AbortSignal): P
   const page = await fetchPage(url, 1_500_000, signal);
   const cheerio = await getCheerio();
   const $ = cheerio.load(page.html);
-  $("script, style, noscript, template, nav, footer, [hidden]").remove();
+  $("script, style, noscript, template, [hidden]").remove();
+  // The logo usually sits in the header's <nav>: collect pictures before the
+  // navigation and footer leave the text passages. A favicon is no logo.
+  const images = extractSiteImages($, new URL(page.finalUrl), { allowExtensionless: true, faviconAsLogo: false });
+  $("nav, footer").remove();
   const main = $("main, article, [role='main']").first();
   const body = main.length ? main : $("body");
   const passages = new Set<string>();
@@ -888,10 +894,10 @@ export async function readPublicSourcePage(url: string, signal?: AbortSignal): P
     url: page.finalUrl,
     title: $("title").text().trim().slice(0, 150),
     passages: [...passages],
-    images: extractSiteImages($, new URL(page.finalUrl), { allowExtensionless: true })
+    images: images
       .filter((image) => image.url.length <= 2_048)
       .slice(0, 20)
-      .map(({ url, alt }) => ({ url, alt: alt?.slice(0, 160) })),
+      .map(({ url, alt, kind }) => ({ url, alt: alt?.slice(0, 160), ...(kind === "logo" && { kind }) })),
   };
 }
 
