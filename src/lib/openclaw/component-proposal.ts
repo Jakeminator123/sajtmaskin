@@ -134,25 +134,45 @@ export function sameComponentPlacement(a: ComponentPlacement | undefined, b: Com
 }
 
 /**
+ * En verifierad installation byter ut sidans motsvarande sektion på plats.
+ * Den kan därför bara bära en placering som betyder just det: ingen angiven
+ * plats, eller "i stället för".
+ */
+export function verifiedInstallCanHonorPlacement(placement: ComponentPlacement | undefined): boolean {
+  return !placement || placement.mode === "replace";
+}
+
+/**
  * Hur ett alternativ läggs in med kundens justeringar. En verifierad
- * installation lägger in exakta, signerade filer på den plats förslaget
- * angav och fyller dem med kundens egna ord; den kan varken anpassas eller
- * flyttas. Har kunden skrivit om anpassningen eller valt en annan plats
- * används blocket därför som förlaga, och byggs om efter kundens ord.
+ * installation lägger in exakta, signerade filer i stället för sidans
+ * motsvarande sektion och fyller dem med kundens egna ord; den kan varken
+ * anpassas eller läggas på en annan plats. Blocket används därför som
+ * förlaga, och byggs om efter kundens ord, när:
  *
- * Agentens orörda utkast räknas inte som en ändring: kunden har då inte bett
- * om något utöver sin fråga, som den exakta installationen redan bär.
+ * - kunden har skrivit om anpassningen,
+ * - platsen som står i ytan är "överst", "längst ner" eller "efter", också
+ *   när den är agentens orörda förslag (den exakta installationen skulle
+ *   annars tyst ersätta en sektion i stället), eller
+ * - kunden själv har pekat ut en annan sektion att ersätta än den förslaget
+ *   gällde.
+ *
+ * Agentens orörda utkast till anpassning räknas inte som en ändring: kunden
+ * har då inte bett om något utöver sin fråga, som den exakta installationen
+ * redan bär. Sidan följer med i båda vägarna och påverkar inte valet; en
+ * ersättning utan sektionsnamn betyder sidans motsvarande sektion.
  */
 export function effectiveInstallMode(
   item: Pick<ComponentProposalItem, "installMode">,
   proposal: Pick<ComponentProposal, "placement" | "customization">,
   adjustments: ComponentProposalAdjustments | undefined,
 ): ComponentProposalItem["installMode"] {
-  if (item.installMode !== "verified" || !adjustments) return item.installMode;
+  if (item.installMode !== "verified") return item.installMode;
+  const placement = adjustments ? adjustments.placement : proposal.placement;
+  if (!verifiedInstallCanHonorPlacement(placement)) return "reference";
+  if (!adjustments) return "verified";
   const rewritten = (adjustments.customization ?? "") !== (proposal.customization ?? "");
-  return rewritten || !sameComponentPlacement(adjustments.placement, proposal.placement)
-    ? "reference"
-    : "verified";
+  const otherSection = Boolean(placement?.anchor) && !sameComponentPlacement(placement, proposal.placement);
+  return rewritten || otherSection ? "reference" : "verified";
 }
 
 export const componentProposalIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,120}$/);

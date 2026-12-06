@@ -299,8 +299,28 @@ describe("effectiveInstallMode", () => {
   it("rebuilds an own block as a reference once it is customized or moved", () => {
     expect(effectiveInstallMode(verified, placed, { placement: placed.placement, customization: "Tre nivåer" })).toBe("reference");
     expect(effectiveInstallMode(verified, placed, { placement: { mode: "bottom" } })).toBe("reference");
-    expect(effectiveInstallMode(verified, placed, { placement: undefined })).toBe("reference");
+    expect(effectiveInstallMode(verified, placed, { placement: { mode: "replace", anchor: "Omdömen" } })).toBe("reference");
+    expect(effectiveInstallMode(verified, {}, { placement: { mode: "replace", anchor: "Omdömen" } })).toBe("reference");
     expect(effectiveInstallMode({ installMode: "reference" }, placed, { placement: placed.placement })).toBe("reference");
+  });
+
+  it("never installs exactly at a place the exact installation cannot honor, even untouched", () => {
+    // Den exakta installationen byter ut sidans motsvarande sektion. En orörd
+    // föreslagen plats "efter Hero" skulle annars tyst bli en ersättning.
+    for (const placement of [{ mode: "after", anchor: "Hero" }, { mode: "top" }, { mode: "bottom" }] as const) {
+      expect(effectiveInstallMode(verified, { placement }, undefined)).toBe("reference");
+      expect(effectiveInstallMode(verified, { placement }, { placement })).toBe("reference");
+    }
+    expect(effectiveInstallMode(verified, { placement: { mode: "replace" } }, { placement: { mode: "replace" } })).toBe("verified");
+    expect(effectiveInstallMode(verified, {}, undefined)).toBe("verified");
+  });
+
+  it("reads a replacement without a section name as the page's own section of that kind", () => {
+    // Byter kunden sida släpps den förra sidans sektionsnamn men läget står
+    // kvar: det är fortfarande just det den exakta installationen gör.
+    expect(effectiveInstallMode(verified, placed, { placement: { mode: "replace" } })).toBe("verified");
+    expect(effectiveInstallMode(verified, placed, { placement: undefined })).toBe("verified");
+    expect(effectiveInstallMode(verified, {}, { placement: { mode: "replace" } })).toBe("verified");
   });
 });
 

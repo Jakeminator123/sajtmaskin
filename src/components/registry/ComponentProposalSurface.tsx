@@ -73,6 +73,10 @@ function placementKey(placement: ComponentPlacement | undefined): string {
   return placement.anchor ? `${placement.mode}:${placement.anchor}` : placement.mode;
 }
 
+function withoutAnchor(placement: ComponentPlacement | undefined): ComponentPlacement | undefined {
+  return placement?.anchor ? { mode: placement.mode } : placement;
+}
+
 function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
@@ -80,11 +84,13 @@ function capitalized(text: string): string {
 /**
  * Platserna kunden kan välja i listan: alltid automatiskt, överst och längst
  * ner, plus de sektioner ytan känner till (agentens förslag och det kunden
- * pekat ut i förhandsvisningen).
+ * pekat ut i förhandsvisningen). När förslaget gäller en bestämd sorts sektion
+ * går den också alltid att ersätta, även utan utpekat sektionsnamn.
  */
 export function componentPlacementOptions(
   proposed: ComponentPlacement | undefined,
   selected: ComponentPlacement | undefined,
+  sectionKnown = false,
 ): Array<{ key: string; label: string; placement: ComponentPlacement | undefined }> {
   const anchors = [...new Set([proposed?.anchor, selected?.anchor].filter((anchor): anchor is string => Boolean(anchor)))];
   const placements: Array<ComponentPlacement | undefined> = [
@@ -92,6 +98,7 @@ export function componentPlacementOptions(
     { mode: "top" },
     ...anchors.flatMap((anchor): ComponentPlacement[] => [{ mode: "after", anchor }, { mode: "replace", anchor }]),
     { mode: "bottom" },
+    ...(sectionKnown ? [{ mode: "replace" } satisfies ComponentPlacement] : []),
     ...[proposed, selected].filter((placement) => placement && !placement.anchor &&
       (placement.mode === "after" || placement.mode === "replace")),
   ];
@@ -116,7 +123,7 @@ export interface ComponentProposalSurfaceProps {
   /** Id för alternativet som håller på att skickas. */
   pendingItemId?: string | null;
   error?: string | null;
-  /** Kundens val, med platsen och anpassningen som stod i ytan vid klicket. */
+  /** Kundens val, med platsen och anpassningen som stod i ytan vid klicket. Sidan är `route`. */
   onAccept: (item: ComponentProposalItem, adjustments: ComponentProposalAdjustments) => void;
   onDecline: () => void;
   /** Be om andra förslag med kundens beskrivning. Utelämnad = ingen sådan rad. */
@@ -138,13 +145,26 @@ function ProposalSurface({
   const [placement, setPlacement] = useState<ComponentPlacement | undefined>(proposal.placement);
   const [picking, setPicking] = useState(false);
   const [refine, setRefine] = useState("");
+  // Sidan förslagets placering gäller: den som stod när ytan öppnades.
+  const [proposedRoute] = useState(route);
 
   const many = proposal.items.length > 1;
   const adjustments: ComponentProposalAdjustments = {
     placement,
     customization: normalizeComponentCustomization(customization),
   };
-  const options = componentPlacementOptions(proposal.placement, placement);
+  // Ett sektionsnamn hör till sidan det kom ifrån. På en annan sida erbjuds
+  // bara lägena, inte den första sidans sektioner.
+  const proposedHere = route === proposedRoute ? proposal.placement : withoutAnchor(proposal.placement);
+  const options = componentPlacementOptions(proposedHere, placement, proposal.section !== "Annat");
+
+  const changeRoute = (next: string) => {
+    if (next === route) return;
+    // Läget ("i stället för", "efter") följer med till den nya sidan, men
+    // sektionsnamnet gör det inte: det pekades ut på en annan sida.
+    setPlacement(withoutAnchor(placement));
+    onRouteChange(next);
+  };
   const hasVerified = proposal.items.some((item) => item.installMode === "verified");
   const adjusted = proposal.items.some((item) =>
     item.installMode === "verified" && effectiveInstallMode(item, proposal, adjustments) === "reference");
@@ -210,7 +230,7 @@ function ProposalSurface({
                     disabled={busy}
                     onChange={(event) => {
                       const next = routes.find((option) => option === event.target.value);
-                      if (next) onRouteChange(next);
+                      if (next) changeRoute(next);
                     }}
                   >
                     {routes.map((option) => <option key={option} value={option}>{option}</option>)}
@@ -249,7 +269,8 @@ function ProposalSurface({
 
         {hasVerified && adjusted ? (
           <p role="status" className="text-muted-foreground shrink-0 text-xs">
-            Med en ändrad anpassning eller plats byggs också Sajtmaskins egna block om som förlaga.
+            Med den här anpassningen eller platsen byggs också Sajtmaskins egna block om som förlaga.
+            En exakt installation kan bara byta ut sidans befintliga sektion.
           </p>
         ) : null}
 

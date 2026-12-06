@@ -57,6 +57,11 @@ export type ShadcnItemPromptSource = {
   registryItem?: ShadcnRegistryItem | null;
   placement?: PlacementOption;
   detectedSections?: DetectedSection[];
+  /**
+   * Färdig placeringsinstruktion när ordern redan bär kundens sida och läge
+   * (valt referensblock). Ersätter den generiska startsides-instruktionen.
+   */
+  placementInstruction?: string;
 };
 
 export type PromptSource =
@@ -166,8 +171,10 @@ function buildShadcnItemMetadataPrompt(source: ShadcnItemPromptSource, docs?: st
       `Description: ${sanitizeInlineMetadata(source.description, METADATA_DESCRIPTION_MAX_CHARS)}`,
     );
   }
-  lines.push("Do not replace existing pages or layout. Keep ALL existing content intact.");
-  lines.push(getPlacementInstruction(source.placement ?? "bottom", source.detectedSections));
+  if (!(source.placementInstruction && source.placement === "replace-section")) {
+    lines.push("Do not replace existing pages or layout. Keep ALL existing content intact.");
+  }
+  lines.push(source.placementInstruction ?? getPlacementInstruction(source.placement ?? "bottom", source.detectedSections));
   lines.push(
     "The registry source code is NOT included in this message. Implement the section faithfully from the metadata above using the project's existing shadcn/ui primitives and Tailwind CSS.",
   );
@@ -285,6 +292,7 @@ export function buildPromptSourceMessage(
           description: source.description,
           placement: source.placement,
           detectedSections: source.detectedSections,
+          placementInstruction: source.placementInstruction,
         });
       } else {
         // Metadata-vägen (community-item, misslyckad fetch eller docs-only-

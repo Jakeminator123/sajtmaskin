@@ -131,6 +131,80 @@ describe("acceptComponentProposalItem", () => {
     expect(options.buildOrder).not.toHaveProperty("registryChoice");
     expect(options.buildOrder).not.toHaveProperty("registryAdviceReceipt");
   });
+
+  function bridge() {
+    const sendMessage = vi.fn(async () => ({ status: "started", via: "stream" }) as const);
+    registerBuilderBridge({
+      getChatId: () => "chat_1", getActiveVersionId: () => "v1", canSend: () => true,
+      sendMessage, cancelGeneration: vi.fn(),
+    });
+    return sendMessage;
+  }
+  const reference = { id: "@shadcnblocks/pricing4", title: "Tre priskort", installMode: "reference", preview: { kind: "none" } } as const;
+
+  it("carries the chosen page and an in-place replacement into the order text and the order", async () => {
+    const sendMessage = bridge();
+    const result = await acceptComponentProposalItem({
+      proposal: { ...proposal, route: "/", items: [reference] }, item: reference, route: "/priser", base,
+      adjustments: { placement: { mode: "replace" } },
+      target: { chatId: "chat_1", versionId: "v1" }, order: null, customerRequest: "Visa prisalternativ",
+    });
+    expect(result).toEqual({ ok: true });
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.stringContaining('Lägg in blocket "Tre priskort" som priser på /priser, i stället för den befintliga sektionen.'),
+      expect.objectContaining({ buildOrder: expect.objectContaining({
+        registryReference: { itemId: reference.id, title: "Tre priskort", section: "Priser", route: "/priser", placement: { mode: "replace" } },
+      }) }),
+    );
+  });
+
+  it("carries the untouched proposed placement into the order", async () => {
+    const sendMessage = bridge();
+    const placed: ComponentProposal = { ...proposal, placement: { mode: "after", anchor: "Tjänster" }, items: [reference] };
+    await acceptComponentProposalItem({
+      proposal: placed, item: reference, route: "/priser", base,
+      adjustments: { placement: placed.placement },
+      target: { chatId: "chat_1", versionId: "v1" }, order: null, customerRequest: "Visa prisalternativ",
+    });
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.stringContaining("på /priser, direkt efter sektionen ”Tjänster”."),
+      expect.objectContaining({ buildOrder: expect.objectContaining({
+        registryReference: expect.objectContaining({ route: "/priser", placement: { mode: "after", anchor: "Tjänster" } }),
+      }) }),
+    );
+  });
+
+  it("never sends an own block as an exact install when the untouched placement is not a replacement", async () => {
+    const sendMessage = bridge();
+    const placed: ComponentProposal = { ...proposal, placement: { mode: "after", anchor: "Hero" } };
+    const result = await acceptComponentProposalItem({
+      proposal: placed, item: placed.items[0], route: "/priser", base,
+      adjustments: { placement: placed.placement },
+      target: { chatId: "chat_1", versionId: "v1" }, order: null, customerRequest: "Visa prisalternativ",
+    });
+    expect(result).toEqual({ ok: true });
+    const [, options] = sendMessage.mock.calls[0] as unknown as [string, { buildOrder: Record<string, unknown> }];
+    expect(options.buildOrder).not.toHaveProperty("registryChoice");
+    expect(options.buildOrder.registryReference).toMatchObject({ route: "/priser", placement: { mode: "after", anchor: "Hero" } });
+  });
+
+  it("keeps the exact install for an untouched replacement and binds it to the chosen page", async () => {
+    const sendMessage = bridge();
+    const placed: ComponentProposal = { ...proposal, route: "/", placement: { mode: "replace", anchor: "Våra paket" } };
+    const result = await acceptComponentProposalItem({
+      proposal: placed, item: placed.items[0], route: "/priser", base,
+      // Förslagsytan släpper den förra sidans sektionsnamn när kunden byter sida.
+      adjustments: { placement: { mode: "replace" } },
+      target: { chatId: "chat_1", versionId: "v1" }, order: null, customerRequest: "Visa prisalternativ",
+    });
+    expect(result).toEqual({ ok: true });
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.stringContaining("i sektionen Priser på /priser."),
+      expect.objectContaining({ buildOrder: expect.objectContaining({
+        registryChoice: expect.objectContaining({ itemId: "@sajtmaskin/pricing-section", route: "/priser", section: "Priser" }),
+      }) }),
+    );
+  });
 });
 
 describe("requestComponentSearchTurn", () => {

@@ -1486,7 +1486,7 @@ describe("komponentförslag från Alina (propose_components)", () => {
     expect(select.value).toBe("replace:Priser");
     expect([...select.options].map((option) => option.textContent)).toEqual([
       "Där den passar bäst på sidan", "Överst på sidan", "Direkt efter sektionen ”Priser”",
-      "I stället för sektionen ”Priser”", "Längst ner på sidan",
+      "I stället för sektionen ”Priser”", "Längst ner på sidan", "I stället för den befintliga sektionen",
     ]);
     fireEvent.change(select, { target: { value: "bottom" } });
     fireEvent.click(within(dialog).getAllByRole("button", { name: "Lägg in det här" })[1]);

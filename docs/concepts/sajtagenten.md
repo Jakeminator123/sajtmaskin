@@ -135,15 +135,28 @@ I förslagsytan kan kunden:
 | Kunden vill | Gör så | Vad händer |
 |---|---|---|
 | Modellera om blocket | Skriv i **Anpassa blocket** (Alinas utkast står förifyllt). | Texten följer med ordern för det block som väljs. |
-| Bestämma platsen | Välj **Sida** och **Plats**, eller **Peka på sajten** och klicka i förhandsvisningen. | Rutan stängs medan kunden pekar och öppnas igen med platsen ifylld. |
+| Bestämma platsen | Välj **Sida** och **Plats**, eller **Peka på sajten** och klicka i förhandsvisningen. | Rutan stängs medan kunden pekar och öppnas igen med platsen ifylld. Byter kunden sida följer läget med, men inte sektionsnamnet från den förra sidan. |
 | Se något annat | Skriv under **Inte rätt?** och välj **Visa andra förslag**. | Alina får en ny fråga och söker igen. Utan Alina söker servern om i samma sektion. |
 | Avvisa | **Inget av dem** eller stäng rutan. | Inget ändras. |
 | Lägga in | **Lägg in det här** på ett kort. | Valet blir en byggorder och en ny version. |
 
 Sajtmaskins egna block installeras exakt bara när kunden varken har skrivit om
 anpassningen eller flyttat dem; annars byggs de om som förlaga, och kortets
-märkning visar det före valet. Alinas orörda utkast räknas inte som en ändring:
-den exakta installationen fylls med kundens egen fråga. Plusknappens Föreslå använder samma förslag och samma yta. Att
+märkning visar det före valet. En exakt installation byter ut sidans
+motsvarande sektion på plats. Står platsen på överst, längst ner eller efter en
+sektion byggs blocket därför alltid om som förlaga, också när platsen är Alinas
+orörda förslag. Detsamma gäller när kunden pekar ut en annan sektion att
+ersätta än den förslaget gällde. Alinas orörda utkast till anpassning räknas inte som en ändring:
+den exakta installationen fylls med kundens egen fråga.
+
+Vald sida och plats är bindande hela vägen till den sparade versionen.
+Ordertexten bär dem i klartext, och ordern sparas på kundraden som versionen
+hör till. Motorn slår upp sidans fil i versionen som byggs om, fäster den i
+modellens filkontext och skriver sida och läge som en entydig instruktion i
+stället för registerpromptens standardrad om startsidans slut.
+[Referensinstruktionen](../../src/lib/openclaw/registry-reference.server.ts)
+
+Plusknappens Föreslå använder samma förslag och samma yta. Att
 söka, visa, anpassa, peka eller avstå skapar noll versioner; bara ett val
 skickar en byggorder.
 
