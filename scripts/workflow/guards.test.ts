@@ -985,10 +985,15 @@ describe("H16b: the commit guard reads its policy from its own repository, never
       Object.entries(process.env).filter(
         ([key]) => !/^GIT_/iu.test(key) && !/^SAJTMASKIN_BREAK_GLASS/iu.test(key),
       ),
-    );
+    ) as NodeJS.ProcessEnv;
 
   function gitIn(cwd: string, args: string[]) {
-    const run = spawnSync("git", args, { cwd, encoding: "utf8", env: childEnv(), windowsHide: true });
+    const run = spawnSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      env: childEnv(),
+      windowsHide: true,
+    });
     if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
   }
 
