@@ -1470,6 +1470,40 @@ describe("checkUnconfirmedContactFacts (H09)", () => {
   ])("does not report a contact detail with a visible example label %s", (_label, body) => {
     expect(checkUnconfirmedContactFacts([footer(body)], ["Eriks Bygg, snickare i Uppsala"])).toEqual([]);
   });
+
+  // H18: a `/*` inside a literal used to pair with the next JSX comment and
+  // remove the visible label between them.
+  const pageAfterLiteral = (literal: string, marker: string, label: string) => ({
+    path: "app/page.tsx",
+    content: [
+      `const SERVICE_GLOB = ${literal};`,
+      "export default function Page() {",
+      "  return (",
+      "    <section>",
+      `      <p>${label}</p>`,
+      `      {/* ${marker} */}`,
+      '      <a href="tel:0701234567">070-123 45 67</a>',
+      "    </section>",
+      "  );",
+      "}",
+    ].join("\n"),
+  });
+
+  it.each([
+    ["a string", '"/tjanster/*"'],
+    ["a single-quoted string", "'/tjanster/*'"],
+    ["a template literal", "`/tjanster/*`"],
+  ])("keeps a visible example label after %s that holds /* (H18)", (_label, literal) => {
+    const file = pageAfterLiteral(literal, "Kontakt", "Exempel på kontaktuppgifter – byt till era egna");
+    expect(checkUnconfirmedContactFacts([file], ["Eriks Bygg, snickare i Uppsala"])).toEqual([]);
+  });
+
+  it("still removes a JSX comment marker after a literal that holds /* (H18)", () => {
+    const file = pageAfterLiteral('"/tjanster/*"', "Exempel", "Kontakt");
+    const findings = checkUnconfirmedContactFacts([file], ["Eriks Bygg, snickare i Uppsala"]);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.detail).toMatch(/070/);
+  });
 });
 
 describe("extractFilePathsFromVerifierFindings", () => {

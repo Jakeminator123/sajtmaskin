@@ -10,6 +10,30 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Produktion (bekräftat 2026-12-06: `/admin/priser` visar Påslag 2, USD/SEK 10,5 och SEK per credit 3) |
 | Ägarbeslut | E1-E3 2026-12-06: ägarens ord och orkestratorns standardval nedan, som ägaren bekräftade samma dag. Båda är registrerade som PR-kommentarer på #1954 (`pr-merge.mdc` punkt 3). |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1954, mergad till `preview` (`21825f0d9`). Ägarbeslutet och bekräftelsen av standardvalen är registrerade som PR-kommentarer. Två oberoende granskare på `b0f7356f6` gav ett P1 och P2-fynd. De rättades i `e04e1c82f`, och eftergranskningen gav MERGE där. Full CI var grön på `e04e1c82f` (`quality-core` med Postgres-testet för avräkningen, `quality-tests` 1-4). Produktionen räknar 3 kr per credit tills promote; ägaren behöver inte ändra `/admin/priser`.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Kreditvärdet ur paketen | Mergad | 100 öre per credit, kopplat till paketpriset. Admin kan inte spara mer än 1,00 kr. Granskarens P1: migrationen sår raden med 300 öre och `ensureSettings` skriver inte över den, så 1 kr hade inte gällt i någon databas. Rättat utan migration: koden läser högst paketpriset (`effectiveSekPerCreditOre` i `generation-billing.ts`). Versioner som etablerats före deployen behåller sin frysta ögonblicksbild. |
+| 2. Startkrav per nivå | Mergad | Generering: Låg 10, Mellan 12, Hög 60, Extra hög 95. Räknat ur tarifferna och antagna tokenmängder, inte ur produktionsdata. Planläget kräver bara sitt fasta pris, inte byggets startkrav (`fixedPriceOnly`, granskarens P2). |
+| 3. Prissidan | Mergad | Visar "Minst X i saldo · typiskt Y–Z credits", regeln om högst 10 under noll och att nedladdning alltid fungerar. |
+| 4. Avräkning vid för lågt saldo | Mergad | Golv -10, resten skrivs av (`written_off`). Negativt saldo stoppar nästa debiterbara åtgärd. Kunden får ett saldobesked i strömmen. |
+| 5. Godkänt kostnadstak | Byggs inte | E3 ersätter den. |
+| 6. Körningar utan version | Återstår | Kräver ägarens uttryckliga bekräftelse på en ny PR. |
+| 7. Gratis bara på Låg och Mellan | Mergad | |
+| 8. Inget minussaldo i fasta drag | Mergad | Tips och analys svarar 402. |
+| 9. Debiterat och Marginal netto i admin | Mergad | Exklusive moms; avskrivet räknas inte som intäkt. |
+
+**Uppföljning ur granskningarna och PR-texten:**
+
+- Importen (`src/app/api/engine/chats/init/route.ts`) grindas på byggets startkrav (Låg 10) men drar det fasta priset (Låg 7). Skicka `fixedPriceOnly` även där (P2, påverkan 1).
+- Startpaketets 49 credits räcker inte till Hög (60) eller Extra hög (95).
+- Video blir cirka 3 gånger dyrare i credits när H03 är promotad, eftersom videon läser samma inställning.
+- `/api/credits/check` speglar inte kampanjkontots spärr vid publicering.
+- Saldobeskedet sparas inte och syns bara i den ström där bygget kördes. Saldot i headern uppdateras inte direkt av beskedet.
+
 ## Ägarbeslut 2026-12-06
 
 Ägarens ord, ordagrant:
@@ -76,7 +100,7 @@ En enda ekonomisk definition: köppris, startkrav, förbrukning, slutpris och da
 - **Insats:** S. **Påverkan:** 5.
 - **Varför:** Hög har samma startkrav som Mellan men fyra gånger dyrare modell. Med rättat kreditvärde understiger alla startkrav den typiska slutnotan, vilket ger fler obetalda leveranser (fynd 4 och 5).
 - **Hur:** Uppdatera standardvärdena PROMPT_CREATE_COSTS och PROMPT_REFINE_COSTS i pricing.ts:39-55. Koden äger creditpriserna (beslutet 2026-09-11 "Prissättning / ägarskap" i docs/decisions/README.md; credit_action_prices seedas medvetet tom, add-pricing-settings.sql:33-41). Räkna startkraven ur tarifferna i koden (config/ai_models/pricing.json och manifestets modell per nivå) vid 1 kr per credit, och redovisa räkningen i PR:en. Tarifferna ger pris per token, inte antal tokens per bygge: tokenmängden per nivå är ett antagande som PR:en redovisar och märker som antagande. Sätt startkravet så att typiskt högsta kostnad minus startkravet ryms inom golvet -10 (E3). Hög måste ligga på Astra-nivå. Lägg ingen överstyrning i pricing_settings.credit_action_prices. Agenten läser aldrig produktionsdata och ändrar aldrig /admin/priser; ägarens kontroll av överstyrningar står i masterplanens ägaruppgifter. Lämnar ägaren p90 per nivå ur produktion används den för en senare finjustering.
-- **Beror på:** Härled kreditvärdet ur paketen (åtgärd 1). De nya startkraven ska vara promotade innan ägaren byter SEK per credit från 3 till 1.
+- **Beror på:** Härled kreditvärdet ur paketen (åtgärd 1). Startkraven och 1 kr per credit når produktionen i samma promote (#1954); ägaren behöver inte byta SEK per credit.
 
 ### 3. Låt prissidan säga sanningen: startkrav plus typisk kostnad
 

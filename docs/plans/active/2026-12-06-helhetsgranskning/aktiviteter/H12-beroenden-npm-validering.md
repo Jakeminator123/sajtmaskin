@@ -10,6 +10,20 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Produktion och preview |
 | Ägarbeslut | Standardval: basen vinner för byggverktygen (tailwindcss, @tailwindcss/postcss, typescript); git-, URL- och file-specar avvisas i genererade sajter. |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1955, mergad till `preview` (`6ef4bbfae`). Produktionen får ändringen vid promote.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Semver och 404 skilt från nätfel | Byggd | 404 cachas i 24 h; nätfel cachas inte. |
+| 2. Granskat intervall före ny major | Byggd | `"ai": "^8"` ger plattformens intervall, inte `^7.x`. |
+| 3. Ta bort `visx` | Byggd | |
+| 4. Registerkontroll för alla pinnar | Delvis | 115 rader i stället för 41. Varningen för pinnar vars major ligger efter `latest` är inte byggd (valfri i åtgärden). |
+| 5. Lås byggverktygen | Delvis | `tailwindcss`, `@tailwindcss/postcss` och `typescript` låses. Att låsa alla baspaket kräver ägarbeslut. |
+
+**Uppföljning ur granskningarna:** inga kvarstående fynd. Ingen körning mot ett riktigt importerat repo eller en riktig LLM-reparation; låst med enhets- och integrationstester.
+
 ## Mål
 
 Versionsvalidatorn ska kontrollera hela versionen, skilja saknat paket från nätfel och aldrig byta till en ogranskad major.

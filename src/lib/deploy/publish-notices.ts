@@ -19,19 +19,29 @@ export const DEMO_FORM_PUBLISH_CONFIRM =
 export const OPEN_ROUTES_PUBLISH_CONFIRM =
   "Jag förstår att skyddade sidor blir öppna för alla.";
 
-/** `data-demo-only` forms in the version (`findDemoMarkedFormLocations`). */
+/**
+ * `data-demo-only` forms in the version (`findDemoMarkedFormLocations`).
+ * `dossiers` are the site's selected and pending dossiers. Bygg integrationer
+ * only mails form messages when a contact-form dossier is among them; since H05
+ * a generic form in the fallback path gets none, so the text names it only then.
+ */
 export function buildDemoFormPublishNotice(
   locations: readonly string[],
+  dossiers: readonly SelectedDossier[],
 ): ChatReadinessItem | null {
   if (locations.length === 0) return null;
+  const contactFormDossier = dossiers.some(
+    ({ entry }) => entry.capability.trim().toLowerCase() === "contact-form",
+  );
   return {
     id: "demo-form",
     title:
       locations.length === 1
         ? "Formuläret på sajten skickar inget."
         : `${locations.length} formulär på sajten skickar inget.`,
-    detail:
-      "Besökare kan fylla i och skicka, men inget sparas och inget mejlas till dig. Koppla e-post med Bygg integrationer, eller be i chatten att formuläret byts mot din telefon och e-post.",
+    detail: contactFormDossier
+      ? "Besökare kan fylla i och skicka, men inget sparas och inget mejlas till dig. Koppla e-post med Bygg integrationer, eller be i chatten att formuläret byts mot din telefon och e-post."
+      : "Besökare kan fylla i och skicka, men inget sparas och inget mejlas till dig. Be i chatten att formuläret byts mot din telefon och e-post.",
     severity: "warning",
     category: "advisory",
     action: "preview",

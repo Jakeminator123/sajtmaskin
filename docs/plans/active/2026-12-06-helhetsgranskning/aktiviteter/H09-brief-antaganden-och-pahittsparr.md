@@ -10,6 +10,26 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Preview (#1938). Blockerar promote av #1938. |
 | Ägarbeslut | Standardval: påhittspärren gäller oberoende av ordgränsen; expansionsgränsen höjs från 30 till cirka 80 ord; kontrollen i åtgärd 2 är rådgivande i första steget. Synligt märkta exempel är tillåtna enligt beslutet 2026-11-20. |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1953, mergad till `preview` (`fe5dc3253`). Produktionen får ändringen vid promote, tillsammans med #1938. Arbetslistans rad för B2-T2 är inte uppdaterad.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Antagandena syns för kunden | Delvis | Kortet "Så tolkade vi din korta beskrivning" visas för alla kunder när en brief kördes. Raden "Saknas: …" med länk till Företagsuppgifter är inte byggd: kortet vet inte vilka uppgifter som saknas eller vilket projekt det gäller. |
+| 2. Kontroll av kontaktuppgifter | Byggd | Rådgivande fynd `unconfirmed-contact-fact`, bara vid första bygget. Sparas i `generation_telemetry.meta`. |
+| 3. Påhittspärren gäller varje brief | Byggd | Regeln ligger i `BRIEF_SYSTEM_PROMPT`; expansionsgränsen är 80 ord (`BRIEF_EXPANSION_VERSION` v4). |
+| 4. Bilagor stänger av påfyllnaden | Byggd | I båda briefvägarna. Textutdrag från bilagor ingår inte. |
+| 5. Huvudhandlingen i startflödet | Återstår | Ändrar även kostnadsfri-flödet och överlappar H08; inte liten. |
+
+**Uppföljning ur granskningarna:**
+
+- Kommentarrensningen kunde ta bort en synlig exempeletikett när ett `/*` i en sträng parades med nästa JSX-kommentar (P2, påverkan 1). Rättningen finns i [H18](H18-uppfoljningar-ur-granskningarna.md) (#1968, U3). En känd rest står under Risk i H18.
+- Kontrollen körs inte i uppföljningar och räknar inte en inläst sajt som bekräftad källa. Båda kräver ny plumbing.
+- Ett blockerande läge för fyndet kräver ett eget ägarbeslut.
+- Eval för längre order (risken i åtgärd 3) väntar på ägarens budget (J6).
+- H15 (#1964) gör frågeguidens telefon och e-post till bekräftad källa vid första bygget.
+
 ## Mål
 
 Kunden ska se vilka antaganden briefen gjorde, och omärkta påhittade telefonnummer och e-postadresser ska fångas deterministiskt. Synligt märkta exempel är tillåtna enligt beslutet 2026-11-20 (#1757, docs/decisions/README.md, config/prompt-core/04-coding-direction.md:9). Omärkta påhittade adresser och priser fångas tills vidare bara av promptspärren i åtgärd 3; synligt märkta exempel är fortsatt tillåtna.

@@ -1,6 +1,8 @@
 # Helhetsgranskningen 2026-12-06: masterplan
 
-Status: aktiv. Bas: `preview` @ `54423dc72`, produktion `master` @ `e296d3602`.
+Status: aktiv. Granskningens bas: `preview` @ `54423dc72`. Läge efter våg 3
+(2026-12-06): alla 19 PR:er (#1948-#1966) är mergade till `preview` @
+`21825f0d9`. Produktion `master` @ `e296d3602` är oförändrad (ingen promote).
 
 Planen samlar det som en extern helhetsbedömning och en oberoende granskning i
 tolv delar kom fram till. Granskningen körde 22 agenter read-only; alla 23 höga
@@ -9,22 +11,30 @@ inget föll). De 89 lägre fynden är inte motgranskade.
 
 Varje aktivitet är en PR mot `preview`. Bevis med fil:rad står i aktivitetsfilen
 och gäller `54423dc72`; kontrollera mot aktuell HEAD innan du ändrar.
+Aktivitetsfilerna H01-H17 har avsnittet "Läge efter våg 3" direkt efter
+faktatabellen: PR, byggda och kvarstående åtgärder och uppföljningar ur
+granskningarna. PR-läget är kontrollerat mot GitHub; granskningsfynden kommer
+från PR-texterna och orkestratorns logg. H18 (#1968) rättar fem av
+uppföljningarna, och de berörda aktivitetsfilerna hänvisar dit.
 
 ## Läget i en tabell
 
-| Fynd | Allvar | Var | Aktivitet |
-|---|---|---|---|
-| Koden värderar en credit till 3 kr, paketen säljer den för 1 kr inklusive moms. Kunden betalar cirka 53 % av modellkostnaden netto. Bekräftat i `/admin/priser` 2026-12-06. | Kritiskt | Produktion | [H03](aktiviteter/H03-ekonomi-credits-avrakning.md) |
-| Räcker inte saldot vid avräkningen sparas versionen ändå och kan laddas ner obetald. Går att upprepa. | Hög | Produktion | [H03](aktiviteter/H03-ekonomi-credits-avrakning.md) |
-| Publicerad designsida med demoformulär tappar besökarens meddelande; ägaren varnas inte. | Hög | Produktion | [H02](aktiviteter/H02-arlig-publicering.md) |
-| Deploy-POST kan skicka en annan revision än den godkända. | Medel | Produktion | [H01](aktiviteter/H01-publicera-godkand-revision.md) |
-| Anonym Alina-chatt når starkaste modellen utan kvot eller kostnadslogg. | Medel | Produktion | [H04](aktiviteter/H04-alina-kostnadsskydd.md) |
-| Skärmbilder från markeringsverktyget skickas med order att bäddas in. | Medel | Produktion | [H10](aktiviteter/H10-bild-logga-referens.md) |
-| Fly-hosten körde en omergad grencommit. Omdeployad 2026-12-06 på ägarens begäran (v75 från `54423dc72`, previews head; hosten kör #1945 före promote, vilket även v74 gjorde). | Medel | Produktion | [H06](aktiviteter/H06-fly-host-deploygrind.md) |
-| Branschprofilen för hantverk når inte variantvalet. | Medel | Preview | [H08](aktiviteter/H08-bransch-variant-och-mallurval.md) |
-| Briefens antaganden visas bara för admin; påhittspärren gäller bara order på högst 30 ord. | Medel | Preview | [H09](aktiviteter/H09-brief-antaganden-och-pahittsparr.md) |
-| Byggmodellen ser alltid samma första objekt i en registergrupp. | Medel | Preview | [H07](aktiviteter/H07-registervag-urval-och-krock.md) |
-| 10 av 11 hårda dossiers saknar ett aktuellt godkänt prov, och det sista (`openai-chat`) blir för gammalt 2026-12-10; ingen leverantörskoppling har provats live. | Medel | Båda | [H14](aktiviteter/H14-dossier-bevis-och-katalog.md) |
+Produktionen är oförändrad tills promote. "Åtgärdat på preview" betyder mergat
+till `preview`, inte promotat till `master`.
+
+| Fynd | Allvar | Var | Aktivitet | Läge |
+|---|---|---|---|---|
+| Koden värderar en credit till 3 kr, paketen säljer den för 1 kr inklusive moms. Kunden betalar cirka 53 % av modellkostnaden netto. Bekräftat i `/admin/priser` 2026-12-06. | Kritiskt | Produktion | [H03](aktiviteter/H03-ekonomi-credits-avrakning.md) | Åtgärdat på preview (#1954): avräkningen räknar 1 kr per credit, även om databasraden står kvar på 3 kr. Produktionen räknar 3 kr tills promote. |
+| Räcker inte saldot vid avräkningen sparas versionen ändå och kan laddas ner obetald. Går att upprepa. | Hög | Produktion | [H03](aktiviteter/H03-ekonomi-credits-avrakning.md) | Åtgärdat på preview (#1954): bygget går klart högst 10 credits under noll, resten skrivs av, och negativt saldo spärrar nästa start. Produktionen är oförändrad tills promote. |
+| Publicerad designsida med demoformulär tappar besökarens meddelande; ägaren varnas inte. | Hög | Produktion | [H02](aktiviteter/H02-arlig-publicering.md) | Åtgärdat på preview (#1949): varning och bekräftelse före publicering. |
+| Deploy-POST kan skicka en annan revision än den godkända. | Medel | Produktion | [H01](aktiviteter/H01-publicera-godkand-revision.md) | Åtgärdat på preview (#1948). CAS för in-place-skrivare återstår. |
+| Anonym Alina-chatt når starkaste modellen utan kvot eller kostnadslogg. | Medel | Produktion | [H04](aktiviteter/H04-alina-kostnadsskydd.md) | Åtgärdat på preview (#1958). Gatewayns samtidighetstak gäller först efter en Render-deploy. |
+| Skärmbilder från markeringsverktyget skickas med order att bäddas in. | Medel | Produktion | [H10](aktiviteter/H10-bild-logga-referens.md) | Åtgärdat på preview (#1951). Inte provat i ett riktigt bygge. |
+| Fly-hosten körde en omergad grencommit. Omdeployad 2026-12-06 på ägarens begäran (v75 från `54423dc72`, då previews head; hosten kör #1945 före promote, vilket även v74 gjorde). | Medel | Produktion | [H06](aktiviteter/H06-fly-host-deploygrind.md) | Omdeploy klar. Deploygrind och efterkontroll åtgärdade på preview (#1959). Automatisk deploy (H06b) väntar på ägaren. |
+| Branschprofilen för hantverk når inte variantvalet. | Medel | Preview | [H08](aktiviteter/H08-bransch-variant-och-mallurval.md) | Åtgärdat på preview (#1960). Embeddings väntar på ägarens regenerering. |
+| Briefens antaganden visas bara för admin; påhittspärren gäller bara order på högst 30 ord. | Medel | Preview | [H09](aktiviteter/H09-brief-antaganden-och-pahittsparr.md) | Åtgärdat på preview (#1953). |
+| Byggmodellen ser alltid samma första objekt i en registergrupp. | Medel | Preview | [H07](aktiviteter/H07-registervag-urval-och-krock.md) | Åtgärdat på preview (#1956). Effekten är inte mätt (eval kräver budget, J6). |
+| 10 av 11 hårda dossiers saknar ett aktuellt godkänt prov, och det sista (`openai-chat`) blir för gammalt 2026-12-10; ingen leverantörskoppling har provats live. | Medel | Båda | [H14](aktiviteter/H14-dossier-bevis-och-katalog.md) | Återstår. Liveprov väntar på testkonton. #1965 (mergad till preview) binder beviset till innehållet och sätter alla 40 dossiers till `unverified`. |
 
 ## Vågor
 
@@ -33,38 +43,72 @@ de sex PR:erna på preview, sedan agent, dossiers och kundunderlag.
 
 | Våg | Aktivitet | Insats | Påverkan | Status | PR |
 |---:|---|---|---:|---|---|
-| 1 | [H01 Publicera godkänd revision](aktiviteter/H01-publicera-godkand-revision.md) | S | 3 | Åtgärd 1 mergad; åtgärd 2-3 i kö | #1948 |
-| 1 | [H02 Ärlig publicering](aktiviteter/H02-arlig-publicering.md) | M | 5 | Pågår | #1949 |
-| 1 | [H03 Ekonomi](aktiviteter/H03-ekonomi-credits-avrakning.md) | M | 5 | Pågår (E1-E3: ägarens ord och standardval, se nedan) | #1954 |
-| 1 | [H05 Kontaktformulär](aktiviteter/H05-kontaktformular-spamskydd-resendvag.md) | S | 4 | Pågår | #1952 |
-| 1 | [H09 Brief](aktiviteter/H09-brief-antaganden-och-pahittsparr.md) | M | 4 | Pågår | #1953 |
-| 1 | [H10 Bild och logga](aktiviteter/H10-bild-logga-referens.md) | M | 4 | Åtgärd 1-3 mergade; åtgärd 4-7 i kö | #1951 |
-| 2 | [H04 Alina kostnadsskydd](aktiviteter/H04-alina-kostnadsskydd.md) | S | 4 | Kö | |
-| 2 | [H06 Fly-host deploygrind](aktiviteter/H06-fly-host-deploygrind.md) | S | 4 | Omdeploy klar; grind i kö | |
-| 2 | [H07 Registervägen](aktiviteter/H07-registervag-urval-och-krock.md) | M | 4 | Kö | |
-| 2 | [H08 Bransch och mallurval](aktiviteter/H08-bransch-variant-och-mallurval.md) | M | 4 | Kö | |
-| 2 | [H11 Sajtagentens läsning](aktiviteter/H11-sajtagent-lasning-och-diagnos.md) | M | 4 | Kö | |
-| 2 | [H12 Beroenden](aktiviteter/H12-beroenden-npm-validering.md) | S | 3 | Kö | |
-| 3 | [H13 Dossier-inkoppling](aktiviteter/H13-dossier-inkoppling.md) | M | 4 | Kö | |
-| 2 | [H17 Admin: konton och nedladdningar](aktiviteter/H17-admin-konton-och-nedladdningar.md) | S | 3 | Kö | |
-| 3 | [H14 Dossier-bevis och katalog](aktiviteter/H14-dossier-bevis-och-katalog.md) | M | 4 | Liveprov väntar på testkonton | |
-| 3 | [H15 Kundunderlag](aktiviteter/H15-kundunderlag-fore-forsta-bygget.md) | M | 5 | Kö | |
-| 3 | [H16 Drift och CI](aktiviteter/H16-drift-och-ci-luckor.md) | S | 3 | Kö | |
+| 1 | [H01 Publicera godkänd revision](aktiviteter/H01-publicera-godkand-revision.md) | S | 3 | Mergad (åtgärd 1, 3 utan kolumn). Åtgärd 2 återstår. | #1948 |
+| 1 | [H02 Ärlig publicering](aktiviteter/H02-arlig-publicering.md) | M | 5 | Mergad (åtgärd 1; 2 och 3 delvis). Resten av 2 hör till H13/H14. I 3 återstår `mailto:`-alternativet (ägarbeslut, B2-T1) och dialogen vid portalens "Publicera om". | #1949 |
+| 1 | [H03 Ekonomi](aktiviteter/H03-ekonomi-credits-avrakning.md) | M | 5 | Mergad (`21825f0d9`; åtgärd 1-4 och 7-9). Åtgärd 5 byggs inte; åtgärd 6 återstår och kräver ägarens bekräftelse. | #1954 |
+| 1 | [H05 Kontaktformulär](aktiviteter/H05-kontaktformular-spamskydd-resendvag.md) | S | 4 | Mergad (åtgärd 1-3) | #1952 |
+| 1 | [H09 Brief](aktiviteter/H09-brief-antaganden-och-pahittsparr.md) | M | 4 | Mergad (åtgärd 1-4; 1 delvis). Åtgärd 5 återstår. | #1953 |
+| 1 | [H10 Bild och logga](aktiviteter/H10-bild-logga-referens.md) | M | 4 | Mergad (åtgärd 1-3). Åtgärd 4-7 återstår. | #1951 |
+| 2 | [H04 Alina kostnadsskydd](aktiviteter/H04-alina-kostnadsskydd.md) | S | 4 | Mergad (åtgärd 1-3; 4 delvis). Åtgärd 5-6 återstår. | #1958 |
+| 2 | [H06 Fly-host deploygrind](aktiviteter/H06-fly-host-deploygrind.md) | S | 4 | Mergad (åtgärd 1-2). Åtgärd 3 (H06b) väntar på ägaren. | #1959 |
+| 2 | [H07 Registervägen](aktiviteter/H07-registervag-urval-och-krock.md) | M | 4 | Mergad (7 av 13 åtgärder hela, 3 delvis). Åtgärd 8, 11 och 13 återstår. | #1956 |
+| 2 | [H08 Bransch och mallurval](aktiviteter/H08-bransch-variant-och-mallurval.md) | M | 4 | Mergad (åtgärd 1-6; i 2 väntar regenereringen på ägaren). Åtgärd 7 återstår. | #1960 |
+| 2 | [H11 Sajtagentens läsning](aktiviteter/H11-sajtagent-lasning-och-diagnos.md) | M | 4 | Mergad (åtgärd 1-3). Åtgärd 4 återstår. | #1957 |
+| 2 | [H12 Beroenden](aktiviteter/H12-beroenden-npm-validering.md) | S | 3 | Mergad (åtgärd 1-3; 4 och 5 delvis). Resten av 5 väntar på ägaren; varningen i 4 är valfri. | #1955 |
+| 2 | [H17 Admin: konton och nedladdningar](aktiviteter/H17-admin-konton-och-nedladdningar.md) | S | 3 | Mergad | #1961 |
+| 2 | [H18 Uppföljningar ur granskningarna](aktiviteter/H18-uppfoljningar-ur-granskningarna.md) | S | 2 | Fem P2-fynd rättade med test (U1-U5, från H02, H05, H09, H11, H16 och H16b). Känd rest i U3 (P2, påverkan 1). | #1968 |
+| 3 | [H13 Dossier-inkoppling](aktiviteter/H13-dossier-inkoppling.md) | M | 4 | Mergad (åtgärd 1 och 3, båda delvis). Åtgärd 2 och 4 återstår. | #1966 |
+| 3 | [H14 Dossier-bevis och katalog](aktiviteter/H14-dossier-bevis-och-katalog.md) | M | 4 | Mergad (åtgärd 1 och borttagningen av `playable-piano` i 5). Åtgärd 2-4, 6, 7 och resten av 5 återstår; liveprov väntar på testkonton. | #1965 |
+| 3 | [H15 Kundunderlag](aktiviteter/H15-kundunderlag-fore-forsta-bygget.md) | M | 5 | Mergad (åtgärd 1). Övriga väntar på ägaren. | #1964 |
+| 3 | [H16 Drift och CI](aktiviteter/H16-drift-och-ci-luckor.md) | S | 3 | Mergad (åtgärd 3 och checkpunkten i 6). Åtgärd 1, 2, 4 och 5 återstår och väntar på ägaren. | #1962 |
+| 3 | [H16b Commit-skyddet](aktiviteter/H16-drift-och-ci-luckor.md) | S | – | Mergad (`c6a07ba62`). Ägarbeslutet är registrerat som PR-kommentar. | #1963 |
 
 Insats: S = högst en halv dags agentarbete, M = 1-3 dagar, L = mer. Planen
-själv (H00) är PR #1950. Kolumnen PR visar aktivitetens PR när den finns;
-GitHub äger PR:ens läge.
+själv (H00) är PR #1950. "Mergad" betyder mergad till `preview`; inget är
+promotat. GitHub äger PR:ens läge.
 
 ## Arbetssätt
 
-- En worktree och en gren per aktivitet under `%USERPROFILE%\.cursor\worktrees\sajtmaskin\`
-  (`agent-worktree.mdc`). Grenar heter `claude/hNN-<kort>`.
+- En gren per aktivitet, `claude/hNN-<kort>`, i worktrees under
+  `%USERPROFILE%\.cursor\worktrees\sajtmaskin\` (`agent-worktree.mdc`).
+  Högst cirka 8 worktrees samtidigt; merge-kön delar en köworktree. Committa
+  och pusha efter varje steg.
+  - Skäl: Cursors inbyggda städning (`WorktreeCleanupCron`) tar bort
+    worktrees över gränsen var sjätte timme. Belagt i Cursors logg
+    (`%APPDATA%\Cursor\logs\<session>\window1\renderer.log`) 2026-12-06:
+    02:16-02:29 togs 16 bort, och 14:16-14:32 togs 21 av 27 bort ("exceed the
+    global limit of 10", 0 fel). En ocommittad rättning gick förlorad och
+    gjordes om.
+  - Gränsen `cursor.worktreeMaxCount` höjdes 2026-12-06 från 10 till 30 på
+    ägarens uppdrag. Gränsen 40 GB och intervallet sex timmar är kvar. En
+    worktree med `node_modules` tar cirka 1,2 GB.
+  - Den schemalagda uppgiften `CursorWorktreeCleanup` (söndagar) körde ett
+    skript som tog bort hela mappen `sajtmaskin` som en enhet (loggat
+    2026-12-05 14:12:59). Skriptet skrevs om 2026-12-06 på ägarens uppdrag. Det
+    tar en worktree i taget, hoppar över osparat, opushat och nyligen använt,
+    och tar bara bort via `scripts/cursor/worktree.mjs remove`.
+  - `npm run worktree:remove` vägrar med "ingen exakt Git-/squash-merge
+    bevisad" när den lokala grenen ligger efter den head som GitHub mergade
+    (Update branch lägger till merge-commits). Gör då så här i worktreen:
+    `git fetch origin pull/<nr>/head`, `git merge --ff-only FETCH_HEAD`, och
+    kör sedan remove.
 - En implementerande agent per aktivitet, därefter en oberoende read-only-granskare
   med ny kontext mot exakt head. Författaren granskar aldrig sig själv.
 - Draft-PR tills granskningen sagt MERGE. Vanliga PR:er mergas enligt det stående
   mandatet i `pr-merge.mdc` punkt 4. Betalning, säkerhet, databas (ny migration
-  eller schemaändring) och CI-behörigheter väntar på riktad review och
+  eller schemaändring), CI-behörigheter och grindar väntar på riktad review och
   registrerat ägarbeslut på PR:en (`pr-merge.mdc` punkt 3).
+- Full CI-profil körs bara vid `ready_for_review` eller med etiketten
+  `run-full-ci` (`scripts/workflow/ci-scope.mjs:113-117`). En push till en PR
+  som redan är klar kör lätt profil. Kön gör därför så här: Update branch medan
+  PR:n är draft, sedan `gh pr ready`, sedan vänta på den fulla körningen.
+- Pre-push-hooken nekar detached HEAD (`scripts/workflow/verify-pr.mjs:178-179`).
+  En köworktree behöver därför en lokal hjälpgren.
+- Commit-skyddet läser sedan #1963 (H16b, `c6a07ba62`) policyn från sitt eget
+  repo (`POLICY_ROOT` ur `import.meta.url` i `scripts/workflow/commit-guard.mjs`),
+  inte från hook-processens katalog. En agent som startar utanför en checkout
+  kan därför committa igen. Hookarna kör koden i huvudcheckouten, som är
+  uppdaterad till aktuell preview.
 - Högst fem skrivande agenter samtidigt, så att typkontroll och tester får plats.
 - Ingen promote till `master` utan ägarens uttryckliga beslut.
 
@@ -79,22 +123,38 @@ egna commits. Ägarens ord står
 ordagrant inom «»; fetstil är en kort sammanfattning av svaret. Allt annat är
 orkestratorns standardval och gäller tills ägaren säger annat.
 
+| Beslut | Registrerat 2026-12-06 |
+|---|---|
+| A1 | I registret på preview (#1958) och som PR-kommentar på #1958 |
+| S1 | I registret på preview (#1961) |
+| E1-E3 | I registret på preview (#1954, mergad) och som två PR-kommentarer på #1954: besluten och ägarens bekräftelse av standardvalen |
+| H16b | Som PR-kommentar på #1963 (mergad). Ingen rad i registret. |
+| D2 | I registret på preview (#1965) |
+| M1 | Inte registrerat. Görs av en vanlig PR mot preview före promote. |
+
 ### Ekonomi (styr H03)
 
 Avräkningen räknar `credits = modellkostnad i kr x påslag / SEK per credit`.
-Med påslag 2 och 3 kr per credit blir ett bygge som kostar 10,50 kr 7 credits.
-Kunden köpte dem för 7 kr inklusive moms, alltså 5,60 kr netto.
+I produktion (3 kr per credit, påslag 2) blir ett bygge som kostar 10,50 kr
+7 credits. Kunden köpte dem för 7 kr inklusive moms, alltså 5,60 kr netto.
 
-| Beslut | Fråga | Ägarens ord | Standardval (orkestratorn, gäller tills ägaren säger annat) |
+| Beslut | Fråga | Ägarens ord | Standardval (orkestratorn) |
 |---|---|---|---|
 | E1 | Vad är en credit värd? | «1kr till 1credit» | Paketen (49/99/179) och villkoren står kvar. Avräkningens kreditvärde ändras från 3 kr till 1 kr, alltså 100 öre brutto (inklusive moms, samma som paketpriset). |
 | E2 | Vilket påslag? | «genereringarna drar alltså 2x (tror jag) eller liknande för vad mina utgifter är gentemot kunden» | Påslag 2 behålls tills vidare. Det ger 1,6 gånger kostnaden netto efter moms; 2,5 ger 2 gånger netto. Ägaren väljer 2 eller 2,5 i admin. |
 | E3 | Vad händer när saldot inte räcker vid avräkningen? | «de får generera klart till högst 10kr utöver saldo. De får också ladda ned.» | Saldot får bli högst 10 credits negativt (golv -10). Överskjutande del skrivs av med egen status och etiketten "Avskriven" i admin. Negativt saldo spärrar nästa start tills kontot fyllts på. Nedladdning spärras aldrig på grund av saldo. Klienten visar negativt saldo. |
 
-Ägaren ändrar själv värdet på `/admin/priser` (SEK per credit 3 till 1) när
-H03:s nya startkrav är promotade. Ändra det inte tidigare: vid 1 kr kostar ett
-Mellan-bygge 11-22 credits mot dagens startkrav 10, och startkraven och
-prissidan ändras i H03.
+Ägaren bekräftade 2026-12-06 standardvalen för startkrav, spärr, avskrivning
+och gratisnivåer. Det är orkestratorns tolkning av svaret; fråga, svar och
+tolkning står i [H03](aktiviteter/H03-ekonomi-credits-avrakning.md). Påslaget
+och de fasta dragen ingick inte i frågan.
+
+| Vad | Läge på preview (#1954, `21825f0d9`) |
+|---|---|
+| Kreditvärde | 1 kr per credit. Koden läser aldrig ett högre värde än paketpriset, så databasraden kan stå kvar på 3 kr. Ägaren behöver inte ändra `/admin/priser`. |
+| Startkrav för generering | Låg 10, Mellan 12, Hög 60, Extra hög 95 |
+| När det gäller | Vid den deploy som når produktionen. Versioner som etablerats före deployen behåller sin frysta ögonblicksbild (3 kr). |
+| Följd | Tokenavräknade byggen och video kostar cirka 3 gånger fler credits än i dag. Startpaketet (49) räcker inte till Hög eller Extra hög. |
 
 Hosting ger i dag ingen återkommande intäkt: publicering kostar 20 credits en
 gång och abonnemangets checkout är avstängd (`site-subscription-offer.ts`).
@@ -106,43 +166,49 @@ och villkor är inte ratificerade. Kraven ägs av
 
 | Beslut | Fråga | Läge |
 |---|---|---|
-| A1 | Får anonyma besökare chatta med Alina? | **Ja, med ett rimligt kostnadstak som agenten bestämmer.** Ägarens ord: «Ja de ska de få. Men till rimligt kostnadstak som du får bestämma». Taket står i [H04](aktiviteter/H04-alina-kostnadsskydd.md); takvärdena är orkestratorns val. |
-| P1 | Får en sida med demoformulär publiceras? | Standardval: ja, efter varning och bekräftelse. |
+| A1 | Får anonyma besökare chatta med Alina? | **Ja, med ett rimligt kostnadstak som agenten bestämmer.** Ägarens ord: «Ja de ska de få. Men till rimligt kostnadstak som du får bestämma». Taket står i [H04](aktiviteter/H04-alina-kostnadsskydd.md); takvärdena är orkestratorns val. Byggt i #1958. |
+| P1 | Får en sida med demoformulär publiceras? | Standardval: ja, efter varning och bekräftelse. Byggt i #1949. |
 | R1 | Ska plusknappens sektionsknappar förvälja exakt installation? | Standardval: lämnas orört. |
 | D1 | Vem äger leverantörskontona? | **Agenten sätter standarden.** Ägarens ord: «Detta får du sätta en bra standard för». Standardval (orkestratorn): kunden äger sina egna produktionskonton och nycklar; Sajtmaskin har en uppsättning testkonton enbart för liveprov. Kontona måste ändå skapas av ägaren. |
-| D2 | Får dossiers i grupp IV parkeras? | **`playable-piano` tas bort** (ägarbeslut). Ägarens ord: «playable-piano är en felaktig dossier. Det är bara en genererad 3d-grej som felaktigt blev en dossier». Övriga fem: förslag att parkera enligt H14 efter mätning av valfrekvens; väntar på ägarens OK. |
+| D2 | Får dossiers i grupp IV parkeras? | **`playable-piano` tas bort** (ägarbeslut). Ägarens ord: «playable-piano är en felaktig dossier. Det är bara en genererad 3d-grej som felaktigt blev en dossier». Borttagen på preview i #1965. Övriga fem: förslag att parkera enligt H14 efter mätning av valfrekvens; väntar på ägarens OK. |
 | L1 | Får `@klarhimmel` och `@weinc` öppnas för produktion? | Standardval: nej, tills licenserna är lästa. |
-| M1 | När promotas de sex PR:erna på preview? | **Efter våg 2.** Ägarens ord: «Efter». |
-| S1 | Vad ska mätas i `/admin`? | **Antal konton totalt och nya, uppdelat på frivilligt registrerade och konton skapade av Kostnadsfri-flödet, samt nedladdningar.** Ägarens ord: «vi ska också mäta i /admin hur många nya eller alla konton som finns reggade, och nya konton reggade (frivilliga eller skapade av kostnadsfri-pipen). Men också som just laddar ned». Se [H17](aktiviteter/H17-admin-konton-och-nedladdningar.md). |
-| N1 | Får planens nya ytor byggas före MVP (`project-phase-priorities.mdc`)? | Ägarens ord: «du får totalt fria händer att fixa med allt - dela upp allt arbete och bara plöj igenom!» Orkestratorns tolkning: mandatet täcker reparation och små nya förmågor i befintliga ytor, som kodsökningen i H11 (bara läsning). Större nya ytor väntar på ägarens uttryckliga OK: H15 åtgärd 2, 4, 5 och 6 samt larmet i H16 åtgärd 4. H03 åtgärd 5 (godkänt kostnadstak per bygge) byggs inte; E3 ersätter den. |
+| M1 | När promotas de sex PR:erna på preview? | **Efter våg 2.** Ägarens ord: «Efter». Våg 2 är mergad till preview 2026-12-06. Promote görs på ägarens uttryckliga beslut. |
+| S1 | Vad ska mätas i `/admin`? | **Antal konton totalt och nya, uppdelat på frivilligt registrerade och konton skapade av Kostnadsfri-flödet, samt nedladdningar.** Ägarens ord: «vi ska också mäta i /admin hur många nya eller alla konton som finns reggade, och nya konton reggade (frivilliga eller skapade av kostnadsfri-pipen). Men också som just laddar ned». Se [H17](aktiviteter/H17-admin-konton-och-nedladdningar.md). Byggt i #1961. |
+| N1 | Får planens nya ytor byggas före MVP (`project-phase-priorities.mdc`)? | Ägarens ord: «du får totalt fria händer att fixa med allt - dela upp allt arbete och bara plöj igenom!» Orkestratorns tolkning: mandatet täcker reparation och små nya förmågor i befintliga ytor, som kodsökningen i H11 (bara läsning, byggd i #1957). Större nya ytor väntar på ägarens uttryckliga OK: H15 åtgärd 2, 4, 5 och 6 samt larmet i H16 åtgärd 4. H03 åtgärd 5 (godkänt kostnadstak per bygge) byggs inte; E3 ersätter den. |
 
 ## Ägaruppgifter
 
-| Uppgift | Varför |
-|---|---|
-| Ändra SEK per credit från 3 till 1 på `/admin/priser` när H03:s nya startkrav är promotade | Bara ägaren får ändra produktionens prisregel. Före de nya startkraven ger 1 kr fler obetalda leveranser. |
-| Kontrollera att Creditpriser på `/admin/priser` saknar överstyrning (eller rensa den) när H03 är promotad | Lagrade överstyrningar vinner över kodens standardvärden, så H03:s nya startkrav slår annars inte igenom. Bara ägaren får ändra produktionens prisregel. |
-| Gärna: lämna 90:e percentilen av `credits_charged` per nivå ur produktionens `/admin/genereringar` | Underlag för en senare finjustering av H03:s startkrav. Agenten läser inte produktionsdata; H03 räknar startkraven ur tarifferna i koden. |
-| Kontrollera `OPENCLAW_MODEL_ROUTING_ENABLED` i Render och Vercel-produktion | Utan flaggan går alla Alina-turer till starkaste modellen. |
-| Kontrollera att `SHADCNBLOCKS_API_KEY` gäller Production | Utan nyckeln krymper registret till 6 publika block. |
-| Skapa testkonton: Stripe testläge, Resend, Cal.com, Upstash | Krävs för liveprov av grupp I. |
-| Lägga `FLY_API_TOKEN` som GitHub-hemlighet | Krävs för automatisk deploy av hosten (H06 åtgärd 3, egen PR med registrerat ägarbeslut). |
-| Godkänna tidpunkt för omstartsövningen av gatewayn i Render (H16 åtgärd 5) | Avsiktligt produktionsavbrott för Alina; agenten startar inte om utan Jakobs mandat för exakt tidpunkt. |
-| Välja kanal för driftlarm och lägga dess hemlighet i GitHub eller Vercel (H16 åtgärd 4, om larmet godkänns enligt N1) | Larmet behöver en kanal och en hemlighet som bara ägaren lägger in. |
-| Köra B2-T2-evalen (cirka 12 USD) | Acceptansprov för #1938 före promote. |
-| En riktig hantverkarbeställning på staging, med och utan formulär och bilder | Gemensamt acceptansprov för H07-H10. |
-| Ett riktat bygge med en markeringsbild från inspektören (gärna också en Figma-render) | H10 ändrade prompten för sådana bilder utan eval; provet visar att bilden inte bäddas in. |
-| Välja påslag 2 eller 2,5 på `/admin/priser` (E2) | 2 ger 1,6 gånger kostnaden netto, 2,5 ger 2 gånger. |
-| Bekräfta H03:s standardval på PR #1954 före merge till preview (GitHub-review eller PR-kommentar, `pr-merge.mdc` punkt 3-4): startkraven per nivå (Hög och Extra hög överstiger Startpaketets 49 credits), spärren vid negativt saldo och gratis bara på Låg och Mellan | Följer av E1-E3 men valdes av orkestratorn. Betalning mergas inte på det stående mandatet utan registrerat ägarbeslut. |
-| Bekräfta att Fly-hosten (delad av produktion och staging) får köra `origin/preview` före promote, eller beordra omdeploy från `origin/master` | Varje Fly-deploy når produktion; M1 säger promote efter våg 2. v75 kör #1945. |
-| Godkänna budget för riktade evaler i H07, H10 och H13 | `npm run eval` kör betalda byggen (J6); agenten kör den inte utan budget för exakt körning. |
-| Regenerera variantembeddings (`npm run scaffolds:variant-embeddings -- --require-blob`) när H08 åtgärd 2 är mergad | Skriver till Blob som delas med produktionen; H08:s färskhetskontroll blir grön först därefter. |
-| Lämna valfrekvens per dossier ur produktionens källkvitton, och svara OK eller nej på parkeringen av de fem i grupp IV (D2) | Underlag och beslut för H14 åtgärd 5; agenten läser inte produktionsdata. |
-| Skapa GitHub Environment för provjobbet och lägga testnycklarna (Stripe test, Resend, Cal.com, Upstash) som Environment-hemligheter | Krävs för H14 åtgärd 4; hemligheter och CI-behörighet läggs bara in av ägaren. |
-| Köra och publicera 5-10 exempelbyggen för `/exempel` (H15 åtgärd 3) | Betalda byggen och publicering i produktion. |
-| Kontrollera att OpenAI-projektet har en månadsbudget (H04 åtgärd 2) | Agenten når inte OpenAI-faktureringen. |
-| Applicera H17:s migration om en ny tabell krävs | DB-apply kräver eget uppdrag (`pr-merge.mdc`). |
-| Beslut om licensgrinden för `@shadcnblocks` och `@tailark-oss` (H07 åtgärd 8) och om borttagning av 22 mallposter i Blob (H08 åtgärd 7) | Kan stänga ute register eller skriva till delad Blob. |
+| Uppgift | Gäller | Varför |
+|---|---|---|
+| Inget att ändra för SEK per credit på `/admin/priser`. Valfritt efter promote: spara prisregeln, så står 1,00 kr även i databasen. | H03 | Avräkningen och videon läser aldrig ett högre kreditvärde än paketpriset, så 1 kr gäller från deployen även om raden står kvar på 3 kr. |
+| Valfritt efter promote: kontrollera att Creditpriser på `/admin/priser` saknar överstyrning (eller rensa den) | H03 | Ett startkrav är aldrig lägre än kodens (`getCreditStartRequirement`), så en överstyrning hindrar inte H03. Den styr däremot de fasta priserna (mallimport, planläge, motfråga, körning utan version) och kan höja startkravet. Bara ägaren får ändra produktionens prisregel. |
+| Välja påslag 2 eller 2,5 på `/admin/priser` (E2) | H03 | 2 ger 1,6 gånger kostnaden netto, 2,5 ger 2 gånger. |
+| Gärna: lämna 90:e percentilen av `credits_charged` per nivå ur produktionens `/admin/genereringar` | H03 | Underlag för en senare finjustering av H03:s startkrav. Agenten läser inte produktionsdata; H03 räknar startkraven ur tarifferna i koden. |
+| Bekräfta att Fly-hosten (delad av produktion och staging) får följa `origin/preview` före promote, eller beordra omdeploy från `origin/master` (nu eller vid promote) | H06 | Varje Fly-deploy når produktion. Senast kända release är v75 (`54423dc72`). H06:s readiness-ändring (#1959) når hosten först vid nästa deploy. |
+| Lägga `FLY_API_TOKEN` som GitHub-hemlighet och besluta om automatisk deploy (H06b) | H06 | Krävs för H06 åtgärd 3, en egen PR med registrerat ägarbeslut (CI-behörighet). |
+| Lägga promote som rör `infra/openclaw` utanför kundtid | H04, H16 | #1958 sätter gatewayns samtidighetstak (`maxConcurrent`). Det gäller först efter en Render-deploy, och gatewayn startar om vid deploy. |
+| Kontrollera `OPENCLAW_MODEL_ROUTING_ENABLED` i Render och Vercel-produktion | H04 | Utan flaggan går inloggades Alina-turer till starkaste modellen. Gäster går alltid i lätt fil när H04 är promotad. |
+| Kontrollera att OpenAI-projektet har en månadsbudget | H04 | Agenten når inte OpenAI-faktureringen. |
+| Kontrollera att `SHADCNBLOCKS_API_KEY` gäller Production | H07 | Utan nyckeln krymper registret till 6 publika block. |
+| Godkänna budget för riktade evaler i H07, H09, H10 och H13 | H07, H09, H10, H13 | `npm run eval` kör betalda byggen (J6); agenten kör den inte utan budget för exakt körning. |
+| Köra B2-T2-evalen (cirka 12 USD) | H09 | Acceptansprov för #1938 före promote. |
+| En riktig hantverkarbeställning på staging, med och utan formulär och bilder | H07-H10 | Gemensamt acceptansprov. Alla fyra är mergade till preview. |
+| Ett riktat bygge med en markeringsbild från inspektören (gärna också en Figma-render) | H10 | H10 ändrade prompten för sådana bilder utan eval; provet visar att bilden inte bäddas in. |
+| Regenerera variantembeddings (`npm run scaffolds:variant-embeddings -- --require-blob`) | H08 | H08 åtgärd 2 är mergad (#1960). Färskhetstestet hoppas över tills dess. Körningen skriver till Blob som delas med produktionen. |
+| Beslut om licensgrinden för `@shadcnblocks` och `@tailark-oss` (H07 åtgärd 8) och om borttagning av 22 mallposter i Blob (H08 åtgärd 7) | H07, H08 | Kan stänga ute register eller skriva till delad Blob. |
+| Beslut om att låsa alla baspaket i genererade sajter | H12 | #1955 låste bara `tailwindcss`, `@tailwindcss/postcss` och `typescript`. Resten av åtgärd 5 kräver ägarbeslut. |
+| Svara på H13:s frågor i #1966: alternativ b för åtgärd 2, kontraktsrader för `openai-chat`, `stripe-checkout` och `vercel-blob-media`, och färskhetsetikett i Byggblock | H13 | Åtgärd 2 påbörjas först efter bekräftelsen. Kontraktsraderna kräver först ett kontrakt i dossiernas `instructions.md`. |
+| Skapa testkonton: Stripe testläge, Resend, Cal.com, Upstash | H14 | Krävs för liveprov av grupp I. |
+| Skapa GitHub Environment för provjobbet och lägga testnycklarna (Stripe test, Resend, Cal.com, Upstash) som Environment-hemligheter | H14 | Krävs för H14 åtgärd 4; hemligheter och CI-behörighet läggs bara in av ägaren. |
+| Beslut om workflow-ändringarna i H14 åtgärd 2-4 och CI-profilen i H16 åtgärd 2 | H14, H16 | CI-behörighet: registrerat ägarbeslut på PR:en. |
+| Lämna valfrekvens per dossier ur produktionens källkvitton, och svara OK eller nej på parkeringen av de fem i grupp IV (D2) | H14 | Underlag och beslut för H14 åtgärd 5; agenten läser inte produktionsdata. |
+| Beslut om H14 åtgärd 7 (`clerk-auth`: `middleware.ts` till `proxy.ts`) | H14 | Äldre kundversioner måste migreras, så åtgärden är inte liten. |
+| OK eller nej på H15 åtgärd 2, 4, 5 och 6 (N1), och om kontaktuppgifter får sparas i frågeguidens utkast i webbläsaren | H15 | Nya ytor. Utkastet sparar i dag inte kontaktuppgifterna. |
+| Köra och publicera 5-10 exempelbyggen för `/exempel` | H15 | Åtgärd 3. Betalda byggen och publicering i produktion. |
+| Beslut om H16 åtgärd 1 i en säkrare variant (egen PR) | H16 | Tidsgränsen som den står i planen kan ge en andra version och en andra debitering. |
+| Godkänna tidpunkt för omstartsövningen av gatewayn i Render | H16 | Åtgärd 5. Avsiktligt produktionsavbrott för Alina; agenten startar inte om utan Jakobs mandat för exakt tidpunkt. |
+| Välja kanal för driftlarm och lägga dess hemlighet i GitHub eller Vercel (om larmet godkänns enligt N1) | H16 | Åtgärd 4. Larmet behöver en kanal och en hemlighet som bara ägaren lägger in. |
+| Behålla Actions-policyn 24882 för `pull_request_target`, eller ta bort basvakten (`pr-base-guard.yml`) och då uppdatera `.github/README.md` och kontraktet i `scripts/workflow/check-contract.mjs` | H16 | GitHub stoppar som standard `pull_request_target` i publika repon, så basvakten och Dependabot-arbetsflödets `pull_request_target`-körningar startade inte 2026-12-02 till 2026-12-06. Policyn skapades 2026-12-06 16:33Z och släpper `pull_request_target` och `workflow_run` bara för `pr-base-guard.yml` och `dependabot-automerge.yml`. Den är en CI-behörighet, och vem som skapade den syns inte i API:t. |
 
 ## Dossiers: riktning
 
@@ -159,7 +225,7 @@ efter MVP.
 | II. Behåll | 23 | Övriga, mest mjuka UI-mönster |
 | III. Slå ihop eller förenkla | 6 | `supabase-auth`, `vercel-analytics`, `animated-logo-lottie`, `animated-logo-rive`, `three-fiber-canvas`, `three-fiber-physics` |
 | IV. Parkera (förslag, väntar på D2) | 5 | `cmdk-command-palette`, `interactive-game-loop`, `matter-physics-2d`, `scroll-story-orchestrator`, `xyflow-spatial-canvas` |
-| Tas bort | 1 | `playable-piano` (felaktigt skapad som dossier, ägarbeslut 2026-12-06) |
+| Borttagen | 1 | `playable-piano` (felaktigt skapad som dossier, ägarbeslut 2026-12-06; borttagen på preview i #1965) |
 
 ## Avgränsning
 
@@ -176,11 +242,39 @@ efter MVP.
   H16 åtgärd 1 (steg 4: order-id och tillförlitligt slut) och
   H03 åtgärd 4 (steg 6: synligt slututfall för avstämningen).
   Uppdatera motsvarande rad där när en H-PR mergas.
+- Återstår efter våg 3: lyftets arbetslista (B2-T1 efter #1952, B2-T2 efter
+  #1953) och sajtagentplanen (H11 efter #1957, H13 efter #1966, H03 efter
+  #1954) har inte uppdaterats. Det görs i en egen docs-PR.
+
+## Utanför planen
+
+Inga aktiviteter här. Läget 2026-12-06 enligt orkestratorns logg:
+
+| Sak | Läge |
+|---|---|
+| Codex lokala grenar | Sex analytiker och sex oberoende motgranskare läste 19 lokala `codex/*`-grenar. Slutsats utan avvikande röst: allt arbete finns på preview. 11 `kvitto-*`-grenar är mellanlägen av #1935; övriga motsvarar #1932, #1934 och #1937 eller är lokala provsammanslagningar. 18 grenar raderades lokalt. `codex/kostnadsfri-mail-feedback-laptop` och dess worktree står kvar orörda. |
+| #1946 Personligt snabbförslag för alla branscher (kostnadsfri) | Pågår. Öppen draft, skriven av en annan Claude-session. Orkestratorn har tagit över, slår ihop den med preview och låter granska den. Kräver ägarens registrerade beslut före merge (inloggningsyta). |
+| #1947 Domänköp via Loopia tydligare | Pågår. Samma läge som #1946. Kräver ägarens registrerade beslut före merge (betalningsnära kod och personuppgifter). |
 
 ## Inte verifierat
 
 - Intäkter, kunder och vilken modell produktionen faktiskt kör.
-- Inget riktigt kundbygge har körts; fynden kommer från kod, isolerade
-  reproduktioner och hälsokontroller.
-- Uppskattad modellkostnad per bygge (5-11 kr för Mellan) bygger på tarifferna
-  i koden, inte på produktionsdata.
+- Inget riktigt kundbygge har körts, varken före eller efter våg 1-3. Fynden och
+  rättningarna bygger på kod, tester, isolerade reproduktioner och
+  hälsokontroller.
+- Uppskattad modellkostnad per bygge (5-11 kr för Mellan) och H03:s startkrav
+  bygger på tarifferna i koden och antagna tokenmängder, inte på produktionsdata.
+- Fly-hostens release efter våg 3 är inte kontrollerad. Senast kända är v75 från
+  `54423dc72`.
+- MERGE-verdikterna för #1954, #1963 och #1965 kommer från orkestratorns
+  granskare. GitHub har inga reviews på dem. Full CI på #1954 (`quality-core`
+  med Postgres-testet för avräkningen och `quality-tests` 1-4) är kontrollerad
+  mot GitHub.
+- 1 kr per credit, startkraven och avskrivningen är inte provade mot
+  produktionens databas. Postgres-testet kördes i CI.
+- Basvaktens jobb har inte körts sedan Actions-policyn kom 2026-12-06 16:33Z.
+  Körningarna därefter startade men hoppade över jobbet, eftersom ingen PR bytte
+  bas. Ett basbyte är inte provat.
+- Codex-inventeringen och läget för #1946 och #1947 kommer från orkestratorns
+  logg. Mot git är bara kontrollerat att en `codex/*`-gren och dess worktree
+  står kvar, och mot GitHub att båda PR:erna är öppna drafts.
