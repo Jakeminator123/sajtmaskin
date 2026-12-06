@@ -15,6 +15,8 @@ import {
 } from "../ui-bits";
 import { ADMIN_SECTIONS, ADMIN_SECTION_KIND_LABEL } from "../../admin-nav";
 import type { AnalyticsStats, DatabaseStats, EnvStatusPayload } from "../types";
+import type { AdminGrowthStats } from "@/lib/db/services/admin-growth-stats";
+import { GrowthStatsCard } from "./growth-stats-card";
 
 /**
  * Landing surface for `/admin`: is anything wrong right now, a few key numbers,
@@ -33,6 +35,13 @@ export function OversiktSection() {
     select: (json) => json.stats,
     errorMessage: "Kunde inte hämta statistiken",
   });
+  const growth = useAdminResource<AdminGrowthStats, { stats: AdminGrowthStats }>(
+    "/api/admin/growth-stats",
+    {
+      select: (json) => json.stats,
+      errorMessage: "Kunde inte hämta konton och nedladdningar",
+    },
+  );
 
   const missingRequired = (env.data?.keys ?? []).filter((key) => key.required && !key.present);
   const redisConnected = Boolean(db.data?.redis?.connected);
@@ -90,8 +99,9 @@ export function OversiktSection() {
             void db.reload();
             void env.reload();
             void week.reload();
+            void growth.reload();
           }}
-          loading={db.loading || env.loading || week.loading}
+          loading={db.loading || env.loading || week.loading || growth.loading}
         />
       </div>
 
@@ -138,6 +148,13 @@ export function OversiktSection() {
           )}
         </DataState>
       </SectionCard>
+
+      <GrowthStatsCard
+        stats={growth.data}
+        loading={growth.loading}
+        error={growth.error}
+        onRetry={() => void growth.reload()}
+      />
 
       <SectionCard
         title="Vad finns var"
