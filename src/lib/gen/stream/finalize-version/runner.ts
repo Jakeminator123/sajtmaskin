@@ -588,6 +588,7 @@ export async function finalizeAndSaveVersion(
     removedDossiers,
     repairScopeId,
     importedRepoModeHint: importedRepoMode,
+    ...(generationInput?.businessFacts && { businessFacts: generationInput.businessFacts }),
   });
   contentForVersion = fastPathContent;
   // Post-merge lane (`repairGeneratedFiles` in finalize-preflight) previously

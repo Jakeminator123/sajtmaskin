@@ -35,6 +35,11 @@ import { StepGoals } from "@/components/modals/prompt-wizard/steps/step-goals";
 import { StepResearch } from "@/components/modals/prompt-wizard/steps/step-research";
 import { StepDesign } from "@/components/modals/prompt-wizard/steps/step-design";
 import { StepReview } from "@/components/modals/prompt-wizard/steps/step-review";
+import {
+  checkWizardBusinessFacts,
+  emptyWizardBusinessFacts,
+  hasWizardBusinessFactsErrors,
+} from "@/components/modals/prompt-wizard/wizard-business-facts";
 
 /**
  * PromptWizardModal V2 - Adaptive Business Analysis Wizard
@@ -95,6 +100,9 @@ export function PromptWizardModalV2({
   const [locationLat, setLocationLat] = useState<number | undefined>();
   const [locationLng, setLocationLng] = useState<number | undefined>();
   const [existingWebsite, setExistingWebsite] = useState("");
+  // H15: optional Företagsuppgifter. Not kept in the localStorage draft.
+  const [businessFacts, setBusinessFacts] = useState(emptyWizardBusinessFacts);
+  const businessFactsCheck = useMemo(() => checkWizardBusinessFacts(businessFacts), [businessFacts]);
 
   // ═══════════════════════════════════════════════════════════════
   // STEP 2: Your Goals
@@ -323,7 +331,11 @@ export function PromptWizardModalV2({
   const canProceed = useCallback(() => {
     switch (step) {
       case 1:
-        return companyName.trim().length >= 2 && industry.length > 0;
+        return (
+          companyName.trim().length >= 2 &&
+          industry.length > 0 &&
+          !hasWizardBusinessFactsErrors(businessFactsCheck)
+        );
       case 2:
         return purposes.length > 0;
       case 3:
@@ -348,6 +360,7 @@ export function PromptWizardModalV2({
     step,
     companyName,
     industry,
+    businessFactsCheck,
     purposes,
     selectedPalette,
     customColors,
@@ -528,6 +541,10 @@ export function PromptWizardModalV2({
       );
       return;
     }
+    if (hasWizardBusinessFactsErrors(businessFactsCheck)) {
+      setError("Kontrollera kontaktuppgifterna i första steget, eller töm fälten.");
+      return;
+    }
 
     const componentChoices: ComponentChoices = {
       hero: "geometric",
@@ -558,6 +575,7 @@ export function PromptWizardModalV2({
       websiteAnalysis: websiteAnalysis || undefined,
       usp: usp || undefined,
       followUpAnswers: Object.keys(followUpAnswers).length ? followUpAnswers : undefined,
+      businessFacts: businessFactsCheck.facts,
     };
 
     clearDraft();
@@ -584,6 +602,7 @@ export function PromptWizardModalV2({
     websiteAnalysis,
     usp,
     followUpAnswers,
+    businessFactsCheck,
     editedPrompt,
     generatedPrompt,
     setError,
@@ -672,6 +691,9 @@ export function PromptWizardModalV2({
               handleScrapeWebsite={handleScrapeWebsite}
               isScraping={isScraping}
               scrapedData={scrapedData}
+              businessFacts={businessFacts}
+              setBusinessFacts={setBusinessFacts}
+              businessFactsErrors={businessFactsCheck.errors}
             />
           )}
 

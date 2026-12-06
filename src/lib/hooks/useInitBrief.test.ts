@@ -449,3 +449,22 @@ describe("useInitBrief — auth refusal", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 });
+
+describe("useInitBrief — H15: Företagsuppgifter före första bygget", () => {
+  it("names the order's project so the brief route can read its owner-checked facts", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ pages: [] })));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const withProject = renderHook(() => useInitBrief({
+        model: "openai/gpt-4.1", deep: true, imageGenerations: false, appProjectId: "proj_1",
+      }));
+      await withProject.result.current.generateDynamicInstructions("Eriks Bygg", { forceDeepBrief: true });
+      const withoutProject = renderHook(() => useInitBrief({ model: "openai/gpt-4.1", deep: true, imageGenerations: false }));
+      await withoutProject.result.current.generateDynamicInstructions("Eriks Bygg", { forceDeepBrief: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ projectId: "proj_1" });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).not.toHaveProperty("projectId");
+  });
+});

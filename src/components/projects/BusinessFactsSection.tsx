@@ -128,7 +128,10 @@ type FormState = {
   contact: ContactForm;
 };
 
-function toForm(facts: BusinessFactsPersisted | null): FormState {
+/** Form shape shared with the wizard's optional Företagsuppgifter (H15). */
+export type BusinessFactsForm = FormState;
+
+export function toForm(facts: BusinessFactsPersisted | null): FormState {
   return {
     mode: facts?.hours.mode ?? "unspecified",
     week: facts?.hours.week ?? structuredClone(EMPTY_WEEK),
@@ -170,14 +173,14 @@ export function toInput(form: FormState): BusinessFactsInput {
   };
 }
 
-const MODE_HELP: Record<OpeningHoursMode, string> = {
+export const MODE_HELP: Record<OpeningHoursMode, string> = {
   unspecified: "Sajten visar inga öppettider alls.",
   regular: "Välj tider per veckodag. Dagar utan öppet markeras som stängda.",
   always_open: "För webbutiker, självbetjäning och tjänster som alltid är tillgängliga.",
   by_appointment: "Inga fasta tider. Sajten hänvisar till bokning eller kontakt.",
 };
 
-function DayRow({
+export function DayRow({
   day,
   value,
   onChange,
