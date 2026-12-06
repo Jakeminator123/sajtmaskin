@@ -98,9 +98,8 @@ export function addCarriedSourceImage(
 
 const PICTURE_WORDS =
   "bild(?:en|er|erna)?|foto(?:t|n|na|grafi(?:et|er|erna)?)?|logga(?:n)?|loggor(?:na)?|logotyp(?:en|er|erna)?|logo(?:s|n)?|images?|pictures?|photos?";
-const PICTURE_MENTION = new RegExp(String.raw`(?:${PICTURE_WORDS})(?![\p{L}\p{N}])`, "iu");
 const NO_PICTURES = new RegExp(
-  String.raw`(?<![\p{L}\p{N}])(?:bildfri(?:tt|a)?|(?:utan|inga|ingen|inte\s+(?:några|någon)|no|without)\s+(?:[\p{L}-]+\s+){0,2}?(?:${PICTURE_WORDS}))(?![\p{L}\p{N}])`,
+  String.raw`(?<![\p{L}\p{N}])(?:bildfri(?:tt|a)?|(?:utan|inga|ingen|inte\s+(?:några|någon)|no|without)\s+(?!(?:andra|övriga|other|additional)\s)(?:[\p{L}-]+\s+){0,2}?(?:${PICTURE_WORDS}))(?![\p{L}\p{N}])`,
   "iu",
 );
 
@@ -109,19 +108,20 @@ export function orderExcludesPictures(order: string): boolean {
   return NO_PICTURES.test(order);
 }
 
-/**
- * The waiting pictures an agent's order receives. The engine embeds every
- * attached picture, so an order about something else gets none and the
- * pictures keep waiting. An order that names a saved address gets exactly
- * those; otherwise an order that speaks of a picture gets all of them.
- */
+/** Only explicit action selections that still belong to this customer's queue can become attachments. */
 export function carriedSourceImagesForAgentOrder(
   order: string,
   images: readonly CarriedSourceImage[],
+  selectedUrls: readonly string[] | undefined,
 ): CarriedSourceImage[] {
-  const named = images.filter((image) => order.includes(image.url));
-  if (named.length > 0) return named;
-  return !orderExcludesPictures(order) && PICTURE_MENTION.test(order) ? [...images] : [];
+  if (!selectedUrls?.length || orderExcludesPictures(order)) return [];
+  return images.filter((image) => selectedUrls.includes(image.url));
+}
+
+export function parseActionSourceImageUrls(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const urls = value.map(hostedMediaUrl).filter((url): url is string => url !== null);
+  return [...new Set(urls)].slice(0, MAX_CARRIED_SOURCE_IMAGES);
 }
 
 /**
@@ -173,7 +173,7 @@ export function formatCarriedSourceImages(images: readonly CarriedSourceImageRef
   if (images.length === 0) return "";
   return [
     "[SPARADE BILDER SOM FÖLJER MED NÄSTA BYGGE]",
-    "Kunden har valt dessa bilder från en inläst webbsida och sparat dem för sajten; be inte kunden ladda upp dem igen. En bild bifogas till din byggorder när ordern anger bildens exakta url. Gäller ordern en av bilderna: skriv var på sajten den ska sitta och ange dess exakta url. En order som gäller något annat får inga av bilderna; nämn dem inte där.",
+    "Kunden har sparat bilder för sajten, be inte kunden ladda upp dem igen. Välj bara bilder som kunden vill använda i den aktuella ändringen. Lägg deras exakta url i actionens sourceImageUrls (start_build eller fill_text_field) och beskriv placeringen i byggordern. Lämna listan tom när kunden vill avstå, ta bort en bild eller ändra något annat. En adress i löptext väljer aldrig en bild.",
     JSON.stringify(images),
     "[/SPARADE BILDER SOM FÖLJER MED NÄSTA BYGGE]",
   ].join("\n");

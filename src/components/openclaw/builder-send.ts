@@ -56,6 +56,7 @@ export async function sendViaBuilderBridge(
      * customer saved from a read page waits for an ordinary build instead.
      */
     carrySourceImages?: boolean;
+    sourceImageUrls?: readonly string[];
   } = {},
 ): Promise<{ ok: true; outcome: SendMessageOutcome } | { ok: false; error: string }> {
   const wait = await waitForBuilderSend({
@@ -103,7 +104,11 @@ export async function sendViaBuilderBridge(
   // the agent's order is text, and the engine can only embed what it is handed.
   // An order about something else gets none, and the pictures keep waiting.
   const carried = options.carrySourceImages === false
-    ? [] : carriedSourceImagesForAgentOrder(text, useOpenClawStore.getState().carriedSourceImages);
+    ? [] : carriedSourceImagesForAgentOrder(
+      [options.buildOrder?.originalCustomerPrompt, text].filter(Boolean).join("\n"),
+      useOpenClawStore.getState().carriedSourceImages,
+      options.sourceImageUrls,
+    );
   const attachments = carriedSourceImageAttachments(carried);
   const promptSource = resolveOpenClawPreparedPromptSource({
     editEnabled: readOpenClawPowers().any,

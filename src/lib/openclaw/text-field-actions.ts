@@ -5,6 +5,7 @@ import {
 
 import { parseOpenClawVideoProposal, type OpenClawVideoProposal } from "./video-proposal";
 import { parseAgentBuildReferences, type AgentBuildReferences } from "./agent-build-order";
+import { parseActionSourceImageUrls } from "./source-page";
 import { parseProposeComponentsAction, type OpenClawProposeComponentsAction } from "./component-proposal";
 
 const OPENCLAW_ACTION_OPEN_TAG = "<openclaw-action>";
@@ -31,6 +32,7 @@ export interface OpenClawFillTextFieldAction {
   type: "fill_text_field";
   target: string;
   value: string;
+  sourceImageUrls?: string[];
   label?: string;
   focus?: boolean;
   /**
@@ -81,6 +83,7 @@ export interface OpenClawStartBugHuntAction {
 export interface OpenClawStartBuildAction {
   type: "start_build";
   prompt: string;
+  sourceImageUrls?: string[];
   references?: AgentBuildReferences;
   label?: string;
   reason?: string;
@@ -411,6 +414,7 @@ function parseOpenClawStartBuildAction(value: unknown): OpenClawStartBuildAction
       : "";
   if (!prompt) return null;
   const references = parseAgentBuildReferences(candidate.references);
+  const sourceImageUrls = parseActionSourceImageUrls(candidate.sourceImageUrls);
   const label =
     typeof candidate.label === "string" ? candidate.label.trim().slice(0, 160) : "";
   const reason =
@@ -418,6 +422,7 @@ function parseOpenClawStartBuildAction(value: unknown): OpenClawStartBuildAction
   return {
     type: "start_build",
     prompt,
+    ...(sourceImageUrls && { sourceImageUrls }),
     ...(references && { references }),
     label: label || undefined,
     reason: reason || undefined,
@@ -456,11 +461,13 @@ function parseOpenClawFillTextFieldAction(
     typeof candidate.label === "string" ? candidate.label.trim().slice(0, 160) : "";
 
   if (!target || !textValue.trim()) return null;
+  const sourceImageUrls = parseActionSourceImageUrls(candidate.sourceImageUrls);
 
   return {
     type: "fill_text_field",
     target,
     value: textValue,
+    ...(sourceImageUrls && { sourceImageUrls }),
     label: label || undefined,
     focus: candidate.focus !== false,
     submit: candidate.submit === true,

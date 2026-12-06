@@ -42,7 +42,9 @@ describe("sendViaBuilderBridge — a picture saved from a read page", () => {
   it("attaches the saved picture to the agent's order and stops carrying it once the builder has the turn", async () => {
     const sendMessage = builder(true);
     const onAccepted = vi.fn();
-    const result = await sendViaBuilderBridge("Byt logga i sidhuvudet till den sparade bilden.", { onAccepted });
+    const result = await sendViaBuilderBridge("Byt logga i sidhuvudet till den sparade bilden.", {
+      onAccepted, sourceImageUrls: [logo.url],
+    });
 
     expect(result.ok).toBe(true);
     expect(sendMessage.mock.calls[0][1]?.attachments).toEqual([{
@@ -57,7 +59,7 @@ describe("sendViaBuilderBridge — a picture saved from a read page", () => {
 
   it("keeps the picture for the next build when the builder does not take the turn", async () => {
     const sendMessage = builder(false);
-    await sendViaBuilderBridge("Byt logga i sidhuvudet.");
+    await sendViaBuilderBridge("Byt logga i sidhuvudet.", { sourceImageUrls: [logo.url] });
 
     expect(sendMessage.mock.calls[0][1]?.attachments).toHaveLength(1);
     expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);
@@ -74,11 +76,21 @@ describe("sendViaBuilderBridge — a picture saved from a read page", () => {
     expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);
   });
 
+  it("honours the customer's image ban even when the agent repeats a saved URL and selects it", async () => {
+    const sendMessage = builder(true);
+    await sendViaBuilderBridge(`Den tidigare loggan var ${logo.url}.`, {
+      sourceImageUrls: [logo.url],
+      buildOrder: { originalCustomerPrompt: "Gör om sidan utan bilder.", agentCustomerTurnId: "c1", agentActionId: "a1" },
+    });
+    expect(sendMessage.mock.calls[0][1]?.attachments).toBeUndefined();
+    expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);
+  });
+
   it("attaches only the picture whose saved address the order names", async () => {
     const reception = { ...logo, url: "https://store.public.blob.vercel-storage.com/reception.jpg", originalUrl: "https://www.dg97.se/reception.jpg" };
     useOpenClawStore.setState({ carriedSourceImages: [logo, reception] });
     const sendMessage = builder(true);
-    await sendViaBuilderBridge(`Lägg ${reception.url} som bakgrund i heron.`);
+    await sendViaBuilderBridge("Använd den som bakgrund i heron.", { sourceImageUrls: [reception.url] });
 
     expect(sendMessage.mock.calls[0][1]?.attachments?.map((attachment) => attachment.url)).toEqual([reception.url]);
     expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);
@@ -86,7 +98,7 @@ describe("sendViaBuilderBridge — a picture saved from a read page", () => {
 
   it("leaves the picture out of an order that installs a chosen catalog block", async () => {
     const sendMessage = builder(true);
-    await sendViaBuilderBridge("Installera prisdelen med bilder.", { carrySourceImages: false });
+    await sendViaBuilderBridge("Installera prisdelen med bilder.", { carrySourceImages: false, sourceImageUrls: [logo.url] });
 
     expect(sendMessage.mock.calls[0][1]).toBeUndefined();
     expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);

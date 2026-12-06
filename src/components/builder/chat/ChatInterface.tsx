@@ -61,7 +61,7 @@ import { cn } from "@/lib/utils";
 import { resolveAgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { readActiveBuilderTarget } from "@/lib/openclaw/builder-target";
 import { SourcePagePanel, type SourcePagePanelHandle } from "@/components/openclaw/SourcePagePanel";
-import { carriedSourceImageAttachments, formatSelectedSourcePage, orderExcludesPictures, sourcePageHost, unselectedSourcePageUrl, type CarriedSourceImage, type SelectedSourcePage } from "@/lib/openclaw/source-page";
+import { carriedSourceImageAttachments, carriedSourceImagesForAgentOrder, formatSelectedSourcePage, orderExcludesPictures, sourcePageHost, unselectedSourcePageUrl, type CarriedSourceImage, type SelectedSourcePage } from "@/lib/openclaw/source-page";
 import { readTaskAttachmentIds } from "@/lib/openclaw/read-task-input";
 import { appendProjectMediaLibraryScope } from "@/lib/media/project-media-library";
 import { useOpenClawPowers } from "@/components/openclaw/useOpenClawPowers";
@@ -84,6 +84,7 @@ import {
   type FigmaPreviewResponse,
 } from "@/lib/api/figma-preview-contract";
 import {
+  OPENCLAW_BUILDER_CHAT_TARGET,
   isOpenClawPreparedSend,
   resolveOpenClawPreparedPromptSource,
   type OpenClawPreparedPromptSource,
@@ -900,8 +901,15 @@ export function ChatInterface({
     const ownAttachments = hasSuccessFiles ? filesToAttachments(files) : [];
     // En bild som sparades under en lästur följer med nästa bygge. Raden ovanför
     // textrutan visar det. En beställning «utan bilder» lämnar bilden väntande.
+    const fill = useOpenClawStore.getState().preparedFill;
+    const picks = fill?.target === OPENCLAW_BUILDER_CHAT_TARGET && fill.value.trim() === baseMessage.trim()
+      ? carriedSourceImagesForAgentOrder(
+        [fill.buildOrder?.originalCustomerPrompt, baseMessage].filter(Boolean).join("\n"),
+        carriedSourceImages,
+        fill.sourceImageUrls,
+      ) : carriedSourceImages;
     const carriedAttachments = (carrySourceImages && !orderExcludesPictures(baseMessage)
-      ? carriedSourceImageAttachments(carriedSourceImages) : [])
+      ? carriedSourceImageAttachments(picks) : [])
       .filter((carried) => !ownAttachments.some((attachment) => attachment.url === carried.url));
     const fileAttachments = [...ownAttachments, ...carriedAttachments];
     const figmaAttachment = await resolveFigmaAttachment(figmaLink);

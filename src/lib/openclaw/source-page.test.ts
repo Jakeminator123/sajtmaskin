@@ -183,20 +183,17 @@ describe("a picture saved from a read page", () => {
     expect(orderExcludesPictures(order)).toBe(false);
   });
 
-  it("gives an agent's order the waiting pictures only when the order is about a picture", () => {
+  it("uses explicit selections from the queue and respects an image-free order", () => {
     const other: CarriedSourceImage = {
       ...carried, url: "https://store.public.blob.vercel-storage.com/reception.jpg", originalUrl: "https://www.dg97.se/reception.jpg",
     };
     const waiting = [carried, other];
-    // Speaks of a picture: all waiting pictures follow.
-    expect(carriedSourceImagesForAgentOrder("Byt logotypen i sidhuvudet till den sparade loggan.", waiting)).toEqual(waiting);
-    expect(carriedSourceImagesForAgentOrder("Lägg in produktbilden under rubriken.", waiting)).toEqual(waiting);
-    // Names one saved address: exactly that picture, even beside a «no other pictures».
-    expect(carriedSourceImagesForAgentOrder(`Lägg ${other.url} i heron, utan andra bilder.`, waiting)).toEqual([other]);
-    // About something else, or asks for no pictures: none, and they keep waiting.
-    expect(carriedSourceImagesForAgentOrder("Byt färg på knappen till blå.", waiting)).toEqual([]);
-    expect(carriedSourceImagesForAgentOrder("Lägg till en utbildningssida.", waiting)).toEqual([]);
-    expect(carriedSourceImagesForAgentOrder("Bygg ett kontaktkort med ring och mejl, utan formulär eller bilder.", waiting)).toEqual([]);
+    expect(carriedSourceImagesForAgentOrder("Använd den i sidhuvudet.", waiting, [other.url])).toEqual([other]);
+    expect(carriedSourceImagesForAgentOrder("Visa den, utan andra bilder.", waiting, [other.url])).toEqual([other]);
+    expect(carriedSourceImagesForAgentOrder(`Ta bort bilden ${other.url}.`, waiting, [])).toEqual([]);
+    expect(carriedSourceImagesForAgentOrder("Nämn logotypen.", waiting, undefined)).toEqual([]);
+    expect(carriedSourceImagesForAgentOrder(`Gör om ${other.url}, nu utan bilder.`, waiting, [other.url])).toEqual([]);
+    expect(carriedSourceImagesForAgentOrder("Visa den här.", [carried], [other.url])).toEqual([]);
   });
 
   it("shows the short host name of the page", () => {
