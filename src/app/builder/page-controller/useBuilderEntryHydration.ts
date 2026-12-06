@@ -160,7 +160,7 @@ export function useBuilderEntryHydration({
             router.replace(`/builder?${params.toString()}`);
             return;
           }
-          setCurrentInitBuildChoices(choices);
+          setCurrentInitBuildChoices(choices, { source: "hydration" });
         }
         setEntryIntentActive(true);
         setResolvedPrompt(data.prompt);

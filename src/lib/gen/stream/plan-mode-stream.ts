@@ -248,6 +248,7 @@ export function createPlanModeStream(params: {
         } catch {
           // ignore
         }
+        pipelineReader = null;
       }
 
       const resolvedPlanArtifact = resolvePlanArtifact(accumulatedContent, toolPlanArtifact);

@@ -95,6 +95,7 @@ export async function getPromptHandoffByIdForOwner(
   id: string,
   scope: ProjectOwnerScope,
 ): Promise<PromptHandoff | null> {
+  if (id.startsWith("build_request:")) return null;
   assertDbConfigured();
   const ownerCondition = buildPromptHandoffOwnerCondition(scope);
   if (!ownerCondition) return null;
@@ -110,6 +111,7 @@ export async function consumePromptHandoffForOwner(
   id: string,
   scope: ProjectOwnerScope,
 ): Promise<PromptHandoff | null> {
+  if (id.startsWith("build_request:")) return null;
   assertDbConfigured();
   const ownerCondition = buildPromptHandoffOwnerCondition(scope);
   if (!ownerCondition) return null;

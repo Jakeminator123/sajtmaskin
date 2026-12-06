@@ -392,6 +392,7 @@ export async function prepareF3ApprovalBuildRound(params: {
   promptStartedAt: number;
   req: Request;
   attachSessionCookie: (response: Response) => Response;
+  onCompleted?: () => Promise<void>;
 }): Promise<
   | Response
   | {
@@ -456,9 +457,12 @@ export async function prepareF3ApprovalBuildRound(params: {
         previousFiles.map((file) => file.path),
       ).length === 0
     ) {
-      await chatRepo
+      const saved = await chatRepo
         .addMessage(engineChat.id, "assistant", F3_APPROVAL_NOTHING_TO_BUILD_MESSAGE)
         .catch(() => null);
+      // The response can disappear without a reader. Confirm this exact saved
+      // close-out before returning, while uncertain persistence remains unknown.
+      if (saved?.id) await params.onCompleted?.().catch(() => {});
       devLogAppend("in-progress", {
         type: "f3.approval_nothing_to_build",
         chatId,

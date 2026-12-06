@@ -2,6 +2,11 @@
 // admission/context and downstream generation are stubbed; scaffold matching,
 // request intent, variants and hint formatting remain the production owners.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+const buildOrders = vi.hoisted(() => ({ replay: vi.fn(async () => null as Response | null), accept: vi.fn<(order: unknown) => Promise<Response | null>>(async () => null), fail: vi.fn(async () => {}) }));
+vi.mock("@/lib/db/services/build-request", async (original) => ({
+  ...await original<typeof import("@/lib/db/services/build-request")>(),
+  replayBuildRequest: buildOrders.replay, acceptBuildRequest: buildOrders.accept, failBuildRequest: buildOrders.fail,
+}));
 
 vi.mock("@/lib/config", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/config")>();
@@ -147,6 +152,7 @@ import { resolveAppProjectIdForRequest } from "@/lib/tenant";
 import { resolveConfiguredEnvKeys } from "./configured-env-keys";
 import { resolveOrchestrationBase, finalizeOrchestrationPrompts, buildGenerationInputPackage } from "@/lib/gen/orchestrate";
 import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
+import { getCurrentUser } from "@/lib/auth/auth";
 import { appendHydratedTextAttachmentExcerpts } from "@/lib/gen/attachment-text-hydrate";
 import { rehostAuditSourceImages } from "@/lib/media/rehost-remote-image";
 import { createInitialVersion } from "@/app/demo/_lib/mock-data";
@@ -157,6 +163,41 @@ import { buildRoutePlan } from "@/lib/gen/route-plan";
 
 const landingPrompt = "Bygg en landing page med hero och call to action för ett lokalt företag";
 const dashboardPrompt = "Bygg en dashboard med analytics, charts, metrics, kpi och reports";
+
+describe("ordinary initial full-build receipt placement", () => {
+  const request = () => new Request("https://example.com/api/engine/chats/stream", {
+    method: "POST", headers: { "content-type": "application/json", "x-build-request-id": "11111111-1111-4111-8111-111111111111" },
+    body: JSON.stringify({ message: landingPrompt, meta: { appProjectId: "fixture-project", engineOperation: "build" } }),
+  });
+  it("replays a saved ordinary full order before credits, brief, chat insertion or generation", async () => {
+    vi.mocked(getCurrentUser).mockResolvedValueOnce({ id: "fixture-user" } as never);
+    buildOrders.replay.mockResolvedValueOnce(Response.json({ id: "saved-chat", reusedBuildRequest: true }));
+    const response = await handleCreateChatStreamPost(request());
+    expect(await response.json()).toMatchObject({ id: "saved-chat", reusedBuildRequest: true });
+    expect(prepareGenerationCredits).not.toHaveBeenCalled();
+    expect(tryGenerateServerAutoBrief).not.toHaveBeenCalled();
+    expect(buildOrders.accept).not.toHaveBeenCalled();
+  });
+  it("does not claim a rejected unauthenticated/credit order; the same request can be repaired", async () => {
+    vi.mocked(prepareGenerationCredits).mockResolvedValueOnce({ ok: false, response: Response.json({ requiresAuth: true }, { status: 401 }) } as never);
+    expect((await handleCreateChatStreamPost(request())).status).toBe(401);
+    expect(buildOrders.accept).not.toHaveBeenCalled();
+    await handleCreateChatStreamPost(request());
+    expect(buildOrders.accept).toHaveBeenCalledTimes(1);
+    expect(buildOrders.accept.mock.calls[0][0]).toMatchObject({ userId: "fixture-user", projectId: "fixture-project" });
+  });
+  it("does not touch a private receipt until project ownership is resolved", async () => {
+    vi.mocked(resolveAppProjectIdForRequest).mockResolvedValueOnce(null);
+    expect((await handleCreateChatStreamPost(request())).status).toBe(400);
+    expect(buildOrders.replay).not.toHaveBeenCalled();
+    expect(buildOrders.accept).not.toHaveBeenCalled();
+  });
+  it("marks an accepted init's pre-stream failure without reporting its bound chat as a completed build", async () => {
+    await handleCreateChatStreamPost(request()); // Existing fixture fails at the initial brief boundary.
+    expect(buildOrders.accept).toHaveBeenCalledOnce();
+    expect(buildOrders.fail).toHaveBeenCalledOnce();
+  });
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

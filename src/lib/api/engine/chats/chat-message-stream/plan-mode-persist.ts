@@ -41,7 +41,7 @@ export async function persistPlanModeAssistantAndRecordExit(params: {
   hasBlockers: boolean;
   context: PlanModeResolvedContext;
   promptStartedAt: number;
-}): Promise<void> {
+}): Promise<boolean> {
   const assistantMessage = buildPlanModeAssistantMessage({
     planData: params.planData,
     hasBlockers: params.hasBlockers,
@@ -77,6 +77,9 @@ export async function persistPlanModeAssistantAndRecordExit(params: {
     durationMs: Date.now() - params.promptStartedAt,
     persistError,
   });
+  // Error/empty fallback rows are history, not an acknowledged planner result.
+  return persisted && params.context.upstreamErrorMessage === null &&
+    (assistantMessage.kind === "plan" || assistantMessage.kind === "planner-text");
 }
 
 /**

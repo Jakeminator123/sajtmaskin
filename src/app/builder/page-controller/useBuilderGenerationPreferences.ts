@@ -18,9 +18,12 @@ import {
 import { consumeFirstBuildFromWelcome } from "@/lib/builder/welcome-composer-bridge";
 import { useLocalStorageBooleanSync } from "@/lib/hooks/useLocalStorageSync";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
+import type { ScaffoldMode } from "@/lib/gen/scaffolds/types";
+import { readPendingBuildDesignTheme } from "@/lib/hooks/chat/build-request";
 
 type Params = {
   chatId: string | null;
+  appProjectId?: string | null;
   serverModelTier?: ModelTier | null;
   createdChatSettingsRef: RefObject<CreatedChatGenerationSettings | null>;
   enableThinking: boolean;
@@ -33,6 +36,8 @@ type Params = {
   setEnableBlobMedia: Dispatch<SetStateAction<boolean>>;
   designTheme: DesignTheme;
   setDesignTheme: Dispatch<SetStateAction<DesignTheme>>;
+  setScaffoldMode?: Dispatch<SetStateAction<ScaffoldMode>>;
+  setScaffoldId?: Dispatch<SetStateAction<string | null>>;
 };
 
 /** Legacy global key. Read never again; removed on mount. */
@@ -50,6 +55,7 @@ export const WELCOME_DESIGN_THEME_KEY = "sajtmaskin:welcomeDesignTheme";
  */
 export function useBuilderGenerationPreferences({
   chatId,
+  appProjectId,
   serverModelTier,
   createdChatSettingsRef,
   enableThinking,
@@ -62,6 +68,8 @@ export function useBuilderGenerationPreferences({
   setEnableBlobMedia,
   designTheme,
   setDesignTheme,
+  setScaffoldMode,
+  setScaffoldId,
 }: Params) {
   // Legacy localStorage cleanup
   useEffect(() => {
@@ -158,7 +166,8 @@ export function useBuilderGenerationPreferences({
   //
   // Now: the welcome state remembers its draft for this tab only; a chat opened
   // from a URL (`?chatId=` at mount, or `?project=` hydrated later) starts at
-  // Auto (its colors already live in its own globals.css); a chat created here
+  // Auto (its colors already live in its own globals.css), except while
+  // recovering its own pending build order; a chat created here
   // keeps the choice it was built with; switching from one chat to another
   // clears it. "Ny chatt" resets it in useBuilderProjectActions.
   const initialChatIdRef = useRef(chatId);
@@ -181,28 +190,59 @@ export function useBuilderGenerationPreferences({
   }, [setDesignTheme]);
 
   const themeChatIdRef = useRef(chatId);
-  useEffect(() => {
+  const themeProjectIdRef = useRef(appProjectId);
+  const recoveredThemeScopeRef = useRef<string | null>(null);
+  const customerThemeChangeRef = useRef<{ chatId: string | null; projectId: string | null | undefined } | null>(null);
+  const scaffoldSelectionChangedRef = useRef(false);
+  const setCustomerScaffoldMode = useCallback<Dispatch<SetStateAction<ScaffoldMode>>>((value) => {
+    scaffoldSelectionChangedRef.current = true;
+    setScaffoldMode?.(value);
+  }, [setScaffoldMode]);
+  const setCustomerScaffoldId = useCallback<Dispatch<SetStateAction<string | null>>>((value) => {
+    scaffoldSelectionChangedRef.current = true;
+    setScaffoldId?.(value);
+  }, [setScaffoldId]);
+  const setCustomerDesignTheme = useCallback<Dispatch<SetStateAction<DesignTheme>>>((value) => {
+    customerThemeChangeRef.current = { chatId, projectId: appProjectId };
+    setDesignTheme(value);
+  }, [chatId, appProjectId, setDesignTheme]);
+  useLayoutEffect(() => {
     const previous = themeChatIdRef.current;
+    const previousProject = themeProjectIdRef.current;
     themeChatIdRef.current = chatId;
-    if (!chatId || previous === chatId) return;
+    themeProjectIdRef.current = appProjectId;
+    const projectChanged = Boolean(previousProject && appProjectId && previousProject !== appProjectId);
+    if ((previous && previous !== chatId) || projectChanged) {
+      customerThemeChangeRef.current = null;
+      scaffoldSelectionChangedRef.current = false;
+    }
+    if (!chatId) { recoveredThemeScopeRef.current = null; return; }
+    const scope = JSON.stringify([appProjectId ?? null, chatId]);
+    if (previous === chatId && recoveredThemeScopeRef.current === scope) return;
+    recoveredThemeScopeRef.current = scope;
     // An empty start that gets a chat id is either a chat CREATED here or an
     // existing project HYDRATED via `?project=` (the chat id arrives after
     // `/api/projects/:id/chat`). Only the first keeps the welcome choice: it is
     // what the create request was sent with. The welcome surface marks a build
     // that starts before any chat exists (R-1743 P2).
     const createdHere = !previous && consumeFirstBuildFromWelcome();
-    if (!createdHere) {
-      // Another or an existing project: its colors are already in its own files.
-      setDesignTheme(DEFAULT_DESIGN_THEME);
+    if (createdHere) {
+      try { sessionStorage.removeItem(WELCOME_DESIGN_THEME_KEY); } catch { /* storage unavailable */ }
+    }
+    const edit = customerThemeChangeRef.current;
+    const customerChangedTheme = edit?.chatId === chatId && (!edit.projectId || edit.projectId === appProjectId);
+    const pendingTheme = readPendingBuildDesignTheme(appProjectId, chatId);
+    if (!customerChangedTheme && pendingTheme !== null) {
+      // F5 must restore the submitted palette before normal intent matching.
+      // This is scoped to its pending receipt, never another site's draft.
+      if (designTheme !== pendingTheme) setDesignTheme(pendingTheme);
       return;
     }
-    // Created from the welcome state: the draft is consumed, like Byggval.
-    try {
-      sessionStorage.removeItem(WELCOME_DESIGN_THEME_KEY);
-    } catch {
-      /* ignore */
+    if (!customerChangedTheme && (previous !== chatId || projectChanged) && !createdHere) {
+      // Another or an existing project: its colors are already in its own files.
+      setDesignTheme(DEFAULT_DESIGN_THEME);
     }
-  }, [chatId, setDesignTheme]);
+  }, [chatId, appProjectId, designTheme, setDesignTheme]);
 
   useEffect(() => {
     if (typeof window === "undefined" || chatId) return;
@@ -215,8 +255,9 @@ export function useBuilderGenerationPreferences({
     }
   }, [chatId, designTheme]);
 
-  return useCallback(() => {
+  const isModelTierReady = useCallback(() => {
     const scope = generationSettingsScope.current;
     return !chatId || (scope?.chatId === chatId && !scope.awaitingServerTier && !scope.applying);
   }, [chatId]);
+  return { isModelTierReady, setCustomerDesignTheme, setCustomerScaffoldMode, setCustomerScaffoldId, scaffoldSelectionChangedRef };
 }

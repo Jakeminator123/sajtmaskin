@@ -67,6 +67,7 @@ export async function runPlanModeTurn(params: {
   followUpIntent: FollowUpIntentMode;
   requestAttachments: ReturnType<typeof normalizeRequestAttachments>;
   commitCreditsOnce: ReturnType<typeof createCommitCreditsOnce>;
+  onCompleted?: () => Promise<void>;
   promptStartedAt: number;
   /** Ägare för spårraderna (`plan-mode-trace.ts`). */
   sessionId: string;
@@ -201,6 +202,7 @@ export async function runPlanModeTurn(params: {
     optimizedPromptChars: optimizedMessage.length,
   });
 
+  let resultPersisted = false;
   const planPipelineStream = createPlanModePipelineStream({
     optimizedMessage,
     planSystemPrompt,
@@ -234,7 +236,7 @@ export async function runPlanModeTurn(params: {
         persistAssistantSummary: async (planData, hasBlockers, context) => {
           // Varje planner-tur ska lämna EN assistentrad efter sig, plan eller inte
           // (prod chat 785c8d7a): utan den försvinner svaret vid reload.
-          await persistPlanModeAssistantAndRecordExit({
+          resultPersisted = await persistPlanModeAssistantAndRecordExit({
             chatId,
             traceOwner,
             planData,
@@ -252,7 +254,11 @@ export async function runPlanModeTurn(params: {
           planArtifact: planData,
           planMode: true,
         }),
-        commitCredits: commitCreditsOnce,
+        commitCredits: async () => {
+          await commitCreditsOnce();
+          // Receipt observation cannot invalidate a saved plan or restart billing.
+          if (resultPersisted) await params.onCompleted?.().catch(() => {});
+        },
         commitCreditsPosition: "before-done",
         normalizeQuestionToolCallIds: true,
       }),
