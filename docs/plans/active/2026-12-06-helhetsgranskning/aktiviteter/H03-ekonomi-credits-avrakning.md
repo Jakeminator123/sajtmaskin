@@ -8,7 +8,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Insats | M |
 | Påverkan (1-5) | 5 |
 | Gäller | Produktion (bekräftat 2026-12-06: `/admin/priser` visar Påslag 2, USD/SEK 10,5 och SEK per credit 3) |
-| Ägarbeslut | E1-E3 2026-12-06: ägarens ord och orkestratorns standardval nedan. Betalning kräver dessutom att beslutet registreras på PR:en (`pr-merge.mdc` punkt 3). |
+| Ägarbeslut | E1-E3 2026-12-06: ägarens ord och orkestratorns standardval nedan, som ägaren bekräftade samma dag. Båda är registrerade som PR-kommentarer på #1954 (`pr-merge.mdc` punkt 3). |
 
 ## Ägarbeslut 2026-12-06
 
@@ -20,9 +20,17 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 ## Standardval som agenten redovisar på PR:en
 
-Orkestratorns val; de gäller tills ägaren säger annat. När ägarbeslutet
-registreras på PR:en (`pr-merge.mdc` punkt 3) bekräftar ägaren standardvalen,
-inte bara E1-E3.
+Orkestratorns val. Ägaren bekräftade standardvalen 2026-12-06 (registrerat på
+PR:en, `pr-merge.mdc` punkt 3). Frågan: «Godkänner du startkraven: Hög 60 och
+Extra hög 95 credits, negativt saldo spärrar nästa bygge, gratisgenerering bara
+på Låg/Mellan?», ställd tillsammans med en fråga om #1963. Ägarens svar,
+ordagrant: «Ja till båda men förklara sedan».
+
+Orkestratorns tolkning (inte ägarens ord): «båda» avser #1954 och #1963, och
+svaret bekräftar startkraven per nivå (Låg 10/6, Mellan 12/8, Hög 60/30, Extra
+hög 95/50 för bygge/förfining), spärren vid negativt saldo, avskrivningen under
+-10 och gratis bara på Låg och Mellan. Påslaget och de fasta dragen ingick inte
+i frågan.
 
 - **E1:** Paketen (49/99/179) och villkoren står kvar. Avräkningens kreditvärde
   blir 100 öre brutto (1 kr inklusive moms, samma som paketpriset), inte 3 kr.
