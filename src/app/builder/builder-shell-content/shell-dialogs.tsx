@@ -110,6 +110,7 @@ export function BuilderShellDialogs({
             onClose={() => vm.setDomainManagerOpen(false)}
             chatId={vm.chatId}
             deploymentId={vm.activeDeploymentId ?? vm.liveDeploymentId}
+            projectId={vm.appProjectId ?? null}
           />
 
           <SeoReportDialog

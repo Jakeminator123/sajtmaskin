@@ -3,9 +3,11 @@ import { NextRequest } from "next/server";
 
 const getCurrentUser = vi.hoisted(() => vi.fn());
 const getUserTransactions = vi.hoisted(() => vi.fn());
+const listDomainOrdersForUser = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser }));
 vi.mock("@/lib/db/services/transactions", () => ({ getUserTransactions }));
+vi.mock("@/lib/db/services/domain-orders", () => ({ listDomainOrdersForUser }));
 
 const { GET } = await import("./route");
 
@@ -36,6 +38,56 @@ describe("GET /api/konto", () => {
       diamonds: 42,
     });
     getUserTransactions.mockResolvedValue([ledgerRow("tx_own")]);
+    listDomainOrdersForUser.mockResolvedValue([]);
+  });
+
+  it("lists the session user's own domains without holder or payment details", async () => {
+    const order = {
+      id: "order_1",
+      domain: "exempel.se",
+      status: "registered",
+      project_id: "proj_1",
+      price_ore: 14900,
+      renewal_price_ore: 19900,
+      domain_added_to_project: true,
+      registered_at: new Date("2026-12-01T10:00:00.000Z"),
+      failure_reason: null,
+      created_at: new Date("2026-12-01T09:00:00.000Z"),
+    };
+    listDomainOrdersForUser.mockResolvedValue([
+      order,
+      { ...order, id: "order_2", domain: "vantar.se", status: "pending_payment" },
+      { ...order, id: "order_3", domain: "fastnade.se", status: "registration_failed", registered_at: null },
+    ]);
+
+    const body = await (await GET(request("?userId=user_other"))).json();
+
+    expect(listDomainOrdersForUser).toHaveBeenCalledWith("user_1");
+    expect(body.domains).toEqual([
+      {
+        id: "order_1",
+        domain: "exempel.se",
+        statusLabel: "Aktiv",
+        tone: "ok",
+        detail: "Kopplad till din sajt.",
+        projectId: "proj_1",
+        priceSek: 149,
+        renewalSek: 199,
+        registeredAt: "2026-12-01T10:00:00.000Z",
+      },
+      expect.objectContaining({ id: "order_3", statusLabel: "Behöver hjälp", tone: "problem" }),
+    ]);
+  });
+
+  it("still answers with account and ledger when the domain list cannot be read", async () => {
+    listDomainOrdersForUser.mockRejectedValue(new Error("db down"));
+
+    const response = await GET(request());
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.domains).toBeNull();
+    expect(body.transactions).toHaveLength(1);
   });
 
   it("returns 401 without a signed-in user and does not read the ledger", async () => {

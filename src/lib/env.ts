@@ -75,6 +75,9 @@ export const serverSchema = z.object({
   DOMAIN_CONNECT_TRUSTED_ORIGINS: z.string().optional(),
   LOOPIA_API_USER: z.string().optional(),
   LOOPIA_API_PASSWORD: z.string().optional(),
+  // Older local spelling of the same two Loopia values.
+  LOOPIA_USER: z.string().optional(),
+  LOOPIA_API: z.string().optional(),
 
   // OAuth – Google
   GOOGLE_CLIENT_ID: z.string().optional(),

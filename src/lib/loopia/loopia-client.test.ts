@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   domainIsFree,
+  isLoopiaConfigured,
+  loopiaCredentials,
   observeLoopiaOrder,
   submitLoopiaOrder,
   LoopiaOrderRejected,
@@ -82,6 +84,26 @@ afterEach(() => {
 });
 
 describe("Loopia XML-RPC", () => {
+  it("accepts the older local env spelling, but never mixes the two pairs", async () => {
+    vi.stubEnv("LOOPIA_API_USER", "");
+    vi.stubEnv("LOOPIA_API_PASSWORD", "");
+    expect(isLoopiaConfigured()).toBe(false);
+
+    vi.stubEnv("LOOPIA_USER", "legacy-user");
+    expect(isLoopiaConfigured()).toBe(false);
+    vi.stubEnv("LOOPIA_API_USER", "half-pair");
+    expect(loopiaCredentials()).toBeNull();
+
+    vi.stubEnv("LOOPIA_API", "legacy-secret");
+    expect(loopiaCredentials()).toEqual({ user: "legacy-user", password: "legacy-secret" });
+    responds("OK");
+    expect(await domainIsFree("exempel.se")).toBe("OK");
+    expect(calls()[0]).toContain("<string>legacy-user</string>");
+
+    vi.stubEnv("LOOPIA_API_PASSWORD", "documented-secret");
+    expect(loopiaCredentials()).toEqual({ user: "half-pair", password: "documented-secret" });
+  });
+
   it("reads availability and sends a holder for the exact DNS-capable reseller order", async () => {
     responds("OK", { status: "OK", order_reference: "ref1" });
     expect(await domainIsFree("exempel.se")).toBe("OK");
