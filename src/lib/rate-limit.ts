@@ -220,6 +220,19 @@ function getLimiter(
 }
 
 /**
+ * The caller's address as the platform reports it, or "unknown". `x-real-ip`
+ * wins; `x-forwarded-for` is read only outside production or with
+ * SAJTMASKIN_TRUST_X_FORWARDED_FOR.
+ */
+export function getClientIp(request: Request): string {
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  const forwardedIp = trustForwardedForHeader()
+    ? request.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
+    : null;
+  return realIp || forwardedIp || "unknown";
+}
+
+/**
  * Rate-limit identity. Only a VERIFIED user id may override the IP key —
  * guest/session identifiers are client-controlled (cookie / x-session-id
  * header) and would let callers rotate themselves into fresh buckets.
@@ -227,14 +240,7 @@ function getLimiter(
 export function getClientId(request: Request, identity?: { userId?: string }): string {
   const userId = identity?.userId?.trim();
   if (userId) return `user:${userId}`;
-
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  const forwardedIp = trustForwardedForHeader()
-    ? request.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
-    : null;
-  const ip = realIp || forwardedIp || "unknown";
-
-  return `ip:${ip}`;
+  return `ip:${getClientIp(request)}`;
 }
 
 export function checkRateLimit(

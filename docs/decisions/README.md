@@ -26,7 +26,8 @@ Jakob beslutade: «Ja de ska de få. Men till rimligt kostnadstak som du får
 bestämma». Taket valdes i helhetsgranskningen (H04) och ska justeras efter en
 veckas loggning i `llm_usage`. Utloggade besökare får alltid lätt nivå, högst
 30 turer per dygn och IP, 2 000 tecken per meddelande och 12 meddelanden
-historik. Alla gäster delar ett dygnstak på 1 500 turer
+historik. En IPv6-adress räknas per /64; den som har ett större prefix begränsas
+av det gemensamma taket. Alla gäster delar ett dygnstak på 1 500 turer
 (`OPENCLAW_GUEST_DAILY_TURN_CAP`). Inloggade har 300 turer per dygn och konto.
 Ett nått tak ger ett svenskt svar om att logga in, och gästtaken stänger när
 räknaren inte går att nå. Kod:

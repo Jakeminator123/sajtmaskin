@@ -1,5 +1,6 @@
 import { OPENCLAW } from "@/lib/config";
-import { consumeRateLimit, getClientId } from "@/lib/rate-limit";
+import { consumeRateLimit, getClientId, getClientIp } from "@/lib/rate-limit";
+import { expandIpv6 } from "@/lib/ssrf-address";
 
 /**
  * Alina's daily caps (H04, owner decision 2026-12-06). Signed-out visitors may
@@ -34,6 +35,23 @@ export type OpenClawTurnAdmission =
   | { ok: true }
   | { ok: false; status: 429 | 503; message: string };
 
+/**
+ * Key for a guest's own daily bucket. An IPv6 visitor usually holds a whole
+ * /64 and can pick a new address per request, so IPv6 counts per /64. An
+ * IPv4-mapped address (`::ffff:a.b.c.d`) counts as its IPv4. IPv4 and an
+ * unknown client keep the plain `ip:` key. Someone with a larger prefix can
+ * still spread over many /64s; the shared guest cap bounds that.
+ */
+export function openClawGuestClientId(request: Request): string {
+  const ip = getClientIp(request);
+  if (!ip.includes(":")) return `ip:${ip}`;
+  const expanded = expandIpv6(ip);
+  if (!expanded) return `ip:${ip}`;
+  if (expanded.mappedIpv4 && expanded.hextets[5] === 0xffff) return `ip:${expanded.mappedIpv4}`;
+  const prefix = expanded.hextets.slice(0, 4).map((hextet) => hextet.toString(16));
+  return `ip:${prefix.join(":")}::/64`;
+}
+
 /** Count one Alina turn against the caller's daily caps. */
 export async function admitOpenClawChatTurn(
   request: Request,
@@ -54,7 +72,7 @@ export async function admitOpenClawChatTurn(
 
   // Per IP first, so one address that hits its own cap stops spending the
   // shared one.
-  const perIp = await consumeRateLimit(OPENCLAW_GUEST_DAY_BUCKET, getClientId(request), {
+  const perIp = await consumeRateLimit(OPENCLAW_GUEST_DAY_BUCKET, openClawGuestClientId(request), {
     failClosed: true,
   });
   if (perIp === "unavailable") {

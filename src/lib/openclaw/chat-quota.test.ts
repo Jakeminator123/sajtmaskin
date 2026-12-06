@@ -23,6 +23,7 @@ import {
   OPENCLAW_GUEST_DAY_COPY,
   OPENCLAW_GUEST_GLOBAL_COPY,
   OPENCLAW_GUEST_UNAVAILABLE_COPY,
+  openClawGuestClientId,
 } from "./chat-quota";
 
 const STORAGE_ENV = [
@@ -71,6 +72,28 @@ describe("Alinas dygnstak (H04, ägarbeslut 2026-12-06)", () => {
     });
     expect(OPENCLAW_GUEST_DAY_COPY).toContain("Logga in för att fortsätta");
     expect(await admitOpenClawChatTurn(fromIp("203.0.113.32"), null)).toEqual({ ok: true });
+  });
+
+  it("H04: counts an IPv6 guest per /64, so new addresses in the same /64 do not reset the cap", async () => {
+    for (let turn = 1; turn <= 30; turn += 1) {
+      const rotated = fromIp(`2001:db8:abcd:12::${turn.toString(16)}`);
+      expect(await admitOpenClawChatTurn(rotated, null)).toEqual({ ok: true });
+    }
+
+    expect(await admitOpenClawChatTurn(fromIp("2001:0db8:abcd:0012:ffff:1:2:3"), null)).toEqual({
+      ok: false, status: 429, message: OPENCLAW_GUEST_DAY_COPY,
+    });
+    expect(await admitOpenClawChatTurn(fromIp("2001:db8:abcd:13::1"), null)).toEqual({ ok: true });
+  });
+
+  it("H04: keys IPv6 on its /64 and mapped IPv4 on the IPv4; IPv4 and unknown stay as before", () => {
+    expect(openClawGuestClientId(fromIp("2001:DB8:abcd:12::1"))).toBe("ip:2001:db8:abcd:12::/64");
+    expect(openClawGuestClientId(fromIp("2001:db8::1"))).toBe("ip:2001:db8:0:0::/64");
+    expect(openClawGuestClientId(fromIp("::ffff:203.0.113.7"))).toBe("ip:203.0.113.7");
+    expect(openClawGuestClientId(fromIp("203.0.113.7"))).toBe("ip:203.0.113.7");
+    expect(
+      openClawGuestClientId(new Request("https://sajtmaskin.test/api/openclaw/chat")),
+    ).toBe("ip:unknown");
   });
 
   it("H04: refuses signed-in turn 301 per account, whatever the IP", async () => {
