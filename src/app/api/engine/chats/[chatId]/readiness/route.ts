@@ -43,6 +43,7 @@ import {
 } from "@/lib/projects/project-env-resolver";
 import { resolveSelectedDossiersWithVersionPresence } from "@/lib/gen/dossiers/version-presence";
 import { resolvePendingIntegrationDossiers } from "@/lib/gen/dossiers";
+import type { SelectedDossier } from "@/lib/gen/dossiers/types";
 import { findDemoMarkedFormLocations } from "@/lib/gen/verify/verified-demo-forms";
 import {
   buildDemoFormPublishNotice,
@@ -643,7 +644,23 @@ async function buildEngineReadiness(
   warnings.push(
     ...buildFeatureRuntimePublishNotices({ featureRuntimeKeys, selectedDossiers }),
   );
-  const demoFormNotice = buildDemoFormPublishNotice(findDemoMarkedFormLocations(versionRows));
+  // H18: resolved before the demo-form notice, which names Bygg integrationer
+  // only when a contact-form dossier is selected or pending. `null` on failure
+  // keeps the F3 forecast below `undefined`, as when this ran inside its try.
+  let pendingDossiers: SelectedDossier[] | null;
+  try {
+    pendingDossiers = resolvePendingIntegrationDossiers({
+      snapshot: chat.orchestration_snapshot as Record<string, unknown> | null,
+      versionFiles: files,
+      configuredEnvKeys: new Set(configuredEnvKeys),
+    });
+  } catch {
+    pendingDossiers = null;
+  }
+  const demoFormNotice = buildDemoFormPublishNotice(findDemoMarkedFormLocations(versionRows), [
+    ...selectedDossiers,
+    ...(pendingDossiers ?? []),
+  ]);
   if (demoFormNotice) warnings.push(demoFormNotice);
 
   const latestPreviewSignal = errorLogs.find(
@@ -705,13 +722,8 @@ async function buildEngineReadiness(
       snapshot: chat.orchestration_snapshot,
       versionFiles: files,
     });
-    // Resolved before the spec so the H02 publish notice does not depend on it.
-    const pendingDossiers = resolvePendingIntegrationDossiers({
-      snapshot: chat.orchestration_snapshot as Record<string, unknown> | null,
-      versionFiles: files,
-      configuredEnvKeys: new Set(configuredEnvKeys),
-    });
-    const plannedNotice = buildPlannedIntegrationsPublishNotice(pendingDossiers);
+    // Pushed before the spec so the H02 publish notice does not depend on it.
+    const plannedNotice = buildPlannedIntegrationsPublishNotice(pendingDossiers ?? []);
     if (plannedNotice) warnings.push(plannedNotice);
     const tier3Spec = await deriveTier3BuildSpecForVersion(version.id, f3SelectedDossiers, {
       preloadedFiles: files,
@@ -774,7 +786,7 @@ async function buildEngineReadiness(
       }
     }
     hasRealBuildIntegrations =
-      !tier3Spec || hasUndeliveredIncompatibleMethod || hasUnresolvedProviderContract
+      !tier3Spec || pendingDossiers === null || hasUndeliveredIncompatibleMethod || hasUnresolvedProviderContract
       ? undefined
       : pendingDossiers.length > 0 ||
         hasGenericProviderWork ||
