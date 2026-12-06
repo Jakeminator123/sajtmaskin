@@ -10,6 +10,27 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Produktion och CI |
 | Ägarbeslut | Ändring av CI-profilen ändrar beslutet 2026-11-18 (CI / Actions-minuter) i `docs/decisions/README.md` och är en CI-behörighet: registrerat ägarbeslut på PR:en och uppdaterad registerrad. Larmet (åtgärd 4) är en ny yta som väntar på ägarens uttryckliga OK (beslut N1 i masterplanen). Omstartsövningen (åtgärd 5) är ett produktionsavbrott och körs bara av Jakob eller med hans mandat för exakt tidpunkt. |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1962, mergad till `preview` (`62c98a9c4`). #1963 (H16b), mergad till `preview` (`c6a07ba62`); ägarbeslutet är registrerat som PR-kommentar, eftersom PR:en ändrar en grind.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Tidsgräns för byggorder | Återstår | Byggdes inte: en utgången order kan ge en andra version och en andra debitering (se åtgärd 1). En säkrare variant kräver egen PR, granskning och registrerat ägarbeslut (masterplanens ägaruppgift; rör debiteringen, `pr-merge.mdc` punkt 3). |
+| 2. False-green i preview-mandatet | Återstår | CI-behörighet; kräver registrerat ägarbeslut (ändrar beslutet 2026-11-18). |
+| 3. Ingen Vercel-prisfråga för `.se` och `.nu` | Byggd | Loopia svarar ensam, annars DNS och referenspris. Köpbarheten är oförändrad. |
+| 4. Driftlarm | Återstår | Ny yta; väntar på ägarens OK (N1) och en kanal som ägaren väljer. |
+| 5. Omstartsövning | Återstår | Produktionsavbrott; görs av Jakob eller på hans mandat. |
+| 6. Mindre och tätare promote | Delvis | Checkpunkten för Fly-hosten finns i promote-utskriften. Takten är ägarens beslut; ingen promote har körts. |
+| H16b. Commit-skyddet läser policyn från sitt eget repo | Mergad (#1963) | Granskningen gav MERGE på `f082aead2` och på merge-deltat `bd6471ba5`. |
+
+**Uppföljning ur granskningarna:**
+
+- Promote-stegets andra git-kommando ger falskt larm när Fly-hosten deployats från master-squashen (#1962, P2, påverkan 1).
+- Arbetsflödet `PR base guard` (`.github/workflows/pr-base-guard.yml`) har gett `startup_failure` på varje körning sedan 2026-12-02 23:11Z (340 körningar fram till 2026-12-06 15:10Z; före det `skipped`). Det är ingen obligatorisk kontroll på `preview`. Utred.
+- #1963: fail-closed-testet (c) godtar vilket nekande som helst (P2, påverkan 1).
+- #1963 redovisar tre äldre fynd som inte rättas där: `git -C "<sökväg>"` tappas när sökvägen innehåller ordet `commit`; git-alias läses från hookens katalog; `shell-guard.mjs` faller tillbaka på `process.cwd()` om `CLAUDE_PROJECT_DIR` saknas.
+
 ## Mål
 
 En byggorder ska inte kunna stå som pågående för alltid, och en grön obligatorisk kontroll ska betyda att build och tester kördes.
@@ -25,8 +46,14 @@ En byggorder ska inte kunna stå som pågående för alltid, och en grön obliga
 
 - **Insats:** S. **Påverkan:** 3.
 - **Varför:** En dödad Vercel-funktion lämnar ordern 'pending' för alltid, och samma text följer samma döda order.
-- **Hur:** src/lib/db/services/build-request.ts readBuildRequestOutcome: läs prompt_handoffs.created_at; pending, inte avslutad och äldre än 950 s plus marginal utan versionId → returnera 'failed' (eller nytt tillstånd 'expired') så att klienten startar en ny order. Klienten hanterar redan ConfirmedBuildFailure (useSendMessage.ts:796). Test i scripts/db/build-request.postgres.test.ts.
-- **Risk:** Marginalen måste överstiga maxDuration (950 s) så att en levande körning inte dubbleras. Debitering sker efteråt, så dubbel debitering kan inte uppstå.
+- **Hur:** src/lib/db/services/build-request.ts readBuildRequestOutcome: läs prompt_handoffs.created_at; pending, inte avslutad och äldre än 950 s plus marginal utan versionId → returnera 'failed' (eller nytt tillstånd 'expired') så att klienten startar en ny order. Klienten hanterar redan ConfirmedBuildFailure (useSendMessage.ts:796). Test i scripts/db/build-request.postgres.test.ts. Bygg bara den säkrare varianten under Risk.
+- **Risk:** Marginalen måste överstiga maxDuration (950 s) så att en levande körning inte dubbleras. Debiteringen sker före avslutet, inte efteråt (läst på `279d8321a`):
+  1. `src/lib/gen/stream/finalize-version/runner.ts:720-735` sparar versionen.
+  2. `src/lib/providers/own-engine/generation-stream-post-finalize.ts:152` debiterar (`commitCredits`).
+  3. Först därefter markeras ordern klar: `:279` (`onDoneEmitted`) → `src/lib/providers/own-engine/generation-stream.ts:803-806` → `completeBuildRequest` (`src/lib/api/engine/chats/chat-message-stream/handler.ts:1044`, `src/lib/api/engine/chats/create-chat-stream-post.ts:1208`).
+  4. Avbryts körningen mellan steg 1 och 3 och ordern sedan räknas som misslyckad, ger klienten upp (`src/lib/hooks/chat/build-request.ts:265`) och nästa sändning får ett nytt order-id (`:74`). Det ger en andra version och en andra debitering.
+
+  Säkrare variant (förslag i #1962): skriv en hållbar markör "artefakt kan finnas" på ordern före sparandet och debiteringen. En utgången order blir `failed` bara när markören saknas, annars `unknown`. Tröskeln bör vara kontolåsets 20 minuter, inte 950 s plus en godtycklig marginal.
 
 ### 2. Stäng false-green-luckan i preview-mandatet
 
@@ -61,8 +88,15 @@ En byggorder ska inte kunna stå som pågående för alltid, och en grön obliga
 
 - **Insats:** S. **Påverkan:** 2.
 - **Varför:** 1848 sökvägar på nio dagar gör både felsökning och återställning dyr, och en promote som rör infra/openclaw startar om Alina.
-- **Hur:** Föreslå ägaren en takt med mindre promotes (`npm run promote` körs bara med Jakobs mandat för varje promote; M1 gäller fram till dess). Lägg infra/openclaw-ändringar i en egen promote utanför kundtid. Lägg till en checkpunkt i promote-utskriften (scripts/workflow/promote.mjs:439-452 saknar den i dag) om att Fly /health.release.sourceSha följer regeln i H06.
+- **Hur:** Föreslå ägaren en takt med mindre promotes (`npm run promote` körs bara med Jakobs mandat för varje promote; M1 gäller fram till dess). Lägg infra/openclaw-ändringar i en egen promote utanför kundtid. Lägg till en checkpunkt i promote-utskriften om att Fly /health.release.sourceSha följer regeln i H06 (byggd i #1962: `buildPromoteRemainingSteps` i `scripts/workflow/promote.mjs`).
 - **Risk:** Fler produktionssläpp kräver Jakobs uttryckliga mandat varje gång.
+
+### H16b. Commit-skyddet läser policyn från sitt eget repo
+
+- **Insats:** S. Hittades under helhetsgranskningen 2026-12-06.
+- **Varför:** Claude kör hooken från sessionens katalog. En agent som startade utanför en checkout fick varje `git commit` nekad (fyra agenter stoppades 2026-12-06), och config-filer i sessionens katalog styrde grinden.
+- **Hur:** `scripts/workflow/commit-guard.mjs` läser policyn från det repo där skriptet ligger (`import.meta.url`) i stället för `process.cwd()`. Grinden nekar fortfarande när policyn inte går att läsa. Mergad i #1963 (`c6a07ba62`).
+- **Risk:** Ändrar en grind och mergades därför inte på det stående mandatet: ägarbeslutet är registrerat som PR-kommentar på #1963 (`pr-merge.mdc` punkt 3). Rättningen når hookarna när huvudcheckouten har koden; den är uppdaterad till aktuell preview.
 
 ## Fynd och bevis
 
@@ -70,7 +104,7 @@ En byggorder ska inte kunna stå som pågående för alltid, och en grön obliga
 
 - **Allvar:** medel, inte motgranskat. **Typ:** bugg.
 - **Bevis:** build-request.ts:52 ger 'pending' så länge pending=true och settled≠true, utan tidsgräns; handler.ts:1119-1125 och create-chat-stream-post.ts:1291-1296 sätter settled bara i processen (void work.then); hooks/chat/build-request.ts:73 + :135-136 återanvänder order-id vid samma text och val; :255/:275 ger upp efter 20 min med 'Samma order behålls'.
-- **Scenario:** Ett bygge slår i maxDuration 950 s eller kraschar. Kunden ser 'Beställningen följs fortfarande av servern' efter 20 minuters väntan. Skickar kunden samma text igen följer klienten samma döda order i stället för att starta ett nytt bygge. Ingen debitering sker, men kunden sitter fast tills texten ändras eller fliken stängs.
+- **Scenario:** Ett bygge slår i maxDuration 950 s eller kraschar. Kunden ser 'Beställningen följs fortfarande av servern' efter 20 minuters väntan. Skickar kunden samma text igen följer klienten samma döda order i stället för att starta ett nytt bygge. Kunden sitter fast tills texten ändras eller fliken stängs. Kom avbrottet efter att versionen sparats kan bygget redan vara debiterat (se åtgärd 1).
 
 ### Light CI-profil publicerar gröna obligatoriska kontroller utan att build eller tester körts
 

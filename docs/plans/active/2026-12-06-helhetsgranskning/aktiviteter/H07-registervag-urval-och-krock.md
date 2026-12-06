@@ -10,6 +10,28 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Preview (inte i produktion). Blockerar promote av #1943 och #1940. |
 | Ägarbeslut | Standardval: små local-layout-följdändringar får inte katalogverktygen; plusknappens standardläge lämnas orört tills ägaren beslutar (masterplanen, beslut R1). |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1956, mergad till `preview` (`26b677fe6`). Produktionen får ändringen vid promote, tillsammans med #1943 och #1940.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Ordning inom grupp | Byggd | `browseUiRecipes` tar `sectionIndex`; `materialFromDescription` är tillbaka. Effekten är inte mätt. |
+| 2. Grupplistan | Delvis | Sektionsgrupper listas först. Små grupper slås inte ihop, och en okänd grupp kostar fortfarande ett anrop. |
+| 3. Läsbudgeten | Byggd | Ett okänt ID kostar ingen läsning; högst två läsningar. |
+| 4. Gränsen för följdändringar | Byggd | |
+| 5. Källkvittot | Byggd | Register, licensmärkning och sha256 per fil i `meta.sources`. |
+| 6. Eval visar bläddring | Delvis | `[guided]`-utskriften visar spårningen. Lasse-provet i eval-fixturerna är inte gjort, och eval kördes inte (J6). |
+| 7. Kontraktsdokument och död konfig | Delvis | Kontraktstexten är rättad: `maxPerGeneration` tillämpas inte. Borttagning av fältet och legacy-grenen görs i egen PR. |
+| 8. Licensgrinden | Återstår | Ägarbeslut (L1 och masterplanens ägaruppgift). |
+| 9. Ingen bläddring i kundvald registerorder | Byggd | |
+| 10. "Visa andra förslag" | Byggd | |
+| 11. Registerträffar som data | Återstår | Egen PR. |
+| 12. Anpassningsrutan | Byggd | |
+| 13. Alinas katalogpolicy | Återstår | Egen PR. |
+
+**Uppföljning ur granskningarna:** eval av ordningen inom grupp och den bildfria förfiltreringen mot riktiga index väntar på ägarens budget (J6). Bildfria byggen ser färre block, och rankningen är ordbaserad och inte mätt mot riktiga byggen.
+
 ## Mål
 
 Byggmodellen ska se de objekt som passar sektionens behov först, och en kundvald registerorder ska inte uppmana modellen att välja något annat.
