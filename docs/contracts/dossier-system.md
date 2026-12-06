@@ -711,13 +711,13 @@ requires `data/dossiers/_evidence/<id>.json`, owned by
 ```
 
 `contentHash` is a sha256 over the manifest without `lastVerified` and
-`verificationStatus` plus every `files[]` file (key order and CRLF/LF do not
-count). `levels` names what the pass proved: `build` (checklist point 1), `demo`
+`verificationStatus`, plus `instructions.md` and every `files[]` file (key
+order and CRLF/LF do not count). `levels` names what the pass proved: `build` (checklist point 1), `demo`
 (point 2) and `live` (points 3-5); a `hard` dossier needs all three, a `soft`
 dossier `build` and `demo`. `dossiers:validate-all` (blocking on every PR)
 requires an explicit `verificationStatus` and rejects `accepted` without a
-well-formed record. A later change to the manifest or a shipped file makes the
-hash differ: validate-all only warns, and the freshness check reports the
+well-formed record. A later change to the manifest, `instructions.md` or a
+shipped file makes the hash differ: validate-all only warns, and the freshness check reports the
 dossier as `changed-after-verification` until the pass is repeated or the
 status is set back to `unverified`. Write a record only after a real pass with
 a link to it; never create one to make a check green.

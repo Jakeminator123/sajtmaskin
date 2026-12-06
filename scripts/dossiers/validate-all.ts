@@ -36,11 +36,7 @@ import {
 } from "../../src/lib/gen/dossiers/validate-manifest";
 import type { DossierClass, DossierFile } from "../../src/lib/gen/dossiers/types";
 import { landingPageManifest } from "../../src/lib/gen/scaffolds/landing-page/manifest";
-import {
-  computeDossierContentHashFromDir,
-  readEvidenceRecord,
-  validateEvidenceRecord,
-} from "./verification-evidence.mjs";
+import { checkDossierEvidence } from "./verification-evidence.mjs";
 
 const REPO_ROOT = resolve(process.cwd());
 const ROOT = resolve(REPO_ROOT, "data", "dossiers");
@@ -265,43 +261,10 @@ function main(): void {
   // with an evidence record from a real acceptance pass. A content-hash
   // mismatch is reported, not failed, so an ordinary PR stays green; the
   // scheduled freshness check counts it as changed-after-verification.
-  const evidenceErrors: string[] = [];
-  const evidenceWarnings: string[] = [];
-  for (const row of validRows) {
-    const status = row.manifest.verificationStatus;
-    if (status === undefined) {
-      evidenceErrors.push(
-        `${row.class}/${row.id}: verificationStatus saknas (sätt "unverified" tills ett prov har en bevispost)`,
-      );
-      continue;
-    }
-    if (status !== "accepted") continue;
-    const { record, error } = readEvidenceRecord(REPO_ROOT, row.id);
-    if (error) {
-      evidenceErrors.push(`${row.class}/${row.id}: _evidence/${row.id}.json är ogiltig JSON — ${error}`);
-      continue;
-    }
-    if (!record) {
-      evidenceErrors.push(
-        `${row.class}/${row.id}: "accepted" kräver data/dossiers/_evidence/${row.id}.json från ett faktiskt prov`,
-      );
-      continue;
-    }
-    const problems = validateEvidenceRecord(record, {
-      id: row.id,
-      dossierClass: row.class,
-      lastVerified: row.manifest.lastVerified,
-    });
-    if (problems.length > 0) {
-      evidenceErrors.push(`${row.class}/${row.id}: bevisposten — ${problems.join("; ")}`);
-      continue;
-    }
-    if (record.contentHash !== computeDossierContentHashFromDir(row.dir, row.manifest)) {
-      evidenceWarnings.push(
-        `${row.class}/${row.id}: ändrad efter provet (contentHash skiljer sig) — gör om provet eller sätt "unverified"`,
-      );
-    }
-  }
+  const { errors: evidenceErrors, warnings: evidenceWarnings } = checkDossierEvidence(
+    validRows,
+    REPO_ROOT,
+  );
   if (evidenceErrors.length > 0) {
     console.error("✗ verificationStatus och bevisposter");
     for (const e of evidenceErrors) console.error(`    ${e}`);

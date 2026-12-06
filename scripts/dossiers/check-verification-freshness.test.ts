@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { evaluateVerificationFreshness } from "./check-verification-freshness.mjs";
-import { computeDossierContentHash } from "./verification-evidence.mjs";
+import {
+  checkDossierEvidence,
+  computeDossierContentHash,
+  computeDossierContentHashFromDir,
+} from "./verification-evidence.mjs";
 
 const policy = {
   hardMaxAgeDays: 120,
@@ -136,22 +143,115 @@ describe("H14: evidence bound to dossier content", () => {
     });
   });
 
-  it("hashes manifest values and shipped files, not formatting, line endings or verification fields", () => {
+  it("hashes manifest values, instructions and shipped files, not formatting, line endings or verification fields", () => {
     const manifest = {
       id: "demo",
       files: [{ path: "components/a.tsx", role: "client" }],
       lastVerified: "2026-07-31",
       verificationStatus: "unverified",
     };
-    const files: Record<string, string> = { "components/a.tsx": "export const a = 1;\n" };
+    const files: Record<string, string> = {
+      "instructions.md": "# When to use\nAlways.\n",
+      "components/a.tsx": "export const a = 1;\n",
+    };
     const read = (path: string) => files[path] ?? null;
+    const readWith = (path: string, content: string | null) => (p: string) => (p === path ? content : read(p));
     const original = computeDossierContentHash(manifest, read);
 
     const reordered = { verificationStatus: "accepted", lastVerified: "2026-08-01", files: manifest.files, id: "demo" };
     expect(computeDossierContentHash(reordered, read)).toBe(original);
-    expect(computeDossierContentHash(manifest, () => "export const a = 1;\r\n")).toBe(original);
-    expect(computeDossierContentHash(manifest, () => "export const a = 2;\n")).not.toBe(original);
+    expect(computeDossierContentHash(manifest, (p) => read(p)?.replace(/\n/g, "\r\n") ?? null)).toBe(original);
+    expect(computeDossierContentHash(manifest, readWith("components/a.tsx", "export const a = 2;\n"))).not.toBe(original);
+    expect(computeDossierContentHash(manifest, readWith("components/a.tsx", null))).not.toBe(original);
+    expect(computeDossierContentHash(manifest, readWith("instructions.md", "# When to use\nNever.\n"))).not.toBe(original);
+    expect(computeDossierContentHash(manifest, readWith("instructions.md", null))).not.toBe(original);
     expect(computeDossierContentHash({ ...manifest, summary: "changed" }, read)).not.toBe(original);
-    expect(computeDossierContentHash(manifest, () => null)).not.toBe(original);
+  });
+});
+
+describe("H14: validate-all evidence gate", () => {
+  const ID = "demo-block";
+  let root: string;
+  let dir: string;
+
+  function manifest(extra: Record<string, unknown>) {
+    return {
+      id: ID,
+      class: "soft",
+      lastVerified: "2026-07-31",
+      files: [{ path: "components/demo.tsx", role: "client" }],
+      ...extra,
+    };
+  }
+
+  function writeEvidence(contentHash: string) {
+    const evidenceDir = join(root, "data", "dossiers", "_evidence");
+    mkdirSync(evidenceDir, { recursive: true });
+    writeFileSync(
+      join(evidenceDir, `${ID}.json`),
+      JSON.stringify({
+        id: ID,
+        date: "2026-07-31",
+        commit: "54423dc72",
+        contentHash,
+        levels: ["build", "demo"],
+        runUrl: "https://github.com/Jakeminator123/sajtmaskin/actions/runs/1",
+      }),
+    );
+  }
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "h14-evidence-"));
+    dir = join(root, "data", "dossiers", "soft", ID);
+    mkdirSync(join(dir, "components"), { recursive: true });
+    writeFileSync(join(dir, "instructions.md"), "# When to use\nAlways.\n");
+    writeFileSync(join(dir, "components", "demo.tsx"), "export const demo = 1;\n");
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("fails a manifest without verificationStatus", () => {
+    const result = checkDossierEvidence([{ id: ID, class: "soft", dir, manifest: manifest({}) }], root);
+
+    expect(result.errors).toEqual([
+      `soft/${ID}: verificationStatus saknas (sätt "unverified" tills ett prov har en bevispost)`,
+    ]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("fails accepted without an evidence record and lets unverified through", () => {
+    const result = checkDossierEvidence(
+      [
+        { id: ID, class: "soft", dir, manifest: manifest({ verificationStatus: "accepted" }) },
+        { id: "other", class: "soft", dir, manifest: manifest({ id: "other", verificationStatus: "unverified" }) },
+      ],
+      root,
+    );
+
+    expect(result.errors).toEqual([
+      `soft/${ID}: "accepted" kräver data/dossiers/_evidence/${ID}.json från ett faktiskt prov`,
+    ]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("only warns when a well-formed record no longer matches the content", () => {
+    const accepted = manifest({ verificationStatus: "accepted" });
+    writeEvidence(computeDossierContentHashFromDir(dir, accepted));
+    const rows = [{ id: ID, class: "soft" as const, dir, manifest: accepted }];
+
+    expect(checkDossierEvidence(rows, root)).toEqual({ errors: [], warnings: [] });
+
+    writeFileSync(join(dir, "components", "demo.tsx"), "export const demo = 2;\n");
+    const changedFile = checkDossierEvidence(rows, root);
+    expect(changedFile.errors).toEqual([]);
+    expect(changedFile.warnings).toEqual([
+      `soft/${ID}: ändrad efter provet (contentHash skiljer sig) — gör om provet eller sätt "unverified"`,
+    ]);
+
+    writeFileSync(join(dir, "components", "demo.tsx"), "export const demo = 1;\n");
+    writeFileSync(join(dir, "instructions.md"), "# When to use\nNever.\n");
+    expect(checkDossierEvidence(rows, root).warnings).toHaveLength(1);
   });
 });

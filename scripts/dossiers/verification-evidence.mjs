@@ -5,8 +5,9 @@
  * `data/dossiers/_evidence/<id>.json`, written only after a real acceptance pass
  * (docs/contracts/dossier-system.md § Re-verification and acceptance evidence).
  * The record stores a sha256 over the manifest (without `lastVerified` and
- * `verificationStatus`) and every `files[]` entry, so a later code change makes
- * the evidence visibly out of date instead of letting the date cover new code.
+ * `verificationStatus`), `instructions.md` and every `files[]` entry, so a later
+ * code or integration-guidance change makes the evidence visibly out of date
+ * instead of letting the date cover new content.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -16,6 +17,9 @@ import { join } from "node:path";
 export const EVIDENCE_LEVELS = Object.freeze(["build", "demo", "live"]);
 
 const HASH_EXCLUDED_MANIFEST_KEYS = new Set(["lastVerified", "verificationStatus"]);
+// Steers how the model wires the dossier in (routes, env handling, error
+// paths), so an accepted pass covers it like the shipped files.
+const INSTRUCTIONS_FILE = "instructions.md";
 const EVIDENCE_KEYS = new Set(["id", "date", "commit", "contentHash", "levels", "runUrl", "notes"]);
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const COMMIT_RE = /^[0-9a-f]{7,40}$/;
@@ -37,9 +41,19 @@ function canonicalJson(value) {
   return JSON.stringify(value);
 }
 
+function updateWithText(hash, label, content) {
+  if (content === null) {
+    hash.update(`${label}\nmissing\n`);
+    return;
+  }
+  const normalized = content.replace(/\r\n/g, "\n");
+  hash.update(`${label}\n${normalized.length}\n${normalized}\n`);
+}
+
 /**
  * Content hash of one dossier. Key order, formatting and CRLF/LF checkouts do
- * not change the hash; any manifest value or shipped file byte change does.
+ * not change the hash; any manifest value, `instructions.md` or shipped file
+ * byte change does.
  *
  * @param {Record<string, unknown>} manifest parsed manifest.json
  * @param {(relativePath: string) => string | null} readFile file text below the dossier directory, or null when missing
@@ -51,18 +65,13 @@ export function computeDossierContentHash(manifest, readFile) {
   );
   const manifestText = canonicalJson(hashed);
   hash.update(`manifest\n${manifestText.length}\n${manifestText}\n`);
+  updateWithText(hash, "instructions", readFile(INSTRUCTIONS_FILE));
   const paths = (Array.isArray(manifest.files) ? manifest.files : [])
     .map((file) => (file && typeof file === "object" ? file.path : undefined))
     .filter((path) => typeof path === "string")
     .sort();
   for (const path of paths) {
-    const content = readFile(path);
-    if (content === null) {
-      hash.update(`file\n${path}\nmissing\n`);
-      continue;
-    }
-    const normalized = content.replace(/\r\n/g, "\n");
-    hash.update(`file\n${path}\n${normalized.length}\n${normalized}\n`);
+    updateWithText(hash, `file\n${path}`, readFile(path));
   }
   return `sha256:${hash.digest("hex")}`;
 }
@@ -137,4 +146,53 @@ export function validateEvidenceRecord(record, { id, dossierClass, lastVerified 
     problems.push("notes ska vara text");
   }
   return problems;
+}
+
+/**
+ * The `dossiers:validate-all` evidence gate. Errors block: an omitted
+ * `verificationStatus`, and `accepted` without a readable, well-formed record.
+ * A content-hash mismatch on a well-formed record only warns, so an ordinary
+ * PR stays green; the scheduled freshness check counts it as
+ * changed-after-verification.
+ *
+ * @param {Array<{ id: string, class: "hard" | "soft", dir: string, manifest: Record<string, unknown> }>} rows schema-valid dossiers
+ * @param {string} root repository root
+ * @returns {{ errors: string[], warnings: string[] }}
+ */
+export function checkDossierEvidence(rows, root) {
+  const errors = [];
+  const warnings = [];
+  for (const row of rows) {
+    const label = `${row.class}/${row.id}`;
+    const status = row.manifest.verificationStatus;
+    if (status === undefined) {
+      errors.push(`${label}: verificationStatus saknas (sätt "unverified" tills ett prov har en bevispost)`);
+      continue;
+    }
+    if (status !== "accepted") continue;
+    const { record, error } = readEvidenceRecord(root, row.id);
+    if (error) {
+      errors.push(`${label}: _evidence/${row.id}.json är ogiltig JSON — ${error}`);
+      continue;
+    }
+    if (!record) {
+      errors.push(`${label}: "accepted" kräver data/dossiers/_evidence/${row.id}.json från ett faktiskt prov`);
+      continue;
+    }
+    const problems = validateEvidenceRecord(record, {
+      id: row.id,
+      dossierClass: row.class,
+      lastVerified: row.manifest.lastVerified,
+    });
+    if (problems.length > 0) {
+      errors.push(`${label}: bevisposten — ${problems.join("; ")}`);
+      continue;
+    }
+    if (record.contentHash !== computeDossierContentHashFromDir(row.dir, row.manifest)) {
+      warnings.push(
+        `${label}: ändrad efter provet (contentHash skiljer sig) — gör om provet eller sätt "unverified"`,
+      );
+    }
+  }
+  return { errors, warnings };
 }
