@@ -56,6 +56,7 @@ import {
 } from "@/lib/kostnadsfri/analytics-paths";
 import { cn } from "@/lib/utils";
 import type { KostnadsfriAdminPayload, KostnadsfriInvitePayload } from "../types";
+import { KostnadsfriMailFeedback } from "./kostnadsfri-mail-feedback";
 
 const PERIODS = [
   { value: "30", label: "Senaste 30 dagarna" },
@@ -710,6 +711,7 @@ export function KostnadsfriSection() {
               {" "}Underlagen ska inte divideras till en konverteringsgrad.
             </p>
 
+            <KostnadsfriMailFeedback data={data} />
             <SectionCard title="Snabbspåret" description={`Händelser för registrerade företag, ${periodLabel}. Ett matchat kvitto innebär att mejlservern accepterade mejlet för företaget.`} icon={Eye}>
               <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Mejlkoppling i snabbspåret">
                 {(["confirmed", "reported", "unattributed"] as const).map((status) => (

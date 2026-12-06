@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod/v4";
 import { requireAdminAccess } from "@/lib/auth/admin";
+import { getMailboxFeedback } from "@/lib/db/services/kostnadsfri-mail-feedback";
 import { getKostnadsfriQuickBuilderBySlug } from "@/lib/db/services/kostnadsfri-quick-builder-stats";
 import { hashPassword, verifyPassword } from "@/lib/auth/auth";
 import {
@@ -80,11 +81,12 @@ export async function GET(req: NextRequest) {
 
   try {
     const checkedAt = new Date().toISOString();
-    const [rows, visits, generations, mailStats] = await Promise.all([
+    const [rows, visits, generations, mailStats, mailboxFeedback] = await Promise.all([
       listKostnadsfriPages(),
       getKostnadsfriVisitStats(days).catch(() => null),
       getKostnadsfriGenerationBySlug().catch(() => null),
       getKostnadsfriMailEventStats().catch(() => null),
+      getMailboxFeedback().catch(() => null),
     ]);
 
     const quickBuilders = await getKostnadsfriQuickBuilderBySlug(rows);
@@ -129,6 +131,7 @@ export async function GET(req: NextRequest) {
         checkedAt,
       },
       generationStatus: { available: generations !== null, checkedAt },
+      mailboxFeedback,
       mailStats: mailStats
         ? { available: true, ...mailStats }
         : { available: false, total: null, accepted: null, delivered: null, replied: null, byVariant: [] },
