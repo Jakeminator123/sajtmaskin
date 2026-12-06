@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { BuildSpec } from "../build-spec";
@@ -76,17 +77,20 @@ describe("model-directed component discovery", () => {
     const tools = getCompositionRecipeTools({ uiRecipeDiscovery: policy }, { discovery });
     expect(officialIndex).not.toHaveBeenCalled();
     const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
-    await tools.browseUiRecipes.execute?.({ group: "filter-control", offset: 0 }, options);
-    await tools.browseUiRecipes.execute?.({ group: "carousel", offset: 0 }, options);
+    await tools.browseUiRecipes.execute?.({ group: "filter-control", offset: 0, sectionIndex: null }, options);
+    await tools.browseUiRecipes.execute?.({ group: "carousel", offset: 0, sectionIndex: null }, options);
     const result = await tools.readUiRecipeSource.execute?.({ ...readInput, ids: ["toggle-group", "carousel"] }, options);
     expect(result).toMatchObject({ recipes: [
       { id: "toggle-group", status: "complete", files: expect.arrayContaining([expect.objectContaining({ path: "components/ui/toggle-group.tsx" })]) },
       { id: "carousel", status: "complete", files: expect.arrayContaining([expect.objectContaining({ path: "components/ui/carousel.tsx" })]) },
     ] });
     expect(discovery.browsed[0].ids).toContain("toggle-group");
+    const digest = expect.stringMatching(/^[a-f0-9]{64}$/u);
     expect(discovery.sources).toEqual([
-      { id: "toggle-group", status: "complete", sectionIndex: null },
-      { id: "carousel", status: "complete", sectionIndex: null },
+      { id: "toggle-group", status: "complete", sectionIndex: null, registry: "toolkit", license: null,
+        fileDigests: expect.objectContaining({ "components/ui/toggle-group.tsx": digest }) },
+      { id: "carousel", status: "complete", sectionIndex: null, registry: "toolkit", license: null,
+        fileDigests: expect.objectContaining({ "components/ui/carousel.tsx": digest }) },
     ]);
     expect(await tools.readUiRecipeSource.execute?.({ ...readInput, ids: ["toggle-group"] }, options)).toEqual({ status: "limit-reached" });
     expect(officialIndex).toHaveBeenCalledTimes(1);
@@ -111,7 +115,7 @@ describe("model-directed component discovery", () => {
         { path: "helper.ts", content: "export const title = 'Hej';" },
       ],
     }));
-    await tools.browseUiRecipes.execute?.({ group: "contact", offset: 0 }, options);
+    await tools.browseUiRecipes.execute?.({ group: "contact", offset: 0, sectionIndex: null }, options);
     const result = await tools.readUiRecipeSource.execute?.({ ...readInput, ids: ["pattern", "unseen"], sectionIndex: 0 }, options);
     expect(result).toMatchObject({ recipes: [{ id: "pattern", status: expected }, { id: "unseen", status: "unknown-candidate" }] });
   });
@@ -155,5 +159,102 @@ describe("model-directed component discovery", () => {
       mockFetch.mockRestore();
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("H07: section-led catalog order and the source read budget", () => {
+  const ids = (result: unknown) => (result as { items: { id: string }[] }).items.map(({ id }) => id);
+  const opening = (name: string, description?: string) =>
+    ({ name, type: "registry:block", categories: ["opening-test"], ...(description && { description }) });
+
+  it("lists site section groups before other catalog groups", () => {
+    const directory = createUiRecipeDirectory(["aaa-misc", "accordion", "testimonials", "hero", "menu"].map((group) =>
+      ({ ...block(`@vendor/${group}1`), groups: [group] })), policy);
+    expect(directory.browse(null, 0).groups?.map(({ group }) => group))
+      .toEqual(["hero", "menu", "testimonials", "aaa-misc", "accordion"]);
+  });
+
+  it("hides items whose description shows photos from an image-free build", () => {
+    const directory = createUiRecipeDirectory([
+      block("a", "Contact details beside a team photo."),
+      block("b", "Contact links for phone and email."),
+    ], policy);
+    expect(ids(directory.browse("contact", 0))).toEqual(["b"]);
+  });
+
+  it("orders a group by the planned section's task, media and mobile need, with provider interleaving as tiebreak", () => {
+    const hero = (name: string, description: string) => ({ ...block(name, description), groups: ["hero"] });
+    const directory = createUiRecipeDirectory([
+      ...Array.from({ length: 20 }, (_, i) => hero(`@big/hero${i + 1}`, "A hero with a heading and two buttons.")),
+      hero("@big/hero21", "Text-only hero with a phone call button, stacked on mobile."),
+      hero("@small/hero-1", "Hero with a large photo."),
+    ], { ...policy, hasImages: true });
+    expect(ids(directory.browse("hero", 0)).slice(0, 3)).toEqual(["@big/hero1", "@small/hero-1", "@big/hero2"]);
+    expect(ids(directory.browse("hero", 0))).not.toContain("@big/hero21");
+
+    const need = { section: "Opening", visitorTask: "Call the plumber", query: "hero phone call", media: "none", mobile: "stack" } as const;
+    const fitted = directory.browse("hero", 0, need);
+    expect(ids(fitted).slice(0, 4)).toEqual(["@big/hero21", "@big/hero1", "@big/hero2", "@big/hero3"]);
+    expect(fitted.items?.[0]).toMatchObject({ media: "none", mobile: "stack" });
+    expect(ids(directory.browse("hero", fitted.nextOffset!, need)).at(-1)).toBe("@small/hero-1");
+  });
+
+  it("lets the generator browse in the order of a named planned section and records it", async () => {
+    _setRecipeCatalogSourcesForTests({
+      officialIndex: async () => [opening("opening-1", "Opening beside a large photo."), opening("opening-2", "Text-only opening with a call button.")],
+      registryIndex: async () => null,
+    });
+    const buildSpec = { designPlan: { composition: { sectionNeeds: [
+      { section: "Ring Lasse", visitorTask: "Call Lasse", query: "call button", media: "none" },
+    ] } } } as BuildSpec;
+    const discovery: RecipeDiscoveryTrace = { browsed: [], sources: [] };
+    const tools = getCompositionRecipeTools({ buildSpec, uiRecipeDiscovery: { ...policy, hasImages: true } }, { discovery });
+    expect(ids(await tools.browseUiRecipes.execute?.({ group: "opening-test", offset: 0, sectionIndex: null }, options)))
+      .toEqual(["opening-1", "opening-2"]);
+    expect(ids(await tools.browseUiRecipes.execute?.({ group: "opening-test", offset: 0, sectionIndex: 0 }, options)))
+      .toEqual(["opening-2", "opening-1"]);
+    expect(discovery.browsed.map(({ sectionIndex }) => sectionIndex)).toEqual([null, 0]);
+  });
+
+  it("spends no read on an unseen ID, allows a second read after an unreadable one and records the read source", async () => {
+    _setRecipeCatalogSourcesForTests({
+      officialIndex: async () => ["opening-1", "opening-2", "opening-3"].map((name) => opening(name)),
+      registryIndex: async () => null,
+    });
+    const source = "export default () => <section />";
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => String(url).includes("opening-2")
+      ? Response.json({ name: "opening-2", files: [{ path: "section.tsx", content: source }] })
+      : new Response(null, { status: 404 }));
+    const discovery: RecipeDiscoveryTrace = { browsed: [], sources: [] };
+    const tools = getCompositionRecipeTools({ uiRecipeDiscovery: { ...policy, hasImages: true } }, { discovery });
+    const read = (id: string) => tools.readUiRecipeSource.execute?.({ ...readInput, ids: [id] }, options);
+    await tools.browseUiRecipes.execute?.({ group: "opening-test", offset: 0, sectionIndex: null }, options);
+
+    expect(await read("never-seen")).toMatchObject({ recipes: [{ id: "never-seen", status: "unknown-candidate" }] });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await read("opening-1")).toMatchObject({ recipes: [{ id: "opening-1", status: "unavailable" }] });
+    expect(await read("opening-2")).toMatchObject({ recipes: [{ id: "opening-2", status: "complete" }] });
+    expect(await read("opening-3")).toEqual({ status: "limit-reached" });
+    expect(discovery.sources.at(-1)).toEqual({
+      id: "opening-2", status: "complete", sectionIndex: null, registry: "@shadcn", license: null,
+      fileDigests: { "section.tsx": createHash("sha256").update(source).digest("hex") },
+    });
+  });
+
+  it("ends the budget after two unreadable reads and refuses a parallel read", async () => {
+    _setRecipeCatalogSourcesForTests({
+      officialIndex: async () => ["opening-1", "opening-2", "opening-3"].map((name) => opening(name)),
+      registryIndex: async () => null,
+    });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 404 }));
+    const tools = getCompositionRecipeTools({ uiRecipeDiscovery: { ...policy, hasImages: true } });
+    const read = (id: string) => tools.readUiRecipeSource.execute?.({ ...readInput, ids: [id] }, options);
+    await tools.browseUiRecipes.execute?.({ group: "opening-test", offset: 0, sectionIndex: null }, options);
+
+    const [first, parallel] = await Promise.all([read("opening-1"), read("opening-2")]);
+    expect(first).toMatchObject({ recipes: [{ id: "opening-1", status: "unavailable" }] });
+    expect(parallel).toEqual({ status: "limit-reached" });
+    expect(await read("opening-2")).toMatchObject({ recipes: [{ id: "opening-2", status: "unavailable" }] });
+    expect(await read("opening-3")).toEqual({ status: "limit-reached" });
   });
 });

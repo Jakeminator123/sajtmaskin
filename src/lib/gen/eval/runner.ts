@@ -1,5 +1,5 @@
 import { generateCode } from "../engine";
-import { getCompositionRecipeTools } from "../data/shadcn-composition-recipe-tools";
+import { getCompositionRecipeTools, type RecipeDiscoveryTrace } from "../data/shadcn-composition-recipe-tools";
 import { ENGINE_MAX_OUTPUT_TOKENS } from "../defaults";
 import { dumpOwnEngineCodegenFromFullSystem } from "../prompt-dump";
 import { prepareGenerationContext } from "../orchestrate";
@@ -792,13 +792,15 @@ async function evaluatePrompt(
   const systemPrompt = generationInput.engineSystemPrompt;
   dumpOwnEngineCodegenFromFullSystem(systemPrompt, { source: "eval/runner" });
 
-  const referenceTools = getCompositionRecipeTools(generationInput, { evalId: evalPrompt.id });
+  // Same trace as a builder run: what the generator browsed and which sources it read.
+  const discovery: RecipeDiscoveryTrace | undefined = generationInput.uiRecipeDiscovery
+    ? { browsed: [], sources: [] } : undefined;
+  const referenceTools = getCompositionRecipeTools(generationInput, { evalId: evalPrompt.id, discovery });
   if (guided) {
     artifactContext.print(`[guided] context ${JSON.stringify({
       scaffold: generationInput.resolvedScaffold?.id,
       variant: generationInput.variantId,
       plan: generationInput.buildSpec.designPlan,
-      recipeCandidates: generationInput.sources.filter(({ kind }) => kind === "ui-recipe"),
       toolNames: Object.keys(referenceTools),
     })}`);
   }
@@ -825,7 +827,10 @@ async function evaluatePrompt(
       artifactContext.print(`[guided] usage ${JSON.stringify({ promptTokens, completionTokens })}`);
     }
   } : undefined);
-  if (guided) artifactContext.print(`[guided] readUiRecipeSource calls ${JSON.stringify(invoked)}`);
+  if (guided) {
+    artifactContext.print(`[guided] readUiRecipeSource calls ${JSON.stringify(invoked)}`);
+    artifactContext.print(`[guided] recipe discovery ${JSON.stringify(discovery ?? null)}`);
+  }
   const generationTimeMs = Math.round(performance.now() - start);
 
   const outcome = classifyEvalStreamOutcome(collection);

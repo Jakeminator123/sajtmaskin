@@ -7,10 +7,12 @@ import { describe, expect, it } from "vitest";
 
 import { parseGitNameStatus } from "./path-impact.mjs";
 import {
+  FLY_HOST_HEALTH_URL,
   PRODUCTION_BRANCH,
   STAGING_BRANCH,
   buildPromoteBody,
   buildPromoteBranchName,
+  buildPromoteRemainingSteps,
   buildPromoteTitle,
   commitRangeStart,
   evaluatePromotePlan,
@@ -507,6 +509,28 @@ describe("buildPromoteTitle", () => {
     expect(buildPromoteTitle(["a.txt", "b.txt", "c.txt"], "2026-09-08")).toBe(
       "promote: 3 ändrade sökvägar från preview till master (2026-09-08)",
     );
+  });
+});
+
+describe("buildPromoteRemainingSteps", () => {
+  it("H16: kräver att Fly-hostens release.sourceSha följer H06-regeln före merge", () => {
+    const steps = buildPromoteRemainingSteps().join("\n");
+    expect(steps).toContain(FLY_HOST_HEALTH_URL);
+    expect(steps).toContain("release.sourceSha");
+    expect(steps).toContain("förfader till origin/preview eller origin/master");
+    expect(steps).toContain("git merge-base --is-ancestor <sourceSha> origin/preview");
+    expect(steps).toContain("-- preview-host/) <sourceSha>");
+    expect(steps).toMatch(/Deploya inte hosten själv/);
+  });
+
+  it("H16: Fly-punkten ligger före ägarbekräftelsen och numreringen hänger ihop", () => {
+    const numbered = buildPromoteRemainingSteps({ ownerReviewPaths: ["config/agent-workflow.json"] })
+      .filter((line) => /^ {3}\d+\. /.test(line));
+    expect(numbered.map((line) => line.trim().split(".")[0])).toEqual(["1", "2", "3", "4", "5", "6"]);
+    expect(numbered[2]).toContain("Fly-hosten");
+    expect(numbered[3]).toContain("ägarbekräftelse");
+    expect(numbered[5]).toContain("ownerbeslut");
+    expect(buildPromoteRemainingSteps().filter((line) => /^ {3}\d+\. /.test(line))).toHaveLength(5);
   });
 });
 
