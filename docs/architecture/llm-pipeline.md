@@ -15,6 +15,9 @@ Snapshot-Brief; `clear-redesign` kan begära ny brief.
 Kundens [Företagsuppgifter](../../src/lib/builder/brief-business-facts.ts) från
 wizarden eller projektportalen når både klientens brief och serverbriefen som
 bekräftade uppgifter, efter projektets ägarkontroll. Bara ifyllda fält skickas.
+Wizarden sparar dem i projektet och skriver dem inte in i ordern. Kodgeneratorn
+får samma uppgifter, och första byggets kontaktkontroll räknar dem som kundens
+egna (se nedan).
 
 I Auto väljer Alina snabbändring eller byggkommando även för tydliga
 ändringsorder när agenten är tillgänglig och chatten har befogenhet att agera.
@@ -56,12 +59,17 @@ kontaktuppgifter, priser och öppettider gäller varje brief, inte bara
 påfyllnaden. Antagandena visas för kunden på genereringskortet i chatten, för
 admin i byggloggen, och följer med sektionsplanen till kodgeneratorn, där
 uppgifter som kunden inte har gett utelämnas tills kunden har lämnat dem.
-Påfyllnaden lägger inte till capabilities. Verifiern rapporterar e-post och
-telefonnummer i genererade filer som varken finns i turens order eller i
-företagsuppgiftsmodulen som det rådgivande fyndet `unconfirmed-contact-fact`.
+Påfyllnaden lägger inte till capabilities. I första bygget rapporterar
+verifiern e-post och telefonnummer i genererade filer som det rådgivande fyndet
+`unconfirmed-contact-fact` när värdet varken finns i ordern, i kundens
+Företagsuppgifter eller i företagsuppgiftsmodulen. Företagsuppgifterna följer
+med i genereringspaketet till
+[fast-path.ts](../../src/lib/gen/stream/finalize-version/fast-path.ts), så
+telefon och e-post från wizarden räknas även när modellen inte skrev modulen.
 Föregående version räknas inte som källa, och tidigare kundmeddelanden läses
-inte in. Fyndet blockerar inget. Id och flaggat värde sparas i verifierstegets
-telemetri (`meta.postStreamSteps.verifier.contactFactFindings`).
+inte in, så uppföljningar kontrolleras inte. Fyndet blockerar inget. Id och
+flaggat värde sparas i verifierstegets telemetri
+(`meta.postStreamSteps.verifier.contactFactFindings`).
 
 [Capability-bryggan](../../src/lib/gen/capability-dossier-bridge.ts) undertrycker
 kontaktleverans när formulärsignalen enbart kommer från identifierade

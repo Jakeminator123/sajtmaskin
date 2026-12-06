@@ -29,6 +29,7 @@ import { serializeProjectCandidateForVerifier, updateEmittedFilesAfterRepair } f
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import type { RoutePlan } from "@/lib/gen/route-plan";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
+import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
 import { runAutoFix } from "@/lib/gen/autofix/pipeline";
 import { customerContactRegressed, requiredContactLiterals } from "@/lib/gen/verify/customer-render-evidence";
 import { customerFormReplacementDrift } from "@/lib/gen/context/customer-form-replacement";
@@ -176,6 +177,12 @@ export async function runFinalizeFastPath(params: {
    * Omitted → preflight looks it up; validateAndFix then runs without it.
    */
   importedRepoModeHint?: boolean;
+  /**
+   * H15: Företagsuppgifter the customer entered in the wizard or the portal,
+   * as codegen got them. Never written into the order, so the first build's
+   * contact scan reads their phone and e-mail as a confirmed source.
+   */
+  businessFacts?: BusinessFactsPersisted | null;
 }): Promise<FinalizeFastPathResult> {
   const {
     chatId,
@@ -207,6 +214,7 @@ export async function runFinalizeFastPath(params: {
     removedDossiers,
     repairScopeId,
     importedRepoModeHint,
+    businessFacts,
   } = params;
   let contentForVersion = params.contentForVersion;
   const stepTelemetry: FinalizeStepTelemetryMap = {};
@@ -457,8 +465,16 @@ export async function runFinalizeFastPath(params: {
     // `originalPrompt` is this turn's message. Earlier customer messages are
     // not loaded here, so the scan runs on the first build only: in a
     // follow-up it would report the customer's own details from an earlier turn.
+    // H15: the phone and e-mail the customer entered as Företagsuppgifter are
+    // the customer's own wording too, even though they are not in the order.
     ...(buildSpec?.generationMode === "init"
-      ? { confirmedContactSources: [originalPrompt ?? ""] }
+      ? {
+          confirmedContactSources: [
+            originalPrompt ?? "",
+            ...[businessFacts?.contact.phone, businessFacts?.contact.email]
+              .filter((value): value is string => Boolean(value)),
+          ],
+        }
       : {}),
     repairPassIndex, onProgress, repairLedger, repairScopeId,
     contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(preflightOutcome.filesJson) as CodeFile[]),
