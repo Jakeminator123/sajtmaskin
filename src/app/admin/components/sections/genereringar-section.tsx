@@ -178,13 +178,13 @@ export function GenereringarSection() {
         <StatCard
           label="Debiterat"
           value={formatSek(data?.summary.billableOre ?? 0)}
-          hint="Credits × radens kr/credit, inte paketpris"
+          hint="Credits × radens kr/credit, exkl. moms"
           icon={Coins}
         />
         <StatCard
           label="Marginal"
           value={formatSek((data?.summary.billableOre ?? 0) - (data?.summary.providerCostOre ?? 0))}
-          hint="Debiterat kreditvärde minus självkostnad"
+          hint="Debiterat exkl. moms minus självkostnad"
           icon={Coins}
         />
         <StatCard label="Credits dragna" value={data?.summary.creditsCharged ?? 0} icon={Coins} />
@@ -291,7 +291,7 @@ export function GenereringarSection() {
 
       <SectionCard
         title="Användare"
-        description="Självkostnad, debiterat kreditvärde och marginal för vald period."
+        description="Självkostnad, debiterat kreditvärde och marginal för vald period, exkl. moms."
         icon={Users}
       >
         <DataState

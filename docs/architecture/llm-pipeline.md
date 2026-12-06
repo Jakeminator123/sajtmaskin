@@ -310,6 +310,9 @@ transaktion och billing atomiskt. En levererad version får dra saldot till hög
 (status `written_off`). Negativt saldo stoppar nästa debiterbara åtgärd tills
 kontot fyllts på; nedladdning spärras aldrig. Fasta drag (mall, import,
 planläge, frågeguide, analys, tips, publicering) får aldrig ge minussaldo.
+Går bygget under noll får kunden nytt saldo och avskrivning i `done`
+(`creditNotice`). Admin redovisar Debiterat och Marginal netto, exklusive moms
+(`CREDIT_PACKAGE_VAT_PERCENT`); avskrivna credits räknas inte som intäkt.
 Sena repair-/verifier-anrop avstäms idempotent först när finalize-markören finns.
 Usage ensam får aldrig claima en slutförd version eller gratisrättigheten.
 
@@ -322,7 +325,8 @@ Anonyma får inte generera. Ett konto har en kostnadsfri slutförd own-engine-
 version på nivån Låg eller Mellan, skyddad av samma användarlås; den förblir gratis vid idempotent/sen
 usage. Testkonton får kostnadsspår utan credit-drag. Saknat usage/pris innebär
 avstämningsbehov utan reservdrag, oberoende av gratisrättigheten. Informations-
-API:t annonserar gratisrättigheten endast för explicit codegen.
+API:t (`/api/credits/check`) svarar med grindens beslut (`evaluateCredits`) och
+annonserar gratisrättigheten endast för explicit codegen på Låg och Mellan.
 
 Durabla pending-rader och claims ger admin en retryväg om attachning bröts.
 Avstämning får också ta upp nya marker-avgränsade usage-rader; saknad billingrad

@@ -83,7 +83,12 @@ export type CreditsEvaluation = {
   currentBalance?: number;
 };
 
-async function evaluateCredits(
+/**
+ * Grindens beslut: startkrav, gratisnivåer och spärren för negativt saldo.
+ * `prepareCredits` och informationsrouten `/api/credits/check` delar det, så
+ * reglerna definieras bara här.
+ */
+export async function evaluateCredits(
   req: Request,
   action: CreditAction,
   context: PricingContext = {},

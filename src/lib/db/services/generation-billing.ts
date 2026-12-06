@@ -1,6 +1,9 @@
 import { and, eq, gte, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { CREDIT_PACKAGE_SEK_PER_CREDIT_ORE } from "@/lib/billing/credit-packages";
+import {
+  CREDIT_PACKAGE_SEK_PER_CREDIT_ORE,
+  CREDIT_PACKAGE_VAT_PERCENT,
+} from "@/lib/billing/credit-packages";
 import { GENERATION_OVERDRAFT_CREDITS } from "@/lib/credits/pricing";
 import {
   calculateCustomerCharge,
@@ -402,6 +405,12 @@ export type SettlementResult = {
   creditsRefundedThisRun: number;
   /** Credits som versionen inte debiterats för eftersom saldot nådde övertrasseringsgränsen. */
   creditsWrittenOff: number;
+  /**
+   * Kundens saldo efter den här körningen, läst under samma radlås. `null` när
+   * ingen användare debiteras (test, anonym) eller när en nyare avräkning redan
+   * hunnit före.
+   */
+  balanceAfter: number | null;
   providerCostMicroUsd: number;
   unpricedModels: string[];
   freeGenerationApplied: boolean;
@@ -600,6 +609,7 @@ export async function settleGenerationBilling(
         creditsAddedThisRun: 0,
         creditsRefundedThisRun: 0,
         creditsWrittenOff: priorWrittenOffCredits,
+        balanceAfter: null,
         providerCostMicroUsd: locked.provider_cost_microusd,
         unpricedModels: [],
         freeGenerationApplied: locked.free_generation_applied,
@@ -836,6 +846,10 @@ export async function settleGenerationBilling(
       creditsAddedThisRun: creditsToAdd,
       creditsRefundedThisRun: creditsToRefund,
       creditsWrittenOff: writtenOffCredits,
+      balanceAfter:
+        owner && !ownerIsTest && lockedUser
+          ? lockedUser.diamonds - creditsToAdd + creditsToRefund
+          : null,
       providerCostMicroUsd: quote.providerCostMicroUsd,
       unpricedModels: quote.unpricedModels,
       freeGenerationApplied,
@@ -1111,12 +1125,27 @@ export type GenerationBillingLedgerRow = {
   providerCostOre: number;
 };
 
-/** Kreditvärde enligt radens snapshot — inte vad kunden betalade för paketet. */
+/**
+ * Kreditvärdet är brutto: paketpriset inklusive moms (E1 2026-12-06). Admin
+ * visar Debiterat och Marginal netto, så bruttot delas med (100 + moms) / 100.
+ * TS-vägen och SQL-vägen ({@link chargedCreditValueSql}) använder samma
+ * nämnare och avrundar per rad, så de kan inte glida isär.
+ */
+export const ADMIN_REVENUE_GROSS_PERCENT = 100 + CREDIT_PACKAGE_VAT_PERCENT;
+
+/**
+ * Nettokreditvärde exklusive moms enligt radens snapshot, inte vad kunden
+ * betalade för paketet. Avskrivna credits ingår inte: bara `creditsCharged`
+ * räknas som intäkt.
+ */
 export function billedOreTowardAdminRevenue(row: {
   creditsCharged: number;
   sekPerCreditOre: number;
 }): number {
-  return Number(row.creditsCharged) * Number(row.sekPerCreditOre);
+  return Math.round(
+    (Number(row.creditsCharged) * Number(row.sekPerCreditOre) * 100) /
+      ADMIN_REVENUE_GROSS_PERCENT,
+  );
 }
 
 export function summarizeGenerationBillingRows(rows: GenerationBillingLedgerRow[]): {
@@ -1137,10 +1166,11 @@ export function summarizeGenerationBillingRows(rows: GenerationBillingLedgerRow[
   };
 }
 
+/** SQL-motsvarigheten till {@link billedOreTowardAdminRevenue}, summerad. */
 function chargedCreditValueSql(tableAlias?: "gb") {
   const credits = tableAlias ? sql`gb.credits_charged` : sql`credits_charged`;
   const rate = tableAlias ? sql`gb.sek_per_credit_ore` : sql`sek_per_credit_ore`;
-  return sql`COALESCE(SUM(${credits} * ${rate}), 0)::integer`;
+  return sql`COALESCE(SUM(ROUND(${credits} * ${rate} * 100.0 / ${ADMIN_REVENUE_GROSS_PERCENT}::numeric)), 0)::integer`;
 }
 
 export function mapGenerationBillingUserSummary(row: {

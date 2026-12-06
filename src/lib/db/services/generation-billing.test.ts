@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+import { CREDIT_PACKAGE_VAT_PERCENT } from "@/lib/billing/credit-packages";
 import { calculateModelCost } from "@/lib/billing/model-cost";
 
 vi.mock("@/lib/db/client", () => ({ db: {}, dbConfigured: true }));
 
 const {
+  ADMIN_REVENUE_GROSS_PERCENT,
   billedOreTowardAdminRevenue,
   buildGenerationQuote,
   isGenerationBillingMarkerFreeForRepair,
@@ -524,13 +526,14 @@ describe("summarizeGenerationBillingRows", () => {
     });
   });
 
-  it("uses credit value after rounding, not list price", () => {
+  it("uses credit value after rounding, not list price, net of VAT", () => {
+    // 2 credits à 3 kr = 6 kr brutto = 4,80 kr exkl. 25 % moms.
     expect(
       billedOreTowardAdminRevenue({
         creditsCharged: 2,
         sekPerCreditOre: 300,
       }),
-    ).toBe(600);
+    ).toBe(480);
     expect(
       summarizeGenerationBillingRows([
         {
@@ -541,17 +544,47 @@ describe("summarizeGenerationBillingRows", () => {
       ]),
     ).toEqual({
       providerCostOre: 180,
-      billableOre: 600,
-      marginOre: 420,
+      billableOre: 480,
+      marginOre: 300,
     });
   });
 
-  it("subtracts both costs from the paid generation's credit value", () => {
+  it("subtracts both costs from the paid generation's net credit value", () => {
     expect(summarizeGenerationBillingRows([paid, free])).toEqual({
       providerCostOre: 500,
-      billableOre: 600,
-      marginOre: 100,
+      billableOre: 480,
+      marginOre: -20,
     });
+  });
+
+  it("H03 åtgärd 9: shows Debiterat and Marginal net of VAT at 1 kr per credit", () => {
+    expect(CREDIT_PACKAGE_VAT_PERCENT).toBe(25);
+    expect(ADMIN_REVENUE_GROSS_PERCENT).toBe(100 + CREDIT_PACKAGE_VAT_PERCENT);
+    // Bygget kostar 10,50 kr; med X2 debiteras 21 credits = 21 kr brutto.
+    // Netto är 16,80 kr, alltså marginal +6,30 kr (0,6 gånger kostnaden),
+    // inte +10,50 kr som bruttot hade visat.
+    expect(
+      summarizeGenerationBillingRows([
+        { creditsCharged: 21, sekPerCreditOre: 100, providerCostOre: 1_050 },
+      ]),
+    ).toEqual({ providerCostOre: 1_050, billableOre: 1_680, marginOre: 630 });
+  });
+
+  it("H03 åtgärd 9: never counts written-off credits as revenue", () => {
+    // Saldo 12, bygget kostar 30: 22 dras och 8 skrivs av. Bara de 22
+    // debiterade är intäkt; avskrivningen syns enbart i kortet «Avskrivet».
+    const { creditsToAdd, writtenOffCredits } = resolveSettlementBalanceChange({
+      desiredCredits: 30,
+      chargedCredits: 0,
+      writtenOffCredits: 0,
+      balance: 12,
+    });
+    expect(writtenOffCredits).toBe(8);
+    expect(
+      summarizeGenerationBillingRows([
+        { creditsCharged: creditsToAdd, sekPerCreditOre: 100, providerCostOre: 1_500 },
+      ]),
+    ).toEqual({ providerCostOre: 1_500, billableOre: 1_760, marginOre: 260 });
   });
 
   it("does not count a test row as revenue", () => {

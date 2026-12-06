@@ -656,6 +656,8 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       creditsCharged: expectedAdded,
       creditsAddedThisRun: expectedAdded,
       creditsWrittenOff: expectedWrittenOff,
+      // Strömmens saldobesked läser detta: saldot efter avräkningen, under samma lås.
+      balanceAfter: -expectedAdded,
       freeGenerationApplied: false,
     });
     const writtenOffVersionId = writtenOffSettlement!.versionId;
@@ -673,6 +675,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       creditsAddedThisRun: 0,
       creditsRefundedThisRun: 0,
       creditsWrittenOff: expectedWrittenOff,
+      balanceAfter: 1000,
     });
 
     const { rows: userRows } = await pool.query<{

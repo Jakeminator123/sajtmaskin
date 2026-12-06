@@ -48,6 +48,13 @@ export const CREDIT_PACKAGE_SEK_PER_CREDIT_ORE = Math.min(
   ...CREDIT_PACKAGES.map((pkg) => Math.floor((pkg.price * 100) / pkg.credits)),
 );
 
+/**
+ * Moms i procent som ingår i paketpriserna ovan, och därmed i avräkningens
+ * kreditvärde. Admin redovisar Debiterat och Marginal netto: momsen räknas bort
+ * på ett ställe i `generation-billing.ts`, som TS- och SQL-vägen delar.
+ */
+export const CREDIT_PACKAGE_VAT_PERCENT = 25;
+
 /** Gamla checkout-id:n före 1 kr = 1 credit. Mappar till samma kronor/credits. */
 export const LEGACY_CREDIT_PACKAGE_IDS = {
   "10_credits": "starter",

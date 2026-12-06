@@ -1,4 +1,5 @@
 import type { prepareCredits } from "@/lib/credits/server";
+import type { SettlementResult } from "@/lib/db/services/generation-billing";
 import { isQuickBuilderCampaignPhase } from "@/lib/kostnadsfri/quick-builder-campaign";
 
 type CreditCheck = Awaited<ReturnType<typeof prepareCredits>> & { ok: true };
@@ -8,6 +9,40 @@ export type GenerationChargeTarget = {
   versionId: string;
   campaignGenerationEligible?: boolean;
 };
+
+/**
+ * Besked till kunden när ett levererat bygge gick klart under noll (E3
+ * 2026-12-06). Skickas i `done` som `creditNotice`; klienten visar `message`.
+ */
+export type CreditSettlementNotice = {
+  /** Saldot efter avräkningen, alltid negativt här. */
+  balance: number;
+  /** Credits som skrevs av eftersom saldot nådde övertrasseringsgränsen. */
+  writtenOffCredits: number;
+  message: string;
+};
+
+export type GenerationChargeHooks = {
+  /**
+   * Får avräkningens besked när saldot blivit negativt. Anropas högst en gång,
+   * före `done`; ett fel i mottagaren fäller aldrig bygget.
+   */
+  onSettlementNotice?: (notice: CreditSettlementNotice) => void;
+};
+
+/** Beskedet som kunden ser i strömmen, eller null när saldot inte gått under noll. */
+export function buildCreditSettlementNotice(
+  result: Pick<SettlementResult, "balanceAfter" | "creditsAddedThisRun" | "creditsWrittenOff">,
+): CreditSettlementNotice | null {
+  const balance = result.balanceAfter;
+  if (balance === null || balance >= 0) return null;
+  const writtenOffCredits = Math.max(0, result.creditsWrittenOff);
+  const message =
+    writtenOffCredits > 0
+      ? `Bygget kostade mer än saldot räckte till. Saldot är nu ${balance} credits och ${writtenOffCredits} credits har skrivits av. Fyll på innan nästa bygge.`
+      : `Bygget kostade ${result.creditsAddedThisRun} credits. Saldot är nu ${balance} credits. Fyll på innan nästa bygge.`;
+  return { balance, writtenOffCredits, message };
+}
 
 export type CommitCreditsOnceOptions = {
   /** Exact receipt from the separate client brief request, not a session/time heuristic. */
@@ -29,7 +64,7 @@ export function createCommitCreditsOnce(
   options: CommitCreditsOnceOptions = {},
 ) {
   let charged = false;
-  return async (target?: GenerationChargeTarget) => {
+  return async (target?: GenerationChargeTarget, hooks: GenerationChargeHooks = {}) => {
     if (target && isQuickBuilderCampaignPhase(creditCheck.campaignBenefit?.phase) && !target.campaignGenerationEligible) {
       throw new Error("Versionen blev inte klar för förhandsvisning. Ingen gratistur har förbrukats.");
     }
@@ -96,9 +131,10 @@ export function createCommitCreditsOnce(
       }
 
       let settlementError: unknown = null;
+      let settlement: SettlementResult | null = null;
       for (let attempt = 1; attempt <= 3; attempt += 1) {
         try {
-          await settleGenerationBilling({
+          settlement = await settleGenerationBilling({
             chatId: target.chatId,
             versionId: target.versionId,
             userId: creditCheck.user.id,
@@ -119,6 +155,16 @@ export function createCommitCreditsOnce(
           "[generation-billing] Kunde inte debitera completion-markören:",
           settlementError,
         );
+      }
+      // Beskedet är information, inte en del av debiteringen: inget här får
+      // fälla eller fördröja ett bygge som redan är sparat och avräknat.
+      if (settlement && hooks.onSettlementNotice) {
+        try {
+          const notice = buildCreditSettlementNotice(settlement);
+          if (notice) hooks.onSettlementNotice(notice);
+        } catch (noticeError) {
+          console.error("[generation-billing] Kunde inte skicka saldobeskedet:", noticeError);
+        }
       }
       return;
     }
