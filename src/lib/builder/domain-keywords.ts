@@ -31,13 +31,11 @@ export function buildDomainKeywordPattern(keywords: readonly string[]): RegExp {
   );
 }
 
-// These additions provide ecommerce veto evidence without classifying the site type.
+// These additions provide ecommerce veto evidence without classifying the site
+// type. Food businesses (bageri, pizzeria, food truck …) live in the restaurant
+// rule's shared groups, so they also classify a restaurant.
 export const HOSPITALITY_KEYWORDS = [
   ...sharedKeywords("hospitality"),
-  "bakeri",
-  "bageri",
-  "bakery",
-  "pizzeria",
   "catering",
   "öppettider",
   "opening hours",
@@ -46,13 +44,11 @@ export const HOSPITALITY_KEYWORDS = [
 export const SCAFFOLD_HOSPITALITY_KEYWORDS = [
   ...HOSPITALITY_KEYWORDS,
   ...sharedKeywords("scaffoldHospitality"),
-  "konditori",
   "gym",
   "yoga",
   "pilates",
   "terapeut",
   "therapist",
-  "food truck",
   "reservation",
 ];
 

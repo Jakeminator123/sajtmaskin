@@ -16,6 +16,7 @@
     "friendly",
     "bageri"
   ],
+  "domainProfiles": ["trades"],
   "fontPairings": [
     {
       "heading": "DM Serif Display",
