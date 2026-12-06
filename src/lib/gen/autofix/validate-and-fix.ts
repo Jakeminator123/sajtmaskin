@@ -75,6 +75,8 @@ export interface ValidateAndFixOptions {
   stage?: PreviewLifecycleStage;
   /** Built SDK modules of the base version; the Design guard keeps them. */
   builtSdkModules?: readonly string[];
+  /** Imported repo: every autofix pass keeps the repo's manifest verbatim. */
+  verbatimRepo?: boolean;
   alreadyMechanicallyFixed?: boolean;
   resolvedScaffold?: ScaffoldManifest | null;
   forceTsc?: boolean;
@@ -123,6 +125,7 @@ async function runWarmTscPass(
     resolvedTier?: CanonicalModelId;
     stage?: PreviewLifecycleStage;
     builtSdkModules?: readonly string[];
+    verbatimRepo?: boolean;
     resolvedScaffold?: ScaffoldManifest | null;
     forceTsc?: boolean;
     onProgress?: ValidateFixProgressCallback;
@@ -339,6 +342,7 @@ async function runWarmTscPass(
           model: opts.model,
           stage: opts.stage,
           builtSdkModules: opts.builtSdkModules,
+          verbatimRepo: opts.verbatimRepo,
         });
         if (!isBudgetExceeded(opts.budgetDeadline)) {
           const recheck = await runPreVmTypecheck({
@@ -468,6 +472,7 @@ async function validateAndFixInner(
         model: opts.model,
         stage: opts.stage,
         builtSdkModules: opts.builtSdkModules,
+        verbatimRepo: opts.verbatimRepo,
       });
       currentContent = preFixResult.fixedContent;
       initialMechanicalFixes = preFixResult.fixes as FixEntry[];
@@ -562,6 +567,7 @@ async function validateAndFixInner(
               resolvedTier: opts.resolvedTier,
               stage: opts.stage,
               builtSdkModules: opts.builtSdkModules,
+              verbatimRepo: opts.verbatimRepo,
               resolvedScaffold: opts.resolvedScaffold,
               forceTsc: opts.forceTsc,
               onProgress,
@@ -723,6 +729,7 @@ async function validateAndFixInner(
           model: opts.model,
           stage: opts.stage,
           builtSdkModules: opts.builtSdkModules,
+          verbatimRepo: opts.verbatimRepo,
         });
         currentContent = reFixed.fixedContent;
         totalMechanicalFixes += reFixed.fixes.length;
@@ -776,6 +783,7 @@ async function validateAndFixInner(
                 resolvedTier: opts.resolvedTier,
                 stage: opts.stage,
                 builtSdkModules: opts.builtSdkModules,
+                verbatimRepo: opts.verbatimRepo,
                 resolvedScaffold: opts.resolvedScaffold,
                 forceTsc: opts.forceTsc,
                 onProgress,
