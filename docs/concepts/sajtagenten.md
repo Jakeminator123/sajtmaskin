@@ -91,7 +91,7 @@ frågar äger chatten innan något versionsbundet läggs till.
 | Kontext | När | Ägare |
 |---|---|---|
 | Builderläge: chatt, aktiv version, previewadress, byggprofil, de åtta senaste meddelandena mellan användaren och byggmotorn (märkta så, utan builderns egna reparations- och F3-promptar), den första briefen när den fallit utanför fönstret, kodutdrag | Alltid i buildern | `context-helpers.ts` → `use-dev-context-effects.ts` → `server-context.ts` |
-| **Filmanifest** (namn, typ, storlek) | Alltid när en ägd chatt är öppen | `chat-context-policy.ts` (`navigate`) |
+| **Filmanifest**: sidor, layout och komponenter som sidorna importerar först med typ och storlek, övriga sökvägar utan storlek; rubriken säger «visar X av N» | Alltid när en ägd chatt är öppen | `chat-context-policy.ts` (`navigate`), `resolve-file-context.ts` |
 | Full kod | På uttrycklig begäran («läs koden», «hela projektet») eller `OC_DEBUG` | `chat-context-policy.ts` |
 | Verifierings- och reparationsfynd, tidslinje, live review | Vid gransknings-/felintention | `review-context.ts`, `findings-context.ts` |
 | Preview-VM:ens logg, bug-hunt-fynd, Sajtmaskins egen källkod | Bara `OC_DEBUG` (källkod kräver dessutom operatörstoken) | `preview-log-context.ts`, `repo-context.ts` |
@@ -168,8 +168,9 @@ Parsern i [`text-field-actions.ts`](../../src/lib/openclaw/text-field-actions.ts
 
 | Action | Vad händer | Körs direkt när |
 |---|---|---|
-| `read_files` | Klienten hämtar de begärda filerna (ägarverifierat) och skickar tillbaka dem som en intern `[Filinnehåll]`-tur; agenten svarar med koden framför sig. Högst 4 filer per runda, 3 rundor per fråga; hela turen ryms under chat-transportens tak per meddelande (stora filer klipps och markeras). | Alltid — läsning kräver ingen befogenhet. |
-| `search_components` | Klienten söker i förslagskatalogen (ägarverifierat, utan modellanrop) och skickar tillbaka träffarna som en intern `[Registerträffar]`-tur. Högst 3 sökfraser per runda; rundorna delar taket på 3 per fråga med `read_files`. | Alltid — sökning kräver ingen befogenhet. |
+| `read_files` | Klienten hämtar de begärda filerna (ägarverifierat) och skickar tillbaka dem som en intern `[Filinnehåll]`-tur; agenten svarar med koden framför sig. Högst 4 filer per runda, 3 rundor per fråga; hela turen ryms under chat-transportens tak per meddelande. Stora filer klipps på hela rader och huvudet säger «rad a–b av N» och var nästa runda börjar; agenten läser vidare med `{"path","startLine","endLine"}`. Begärda filer som inte rymdes står som «Ej lästa». | Alltid — läsning kräver ingen befogenhet. |
+| `search_code` | Klienten söker i samma ägarverifierade filer som `read_files` (samma filer-API, version och filrevision) och skickar tillbaka högst 20 träffar som `sökväg:rad: utdrag` i en `[Filinnehåll]`-tur. Ren text utan skiftläge; `paths` kan begränsa till filer eller mappar. Delar rundtaket med `read_files`. | Alltid — sökning kräver ingen befogenhet. |
+| `search_components` | Klienten söker i förslagskatalogen (ägarverifierat, utan modellanrop) och skickar tillbaka träffarna som en intern `[Registerträffar]`-tur. Högst 3 sökfraser per runda; rundorna delar taket på 3 per fråga med `read_files` och `search_code`. | Alltid — sökning kräver ingen befogenhet. |
 | `propose_components` | Kortet hämtar det serverlösta förslaget och öppnar förslagsytan. | Alltid — visning ändrar ingenting; bara kundens val blir en order. |
 | `start_build` | Startar en byggtur genom builder-bryggan (samma `sendMessage` som Skicka-knappen). | **Agerar direkt** är beviljad och turen bär handlingsmedgivande. |
 | `request_repair` | Startar den befintliga autofix-vägen på aktiva versionen. Bara på den senaste versionen. | **Agerar direkt** är beviljad och turen bär handlingsmedgivande. |
@@ -212,7 +213,7 @@ En ny builderchatt utan persisterad grant får alla tre
 (`OPENCLAW_BUILDER_DEFAULT_POWERS`), och befintliga chattar med grant får det
 nya beteendet utan att göra något. Sköldknappen stänger av per chatt och ett
 uttryckligt av-val respekteras: utan den ger agenten bara råd och förslag.
-Läsning (`read_files`, manifest) är inte en befogenhet. Matrisen bor i
+Läsning (`read_files`, `search_code`, manifest) är inte en befogenhet. Matrisen bor i
 [`powers.ts`](../../src/lib/openclaw/powers.ts).
 
 ## Efter ett bygge

@@ -84,6 +84,8 @@ export const briefRequestSchema = z.object({
     secondary: z.string().max(200),
     accent: z.string().max(200),
   }).nullable().optional(),
+  /** H09: the order has an attached document, so the brief does not expand it. */
+  attachedDocument: z.boolean().optional(),
 }).transform(normalizeInitDossierExclusions);
 
 function resolveMaxTokens(requested: number | undefined): number {
@@ -489,6 +491,13 @@ function resolveAnthropicBriefModelId(model: string): string {
   return stripped.replace(/(\d+)\.(\d+)$/g, "$1-$2");
 }
 
+/**
+ * Holds for every brief, not only a short order that gets expanded (H09): a
+ * two-sentence order above the expansion limit can leave contact facts open too.
+ */
+export const BRIEF_NO_INVENTED_FACTS_RULE =
+  "Never invent names, addresses, phone numbers, e-mail addresses, prices, opening hours, years in business, certifications, customer counts, awards or reviews. Omit unknown facts and contact links with missing destinations.";
+
 const BRIEF_SYSTEM_PROMPT =
   "You are a senior product designer + information architect. " +
   "Convert the user request into a concise site or app brief that is immediately usable for implementation. " +
@@ -503,6 +512,8 @@ const BRIEF_SYSTEM_PROMPT =
   "- `seasonalHints` should be an empty array unless the prompt clearly mentions a season, holiday, event, campaign, or location-specific seasonal cue.\n" +
   "- `requestedCapabilities` is for real implementation capabilities only. Use only ids from the CAPABILITY CATALOG in the customerIntent rules below. The integration ids are explicit-ask-only: add `payments` ONLY for a real ONE-OFF purchase/checkout ask — recurring subscriptions/memberships have NO capability id anymore (their dossier is parked): describe membership/subscription surfaces as ordinary page content and never route them to `payments`, while a newsletter signup is `newsletter-subscribe`; add `database` ONLY when the user explicitly asks for persistent server-side data storage (saving orders/bookings/submissions to a database, a data backend, or names Postgres/PostgreSQL/MongoDB/Neon — naming a DB brand still means the `database` capability / postgres-drizzle; there is no provider-specific capability id) — NOT for static content pages, NOT for a contact form alone (that is `contact-form`), and NOT for vector/semantic search stores; a content management system / headless CMS has NO capability id anymore (its dossier is parked) — describe editable content, blogs and news sections as ordinary page content and never invent a `cms` id; add `media-storage` ONLY when the user explicitly wants the site to host and show their OWN heavy media — their own MP4/video files, a growing photo library, 'ladda upp egna bilder/filmer', 'mediabibliotek', or names Vercel Blob / file storage — NOT for a few design images from the brief, NOT for embedding YouTube/Vimeo/Instagram, and NOT for visitor uploads; add `ai-chat` for any chatbot / AI-assistant surface — including tool-calling, function-calling, RAG, document Q&A, or 'chatbot som svarar från våra dokument' (those are chatbot asks, not separate capability ids; `ai-tool-calling` and `rag-chat` no longer exist). BE HONEST about what ships: the chat surface is a STANDARD conversational bot without retrieval or tool execution — describe any retrieval/tool wishes as prose in the page description, never as a working feature the chat performs. Add `analytics` ONLY when the user explicitly asks for web/traffic analytics or visitor tracking (Vercel Analytics, Plausible, Google Analytics, PostHog, 'besöksstatistik') — NEVER by default and NEVER just because a site would benefit from measuring traffic. Realtime infrastructure, in-site AI image generation and error/crash monitoring have no capability ids anymore (their dossiers are parked) — treat such asks as ordinary page content or leave them out. For login/auth of any kind use `auth` (there is ONE auth capability; the provider — Clerk by default, Supabase on an explicit Supabase ask — is resolved downstream from the prompt, so never invent a provider-specific capability id). Add `site-search` when visitors should search the site's own content (pages, products, articles) — a cmd+k navigation palette is `command-palette`, and chat-style answers from documents are `ai-chat`. Add `map-display` when the site should show a map with markers ('hitta hit', store locations, venue) — geocoding/routing/'near me' features are NOT covered and must not force this id. Use `physics-3d` only for explicit gravity, bouncing, falling, collisions, rigid bodies or physics simulation IN 3D — ordinary hovering/floating 3D stays `visual-3d`. Use `physics-2d` ONLY when the user explicitly asks for Matter.js, 2D/DOM physics, or physics-driven cards/images/labels that fall, stack, bounce and can be dragged on the page (no 3D, no WebGL) — NOT for CSS hover/bounce effects, confetti, parallax or drag-to-sort lists. Use `scroll-story` ONLY for explicit scrollytelling: 'scrollytelling', 'scrollberättelse', several pinned/sticky scenes or chapters that change while scrolling, an Apple-style product presentation — NOT for a hero parallax, scroll reveal/fade-in, a sticky header or a long landing page; plain parallax stays ordinary page content. Use `spatial-canvas` ONLY for an explicit pannable/zoomable canvas or workspace: React Flow / XYFlow, an infinite canvas, an interactive node graph / mind map / whiteboard with drag, pan, zoom or minimap, a portfolio or service universe visitors navigate spatially — NOT for a static flowchart or process illustration (ordinary page content), NOT a geographic map (`map-display`), NOT charts (`dashboard-charts`), NOT 3D, and persistence of the canvas is a separate `database` ask. Add `visual-3d` ONLY when the user explicitly asks for 3D, WebGL, Three.js, a mesh scene, or a GLB/GLTF model — the bare words 'canvas' or 'scene' are NOT 3D on their own, and NEVER for mood words like 'cinematic', 'immersive', 'dramatic', 'atmospheric', or 'moody' on their own; express that mood through `motionLevel`/`qualityBar` instead. `gallery-lightbox` (click-to-enlarge image gallery) and `dashboard-charts` (DATA charts/graphs or an analytics/dashboard page — NOT flow charts, org charts or process diagrams, which are ordinary page content) are explicit-ask-only. Plain content sections (FAQ, pricing table, testimonials, logo row, stats band, CTA, multi-step form UI, marquee, parallax) are ORDINARY PAGE CONTENT — describe them in `pages[].sections`, never as capability ids. Do NOT list generic structural sections like hero, about, contact, footer, or SEO, and never add a capability just because it would be nice to have.\n\n" +
   "- Add `booking` ONLY for real APPOINTMENT scheduling with provider-owned availability (consultations, treatments, classes or service times; Cal.com is the current provider) — NOT for a decorative date picker, a booking-request form, hotel rooms, restaurant tables, tickets or generic 'Boka' CTA copy.\n\n" +
+  "CUSTOMER FACTS:\n" +
+  `- ${BRIEF_NO_INVENTED_FACTS_RULE}\n\n` +
   "SCOPE AWARENESS (important):\n" +
   "- Honor an explicit page count and named routes. For a one-page request, put the requested sections and their navigation anchors on /.\n" +
   "- When the customer leaves scope open, group content by the visitor's tasks. A short local listing can fit on one page. Give an independent destination a route when it helps visitors navigate.";
@@ -511,8 +522,12 @@ const BRIEF_SIMPLIFIED_SYSTEM_PROMPT =
   BRIEF_SYSTEM_PROMPT +
   "\n\nIMPORTANT: Keep your response concise. Arrays can be empty if you're unsure.";
 
-/** Bump when the expansion wording changes, so cached briefs are not reused across versions. */
-export const BRIEF_EXPANSION_VERSION = "v3";
+/**
+ * Bump when the expansion wording or its word limit changes, so cached briefs
+ * are not reused across versions. v4 (H09): limit 30 -> 80 words, and the
+ * no-invented-facts rule moved to the system prompt every brief gets.
+ */
+export const BRIEF_EXPANSION_VERSION = "v4";
 
 export const BRIEF_EXPANSION_GUIDANCE = [
   "FIRST-BUILD CONTENT SCOPE:",
@@ -520,7 +535,6 @@ export const BRIEF_EXPANSION_GUIDANCE = [
   "- A specified list of content, named sections, exact number of sections, or deliberately minimal deliverable is binding. Set expansion.applied to false and assumptions to []. Plan precisely that content. For example, an order for exactly two sections gets those two. A name and phone number alone fit in one small contact section.",
   "- Preserve each section and feature the customer named. Only if the content scope is open, plan the information a visitor needs. A business name and trade alone normally warrant four to six purposeful sections on one page. Choose them for this visitor's task. For an app, plan the screens and states needed for the primary task.",
   "- Report only the conventional content you added as planning assumptions. In `pages[].sections`, write bullets describing what each section should cover.",
-  "- Never invent names, addresses, phone numbers, e-mail addresses, prices, opening hours, years in business, certifications, customer counts, awards or reviews. Omit unknown facts and contact links with missing destinations.",
   "- Add no `requestedCapabilities`, providers or packages because of this expansion. Use confirmed phone or email links in a contact section when available. Preserve image and form exclusions.",
   "- Keep `designCompositions` consistent with the expanded section order, and `customerIntent` limited to what the customer actually wrote.",
   "- When you add conventional content, set `expansion.applied` to true. For each assumption, give its area and one short sentence in the customer's language.",
@@ -530,6 +544,8 @@ export const BRIEF_EXPANSION_GUIDANCE = [
  * Expansion is an init decision about the text the brief plans from. A redesign
  * (prior design context) or an audit handoff already carries the site's content,
  * and so does a detailed order behind a short prepared prompt (or the reverse).
+ * An attached document does too; the create route and `/api/ai/brief`
+ * (`attachedDocument`) pass `allowExpansion: false`.
  */
 export function shouldAssessBriefScope(input: {
   prompt: string;
@@ -940,7 +956,10 @@ export async function tryGenerateServerAutoBrief(params: {
   priorDesignContext?: string;
   /** Structured audit handoff context (brand, pages, palette, capabilities). */
   auditContext?: string;
-  /** Pass false from follow-up callers; see `shouldAssessBriefScope`. */
+  /**
+   * Pass false from follow-up callers and when the order has an attached
+   * document (H09); see `shouldAssessBriefScope`.
+   */
   allowExpansion?: boolean;
 }): Promise<{ brief: Record<string, unknown>; modelUsed: string; trace: BriefTrace } | null> {
   const normalized = resolveServerAutoBriefPreferredModel(params);

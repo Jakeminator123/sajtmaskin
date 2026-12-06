@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -62,6 +62,19 @@ describe("registry descriptors", () => {
     const keyed = REGISTRY_DESCRIPTORS.filter(({ auth }) => auth);
     expect(keyed.map(({ namespace }) => namespace)).toEqual(["@shadcnblocks"]);
     expect(keyed[0]?.publicItems?.length).toBeGreaterThan(0);
+  });
+
+  it("documents maxPerGeneration as not applied while no runtime code reads it", () => {
+    const src = path.join(process.cwd(), "src");
+    const readers = readdirSync(src, { recursive: true, encoding: "utf8" })
+      .filter((file) => /\.tsx?$/u.test(file) && !/\.test\.tsx?$/u.test(file))
+      .filter((file) => readFileSync(path.join(src, file), "utf8").includes("maxPerGeneration"))
+      .map((file) => file.replaceAll("\\", "/"));
+    // Only the descriptor type declares the field; a reader that caps a build must update the contract too.
+    expect(readers).toEqual(["lib/shadcn/registry-descriptors.ts"]);
+    const contract = readFileSync(path.join(process.cwd(), "docs", "contracts", "component-library.md"), "utf8");
+    expect(contract).not.toMatch(/applied by the ranker/u);
+    expect(contract).toContain("`maxPerGeneration` is not applied");
   });
 
   describe("licence marking and the preview-only gate", () => {

@@ -908,10 +908,16 @@ export async function resolveOrchestrationBase(
     input.requestAttachments?.some(isImageRequestAttachment) === true ||
     designPlan?.assets.some(({ kind, url }) => kind === "image" && Boolean(url)) === true
   );
+  // Copy edits and small local-layout edits keep their existing sections. A follow-up
+  // gets the catalog for a redesign, a new page or capability, or an explicit addition.
+  const followUpAddsUi = clearRedesign || (buildSpec.changeScope !== "copy" && buildSpec.changeScope !== "integration" && (
+    buildSpec.changeScope === "redesign" || buildSpec.changeScope === "page-addition" ||
+    input.followUpIntent === "capability-add" ||
+    /(?:^|[^\p{L}])(?:lägg till|lägg in|infoga|add|insert|introduce)(?!\p{L})/iu.test(intentSourcePrompt)
+  ));
   const canBrowseRecipes = includeRemoteUiRecipes && !importedRepoMode &&
     input.lifecycleStage !== "integrations" && effectiveBuildIntent !== "template" &&
-    !isTargetedRepairPrompt(repairIntentPrompt) &&
-    (resolvedMode === "init" || (buildSpec.changeScope !== "copy" && buildSpec.changeScope !== "integration"));
+    !isTargetedRepairPrompt(repairIntentPrompt) && (resolvedMode === "init" || followUpAddsUi);
   let contractsChangedAfterBuildSpec = false;
 
   // Deterministic dossier selection: brief.requestedCapabilities -> exact

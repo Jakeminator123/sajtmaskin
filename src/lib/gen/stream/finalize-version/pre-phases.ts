@@ -180,6 +180,8 @@ export async function runAutofixPrePhase(params: {
   lookFontPair?: LookFontPair | null;
   /** Built SDK modules of the base version; the Design guard keeps them. */
   builtSdkModules?: readonly string[];
+  /** Imported repo: a re-emitted repo manifest stays verbatim. */
+  verbatimRepo?: boolean;
   onProgress?: FinalizeProgressCallback;
   stepTelemetry: FinalizeStepTelemetryMap;
 }): Promise<AutofixPhaseResult> {
@@ -195,6 +197,7 @@ export async function runAutofixPrePhase(params: {
     variantId,
     lookFontPair,
     builtSdkModules,
+    verbatimRepo,
     onProgress,
     stepTelemetry,
   } = params;
@@ -238,6 +241,7 @@ export async function runAutofixPrePhase(params: {
       scaffoldId: resolvedScaffold?.id ?? null,
       variantId: variantId ?? null,
       lookFontPair,
+      ...(verbatimRepo ? { verbatimRepo: true } : {}),
     });
     contentForVersion = autoFixResult.fixedContent;
     autofixSucceeded = true;
