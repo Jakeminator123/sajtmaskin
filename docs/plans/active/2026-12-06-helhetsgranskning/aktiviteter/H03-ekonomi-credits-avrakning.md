@@ -74,7 +74,7 @@ En enda ekonomisk definition: köppris, startkrav, förbrukning, slutpris och da
 
 - **Insats:** S. **Påverkan:** 4.
 - **Varför:** Tabellen och paketexemplet lovar fasta priser som avräkningen inte följer (fynd 3).
-- **Hur:** CreditCostTable.tsx:18-29: byt rubriken till 'Minst X credits i saldo, typiskt Y–Z'. Det typiska intervallet läses ur samma resolver som /api/pricing, så lägg till fält i public-pricing.ts. CreditCostTable.tsx:38-47: räkna smallestPackageExample på typiskt värde eller ta bort den. Lägg till en rad om att planläge och motfrågor kostar enligt åtgärden om körningar utan version. Uppdatera credit-faq.ts.
+- **Hur:** CreditCostTable.tsx:18-29: byt rubriken till 'Minst X credits i saldo, typiskt Y–Z'. Det typiska intervallet läses ur samma resolver som /api/pricing, så lägg till fält i public-pricing.ts. CreditCostTable.tsx:38-47: räkna smallestPackageExample på typiskt värde eller ta bort den. Lägg till en rad om vad planläge och motfrågor kostar. Raden beskriver det som faktiskt gäller: det fasta priset, eller förbrukningen med startkravet som tak bara om åtgärd 6 är bekräftad av ägaren och byggd i samma PR. Uppdatera credit-faq.ts.
 - **Beror på:** Sätt startkraven efter beräknad förbrukning per nivå
 
 ### 4. Avräkning vid otillräckligt saldo: definierat utfall i stället för kast efter leverans

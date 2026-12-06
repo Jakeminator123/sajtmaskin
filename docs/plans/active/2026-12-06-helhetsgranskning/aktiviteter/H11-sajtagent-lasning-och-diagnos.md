@@ -8,7 +8,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Insats | M |
 | Påverkan (1-5) | 4 |
 | Gäller | Produktion och preview |
-| Ägarbeslut | Kodsökning med radnummer är en ny agentförmåga (bara läsning) och täcks av beslut N1 i masterplanen. Standardval: produktkontrollens fynd startar ett bygge först efter kundens klick. |
+| Ägarbeslut | Kodsökning med radnummer är en ny agentförmåga (bara läsning) och täcks enligt orkestratorns tolkning av ägarens ord i N1 (masterplanen). Ägaren kan stoppa den på PR:en. Standardval: produktkontrollens fynd startar ett bygge först efter kundens klick. |
 
 ## Mål
 

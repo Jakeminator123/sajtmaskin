@@ -20,7 +20,7 @@ och gäller `54423dc72`; kontrollera mot aktuell HEAD innan du ändrar.
 | Deploy-POST kan skicka en annan revision än den godkända. | Medel | Produktion | [H01](aktiviteter/H01-publicera-godkand-revision.md) |
 | Anonym Alina-chatt når starkaste modellen utan kvot eller kostnadslogg. | Medel | Produktion | [H04](aktiviteter/H04-alina-kostnadsskydd.md) |
 | Skärmbilder från markeringsverktyget skickas med order att bäddas in. | Medel | Produktion | [H10](aktiviteter/H10-bild-logga-referens.md) |
-| Fly-hosten körde en omergad grencommit. Åtgärdat 2026-12-06 (release v75 från `54423dc72`). | Medel | Produktion | [H06](aktiviteter/H06-fly-host-deploygrind.md) |
+| Fly-hosten körde en omergad grencommit. Omdeployad 2026-12-06 på ägarens begäran (v75 från `54423dc72`, previews head; hosten kör #1945 före promote, vilket även v74 gjorde). | Medel | Produktion | [H06](aktiviteter/H06-fly-host-deploygrind.md) |
 | Branschprofilen för hantverk når inte variantvalet. | Medel | Preview | [H08](aktiviteter/H08-bransch-variant-och-mallurval.md) |
 | Briefens antaganden visas bara för admin; påhittspärren gäller bara order på högst 30 ord. | Medel | Preview | [H09](aktiviteter/H09-brief-antaganden-och-pahittsparr.md) |
 | Byggmodellen ser alltid samma första objekt i en registergrupp. | Medel | Preview | [H07](aktiviteter/H07-registervag-urval-och-krock.md) |
@@ -133,7 +133,9 @@ och villkor är inte ratificerade. Kraven ägs av
 | En riktig hantverkarbeställning på staging, med och utan formulär och bilder | Gemensamt acceptansprov för H07-H10. |
 | Ett riktat bygge med en markeringsbild från inspektören (gärna också en Figma-render) | H10 ändrade prompten för sådana bilder utan eval; provet visar att bilden inte bäddas in. |
 | Välja påslag 2 eller 2,5 på `/admin/priser` (E2) | 2 ger 1,6 gånger kostnaden netto, 2,5 ger 2 gånger. |
-| Bekräfta H03:s standardval före promote: startkraven per nivå (Hög och Extra hög överstiger Startpaketets 49 credits), spärren vid negativt saldo och gratis bara på Låg och Mellan | Följer av E1-E3 men valdes av orkestratorn. |
+| Bekräfta H03:s standardval på PR #1954 före merge till preview (GitHub-review eller PR-kommentar, `pr-merge.mdc` punkt 3-4): startkraven per nivå (Hög och Extra hög överstiger Startpaketets 49 credits), spärren vid negativt saldo och gratis bara på Låg och Mellan | Följer av E1-E3 men valdes av orkestratorn. Betalning mergas inte på det stående mandatet utan registrerat ägarbeslut. |
+| Bekräfta att Fly-hosten (delad av produktion och staging) får köra `origin/preview` före promote, eller beordra omdeploy från `origin/master` | Varje Fly-deploy når produktion; M1 säger promote efter våg 2. v75 kör #1945. |
+| Godkänna budget för riktade evaler i H07, H10 och H13 | `npm run eval` kör betalda byggen (J6); agenten kör den inte utan budget för exakt körning. |
 | Regenerera variantembeddings (`npm run scaffolds:variant-embeddings -- --require-blob`) när H08 åtgärd 2 är mergad | Skriver till Blob som delas med produktionen; H08:s färskhetskontroll blir grön först därefter. |
 | Lämna valfrekvens per dossier ur produktionens källkvitton, och svara OK eller nej på parkeringen av de fem i grupp IV (D2) | Underlag och beslut för H14 åtgärd 5; agenten läser inte produktionsdata. |
 | Skapa GitHub Environment för provjobbet och lägga testnycklarna (Stripe test, Resend, Cal.com, Upstash) som Environment-hemligheter | Krävs för H14 åtgärd 4; hemligheter och CI-behörighet läggs bara in av ägaren. |

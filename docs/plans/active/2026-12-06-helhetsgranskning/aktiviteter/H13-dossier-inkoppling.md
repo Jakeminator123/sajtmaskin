@@ -26,7 +26,7 @@ Hårda dossierers filer ska installeras deterministiskt; prompten ska bära kont
 
 - **Insats:** S. **Påverkan:** 4.
 - **Varför:** Ungefär 59k av 159k verbatimtecken skickas och skrivs av i onödan; installationen finns redan
-- **Hur:** sections/dossiers.ts:506-575: för role server/shared, ersätt filkroppen med en rad, t.ex. '`app/api/contact/route.ts` installeras automatiskt: POST {name,email,message} → 200 {ok,demo?} | 422 | 503 email-not-configured' (från manifest/instructions). verbatim-policy.ts:434-483 behålls som installatör. Justera budget.ts:92 och sektionstesterna. Mät med prompt-size-metrics, devlog-händelsen dossier_verbatim_restored och en eval-körning.
+- **Hur:** sections/dossiers.ts:506-575: för role server/shared, ersätt filkroppen med en rad, t.ex. '`app/api/contact/route.ts` installeras automatiskt: POST {name,email,message} → 200 {ok,demo?} | 422 | 503 email-not-configured' (från manifest/instructions). verbatim-policy.ts:434-483 behålls som installatör. Justera budget.ts:92 och sektionstesterna. Mät med prompt-size-metrics, devlog-händelsen dossier_verbatim_restored och ett evalfall i befintliga fixturer. Kör inte `npm run eval` utan Jakobs budget för exakt körning (J6, ägaruppgift i masterplanen).
 - **Risk:** Modellen behöver svarsformatet för att koppla UI. Ta det från instructions.md.
 
 ### 2. Steg 2 av alternativ b: klientverbatim och rewritable via exportkort, deterministisk F3-installation

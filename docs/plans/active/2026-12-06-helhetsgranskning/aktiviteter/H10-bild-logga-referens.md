@@ -27,7 +27,7 @@ Skärmbilder ska behandlas som referens och inte bäddas in, kundens uttryckliga
 - **Insats:** S. **Påverkan:** 4.
 - **Varför:** Skärmbilder från #1937 ligger i produktion och motorn instrueras att bädda in dem.
 - **Hur:** src/lib/gen/request-metadata.ts: gör isVariantTemplateStyleReference till en allmän 'reference-only'-kontroll för purpose som börjar med 'inspect point' och 'figma-reference'. Utelämna dem i formatEmbeddableMediaReferences men behåll dem på bildkanalen. Lägg en rad i bildtexten om att de inte ska bäddas in. Test i request-metadata.test.ts.
-- **Risk:** Ändrar prompten för alla byggen med inspektörsbilder; kör en riktad eval.
+- **Risk:** Ändrar prompten för alla byggen med inspektörsbilder; en riktad eval körs bara med Jakobs budget (J6); se masterplanens ägaruppgift om ett riktat bygge med markeringsbild.
 
 ### 2. Rätta valet av bilder: uttryckligt val vinner över 'inga bilder', och skrivrutan tar inte med bilder automatiskt
 

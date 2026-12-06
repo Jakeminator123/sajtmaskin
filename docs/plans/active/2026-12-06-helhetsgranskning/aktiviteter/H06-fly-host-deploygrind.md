@@ -8,7 +8,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Insats | S |
 | Påverkan (1-5) | 4 |
 | Gäller | Fly-appen `vm-fly-jakem`, som delas av produktion och staging |
-| Ägarbeslut | Automatisk deploy från GitHub Actions (åtgärd 3, egen PR) kräver hemligheten `FLY_API_TOKEN` och är en CI-behörighet: registrerat ägarbeslut på PR:en. Deploygrinden i `deploy.cjs` kräver inget beslut. |
+| Ägarbeslut | Automatisk deploy från GitHub Actions (åtgärd 3, egen PR) kräver hemligheten `FLY_API_TOKEN` och är en CI-behörighet: registrerat ägarbeslut på PR:en. Deploygrinden i `deploy.cjs` kräver inget beslut, men varje Fly-deploy når produktionen: en deploy görs bara av Jakob eller på hans uttryckliga begäran. Omdeployen 2026-12-06 gjordes på ägarens begäran («kan du inte starta om min fly eller göra så att de startas om?»); att den togs från `origin/preview` var orkestratorns val. |
 
 ## Mål
 
@@ -29,7 +29,7 @@ Preview-hosten ska bara kunna deployas från en commit som finns i `origin/previ
 - **Insats:** S. **Påverkan:** 4.
 - **Varför:** Fram till 2026-12-06 körde produktionens kunder en host från en omergad grencommit (v74, `a2c944fc5`) som saknade #1826, #1901 och #1916. Omdeployen är gjord (v75, se Status), men `deploy.cjs` saknar fortfarande en ancestry-kontroll, så det kan hända igen. Hosten saknar staging, så varje deploy når produktion.
 - **Hur:** 1) Utfört 2026-12-06: omdeploy från `54423dc72` (origin/preview), release v75; se Status. 2) Lägg till en grind i preview-host/scripts/deploy.cjs: kör `git fetch origin preview master`; HEAD måste klara `git merge-base --is-ancestor HEAD origin/preview` eller `git merge-base --is-ancestor HEAD origin/master`, annars avbryts deployen om inte en uttrycklig nödflagga (t.ex. `--allow-unmerged`) anges. Testa i preview-host/scripts. 3) Lägg till en rad i preview-host/README.md (Deploy till Fly) om att hosten delas av produktion och staging.
-- **Risk:** Låg för grinden. Hosten kör sedan v75 preview-kod (`54423dc72`), inklusive #1945, som ännu inte är promotad till master; grinden tillåter det eftersom commiten finns i origin/preview.
+- **Risk:** Låg för grinden. Hosten kör sedan v75 preview-kod (`54423dc72`), inklusive #1945, som ännu inte är promotad till master; grinden tillåter det eftersom commiten finns i origin/preview. Den förra releasen v74 var byggd från #1945-grenen och innehöll redan samma kod, så omdeployen förde inte ut något nytt opromotat. Ägaren bekräftar att hosten får följa `preview` före promote (M1), eller beordrar omdeploy från `origin/master` (ägaruppgift i masterplanen).
 
 ### 2. #1945: täta synlighetsluckorna i kort-sidesvägen
 

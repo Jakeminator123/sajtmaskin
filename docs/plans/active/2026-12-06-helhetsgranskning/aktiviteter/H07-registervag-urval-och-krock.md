@@ -29,7 +29,7 @@ Byggmodellen ska se de objekt som passar sektionens behov först, och en kundval
 - **Insats:** M. **Påverkan:** 4.
 - **Varför:** Idag avgör namnordningen vad modellen ser. Uppgift, innehåll, mobil och bildkrav påverkar inte urvalet.
 - **Hur:** Låt browseUiRecipes ta emot sectionIndex. I ui-recipe-discovery.ts, sortera members med befintliga scoreText/contentTokens (src/lib/shadcn/registry-search.ts) mot sectionNeed.query/visitorTask/media/mobile och behåll leverantörsvarvningen som tiebreak. Återinför materialFromDescription (borttagen i 32f4dc20b) så att media och mobil syns och bildfria byggen förfiltreras. Uppdatera shadcn-composition-recipes.test.ts.
-- **Beror på:** Åtgärd 6 (eval mäter bläddring och läsning), så att effekten kan mätas före och efter.
+- **Beror på:** Åtgärd 6 (eval mäter bläddring och läsning), så att effekten kan mätas före och efter. Mätningen är en betald eval-körning och kräver Jakobs budget (J6).
 
 ### 2. Fixa grupplistan: kanoniska sektionsgrupper först, små grupper samlade
 

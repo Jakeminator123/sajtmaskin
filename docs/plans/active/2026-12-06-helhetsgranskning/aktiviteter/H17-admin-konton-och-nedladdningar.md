@@ -9,7 +9,7 @@ Del av [masterplanen](../00-master-plan.md). Beställd av ägaren 2026-12-06
 | Insats | S |
 | Påverkan (1-5) | 3 |
 | Gäller | `/admin` (Översikt eller Statistik) |
-| Ägarbeslut | Beställt. Ny lagring blir en egen ny tabell, och apply kräver ett eget DB-uppdrag; använd i första hand data som redan lagras. |
+| Ägarbeslut | Beställt. Ny lagring blir en egen ny tabell, och apply kräver ett eget DB-uppdrag; använd i första hand data som redan lagras. Lägger PR:n till en migration krävs riktad review och registrerat ägarbeslut på PR:en före merge (`pr-merge.mdc` punkt 3). |
 
 ## Mål
 
