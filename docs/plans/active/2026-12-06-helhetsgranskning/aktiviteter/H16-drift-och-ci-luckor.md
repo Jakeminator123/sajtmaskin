@@ -12,7 +12,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 ## Läge efter våg 3 (2026-12-06)
 
-**PR:** #1962, mergad till `preview` (`62c98a9c4`). #1963 (H16b) är öppen draft och väntar på ägarbeslut, eftersom den ändrar en grind.
+**PR:** #1962, mergad till `preview` (`62c98a9c4`). #1963 (H16b), mergad till `preview` (`c6a07ba62`); ägarbeslutet är registrerat som PR-kommentar, eftersom PR:en ändrar en grind.
 
 | Åtgärd | Läge | Varför eller nästa steg |
 |---|---|---|
@@ -22,7 +22,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | 4. Driftlarm | Återstår | Ny yta; väntar på ägarens OK (N1) och en kanal som ägaren väljer. |
 | 5. Omstartsövning | Återstår | Produktionsavbrott; görs av Jakob eller på hans mandat. |
 | 6. Mindre och tätare promote | Delvis | Checkpunkten för Fly-hosten finns i promote-utskriften. Takten är ägarens beslut; ingen promote har körts. |
-| H16b. Commit-skyddet läser policyn från sitt eget repo | Byggd i #1963 | Öppen draft; väntar på ägarens registrerade beslut. |
+| H16b. Commit-skyddet läser policyn från sitt eget repo | Mergad (#1963) | Granskningen gav MERGE på `f082aead2` och på merge-deltat `bd6471ba5`. |
 
 **Uppföljning ur granskningarna:**
 
@@ -95,8 +95,8 @@ En byggorder ska inte kunna stå som pågående för alltid, och en grön obliga
 
 - **Insats:** S. Hittades under helhetsgranskningen 2026-12-06.
 - **Varför:** Claude kör hooken från sessionens katalog. En agent som startade utanför en checkout fick varje `git commit` nekad (fyra agenter stoppades 2026-12-06), och config-filer i sessionens katalog styrde grinden.
-- **Hur:** `scripts/workflow/commit-guard.mjs` läser policyn från det repo där skriptet ligger (`import.meta.url`) i stället för `process.cwd()`. Grinden nekar fortfarande när policyn inte går att läsa. Byggd i #1963.
-- **Risk:** Ändrar en grind och mergas därför inte på det stående mandatet: kräver ägarens registrerade beslut på PR:en (`pr-merge.mdc` punkt 3). Rättningen når hookarna först när huvudcheckouten har koden.
+- **Hur:** `scripts/workflow/commit-guard.mjs` läser policyn från det repo där skriptet ligger (`import.meta.url`) i stället för `process.cwd()`. Grinden nekar fortfarande när policyn inte går att läsa. Mergad i #1963 (`c6a07ba62`).
+- **Risk:** Ändrar en grind och mergades därför inte på det stående mandatet: ägarbeslutet är registrerat som PR-kommentar på #1963 (`pr-merge.mdc` punkt 3). Rättningen når hookarna när huvudcheckouten har koden; den är uppdaterad till aktuell preview.
 
 ## Fynd och bevis
 

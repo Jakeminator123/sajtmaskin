@@ -1,8 +1,8 @@
 # Helhetsgranskningen 2026-12-06: masterplan
 
 Status: aktiv. Granskningens bas: `preview` @ `54423dc72`. Läge efter våg 3
-(2026-12-06): `preview` @ `cf48a491e`, produktion `master` @ `e296d3602`
-(oförändrad, ingen promote).
+(2026-12-06): alla 19 PR:er (#1948-#1966) är mergade till `preview` @
+`21825f0d9`. Produktion `master` @ `e296d3602` är oförändrad (ingen promote).
 
 Planen samlar det som en extern helhetsbedömning och en oberoende granskning i
 tolv delar kom fram till. Granskningen körde 22 agenter read-only; alla 23 höga
@@ -23,8 +23,8 @@ till `preview`, inte promotat till `master`.
 
 | Fynd | Allvar | Var | Aktivitet | Läge |
 |---|---|---|---|---|
-| Koden värderar en credit till 3 kr, paketen säljer den för 1 kr inklusive moms. Kunden betalar cirka 53 % av modellkostnaden netto. Bekräftat i `/admin/priser` 2026-12-06. | Kritiskt | Produktion | [H03](aktiviteter/H03-ekonomi-credits-avrakning.md) | Återstår. Rättningen ligger i #1954 (öppen draft) och väntar på ägarens bekräftelse. Produktionen räknar 3 kr tills ägaren ändrar `/admin/priser`. |
-| Räcker inte saldot vid avräkningen sparas versionen ändå och kan laddas ner obetald. Går att upprepa. | Hög | Produktion | [H03](aktiviteter/H03-ekonomi-credits-avrakning.md) | Återstår. Samma PR (#1954). |
+| Koden värderar en credit till 3 kr, paketen säljer den för 1 kr inklusive moms. Kunden betalar cirka 53 % av modellkostnaden netto. Bekräftat i `/admin/priser` 2026-12-06. | Kritiskt | Produktion | [H03](aktiviteter/H03-ekonomi-credits-avrakning.md) | Åtgärdat på preview (#1954): avräkningen räknar 1 kr per credit, även om databasraden står kvar på 3 kr. Produktionen räknar 3 kr tills promote. |
+| Räcker inte saldot vid avräkningen sparas versionen ändå och kan laddas ner obetald. Går att upprepa. | Hög | Produktion | [H03](aktiviteter/H03-ekonomi-credits-avrakning.md) | Åtgärdat på preview (#1954): bygget går klart högst 10 credits under noll, resten skrivs av, och negativt saldo spärrar nästa start. Produktionen är oförändrad tills promote. |
 | Publicerad designsida med demoformulär tappar besökarens meddelande; ägaren varnas inte. | Hög | Produktion | [H02](aktiviteter/H02-arlig-publicering.md) | Åtgärdat på preview (#1949): varning och bekräftelse före publicering. |
 | Deploy-POST kan skicka en annan revision än den godkända. | Medel | Produktion | [H01](aktiviteter/H01-publicera-godkand-revision.md) | Åtgärdat på preview (#1948). CAS för in-place-skrivare återstår. |
 | Anonym Alina-chatt når starkaste modellen utan kvot eller kostnadslogg. | Medel | Produktion | [H04](aktiviteter/H04-alina-kostnadsskydd.md) | Åtgärdat på preview (#1958). Gatewayns samtidighetstak gäller först efter en Render-deploy. |
@@ -44,7 +44,7 @@ de sex PR:erna på preview, sedan agent, dossiers och kundunderlag.
 |---:|---|---|---:|---|---|
 | 1 | [H01 Publicera godkänd revision](aktiviteter/H01-publicera-godkand-revision.md) | S | 3 | Mergad (åtgärd 1, 3 utan kolumn). Åtgärd 2 återstår. | #1948 |
 | 1 | [H02 Ärlig publicering](aktiviteter/H02-arlig-publicering.md) | M | 5 | Mergad (åtgärd 1; 2 och 3 delvis). Resten av 2 hör till H13/H14. I 3 återstår `mailto:`-alternativet (ägarbeslut, B2-T1) och dialogen vid portalens "Publicera om". | #1949 |
-| 1 | [H03 Ekonomi](aktiviteter/H03-ekonomi-credits-avrakning.md) | M | 5 | Öppen draft. Väntar på ägarens bekräftelse; konflikt mot preview. | #1954 |
+| 1 | [H03 Ekonomi](aktiviteter/H03-ekonomi-credits-avrakning.md) | M | 5 | Mergad (`21825f0d9`; åtgärd 1-4 och 7-9). Åtgärd 5 byggs inte; åtgärd 6 återstår och kräver ägarens bekräftelse. | #1954 |
 | 1 | [H05 Kontaktformulär](aktiviteter/H05-kontaktformular-spamskydd-resendvag.md) | S | 4 | Mergad (åtgärd 1-3) | #1952 |
 | 1 | [H09 Brief](aktiviteter/H09-brief-antaganden-och-pahittsparr.md) | M | 4 | Mergad (åtgärd 1-4; 1 delvis). Åtgärd 5 återstår. | #1953 |
 | 1 | [H10 Bild och logga](aktiviteter/H10-bild-logga-referens.md) | M | 4 | Mergad (åtgärd 1-3). Åtgärd 4-7 återstår. | #1951 |
@@ -59,7 +59,7 @@ de sex PR:erna på preview, sedan agent, dossiers och kundunderlag.
 | 3 | [H14 Dossier-bevis och katalog](aktiviteter/H14-dossier-bevis-och-katalog.md) | M | 4 | Mergad (åtgärd 1 och borttagningen av `playable-piano` i 5). Åtgärd 2-4, 6, 7 och resten av 5 återstår; liveprov väntar på testkonton. | #1965 |
 | 3 | [H15 Kundunderlag](aktiviteter/H15-kundunderlag-fore-forsta-bygget.md) | M | 5 | Mergad (åtgärd 1). Övriga väntar på ägaren. | #1964 |
 | 3 | [H16 Drift och CI](aktiviteter/H16-drift-och-ci-luckor.md) | S | 3 | Mergad (åtgärd 3 och checkpunkten i 6). Åtgärd 1, 2, 4 och 5 återstår och väntar på ägaren. | #1962 |
-| 3 | [H16b Commit-skyddet](aktiviteter/H16-drift-och-ci-luckor.md) | S | – | Öppen draft. Ändrar en grind och väntar på ägarbeslut. | #1963 |
+| 3 | [H16b Commit-skyddet](aktiviteter/H16-drift-och-ci-luckor.md) | S | – | Mergad (`c6a07ba62`). Ägarbeslutet är registrerat som PR-kommentar. | #1963 |
 
 Insats: S = högst en halv dags agentarbete, M = 1-3 dagar, L = mer. Planen
 själv (H00) är PR #1950. "Mergad" betyder mergad till `preview`; inget är
@@ -71,10 +71,25 @@ promotat. GitHub äger PR:ens läge.
   `%USERPROFILE%\.cursor\worktrees\sajtmaskin\` (`agent-worktree.mdc`).
   Högst cirka 8 worktrees samtidigt; merge-kön delar en köworktree. Committa
   och pusha efter varje steg.
-  - Skäl: Cursor städar worktree-mappen automatiskt (ägarens inställning:
-    högst 10 worktrees och 40 GB, var sjätte timme). Enligt orkestratorns logg
-    försvann 21 av 27 mappar 2026-12-06 cirka 14:16-14:32, sannolikt av
-    städningen. En ocommittad rättning gick förlorad och gjordes om.
+  - Skäl: Cursors inbyggda städning (`WorktreeCleanupCron`) tar bort
+    worktrees över gränsen var sjätte timme. Belagt i Cursors logg
+    (`%APPDATA%\Cursor\logs\<session>\window1\renderer.log`) 2026-12-06:
+    02:16-02:29 togs 16 bort, och 14:16-14:32 togs 21 av 27 bort ("exceed the
+    global limit of 10", 0 fel). En ocommittad rättning gick förlorad och
+    gjordes om.
+  - Gränsen `cursor.worktreeMaxCount` höjdes 2026-12-06 från 10 till 30 på
+    ägarens uppdrag. Gränsen 40 GB och intervallet sex timmar är kvar. En
+    worktree med `node_modules` tar cirka 1,2 GB.
+  - Den schemalagda uppgiften `CursorWorktreeCleanup` (söndagar) körde ett
+    skript som tog bort hela mappen `sajtmaskin` som en enhet (loggat
+    2026-12-05 14:12:59). Skriptet skrevs om 2026-12-06 på ägarens uppdrag. Det
+    tar en worktree i taget, hoppar över osparat, opushat och nyligen använt,
+    och tar bara bort via `scripts/cursor/worktree.mjs remove`.
+  - `npm run worktree:remove` vägrar med "ingen exakt Git-/squash-merge
+    bevisad" när den lokala grenen ligger efter den head som GitHub mergade
+    (Update branch lägger till merge-commits). Gör då så här i worktreen:
+    `git fetch origin pull/<nr>/head`, `git merge --ff-only FETCH_HEAD`, och
+    kör sedan remove.
 - En implementerande agent per aktivitet, därefter en oberoende read-only-granskare
   med ny kontext mot exakt head. Författaren granskar aldrig sig själv.
 - Draft-PR tills granskningen sagt MERGE. Vanliga PR:er mergas enligt det stående
@@ -87,11 +102,11 @@ promotat. GitHub äger PR:ens läge.
   PR:n är draft, sedan `gh pr ready`, sedan vänta på den fulla körningen.
 - Pre-push-hooken nekar detached HEAD (`scripts/workflow/verify-pr.mjs:178-179`).
   En köworktree behöver därför en lokal hjälpgren.
-- Commit-skyddet läser policyn från hook-processens katalog
-  (`scripts/workflow/commit-guard.mjs:211` anropar `loadWorkflowInputs()`, som
-  har `root = process.cwd()` i `scripts/workflow/path-impact.mjs:300`). En agent som startar utanför en
-  checkout nekas därför varje commit. #1963 (H16b) rättar det; tills den är
-  mergad startar agenten i en checkout.
+- Commit-skyddet läser sedan #1963 (H16b, `c6a07ba62`) policyn från sitt eget
+  repo (`POLICY_ROOT` ur `import.meta.url` i `scripts/workflow/commit-guard.mjs`),
+  inte från hook-processens katalog. En agent som startar utanför en checkout
+  kan därför committa igen. Hookarna kör koden i huvudcheckouten, som är
+  uppdaterad till aktuell preview.
 - Högst fem skrivande agenter samtidigt, så att typkontroll och tester får plats.
 - Ingen promote till `master` utan ägarens uttryckliga beslut.
 
@@ -110,27 +125,34 @@ orkestratorns standardval och gäller tills ägaren säger annat.
 |---|---|
 | A1 | I registret på preview (#1958) och som PR-kommentar på #1958 |
 | S1 | I registret på preview (#1961) |
-| E1-E3 | I #1954 (öppen) och som PR-kommentar där. Ägarens bekräftelse av standardvalen saknas. |
+| E1-E3 | I registret på preview (#1954, mergad) och som två PR-kommentarer på #1954: besluten och ägarens bekräftelse av standardvalen |
+| H16b | Som PR-kommentar på #1963 (mergad). Ingen rad i registret. |
 | D2 | I registret på preview (#1965) |
 | M1 | Inte registrerat. Görs av en vanlig PR mot preview före promote. |
 
 ### Ekonomi (styr H03)
 
 Avräkningen räknar `credits = modellkostnad i kr x påslag / SEK per credit`.
-Med påslag 2 och 3 kr per credit blir ett bygge som kostar 10,50 kr 7 credits.
-Kunden köpte dem för 7 kr inklusive moms, alltså 5,60 kr netto.
+I produktion (3 kr per credit, påslag 2) blir ett bygge som kostar 10,50 kr
+7 credits. Kunden köpte dem för 7 kr inklusive moms, alltså 5,60 kr netto.
 
-| Beslut | Fråga | Ägarens ord | Standardval (orkestratorn, gäller tills ägaren säger annat) |
+| Beslut | Fråga | Ägarens ord | Standardval (orkestratorn) |
 |---|---|---|---|
 | E1 | Vad är en credit värd? | «1kr till 1credit» | Paketen (49/99/179) och villkoren står kvar. Avräkningens kreditvärde ändras från 3 kr till 1 kr, alltså 100 öre brutto (inklusive moms, samma som paketpriset). |
 | E2 | Vilket påslag? | «genereringarna drar alltså 2x (tror jag) eller liknande för vad mina utgifter är gentemot kunden» | Påslag 2 behålls tills vidare. Det ger 1,6 gånger kostnaden netto efter moms; 2,5 ger 2 gånger netto. Ägaren väljer 2 eller 2,5 i admin. |
 | E3 | Vad händer när saldot inte räcker vid avräkningen? | «de får generera klart till högst 10kr utöver saldo. De får också ladda ned.» | Saldot får bli högst 10 credits negativt (golv -10). Överskjutande del skrivs av med egen status och etiketten "Avskriven" i admin. Negativt saldo spärrar nästa start tills kontot fyllts på. Nedladdning spärras aldrig på grund av saldo. Klienten visar negativt saldo. |
 
-Ägaren ändrar själv värdet på `/admin/priser` (SEK per credit 3 till 1) när
-H03:s nya startkrav är promotade. Ändra det inte tidigare: vid 1 kr kostar ett
-Mellan-bygge 11-22 credits mot dagens startkrav 10, och startkraven och
-prissidan ändras i H03. #1954 föreslår startkrav för generering: Låg 10,
-Mellan 12, Hög 60 och Extra hög 95.
+Ägaren bekräftade 2026-12-06 standardvalen för startkrav, spärr, avskrivning
+och gratisnivåer. Det är orkestratorns tolkning av svaret; fråga, svar och
+tolkning står i [H03](aktiviteter/H03-ekonomi-credits-avrakning.md). Påslaget
+och de fasta dragen ingick inte i frågan.
+
+| Vad | Läge på preview (#1954, `21825f0d9`) |
+|---|---|
+| Kreditvärde | 1 kr per credit. Koden läser aldrig ett högre värde än paketpriset, så databasraden kan stå kvar på 3 kr. Ägaren behöver inte ändra `/admin/priser`. |
+| Startkrav för generering | Låg 10, Mellan 12, Hög 60, Extra hög 95 |
+| När det gäller | Vid den deploy som når produktionen. Versioner som etablerats före deployen behåller sin frysta ögonblicksbild (3 kr). |
+| Följd | Tokenavräknade byggen och video kostar cirka 3 gånger fler credits än i dag. Startpaketet (49) räcker inte till Hög eller Extra hög. |
 
 Hosting ger i dag ingen återkommande intäkt: publicering kostar 20 credits en
 gång och abonnemangets checkout är avstängd (`site-subscription-offer.ts`).
@@ -156,12 +178,10 @@ och villkor är inte ratificerade. Kraven ägs av
 
 | Uppgift | Gäller | Varför |
 |---|---|---|
-| Bekräfta H03:s standardval på #1954 (GitHub-review eller PR-kommentar, `pr-merge.mdc` punkt 3-4): startkraven per nivå (Hög 60 och Extra hög 95 överstiger Startpaketets 49 credits), spärren vid negativt saldo och gratis bara på Låg och Mellan | H03 | Följer av E1-E3 men valdes av orkestratorn. Betalning mergas inte på det stående mandatet utan registrerat ägarbeslut. Konflikten mot preview löses efter svaret. |
-| Ändra SEK per credit från 3 till 1 på `/admin/priser` när H03:s nya startkrav är promotade | H03 | Bara ägaren får ändra produktionens prisregel. Före de nya startkraven ger 1 kr fler obetalda leveranser. |
+| Inget att ändra för SEK per credit på `/admin/priser`. Valfritt efter promote: spara prisregeln, så står 1,00 kr även i databasen. | H03 | Avräkningen och videon läser aldrig ett högre kreditvärde än paketpriset, så 1 kr gäller från deployen även om raden står kvar på 3 kr. |
 | Kontrollera att Creditpriser på `/admin/priser` saknar överstyrning (eller rensa den) när H03 är promotad | H03 | Lagrade överstyrningar vinner över kodens standardvärden, så H03:s nya startkrav slår annars inte igenom. Bara ägaren får ändra produktionens prisregel. |
 | Välja påslag 2 eller 2,5 på `/admin/priser` (E2) | H03 | 2 ger 1,6 gånger kostnaden netto, 2,5 ger 2 gånger. |
 | Gärna: lämna 90:e percentilen av `credits_charged` per nivå ur produktionens `/admin/genereringar` | H03 | Underlag för en senare finjustering av H03:s startkrav. Agenten läser inte produktionsdata; H03 räknar startkraven ur tarifferna i koden. |
-| Registrera beslut på #1963: commit-skyddet läser policyn från sitt eget repo | H16b | PR:en ändrar en grind och mergas inte på det stående mandatet. |
 | Bekräfta att Fly-hosten (delad av produktion och staging) får följa `origin/preview` före promote, eller beordra omdeploy från `origin/master` (nu eller vid promote) | H06 | Varje Fly-deploy når produktion. Senast kända release är v75 (`54423dc72`). H06:s readiness-ändring (#1959) når hosten först vid nästa deploy. |
 | Lägga `FLY_API_TOKEN` som GitHub-hemlighet och besluta om automatisk deploy (H06b) | H06 | Krävs för H06 åtgärd 3, en egen PR med registrerat ägarbeslut (CI-behörighet). |
 | Lägga promote som rör `infra/openclaw` utanför kundtid | H04, H16 | #1958 sätter gatewayns samtidighetstak (`maxConcurrent`). Det gäller först efter en Render-deploy, och gatewayn startar om vid deploy. |
@@ -220,8 +240,18 @@ efter MVP.
   H03 åtgärd 4 (steg 6: synligt slututfall för avstämningen).
   Uppdatera motsvarande rad där när en H-PR mergas.
 - Återstår efter våg 3: lyftets arbetslista (B2-T1 efter #1952, B2-T2 efter
-  #1953) och sajtagentplanen (H11 efter #1957, H13 efter #1966) har inte
-  uppdaterats. Det görs i en egen docs-PR.
+  #1953) och sajtagentplanen (H11 efter #1957, H13 efter #1966, H03 efter
+  #1954) har inte uppdaterats. Det görs i en egen docs-PR.
+
+## Utanför planen
+
+Inga aktiviteter här. Läget 2026-12-06 enligt orkestratorns logg:
+
+| Sak | Läge |
+|---|---|
+| Codex lokala grenar | Sex analytiker och sex oberoende motgranskare läste 19 lokala `codex/*`-grenar. Slutsats utan avvikande röst: allt arbete finns på preview. 11 `kvitto-*`-grenar är mellanlägen av #1935; övriga motsvarar #1932, #1934 och #1937 eller är lokala provsammanslagningar. 18 grenar raderades lokalt. `codex/kostnadsfri-mail-feedback-laptop` och dess worktree står kvar orörda. |
+| #1946 Personligt snabbförslag för alla branscher (kostnadsfri) | Pågår. Öppen draft, skriven av en annan Claude-session. Orkestratorn har tagit över, slår ihop den med preview och låter granska den. Kräver ägarens registrerade beslut före merge (inloggningsyta). |
+| #1947 Domänköp via Loopia tydligare | Pågår. Samma läge som #1946. Kräver ägarens registrerade beslut före merge (betalningsnära kod och personuppgifter). |
 
 ## Inte verifierat
 
@@ -233,8 +263,12 @@ efter MVP.
   bygger på tarifferna i koden och antagna tokenmängder, inte på produktionsdata.
 - Fly-hostens release efter våg 3 är inte kontrollerad. Senast kända är v75 från
   `54423dc72`.
-- MERGE-verdikten för den öppna #1954 och den mergade #1965 kommer från
-  orkestratorns granskare. GitHub har inga reviews på dem. Full CI och
-  konflikten på #1954 är kontrollerade mot GitHub.
-- Att Cursors städning raderade worktree-mapparna är sannolikt men inte belagt
-  med en loggrad.
+- MERGE-verdikterna för #1954, #1963 och #1965 kommer från orkestratorns
+  granskare. GitHub har inga reviews på dem. Full CI på #1954 (`quality-core`
+  med Postgres-testet för avräkningen och `quality-tests` 1-4) är kontrollerad
+  mot GitHub.
+- 1 kr per credit, startkraven och avskrivningen är inte provade mot
+  produktionens databas. Postgres-testet kördes i CI.
+- Codex-inventeringen och läget för #1946 och #1947 kommer från orkestratorns
+  logg. Mot git är bara kontrollerat att en `codex/*`-gren och dess worktree
+  står kvar, och mot GitHub att båda PR:erna är öppna drafts.
