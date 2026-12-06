@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { writeHookResponse } from "../../.cursor/hooks/hook-io.mjs";
@@ -16,6 +16,14 @@ import {
   shellSegmentVariants,
 } from "./git-command-ambiguity.mjs";
 import { collectImpact, loadWorkflowInputs, parseGitNameStatus } from "./path-impact.mjs";
+
+// The policy is read from the repository this guard ships in, never from the
+// hook's cwd. Claude runs its hook from the session directory, which may lie
+// outside every checkout (every commit then failed with ENOENT) or hold config
+// files that would otherwise steer the guard. Whoever can change this policy
+// can change this file too, so it adds no new trust anchor. Missing or
+// unreadable policy still denies below.
+const POLICY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 function deny(reason) {
   return {
@@ -208,7 +216,7 @@ export function decideCommitCommand(
   }
 
   try {
-    const inputs = loadWorkflowInputs();
+    const inputs = loadWorkflowInputs(POLICY_ROOT);
     const { policy } = inputs;
     // Judge every checkout the command could commit in, not just the shell's
     // final directory. `git -C <trunk-checkout>` must not be able to hide

@@ -1,8 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   cheapShellDecision,
@@ -960,4 +962,167 @@ describe("hook CLI contract", () => {
   ] as const)("%s %s → %s", (script, command, permission) => {
     expect(ask(script, command).permission).toBe(permission);
   });
+});
+
+describe("H16b: the commit guard reads its policy from its own repository, never the session cwd", () => {
+  // Observed 2026-12-06: Claude sessions started outside a checkout had every
+  // `cd <worktree> && git commit` denied with ENOENT, because the policy was
+  // read from process.cwd(). The same read let whatever directory the session
+  // stood in supply the policy. Aktivitet H16 i
+  // docs/plans/active/2026-12-06-helhetsgranskning/aktiviteter/H16-drift-och-ci-luckor.md.
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+  const BRANCH = "feature/h16b";
+  let base = "";
+  let outside = "";
+  let hostile = "";
+  let clean = "";
+  let protectedCheckout = "";
+
+  // An inherited GIT_DIR or break-glass variable must not decide which
+  // repository or exception the guard sees.
+  const childEnv = () =>
+    Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([key]) => !/^GIT_/iu.test(key) && !/^SAJTMASKIN_BREAK_GLASS/iu.test(key),
+      ),
+    ) as NodeJS.ProcessEnv;
+
+  function gitIn(cwd: string, args: string[]) {
+    const run = spawnSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      env: childEnv(),
+      windowsHide: true,
+    });
+    if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
+  }
+
+  function checkout(name: string, staged: string[]) {
+    const dir = join(base, name);
+    mkdirSync(dir, { recursive: true });
+    gitIn(dir, ["init", "-q", "-b", BRANCH]);
+    for (const file of staged) {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), "{}\n");
+    }
+    gitIn(dir, ["add", "--", ...staged]);
+    return dir;
+  }
+
+  // If the guard read this instead of the repo policy, the test branch would be
+  // a closed trunk and no path would be protected: a deny where the repo policy
+  // allows, and a clean allow where it flags.
+  function plantPolicy(dir: string) {
+    const write = (path: string, value: unknown) => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), JSON.stringify(value));
+    };
+    write("config/agent-workflow.json", {
+      trunk: BRANCH,
+      directMaster: {
+        allowed: false,
+        breakGlassFlag: "H16B_UNUSED_FLAG",
+        breakGlassReason: "H16B_UNUSED_REASON",
+      },
+      pathGroups: {},
+      protectedPaths: [],
+      verificationProfiles: { always: [] },
+    });
+    write("config/control-plane/schema-registry.json", { entries: [] });
+    write("config/control-plane/policy-registry.json", { entries: [] });
+    write("config/backoffice/domain-map.json", { pages: {} });
+  }
+
+  type Verdict = { permission: string; agent_message?: string };
+  const commitIn = (dir: string) => `cd "${dir}" && git commit -m x`;
+
+  // Cursor runs the script itself; Cursor's empty cwd means the guard falls
+  // back to the process cwd, which is what `cwd` sets here.
+  function cursorGuard(script: string, cwd: string, command: string): Verdict {
+    const run = spawnSync(process.execPath, [script], {
+      cwd,
+      input: JSON.stringify({ command }),
+      encoding: "utf8",
+      env: childEnv(),
+      timeout: 30_000,
+      windowsHide: true,
+    });
+    expect(run.status, run.stderr).toBe(0);
+    return JSON.parse(run.stdout) as Verdict;
+  }
+
+  // Claude runs the PreToolUse adapter from the session directory.
+  function claudeGuard(cwd: string, command: string): Verdict {
+    const run = spawnSync(process.execPath, [join(repoRoot, ".claude/hooks/shell-guard.mjs")], {
+      cwd,
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd }),
+      encoding: "utf8",
+      env: { ...childEnv(), CLAUDE_PROJECT_DIR: repoRoot },
+      timeout: 30_000,
+      windowsHide: true,
+    });
+    if (run.status === 2) return { permission: "deny", agent_message: run.stderr };
+    expect(run.status, run.stderr).toBe(0);
+    const context: string | undefined = run.stdout.trim()
+      ? JSON.parse(run.stdout).hookSpecificOutput?.additionalContext
+      : undefined;
+    return context ? { permission: "allow", agent_message: context } : CLEAN_ALLOW;
+  }
+
+  const adapters = {
+    cursor: (cwd: string, command: string) =>
+      cursorGuard(join(repoRoot, "scripts/workflow/commit-guard.mjs"), cwd, command),
+    claude: claudeGuard,
+  };
+  const adapterNames = Object.keys(adapters) as (keyof typeof adapters)[];
+
+  beforeAll(() => {
+    base = mkdtempSync(join(tmpdir(), "h16b-commit-guard-"));
+    outside = join(base, "session");
+    mkdirSync(outside);
+    hostile = join(base, "planted-session");
+    plantPolicy(hostile);
+    clean = checkout("clean", ["src/components/example.tsx"]);
+    protectedCheckout = checkout("protected", ["config/agent-workflow.json"]);
+  });
+
+  afterAll(() => {
+    if (base) rmSync(base, { recursive: true, force: true });
+  });
+
+  it.each(adapterNames)(
+    "H16b (%s): judges the checkout a command enters by the repo policy when the session cwd is outside every checkout",
+    (name) => {
+      const guard = adapters[name];
+      expect(guard(outside, commitIn(clean))).toEqual(CLEAN_ALLOW);
+      expect(flagged(guard(outside, commitIn(protectedCheckout)))).toBe(true);
+    },
+    60_000,
+  );
+
+  it.each(adapterNames)(
+    "H16b (%s): ignores policy files planted in the session cwd",
+    (name) => {
+      const guard = adapters[name];
+      expect(guard(hostile, commitIn(clean))).toEqual(CLEAN_ALLOW);
+      expect(flagged(guard(hostile, commitIn(protectedCheckout)))).toBe(true);
+    },
+    60_000,
+  );
+
+  it("H16b: denies fail-closed when the guard's own repository has no policy, even if the cwd has one", () => {
+    // The guard's module closure without config/ beside it, started from the
+    // real repo root whose complete policy must not be borrowed.
+    const copy = join(base, "guard-without-policy");
+    for (const dir of ["scripts/workflow", ".cursor/hooks"]) {
+      cpSync(join(repoRoot, dir), join(copy, dir), { recursive: true });
+    }
+    const verdict = cursorGuard(
+      join(copy, "scripts/workflow/commit-guard.mjs"),
+      repoRoot,
+      commitIn(clean),
+    );
+    expect(verdict.permission).toBe("deny");
+    expect(verdict.agent_message).toMatch(/Denied fail-closed/u);
+  }, 60_000);
 });
