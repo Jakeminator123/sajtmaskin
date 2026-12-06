@@ -99,6 +99,20 @@ describe("resolveAgentActionConsent", () => {
     });
   });
 
+  it("follows a registry-search turn back to the question it serves", () => {
+    const messages = [
+      msg("u1", "user", "Byt prisdelen mot något tydligare", { allowBuild: true }),
+      msg("a1", "assistant", "Jag letar i registren."),
+      msg("s1", "user", "[Registerträffar] Sökfras \"pricing\": inga träffar.", { kind: "internal" }),
+      msg("a2", "assistant", ""),
+    ];
+    expect(resolveAgentActionConsent(messages, "a2")).toMatchObject({
+      allowed: true,
+      missionTurnId: "u1",
+      userTurnId: "u1",
+    });
+  });
+
   it("never lets a plain build-result wake-up start the next build", () => {
     const messages = [
       msg("u1", "user", "Byt rubriken till Välkommen", { allowBuild: true }),

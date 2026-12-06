@@ -22,6 +22,7 @@ import type { RoutePlan } from "../route-plan";
 import type { PreGenerationContractContext } from "../contract/pre-generation-contracts";
 import type { OrchestrationContract } from "../orchestration-contract";
 import type { BuildSpec, BuildSpecComplexityHint, BuildSpecQualityTarget } from "../build-spec";
+import type { RecipeDiscoveryPolicy } from "../data/ui-recipe-discovery";
 import type { ShadcnUiRecipe } from "../data/shadcn-ui-recipes";
 import type { DossierSelectionResult } from "../dossiers";
 import type { FollowUpContract } from "../orchestration-snapshot";
@@ -377,6 +378,8 @@ export interface OrchestrationBase {
   buildSpec: BuildSpec;
   serializeMode: "inspirational" | "structural" | null;
   uiRecipes: ShadcnUiRecipe[];
+  /** Authorizes the generator to inspect the available registry within this build. */
+  uiRecipeDiscovery?: RecipeDiscoveryPolicy;
   /**
    * Exact capability ids passed into `selectDossiersForRequest` after brief +
    * inferred + caller merge and F2/F3 filtering. Used by finalize/autofix

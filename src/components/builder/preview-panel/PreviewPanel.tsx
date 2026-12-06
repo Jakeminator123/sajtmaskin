@@ -57,6 +57,7 @@ import { classifyInspectedElement } from "@/lib/builder/inspect-element-actions"
 import { usePreviewPanelCodeFiles } from "./code/usePreviewPanelCodeFiles";
 import { usePreviewPanelPreviewRoutes } from "./pages/usePreviewPanelPreviewRoutes";
 import { publishPreviewPageNavigator } from "./pages/preview-page-navigator";
+import { publishPreviewPlacementPicker } from "./composer/preview-placement-picker";
 import { usePreviewPanelComposerActions } from "./composer/usePreviewPanelComposerActions";
 import { usePreviewPanelPageActions } from "./pages/usePreviewPanelPageActions";
 import { usePreviewPanelInspectorActions } from "./inspect/usePreviewPanelInspectorActions";
@@ -393,6 +394,15 @@ export function PreviewPanel({
     },
     [inspectorEnabled, previewUrl],
   );
+
+  // Förslagsytan (Alinas kort, plusknappens Föreslå) ligger utanför panelen
+  // och ber om samma placeringsläge via den publicerade pickern. Publiceras
+  // bara när läget går att visa, så ytan inte erbjuder en knapp utan verkan.
+  useEffect(() => {
+    if (!inspectorEnabled || !previewUrl) return;
+    return publishPreviewPlacementPicker(({ title }) =>
+      handlePickShadcnPlacement({ name: title, registry: "", title, origin: "browse" }));
+  }, [inspectorEnabled, previewUrl, handlePickShadcnPlacement]);
 
   const handlePlacementCompleteMerged = useCallback(
     (detail: PlacementSelectEventDetail) => {

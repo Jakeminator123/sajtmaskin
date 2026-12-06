@@ -79,6 +79,22 @@ export function renderBriefBlocks(brief: Brief | null | undefined): string[] {
     parts.push("");
   }
 
+  // A short order whose content the brief filled in by trade convention. The
+  // sections above are then assumptions, never customer facts. Kept inside the
+  // Pages & Sections block (no heading of its own) so the budget pass can never
+  // keep the plan and drop the caveat.
+  if (brief.expansion?.applied === true && pagesWithSections.length > 0) {
+    const assumptions = (Array.isArray(brief.expansion.assumptions) ? brief.expansion.assumptions : [])
+      .map((item) => str(item?.text))
+      .filter(Boolean)
+      .slice(0, 8);
+    parts.push(
+      "**Planning assumptions:** The customer's order was short, so this section plan was filled in from what visitors of this kind of business conventionally need. Build every planned section with specific, useful copy that is true for the trade in general. The plan is an assumption, not a customer fact: never present an invented name, address, phone number, e-mail, price, opening hour, year, certification, customer count or review as real. Omit missing customer facts and contact links without confirmed destinations. Build the useful parts of the section from confirmed content.",
+      ...assumptions.map((text) => `- Assumed: ${text}`),
+      "",
+    );
+  }
+
   // Must-have / avoid
   const mustHave = strList(brief.mustHave).slice(0, 10);
   const avoid = strList(brief.avoid).slice(0, 8);

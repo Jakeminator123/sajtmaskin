@@ -234,6 +234,8 @@ export async function runClearRedesignDeltaBriefPhase(params: {
       signal: req.signal,
       variantHints: deltaVariantHintsText,
       priorDesignContext: priorContext,
+      // A redesign order is short by nature; the existing site is its content.
+      allowExpansion: false,
     });
     if (deltaBriefResult) {
       metaBrief = deltaBriefResult.brief;

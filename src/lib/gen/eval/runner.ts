@@ -808,7 +808,7 @@ async function evaluatePrompt(
     model,
     thinking: false,
     maxTokens: guided ? Math.min(12_000, ENGINE_MAX_OUTPUT_TOKENS) : ENGINE_MAX_OUTPUT_TOKENS,
-    ...(guided && { maxSteps: 2 }),
+    ...(guided && { maxSteps: generationInput.uiRecipeDiscovery ? 4 : 2 }),
     referenceAttachments:
       generationInput.variantTemplateReferenceAttachments,
     ...(Object.keys(referenceTools).length ? { tools: referenceTools } : {}),

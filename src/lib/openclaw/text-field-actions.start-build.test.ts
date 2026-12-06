@@ -8,6 +8,14 @@ function wrap(payload: unknown): string {
 }
 
 describe("parseOpenClawMessage — start_build", () => {
+  it.each([
+    { type: "start_build", prompt: "Placera den i sidhuvudet." },
+    { type: "fill_text_field", target: "builder.chat.primary", value: "Placera den i sidhuvudet." },
+  ])("preserves explicit saved-image selections on $type", (action) => {
+    const url = "https://store.public.blob.vercel-storage.com/kallbild.jpg";
+    const parsed = parseOpenClawMessage(wrap({ ...action, sourceImageUrls: [url, url, "https://example.org/image", null] }));
+    expect(parsed.action).toMatchObject({ ...action, sourceImageUrls: [url] });
+  });
   it("parsar ett direktbygg med prompt, etikett och motivering", () => {
     const parsed = parseOpenClawMessage(
       wrap({

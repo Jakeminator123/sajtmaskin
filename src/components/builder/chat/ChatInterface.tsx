@@ -61,7 +61,7 @@ import { cn } from "@/lib/utils";
 import { resolveAgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { readActiveBuilderTarget } from "@/lib/openclaw/builder-target";
 import { SourcePagePanel, type SourcePagePanelHandle } from "@/components/openclaw/SourcePagePanel";
-import { formatSelectedSourcePage, unselectedSourcePageUrl, type SelectedSourcePage } from "@/lib/openclaw/source-page";
+import { carriedSourceImageAttachments, carriedSourceImageOf, carriedSourceImagesForAgentOrder, formatSelectedSourcePage, orderExcludesPictures, sourceImageTextFilter, sourcePageHost, unselectedSourcePageUrl, type CarriedSourceImage, type SelectedSourcePage } from "@/lib/openclaw/source-page";
 import { readTaskAttachmentIds } from "@/lib/openclaw/read-task-input";
 import { appendProjectMediaLibraryScope } from "@/lib/media/project-media-library";
 import { useOpenClawPowers } from "@/components/openclaw/useOpenClawPowers";
@@ -84,6 +84,7 @@ import {
   type FigmaPreviewResponse,
 } from "@/lib/api/figma-preview-contract";
 import {
+  OPENCLAW_BUILDER_CHAT_TARGET,
   isOpenClawPreparedSend,
   resolveOpenClawPreparedPromptSource,
   type OpenClawPreparedPromptSource,
@@ -102,6 +103,7 @@ import {
 } from "@/lib/builder/pending-builder-draft";
 import { INIT_BRIEF_STATUS_EVENT, type InitBriefStatusDetail } from "@/lib/hooks/useInitBrief";
 import { publishWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
+import { filterBuildOrderSourceImages } from "@/lib/openclaw/agent-build-order";
 import {
   FILL_CHAT_INPUT_EVENT,
   type FillChatInputDetail,
@@ -109,6 +111,8 @@ import {
 import { toast } from "sonner";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
 import { ModelTierSlider } from "./ModelTierSlider";
+
+const NO_CARRIED_SOURCE_IMAGES: CarriedSourceImage[] = [];
 
 type MessageOptions = {
   attachments?: V0UserFileAttachment[];
@@ -339,12 +343,17 @@ export function ChatInterface({
   onTurnKept,
 }: ChatInterfaceProps) {
   const [input, setInput] = useState("");
+  const latestInput = useRef(input);
+  latestInput.current = input;
   const [clarification, setClarification] = useState<{ chatId: string | null; text: string; question: string } | null>(null);
   const [promptAssistBusy, setPromptAssistBusy] = useState(false);
   const [files, setFiles] = useState<UploadedFile[]>([]);
   const [selectedSource, setSelectedSource] = useState<{ chatId: typeof chatId; source: SelectedSourcePage; imageId?: string }>();
   const sourceSelection = selectedSource?.chatId === chatId ? selectedSource : undefined;
   const sourcePagePanel = useRef<SourcePagePanelHandle>(null);
+  // Sparade bilder från en inläst sida som väntar på nästa bygge i den här chatten.
+  const carriedSourceImages = useOpenClawStore((state) =>
+    chatId && state.scopeKey.endsWith(`::${chatId}`) ? state.carriedSourceImages : NO_CARRIED_SOURCE_IMAGES);
   const [isMediaDrawerOpen, setIsMediaDrawerOpen] = useState(false);
   const videoScope = JSON.stringify([chatId, projectId]);
   const composerScope = useMemo(() => ({ key: videoScope }), [videoScope]);
@@ -511,6 +520,10 @@ export function ChatInterface({
 
   const handleInputChange = (value: string) => {
     setInput(value);
+    if (!value.trim()) {
+      const state = useOpenClawStore.getState();
+      if (state.preparedFill?.target === OPENCLAW_BUILDER_CHAT_TARGET) state.setPreparedFill(null);
+    }
   };
 
   const prefilledPromptRef = useRef<string | null>(null);
@@ -881,18 +894,34 @@ export function ChatInterface({
     }
   };
 
-  const buildMessagePayload = async (baseMessage: string) => {
+  const buildMessagePayload = async (baseMessage: string, carrySourceImages: boolean) => {
+    const prepared = useOpenClawStore.getState().preparedFill;
+    const fill = prepared?.target === OPENCLAW_BUILDER_CHAT_TARGET ? prepared : null;
+    const order = [fill?.buildOrder?.originalCustomerPrompt, baseMessage].filter(Boolean).join("\n");
+    const source = sourceSelection?.source;
+    const direct = carriedSourceImageOf(source);
+    const known = direct ? [...carriedSourceImages, direct] : carriedSourceImages;
+    const imageUrls = fill ? fill.sourceImageUrls : known.map((image) => image.url);
+    const picks = carrySourceImages ? carriedSourceImagesForAgentOrder(order, known, imageUrls) : [];
+    const filter = sourceImageTextFilter(known, picks, fill?.sourceImageUrls);
+    const { filterText } = filter;
+    const includeDirect = direct ? picks.includes(direct) : carrySourceImages && !fill && !orderExcludesPictures(order);
+    const sourceForPrompt = source?.image && !includeDirect ? { ...source, image: undefined } : source;
+    const includedFiles = files.filter((file) => !sourceSelection?.imageId || file.id !== sourceSelection.imageId || includeDirect);
     const figmaLink = normalizedFigmaUrl;
     const inspectPointsPrompt = buildInspectPointsPrompt(inspectPoints);
     const contextBlocks = [
       figmaLink ? `Use this Figma design as a reference: ${figmaLink}` : "",
       inspectPointsPrompt,
-      sourceSelection ? formatSelectedSourcePage(sourceSelection.source) : "",
+      sourceForPrompt ? formatSelectedSourcePage(sourceForPrompt) : "",
     ].filter(Boolean);
-    const finalMessage = contextBlocks.length
+    const finalMessage = filterText(contextBlocks.length
       ? `${baseMessage}\n\n${contextBlocks.join("\n\n")}`
-      : baseMessage;
-    const fileAttachments = hasSuccessFiles ? filesToAttachments(files) : [];
+      : baseMessage);
+    const ownAttachments = hasSuccessFiles ? filesToAttachments(includedFiles) : [];
+    const carriedAttachments = carriedSourceImageAttachments(picks)
+      .filter((carried) => !ownAttachments.some((attachment) => attachment.url === carried.url));
+    const fileAttachments = [...ownAttachments, ...carriedAttachments];
     const figmaAttachment = await resolveFigmaAttachment(figmaLink);
     const attachments =
       figmaAttachment &&
@@ -900,9 +929,10 @@ export function ChatInterface({
         ? [...fileAttachments, figmaAttachment]
         : fileAttachments;
     const finalAttachments = attachments.length ? attachments : undefined;
-    const attachmentPrompt = hasSuccessFiles ? filesToPromptText(files) : "";
+    const attachmentPrompt = hasSuccessFiles ? filterText(filesToPromptText(includedFiles)) : "";
 
-    return { finalMessage, finalAttachments, attachmentPrompt };
+    const buildOrder = filterBuildOrderSourceImages(fill?.buildOrder, filter);
+    return { finalMessage, finalAttachments, attachmentPrompt, buildOrder, carriedUrls: picks.map((image) => image.url) };
   };
 
   const sendMessagePayload = async (
@@ -923,7 +953,7 @@ export function ChatInterface({
         setClarification({ chatId, text: baseMessage.trim(), question: "Vilken sajt vill du bygga? Beskriv det du vill ha med i första versionen." });
         return;
       }
-      const payload = await buildMessagePayload(instruction);
+      const payload = await buildMessagePayload(instruction, !options.planMode);
       if (activeComposerScopeRef.current !== composerScope || !payload.finalMessage.trim()) return;
       if (firstStudioBuild && appendAttachmentPrompt(payload.finalMessage, payload.attachmentPrompt, payload.finalAttachments).length > MAX_CHAT_MESSAGE_CHARS) {
         setClarification({ chatId, text: baseMessage.trim(), question: "Beställningen och underlagen är för långa tillsammans. Skriv en kortare byggbeställning eller ta bort en bilaga." });
@@ -955,7 +985,7 @@ export function ChatInterface({
         planMode: options.planMode,
         promptSourceMeta: options.promptSourceMeta,
         promptSource: chatId ? preparedSource ?? undefined : undefined,
-        ...(preparedSource && openClawState.preparedFill?.buildOrder && { buildOrder: openClawState.preparedFill.buildOrder }),
+        ...(preparedSource && payload.buildOrder && { buildOrder: payload.buildOrder }),
       };
       const queued = chatId && options.mayQueue && !preparedSource &&
         queueUserBuild?.(chatId, payload.finalMessage, msgOpts);
@@ -975,9 +1005,11 @@ export function ChatInterface({
         // the clearDraft-branch (Bugbot): plan-läge skickar med clearDraft:false,
         // och markören fick inte överleva dit — ett senare codegen-utskick med
         // samma text ska ta normalvägen, inte ärva taggen.
-        if (openClawState.preparedFill) {
+        if (openClawState.preparedFill && useOpenClawStore.getState().preparedFill === openClawState.preparedFill) {
           useOpenClawStore.getState().setPreparedFill(null);
         }
+        // Bygget har tagit emot de sparade bilderna: de väntar inte längre.
+        if (payload.carriedUrls.length) useOpenClawStore.getState().dropCarriedSourceImages(payload.carriedUrls);
         if (activeComposerScopeRef.current !== composerScope) return;
         if (options.clearDraft !== false) {
           setPreparedVideoScope(undefined);
@@ -1207,6 +1239,7 @@ export function ChatInterface({
       setAgentDispatchScope(composerScope);
       const settleAgentDispatch = () =>
         setAgentDispatchScope((current) => current === composerScope ? null : current);
+      const dispatchedFill = useOpenClawStore.getState().preparedFill;
       void agent.send(trimmed, {
         allowBuild,
         ...(!chatId ? { allowArming: false } : {}),
@@ -1219,7 +1252,11 @@ export function ChatInterface({
         onDispatchAccepted: () => {
           settleAgentDispatch();
           if (activeComposerScopeRef.current === composerScope) {
-            setInput((current) => current.trim() === trimmed ? "" : current);
+            const state = useOpenClawStore.getState();
+            if (state.preparedFill === dispatchedFill && latestInput.current.trim() === trimmed) {
+              if (dispatchedFill?.target === OPENCLAW_BUILDER_CHAT_TARGET) state.setPreparedFill(null);
+              setInput((current) => current.trim() === trimmed ? "" : current);
+            }
             if (hasAgentReadableAttachments) {
               setFiles([]);
               clearInspectPoints();
@@ -1531,6 +1568,18 @@ export function ChatInterface({
               }}>Ta bort källan</button>
             </div>
           )}
+          {carriedSourceImages.map((image) => (
+            <div key={image.url} className="border-border/70 bg-muted/40 flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs">
+              <ImageIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate" title={image.alt || image.originalUrl}>
+                Sparad bild från {sourcePageHost(image.pageUrl)} följer med nästa bygge
+              </span>
+              <a className="text-muted-foreground hover:text-foreground shrink-0 underline underline-offset-2"
+                href={image.url} target="_blank" rel="noopener noreferrer">Visa</a>
+              <button type="button" className="text-muted-foreground hover:text-foreground shrink-0 underline underline-offset-2"
+                onClick={() => useOpenClawStore.getState().dropCarriedSourceImages([image.url])}>Ta bort bilden</button>
+            </div>
+          ))}
           <PromptInputTextarea
             data-openclaw-text-target="builder.chat.primary"
             data-openclaw-text-label="Builderns huvudprompt"
@@ -1669,6 +1718,12 @@ export function ChatInterface({
               importImage={mediaEnabled}
               onUse={(source, image) => {
                 if (sourceSelection?.imageId) setFiles((current) => current.filter((file) => file.id !== sourceSelection.imageId));
+                // En ny kopia av samma bild ersätter den som väntar, så bygget inte får bilden två gånger.
+                if (source.image?.saved) {
+                  useOpenClawStore.getState().dropCarriedSourceImages(
+                    carriedSourceImages.filter((carried) => carried.originalUrl === source.image?.url).map((carried) => carried.url),
+                  );
+                }
                 setSelectedSource({ chatId, source, imageId: image?.id });
                 if (image) handleMediaSelect(image);
               }}

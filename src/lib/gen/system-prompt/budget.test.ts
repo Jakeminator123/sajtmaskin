@@ -64,6 +64,21 @@ describe("renderer-bound context block priorities", () => {
     expect(result.keptKeys).not.toContain("generation_mode_injected");
   });
 
+  it("keeps a short order's planning caveat inside the section plan it qualifies", () => {
+    const pages = [{ name: "Start", path: "/", sections: [{ type: "features", heading: "Vanliga rörjobb", bullets: ["Läckor och stopp"] }] }];
+    const expansion = { applied: true, assumptions: [{ area: "sections", text: "Vi lade till en del om vanliga rörjobb." }] };
+    const blocks = splitContextIntoBudgetBlocks(renderBriefBlocks({ projectTitle: "Rörmokare Lasse", pages, expansion }));
+    const plan = blocks.find((block) => block.key === "pages_sections");
+    expect(plan?.text).toContain("**Planning assumptions:**");
+    expect(plan?.text).toContain("never present an invented name, address, phone number");
+    expect(plan?.text).toContain("- Assumed: Vi lade till en del om vanliga rörjobb.");
+    expect(blocks.map((block) => block.key)).toEqual(["project_context", "pages_sections"]);
+    // Utan rapport, eller utan sektionsplan, finns ingen brasklapp.
+    const plain = renderBriefBlocks({ projectTitle: "Rörmokare Lasse", pages }).join("\n");
+    expect(plain).not.toContain("Planning assumptions");
+    expect(renderBriefBlocks({ projectTitle: "Rörmokare Lasse", expansion }).join("\n")).not.toContain("Planning assumptions");
+  });
+
   it("binds headings in custom instructions to the custom-instructions section", () => {
     const text = "## Generation mode: injected\n## Pre-Generation Contracts\nUser text";
     const blocks = splitContextIntoBudgetBlocks(renderCustomInstructionsBlock(text));

@@ -8,7 +8,6 @@ import {
 } from "@/lib/builder/dossier-id-request";
 import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
 import { simplifiedBriefSchema, siteBriefSchema } from "@/lib/builder/site-brief-generation";
-import { buildRecipeSearchIntents } from "@/lib/gen/data/shadcn-recipe-search";
 import { getDossierById, getDossiersByCapability } from "@/lib/gen/dossiers/registry";
 import { resolveOrchestrationBase } from "@/lib/gen/orchestrate/resolve-base";
 import type { OrchestrationInput } from "@/lib/gen/orchestrate/types";
@@ -197,7 +196,6 @@ export async function inspectInit(input: unknown, options: { confirmedBuildChoic
       : null,
     routes: base.routePlan,
     routeFiles: projectRouteFiles(base.routePlan.routes, scaffold?.files ?? []),
-    uiRecipeIntents: buildRecipeSearchIntents(base.capabilities, requestText),
     dossiers: {
       requestedIds,
       blockMessages,

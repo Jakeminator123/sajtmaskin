@@ -304,6 +304,17 @@ describe("persistTelemetryRecord — källkvitto", () => {
     expect(arg.meta.sources).toEqual(sources);
   });
 
+  it("persists seen IDs and source outcomes independently of pre-build prompt sources", async () => {
+    const recipeDiscovery = {
+      browsed: [{ group: "contact", offset: 0, status: "items", ids: ["one", "two"] }],
+      sources: [{ id: "two", status: "unavailable", sectionIndex: 0 }],
+    };
+    await persistTelemetryRecord(makeParams({ orchestrationStreamMeta: { recipeDiscovery } }));
+    const saved = createGenerationTelemetryRecord.mock.calls[0][0].meta;
+    expect(saved.recipeDiscovery).toEqual(recipeDiscovery);
+    expect(saved.sources).toBeUndefined();
+  });
+
   it("skriver variantSelection bredvid det befintliga källkvittot", async () => {
     const variantSelection = {
       source: "hint-fallback", score: null, runnerUpScore: null, margin: null,

@@ -182,6 +182,12 @@ export function buildShadcnBlockPrompt(
     dependencyItems?: ShadcnRegistryItem[];
     placement?: PlacementOption;
     detectedSections?: DetectedSection[];
+    /**
+     * Färdig placeringsinstruktion (sida + läge) från en order där kunden har
+     * valt plats. Ersätter den generiska startsides-instruktionen, så att
+     * prompten inte säger emot kundens val.
+     */
+    placementInstruction?: string;
     /** Names of UI components already present in the v0 project (e.g. ["button","input","dialog"]) */
     existingUiComponents?: string[];
   } = {},
@@ -204,7 +210,7 @@ export function buildShadcnBlockPrompt(
   if (placement !== "replace-section") {
     prelude.push("Do not replace existing pages or layout. Keep ALL existing content intact.");
   }
-  prelude.push(getPlacementInstruction(placement, detectedSections));
+  prelude.push(options.placementInstruction ?? getPlacementInstruction(placement, detectedSections));
   prelude.push(`Create the block components under \`src/components/blocks/${blockName}/\`.`);
   prelude.push("Use these import mappings:");
   prelude.push(`- \`@/registry/${style}/ui/*\` -> \`@/components/ui/*\``);
@@ -238,7 +244,9 @@ export function buildShadcnBlockPrompt(
     `- If a file is a page component, convert it into a reusable section component (e.g. \`${componentName}\`) instead of creating a new route.`,
   );
   postlude.push(
-    "- Keep existing content intact; only append the new section and required components.",
+    options.placementInstruction
+      ? "- Keep all other existing content intact; change only what the placement above requires."
+      : "- Keep existing content intact; only append the new section and required components.",
   );
   postlude.push("- Avoid introducing @v0/* imports.");
   postlude.push("## Styling Guidelines:");
@@ -262,6 +270,8 @@ export function buildShadcnComponentPrompt(
     dependencyItems?: ShadcnRegistryItem[];
     placement?: PlacementOption;
     detectedSections?: DetectedSection[];
+    /** Se `buildShadcnBlockPrompt`: kundens valda sida och läge som färdig instruktion. */
+    placementInstruction?: string;
     /** Names of UI components already present in the v0 project (e.g. ["button","input","dialog"]) */
     existingUiComponents?: string[];
   } = {},
@@ -280,7 +290,9 @@ export function buildShadcnComponentPrompt(
   if (description) {
     prelude.push(`Description: ${description}`);
   }
-  prelude.push("Do not remove or replace existing content.");
+  if (!(options.placementInstruction && placement === "replace-section")) {
+    prelude.push("Do not remove or replace existing content.");
+  }
   prelude.push("Create or update the component files under `src/components/ui/`.");
   prelude.push("Use these import mappings:");
   prelude.push(`- \`@/registry/${style}/ui/*\` -> \`@/components/ui/*\``);
@@ -310,11 +322,17 @@ export function buildShadcnComponentPrompt(
 
   const postlude: string[] = [];
   postlude.push("## Integration Notes:");
-  postlude.push(
-    `- Add a small demo section to the homepage using \`${pascalName}\` so the component is visible.`,
-  );
-  postlude.push(getPlacementInstruction(placement, detectedSections));
-  postlude.push("- Keep existing content intact; only append the demo section.");
+  if (options.placementInstruction) {
+    postlude.push(`- Render \`${pascalName}\` in a section at the placement below so the component is visible.`);
+    postlude.push(options.placementInstruction);
+    postlude.push("- Keep all other existing content intact; change only what the placement above requires.");
+  } else {
+    postlude.push(
+      `- Add a small demo section to the homepage using \`${pascalName}\` so the component is visible.`,
+    );
+    postlude.push(getPlacementInstruction(placement, detectedSections));
+    postlude.push("- Keep existing content intact; only append the demo section.");
+  }
   postlude.push("- Avoid introducing @v0/* imports.");
   postlude.push("## Styling Guidelines:");
   postlude.push("- Use Tailwind CSS for all styling (no inline styles or CSS modules)");

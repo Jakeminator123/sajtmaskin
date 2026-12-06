@@ -838,6 +838,33 @@ writeFileSync(hangScript, "setTimeout(() => {}, 60000)\n");
   });
   check("waitForReady accepts a real ready page", goodResolved === true);
 
+  const { htmlBodyHasMeaningfulVisibleText } = require("../src/runtime/readiness-html.js");
+  const pageWith = body => `<!doctype html><html><head><title>Rörmokare Lasse</title></head><body>${body}</body></html>`;
+  const customerHeading = "<h1>Rörmokare <span>Lasse</span></h1>";
+  const shortCustomerPage = pageWith(`<main><section>${customerHeading}</section></main>`);
+  await withServer(shortCustomerPage, async (url) => {
+    await waitForReady(url);
+    check("a customer name as the only heading is a ready page", true);
+  });
+  for (const [label, body, ready] of [
+    ["unmarked short loading page", "<main><h1>Loading your account</h1><p>Please wait.</p></main>", false],
+    ["closed dialog", `<main><dialog>${customerHeading}</dialog></main>`, false],
+    ["collapsed details", `<main><details><summary>Open</summary>${customerHeading}</details></main>`, false],
+    ["unresolved Suspense fallback", `<main><!--$?--><template id=\"B:0\"></template>${customerHeading}<!--/$--></main>`, false],
+    ["settled heading beside a pending widget", `<main>${customerHeading}<!--$?--><i>…</i><!--/$--></main>`, true],
+    ["responsive desktop content", '<main class="hidden md:block"><p>Regular desktop content that has more than fifty visible characters.</p></main>', true],
+    ["responsive short heading", `<main class="hidden md:block">${customerHeading}</main>`, true],
+    ["hidden utility", `<main class="hidden">${customerHeading}</main>`, false],
+    ["screen-reader-only utility", `<main class="sr-only">${customerHeading}</main>`, false],
+    ["print-only heading", `<main class="hidden print:block">${customerHeading}</main>`, false],
+    ["state-dependent display", `<main data-state="closed" class="hidden data-[state=open]:block">${customerHeading}</main>`, false],
+    ["print-only accessibility override", `<main class="sr-only print:not-sr-only">${customerHeading}</main>`, false],
+    ["closed native hidden subtree", `<main hidden>${customerHeading}</main>`, false],
+    ["empty entity-only heading", '<main><h1>&nbsp;&#8203;</h1></main>', false],
+    ["hidden template", `<main><template>${customerHeading}</template></main>`, false],
+    ["completed React stream", '<main><!--$?--><template id="B:0"></template><p>…</p><!--/$--></main><div hidden id="S:0"><p>This is the finished customer content streamed by React to the browser.</p></div><script>$RC("B:0","S:0")</script>', true],
+  ]) check(label, htmlBodyHasMeaningfulVisibleText(pageWith(body)) === ready);
+
   let dashboardResolved = false;
   await withServer(errorDashboardHtml, async (url) => {
     try {
@@ -852,8 +879,7 @@ writeFileSync(hangScript, "setTimeout(() => {}, 60000)\n");
   // Persistent empty <body> must NOT false-green, and must NOT wait out the full
   // readiness deadline either: it gets its own, much shorter window. Shrink both
   // for this guard — prod uses 600s readiness / 90s empty-body.
-  const emptyHtml =
-    "<!doctype html><html><head><title>Boot</title></head><body><div id=\"__next\"></div></body></html>";
+  const emptyHtml = '<!doctype html><html><head><title>Boot</title></head><body><div id="__next"></div></body></html>';
   const previousReadyMax = process.env.PREVIEW_HOST_RUNTIME_READY_MAX_MS;
   const previousEmptyMax = process.env.PREVIEW_HOST_RUNTIME_READY_EMPTY_BODY_MAX_MS;
   process.env.PREVIEW_HOST_RUNTIME_READY_MAX_MS = "60000";

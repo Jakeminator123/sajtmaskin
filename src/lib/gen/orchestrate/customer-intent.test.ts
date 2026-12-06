@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import { readCustomerIntentForPrompt, type CustomerIntent } from "@/lib/builder/customer-intent";
 import { buildPersistedOrchestrationSnapshot, buildFollowUpContract } from "../orchestration-snapshot";
-import { filterRecipesForCustomerExclusions } from "./customer-intent";
+import { detectLiteralCustomerExclusions, filterRecipesForCustomerExclusions } from "./customer-intent";
 import { resolveOrchestrationBase } from "./resolve-base";
 
 vi.mock("@/lib/config", async (importOriginal) => {
@@ -28,6 +28,18 @@ const resolve = (input: Partial<Parameters<typeof resolveOrchestrationBase>[0]>)
   resolveOrchestrationBase({ prompt: request, buildIntent: "website", scaffoldMode: "off", ...input }, { includeRemoteUiRecipes: false });
 
 describe("grounded customer intentions", () => {
+  it.each([
+    ["Rörmokare, inget offertformulär – bara telefon", true],
+    ["Elfirma utan offertförfrågan på sajten", true],
+    ["Rörmokare med ett offertformulär", false],
+    ["Inget inloggningsformulär, men ett offertformulär", false],
+  ] as const)("reads a literally excluded quote form as a contact-form exclusion in %s", (prompt, excluded) => {
+    // The form inference knows these compounds, so the literal guard must too:
+    // otherwise an excluded quote form selects the form dossier whenever the
+    // intent model is unavailable.
+    expect(detectLiteralCustomerExclusions(prompt).includes("contact-form")).toBe(excluded);
+  });
+
   it("folds conflicting brief pages into the one-page order without dropping their sections", async () => {
     const introduction = "Create a one-page consultant website with hero, services, testimonials, pricing, FAQ, and contact form in Swedish";
     const result = await resolve({

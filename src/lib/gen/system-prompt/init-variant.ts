@@ -1,5 +1,5 @@
 import { CHECKOUT_FLOW_TERMS, isTermFullyNegated } from "@/lib/builder/prompt-negation";
-import { proposesBooking } from "../build-spec/design-exclusions";
+import { imagesRemovedFrom, proposesBooking } from "../build-spec/design-exclusions";
 import type { ScaffoldVariant } from "../scaffold-variants";
 import { namesReplacedTypeface } from "../scaffold-variants/variant-look";
 import type { DynamicContextOptions } from "./types";
@@ -12,6 +12,11 @@ const RAW_COLOR =
   /#[\da-f]{3,8}\b|\b(?:oklch|rgba?|hsla?)\(|(?<!\p{L})(?:(?:varm|ben|kol|rost|mörk|ljus)?(?:vit|svart|grå|blå|grön|röd|gul|lila|rosa|brun|plommon|ljus|mörk)\p{L}*|beige|orange|turkos|violett|silver|guld|white|black|grey|gray|green|blue|red|yellow|purple|pink|plum|brown|ivory|cream|charcoal|rust|navy|teal|cyan|magenta|amber|gold|lavender|light|dark)(?!\p{L})/iu;
 const RAW_COLOR_ROLE =
   /(?:bakgrund|textfärg|färgade|accent|rubrik|palett|färgschema|färgläge|färgtema|background|text colou?r|heading|palette|colou?r scheme|(?:light|dark) mode)/iu;
+
+// Curated cues that propose a photograph. They are dropped only when the
+// customer removed imagery from the whole site; a cue that rules a photograph
+// out ("no featured-hero image") stays.
+const PHOTO_CUE = /\b(?:photos?|photograph(?:s|y|ic)?|imagery|images?|pictures?)\b/i;
 
 export function hasRawPaletteDirection(prompt: string): boolean {
   return prompt
@@ -115,8 +120,10 @@ export function projectInitVariant(
   const lookFonts = designLook && !customerDirectedTypography({ userPrompt, buildSpec })
     ? designLook.fonts
     : null;
+  const imagesRemoved = imagesRemovedFrom(designPlan?.sectionDecisions ?? [], null);
   const keep = (line: string) =>
     !(lookFonts && namesReplacedTypeface(line, variant.fontPairings, lookFonts)) &&
+    !(imagesRemoved && PHOTO_CUE.test(line) && !isTermFullyNegated(line, PHOTO_CUE)) &&
     !(designPlan?.excludedCapabilities.includes("booking") && proposesBooking(line)) &&
     !(designPlan?.excludedCapabilities.includes("payments") && CHECKOUT_FLOW_TERMS.test(line) &&
       !isTermFullyNegated(line, CHECKOUT_FLOW_TERMS)) &&
@@ -124,18 +131,21 @@ export function projectInitVariant(
     !(buildSpec?.initBuildChoices?.heroChoice && /\b(?:hero|above[- ]the[- ]fold)\b/i.test(line)) &&
     !unrequestedCues.some(({ cue }) => cue.test(line));
   const patterns = variant.signaturePatterns;
+  const mediaGuidance = (line: string) => userPrompt.trim() && PHOTO_CUE.test(line) && !isTermFullyNegated(line, PHOTO_CUE)
+    ? `Only if the customer allows imagery and suitable assets are available: ${line}`
+    : line;
   const projected: ScaffoldVariant = {
     ...variant,
     ...(fontWasSpecified && { fontPairings: [] }),
     // A picked look replaces the variant's pairings (the brief's typography was
     // already set to the same pair), unless the customer named a typeface.
     ...(designLook && { fontPairings: lookFonts ? [lookFonts] : [] }),
-    signatureMotif: keep(variant.signatureMotif) ? variant.signatureMotif : "",
-    description: variant.description && keep(variant.description) ? variant.description : undefined,
-    promptHints: variant.promptHints.filter(keep),
+    signatureMotif: keep(variant.signatureMotif) ? mediaGuidance(variant.signatureMotif) : "",
+    description: variant.description && keep(variant.description) ? mediaGuidance(variant.description) : undefined,
+    promptHints: variant.promptHints.filter(keep).map(mediaGuidance),
     signaturePatterns: patterns && {
-      layouts: patterns.layouts.filter(keep),
-      motifs: patterns.motifs.filter(keep),
+      layouts: patterns.layouts.filter(keep).map(mediaGuidance),
+      motifs: patterns.motifs.filter(keep).map(mediaGuidance),
       antiPatterns: patterns.antiPatterns.filter(keep),
     },
     ...(hasPalette && {

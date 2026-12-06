@@ -33,7 +33,11 @@ it("keeps reading separate from a rights-approved image import and returns the c
     url: "https://example.com/atelier",
     requestedUrl: "https://example.com/atelier",
     passage: "Valt stycke",
-    image: { url: "https://images.example/chair.png", alt: "Stol i ek" },
+    // The saved copy travels with the selection so a later build can embed it.
+    image: {
+      url: "https://images.example/chair.png", alt: "Stol i ek",
+      saved: { url: "https://blob.example/chair.png", filename: "chair.png", mimeType: "image/png" },
+    },
   }, expect.objectContaining({ id: "42", url: "https://blob.example/chair.png" })));
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(JSON.parse(fetchMock.mock.calls[1]?.[1].body)).toMatchObject({

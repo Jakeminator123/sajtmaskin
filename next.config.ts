@@ -81,6 +81,11 @@ const nextConfig: NextConfig = {
         "./src/lib/sajtmaskin-registry/blocks/**",
         "./src/lib/utils.ts",
       ],
+      // search_components läser samma katalog (@sajtmaskin i processen).
+      "/api/engine/chats/*/component-search": [
+        "./src/lib/sajtmaskin-registry/blocks/**",
+        "./src/lib/utils.ts",
+      ],
       // Bläddra läser @sajtmaskin i processen (buildRegistryItem → fs).
       "/api/shadcn/community/item": ["./src/lib/sajtmaskin-registry/blocks/**"],
       "/api/engine/postchecks": [
