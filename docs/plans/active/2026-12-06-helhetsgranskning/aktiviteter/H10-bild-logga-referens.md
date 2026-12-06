@@ -10,6 +10,22 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Produktion (#1937, skärmbilder) och preview (#1939) |
 | Ägarbeslut | Standardval: ett bygge från skrivrutan tar inte med väntande bilder automatiskt. SVG-loggor (ny yta) ligger i H15. |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1951, mergad till `preview` (`5493dd717`). Produktionen får ändringen vid promote.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Skärmbilder och Figma-render som referens | Byggd | Eget block "Reference images (user-provided — do not embed)" utan URL. |
+| 2. Valet av bilder | Byggd | Loggmärket följer per bild; ordern måste be om loggan. Skrivrutan har kryssrutan "Använd i nästa bygge". |
+| 3. Loggan i "Läs en webbsida" | Byggd | Bilderna samlas in före borttagningen av nav och footer. En favicon märks inte som logga. |
+| 4. Granskningens logga i mediabiblioteket | Återstår | PR:en avgränsades till åtgärd 1-3. Ingen PR ännu. |
+| 5. Beständiga väntande bilder | Återstår | Som ovan. |
+| 6. Intyg om återanvändning | Återstår | Som ovan. |
+| 7. Efterkontroll av inbäddade bilder | Återstår | Som ovan. |
+
+**Uppföljning ur granskningarna:** prompttexten är enhetstestad, men modellens beteende är inte belagt. Ägarens riktade bygge med en markeringsbild visar om bilden används som referens. Ingen eval och inget webbläsarprov kördes.
+
 ## Mål
 
 Skärmbilder ska behandlas som referens och inte bäddas in, kundens uttryckliga bildval ska vinna över "inga bilder", och loggan ska följa med när en webbsida läses in.

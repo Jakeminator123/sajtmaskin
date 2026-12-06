@@ -10,6 +10,23 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Byggmotorn (`src/lib/gen/dossiers`, `sections/dossiers.ts`, `verbatim-policy.ts`) |
 | Ägarbeslut | Inget ägarbeslut. Orkestratorn rekommenderar alternativ (b), och ägaren bekräftar valet på PR:en innan åtgärd 2 påbörjas. Mjuka dossiers som verktyg (alternativ c) är en ny feature och ligger efter MVP. |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1966, mergad till `preview` (`698ad3458`). Produktionen får ändringen vid promote. Sajtagentplanens rad för steg 5 är inte uppdaterad.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Kontraktsrad i stället för server- och shared-filer | Delvis | Byggd för uppföljningar (F3 och finalize-design) i `resend-contact-form`, `mailchimp-newsletter` och `visitor-counter`. Uppföljningens prompt minskade med cirka 36 % (43 224 till 27 787 tecken). Första bygget skickar fortfarande hela brödtexten. |
+| 2. Klientfiler via exportkort (alternativ b) | Återstår | Ägaren bekräftar först alternativ b på #1966. |
+| 3. Verifieringsstatus i Byggblock | Delvis | "Obekräftad koppling" visas för `unverified`. Färskhetsetiketten är inte byggd: de flesta hårda dossiers är över 120 dagar, så ordval och tröskel kräver ägarbeslut. |
+| 4. Bevis för montering och kontrakt | Återstår | Egen PR. |
+
+**Uppföljning ur granskningarna:**
+
+- Första bygget bär brödtexterna kvar. Att slippa dem kräver att installationen flyttas före importkontrollen i `mergeGeneratedProjectFiles`.
+- Kontraktsrader för `openai-chat`, `stripe-checkout` och `vercel-blob-media` kräver först ett kontrakt i deras `instructions.md` (ägarfråga på #1966).
+- Med #1965 blir alla dossiers `unverified`, så Byggblock visar då "Obekräftad koppling" på alla. Se H14.
+
 ## Mål
 
 Hårda dossierers filer ska installeras deterministiskt; prompten ska bära kontraktet, inte filkroppen.

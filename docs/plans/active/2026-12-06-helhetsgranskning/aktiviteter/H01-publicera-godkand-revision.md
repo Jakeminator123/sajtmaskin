@@ -10,6 +10,18 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Produktion och preview |
 | Ägarbeslut | Ingen. Standardval: den godkända revisionen publiceras; lås mot senaste revisionen görs bara om ägaren kräver det. |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1948, mergad till `preview` (`4f5c4eeac`). Produktionen får ändringen vid promote.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Grinda och publicera samma revision | Byggd | Revisionsskillnad ger 409 `DEPLOY_VERSION_CHANGED` före debitering och Vercel-anrop. |
+| 2. CAS för in-place-skrivare | Återstår | Rör fyra filer på server och klient och ändrar vad kunden ser (en F3-version måste verifieras om efter fixup). Egen PR. |
+| 3. Spara vilken revision som gick live | Delvis | Revisionen finns i svaret och i loggraden `site.deploy.done`. Kolumnen `deployments.files_revision` kräver eget DB-mandat. Portalens meta per version är inte gjord. |
+
+**Uppföljning ur granskningarna:** inga kvarstående fynd. Klienten visar 409-texten men har ingen egen hantering av `retryable`.
+
 ## Mål
 
 Deploy-POST ska skicka samma filrevision till Vercel som release-gaten godkände, annars svara 409.

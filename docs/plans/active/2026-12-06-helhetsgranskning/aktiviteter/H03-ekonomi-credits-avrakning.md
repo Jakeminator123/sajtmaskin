@@ -10,6 +10,29 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Produktion (bekräftat 2026-12-06: `/admin/priser` visar Påslag 2, USD/SEK 10,5 och SEK per credit 3) |
 | Ägarbeslut | E1-E3 2026-12-06: ägarens ord och orkestratorns standardval nedan. Betalning kräver dessutom att beslutet registreras på PR:en (`pr-merge.mdc` punkt 3). |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1954, öppen draft, inte mergad. Full CI är grön på head `2e3b1bca8`. PR:en har konflikt mot `preview`; enligt orkestratorn gäller den `docs/decisions/README.md` och löses när ägaren svarat. Den väntar på att ägaren bekräftar standardvalen (masterplanens ägaruppgift). Produktionen räknar 3 kr per credit tills ägaren ändrar `/admin/priser` efter promote.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Kreditvärdet ur paketen | Byggd i PR:en | 100 öre per credit, kopplat till paketpriset. Admin kan inte spara mer än 1,00 kr. DB-defaulten (300) ändras inte, eftersom det kräver en migration. |
+| 2. Startkrav per nivå | Byggd i PR:en | Generering: Låg 10, Mellan 12, Hög 60, Extra hög 95. Räknat ur tarifferna och antagna tokenmängder, inte ur produktionsdata. |
+| 3. Prissidan | Byggd i PR:en | Visar "Minst X i saldo · typiskt Y–Z credits", regeln om högst 10 under noll och att nedladdning alltid fungerar. |
+| 4. Avräkning vid för lågt saldo | Byggd i PR:en | Golv -10, resten skrivs av (`written_off`). Negativt saldo stoppar nästa debiterbara åtgärd. Kunden får ett saldobesked i strömmen. |
+| 5. Godkänt kostnadstak | Byggs inte | E3 ersätter den. |
+| 6. Körningar utan version | Återstår | Kräver ägarens uttryckliga bekräftelse på PR:en. |
+| 7. Gratis bara på Låg och Mellan | Byggd i PR:en | |
+| 8. Inget minussaldo i fasta drag | Byggd i PR:en | Tips och analys svarar 402. |
+| 9. Debiterat och Marginal netto i admin | Byggd i PR:en | Exklusive moms; avskrivet räknas inte som intäkt. |
+
+**Uppföljning ur granskningarna och PR-texten:**
+
+- Startpaketets 49 credits räcker inte till Hög (60) eller Extra hög (95).
+- Video blir cirka 3 gånger dyrare i credits när ägaren sätter 1 kr, eftersom videon läser samma inställning.
+- `/api/credits/check` speglar inte kampanjkontots spärr vid publicering.
+- Saldobeskedet sparas inte och syns bara i den ström där bygget kördes. Saldot i headern uppdateras inte direkt av beskedet.
+
 ## Ägarbeslut 2026-12-06
 
 Ägarens ord, ordagrant:
