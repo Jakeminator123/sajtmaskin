@@ -160,6 +160,7 @@ import { sketchOrder } from "@/app/demo/_lib/studio-order";
 import { buildInitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
 import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
 import { buildRoutePlan } from "@/lib/gen/route-plan";
+import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
 
 const landingPrompt = "Bygg en landing page med hero och call to action för ett lokalt företag";
 const dashboardPrompt = "Bygg en dashboard med analytics, charts, metrics, kpi och reports";
@@ -449,5 +450,22 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
     for (const id of offeredIds) {
       expect(getVariantById(scaffold?.id, id)?.scaffoldId).toBe(expectedScaffold);
     }
+  });
+});
+
+describe("create handler — Företagsuppgifter before the first build (H15)", () => {
+  it("gives the server Deep Brief the facts of the owner-checked project", async () => {
+    const facts = {
+      hours: { mode: "always_open" as const, week: null },
+      contact: { phone: "070-123 45 67", email: null, orgNumber: null, address: null },
+      lastSetAt: "2026-12-06T10:00:00.000Z",
+    };
+    vi.mocked(loadBusinessFactsForProject).mockResolvedValueOnce(facts);
+    await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: landingPrompt }),
+    })); // The default fixture stops at the brief boundary.
+    expect(loadBusinessFactsForProject).toHaveBeenCalledWith("fixture-project");
+    expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].businessFacts).toEqual(facts);
   });
 });

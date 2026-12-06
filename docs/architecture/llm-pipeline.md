@@ -12,6 +12,10 @@ om generationen. Deep Brief, Byggval och tidigare versionsunderlag matas till
 [orchestrate.ts](../../src/lib/gen/orchestrate.ts). Vanlig follow-up återanvänder
 Snapshot-Brief; `clear-redesign` kan begära ny brief.
 
+Kundens [Företagsuppgifter](../../src/lib/builder/brief-business-facts.ts) från
+wizarden eller projektportalen når både klientens brief och serverbriefen som
+bekräftade uppgifter, efter projektets ägarkontroll. Bara ifyllda fält skickas.
+
 I Auto väljer Alina snabbändring eller byggkommando även för tydliga
 ändringsorder när agenten är tillgänglig och chatten har befogenhet att agera.
 Explicit Bygg, init, svar på byggmotorns motfrågor och bilagebundna ändringar

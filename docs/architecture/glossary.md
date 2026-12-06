@@ -9,7 +9,7 @@ Slå upp produktord i **Kärntermer**, adresser i **Publicering och URL-nivåer*
 | own-engine | Sajtmaskins kodgenerator i buildern. |
 | Init | Första genereringen i en chatt. Här väljs projektets grund. |
 | Byggval | Reglage för init. Användarens låsta val har företräde framför tolkningen av prompten. |
-| Företagsuppgifter | Projektets öppettider och kontaktuppgifter i `project_data.meta.business`. De ger promptens `Business Facts` och den publicerade sajtens `lib/business-facts.ts`. Wizardens fritext finns i `company_profiles`. |
+| Företagsuppgifter | Projektets öppettider och kontaktuppgifter i `project_data.meta.business`. Kunden fyller i dem i wizardens första steg eller i projektportalen. De ger Deep Briefs bekräftade uppgifter, promptens `Business Facts` och den publicerade sajtens `lib/business-facts.ts`. Wizardens övriga svar finns i `company_profiles`. |
 | Follow-up | Ändring av en befintlig version. Projektets grund följer med tills användaren ändrar den. |
 | Briefing | Produktlagret som tar fram underlaget för kodgeneratorn. |
 | Deep Brief | Briefingens modellsteg som strukturerar fritext inför Orkestrering. |

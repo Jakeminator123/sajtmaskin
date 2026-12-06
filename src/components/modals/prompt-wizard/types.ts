@@ -1,5 +1,6 @@
 import type { ColorPalette } from "@/components/forms/color-palette-picker";
 import type { BuildIntent } from "@/lib/builder/build-intent";
+import type { BusinessFactsInput } from "@/lib/projects/business-facts-schema";
 
 // ── Types ─────────────────────────────────────────────────────────
 
@@ -33,6 +34,11 @@ export interface WizardData {
   websiteAnalysis?: string;
   usp?: string;
   followUpAnswers?: Record<string, string>;
+  /**
+   * H15: validated Företagsuppgifter from step 1, `null` when nothing was
+   * filled in. Saved with `saveWizardBusinessFacts`, never put in the prompt.
+   */
+  businessFacts?: BusinessFactsInput | null;
 }
 
 export interface PromptWizardModalProps {
