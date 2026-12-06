@@ -22,7 +22,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | 2. Synlighetsluckor i kort-sidesvägen | Byggd | `invisible` och `inert` räknas som dolda. Ändringen körs i hosten och gäller först efter nästa Fly-deploy. |
 | 3. Automatisk deploy (H06b) | Återstår | CI-behörighet. Kräver `FLY_API_TOKEN` och registrerat ägarbeslut, egen PR. |
 
-**Uppföljning ur granskningarna:** deploygrinden tillåter att en gammal mergad commit deployas (P2 i första granskningen). Ägaren avgör om hosten ska följa `preview` före promote eller deployas om från `master` vid promote.
+**Uppföljning ur granskningarna:** deploygrinden tillåter att en gammal mergad commit deployas (P2 i första granskningen). Ägaren avgör om hosten ska följa `preview` före promote eller deployas om från `master` (nu eller vid promote).
 
 ## Mål
 

@@ -25,7 +25,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 - Första bygget bär brödtexterna kvar. Att slippa dem kräver att installationen flyttas före importkontrollen i `mergeGeneratedProjectFiles`.
 - Kontraktsrader för `openai-chat`, `stripe-checkout` och `vercel-blob-media` kräver först ett kontrakt i deras `instructions.md` (ägarfråga på #1966).
-- Med #1965 blir alla dossiers `unverified`, så Byggblock visar då "Obekräftad koppling" på alla. Se H14.
+- Sedan #1965 (mergad) är alla dossiers `unverified`, så Byggblock visar "Obekräftad koppling" på alla. Se H14.
 
 ## Mål
 

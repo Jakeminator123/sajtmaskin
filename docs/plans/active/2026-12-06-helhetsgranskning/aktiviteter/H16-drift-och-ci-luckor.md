@@ -16,7 +16,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 | Åtgärd | Läge | Varför eller nästa steg |
 |---|---|---|
-| 1. Tidsgräns för byggorder | Återstår | Byggdes inte: en utgången order kan ge en andra version och en andra debitering (se åtgärd 1). En säkrare variant kräver egen PR och granskning. |
+| 1. Tidsgräns för byggorder | Återstår | Byggdes inte: en utgången order kan ge en andra version och en andra debitering (se åtgärd 1). En säkrare variant kräver egen PR, granskning och registrerat ägarbeslut (masterplanens ägaruppgift; rör debiteringen, `pr-merge.mdc` punkt 3). |
 | 2. False-green i preview-mandatet | Återstår | CI-behörighet; kräver registrerat ägarbeslut (ändrar beslutet 2026-11-18). |
 | 3. Ingen Vercel-prisfråga för `.se` och `.nu` | Byggd | Loopia svarar ensam, annars DNS och referenspris. Köpbarheten är oförändrad. |
 | 4. Driftlarm | Återstår | Ny yta; väntar på ägarens OK (N1) och en kanal som ägaren väljer. |

@@ -12,21 +12,21 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 ## Läge efter våg 3 (2026-12-06)
 
-**PR:** #1965, öppen draft, inte mergad. Enligt orkestratorn är den granskad med MERGE och slås ihop med aktuell `preview` i merge-kön. GitHub visar inga reviews på PR:en.
+**PR:** #1965, mergad till `preview` (`cf48a491e`) 2026-12-06 15:21Z. Produktionen får ändringen vid promote. Enligt orkestratorn granskad med MERGE; GitHub visar inga reviews på PR:en.
 
 | Åtgärd | Läge | Varför eller nästa steg |
 |---|---|---|
-| 1. Beviset bundet till innehållet | Byggd i PR:en | sha256 över manifest, `instructions.md` och filer; bevispost i `data/dossiers/_evidence/<id>.json`. `validate-all` kräver `verificationStatus` och nekar `accepted` utan bevispost. Alla 40 sätts till `unverified`; inga bevisposter skapas. |
+| 1. Beviset bundet till innehållet | Byggd | sha256 över manifest, `instructions.md` och filer; bevispost i `data/dossiers/_evidence/<id>.json`. `validate-all` kräver `verificationStatus` och nekar `accepted` utan bevispost. Alla 40 sätts till `unverified`; inga bevisposter skapas. |
 | 2. Freshness skilt från byggsignalen | Återstår | Ändrar `.github/workflows`: CI-behörighet och registrerat ägarbeslut. |
 | 3. Webbläsarprov för karta och samtycke | Återstår | Som ovan. |
 | 4. Månatligt liveprov i CI | Återstår | Som ovan, plus ägarens testkonton och GitHub Environment. |
-| 5. Katalogen | Delvis i PR:en | `playable-piano` tas bort (D2); katalogen går från 41 till 40. Parkering av grupp IV väntar på ägarens OK, sammanslagning av grupp III är inte gjord. |
+| 5. Katalogen | Delvis | `playable-piano` är borttagen (D2); katalogen har gått från 41 till 40. Parkering av grupp IV väntar på ägarens OK, sammanslagning av grupp III är inte gjord. |
 | 6. Liveprov av grupp I | Återstår | Kräver ägarens testkonton. |
 | 7. `clerk-auth` till `proxy.ts` | Återstår | Next 16 avbryter bygget när både `middleware.ts` och `proxy.ts` finns, och äldre kundversioner har `middleware.ts`. Kräver migrering; ägaren beslutar. |
 
 **Uppföljning ur granskningarna:**
 
-- När #1965 mergas visar Byggblock "Obekräftad koppling" på alla dossiers, eftersom H13:s märke läser `verificationStatus` (`src/lib/builder/dossier-overview.ts:268-279`).
+- Sedan #1965 visar Byggblock "Obekräftad koppling" på alla dossiers, eftersom H13:s märke läser `verificationStatus` (`src/lib/builder/dossier-overview.ts:269-281` på `cf48a491e`).
 - Veckokörningen förblir röd, nu med 40 `unverified`, tills åtgärd 2 är gjord.
 
 ## Ägarbeslut 2026-12-06

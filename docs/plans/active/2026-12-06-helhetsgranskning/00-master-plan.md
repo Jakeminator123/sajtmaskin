@@ -1,7 +1,7 @@
 # Helhetsgranskningen 2026-12-06: masterplan
 
 Status: aktiv. Granskningens bas: `preview` @ `54423dc72`. Läge efter våg 3
-(2026-12-06): `preview` @ `279d8321a`, produktion `master` @ `e296d3602`
+(2026-12-06): `preview` @ `cf48a491e`, produktion `master` @ `e296d3602`
 (oförändrad, ingen promote).
 
 Planen samlar det som en extern helhetsbedömning och en oberoende granskning i
@@ -33,7 +33,7 @@ till `preview`, inte promotat till `master`.
 | Branschprofilen för hantverk når inte variantvalet. | Medel | Preview | [H08](aktiviteter/H08-bransch-variant-och-mallurval.md) | Åtgärdat på preview (#1960). Embeddings väntar på ägarens regenerering. |
 | Briefens antaganden visas bara för admin; påhittspärren gäller bara order på högst 30 ord. | Medel | Preview | [H09](aktiviteter/H09-brief-antaganden-och-pahittsparr.md) | Åtgärdat på preview (#1953). |
 | Byggmodellen ser alltid samma första objekt i en registergrupp. | Medel | Preview | [H07](aktiviteter/H07-registervag-urval-och-krock.md) | Åtgärdat på preview (#1956). Effekten är inte mätt (eval kräver budget, J6). |
-| 10 av 11 hårda dossiers saknar ett aktuellt godkänt prov, och det sista (`openai-chat`) blir för gammalt 2026-12-10; ingen leverantörskoppling har provats live. | Medel | Båda | [H14](aktiviteter/H14-dossier-bevis-och-katalog.md) | Återstår. Liveprov väntar på testkonton. #1965 (öppen draft) binder beviset till innehållet. |
+| 10 av 11 hårda dossiers saknar ett aktuellt godkänt prov, och det sista (`openai-chat`) blir för gammalt 2026-12-10; ingen leverantörskoppling har provats live. | Medel | Båda | [H14](aktiviteter/H14-dossier-bevis-och-katalog.md) | Återstår. Liveprov väntar på testkonton. #1965 (mergad till preview) binder beviset till innehållet och sätter alla 40 dossiers till `unverified`. |
 
 ## Vågor
 
@@ -43,7 +43,7 @@ de sex PR:erna på preview, sedan agent, dossiers och kundunderlag.
 | Våg | Aktivitet | Insats | Påverkan | Status | PR |
 |---:|---|---|---:|---|---|
 | 1 | [H01 Publicera godkänd revision](aktiviteter/H01-publicera-godkand-revision.md) | S | 3 | Mergad (åtgärd 1, 3 utan kolumn). Åtgärd 2 återstår. | #1948 |
-| 1 | [H02 Ärlig publicering](aktiviteter/H02-arlig-publicering.md) | M | 5 | Mergad (åtgärd 1; 2 och 3 delvis) | #1949 |
+| 1 | [H02 Ärlig publicering](aktiviteter/H02-arlig-publicering.md) | M | 5 | Mergad (åtgärd 1; 2 och 3 delvis). Resten av 2 hör till H13/H14. I 3 återstår `mailto:`-alternativet (ägarbeslut, B2-T1) och dialogen vid portalens "Publicera om". | #1949 |
 | 1 | [H03 Ekonomi](aktiviteter/H03-ekonomi-credits-avrakning.md) | M | 5 | Öppen draft. Väntar på ägarens bekräftelse; konflikt mot preview. | #1954 |
 | 1 | [H05 Kontaktformulär](aktiviteter/H05-kontaktformular-spamskydd-resendvag.md) | S | 4 | Mergad (åtgärd 1-3) | #1952 |
 | 1 | [H09 Brief](aktiviteter/H09-brief-antaganden-och-pahittsparr.md) | M | 4 | Mergad (åtgärd 1-4; 1 delvis). Åtgärd 5 återstår. | #1953 |
@@ -53,12 +53,12 @@ de sex PR:erna på preview, sedan agent, dossiers och kundunderlag.
 | 2 | [H07 Registervägen](aktiviteter/H07-registervag-urval-och-krock.md) | M | 4 | Mergad (7 av 13 åtgärder hela, 3 delvis). Åtgärd 8, 11 och 13 återstår. | #1956 |
 | 2 | [H08 Bransch och mallurval](aktiviteter/H08-bransch-variant-och-mallurval.md) | M | 4 | Mergad (åtgärd 1-6; i 2 väntar regenereringen på ägaren). Åtgärd 7 återstår. | #1960 |
 | 2 | [H11 Sajtagentens läsning](aktiviteter/H11-sajtagent-lasning-och-diagnos.md) | M | 4 | Mergad (åtgärd 1-3). Åtgärd 4 återstår. | #1957 |
-| 2 | [H12 Beroenden](aktiviteter/H12-beroenden-npm-validering.md) | S | 3 | Mergad (åtgärd 1-3; 4 och 5 delvis) | #1955 |
+| 2 | [H12 Beroenden](aktiviteter/H12-beroenden-npm-validering.md) | S | 3 | Mergad (åtgärd 1-3; 4 och 5 delvis). Resten av 5 väntar på ägaren; varningen i 4 är valfri. | #1955 |
 | 2 | [H17 Admin: konton och nedladdningar](aktiviteter/H17-admin-konton-och-nedladdningar.md) | S | 3 | Mergad | #1961 |
 | 3 | [H13 Dossier-inkoppling](aktiviteter/H13-dossier-inkoppling.md) | M | 4 | Mergad (åtgärd 1 och 3, båda delvis). Åtgärd 2 och 4 återstår. | #1966 |
-| 3 | [H14 Dossier-bevis och katalog](aktiviteter/H14-dossier-bevis-och-katalog.md) | M | 4 | Öppen draft (åtgärd 1 och borttagning av `playable-piano`). Liveprov väntar på testkonton. | #1965 |
+| 3 | [H14 Dossier-bevis och katalog](aktiviteter/H14-dossier-bevis-och-katalog.md) | M | 4 | Mergad (åtgärd 1 och borttagningen av `playable-piano` i 5). Åtgärd 2-4, 6, 7 och resten av 5 återstår; liveprov väntar på testkonton. | #1965 |
 | 3 | [H15 Kundunderlag](aktiviteter/H15-kundunderlag-fore-forsta-bygget.md) | M | 5 | Mergad (åtgärd 1). Övriga väntar på ägaren. | #1964 |
-| 3 | [H16 Drift och CI](aktiviteter/H16-drift-och-ci-luckor.md) | S | 3 | Mergad (åtgärd 3 och checkpunkten i 6) | #1962 |
+| 3 | [H16 Drift och CI](aktiviteter/H16-drift-och-ci-luckor.md) | S | 3 | Mergad (åtgärd 3 och checkpunkten i 6). Åtgärd 1, 2, 4 och 5 återstår och väntar på ägaren. | #1962 |
 | 3 | [H16b Commit-skyddet](aktiviteter/H16-drift-och-ci-luckor.md) | S | – | Öppen draft. Ändrar en grind och väntar på ägarbeslut. | #1963 |
 
 Insats: S = högst en halv dags agentarbete, M = 1-3 dagar, L = mer. Planen
@@ -88,7 +88,8 @@ promotat. GitHub äger PR:ens läge.
 - Pre-push-hooken nekar detached HEAD (`scripts/workflow/verify-pr.mjs:178-179`).
   En köworktree behöver därför en lokal hjälpgren.
 - Commit-skyddet läser policyn från hook-processens katalog
-  (`scripts/workflow/commit-guard.mjs:192`). En agent som startar utanför en
+  (`scripts/workflow/commit-guard.mjs:211` anropar `loadWorkflowInputs()`, som
+  har `root = process.cwd()` i `scripts/workflow/path-impact.mjs:300`). En agent som startar utanför en
   checkout nekas därför varje commit. #1963 (H16b) rättar det; tills den är
   mergad startar agenten i en checkout.
 - Högst fem skrivande agenter samtidigt, så att typkontroll och tester får plats.
@@ -110,7 +111,7 @@ orkestratorns standardval och gäller tills ägaren säger annat.
 | A1 | I registret på preview (#1958) och som PR-kommentar på #1958 |
 | S1 | I registret på preview (#1961) |
 | E1-E3 | I #1954 (öppen) och som PR-kommentar där. Ägarens bekräftelse av standardvalen saknas. |
-| D2 | I #1965 (öppen) |
+| D2 | I registret på preview (#1965) |
 | M1 | Inte registrerat. Görs av en vanlig PR mot preview före promote. |
 
 ### Ekonomi (styr H03)
@@ -145,7 +146,7 @@ och villkor är inte ratificerade. Kraven ägs av
 | P1 | Får en sida med demoformulär publiceras? | Standardval: ja, efter varning och bekräftelse. Byggt i #1949. |
 | R1 | Ska plusknappens sektionsknappar förvälja exakt installation? | Standardval: lämnas orört. |
 | D1 | Vem äger leverantörskontona? | **Agenten sätter standarden.** Ägarens ord: «Detta får du sätta en bra standard för». Standardval (orkestratorn): kunden äger sina egna produktionskonton och nycklar; Sajtmaskin har en uppsättning testkonton enbart för liveprov. Kontona måste ändå skapas av ägaren. |
-| D2 | Får dossiers i grupp IV parkeras? | **`playable-piano` tas bort** (ägarbeslut). Ägarens ord: «playable-piano är en felaktig dossier. Det är bara en genererad 3d-grej som felaktigt blev en dossier». Borttagningen ligger i #1965 (öppen draft). Övriga fem: förslag att parkera enligt H14 efter mätning av valfrekvens; väntar på ägarens OK. |
+| D2 | Får dossiers i grupp IV parkeras? | **`playable-piano` tas bort** (ägarbeslut). Ägarens ord: «playable-piano är en felaktig dossier. Det är bara en genererad 3d-grej som felaktigt blev en dossier». Borttagen på preview i #1965. Övriga fem: förslag att parkera enligt H14 efter mätning av valfrekvens; väntar på ägarens OK. |
 | L1 | Får `@klarhimmel` och `@weinc` öppnas för produktion? | Standardval: nej, tills licenserna är lästa. |
 | M1 | När promotas de sex PR:erna på preview? | **Efter våg 2.** Ägarens ord: «Efter». Våg 2 är mergad till preview 2026-12-06. Promote görs på ägarens uttryckliga beslut. |
 | S1 | Vad ska mätas i `/admin`? | **Antal konton totalt och nya, uppdelat på frivilligt registrerade och konton skapade av Kostnadsfri-flödet, samt nedladdningar.** Ägarens ord: «vi ska också mäta i /admin hur många nya eller alla konton som finns reggade, och nya konton reggade (frivilliga eller skapade av kostnadsfri-pipen). Men också som just laddar ned». Se [H17](aktiviteter/H17-admin-konton-och-nedladdningar.md). Byggt i #1961. |
@@ -161,7 +162,7 @@ och villkor är inte ratificerade. Kraven ägs av
 | Välja påslag 2 eller 2,5 på `/admin/priser` (E2) | H03 | 2 ger 1,6 gånger kostnaden netto, 2,5 ger 2 gånger. |
 | Gärna: lämna 90:e percentilen av `credits_charged` per nivå ur produktionens `/admin/genereringar` | H03 | Underlag för en senare finjustering av H03:s startkrav. Agenten läser inte produktionsdata; H03 räknar startkraven ur tarifferna i koden. |
 | Registrera beslut på #1963: commit-skyddet läser policyn från sitt eget repo | H16b | PR:en ändrar en grind och mergas inte på det stående mandatet. |
-| Bekräfta att Fly-hosten (delad av produktion och staging) får följa `origin/preview` före promote, eller beordra omdeploy från `origin/master` vid promote | H06 | Varje Fly-deploy når produktion. Senast kända release är v75 (`54423dc72`). H06:s readiness-ändring (#1959) når hosten först vid nästa deploy. |
+| Bekräfta att Fly-hosten (delad av produktion och staging) får följa `origin/preview` före promote, eller beordra omdeploy från `origin/master` (nu eller vid promote) | H06 | Varje Fly-deploy når produktion. Senast kända release är v75 (`54423dc72`). H06:s readiness-ändring (#1959) når hosten först vid nästa deploy. |
 | Lägga `FLY_API_TOKEN` som GitHub-hemlighet och besluta om automatisk deploy (H06b) | H06 | Krävs för H06 åtgärd 3, en egen PR med registrerat ägarbeslut (CI-behörighet). |
 | Lägga promote som rör `infra/openclaw` utanför kundtid | H04, H16 | #1958 sätter gatewayns samtidighetstak (`maxConcurrent`). Det gäller först efter en Render-deploy, och gatewayn startar om vid deploy. |
 | Kontrollera `OPENCLAW_MODEL_ROUTING_ENABLED` i Render och Vercel-produktion | H04 | Utan flaggan går inloggades Alina-turer till starkaste modellen. Gäster går alltid i lätt fil när H04 är promotad. |
@@ -201,7 +202,7 @@ efter MVP.
 | II. Behåll | 23 | Övriga, mest mjuka UI-mönster |
 | III. Slå ihop eller förenkla | 6 | `supabase-auth`, `vercel-analytics`, `animated-logo-lottie`, `animated-logo-rive`, `three-fiber-canvas`, `three-fiber-physics` |
 | IV. Parkera (förslag, väntar på D2) | 5 | `cmdk-command-palette`, `interactive-game-loop`, `matter-physics-2d`, `scroll-story-orchestrator`, `xyflow-spatial-canvas` |
-| Tas bort | 1 | `playable-piano` (felaktigt skapad som dossier, ägarbeslut 2026-12-06; borttagningen ligger i #1965) |
+| Borttagen | 1 | `playable-piano` (felaktigt skapad som dossier, ägarbeslut 2026-12-06; borttagen på preview i #1965) |
 
 ## Avgränsning
 
@@ -232,7 +233,7 @@ efter MVP.
   bygger på tarifferna i koden och antagna tokenmängder, inte på produktionsdata.
 - Fly-hostens release efter våg 3 är inte kontrollerad. Senast kända är v75 från
   `54423dc72`.
-- MERGE-verdikten för de öppna PR:erna #1954 och #1965 kommer från
+- MERGE-verdikten för den öppna #1954 och den mergade #1965 kommer från
   orkestratorns granskare. GitHub har inga reviews på dem. Full CI och
   konflikten på #1954 är kontrollerade mot GitHub.
 - Att Cursors städning raderade worktree-mapparna är sannolikt men inte belagt
