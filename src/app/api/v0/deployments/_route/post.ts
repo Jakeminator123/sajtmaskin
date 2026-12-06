@@ -316,8 +316,46 @@ export async function POST(req: Request) {
       // remains closed until A4 can attest the final transformed files.
       const versionFilesSnapshot = await getVersionFilesSnapshot(versionId);
       const codeFiles = versionFilesSnapshot?.files ?? null;
-      if (!codeFiles || codeFiles.length === 0) {
+      if (!versionFilesSnapshot || !codeFiles || codeFiles.length === 0) {
         return NextResponse.json({ error: "No files found for this version" }, { status: 404 });
+      }
+      // H01: publicera exakt den revision som grindades. ReleaseGate ovan
+      // bedömde raden från `getEngineVersionForChatByIdForRequest`; filerna
+      // kommer från en andra läsning. En in-place-sparning däremellan byter
+      // `files_revision` på SAMMA versionId och nollställer verifieringen, så
+      // utan jämförelsen skulle Vercel få innehåll som grinden aldrig såg (och
+      // krediterna dras). Samma mönster som previewn (`ensure-version-preview`).
+      // Grinden körs om på snapshotens egna livscykelfält, som kommer från
+      // samma rad som filerna. Den skarpa vägen svarar 409 före debitering och
+      // Vercel-anrop; `precheckOnly` rapporterar som för `releaseGate` ovan.
+      const publishedFilesRevision = versionFilesSnapshot.filesRevision;
+      if (!precheckOnly && publishedFilesRevision !== (engineVersion.files_revision ?? null)) {
+        return NextResponse.json(
+          {
+            error:
+              "Versionen ändrades medan publiceringen förbereddes, så den stämmer inte längre med det som godkändes. Inget publicerades och inga credits drogs. Försök igen.",
+            code: "DEPLOY_VERSION_CHANGED",
+            retryable: true,
+          },
+          { status: 409 },
+        );
+      }
+      const snapshotReleaseGate = resolveDeployReleaseGate({
+        lifecycleStage: versionFilesSnapshot.lifecycleStage,
+        verificationState: versionFilesSnapshot.verificationState,
+        releaseState: versionFilesSnapshot.releaseState,
+      });
+      if (
+        !snapshotReleaseGate.allowed &&
+        (snapshotReleaseGate.code === "DEPLOY_VERSION_FAILED" || !precheckOnly)
+      ) {
+        return NextResponse.json(
+          {
+            error: snapshotReleaseGate.message,
+            code: snapshotReleaseGate.code,
+          },
+          { status: 409 },
+        );
       }
 
       const selectedDossiers = resolveSelectedDossiersWithVersionPresence({
@@ -396,7 +434,8 @@ export async function POST(req: Request) {
         files: fixedFiles.map((file) => ({ path: file.name, content: file.content })),
         latestGateAdvisoryChecks: resolveLatestGateAdvisoryChecks(versionErrorLogs),
         errorLogs: versionErrorLogs,
-        filesRevision: engineVersion.files_revision ?? null,
+        // H01: revisionen för exakt de filer som kontrolleras här.
+        filesRevision: publishedFilesRevision,
       });
       if (!packageTreeGate.allowed) {
         if (!warnings.includes(packageTreeGate.message)) {
@@ -1046,6 +1085,10 @@ export async function POST(req: Request) {
           type: "site.deploy.done",
           chatId,
           versionId,
+          // H01: källrevisionen som grindades och skickades (före deploy-
+          // transformerna). Säger vad som gick live även när versionId ändrats
+          // in-place efteråt.
+          filesRevision: publishedFilesRevision,
           deploymentId,
           source: "engine-postgres",
           status: mapped.status,
@@ -1063,6 +1106,7 @@ export async function POST(req: Request) {
           id: deploymentId,
           chatId,
           versionId,
+          filesRevision: publishedFilesRevision,
           status: mapped.status,
           vercelDeploymentId: created.vercelDeploymentId,
           vercelProjectId: effectiveProjectId,
