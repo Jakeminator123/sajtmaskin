@@ -50,6 +50,13 @@ function route(lane: OpenClawModelLane, reason: string): OpenClawModelRoute {
 }
 
 /**
+ * Signed-out visitors always get the light lane (H04, owner decision
+ * 2026-12-06), whatever the question and whether routing is on. Review, debug
+ * and the stronger lanes need a signed-in account.
+ */
+export const OPENCLAW_GUEST_ROUTE: OpenClawModelRoute = route("fast", "guest");
+
+/**
  * Server-owned routing. Clients can describe their request/context but never
  * choose a provider model or OpenClaw agent directly.
  */

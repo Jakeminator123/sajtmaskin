@@ -10,6 +10,7 @@ import {
   type DossierEntry,
   type DossierSelectionResult,
 } from "../../dossiers";
+import { getFollowUpInstalledFileContract } from "../../dossiers/installed-file-contracts";
 import { projectDossierIntegration } from "../../dossiers/integration";
 import {
   findDivergentDossierOutputPathConflicts,
@@ -53,6 +54,13 @@ interface VerbatimFile {
   /** File extension fence language for CodeProject blocks. */
   fence: string;
   content: string;
+}
+
+interface InstalledFile {
+  dossierId: string;
+  dossierLabel: string;
+  outputPath: string;
+  contract: string;
 }
 
 function assertSelectedOutputPathsDoNotConflict(dossierSel: DossierSelectionResult): void {
@@ -380,7 +388,7 @@ function renderCapabilitySurfaceOwnership(
     "",
     "Two hard rules for either choice:",
     "",
-    '- Every component must call a route that EXISTS in your output. Do not leave a `fetch("/api/…")` pointing at a path you removed or never emitted.',
+    '- Every component must call a route that EXISTS in your output or under `## Dossier Files Installed Automatically`. Do not leave a `fetch("/api/…")` pointing at a path you removed or that neither you nor the dossier provides.',
     "- Do not add a second route under `app/api/**` for a capability whose dossier already ships one.",
     "",
   );
@@ -503,7 +511,10 @@ export function renderDossierBlocks(
   // integration api-routes/middleware/config/util) MUST be emitted by the
   // codegen LLM exactly as given. This protects integration glue (Stripe
   // webhook signing, auth middleware, SDK init) from accidental rewrites.
+  // On a follow-up, server/shared files with a contract line in
+  // `installed-file-contracts.ts` are listed by contract instead (H13).
   const verbatimFiles: VerbatimFile[] = [];
+  const installedFiles: InstalledFile[] = [];
   const skippedExistingFiles: Array<
     Pick<VerbatimFile, "dossierId" | "dossierLabel" | "outputPath">
   > = [];
@@ -536,6 +547,25 @@ export function renderDossierBlocks(
           dossierId: sel.entry.id,
           dossierLabel: sel.entry.label,
           outputPath,
+        });
+        continue;
+      }
+      // H13: a follow-up save installs server/shared verbatim files before
+      // its import check (`finalize-merge.ts`, previous-files branch), so the
+      // prompt carries their contract instead of the body. The content read
+      // above still runs: installation needs the same readable file. A first
+      // build keeps the body (its import check runs before the install), and
+      // so does any file without a contract line.
+      const contract =
+        opts.generationMode === "followUp"
+          ? getFollowUpInstalledFileContract(sel.entry.id, file)
+          : null;
+      if (contract) {
+        installedFiles.push({
+          dossierId: sel.entry.id,
+          dossierLabel: sel.entry.label,
+          outputPath,
+          contract,
         });
         continue;
       }
@@ -573,6 +603,20 @@ export function renderDossierBlocks(
       parts.push("```");
       parts.push("");
     }
+  }
+  if (installedFiles.length > 0) {
+    parts.push(
+      "## Dossier Files Installed Automatically",
+      "",
+      "The pipeline writes these dossier files into the project byte for byte when it saves this version. Do NOT emit them: anything you write at these paths is replaced. Wire your own code to the contract on each line, and do not add a second route for the same capability.",
+      "",
+    );
+    for (const file of installedFiles) {
+      parts.push(
+        `- \`${file.outputPath}\` from \`${file.dossierId}\` (${file.dossierLabel}): ${file.contract}`,
+      );
+    }
+    parts.push("");
   }
   parts.push(...renderCapabilitySurfaceOwnership(dossierSel, opts));
 

@@ -508,6 +508,28 @@ describe("GET dossiers overview", () => {
     expect(body.counts.planned).toBe(1);
   });
 
+  // H13 (helhetsgranskningen 2026-12-06): the catalog acceptance status
+  // reaches Byggblock so an unverified block can show "Obekräftad koppling".
+  // Display only: the same dossier keeps the same lifecycle status.
+  it("H13: threads the catalog verificationStatus into each entry without changing its status", async () => {
+    const unverifiedStripe = stripeDossier();
+    unverifiedStripe.entry.verificationStatus = "unverified";
+    resolveSelectedDossiersFromSnapshot.mockReturnValue([softDossier(), unverifiedStripe]);
+    deriveTier3BuildSpecForVersion.mockResolvedValue({ requirements: [] });
+
+    const res = await GET(request(), ctx);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as DossierOverviewResponse;
+
+    const stripe = body.dossiers.find((d) => d.id === "stripe-checkout");
+    expect(stripe?.verificationStatus).toBe("unverified");
+    expect(stripe?.status).toBe("planned");
+    // A manifest without the field is accepted (dossier-system.md § verificationStatus).
+    const gallery = body.dossiers.find((d) => d.id === "gallery-lightbox");
+    expect(gallery?.verificationStatus).toBe("accepted");
+    expect(gallery?.status).toBe("self-contained");
+  });
+
   // An undetected hard dossier whose only missing keys are feature-runtime
   // stays "planned" — nothing blocks the build and nothing is live-actionable
   // until the code exists.
