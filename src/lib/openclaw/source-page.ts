@@ -137,7 +137,10 @@ export function sourceImageTextFilter(
 }
 
 export function omitSourceImageUrls(text: string, urls: readonly string[]): string {
-  for (const url of urls) text = text.replaceAll(url, "[tidigare bild]");
+  for (const url of urls) {
+    // A redacted title or anchor must still fit its original schema limit.
+    text = text.replaceAll(url, url.length < "[tidigare bild]".length ? "[bild]" : "[tidigare bild]");
+  }
   return text;
 }
 

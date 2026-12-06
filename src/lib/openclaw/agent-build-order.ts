@@ -42,8 +42,18 @@ export function filterBuildOrderSourceImages(
     variantId: references.variantId && keep(references.variantId) ? references.variantId : undefined,
   });
   const redactions = omittedUrls.filter((url) => order.registryCustomerRequest?.includes(url));
+  const reference = order.registryReference;
   return {
     ...rest, originalCustomerPrompt: filterText(order.originalCustomerPrompt),
+    // The server reconstructs this unsigned order from its fields. Redact the
+    // same text as the message while preserving the item, route and placement.
+    ...(reference && omittedUrls.length > 0 && { registryReference: {
+      ...reference, title: filterText(reference.title),
+      ...(reference.customization && { customization: filterText(reference.customization) }),
+      ...(reference.placement?.anchor && { placement: {
+        ...reference.placement, anchor: filterText(reference.placement.anchor),
+      } }),
+    } }),
     ...(retained && { references: retained }),
     ...(redactions.length > 0 && { registryImageRedactions: redactions }),
   };

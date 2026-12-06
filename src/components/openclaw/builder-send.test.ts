@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerBuilderBridge, resetBuilderBridgeForTests } from "@/lib/openclaw/builder-bridge";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
+import { acceptedRegistryReferenceSchema, registryReferenceCustomerOrder } from "@/lib/openclaw/component-proposal";
 import type { CarriedSourceImage } from "@/lib/openclaw/source-page";
 import type { MessageOptions, SendMessageOutcome } from "@/lib/hooks/chat/types";
 import { sendViaBuilderBridge } from "./builder-send";
@@ -127,6 +128,29 @@ describe("sendViaBuilderBridge — a picture saved from a read page", () => {
 
     expect(sendMessage.mock.calls[0][1]).toBeUndefined();
     expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);
+  });
+
+  it("keeps a reference order bound to its block when excluded pictures occur in the customer's text", async () => {
+    const sendMessage = builder(true);
+    const shortUrl = "https://x.se";
+    useOpenClawStore.setState({ carriedSourceImages: [{ ...logo, originalUrl: shortUrl }] });
+    const reference = acceptedRegistryReferenceSchema.parse({
+      itemId: "@shadcnblocks/pricing66", title: "Priser", route: "/priser", section: "Priser",
+      placement: { mode: "replace", anchor: "a".repeat(80 - shortUrl.length) + shortUrl },
+      customization: `Behåll knappens stil, använd inte den tidigare loggan ${logo.url}`,
+    });
+    const original = registryReferenceCustomerOrder(reference);
+    await sendViaBuilderBridge(original, { carrySourceImages: false, buildOrder: {
+      originalCustomerPrompt: original, agentCustomerTurnId: "c1", agentActionId: "a1", registryReference: reference,
+    } });
+    const [message, sent] = sendMessage.mock.calls[0];
+    const cleaned = acceptedRegistryReferenceSchema.parse(sent?.buildOrder?.registryReference);
+    expect(cleaned).toMatchObject({ itemId: reference.itemId, route: "/priser", placement: { mode: "replace" } });
+    expect(message).toBe(registryReferenceCustomerOrder(cleaned));
+    expect(sent?.buildOrder?.originalCustomerPrompt).toBe(message);
+    expect(JSON.stringify([message, cleaned])).not.toContain(logo.url);
+    expect(JSON.stringify([message, cleaned])).not.toContain(shortUrl);
+    expect(sent?.attachments).toBeUndefined();
   });
 
   it("sends an order as before when no picture waits", async () => {
