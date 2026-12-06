@@ -10,11 +10,12 @@ och kritiska fynd motgranskades (3 höll fullt, 20 höll i sak med sänkt allvar
 inget föll). De 89 lägre fynden är inte motgranskade.
 
 Varje aktivitet är en PR mot `preview`. Bevis med fil:rad står i aktivitetsfilen
-och gäller `54423dc72`; kontrollera mot aktuell HEAD innan du ändrar. Varje
-aktivitetsfil har avsnittet "Läge efter våg 3" direkt efter faktatabellen: PR,
-byggda och kvarstående åtgärder och uppföljningar ur granskningarna. PR-läget är
-kontrollerat mot GitHub; granskningsfynden kommer från PR-texterna och
-orkestratorns logg.
+och gäller `54423dc72`; kontrollera mot aktuell HEAD innan du ändrar.
+Aktivitetsfilerna H01-H17 har avsnittet "Läge efter våg 3" direkt efter
+faktatabellen: PR, byggda och kvarstående åtgärder och uppföljningar ur
+granskningarna. PR-läget är kontrollerat mot GitHub; granskningsfynden kommer
+från PR-texterna och orkestratorns logg. H18 (#1968) rättar fem av
+uppföljningarna, och de berörda aktivitetsfilerna hänvisar dit.
 
 ## Läget i en tabell
 
@@ -55,6 +56,7 @@ de sex PR:erna på preview, sedan agent, dossiers och kundunderlag.
 | 2 | [H11 Sajtagentens läsning](aktiviteter/H11-sajtagent-lasning-och-diagnos.md) | M | 4 | Mergad (åtgärd 1-3). Åtgärd 4 återstår. | #1957 |
 | 2 | [H12 Beroenden](aktiviteter/H12-beroenden-npm-validering.md) | S | 3 | Mergad (åtgärd 1-3; 4 och 5 delvis). Resten av 5 väntar på ägaren; varningen i 4 är valfri. | #1955 |
 | 2 | [H17 Admin: konton och nedladdningar](aktiviteter/H17-admin-konton-och-nedladdningar.md) | S | 3 | Mergad | #1961 |
+| 2 | [H18 Uppföljningar ur granskningarna](aktiviteter/H18-uppfoljningar-ur-granskningarna.md) | S | 2 | Fem P2-fynd rättade med test (U1-U5, från H02, H05, H09, H11, H16 och H16b). Känd rest i U3 (P2, påverkan 1). | #1968 |
 | 3 | [H13 Dossier-inkoppling](aktiviteter/H13-dossier-inkoppling.md) | M | 4 | Mergad (åtgärd 1 och 3, båda delvis). Åtgärd 2 och 4 återstår. | #1966 |
 | 3 | [H14 Dossier-bevis och katalog](aktiviteter/H14-dossier-bevis-och-katalog.md) | M | 4 | Mergad (åtgärd 1 och borttagningen av `playable-piano` i 5). Åtgärd 2-4, 6, 7 och resten av 5 återstår; liveprov väntar på testkonton. | #1965 |
 | 3 | [H15 Kundunderlag](aktiviteter/H15-kundunderlag-fore-forsta-bygget.md) | M | 5 | Mergad (åtgärd 1). Övriga väntar på ägaren. | #1964 |
@@ -206,6 +208,7 @@ och villkor är inte ratificerade. Kraven ägs av
 | Beslut om H16 åtgärd 1 i en säkrare variant (egen PR) | H16 | Tidsgränsen som den står i planen kan ge en andra version och en andra debitering. |
 | Godkänna tidpunkt för omstartsövningen av gatewayn i Render | H16 | Åtgärd 5. Avsiktligt produktionsavbrott för Alina; agenten startar inte om utan Jakobs mandat för exakt tidpunkt. |
 | Välja kanal för driftlarm och lägga dess hemlighet i GitHub eller Vercel (om larmet godkänns enligt N1) | H16 | Åtgärd 4. Larmet behöver en kanal och en hemlighet som bara ägaren lägger in. |
+| Behålla Actions-policyn 24882 för `pull_request_target`, eller ta bort basvakten (`pr-base-guard.yml`) och då uppdatera `.github/README.md` och kontraktet i `scripts/workflow/check-contract.mjs` | H16 | GitHub stoppar som standard `pull_request_target` i publika repon, så basvakten och Dependabot-arbetsflödets `pull_request_target`-körningar startade inte 2026-12-02 till 2026-12-06. Policyn skapades 2026-12-06 16:33Z och släpper `pull_request_target` och `workflow_run` bara för `pr-base-guard.yml` och `dependabot-automerge.yml`. Den är en CI-behörighet, och vem som skapade den syns inte i API:t. |
 
 ## Dossiers: riktning
 
@@ -269,6 +272,9 @@ Inga aktiviteter här. Läget 2026-12-06 enligt orkestratorns logg:
   mot GitHub.
 - 1 kr per credit, startkraven och avskrivningen är inte provade mot
   produktionens databas. Postgres-testet kördes i CI.
+- Basvaktens jobb har inte körts sedan Actions-policyn kom 2026-12-06 16:33Z.
+  Körningarna därefter startade men hoppade över jobbet, eftersom ingen PR bytte
+  bas. Ett basbyte är inte provat.
 - Codex-inventeringen och läget för #1946 och #1947 kommer från orkestratorns
   logg. Mot git är bara kontrollerat att en `codex/*`-gren och dess worktree
   står kvar, och mot GitHub att båda PR:erna är öppna drafts.

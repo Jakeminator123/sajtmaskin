@@ -34,7 +34,7 @@ med ett test som faller utan rättningen.
   fortfarande hänvisningen till Bygg integrationer.
 - U2: en rad längre än taket som begärs efter andra filer visas först i nästa
   runda. Agenten följer redan markören «läs från startLine» för vanliga rader.
-- U3: en apostrof i synlig JSX-text kan para ihop med en senare apostrof på
-  samma rad. En kommentar mellan dem räknas då som synlig text. Råkar den
-  innehålla en exempelmarkör flaggas inte värdet efter den. Kontrollen är
-  rådgivande.
+- U3, känd rest (P2, påverkan 1): två ASCII-apostrofer på samma rad i synlig
+  JSX-text paras ihop som en sträng. En JSX-kommentar mellan dem räknas då som
+  synlig text. Råkar den innehålla en exempelmarkör flaggas inte värdet efter
+  den. Kontrollen är rådgivande.

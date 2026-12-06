@@ -26,9 +26,17 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 **Uppföljning ur granskningarna:**
 
-- Promote-stegets andra git-kommando ger falskt larm när Fly-hosten deployats från master-squashen (#1962, P2, påverkan 1).
-- Arbetsflödet `PR base guard` (`.github/workflows/pr-base-guard.yml`) har gett `startup_failure` på varje körning sedan 2026-12-02 23:11Z (340 körningar fram till 2026-12-06 15:10Z; före det `skipped`). Det är ingen obligatorisk kontroll på `preview`. Utred.
-- #1963: fail-closed-testet (c) godtar vilket nekande som helst (P2, påverkan 1).
+- Promote-stegets andra git-kommando gav falskt larm när Fly-hosten deployats från master-squashen (#1962, P2, påverkan 1). Rättningen finns i [H18](H18-uppfoljningar-ur-granskningarna.md) (#1968, U4).
+- Arbetsflödet `PR base guard` (`.github/workflows/pr-base-guard.yml`) gav `startup_failure` på alla 365 körningar från 2026-12-02 23:11Z till 2026-12-06 16:32Z (före det `skipped`). Det är ingen obligatorisk kontroll på `preview`. Utredningen (read-only):
+
+  | Fråga | Svar |
+  |---|---|
+  | Är filen trasig? | Nej. Den är oförändrad sedan #1752 (2026-11-18). |
+  | Orsak | Körningarnas annotation säger att GitHub som standard stoppar `pull_request_target` i publika repon, och att eventet kräver en Actions-policy. Repot är publikt. |
+  | Fler drabbade | `pull_request_target`-körningarna i `dependabot-automerge.yml` föll på samma sätt. Dess `workflow_run`-körningar startade som vanligt. |
+  | Läge 2026-12-06 | Repopolicyn 24882 skapades 16:33Z. Den släpper `pull_request_target` och `workflow_run` bara för de två filerna. Sedan 16:35Z startar `pull_request_target`-körningarna i båda filerna igen; jobben hoppas över när villkoren inte träffar. Vem som skapade policyn syns inte i API:t. |
+  | Kvar | Ägaren behåller policyn, eller tar bort basvakten och uppdaterar då `.github/README.md` och kontraktet i `scripts/workflow/check-contract.mjs` (masterplanens ägaruppgift). |
+- #1963: fail-closed-testet (c) godtog vilket nekande som helst (P2, påverkan 1). Rättningen finns i [H18](H18-uppfoljningar-ur-granskningarna.md) (#1968, U5).
 - #1963 redovisar tre äldre fynd som inte rättas där: `git -C "<sökväg>"` tappas när sökvägen innehåller ordet `commit`; git-alias läses från hookens katalog; `shell-guard.mjs` faller tillbaka på `process.cwd()` om `CLAUDE_PROJECT_DIR` saknas.
 
 ## Mål

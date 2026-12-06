@@ -22,7 +22,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 **Uppföljning ur granskningarna:**
 
-- `buildDemoFormPublishNotice` (`src/lib/deploy/publish-notices.ts:34`) säger alltid "Koppla e-post med Bygg integrationer". Efter H05 planeras ingen Resend-dossier för ett vanligt formulär i reservvägen, så rådet kan peka fel. Gör texten villkorad på om `contact-form` finns bland valda eller väntande dossiers, eller lägg ett readiness-test (P2, påverkan 2).
+- Demoformulärets publiceringsvarning hänvisade alltid till Bygg integrationer (P2, påverkan 2). Rättningen finns i [H18](H18-uppfoljningar-ur-granskningarna.md) (#1968, U1).
 - Ingen kontroll i riktig webbläsare; dialogen är testad i jsdom.
 
 ## Mål

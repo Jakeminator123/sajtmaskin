@@ -24,7 +24,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 **Uppföljning ur granskningarna:**
 
-- Kommentarrensningen kan ta bort en synlig exempeletikett när ett öppet `/*` i en sträng matchas mot nästa JSX-kommentar (P2, påverkan 1).
+- Kommentarrensningen kunde ta bort en synlig exempeletikett när ett `/*` i en sträng parades med nästa JSX-kommentar (P2, påverkan 1). Rättningen finns i [H18](H18-uppfoljningar-ur-granskningarna.md) (#1968, U3). En känd rest står under Risk i H18.
 - Kontrollen körs inte i uppföljningar och räknar inte en inläst sajt som bekräftad källa. Båda kräver ny plumbing.
 - Ett blockerande läge för fyndet kräver ett eget ägarbeslut.
 - Eval för längre order (risken i åtgärd 3) väntar på ägarens budget (J6).

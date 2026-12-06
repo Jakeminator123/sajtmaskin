@@ -22,7 +22,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 **Inte med i PR:n:** rate limit eller captcha på `/api/contact`, en strukturerad formulärsignal i sajtanalysen och nytt liveprov (`lastVerified` är orört; H14 åtgärd 6 äger provet).
 
-**Uppföljning ur granskningarna:** publiceringsnotisen säger fortfarande "Koppla e-post med Bygg integrationer" även när ingen Resend-dossier planeras. Se H02.
+**Uppföljning ur granskningarna:** publiceringsvarningen hänvisade till Bygg integrationer även när ingen Resend-dossier planerades. Rättningen finns i [H18](H18-uppfoljningar-ur-granskningarna.md) (#1968, U1).
 
 ## Mål
 
