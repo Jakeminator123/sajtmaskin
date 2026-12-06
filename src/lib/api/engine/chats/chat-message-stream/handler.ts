@@ -1045,7 +1045,7 @@ export async function handleMessageStreamRequest(
           message,
           system,
           optimizedMessage: acceptedRegistryBlock
-            ? [optimizedMessage, registryBlockInstructions(acceptedRegistryBlock)].join("\n\n")
+            ? [optimizedMessage, registryBlockInstructions(acceptedRegistryBlock, registryOrder?.registryImageRedactions)].join("\n\n")
             : registryReferenceInstructions
               ? [optimizedMessage, registryReferenceInstructions].join("\n\n")
               : appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null),

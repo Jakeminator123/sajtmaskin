@@ -39,6 +39,23 @@ afterEach(() => {
 });
 
 describe("sendViaBuilderBridge — a picture saved from a read page", () => {
+  it("preserves a later fill with the same text while an earlier build finishes", async () => {
+    const first = { target: "builder.chat.primary" as const, value: "Bygg om startsidan", sourceImageUrls: [logo.url] };
+    useOpenClawStore.setState({ scopeKey: "builder::chat_1", preparedFill: first });
+    let finish!: () => void;
+    const sendMessage = vi.fn(() => new Promise<SendMessageOutcome>((resolve) => {
+      finish = () => resolve({ status: "started", via: "stream" });
+    }));
+    registerBuilderBridge({ getChatId: () => "chat_1", getActiveVersionId: () => "v1", canSend: () => true,
+      sendMessage, cancelGeneration: () => undefined });
+    const request = sendViaBuilderBridge(first.value);
+    await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
+    const next = { ...first, sourceImageUrls: [] };
+    useOpenClawStore.setState({ scopeKey: "builder::chat_2", preparedFill: next });
+    finish();
+    await request;
+    expect(useOpenClawStore.getState().preparedFill).toBe(next);
+  });
   it("attaches the saved picture to the agent's order and stops carrying it once the builder has the turn", async () => {
     const sendMessage = builder(true);
     const onAccepted = vi.fn();

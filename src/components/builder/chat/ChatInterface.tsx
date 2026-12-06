@@ -903,7 +903,8 @@ export function ChatInterface({
     const known = direct ? [...carriedSourceImages, direct] : carriedSourceImages;
     const imageUrls = fill ? fill.sourceImageUrls : known.map((image) => image.url);
     const picks = carrySourceImages ? carriedSourceImagesForAgentOrder(order, known, imageUrls) : [];
-    const filterText = sourceImageTextFilter(known, picks, fill?.sourceImageUrls);
+    const filter = sourceImageTextFilter(known, picks, fill?.sourceImageUrls);
+    const { filterText } = filter;
     const includeDirect = direct ? picks.includes(direct) : carrySourceImages && !fill && !orderExcludesPictures(order);
     const sourceForPrompt = source?.image && !includeDirect ? { ...source, image: undefined } : source;
     const includedFiles = files.filter((file) => !sourceSelection?.imageId || file.id !== sourceSelection.imageId || includeDirect);
@@ -930,7 +931,7 @@ export function ChatInterface({
     const finalAttachments = attachments.length ? attachments : undefined;
     const attachmentPrompt = hasSuccessFiles ? filterText(filesToPromptText(includedFiles)) : "";
 
-    const buildOrder = filterBuildOrderSourceImages(fill?.buildOrder, filterText);
+    const buildOrder = filterBuildOrderSourceImages(fill?.buildOrder, filter);
     return { finalMessage, finalAttachments, attachmentPrompt, buildOrder, carriedUrls: picks.map((image) => image.url) };
   };
 
@@ -1252,9 +1253,10 @@ export function ChatInterface({
           settleAgentDispatch();
           if (activeComposerScopeRef.current === composerScope) {
             const state = useOpenClawStore.getState();
-            if (latestInput.current.trim() === trimmed && dispatchedFill?.target === OPENCLAW_BUILDER_CHAT_TARGET &&
-                state.preparedFill === dispatchedFill) state.setPreparedFill(null);
-            setInput((current) => current.trim() === trimmed ? "" : current);
+            if (state.preparedFill === dispatchedFill && latestInput.current.trim() === trimmed) {
+              if (dispatchedFill?.target === OPENCLAW_BUILDER_CHAT_TARGET) state.setPreparedFill(null);
+              setInput((current) => current.trim() === trimmed ? "" : current);
+            }
             if (hasAgentReadableAttachments) {
               setFiles([]);
               clearInspectPoints();

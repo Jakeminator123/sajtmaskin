@@ -133,10 +133,12 @@ export function sourceImageTextFilter(
   const kept = new Set(selected.flatMap((image) => [image.url, image.originalUrl]));
   const candidates = [...actionUrls, ...known.flatMap((image) => [image.url, image.originalUrl])];
   const omit = [...new Set(candidates)].filter((url) => url && !kept.has(url)).sort((a, b) => b.length - a.length);
-  return (text: string) => {
-    for (const url of omit) text = text.replaceAll(url, "[tidigare bild]");
-    return text;
-  };
+  return { omittedUrls: omit, filterText: (text: string) => omitSourceImageUrls(text, omit) };
+}
+
+export function omitSourceImageUrls(text: string, urls: readonly string[]): string {
+  for (const url of urls) text = text.replaceAll(url, "[tidigare bild]");
+  return text;
 }
 
 /**

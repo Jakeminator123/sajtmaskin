@@ -957,12 +957,12 @@ describe("ChatInterface — Alina i samma input", () => {
     expect(useOpenClawStore.getState().preparedFill).toBeNull();
   });
 
-  it("keeps a replacement draft and its image choice when a previous question is accepted", async () => {
+  it.each([true, false])("keeps a replacement image choice when a previous question is accepted (same text: %s)", async (sameText) => {
     let accepted: (() => void) | undefined;
     sajtagent.value = makeAgent({ send: vi.fn(async (_text, options) => { accepted = options?.onDispatchAccepted; }) });
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
     const first = { target: "builder.chat.primary" as const, value: "Vad tycker du om startsidan?", sourceImageUrls: [] };
-    const next = { ...first, value: "Lägg loggan i sidhuvudet.", sourceImageUrls: ["https://store.public.blob.vercel-storage.com/logo.png"] };
+    const next = { ...first, value: sameText ? first.value : "Lägg loggan i sidhuvudet.", sourceImageUrls: ["https://store.public.blob.vercel-storage.com/logo.png"] };
     act(() => useOpenClawStore.setState({ preparedFill: first }));
     await typeAndSend(first.value);
     const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;

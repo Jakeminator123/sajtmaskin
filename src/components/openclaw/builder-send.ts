@@ -59,6 +59,7 @@ export async function sendViaBuilderBridge(
     sourceImageUrls?: readonly string[];
   } = {},
 ): Promise<{ ok: true; outcome: SendMessageOutcome } | { ok: false; error: string }> {
+  const { preparedFill, scopeKey } = useOpenClawStore.getState();
   const wait = await waitForBuilderSend({
     isCancelled: options.isCancelled,
     expectedChatId: options.expectedTarget?.chatId,
@@ -111,9 +112,9 @@ export async function sendViaBuilderBridge(
       options.sourceImageUrls,
     );
   const attachments = carriedSourceImageAttachments(carried);
-  const filterText = sourceImageTextFilter(waiting, carried, options.sourceImageUrls);
-  const message = filterText(text);
-  const buildOrder = filterBuildOrderSourceImages(options.buildOrder, filterText);
+  const filter = sourceImageTextFilter(waiting, carried, options.sourceImageUrls);
+  const message = filter.filterText(text);
+  const buildOrder = filterBuildOrderSourceImages(options.buildOrder, filter);
   const promptSource = resolveOpenClawPreparedPromptSource({
     editEnabled: readOpenClawPowers().any,
     preparedFill: { target: OPENCLAW_BUILDER_CHAT_TARGET, value: text },
@@ -144,6 +145,7 @@ export async function sendViaBuilderBridge(
     };
   } finally {
     const live = useOpenClawStore.getState();
-    if (live.preparedFill?.value === text) live.setPreparedFill(null);
+    if (preparedFill?.target === OPENCLAW_BUILDER_CHAT_TARGET && preparedFill.value === text &&
+        live.scopeKey === scopeKey && live.preparedFill === preparedFill) live.setPreparedFill(null);
   }
 }
