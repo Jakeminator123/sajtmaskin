@@ -12,6 +12,7 @@ import {
   resetInitBuildChoices,
   setCurrentInitBuildChoices,
   subscribeInitBuildChoices,
+  restoreSubmittedInitBuildChoices,
   readInitHeroChoice,
   type InitBuildChoices,
 } from "./init-build-choices";
@@ -27,6 +28,26 @@ it("identifies the platform sample without labelling customer video as Sajtmaski
 function withChoices(partial: Partial<InitBuildChoices>): InitBuildChoices {
   return { ...DEFAULT_INIT_BUILD_CHOICES, ...partial };
 }
+
+describe("restoring submitted choices after reload", () => {
+  it("restores lost choices after automatic hydration but preserves an explicit customer change", () => {
+    resetInitBuildChoices();
+    const submitted = withChoices({ pageCount: 2, colorMode: "dark" });
+    setCurrentInitBuildChoices(withChoices({ pageCount: 3 }), { source: "hydration" });
+    expect(restoreSubmittedInitBuildChoices(submitted)).toBe(true);
+    expect(getCurrentInitBuildChoices()).toEqual(submitted);
+    const next = withChoices({ pageCount: 1, colorMode: "light" });
+    setCurrentInitBuildChoices(next);
+    expect(restoreSubmittedInitBuildChoices(submitted)).toBe(false);
+    expect(getCurrentInitBuildChoices()).toEqual(next);
+    resetInitBuildChoices();
+  });
+  it("does not load malformed choices from local storage", () => {
+    resetInitBuildChoices();
+    expect(restoreSubmittedInitBuildChoices({ pageCount: "unknown" })).toBe(false);
+    expect(getCurrentInitBuildChoices()).toEqual(DEFAULT_INIT_BUILD_CHOICES);
+  });
+});
 
 describe("buildInitBuildChoicesMeta (strukturerade signaler)", () => {
   it("returns an empty object when everything is auto", () => {

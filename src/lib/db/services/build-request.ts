@@ -1,0 +1,112 @@
+import { createHash } from "node:crypto";
+import { and, eq, sql } from "drizzle-orm";
+import { engineChats, promptHandoffs } from "@/lib/db/schema";
+
+/** Private durable orders share the existing handoff store, never its public consume API. */
+export const BUILD_REQUEST_PREFIX = "build_request:";
+const SOURCE = "engine-build-request";
+export type BuildRequest = { id: string; userId: string; projectId: string; digest: string };
+export type BuildRequestOutcome = { state: "pending" | "completed" | "failed" | "unknown"; versionId?: string };
+export const validBuildRequestId = (id: string | null) => id === null || /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object") return Object.fromEntries(
+    Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonical(v)]),
+  );
+  return value;
+}
+
+export function identifyBuildRequest(req: Request, userId: string, projectId: string, body: unknown): BuildRequest | null {
+  const key = req.headers.get("x-build-request-id");
+  if (!key) return null; // Existing callers remain compatible; the builder always sends a key.
+  if (!validBuildRequestId(key)) {
+    throw new Error("Invalid build request id");
+  }
+  const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+  return { id: BUILD_REQUEST_PREFIX + hash(JSON.stringify([userId, projectId, key])), userId, projectId,
+    digest: hash(JSON.stringify(canonical({ path: new URL(req.url).pathname, body }))) };
+}
+
+function condition(order: BuildRequest) {
+  return and(eq(promptHandoffs.id, order.id), eq(promptHandoffs.user_id, order.userId),
+    eq(promptHandoffs.project_id, order.projectId), eq(promptHandoffs.source, SOURCE));
+}
+
+/** Read-only observation: a chat binding is acceptance, never proof of completion. */
+export async function readBuildRequestState(userId: string, projectId: string, key: string, chatId: string): Promise<BuildRequestOutcome["state"]> {
+  return (await readBuildRequestOutcome(userId, projectId, key, chatId)).state;
+}
+
+/** An artifact belongs to this completed order, never to the chat's current latest version. */
+export async function readBuildRequestOutcome(userId: string, projectId: string, key: string, chatId: string): Promise<BuildRequestOutcome> {
+  if (!validBuildRequestId(key)) return { state: "unknown" };
+  const { db } = await import("@/lib/db/client");
+  const id = BUILD_REQUEST_PREFIX + createHash("sha256").update(JSON.stringify([userId, projectId, key])).digest("hex");
+  const [row] = await db.select({ payload: promptHandoffs.payload }).from(promptHandoffs)
+    .where(condition({ id, userId, projectId, digest: "" })).limit(1);
+  if (row?.payload?.chatId !== chatId) return { state: "unknown" };
+  if (row.payload.failed === true) return { state: "failed" };
+  if (row.payload.pending === false) return { state: "completed",
+    ...(typeof row.payload.versionId === "string" && row.payload.versionId && { versionId: row.payload.versionId }) };
+  if (row.payload.pending === true && row.payload.settled !== true) return { state: "pending" };
+  // Old receipts cannot tie a later message/version to this exact execution.
+  return { state: "unknown" };
+}
+
+/** Called after a persisted terminal result, independently of response delivery. */
+export async function completeBuildRequest(order: BuildRequest | null, versionId?: string) {
+  if (!order) return;
+  const { db } = await import("@/lib/db/client");
+  await db.update(promptHandoffs).set({ payload: sql`${promptHandoffs.payload} || ${JSON.stringify({ pending: false, ...(versionId && { versionId }) })}::jsonb` }).where(condition(order));
+}
+
+/** Execution stopped without necessarily confirming persistence (e.g. a lost DB acknowledgement). */
+export async function settleBuildRequest(order: BuildRequest | null) {
+  if (!order) return;
+  const { db } = await import("@/lib/db/client");
+  await db.update(promptHandoffs).set({ payload: sql`${promptHandoffs.payload} || '{"settled": true}'::jsonb` }).where(condition(order));
+}
+
+export async function replayBuildRequest(order: BuildRequest | null): Promise<Response | null> {
+  if (!order) return null;
+  const { db } = await import("@/lib/db/client");
+  const [row] = await db.select({ payload: promptHandoffs.payload }).from(promptHandoffs).where(condition(order)).limit(1);
+  if (!row) return null;
+  if (row.payload?.digest !== order.digest) return Response.json({ error: "build_request_conflict" }, { status: 409 });
+  if (row.payload?.failed === true) return Response.json({ reason: "build_request_failed", message: "Det tidigare byggförsöket avslutades utan en ny artefakt. Skicka beställningen på nytt för ett nytt försök." }, { status: 409 });
+  const chatId = row.payload?.chatId;
+  if (typeof chatId === "string") {
+    // A project move/deletion must not turn an old receipt into chat access.
+    const [chat] = await db.select({ id: engineChats.id }).from(engineChats)
+      .where(and(eq(engineChats.id, chatId), eq(engineChats.projectId, order.projectId))).limit(1);
+    if (chat) return Response.json({ id: chat.id, reusedBuildRequest: true });
+  }
+  return Response.json({ reason: "build_request_accepted", message: "Beställningen är mottagen. Återanslut om en stund; inget nytt bygge startades." }, { status: 409 });
+}
+
+/** INSERT's primary key is the cross-process arbiter; Redis leases are not the receipt. */
+export async function acceptBuildRequest(order: BuildRequest | null, chatId?: string): Promise<Response | null> {
+  if (!order) return null;
+  const { db } = await import("@/lib/db/client");
+  const inserted = await db.insert(promptHandoffs).values({ id: order.id, prompt: "", source: SOURCE,
+    user_id: order.userId, project_id: order.projectId, payload: { digest: order.digest, pending: true, ...(chatId && { chatId }) },
+  }).onConflictDoNothing({ target: promptHandoffs.id }).returning({ id: promptHandoffs.id });
+  if (inserted.length) return null;
+  return await replayBuildRequest(order) ?? Response.json({ error: "build_request_unavailable" }, { status: 409 });
+}
+
+export async function bindBuildRequestChat(order: BuildRequest | null, chatId: string) {
+  if (!order) return;
+  const { db } = await import("@/lib/db/client");
+  const updated = await db.update(promptHandoffs).set({ payload: sql`${promptHandoffs.payload} || ${JSON.stringify({ chatId })}::jsonb` })
+    .where(condition(order)).returning({ id: promptHandoffs.id });
+  if (updated.length !== 1) throw new Error("Build request could not be bound to chat");
+}
+
+/** Only call before generation starts, or after the engine confirms no artefact was persisted. */
+export async function failBuildRequest(order: BuildRequest | null) {
+  if (!order) return;
+  const { db } = await import("@/lib/db/client");
+  await db.update(promptHandoffs).set({ payload: sql`${promptHandoffs.payload} || '{"failed": true}'::jsonb` }).where(condition(order));
+}

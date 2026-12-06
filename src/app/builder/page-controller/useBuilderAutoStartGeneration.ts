@@ -101,7 +101,7 @@ export function useBuilderAutoStartGeneration({
     // sitt eget tal och ska inte skrivas över av kampanjstandarden.
     const activeChoices = getCurrentInitBuildChoices();
     if (activeChoices.pageCount < 1) {
-      setCurrentInitBuildChoices({ ...activeChoices, pageCount: MAX_PAGE_COUNT_CHOICE });
+      setCurrentInitBuildChoices({ ...activeChoices, pageCount: MAX_PAGE_COUNT_CHOICE }, { source: "hydration" });
     }
 
     const prompt = resolvedPrompt!;

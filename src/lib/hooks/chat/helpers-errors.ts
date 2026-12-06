@@ -195,7 +195,7 @@ export function buildApiErrorMessage(params: {
 
 /** User-facing copy when a codegen SSE connection drops (new chat or follow-up). Do not retry via a non-streaming POST. */
 export const CREATE_CHAT_CONNECTION_BROKEN_MESSAGE =
-  "Anslutningen bröts innan sajten hann byggas. Försök igen.";
+  "Anslutningen bröts. Beställningen kan redan vara sparad. Försök igen för att återansluta.";
 
 export function isNetworkError(error: unknown): boolean {
   if (error instanceof TypeError) return true;

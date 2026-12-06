@@ -1,9 +1,10 @@
 import type { ChatMessage } from "@/lib/builder/types";
 import { sanitizeChatMessageContentForDisplay } from "@/lib/builder/message-adapter";
 import { loadPersistedMessages, persistMessages } from "@/lib/builder/messages-storage";
+import { recoverableBuildRequestId } from "./chat/build-request";
 import { useEffect, useRef } from "react";
 
-function normalizeServerMessages(input: ChatMessage[] | undefined): ChatMessage[] {
+function normalizeServerMessages(input: ChatMessage[] | undefined, local?: { projectId?: string | null; chatId: string }): ChatMessage[] {
   if (!Array.isArray(input)) return [];
   return input
     .filter(
@@ -26,7 +27,41 @@ function normalizeServerMessages(input: ChatMessage[] | undefined): ChatMessage[
         ? msg.uiParts.filter((part: unknown) => part && typeof part === "object")
         : undefined,
       isStreaming: false,
+      ...(local && recoverableBuildRequestId(local.projectId, local.chatId, msg) && { pendingBuildRequestId: msg.pendingBuildRequestId }),
     }));
+}
+
+function preferServer(local: ChatMessage[], server: ChatMessage[]): boolean {
+  if (!local.some((message) => message.pendingBuildRequestId)) {
+    const lastServerId = server.at(-1)?.id;
+    const anchor = lastServerId ? local.findIndex((message) => message.id === lastServerId) : -1;
+    if (anchor >= 0 && local.slice(anchor + 1).some((message) => message.role === "user")) return false;
+    return server.length > local.length || countUiParts(server) > countUiParts(local);
+  }
+  // A real answer after the shared question settles an optimistic local row,
+  // even when a local network warning makes the cache longer than the server.
+  return local.some((message, index) => {
+    if (!message.pendingBuildRequestId) return false;
+    let localStart = 0;
+    let serverStart = 0;
+    for (let before = index - 1; before >= 0; before -= 1) {
+      const anchor = server.findIndex((entry) => entry.id === local[before].id);
+      if (anchor >= 0) { localStart = before + 1; serverStart = anchor + 1; break; }
+    }
+    const preceding = local.slice(localStart, index);
+    if (!preceding.length) return localStart > 0 ? server[serverStart]?.role === "user"
+      : server.some((entry) => entry.role === "user" && entry.id === message.id);
+    // SSE question ids may differ from the database ids. In that case require
+    // the whole intervening ordered history and a unique alignment, never an
+    // older text-identical question/answer alone.
+    const alignments: number[] = [];
+    for (let start = serverStart; start + preceding.length <= server.length; start += 1) {
+      if (preceding.every((entry, offset) => entry.role === server[start + offset].role &&
+          entry.content.trim() === server[start + offset].content.trim())) alignments.push(start);
+      if (localStart > 0) break; // a shared database id fixes the position
+    }
+    return alignments.length === 1 && server[alignments[0] + preceding.length]?.role === "user";
+  });
 }
 
 // An older local snapshot may carry richer tool output but lack the server's dates.
@@ -53,6 +88,7 @@ function countUiParts(messages: ChatMessage[]): number {
 export function usePersistedChatMessages(params: {
   chatId: string | null;
   chatIdParam: string | null;
+  appProjectId?: string | null;
   cancelActiveGeneration: () => void;
   isCreatingChat: boolean;
   isAnyStreaming: boolean;
@@ -64,6 +100,7 @@ export function usePersistedChatMessages(params: {
   const {
     chatId,
     chatIdParam,
+    appProjectId,
     cancelActiveGeneration,
     isCreatingChat,
     isAnyStreaming,
@@ -108,11 +145,11 @@ export function usePersistedChatMessages(params: {
     };
     if (navigatedChatId || (chatChanged && !creationAssignedId && !navigationTargetRef.current)) {
       messagesChatIdRef.current = targetChatId;
-      const cached = normalizeServerMessages(loadPersistedMessages(targetChatId));
+      const cached = normalizeServerMessages(loadPersistedMessages(targetChatId, appProjectId), { projectId: appProjectId, chatId: targetChatId });
       const server = serverMessagesChatId === targetChatId
         ? normalizeServerMessages(serverMessages)
         : [];
-      const next = server.length > cached.length || countUiParts(server) > countUiParts(cached)
+      const next = preferServer(cached, server)
         ? server
         : restoreMissingDates(cached, server);
       restore(next);
@@ -129,17 +166,24 @@ export function usePersistedChatMessages(params: {
     if (isCreatingChat) return;
     if (isAnyStreaming) return;
 
+    let invalidMarker = false;
+    const validated = messages.map((message) => {
+      if (message.pendingBuildRequestId === undefined || recoverableBuildRequestId(appProjectId, chatId, message)) return message;
+      invalidMarker = true;
+      return { ...message, pendingBuildRequestId: undefined };
+    });
+    if (invalidMarker) { restore(validated); return; }
+
     const normalizedServerMessages = normalizeServerMessages(serverMessages);
 
     if (messages.length > 0) {
       if (
         serverMessagesChatId === chatId &&
         normalizedServerMessages.length > 0 &&
-        (normalizedServerMessages.length > messages.length ||
-          countUiParts(normalizedServerMessages) > countUiParts(messages))
+        preferServer(messages, normalizedServerMessages)
       ) {
         restore(normalizedServerMessages);
-        persistMessages(chatId, normalizedServerMessages);
+        persistMessages(chatId, normalizedServerMessages, appProjectId);
       } else if (serverMessagesChatId === chatId) {
         const dated = restoreMissingDates(messages, normalizedServerMessages);
         if (dated !== messages) restore(dated);
@@ -147,7 +191,7 @@ export function usePersistedChatMessages(params: {
       return;
     }
 
-    const restored = normalizeServerMessages(loadPersistedMessages(chatId));
+    const restored = normalizeServerMessages(loadPersistedMessages(chatId, appProjectId), { projectId: appProjectId, chatId });
 
     if (serverMessagesChatId && serverMessagesChatId !== chatId) {
       if (restored.length > 0) {
@@ -158,9 +202,7 @@ export function usePersistedChatMessages(params: {
 
     const shouldUseServer =
       normalizedServerMessages.length > 0 &&
-      (restored.length === 0 ||
-        countUiParts(normalizedServerMessages) > countUiParts(restored) ||
-        normalizedServerMessages.length > restored.length);
+      (restored.length === 0 || preferServer(restored, normalizedServerMessages));
 
     if (shouldUseServer) {
       console.info(
@@ -168,7 +210,7 @@ export function usePersistedChatMessages(params: {
         normalizedServerMessages.length,
       );
       restore(normalizedServerMessages);
-      persistMessages(chatId, normalizedServerMessages);
+      persistMessages(chatId, normalizedServerMessages, appProjectId);
       return;
     }
 
@@ -178,6 +220,7 @@ export function usePersistedChatMessages(params: {
   }, [
     chatId,
     chatIdParam,
+    appProjectId,
     cancelActiveGeneration,
     isCreatingChat,
     isAnyStreaming,
@@ -193,6 +236,6 @@ export function usePersistedChatMessages(params: {
     if (pendingRestoreRef.current && pendingRestoreRef.current !== messages) return;
     pendingRestoreRef.current = null;
     if (messages.length === 0) return;
-    persistMessages(chatId, messages);
-  }, [chatId, messages]);
+    persistMessages(chatId, messages, appProjectId);
+  }, [chatId, messages, appProjectId]);
 }

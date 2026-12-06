@@ -48,6 +48,7 @@ export type AIElementsMessage = {
   role: "user" | "assistant";
   parts: MessagePart[];
   isStreaming?: boolean;
+  pendingBuildRequestId?: ChatMessage["pendingBuildRequestId"];
 };
 
 const DISPLAY_SANITIZE_MAX_PASSES = 4;
@@ -135,6 +136,7 @@ export function toAIElementsFormat(msg: ChatMessage): AIElementsMessage {
     role: msg.role,
     parts,
     isStreaming: msg.isStreaming,
+    ...(msg.pendingBuildRequestId && { pendingBuildRequestId: msg.pendingBuildRequestId }),
   };
 }
 
