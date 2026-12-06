@@ -234,6 +234,47 @@ export function checkRequiredFiles(
   return { name: "required-files", passed: true, message: "All required files present", score: 1 };
 }
 
+export interface EvalDesignObservation {
+  domainProfile: string;
+  candidateIds: readonly string[];
+  /** The variant the run used; its template decision is the one observed. */
+  variantId: string | null;
+  /** Template id, "abstained" or "skipped"; null when no decision was recorded. */
+  templateDecision: string | null;
+}
+
+/**
+ * H08: profile, design candidates and template decision for a domain prompt.
+ * The allowed template decisions belong to the expected variant, so they are
+ * judged only when the run used that variant: another candidate the brief
+ * chose has other templates and is not a failure.
+ */
+export function checkDesignExpectations(
+  expected: { domainProfile: string; variantCandidate: string; templateDecisions: readonly string[] },
+  observed: EvalDesignObservation,
+): CheckResult {
+  const misses = [
+    observed.domainProfile !== expected.domainProfile &&
+      `domain profile ${observed.domainProfile}, expected ${expected.domainProfile}`,
+    !observed.candidateIds.includes(expected.variantCandidate) &&
+      `${expected.variantCandidate} not among variant candidates [${observed.candidateIds.join(", ")}]`,
+    observed.variantId === expected.variantCandidate &&
+      !expected.templateDecisions.includes(observed.templateDecision ?? "") &&
+      `template decision ${observed.templateDecision ?? "missing"} for ${expected.variantCandidate}, allowed ${expected.templateDecisions.join(" | ")}`,
+  ].filter((miss): miss is string => Boolean(miss));
+  const message = misses.length
+    ? misses.join("; ")
+    : observed.variantId === expected.variantCandidate
+      ? "Profile, variant candidates and template decision as expected"
+      : `Profile and variant candidates as expected; template decision not judged for ${observed.variantId ?? "no variant"}`;
+  return {
+    name: "design-expectations",
+    passed: misses.length === 0,
+    message,
+    score: (3 - misses.length) / 3,
+  };
+}
+
 export function checkExports(files: CodeFile[]): CheckResult {
   const routeFiles = files.filter(
     (f) =>

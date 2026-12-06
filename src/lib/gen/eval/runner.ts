@@ -15,6 +15,8 @@ import { applyMaterializedPhotoCredits, runDeepImageMaterialization } from "../s
 import { resolveImageMaterializationLimit } from "../stream/finalize-version/policy";
 import { matchScaffold, scaffoldForExplicitIntent } from "../scaffolds";
 import { buildVariantHintsForBrief, formatDesignVariantChoices, prepareInitDesignChoices } from "../scaffold-variants/variant-hints";
+import { shortlistDesignVariants } from "../scaffold-variants/matcher";
+import { inferDomain, isDomainProfile } from "@/lib/builder/domain-inference";
 import { parseSSEBuffer } from "../stream/sse-parser";
 import { classifyProviderError } from "@/lib/providers/own-engine/provider-error-messages";
 import { runSeoPreflightChecks } from "../validation/seo-preflight";
@@ -45,6 +47,7 @@ import {
   checkResponsive,
   checkAccessibility,
   checkSemanticTokens,
+  checkDesignExpectations,
   type CheckResult,
 } from "./checks";
 
@@ -153,6 +156,7 @@ const CRITICAL_EVAL_CHECKS = new Set([
   "imports",
   "syntax",
   "preflight_env",
+  "design-expectations",
 ]);
 
 const MISSING_DB_ENV_MESSAGE =
@@ -956,6 +960,21 @@ async function evaluatePrompt(
     checkAccessibility(sources.rawFiles),
     checkSemanticTokens(sources.rawFiles),
   ];
+
+  if (evalPrompt.expected.design) {
+    const decision = generationInput.variantSelection.templateDecision;
+    const briefProfile = guidedInputs?.brief?.domainProfile;
+    checks.push(checkDesignExpectations(evalPrompt.expected.design, {
+      // The guidance profile: the Deep Brief's when present, else the prompt fallback.
+      domainProfile: typeof briefProfile === "string" && isDomainProfile(briefProfile)
+        ? briefProfile
+        : inferDomain(evalPrompt.prompt),
+      candidateIds: guidedInputs?.variantBriefCandidateIds ??
+        shortlistDesignVariants({ prompt, scaffoldId: generationInput.resolvedScaffold?.id ?? null }).map(({ id }) => id),
+      variantId: generationInput.variantId,
+      templateDecision: decision ? decision.templateId ?? decision.status : null,
+    }));
+  }
 
   if (evalPrompt.expected.shouldCompile) {
     checks.push(await checkSyntax(sources.canonicalContent));
