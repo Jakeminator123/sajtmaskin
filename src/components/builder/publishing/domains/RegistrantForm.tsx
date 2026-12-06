@@ -7,6 +7,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import {
   EMPTY_REGISTRANT_DRAFT,
   normalizeRegistrantDraft,
+  normalizeSwedishIdNumber,
   registrantFieldErrors,
   type Registrant,
   type RegistrantDraft,
@@ -107,6 +108,8 @@ export function RegistrantForm({
     setAppliedInitial(initial);
     let next = form.draft;
     for (const field of FIELD_ORDER) {
+      // A known number is the site's organisation number, never a private holder's personnummer.
+      if (field === "orgno" && kind === "person") continue;
       const known = initial?.[field]?.trim();
       if (known && !form.draft[field] && !form.edited.has(field)) {
         next = { ...next, [field]: known };
@@ -122,6 +125,17 @@ export function RegistrantForm({
   if (kind === "company" && !draft.company.trim()) errors.company = "Fyll i företagets namn.";
   if (kind === "person") delete errors.company;
   const shown = (field: Field) => (submitted || checked.has(field) ? errors[field] : undefined);
+
+  // Privatperson empties a prefilled organisation number the customer has not
+  // touched, and Företag brings it back.
+  function chooseKind(option: HolderKind) {
+    setKind(option);
+    setForm((current) => {
+      if (current.edited.has("orgno")) return current;
+      const orgno = option === "company" ? normalizeSwedishIdNumber(initial?.orgno?.trim() ?? "") : "";
+      return orgno === current.draft.orgno ? current : { ...current, draft: { ...current.draft, orgno } };
+    });
+  }
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -161,7 +175,7 @@ export function RegistrantForm({
               type="button"
               role="radio"
               aria-checked={kind === option}
-              onClick={() => setKind(option)}
+              onClick={() => chooseKind(option)}
               className={`rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
                 kind === option
                   ? "border-brand-teal bg-brand-teal/10 text-foreground"

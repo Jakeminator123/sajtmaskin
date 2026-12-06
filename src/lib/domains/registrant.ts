@@ -82,7 +82,7 @@ export function normalizeSwedishIdNumber(input: string): string {
 
 /**
  * Accept the holder details the way people type them. The server schema stays
- * strict: this only rewrites spacing and separators, never the digits.
+ * strict: this rewrites spacing and separators (a `+` becomes `-`) and drops the century digits of a twelve-digit ID number.
  */
 export function normalizeRegistrantDraft(draft: RegistrantDraft): RegistrantDraft {
   const collapse = (value: string) => value.replace(/\s+/g, " ").trim();

@@ -146,9 +146,9 @@ export async function resolveDomainPurchaseReadiness(
     setting(
       "dns_writes",
       "connect",
-      "Automatisk koppling till sajten (SAJTMASKIN_CUSTOMER_DOMAIN_WRITES)",
+      "Koppling till sajten (SAJTMASKIN_CUSTOMER_DOMAIN_WRITES)",
       customerDomainWritesEnabled(),
-      "Avstängt. Domänen registreras men kunden får koppla den själv.",
+      "Avstängt. Ingen domän kan kopplas till en sajt här, varken köpt eller egen.",
       "Påslaget.",
     ),
   ];
@@ -159,7 +159,8 @@ export async function resolveDomainPurchaseReadiness(
   const purchase = search && ready("purchase");
   return {
     checks,
-    stages: { search, purchase, connect: purchase && ready("connect") },
+    // Connecting is one gate for every domain (linkCustomerDomain), bought here or not.
+    stages: { search, purchase, connect: ready("connect") },
     loopiaMethods: LOOPIA_METHODS,
   };
 }

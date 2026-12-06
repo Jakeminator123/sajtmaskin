@@ -16,7 +16,12 @@ const READINESS_URL = "/api/admin/domains/readiness";
 const STAGES: ReadonlyArray<{ id: ReadinessStage; title: string; open: string; closed: string }> = [
   { id: "search", title: "1. Söka", open: "Kunden ser om en .se-domän är ledig.", closed: "Sökningen gissar via DNS." },
   { id: "purchase", title: "2. Köpa", open: "Kunden kan betala och registrera.", closed: "Kunden hänvisas till Loopia." },
-  { id: "connect", title: "3. Koppla", open: "Domänen kopplas till sajten automatiskt.", closed: "Kunden kopplar domänen själv." },
+  {
+    id: "connect",
+    title: "3. Koppla",
+    open: "Kunden kan koppla en domän till sajten. En köpt domän kopplas automatiskt.",
+    closed: "Ingen domän kan kopplas i appen, varken köpt eller egen.",
+  },
 ];
 
 function CheckRow({ check }: { check: ReadinessCheck }) {

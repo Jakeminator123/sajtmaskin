@@ -22,7 +22,7 @@ const typed: RegistrantDraft = {
 };
 
 describe("holder details as people type them", () => {
-  it("rewrites separators into Loopia's format without changing a digit", () => {
+  it("rewrites separators into Loopia's format and drops only the century digits", () => {
     expect(normalizeSwedishPhone("0701234567")).toBe("070-1234567");
     expect(normalizeSwedishPhone("+46 (0)70-123 45 67")).toBe("070-1234567");
     expect(normalizeSwedishPhone("0046701234567")).toBe("070-1234567");

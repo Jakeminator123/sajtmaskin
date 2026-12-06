@@ -122,6 +122,8 @@ describe("PriserSection", () => {
     expect(within(card).getAllByText("Stängt")).toHaveLength(2);
     expect(within(card).getAllByText("Öppet")).toHaveLength(1);
     expect(within(card).getByText("createNewAccount, getOrderStatus, getDomain")).toBeTruthy();
+    // The writes gate closes every link, own domains included (linkCustomerDomain).
+    expect(within(card).getByText("Ingen domän kan kopplas i appen, varken köpt eller egen.")).toBeTruthy();
     expect(within(card).getByText("Inte provad.")).toBeTruthy();
     expect(vi.mocked(useAdminResource).mock.calls.some(([url]) => String(url).includes("probe=1"))).toBe(false);
 

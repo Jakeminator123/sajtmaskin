@@ -170,6 +170,40 @@ describe("DomainManager error/status surfacing", () => {
     }
   });
 
+  it("never puts the site's organisation number in a private holder's personnummer", async () => {
+    let release: () => void = () => {};
+    const factsArrive = new Promise<void>((resolve) => { release = resolve; });
+    mockFetch(async (url) => {
+      if (url.includes("/api/domains/check")) return json({ results: [{ ...AVAILABLE_RESULT, purchasable: true, renewalSek: 159 }] });
+      if (url.includes("/api/projects/proj_1/preferences")) {
+        await factsArrive;
+        return json({ success: true, preferences: { business: { hours: { mode: "unspecified", week: null }, lastSetAt: null,
+          contact: { phone: null, email: null, orgNumber: "556677-8899", address: { street: "Testgatan 1", postalCode: "123 45", city: "Teststad" } } } } });
+      }
+      return json({}, 404);
+    });
+    render(<DomainManager open onClose={() => {}} chatId="chat_1" projectId="proj_1" />);
+    fireEvent.change(screen.getByPlaceholderText(/mittforetag\.se/i), { target: { value: "mittforetag.se" } });
+    fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Köp" }));
+    const form = screen.getByRole("button", { name: /Till betalning/ }).closest("form")!;
+    const read = (name: string) => form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.value;
+    // Chosen before the site's details arrive: the late prefill skips the number.
+    fireEvent.click(screen.getByRole("radio", { name: "Privatperson" }));
+    await act(async () => { release(); });
+    await waitFor(() => expect(read("street")).toBe("Testgatan 1"));
+    expect(read("orgno")).toBe("");
+    // Företag brings the organisation number back; Privatperson empties it again.
+    fireEvent.click(screen.getByRole("radio", { name: "Företag" }));
+    expect(read("orgno")).toBe("556677-8899");
+    fireEvent.click(screen.getByRole("radio", { name: "Privatperson" }));
+    expect(read("orgno")).toBe("");
+    // A number the customer typed is theirs and survives the switch.
+    fireEvent.change(form.querySelector<HTMLInputElement>('input[name="orgno"]')!, { target: { value: "800101-0000" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Företag" }));
+    expect(read("orgno")).toBe("800101-0000");
+  });
+
   it("guides to a registrar when a free domain cannot be bought here, and links a taken one the customer owns", async () => {
     mockFetch((url) => {
       if (url.includes("/api/domains/check")) {
