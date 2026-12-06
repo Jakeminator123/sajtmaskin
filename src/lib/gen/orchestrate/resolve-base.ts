@@ -11,7 +11,6 @@ import {
   detectLiteralCustomerExclusions,
   isGlobalVideoExclusion,
   readGlobalVideoExclusion,
-  filterRecipesForCustomerExclusions,
   resolveCustomerCapabilityId,
   resolveCustomerIntentSignals,
   resolveKeywordCapabilityCandidates,
@@ -73,12 +72,6 @@ import { deriveBuildSpec } from "../build-spec";
 import { isTargetedRepairPrompt } from "../build-spec/prompt-patterns";
 import { estimateCharsForTokens } from "../tokens";
 import { FEATURES } from "@/lib/config";
-import {
-  resolveShadcnUiRecipes,
-  type ShadcnUiRecipe,
-} from "../data/shadcn-ui-recipes";
-import { deriveCompositionRecipeNeeds } from "../data/shadcn-composition-recipes";
-import { MAX_UI_RECIPES_PER_GENERATION } from "../data/shadcn-ui-recipe-limits";
 import { resolveExplicitDesignVariant } from "../scaffold-variants/matcher";
 import { canonicalDesignRequest } from "../scaffold-variants/variant-hints";
 import {
@@ -863,7 +856,7 @@ export async function resolveOrchestrationBase(
           ? { ...input.priorDesignPlan, sectionDecisions: input.priorDesignPlan.sectionDecisions.filter((decision) => !isGlobalVideoExclusion(decision)) }
           : input.priorDesignPlan,
         decisions: [...customerIntent?.designDecisions ?? [], ...activeGlobalVideoExclusion ? [activeGlobalVideoExclusion] : []],
-        excludedCapabilities: [...recipeExclusions],
+        excludedCapabilities: [...recipeExclusions].sort(),
         initChoices: resolvedMode === "followUp" && input.confirmedHeroCorrection
           ? { heroChoice: input.confirmedHeroCorrection }
           : initBuildChoices,
@@ -909,35 +902,16 @@ export async function resolveOrchestrationBase(
     ...(designPlan && { designPlan }),
   });
   let buildSpec = deriveCurrentBuildSpec();
-  // Copy edits, polish and repair should leave existing sections alone. A follow-up
-  // can still ask explicitly for a new section or capability in the current layout.
   const repairIntentPrompt = input.rawPrompt ?? input.capabilitiesPrompt ?? prompt;
-  const searchForAddedUi = buildSpec.changeScope !== "copy" && (
-    input.followUpIntent === "capability-add" || buildSpec.changeScope === "page-addition" ||
-    /(?:^|[^\p{L}])(?:lägg till|lägg in|infoga|add|insert|introduce)(?!\p{L})/iu.test(intentSourcePrompt)
-  );
-  const composition = (openInitialComposition || clearRedesign) ? designPlan?.composition : null;
   const hasImages = !imagesRemovedFrom(designPlan?.sectionDecisions ?? [], null) && (
     Boolean(input.mediaCatalog?.length) ||
     input.requestAttachments?.some(isImageRequestAttachment) === true ||
-    designPlan?.assets.some(({ kind }) => kind === "image" || kind === "brief") === true
+    designPlan?.assets.some(({ kind, url }) => kind === "image" && Boolean(url)) === true
   );
-  const sectionNeeds = composition ? deriveCompositionRecipeNeeds({
-    composition, routes: routePlan.routes, capabilities, prompt: featurePrompt, hasImages,
-  }) : [];
-  const uiRecipesPromise = !includeRemoteUiRecipes || importedRepoMode ||
-    input.lifecycleStage === "integrations" || effectiveBuildIntent === "template" ||
-    isTargetedRepairPrompt(repairIntentPrompt) ||
-    (resolvedMode === "followUp" && !clearRedesign && !searchForAddedUi)
-    ? Promise.resolve([] as ShadcnUiRecipe[])
-    : resolveShadcnUiRecipes({
-        capabilities,
-        prompt: featurePrompt,
-        maxRecipes: MAX_UI_RECIPES_PER_GENERATION,
-        ...(sectionNeeds.length ? {
-          composition: { sectionNeeds, hasImages, excluded: recipeExclusions },
-        } : {}),
-      }).catch(() => []);
+  const canBrowseRecipes = includeRemoteUiRecipes && !importedRepoMode &&
+    input.lifecycleStage !== "integrations" && effectiveBuildIntent !== "template" &&
+    !isTargetedRepairPrompt(repairIntentPrompt) &&
+    (resolvedMode === "init" || (buildSpec.changeScope !== "copy" && buildSpec.changeScope !== "integration"));
   let contractsChangedAfterBuildSpec = false;
 
   // Deterministic dossier selection: brief.requestedCapabilities -> exact
@@ -1260,7 +1234,8 @@ export async function resolveOrchestrationBase(
     customerIntent,
     buildSpec,
     serializeMode: resolvedSerializeMode,
-    uiRecipes: filterRecipesForCustomerExclusions(await uiRecipesPromise, recipeExclusions),
+    uiRecipes: [],
+    ...(canBrowseRecipes && { uiRecipeDiscovery: { hasImages, excludedCapabilities: [...recipeExclusions] } }),
     dossierRequestedCapabilities,
     instructionDossierIds,
     mutedCapabilities,

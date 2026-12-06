@@ -1,198 +1,126 @@
-import { describe, expect, it, vi } from "vitest";
-import { deriveCompositionRecipeNeeds, shortlistCompositionRecipes, type CompositionRecipeItem, type RecipeSectionRequest } from "./shadcn-composition-recipes";
-import { getCompositionRecipeTools } from "./shadcn-composition-recipe-tools";
-import { renderUiRecipeGroups } from "../system-prompt/sections/brief-visual-media";
-import type { GenerationSource } from "../generation-input-package";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { DesignComposition } from "@/lib/builder/design-plan";
-import { debugLog } from "@/lib/utils/debug";
-import { inferCapabilities } from "../capability-inference";
-import {
-  _setRecipeCatalogSourcesForTests,
-  readCompositionRecipeSource,
-  resolveShadcnUiRecipes,
-} from "./shadcn-ui-recipes";
+import type { BuildSpec } from "../build-spec";
+import { getCompositionRecipeTools, type RecipeDiscoveryTrace } from "./shadcn-composition-recipe-tools";
+import { descriptionRespectsRecipeExclusions, type CompositionRecipeItem } from "./shadcn-composition-recipes";
+import { _setRecipeCatalogSourcesForTests, readCompositionRecipeSource, type ShadcnUiRecipe } from "./shadcn-ui-recipes";
+import { createUiRecipeDirectory } from "./ui-recipe-discovery";
 
-vi.mock("@/lib/utils/debug", { spy: true });
+const policy = { hasImages: false, excludedCapabilities: [] };
+const options = { toolCallId: "catalog-test", messages: [] };
+const readInput = { sectionIndex: null, formFree: false, imageFree: false };
 
-const legacyComposition: DesignComposition = {
-  direction: "type-led", sectionOrder: ["Opening", "Main content", "Primary action"],
-  opening: "An editorial introduction with room for a long workshop headline",
-  primaryAction: "Understand what the workshop offers",
-  visualRole: "Let the typography carry the opening",
-  mobile: "Single column on mobile",
-  rhythm: "Keep supporting information compact",
-  signature: null,
-};
-
-// Exact section orders from the already captured guided Stjälk run.
-const guidedSectionNeeds: RecipeSectionRequest["sectionNeeds"] = [
-  {
-    "section": "Reportagelista",
-    "visitorTask": "Filtrera på status och öppna rätt reportage.",
-    "query": "kompakt redaktionell postlista med statusfilter, statusetiketter och synlig öppningsknapp",
-    "route": "/",
-    "material": "type",
-    "media": "none",
-    "textSpace": "short",
-    "density": "compact",
-    "mobile": "single-column",
-    "interaction": "Alla, Korrektur och Bildval filtrerar direkt. Öppna reportage visar detaljer utan att nollställa filtret."
-  },
-  {
-    "section": "Reportagedetalj och bildval",
-    "visitorTask": "Se vilken bild som är vald, läsa båda bildtexterna och välja den andra bilden.",
-    "query": "detaljpanel med tvåbildsväljare, bildtext, positionsindikator och separat valknapp",
-    "route": "/",
-    "material": "photo",
-    "media": "landscape",
-    "textSpace": "short",
-    "density": "airy",
-    "mobile": "stack",
-    "interaction": "Förra och Nästa byter förhandsvisning och bildtext. Först Välj den här bilden ändrar den aktuella reportagebilden."
-  }
-];
-
-const request: RecipeSectionRequest = {
-  sectionNeeds: [{
-    section: "Project gallery",
-    query: "Portrait project gallery, long titles, one column on mobile",
-    visitorTask: "Compare projects",
-    media: "portrait",
-    textSpace: "long",
-    density: "airy",
-    mobile: "single-column",
-  }],
-  hasImages: true,
-  excluded: new Set(),
-};
-
-function gallery(name: string, material: CompositionRecipeItem["material"]): CompositionRecipeItem {
-  return {
-    name, title: "Project gallery", source: "official", itemType: "block",
-    groups: ["gallery"], material,
-  };
+function block(name: string, description = name): CompositionRecipeItem {
+  return { name, description, groups: ["contact"], source: "community", itemType: "block" };
 }
 
-describe("composition recipe shortlist", () => {
-  it("shortlists relevant local tools for the saved guided section needs and reads actual code", async () => {
-    // The local shadcn toolkit remains available when the registry index is offline.
-    _setRecipeCatalogSourcesForTests({ officialIndex: async () => null, registryIndex: async () => null });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
-    try {
-      const recipes = await resolveShadcnUiRecipes({
-        capabilities: inferCapabilities("Filtrera en lista och bläddra mellan två bilder"),
-        prompt: "Du väljer uttryck och teknik.",
-        composition: { sectionNeeds: guidedSectionNeeds, hasImages: false, excluded: new Set() },
-      });
-      expect(recipes.map(({ name, selection }) => [name, selection?.section])).toEqual([
-        ["toggle-group", "Reportagelista"],
-        ["carousel", "Reportagedetalj och bildval"],
-        ["table", "Reportagelista"],
-      ]);
-      const visible = renderUiRecipeGroups(recipes).flat().join("\n");
-      expect(visible).toContain("@/components/ui/toggle-group");
-      expect(visible).toContain("caller-supplied content");
-      expect(visible).not.toContain("saas-hero");
+afterEach(() => {
+  _setRecipeCatalogSourcesForTests(null);
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
-      const tools = getCompositionRecipeTools({
-        uiRecipes: recipes,
-        sources: recipes.map(({ name }): GenerationSource => ({
-          kind: "ui-recipe", id: name, origin: "shadcn-official",
-          reason: "Composition shortlist", authority: "mönster", reachedPrompt: true,
-        })),
-      });
-      const result = await tools.readUiRecipeSource.execute?.({
-        ids: ["toggle-group", "carousel"],
-      }, { toolCallId: "guided-regression", messages: [] });
-      expect(result).toMatchObject({
-        recipes: [
-          { id: "toggle-group", status: "complete", files: expect.arrayContaining([
-            expect.objectContaining({ path: "components/ui/toggle-group.tsx", content: expect.stringContaining("ToggleGroupPrimitive.Root"), type: "registry:ui" }),
-            expect.objectContaining({ path: "components/ui/toggle.tsx", content: expect.stringContaining("toggleVariants"), type: "registry:ui" }),
-          ]) },
-          { id: "carousel", status: "complete", dependencies: expect.arrayContaining(["embla-carousel-react"]), files: expect.arrayContaining([
-            expect.objectContaining({ path: "components/ui/carousel.tsx", content: expect.stringContaining("scrollNext"), type: "registry:ui" }),
-            expect.objectContaining({ path: "components/ui/button.tsx", content: expect.stringContaining("buttonVariants"), type: "registry:ui" }),
-          ]) },
-        ],
-      });
-      expect(mockFetch).not.toHaveBeenCalled();
-    } finally {
-      _setRecipeCatalogSourcesForTests(null);
-      mockFetch.mockRestore();
-    }
+describe("model-directed component discovery", () => {
+  it("makes every allowed ID reachable by group and page, including later items from the same registry", () => {
+    const many = Array.from({ length: 42 }, (_, i) => block(`@vendor/pattern${i + 1}`));
+    const directory = createUiRecipeDirectory([...many, block("@another/reference")], policy);
+    expect(directory.browse(null, 0).groups).toContainEqual({ group: "contact", count: 43 });
+    expect(directory.inspectedItem("@vendor/pattern18", "Ring Lasse", true)).toBeUndefined();
+    const first = directory.browse("contact", 0);
+    expect(first.items?.map(({ id }) => id)).toContain("@another/reference");
+    const second = directory.browse("contact", first.nextOffset!);
+    expect(second.items?.map(({ id }) => id)).toContain("@vendor/pattern18");
+    expect(directory.inspectedItem("@vendor/pattern18", "Ring Lasse", true)?.selection?.avoidImages).toBe(true);
+    const last = directory.browse("contact", second.nextOffset!);
+    expect(last.nextOffset).toBeNull();
+    const seen = [...first.items!, ...second.items!, ...last.items!].map(({ id }) => id);
+    expect(new Set(seen).size).toBe(43);
   });
 
-  it("finds range and disclosure tools for a different order and abstains on an unsupported need", async () => {
-    try {
-      const prompt = "Make a railway announcement listening guide.";
-      const capabilities = inferCapabilities(prompt);
-      const recipes = await resolveShadcnUiRecipes({
-        capabilities, prompt,
-        composition: {
-          hasImages: false, excluded: new Set(),
-          sectionNeeds: [
-            { section: "Listening controls", query: "Compact volume control", visitorTask: "Adjust the volume" },
-            { section: "Transcript segments", query: "Expandable transcript segments", visitorTask: "Reveal the text of one segment" },
-            { section: "Audio comparisons", query: "Side by side waveform alignment with time markers", visitorTask: "Compare waveform timings" },
-          ],
-        },
-      });
-      expect(recipes.map(({ name, selection }) => [name, selection?.section])).toEqual([
-        ["slider", "Listening controls"], ["accordion", "Transcript segments"],
-      ]);
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
-  it("shortlists a real image-free opening for a guided build with an older composition", async () => {
-    const prompt = "Build a website for a ceramics workshop";
-    const capabilities = inferCapabilities(prompt);
-    const sectionNeeds = deriveCompositionRecipeNeeds({
-      composition: legacyComposition, routes: [], capabilities, prompt, hasImages: false,
-    });
-    expect(sectionNeeds).toEqual([expect.objectContaining({
-      section: "Opening", query: expect.stringContaining("workshop headline"),
-      mobile: "single-column", media: "none",
-    })]);
-    const recipes = await resolveShadcnUiRecipes({
-      capabilities, prompt, composition: { sectionNeeds, hasImages: false, excluded: new Set() },
-    });
-    expect(recipes).toEqual(expect.arrayContaining([expect.objectContaining({
-      name: "@sajtmaskin/saas-hero", files: [], selection: expect.objectContaining({ section: "Opening" }),
-    })]));
-    expect(await readCompositionRecipeSource(recipes.find(({ name }) => name === "@sajtmaskin/saas-hero")!, new Set()))
-      .toMatchObject({ status: "complete", files: [{ content: expect.stringContaining("export") }] });
-  });
-
-  it("uses actual routes and capability intent when a composition gives no named sections", () => {
-    const input = {
-      composition: { ...legacyComposition, sectionOrder: ["Main content"] },
-      routes: [{ path: "/pricing", name: "Pricing", intent: "Compare support packages" }],
-      capabilities: { ...inferCapabilities("Website"), needsDataUI: true },
-      prompt: "Build a website with a customer directory",
-      hasImages: false,
-    };
-    expect(deriveCompositionRecipeNeeds(input)).toEqual([
-      expect.objectContaining({ section: "Pricing", route: "/pricing", visitorTask: "Compare support packages" }),
-      expect.objectContaining({ section: "data table" }),
+  it("offers different visitor actions for comparison without requiring a matching customer phrase", () => {
+    const directory = createUiRecipeDirectory([
+      block("a", "Visitors can send a question through a form."),
+      block("b", "Visitors can call or email with confirmed contact details."),
+      { ...block("c"), material: { media: "portrait" } },
+      { ...block("d"), groups: [], itemType: "example" },
+    ], policy);
+    const result = directory.browse("contact", 0);
+    expect(result.items?.map(({ id, description }) => [id, description])).toEqual([
+      ["a", "Visitors can send a question through a form."],
+      ["b", "Visitors can call or email with confirmed contact details."],
     ]);
+    expect(directory.browse("example", 0).items?.[0].id).toBe("d");
+    expect(directory.browse("Ring min kusin", 0).status).toBe("unknown-group");
+    expect(directory.inspectedItem("never-seen", "Hur når man oss?", true)).toBeUndefined();
   });
 
-  it("keeps a modal recipe when an older composition has no concrete needs", async () => {
-    const prompt = "Add a modal";
-    const capabilities = inferCapabilities("Static site");
-    const sectionNeeds = deriveCompositionRecipeNeeds({
-      composition: { ...legacyComposition, sectionOrder: ["Main content"] },
-      routes: [], capabilities, prompt, hasImages: false,
+  it("keeps positive and negated provider descriptions distinct for an explicit exclusion", () => {
+    const excluded = new Set(["contact-form"]);
+    expect(descriptionRespectsRecipeExclusions("Contact channels without a contact form", excluded)).toBe(true);
+    expect(descriptionRespectsRecipeExclusions("A contact form for enquiries", excluded)).toBe(false);
+  });
+
+  it("lazily browses the real local toolkit, reads two displayed IDs and records the evidence", async () => {
+    const officialIndex = vi.fn(async () => null);
+    _setRecipeCatalogSourcesForTests({ officialIndex, registryIndex: async () => null });
+    const discovery: RecipeDiscoveryTrace = { browsed: [], sources: [] };
+    const tools = getCompositionRecipeTools({ uiRecipeDiscovery: policy }, { discovery });
+    expect(officialIndex).not.toHaveBeenCalled();
+    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+    await tools.browseUiRecipes.execute?.({ group: "filter-control", offset: 0 }, options);
+    await tools.browseUiRecipes.execute?.({ group: "carousel", offset: 0 }, options);
+    const result = await tools.readUiRecipeSource.execute?.({ ...readInput, ids: ["toggle-group", "carousel"] }, options);
+    expect(result).toMatchObject({ recipes: [
+      { id: "toggle-group", status: "complete", files: expect.arrayContaining([expect.objectContaining({ path: "components/ui/toggle-group.tsx" })]) },
+      { id: "carousel", status: "complete", files: expect.arrayContaining([expect.objectContaining({ path: "components/ui/carousel.tsx" })]) },
+    ] });
+    expect(discovery.browsed[0].ids).toContain("toggle-group");
+    expect(discovery.sources).toEqual([
+      { id: "toggle-group", status: "complete", sectionIndex: null },
+      { id: "carousel", status: "complete", sectionIndex: null },
+    ]);
+    expect(await tools.readUiRecipeSource.execute?.({ ...readInput, ids: ["toggle-group"] }, options)).toEqual({ status: "limit-reached" });
+    expect(officialIndex).toHaveBeenCalledTimes(1);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { contactForm: "forbidden", media: null, markup: "<form />", expected: "unavailable" },
+    { contactForm: "required", media: "none", markup: "<form />", expected: "complete" },
+    { contactForm: null, media: "none", markup: "<img />", expected: "unavailable" },
+    { contactForm: "forbidden", media: "none", markup: '<a href="tel:123">Ring</a>', expected: "complete" },
+  ])("enforces the saved section contract on the complete reference ($contactForm, $media, $markup)", async ({ contactForm, media, markup, expected }) => {
+    _setRecipeCatalogSourcesForTests({
+      officialIndex: async () => [{ name: "pattern", type: "registry:block", categories: ["contact"] }],
+      registryIndex: async () => null,
     });
-    expect(sectionNeeds).toEqual([expect.objectContaining({ section: "dialog" })]);
-    const recipes = await resolveShadcnUiRecipes({
-      capabilities, prompt, composition: { sectionNeeds, hasImages: false, excluded: new Set() },
-    });
-    expect(recipes[0]).toMatchObject({ name: "dialog", selection: expect.objectContaining({ toolkit: true }) });
+    const buildSpec = { designPlan: { composition: { sectionNeeds: [{ section: "Nå Lasse", contactForm, media }] } } } as BuildSpec;
+    const tools = getCompositionRecipeTools({ buildSpec, uiRecipeDiscovery: { ...policy, hasImages: true } });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({
+      name: "pattern", files: [
+        { path: "section.tsx", content: `export default () => ${markup}` },
+        { path: "helper.ts", content: "export const title = 'Hej';" },
+      ],
+    }));
+    await tools.browseUiRecipes.execute?.({ group: "contact", offset: 0 }, options);
+    const result = await tools.readUiRecipeSource.execute?.({ ...readInput, ids: ["pattern", "unseen"], sectionIndex: 0 }, options);
+    expect(result).toMatchObject({ recipes: [{ id: "pattern", status: expected }, { id: "unseen", status: "unknown-candidate" }] });
+  });
+
+  it("preserves source reads for earlier packages and keeps pruned IDs unavailable", async () => {
+    const legacy: ShadcnUiRecipe = {
+      name: "@sajtmaskin/restaurant-menu-list", source: "community", itemType: "block", reason: "Saved candidate", files: [],
+      selection: { section: "Meny", hasImages: false, avoidImages: true },
+    };
+    const tools = getCompositionRecipeTools({ uiRecipes: [legacy], sources: [{
+      kind: "ui-recipe", id: legacy.name, origin: "sajtmaskin", reason: legacy.reason, authority: "mönster", reachedPrompt: true,
+    }] });
+    const result = await tools.readUiRecipeSource.execute?.({ ids: [legacy.name, "unseen"] }, options);
+    expect(result).toMatchObject({ recipes: [
+      { id: legacy.name, status: "complete", files: expect.arrayContaining([expect.objectContaining({ content: expect.stringContaining("export") })]) },
+      { id: "unseen", status: "unknown-candidate" },
+    ] });
+    expect(getCompositionRecipeTools({ uiRecipes: [legacy], sources: [] })).toEqual({});
   });
 
   it("reads official source from the approved fallback after the primary style misses", async () => {
@@ -217,86 +145,6 @@ describe("composition recipe shortlist", () => {
     } finally {
       mockFetch.mockRestore();
       vi.unstubAllEnvs();
-    }
-  });
-
-  it("uses media, long-title room, density and mobile fit before the hash", () => {
-    const wide = gallery("landscape-gallery", {
-      media: "landscape", textSpace: "short", density: "compact", mobile: "horizontal-scroll",
-    });
-    const portrait = gallery("portrait-gallery", {
-      media: "portrait", textSpace: "long", density: "airy", mobile: "single-column",
-    });
-    for (const prompt of ["A florist", "An architect", "An art studio"]) {
-      expect(shortlistCompositionRecipes([wide, portrait], request, prompt, 1)
-        .map(({ name }) => name)).toEqual(["portrait-gallery"]);
-    }
-  });
-
-  it("removes review embellishments and does not recommend an image gallery without assets", () => {
-    const comparison = gallery("portfolio-gallery", { media: "portrait" });
-    const reviews = {
-      ...comparison, name: "reviews-gallery", description: "Photo gallery with star ratings and review totals",
-    };
-    expect(shortlistCompositionRecipes([reviews, comparison], {
-      ...request, excluded: new Set(["testimonials-section"]),
-    }, "Gallery", 2).map(({ name }) => name)).toEqual(["portfolio-gallery"]);
-    expect(shortlistCompositionRecipes([comparison], { ...request, hasImages: false }, "Gallery", 2))
-      .toEqual([]);
-  });
-
-  it("gives the model compact evidence and lets it abstain", () => {
-    const candidates = shortlistCompositionRecipes([gallery("a-gallery", {
-      media: "portrait", textSpace: "long", density: "airy", mobile: "single-column",
-      previewUrl: "https://ui.shadcn.com/known-preview.png",
-    })], request, "Gallery", 2);
-    const prompt = renderUiRecipeGroups(candidates).flat().join("\n");
-    expect(prompt).toContain("readUiRecipeSource");
-    expect(prompt).toContain("Otherwise build the section directly");
-    expect(prompt).toContain("Media: portrait");
-    expect(prompt).toContain("mobile: single-column");
-    expect(prompt).toContain("preview: https://ui.shadcn.com/known-preview.png");
-    expect(prompt).not.toContain("```");
-  });
-
-  it("opens only candidate IDs that reached the prompt, once per build", async () => {
-    const candidates = shortlistCompositionRecipes([
-      {
-        name: "@sajtmaskin/restaurant-menu-list", source: "community", itemType: "block",
-        groups: ["menu"], material: { media: "none", mobile: "single-column" },
-      },
-      {
-        name: "@sajtmaskin/restaurant-menu-tabs", source: "community", itemType: "block",
-        groups: ["menu"], material: { media: "none" },
-      },
-    ], {
-      sectionNeeds: [{ section: "Restaurant menu", visitorTask: "Find dishes", query: "Read a menu of dishes", media: "none" }],
-      hasImages: false, excluded: new Set(),
-    }, "Restaurant menu", 2);
-    const source: GenerationSource = {
-      id: "@sajtmaskin/restaurant-menu-list", kind: "ui-recipe", origin: "sajtmaskin",
-      reason: "Composition shortlist", authority: "mönster", reachedPrompt: true,
-    };
-    const tools = getCompositionRecipeTools({ uiRecipes: candidates, sources: [source] }, { evalId: "menu-reference" });
-    const options = { toolCallId: "test", messages: [] };
-    const ids = ["@sajtmaskin/restaurant-menu-list", "@sajtmaskin/restaurant-menu-tabs"];
-    const fetch = vi.spyOn(globalThis, "fetch");
-    try {
-      const result = await tools.readUiRecipeSource?.execute?.({ ids }, options);
-      expect(result).toMatchObject({
-        recipes: [
-          { id: ids[0], status: "complete", files: [{ content: expect.stringContaining("export") }] },
-          { id: ids[1], status: "unknown-candidate" },
-        ],
-      });
-      expect(fetch).not.toHaveBeenCalled();
-      expect(debugLog).toHaveBeenCalledWith("engine", "Composition recipe source requested", {
-        evalId: "menu-reference", recipes: [{ id: ids[0], status: "complete" }], unknownCandidateCount: 1,
-      });
-      expect(await tools.readUiRecipeSource?.execute?.({ ids }, options)).toEqual({ status: "limit-reached" });
-      expect(getCompositionRecipeTools({ uiRecipes: candidates, sources: [] })).toEqual({});
-    } finally {
-      fetch.mockRestore();
     }
   });
 });

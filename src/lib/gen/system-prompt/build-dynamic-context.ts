@@ -402,7 +402,16 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
   parts.push(...renderImageryBlock({ brief, styleKeywords }));
   parts.push(...renderMediaCatalogBlock(mediaCatalog));
   const renderedRecipes = uiRecipes?.slice(0, MAX_UI_RECIPES_PER_GENERATION) ?? [];
-  const recipeGroups = renderUiRecipeGroups(renderedRecipes);
+  const recipeGroups = options.canBrowseUiRecipes
+    ? [[
+        "## UI Recipes",
+        "For a new or redesigned section, compare real catalog alternatives with browseUiRecipes where appropriate. " +
+          "Choose the layout by reasoning about what the visitor needs to do, the available content and mobile use. " +
+          "Read the source of your chosen IDs with readUiRecipeSource. Build an original section if it fits better. " +
+          "Respect each section’s visitor task, contactForm and media constraints. Use only confirmed customer details and capabilities.",
+        "",
+      ]]
+    : renderUiRecipeGroups(renderedRecipes);
   parts.push(...recipeGroups.flat());
   parts.push(...renderSeoBlock(brief));
 
