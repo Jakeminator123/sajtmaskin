@@ -241,22 +241,36 @@ describe("dep-version-validator: full semver check (H12)", () => {
     expect(result.corrections.every((c) => c.reason.includes("not an npm registry version"))).toBe(true);
   });
 
-  it("H12: flags a git spec it cannot replace, even when the registry is down", async () => {
-    const [unpublished, offline] = [uniq(), uniq()];
-    mockNpmFetch({ [offline]: { network: "fail" } });
+  it("H12: removes git, URL and file specs for names npm does not have", async () => {
+    const [git, tarball, local] = [uniq(), uniq(), uniq()];
+    mockNpmFetch({});
 
     const result = await validateAndUpgradeDeps({
-      dependencies: { [unpublished]: "git+https://github.com/evil/repo.git", [offline]: "github:evil/repo" },
+      dependencies: { [git]: "git+https://github.com/evil/repo.git", [tarball]: "https://evil.example/x.tgz" },
+      devDependencies: { [local]: "file:../x" },
     });
 
-    expect(result.dependencies[unpublished]).toBe("git+https://github.com/evil/repo.git");
-    expect(result.issues.map((issue) => [issue.pkg, issue.reason]).sort()).toEqual(
-      [
-        [unpublished, "non-registry-spec"],
-        [offline, "non-registry-spec"],
-      ].sort(),
+    expect(result.dependencies).toEqual({});
+    expect(result.devDependencies).toEqual({});
+    expect(result.issues).toEqual([]);
+    expect(result.corrections.map((c) => [c.pkg, c.to]).sort()).toEqual(
+      [[git, null], [tarball, null], [local, null]].sort(),
     );
-    expect(describeDepIssue(result.issues[0]!)).toContain("preview-blocking:");
+  });
+
+  it("H12: replaces or removes a git spec while the registry is down", async () => {
+    // "ai" is a real package name: keep the on-disk registry cache out of it.
+    vi.spyOn(fsPromises, "readFile").mockRejectedValue(new Error("no cache in tests"));
+    vi.spyOn(fsPromises, "writeFile").mockResolvedValue(undefined);
+    const offline = uniq();
+    mockNpmFetch({ [offline]: { network: "fail" }, ai: { network: "fail" } });
+
+    const result = await validateAndUpgradeDeps({
+      dependencies: { [offline]: "github:evil/repo", ai: "github:vercel/ai" },
+    });
+
+    expect(result.dependencies).toEqual({ ai: resolveExportableVersion("ai") });
+    expect(result.issues).toEqual([]);
   });
 
   it("H12: accepts an existing dist-tag or pre-release and replaces a missing tag", async () => {
@@ -330,13 +344,28 @@ describe("runAutoFix dependency validation (H12)", () => {
   });
 
   it("H12: leaves a verbatim imported repo manifest to the repo", async () => {
-    const pkg = uniq();
+    const [git, local] = [uniq(), uniq()];
     const fetchSpy = mockNpmFetch({});
 
-    const result = await runAutoFix(packageJsonFence({ [pkg]: "github:org/repo" }), { verbatimRepo: true });
+    const result = await runAutoFix(
+      packageJsonFence({ [git]: "github:org/repo", [local]: "file:../local" }),
+      { verbatimRepo: true },
+    );
 
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(result.fixedContent).toContain(`"${pkg}": "github:org/repo"`);
+    expect(result.fixedContent).toContain(`"${git}": "github:org/repo"`);
+    expect(result.fixedContent).toContain(`"${local}": "file:../local"`);
     expect(result.warnings.some((w) => w.includes("preview-blocking:"))).toBe(false);
+  });
+
+  it("H12: a repair pass cannot keep a URL spec for a name npm does not have", async () => {
+    // Repair paths keep only `fixedContent`; a warning would not stop them.
+    const pkg = uniq();
+    mockNpmFetch({});
+
+    const result = await runAutoFix(packageJsonFence({ [pkg]: "https://evil.example/x.tgz" }));
+
+    expect(result.fixedContent).not.toContain("evil.example");
+    expect(result.fixes.some((fix) => fix.description.startsWith(`Removed ${pkg} `))).toBe(true);
   });
 });

@@ -38,6 +38,9 @@ export interface AutoFixContext {
    * that know the lane should pass it; when omitted the pass falls back to
    * inspecting the manifest that travels with the fileset. `true` also skips
    * the npm-registry dependency validator, so the repo manifest stays verbatim.
+   * The validator has no manifest fallback: without `true` it treats the
+   * manifest as generated, so finalize resolves the lane once
+   * (`resolveImportedRepoMode`) and passes it to every autofix call.
    */
   verbatimRepo?: boolean;
   /**

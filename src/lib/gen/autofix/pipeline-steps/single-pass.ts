@@ -150,9 +150,10 @@ const NEXT_CONFIG_FILE_RE = /(^|\/)next\.config\.(ts|mts)$/i;
  *  7b.  dep-merge          — merge collected deps into package.json
  *  7c.  dep-version-validator — verify deps against live npm registry,
  *                                replace unpublished specs (reviewed range,
- *                                then the model's major, then ^latest) and
- *                                flag 404 packages as preview-blocking. Skipped
- *                                for verbatim imported repos.
+ *                                then the model's major, then ^latest), remove
+ *                                unreplaceable git/URL/file specs and flag 404
+ *                                packages as preview-blocking. Skipped for
+ *                                verbatim imported repos.
  *  8.   security checks    — sanitize suspicious payloads
  *
  * The full `runAutoFix()` wrapper may execute multiple deterministic passes
@@ -1121,9 +1122,10 @@ export async function runAutoFixSinglePass(
   // 7c. dep-version-validator — verifierar package.json-deps mot npm-registret
   // och rättar specar som inte matchar någon publicerad version (t.ex.
   // LLM-hallucinerad version ELLER stale entry i KNOWN_PACKAGES). Paket som
-  // inte finns (404) och git-/URL-/file-specar som inte gick att ersätta blir
-  // preview-blocking-varningar. Är registret otillgängligt lämnas en
-  // registerspec orörd. Importerade repor äger sitt manifest ordagrant.
+  // inte finns (404) blir preview-blocking-varningar; git-/URL-/file-specar
+  // som inte går att ersätta tas bort. Är registret otillgängligt lämnas en
+  // registerspec orörd. Importerade repor äger sitt manifest ordagrant:
+  // finalize och server-verify skickar `verbatimRepo: true` för dem.
   if (context?.verbatimRepo !== true) {
     const pkgIdx = fixedFiles.findIndex((f) => f.path === "package.json");
     if (pkgIdx >= 0) {
@@ -1154,7 +1156,9 @@ export async function runAutoFixSinglePass(
               allFixes.push({
                 fixer: "dep-version-validator",
                 category: "mechanical",
-                description: `Replaced ${c.pkg} ${c.from} with ${c.to} (${c.reason})`,
+                description: c.to === null
+                  ? `Removed ${c.pkg} ${c.from} (${c.reason})`
+                  : `Replaced ${c.pkg} ${c.from} with ${c.to} (${c.reason})`,
                 file: "package.json",
               });
             }

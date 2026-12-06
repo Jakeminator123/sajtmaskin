@@ -146,13 +146,19 @@ npm-registret (`npm-registry.ts`):
   (`KNOWN_PACKAGES` eller dossierns pin) om det är publicerat, annars med senaste
   publicerade version inom modellens major, och sist med `^latest`.
 - git-, URL-, file- och workspace-specar avvisas i genererade sajter. De ersätts
-  som ovan; går det inte blir de en `preview-blocking`-varning.
+  som ovan (är registret nere: med det granskade intervallet); går det inte tas
+  beroendet bort. En varning räcker inte för dem, eftersom reparationsvägarna
+  bara behåller den rättade koden.
 - Ett paket som registret svarar 404 på behålls och blir en
-  `preview-blocking`-varning, så att reparationen ser felet.
+  `preview-blocking`-varning. Bara finalize-förfasen (`runAutofixPrePhase`)
+  läser markören och stoppar förhandsvisningen, så att reparationen ser felet.
 - Timeout och nätfel cachas inte; registrets svar (metadata och 404) cachas i
   24 timmar.
-- Importerade repor (`verbatimRepo`) och baslinjens exakta pins kontrolleras
-  inte.
+- Importerade repor kontrolleras inte: validatorn hoppar över anrop med
+  `verbatimRepo: true`. Finalize avgör läget en gång före autofix
+  (`resolveImportedRepoMode`) och skickar flaggan till förfasen,
+  `validateAndFix`, partial-file-reparationen och verifieraren; server-verify
+  skickar den till reparationsloopen. Baslinjens exakta pins frågas inte heller.
 
 Byggverktygen `tailwindcss`, `@tailwindcss/postcss` och `typescript` låses till
 baslinjens version i `mergePackageJsonWithBaseline`, liksom `eslint-config-next`

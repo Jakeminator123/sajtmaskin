@@ -171,6 +171,11 @@ export async function runFinalizeFastPath(params: {
   removedDossiers?: DossierEntry[];
   /** Stable id for repair-ledger dedupe within this finalize run. */
   repairScopeId: string;
+  /**
+   * Imported-repo decision the runner already made for this finalize run.
+   * Omitted → preflight looks it up; validateAndFix then runs without it.
+   */
+  importedRepoModeHint?: boolean;
 }): Promise<FinalizeFastPathResult> {
   const {
     chatId,
@@ -201,6 +206,7 @@ export async function runFinalizeFastPath(params: {
     preservedDossiers,
     removedDossiers,
     repairScopeId,
+    importedRepoModeHint,
   } = params;
   let contentForVersion = params.contentForVersion;
   const stepTelemetry: FinalizeStepTelemetryMap = {};
@@ -249,6 +255,7 @@ export async function runFinalizeFastPath(params: {
     resolvedTier,
     stage: buildSpec?.stage,
     builtSdkModules,
+    ...(importedRepoModeHint ? { verbatimRepo: true } : {}),
     alreadyMechanicallyFixed,
     // Wave 3 consolidation: the warm-tsc pass now lives inside
     // `validateAndFix` and runs after esbuild reaches `passed`. F3 keeps
@@ -416,6 +423,7 @@ export async function runFinalizeFastPath(params: {
     ...(focusedIllustration && { focusedIllustration }),
     previousVersionId, previousSelectedDossierEnvKeys, onProgress,
     selectedDossiers, preservedDossiers, removedDossiers, repairLedger, repairScopeId,
+    ...(importedRepoModeHint !== undefined ? { importedRepoModeHint } : {}),
   };
   let preflightOutcome = await runPreflightPhase({ ...preflightParams, contentForVersion });
   let generationContentForVersion = preflightOutcome.contentForVersion;

@@ -15,12 +15,17 @@
  *   lägre major än modellen skrev; dossierkoden är byggd mot plattformens
  *   intervall.
  * - git-, URL-, file- och workspace-specar är aldrig giltiga i genererade
- *   sajter. De ersätts som ovan eller rapporteras.
+ *   sajter. De ersätts som ovan (är registret nere: med det granskade
+ *   intervallet); annars tas beroendet bort. En varning räcker inte, eftersom
+ *   bara finalize-förfasen läser `preview-blocking`-markören och
+ *   reparationsvägarna bara behåller den rättade koden.
  * - Ett paket som registret svarar 404 på behålls och rapporteras som issue,
  *   så att reparationen ser felet i stället för ett senare "Module not found".
  * - Är registret otillgängligt (timeout / nätfel) lämnas en registerspec orörd.
  * - Hanterar både `dependencies` och `devDependencies` separat.
  * - Baslinjens exakta pins (`project-scaffold.ts`) frågas aldrig mot registret.
+ * - Importerade repor körs aldrig hit: autofix hoppar över validatorn när
+ *   anroparen skickar `verbatimRepo: true`.
  */
 
 import { maxSatisfying, minVersion, validRange } from "semver";
@@ -38,7 +43,8 @@ type DepField = "dependencies" | "devDependencies";
 export interface DepCorrection {
   pkg: string;
   from: string;
-  to: string;
+  /** Replacement spec, or `null` when the dependency was removed. */
+  to: string | null;
   reason: string;
   field: DepField;
 }
@@ -48,12 +54,8 @@ export interface DepIssue {
   pkg: string;
   spec: string;
   field: DepField;
-  /**
-   * - `not-found`: the npm registry answered 404 for the package.
-   * - `non-registry-spec`: a git/URL/file/workspace spec that could not be
-   *   replaced with a published registry range.
-   */
-  reason: "not-found" | "non-registry-spec";
+  /** The npm registry answered 404 for a registry range of the package. */
+  reason: "not-found";
 }
 
 export interface DepValidationResult {
@@ -73,6 +75,7 @@ const NPM_ALIAS_RE = /^npm:((?:@[^/@\s]+\/)?[^@\s]+)(?:@(.*))?$/;
 type DependencyOutcome =
   | { kind: "keep" }
   | { kind: "replace"; to: string; reason: string }
+  | { kind: "remove"; reason: string }
   | { kind: "issue"; reason: DepIssue["reason"] };
 
 function requestedMajor(spec: string): number | null {
@@ -102,28 +105,40 @@ async function checkDependency(pkg: string, spec: string): Promise<DependencyOut
   const alias = spec.trim().match(NPM_ALIAS_RE);
   const target = alias ? alias[1]! : pkg;
   const wanted = alias ? (alias[2] ?? "") : spec;
+  // The reviewed range belongs to the dependency name; an alias installs another package.
+  const reviewedRange = alias ? undefined : resolveExportableVersion(pkg);
   const registrySpec = isRegistryVersionSpec(wanted);
-  const unresolved: DependencyOutcome = registrySpec
-    ? { kind: "keep" }
-    : { kind: "issue", reason: "non-registry-spec" };
+  const nonRegistry = `${spec} is not an npm registry version`;
+  // A git/URL/file spec never stays: npm would run its lifecycle scripts, and a
+  // warning only blocks in the finalize pre-phase, not on the repair paths.
+  const removeNonRegistry = (why: string): DependencyOutcome => ({
+    kind: "remove",
+    reason: `${nonRegistry}; ${why}`,
+  });
 
   const lookup = await lookupRegistryPackage(target);
-  if (lookup.status === "unavailable") return unresolved;
+  if (lookup.status === "unavailable") {
+    if (registrySpec) return { kind: "keep" };
+    return reviewedRange
+      ? {
+          kind: "replace",
+          to: reviewedRange,
+          reason: `${nonRegistry}; registry unavailable, using the platform-reviewed range`,
+        }
+      : removeNonRegistry("registry unavailable and no reviewed range");
+  }
   if (lookup.status === "not-found") {
-    return { kind: "issue", reason: registrySpec ? "not-found" : "non-registry-spec" };
+    return registrySpec
+      ? { kind: "issue", reason: "not-found" }
+      : removeNonRegistry("the package does not exist on the npm registry");
   }
   if (isVersionSpecValid(wanted, lookup.meta)) return { kind: "keep" };
 
-  // The reviewed range belongs to the dependency name; an alias installs another package.
-  const picked = pickPublishedRange(
-    wanted,
-    lookup.meta,
-    alias ? undefined : resolveExportableVersion(pkg),
-  );
-  if (!picked) return unresolved;
-  const problem = registrySpec
-    ? `no published version matches ${spec}`
-    : `${spec} is not an npm registry version`;
+  const picked = pickPublishedRange(wanted, lookup.meta, reviewedRange);
+  if (!picked) {
+    return registrySpec ? { kind: "keep" } : removeNonRegistry("no published version replaces it");
+  }
+  const problem = registrySpec ? `no published version matches ${spec}` : nonRegistry;
   return {
     kind: "replace",
     to: alias ? `npm:${target}@${picked.range}` : picked.range,
@@ -149,6 +164,9 @@ async function validateMap(
         if (outcome.kind === "replace") {
           next[pkg] = outcome.to;
           corrections.push({ pkg, from: spec, to: outcome.to, reason: outcome.reason, field });
+        } else if (outcome.kind === "remove") {
+          delete next[pkg];
+          corrections.push({ pkg, from: spec, to: null, reason: outcome.reason, field });
         } else if (outcome.kind === "issue") {
           issues.push({ pkg, spec, field, reason: outcome.reason });
         }
@@ -186,15 +204,14 @@ export async function validateAndUpgradeDeps(input: {
 }
 
 /**
- * Warning text for a kept dependency `npm install` cannot resolve. The
- * `preview-blocking:` marker routes it to the verifier-blocking findings, so
- * the preview VM is not started for a manifest that cannot install and the
- * repair diagnosis names the package.
+ * Warning text for a kept dependency `npm install` cannot resolve. Only the
+ * finalize autofix pre-phase (`runAutofixPrePhase`) reads the
+ * `preview-blocking:` marker: it routes the warning to the verifier-blocking
+ * findings, so the preview VM is not started and the repair diagnosis names
+ * the package. Repair paths that call `runAutoFix` keep only `fixedContent`
+ * and never block on it.
  */
 export function describeDepIssue(issue: DepIssue): string {
   const declared = `${issue.field} "${issue.pkg}": "${issue.spec}"`;
-  if (issue.reason === "not-found") {
-    return `[package.json] preview-blocking: ${declared} does not exist on the npm registry (404), so npm install fails with E404. Use the real package name or remove the dependency and its imports.`;
-  }
-  return `[package.json] preview-blocking: ${declared} is not an npm registry version. Generated sites only install published npm versions; git, URL and file dependencies are rejected.`;
+  return `[package.json] preview-blocking: ${declared} does not exist on the npm registry (404), so npm install fails with E404. Use the real package name or remove the dependency and its imports.`;
 }
