@@ -21,6 +21,7 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
   const keys: string[] = [];
   let pool: Pool;
   let service: typeof import("../../src/lib/db/services/build-request");
+  let generation: typeof import("../../src/lib/providers/own-engine/generation-stream");
   function order(key = randomUUID(), path = "/api/engine/chats/stream", body: unknown = { message: "Bygg samma sajt" }, owner = userId, project = projectId) {
     const result = service.identifyBuildRequest(new Request(`https://test.local${path}`, { headers: { "x-build-request-id": key } }), owner, project, body)!;
     keys.push(result.id);
@@ -33,7 +34,9 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
     await pool.query("insert into app_projects (id, user_id, name) values ($1, $2, 'receipt test'), ($3, $2, 'other')", [projectId, userId, otherProjectId]);
     await pool.query("insert into engine_chats (id, project_id) values ($1, $2)", [chatId, projectId]);
     await pool.query("insert into engine_versions (id, chat_id, version_number, files_json) values ($1, $2, 1, '[]')", [randomUUID(), chatId]);
-  });
+    // Load the engine during setup so a cold transform does not consume the stream assertions' deadline.
+    generation = await import("../../src/lib/providers/own-engine/generation-stream");
+  }, 60_000);
   afterAll(async () => {
     if (!pool) return;
     await pool.query("delete from prompt_handoffs where id = any($1::text[])", [keys]);
@@ -96,12 +99,11 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
   });
   it("persists the engine's no-artifact failure when the client never reads its error→done frames", async () => {
     const { runWithGenerationWork } = await import("../../src/lib/gen/stream/generation-work");
-    const { createOwnEngineGenerationStream } = await import("../../src/lib/providers/own-engine/generation-stream");
     const { formatSSEEvent } = await import("../../src/lib/streaming");
     const request = order(randomUUID(), `/api/engine/chats/${chatId}/stream`);
     await service.acceptBuildRequest(request, chatId);
     await runWithGenerationWork(async completion => {
-      const stream = createOwnEngineGenerationStream({
+      const stream = generation.createOwnEngineGenerationStream({
         requestDeadlineEpochMs: Date.now() + 60_000, chatId,
         pipelineStream: new ReadableStream({ start(controller) {
           controller.enqueue(new TextEncoder().encode(formatSSEEvent("error", { message: "Local provider refusal", code: "invalid_api_key", providerFault: true })));
@@ -141,7 +143,6 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
 
   it("follows a running full order to a persisted F3 question without reading SSE or starting a second generator", async () => {
     const { runWithGenerationWork } = await import("../../src/lib/gen/stream/generation-work");
-    const { createOwnEngineGenerationStream } = await import("../../src/lib/providers/own-engine/generation-stream");
     const { formatSSEEvent } = await import("../../src/lib/streaming");
     const { followReplayedBuildRequest } = await import("../../src/lib/hooks/chat/build-request");
     const key = randomUUID();
@@ -153,7 +154,7 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
     let stream!: ReadableStream<Uint8Array>;
     await runWithGenerationWork(async completion => {
       generatorStarts++;
-      stream = createOwnEngineGenerationStream({
+      stream = generation.createOwnEngineGenerationStream({
         requestDeadlineEpochMs: Date.now() + 60_000, chatId,
         pipelineStream: new ReadableStream({ start(controller) {
           finishOriginal = () => {
