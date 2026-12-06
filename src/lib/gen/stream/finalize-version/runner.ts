@@ -60,6 +60,7 @@ import { withOpeningImageSelection } from "@/lib/gen/build-spec/design-plan";
 import { materializedOpeningImage } from "@/lib/gen/post-process/stock-photo-sources";
 import { CustomerFormReplacementScopeError, PartialFileOutputError } from "./errors";
 import { runFinalizeFastPath } from "./fast-path";
+import { resolveImportedRepoMode } from "./preflight-phase";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
 import { selectDossiersForRequest } from "@/lib/gen/dossiers/select";
 import {
@@ -474,6 +475,11 @@ export async function finalizeAndSaveVersion(
     contentForVersion = serializeCodeProject([{ ...page, content: preparedRegistrySection.content }, ...registryBlock.files]);
   }
 
+  // One imported-repo decision for the whole run, made before the first
+  // autofix: the model may re-emit an imported repo's package.json, which must
+  // stay verbatim here, in validateAndFix and in preflight.
+  const importedRepoMode = await resolveImportedRepoMode({ chatId, previousFiles });
+
   // 2. Autofix — operates on URL-expanded content.
   // idempotent: validateAndFix downstream is told to skip its initial mechanical
   // pass (alreadyMechanicallyFixed: true) since nothing between here and there
@@ -494,6 +500,7 @@ export async function finalizeAndSaveVersion(
         variantId: orchestrationVariantId,
         lookFontPair: generationInput?.lookFontPair,
         builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),
+        verbatimRepo: importedRepoMode,
         onProgress,
         stepTelemetry: finalizeStepTelemetry,
       }),
@@ -580,6 +587,7 @@ export async function finalizeAndSaveVersion(
     preservedDossiers: existingCorePlan.preservedDossiers,
     removedDossiers,
     repairScopeId,
+    importedRepoModeHint: importedRepoMode,
   });
   contentForVersion = fastPathContent;
   // Post-merge lane (`repairGeneratedFiles` in finalize-preflight) previously
