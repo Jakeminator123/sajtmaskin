@@ -40,10 +40,10 @@ vi.mock("@/lib/db/services/users", () => ({
   updateUserLastLogin: vi.fn(async () => undefined),
 }));
 
-vi.mock("@/lib/rate-limit", () => ({
-  withRateLimit: (_request: unknown, _endpoint: string, handler: () => Promise<Response>) =>
-    handler(),
-}));
+const withRateLimit = vi.hoisted(() =>
+  vi.fn((_request: unknown, _endpoint: string, handler: () => Promise<Response>) => handler()),
+);
+vi.mock("@/lib/rate-limit", () => ({ withRateLimit }));
 
 vi.mock("@/lib/db/services/kostnadsfri", () => ({
   getKostnadsfriPageBySlug,
@@ -728,6 +728,41 @@ describe("kostnadsfri verify route: snabbförslag efter rätt kod", () => {
     expect(res.status).toBe(200);
     expect(body.success).toBe(true);
     expect(body.quickPath).toBeUndefined();
+  });
+});
+
+// Ägarbeslutet 2026-12-06 (PR #1946) gäller med begränsningen av kodförsök kvar:
+// koden ger nu också förslagets nycklar, så gränsen får inte falla bort.
+describe("kostnadsfri verify route: begränsning av kodförsök", () => {
+  it("prövar varje kod genom IP-gränsen, 10 försök per 15 minuter", async () => {
+    const { RATE_LIMITS } = await vi.importActual<typeof import("@/lib/rate-limit")>("@/lib/rate-limit");
+    expect(RATE_LIMITS["kostnadsfri:verify"]).toEqual({ maxRequests: 10, windowMs: 15 * 60 * 1000 });
+    getKostnadsfriPageBySlug.mockResolvedValue(pageRow());
+
+    const res = await POST(verifyRequest("zax-2-0-ab", "fel"), { params: Promise.resolve({ slug: "zax-2-0-ab" }) });
+
+    expect(res.status).toBe(401);
+    expect(withRateLimit).toHaveBeenCalledTimes(1);
+    expect(withRateLimit.mock.calls[0]?.[1]).toBe("kostnadsfri:verify");
+  });
+
+  it("svarar 429 utan att pröva koden, logga in eller skapa förslaget när gränsen är nådd", async () => {
+    process.env.QUICK_KOSTNADSFRI = "1";
+    process.env.KOSTNADSFRI_PASSWORD_SEED = "test-seed";
+    verifyPassword.mockReturnValue(true);
+    getKostnadsfriPageBySlug.mockResolvedValue(pageRow({ industry: "Taxi" }));
+    withRateLimit.mockImplementationOnce(async () =>
+      new Response(JSON.stringify({ error: "Too many requests" }), { status: 429 }),
+    );
+
+    const res = await POST(verifyRequest("zax-2-0-ab", "secret"), { params: Promise.resolve({ slug: "zax-2-0-ab" }) });
+
+    expect(res.status).toBe(429);
+    expect(getKostnadsfriPageBySlug).not.toHaveBeenCalled();
+    expect(verifyPassword).not.toHaveBeenCalled();
+    expect(findOrCreateKostnadsfriCampaignUser).not.toHaveBeenCalled();
+    expect(ensureQuickDemo).not.toHaveBeenCalled();
+    expect(res.headers.get("set-cookie")).toBeNull();
   });
 });
 
