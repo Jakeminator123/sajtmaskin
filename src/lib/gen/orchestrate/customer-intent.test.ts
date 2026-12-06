@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import { readCustomerIntentForPrompt, type CustomerIntent } from "@/lib/builder/customer-intent";
 import { buildPersistedOrchestrationSnapshot, buildFollowUpContract } from "../orchestration-snapshot";
-import { detectLiteralCustomerExclusions, filterRecipesForCustomerExclusions } from "./customer-intent";
+import { resolveDossierCapabilitiesFromInferredCapabilities } from "../capability-dossier-bridge";
+import { detectLiteralCustomerExclusions, filterRecipesForCustomerExclusions, resolveCustomerIntentSignals } from "./customer-intent";
 import { resolveOrchestrationBase } from "./resolve-base";
 
 vi.mock("@/lib/config", async (importOriginal) => {
@@ -395,5 +396,34 @@ describe("keyword hits beside a grounded interpretation", () => {
     const result = await resolve({ prompt, originalCustomerPrompt: prompt, customerIntent: emptyIntent(),
       generationMode: "followUp", previousFilesCount: 3 });
     expect(result.dossierRequestedCapabilities).toEqual([]);
+  });
+
+  it("keeps a keyword-only contact form in an F3 round without file evidence", async () => {
+    // H05: the F3 scope reads contact-form from the bridge, not keywordAddedIds.
+    const prompt = "Lägg till ett kontaktformulär.";
+    const result = await resolve({ prompt, originalCustomerPrompt: prompt, customerIntent: emptyIntent(),
+      generationMode: "followUp", lifecycleStage: "integrations", previousFilesCount: 3 });
+    expect(result.dossierRequestedCapabilities).toContain("contact-form");
+  });
+});
+
+describe("the interpretation owns contact-form (H05)", () => {
+  const formIntent = (capability: string | null, description: string): CustomerIntent => ({
+    subject: null, excluded: [], preserve: [], references: [],
+    requested: [{ capability, description, evidence: description }],
+  });
+  const bridge = (intent: CustomerIntent) =>
+    resolveDossierCapabilitiesFromInferredCapabilities(resolveCustomerIntentSignals(intent).capabilities);
+
+  it.each([
+    "Ett formulär där kunder kan ställa frågor",
+    "A form for visitor questions",
+    "Formulär för att begära offert",
+  ])("bridges a requested contact-form described as %s", (description) => {
+    expect(bridge(formIntent("contact-form", description))).toEqual(["contact-form"]);
+  });
+
+  it("keeps a generic form without a requested contact-form out of the bridge", () => {
+    expect(bridge(formIntent(null, "Ett formulär där kunder kan ställa frågor"))).toEqual([]);
   });
 });
