@@ -61,7 +61,7 @@ import { cn } from "@/lib/utils";
 import { resolveAgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { readActiveBuilderTarget } from "@/lib/openclaw/builder-target";
 import { SourcePagePanel, type SourcePagePanelHandle } from "@/components/openclaw/SourcePagePanel";
-import { carriedSourceImageAttachments, carriedSourceImageOf, carriedSourceImagesForAgentOrder, chosenCarriedSourceImageUrls, formatSelectedSourcePage, orderDropsChosenPictures, sourceImageTextFilter, sourcePageHost, unselectedSourcePageUrl, type CarriedSourceImage, type SelectedSourcePage } from "@/lib/openclaw/source-page";
+import { carriedSourceImageAttachments, carriedSourceImageOf, carriedSourceImagesForAgentOrder, chosenCarriedSourceImageUrls, formatSelectedSourcePage, orderKeepsChosenPicture, sourceImageTextFilter, sourcePageHost, unselectedSourcePageUrl, type CarriedSourceImage, type SelectedSourcePage } from "@/lib/openclaw/source-page";
 import { readTaskAttachmentIds } from "@/lib/openclaw/read-task-input";
 import { appendProjectMediaLibraryScope } from "@/lib/media/project-media-library";
 import { useOpenClawPowers } from "@/components/openclaw/useOpenClawPowers";
@@ -912,7 +912,7 @@ export function ChatInterface({
     const picks = carrySourceImages ? carriedSourceImagesForAgentOrder(order, known, imageUrls) : [];
     const filter = sourceImageTextFilter(known, picks, fill?.sourceImageUrls);
     const { filterText } = filter;
-    const includeDirect = direct ? picks.includes(direct) : carrySourceImages && !fill && !orderDropsChosenPictures(order);
+    const includeDirect = direct ? picks.includes(direct) : carrySourceImages && !fill && orderKeepsChosenPicture(order, source?.image);
     const sourceForPrompt = source?.image && !includeDirect ? { ...source, image: undefined } : source;
     const includedFiles = files.filter((file) => !sourceSelection?.imageId || file.id !== sourceSelection.imageId || includeDirect);
     const figmaLink = normalizedFigmaUrl;

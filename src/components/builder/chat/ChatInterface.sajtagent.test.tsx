@@ -247,6 +247,30 @@ it("builds an order for no pictures without the saved picture and keeps the pict
   expect(screen.getByText("Sparad bild från dg97.se följer med nästa bygge")).toBeTruthy();
 });
 
+it("sends only the ticked logo when the order asks for the logo but no photos (H10)", async () => {
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  sajtagent.value = makeAgent();
+  const logo = {
+    url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg",
+    pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg", kind: "logo" as const, chosenForBuild: true,
+  };
+  const photo = {
+    url: "https://store.public.blob.vercel-storage.com/hero.jpg", filename: "hero.jpg", mimeType: "image/jpeg",
+    pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/hero.jpg", chosenForBuild: true,
+  };
+  act(() => useOpenClawStore.setState({ scopeKey: "builder::chat_1", carriedSourceImages: [logo, photo] }));
+  render(<ComposerUnderTest chatId="chat_1" mediaEnabled onSendMessage={build} />);
+
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  await typeAndSend("Lägg in loggan i sidhuvudet men inga foton.");
+  await waitFor(() => expect(build).toHaveBeenCalledWith(
+    "Lägg in loggan i sidhuvudet men inga foton.",
+    expect.objectContaining({ attachments: [expect.objectContaining({ url: logo.url })] }),
+  ));
+  expect(JSON.stringify(build.mock.calls)).not.toContain(photo.url);
+  await waitFor(() => expect(useOpenClawStore.getState().carriedSourceImages).toEqual([photo]));
+});
+
 it.each([
   "Ta bort bilden i footern.",
   "Byt telefonnumret till 08-123 45 67.",
