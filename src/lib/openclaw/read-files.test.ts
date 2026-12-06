@@ -12,6 +12,7 @@ import {
   CODE_SEARCH_MAX_HITS,
   normalizeReadPath,
   READ_FILES_MAX_PATHS,
+  READ_FILES_MAX_TOTAL_CHARS,
   readFileRequestsFor,
   searchCodeInFiles,
   selectRequestedFiles,
@@ -137,6 +138,28 @@ function readTurnFor(files: { name: string; content: string }[], action: OpenCla
   return buildReadFilesTurn(selectRequestedFiles(files, readFileRequestsFor(action)));
 }
 
+/**
+ * Gör som agenten: följ filhuvudets `startLine N` för en fil tills inget
+ * pekar vidare, och returnera det som visades i varje runda.
+ */
+function followReadMarkers(files: { name: string; content: string }[], name: string, firstTurn: string): string[] {
+  const seen: string[] = [];
+  let turn: string | null = firstTurn;
+  for (let round = 0; turn !== null; round += 1) {
+    expect(round, "markörerna ska ta slut").toBeLessThan(5);
+    const at = turn.indexOf(`--- ${name}`);
+    expect(at, `huvudet för ${name}`).toBeGreaterThanOrEqual(0);
+    const headerEnd = turn.indexOf(" ---\n", at) + " ---\n".length;
+    const body = turn.slice(headerEnd).split("\n\n")[0];
+    if (body) seen.push(body);
+    const next = /startLine (\d+)/.exec(turn.slice(at, headerEnd));
+    turn = next
+      ? readTurnFor(files, actionFrom({ type: "read_files", paths: [{ path: name, startLine: Number(next[1]) }] }))
+      : null;
+  }
+  return seen;
+}
+
 describe("H11: read_files med radintervall och fortsättning", () => {
   it("läser en fil på 11 000 tecken i sin helhet över flera rundor via startLine", () => {
     expect(BIG_PAGE.content).toHaveLength(11_000);
@@ -211,6 +234,62 @@ describe("H11: read_files med radintervall och fortsättning", () => {
     expect(capped.files).toHaveLength(READ_FILES_MAX_PATHS);
     expect(capped.skipped).toEqual([`components/s${READ_FILES_MAX_PATHS}.tsx`]);
     expect(buildReadFilesTurn(capped)).toContain(`components/s${READ_FILES_MAX_PATHS}.tsx`);
+  });
+
+  it("klipper inte mitt i en rad som bara inte ryms i rundans återstående budget; markören ger hela raden i nästa runda", () => {
+    // Granskarens repro: page.tsx och a.tsx tar nästan hela rundan, och
+    // contact.tsx börjar med en className-rad på cirka 300 tecken.
+    const pageLines = Array.from({ length: 100 }, (_, index) => `p${String(index).padStart(3, "0")} ${"p".repeat(54)}`);
+    const contactLines = [
+      `<section className="${"flex items-center ".repeat(16)}">`,
+      "  <h2>Kontakt</h2>",
+      "</section>",
+    ];
+    const files = [
+      { name: "app/page.tsx", content: pageLines.join("\n") },
+      { name: "components/a.tsx", content: Array.from({ length: 20 }, () => "a".repeat(54)).join("\n") },
+      { name: "components/contact.tsx", content: contactLines.join("\n") },
+      { name: "components/footer.tsx", content: "<footer />" },
+    ];
+    expect(files[0].content.length + files[1].content.length).toBe(7_098);
+    expect(contactLines[0].length).toBeGreaterThan(READ_FILES_MAX_TOTAL_CHARS - 7_098);
+
+    const selection = selectRequestedFiles(files, files.map((file) => file.name));
+    expect(selection.files.map((file) => file.name)).toEqual(["app/page.tsx", "components/a.tsx", "components/contact.tsx"]);
+    expect(selection.files[2]).toMatchObject({ content: "", startLine: 1, endLine: 0, lineCut: false });
+    // Rundan slutar vid filen som inte fick plats; resten redovisas som ej läst.
+    expect(selection.skipped).toEqual(["components/footer.tsx"]);
+    const turn = buildReadFilesTurn(selection);
+    expect(turn).toContain("--- components/contact.tsx (inget fick plats — läs från startLine 1 i nästa runda) ---");
+    expect(turn).not.toContain("mitt i rad");
+
+    const seen = followReadMarkers(files, "components/contact.tsx", turn);
+    expect(seen.join("\n")).toBe(contactLines.join("\n"));
+  });
+
+  it("klipper inte heller mitt i en rad när turens filhuvuden och listor tar platsen", () => {
+    // Fyra filer med sökvägar vid namntaket plus åtta ej lästa: de fasta
+    // kostnaderna lämnar mindre än en hel rad på 5 900 tecken till första filen.
+    const files = Array.from({ length: 12 }, (_, index) => ({
+      name: `${"d".repeat(190)}/f${String(index).padStart(2, "0")}.tsx`,
+      content: index === 0 ? `${"a".repeat(5_900)}\nslut` : "x",
+    }));
+    const turn = readTurnFor(files, actionFrom({ type: "read_files", paths: files.map((file) => file.name) }));
+    expect(turn.length).toBeLessThanOrEqual(OPENCLAW_CHAT_MAX_CONTENT_CHARS);
+    expect(turn).toContain(`--- ${files[0].name} (inget fick plats — läs från startLine 1 i nästa runda) ---`);
+    expect(turn).not.toContain("mitt i rad");
+
+    const seen = followReadMarkers(files, files[0].name, turn);
+    expect(seen.join("\n")).toBe(files[0].content);
+  });
+
+  it("säger att resten av en rad längre än taket per fil inte visas, och var nästa rad börjar", () => {
+    const logo = { name: "components/logo.tsx", content: `const d = "${"M0 0L1 1".repeat(1_000)}";\nexport default d;` };
+    const turn = readTurnFor([logo], actionFrom({ type: "read_files", paths: [logo.name] }));
+    expect(turn).toContain(
+      "--- components/logo.tsx (rad 1–1 av 2, klippt vid teckenbudgeten mitt i rad 1 " +
+        "(raden är längre än taket per fil; resten av rad 1 visas inte) — läs vidare med startLine 2) ---",
+    );
   });
 
   it("ryms under transporttaket med radintervall och tolv långa sökvägar varav flera ej lästa", () => {

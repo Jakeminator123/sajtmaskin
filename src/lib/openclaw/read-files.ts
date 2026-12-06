@@ -105,14 +105,18 @@ function splitFileLines(content: string): string[] {
 
 /**
  * Ta hela rader från `start` (index) fram till `end` (exklusivt) inom
- * `budget` tecken. Är redan första raden längre än budgeten visas början av
- * den (`lineCut`), så en minifierad rad inte låser läsningen.
+ * `budget` tecken. Ryms inte ens första raden tas inget (`next === start`),
+ * så nästa runda börjar på samma rad och får se den hel. Bara när
+ * `mayCutFirstLine` gäller (raden ensam är längre än taket per fil och kan
+ * aldrig visas hel) visas början av den (`lineCut`), så en minifierad rad
+ * inte låser läsningen.
  */
 function takeLines(
   lines: readonly string[],
   start: number,
   end: number,
   budget: number,
+  mayCutFirstLine: boolean,
 ): { text: string; next: number; lineCut: boolean } {
   let text = "";
   let index = start;
@@ -122,7 +126,7 @@ function takeLines(
     text += piece;
     index += 1;
   }
-  if (index === start && start < end && budget > 0) {
+  if (index === start && start < end && budget > 0 && mayCutFirstLine) {
     return { text: lines[start].slice(0, budget), next: start + 1, lineCut: true };
   }
   return { text, next: index, lineCut: false };
@@ -136,8 +140,10 @@ function positiveLine(value: number | undefined): number | undefined {
  * Plocka ut de begärda filerna ur versionens fillista. Okända sökvägar
  * rapporteras som saknade (modellen ska inte få tro att de lästes). Budgeten
  * klipper på hela rader per fil och totalt; en klippt fil bär sitt radintervall
- * så turen kan säga var nästa runda börjar. Sökvägar som inte ryms (taket på
- * antal eller slut på budget) hamnar i `skipped`.
+ * så turen kan säga var nästa runda börjar. Ryms inte filens första rad i det
+ * som är kvar av rundan tas inget ur filen (huvudet pekar på samma rad) och
+ * rundan slutar där. Sökvägar som inte ryms (taket på antal eller slut på
+ * budget) hamnar i `skipped`.
  */
 export function selectRequestedFiles(
   files: readonly ReadableFile[],
@@ -151,19 +157,22 @@ export function selectRequestedFiles(
   const maxPaths = limits.maxPaths ?? READ_FILES_MAX_PATHS;
   const maxCharsPerFile = limits.maxCharsPerFile ?? READ_FILES_MAX_CHARS_PER_FILE;
   const maxTotalChars = limits.maxTotalChars ?? READ_FILES_MAX_TOTAL_CHARS;
+  /** En rad som ensam är längre än så här kan aldrig läsas hel i en runda. */
+  const lineCap = Math.min(maxCharsPerFile, maxTotalChars);
   const byName = new Map(files.map((file) => [normalizeReadPath(file.name), file]));
   const seen = new Set<string>();
   const selected: SelectedFile[] = [];
   const missing: string[] = [];
   const skipped: string[] = [];
   let used = 0;
+  let exhausted = false;
 
   for (const raw of requests) {
     const request: ReadFileRequest = typeof raw === "string" ? { path: raw } : raw;
     const path = normalizeReadPath(request.path);
     if (!path || seen.has(path)) continue;
     seen.add(path);
-    if (selected.length + missing.length >= maxPaths || used >= maxTotalChars) {
+    if (selected.length + missing.length >= maxPaths || exhausted || used >= maxTotalChars) {
       skipped.push(path);
       continue;
     }
@@ -183,14 +192,17 @@ export function selectRequestedFiles(
       continue;
     }
     const budget = Math.min(maxCharsPerFile, maxTotalChars - used);
-    const taken = takeLines(lines, startLine - 1, rangeEndLine, budget);
+    const taken = takeLines(lines, startLine - 1, rangeEndLine, budget, lines[startLine - 1].length > lineCap);
+    // Inget fick plats: huvudet säger «läs från startLine» och resten av rundan är slut.
+    if (taken.next < startLine) exhausted = true;
     used += taken.text.length;
     selected.push({
       name: path,
       content: taken.text,
       truncated: taken.lineCut || taken.next < rangeEndLine,
       startLine,
-      endLine: Math.max(startLine, taken.next),
+      // Sista visade raden; `startLine - 1` när inget fick plats.
+      endLine: taken.next,
       totalLines,
       rangeEndLine,
       lineCut: taken.lineCut,
@@ -246,7 +258,9 @@ function fileHeader(view: FileWindow): string {
   let note = `rad ${startLine}–${endLine} av ${totalLines}`;
   if (view.truncated) {
     note += ", klippt vid teckenbudgeten";
-    if (view.lineCut) note += ` mitt i rad ${endLine}`;
+    if (view.lineCut) {
+      note += ` mitt i rad ${endLine} (raden är längre än taket per fil; resten av rad ${endLine} visas inte)`;
+    }
     if (endLine < rangeEndLine) note += ` — läs vidare med startLine ${endLine + 1}`;
   }
   return `--- ${name} (${note}) ---\n`;
@@ -268,11 +282,16 @@ function worstCaseHeaderLength(view: FileWindow): number {
   return Math.max(partial, empty);
 }
 
-/** Klipp ett utsnitt ytterligare på hela rader så turen ryms under taket. */
+/**
+ * Klipp ett utsnitt ytterligare på hela rader så turen ryms under taket. Bara
+ * en rad som ensam är längre än taket per fil (i urvalet redan klippt,
+ * `lineCut`) får klippas mitt i; annars tas inget och huvudet pekar på samma rad.
+ */
 function trimWindow(file: SelectedFile, view: FileWindow, budget: number): { content: string; view: FileWindow } {
   if (file.content.length <= budget) return { content: file.content, view };
   const lines = file.content.split("\n");
-  const taken = takeLines(lines, 0, lines.length, budget);
+  const mayCutFirstLine = view.lineCut || lines[0].length > READ_FILES_MAX_CHARS_PER_FILE;
+  const taken = takeLines(lines, 0, lines.length, budget, mayCutFirstLine);
   const lastTaken = taken.next >= lines.length;
   return {
     content: taken.text,
