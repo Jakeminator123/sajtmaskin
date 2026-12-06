@@ -157,6 +157,7 @@ export async function acceptComponentProposalItem(input: {
     expectedTarget: target,
     buildOrder,
     isCancelled: input.isCancelled,
+    carrySourceImages: false,
   });
   const rejection = result.ok ? describeRejectedOutcome(result.outcome) : result.error;
   return rejection ? { ok: false, error: rejection } : { ok: true };

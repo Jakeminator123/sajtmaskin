@@ -45,11 +45,110 @@ export interface PublicSourcePage {
   images: Array<{ url: string; alt?: string }>;
 }
 
+/** The copy of a chosen picture that was saved for the site, on the host generated sites may use. */
+export interface SavedSourceImage {
+  url: string;
+  filename: string;
+  mimeType: string;
+}
+
 export interface SelectedSourcePage {
   url: string;
   requestedUrl?: string;
   passage: string;
-  image?: { url: string; alt?: string };
+  /** `saved` is set when the customer allowed reuse and the picture was stored for the site. */
+  image?: { url: string; alt?: string; saved?: SavedSourceImage };
+}
+
+/** A saved picture from a read page that the next build of this chat receives. */
+export interface CarriedSourceImage extends SavedSourceImage {
+  pageUrl: string;
+  originalUrl: string;
+  alt?: string;
+}
+
+const MAX_CARRIED_SOURCE_IMAGES = 3;
+
+/** `dg97.se` for `https://www.dg97.se/kontor`: the short name shown next to a saved picture. */
+export function sourcePageHost(url: string): string {
+  return URL.parse(url)?.hostname.replace(/^www\./u, "") || url;
+}
+
+export function carriedSourceImageOf(source: SelectedSourcePage | undefined): CarriedSourceImage | null {
+  const saved = source?.image?.saved;
+  if (!source?.image || !saved) return null;
+  return {
+    ...saved,
+    pageUrl: source.url,
+    originalUrl: source.image.url,
+    ...(source.image.alt ? { alt: source.image.alt } : {}),
+  };
+}
+
+/** Newest last. A new copy of the same original replaces the older copy. */
+export function addCarriedSourceImage(
+  images: readonly CarriedSourceImage[],
+  image: CarriedSourceImage,
+): CarriedSourceImage[] {
+  return [
+    ...images.filter((entry) => entry.url !== image.url && entry.originalUrl !== image.originalUrl),
+    image,
+  ].slice(-MAX_CARRIED_SOURCE_IMAGES);
+}
+
+/**
+ * The build engine embeds every attached picture, so the purpose says where the
+ * picture came from. The page's alt text stays out: it is written by the page.
+ */
+export function carriedSourceImageAttachments(images: readonly CarriedSourceImage[]) {
+  return images.map((image) => ({
+    type: "user_file" as const,
+    url: image.url,
+    filename: image.filename,
+    mimeType: image.mimeType,
+    purpose: `bild som kunden valde från ${image.pageUrl}`,
+  }));
+}
+
+/** The address of a file on the media host generated sites may use, or null. */
+export function hostedMediaUrl(value: unknown): string | null {
+  const url = typeof value === "string" && value.length <= 2_048 ? URL.parse(value) : null;
+  if (!url || url.protocol !== "https:" || url.username || url.password ||
+      !url.hostname.endsWith(".public.blob.vercel-storage.com")) return null;
+  return url.href;
+}
+
+/** What the agent is told about a waiting picture: two addresses, no text from the page. */
+export interface CarriedSourceImageRef {
+  url: string;
+  fromPage: string;
+}
+
+export function carriedSourceImageRefs(images: readonly CarriedSourceImage[]): CarriedSourceImageRef[] {
+  return images.map((image) => ({ url: image.url, fromPage: image.pageUrl }));
+}
+
+/** Server side: keep only saved copies on the media host, from a public page address. */
+export function parseCarriedSourceImageRefs(value: unknown): CarriedSourceImageRef[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry): CarriedSourceImageRef[] => {
+    const url = hostedMediaUrl((entry as { url?: unknown } | null)?.url);
+    const rawPage = (entry as { fromPage?: unknown } | null)?.fromPage;
+    const page = typeof rawPage === "string" && rawPage.length <= 2_048 ? URL.parse(rawPage) : null;
+    return url && page && (page.protocol === "http:" || page.protocol === "https:") && !page.username && !page.password
+      ? [{ url, fromPage: page.href }] : [];
+  }).slice(0, MAX_CARRIED_SOURCE_IMAGES);
+}
+
+/** Tells the agent which saved pictures its next build order carries. Prompt text only. */
+export function formatCarriedSourceImages(images: readonly CarriedSourceImageRef[]): string {
+  if (images.length === 0) return "";
+  return [
+    "[SPARADE BILDER SOM FÖLJER MED NÄSTA BYGGE]",
+    "Kunden har valt dessa bilder från en inläst webbsida och sparat dem för sajten. De bifogas automatiskt till din nästa byggorder; be inte kunden ladda upp dem igen. Gäller ordern en av bilderna: skriv var på sajten den ska sitta och ange dess exakta url. Nämn inte bilderna i en order som gäller något annat.",
+    JSON.stringify(images),
+    "[/SPARADE BILDER SOM FÖLJER MED NÄSTA BYGGE]",
+  ].join("\n");
 }
 
 /** Recognize a direct page request without treating arbitrary prose or links as commands. */
@@ -87,6 +186,10 @@ export function formatSelectedSourcePage(source: SelectedSourcePage): string {
       text: source.passage,
       originalImage: source.image?.url,
       imageDescription: source.image?.alt,
+      ...(source.image?.saved ? { savedImage: source.image.saved.url } : {}),
     }),
+    ...(source.image?.saved
+      ? ["Kunden får återanvända bilden och har sparat en kopia för sajten (savedImage). Ska bilden in på sajten: använd den sparade kopians exakta URL, inte originalImage."]
+      : []),
   ].join("\n");
 }

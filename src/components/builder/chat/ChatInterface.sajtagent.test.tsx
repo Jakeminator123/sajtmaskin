@@ -96,6 +96,7 @@ afterEach(() => {
     editEnabled: false,
     powersOn: false,
     grantedPowers: [],
+    carriedSourceImages: [],
   });
   delete window.__SITEMASKIN_CONTEXT;
   try {
@@ -144,6 +145,44 @@ it("keeps a selected source outside route intent and sends its exact media URL t
     expect.objectContaining({ attachments: [expect.objectContaining({ url: "https://blob.example/media/photo.png" })] }),
   );
   expect(sajtagent.value.send).not.toHaveBeenCalled();
+});
+
+it("hands a picture saved during a read turn to the next build and then stops carrying it", async () => {
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  sajtagent.value = makeAgent();
+  const logo = {
+    url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg",
+    pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg", alt: "DG97 - Kontorshotell",
+  };
+  act(() => useOpenClawStore.setState({ scopeKey: "builder::chat_1", carriedSourceImages: [logo] }));
+  render(<ComposerUnderTest chatId="chat_1" mediaEnabled onSendMessage={build} />);
+  // The waiting picture is visible, so the next build does not surprise anyone.
+  expect(screen.getByText("Sparad bild från dg97.se följer med nästa bygge")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  await typeAndSend("Lägg in loggan i sidhuvudet.");
+  expect(build).toHaveBeenCalledWith("Lägg in loggan i sidhuvudet.", expect.objectContaining({
+    attachments: [expect.objectContaining({ url: logo.url, purpose: "bild som kunden valde från https://www.dg97.se/" })],
+  }));
+  await waitFor(() => expect(useOpenClawStore.getState().carriedSourceImages).toEqual([]));
+  expect(screen.queryByText("Sparad bild från dg97.se följer med nästa bygge")).toBeNull();
+});
+
+it("shows no saved picture from another chat and lets the customer remove one", async () => {
+  sajtagent.value = makeAgent();
+  const logo = {
+    url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg",
+    pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg",
+  };
+  act(() => useOpenClawStore.setState({ scopeKey: "builder::chat_2", carriedSourceImages: [logo] }));
+  const view = render(<ComposerUnderTest chatId="chat_1" mediaEnabled />);
+  expect(screen.queryByText("Sparad bild från dg97.se följer med nästa bygge")).toBeNull();
+  view.unmount();
+
+  act(() => useOpenClawStore.setState({ scopeKey: "builder::chat_1", carriedSourceImages: [logo] }));
+  render(<ComposerUnderTest chatId="chat_1" mediaEnabled />);
+  fireEvent.click(screen.getByRole("button", { name: "Ta bort bilden" }));
+  expect(useOpenClawStore.getState().carriedSourceImages).toEqual([]);
 });
 
 it("behåller ett uttryckligt valt läsuppdrag medan byggmotorn väntar på företagssvar", async () => {

@@ -61,7 +61,7 @@ import { cn } from "@/lib/utils";
 import { resolveAgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { readActiveBuilderTarget } from "@/lib/openclaw/builder-target";
 import { SourcePagePanel, type SourcePagePanelHandle } from "@/components/openclaw/SourcePagePanel";
-import { formatSelectedSourcePage, unselectedSourcePageUrl, type SelectedSourcePage } from "@/lib/openclaw/source-page";
+import { carriedSourceImageAttachments, formatSelectedSourcePage, sourcePageHost, unselectedSourcePageUrl, type CarriedSourceImage, type SelectedSourcePage } from "@/lib/openclaw/source-page";
 import { readTaskAttachmentIds } from "@/lib/openclaw/read-task-input";
 import { appendProjectMediaLibraryScope } from "@/lib/media/project-media-library";
 import { useOpenClawPowers } from "@/components/openclaw/useOpenClawPowers";
@@ -109,6 +109,8 @@ import {
 import { toast } from "sonner";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
 import { ModelTierSlider } from "./ModelTierSlider";
+
+const NO_CARRIED_SOURCE_IMAGES: CarriedSourceImage[] = [];
 
 type MessageOptions = {
   attachments?: V0UserFileAttachment[];
@@ -345,6 +347,9 @@ export function ChatInterface({
   const [selectedSource, setSelectedSource] = useState<{ chatId: typeof chatId; source: SelectedSourcePage; imageId?: string }>();
   const sourceSelection = selectedSource?.chatId === chatId ? selectedSource : undefined;
   const sourcePagePanel = useRef<SourcePagePanelHandle>(null);
+  // Sparade bilder från en inläst sida som väntar på nästa bygge i den här chatten.
+  const carriedSourceImages = useOpenClawStore((state) =>
+    chatId && state.scopeKey.endsWith(`::${chatId}`) ? state.carriedSourceImages : NO_CARRIED_SOURCE_IMAGES);
   const [isMediaDrawerOpen, setIsMediaDrawerOpen] = useState(false);
   const videoScope = JSON.stringify([chatId, projectId]);
   const composerScope = useMemo(() => ({ key: videoScope }), [videoScope]);
@@ -847,7 +852,7 @@ export function ChatInterface({
     }
   };
 
-  const buildMessagePayload = async (baseMessage: string) => {
+  const buildMessagePayload = async (baseMessage: string, carrySourceImages: boolean) => {
     const figmaLink = normalizedFigmaUrl;
     const inspectPointsPrompt = buildInspectPointsPrompt(inspectPoints);
     const contextBlocks = [
@@ -858,7 +863,11 @@ export function ChatInterface({
     const finalMessage = contextBlocks.length
       ? `${baseMessage}\n\n${contextBlocks.join("\n\n")}`
       : baseMessage;
-    const fileAttachments = hasSuccessFiles ? filesToAttachments(files) : [];
+    const ownAttachments = hasSuccessFiles ? filesToAttachments(files) : [];
+    // En bild som sparades under en lästur följer med nästa bygge.
+    const carriedAttachments = (carrySourceImages ? carriedSourceImageAttachments(carriedSourceImages) : [])
+      .filter((carried) => !ownAttachments.some((attachment) => attachment.url === carried.url));
+    const fileAttachments = [...ownAttachments, ...carriedAttachments];
     const figmaAttachment = await resolveFigmaAttachment(figmaLink);
     const attachments =
       figmaAttachment &&
@@ -868,7 +877,7 @@ export function ChatInterface({
     const finalAttachments = attachments.length ? attachments : undefined;
     const attachmentPrompt = hasSuccessFiles ? filesToPromptText(files) : "";
 
-    return { finalMessage, finalAttachments, attachmentPrompt };
+    return { finalMessage, finalAttachments, attachmentPrompt, carriedUrls: carriedAttachments.map((attachment) => attachment.url) };
   };
 
   const sendMessagePayload = async (
@@ -889,7 +898,7 @@ export function ChatInterface({
         setClarification({ chatId, text: baseMessage.trim(), question: "Vilken sajt vill du bygga? Beskriv det du vill ha med i första versionen." });
         return;
       }
-      const payload = await buildMessagePayload(instruction);
+      const payload = await buildMessagePayload(instruction, !options.planMode);
       if (activeComposerScopeRef.current !== composerScope || !payload.finalMessage.trim()) return;
       if (firstStudioBuild && appendAttachmentPrompt(payload.finalMessage, payload.attachmentPrompt, payload.finalAttachments).length > MAX_CHAT_MESSAGE_CHARS) {
         setClarification({ chatId, text: baseMessage.trim(), question: "Beställningen och underlagen är för långa tillsammans. Skriv en kortare byggbeställning eller ta bort en bilaga." });
@@ -944,6 +953,8 @@ export function ChatInterface({
         if (openClawState.preparedFill) {
           useOpenClawStore.getState().setPreparedFill(null);
         }
+        // Bygget har tagit emot de sparade bilderna: de väntar inte längre.
+        if (payload.carriedUrls.length) useOpenClawStore.getState().dropCarriedSourceImages(payload.carriedUrls);
         if (activeComposerScopeRef.current !== composerScope) return;
         if (options.clearDraft !== false) {
           setPreparedVideoScope(undefined);
@@ -1493,6 +1504,18 @@ export function ChatInterface({
               }}>Ta bort källan</button>
             </div>
           )}
+          {carriedSourceImages.map((image) => (
+            <div key={image.url} className="border-border/70 bg-muted/40 flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs">
+              <ImageIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate" title={image.alt || image.originalUrl}>
+                Sparad bild från {sourcePageHost(image.pageUrl)} följer med nästa bygge
+              </span>
+              <a className="text-muted-foreground hover:text-foreground shrink-0 underline underline-offset-2"
+                href={image.url} target="_blank" rel="noopener noreferrer">Visa</a>
+              <button type="button" className="text-muted-foreground hover:text-foreground shrink-0 underline underline-offset-2"
+                onClick={() => useOpenClawStore.getState().dropCarriedSourceImages([image.url])}>Ta bort bilden</button>
+            </div>
+          ))}
           <PromptInputTextarea
             data-openclaw-text-target="builder.chat.primary"
             data-openclaw-text-label="Builderns huvudprompt"
@@ -1631,6 +1654,12 @@ export function ChatInterface({
               importImage={mediaEnabled}
               onUse={(source, image) => {
                 if (sourceSelection?.imageId) setFiles((current) => current.filter((file) => file.id !== sourceSelection.imageId));
+                // En ny kopia av samma bild ersätter den som väntar, så bygget inte får bilden två gånger.
+                if (source.image?.saved) {
+                  useOpenClawStore.getState().dropCarriedSourceImages(
+                    carriedSourceImages.filter((carried) => carried.originalUrl === source.image?.url).map((carried) => carried.url),
+                  );
+                }
                 setSelectedSource({ chatId, source, imageId: image?.id });
                 if (image) handleMediaSelect(image);
               }}

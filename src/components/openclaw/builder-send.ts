@@ -8,6 +8,7 @@ import { getBuilderBridge, waitForBuilderSend } from "@/lib/openclaw/builder-bri
 import type { OpenClawBuilderTarget } from "@/lib/openclaw/builder-target";
 import { readOpenClawPowers, useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import { OPENCLAW_BUILDER_CHAT_TARGET, resolveOpenClawPreparedPromptSource } from "@/lib/openclaw/prepared-prompt";
+import { carriedSourceImageAttachments } from "@/lib/openclaw/source-page";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 
 /**
@@ -50,6 +51,11 @@ export async function sendViaBuilderBridge(
      * «startat» must not wait for it.
      */
     onAccepted?: () => void;
+    /**
+     * `false` for an order that installs a chosen catalog block: a picture the
+     * customer saved from a read page waits for an ordinary build instead.
+     */
+    carrySourceImages?: boolean;
   } = {},
 ): Promise<{ ok: true; outcome: SendMessageOutcome } | { ok: false; error: string }> {
   const wait = await waitForBuilderSend({
@@ -93,21 +99,31 @@ export async function sendViaBuilderBridge(
       error: "Builderversionen har bytts. Öppna versionen där förslaget skapades och försök igen.",
     };
   }
+  // Pictures the customer saved from a read page ride along as attachments:
+  // the agent's order is text, and the engine can only embed what it is handed.
+  const carried = options.carrySourceImages === false ? [] : useOpenClawStore.getState().carriedSourceImages;
+  const attachments = carriedSourceImageAttachments(carried);
   const promptSource = resolveOpenClawPreparedPromptSource({
     editEnabled: readOpenClawPowers().any,
     preparedFill: { target: OPENCLAW_BUILDER_CHAT_TARGET, value: text },
     message: text,
-    hasAttachments: false,
+    hasAttachments: attachments.length > 0,
   });
+  const onTurnAccepted = attachments.length > 0 || options.onAccepted ? () => {
+    // The builder has the turn: the pictures are delivered and wait no longer.
+    useOpenClawStore.getState().dropCarriedSourceImages(carried.map((image) => image.url));
+    options.onAccepted?.();
+  } : undefined;
   try {
     // Den registrerade buildern är redan verifierad mot förslagets version.
     // Låt den vanliga sendMessage-vägen sätta bas + latest-known så dess
     // befintliga stale-base-grind fortsätter gälla.
     options.onDispatch?.();
-    const outcome = await liveBridge.sendMessage(text, promptSource || options.buildOrder || options.onAccepted ? {
+    const outcome = await liveBridge.sendMessage(text, promptSource || options.buildOrder || onTurnAccepted ? {
       ...(promptSource && { promptSource }),
       ...(options.buildOrder && { buildOrder: options.buildOrder }),
-      ...(options.onAccepted && { onTurnAccepted: options.onAccepted }),
+      ...(attachments.length > 0 && { attachments }),
+      ...(onTurnAccepted && { onTurnAccepted }),
     } : undefined);
     return { ok: true, outcome };
   } catch {
