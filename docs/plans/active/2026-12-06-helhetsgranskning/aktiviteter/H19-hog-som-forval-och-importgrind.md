@@ -1,0 +1,51 @@
+# H19: Hög som förval och importens grind
+
+Del av [masterplanen](../00-master-plan.md). Underlag: ägarbeslutet 2026-12-06
+om Hög som förval och gratisnivå, och uppföljningen om importens grind i
+[H03](H03-ekonomi-credits-avrakning.md).
+
+| | |
+|---|---|
+| Våg | 3 |
+| Insats | M |
+| Påverkan (1-5) | 4 |
+| Gäller | Byggarens nivåreglage, nya byggen (fritt, mall, import och kampanj), gratisgenereringen, priskopian och importens kreditgrind |
+| Ägarbeslut | 2026-12-06, ordagrant: «Nja men vänta.. Altså "hög" ska också vara det som gratisbyggena men egentligen allt är förinställt på som standard vill jag cokså tilläga.» Registrerat i [`docs/decisions/README.md`](../../../../decisions/README.md) (raden Modellnivå / Hög som förval och gratisnivå). |
+
+## Mål
+
+Ett nytt bygge startar på Hög när kunden kan starta där, och den kostnadsfria
+första genereringen gäller även Hög. En befintlig chatt blir aldrig tyst
+dyrare, och importen kräver bara det pris den drar.
+
+## Klart när
+
+| Del | Vad ändrades | Test |
+|---|---|---|
+| D1. Hög som förval för nya byggen | `DEFAULT_MODEL_ID` är `premium` i `src/lib/models/catalog.ts`. Det gäller reglaget, fritt bygge, mall, import, kampanjbygget (`KOSTNADSFRI_MODEL_TIER`) och serverns förval när ingen nivå skickas. Reservnivån för en befintlig chatt eller version utan sparad nivå är `LEGACY_FALLBACK_MODEL_ID` (Mellan): följdmeddelanden, reparationen, verifierarens reparationsslinga, LLM-reparationens grind, QA-kortslutningen, modellvalet, byggarens återställning av en chatts nivå och prissättningen av ett okänt modell-id. | `chat-schemas.test.ts`, `kostnadsfri-builder.test.ts`, `useBuilderAutoStartGeneration.test.tsx`, `[chatId]/stream/route.test.ts`, `qa-short-circuit.test.ts`, `selection.test.ts`, `pricing.test.ts` |
+| D2. Gratis på Hög | `FREE_GENERATION_MODEL_TIERS` innehåller Hög; Extra hög är fortsatt betald. Grindens besked, `/api/credits/check`, prissidan, kostnadstabellen, kredit-FAQ:n och kampanjens informationssida säger Låg, Mellan eller Hög. | `server.test.ts`, `credits/check/route.test.ts`, `pricing.test.ts`, `CreditCostTable.test.tsx`, `landing-chat-data.test.ts` |
+| D3. Förval efter saldo | `resolveNewBuildDefaultTier` i `src/lib/credits/pricing.ts`: Hög när saldot når Högs startkrav, gratisgenereringen finns kvar, kampanjen täcker bygget, kontot är ett testkonto eller saldot är okänt; annars den högsta nivå saldot räcker till (Mellan, sedan Låg); Hög när ingen nivå räcker. Byggaren tillämpar regeln med kontot den redan har (`useNewBuildDefaultTier`), aldrig över kundens eget val eller en chatts sparade nivå. Mallimporten och det guidade bygget väntar tills förvalet är satt. Importen använder samma regel för den importerade chattens nivå. Servern är grinden. | `pricing.test.ts`, `useNewBuildDefaultTier.test.ts`, `useBuilderEffects.test.ts`, `useBuilderAutoStartGeneration.test.tsx`, `init/route.test.ts` |
+| D4. Importens grind | `prepareCredits` i `src/app/api/engine/chats/init/route.ts` får `fixedPriceOnly`, så importen kräver det fasta priset den drar (Låg 7) och inte byggets startkrav (Låg 10). | `init/route.test.ts` |
+
+## Kostnad för ägaren
+
+Uppskattning ur `TYPICAL_GENERATION_CREDITS` (1 kr per credit, påslag 2,
+USD/SEK 10,50), inte uppmätt: modellkostnaden är ungefär halva
+kreditbeloppet.
+
+| Gratisbygge | Typiska credits | Modellkostnad för ägaren |
+|---|---|---|
+| Mellan, nytt bygge | 10–21 | cirka 5–11 kr |
+| Hög, nytt bygge | 30–67 | cirka 15–34 kr |
+| Merkostnad per gratisbygge på Hög | | cirka 10–23 kr |
+| Kampanj på Hög: bygge och en ändring (18–39) | 48–106 | cirka 24–53 kr, mot 8–17 kr på Mellan |
+
+## Risk
+
+- Ett gratisbygge på Hög kostar ägaren ungefär tre gånger så mycket som på
+  Mellan (tabellen ovan).
+- Ett konto som sparats i webbläsaren kan ha ett gammalt saldo. Förvalet sätts
+  då direkt men rättas när kontot hämtats; mallimporten och det guidade bygget
+  startar först efter hämtningen.
+- Klienten räknar med dagens konstanta priser. Har admin satt andra priser kan
+  förvalet hamna en nivå fel; grinden avgör alltid och visar vad som krävs.

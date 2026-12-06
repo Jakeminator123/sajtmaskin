@@ -62,6 +62,7 @@ de sex PR:erna på preview, sedan agent, dossiers och kundunderlag.
 | 3 | [H15 Kundunderlag](aktiviteter/H15-kundunderlag-fore-forsta-bygget.md) | M | 5 | Mergad (åtgärd 1). Övriga väntar på ägaren. | #1964 |
 | 3 | [H16 Drift och CI](aktiviteter/H16-drift-och-ci-luckor.md) | S | 3 | Mergad (åtgärd 3 och checkpunkten i 6). Åtgärd 1, 2, 4 och 5 återstår och väntar på ägaren. | #1962 |
 | 3 | [H16b Commit-skyddet](aktiviteter/H16-drift-och-ci-luckor.md) | S | – | Mergad (`c6a07ba62`). Ägarbeslutet är registrerat som PR-kommentar. | #1963 |
+| 3 | [H19 Hög som förval och importens grind](aktiviteter/H19-hog-som-forval-och-importgrind.md) | M | 4 | Ägarbeslut 2026-12-06: nya byggen förväljer Hög när kunden kan starta där, annars högsta nivå saldot räcker till; gratisgenereringen gäller även Hög (D1-D3). Importen kräver bara sitt fasta pris (D4). Befintliga chattar behåller Mellan. | – |
 
 Insats: S = högst en halv dags agentarbete, M = 1-3 dagar, L = mer. Planen
 själv (H00) är PR #1950. "Mergad" betyder mergad till `preview`; inget är
@@ -130,6 +131,7 @@ orkestratorns standardval och gäller tills ägaren säger annat.
 | E1-E3 | I registret på preview (#1954, mergad) och som två PR-kommentarer på #1954: besluten och ägarens bekräftelse av standardvalen |
 | H16b | Som PR-kommentar på #1963 (mergad). Ingen rad i registret. |
 | D2 | I registret på preview (#1965) |
+| H19 | I registret via H19:s PR; orkestratorn lägger beslutet som PR-kommentar där |
 | M1 | Inte registrerat. Görs av en vanlig PR mot preview före promote. |
 
 ### Ekonomi (styr H03)
