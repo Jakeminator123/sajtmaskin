@@ -5,12 +5,18 @@ import {
   OPENCLAW_CHAT_MAX_CONTENT_CHARS,
 } from "./message-validation";
 import {
+  buildCodeSearchTurn,
+  buildCodeSearchUnavailableTurn,
   buildReadFilesLimitTurn,
   buildReadFilesTurn,
+  CODE_SEARCH_MAX_HITS,
   normalizeReadPath,
   READ_FILES_MAX_PATHS,
+  readFileRequestsFor,
+  searchCodeInFiles,
   selectRequestedFiles,
 } from "./read-files";
+import { parseOpenClawMessage, type OpenClawAction } from "./text-field-actions";
 
 const FILES = [
   { name: "app/page.tsx", content: "export default function Page() {}" },
@@ -43,7 +49,7 @@ describe("selectRequestedFiles", () => {
       ["components/hero.tsx", "app/page.tsx", "app/layout.tsx"],
       { maxCharsPerFile: 20, maxTotalChars: 30 },
     );
-    expect(selection.files[0]).toEqual({
+    expect(selection.files[0]).toMatchObject({
       name: "components/hero.tsx",
       content: "x".repeat(20),
       truncated: true,
@@ -110,6 +116,184 @@ describe("buildReadFilesTurn", () => {
     ]) {
       expect(parseArmingDirective(turn)).toBeNull();
       expect(parseStopDirective(turn)).toBe(false);
+    }
+  });
+});
+
+// H11: 220 rader à 49 tecken plus radbrytning = 11 000 tecken, som scaffoldsidan
+// saas-landing (10 970 b). Före H11 nåddes aldrig något efter tecken 6 000.
+const BIG_LINES = Array.from(
+  { length: 220 },
+  (_, index) => `line ${String(index + 1).padStart(3, "0")} ${"z".repeat(40)}`,
+);
+const BIG_PAGE = { name: "app/page.tsx", content: `${BIG_LINES.join("\n")}\n` };
+
+function actionFrom(json: object): OpenClawAction | null {
+  return parseOpenClawMessage(`Jag läser vidare.\n<openclaw-action>${JSON.stringify(json)}</openclaw-action>`).action;
+}
+
+function readTurnFor(files: { name: string; content: string }[], action: OpenClawAction | null): string {
+  if (action?.type !== "read_files") throw new Error("väntade read_files");
+  return buildReadFilesTurn(selectRequestedFiles(files, readFileRequestsFor(action)));
+}
+
+describe("H11: read_files med radintervall och fortsättning", () => {
+  it("läser en fil på 11 000 tecken i sin helhet över flera rundor via startLine", () => {
+    expect(BIG_PAGE.content).toHaveLength(11_000);
+    const seen: string[] = [];
+    let action = actionFrom({ type: "read_files", paths: ["app/page.tsx"] });
+    for (let round = 0; round < 3 && action; round += 1) {
+      const turn = readTurnFor([BIG_PAGE], action);
+      expect(turn.length).toBeLessThanOrEqual(OPENCLAW_CHAT_MAX_CONTENT_CHARS);
+      const header = /--- app\/page\.tsx(?: \((.*)\))? ---\n/.exec(turn);
+      expect(header).not.toBeNull();
+      seen.push(turn.slice(header!.index + header![0].length));
+      const next = /läs vidare med startLine (\d+)/.exec(header![1] ?? "");
+      action = next
+        ? actionFrom({ type: "read_files", paths: [{ path: "app/page.tsx", startLine: Number(next[1]) }] })
+        : null;
+    }
+    expect(seen).toHaveLength(2);
+    expect(seen.join("\n")).toBe(BIG_LINES.join("\n"));
+  });
+
+  it("tar emot start- och slutrad och visar just de raderna med radnummer i huvudet", () => {
+    const action = actionFrom({
+      type: "read_files",
+      paths: [{ path: "app/page.tsx", startLine: 10, endLine: 12 }, "app/layout.tsx"],
+    });
+    expect(action).toEqual({
+      type: "read_files",
+      paths: ["app/page.tsx", "app/layout.tsx"],
+      ranges: { "app/page.tsx": { startLine: 10, endLine: 12 } },
+    });
+    const turn = readTurnFor([BIG_PAGE, { name: "app/layout.tsx", content: "layout" }], action);
+    expect(turn).toContain(`--- app/page.tsx (rad 10–12 av 220) ---\n${BIG_LINES.slice(9, 12).join("\n")}\n\n`);
+    expect(turn).toContain("--- app/layout.tsx ---\nlayout");
+  });
+
+  it("godtar startLine direkt i blocket för en enda fil och säger till när starten ligger efter filens slut", () => {
+    expect(actionFrom({ type: "read_files", paths: ["app/page.tsx"], startLine: 121, endLine: 5 })).toEqual({
+      type: "read_files",
+      paths: ["app/page.tsx"],
+      ranges: { "app/page.tsx": { startLine: 121 } },
+    });
+    const turn = readTurnFor([BIG_PAGE], actionFrom({ type: "read_files", paths: [{ path: "app/page.tsx", startLine: 400 }] }));
+    expect(turn).toContain("--- app/page.tsx (filen har bara 220 rader) ---");
+  });
+
+  it("redovisar begärda filer som inte ryms i teckenbudgeten eller taket som ej lästa", () => {
+    const files = [
+      { name: "app/page.tsx", content: "p".repeat(9_000) },
+      { name: "components/hero.tsx", content: "h".repeat(2_000) },
+      { name: "components/contact.tsx", content: "c" },
+      { name: "components/footer.tsx", content: "f" },
+      { name: "app/layout.tsx", content: "l" },
+      { name: "app/om-oss/page.tsx", content: "o" },
+    ];
+    const selection = selectRequestedFiles(files, files.map((file) => file.name));
+    expect(selection.files.map((file) => file.name)).toEqual(["app/page.tsx", "components/hero.tsx"]);
+    expect(selection.skipped).toEqual([
+      "components/contact.tsx",
+      "components/footer.tsx",
+      "app/layout.tsx",
+      "app/om-oss/page.tsx",
+    ]);
+    const turn = buildReadFilesTurn(selection);
+    expect(turn).toContain("Ej lästa i den här rundan");
+    for (const name of selection.skipped ?? []) expect(turn).toContain(name);
+
+    const small = Array.from({ length: READ_FILES_MAX_PATHS + 1 }, (_, index) => ({
+      name: `components/s${index}.tsx`,
+      content: "x",
+    }));
+    const capped = selectRequestedFiles(small, small.map((file) => file.name));
+    expect(capped.files).toHaveLength(READ_FILES_MAX_PATHS);
+    expect(capped.skipped).toEqual([`components/s${READ_FILES_MAX_PATHS}.tsx`]);
+    expect(buildReadFilesTurn(capped)).toContain(`components/s${READ_FILES_MAX_PATHS}.tsx`);
+  });
+
+  it("ryms under transporttaket med radintervall och tolv långa sökvägar varav flera ej lästa", () => {
+    const body = Array.from({ length: 400 }, (_, line) => `${line} ${"y".repeat(60)}`).join("\n");
+    const files = Array.from({ length: 12 }, (_, index) => ({ name: `${"d".repeat(185)}/f${index}.tsx`, content: body }));
+    const action = actionFrom({
+      type: "read_files",
+      paths: files.map((file, index) => ({ path: file.name, startLine: 1 + index * 7, endLine: 9_999 })),
+    });
+    const turn = readTurnFor(files, action);
+    expect(turn.length).toBeLessThanOrEqual(OPENCLAW_CHAT_MAX_CONTENT_CHARS);
+    const [normalized] = normalizeOpenClawClientMessages([{ role: "user", content: turn }]);
+    expect(normalized.content).toBe(turn);
+    expect(turn).toContain("läs vidare med startLine");
+    expect(turn).toContain("Ej lästa i den här rundan");
+  });
+});
+
+describe("H11: search_code i versionens filer", () => {
+  const SITE = [
+    { name: "app/page.tsx", content: "import Hero from '@/components/hero';\nexport default function Page() {\n  return <Hero />;\n}\n" },
+    {
+      name: "components/contact.tsx",
+      content: "export function Contact() {\n  return <section>\n    <h2>Öppettider</h2>\n    <p>Mån–fre 9–17</p>\n  </section>;\n}\n",
+    },
+    { name: "components/footer.tsx", content: "<p>öppettider finns på kontaktsidan</p>" },
+  ];
+
+  it("ger sökväg:rad för varje träff utan hänsyn till skiftläge", () => {
+    const result = searchCodeInFiles(SITE, { query: "öppettider" });
+    expect(result.hits).toEqual([
+      { path: "components/contact.tsx", line: 3, excerpt: "<h2>Öppettider</h2>" },
+      { path: "components/footer.tsx", line: 1, excerpt: "<p>öppettider finns på kontaktsidan</p>" },
+    ]);
+    const turn = buildCodeSearchTurn(result);
+    expect(turn.startsWith('[Filinnehåll] Kodsökning efter "öppettider" (3 filer): 2 träffar.')).toBe(true);
+    expect(turn).toContain("components/contact.tsx:3: <h2>Öppettider</h2>");
+    expect(parseArmingDirective(turn)).toBeNull();
+    expect(parseStopDirective(turn)).toBe(false);
+  });
+
+  it("söker bara i angivna filer eller mappar", () => {
+    const file = searchCodeInFiles(SITE, { query: "öppettider", paths: ["components/footer.tsx"] });
+    expect(file.filesSearched).toBe(1);
+    expect(file.hits.map((hit) => hit.path)).toEqual(["components/footer.tsx"]);
+    const folder = searchCodeInFiles(SITE, { query: "export", paths: ["components"] });
+    expect(folder.filesSearched).toBe(2);
+    expect(folder.hits).toEqual([{ path: "components/contact.tsx", line: 1, excerpt: "export function Contact() {" }]);
+    expect(buildCodeSearchTurn(searchCodeInFiles(SITE, { query: "saknas" }))).toContain("inga träffar");
+  });
+
+  it(`visar högst ${CODE_SEARCH_MAX_HITS} träffar, säger hur många som fanns och ryms under taket`, () => {
+    const many = [{
+      name: `${"d".repeat(190)}/big.tsx`,
+      content: Array.from({ length: 60 }, () => `  const value = "${"x".repeat(400)}";`).join("\n"),
+    }];
+    const result = searchCodeInFiles(many, { query: "value" });
+    expect(result.totalHits).toBe(60);
+    expect(result.hits).toHaveLength(CODE_SEARCH_MAX_HITS);
+    for (const hit of result.hits) expect(hit.excerpt.length).toBeLessThanOrEqual(162);
+    const turn = buildCodeSearchTurn(result);
+    expect(turn.length).toBeLessThanOrEqual(OPENCLAW_CHAT_MAX_CONTENT_CHARS);
+    expect(turn).toMatch(/visar \d+ av 60 träffar/);
+    const [normalized] = normalizeOpenClawClientMessages([{ role: "user", content: turn }]);
+    expect(normalized.content).toBe(turn);
+  });
+
+  it("säger att sökningen inte kunde köras när filerna inte gick att hämta", () => {
+    expect(buildCodeSearchUnavailableTurn()).toContain("kodsökningen kunde inte köras");
+  });
+
+  it("tolkar search_code-blocket och släpper osäkra sökvägar", () => {
+    expect(actionFrom({ type: "search_code", query: " Öppettider ", paths: ["components/", "../hemligt", "/etc"] })).toEqual({
+      type: "search_code",
+      query: "Öppettider",
+      paths: ["components/"],
+    });
+    for (const query of ["x", "rad ett\nrad två", 42]) {
+      const parsed = parseOpenClawMessage(
+        `<openclaw-action>${JSON.stringify({ type: "search_code", query })}</openclaw-action>`,
+      );
+      expect(parsed.action).toBeNull();
+      expect(parsed.actionError).toContain("Kodsökningen");
     }
   });
 });
