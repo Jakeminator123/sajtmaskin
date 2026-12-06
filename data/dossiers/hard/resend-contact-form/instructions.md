@@ -4,7 +4,7 @@ Use for a real contact form delivered through Resend.
 
 # How to integrate
 
-Restyle the view, copy, and styles; keep `name`, `email`, and `message` in the server payload.
+Restyle the view, copy, and styles; keep `name`, `email`, and `message` in the server payload, plus the hidden `_gotcha` field and `elapsedMs`.
 
 # Mock/demo mode
 
@@ -14,6 +14,18 @@ The route distinguishes two states:
 - **Real key but missing `EMAIL_FROM` / `CONTACT_EMAIL_TO`**: a genuine configuration error → `503 { ok: false, error: "email-not-configured" }`. The form gates on that explicit error code (not the HTTP status alone, so a platform/proxy 503 still takes the retryable error path) and renders the shared `IntegrationConfigNotice` with the required env-key names + a Resend setup link.
 
 Real delivery happens only once a genuine `re_...` key and both addresses are set. Keep both branches when you adapt the route.
+
+# Spam protection
+
+The route runs a basic spam guard after field validation and before the demo branch:
+
+- **Honeypot:** `ContactForm` renders an off-screen `_gotcha` input that keyboard and screen-reader users never reach. A non-empty `_gotcha` means a bot filled it.
+- **Time trap:** `ContactForm` sends `elapsedMs`, the time from mount to submit on the browser's monotonic clock. Under 3 seconds counts as a bot.
+- A tripped check returns `200 { ok: true }` exactly like a delivered message and sends nothing, so the bot learns nothing. The route logs `[contact] Dropped likely spam` with the reason only.
+- Both checks fail open: a payload without `_gotcha` or `elapsedMs` is delivered as before, so a restyled form that drops them loses its spam protection, never its messages.
+- The subject is cut to 150 characters.
+
+This does not stop a script that posts straight to `/api/contact` with valid fields. Add rate limiting or a captcha if that happens.
 
 # UX rules
 
@@ -34,5 +46,8 @@ Never expose `RESEND_API_KEY` or rewrite the server route and email contract.
 - Submit with an invalid email — the form shows an inline error, no API call is made.
 - Submit with `RESEND_API_KEY` empty or a preview stub — the route returns `200 { ok: true, demo: true }` and the form shows the thank-you + "Demo: … skickades inte på riktigt" notice.
 - Submit with a real `RESEND_API_KEY` but no `EMAIL_FROM` / `CONTACT_EMAIL_TO` — the route returns 503 `email-not-configured`, the form renders the `IntegrationConfigNotice` and disables submit, and no raw error/status code is shown.
+- Fill the hidden `_gotcha` input (devtools) and submit — the route returns `200 { ok: true }`, the form shows the thank-you, the log shows `[contact] Dropped likely spam` and no email arrives.
+- POST valid fields with `elapsedMs: 500` — same silent success, no email. Without `elapsedMs` the message is delivered.
+- Submit a subject longer than 150 characters — the email subject is cut to 150.
 - Server logs show `[POST] /api/contact 200` on success/demo or `[POST] /api/contact 503` on genuine config error.
 - Reload the page — the form returns to its empty state cleanly.

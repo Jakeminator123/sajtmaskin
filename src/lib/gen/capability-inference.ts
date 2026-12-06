@@ -32,7 +32,7 @@ import {
 import { outsidePageSubject } from "@/lib/builder/page-subject";
 import { permitsStorefrontGuidance, withoutStorefrontDepictions } from "@/lib/builder/domain-inference";
 import { PLAYABLE_GAME_ORDER_PATTERNS } from "@/lib/builder/playable-game-intent";
-import { uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
+import { UNICODE_WB_LEFT, UNICODE_WB_RIGHT, uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import {
   CHECKOUT_FLOW_TERMS,
   CLAUSE_BOUNDARY_RE,
@@ -110,6 +110,15 @@ interface CapabilityRule {
   key: keyof InferredCapabilities;
   patterns: RegExp[];
 }
+
+/** A plain form plus a delivery verb or "to my inbox" in the same clause (H05). */
+const FORM_DELIVERY_PATTERN = new RegExp(
+  `${UNICODE_WB_LEFT}(?:forms?|formulär(?:et)?)${UNICODE_WB_RIGHT}[^.;:!?\\n]{0,60}?${UNICODE_WB_LEFT}` +
+    "(?:send|sends|sending|emails|emailed|mails|delivers?|skickar|skickas|skicka|mejlar|mailar|mejla|maila|" +
+    "(?:to|till)\\s+(?:my|our|min|mitt|vår|vårt)\\s+(?:e-?mail|e-?post|mejl|mail|inbox|inkorg))" +
+    UNICODE_WB_RIGHT,
+  "iu",
+);
 
 /**
  * 3D / WebGL / Canvas detection patterns. Shared between the `needs3D`
@@ -366,11 +375,20 @@ const RULES: CapabilityRule[] = [
       // begäran om att (åter)skapa formulär. Kräv form-relaterad förstärkning
       // (booking.form, boka.bord, kontaktformulär, multi-step-form, ...) så
       // form-pipelinen inte triggas på varje turn på hospitality-sajter.
-      /\b(form|contact.?form|booking.?form|boka.?bord|survey|questionnaire|formulär|kontaktformulär|wizard.?form|multi.?step.?form)\b/i,
-      // Swedish compounds hide "formulär" from the word boundary above. A
-      // quote or enquiry form is the main lead channel for trades and local
-      // services; auth compounds (inloggnings-, registrerings-) stay out.
-      uWordRegex("(?:offert|förfrågnings|intresse|anmälnings)formulär(?:et)?|offertförfrågan", "iu"),
+      // Nakna "form"/"formulär" är borta (H05, B2-T1): flaggan bryggas till
+      // contact-form, och ett generiskt formulär ska inte ge Resend-dossiern.
+      /\b(contact.?form|booking.?form|boka.?bord|survey|questionnaire|(?:quote|enquiry|inquiry).?form|wizard.?form|multi.?step.?form)\b/i,
+      // Swedish compounds hide "formulär" from the ASCII word boundary above. A
+      // contact, quote or enquiry form is the main lead channel for trades and
+      // local services; auth compounds (inloggnings-, registrerings-) stay out.
+      uWordRegex(
+        "(?:kontakt|offert|förfrågnings|intresse|anmälnings)formulär(?:et)?|offertförfrågan",
+        "iu",
+      ),
+      // A plain form still counts when the same clause says it delivers
+      // messages ("a form that sends submissions to my email", "ett formulär
+      // där besökare kan skicka meddelanden"): that is the contact form.
+      FORM_DELIVERY_PATTERN,
     ],
   },
   { key: "needsGame", patterns: PLAYABLE_GAME_ORDER_PATTERNS },

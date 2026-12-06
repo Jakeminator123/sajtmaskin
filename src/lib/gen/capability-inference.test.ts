@@ -5,6 +5,7 @@ import {
   buildCapabilityHints,
   explicitlyRequests3D,
 } from "./capability-inference";
+import { resolveDossierCapabilitiesFromInferredCapabilities } from "./capability-dossier-bridge";
 
 describe("inferCapabilities", () => {
   it("treats multiple page subjects as content without adding auth or app capabilities", () => {
@@ -134,11 +135,12 @@ describe("inferCapabilities", () => {
     expect(caps.needsCharts).toBe(true);
   });
 
-  it("detects forms + ecommerce without false positives on hospitality", () => {
+  it("detects ecommerce + payments from a checkout form without planning a contact form (H05)", () => {
     const caps = inferCapabilities("Build a webshop with a checkout form and product pages");
     expect(caps.needsEcommerce).toBe(true);
     expect(caps.needsPayments).toBe(true);
-    expect(caps.needsForms).toBe(true);
+    // H05: a checkout form is Stripe's, not the Resend contact form.
+    expect(caps.needsForms).toBe(false);
   });
 
   it.each([
@@ -160,6 +162,25 @@ describe("inferCapabilities", () => {
     ["Begär offert genom att ringa oss", false],
   ] as const)("detects Swedish quote and enquiry form compounds in %s", (prompt, expected) => {
     expect(inferCapabilities(prompt).needsForms).toBe(expected);
+  });
+
+  it.each([
+    ["Hemsida för en frisör med ett formulär", false],
+    ["Lägg till formuläret längst ner", false],
+    ["Add a form to the start page", false],
+    ["A form with name and email fields", false],
+    ["Bygg en sida med ett formulär där besökare kan skicka meddelanden", true],
+    ["Hemsida för en rörmokare med ett kontaktformulär", true],
+    ["Lägg kontaktformuläret längst ner", true],
+    ["Snickare med ett förfrågningsformulär", true],
+    ["A site with a contact form", true],
+    ["A builder with a quote form", true],
+  ] as const)("H05: only contact, quote, enquiry and message-sending forms set needsForms in %s", (prompt, expected) => {
+    const caps = inferCapabilities(prompt);
+    expect(caps.needsForms).toBe(expected);
+    expect(resolveDossierCapabilitiesFromInferredCapabilities(caps).includes("contact-form")).toBe(
+      expected,
+    );
   });
 
   it("detects calendar from Swedish 'almanacka' and implies needsForms", () => {

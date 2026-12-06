@@ -6,12 +6,32 @@ interface ContactPayload {
   email?: unknown;
   subject?: unknown;
   message?: unknown;
+  /** Honeypot: hidden from people, so any value means a bot filled it. */
+  _gotcha?: unknown;
+  /** Milliseconds between the form mounting and the submit, measured in the browser. */
+  elapsedMs?: unknown;
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_SUBJECT_CHARS = 150;
+/** A person needs a few seconds to fill in name, email and message. */
+const MIN_FILL_MS = 3000;
 
 function asTrimmedString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
+}
+
+/**
+ * Basic spam guard. Both checks fail open: a payload without the fields (an
+ * older or restyled form) is never dropped, only one that trips them.
+ */
+function spamReason(payload: ContactPayload): string | null {
+  if (asTrimmedString(payload._gotcha)) return "honeypot";
+  const elapsed = payload.elapsedMs;
+  if (typeof elapsed === "number" && Number.isFinite(elapsed) && elapsed < MIN_FILL_MS) {
+    return "too-fast";
+  }
+  return null;
 }
 
 /**
@@ -51,7 +71,9 @@ export async function POST(request: NextRequest) {
 
   const name = asTrimmedString(payload.name);
   const email = asTrimmedString(payload.email);
-  const subject = asTrimmedString(payload.subject) || "Contact form submission";
+  const subject = Array.from(asTrimmedString(payload.subject) || "Contact form submission")
+    .slice(0, MAX_SUBJECT_CHARS)
+    .join("");
   const message = asTrimmedString(payload.message);
 
   if (!name || !email || !message) {
@@ -71,6 +93,14 @@ export async function POST(request: NextRequest) {
       { ok: false, error: "message-too-long" },
       { status: 422 },
     );
+  }
+
+  // Likely spam (honeypot filled or submitted too fast): answer exactly like a
+  // delivered message so the bot learns nothing, and send nothing.
+  const dropped = spamReason(payload);
+  if (dropped) {
+    console.info("[contact] Dropped likely spam", { reason: dropped });
+    return NextResponse.json({ ok: true });
   }
 
   // Demo/mock mode (mock: success): no real Resend key (missing or an F2
