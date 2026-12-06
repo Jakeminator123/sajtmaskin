@@ -60,7 +60,9 @@ describe("canonical domain inference", () => {
 
   it.each([
     ["Bygg en sajt för rörmokare Lasse. Lägg till en länk till ett nyhetsmagasin.", "trades"],
-    ["Hemsida för rörmokare Lasse med länk till vårt nyhetsmagasin", "trades"],
+    ["Hemsida för rörmokare Lasse med länk till vårt nyhetsmagasin", "general"],
+    ["Vår restaurang vill starta ett nyhetsmagasin om lokala råvaror.", "general"],
+    ["Min rörfirma vill bygga ett nyhetsmagasin om hantverk.", "general"],
     ["Bygg ett nyhetsmagasin. Lägg till en länk till rörmokaren.", "publishing"],
     ["Skapa en sajt för ett boutiquehotell vid havet", "hotel"],
     ["Modern hemsida för en kreativ byrå", "agency"],

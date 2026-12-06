@@ -64,11 +64,14 @@ function findDomainRule(prompt: string, accepts?: (domain: DomainProfile) => boo
     pattern.test(domain === "ecommerce" ? commerceText : domain === "publishing" ? publicationText : positive));
   const first = matching[0];
   if (first?.domain !== "publishing" || matching.length < 2) return first;
-  // A later reference to a publication must not replace the business already introduced.
-  // Compare offsets in the original order; both masks preserve positions.
+  // When the opening sentence establishes a business, a later publication can be a reference.
+  // Two competing subjects in the same sentence need the model's decision.
   const publicationStart = publicationText.search(first.pattern);
-  return matching.slice(1).find(({ domain, pattern }) =>
-    (domain === "ecommerce" ? commerceText : positive).search(pattern) < publicationStart) ?? first;
+  const earlier = matching.slice(1).find(({ domain, pattern }) =>
+    (domain === "ecommerce" ? commerceText : positive).search(pattern) < publicationStart);
+  if (!earlier) return first;
+  const start = (earlier.domain === "ecommerce" ? commerceText : positive).search(earlier.pattern);
+  return /[.!?](?:\s|$)|\n/u.test(publicationText.slice(start, publicationStart + 1)) ? earlier : undefined;
 }
 
 export function inferDomain(prompt: string, accepts?: (domain: DomainProfile) => boolean): DomainProfile {
