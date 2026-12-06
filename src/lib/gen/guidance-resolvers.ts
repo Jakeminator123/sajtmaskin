@@ -304,7 +304,7 @@ export function buildDomainStructureHints(domain: DomainProfile): string[] {
       return [
         "Treat this as an editorial publication (news site or magazine), not a company landing page: the front page is a curated index of stories, not a hero with a sales pitch.",
         "Strong default pages/sections: front page, article page, one section page per category, about the publication/editorial team.",
-        "Front page hierarchy: one lead story with large image, headline and standfirst; a secondary row of two to four stories; then a denser latest list and per-category blocks. Vary teaser sizes; never render every story as the same card.",
+        "Front page hierarchy: one lead story with headline and standfirst (and its image when the order has images); a secondary row of two to four stories; then a denser latest list and per-category blocks. Vary teaser sizes; never render every story as the same card.",
         "Every teaser shows category, headline, short excerpt, byline and publication date. Article pages add a standfirst, reading time, a comfortable reading measure of roughly 65-75 characters, subheadings or pull quotes, and related stories at the end.",
         "Keep the stories as typed data in one module (title, slug, category, author, date, excerpt, body) that the front page, category pages and article route all read. Write at least six sample stories across three categories so the layout looks alive, format dates in the site's language, and label the stories as examples when the user supplied none.",
         "Navigate by section/category and keep the chrome quiet and typographic so headlines carry the page.",
@@ -350,7 +350,8 @@ export function buildDomainContractHints(domain: DomainProfile): string[] {
     case "trades":
       return [
         "Quote, call-back and on-call wording in a trade business does not imply Stripe, checkout, carts or persisted database contracts.",
-        "If no real backend is explicitly requested, prefer `tel:`/`mailto:` links and a request form with local confirmation over local databases and payment providers.",
+        "If no real backend is explicitly requested, prefer `tel:`/`mailto:` links over local databases and payment providers.",
+        "A contact form for quotes confirms locally unless real delivery is explicitly requested.",
       ];
     case "publishing":
       return [

@@ -57,9 +57,22 @@ describe("domain guidance for everyday industries", () => {
     expect(buildDomainContractHints("publishing").length).toBeGreaterThan(0);
   });
 
-  it("keeps the quote form in a hint of its own so a contact-form exclusion can drop only that line", () => {
-    const withForm = buildDomainStructureHints("trades").filter((hint) => /\bcontact forms?\b/i.test(hint));
-    expect(withForm).toHaveLength(1);
-    expect(withForm[0]).not.toMatch(/tel:/);
+  it("names every form as a contact form in a hint of its own, so the exclusion filter can drop exactly those", () => {
+    // `renderGuidanceBlocks` drops hints matching this pattern when the
+    // customer excluded a contact form. A hint that proposes a form in other
+    // words would survive the exclusion.
+    const contactForm = /\bcontact forms?\b/i;
+    for (const hints of [buildDomainStructureHints("trades"), buildDomainContractHints("trades")]) {
+      const withForm = hints.filter((hint) => contactForm.test(hint));
+      expect(withForm).toHaveLength(1);
+      expect(withForm[0]).not.toMatch(/tel:/);
+      const kept = hints.filter((hint) => !contactForm.test(hint));
+      expect(kept.join("\n")).not.toMatch(/\bforms?\b|formulär/i);
+      expect(kept.join("\n")).toMatch(/tel:/);
+    }
+  });
+
+  it("does not require an image in the publication front page", () => {
+    expect(buildDomainStructureHints("publishing").join("\n")).toMatch(/when the order has images/);
   });
 });

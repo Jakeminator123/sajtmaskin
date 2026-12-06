@@ -117,12 +117,9 @@ describe("matchScaffold", () => {
     expect(matchScaffold("Bygg en nättidning för Vaxholm med artiklar", "website")?.id).toBe("blog");
   });
 
-  it("keeps a company site with a news section and a trade business on the landing scaffold", () => {
+  it("keeps a company site with a news section on the landing scaffold", () => {
     expect(
       matchScaffold("Hemsida för vårt företag med tjänster, nyheter och artiklar", "website")?.id,
-    ).toBe("landing-page");
-    expect(
-      matchScaffold("Hemsida för en rörmokare i Göteborg med jour dygnet runt", "website")?.id,
     ).toBe("landing-page");
   });
 

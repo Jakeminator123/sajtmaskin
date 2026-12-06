@@ -73,7 +73,7 @@ export function detectLiteralCustomerExclusions(prompt: string): string[] {
     ...(isTermFullyNegated(prompt, CHECKOUT_FLOW_TERMS) ? ["payments"] : []),
     ...(readGlobalVideoExclusion(prompt) ? ["video-embed"] : []),
     ...(isTermFullyNegated(prompt, /\b(?:onlinebokning|tidsbokning|bokning(?:sfunktion(?:en)?)?|booking|reservations?)\b/i) ? ["booking"] : []),
-    ...(isTermFullyNegated(prompt, /\b(?:kontaktformulär(?:et)?|formulär(?:et)?|contact form|forms?)\b/iu) ? ["contact-form"] : []),
+    ...(isTermFullyNegated(prompt, /(?<![\p{L}\p{N}_])(?:(?:kontakt|offert|förfrågnings|intresse|anmälnings)?formulär(?:et)?|offertförfrågan|contact form|forms?)(?![\p{L}\p{N}_])/iu) ? ["contact-form"] : []),
     ...(isTermFullyNegated(prompt, /(?:påhittad[e]?|fabricerad[e]?|fabricated|invented|made-up)\s+(?:omdömen|recensioner|testimonials|reviews)/iu) ? ["fabricated-testimonials"] : []),
   ];
 }

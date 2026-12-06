@@ -209,12 +209,16 @@ function briefSectionRole(
   if (!wanted) return undefined;
   const onRoute = pages.filter((page) => route && page.path === route);
   for (const scope of [onRoute, pages]) {
-    const sections = scope.flatMap((page) => page.sections ?? []);
-    const match = sections.find(({ heading }) => normalizeHeading(heading) === wanted) ??
-      sections.find(({ heading }) => {
-        const named = normalizeHeading(heading);
-        return named.length >= 4 && wanted.length >= 4 && (named.includes(wanted) || wanted.includes(named));
-      });
+    const sections = scope.flatMap((page) => page.sections ?? [])
+      .map((section) => ({ type: section.type, named: normalizeHeading(section.heading) }));
+    // A hero heading is often just the brand name, which other section names
+    // repeat ("Lasse" in "Kontakta Lasse direkt"): a partial match never
+    // takes the hero, and the longest heading is the most specific one.
+    const match = sections.find(({ named }) => named === wanted) ??
+      sections
+        .filter(({ type, named }) => type !== "hero" && named.length >= 4 && wanted.length >= 4 &&
+          (named.includes(wanted) || wanted.includes(named)))
+        .sort((a, b) => b.named.length - a.named.length)[0];
     const role = match?.type ? BRIEF_SECTION_GROUPS[match.type] : undefined;
     if (role) return role;
   }
@@ -253,18 +257,28 @@ export function deriveCompositionRecipeNeeds(input: {
   const mobile = /\bsingle[ -]column\b/iu.test(composition.mobile) ? "single-column" as const :
     /\bstack(?:ed|ing)?\b/iu.test(composition.mobile) ? "stack" as const : undefined;
 
+  // Needs that only the brief's section type identifies come last: they must
+  // not push a named section, route or requested capability out of the four.
+  const roleNeeds: SectionNeed[] = [];
   for (const section of composition.sectionOrder) {
     const named = matchingSections(section);
     const role = named.length ? undefined : briefSectionRole(section, "/", pages);
-    for (const group of role ? [role] : named) {
-      if (group === "cta" && /^primary action$/iu.test(section)) continue;
+    const needFor = (group: string): SectionNeed => {
       const isOpening = group === "hero";
-      needs.set(group, {
+      return {
         section, route: "/", query: isOpening ? `hero ${composition.opening}` : `${group} ${section}`,
         visitorTask: isOpening ? composition.primaryAction : section,
         ...(isOpening && !hasImages ? { media: "none", material: "type" } : {}),
         ...(isOpening ? { mobile } : {}),
-      });
+      };
+    };
+    if (role) {
+      roleNeeds.push({ ...needFor(role), role });
+      continue;
+    }
+    for (const group of named) {
+      if (group === "cta" && /^primary action$/iu.test(section)) continue;
+      needs.set(group, needFor(group));
     }
   }
 
@@ -279,6 +293,9 @@ export function deriveCompositionRecipeNeeds(input: {
 
   for (const need of deriveFeatureRecipeNeeds(capabilities, prompt, composition.primaryAction)) {
     if (!needs.has(need.section)) needs.set(need.section, need);
+  }
+  for (const need of roleNeeds) {
+    if (!needs.has(need.role!)) needs.set(need.role!, need);
   }
   return [...needs.values()].slice(0, 4);
 }

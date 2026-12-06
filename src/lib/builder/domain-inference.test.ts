@@ -30,13 +30,29 @@ describe("canonical domain inference", () => {
   });
 
   it.each([
-    // A trade word must name the business, and a press mention or an
-    // editorial look is not a publication.
+    // A press mention or an editorial look is not a publication.
     ["Restaurang som blev omskriven i tidningen förra året", "restaurant"],
+    ["Our café was featured in a magazine about food, add a quote", "restaurant"],
+    ["Hemsida för restaurang Bryggan som blivit omskriven i en tidning om mat", "restaurant"],
+    ["Portfolio for a photographer who works for a newspaper", "portfolio"],
     ["En frisörsalong med magasinskänsla och redaktionell stil", "spa-salon"],
+    ["Hyr magasin för förvaring av möbler", "general"],
     ["Hemsida för ett företag som säljer tjänster", "agency"],
+    // A trade word that names the customers of a shop, product or portfolio
+    // is not the business itself: the earlier profiles keep the order.
+    ["Webshop för VVS-produkter och badrumsinredning", "ecommerce"],
+    ["An online store selling plumbing supplies with cart and checkout", "ecommerce"],
+    ["SaaS för hantverkare: offertverktyg", "saas"],
+    ["Bygg en B2B-plattform för elektriker med dashboard", "saas"],
+    ["I am an independent contractor, build my portfolio", "portfolio"],
   ] as const)("keeps the existing profile in %s", (prompt, expected) => {
     expect(inferDomain(prompt)).toBe(expected);
+  });
+
+  it("still reads a trade business that calls itself a company or lists services", () => {
+    // `agency` owns "företag", "company" and "services": trades must come first.
+    expect(inferDomain("Plumbing company in Austin with services and reviews")).toBe("trades");
+    expect(inferDomain("Hemsida för vårt VVS-företag i Luleå")).toBe("trades");
   });
 
   it("gives the brief a site-type hint for trades and publications", () => {

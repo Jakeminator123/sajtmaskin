@@ -232,6 +232,31 @@ describe("composition recipe shortlist", () => {
         .toEqual([expect.not.objectContaining({ role: expect.anything() })]);
     });
 
+    it("does not hand the opening's role to a section that only repeats the brand name", () => {
+      const pages = [{
+        name: "Start", path: "/",
+        sections: [{ type: "hero", heading: "Lasse" }, { type: "contact", heading: "Kontakta Lasse" }],
+      }];
+      const roleOf = (section: string) => deriveCompositionRecipeNeeds({
+        composition: { ...lasseComposition, sectionNeeds: [{ ...lasseComposition.sectionNeeds![0]!, section }] },
+        routes: [], capabilities: inferCapabilities(prompt), prompt, hasImages: false, pages,
+      })[0]?.role;
+      expect(roleOf("Kontakta Lasse direkt")).toBe("contact");
+      expect(roleOf("Ring Lasse")).toBeUndefined();
+      expect(roleOf("Lasse")).toBe("hero");
+    });
+
+    it("lets a role-only section wait behind sections, routes and capabilities the order names", () => {
+      const needs = deriveCompositionRecipeNeeds({
+        composition: { ...lasseComposition, sectionNeeds: [], sectionOrder: ["Kontakta Lasse", "Priser", "Vanliga frågor", "Omdömen"] },
+        routes: [], capabilities: inferCapabilities("Lasse är rörmokare. Lägg in ett kontaktformulär."),
+        prompt: "Lasse är rörmokare. Lägg in ett kontaktformulär.", hasImages: false, pages: lassePages,
+      });
+      expect(needs).toHaveLength(4);
+      expect(needs.map(({ role }) => role)).toEqual([undefined, undefined, undefined, undefined]);
+      expect(needs.map(({ section }) => section)).toEqual(expect.arrayContaining(["Priser", "Vanliga frågor", "Omdömen", "form"]));
+    });
+
     it("gives the build model contact candidates from the real catalog instead of none", async () => {
       vi.stubEnv("SHADCNBLOCKS_API_KEY", "test-key");
       try {

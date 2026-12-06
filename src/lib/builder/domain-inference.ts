@@ -20,10 +20,10 @@ export const DOMAIN_PROFILES = [
   "spa-salon",
   "clinic",
   "event-venue",
-  "trades",
   "ecommerce",
   "portfolio",
   "saas",
+  "trades",
   "agency",
   "education",
   "real-estate",
@@ -60,8 +60,11 @@ function findDomainRule(prompt: string, accepts?: (domain: DomainProfile) => boo
     positive = positive.slice(0, start) + " ".repeat(end - start) + positive.slice(end);
   }
   const commerceText = withoutStorefrontDepictions(positive);
+  const publicationText = withoutPressMentions(positive);
   return DOMAIN_RULES.find(({ domain, pattern }) =>
-    (!accepts || accepts(domain)) && pattern.test(domain === "ecommerce" ? commerceText : positive));
+    (!accepts || accepts(domain)) && pattern.test(
+      domain === "ecommerce" ? commerceText : domain === "publishing" ? publicationText : positive,
+    ));
 }
 
 export function inferDomain(prompt: string, accepts?: (domain: DomainProfile) => boolean): DomainProfile {
@@ -80,6 +83,19 @@ const STOREFRONT_DEPICTION = uWordRegex(
   String.raw`${PURCHASE_SURFACE}(?:[\s-]+${IMAGE}|\s+(?:in|on|as|i|på|som)\s+${ARTICLE}${IMAGE})|${IMAGE}\s+(?:of|with|depicting|showing|av|med|på|som visar)\s+${ARTICLE}${PURCHASE_SURFACE}`,
   "giu",
 );
+
+// "Featured in a magazine about food" names where a business was seen. The
+// publishing rule is first in the list, so such a mention must not classify a
+// restaurant or a plumber as a publication.
+const PRESS_MENTION = uWordRegex(
+  String.raw`(?:featured|mentioned|reviewed|written about|covered|(?:as )?seen|appeared|omskriv\p{L}*|omnämn\p{L}*|recensera\p{L}*|uppmärksamma\p{L}*|syn(?:ts|tes|s)|varit med|medverka\p{L}*|intervjua\p{L}*|interviewed|utsedd\p{L}*)\s+(?:in|on|by|i|på|av|hos)\s+[^.,;!?\n]{0,80}`,
+  "giu",
+);
+
+/** Ignore where a business was written about when looking for a publication order. */
+export function withoutPressMentions(prompt: string): string {
+  return prompt.replace(PRESS_MENTION, " ");
+}
 
 /** Ignore a depicted shop when looking for sales functionality elsewhere in the order. */
 export function withoutStorefrontDepictions(prompt: string): string {

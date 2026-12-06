@@ -27,11 +27,15 @@ describe("buildScaffoldQueryContext", () => {
   });
 
   it("lets a brief-only trades profile reach the landing scaffold and publishing the blog scaffold", async () => {
+    const bare = await matchScaffoldAuto("Bygg en sida åt oss", "website", { useEmbeddings: false });
     const trades = await matchScaffoldAuto("Bygg en sida åt oss", "website", {
       useEmbeddings: false,
       queryContext: buildScaffoldQueryContext({ domainProfile: "trades" }),
     });
     expect(trades.scaffold?.id).toBe("landing-page");
+    // Landing is also the website default: the hints must earn the pick.
+    expect(bare.meta.keywordScores["landing-page"] ?? 0).toBeLessThan(2);
+    expect(trades.meta.keywordScores["landing-page"]).toBeGreaterThanOrEqual(2);
 
     const publishing = await matchScaffoldAuto("Bygg en sida åt oss", "website", {
       useEmbeddings: false,
