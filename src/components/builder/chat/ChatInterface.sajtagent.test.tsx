@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MessageOptions } from "@/lib/hooks/chat/types";
 import type { UploadedFile } from "@/components/media/file-upload-zone";
 import type { SajtagentContextValue } from "./sajtagent/SajtagentProvider";
+import { toast } from "sonner";
 
 vi.mock("sonner", () => ({
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn() }),
@@ -1468,11 +1469,11 @@ describe("ChatInterface — kvitto när ett utskick gått iväg (byggkuben)", ()
 
 const CAPTURE_PIXELS = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwyBNBAw/AcAR8oI+ItOQ4UAAAAASUVORK5CYII=";
 const CAPTURE_URL = "https://fixture.public.blob.vercel-storage.com/owner/capture.png";
-function completedCapture(id = "region-pixels") {
+function completedCapture(id = "region-pixels", detail: Partial<import("@/lib/builder/inspect-events").InspectCaptureEventDetail> = {}) {
   window.dispatchEvent(new CustomEvent(INSPECT_CAPTURE_EVENT, { detail: {
     id, demoUrl: "https://preview.example/chat_1", xPercent: 50, yPercent: 50,
     viewportWidth: 32, viewportHeight: 24, previewDataUrl: CAPTURE_PIXELS,
-    clip: { x: 8, y: 6, width: 16, height: 12 }, pointSummary: "Markerad yta",
+    clip: { x: 8, y: 6, width: 16, height: 12 }, pointSummary: "Markerad yta", ...detail,
   } }));
 }
 
@@ -1499,6 +1500,104 @@ it.each(["Fråga", "Auto"])("sends a completed captured image as an owned read-o
   expect(uploadZone.snapshot?.files).toEqual([]);
   await typeAndSend("Vad tycker du om texten?");
   expect(agent.send).toHaveBeenCalledTimes(2);
+});
+
+describe("capture uploads belong to the current composer and point instance", () => {
+  function uploads() {
+    const pending: Array<{ resolve: (response: Response) => void; reject: (error: Error) => void }> = [];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve, reject) => pending.push({ resolve, reject }))));
+    return pending;
+  }
+  const normal: UploadedFile = { id: "99", url: "https://files.example/normal.png", filename: "normal.png",
+    mimeType: "image/png", size: 12, status: "success", isPublicUrl: true };
+  function success(id: number) {
+    return Response.json({ success: true, media: { id, url: `${CAPTURE_URL}?id=${id}`, mimeType: "image/png", storageType: "blob" } });
+  }
+  async function settle(pending: ReturnType<typeof uploads>, index: number, outcome: string, id = 42) {
+    await act(async () => {
+      if (outcome === "network-error") pending[index].reject(new Error("Old upload failed"));
+      else pending[index].resolve(outcome === "success" ? success(id) : Response.json({ error: "Old upload failed" }, { status: 500 }));
+    });
+  }
+
+  it.each(["chat", "project", "A→B→A", "unmount"])("drops late upload success/error after %s while a new capture remains usable", async change => {
+    const pending = uploads();
+    const view = render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => uploadZone.snapshot?.onFilesChange([normal]));
+    act(() => completedCapture("same-id"));
+    expect(pending).toHaveLength(1);
+    if (change === "unmount") {
+      view.unmount();
+      await settle(pending, 0, "server-error");
+      expect(toast.error).not.toHaveBeenCalled();
+      return;
+    }
+    const next = change === "project" ? { chatId: "chat_1", projectId: "project_2" }
+      : { chatId: "chat_2", projectId: "project_1" };
+    view.rerender(<ComposerUnderTest {...next} mediaEnabled />);
+    if (change === "A→B→A") view.rerender(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    expect(screen.queryByText("Markerade punkter från preview")).toBeNull();
+    act(() => completedCapture("same-id", { pointSummary: "Ny markering" }));
+    await settle(pending, 0, "success");
+    expect(uploadZone.snapshot?.files).toEqual([normal]);
+    await settle(pending, 1, "success", 43);
+    expect(uploadZone.snapshot?.files?.map(file => file.id)).toEqual(["43", "99"]);
+    expect(screen.getByText("Ny markering")).toBeTruthy();
+  });
+
+  it.each(["server-error", "network-error"])("ignores a late %s after A→B→A without changing a new pending point", async outcome => {
+    const pending = uploads();
+    const view = render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => completedCapture("same-id"));
+    view.rerender(<ComposerUnderTest chatId="chat_2" projectId="project_2" mediaEnabled />);
+    view.rerender(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => completedCapture("same-id", { pointSummary: "Ny markering" }));
+    await settle(pending, 0, outcome);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(screen.queryByText("Old upload failed")).toBeNull();
+    expect(screen.getByText("Laddar upp punktbild...")).toBeTruthy();
+    await settle(pending, 1, "success", 43);
+    expect(uploadZone.snapshot?.files?.map(file => file.id)).toEqual(["43"]);
+  });
+
+  it.each(["success", "server-error", "network-error"])("ignores %s for a removed point and completes the other capture", async outcome => {
+    const pending = uploads();
+    render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => uploadZone.snapshot?.onFilesChange([normal]));
+    act(() => { completedCapture("removed", { xPercent: 10 }); completedCapture("kept", { xPercent: 70 }); });
+    const removed = screen.getByTitle("Punkt 2: x 10.0% y 50.0%").parentElement!;
+    fireEvent.click(within(removed).getByTitle("Ta bort punkt"));
+    await settle(pending, 0, outcome);
+    expect(uploadZone.snapshot?.files).toEqual([normal]);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(screen.getByText("Laddar upp punktbild...")).toBeTruthy();
+    await settle(pending, 1, "success", 43);
+    expect(uploadZone.snapshot?.files?.map(file => file.id)).toEqual(["43", "99"]);
+  });
+
+  it.each(["success", "server-error"])("keeps only the replacement when a repeated capture id gets a late %s", async outcome => {
+    const pending = uploads();
+    render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => completedCapture("same-id"));
+    act(() => completedCapture("same-id", { pointSummary: "Ersatt markering", xPercent: 70 }));
+    expect(screen.getByText("Ersatt markering")).toBeTruthy();
+    await settle(pending, 1, "success", 43);
+    await settle(pending, 0, outcome);
+    expect(uploadZone.snapshot?.files?.map(file => file.id)).toEqual(["43"]);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("does not resurrect the ninth capture's evicted point and keeps concurrent captures", async () => {
+    const pending = uploads();
+    render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => { for (let index = 0; index < 9; index++) completedCapture(`point-${index}`); });
+    expect(screen.getAllByTitle("Ta bort punkt")).toHaveLength(8);
+    await settle(pending, 0, "success", 40);
+    expect(uploadZone.snapshot?.files).toEqual([]);
+    for (let index = 8; index > 0; index--) await settle(pending, index, "success", 40 + index);
+    expect(uploadZone.snapshot?.files).toHaveLength(8);
+    expect(uploadZone.snapshot?.files?.some(file => file.id === "40")).toBe(false);
+  });
 });
 
 it("keeps the exact completed capture URL in an ordinary builder send", async () => {
