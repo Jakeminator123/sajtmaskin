@@ -1,5 +1,5 @@
 import { CHECKOUT_FLOW_TERMS, isTermFullyNegated } from "@/lib/builder/prompt-negation";
-import { proposesBooking } from "../build-spec/design-exclusions";
+import { imagesRemovedFrom, proposesBooking } from "../build-spec/design-exclusions";
 import type { ScaffoldVariant } from "../scaffold-variants";
 import { namesReplacedTypeface } from "../scaffold-variants/variant-look";
 import type { DynamicContextOptions } from "./types";
@@ -12,6 +12,10 @@ const RAW_COLOR =
   /#[\da-f]{3,8}\b|\b(?:oklch|rgba?|hsla?)\(|(?<!\p{L})(?:(?:varm|ben|kol|rost|mörk|ljus)?(?:vit|svart|grå|blå|grön|röd|gul|lila|rosa|brun|plommon|ljus|mörk)\p{L}*|beige|orange|turkos|violett|silver|guld|white|black|grey|gray|green|blue|red|yellow|purple|pink|plum|brown|ivory|cream|charcoal|rust|navy|teal|cyan|magenta|amber|gold|lavender|light|dark)(?!\p{L})/iu;
 const RAW_COLOR_ROLE =
   /(?:bakgrund|textfärg|färgade|accent|rubrik|palett|färgschema|färgläge|färgtema|background|text colou?r|heading|palette|colou?r scheme|(?:light|dark) mode)/iu;
+
+// Curated cues that propose a photograph. They are dropped only when the
+// customer removed imagery from the whole site.
+const PHOTO_CUE = /\b(?:photos?|photograph(?:s|y|ic)?|imagery|images?|pictures?)\b/i;
 
 export function hasRawPaletteDirection(prompt: string): boolean {
   return prompt
@@ -115,8 +119,10 @@ export function projectInitVariant(
   const lookFonts = designLook && !customerDirectedTypography({ userPrompt, buildSpec })
     ? designLook.fonts
     : null;
+  const imagesRemoved = imagesRemovedFrom(designPlan?.sectionDecisions ?? [], null);
   const keep = (line: string) =>
     !(lookFonts && namesReplacedTypeface(line, variant.fontPairings, lookFonts)) &&
+    !(imagesRemoved && PHOTO_CUE.test(line)) &&
     !(designPlan?.excludedCapabilities.includes("booking") && proposesBooking(line)) &&
     !(designPlan?.excludedCapabilities.includes("payments") && CHECKOUT_FLOW_TERMS.test(line) &&
       !isTermFullyNegated(line, CHECKOUT_FLOW_TERMS)) &&

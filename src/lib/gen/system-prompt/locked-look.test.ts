@@ -126,6 +126,27 @@ describe("projectInitVariant with a look", () => {
     expect(projected.themeTokens?.radius).toBe("0rem");
   });
 
+  it("drops photo cues only when the customer removed imagery from the whole site", () => {
+    const variant = warmLocal();
+    const cues = (projected: typeof variant) => [
+      ...projected.promptHints, ...(projected.signaturePatterns?.layouts ?? []), ...(projected.signaturePatterns?.motifs ?? []),
+    ];
+    const photo = /\b(?:photos?|photography|images?)\b/i;
+    const withPlan = (route: "/besok" | null, section: string | null = null) => projectInitVariant(variant, {
+      intent: "website",
+      buildSpec: { designPlan: { excludedCapabilities: [], sectionDecisions: [{
+        action: "remove", aspect: "imagery", route, section, direction: null,
+        description: "Inga bilder", evidence: "inga bilder",
+      }] } },
+    } as unknown as Parameters<typeof projectInitVariant>[1]);
+    const untouched = cues(projectInitVariant(variant, { intent: "website" }));
+    const photoCues = untouched.filter((line) => photo.test(line));
+    expect(photoCues.length).toBeGreaterThan(0);
+    expect(cues(withPlan(null))).toEqual(untouched.filter((line) => !photoCues.includes(line)));
+    expect(cues(withPlan("/besok"))).toEqual(untouched);
+    expect(cues(withPlan(null, "sidfoten"))).toEqual(untouched);
+  });
+
   it("leaves a variant untouched when no look is picked", () => {
     const variant = warmLocal();
     expect(projectInitVariant(variant, { intent: "website", designLook: null })).toEqual(

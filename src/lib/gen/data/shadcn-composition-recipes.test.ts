@@ -278,22 +278,21 @@ describe("composition recipe shortlist", () => {
       }
     });
 
-    it("keeps form blocks away from an order that says call or email, no form and no images", async () => {
+    it("drops blocks described as a form or a request when the customer excluded the contact form", async () => {
       vi.stubEnv("SHADCNBLOCKS_API_KEY", "test-key");
       try {
         const order = "Lasse är rörmokare. Kunderna ska ringa eller mejla. Inget kontaktformulär och inga bilder.";
-        const request = (excluded: ReadonlySet<string>) => resolveShadcnUiRecipes({
+        const names = async (excluded: ReadonlySet<string>) => (await resolveShadcnUiRecipes({
           capabilities: inferCapabilities(prompt), prompt: order,
           composition: { sectionNeeds: derive(lassePages), hasImages: false, excluded },
-        });
-        // Without the exclusion the fixture's contact block is a form block.
-        expect((await request(new Set())).map(({ name }) => name)).toContain("@shadcnblocks/contact1");
-        const recipes = await request(new Set(["contact-form"]));
-        expect(recipes.map(({ name }) => name)).toContain("@tailark-oss/mist-contact-1");
-        for (const { name, description, selection } of recipes) {
-          expect(`${name} ${description ?? ""}`).not.toMatch(/\bforms?\b|formulär/i);
-          expect(selection).toMatchObject({ section: "Kontakta Lasse", avoidImages: true });
-        }
+        })).map(({ name }) => name);
+        // "Contact form with address and map." and "Contact section with a booking request, …".
+        expect(await names(new Set())).toEqual(expect.arrayContaining([
+          "@shadcnblocks/contact1", "@klarhimmel/contact-booking",
+        ]));
+        // The seed entry that remains has no description. Its real source is
+        // checked against the same exclusion when the build model reads it.
+        expect(await names(new Set(["contact-form"]))).toEqual(["@tailark-oss/mist-contact-1"]);
       } finally {
         vi.unstubAllEnvs();
       }

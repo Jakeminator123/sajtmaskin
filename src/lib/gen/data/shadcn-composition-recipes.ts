@@ -129,7 +129,9 @@ function materialFromDescription(item: CompositionRecipeItem): RecipeMaterial {
 
 const capabilityAliases: Record<string, RegExp> = {
   booking: /(?<!\p{L})(?:booking|reservation|appointment|bokning|boka)\p{L}*/iu,
-  "contact-form": /(?<!\p{L})(?:contact[ -]form|kontaktformulär)\p{L}*/iu,
+  // Any form or request block: a customer who wants calls and email instead of
+  // a contact form is not served by a booking or quote request either.
+  "contact-form": /(?<!\p{L})(?:(?:contact|quote|booking|inquiry|enquiry)[ -]requests?|forms?(?!\p{L})|\p{L}*formulär\p{L}*|\p{L}*förfrågan|\p{L}*förfrågningar)/iu,
   "newsletter-subscribe": /(?<!\p{L})(?:newsletter|nyhetsbrev|subscribe)\p{L}*/iu,
   "testimonials-section": /(?<!\p{L})(?:testimonial|review|ratings?|star score|recension|omdöme)\p{L}*/iu,
   "gallery-lightbox": /(?<!\p{L})(?:gallery|galleri|lightbox)\p{L}*/iu,
