@@ -10,6 +10,28 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Preview (#1941). Embeddings ligger i Blob och delas av miljöerna. |
 | Ägarbeslut | Regenerering av variantembeddings skriver till Blob och körs av ägaren eller med uttryckligt mandat. Bransch som konfiguration (se fyndet "En ny bransch kräver en kod-PR i minst 7 filer") är ett arkitekturbeslut som väntar på ägaren och ingår inte i någon aktivitet här. |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1960, mergad till `preview` (`279d8321a`). Produktionen får ändringen vid promote, tillsammans med #1941.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Bransch till variantvalet | Byggd | Varianter har `domainProfiles`; hantverkarbeställningar får `warm-local` bland kandidaterna. |
+| 2. Embeddings och färskhetskontroll | Delvis | Koden är byggd (`textSha256` och test). Ägaren regenererar; tills dess saknar alla 41 poster hash och testet hoppas över. |
+| 3. Tokenkrockar i mallurvalet | Byggd | |
+| 4. Backendimporter i addenda | Byggd | Nytt test. `mA8N4h1POSv` (Basehub) är satt till `disabled`. |
+| 5. Skarpa evalförväntningar | Byggd | Eval är inte körd. |
+| 6. Styrka avgör domänklassningen | Byggd | Se uppföljningen nedan. |
+| 7. briefHint och 22 mallposter | Återstår | Utanför PR:ens uppdrag. Borttagning i Blob kräver ägarbeslut. |
+
+**Uppföljning ur granskningarna:**
+
+- Matord (bageri, pizzeria med flera) slår nu andra domäners specifika ord på listordning: "Webshop för ett bageri" ger restaurant (P2, påverkan 2).
+- Böjda former förlorar fortfarande: "Restaurangen har meny och konferens" ger event-venue (P2, påverkan 1).
+- Grundorsaken är listordning i stället för poäng. En robust domänklassning blir en egen aktivitet.
+- Tre genererade addenda med backendimporter är inte standardval och därför orörda: `NjOUgG6VT7X` (`process.env`), `rHTER3Yq6df` och `xAnNep21FiQ` (`@vercel/analytics`). Ägaren kan granska dem.
+- `sticky` räknas fortfarande som titelträff i mallurvalet.
+
 ## Mål
 
 En hantverkarbeställning ska få en variant som passar branschen, och mallurvalet ska inte matcha kodtokens.

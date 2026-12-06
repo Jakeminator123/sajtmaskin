@@ -10,6 +10,20 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Dossier (`data/dossiers/hard/resend-contact-form`) och capability-inferensen |
 | Ägarbeslut | Ingen. Slutför B2-T1 i `2026-12-03-sajtmaskin-lyft/00-arbetslista.md`. |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1952, mergad till `preview` (`bc1c612fa`). Produktionen får ändringen vid promote. Arbetslistans rad för B2-T1 är inte uppdaterad.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Spamskydd | Byggd | Honeypot `_gotcha` och tidsfälla (under 3 s räknas som bot). Ett avvisat anrop svarar som ett lyckat. Ämnet kapas till 150 tecken. Båda kontrollerna släpper igenom om fälten saknas. Demonotisen är besökarneutral. |
+| 2. Swish och Klarna i Stripe-dossiern | Byggd | Nytt steg i `providerSetup` och en mening i `summarySv`, belagt i Stripes dokumentation. Ingen kodändring. |
+| 3. Smalare väg till Resend | Byggd | Bara kontakt-, offert- och förfrågningsformulär (`needsContactForm`) väljer Resend i reservvägen. Sajtanalysen kräver formulärord som hela ord. |
+
+**Inte med i PR:n:** rate limit eller captcha på `/api/contact`, en strukturerad formulärsignal i sajtanalysen och nytt liveprov (`lastVerified` är orört; H14 åtgärd 6 äger provet).
+
+**Uppföljning ur granskningarna:** publiceringsnotisen säger fortfarande "Koppla e-post med Bygg integrationer" även när ingen Resend-dossier planeras. Se H02.
+
 ## Mål
 
 Kontaktformulärets route ska ha grundläggande spamskydd, generiska ord som "formulär" ska inte välja Resend-dossiern, och Stripe-dossiern ska säga hur Swish och Klarna aktiveras.
