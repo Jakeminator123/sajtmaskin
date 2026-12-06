@@ -78,6 +78,22 @@ function isVariantTemplateStyleReference(
   return attachment.purpose === VARIANT_TEMPLATE_STYLE_REFERENCE_PURPOSE;
 }
 
+/** Purpose the builder sets on a screenshot from the preview's mark tool (`ChatInterface`). */
+export const INSPECT_POINT_PURPOSE_PREFIX = "inspect point";
+/** Purpose the builder sets on a rendered Figma frame (`ChatInterface`). */
+export const FIGMA_REFERENCE_PURPOSE = "figma-reference";
+
+/**
+ * The user's own reference picture: a marked screenshot of the current
+ * preview or a rendered Figma frame. It shows what the user means and stays
+ * on the vision channel, but it is not content for the site and is never
+ * listed as an asset to embed.
+ */
+function isUserReferenceImage(attachment: RequestAttachment): boolean {
+  const purpose = asTrimmedString(attachment.purpose);
+  return purpose === FIGMA_REFERENCE_PURPOSE || purpose.startsWith(INSPECT_POINT_PURPOSE_PREFIX);
+}
+
 /** MIME type for an attachment (filename/url fallback). */
 export function getRequestAttachmentMediaType(
   attachment: RequestAttachment,
@@ -209,7 +225,8 @@ export function variantTemplateImageInSentPayload(
  */
 function formatEmbeddableMediaReferences(attachments: RequestAttachment[]): string {
   const embeddable = attachments.filter(
-    (attachment) => !isVariantTemplateStyleReference(attachment),
+    (attachment) =>
+      !isVariantTemplateStyleReference(attachment) && !isUserReferenceImage(attachment),
   );
   const images = embeddable.filter((a) => isImageAttachment(a));
   const videos = embeddable.filter((a) => isVideoAttachment(a));
@@ -268,6 +285,28 @@ function formatVariantTemplateStyleReferences(
   ].join("\n");
 }
 
+function formatUserReferenceImages(visualAttachments: RequestAttachment[]): string {
+  const references = visualAttachments.filter(isUserReferenceImage);
+  if (references.length === 0) return "";
+
+  const lines = [
+    "## Reference images (user-provided — do not embed)",
+    "",
+    "These images are on the vision channel to show what the user means: a screenshot the user marked in the current preview, or a rendered Figma design. Use them to locate the area to change or to mirror the layout.",
+    "Do NOT embed these images or their URLs in the generated project. They are not site content.",
+    "",
+  ];
+  references.forEach((attachment, index) => {
+    const name =
+      asTrimmedString(attachment.filename) ||
+      getFilenameFromUrl(attachment.url) ||
+      `reference-${index + 1}`;
+    const purpose = asTrimmedString(attachment.purpose);
+    lines.push(`- **${name}**${purpose ? ` — purpose: ${purpose}` : ""}`);
+  });
+  return lines.join("\n");
+}
+
 export function buildUserPromptContent(
   prompt: string,
   attachments?: RequestAttachment[],
@@ -281,10 +320,12 @@ export function buildUserPromptContent(
   // texten säger "One reference image is supplied on the vision channel", och
   // det får inte stå kvar när referensen trängdes ut av användarens bilder.
   const styleReferenceBlock = formatVariantTemplateStyleReferences(visualAttachments);
+  const userReferenceBlock = formatUserReferenceImages(visualAttachments);
   const textPrompt = [
     trimmed,
     mediaReferenceBlock,
     descriptorBlock,
+    userReferenceBlock,
     styleReferenceBlock,
   ]
     .filter((section) => section.length > 0)
@@ -316,7 +357,7 @@ export function summarizeDesignReferences(
     const filename =
       asTrimmedString(attachment.filename) || getFilenameFromUrl(attachment.url) || `reference-${index + 1}`;
     const purpose = asTrimmedString(attachment.purpose).slice(0, 240);
-    if (attachment.purpose === "figma-reference") {
+    if (attachment.purpose === FIGMA_REFERENCE_PURPOSE) {
       return {
         kind: "figma",
         label: filename,
@@ -328,7 +369,9 @@ export function summarizeDesignReferences(
       kind: "image",
       label: filename,
       ...(purpose && { purpose }),
-      ...(!isVariantTemplateStyleReference(attachment) && /^https:\/\/[^\s<>"`\\]+$/u.test(attachment.url)
+      // A design-plan asset with a URL reads as an available site asset.
+      ...(!isVariantTemplateStyleReference(attachment) && !isUserReferenceImage(attachment) &&
+        /^https:\/\/[^\s<>"`\\]+$/u.test(attachment.url)
         ? { url: attachment.url }
         : {}),
       note: "Use it as a visual reference for composition, style, or UI treatment when relevant.",

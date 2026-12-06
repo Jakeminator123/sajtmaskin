@@ -7,7 +7,7 @@ vi.mock("@/lib/ssrf-guard", async (importOriginal) => ({
   safeFetch: guardedFetch,
 }));
 
-const { quickScrapeWebsite, scrapeWebsite } = await import("./webscraper");
+const { quickScrapeWebsite, readPublicSourcePage, scrapeWebsite } = await import("./webscraper");
 
 function htmlResponse(html: string, url = "https://example.com/"): Response {
   const response = new Response(html, {
@@ -169,6 +169,47 @@ describe("quickScrapeWebsite content selection", () => {
 
     expect(result.wordCount).toBe(24);
     expect(result.textSummary).not.toContain("Outside");
+  });
+});
+
+describe("readPublicSourcePage pictures (H10)", () => {
+  beforeEach(() => {
+    guardedFetch.mockReset();
+  });
+
+  it("finds the logo in the header navigation and keeps nav and footer text out of the passages", async () => {
+    guardedFetch.mockResolvedValueOnce(htmlResponse(`
+      <html>
+        <head><title>Snickeri</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"></head>
+        <body>
+          <header><nav><a href="/"><img class="logo" src="/logo.png" alt="Snickarboden"></a><p>Meny</p></nav></header>
+          <h1>Vi bygger kök</h1><img src="/hero.jpg" alt="Kök i ek">
+          <footer><p>Navigeringstext i sidfoten</p><img src="/certifikat.png" alt="Certifierad"></footer>
+        </body>
+      </html>
+    `));
+
+    const page = await readPublicSourcePage("https://example.com/");
+
+    expect(page.images).toEqual([
+      { url: "https://example.com/logo.png", alt: "Snickarboden", kind: "logo" },
+      { url: "https://example.com/hero.jpg", alt: "Kök i ek" },
+      { url: "https://example.com/certifikat.png", alt: "Certifierad" },
+    ]);
+    expect(page.passages).toEqual(["Vi bygger kök"]);
+  });
+
+  it("offers a favicon without calling it the logo", async () => {
+    guardedFetch.mockResolvedValueOnce(htmlResponse(`
+      <html>
+        <head><link rel="icon" type="image/png" href="/favicon.png"></head>
+        <body><main><p>Text</p></main></body>
+      </html>
+    `));
+
+    const page = await readPublicSourcePage("https://example.com/");
+
+    expect(page.images).toEqual([{ url: "https://example.com/favicon.png", alt: undefined }]);
   });
 });
 
