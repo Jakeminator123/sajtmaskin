@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BuildSpec } from "../../build-spec";
+import { F2_PAYMENT_MOCK_SURFACE } from "../../f2-visitor-copy";
 import {
   buildImportedRepoBaselineSnapshot,
   buildImportedRepoContractContext,
@@ -344,5 +345,10 @@ describe("renderF2ContractBlock visitor-facing demo text (H02)", () => {
     expect(block).not.toContain("mejl aktiveras i 'Bygg integrationer'");
     expect(block).not.toContain("klicka 'Bygg integrationer' i previewpanelen");
     expect(block).not.toContain("Anmälan sparas när tjänsten kopplas in");
+  });
+
+  it("uses the payment text the F2 capability hint also renders", () => {
+    expect(block).toContain(`checkout summary card with ${F2_PAYMENT_MOCK_SURFACE} No Stripe`);
+    expect(block).not.toContain("Betala (demo)");
   });
 });

@@ -133,5 +133,33 @@ describe("DeployNameDialog publish notices (H02)", () => {
 
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect((screen.getByRole("button", { name: "Publicera" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByTestId("deploy-publish-check-unavailable")).toBeNull();
+  });
+
+  it("says the visitor check could not run, without blocking Publicera", () => {
+    const onConfirm = vi.fn();
+    render(
+      <DeployNameDialog
+        open
+        deployName="demo"
+        deployNameError={null}
+        isDeploying={false}
+        isSaving={false}
+        publishNotices={[]}
+        publishCheckUnavailable
+        onDeployNameChange={vi.fn()}
+        onCancel={vi.fn()}
+        onConfirm={onConfirm}
+      />,
+    );
+
+    expect(screen.getByTestId("deploy-publish-check-unavailable").textContent).toContain(
+      "Det gick inte att kontrollera vad besökarna möter på sajten",
+    );
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    const publish = screen.getByRole("button", { name: "Publicera" }) as HTMLButtonElement;
+    expect(publish.disabled).toBe(false);
+    fireEvent.click(publish);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 });

@@ -41,6 +41,12 @@ type DeployNameDialogProps = {
    * Publicera is enabled. Advisory: the owner can always confirm and publish.
    */
   publishNotices?: readonly PublishNotice[];
+  /**
+   * H02: readiness is missing or its latest poll failed, so the notices above
+   * may be absent or stale. The dialog says so in one neutral line and never
+   * blocks Publicera because of it.
+   */
+  publishCheckUnavailable?: boolean;
   onDeployNameChange: (value: string) => void;
   onCancel: () => void;
   /**
@@ -69,6 +75,7 @@ export function DeployNameDialog({
   projectId,
   existingHostingName,
   publishNotices,
+  publishCheckUnavailable,
   onDeployNameChange,
   onCancel,
   onConfirm,
@@ -86,6 +93,7 @@ export function DeployNameDialog({
           projectId={projectId}
           existingHostingName={existingHostingName}
           publishNotices={publishNotices}
+          publishCheckUnavailable={publishCheckUnavailable}
           onDeployNameChange={onDeployNameChange}
           onCancel={onCancel}
           onConfirm={onConfirm}
@@ -129,6 +137,7 @@ function DeployNameDialogForm({
   projectId,
   existingHostingName,
   publishNotices = [],
+  publishCheckUnavailable = false,
   onDeployNameChange,
   onCancel,
   onConfirm,
@@ -140,6 +149,7 @@ function DeployNameDialogForm({
   | "projectId"
   | "existingHostingName"
   | "publishNotices"
+  | "publishCheckUnavailable"
   | "onDeployNameChange"
   | "onCancel"
   | "onConfirm"
@@ -224,6 +234,14 @@ function DeployNameDialogForm({
           onDirtyChange={setSeoDirty}
           disabled={disabled}
         />
+        {publishCheckUnavailable ? (
+          <p
+            className="text-muted-foreground rounded-md border border-border px-3 py-2 text-xs"
+            data-testid="deploy-publish-check-unavailable"
+          >
+            Det gick inte att kontrollera vad besökarna möter på sajten just nu. Du kan publicera ändå.
+          </p>
+        ) : null}
         {publishNotices.length > 0 ? (
           <div
             className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2.5"

@@ -46,6 +46,18 @@ export function publishNoticesFromReadiness(
     }));
 }
 
+/**
+ * H02: true when the publish dialog cannot know what visitors will meet —
+ * readiness never arrived or its latest poll failed. The dialog then says so
+ * in one neutral line; publishing stays open (advisory, no block).
+ */
+export function isPublishCheckUnavailable(
+  readiness: ChatReadiness | null | undefined,
+  state: { isLoading: boolean; isError: boolean },
+): boolean {
+  return state.isError || (!readiness && !state.isLoading);
+}
+
 export function envKeysForReadinessItem(
   item: ChatReadinessItem,
   info: ChatReadinessInfo,

@@ -17,6 +17,7 @@ import {
   type Tier3BuildSpec,
 } from "@/lib/integrations/tier3-build-spec";
 import { BUILD_INTENT_GUIDANCE } from "../../intent-guidance";
+import { F2_PAYMENT_MOCK_SURFACE } from "../../f2-visitor-copy";
 import type { BuildSpec } from "../../build-spec";
 import type { PreGenerationContractContext } from "../../contract/pre-generation-contracts";
 import type {
@@ -237,7 +238,7 @@ export function renderF2ContractBlock(
     '- Form toast: real visitors read it on the published site. Never claim anything was sent, booked or saved, and never mention the builder ("demo", "Bygg integrationer", "Byggblock", "integrationsbygget", "previewpanelen"). Use `"Formuläret är inte kopplat ännu – mejla oss på <e-post> eller ring <telefon>."` with the contact e-mail and phone the site already shows from the customer\'s order or business facts, written literally inside the string; drop the half you have no confirmed value for. With neither, use `"Formuläret är inte kopplat ännu, så meddelandet skickades inte."` Never invent an e-mail address or phone number.',
     "- Contact/booking forms that would SEND EMAIL: still render the full, beautiful form UI (name/email/message fields, validation) with the form toast above. Do NOT emit an email API route, do NOT import an email SDK, and do NOT reference `process.env` for email addresses — never invent env keys like `BOOKING_TO_EMAIL`, `CONTACT_EMAIL_TO` or other `*_EMAIL` variables. Real email delivery is wired in F3 via the contact-form dossier's canonical keys (`RESEND_API_KEY`, `EMAIL_FROM`, `CONTACT_EMAIL_TO`).",
     '- Auth UIs: render a beautiful `<LoginForm>` with email/password fields that calls `toast.success("Inloggningen är inte öppen ännu.")` on submit. No real session.',
-    '- Payments UIs: render a beautiful checkout summary card with a `<Button>Betala</Button>` that opens a `<Dialog>` saying "Betalningen är inte kopplad ännu, så inget köp genomförs." No Stripe, no API call.',
+    `- Payments UIs: render a beautiful checkout summary card with ${F2_PAYMENT_MOCK_SURFACE} No Stripe, no API call.`,
     "- Search: client-side `Array.filter()` over the inline mock data.",
     "",
     ...renderF2MutedCapabilitiesLines(mutedCapabilities),

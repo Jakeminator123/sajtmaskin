@@ -4,6 +4,7 @@ import {
   deployReadinessBadgeClassName,
   envKeysForReadinessItem,
   formatDeployReadinessStatusLabel,
+  isPublishCheckUnavailable,
   publishNoticesFromReadiness,
 } from "./deploy-readiness-ui";
 
@@ -154,5 +155,22 @@ describe("publishNoticesFromReadiness (H02)", () => {
       { id: "planned-integrations", title: "Planerat.", detail: null, confirmLabel: null },
     ]);
     expect(publishNoticesFromReadiness(null)).toEqual([]);
+  });
+});
+
+describe("isPublishCheckUnavailable (H02)", () => {
+  const readiness = buildChatReadiness({
+    info: { versionId: "v", requiredEnvKeys: [], configuredEnvKeys: [], missingEnvKeys: [] },
+  });
+
+  it("flags missing readiness once loading is over, and any failed poll", () => {
+    expect(isPublishCheckUnavailable(null, { isLoading: false, isError: false })).toBe(true);
+    expect(isPublishCheckUnavailable(null, { isLoading: false, isError: true })).toBe(true);
+    expect(isPublishCheckUnavailable(readiness, { isLoading: false, isError: true })).toBe(true);
+  });
+
+  it("stays quiet while the first load runs and when readiness arrived", () => {
+    expect(isPublishCheckUnavailable(null, { isLoading: true, isError: false })).toBe(false);
+    expect(isPublishCheckUnavailable(readiness, { isLoading: false, isError: false })).toBe(false);
   });
 });
