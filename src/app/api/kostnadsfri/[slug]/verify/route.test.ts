@@ -701,6 +701,30 @@ describe("kostnadsfri verify route: snabbförslag efter rätt kod", () => {
     expect(prepare(row)).toMatchObject({ template: "transport", place: "Kista", offerings: [{ title: "Taxitrafik" }] });
   });
 
+  // Ägarens ja 2026-12-06 gäller verifierade inbjudningar med igenkänd bransch.
+  it("skapar inget nytt förslag efter koden när branschen inte känns igen", async () => {
+    enableQuick();
+    const unknown = pageRow({
+      industry: "Övrigt",
+      extra_data: { profile: { businessDescription: "Bolaget ska bedriva taxitrafik samt därmed förenlig verksamhet." } },
+    });
+    await verify(unknown);
+    const [, prepare] = ensureQuickDemo.mock.calls[0] as unknown as [string, (page: Record<string, unknown>) => unknown];
+    expect(prepare(unknown)).toBeNull();
+    expect(prepare({ ...unknown, industry: null })).toBeNull();
+    expect(prepare({ ...unknown, industry: "Taxi" })).toMatchObject({ template: "transport" });
+
+    // En fotomall kräver en styrkt undertyp och räknas som igenkänd.
+    const barber = pageRow({
+      company_name: "Melvins Barbershop AB",
+      industry: "Övrigt",
+      extra_data: { profile: { businessDescription: "Bolaget ska bedriva herrklippning och skäggvård." } },
+    });
+    await verify(barber);
+    const [, preparePhoto] = ensureQuickDemo.mock.calls[1] as unknown as [string, (page: typeof barber) => unknown];
+    expect(preparePhoto(barber)).toMatchObject({ template: "barber" });
+  });
+
   it("behåller guiden för eget konto och för ett bygge som startade i guiden", async () => {
     enableQuick();
     getCurrentUser.mockResolvedValue({ id: "user_own", email: "eget@example.com", provider: "email" });

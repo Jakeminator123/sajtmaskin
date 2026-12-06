@@ -32,7 +32,9 @@ fält som tidigare, så avsändaren behöver inte ändras.
 
 Företag som fått den vanliga inbjudan (länk och kod) får samma förslag efter rätt
 kod: `POST /api/kostnadsfri/<slug>/verify` svarar då med `quickPath`. Det gäller
-uppföljningsmejl och äldre utskick, och kräver ingen ny registrering.
+uppföljningsmejl och äldre utskick, och kräver ingen ny registrering. Efter koden
+skapas ett nytt förslag bara när branschen känns igen eller en fotomall är styrkt;
+`Övrigt` och okända etiketter får guiden, om inte mejlet redan gav ett förslag.
 
 `GET /api/kostnadsfri` returnerar `pages[].quickBuilder` per företag.
 Fältet kan saknas hos en äldre API-version. Värdet `null` betyder att

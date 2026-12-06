@@ -180,8 +180,8 @@ async function quickPathForVerified(
   if (!quickEnabled()) return null;
   // Ett bygge som startade i guiden fortsätter där.
   if (options.hasBoundProject && !hasQuickBuilderCampaignMarker(page.extra_data)) return null;
-  const quick = await ensureQuickDemo(page.slug, (row) =>
-    prepareQuickSite({
+  const quick = await ensureQuickDemo(page.slug, (row) => {
+    const site = prepareQuickSite({
       companyName: row.company_name,
       industry: row.industry,
       businessDescription: companyData.profile?.businessDescription,
@@ -189,8 +189,11 @@ async function quickPathForVerified(
       city: companyData.profile?.city,
       orgNumber: companyData.profile?.orgNumber,
       registeredAt: companyData.profile?.registeredAt,
-    }),
-  );
+    });
+    // Ägarens ja (PR #1946, 2026-12-06) gäller inbjudningar med igenkänd bransch.
+    // Det neutrala temat «original» betyder att branschen inte kändes igen.
+    return site?.template === "original" ? null : site;
+  });
   if (!quick) return null;
   const url = new URL(quickInviteUrl(quick.page, quick.draft));
   if (options.mailId) url.searchParams.set("mail_id", options.mailId);
