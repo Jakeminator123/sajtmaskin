@@ -690,10 +690,12 @@ export function PreviewPanel({
     setInspectStatus(null);
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [
+    chatId,
     previewUrl,
     versionId,
     activePreviewSessionId,
     activePreviewLifecycleToken,
+    frameLoadCount,
     hasVersionMismatch,
     isCodeView,
   ]);
@@ -759,6 +761,11 @@ export function PreviewPanel({
     chatId,
     versionId,
     previewUrl,
+    previewSessionId: activePreviewSessionId,
+    lifecycleToken: activePreviewLifecycleToken,
+    identityReady: previewIdentityCurrent,
+    frameLoadCount,
+    onPreviewIdentityStale: onPreviewSessionSuspect,
     isBlobConfigured,
     inspectMenu,
     setInspectMenu,
