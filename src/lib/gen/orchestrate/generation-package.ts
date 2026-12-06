@@ -60,6 +60,7 @@ export function buildGenerationInputPackage(
     variantId: finalized.variantId,
     lookFontPair: finalized.lookFontPair,
     variantTemplateId: finalized.variantTemplateId,
+    uiRecipeDiscovery: base.uiRecipeDiscovery,
     uiRecipeCandidates: uiRecipeCandidates?.length ? uiRecipeCandidates : undefined,
     importedRepoMode: input.importedRepoMode === true,
     importedRepoBaselineHash:

@@ -65,7 +65,7 @@ describe("siteBriefSchema", () => {
       mobile: "En kolumn", sectionOrder: ["Meny"], rhythm: "Luftigt", signature: null,
       motif: "En tryckt menyrad", typographicContrast: "Serifrubrik och rak lästext", paletteRoles: null,
       sectionNeeds: [{ section: "Meny", visitorTask: "Hitta dagens rätt", route: "/", query: "tryckt meny i rader",
-        material: "type", media: "none", density: "compact", textSpace: "long", mobile: "single-column", interaction: null }],
+        material: "type", media: "none", density: "compact", textSpace: "long", mobile: "single-column", interaction: null, contactForm: null }],
     }];
     const customerIntent = { ...baseIntent, structuralEdits, designDecisions };
     const brief = provider.parse({ customerIntent, designCompositions });

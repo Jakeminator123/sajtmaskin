@@ -43,22 +43,24 @@ CLI/MCP; `registry-descriptors.test.ts` locks the two together.
 | `community-registry-index.ts` | Server: cached (2 h) published index per descriptor, strip `files`, search/category/cursor. |
 | `community-registry-catalog.ts` | Client-safe browse types and category labels. |
 | `community-registry-client.ts` | Browser helpers for the community proxy routes. |
-| `registry-search.ts` | Pure ranking for component proposals and the build-model recipes: official index + community items scored per item (name, title, description, section groups and their Swedish/English synonyms). Owns `SMALL_BUSINESS_SECTION_TERMS`, the section groups shared with the build ranker (`SECTION_TERMS` in `src/lib/gen/data/shadcn-composition-recipes.ts`): add a new group there, with its key among its terms, and map its index family in `registry-catalog.ts`. |
+| `registry-search.ts` | Text search for explicit catalog and component proposal queries. |
 | `registry-service.ts` / `registry-cache.ts` / `registry-memory-cache.ts` | Official registry index/items, DB-backed index cache (official only), shared memory cache. |
 | `registry-url.ts` | Base URL and style resolution (`new-york-v4` canonical). |
 | `registry-utils.ts` | Import rewrites and insert prompt text (`buildShadcnBlockPrompt`, …). |
 
 ## Build-model recipes (`src/lib/gen/data/shadcn-ui-recipes.ts`)
 
-One path for init and "lägg till"-follow-ups: section needs (composition, or
-derived from capabilities and prompt) → one catalog (local toolkit, official
-index, every `resolver` descriptor) → one ranker
-(`shortlistCompositionRecipes`, capped per registry by `maxPerGeneration`).
-The model gets a description-only shortlist (max 5) and may read source for at
-most two of them in ONE `readUiRecipeSource` call. If an index is unreachable,
-the same ranker runs over the local catalog (toolkit, seeds, `@sajtmaskin`);
-the debug log records each registry's origin. Tests use the committed fixture
-indexes by default (`__fixtures__/`), so no test needs the network.
+The generator can browse the local toolkit, official index and every enabled
+resolver registry by catalog group. It sees item IDs, descriptions and declared
+media in pages, compares them against the section's visitor task, and can write
+its own section. The catalog loads on demand. When an upstream index fails,
+local seeds and the in-process registry remain available. Registry permissions
+apply to both browsing and reading source.
+
+The generator may fetch up to two seen IDs in one source call. Source results
+distinguish complete, partial and unavailable references. The normal builder
+then composes the section and saves the result. Inspect the saved version to
+verify what a customer actually received.
 
 ## API routes
 

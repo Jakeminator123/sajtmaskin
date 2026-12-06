@@ -145,6 +145,7 @@ export function computeLineageHash(pkg: {
   lookFontPair?: LookFontPair | null;
   variantTemplateId?: string | null;
   uiRecipeCandidates?: unknown;
+  uiRecipeDiscovery?: OrchestrationBase["uiRecipeDiscovery"];
   importedRepoMode?: boolean;
   importedRepoBaselineHash?: string | null;
   importedRepoCurrentHash?: string | null;
@@ -165,6 +166,7 @@ export function computeLineageHash(pkg: {
   if (pkg.lookFontPair !== undefined) h.update(JSON.stringify(pkg.lookFontPair));
   h.update(pkg.variantTemplateId ?? "");
   if (pkg.uiRecipeCandidates) h.update(JSON.stringify(pkg.uiRecipeCandidates));
+  if (pkg.uiRecipeDiscovery) h.update(JSON.stringify(pkg.uiRecipeDiscovery));
   h.update(pkg.importedRepoMode ? "imported-repo" : "standard-project");
   h.update(pkg.importedRepoBaselineHash ?? "");
   h.update(pkg.importedRepoCurrentHash ?? "");

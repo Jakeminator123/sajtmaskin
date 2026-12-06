@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../scaffolds/scaffold-search", () => ({
   searchScaffoldsWithDiagnostics: vi.fn(async () => ({
@@ -14,25 +14,11 @@ vi.mock("../scaffolds/scaffold-search", () => ({
   })),
 }));
 
-vi.mock("../data/shadcn-ui-recipes", () => ({
-  resolveShadcnUiRecipes: vi.fn(async () => [
-    {
-      name: "hero3",
-      source: "official",
-      itemType: "block",
-      files: [],
-      reason: "hero",
-    },
-  ]),
-}));
-
 import { resolveOrchestrationBase } from "./resolve-base";
 import type { InferredCapabilities } from "../capability-inference";
-import { resolveShadcnUiRecipes } from "../data/shadcn-ui-recipes";
 import { isTargetedRepairPrompt } from "../build-spec/prompt-patterns";
 import { buildAutoFixPrompt } from "@/lib/hooks/chat/helpers-autofix-prompt";
 
-const mockedResolveShadcnUiRecipes = vi.mocked(resolveShadcnUiRecipes);
 
 const noCapabilities: InferredCapabilities = {
   needsMotion: false,
@@ -70,20 +56,12 @@ function followUpInput(prompt: string, overrides: Record<string, unknown> = {}) 
 }
 
 describe("A4 — freeze UI recipes only on AUTO-FIX / targeted repair", () => {
-  beforeEach(() => {
-    mockedResolveShadcnUiRecipes.mockClear();
-  });
-
-  it("uses the chosen opening when an unlocked guided initial build has no brief", async () => {
+  it("allows catalog access for an unlocked guided initial build with no brief", async () => {
     const prompt = "Bygg en hemsida för en keramiker";
-    await resolveOrchestrationBase(followUpInput(prompt, {
+    const base = await resolveOrchestrationBase(followUpInput(prompt, {
       buildMethod: "wizard", generationMode: "init", previousFilesCount: 0,
     }));
-    expect(mockedResolveShadcnUiRecipes).toHaveBeenCalledWith(expect.objectContaining({
-      composition: expect.objectContaining({
-        sectionNeeds: [expect.objectContaining({ section: "Opening", media: "none" })],
-      }),
-    }));
+    expect(base.uiRecipeDiscovery).toMatchObject({ hasImages: false });
   });
 
   it("detects the AUTO-FIX header that buildAutoFixPrompt emits", () => {
@@ -105,7 +83,7 @@ describe("A4 — freeze UI recipes only on AUTO-FIX / targeted repair", () => {
     ].join("\n");
     const base = await resolveOrchestrationBase(followUpInput(prompt));
 
-    expect(mockedResolveShadcnUiRecipes).not.toHaveBeenCalled();
+    expect(base.uiRecipeDiscovery).toBeUndefined();
     expect(base.uiRecipes).toEqual([]);
   });
 
@@ -114,8 +92,8 @@ describe("A4 — freeze UI recipes only on AUTO-FIX / targeted repair", () => {
       followUpInput("Lägg till testimonials under heron"),
     );
 
-    expect(mockedResolveShadcnUiRecipes).toHaveBeenCalled();
-    expect(base.uiRecipes.map((recipe) => recipe.name)).toEqual(["hero3"]);
+    expect(base.uiRecipeDiscovery).toBeDefined();
+    expect(base.uiRecipes).toEqual([]);
   });
 
   it("does not freeze recipes when only the wrapped file context mentions quality gate", async () => {
@@ -136,7 +114,7 @@ describe("A4 — freeze UI recipes only on AUTO-FIX / targeted repair", () => {
 
     expect(isTargetedRepairPrompt(wrappedPrompt)).toBe(true);
     expect(isTargetedRepairPrompt(userPrompt)).toBe(false);
-    expect(mockedResolveShadcnUiRecipes).toHaveBeenCalled();
-    expect(base.uiRecipes.map((recipe) => recipe.name)).toEqual(["hero3"]);
+    expect(base.uiRecipeDiscovery).toBeDefined();
+    expect(base.uiRecipes).toEqual([]);
   });
 });
