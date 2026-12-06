@@ -23,4 +23,9 @@ export type InitBriefOptions = {
    * `useInitBrief` — Deep Brief ska bara köras vid init (innan chatten finns).
    */
   chatId?: string | null;
+  /**
+   * H09: the order carries an attached document (not an image or video), so
+   * `/api/ai/brief` plans from it instead of filling the order in by convention.
+   */
+  attachedDocument?: boolean;
 };

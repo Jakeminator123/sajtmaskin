@@ -302,6 +302,19 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
     expect(hints).not.toContain("Compare these design directions");
   });
 
+  it.each([
+    ["a text document", { url: "https://blob.example/tjanster.txt", filename: "tjanster.txt", mimeType: "text/plain" }, false],
+    ["a PDF", { url: "https://blob.example/meny.pdf", filename: "meny.pdf", mimeType: "application/pdf" }, false],
+    ["only a mood image", { url: "https://blob.example/stamning.jpg", filename: "stamning.jpg", mimeType: "image/jpeg" }, undefined],
+  ] as const)("H09: keeps a short order with %s from brief expansion only when a document is attached", async (_label, attachment, allowExpansion) => {
+    await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "Bygg sajten utifrån bifogad fil", attachments: [attachment] }),
+    }));
+    expect(tryGenerateServerAutoBrief).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].allowExpansion).toBe(allowExpansion);
+  });
+
   it("uses the customer's own order for matching and brief while preserving the agent's engineering plan", async () => {
     const originalCustomerPrompt = "Gör en portfolio för en vävateljé, helt fritt från bokning och e-handel.";
     const proposedMessage = "Lägg till onlinebokning och sätt en köpknapp i verkstadsportfolion.";

@@ -171,6 +171,20 @@ describe("useInitBrief — B1: returnerar briefen, ingen addendum-sträng", () =
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ designThemePreset: "custom", themeColors });
   });
 
+  it("H09: sends the attached-document flag only when the order has a document", async () => {
+    const { result } = renderHook(() => useInitBrief({ model: "openai/gpt-4.1", deep: true, imageGenerations: false }));
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ pages: [] })));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await result.current.generateDynamicInstructions("Bygg sajten utifrån bifogad fil", { forceDeepBrief: true, attachedDocument: true });
+      await result.current.generateDynamicInstructions("Eriks Bygg, snickare i Uppsala", { forceDeepBrief: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ attachedDocument: true });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).not.toHaveProperty("attachedDocument");
+  });
+
   it("stops initialization instead of silently falling back to another paid call when the brief receipt is unavailable", async () => {
     const { result } = renderHook(() => useInitBrief({ model: "openai/gpt-4.1", deep: true, imageGenerations: false }));
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: "brief_usage_unavailable", error: "Kostnadskvitto saknas" }), { status: 503 })));

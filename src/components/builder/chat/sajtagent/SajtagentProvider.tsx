@@ -52,9 +52,13 @@ import { useOpenClawChat, type OpenClawSendOptions } from "@/components/openclaw
 import { useOpenClawArmedContinuation } from "@/components/openclaw/useOpenClawArmedContinuation";
 import { parseOpenClawMessage } from "@/lib/openclaw/text-field-actions";
 import {
+  buildCodeSearchTurn,
+  buildCodeSearchUnavailableTurn,
   buildReadFilesLimitTurn,
   buildReadFilesTurn,
   READ_FILES_MAX_ROUNDS,
+  readFileRequestsFor,
+  searchCodeInFiles,
   selectRequestedFiles,
   type ReadableFile,
 } from "@/lib/openclaw/read-files";
@@ -373,7 +377,9 @@ export function SajtagentProvider({
   // intern `[Filinnehåll]`-tur. Rundor räknas per användarfråga så en modell
   // som ber om fil efter fil inte kan loopa; hydrerade rader körs aldrig.
   // Registersökning (`search_components`) går samma väg med en
-  // `[Registerträffar]`-tur och delar rundtaket.
+  // `[Registerträffar]`-tur och delar rundtaket. Kodsökning (`search_code`,
+  // H11) hämtar exakt samma filer som `read_files` (samma API, version och
+  // revisionskontroll) och söker bara i dem.
   //
   // Bokföring: ett svar räknas som hanterat först när dess tur faktiskt
   // skickats (eller medvetet nekats), så en hämtning som avbryts av ett
@@ -411,8 +417,9 @@ export function SajtagentProvider({
         last.delivery === "streaming") return;
     if (handledReadIdsRef.current.has(last.id) || inFlightReadIdRef.current === last.id) return;
     const action = parseOpenClawMessage(last.content).action;
-    // Två uppslag delar bokföring och rundtak: filläsning och registersökning.
-    if (action?.type !== "read_files" && action?.type !== "search_components") return;
+    // Uppslagen delar bokföring och rundtak: filläsning, kodsökning och registersökning.
+    if (action?.type !== "read_files" && action?.type !== "search_code" &&
+        action?.type !== "search_components") return;
     const agentMessages = agentMessagesNow;
 
     // Rundräknare nollställs vid varje riktig användarfråga.
@@ -454,6 +461,7 @@ export function SajtagentProvider({
     inFlightReadIdRef.current = last.id;
     void (async () => {
       let files: ReadableFile[] = [];
+      let filesLoaded = false;
       let searchTurn: string | null = null;
       try {
         if (action.type === "search_components") {
@@ -477,6 +485,7 @@ export function SajtagentProvider({
                   typeof file.name === "string" && typeof file.content === "string",
               )
               .map((file) => ({ name: file.name, content: file.content }));
+            filesLoaded = true;
           }
         }
       } catch {
@@ -492,7 +501,9 @@ export function SajtagentProvider({
       if (cancelled || chatIdRef.current !== chatId || !useOpenClawStore.getState().scopeKey.endsWith(`::${chatId}`)) return;
       const turn = action.type === "search_components"
         ? searchTurn ?? buildComponentSearchUnavailableTurn()
-        : buildReadFilesTurn(selectRequestedFiles(files, action.paths));
+        : action.type === "search_code"
+          ? filesLoaded ? buildCodeSearchTurn(searchCodeInFiles(files, action)) : buildCodeSearchUnavailableTurn()
+          : buildReadFilesTurn(selectRequestedFiles(files, readFileRequestsFor(action)));
       // Hanterat och räknat först när turen faktiskt nått servern: ett utskick
       // som aldrig startade (agenten hann börja strömma igen) lämnar svaret
       // obehandlat så nästa effekt kan försöka om.

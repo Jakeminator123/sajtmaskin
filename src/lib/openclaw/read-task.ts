@@ -70,6 +70,8 @@ async function readBuilderContext(request: Request, question: string, conversati
     navigate: true,
     fullCodeContextMaxChars: 12_000,
     manifestFileLimit: 12,
+    // Lästuren kan inte läsa filer: manifestet stannar vid sin budget (H11).
+    manifestOtherPaths: false,
     verifyOwnership: async (cid, vid) => cid === chatId && vid === owned.version.id
       ? { chatId, versionId: owned.version.id } : null,
   });

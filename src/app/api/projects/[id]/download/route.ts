@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { getProjectByIdForOwner, getProjectData } from "@/lib/db/services/projects";
 import { sanitizeProjectPath } from "@/lib/utils/path-utils";
+import { trackSiteDownload } from "@/lib/analytics/track-site-download";
 import JSZip from "jszip";
 import {
   importedFileContentForExport,
@@ -156,6 +157,8 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       .substring(0, 50);
     const filename = `${safeProjectName}-${Date.now()}.zip`;
 
+    // Räknas i `/admin` (H17); skrivs efter svaret.
+    trackSiteDownload(request, "zip", user.id);
     // Return ZIP file
     return new NextResponse(zipArrayBuffer, {
       headers: {

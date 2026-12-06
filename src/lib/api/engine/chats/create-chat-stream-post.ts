@@ -70,7 +70,12 @@ import { getDefaultThinkingEnabled } from "@/lib/gen/default-thinking";
 import { compressUrls } from "@/lib/gen/url-compress";
 import { dumpOwnEngineCodegenFromFullSystem } from "@/lib/gen/prompt-dump";
 import { getSystemPromptLengths } from "@/lib/gen/system-prompt";
-import { normalizeRequestAttachments, summarizeDesignReferences } from "@/lib/gen/request-metadata";
+import {
+  isImageRequestAttachment,
+  isVideoRequestAttachment,
+  normalizeRequestAttachments,
+  summarizeDesignReferences,
+} from "@/lib/gen/request-metadata";
 import { parseChatRequestMeta } from "./parse-chat-request-meta";
 import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { getCurrentUser } from "@/lib/auth/auth";
@@ -510,6 +515,13 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           })
         ) {
           const autoBriefStartedAt = Date.now();
+          // H09: an attached document carries the content a short order leaves
+          // open, so the brief must not fill it in by trade convention. Images
+          // and videos can be mood references and keep the scope decision.
+          const hasAttachedDocument = requestAttachments.some(
+            (attachment) =>
+              !isImageRequestAttachment(attachment) && !isVideoRequestAttachment(attachment),
+          );
           const generated = await tryGenerateServerAutoBrief({
             prompt: customerMessage,
             originalCustomerPrompt,
@@ -521,6 +533,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             signal: createServerAutoBriefSignal(req.signal),
             variantHints: variantHintsText,
             auditContext,
+            ...(hasAttachedDocument ? { allowExpansion: false } : {}),
           });
           if (generated) {
             serverAutoBrief = generated.brief;
