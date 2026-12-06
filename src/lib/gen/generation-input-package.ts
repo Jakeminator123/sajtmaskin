@@ -52,6 +52,10 @@ export interface GenerationSource {
   inspirationBlockKept?: boolean;
   /** `variant-reference` only: excerpt delivery. Unknown when a shortened block carried excerpts. */
   addendumTextSent?: boolean;
+  /** `ui-recipe` read by the generator: the registry's licence marking at read time, null when unmarked. */
+  license?: { id: string; status: string } | null;
+  /** `ui-recipe` read by the generator: sha256 per source file it received. */
+  fileDigests?: Record<string, string>;
 }
 
 export interface GenerationInputPackage extends OrchestrationBase {

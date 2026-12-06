@@ -1043,6 +1043,7 @@ export async function handleMessageStreamRequest(
           onConfirmedNoArtifact: () => failBuildRequest(acceptedBuildRequest),
           onCompleted: (versionId) => completeBuildRequest(acceptedBuildRequest, versionId),
           acceptedRegistryBlock,
+          registryReferenceOrder: Boolean(registryReferenceInstructions),
           confirmedHeroOrder,
           req,
           chatId,
