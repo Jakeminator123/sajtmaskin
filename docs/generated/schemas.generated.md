@@ -11,7 +11,7 @@
 <!-- source-fingerprint: docs/schemas/strict/domain-rules.schema.json sha256:2e44386312657cdd -->
 <!-- source-fingerprint: docs/schemas/strict/dossier-stub-created.schema.json sha256:679b125ad148dea6 -->
 <!-- source-fingerprint: docs/schemas/strict/dossier-verbatim-restored.schema.json sha256:dbeaefe19ccead17 -->
-<!-- source-fingerprint: docs/schemas/strict/dossier.schema.json sha256:ba665d405569c1a1 -->
+<!-- source-fingerprint: docs/schemas/strict/dossier.schema.json sha256:c27955af5d55763a -->
 <!-- source-fingerprint: docs/schemas/strict/embeddings-blob-manifest.schema.json sha256:6c21539f9d39980d -->
 <!-- source-fingerprint: docs/schemas/strict/env-policy.schema.json sha256:6fead5ada9616f55 -->
 <!-- source-fingerprint: docs/schemas/strict/image-replaced-with-placeholder.schema.json sha256:08f1d3d1cba188ad -->

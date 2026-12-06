@@ -230,7 +230,7 @@
     "verificationStatus": {
       "type": "string",
       "enum": ["accepted", "unverified"],
-      "description": "Explicit evidence state. 'unverified' always fails the dedicated freshness gate, regardless of how recent lastVerified looks. Omitted is accepted only for backward compatibility with manifests that already used lastVerified as acceptance evidence."
+      "description": "Explicit evidence state, required for every catalog manifest (npm run dossiers:validate-all). 'accepted' requires an evidence record in data/dossiers/_evidence/<id>.json from a real acceptance pass whose content hash still matches the dossier; otherwise use 'unverified'. 'unverified' always fails the dedicated freshness gate, regardless of how recent lastVerified looks. The runtime registry does not reject an omitted value, so older drafts stay loadable."
     },
     "sourceRepoUrl": {
       "type": "string",

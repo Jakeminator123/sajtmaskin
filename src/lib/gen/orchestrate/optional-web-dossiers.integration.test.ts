@@ -61,7 +61,13 @@ const article = [
   '}',
 ].join("\n");
 
-const piano = [
+// A version saved before the playable-piano dossier was removed (H14, ägarbeslut D2).
+const legacyPianoFile: CodeFile = {
+  path: "components/playable-piano.tsx",
+  language: "tsx",
+  content: '"use client";\nexport function PlayablePiano() {\n  return <section aria-label="Spelbart piano" />;\n}\n',
+};
+const legacyPianoPage = [
   'import { PlayablePiano } from "@/components/playable-piano";',
   'export default function Page() { return <main><h1>Gnalten</h1><PlayablePiano /></main>; }',
 ].join("\n");
@@ -70,7 +76,6 @@ const flyingObject = [
   '"use client";',
   'import { Float } from "@react-three/drei";',
   'import { ThreeCanvasShell } from "@/components/three-canvas-shell";',
-  'import { PlayablePiano } from "@/components/playable-piano";',
   'function ObjectInFlight() {',
   '  return <Float speed={2}><mesh><octahedronGeometry args={[0.8]} /><meshNormalMaterial /></mesh></Float>;',
   '}',
@@ -80,14 +85,13 @@ const flyingObject = [
   '      fallback={<div className="grid h-full place-items-center"><span aria-hidden="true" className="size-20 rotate-45 bg-violet-500" /></div>}>',
   '      <ObjectInFlight />',
   '    </ThreeCanvasShell>',
-  '    <PlayablePiano />',
   '  </main>;',
   '}',
 ].join("\n");
 
 const plainPage = 'export default function Page() { return <main><h1>Vår verkstad</h1></main>; }';
 const threePackages = ["three", "@react-three/fiber", "@react-three/drei"];
-const newWebCapabilities = ["content-comparison", "reading-progress", "playable-piano"];
+const newWebCapabilities = ["content-comparison", "reading-progress"];
 
 function finalize(
   base: Awaited<ReturnType<typeof resolveOrder>>,
@@ -143,16 +147,15 @@ describe("valbara funktioner för webbscaffolds", () => {
     expect(blog.dossierSelection?.byCapability["reading-progress"]).toEqual(["reading-progress"]);
   });
 
-  it("builds the reconstructed Gnalten order with both the piano and the 3D shell", async () => {
+  it("builds the reconstructed Gnalten order with the 3D shell and leaves the piano to generated code (H14)", async () => {
     const order = "Bygg en upplevelsesajt för Gnalten med ett spelbart piano och ett flygande, tredimensionellt objekt. Låt besökaren spela piano direkt på sidan. Ge utformningen, rörelsen och kompositionen ett eget konstnärligt uttryck.";
     const base = await resolveOrder("landing-page", order);
     expect(base.dossierSelection?.byCapability["visual-3d"]).toEqual(["three-fiber-canvas"]);
-    expect(base.dossierSelection?.byCapability["playable-piano"]).toEqual(["playable-piano"]);
+    expect(base.dossierSelection?.byCapability["playable-piano"]).toBeUndefined();
     expect(base.dossierSelection?.byCapability["interactive-game"]).toBeUndefined();
     const result = finalize(base, flyingObject);
-    expect(result.exported.map(({ path }) => path)).toEqual(expect.arrayContaining([
-      "components/playable-piano.tsx", "components/three-canvas-shell.tsx",
-    ]));
+    expect(result.exported.map(({ path }) => path)).toContain("components/three-canvas-shell.tsx");
+    expect(result.exported.map(({ path }) => path)).not.toContain("components/playable-piano.tsx");
     expect(result.dependencies).toMatchObject({
       "three": "0.185.1",
       "@react-three/fiber": "9.8.2",
@@ -342,9 +345,10 @@ describe("valbara funktioner för webbscaffolds", () => {
   });
 
   it("keeps a delivered web file during a neutral follow-up without restoring phantom choices", async () => {
-    const previousFiles = finalize(await resolveOrder("landing-page", "Besökaren ska kunna spela på piano."), piano).exported;
-    const savedPiano = previousFiles.find(({ path }) => path === "components/playable-piano.tsx");
-    expect(savedPiano).toBeDefined();
+    const delivered = buildAddDossierMessage({ id: "content-comparison", label: "Jämförelse" });
+    const previousFiles = finalize(await resolveOrder("landing-page", delivered), comparison).exported;
+    const savedComparison = previousFiles.find(({ path }) => path === "components/content-comparison.tsx");
+    expect(savedComparison).toBeDefined();
     const base = await resolveOrder("landing-page", "Byt rubrik.", {
       generationMode: "followUp",
       persistedScaffoldId: "landing-page",
@@ -362,11 +366,38 @@ describe("valbara funktioner för webbscaffolds", () => {
         previewSessionId: null,
       },
     });
-    expect(base.dossierSelection?.byCapability["playable-piano"]).toBeTruthy();
-    expect(base.dossierSelection?.byCapability["content-comparison"]).toBeUndefined();
+    expect(base.dossierSelection?.byCapability["content-comparison"]).toBeTruthy();
     expect(base.dossierSelection?.byCapability["reading-progress"]).toBeUndefined();
-    const result = finalize(base, piano.replace("Gnalten", "Fasett"), previousFiles);
-    expect(result.exported.find(({ path }) => path === savedPiano?.path)?.content).toBe(savedPiano?.content);
+    const result = finalize(base, comparison.replace("Start", "Bas"), previousFiles);
+    expect(result.exported.find(({ path }) => path === savedComparison?.path)?.content).toBe(savedComparison?.content);
+  });
+
+  it("keeps a saved playable-piano file as an ordinary project file after the dossier was removed (H14)", async () => {
+    const saved = [
+      ...finalize(await resolveOrder("landing-page", "Gör en enkel sida."), legacyPianoPage).exported
+        .filter(({ path }) => path !== legacyPianoFile.path),
+      legacyPianoFile,
+    ];
+    const base = await resolveOrder("landing-page", "Byt rubrik.", {
+      generationMode: "followUp",
+      persistedScaffoldId: "landing-page",
+      previousFilesCount: saved.length,
+      previousFilePaths: saved.map(({ path }) => path),
+      brief: { requestedCapabilities: ["playable-piano"] },
+      followUpContract: {
+        baseVersionId: "base",
+        snapshotBrief: null,
+        scaffoldId: "landing-page",
+        variantId: null,
+        routePlan: { existingRoutePaths: ["/"], existingShellRoutePaths: [] },
+        capabilities: ["playable-piano"],
+        qualityTarget: null,
+        previewSessionId: null,
+      },
+    });
+    expect(base.dossierSelection?.byCapability["playable-piano"]).toBeUndefined();
+    const result = finalize(base, legacyPianoPage.replace("Gnalten", "Fasett"), saved);
+    expect(result.exported.find(({ path }) => path === legacyPianoFile.path)?.content).toBe(legacyPianoFile.content);
   });
 
   it.each([
@@ -378,22 +409,22 @@ describe("valbara funktioner för webbscaffolds", () => {
     "Låt besökaren spela på en flygel.",
     "Låt mig spela på ett digitalt piano direkt på sidan.",
     "Bygg en webbplats där man kan spela digitalt piano.",
-  ])("omits game guidance and 3D from a piano-only order (%s)", async (prompt) => {
+  ])("omits game guidance, 3D and a catalog block from a piano-only order (%s)", async (prompt) => {
     const base = await resolveOrder("landing-page", prompt);
     expect(base.capabilities.needsGame).toBe(false);
     expect(base.dossierSelection?.byCapability["interactive-game"]).toBeUndefined();
-    expect(base.dossierSelection?.byCapability["playable-piano"]).toEqual(["playable-piano"]);
+    expect(base.dossierSelection?.byCapability["playable-piano"]).toBeUndefined();
     expect(buildCapabilityHints(base.capabilities) ?? "").not.toContain("Game / playable mechanic requested");
-    const result = finalize(base, piano);
-    expect(result.exported.some(({ path }) => path === "components/playable-piano.tsx")).toBe(true);
+    const result = finalize(base, plainPage);
+    expect(result.exported.some(({ path }) => path === "components/playable-piano.tsx")).toBe(false);
     for (const name of threePackages) expect(result.dependencies[name]).toBeUndefined();
   });
 
-  it("installs the piano when explicitly picked by dossier ID", async () => {
+  it("ignores an old catalog pick of the removed playable-piano (H14)", async () => {
     const order = buildAddDossierMessage({ id: "playable-piano", label: "Instrument" });
     const base = await resolveOrder("landing-page", order);
-    expect(base.dossierSelection?.byCapability["playable-piano"]).toEqual(["playable-piano"]);
-    expect(finalize(base, piano).exported.map(({ path }) => path)).toContain("components/playable-piano.tsx");
+    expect(base.dossierSelection?.byCapability["playable-piano"]).toBeUndefined();
+    expect(finalize(base, plainPage).exported.map(({ path }) => path)).not.toContain("components/playable-piano.tsx");
   });
 
   it.each(["init", "followUp"] as const)("keeps digital-piano sales copy free of the piano during %s", async (generationMode) => {
@@ -409,10 +440,9 @@ describe("valbara funktioner för webbscaffolds", () => {
     expect(finalize(base, plainPage).exported.map(({ path }) => path)).not.toContain("components/playable-piano.tsx");
   });
 
-  it("keeps a playable piano and a separately requested game", async () => {
+  it("keeps a separately requested game beside a playable piano", async () => {
     const base = await resolveOrder("landing-page", "Build a playable grand piano and a separate arcade game.");
     expect(base.capabilities.needsGame).toBe(true);
-    expect(base.dossierSelection?.byCapability["playable-piano"]).toEqual(["playable-piano"]);
     expect(base.dossierSelection?.byCapability["interactive-game"]).toEqual(["interactive-game-loop"]);
   });
 

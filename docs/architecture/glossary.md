@@ -50,7 +50,7 @@ Slå upp produktord i **Kärntermer**, adresser i **Publicering och URL-nivåer*
 | Designläge / designversion | Byggläget **Design**, med renderbar preview som mål. Äldre namn är F2. |
 | Integrationsbygge / integrationsversion | Byggläget **Integrationer**, med fungerande integration, bygge och publicerbarhet som mål. Äldre namn är F3. |
 | `setupUrl` / `sourceRepoUrl` | `envVars[].setupUrl` leder till tjänsten där användaren hämtar ett värde. `sourceRepoUrl` anger dossierimplementationens ursprung. |
-| Dossier-verifiering | Vid `verificationStatus: "unverified"` anger `lastVerified` källans eller importens datum. Acceptans kräver separat bevis. |
+| Dossier-verifiering | Vid `verificationStatus: "unverified"` anger `lastVerified` källans eller importens datum. `accepted` kräver en bevispost i `data/dossiers/_evidence/<id>.json` vars innehållshash stämmer med dossiern; ändras koden efter provet räknas den som ändrad efter verifiering. |
 | dossierEnvScope | Avgränsar exempelvärden och pipeline-skapad `.env.local` till de valda dossierernas miljönycklar. |
 | pipeline-authored `.env.local` | Placeholderfil som scaffold-merge kan lägga i ett genererat projekt. Känns igen på `PIPELINE_ENV_LOCAL_MARKER`. |
 | buildBlockingKeys | Dossiernycklar med `enforcement: "build"` som saknar godtagbart värde och därmed blockerar integrationspublicering. |

@@ -359,7 +359,6 @@ describe("keyword hits beside a grounded interpretation", () => {
     ["CSV export", "Bygg en sajt för föreningen där styrelsen kan exportera medlemslistan som CSV.", "record-csv-export"],
     ["comparison", "Visa en jämförelsetabell mellan våra två paket.", "content-comparison"],
     ["reading progress", "En blogg där artiklarna visar läsförloppet medan man läser.", "reading-progress"],
-    ["piano", "En musikskola med ett spelbart piano på sajten.", "playable-piano"],
     ["map", "Visa vår adress på en karta på kontaktsidan.", "map-display"],
     ["search", "Besökarna ska kunna söka bland artiklarna.", "site-search"],
     ["carousel", "Besökarna ska kunna bläddra mellan bilderna från våra projekt.", "carousel"],
