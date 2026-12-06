@@ -2,6 +2,7 @@
  * Chat hook types — shared by both the own engine and v0 fallback.
  */
 import type { ChatMessage } from "@/lib/builder/types";
+import type { UserVersionSelection } from "./build-request";
 import type { BuildIntent, BuildMethod } from "@/lib/builder/build-intent";
 import type { PromptSourceMeta } from "@/lib/builder/prompt-builder";
 import type { ScaffoldMode } from "@/lib/gen/scaffolds";
@@ -294,6 +295,8 @@ export type ChatMessagingParams = {
   builderUi?: import("@/lib/builder/studio-ui").BuilderUi;
   /** When set, follow-up stream sends `meta.engineBaseVersionId` so the server merges from that version. */
   activeVersionId?: string | null;
+  /** Only the UI's explicit version picker writes this; automatic sync does not. */
+  userVersionSelection?: UserVersionSelection;
   /**
    * 5-2 stale-base gate: the version the client currently believes is newest
    * for this chat (`derived.latestVersionId`). useSendMessage forwards it as

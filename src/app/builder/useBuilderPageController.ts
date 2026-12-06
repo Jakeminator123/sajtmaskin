@@ -35,6 +35,7 @@ import { useBuilderEntryHydration } from "./page-controller/useBuilderEntryHydra
 import { useBuilderFeatureFlags } from "./page-controller/useBuilderFeatureFlags";
 import { useBuilderFilesContext } from "./page-controller/useBuilderFilesContext";
 import { useBuilderGenerationPreferences } from "./page-controller/useBuilderGenerationPreferences";
+import { useBuilderUserVersionSelection } from "./page-controller/useBuilderUserVersionSelection";
 import { useBuilderInstructionPreferences } from "./page-controller/useBuilderInstructionPreferences";
 import { useBuilderPreviewVersionSync } from "./page-controller/useBuilderPreviewVersionSync";
 import { useBuilderProjectHydration } from "./page-controller/useBuilderProjectHydration";
@@ -506,6 +507,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     createdChatSettingsRef.current = { chatId: id, ...settings };
   }, []);
   const requestedUi = explicitBuilderUi(searchParams.get("ui"));
+  const { userVersionSelection, onUserVersionSelect } = useBuilderUserVersionSelection(state.chatId, state.appProjectId);
   const { isModelTierReady, setCustomerDesignTheme } = useBuilderGenerationPreferences({
     chatId,
     appProjectId: state.appProjectId,
@@ -527,6 +529,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
       chatId: state.chatId,
       builderUi: requestedUi,
       activeVersionId: derived.activeVersionId,
+      userVersionSelection,
       // 5-2 stale-base gate: the client's current notion of the newest version,
       // distinct from `activeVersionId` (which can be a deliberately-selected
       // older version). Forwarded as `meta.engineLatestKnownVersionId`.
@@ -661,6 +664,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     appliedPreviewHandoffKeysRef,
     setCurrentPreviewUrl: state.setCurrentPreviewUrl,
     setSelectedVersionId: state.setSelectedVersionId,
+    onUserVersionSelect,
     setIsVersionPanelCollapsed: state.setIsVersionPanelCollapsed,
   });
 

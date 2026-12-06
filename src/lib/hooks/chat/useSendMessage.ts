@@ -70,6 +70,7 @@ export function useSendMessage(
   const {
     chatId,
     activeVersionId,
+    userVersionSelection,
     latestKnownVersionId,
     appProjectId,
     selectedModelTier,
@@ -454,7 +455,7 @@ export function useSendMessage(
         const streamRequestStartedAt = Date.now();
         const intent = buildRequestIntent(messageText, { options, ...orderControls, buildIntent: effectiveBuildIntent });
         let order = pendingBuildRequest(orderScope, intent, `${engineChatBaseUrl(chatId)}/stream`, requestBody,
-          appProjectId ? { scope: `${appProjectId}:new`, chatId } : undefined);
+          appProjectId ? { scope: `${appProjectId}:new`, chatId } : undefined, userVersionSelection);
         pendingOrder = order;
         let response = await fetch(order.url, {
           method: "POST",
@@ -498,7 +499,7 @@ export function useSendMessage(
             });
             mutateVersions();
             finishBuildRequest(order.scope, order.id);
-            order = pendingBuildRequest(orderScope, intent, `${engineChatBaseUrl(chatId)}/stream`, requestBody);
+            order = pendingBuildRequest(orderScope, intent, `${engineChatBaseUrl(chatId)}/stream`, requestBody, undefined, userVersionSelection);
             pendingOrder = order;
             response = await fetch(`${engineChatBaseUrl(chatId)}/stream`, {
               method: "POST",
@@ -832,6 +833,7 @@ export function useSendMessage(
     [
       chatId,
       activeVersionId,
+      userVersionSelection,
       latestKnownVersionId,
       appProjectId,
       createNewChat,

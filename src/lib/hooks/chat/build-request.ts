@@ -4,7 +4,8 @@ import { pollBackoffDelayMs } from "@/lib/hooks/poll-backoff";
 import { getCurrentInitBuildChoices, restoreSubmittedInitBuildChoices, storedInitBuildChoicesSchema } from "@/lib/builder/init-build-choices";
 import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-presets";
 
-type PendingBuildRequest = { id: string; scope: string; intent: string; url: string; body: Record<string, unknown>; chatId?: string; pageInstance?: string };
+export type UserVersionSelection = { id: string; versionId: string };
+type PendingBuildRequest = { id: string; scope: string; intent: string; url: string; body: Record<string, unknown>; chatId?: string; pageInstance?: string; versionSelectionId?: string };
 const pageInstance = crypto.randomUUID();
 const memory = new Map<string, PendingBuildRequest>();
 const memoryOnly = new Set<string>();
@@ -43,14 +44,29 @@ function write(order: PendingBuildRequest) {
     memoryOnly.delete(order.scope);
   } catch { memoryOnly.add(order.scope); }
 }
-export function pendingBuildRequest(scope: string, intent: string, url: string, body: Record<string, unknown>, resumeInit?: { scope: string; chatId: string }): PendingBuildRequest {
+export function pendingBuildRequest(scope: string, intent: string, url: string, body: Record<string, unknown>, resumeInit?: { scope: string; chatId: string }, versionSelection?: UserVersionSelection): PendingBuildRequest {
+  const canReuse = (saved: PendingBuildRequest) => !versionSelection || saved.versionSelectionId === versionSelection.id ||
+    (saved.body?.meta as Record<string, unknown> | undefined)?.engineBaseVersionId === versionSelection.versionId;
+  const reuse = (saved: PendingBuildRequest) => {
+    if (!versionSelection || saved.versionSelectionId === versionSelection.id) return saved;
+    const updated = { ...saved, versionSelectionId: versionSelection.id };
+    write(updated);
+    return updated;
+  };
   if (resumeInit) {
     const init = read(resumeInit.scope);
-    if (init?.chatId === resumeInit.chatId && init.intent === intent) return init;
+    if (init?.chatId === resumeInit.chatId && init.intent === intent) {
+      if (canReuse(init)) return reuse(init);
+      // The next send deliberately starts from a chosen version instead of
+      // recovering init. Do not revive the abandoned init receipt after F5.
+      finishBuildRequest(init.scope, init.id);
+    }
   }
   const saved = read(scope);
-  if (saved?.intent === intent) return saved;
-  const next = { id: crypto.randomUUID(), scope, intent, url, body, pageInstance };
+  if (saved?.intent === intent && canReuse(saved)) return reuse(saved);
+  const next = { id: crypto.randomUUID(), scope, intent, url, body, pageInstance,
+    ...(versionSelection && { versionSelectionId: versionSelection.id }),
+  };
   write(next);
   return next;
 }
