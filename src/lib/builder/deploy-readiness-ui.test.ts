@@ -4,6 +4,7 @@ import {
   deployReadinessBadgeClassName,
   envKeysForReadinessItem,
   formatDeployReadinessStatusLabel,
+  publishNoticesFromReadiness,
 } from "./deploy-readiness-ui";
 
 describe("deploy-readiness-ui", () => {
@@ -128,5 +129,30 @@ describe("deploy-readiness-ui", () => {
         },
       ),
     ).toEqual(["EXPLICIT_KEY"]);
+  });
+});
+
+describe("publishNoticesFromReadiness (H02)", () => {
+  it("passes only publish-marked warnings to the dialog, with their confirm sentence", () => {
+    const readiness = buildChatReadiness({
+      warnings: [
+        { id: "preview-warning", title: "Förhandsvisningen har problem.", severity: "warning" },
+        {
+          id: "demo-form",
+          title: "Formuläret på sajten skickar inget.",
+          detail: "Inget mejlas.",
+          severity: "warning",
+          publish: { confirmLabel: "Jag förstår." },
+        },
+        { id: "planned-integrations", title: "Planerat.", severity: "warning", publish: {} },
+      ],
+      info: { versionId: "v", requiredEnvKeys: [], configuredEnvKeys: [], missingEnvKeys: [] },
+    });
+
+    expect(publishNoticesFromReadiness(readiness)).toEqual([
+      { id: "demo-form", title: "Formuläret på sajten skickar inget.", detail: "Inget mejlas.", confirmLabel: "Jag förstår." },
+      { id: "planned-integrations", title: "Planerat.", detail: null, confirmLabel: null },
+    ]);
+    expect(publishNoticesFromReadiness(null)).toEqual([]);
   });
 });

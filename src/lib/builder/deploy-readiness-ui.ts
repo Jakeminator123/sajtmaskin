@@ -23,6 +23,29 @@ export function deployReadinessBadgeClassName(readiness: ChatReadiness): string 
   return "border-emerald-500/30 bg-emerald-500/10 text-emerald-200";
 }
 
+export type PublishNotice = {
+  id: string;
+  title: string;
+  detail: string | null;
+  /** Sentence the owner must tick before Publicera is enabled. */
+  confirmLabel: string | null;
+};
+
+/** H02: readiness warnings the publish dialog shows before deploy (`item.publish`). */
+export function publishNoticesFromReadiness(
+  readiness: ChatReadiness | null | undefined,
+): PublishNotice[] {
+  if (!readiness) return [];
+  return readiness.warnings
+    .filter((item) => item.publish)
+    .map((item) => ({
+      id: item.id,
+      title: item.title,
+      detail: item.detail?.trim() || null,
+      confirmLabel: item.publish?.confirmLabel?.trim() || null,
+    }));
+}
+
 export function envKeysForReadinessItem(
   item: ChatReadinessItem,
   info: ChatReadinessInfo,

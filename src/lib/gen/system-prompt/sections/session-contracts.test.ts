@@ -5,6 +5,7 @@ import {
   buildImportedRepoContractContext,
 } from "@/lib/templates/imported-repo-contract";
 import {
+  renderF2ContractBlock,
   renderImportedRepoBlock,
   renderPreGenerationContractsBlock,
   renderTier3IntegrationBlock,
@@ -326,5 +327,22 @@ describe("renderTier3IntegrationBlock", () => {
     expect(rendered).toContain("STRIPE_SECRET_KEY");
     expect(rendered).not.toContain("Resend");
     expect(rendered).not.toContain("RESEND_API_KEY");
+  });
+});
+
+describe("renderF2ContractBlock visitor-facing demo text (H02)", () => {
+  const block = renderF2ContractBlock({ stage: "design" } as BuildSpec, ["contact-form"]).join("\n");
+
+  it("prescribes an honest toast that points to the confirmed e-mail or phone", () => {
+    expect(block).toContain("Formuläret är inte kopplat ännu – mejla oss på <e-post> eller ring <telefon>.");
+    expect(block).toContain("Never invent an e-mail address or phone number.");
+  });
+
+  it("gives visitors no builder vocabulary or false receipt to copy", () => {
+    expect(block).not.toContain("Meddelandet mottaget");
+    expect(block).not.toContain("Bokningen mottagen");
+    expect(block).not.toContain("mejl aktiveras i 'Bygg integrationer'");
+    expect(block).not.toContain("klicka 'Bygg integrationer' i previewpanelen");
+    expect(block).not.toContain("Anmälan sparas när tjänsten kopplas in");
   });
 });

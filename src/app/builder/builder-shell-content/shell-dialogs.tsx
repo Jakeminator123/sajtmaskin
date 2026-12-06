@@ -1,6 +1,7 @@
 "use client";
 
 import { DeployNameDialog } from "@/components/builder/publishing/DeployNameDialog";
+import { publishNoticesFromReadiness } from "@/lib/builder/deploy-readiness-ui";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -44,6 +45,7 @@ export function BuilderShellDialogs({
             isSaving={false}
             projectId={vm.appProjectId ?? null}
             existingHostingName={vm.hydratedVercelProjectName ?? null}
+            publishNotices={publishNoticesFromReadiness(vm.deployReadiness)}
             onDeployNameChange={(value) => {
               vm.setDeployNameInput(value);
               if (vm.deployNameError) vm.setDeployNameError(null);
