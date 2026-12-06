@@ -47,9 +47,11 @@ interface DomainRule {
  * specific term or phrase from another domain outranks them (H08).
  *
  * Feature words name what the page should contain: a menu, pricing, a
- * schedule, services. They never name the business, even first in the order
- * ("Hemsida med tydlig meny för en rörmokare", "Pricing page for a plumber",
- * "Workshop-sida för bilverkstad").
+ * schedule, services. A feature word never outranks a specific term, even
+ * first in the order ("Hemsida med tydlig meny för en rörmokare", "Pricing
+ * page for a plumber", "Workshop-sida för bilverkstad"). With no specific term
+ * in the order the list order decides, so "Hemsida med tydlig meny för vårt
+ * företag" gives restaurant.
  */
 const GENERIC_FEATURE_TERMS = new Set([
   "meny",
@@ -78,20 +80,37 @@ const GENERIC_BUSINESS_TERMS = new Set([
   "store",
 ]);
 
+/**
+ * A Swedish compound ends in the business it names: "Thairestaurang",
+ * "Lunchrestaurang". Only the endings listed here match inside a longer word,
+ * and they count as specific terms. A compound that starts with one
+ * ("Restaurangbar", "restaurangutrustning") is not matched, and "bar" never
+ * matches inside a word ("hållbar", "barnkläder", "barber").
+ */
+const COMPOUND_ENDINGS: Partial<Record<DomainProfile, RegExp>> = {
+  restaurant: uWordRegex(String.raw`\p{L}+restaurang`),
+};
+
+function withCompounds(pattern: RegExp, compounds: RegExp | undefined): RegExp {
+  return compounds ? new RegExp(`${pattern.source}|${compounds.source}`, "iu") : pattern;
+}
+
 const DOMAIN_RULES: DomainRule[] = domainRules.map((entry) => {
+  const domain = entry.domain as DomainProfile;
   const terms = [
     ...entry.keywords_sv,
     ...entry.keywords_en,
     ...Object.values(entry.keywords_shared ?? {}).flat(),
   ];
   const isFeature = (term: string) => GENERIC_FEATURE_TERMS.has(term.toLowerCase());
+  const build = (list: string[]) => withCompounds(buildDomainKeywordPattern(list), COMPOUND_ENDINGS[domain]);
   return {
-    domain: entry.domain as DomainProfile,
-    pattern: buildDomainKeywordPattern(terms),
-    specificPattern: buildDomainKeywordPattern(
+    domain,
+    pattern: build(terms),
+    specificPattern: build(
       terms.filter((term) => !isFeature(term) && !GENERIC_BUSINESS_TERMS.has(term.toLowerCase())),
     ),
-    openingPattern: buildDomainKeywordPattern(terms.filter((term) => !isFeature(term))),
+    openingPattern: build(terms.filter((term) => !isFeature(term))),
   };
 });
 
@@ -118,10 +137,12 @@ function findDomainRule(prompt: string, accepts?: (domain: DomainProfile) => boo
     // a generic word ("rörmokare … med tydlig meny" is a trade, not a
     // restaurant). The order's first business word names the business even
     // when it is generic ("Bar och nattklubb … med kurs", "CRM platform for
-    // real estate agents"), so it keeps its strength. A feature word never
-    // does: "Hemsida med tydlig meny för en rörmokare" is still a trade.
-    // Equal strength keeps the list order, and with no specific term at all
-    // the list order decides as before.
+    // real estate agents"), so it keeps its strength. A feature word gets no
+    // such strength and never outranks a specific term: "Hemsida med tydlig
+    // meny för en rörmokare" is still a trade. Equal strength keeps the list
+    // order, and with no specific term at all the list order decides as
+    // before, even for a feature word ("… meny för vårt företag" gives
+    // restaurant).
     const specific = matching.filter(({ domain, specificPattern }) => specificPattern.test(textFor(domain)));
     if (!specific.length) return first;
     const openingAt = ({ domain, openingPattern }: DomainRule) => textFor(domain).search(openingPattern);
