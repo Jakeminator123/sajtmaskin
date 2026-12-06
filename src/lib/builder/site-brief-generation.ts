@@ -513,17 +513,18 @@ const BRIEF_SIMPLIFIED_SYSTEM_PROMPT =
   "\n\nIMPORTANT: Keep your response concise. Arrays can be empty if you're unsure.";
 
 /** Bump when the expansion wording changes, so cached briefs are not reused across versions. */
-export const BRIEF_EXPANSION_VERSION = "v1";
+export const BRIEF_EXPANSION_VERSION = "v2";
 
 export const BRIEF_EXPANSION_GUIDANCE = [
   "UNDER-SPECIFIED ORDER (applies to this request):",
   "The customer named a business or subject and left the content open. Plan what a visitor of this kind of business conventionally needs, so the site is useful rather than a bare name and a contact line.",
   "- Give the start page four to six purposeful sections chosen for this trade and the visitor's task. For a local trade that is typically what they help with, how a job or booking works, the area they serve, common questions and contact. Keep one page unless the order asks for more. For an app, plan the core screens and states of the primary task instead.",
+  "- What the customer wrote wins over this range. A section the customer named stays as ordered and counts toward it. When the order names its own sections or states how many it wants, plan exactly those and add none.",
   "- These conventional sections are planning assumptions and the one exception to the rule against adding sections. In `pages[].sections`, write bullets that say what each section should cover, using wording that is true for the trade in general.",
   "- Never invent names, addresses, phone numbers, e-mail addresses, prices, opening hours, years in business, certifications, customer counts, awards or reviews. Where a section needs such a value, say in the bullet that it is a visibly labelled example for the customer to replace.",
   "- Add no `requestedCapabilities`, providers or packages because of this expansion. A contact section without an explicit form request is plain contact details with tel: and mailto: links.",
   "- Keep `designCompositions` consistent with the expanded section order, and `customerIntent` limited to what the customer actually wrote.",
-  "- Report it in `expansion`: set `applied` to true and list each assumption with its area and one short sentence in the customer's language, so the customer can correct it. If the order turned out to describe its own content after all, set `applied` to false with an empty list and plan only what was ordered.",
+  "- Report it in `expansion`: set `applied` to true and list each assumption with its area and one short sentence in the customer's language, so the customer can correct it. If the order describes or limits its own content after all, set `applied` to false with an empty list and plan only what was ordered.",
 ].join("\n");
 
 /**

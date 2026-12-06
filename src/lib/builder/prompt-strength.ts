@@ -8,7 +8,8 @@
  * that kind of business conventionally needs — and report them as assumptions.
  *
  * The check is deliberately conservative: an order that limits its own scope
- * ("bara namn och telefon") or names its parts is left exactly as written.
+ * ("bara namn och telefon", "två sektioner") or names two or more of its parts
+ * is left exactly as written.
  */
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 
@@ -28,8 +29,12 @@ export type PromptStrengthAssessment = {
 /** At or below this many words an order rarely describes its own content. */
 export const WEAK_PROMPT_MAX_WORDS = 30;
 
-/** This many named pages/sections means the customer already planned the page. */
-const NAMED_PARTS_FOR_OK = 3;
+/**
+ * This many named pages/sections means the customer already planned the page.
+ * Two is enough: "med tjänster och kontakt" is a plan, and widening it to four
+ * to six sections would overrule the customer.
+ */
+const NAMED_PARTS_FOR_OK = 2;
 
 const WORD = /[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/gu;
 
@@ -53,6 +58,13 @@ const SCOPE_LIMITER = uWordRegex(
     "under\\s+construction",
     "placeholder",
   ].join("|"),
+  "iu",
+);
+
+/** A stated number of sections ("två sektioner", "3 sections") is a plan of its own. */
+const SECTION_COUNT = uWordRegex(
+  "(?:\\d+|en|ett|två|tre|fyra|fem|sex|sju|åtta|nio|tio|one|two|three|four|five|six|seven|eight|nine|ten)" +
+    "\\s+(?:[\\p{L}-]+\\s+)?(?:sektion(?:er)?|sections?)",
   "iu",
 );
 
@@ -85,7 +97,9 @@ export function assessPromptStrength(text: string): PromptStrengthAssessment {
   const words = countWords(order);
   if (words === 0) return { strength: "ok", words, reason: "empty" };
   if (words > WEAK_PROMPT_MAX_WORDS) return { strength: "ok", words, reason: "long_enough" };
-  if (SCOPE_LIMITER.test(order)) return { strength: "ok", words, reason: "scope_limited" };
+  if (SCOPE_LIMITER.test(order) || SECTION_COUNT.test(order)) {
+    return { strength: "ok", words, reason: "scope_limited" };
+  }
   const namedParts = NAMED_PARTS.filter((part) => part.test(order)).length;
   if (namedParts >= NAMED_PARTS_FOR_OK) return { strength: "ok", words, reason: "structure_named" };
   return { strength: "weak", words, reason: "short_open_order" };

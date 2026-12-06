@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  BRIEF_EXPANSION_GUIDANCE,
   BRIEF_EXPANSION_VERSION,
   briefExpansionCacheExtras,
   briefGenerateObjectProviderOptions,
@@ -218,6 +219,15 @@ describe("brief expansion for short orders", () => {
     expect(shouldExpandBrief({ prompt: "Rörmokare Lasse", originalCustomerPrompt: detailed })).toBe(false);
     expect(shouldExpandBrief({ prompt: detailed, originalCustomerPrompt: "Rörmokare Lasse" })).toBe(false);
     expect(shouldExpandBrief({ prompt: "Rörmokare Lasse", originalCustomerPrompt: " Rörmokare Lasse " })).toBe(true);
+  });
+
+  it("never asks for four to six sections when the order names or counts its own", () => {
+    expect(shouldExpandBrief({ prompt: "Rörmokare Lasse med tjänster och kontakt" })).toBe(false);
+    expect(shouldExpandBrief({ prompt: "Rörmokare Lasse, två sektioner" })).toBe(false);
+    // En enda namngiven del får påfyllnad, men modellen ska behålla den som beställd.
+    expect(shouldExpandBrief({ prompt: "Frisör i Malmö med bokning" })).toBe(true);
+    expect(BRIEF_EXPANSION_GUIDANCE).toContain("A section the customer named stays as ordered");
+    expect(BRIEF_EXPANSION_GUIDANCE).toContain("plan exactly those and add none");
   });
 
   it("keys cached briefs on the expansion version only when it applies", () => {

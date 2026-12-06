@@ -13,6 +13,12 @@ describe("assessPromptStrength", () => {
     "Rörmokare Lasse, 070-123 45 67, lasse@example.se",
     // Ett bortval begränsar inte resten av sidan.
     "En studio som gör ljud till film och spel. Skapa inget formulär.",
+    // En enda namngiven del är ett önskemål, inte en hel plan.
+    "Frisör i Malmö med bokning",
+    // "en sida" är sidantal, inte sektionsantal.
+    "En sida för rörmokare Lasse",
+    // Antal av något annat än sektioner begränsar inte sidan.
+    "En podcast med tio avsnitt om trädgård",
   ])("treats the open short order %j as weak", (order) => {
     expect(assessPromptStrength(order)).toMatchObject({ strength: "weak", reason: "short_open_order" });
   });
@@ -23,6 +29,13 @@ describe("assessPromptStrength", () => {
     ["Ett digitalt visitkort för Lasse", "scope_limited"],
     ["Just a name and a phone number for Lasse", "scope_limited"],
     ["Coming soon page for our bakery", "scope_limited"],
+    ["Rörmokare Lasse, två sektioner", "scope_limited"],
+    ["Rörmokare Lasse med exakt två korta sektioner", "scope_limited"],
+    ["Plumber Lasse, 2 sections", "scope_limited"],
+    ["En sektion med namn och nummer för Lasse rör", "scope_limited"],
+    // Två namngivna delar är redan kundens plan och får inte bli fyra till sex.
+    ["Rörmokare Lasse med tjänster och kontakt", "structure_named"],
+    ["Plumber Lasse with services and contact", "structure_named"],
     ["Rörmokare Lasse med tjänster, priser och kontakt", "structure_named"],
     ["Frisör med galleri, prislista, bokning och öppettider", "structure_named"],
     ["Bakery site with menu, about and contact sections", "structure_named"],
