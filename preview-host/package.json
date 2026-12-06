@@ -25,6 +25,7 @@
   },
   "dependencies": {
     "acorn": "^8.16.0",
-    "http-proxy": "^1.18.1"
+    "http-proxy": "^1.18.1",
+    "parse5": "7.3.0"
   }
 }
