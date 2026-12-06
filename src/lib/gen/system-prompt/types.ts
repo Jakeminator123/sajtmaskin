@@ -79,6 +79,14 @@ export interface Brief {
   };
   siteName?: string;
   /**
+   * Set by the Deep Brief when a short order left the content open and the
+   * section plan was filled in by trade convention (`briefExpansionSchema`).
+   */
+  expansion?: {
+    applied?: boolean;
+    assumptions?: Array<{ area?: string; text?: string }>;
+  };
+  /**
    * Capabilities the brief-LLM declared the site needs (v2 dossier system).
    * Each capability resolves to one dossier (or none) at runtime via
    * `selectDossiersForRequest`. Free-form kebab-case strings.

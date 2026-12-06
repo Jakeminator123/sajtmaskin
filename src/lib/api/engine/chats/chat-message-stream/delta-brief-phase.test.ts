@@ -98,6 +98,8 @@ it("runs a scoped delta brief for a named variant change on a legacy site", asyn
   expect(result.brief).toEqual({ projectTitle: "Fixture" });
   expect(shortlistDesignVariants).not.toHaveBeenCalled();
   expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0]?.[0].variantHints).toContain("Signature motif");
+  // En kort omdesignorder är ingen öppen första beställning.
+  expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0]?.[0].allowExpansion).toBe(false);
 });
 
 describe("runClearRedesignDeltaBriefPhase — imported repo mode", () => {

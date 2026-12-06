@@ -39,6 +39,15 @@ bakgrund och textfärg utifrån innehållet. [Promptfinaliseringen](../../src/li
 bevarar de beslutade ytorna och tillämpar vald temafamiljs accentfärger. Saknas
 en fullständig briefpalett används variantens färgläge som utgångspunkt.
 
+Deep Brief bedömer en kort första beställnings omfattning i samma modellanrop
+som planerar sajten. Antalet ord avgör om frågan ställs. När kunden lämnar
+innehållet öppet får modellen planera de sektioner en besökare brukar
+behöva för branschen och redovisar dem i `expansion.assumptions`. En order som
+begränsar sig själv, namnger sina delar, är en omdesign eller kommer från
+sajtanalysen byggs som den är skriven. Antagandena visas i byggloggen och följer
+med sektionsplanen till kodgeneratorn, där uppgifter som kunden inte har gett
+utelämnas tills kunden har lämnat dem. Påfyllnaden lägger inte till capabilities.
+
 [Capability-bryggan](../../src/lib/gen/capability-dossier-bridge.ts) undertrycker
 kontaktleverans när formulärsignalen enbart kommer från identifierade
 autentiseringsformulär i samma klausul. Separata formulär efter exempelvis
