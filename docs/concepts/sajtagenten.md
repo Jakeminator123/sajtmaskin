@@ -140,9 +140,10 @@ I förslagsytan kan kunden:
 | Avvisa | **Inget av dem** eller stäng rutan. | Inget ändras. |
 | Lägga in | **Lägg in det här** på ett kort. | Valet blir en byggorder och en ny version. |
 
-Sajtmaskins egna block installeras exakt bara när kunden varken har anpassat
-eller flyttat dem; annars byggs de om som förlaga, och kortets märkning visar
-det före valet. Plusknappens Föreslå använder samma förslag och samma yta. Att
+Sajtmaskins egna block installeras exakt bara när kunden varken har skrivit om
+anpassningen eller flyttat dem; annars byggs de om som förlaga, och kortets
+märkning visar det före valet. Alinas orörda utkast räknas inte som en ändring:
+den exakta installationen fylls med kundens egen fråga. Plusknappens Föreslå använder samma förslag och samma yta. Att
 söka, visa, anpassa, peka eller avstå skapar noll versioner; bara ett val
 skickar en byggorder.
 

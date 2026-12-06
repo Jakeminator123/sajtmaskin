@@ -18,12 +18,14 @@ import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvi
 import {
   acceptComponentProposalItem,
   componentProposalRoutes,
+  REFINE_AGENT_BUSY_MESSAGE,
   refineComponentProposalMessage,
   requestComponentProposal,
   type ComponentProposalBase,
 } from "@/components/openclaw/component-proposal-actions";
 import { ComponentProposalSurface } from "@/components/registry/ComponentProposalSurface";
 import { readActiveBuilderTarget, type OpenClawBuilderTarget } from "@/lib/openclaw/builder-target";
+import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import {
   COMPONENT_PROPOSAL_SECTIONS,
   componentRouteSchema,
@@ -189,13 +191,23 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
   const refine = (description: string) => {
     if (!loaded || pendingItemId) return;
     const section = loaded.proposal.section;
-    decline();
-    if (agentAvailable && agent) {
-      void agent.send(refineComponentProposalMessage(description));
-      setStatus("Alina tar fram nya förslag och svarar i chatten.");
+    if (!agentAvailable || !agent) {
+      decline();
+      void requestProposal(section, description, "text");
       return;
     }
-    void requestProposal(section, description, "text");
+    // En fråga som inte gick iväg får aldrig se skickad ut: förslaget står då kvar.
+    if (useOpenClawStore.getState().isStreaming) {
+      setAcceptError(REFINE_AGENT_BUSY_MESSAGE);
+      return;
+    }
+    decline();
+    setStatus("Alina tar fram nya förslag och svarar i chatten.");
+    void agent.send(refineComponentProposalMessage(description), {
+      onDispatchOutcome: (outcome) => {
+        if (outcome === "not-started") setStatus(REFINE_AGENT_BUSY_MESSAGE);
+      },
+    });
   };
 
   if (!target) {

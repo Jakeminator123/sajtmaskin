@@ -59,7 +59,7 @@ import {
   type ReadableFile,
 } from "@/lib/openclaw/read-files";
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
-import { buildComponentSearchUnavailableTurn } from "@/lib/openclaw/component-search";
+import { buildComponentSearchLimitTurn, buildComponentSearchUnavailableTurn } from "@/lib/openclaw/component-search";
 import { requestComponentSearchTurn } from "@/components/openclaw/component-proposal-actions";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import { isOpenClawSurfaceEnabledOnPage } from "@/lib/openclaw/surface-flag";
@@ -442,7 +442,10 @@ export function SajtagentProvider({
       handledReadIdsRef.current.add(last.id);
       if (!readRoundsRef.current.limitSent) {
         readRoundsRef.current.limitSent = true;
-        void sendRef.current(buildReadFilesLimitTurn(), internalOptions);
+        void sendRef.current(
+          action.type === "search_components" ? buildComponentSearchLimitTurn() : buildReadFilesLimitTurn(),
+          internalOptions,
+        );
       }
       return;
     }

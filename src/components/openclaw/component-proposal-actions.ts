@@ -124,6 +124,9 @@ export async function requestComponentSearchTurn(
  * ("Föreslå … blockalternativ") läses som en jämförelse av `registryAdviceKind`,
  * så turen aldrig bär byggmedgivande.
  */
+export const REFINE_AGENT_BUSY_MESSAGE =
+  "Alina svarar på något annat just nu. Försök igen när hon är klar.";
+
 export function refineComponentProposalMessage(description: string): string {
   return `Föreslå andra blockalternativ: ${description.replace(/\s+/g, " ").trim()}`;
 }

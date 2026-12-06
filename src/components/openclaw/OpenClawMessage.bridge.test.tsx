@@ -1456,6 +1456,28 @@ describe("komponentförslag från Alina (propose_components)", () => {
     } }));
   });
 
+  it("installerar ett eget block exakt när kunden lämnar Alinas utkast och plats orörda", async () => {
+    stubProposalFetch(() => Response.json({
+      ok: true, proposal: { ...proposal(), customization: "Tre nivåer" },
+      base: { versionId: "version_1", filesRevision, planRevision, routes: ["/", "/priser"] },
+    }));
+    const { bridge } = renderProposal();
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Verifierad installation")).toBeTruthy();
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Lägg in det här" })[0]);
+    const registryChoice = {
+      itemId: verifiedId, route: "/", section: "Priser",
+      versionId: "version_1", filesRevision, planRevision, sourceRevision,
+    } as const;
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    expect(bridge.sendMessage).toHaveBeenCalledWith(
+      registryChoiceCustomerOrder(registryChoice),
+      expect.objectContaining({ buildOrder: expect.objectContaining({
+        registryChoice, registryAdviceReceipt: receipt, registryCustomerRequest: question,
+      }) }),
+    );
+  });
+
   it("låter kunden välja plats i listan och skickar den platsen", async () => {
     stubProposalFetch();
     const { bridge } = renderProposal();

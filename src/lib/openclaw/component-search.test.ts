@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classifyAgentMessage, describeInternalAgentTurn, isAgentLookupTurn } from "./agent-message-kind";
 import {
+  buildComponentSearchLimitTurn,
   buildComponentSearchTurn,
   buildComponentSearchUnavailableTurn,
   COMPONENT_SEARCH_MAX_HITS_PER_QUERY,
@@ -58,7 +59,7 @@ describe("[Registerträffar] turn", () => {
     ]);
     expect(turn.startsWith(COMPONENT_SEARCH_TURN_PREFIX)).toBe(true);
     expect(turn).toContain('Sökfras "bar chart":\n- @shadcn/chart-bar-default | Chart Bar Default | charts | förlaga som byggs om');
-    expect(turn).toContain("- @sajtmaskin/pricing-section | Pricing | verifierad installation | Three tiers");
+    expect(turn).toContain("- @sajtmaskin/pricing-section | Pricing | eget block som kan installeras exakt | Three tiers");
     expect(turn).toContain('Sökfras "zzz": inga träffar.');
     expect(turn).toContain("candidates");
     expect(turn).toContain("customization");
@@ -69,6 +70,9 @@ describe("[Registerträffar] turn", () => {
     expect(empty).toContain('Inga träffar i registren för "graf"');
     expect(empty).not.toContain("candidates");
     expect(buildComponentSearchUnavailableTurn()).toContain("queries");
+    const limit = buildComponentSearchLimitTurn();
+    expect(limit.startsWith(COMPONENT_SEARCH_TURN_PREFIX)).toBe(true);
+    expect(limit).toContain("propose_components");
   });
 
   it("stays under the chat transport limit at the largest allowed result", () => {

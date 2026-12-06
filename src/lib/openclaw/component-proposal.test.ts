@@ -289,6 +289,13 @@ describe("effectiveInstallMode", () => {
     expect(effectiveInstallMode(verified, {}, { placement: undefined, customization: undefined })).toBe("verified");
   });
 
+  it("does not count the agent's untouched draft as the customer's change", () => {
+    const drafted = { ...placed, customization: "Tre nivåer" } as const;
+    expect(effectiveInstallMode(verified, drafted, { placement: placed.placement, customization: "Tre nivåer" })).toBe("verified");
+    expect(effectiveInstallMode(verified, drafted, { placement: placed.placement, customization: "Fyra nivåer" })).toBe("reference");
+    expect(effectiveInstallMode(verified, drafted, { placement: placed.placement, customization: undefined })).toBe("reference");
+  });
+
   it("rebuilds an own block as a reference once it is customized or moved", () => {
     expect(effectiveInstallMode(verified, placed, { placement: placed.placement, customization: "Tre nivåer" })).toBe("reference");
     expect(effectiveInstallMode(verified, placed, { placement: { mode: "bottom" } })).toBe("reference");

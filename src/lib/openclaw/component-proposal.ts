@@ -136,17 +136,21 @@ export function sameComponentPlacement(a: ComponentPlacement | undefined, b: Com
 /**
  * Hur ett alternativ läggs in med kundens justeringar. En verifierad
  * installation lägger in exakta, signerade filer på den plats förslaget
- * angav; den kan varken anpassas eller flyttas. Har kunden skrivit en
- * anpassning eller pekat ut en annan plats används blocket därför som
- * förlaga, och byggs om efter kundens ord.
+ * angav och fyller dem med kundens egna ord; den kan varken anpassas eller
+ * flyttas. Har kunden skrivit om anpassningen eller valt en annan plats
+ * används blocket därför som förlaga, och byggs om efter kundens ord.
+ *
+ * Agentens orörda utkast räknas inte som en ändring: kunden har då inte bett
+ * om något utöver sin fråga, som den exakta installationen redan bär.
  */
 export function effectiveInstallMode(
   item: Pick<ComponentProposalItem, "installMode">,
-  proposal: Pick<ComponentProposal, "placement">,
+  proposal: Pick<ComponentProposal, "placement" | "customization">,
   adjustments: ComponentProposalAdjustments | undefined,
 ): ComponentProposalItem["installMode"] {
   if (item.installMode !== "verified" || !adjustments) return item.installMode;
-  return adjustments.customization || !sameComponentPlacement(adjustments.placement, proposal.placement)
+  const rewritten = (adjustments.customization ?? "") !== (proposal.customization ?? "");
+  return rewritten || !sameComponentPlacement(adjustments.placement, proposal.placement)
     ? "reference"
     : "verified";
 }

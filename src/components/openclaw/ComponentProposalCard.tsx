@@ -24,6 +24,7 @@ import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import {
   acceptComponentProposalItem,
   componentProposalRoutes,
+  REFINE_AGENT_BUSY_MESSAGE,
   refineComponentProposalMessage,
   requestComponentProposal,
   type ComponentProposalFetchResult,
@@ -125,11 +126,24 @@ export function ComponentProposalCard({ action, messageId, target }: {
 
   // Andra förslag: kundens beskrivning blir en ny fråga till Alina. Det här
   // kortet hör då till en tidigare fråga och går inte längre att välja från.
+  // En fråga som inte gick iväg (Alina strömmar ett annat svar) får aldrig se
+  // skickad ut: rutan står då kvar med ett besked.
   const refine = agent?.available
     ? (description: string) => {
         if (proposalsInFlight.has(key) || resolvedProposals.has(key)) return;
+        if (useOpenClawStore.getState().isStreaming) {
+          setError(REFINE_AGENT_BUSY_MESSAGE);
+          return;
+        }
+        setError(null);
         setOpen(false);
-        void agent.send(refineComponentProposalMessage(description));
+        void agent.send(refineComponentProposalMessage(description), {
+          onDispatchOutcome: (outcome) => {
+            if (outcome !== "not-started") return;
+            setError(REFINE_AGENT_BUSY_MESSAGE);
+            setOpen(true);
+          },
+        });
       }
     : undefined;
 

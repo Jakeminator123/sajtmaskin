@@ -87,7 +87,7 @@ function hitLine(hit: ComponentSearchHit): string {
     hit.id,
     clip(hit.title, 80),
     ...(hit.category ? [hit.category] : []),
-    hit.installMode === "verified" ? "verifierad installation" : "förlaga som byggs om",
+    hit.installMode === "verified" ? "eget block som kan installeras exakt" : "förlaga som byggs om",
     ...(hit.description ? [clip(hit.description, HIT_DESCRIPTION_MAX_CHARS)] : []),
   ];
   return `- ${parts.join(" | ")}`;
@@ -117,4 +117,10 @@ export function buildComponentSearchTurn(results: readonly ComponentSearchResult
 export function buildComponentSearchUnavailableTurn(): string {
   return `${COMPONENT_SEARCH_TURN_PREFIX} Registren gick inte att söka i just nu. ` +
     "Svara med propose_components och lägg dina sökfraser i queries, så slår servern upp blocken åt kunden.";
+}
+
+/** Beskedet när det delade rundtaket för uppslag är nått och agenten bad om en sökning till. */
+export function buildComponentSearchLimitTurn(): string {
+  return `${COMPONENT_SEARCH_TURN_PREFIX} Gränsen för uppslag per fråga är nådd. ` +
+    "Svara nu med propose_components utifrån träffarna du redan har fått, eller säg att registren saknar ett passande block.";
 }

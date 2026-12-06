@@ -249,7 +249,7 @@ function ProposalSurface({
 
         {hasVerified && adjusted ? (
           <p role="status" className="text-muted-foreground shrink-0 text-xs">
-            Med en egen anpassning eller plats byggs också Sajtmaskins egna block om som förlaga.
+            Med en ändrad anpassning eller plats byggs också Sajtmaskins egna block om som förlaga.
           </p>
         ) : null}
 

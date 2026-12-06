@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import {
   registerBuilderBridge,
   resetBuilderBridgeForTests,
@@ -181,10 +183,35 @@ describe("PreviewPanelProposeTab", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Visa andra förslag" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(agent.current.send).toHaveBeenCalledWith("Föreslå andra blockalternativ: Mer avskalat");
+    expect(agent.current.send).toHaveBeenCalledWith(
+      "Föreslå andra blockalternativ: Mer avskalat", { onDispatchOutcome: expect.any(Function) });
     expect(screen.getByRole("status").textContent).toMatch(/nya förslag/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(bridge.sendMessage).not.toHaveBeenCalled();
+
+    // Gick frågan aldrig iväg säger statusraden det i stället för att lova ett svar.
+    const [, options] = agent.current.send.mock.calls[0] as [string, { onDispatchOutcome: (outcome: string) => void }];
+    act(() => options.onDispatchOutcome("not-started"));
+    expect(screen.getByRole("status").textContent).toMatch(/svarar på något annat/);
+  });
+
+  it("andra förslag medan Alina svarar på annat behåller förslaget och skickar inget", async () => {
+    stubProposalFetch();
+    agent.current = { available: true, send: vi.fn(async () => undefined) };
+    render(<PreviewPanelProposeTab />);
+    fireEvent.click(screen.getByRole("button", { name: "Priser" }));
+    const dialog = await screen.findByRole("dialog");
+
+    act(() => useOpenClawStore.setState({ isStreaming: true }));
+    try {
+      fireEvent.change(within(dialog).getByLabelText("Inte rätt?"), { target: { value: "Mer avskalat" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Visa andra förslag" }));
+      expect(within(dialog).getByRole("alert").textContent).toMatch(/svarar på något annat/);
+      expect(agent.current.send).not.toHaveBeenCalled();
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    } finally {
+      act(() => useOpenClawStore.setState({ isStreaming: false }));
+    }
   });
 
   it("visar serverns no_match-besked inline", async () => {
