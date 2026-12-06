@@ -5,6 +5,7 @@ import {
   buildCapabilityHints,
   explicitlyRequests3D,
 } from "./capability-inference";
+import { F2_PAYMENT_MOCK_SURFACE } from "./f2-visitor-copy";
 
 describe("inferCapabilities", () => {
   it("treats multiple page subjects as content without adding auth or app capabilities", () => {
@@ -480,6 +481,18 @@ describe("buildCapabilityHints (pack-based)", () => {
     expect(hints).toContain("CheckoutButton");
     expect(hints).toContain("STRIPE_SECRET_KEY");
     expect(hints).toContain("warn-only");
+  });
+
+  it("F2 payments hint gives visitors the same neutral checkout text as the F2 contract (H02)", () => {
+    const caps = inferCapabilities("Lägg in stripe-betalning för bokpaketen");
+    expect(caps.needsPayments).toBe(true);
+    const hints = buildCapabilityHints(caps, { lifecycleStage: "design" })!;
+    expect(hints).toContain("Payments requested (F2 / design");
+    expect(hints).toContain(F2_PAYMENT_MOCK_SURFACE);
+    expect(hints).not.toContain("Bygg integrationer");
+    expect(hints).not.toContain("(demo)");
+    expect(hints).not.toContain("integrationsbygget");
+    expect(hints).not.toContain("previewpanelen");
   });
 
   it("generates hints for previously uncovered capabilities", () => {
