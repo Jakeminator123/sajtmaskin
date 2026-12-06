@@ -99,7 +99,7 @@ export function addCarriedSourceImage(
 const PICTURE_WORDS =
   "bild(?:en|er|erna)?|foto(?:t|n|na|grafi(?:et|er|erna)?)?|logga(?:n)?|loggor(?:na)?|logotyp(?:en|er|erna)?|logo(?:s|n)?|images?|pictures?|photos?";
 const NO_PICTURES = new RegExp(
-  String.raw`(?<![\p{L}\p{N}])(?:bildfri(?:tt|a)?|(?:utan|inga|ingen|inte\s+(?:några|någon)|no|without)\s+(?!(?:andra|övriga|other|additional)\s)(?:[\p{L}-]+\s+){0,2}?(?:${PICTURE_WORDS}))(?![\p{L}\p{N}])`,
+  String.raw`(?<![\p{L}\p{N}])(?:bildfri(?:tt|a)?|(?:utan|inga|ingen|inte\s+(?:några|någon)|no|without)\s+(?!(?:[\p{L}-]+\s+){0,2}(?:andra|övriga|other|additional)\s)(?:[\p{L}-]+\s+){0,2}?(?:${PICTURE_WORDS}))(?![\p{L}\p{N}])`,
   "iu",
 );
 
@@ -122,6 +122,21 @@ export function parseActionSourceImageUrls(value: unknown): string[] | undefined
   if (!Array.isArray(value)) return undefined;
   const urls = value.map(hostedMediaUrl).filter((url): url is string => url !== null);
   return [...new Set(urls)].slice(0, MAX_CARRIED_SOURCE_IMAGES);
+}
+
+/** Strip the actual addresses of unselected pictures from model-bound text. Keep the customer's other references. */
+export function sourceImageTextFilter(
+  known: readonly CarriedSourceImage[],
+  selected: readonly CarriedSourceImage[],
+  actionUrls: readonly string[] = [],
+) {
+  const kept = new Set(selected.flatMap((image) => [image.url, image.originalUrl]));
+  const candidates = [...actionUrls, ...known.flatMap((image) => [image.url, image.originalUrl])];
+  const omit = [...new Set(candidates)].filter((url) => url && !kept.has(url)).sort((a, b) => b.length - a.length);
+  return (text: string) => {
+    for (const url of omit) text = text.replaceAll(url, "[tidigare bild]");
+    return text;
+  };
 }
 
 /**

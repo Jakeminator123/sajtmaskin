@@ -61,7 +61,7 @@ import { cn } from "@/lib/utils";
 import { resolveAgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { readActiveBuilderTarget } from "@/lib/openclaw/builder-target";
 import { SourcePagePanel, type SourcePagePanelHandle } from "@/components/openclaw/SourcePagePanel";
-import { carriedSourceImageAttachments, carriedSourceImagesForAgentOrder, formatSelectedSourcePage, orderExcludesPictures, sourcePageHost, unselectedSourcePageUrl, type CarriedSourceImage, type SelectedSourcePage } from "@/lib/openclaw/source-page";
+import { carriedSourceImageAttachments, carriedSourceImageOf, carriedSourceImagesForAgentOrder, formatSelectedSourcePage, orderExcludesPictures, sourceImageTextFilter, sourcePageHost, unselectedSourcePageUrl, type CarriedSourceImage, type SelectedSourcePage } from "@/lib/openclaw/source-page";
 import { readTaskAttachmentIds } from "@/lib/openclaw/read-task-input";
 import { appendProjectMediaLibraryScope } from "@/lib/media/project-media-library";
 import { useOpenClawPowers } from "@/components/openclaw/useOpenClawPowers";
@@ -888,28 +888,30 @@ export function ChatInterface({
   };
 
   const buildMessagePayload = async (baseMessage: string, carrySourceImages: boolean) => {
+    const prepared = useOpenClawStore.getState().preparedFill;
+    const fill = prepared?.target === OPENCLAW_BUILDER_CHAT_TARGET ? prepared : null;
+    const order = [fill?.buildOrder?.originalCustomerPrompt, baseMessage].filter(Boolean).join("\n");
+    const source = sourceSelection?.source;
+    const direct = carriedSourceImageOf(source);
+    const known = direct ? [...carriedSourceImages, direct] : carriedSourceImages;
+    const imageUrls = fill ? fill.sourceImageUrls : known.map((image) => image.url);
+    const picks = carrySourceImages ? carriedSourceImagesForAgentOrder(order, known, imageUrls) : [];
+    const filterText = sourceImageTextFilter(known, picks, fill?.sourceImageUrls);
+    const includeDirect = direct ? picks.includes(direct) : carrySourceImages && !fill && !orderExcludesPictures(order);
+    const sourceForPrompt = source?.image && !includeDirect ? { ...source, image: undefined } : source;
+    const includedFiles = files.filter((file) => !sourceSelection?.imageId || file.id !== sourceSelection.imageId || includeDirect);
     const figmaLink = normalizedFigmaUrl;
     const inspectPointsPrompt = buildInspectPointsPrompt(inspectPoints);
     const contextBlocks = [
       figmaLink ? `Use this Figma design as a reference: ${figmaLink}` : "",
       inspectPointsPrompt,
-      sourceSelection ? formatSelectedSourcePage(sourceSelection.source) : "",
+      sourceForPrompt ? formatSelectedSourcePage(sourceForPrompt) : "",
     ].filter(Boolean);
-    const finalMessage = contextBlocks.length
+    const finalMessage = filterText(contextBlocks.length
       ? `${baseMessage}\n\n${contextBlocks.join("\n\n")}`
-      : baseMessage;
-    const ownAttachments = hasSuccessFiles ? filesToAttachments(files) : [];
-    // En bild som sparades under en lästur följer med nästa bygge. Raden ovanför
-    // textrutan visar det. En beställning «utan bilder» lämnar bilden väntande.
-    const fill = useOpenClawStore.getState().preparedFill;
-    const picks = fill?.target === OPENCLAW_BUILDER_CHAT_TARGET && fill.value.trim() === baseMessage.trim()
-      ? carriedSourceImagesForAgentOrder(
-        [fill.buildOrder?.originalCustomerPrompt, baseMessage].filter(Boolean).join("\n"),
-        carriedSourceImages,
-        fill.sourceImageUrls,
-      ) : carriedSourceImages;
-    const carriedAttachments = (carrySourceImages && !orderExcludesPictures(baseMessage)
-      ? carriedSourceImageAttachments(picks) : [])
+      : baseMessage);
+    const ownAttachments = hasSuccessFiles ? filesToAttachments(includedFiles) : [];
+    const carriedAttachments = carriedSourceImageAttachments(picks)
       .filter((carried) => !ownAttachments.some((attachment) => attachment.url === carried.url));
     const fileAttachments = [...ownAttachments, ...carriedAttachments];
     const figmaAttachment = await resolveFigmaAttachment(figmaLink);
@@ -919,9 +921,12 @@ export function ChatInterface({
         ? [...fileAttachments, figmaAttachment]
         : fileAttachments;
     const finalAttachments = attachments.length ? attachments : undefined;
-    const attachmentPrompt = hasSuccessFiles ? filesToPromptText(files) : "";
+    const attachmentPrompt = hasSuccessFiles ? filterText(filesToPromptText(includedFiles)) : "";
 
-    return { finalMessage, finalAttachments, attachmentPrompt, carriedUrls: carriedAttachments.map((attachment) => attachment.url) };
+    const buildOrder = fill?.buildOrder && {
+      ...fill.buildOrder, originalCustomerPrompt: filterText(fill.buildOrder.originalCustomerPrompt),
+    };
+    return { finalMessage, finalAttachments, attachmentPrompt, buildOrder, carriedUrls: picks.map((image) => image.url) };
   };
 
   const sendMessagePayload = async (
@@ -974,7 +979,7 @@ export function ChatInterface({
         planMode: options.planMode,
         promptSourceMeta: options.promptSourceMeta,
         promptSource: chatId ? preparedSource ?? undefined : undefined,
-        ...(preparedSource && openClawState.preparedFill?.buildOrder && { buildOrder: openClawState.preparedFill.buildOrder }),
+        ...(preparedSource && payload.buildOrder && { buildOrder: payload.buildOrder }),
       };
       const queued = chatId && options.mayQueue && !preparedSource &&
         queueUserBuild?.(chatId, payload.finalMessage, msgOpts);
@@ -994,7 +999,7 @@ export function ChatInterface({
         // the clearDraft-branch (Bugbot): plan-läge skickar med clearDraft:false,
         // och markören fick inte överleva dit — ett senare codegen-utskick med
         // samma text ska ta normalvägen, inte ärva taggen.
-        if (openClawState.preparedFill) {
+        if (openClawState.preparedFill && useOpenClawStore.getState().preparedFill === openClawState.preparedFill) {
           useOpenClawStore.getState().setPreparedFill(null);
         }
         // Bygget har tagit emot de sparade bilderna: de väntar inte längre.

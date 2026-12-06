@@ -137,8 +137,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("keeps a selected source outside route intent and sends its exact media URL to the builder", async () => {
-  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+it.each([
+  { order: "Lägg in bilden och texten på startsidan.", includePicture: true },
+  { order: "Använd texten från källan, utan bilder.", includePicture: false },
+])("preserves source text and honours the image choice for $order", async ({ order, includePicture }) => {
+  const build = vi.fn(async (_text: string, _options?: unknown) => ({ status: "started" as const, via: "stream" as const }));
   sajtagent.value = makeAgent();
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(Response.json({
@@ -168,12 +171,37 @@ it("keeps a selected source outside route intent and sends its exact media URL t
   expect(build).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
-  await typeAndSend("Lägg in bilden och texten på startsidan.");
-  expect(build).toHaveBeenCalledWith(
-    expect.stringContaining("Välj den här exakta texten."),
-    expect.objectContaining({ attachments: [expect.objectContaining({ url: "https://blob.example/media/photo.png" })] }),
-  );
+  await typeAndSend(order);
+  const [message, options] = build.mock.calls[0];
+  expect(message).toContain("Välj den här exakta texten.");
+  if (includePicture) {
+    expect(options).toMatchObject({ attachments: [expect.objectContaining({ url: "https://blob.example/media/photo.png" })] });
+  } else {
+    expect(options).not.toEqual(expect.objectContaining({ attachments: expect.anything() }));
+    expect(JSON.stringify([message, options])).not.toContain("photo.png");
+    expect(message).not.toContain("https://images.example/asset");
+  }
   expect(sajtagent.value.send).not.toHaveBeenCalled();
+});
+
+it("keeps only the agent's selected picture when the customer edits a filled draft", async () => {
+  const build = vi.fn(async (_text: string, _options?: unknown) => ({ status: "started" as const, via: "stream" as const }));
+  sajtagent.value = makeAgent();
+  const logo = {
+    url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg",
+    pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg",
+  };
+  const other = { ...logo, url: "https://store.public.blob.vercel-storage.com/other.jpg", originalUrl: "https://www.dg97.se/other.jpg" };
+  const text = "Lägg in den i sidhuvudet utan några andra bilder";
+  render(<ComposerUnderTest chatId="chat_1" mediaEnabled onSendMessage={build} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  act(() => useOpenClawStore.setState({
+    scopeKey: "builder::chat_1", carriedSourceImages: [logo, other],
+    preparedFill: { target: "builder.chat.primary", value: text, sourceImageUrls: [logo.url] },
+  }));
+  await typeAndSend(text + ".");
+  expect(build.mock.calls[0][1]).toMatchObject({ attachments: [expect.objectContaining({ url: logo.url })] });
+  await waitFor(() => expect(useOpenClawStore.getState().carriedSourceImages).toEqual([other]));
 });
 
 it("hands a picture saved during a read turn to the next build and then stops carrying it", async () => {

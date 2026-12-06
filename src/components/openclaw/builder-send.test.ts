@@ -80,9 +80,12 @@ describe("sendViaBuilderBridge — a picture saved from a read page", () => {
     const sendMessage = builder(true);
     await sendViaBuilderBridge(`Den tidigare loggan var ${logo.url}.`, {
       sourceImageUrls: [logo.url],
-      buildOrder: { originalCustomerPrompt: "Gör om sidan utan bilder.", agentCustomerTurnId: "c1", agentActionId: "a1" },
+      buildOrder: { originalCustomerPrompt: `Gör om sidan utan bilder. Det gamla originalet var ${logo.originalUrl}.`, agentCustomerTurnId: "c1", agentActionId: "a1" },
     });
     expect(sendMessage.mock.calls[0][1]?.attachments).toBeUndefined();
+    expect(JSON.stringify(sendMessage.mock.calls[0])).not.toContain(logo.url);
+    expect(JSON.stringify(sendMessage.mock.calls[0])).not.toContain(logo.originalUrl);
+    expect(sendMessage.mock.calls[0][0]).toContain("Den tidigare loggan");
     expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);
   });
 

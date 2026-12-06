@@ -8,7 +8,7 @@ import { getBuilderBridge, waitForBuilderSend } from "@/lib/openclaw/builder-bri
 import type { OpenClawBuilderTarget } from "@/lib/openclaw/builder-target";
 import { readOpenClawPowers, useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import { OPENCLAW_BUILDER_CHAT_TARGET, resolveOpenClawPreparedPromptSource } from "@/lib/openclaw/prepared-prompt";
-import { carriedSourceImageAttachments, carriedSourceImagesForAgentOrder } from "@/lib/openclaw/source-page";
+import { carriedSourceImageAttachments, carriedSourceImagesForAgentOrder, sourceImageTextFilter } from "@/lib/openclaw/source-page";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 
 /**
@@ -103,17 +103,23 @@ export async function sendViaBuilderBridge(
   // Pictures the customer saved from a read page ride along as attachments:
   // the agent's order is text, and the engine can only embed what it is handed.
   // An order about something else gets none, and the pictures keep waiting.
+  const waiting = useOpenClawStore.getState().carriedSourceImages;
   const carried = options.carrySourceImages === false
     ? [] : carriedSourceImagesForAgentOrder(
       [options.buildOrder?.originalCustomerPrompt, text].filter(Boolean).join("\n"),
-      useOpenClawStore.getState().carriedSourceImages,
+      waiting,
       options.sourceImageUrls,
     );
   const attachments = carriedSourceImageAttachments(carried);
+  const filterText = sourceImageTextFilter(waiting, carried, options.sourceImageUrls);
+  const message = filterText(text);
+  const buildOrder = options.buildOrder && {
+    ...options.buildOrder, originalCustomerPrompt: filterText(options.buildOrder.originalCustomerPrompt),
+  };
   const promptSource = resolveOpenClawPreparedPromptSource({
     editEnabled: readOpenClawPowers().any,
     preparedFill: { target: OPENCLAW_BUILDER_CHAT_TARGET, value: text },
-    message: text,
+    message,
     hasAttachments: attachments.length > 0,
   });
   const onTurnAccepted = attachments.length > 0 || options.onAccepted ? () => {
@@ -126,9 +132,9 @@ export async function sendViaBuilderBridge(
     // Låt den vanliga sendMessage-vägen sätta bas + latest-known så dess
     // befintliga stale-base-grind fortsätter gälla.
     options.onDispatch?.();
-    const outcome = await liveBridge.sendMessage(text, promptSource || options.buildOrder || onTurnAccepted ? {
+    const outcome = await liveBridge.sendMessage(message, promptSource || buildOrder || onTurnAccepted ? {
       ...(promptSource && { promptSource }),
-      ...(options.buildOrder && { buildOrder: options.buildOrder }),
+      ...(buildOrder && { buildOrder }),
       ...(attachments.length > 0 && { attachments }),
       ...(onTurnAccepted && { onTurnAccepted }),
     } : undefined);

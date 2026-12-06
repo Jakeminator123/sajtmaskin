@@ -190,6 +190,8 @@ describe("a picture saved from a read page", () => {
     const waiting = [carried, other];
     expect(carriedSourceImagesForAgentOrder("Använd den i sidhuvudet.", waiting, [other.url])).toEqual([other]);
     expect(carriedSourceImagesForAgentOrder("Visa den, utan andra bilder.", waiting, [other.url])).toEqual([other]);
+    expect(carriedSourceImagesForAgentOrder("Visa den utan några andra bilder.", waiting, [other.url])).toEqual([other]);
+    expect(carriedSourceImagesForAgentOrder("Use this without any other images.", waiting, [other.url])).toEqual([other]);
     expect(carriedSourceImagesForAgentOrder(`Ta bort bilden ${other.url}.`, waiting, [])).toEqual([]);
     expect(carriedSourceImagesForAgentOrder("Nämn logotypen.", waiting, undefined)).toEqual([]);
     expect(carriedSourceImagesForAgentOrder(`Gör om ${other.url}, nu utan bilder.`, waiting, [other.url])).toEqual([]);
