@@ -103,6 +103,7 @@ import {
 } from "@/lib/builder/pending-builder-draft";
 import { INIT_BRIEF_STATUS_EVENT, type InitBriefStatusDetail } from "@/lib/hooks/useInitBrief";
 import { publishWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
+import { filterBuildOrderSourceImages } from "@/lib/openclaw/agent-build-order";
 import {
   FILL_CHAT_INPUT_EVENT,
   type FillChatInputDetail,
@@ -342,6 +343,8 @@ export function ChatInterface({
   onTurnKept,
 }: ChatInterfaceProps) {
   const [input, setInput] = useState("");
+  const latestInput = useRef(input);
+  latestInput.current = input;
   const [clarification, setClarification] = useState<{ chatId: string | null; text: string; question: string } | null>(null);
   const [promptAssistBusy, setPromptAssistBusy] = useState(false);
   const [files, setFiles] = useState<UploadedFile[]>([]);
@@ -517,6 +520,10 @@ export function ChatInterface({
 
   const handleInputChange = (value: string) => {
     setInput(value);
+    if (!value.trim()) {
+      const state = useOpenClawStore.getState();
+      if (state.preparedFill?.target === OPENCLAW_BUILDER_CHAT_TARGET) state.setPreparedFill(null);
+    }
   };
 
   const prefilledPromptRef = useRef<string | null>(null);
@@ -923,9 +930,7 @@ export function ChatInterface({
     const finalAttachments = attachments.length ? attachments : undefined;
     const attachmentPrompt = hasSuccessFiles ? filterText(filesToPromptText(includedFiles)) : "";
 
-    const buildOrder = fill?.buildOrder && {
-      ...fill.buildOrder, originalCustomerPrompt: filterText(fill.buildOrder.originalCustomerPrompt),
-    };
+    const buildOrder = filterBuildOrderSourceImages(fill?.buildOrder, filterText);
     return { finalMessage, finalAttachments, attachmentPrompt, buildOrder, carriedUrls: picks.map((image) => image.url) };
   };
 
@@ -1233,6 +1238,7 @@ export function ChatInterface({
       setAgentDispatchScope(composerScope);
       const settleAgentDispatch = () =>
         setAgentDispatchScope((current) => current === composerScope ? null : current);
+      const dispatchedFill = useOpenClawStore.getState().preparedFill;
       void agent.send(trimmed, {
         allowBuild,
         ...(!chatId ? { allowArming: false } : {}),
@@ -1245,6 +1251,9 @@ export function ChatInterface({
         onDispatchAccepted: () => {
           settleAgentDispatch();
           if (activeComposerScopeRef.current === composerScope) {
+            const state = useOpenClawStore.getState();
+            if (latestInput.current.trim() === trimmed && dispatchedFill?.target === OPENCLAW_BUILDER_CHAT_TARGET &&
+                state.preparedFill === dispatchedFill) state.setPreparedFill(null);
             setInput((current) => current.trim() === trimmed ? "" : current);
             if (hasAgentReadableAttachments) {
               setFiles([]);

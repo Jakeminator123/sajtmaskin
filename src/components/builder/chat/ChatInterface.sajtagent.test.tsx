@@ -946,11 +946,33 @@ describe("ChatInterface — Alina i samma input", () => {
     const agent = makeAgent({ send: vi.fn(async (_text, options) => { accepted = options?.onDispatchAccepted; }) });
     sajtagent.value = agent;
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
-    await typeAndSend("Vad tycker du om startsidan?");
+    const fill = { target: "builder.chat.primary" as const, value: "Vad tycker du om startsidan?", sourceImageUrls: [] };
+    act(() => useOpenClawStore.setState({ preparedFill: fill }));
+    await typeAndSend(fill.value);
     const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;
     expect(input.value).toBe("Vad tycker du om startsidan?");
+    expect(useOpenClawStore.getState().preparedFill).toBe(fill);
     act(() => accepted?.());
     expect(input.value).toBe("");
+    expect(useOpenClawStore.getState().preparedFill).toBeNull();
+  });
+
+  it("keeps a replacement draft and its image choice when a previous question is accepted", async () => {
+    let accepted: (() => void) | undefined;
+    sajtagent.value = makeAgent({ send: vi.fn(async (_text, options) => { accepted = options?.onDispatchAccepted; }) });
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
+    const first = { target: "builder.chat.primary" as const, value: "Vad tycker du om startsidan?", sourceImageUrls: [] };
+    const next = { ...first, value: "Lägg loggan i sidhuvudet.", sourceImageUrls: ["https://store.public.blob.vercel-storage.com/logo.png"] };
+    act(() => useOpenClawStore.setState({ preparedFill: first }));
+    await typeAndSend(first.value);
+    const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;
+    act(() => useOpenClawStore.setState({ preparedFill: next }));
+    fireEvent.change(input, { target: { value: next.value } });
+    act(() => accepted?.());
+    expect(input.value).toBe(next.value);
+    expect(useOpenClawStore.getState().preparedFill).toBe(next);
+    fireEvent.change(input, { target: { value: "" } });
+    expect(useOpenClawStore.getState().preparedFill).toBeNull();
   });
 
   // Frågan syns i tidslinjen direkt men ligger kvar i rutan tills agenten

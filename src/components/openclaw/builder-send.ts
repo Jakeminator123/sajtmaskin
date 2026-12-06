@@ -3,7 +3,7 @@
  * (`builder-bridge.ts`): samma inlindade `sendMessage` som Skicka-knappen.
  * Delas av agentkorten i `OpenClawMessage.tsx` och av komponentförslagen.
  */
-import type { AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
+import { filterBuildOrderSourceImages, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import { getBuilderBridge, waitForBuilderSend } from "@/lib/openclaw/builder-bridge";
 import type { OpenClawBuilderTarget } from "@/lib/openclaw/builder-target";
 import { readOpenClawPowers, useOpenClawStore } from "@/lib/openclaw/openclaw-store";
@@ -113,9 +113,7 @@ export async function sendViaBuilderBridge(
   const attachments = carriedSourceImageAttachments(carried);
   const filterText = sourceImageTextFilter(waiting, carried, options.sourceImageUrls);
   const message = filterText(text);
-  const buildOrder = options.buildOrder && {
-    ...options.buildOrder, originalCustomerPrompt: filterText(options.buildOrder.originalCustomerPrompt),
-  };
+  const buildOrder = filterBuildOrderSourceImages(options.buildOrder, filterText);
   const promptSource = resolveOpenClawPreparedPromptSource({
     editEnabled: readOpenClawPowers().any,
     preparedFill: { target: OPENCLAW_BUILDER_CHAT_TARGET, value: text },

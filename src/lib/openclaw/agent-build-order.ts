@@ -25,6 +25,24 @@ export interface AgentBuildOrder {
 
 export const AGENT_BUILD_ORDER_PART = "sajtagent-build-order";
 
+/** Strip discarded source images from customer text and from unsigned engineering references. */
+export function filterBuildOrderSourceImages(
+  order: AgentBuildOrder | null | undefined,
+  filterText: (text: string) => string,
+): AgentBuildOrder | undefined {
+  if (!order) return undefined;
+  const { references, ...rest } = order;
+  const keep = (value: string) => filterText(value) === value;
+  const retained = references && parseAgentBuildReferences({
+    files: references.files?.filter(keep),
+    packages: references.packages?.filter(keep),
+    dossiers: references.dossiers?.filter(keep),
+    variantId: references.variantId && keep(references.variantId) ? references.variantId : undefined,
+  });
+  return { ...rest, originalCustomerPrompt: filterText(order.originalCustomerPrompt),
+    ...(retained && { references: retained }) };
+}
+
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
