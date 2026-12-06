@@ -20,11 +20,13 @@ import type { ScaffoldQueryContext } from "../scaffolds";
  * without a flat +2 boost (that promotion is forbidden).
  */
 const DOMAIN_PROFILE_HINTS: Record<DomainProfile, readonly string[]> = {
+  publishing: ["magasin", "artikel", "redaktion"],
   restaurant: ["restaurang", "restaurant", "tjänster", "services"],
   hotel: ["hotell", "hotel", "tjänster", "services"],
   "spa-salon": ["spa", "salong", "studio", "tjänster"],
   clinic: ["clinic", "klinik", "tjänster", "services"],
   "event-venue": ["tjänster", "services", "studio", "kampanj"],
+  trades: ["tjänster", "services", "företag"],
   ecommerce: ["ecommerce", "webshop"],
   portfolio: ["portfolio", "fotograf"],
   saas: ["saas", "plattform"],

@@ -290,6 +290,25 @@ export function buildDomainStructureHints(domain: DomainProfile): string[] {
         "Strong default pages/sections: home, venue spaces, events/packages, gallery, contact, booking inquiry, FAQ.",
         "Focus on spaces, atmosphere, booking inquiry and logistics.",
       ];
+    case "trades":
+      return [
+        "Treat this as a local trade or home-service business (craftsman, installer, repair or cleaning firm), not a SaaS landing page or an online store.",
+        "Strong default pages/sections: home, services (one entry per job type with what is included), service area, about/the people, customer reviews, FAQ, contact. A short request can stay on one page with an anchor per section.",
+        "The visitor's main action is to phone or ask for a quote: put a tap-to-call `tel:` link in the header and the opening, repeat it at the end, and keep it reachable on mobile. When the business offers emergency or on-call service, give it its own clearly marked band with number and hours.",
+        "A quote request can be a short contact form asking for name, phone, the job and the address or area.",
+        "Earn trust with what this trade's customers check: years in business, certifications or authorisations, insurance and guarantees, named people, real job photos or before/after pairs, and reviews.",
+        "State the practical facts plainly: towns or areas served, opening hours, response time and how pricing works (hourly rate, fixed price or free quote). Mention ROT/RUT deduction only when the request does.",
+        "Hours, phone numbers, prices, reviews, certificates and coverage areas the user did not supply follow the example-label rule; never present an invented certificate, rating or organisation number as real.",
+      ];
+    case "publishing":
+      return [
+        "Treat this as an editorial publication (news site or magazine), not a company landing page: the front page is a curated index of stories, not a hero with a sales pitch.",
+        "Strong default pages/sections: front page, article page, one section page per category, about the publication/editorial team.",
+        "Front page hierarchy: one lead story with large image, headline and standfirst; a secondary row of two to four stories; then a denser latest list and per-category blocks. Vary teaser sizes; never render every story as the same card.",
+        "Every teaser shows category, headline, short excerpt, byline and publication date. Article pages add a standfirst, reading time, a comfortable reading measure of roughly 65-75 characters, subheadings or pull quotes, and related stories at the end.",
+        "Keep the stories as typed data in one module (title, slug, category, author, date, excerpt, body) that the front page, category pages and article route all read. Write at least six sample stories across three categories so the layout looks alive, format dates in the site's language, and label the stories as examples when the user supplied none.",
+        "Navigate by section/category and keep the chrome quiet and typographic so headlines carry the page.",
+      ];
     case "ecommerce":
       return [
         "Treat this as a real online store/storefront.",
@@ -328,6 +347,16 @@ export function buildDomainStructureHints(domain: DomainProfile): string[] {
 
 export function buildDomainContractHints(domain: DomainProfile): string[] {
   switch (domain) {
+    case "trades":
+      return [
+        "Quote, call-back and on-call wording in a trade business does not imply Stripe, checkout, carts or persisted database contracts.",
+        "If no real backend is explicitly requested, prefer `tel:`/`mailto:` links and a request form with local confirmation over local databases and payment providers.",
+      ];
+    case "publishing":
+      return [
+        "Articles, categories, authors and search wording in a publication does not imply a CMS, database, auth or paywall contract unless explicitly requested.",
+        "If no real backend is explicitly requested, serve stories from a typed in-repo data module and static routes.",
+      ];
     case "restaurant":
     case "hotel":
     case "spa-salon":

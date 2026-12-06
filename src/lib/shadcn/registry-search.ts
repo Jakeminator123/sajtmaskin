@@ -89,7 +89,10 @@ export const SMALL_BUSINESS_SECTION_TERMS: Readonly<Record<string, readonly stri
     "banner", "bannern", "announcement bar", "announcement banner", "promo banner",
     "kampanj", "kampanjen", "kampanjer", "kampanjbanner",
   ],
-  blog: ["blog", "blogg", "bloggen", "blogginlägg", "nyheter", "nyhetssida", "news", "articles", "artiklar", "aktuellt"],
+  blog: [
+    "blog", "blogg", "bloggen", "blogginlägg", "nyheter", "nyhetssida", "news", "articles", "artiklar", "aktuellt",
+    "nyhetsmagasin", "senaste nytt", "latest news", "artikellista", "nyhetsflöde",
+  ],
   newsletter: ["newsletter", "newsletter signup", "nyhetsbrev", "nyhetsbrevet"],
   products: [
     "products", "product grid", "product list", "product card", "produkter", "produkterna",
@@ -124,6 +127,7 @@ export const SECTION_SEARCH_TERMS: Readonly<Record<string, readonly string[]>> =
   contact: [
     "contact", "kontakt", "kontaktformulär", "kontakta oss",
     "hitta hit", "hitta till oss", "öppettider", "opening hours", "karta", "map",
+    "serviceområde", "service area", "jourtelefon", "offertförfrågan",
   ],
   about: ["about", "about us", "om oss", "om företaget"],
   stats: ["stats", "statistics", "metrics", "statistik", "siffror", "nyckeltal"],

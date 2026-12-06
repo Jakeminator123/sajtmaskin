@@ -19,11 +19,13 @@
       "domain": {
         "type": "string",
         "enum": [
+          "publishing",
           "restaurant",
           "hotel",
           "spa-salon",
           "clinic",
           "event-venue",
+          "trades",
           "ecommerce",
           "portfolio",
           "saas",

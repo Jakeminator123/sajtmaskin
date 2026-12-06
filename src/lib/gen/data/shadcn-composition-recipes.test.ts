@@ -181,6 +181,17 @@ describe("composition recipe shortlist", () => {
     ]);
   });
 
+  it.each([
+    ["Rörmokare med serviceområde, jourtelefon och ett offertformulär", ["form", "contact"]],
+    ["Nyhetsmagasin med senaste nytt och nyhetsbrev", ["blog", "newsletter"]],
+  ] as const)("derives trade and publication section needs from %s", (prompt, expected) => {
+    const sectionNeeds = deriveCompositionRecipeNeeds({
+      composition: { ...legacyComposition, sectionOrder: ["Main content"] },
+      routes: [], capabilities: inferCapabilities(prompt), prompt, hasImages: false,
+    });
+    expect(sectionNeeds.map(({ section }) => section)).toEqual(expect.arrayContaining([...expected]));
+  });
+
   it("keeps a modal recipe when an older composition has no concrete needs", async () => {
     const prompt = "Add a modal";
     const capabilities = inferCapabilities("Static site");

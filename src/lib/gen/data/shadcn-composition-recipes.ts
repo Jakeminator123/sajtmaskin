@@ -57,13 +57,14 @@ const SECTION_TERMS: Record<string, readonly string[]> = {
   chart: ["chart", "diagram", "graf"],
   login: ["login", "sign-up", "signup", "inloggning", "registrering"],
   calendar: ["calendar", "date picker", "kalender", "datumväljare"],
-  form: ["contact form", "kontaktformulär", "validated form"],
+  form: ["contact form", "kontaktformulär", "validated form", "offertformulär", "offertförfrågan", "quote form", "request a quote"],
   carousel: ["carousel", "karusell", "bildspel"],
   "data table": ["data table", "tabell", "data grid", "record list"],
   // A contact block is the layout that carries address, map and opening hours.
   contact: [
     "contact", "kontakt", "hitta hit", "hitta till oss", "öppettider", "öppettiderna",
     "opening hours", "find us", "karta", "kartan", "map", "vägbeskrivning",
+    "serviceområde", "serviceområden", "service area", "jourtelefon", "journummer",
   ],
   cta: ["cta", "primary action", "huvudåtgärd", "call to action"],
   menu: ["restaurant menu", "matmeny", "restaurangmeny", "meny med rätter", "dishes"],

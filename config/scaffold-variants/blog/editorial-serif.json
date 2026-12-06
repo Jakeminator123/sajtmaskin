@@ -11,7 +11,13 @@
     "content",
     "blog",
     "serif",
-    "longform"
+    "longform",
+    "nyhetsmagasin",
+    "magasin",
+    "tidning",
+    "tidskrift",
+    "newspaper",
+    "reportage"
   ],
   "fontPairings": [
     {

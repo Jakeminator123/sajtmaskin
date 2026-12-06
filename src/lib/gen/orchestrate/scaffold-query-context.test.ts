@@ -26,6 +26,20 @@ describe("buildScaffoldQueryContext", () => {
     expect(ctx?.domainHints).toContain("salong");
   });
 
+  it("lets a brief-only trades profile reach the landing scaffold and publishing the blog scaffold", async () => {
+    const trades = await matchScaffoldAuto("Bygg en sida åt oss", "website", {
+      useEmbeddings: false,
+      queryContext: buildScaffoldQueryContext({ domainProfile: "trades" }),
+    });
+    expect(trades.scaffold?.id).toBe("landing-page");
+
+    const publishing = await matchScaffoldAuto("Bygg en sida åt oss", "website", {
+      useEmbeddings: false,
+      queryContext: buildScaffoldQueryContext({ domainProfile: "publishing" }),
+    });
+    expect(publishing.scaffold?.id).toBe("blog");
+  });
+
   it("keeps tone-only brief data out of scaffold selection", () => {
     expect(
       buildScaffoldQueryContext({

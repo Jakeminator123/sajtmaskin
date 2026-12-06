@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+
+import { DOMAIN_PROFILES } from "@/lib/builder/domain-inference";
+import {
+  buildDomainContractHints,
+  buildDomainStructureHints,
+  resolveGuidanceBlocks,
+} from "./guidance-resolvers";
+
+const baseInput = {
+  buildIntent: "website" as const,
+  tone: [],
+  styleKeywords: [],
+};
+
+describe("domain guidance for everyday industries", () => {
+  it("gives every non-general profile structure hints", () => {
+    for (const profile of DOMAIN_PROFILES) {
+      const hints = buildDomainStructureHints(profile);
+      if (profile === "general") expect(hints).toEqual([]);
+      else expect(hints.length, profile).toBeGreaterThan(0);
+    }
+  });
+
+  it("resolves a plumber prompt to phone-first trade guidance", () => {
+    const blocks = resolveGuidanceBlocks({
+      ...baseInput,
+      userPrompt: "Hemsida för en rörmokare i Göteborg med jour dygnet runt",
+    });
+    expect(blocks.domainProfile).toBe("trades");
+    const text = blocks.domainStructureHints.join("\n");
+    expect(text).toMatch(/tel:/);
+    expect(text).toMatch(/service area/i);
+    expect(text).toMatch(/quote/i);
+    expect(text).toMatch(/example-label rule/i);
+    expect(blocks.domainContractHints.join("\n")).toMatch(/does not imply Stripe/);
+  });
+
+  it("resolves a news magazine prompt to front-page and article guidance", () => {
+    const blocks = resolveGuidanceBlocks({
+      ...baseInput,
+      userPrompt: "Nyhetsmagasin om teknik med artiklar och kategorier",
+    });
+    expect(blocks.domainProfile).toBe("publishing");
+    const text = blocks.domainStructureHints.join("\n");
+    expect(text).toMatch(/lead story/i);
+    expect(text).toMatch(/byline/i);
+    expect(text).toMatch(/category/i);
+    expect(blocks.domainContractHints.join("\n")).toMatch(/does not imply a CMS/);
+  });
+
+  it("lets the brief choose the new profiles", () => {
+    expect(
+      resolveGuidanceBlocks({ ...baseInput, userPrompt: "Bygg en sida åt oss", briefDomainProfile: "trades" })
+        .domainProfile,
+    ).toBe("trades");
+    expect(buildDomainContractHints("publishing").length).toBeGreaterThan(0);
+  });
+
+  it("keeps the quote form in a hint of its own so a contact-form exclusion can drop only that line", () => {
+    const withForm = buildDomainStructureHints("trades").filter((hint) => /\bcontact forms?\b/i.test(hint));
+    expect(withForm).toHaveLength(1);
+    expect(withForm[0]).not.toMatch(/tel:/);
+  });
+});

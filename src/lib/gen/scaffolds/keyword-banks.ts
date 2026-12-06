@@ -150,6 +150,17 @@ export const BLOG_KEYWORDS = [
   "newsletter",
   "magazine",
   "magasin",
+  // Publication nouns and plurals: the matcher is whole-word, so
+  // "nyhetsmagasin" and "artiklar" never reached "magasin"/"artikel".
+  "nyhetsmagasin",
+  "nyhetssajt",
+  "nättidning",
+  "webbtidning",
+  "tidning",
+  "tidskrift",
+  "newspaper",
+  "articles",
+  "artiklar",
   "editorial",
   "redaktion",
   "content",

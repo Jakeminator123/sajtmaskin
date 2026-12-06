@@ -14,11 +14,13 @@ import { hasFullyNegatedEcommerceIntent, isTermFullyNegated, negatedWindowRanges
 import { outsidePageSubject } from "./page-subject";
 
 export const DOMAIN_PROFILES = [
+  "publishing",
   "restaurant",
   "hotel",
   "spa-salon",
   "clinic",
   "event-venue",
+  "trades",
   "ecommerce",
   "portfolio",
   "saas",
