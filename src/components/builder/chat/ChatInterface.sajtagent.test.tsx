@@ -1534,6 +1534,7 @@ it("återhämtar byggfrågans kvitto via vanligt Skicka efter transportfel och b
 
   view.rerender(<BuildReceiptComposer key="chat_1" chatId="chat_1" projectId={projectId} />);
   fetchMock.mockResolvedValueOnce(Response.json({ id: "chat_1", reusedBuildRequest: true }));
+  fetchMock.mockResolvedValueOnce(Response.json({ state: "completed" }));
   fetchMock.mockResolvedValueOnce(Response.json({ id: "chat_1", messages: [
     { id: "awaiting-builder", role: "assistant", content: "Vill du fortsätta?",
       uiParts: [{ type: "tool:awaiting-input", state: "input-available", output: { question: "Vill du fortsätta?" } }],
@@ -1542,12 +1543,17 @@ it("återhämtar byggfrågans kvitto via vanligt Skicka efter transportfel och b
     { id: "saved-answer", role: "assistant", content: "Klar" },
   ] }));
   await typeAndSend(reply);
-  expect(fetchMock).toHaveBeenCalledTimes(4);
+  expect(fetchMock).toHaveBeenCalledTimes(5);
   expect(agent.send).toHaveBeenCalledTimes(2);
   const recovered = fetchMock.mock.calls[2][1] as RequestInit;
   expect(recovered.headers).toEqual(first.headers);
   expect(recovered.body).toEqual(first.body);
+  expect(fetchMock.mock.calls[3][0]).toBe("/api/engine/chats/chat_1/build-request");
+  expect((fetchMock.mock.calls[3][1] as RequestInit).headers).toEqual({
+    "x-build-request-id": (first.headers as Record<string, string>)["x-build-request-id"],
+  });
+  expect(fetchMock.mock.calls[4][0]).toBe("/api/engine/chats/chat_1");
   await typeAndSend(reply);
   expect(agent.send).toHaveBeenCalledTimes(3);
-  expect(fetchMock).toHaveBeenCalledTimes(4);
+  expect(fetchMock).toHaveBeenCalledTimes(5);
 });
