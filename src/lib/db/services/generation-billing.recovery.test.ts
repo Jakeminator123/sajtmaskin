@@ -54,9 +54,11 @@ vi.mock("@/lib/db/client", () => ({
 
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
 
+import { CREDIT_PACKAGE_SEK_PER_CREDIT_ORE } from "@/lib/billing/credit-packages";
 import {
   appendGenerationBillingClaimKey,
   establishGenerationBilling,
+  getGenerationBillingSettings,
   normalizeGenerationBillingClaimKeys,
   reattributeGenerationBillingUsage,
   reconcilePendingGenerationBillings,
@@ -110,6 +112,22 @@ describe("generation billing recovery", () => {
     expect(rendered.sql).toContain("jsonb_agg(distinct receipt.value order by receipt.value)");
     expect(rendered.sql).toContain("jsonb_array_elements_text");
     expect(rendered.params).toContain(JSON.stringify(["claim-a"]));
+  });
+
+  it("H03 E1: reads and freezes the package credit value when the stored row still holds 300 öre", async () => {
+    // Migrationen sätter raden till 300 och ensureSettings skriver aldrig över
+    // den. Avräkningen och videopriset får ändå aldrig räkna över paketpriset.
+    expect(CREDIT_PACKAGE_SEK_PER_CREDIT_ORE).toBe(100);
+    await expect(getGenerationBillingSettings()).resolves.toMatchObject({
+      sekPerCreditOre: 100,
+      sekPerCredit: 1,
+    });
+
+    await establishGenerationBilling({ chatId: "chat-1", versionId: "version-1", userId: "user-1" });
+    expect(insertedValues.at(-1)).toMatchObject({
+      version_id: "version-1",
+      sek_per_credit_ore: 100,
+    });
   });
 
   it("atomically stores both the generation and brief receipts on insert and merges them on retry", async () => {

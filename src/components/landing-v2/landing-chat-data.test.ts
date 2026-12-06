@@ -46,6 +46,13 @@ describe("homepage copy contracts", () => {
     expect(faq).not.toMatch(/prompts? per/i);
   });
 
+  it("H03: explains the overdraft limit, free tiers and that download always works", () => {
+    const faq = JSON.stringify(homepageCreditFaq);
+    expect(faq).toContain("upp till 10 credits mer än saldot");
+    expect(faq).toContain("Låg eller Mellan");
+    expect(faq).toMatch(/Nedladdning av en färdig sajt fungerar alltid/);
+  });
+
   it("uses honest trust copy instead of celebrity customer logos", () => {
     expect(homepageTrustPoints.length).toBeGreaterThanOrEqual(4);
     expect(JSON.stringify(homepageTrustPoints)).not.toMatch(

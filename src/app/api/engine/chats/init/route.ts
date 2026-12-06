@@ -384,7 +384,8 @@ export async function POST(req: Request) {
       });
 
       try {
-        await creditCheck.commit();
+        // Fasta drag får aldrig ge minussaldo (H03); ett kapplöpt drag loggas.
+        await creditCheck.commit({ rejectIfNegative: true });
       } catch (error) {
         console.error("[credits] Failed to charge init:", error);
       }

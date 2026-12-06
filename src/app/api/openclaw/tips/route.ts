@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { OPENCLAW } from "@/lib/config";
 import { prepareCredits } from "@/lib/credits/server";
+import { InsufficientCreditsError } from "@/lib/db/services/transactions";
 import { withRateLimit } from "@/lib/rate-limit";
 import { resolveFileContext } from "@/lib/openclaw/resolve-file-context";
 import { postOpenClawChatCompletion } from "@/lib/openclaw/gateway-client";
@@ -287,7 +288,25 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      await creditCheck.commit();
+      // Fasta drag får aldrig ge minussaldo (H03). Tipset har inte lämnats ut
+      // än, så ett kapplöpt drag nekas med 402 i stället för att övertrassera.
+      try {
+        await creditCheck.commit({ rejectIfNegative: true });
+      } catch (chargeError) {
+        if (chargeError instanceof InsufficientCreditsError) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `Du behöver ${chargeError.required} credits för AI-tips. Du har ${chargeError.available} credits.`,
+              insufficientCredits: true,
+              required: chargeError.required,
+              current: chargeError.available,
+            },
+            { status: 402 },
+          );
+        }
+        throw chargeError;
+      }
       return NextResponse.json({
         success: true,
         tip: tipText,

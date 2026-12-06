@@ -34,10 +34,16 @@ vi.mock("@/lib/db/client", () => ({
 
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
 
-const { getGenerationBillingAdminData } = await import("./generation-billing");
+const { ADMIN_REVENUE_GROSS_PERCENT, billedOreTowardAdminRevenue, getGenerationBillingAdminData } =
+  await import("./generation-billing");
 
 function renderSql(value: unknown): string {
   return new PgDialect().sqlToQuery(value as never).sql.toLowerCase();
+}
+
+function renderQuery(value: unknown): { sql: string; params: unknown[] } {
+  const query = new PgDialect().sqlToQuery(value as never);
+  return { sql: query.sql.toLowerCase(), params: query.params };
 }
 
 function billedQueries() {
@@ -48,6 +54,17 @@ function billedQueries() {
     ),
     users: rendered.find((sql) => sql.includes("group by gb.user_id")),
   };
+}
+
+/** Nämnaren som SQL-vägen delar kreditvärdet med, läst ur den renderade frågan. */
+function netDivisorParams(): unknown[] {
+  return execute.mock.calls
+    .map((call) => renderQuery(call[0]))
+    .filter(({ sql }) => sql.includes("as \"billableore\"") && sql.includes("sum(round("))
+    .map(({ sql, params }) => {
+      const match = /sek_per_credit_ore \* 100\.0 \/ \$(\d+)::numeric/.exec(sql);
+      return match ? params[Number(match[1]) - 1] : undefined;
+    });
 }
 
 describe("getGenerationBillingAdminData user totals", () => {
@@ -104,6 +121,27 @@ describe("getGenerationBillingAdminData user totals", () => {
       expect(sql).not.toMatch(/filter\s*\(\s*where\s+not/i);
       expect(sql).not.toMatch(/sum\([^)]*provider_cost_ore[^)]*\)\s+filter/i);
     }
+  });
+
+  it("H03 åtgärd 9: sums Debiterat net of VAT with the same divisor as the TS path", async () => {
+    await getGenerationBillingAdminData(30, 50, new Date("2026-09-11T00:00:00.000Z"));
+    const { summary, users } = billedQueries();
+
+    // Bara debiterade credits är intäkt: avskrivna credits (price_breakdown)
+    // ingår aldrig i Debiterat, och raden avrundas innan den summeras, precis
+    // som billedOreTowardAdminRevenue.
+    for (const sql of [summary, users]) {
+      expect(sql).toMatch(
+        /coalesce\(sum\(round\((?:gb\.)?credits_charged \* (?:gb\.)?sek_per_credit_ore \* 100\.0 \/ \$\d+::numeric\)\), 0\)::integer as "billableore"/,
+      );
+    }
+    expect(netDivisorParams()).toEqual([ADMIN_REVENUE_GROSS_PERCENT, ADMIN_REVENUE_GROSS_PERCENT]);
+    expect(ADMIN_REVENUE_GROSS_PERCENT).toBe(125);
+    // Samma rad i TS-vägen: 21 credits à 1 kr = 16,80 kr exkl. moms.
+    expect(billedOreTowardAdminRevenue({ creditsCharged: 21, sekPerCreditOre: 100 })).toBe(
+      Math.round((21 * 100 * 100) / ADMIN_REVENUE_GROSS_PERCENT),
+    );
+    expect(billedOreTowardAdminRevenue({ creditsCharged: 21, sekPerCreditOre: 100 })).toBe(1_680);
   });
 
   it("maps a free generation's credit-value totals to negative margin", async () => {

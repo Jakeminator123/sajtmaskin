@@ -1135,6 +1135,13 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     await planResponseParams.commitCredits();
     expect(commitCredits).toHaveBeenCalledOnce();
     expect(commitCredits).toHaveBeenCalledWith({ rejectIfNegative: true });
+    // Planläget drar bara det fasta priset, så grinden kräver inte byggets startkrav (H03).
+    expect(prepareCredits).toHaveBeenCalledWith(
+      expect.anything(),
+      "prompt.create",
+      expect.anything(),
+      expect.objectContaining({ allowFreeGeneration: false, fixedPriceOnly: true }),
+    );
 
     expect(createPromptLog).toHaveBeenCalledWith(
       expect.objectContaining({

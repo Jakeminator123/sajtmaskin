@@ -656,6 +656,7 @@ export async function handleMessageStreamRequest(
         const creditCheck = await prepareGenerationCredits(req, "prompt.refine", creditContext, {
           sessionId,
           allowFreeGeneration: !metaPlanMode,
+          fixedPriceOnly: Boolean(metaPlanMode),
           campaignProjectId: !metaPlanMode ? engineChat.project_id : null,
           campaignPhase: "continuation",
           campaignChatId: chatId,

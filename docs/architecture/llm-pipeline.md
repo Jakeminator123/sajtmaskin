@@ -320,9 +320,24 @@ Organisationsvid kontoavstämning är adminskyddad serverfunktion, aldrig
 debiteringens hot path eller en klientexponerad adminnyckel. Webhooken äger inte
 vanlig strömmad usage.
 
+1 kr = 1 credit: `sekPerCreditOre` är 100 och får aldrig överstiga paketpriset
+(`CREDIT_PACKAGE_SEK_PER_CREDIT_ORE` i `credit-packages.ts`). Admin kan inte spara
+ett högre värde, och en äldre lagrad rad (migrationens 300) läses och fryses som
+paketpriset. Admission kräver startkravet i `GENERATION_START_CREDITS`
+([pricing.ts](../../src/lib/credits/pricing.ts)), aldrig lägre än åtgärdens fasta
+pris. Planläget drar bara sitt fasta pris och kräver därför bara det.
+
 Finalize etablerar billing-marker och append-only claim-nycklar före best-effort
 usage-attachning. Settlement låser billing-/användarraden och uppdaterar saldo,
-transaktion och billing atomiskt; otillräckligt saldo får inte bli negativt.
+transaktion och billing atomiskt. En levererad version får dra saldot till högst
+`GENERATION_OVERDRAFT_CREDITS` (10) under noll; resten skrivs av, sparas som
+`price_breakdown.writtenOffCredits` och tas aldrig ut vid senare avstämning
+(status `written_off`). Negativt saldo stoppar nästa debiterbara åtgärd tills
+kontot fyllts på; nedladdning spärras aldrig. Fasta drag (mall, import,
+planläge, frågeguide, analys, tips, publicering) får aldrig ge minussaldo.
+Går bygget under noll får kunden nytt saldo och avskrivning i `done`
+(`creditNotice`). Admin redovisar Debiterat och Marginal netto, exklusive moms
+(`CREDIT_PACKAGE_VAT_PERCENT`); avskrivna credits räknas inte som intäkt.
 Sena repair-/verifier-anrop avstäms idempotent först när finalize-markören finns.
 Usage ensam får aldrig claima en slutförd version eller gratisrättigheten.
 
@@ -332,10 +347,11 @@ för ny usage; nya claims flyttar inte tidsgränsen eller den frysta prisregeln.
 VM-quality-gaten använder ingen LLM och skapar inte en sådan marker.
 
 Anonyma får inte generera. Ett konto har en kostnadsfri slutförd own-engine-
-version, skyddad av samma användarlås; den förblir gratis vid idempotent/sen
+version på nivån Låg eller Mellan, skyddad av samma användarlås; den förblir gratis vid idempotent/sen
 usage. Testkonton får kostnadsspår utan credit-drag. Saknat usage/pris innebär
 avstämningsbehov utan reservdrag, oberoende av gratisrättigheten. Informations-
-API:t annonserar gratisrättigheten endast för explicit codegen.
+API:t (`/api/credits/check`) svarar med grindens beslut (`evaluateCredits`) och
+annonserar gratisrättigheten endast för explicit codegen på Låg och Mellan.
 
 Durabla pending-rader och claims ger admin en retryväg om attachning bröts.
 Avstämning får också ta upp nya marker-avgränsade usage-rader; saknad billingrad
