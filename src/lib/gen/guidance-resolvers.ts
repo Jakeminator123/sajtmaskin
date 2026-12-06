@@ -305,8 +305,8 @@ export function buildDomainStructureHints(domain: DomainProfile): string[] {
         "Treat this as an editorial publication (news site or magazine), not a company landing page: the front page is a curated index of stories, not a hero with a sales pitch.",
         "Strong default pages/sections: front page, article page, one section page per category, about the publication/editorial team.",
         "Front page hierarchy: one lead story with headline and standfirst (and its image when the order has images); a secondary row of two to four stories; then a denser latest list and per-category blocks. Vary teaser sizes; never render every story as the same card.",
-        "Every teaser shows category, headline, short excerpt, byline and publication date. Article pages add a standfirst, reading time, a comfortable reading measure of roughly 65-75 characters, subheadings or pull quotes, and related stories at the end.",
-        "Keep the stories as typed data in one module (title, slug, category, author, date, excerpt, body) that the front page, category pages and article route all read. Write at least six sample stories across three categories so the layout looks alive, format dates in the site's language, and label the stories as examples when the user supplied none.",
+        "Show each story's supplied headline, category, excerpt, byline and publication date when available. Article pages can add a standfirst, a reading measure of roughly 65-75 characters, and links to related stories from the publication.",
+        "Keep stories as typed data shared by the front page, category pages and article route. Use the supplied articles and adapt the layout to their number. Create clearly labelled sample stories only when the customer requests examples or a demo. Format supplied dates in the site's language.",
         "Navigate by section/category and keep the chrome quiet and typographic so headlines carry the page.",
       ];
     case "ecommerce":

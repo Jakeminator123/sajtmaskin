@@ -30,7 +30,7 @@ export type RecipeSelection = RecipeMaterial & {
 
 const capabilityAliases: Record<string, RegExp> = {
   booking: /(?<!\p{L})(?:booking|reservation|appointment|bokning|boka)\p{L}*/iu,
-  "contact-form": /(?<!\p{L})(?:(?:contact|quote|booking|inquiry|enquiry)[ -]forms?|(?:kontakt|offert|boknings)formulär)\p{L}*/iu,
+  "contact-form": /(?<![\p{L}-])(?:(?:(?:contact|quote|booking|inquiry|enquiry)[ -])?forms?(?![- ]free\b|\s+of\b)|\p{L}*formulär(?:et|en|ets|ens|s)?)(?!\p{L})/iu,
   "newsletter-subscribe": /(?<!\p{L})(?:newsletter|nyhetsbrev|subscribe)\p{L}*/iu,
   "testimonials-section": /(?<!\p{L})(?:testimonial|review|ratings?|star score|recension|omdöme)\p{L}*/iu,
   "gallery-lightbox": /(?<!\p{L})(?:gallery|galleri|lightbox)\p{L}*/iu,

@@ -45,6 +45,8 @@ describe("domain guidance for everyday industries", () => {
     const text = blocks.domainStructureHints.join("\n");
     expect(text).toMatch(/lead story/i);
     expect(text).toMatch(/byline/i);
+    expect(text).toContain("adapt the layout to their number");
+    expect(text).toContain("only when the customer requests examples or a demo");
     expect(text).toMatch(/category/i);
     expect(blocks.domainContractHints.join("\n")).toMatch(/does not imply a CMS/);
   });
