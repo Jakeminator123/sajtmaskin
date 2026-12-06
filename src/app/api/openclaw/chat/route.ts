@@ -50,6 +50,7 @@ import {
 } from "@/lib/openclaw/debug/repo-context";
 import { matchesOpenClawDebugToken } from "@/lib/openclaw/debug/owner-token";
 import { registryAdviceKind, REGISTRY_DECLINE_PROMPT } from "@/lib/openclaw/registry-advice";
+import { formatCarriedSourceImages, parseCarriedSourceImageRefs } from "@/lib/openclaw/source-page";
 import { buildComponentProposalSystemPrompt } from "@/lib/openclaw/component-proposal-prompt";
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
 import { COMPONENT_SEARCH_TURN_PREFIX } from "@/lib/openclaw/component-search";
@@ -84,6 +85,9 @@ interface ChatRequestBody {
    * re-checks before running, so a forged `true` cannot start anything. */
   buildConsent?: unknown;
   repairOnly?: unknown;
+  /** Saved pictures from a read page that the client attaches to the next
+   * build order. Prompt text only: the attachment itself goes with the build. */
+  carriedSourceImages?: unknown;
 }
 
 const OPENCLAW_CURRENT_CODE_MAX_CHARS = 16_000;
@@ -349,6 +353,10 @@ export async function POST(req: NextRequest) {
     if (!greeting && BUILDER_PROMPT_TIPS) {
       messages.push({ role: "system", content: BUILDER_PROMPT_TIPS });
     }
+
+    const carriedImages = typeof body.context?.chatId === "string"
+      ? formatCarriedSourceImages(parseCarriedSourceImageRefs(body.carriedSourceImages)) : "";
+    if (carriedImages) messages.push({ role: "system", content: carriedImages });
 
     let codeContextMode: OpenClawCodeContextMode = "none";
     const versionHeaders: Record<string, string> = {};

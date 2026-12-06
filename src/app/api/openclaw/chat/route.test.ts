@@ -318,6 +318,23 @@ it.each([
   expect(system.includes("EDIT-PROMPT")).toBe(powers.any);
 });
 
+it("tells the agent which saved pictures follow its next build order, and drops addresses on other hosts", async () => {
+  const saved = "https://store.public.blob.vercel-storage.com/kallbild.jpg";
+  await POST(ownedRequest("ja", { carriedSourceImages: [
+    { url: saved, fromPage: "https://www.dg97.se/" },
+    { url: "https://evil.example/bild.jpg", fromPage: "https://www.dg97.se/" },
+  ] }));
+  const note = gatewaySystem().find((content) => content.startsWith("[SPARADE BILDER SOM FÖLJER MED NÄSTA BYGGE]"));
+  expect(note).toContain(JSON.stringify([{ url: saved, fromPage: "https://www.dg97.se/" }]));
+  expect(note).toContain("be inte kunden ladda upp dem igen");
+  expect(note).not.toContain("evil.example");
+});
+
+it("adds no note about saved pictures when none waits", async () => {
+  await POST(ownedRequest("ja", { carriedSourceImages: [{ url: "https://evil.example/bild.jpg", fromPage: "https://www.dg97.se/" }] }));
+  expect(gatewaySystem().some((content) => content.includes("SPARADE BILDER"))).toBe(false);
+});
+
 it("leaves propose_components out of a chat that is not owner-verified", async () => {
   await POST(request(JSON.stringify({
     messages: [{ role: "user", content: "hej" }], context: { chatId: "foreign-chat", page: "builder" },

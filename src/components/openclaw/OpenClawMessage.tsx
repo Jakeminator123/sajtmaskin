@@ -287,7 +287,12 @@ function recordOpenClawPreparedFill(action: OpenClawFillTextFieldAction, buildOr
   const { setPreparedFill } = useOpenClawStore.getState();
   if (!readOpenClawPowers().any) return;
   if (action.target !== OPENCLAW_BUILDER_CHAT_TARGET) return;
-  setPreparedFill({ target: OPENCLAW_BUILDER_CHAT_TARGET, value: action.value, ...(buildOrder && { buildOrder }) });
+  setPreparedFill({
+    target: OPENCLAW_BUILDER_CHAT_TARGET,
+    value: action.value,
+    sourceImageUrls: action.sourceImageUrls ?? [],
+    ...(buildOrder && { buildOrder }),
+  });
 }
 
 function VideoProposalCard({ action, chatId }: { action: OpenClawVideoProposal; chatId: string }) {
@@ -1083,6 +1088,7 @@ function OpenClawFillTextFieldCard({
       recordOpenClawPreparedFill(action, buildOrder);
       let accepted = false;
       const result = await sendViaBuilderBridge(action.value, {
+        sourceImageUrls: action.sourceImageUrls,
         buildOrder,
         expectedTarget: targetRef.current,
         isCancelled: () =>
@@ -1400,6 +1406,7 @@ function OpenClawArmedSendCard({
         const buildOrder = resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId);
         recordOpenClawPreparedFill(currentAction, buildOrder);
         const result = await sendViaBuilderBridge(currentAction.value, {
+          sourceImageUrls: currentAction.sourceImageUrls,
           buildOrder,
           expectedTarget,
           isCancelled,
@@ -1619,6 +1626,7 @@ function OpenClawStartBuildCard({
     if (getBuilderBridge()) {
       let accepted = false;
       const result = await sendViaBuilderBridge(prompt, {
+        sourceImageUrls: actionRef.current.sourceImageUrls,
         buildOrder,
         expectedTarget: targetRef.current,
         isCancelled: cancelled,
@@ -1666,6 +1674,7 @@ function OpenClawStartBuildCard({
       type: "fill_text_field",
       target: OPENCLAW_BUILDER_CHAT_TARGET,
       value: prompt,
+      sourceImageUrls: actionRef.current.sourceImageUrls,
     }, buildOrder);
     for (let attempt = 0; attempt < 25; attempt += 1) {
       if (cancelled()) return { ok: false, error: "Sändningen avbröts." };

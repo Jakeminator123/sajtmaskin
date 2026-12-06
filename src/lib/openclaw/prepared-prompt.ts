@@ -27,6 +27,7 @@ export const OPENCLAW_BUILDER_CHAT_TARGET = "builder.chat.primary";
 export interface OpenClawPreparedFill {
   target: string;
   value: string;
+  sourceImageUrls?: string[];
   buildOrder?: import("./agent-build-order").AgentBuildOrder;
 }
 

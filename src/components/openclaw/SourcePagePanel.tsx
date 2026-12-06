@@ -121,7 +121,10 @@ export function SourcePagePanel({
     const image = page.images.find((candidate) => candidate.url === imageUrl);
     const source = { url: page.url, requestedUrl: readUrl.current, passage, image };
     const accept = (imported?: ImportedSourceImage) => {
-      onUse(source, imported);
+      // The saved copy travels with the selection, so a later build can use it.
+      onUse(image && imported
+        ? { ...source, image: { ...image, saved: { url: imported.url, filename: imported.filename, mimeType: imported.mimeType } } }
+        : source, imported);
       setPassage("");
       setImageUrl("");
       setPermit(false);
