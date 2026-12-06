@@ -58,6 +58,15 @@ describe("model-directed component discovery", () => {
     const excluded = new Set(["contact-form"]);
     expect(descriptionRespectsRecipeExclusions("Contact channels without a contact form", excluded)).toBe(true);
     expect(descriptionRespectsRecipeExclusions("A contact form for enquiries", excluded)).toBe(false);
+    expect(descriptionRespectsRecipeExclusions("Begär pris genom ett offertformulär", excluded)).toBe(false);
+    expect(descriptionRespectsRecipeExclusions("Request a quote by telephone or email", excluded)).toBe(true);
+    const directory = createUiRecipeDirectory([
+      block("a", "Visitors can send a question through a form."),
+      block("b", "Kunder använder ett förfrågningsformulär"),
+      block("c", "Form-free contact links for phone and email"),
+      block("d", "Kontaktvägar utan intresseformulär"),
+    ], { ...policy, excludedCapabilities: [...excluded] });
+    expect(directory.browse("contact", 0).items?.map(({ id }) => id)).toEqual(["c", "d"]);
   });
 
   it("lazily browses the real local toolkit, reads two displayed IDs and records the evidence", async () => {

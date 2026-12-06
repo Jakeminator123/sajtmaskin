@@ -2,7 +2,7 @@
   "id": "warm-local",
   "scaffoldId": "landing-page",
   "label": "Warm Local",
-  "description": "Service-first variant for local businesses, salons, clinics, cafés, and hospitality.",
+  "description": "Service-first variant for local businesses: salons, clinics, cafés, hospitality, and trades such as plumbers, electricians and builders.",
   "keywords": [
     "frisör",
     "salong",
@@ -29,7 +29,7 @@
   "signatureMotif": "warm tints, rounded surfaces, and softly layered cards",
   "colorMode": "light",
   "promptHints": [
-    "Prioritize opening hours, location trust, and a strong local CTA such as booking or visit planning.",
+    "Prioritize opening hours, location trust, and a strong local CTA such as booking, calling or visit planning.",
     "Keep the emotional tone warm, welcoming, and clearly business-specific rather than startup-generic."
   ],
   "signaturePatterns": {

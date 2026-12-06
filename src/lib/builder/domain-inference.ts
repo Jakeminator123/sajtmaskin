@@ -4,7 +4,7 @@
  * Rules and shared domain keywords live in `config/domain-rules.json`.
  *
  * Consumed by:
- * - site-brief-generation.ts  (site-type hint for brief LLM prompt)
+ * - guidance-resolvers.ts (fallback when no valid model-selected profile is available)
  * - scaffold-query-context.ts (maps `domainProfile` into scaffold keyword hints)
  */
 
@@ -14,6 +14,7 @@ import { hasFullyNegatedEcommerceIntent, isTermFullyNegated, negatedWindowRanges
 import { outsidePageSubject } from "./page-subject";
 
 export const DOMAIN_PROFILES = [
+  "publishing",
   "restaurant",
   "hotel",
   "spa-salon",
@@ -22,6 +23,7 @@ export const DOMAIN_PROFILES = [
   "ecommerce",
   "portfolio",
   "saas",
+  "trades",
   "agency",
   "education",
   "real-estate",
@@ -32,13 +34,11 @@ export type DomainProfile = (typeof DOMAIN_PROFILES)[number];
 
 interface DomainRule {
   domain: DomainProfile;
-  briefHint: string;
   pattern: RegExp;
 }
 
 const DOMAIN_RULES: DomainRule[] = domainRules.map((entry) => ({
   domain: entry.domain as DomainProfile,
-  briefHint: entry.briefHint,
   pattern: buildDomainKeywordPattern([
     ...entry.keywords_sv,
     ...entry.keywords_en,
@@ -58,16 +58,24 @@ function findDomainRule(prompt: string, accepts?: (domain: DomainProfile) => boo
     positive = positive.slice(0, start) + " ".repeat(end - start) + positive.slice(end);
   }
   const commerceText = withoutStorefrontDepictions(positive);
-  return DOMAIN_RULES.find(({ domain, pattern }) =>
-    (!accepts || accepts(domain)) && pattern.test(domain === "ecommerce" ? commerceText : positive));
+  const publicationText = withoutPressMentions(positive);
+  const allowed = DOMAIN_RULES.filter(({ domain }) => !accepts || accepts(domain));
+  const matching = allowed.filter(({ domain, pattern }) =>
+    pattern.test(domain === "ecommerce" ? commerceText : domain === "publishing" ? publicationText : positive));
+  const first = matching[0];
+  if (first?.domain !== "publishing" || matching.length < 2) return first;
+  // When the opening sentence establishes a business, a later publication can be a reference.
+  // Two competing subjects in the same sentence need the model's decision.
+  const publicationStart = publicationText.search(first.pattern);
+  const earlier = matching.slice(1).find(({ domain, pattern }) =>
+    (domain === "ecommerce" ? commerceText : positive).search(pattern) < publicationStart);
+  if (!earlier) return first;
+  const start = (earlier.domain === "ecommerce" ? commerceText : positive).search(earlier.pattern);
+  return /[.!?](?:\s|$)|\n/u.test(publicationText.slice(start, publicationStart + 1)) ? earlier : undefined;
 }
 
 export function inferDomain(prompt: string, accepts?: (domain: DomainProfile) => boolean): DomainProfile {
   return findDomainRule(prompt, accepts)?.domain ?? "general";
-}
-
-export function inferSiteTypeHintFromDomain(prompt: string): string | null {
-  return findDomainRule(prompt)?.briefHint ?? null;
 }
 
 const STOREFRONT = String.raw`(?:webb?shop|webbutik|nätbutik|näthandel|e-?handel|e-?commerce(?:\s+(?:site|store|website))?|storefront|online\s+(?:store|shop))`;
@@ -79,9 +87,36 @@ const STOREFRONT_DEPICTION = uWordRegex(
   "giu",
 );
 
+// "Featured in a magazine about food" names where a business was seen. The
+// publishing rule is first in the list, so such a mention must not classify a
+// restaurant or a plumber as a publication.
+const PRESS_MENTION = uWordRegex(
+  String.raw`(?:featured|mentioned|reviewed|written about|covered|(?:as )?seen|appeared|omskriv\p{L}*|omnämn\p{L}*|recensera\p{L}*|uppmärksamma\p{L}*|syn(?:ts|tes|s)|varit med|medverka\p{L}*|intervjua\p{L}*|interviewed|utsedd\p{L}*)\s+(?:in|on|by|i|på|av|hos)\s+[^.,;!?\n]{0,80}`,
+  "giu",
+);
+
+// A link says where something was published, not what the ordering business
+// is: "https://www.nyhetssajten.se/artikel" in a builder's order, a bare
+// "nyhetsmagasin.se", an e-mail address at such a domain, or a Markdown link
+// whose label names a magazine.
+const LINK = new RegExp(
+  String.raw`\[[^\]\n]{0,200}\]\([^)\s]{1,500}\)` +
+  String.raw`|(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]{1,64}@(?:[\p{L}\p{N}-]{1,63}\.){1,8}\p{L}{2,24}` +
+  String.raw`|(?:[Hh]ttps?:\/\/|[Ww]{3}\.)[^\s<>"')\]]+` +
+  String.raw`|(?<![\p{L}\p{N}@._-])(?:[\p{L}\p{N}-]{1,63}\.){1,8}(?:se|nu|com|net|org|io|eu|fi|no|dk|de|uk|info|news|media|press|app|dev|ai|tv|co)(?![\p{L}\p{N}-])(?:\/[^\s<>"')\]]*)?`,
+  // Case-sensitive: "… magasin.Se bilden" is a missing space, not a domain.
+  "gu",
+);
+
+/** Ignore where a business was written about, or linked from, when looking for a publication order. */
+export function withoutPressMentions(prompt: string): string {
+  const mask = (match: string) => " ".repeat(match.length);
+  return prompt.replace(LINK, mask).replace(PRESS_MENTION, mask);
+}
+
 /** Ignore a depicted shop when looking for sales functionality elsewhere in the order. */
 export function withoutStorefrontDepictions(prompt: string): string {
-  return prompt.replace(STOREFRONT_DEPICTION, " ");
+  return prompt.replace(STOREFRONT_DEPICTION, (match) => " ".repeat(match.length));
 }
 
 const STOREFRONT_ORDERS = [
