@@ -282,10 +282,10 @@ export function buildPromoteRemainingSteps({
     ["Invänta gröna required checks på promote-headen."],
     ["Kör en bugkoll på diffen mot produktion och triagera fynden."],
     [
-      `Kontrollera Fly-hosten, som delas av produktion och staging: release.sourceSha i ${FLY_HOST_HEALTH_URL} ska vara förfader till origin/${STAGING_BRANCH} eller origin/${PRODUCTION_BRANCH} och får inte sakna senaste ändringen under preview-host/ där (regeln i H06).`,
+      `Kontrollera Fly-hosten, som delas av produktion och staging: release.sourceSha i ${FLY_HOST_HEALTH_URL} ska vara förfader till origin/${STAGING_BRANCH} eller origin/${PRODUCTION_BRANCH} och får inte sakna senaste ändringen under preview-host/ där (regeln i H06; deploygrinden i preview-host/README.md).`,
       `git merge-base --is-ancestor <sourceSha> origin/${STAGING_BRANCH}`,
       `git merge-base --is-ancestor $(git log -1 --format=%H origin/${STAGING_BRANCH} -- preview-host/) <sourceSha>`,
-      "Avviker den: be ägaren om omdeploy före merge. Deploya inte hosten själv; varje Fly-deploy når produktion.",
+      "Avviker den: be ägaren om omdeploy (npm --prefix preview-host run deploy) före merge. Deploya inte hosten själv; varje Fly-deploy når produktion.",
     ],
     ["Varna för produktion och invänta extra uttrycklig ägarbekräftelse i samma chatt."],
     ["Manuell GitHub-merge till master. Se .cursor/rules/pr-merge.mdc."],
