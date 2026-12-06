@@ -13,6 +13,7 @@ import type { OrchestrationBase } from "./orchestrate";
 import type { BuildSpec } from "./build-spec";
 import type { LookFontPair } from "@/lib/builder/design-looks";
 import type { RequestAttachment } from "./request-metadata";
+import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
 import type { DynamicContextBlockTrace, DynamicContextPruning } from "./system-prompt";
 import { buildPromptSizeMetrics, type PromptSizeMetrics } from "./prompt-size-metrics";
 
@@ -95,6 +96,12 @@ export interface GenerationInputPackage extends OrchestrationBase {
    * consumers must not reconstruct this.
    */
   sources: GenerationSource[];
+  /**
+   * H15: the owner-checked project's Företagsuppgifter that codegen got, from
+   * the wizard or the portal. The first build's contact scan counts their
+   * phone and e-mail as confirmed, like the order itself.
+   */
+  businessFacts?: BusinessFactsPersisted | null;
   /** Imported repos remain scaffold-less; these hashes bind the prompt to its structural map. */
   importedRepoMode: boolean;
   importedRepoContractHashes: { baseline: string | null; current: string } | null;
@@ -120,6 +127,7 @@ export type GenerationFinalizeInput = Pick<
   | "customerIntent"
   | "removedCapabilities"
   | "removedDossierIds"
+  | "businessFacts"
 >;
 
 /**

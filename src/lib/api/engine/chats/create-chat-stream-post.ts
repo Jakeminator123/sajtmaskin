@@ -527,6 +527,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             originalCustomerPrompt,
             modelTier: resolvedModelTier,
             assistModelHint,
+            // H15: facts stated in the wizard (or portal) before the first build.
+            businessFacts: await loadBusinessFactsForProject(projectIdForChat),
             imageGenerations: resolvedImageGenerations,
             signal: createServerAutoBriefSignal(req.signal),
             variantHints: variantHintsText,

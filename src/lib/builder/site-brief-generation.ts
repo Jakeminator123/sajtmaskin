@@ -51,6 +51,8 @@ import {
   compositionOptionsSchema,
 } from "./design-plan";
 import { isShortBriefInput } from "./prompt-strength";
+import { formatBusinessFactsForBrief } from "./brief-business-facts";
+import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
 
 export const briefRequestSchema = z.object({
   prompt: z
@@ -64,6 +66,11 @@ export const briefRequestSchema = z.object({
   imageGenerations: z.boolean().optional().default(true),
   maxTokens: z.number().int().positive().max(BRIEF_MAX_OUTPUT_TOKENS).optional(),
   source: z.string().trim().max(80).optional(),
+  /**
+   * H15: the app project the order belongs to. The route reads that project's
+   * Företagsuppgifter only after checking that the caller owns it.
+   */
+  projectId: z.string().trim().min(1).max(200).optional(),
   /** Byggval Hemsida/App — hard intent for the brief LLM. */
   buildIntent: z.enum(["website", "app"]).optional(),
   scaffoldId: z.string().trim().min(1).max(80).optional(),
@@ -580,14 +587,17 @@ function buildBriefUserPrompt(
   variantHints?: string,
   priorDesignContext?: string,
   auditContext?: string,
+  businessFacts?: string | null,
 ): string {
   // Order: raw prompt -> prior design context (for clear-redesign followups)
-  // -> audit context (structured audit handoff) -> variant hints
-  // -> imagery guidance. The brief model chooses the industry from the order.
+  // -> audit context (structured audit handoff) -> the customer's confirmed
+  // business facts -> variant hints -> imagery guidance. The brief model
+  // chooses the industry from the order.
   return (
     prompt +
     (priorDesignContext ? `\n\n${priorDesignContext}` : "") +
     (auditContext ? `\n\n${auditContext}` : "") +
+    (businessFacts ? `\n\n${businessFacts}` : "") +
     (variantHints ? `\n\n${variantHints}` : "") +
     (imageGenerations
       ? "\n\nInclude imagery guidance because image generation is enabled."
@@ -701,6 +711,11 @@ export async function generateSiteBriefObject(
     extraHashFields?: Record<string, unknown>;
     /** false keeps a follow-up brief from being treated as an open first order. */
     allowExpansion?: boolean;
+    /**
+     * H15: Företagsuppgifter the customer stated (`project_data.meta.business`).
+     * Only an owner-checked project's facts may be passed here.
+     */
+    businessFacts?: BusinessFactsPersisted | null;
   },
 ): Promise<SiteBriefGenerationResult> {
   const {
@@ -717,6 +732,7 @@ export async function generateSiteBriefObject(
     originalCustomerPrompt = prompt,
     allowExpansion,
   } = input;
+  const businessFactsBlock = formatBusinessFactsForBrief(input.businessFacts);
   const normalizedModel = normalizeAssistModel(input.normalizedModel);
   const resolvedProvider = resolvePromptAssistProvider(normalizedModel);
   const logProvider = resolvedProvider;
@@ -731,6 +747,7 @@ export async function generateSiteBriefObject(
     variantHints,
     priorDesignContext,
     auditContext,
+    businessFactsBlock,
   );
   const planningContext = originalCustomerPrompt.trim() === prompt.trim()
     ? briefPrompt.slice(prompt.length).trim()
@@ -758,6 +775,7 @@ export async function generateSiteBriefObject(
       auditContext: auditContext ?? null,
       variantHints: variantHints ?? null,
       ...(assessScope ? { briefExpansion: BRIEF_EXPANSION_VERSION } : {}),
+      ...(businessFactsBlock ? { businessFacts: businessFactsBlock } : {}),
     },
   });
 
@@ -950,6 +968,8 @@ export async function tryGenerateServerAutoBrief(params: {
   /** Scaffold variant hints the orchestrator pre-matched; surfaces palette/
    *  font tokens so the brief-LLM can echo them instead of inventing new ones. */
   variantHints?: string;
+  /** H15: the owner-checked project's Företagsuppgifter; see `generateSiteBriefObject`. */
+  businessFacts?: BusinessFactsPersisted | null;
   /** Prior design context (compact summary of the previous brief). Used on
    *  clear-redesign follow-ups to preserve brand/structure while allowing
    *  visual changes. */
@@ -975,6 +995,7 @@ export async function tryGenerateServerAutoBrief(params: {
       abortSignal: params.signal,
       source: "server_auto_brief",
       variantHints: params.variantHints,
+      businessFacts: params.businessFacts,
       priorDesignContext: params.priorDesignContext,
       auditContext: params.auditContext,
       allowExpansion: params.allowExpansion,

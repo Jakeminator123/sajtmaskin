@@ -8,6 +8,11 @@ export type PromptAssistConfig = {
   buildIntent?: BuildIntent;
   themeColors?: ThemeColors | null;
   designThemePreset?: DesignTheme;
+  /**
+   * H15: the order's app project. `/api/ai/brief` reads its Företagsuppgifter
+   * after an ownership check, so facts from the wizard reach the first brief.
+   */
+  appProjectId?: string | null;
 };
 
 export type InitBriefOptions = {
