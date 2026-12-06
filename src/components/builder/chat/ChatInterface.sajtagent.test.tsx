@@ -1464,3 +1464,72 @@ describe("ChatInterface — kvitto när ett utskick gått iväg (byggkuben)", ()
     expect(onTurnSent).not.toHaveBeenCalled();
   });
 });
+
+
+const CAPTURE_PIXELS = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwyBNBAw/AcAR8oI+ItOQ4UAAAAASUVORK5CYII=";
+const CAPTURE_URL = "https://fixture.public.blob.vercel-storage.com/owner/capture.png";
+function completedCapture(id = "region-pixels") {
+  window.dispatchEvent(new CustomEvent(INSPECT_CAPTURE_EVENT, { detail: {
+    id, demoUrl: "https://preview.example/chat_1", xPercent: 50, yPercent: 50,
+    viewportWidth: 32, viewportHeight: 24, previewDataUrl: CAPTURE_PIXELS,
+    clip: { x: 8, y: 6, width: 16, height: 12 }, pointSummary: "Markerad yta",
+  } }));
+}
+
+it.each(["Fråga", "Auto"])("sends a completed captured image as an owned read-only attachment in %s", async mode => {
+  const agent = makeAgent(); sajtagent.value = agent;
+  const build = vi.fn();
+  const upload = vi.fn(async (_url, init: RequestInit) => {
+    const file = (init.body as FormData).get("file") as File;
+    expect(file.type).toBe("image/png");
+    expect(file.size).toBe(atob(CAPTURE_PIXELS.split(",")[1]).length);
+    return Response.json({ success: true, media: { id: 42, url: CAPTURE_URL, mimeType: "image/png", storageType: "blob" } });
+  });
+  vi.stubGlobal("fetch", upload);
+  render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled onSendMessage={build} />);
+  fireEvent.click(screen.getByRole("radio", { name: mode }));
+  act(() => completedCapture());
+  await waitFor(() => expect(uploadZone.snapshot?.files).toContainEqual(expect.objectContaining({ id: "42", url: CAPTURE_URL, status: "success" })));
+  await typeAndSend("Vad visar den markerade ytan?");
+  expect(agent.send).toHaveBeenCalledExactlyOnceWith("Vad visar den markerade ytan?", expect.objectContaining({
+    allowBuild: false, restrictBuild: true, readTask: { attachmentIds: [42] },
+  }));
+  expect(build).not.toHaveBeenCalled();
+  expect(screen.queryByText("Markerade punkter från preview")).toBeNull();
+  expect(uploadZone.snapshot?.files).toEqual([]);
+  await typeAndSend("Vad tycker du om texten?");
+  expect(agent.send).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the exact completed capture URL in an ordinary builder send", async () => {
+  sajtagent.value = makeAgent();
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, media: { id: 42, url: CAPTURE_URL, mimeType: "image/png", storageType: "blob" } })));
+  render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled onSendMessage={build} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  act(() => completedCapture());
+  await waitFor(() => expect(uploadZone.snapshot?.files).toHaveLength(1));
+  await typeAndSend("Gör den markerade ytan större");
+  expect(build).toHaveBeenCalledWith(expect.stringContaining("Gör den markerade ytan större"), expect.objectContaining({
+    attachments: [expect.objectContaining({ url: CAPTURE_URL, mimeType: "image/png", purpose: "inspect point x=50.0 y=50.0" })],
+  }));
+});
+
+it.each(["pending", "failed", "unowned"])("does not silently omit a %s capture when asking Alina", async state => {
+  const agent = makeAgent(); sajtagent.value = agent;
+  let release!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(() => state === "pending" ? new Promise<Response>(resolve => { release = resolve; }) : Promise.resolve(
+    state === "failed" ? Response.json({ error: "Upload failed" }, { status: 500 })
+      : Response.json({ success: true, media: { id: "capture-without-media-id", url: CAPTURE_URL, mimeType: "image/png", storageType: "blob" } }),
+  )));
+  const build = vi.fn();
+  render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled onSendMessage={build} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
+  act(() => completedCapture());
+  await act(async () => {});
+  fireEvent.change(screen.getByRole("textbox", { name: "Skriv en uppdatering" }), { target: { value: "Vad visar bilden?" } });
+  expect(screen.getByRole("button", { name: "Skicka" }).hasAttribute("disabled")).toBe(true);
+  expect(agent.send).not.toHaveBeenCalled();
+  expect(build).not.toHaveBeenCalled();
+  if (state === "pending") await act(async () => { release(Response.json({ error: "Fixture closed" }, { status: 500 })); });
+});

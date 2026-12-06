@@ -1003,7 +1003,8 @@ export function ChatInterface({
   const agentAttachmentIds = readTaskAttachmentIds(files);
   const hasAgentReadableAttachments = agentAttachmentIds.length > 0 && agentAttachmentIds.length <= 3 &&
     agentAttachmentIds.length === files.filter((file) => file.status === "success").length &&
-    !normalizedFigmaUrl && inspectPoints.length === 0;
+    !normalizedFigmaUrl && inspectPoints.every((point) => !point.uploading && !point.uploadError &&
+      point.fileId && files.some((file) => file.id === point.fileId && file.status === "success"));
   const pendingBuilderQuestion = builderAwaitingReply || continuePlanMode;
   const canAnswerBuilderExplicitly = (text: string) => Boolean(
     chatId && composerMode === "auto" && pendingBuilderQuestion && text.trim() &&
@@ -1185,7 +1186,10 @@ export function ChatInterface({
           settleAgentDispatch();
           if (activeComposerScopeRef.current === composerScope) {
             setInput((current) => current.trim() === trimmed ? "" : current);
-            if (hasAgentReadableAttachments) setFiles([]);
+            if (hasAgentReadableAttachments) {
+              setFiles([]);
+              setInspectPoints([]);
+            }
             setSelectedSource((current) => current === sourceSelection ? undefined : current);
             onTurnSent?.();
           }
