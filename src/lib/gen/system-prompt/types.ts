@@ -79,6 +79,14 @@ export interface Brief {
   };
   siteName?: string;
   /**
+   * Set by the Deep Brief when a short order left the content open and the
+   * section plan was filled in by trade convention (`briefExpansionSchema`).
+   */
+  expansion?: {
+    applied?: boolean;
+    assumptions?: Array<{ area?: string; text?: string }>;
+  };
+  /**
    * Capabilities the brief-LLM declared the site needs (v2 dossier system).
    * Each capability resolves to one dossier (or none) at runtime via
    * `selectDossiersForRequest`. Free-form kebab-case strings.
@@ -182,6 +190,8 @@ export interface DynamicContextOptions {
   chatId?: string | null;
   /** Curated shadcn registry/UI recipes matched to this request's capabilities. */
   uiRecipes?: ShadcnUiRecipe[];
+  /** The build model may browse actual registry metadata and inspect chosen sources. */
+  canBrowseUiRecipes?: boolean;
   /** Dossier-poolen (legoklossar) selected for this request — opt-in via FEATURES.useDossierPipeline. */
   dossierSelection?: DossierSelectionResult | null;
   /**

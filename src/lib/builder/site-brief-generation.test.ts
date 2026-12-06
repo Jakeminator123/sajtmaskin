@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  BRIEF_EXPANSION_GUIDANCE,
+  BRIEF_EXPANSION_VERSION,
+  briefExpansionCacheExtras,
   briefGenerateObjectProviderOptions,
   briefRequestSchema,
   buildBriefTrace,
+  expandingSiteBriefOutputSchema,
+  readBriefExpansion,
   resolveServerAutoBriefPreferredModel,
+  shouldAssessBriefScope,
   simplifiedBriefSchema,
   siteBriefOutputSchema,
   siteBriefSchema,
@@ -65,7 +71,7 @@ describe("siteBriefSchema", () => {
       mobile: "En kolumn", sectionOrder: ["Meny"], rhythm: "Luftigt", signature: null,
       motif: "En tryckt menyrad", typographicContrast: "Serifrubrik och rak lästext", paletteRoles: null,
       sectionNeeds: [{ section: "Meny", visitorTask: "Hitta dagens rätt", route: "/", query: "tryckt meny i rader",
-        material: "type", media: "none", density: "compact", textSpace: "long", mobile: "single-column", interaction: null }],
+        material: "type", media: "none", density: "compact", textSpace: "long", mobile: "single-column", interaction: null, contactForm: null }],
     }];
     const customerIntent = { ...baseIntent, structuralEdits, designDecisions };
     const brief = provider.parse({ customerIntent, designCompositions });
@@ -194,6 +200,65 @@ describe("siteBriefSchema", () => {
   it("keeps request defaults for the HTTP brief entrypoint", () => {
     const parsed = briefRequestSchema.parse({ prompt: "Bygg en sajt" });
     expect(parsed.imageGenerations).toBe(true);
+  });
+});
+
+describe("brief expansion for short orders", () => {
+  const assumptions = [{ area: "sections", text: "Vi lade till en del om vanliga rörjobb." }];
+
+  it("asks the model to decide the scope of short initial orders in the same brief call", () => {
+    expect(shouldAssessBriefScope({ prompt: "Rörmokare Lasse" })).toBe(true);
+    expect(shouldAssessBriefScope({ prompt: "Rörmokare Lasse, bara namn och telefon" })).toBe(true);
+    expect(shouldAssessBriefScope({ prompt: "Bygg en ensidesportfolio med exakt två sektioner: presentation och kontakt." })).toBe(true);
+    // Omdesign och sajtanalys bär redan sajtens innehåll.
+    expect(shouldAssessBriefScope({ prompt: "Gör den mörkare", priorDesignContext: "Prior brief: …" })).toBe(false);
+    expect(shouldAssessBriefScope({ prompt: "Rörmokare Lasse", auditContext: "Pages: Tjänster, Om oss" })).toBe(false);
+    // En uppföljning utan sparad sammanfattning är fortfarande ingen första order.
+    expect(shouldAssessBriefScope({ prompt: "Gör om designen helt", allowExpansion: false })).toBe(false);
+    // En detaljerad order bakom en kort förberedd prompt (eller tvärtom) är inte öppen.
+    const detailed = Array.from({ length: 40 }, (_, i) => `detalj${i}`).join(" ");
+    expect(shouldAssessBriefScope({ prompt: "Rörmokare Lasse", originalCustomerPrompt: detailed })).toBe(false);
+    expect(shouldAssessBriefScope({ prompt: detailed, originalCustomerPrompt: "Rörmokare Lasse" })).toBe(false);
+    expect(shouldAssessBriefScope({ prompt: "Rörmokare Lasse", originalCustomerPrompt: " Rörmokare Lasse " })).toBe(true);
+  });
+
+  it.each([
+    "Rörmokare Lasse med tjänster och kontakt",
+    "Rörmokare Lasse, två sektioner",
+    "Frisör i Malmö med bokning",
+  ])("lets the brief model assess named sections in the original order: %s", (prompt) => {
+    expect(shouldAssessBriefScope({ prompt })).toBe(true);
+    expect(BRIEF_EXPANSION_GUIDANCE).toContain("exact number of sections");
+    expect(BRIEF_EXPANSION_GUIDANCE).toContain("Preserve each section and feature the customer named");
+  });
+
+  it("keys cached briefs on the expansion version only when it applies", () => {
+    expect(briefExpansionCacheExtras({ prompt: "bageri" })).toEqual({ briefExpansion: BRIEF_EXPANSION_VERSION });
+    expect(briefExpansionCacheExtras({ prompt: "bageri, bara öppettider" })).toEqual({ briefExpansion: BRIEF_EXPANSION_VERSION });
+  });
+
+  it("keeps the ordinary provider contract unchanged and the expanding one strict-safe", () => {
+    expect(Object.keys(siteBriefOutputSchema.shape)).not.toContain("expansion");
+    expect(Object.keys(expandingSiteBriefOutputSchema.shape)).toContain("expansion");
+    expect(optionalJsonSchemaPaths(expandingSiteBriefOutputSchema)).toEqual([]);
+  });
+
+  it("reads stored briefs with and without the report", () => {
+    const shape = { expansion: true } as const;
+    expect(siteBriefSchema.pick(shape).parse({})).toEqual({});
+    expect(siteBriefSchema.pick(shape).parse({ expansion: { applied: true, assumptions } }))
+      .toEqual({ expansion: { applied: true, assumptions } });
+    expect(siteBriefSchema.pick(shape).safeParse({
+      expansion: { applied: true, assumptions: [{ area: "capabilities", text: "Bokning" }] },
+    }).success).toBe(false);
+  });
+
+  it("drops a report that was not asked for, not applied or malformed", () => {
+    expect(readBriefExpansion({ applied: true, assumptions }, true)).toEqual({ applied: true, assumptions });
+    expect(readBriefExpansion({ applied: true, assumptions }, false)).toBeNull();
+    expect(readBriefExpansion({ applied: false, assumptions: [] }, true)).toBeNull();
+    expect(readBriefExpansion({ applied: true, assumptions: "sektioner" }, true)).toBeNull();
+    expect(readBriefExpansion(undefined, true)).toBeNull();
   });
 });
 

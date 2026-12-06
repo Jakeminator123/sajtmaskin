@@ -156,7 +156,7 @@ describe("version design plans", () => {
   });
 
   it("preserves scoped task needs across versions and projects out customer exclusions", () => {
-    const menu = { section: "Meny", visitorTask: "Hitta dagens rätt", route: "/", query: "tryckt meny i rader",
+    const menu = { section: "Meny", contactForm: "forbidden", visitorTask: "Hitta dagens rätt", route: "/", query: "tryckt meny i rader",
       material: "type", media: "none", textSpace: "long", mobile: "single-column" } as const;
     const option: DesignComposition = { ...typeLed, motif: "En tryckt menyrad", signature: null,
       sectionOrder: ["Meny", "Bokning", "Karta", "Omdömen"],

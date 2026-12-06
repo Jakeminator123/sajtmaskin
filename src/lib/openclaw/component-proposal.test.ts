@@ -116,21 +116,32 @@ describe("propose_components action", () => {
 });
 
 describe("resolveComponentProposal", () => {
-  it("puts the agent's exact picks first, then own verified blocks, then search hits", async () => {
+  it("keeps the agent's reasoned choices without filling the proposal with unrelated defaults", async () => {
     const action = parseProposeComponentsAction({
       type: "propose_components", need: "Prislista", section: "Priser",
       candidates: [{ id: "@shadcnblocks/pricing3", reason: "Tre nivåer sida vid sida" }],
     })!;
     const tailark: ComponentCatalogItem = { id: "@tailark-oss/pricing-1", title: "Pricing one" };
-    const result = await resolve({ action, catalog: catalogOf([OWN_PRICING, PRO_PRICING], [PRO_PRICING, tailark]) });
+    const catalog = catalogOf([OWN_PRICING, PRO_PRICING], [PRO_PRICING, tailark]);
+    const result = await resolve({ action, catalog });
+    expect(catalog.search).not.toHaveBeenCalled();
     expect(result.ok && result.proposal.items.map((item) => item.id)).toEqual([
-      "@shadcnblocks/pricing3", "@sajtmaskin/pricing-section", "@tailark-oss/pricing-1",
+      "@shadcnblocks/pricing3",
     ]);
     expect(result.ok && result.proposal.items[0]).toMatchObject({
       reason: "Tre nivåer sida vid sida",
       installMode: "reference",
       preview: { kind: "image", url: "https://img.test/pricing3.png" },
     });
+  });
+
+  it("returns no match when none of the named choices can be read", async () => {
+    const action = parseProposeComponentsAction({
+      type: "propose_components", need: "Prislista", section: "Priser", candidates: [{ id: PRO_PRICING.id }],
+    })!;
+    const catalog = catalogOf([OWN_PRICING], [OWN_PRICING]);
+    expect(await resolve({ action, catalog })).toEqual({ ok: false, reason: "no_match" });
+    expect(catalog.search).not.toHaveBeenCalled();
   });
 
   it("marks an own block as a verified installation with a live preview frame", async () => {

@@ -1,13 +1,4 @@
-/**
- * Size limits for `## UI Recipes`, shared by the resolver, its orchestration
- * call site and the prompt renderer so the resolver never fetches recipes the
- * prompt block then discards.
- *
- * Kept free of imports: several orchestration tests mock
- * `./shadcn-ui-recipes` wholesale, and these numbers must stay readable there.
- */
-
-/** How many UI Recipes one generation resolves and renders. */
+/** Prompt rendering limits for versions with preselected recipe excerpts. */
 export const MAX_UI_RECIPES_PER_GENERATION = 5;
 
 /**

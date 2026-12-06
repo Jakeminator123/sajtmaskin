@@ -160,6 +160,37 @@ export function formatDeepBriefBlueprint(
   return lines.length > 0 ? lines.join("\n") : null;
 }
 
+/**
+ * What the brief assumed for a short order, in the customer's own language
+ * (`briefExpansionSchema`). Shown ahead of reasoning or ritning so the
+ * customer can correct it in the next message.
+ */
+export function formatBriefAssumptions(
+  brief: Record<string, unknown> | null | undefined,
+): string | null {
+  const expansion =
+    brief?.expansion && typeof brief.expansion === "object"
+      ? (brief.expansion as Record<string, unknown>)
+      : null;
+  if (expansion?.applied !== true || !Array.isArray(expansion.assumptions)) return null;
+  const lines = expansion.assumptions
+    .map((item) =>
+      item && typeof item === "object" ? asTrimmedString((item as Record<string, unknown>).text) : null,
+    )
+    .filter((text): text is string => Boolean(text))
+    .slice(0, 8);
+  if (lines.length === 0) return null;
+  return [
+    "Så tolkade vi din korta beskrivning (säg till om något ska ändras):",
+    ...lines.map((text) => `• ${text}`),
+  ].join("\n");
+}
+
+function withAssumptions(assumptions: string | null, text: string | null): string | null {
+  if (!assumptions) return text;
+  return text ? `${assumptions}\n\n${text}` : assumptions;
+}
+
 export type DeepBriefVisibility = {
   reasoning: string | null;
   blueprint: string | null;
@@ -173,10 +204,11 @@ export function buildDeepBriefVisibility(
   brief: Record<string, unknown> | null | undefined,
 ): DeepBriefVisibility {
   const reasoning = readBriefReasoningSummary(brief);
+  const assumptions = formatBriefAssumptions(brief);
   if (reasoning) {
-    return { reasoning, blueprint: null };
+    return { reasoning: withAssumptions(assumptions, reasoning), blueprint: null };
   }
-  return { reasoning: null, blueprint: formatDeepBriefBlueprint(brief) };
+  return { reasoning: null, blueprint: withAssumptions(assumptions, formatDeepBriefBlueprint(brief)) };
 }
 
 export function readDeepBriefVisibilityFromMeta(meta: Record<string, unknown>): DeepBriefVisibility {
