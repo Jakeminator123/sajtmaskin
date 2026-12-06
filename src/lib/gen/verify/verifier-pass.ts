@@ -426,12 +426,18 @@ function canonicalPhone(value: string): string {
 
 // Owner decision 2026-11-20 (config/prompt-core/04-coding-direction.md): a
 // sample value labelled visibly next to it is allowed, e.g. «Exempel på
-// kontaktuppgifter – byt till era egna» on the line above. Markup between the
-// label and the value is not visible, so it is not counted. The window reaches
-// the values right below a one-line label, not the next section. A domain is
-// not a label (`info@exempel.se`).
-const EXAMPLE_LABEL_RE = /(?<![\p{L}\d@./-])(?:exempel|example|t\.\s?ex\.|ex\.|e\.\s?g\.)/giu;
+// kontaktuppgifter – byt till era egna» on the line above. Markup and code
+// comments between the label and the value are not visible, so they are not
+// counted. The window reaches the values right below a one-line label, not the
+// next section. A domain, an identifier or a longer word is not a label
+// (`info@exempel.se`, `example.com`, `exampleLinks`, «exempelvis»).
+const EXAMPLE_LABEL_RE =
+  /(?<![\p{L}\d@./-])(?:(?:exempel|example)(?![\p{L}\d_]|\.[\p{L}\d])|t\.\s?ex\.|ex\.|e\.\s?g\.)/giu;
 const EXAMPLE_LABEL_WINDOW = 80;
+// `/* … */` (also `{/* … */}` in JSX) and a `//` comment that ends before the
+// value. A comment still open at the value holds the value itself and is kept.
+// `https://` in visible text is not a comment.
+const CLOSED_CODE_COMMENT_RE = /\/\*[\s\S]*?\*\/|(?<!:)\/\/[^\n]*\n/g;
 
 function labelledAsExample(content: string, value: string): boolean {
   const haystack = content.toLowerCase();
@@ -441,6 +447,7 @@ function labelledAsExample(content: string, value: string): boolean {
       .slice(Math.max(0, index - 1000), index)
       .replace(/<[^<>]*>/g, " ")
       .replace(/<[^<>]*$/, " ")
+      .replace(CLOSED_CODE_COMMENT_RE, " ")
       .replace(/\s+/g, " ");
     for (const label of visibleBefore.matchAll(EXAMPLE_LABEL_RE)) {
       if (label.index >= visibleBefore.length - EXAMPLE_LABEL_WINDOW) return true;

@@ -1447,6 +1447,29 @@ describe("checkUnconfirmedContactFacts (H09)", () => {
     expect(findings[0]?.detail).toContain('"info@exempel.se"');
     expect(findings[0]?.detail).toContain('"018123456"');
   });
+
+  // A label must be visible: comments, identifiers, domains and longer words
+  // ahead of an invented number do not label it.
+  it.each([
+    ["a line comment", { path: "lib/contact.ts", content: '// Example contact data\nexport const contact = { phone: "018-12 34 56" };' }],
+    ["a block comment", { path: "lib/contact.ts", content: '/* Example contact data */\nexport const contact = { phone: "018-12 34 56" };' }],
+    ["a JSX comment", footer('{/* Exempel */}<a href="tel:018123456">018-12 34 56</a>')],
+    ["«exempelvis» in prose", footer("<p>Vi bygger exempelvis kök och badrum. Ring 018-12 34 56</p>")],
+    ["an identifier", footer("<ul>{exampleLinks.map((link) => <li key={link}>{link}</li>)}</ul><p>Ring 018-12 34 56</p>")],
+    ["a domain in a string", { path: "app/page.tsx", content: 'const site = "example.com";\nexport default function Page(){ return <p>Ring 018-12 34 56</p>; }' }],
+  ])("still reports a number after an invisible example marker: %s", (_label, file) => {
+    const findings = checkUnconfirmedContactFacts([file], ["Eriks Bygg, snickare i Uppsala"]);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.detail).toMatch(/018/);
+  });
+
+  it.each([
+    ["after a JSX comment", '{/* Kontakt */}<p>Exempel: 070-123 45 67</p>'],
+    ["after a visible URL on the label's line", '<p>\n  Läs mer på https://eriksbygg.se. Exempel på nummer:\n  <a href="tel:0701234567">070-123 45 67</a>\n</p>'],
+    ["that ends a sentence", '<p>Numret nedan är ett exempel.</p>\n<a href="tel:0701234567">070-123 45 67</a>'],
+  ])("does not report a contact detail with a visible example label %s", (_label, body) => {
+    expect(checkUnconfirmedContactFacts([footer(body)], ["Eriks Bygg, snickare i Uppsala"])).toEqual([]);
+  });
 });
 
 describe("extractFilePathsFromVerifierFindings", () => {
