@@ -252,8 +252,11 @@ vi.mock("@/lib/builder/site-brief-generation", async (importOriginal) => ({
 // kept as-is so unrelated consumers behave exactly like production.
 const openClawEditEnabled = vi.hoisted(() => ({ value: false }));
 const registryReceiptTestKey = vi.hoisted(() => "local-menu-receipt-test");
-const readRegistryReferenceInstructions = vi.hoisted(() => vi.fn(async () => null as string | null));
-vi.mock("@/lib/openclaw/registry-reference.server", () => ({ readRegistryReferenceInstructions }));
+const readRegistryReferenceSource = vi.hoisted(() => vi.fn(async () => null as Record<string, unknown> | null));
+vi.mock("@/lib/openclaw/registry-reference.server", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/openclaw/registry-reference.server")>(),
+  readRegistryReferenceSource,
+}));
 
 vi.mock("@/lib/config", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/config")>();
@@ -1549,13 +1552,22 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       section: "Priser",
       route: "/priser",
     } as const;
-    const instructions = "REGISTERKÄLLA: @shadcnblocks/pricing4 som förlaga.";
+    const source = {
+      name: "pricing4",
+      type: "registry:block",
+      files: [{ path: "blocks/pricing4.tsx", type: "registry:block", content: "export function Pricing4() { return <section />; }" }],
+    };
 
-    async function postReference({ message }: { message?: string } = {}) {
+    async function postReference(
+      { message, customization, placement }: {
+        message?: string; customization?: string; placement?: { mode: "replace" | "after" | "top" | "bottom"; anchor?: string };
+      } = {},
+    ) {
       const { registryReferenceCustomerOrder } = await import("@/lib/openclaw/component-proposal");
-      const text = message ?? registryReferenceCustomerOrder(reference);
+      const sent = { ...reference, ...(placement && { placement }), ...(customization && { customization }) };
+      const text = message ?? registryReferenceCustomerOrder(sent);
       const order = {
-        originalCustomerPrompt: text, agentCustomerTurnId: "u", agentActionId: "a", registryReference: reference,
+        originalCustomerPrompt: text, agentCustomerTurnId: "u", agentActionId: "a", registryReference: sent,
       };
       getEngineChatByIdForRequest.mockResolvedValue({
         id: "chat_1", project_id: "app_proj_1", scaffold_id: "landing-page", messages: [],
@@ -1582,30 +1594,55 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       const response = await postReference({ message: "Lägg in tre priskort någonstans." });
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({ error: "invalid_registry_reference" });
-      expect(readRegistryReferenceInstructions).not.toHaveBeenCalled();
+      expect(readRegistryReferenceSource).not.toHaveBeenCalled();
       expect(prepareCredits).not.toHaveBeenCalled();
       expect(createGenerationPipeline).not.toHaveBeenCalled();
     });
 
+    it("binder kundens anpassning i ordertexten: utan den avvisas ordern, med den når den källhämtningen", async () => {
+      const { registryReferenceCustomerOrder } = await import("@/lib/openclaw/component-proposal");
+      const customization = "Tre nivåer i blått, gult och vitt";
+      const stripped = await postReference({ customization, message: registryReferenceCustomerOrder(reference) });
+      expect(stripped.status).toBe(409);
+      expect(await stripped.json()).toMatchObject({ error: "invalid_registry_reference" });
+      expect(readRegistryReferenceSource).not.toHaveBeenCalled();
+
+      readRegistryReferenceSource.mockResolvedValueOnce(null);
+      const exact = await postReference({ customization });
+      expect(await exact.json()).toMatchObject({ error: "registry_reference_unavailable" });
+      expect(readRegistryReferenceSource).toHaveBeenCalledWith({ ...reference, customization }, expect.anything());
+    });
+
     it("startar ingen generation när blockets källa inte går att läsa", async () => {
-      readRegistryReferenceInstructions.mockResolvedValueOnce(null);
+      readRegistryReferenceSource.mockResolvedValueOnce(null);
       const response = await postReference();
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({ error: "registry_reference_unavailable" });
-      expect(readRegistryReferenceInstructions).toHaveBeenCalledWith(reference, expect.anything());
+      expect(readRegistryReferenceSource).toHaveBeenCalledWith(reference, expect.anything());
       expect(prepareCredits).not.toHaveBeenCalled();
       expect(addMessage).not.toHaveBeenCalled();
       expect(createGenerationPipeline).not.toHaveBeenCalled();
     });
 
-    it("skickar ordern med källans instruktioner sist till ordinarie generation", async () => {
-      readRegistryReferenceInstructions.mockResolvedValueOnce(instructions);
-      const response = await postReference();
+    it("skickar ordern med källan, sidfilen och kundens placering sist till ordinarie generation", async () => {
+      readRegistryReferenceSource.mockResolvedValueOnce(source);
+      const placement = { mode: "replace", anchor: "Våra priser" } as const;
+      const response = await postReference({ placement });
       expect(response.status).toBe(200);
       await readSseEvents(response);
       expect(createGenerationPipeline).toHaveBeenCalledTimes(1);
       const prompt = String(createGenerationPipeline.mock.calls[0][0].prompt);
-      expect(prompt.endsWith(instructions)).toBe(true);
+      const { registryReferenceCustomerOrder } = await import("@/lib/openclaw/component-proposal");
+      expect(prompt).toContain(registryReferenceCustomerOrder({ ...reference, placement }));
+      expect(prompt).toContain("the page for route /priser (`app/priser/page.tsx`)");
+      expect(prompt).toContain('REPLACE the existing section "Våra priser" on that page');
+      expect(prompt).toContain("export function Pricing4()");
+      expect(prompt).not.toContain("homepage (`app/page.tsx`)");
+      // Ordern, med sida och placering, sparas på kundraden som versionen hör till.
+      expect(addMessage).toHaveBeenCalledWith("chat_1", "user", registryReferenceCustomerOrder({ ...reference, placement }),
+        undefined, [expect.objectContaining({
+          type: "sajtagent-build-order", registryReference: { ...reference, placement },
+        })]);
     });
   });
 

@@ -18,15 +18,19 @@ import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvi
 import {
   acceptComponentProposalItem,
   componentProposalRoutes,
+  REFINE_AGENT_BUSY_MESSAGE,
+  refineComponentProposalMessage,
   requestComponentProposal,
   type ComponentProposalBase,
 } from "@/components/openclaw/component-proposal-actions";
 import { ComponentProposalSurface } from "@/components/registry/ComponentProposalSurface";
 import { readActiveBuilderTarget, type OpenClawBuilderTarget } from "@/lib/openclaw/builder-target";
+import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import {
   COMPONENT_PROPOSAL_SECTIONS,
   componentRouteSchema,
   type ComponentProposal,
+  type ComponentProposalAdjustments,
   type ComponentProposalItem,
   type ComponentProposalSection,
 } from "@/lib/openclaw/component-proposal";
@@ -150,7 +154,7 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
     void requestProposal("Annat", need.slice(0, 240), "text");
   };
 
-  const accept = async (item: ComponentProposalItem) => {
+  const accept = async (item: ComponentProposalItem, adjustments: ComponentProposalAdjustments) => {
     if (!loaded || pendingItemId) return;
     setPendingItemId(item.id);
     setAcceptError(null);
@@ -159,6 +163,7 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
         proposal: loaded.proposal,
         item,
         route: selectedRoute,
+        adjustments,
         base: loaded.base,
         target: loaded.target,
         order: null,
@@ -179,6 +184,30 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
   const decline = () => {
     setOpen(false);
     setLoaded(null);
+  };
+
+  // Andra förslag: Alina tar frågan när hon finns, annars söker servern om
+  // med kundens beskrivning i samma sektion.
+  const refine = (description: string) => {
+    if (!loaded || pendingItemId) return;
+    const section = loaded.proposal.section;
+    if (!agentAvailable || !agent) {
+      decline();
+      void requestProposal(section, description, "text");
+      return;
+    }
+    // En fråga som inte gick iväg får aldrig se skickad ut: förslaget står då kvar.
+    if (useOpenClawStore.getState().isStreaming) {
+      setAcceptError(REFINE_AGENT_BUSY_MESSAGE);
+      return;
+    }
+    decline();
+    setStatus("Alina tar fram nya förslag och svarar i chatten.");
+    void agent.send(refineComponentProposalMessage(description), {
+      onDispatchOutcome: (outcome) => {
+        if (outcome === "not-started") setStatus(REFINE_AGENT_BUSY_MESSAGE);
+      },
+    });
   };
 
   if (!target) {
@@ -266,8 +295,9 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
           busy={pendingItemId !== null}
           pendingItemId={pendingItemId}
           error={acceptError}
-          onAccept={(item) => void accept(item)}
+          onAccept={(item, adjustments) => void accept(item, adjustments)}
           onDecline={decline}
+          onRefine={refine}
         />
       ) : null}
     </div>

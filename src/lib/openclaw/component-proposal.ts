@@ -27,6 +27,21 @@ export type ComponentProposalSection = (typeof COMPONENT_PROPOSAL_SECTIONS)[numb
 
 export const COMPONENT_PROPOSAL_MAX_ITEMS = 4;
 export const COMPONENT_PROPOSAL_MAX_QUERIES = 3;
+/** Längsta anpassning kunden kan skicka med ett valt block. */
+export const COMPONENT_CUSTOMIZATION_MAX_CHARS = 300;
+
+/**
+ * Kundens detaljönskemål för blocket ("tre staplar i blått, gult och vitt").
+ * En rad utan citattecken som bryter ordertexten; tomt blir `undefined`.
+ */
+export function normalizeComponentCustomization(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value.replace(/\s+/g, " ").replace(/["“”]/g, "'").trim();
+  return text ? text.slice(0, COMPONENT_CUSTOMIZATION_MAX_CHARS).trimEnd() : undefined;
+}
+
+const customizationSchema = z.string().min(1).max(COMPONENT_CUSTOMIZATION_MAX_CHARS)
+  .refine((text) => normalizeComponentCustomization(text) === text);
 
 export const componentRouteSchema = z.string().max(120)
   .regex(/^\/(?:[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)?$/);
@@ -54,6 +69,8 @@ export const proposeComponentsActionSchema = z.object({
   section: z.enum(COMPONENT_PROPOSAL_SECTIONS).catch("Annat"),
   route: componentRouteSchema.catch("/"),
   placement: componentPlacementSchema.optional().catch(undefined),
+  /** Rå text från modellen; `normalizeComponentCustomization` avgör vad som följer med förslaget. */
+  customization: z.string().max(2_000).optional().catch(undefined),
   candidates: z.array(z.unknown()).max(12).optional().catch(undefined).transform((entries) => {
     const valid = (entries ?? []).flatMap((entry) => {
       const parsed = candidateSchema.safeParse(entry);
@@ -104,6 +121,55 @@ export const componentProposalItemSchema = z.strictObject({
 
 export type ComponentProposalItem = z.infer<typeof componentProposalItemSchema>;
 
+/** Kundens egna val i förslagsytan utöver vilket block: plats och anpassning. */
+export interface ComponentProposalAdjustments {
+  /** Placeringen som stod i ytan vid valet. `undefined` = där blocket passar bäst. */
+  placement: ComponentPlacement | undefined;
+  /** Kundens anpassning av blocket, redan normaliserad. Tom = ingen. */
+  customization?: string;
+}
+
+/**
+ * En verifierad installation byter ut sidans motsvarande sektion på plats,
+ * och tar inte emot något sektionsnamn. Den kan därför bara bära en enda
+ * placering: "i stället för den befintliga sektionen". Automatisk plats
+ * betyder inte "ersätt", och en namngiven sektion kan vara en annan än den
+ * installationen byter ut.
+ */
+export function verifiedInstallCanHonorPlacement(placement: ComponentPlacement | undefined): boolean {
+  return placement?.mode === "replace" && !placement.anchor;
+}
+
+/**
+ * Hur ett alternativ läggs in med kundens justeringar. En verifierad
+ * installation lägger in exakta, signerade filer i stället för sidans
+ * motsvarande sektion och fyller dem med kundens egna ord; den kan varken
+ * anpassas eller läggas på en annan plats. Blocket används därför som
+ * förlaga, och byggs om efter kundens ord, när:
+ *
+ * - platsen som står i ytan är något annat än "i stället för den befintliga
+ *   sektionen": automatisk, överst, längst ner, efter en sektion eller i
+ *   stället för en namngiven sektion, också när den är agentens orörda
+ *   förslag, eller
+ * - kunden har skrivit om anpassningen.
+ *
+ * Agentens orörda utkast till anpassning räknas inte som en ändring: kunden
+ * har då inte bett om något utöver sin fråga, som den exakta installationen
+ * redan bär. Sidan följer med i båda vägarna och påverkar inte valet.
+ */
+export function effectiveInstallMode(
+  item: Pick<ComponentProposalItem, "installMode">,
+  proposal: Pick<ComponentProposal, "placement" | "customization">,
+  adjustments: ComponentProposalAdjustments | undefined,
+): ComponentProposalItem["installMode"] {
+  if (item.installMode !== "verified") return item.installMode;
+  const placement = adjustments ? adjustments.placement : proposal.placement;
+  if (!verifiedInstallCanHonorPlacement(placement)) return "reference";
+  const rewritten = Boolean(adjustments) &&
+    (adjustments?.customization ?? "") !== (proposal.customization ?? "");
+  return rewritten ? "reference" : "verified";
+}
+
 export const componentProposalIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,120}$/);
 
 export const componentProposalSchema = z.strictObject({
@@ -115,6 +181,8 @@ export const componentProposalSchema = z.strictObject({
   section: z.enum(COMPONENT_PROPOSAL_SECTIONS),
   route: componentRouteSchema,
   placement: componentPlacementSchema.optional(),
+  /** Agentens utkast till anpassning. Kunden kan skriva om det i förslagsytan före valet. */
+  customization: customizationSchema.optional(),
   items: z.array(componentProposalItemSchema).min(1).max(COMPONENT_PROPOSAL_MAX_ITEMS),
   /**
    * Serverns signatur över chatt, förslag, version, filrevision, alternativ
@@ -170,6 +238,8 @@ export const acceptedRegistryReferenceSchema = z.strictObject({
   section: z.enum(COMPONENT_PROPOSAL_SECTIONS),
   route: componentRouteSchema,
   placement: componentPlacementSchema.optional(),
+  /** Kundens anpassning av förlagan, så som den stod i förslagsytan vid valet. */
+  customization: customizationSchema.optional(),
 });
 
 export type AcceptedRegistryReference = z.infer<typeof acceptedRegistryReferenceSchema>;
@@ -178,6 +248,9 @@ export type AcceptedRegistryReference = z.infer<typeof acceptedRegistryReference
 export function registryReferenceCustomerOrder(reference: AcceptedRegistryReference): string {
   const where = describeComponentPlacement(reference.placement);
   const section = reference.section === "Annat" ? "" : ` som ${reference.section.toLowerCase()}`;
-  return `Lägg in blocket "${reference.title}"${section} på ${reference.route}, ${where}. ` +
+  const customization = reference.customization
+    ? `Anpassa blocket så här: "${reference.customization}". `
+    : "";
+  return `Lägg in blocket "${reference.title}"${section} på ${reference.route}, ${where}. ${customization}` +
     "Använd blocket som förlaga: behåll sajtens typografi, palett och befintliga fakta, och lämna resten av sidan orörd.";
 }

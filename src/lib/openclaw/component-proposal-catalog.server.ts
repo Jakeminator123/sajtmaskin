@@ -12,10 +12,12 @@ import { recipeCatalogSources } from "@/lib/gen/data/shadcn-ui-recipes";
 import { loadRegistryCatalog } from "@/lib/shadcn/registry-catalog";
 import { OFFICIAL_REGISTRY, type RegistryCatalogItem, type RegistrySurface } from "@/lib/shadcn/registry-descriptors";
 import {
+  contentTokens,
   matchCommunityItems,
   matchOfficialIndex,
   toCommunitySearchRegistries,
   type CommunityRegistryDescriptor,
+  type SearchableIndexItem,
 } from "@/lib/shadcn/registry-search";
 import { buildAvailablePreviewImageUrl, type RegistryIndexItem } from "@/lib/shadcn/registry-service";
 import type { ComponentCatalog, ComponentCatalogItem } from "./component-proposal.server";
@@ -26,8 +28,53 @@ export const PROPOSAL_SURFACE: RegistrySurface = "propose";
 
 interface LoadedCatalog {
   registries: CommunityRegistryDescriptor[];
-  officialBlocks: RegistryIndexItem[];
+  /** Officiella block med svenska sökord i kategorierna (`officialSearchItem`). */
+  officialBlocks: SearchableIndexItem[];
   byId: Map<string, ComponentCatalogItem>;
+}
+
+/**
+ * Det officiella indexet är engelskt och saknar beskrivningar för diagrammen.
+ * Kategorin och diagramsorten i namnet (`chart-bar-default`) ger därför
+ * svenska och engelska sökord till just den posten, på samma sätt som
+ * `SECTION_SEARCH_TERMS` gör för registrens sektionsgrupper.
+ */
+const OFFICIAL_CATEGORY_TERMS: Readonly<Record<string, readonly string[]>> = {
+  charts: ["chart", "graph", "diagram", "diagrammet", "graf", "grafen", "grafer"],
+  "charts-bar": ["bar", "bars", "column", "columns", "stapel", "staplar", "stapeldiagram", "kolumner"],
+  "charts-line": ["line", "lines", "linje", "linjer", "linjediagram", "kurva", "kurvor"],
+  "charts-area": ["area", "yta", "ytdiagram", "områdesdiagram"],
+  "charts-pie": ["pie", "donut", "cirkel", "cirkeldiagram", "tårtdiagram", "munkdiagram"],
+  "charts-radar": ["radar", "radardiagram", "spindeldiagram"],
+  "charts-radial": ["radial", "gauge", "ringdiagram", "mätare"],
+  dashboard: ["dashboard", "översikt", "instrumentpanel", "kontrollpanel"],
+  sidebar: ["sidebar", "sidomeny", "sidopanel"],
+  login: ["login", "sign in", "inloggning", "logga in"],
+  signup: ["signup", "sign up", "registrering", "skapa konto"],
+  authentication: ["authentication", "autentisering"],
+};
+
+function officialSearchItem(item: RegistryIndexItem): SearchableIndexItem {
+  const categories = item.categories ?? [];
+  return {
+    name: item.name,
+    ...(item.title && { title: item.title }),
+    ...(item.description && { description: item.description }),
+    categories: [...categories, ...categories.flatMap((category) => OFFICIAL_CATEGORY_TERMS[category] ?? [])],
+  };
+}
+
+/**
+ * Sökfrasen så som rankaren ska se den: utan funktionsord ("med", "with"),
+ * och med singularformen av engelska plural ("bars" → "bar"; inte "pris"
+ * eller "class"), så en mening som "chart with three bars" rankar
+ * stapeldiagram i stället för allt som råkar innehålla ett småord.
+ */
+export function proposalSearchQuery(query: string): string {
+  const tokens = contentTokens(query);
+  const singular = tokens.flatMap((token) =>
+    /^[a-z]{3,}s$/u.test(token) && !/(?:ss|is|us|as|os)$/u.test(token) ? [token.slice(0, -1)] : []);
+  return [...new Set([...tokens, ...singular])].join(" ");
 }
 
 function readableName(name: string): string {
@@ -68,7 +115,11 @@ async function loadCatalog(): Promise<LoadedCatalog> {
   for (const item of [...catalog.items.map(fromRegistry), ...officialBlocks.map(fromOfficial)]) {
     if (componentIdSchema.safeParse(item.id).success) byId.set(item.id, item);
   }
-  return { registries: toCommunitySearchRegistries(catalog.items), officialBlocks, byId };
+  return {
+    registries: toCommunitySearchRegistries(catalog.items),
+    officialBlocks: officialBlocks.map(officialSearchItem),
+    byId,
+  };
 }
 
 export function createComponentCatalog(): ComponentCatalog {
@@ -78,7 +129,9 @@ export function createComponentCatalog(): ComponentCatalog {
     async read(id) {
       return (await catalog()).byId.get(id) ?? null;
     },
-    async search(query, { limit }) {
+    async search(rawQuery, { limit }) {
+      const query = proposalSearchQuery(rawQuery);
+      if (!query) return [];
       const { registries, officialBlocks, byId } = await catalog();
       return [
         ...matchCommunityItems(registries, [query], limit),

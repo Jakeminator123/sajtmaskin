@@ -15,7 +15,7 @@ import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/
 import { registryReferenceCustomerOrder } from "@/lib/openclaw/component-proposal";
 import { registryChoiceCustomerOrder } from "@/lib/openclaw/registry-choice";
 import { hasVerifiedRegistryChoice, readRegistryChoiceBase, readRegistryChoicePreviousSourceParts, registryBlockInstructions, resolveAcceptedRegistryBlock, wasRegistryChoiceSubmitted } from "@/lib/openclaw/registry-choice.server";
-import { readRegistryReferenceInstructions } from "@/lib/openclaw/registry-reference.server";
+import { buildRegistryReferenceInstructions, readRegistryReferenceSource } from "@/lib/openclaw/registry-reference.server";
 import { OPENCLAW } from "@/lib/config";
 import { NextResponse } from "next/server";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
@@ -353,10 +353,10 @@ export async function handleMessageStreamRequest(
             error: "invalid_registry_reference", message: "Blockvalet kunde inte bindas till byggordern.",
           }, { status: 409 }));
         }
-        const registryReferenceInstructions = acceptedRegistryReference
-          ? await readRegistryReferenceInstructions(acceptedRegistryReference, { signal: req.signal })
+        const registryReferenceSource = acceptedRegistryReference
+          ? await readRegistryReferenceSource(acceptedRegistryReference, { signal: req.signal })
           : null;
-        if (acceptedRegistryReference && !registryReferenceInstructions) {
+        if (acceptedRegistryReference && !registryReferenceSource) {
           return attachSessionCookie(NextResponse.json({
             error: "registry_reference_unavailable",
             message: "Blockets källa gick inte att läsa från registret just nu. Välj ett annat alternativ eller försök igen om en stund.",
@@ -440,6 +440,12 @@ export async function handleMessageStreamRequest(
 
         const previousBase = await resolveFollowUpPreviousBase(chatId, metaEngineBaseVersionId);
         const previousFiles = previousBase.files;
+        // Kundens sida och placering binds mot den sparade versionens filer:
+        // instruktionen namnger sidfilen och filkontexten fäster den nedan.
+        const registryReferenceBuild = acceptedRegistryReference && registryReferenceSource
+          ? buildRegistryReferenceInstructions(acceptedRegistryReference, registryReferenceSource, previousFiles)
+          : null;
+        const registryReferenceInstructions = registryReferenceBuild?.instructions ?? null;
         // Refresh under the generation lock. The initial authorization read
         // can predate a competing send whose stream has since released it.
         const registryChat = acceptedRegistryChoice && versionsQuerySucceeded &&
@@ -806,6 +812,7 @@ export async function handleMessageStreamRequest(
           const followUpFileContext = buildFollowUpFileContextDecision({
             message: followUpIntentMessage,
             submittedOrder: parsedMeta.buildOrder ? message : undefined,
+            orderPagePath: acceptedRegistryBlock?.pagePath ?? registryReferenceBuild?.pagePath ?? undefined,
             previousFiles,
             followUpIntent,
             skipIntentClassification,

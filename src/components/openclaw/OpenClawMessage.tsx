@@ -42,10 +42,10 @@ import {
   type OpenClawStartBugHuntAction,
   type OpenClawStartBuildAction,
 } from "@/lib/openclaw/text-field-actions";
+import type { OpenClawSearchComponentsAction } from "@/lib/openclaw/component-search";
 import { getBuilderBridge } from "@/lib/openclaw/builder-bridge";
-import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
+import { classifyAgentMessage, isAgentLookupTurn } from "@/lib/openclaw/agent-message-kind";
 import { resolveAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
-import { READ_FILES_TURN_PREFIX } from "@/lib/openclaw/read-files";
 import {
   describeOpenClawQuickEditOp,
   type OpenClawApplyQuickEditAction,
@@ -253,7 +253,7 @@ function armedReplyAllowsBuild(messages: readonly Msg[], messageId: string): boo
     const candidate = messages[cursor];
     if (candidate.role !== "user") continue;
     if (classifyAgentMessage(candidate) === "internal") {
-      if (candidate.content.trimStart().startsWith(READ_FILES_TURN_PREFIX)) continue;
+      if (isAgentLookupTurn(candidate.content)) continue;
       return true;
     }
     return candidate.allowBuild === true && !candidate.hydrated &&
@@ -596,6 +596,10 @@ export function OpenClawMessage({
           <OpenClawReadFilesChip key="read_files" action={action} />
         ) : null}
 
+        {!isUser && action?.type === "search_components" ? (
+          <OpenClawSearchComponentsChip key="search_components" action={action} />
+        ) : null}
+
         {interactive && action?.type === "apply_quick_edit" ? (
           <OpenClawQuickEditCard
             key={`apply_quick_edit:${msg.id}`}
@@ -903,6 +907,44 @@ function OpenClawHistoricActionChip({ action }: { action: OpenClawAction }) {
       </p>
       <p className={isBuilder ? "text-foreground mt-0.5 text-xs leading-5" : "mt-0.5 text-xs leading-5"}>
         {label}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Registersökning: agenten bad om träffar ur förslagskatalogen. Sökningen
+ * utförs av `SajtagentProvider`; det här är kvittensen på vad som söktes.
+ */
+function OpenClawSearchComponentsChip({ action }: { action: OpenClawSearchComponentsAction }) {
+  const isBuilder = useIsBuilderAppearance();
+  return (
+    <div
+      className={
+        isBuilder
+          ? BUILDER_CHIP_CLASS
+          : "min-w-0 rounded-xl border border-white/10 bg-slate-900/60 px-3 py-2 text-slate-200"
+      }
+      data-testid="openclaw-search-components"
+    >
+      <p
+        className={
+          isBuilder
+            ? BUILDER_CHIP_LABEL_CLASS
+            : "text-[11px] font-medium tracking-[0.16em] text-slate-300/80 uppercase"
+        }
+      >
+        {isBuilder ? <FileSearch aria-hidden="true" className="size-3.5 shrink-0" /> : null}
+        Söker i registren
+      </p>
+      <p
+        className={
+          isBuilder
+            ? "text-foreground mt-0.5 truncate text-[11px] leading-5"
+            : "mt-0.5 truncate text-[11px] leading-5 text-slate-200"
+        }
+      >
+        {action.queries.join(", ")}
       </p>
     </div>
   );
