@@ -27,6 +27,7 @@ import {
   StatusBadge,
 } from "../ui-bits";
 import type { GenerationBillingPayload, PricingSettingsAdminPayload } from "../types";
+import { DomainReadinessCard } from "./domain-readiness-card";
 
 function parseDecimal(value: string): number {
   return Number(value.replace(",", "."));
@@ -482,6 +483,8 @@ export function PriserSection() {
           )}
         </DataState>
       </SectionCard>
+
+      <DomainReadinessCard />
 
       <SectionCard
         title="Creditpriser"
