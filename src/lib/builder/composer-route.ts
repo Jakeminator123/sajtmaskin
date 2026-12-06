@@ -708,6 +708,13 @@ function isBuilderChoiceReply(text: string): boolean {
   return /^(?:(?:ja|nej|yes|no|ok(?:ej|ay)?)(?:[\s,.]+(?:gärna|tack|please|thanks|avsluta(?: det)?))?|(?:alternativ(?:et)?|option)\s+[\p{L}\p{N}-]+|[a-d1-9])[.!\s]*$/iu.test(text.trim());
 }
 
+/** An explicit new conversation is not a free-text answer to the builder. */
+const DISCUSSION_OPENERS = uWordRegex(
+  "(?:jag|vi) (?:funderar|tänker|kanske)|(?:kan|skulle|vill) (?:du|vi)|hjälp mig|" +
+    "i(?: am|['’]m) (?:thinking|considering)|(?:can|could|would) (?:you|we)|help me",
+  "iu",
+);
+
 export interface ResolveComposerRouteInput {
   mode: ComposerMode;
   hasCompetingProposal?: boolean;
@@ -797,6 +804,14 @@ export function resolveComposerDecision(input: ResolveComposerRouteInput): Compo
   const explicitOrder = composerAllowsAgentBuild({ mode: "auto", text: input.text });
   const attachmentOrder = input.hasAttachments && isAttachmentBuildRequest(input.text);
   if (input.builderAwaitingReply && (input.hasAttachments ? attachmentOrder : explicitOrder)) {
+    return { route: "build", answersBuilder: true };
+  }
+  // The pending question supplies the context for names, colours and other
+  // free-text answers. Explicit questions, reviews, mandates and proposal
+  // references keep their existing routes; attachments remain opt-in orders.
+  if (input.hasChat && input.builderAwaitingReply && !input.hasAttachments &&
+      input.text.trim() && classifyComposerIntent(input.text) === "unsure" &&
+      !matchesAtStart(DISCUSSION_OPENERS, normalize(input.text))) {
     return { route: "build", answersBuilder: true };
   }
   // Studio can discuss an idea before the first build. A request for a specific

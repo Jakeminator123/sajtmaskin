@@ -174,6 +174,26 @@ it("keeps a selected source outside route intent and sends its exact media URL t
   expect(sajtagent.value.send).not.toHaveBeenCalled();
 });
 
+it("behåller ett uttryckligt valt läsuppdrag medan byggmotorn väntar på företagssvar", async () => {
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  const agent = makeAgent();
+  sajtagent.value = agent;
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    url: "https://example.org/source", title: "Vald sida", passages: ["Företagets beskrivning."], images: [],
+  })));
+  render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply />);
+  await typeAndSend("Läs https://example.org/source");
+  await screen.findByText("Vald sida");
+  fireEvent.change(screen.getByLabelText("Textstycke"), { target: { value: "Företagets beskrivning." } });
+  fireEvent.click(screen.getByRole("button", { name: "Använd i utkastet" }));
+  await screen.findByText("Vald källa https://example.org/source");
+  await typeAndSend("Solrosen AB");
+  expect(build).not.toHaveBeenCalled();
+  expect(agent.send).toHaveBeenCalledExactlyOnceWith("Solrosen AB", expect.objectContaining({
+    allowBuild: false, readTask: { source: expect.objectContaining({ url: "https://example.org/source" }) },
+  }));
+});
+
 it("orders an exact BIGINT start image and prepares the saved MP4 through the ordinary composer", async () => {
   const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
   sajtagent.value = makeAgent();
@@ -1315,11 +1335,84 @@ describe("ChatInterface — Alina i samma input", () => {
       continuePlanMode={kind === "plan"} builderAwaitingReply={kind === "question"} />);
     const text = kind === "plan" ? "Mörkblå" : "Solrosen AB";
     fireEvent.change(screen.getByRole("textbox", { name: "Skriv en uppdatering" }), { target: { value: text } });
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Svara på byggfrågan" })); });
+    expect(screen.getByTestId("composer-route-hint").textContent).toContain("Svar till bygget");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Skicka" })); });
     expect(agent.send).not.toHaveBeenCalled();
     expect(onSendMessage).toHaveBeenCalledWith(text, expect.objectContaining({
       planMode: kind === "plan" ? true : undefined,
     }));
+  });
+
+  it("besvarar motorns väntande företagsfråga med Enter utan att gå via Alina", async () => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    const question = toAIElementsFormat({ id: "question", role: "assistant", content: "Vad heter företaget?",
+      uiParts: [{ type: "tool:awaiting-input", state: "input-available", output: { question: "Vad heter företaget?" } }],
+    });
+    const pending = getLatestPendingReply([question]);
+    expect(pending?.question).toBe("Vad heter företaget?");
+    const view = render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply={Boolean(pending)} />);
+    const textarea = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" });
+    fireEvent.change(textarea, { target: { value: "Vi heter Solrosen AB." } });
+    await act(async () => { fireEvent.keyDown(textarea, { key: "Enter" }); });
+    expect(build).toHaveBeenCalledExactlyOnceWith("Vi heter Solrosen AB.", expect.anything());
+    expect(agent.send).not.toHaveBeenCalled();
+    expect(textarea.value).toBe("");
+
+    const answered = getLatestPendingReply([question,
+      toAIElementsFormat({ id: "answer", role: "user", content: "Vi heter Solrosen AB." }),
+    ]);
+    expect(answered).toBeNull();
+    view.rerender(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply={Boolean(answered)} />);
+    await typeAndSend("Solrosen AB");
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(agent.send).toHaveBeenCalledExactlyOnceWith("Solrosen AB", expect.objectContaining({ allowBuild: false }));
+  });
+
+  it("behåller företagssvaret medan byggmotorn är låst och skickar först när den är ledig", async () => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    const queue = vi.fn(() => true);
+    const view = render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} queueUserBuild={queue} builderAwaitingReply isBusy />);
+    await typeAndSend("Solrosen AB");
+    expect(build).not.toHaveBeenCalled();
+    expect(queue).not.toHaveBeenCalled();
+    expect(agent.send).not.toHaveBeenCalled();
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" }).value).toBe("Solrosen AB");
+    view.rerender(<ComposerUnderTest chatId="chat_1" onSendMessage={build} queueUserBuild={queue} builderAwaitingReply />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Skicka" })); });
+    expect(build).toHaveBeenCalledExactlyOnceWith("Solrosen AB", expect.anything());
+    expect(queue).not.toHaveBeenCalled();
+  });
+
+  it.each(["chat_1", "chat_2"])("ärver ingen väntande byggfråga efter att den försvunnit i %s", async (nextChatId) => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    const view = render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Skriv en uppdatering" }), { target: { value: "Solrosen AB" } });
+    view.rerender(<ComposerUnderTest chatId={nextChatId} onSendMessage={build} />);
+    await typeAndSend("Solrosen AB");
+    expect(build).not.toHaveBeenCalled();
+    expect(agent.send).toHaveBeenCalledExactlyOnceWith("Solrosen AB", expect.objectContaining({ allowBuild: false }));
+  });
+
+  it.each(["Fråga", "Bygg"])("behåller det uttryckliga läget %s för ett fritt svar", async (mode) => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply />);
+    fireEvent.click(screen.getByRole("radio", { name: mode }));
+    await typeAndSend("Solrosen AB");
+    if (mode === "Fråga") {
+      expect(build).not.toHaveBeenCalled();
+      expect(agent.send).toHaveBeenCalledExactlyOnceWith("Solrosen AB", expect.objectContaining({ allowBuild: false }));
+    } else {
+      expect(build).toHaveBeenCalledExactlyOnceWith("Solrosen AB", expect.anything());
+      expect(agent.send).not.toHaveBeenCalled();
+    }
   });
 
   it.each([

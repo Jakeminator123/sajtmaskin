@@ -31,6 +31,23 @@ describe("postOpenClawChatCompletion", () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe("https://gateway.example/v1/chat/completions");
   });
 
+  it("does not dispatch a compatibility fallback after the user stops", async () => {
+    const stop = new AbortController();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
+      stop.abort();
+      return new Response("Unknown agent 'sajtagenten-fast'.", { status: 400 });
+    });
+    await expect(postOpenClawChatCompletion({
+      gatewayUrl: "https://gateway.example",
+      gatewayToken: "secret",
+      route: fastRoute,
+      body: { messages: [], stream: true },
+      timeoutMs: 1_000,
+      signal: stop.signal,
+    })).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("requires the gateway to acknowledge a Fast request on its dedicated path", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(new Response("stream", { headers: { "x-sajtmaskin-fast-mode": "1" } }))

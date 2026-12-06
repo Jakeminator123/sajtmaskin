@@ -279,6 +279,7 @@ export async function POST(req: NextRequest) {
       const readAnswer = await answerOpenClawReadTask(req, body.readTask, question, {
         history: clientMessages.slice(0, -1),
         context: body.context,
+        onProviderDispatch: () => { gatewayDispatched = true; },
         ...(labVoice && { alinaVoice: true, alinaDisplayName: alinaUser?.name }),
       });
       if (!readAnswer.ok) return readAnswer;
@@ -583,6 +584,11 @@ export async function POST(req: NextRequest) {
       hasActivePowers: powers.any,
     });
 
+    // This is the interactive answer, not the builder's background generation.
+    // Stopping the answer must also cancel a gateway still waiting for headers.
+    const gatewayAbort = new AbortController();
+    const gatewaySignal = AbortSignal.any([req.signal, gatewayAbort.signal]);
+    if (gatewaySignal.aborted) return new Response(null, { status: 499 });
     try {
       // From this point a thrown request is delivery-uncertain. Set the marker
       // before invoking the gateway so no post-send failure can be mislabeled
@@ -594,6 +600,7 @@ export async function POST(req: NextRequest) {
         gatewayToken,
         route: modelRoute,
         fastMode,
+        signal: gatewaySignal,
         body: {
           messages,
           ...(scopedUser && { user: scopedUser }),
@@ -633,14 +640,18 @@ export async function POST(req: NextRequest) {
                 controller.enqueue(value);
               }
             } catch {
-              if (!cancelled) controller.enqueue(encoder.encode('data: {"error":{"message":"Gateway error"}}\n\n'));
+              if (!cancelled && !gatewaySignal.aborted) controller.enqueue(encoder.encode('data: {"error":{"message":"Gateway error"}}\n\n'));
             } finally {
               reader?.releaseLock();
               if (!cancelled) controller.close();
               console.info("[alina/chat]", modelRoute.lane, "gateway complete ms", Date.now() - gatewayStartedAt);
             }
           },
-          async cancel() { cancelled = true; await reader?.cancel(); },
+          async cancel(reason) {
+            cancelled = true;
+            gatewayAbort.abort(reason);
+            await reader?.cancel(reason);
+          },
         });
         return new Response(stream, { headers: {
           "Content-Type": "text/event-stream", "Cache-Control": "no-store",
@@ -681,6 +692,7 @@ export async function POST(req: NextRequest) {
         },
       });
     } catch (e) {
+      if (gatewaySignal.aborted) return new Response(null, { status: 499 });
       return NextResponse.json(
         { error: "Gateway unreachable", detail: e instanceof Error ? e.message : "unknown" },
         { status: 502 },

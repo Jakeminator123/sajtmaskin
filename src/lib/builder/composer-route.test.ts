@@ -686,8 +686,31 @@ describe("resolveComposerRoute", () => {
   it("håller svar på byggmotorns motfråga/plan i samma flöde, med Fråga som uttryckligt undantag", () => {
     expect(resolveComposerRoute({ ...base, text: "Ja gärna", builderAwaitingReply: true })).toBe("build");
     expect(resolveComposerRoute({ ...base, text: "Alternativ B", builderAwaitingReply: true })).toBe("build");
-    expect(resolveComposerRoute({ ...base, text: "Solrosen AB", builderAwaitingReply: true })).toBe("agent");
+    expect(resolveComposerRoute({ ...base, text: "Solrosen AB", builderAwaitingReply: true })).toBe("build");
     expect(resolveComposerRoute({ ...base, mode: "agent", builderAwaitingReply: true })).toBe("agent");
+  });
+
+  it.each(["Solrosen AB", "Vi heter Solrosen AB.", "Mörkblå", "info@solrosen.se", "+46 70 123 45 67"])(
+    "skickar det fria svaret %s till den aktuella byggfrågan i Auto",
+    (text) => {
+      expect(resolveComposerDecision({ ...base, text, builderAwaitingReply: true }))
+        .toEqual({ route: "build", answersBuilder: true });
+      expect(resolveComposerRoute({ ...base, text, builderAwaitingReply: false })).toBe("agent");
+      expect(resolveComposerRoute({ ...base, text, mode: "agent", builderAwaitingReply: true })).toBe("agent");
+      expect(resolveComposerRoute({ ...base, text, builderAwaitingReply: true, agentAvailable: false })).toBe("build");
+    },
+  );
+
+  it.each(["", "   ", "Hej!", "Tack", "Jag funderar på en mörkare startsida", "I am thinking about a darker homepage"])(
+    "behåller den uttryckliga samtalsavsikten %s medan en byggfråga väntar",
+    (text) => {
+      expect(resolveComposerDecision({ ...base, text, builderAwaitingReply: true })).toEqual({ route: "agent" });
+    },
+  );
+
+  it("bevarar läsbar bilaga som läsuppdrag även vid ett fritt svar och väntande byggfråga", () => {
+    expect(resolveComposerDecision({ ...base, text: "Solrosen AB", builderAwaitingReply: true,
+      hasAttachments: true, hasAgentReadableAttachments: true })).toEqual({ route: "agent" });
   });
 
   // Ändrat 2026-11-11 (UX-05/06): förut blev en fråga ett bygge när agenten

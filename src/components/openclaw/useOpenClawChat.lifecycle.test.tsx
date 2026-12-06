@@ -399,6 +399,30 @@ describe("useOpenClawChat — turn ownership", () => {
     );
   });
 
+  it("keeps a stopped source request uncertain when browser abort prevents a server receipt", async () => {
+    const outcome = vi.fn();
+    let requestSignal: AbortSignal | undefined;
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      requestSignal = init?.signal ?? undefined;
+      requestSignal!.addEventListener("abort", () => reject(new DOMException("Stopped", "AbortError")), { once: true });
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useOpenClawChat());
+    let send!: Promise<void>;
+    act(() => {
+      send = result.current.send("Sammanfatta källan.", {
+        readTask: { source: { url: "https://example.org", passage: "Underlag." } }, onDispatchOutcome: outcome,
+      });
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).readTask).toMatchObject({ source: { passage: "Underlag." } });
+    await act(async () => { result.current.stop(); await send; });
+    expect(requestSignal!.aborted).toBe(true);
+    expect(outcome).toHaveBeenCalledExactlyOnceWith("uncertain");
+    expect(useOpenClawStore.getState().messages.at(-1)?.delivery).toBe("interrupted");
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("unmount aborts the owned request and leaves the next surface usable", async () => {
     const pending = deferred<Response>();
     const fetchMock = vi.fn(() => pending.promise);
