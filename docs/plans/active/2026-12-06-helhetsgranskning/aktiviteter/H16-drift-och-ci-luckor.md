@@ -31,7 +31,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
   | Fråga | Svar |
   |---|---|
-  | Är filen trasig? | Nej. Den är oförändrad sedan #1752 (2026-11-18). |
+  | Är filen trasig? | Nej. Den är oförändrad sedan #1656 (2026-10-22). |
   | Orsak | Körningarnas annotation säger att GitHub som standard stoppar `pull_request_target` i publika repon, och att eventet kräver en Actions-policy. Repot är publikt. |
   | Fler drabbade | `pull_request_target`-körningarna i `dependabot-automerge.yml` föll på samma sätt. Dess `workflow_run`-körningar startade som vanligt. |
   | Läge 2026-12-06 | Repopolicyn 24882 skapades 16:33Z. Den släpper `pull_request_target` och `workflow_run` bara för de två filerna. Sedan 16:35Z startar `pull_request_target`-körningarna i båda filerna igen; jobben hoppas över när villkoren inte träffar. Vem som skapade policyn syns inte i API:t. |
