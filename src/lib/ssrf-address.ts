@@ -47,7 +47,7 @@ type ExpandedIpv6 = {
   mappedIpv4: string | null;
 };
 
-function expandIpv6(host: string): ExpandedIpv6 | null {
+export function expandIpv6(host: string): ExpandedIpv6 | null {
   const raw = normalizeIpv4Tail(host.toLowerCase().split("%")[0] ?? "");
   if (!raw) return null;
   if (raw.includes(":::")) return null;

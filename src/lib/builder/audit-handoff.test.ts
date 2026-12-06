@@ -119,6 +119,21 @@ describe("deriveAuditInitHints", () => {
       expect.arrayContaining(["contact-form", "gallery-lightbox", "map-display", "booking"]),
     );
   });
+
+  it("H05: seeds contact-form only from form wording, not from a contact section or 'kontakt'", () => {
+    const withSection = (content: string) => {
+      const result = sampleResult();
+      result.site_content!.sections = [{ name: "Kontakt", content, type: "contact" }];
+      result.template_data!.must_have_sections = ["hero", "contact"];
+      return deriveAuditInitHints(extractAuditHandoffPayload(result)).requestedCapabilities;
+    };
+
+    expect(withSection("Kontakta oss på 08-123 45 67. Mer information om priser.")).not.toContain(
+      "contact-form",
+    );
+    expect(withSection("Fyll i vårt kontaktformulär så ringer vi upp.")).toContain("contact-form");
+    expect(withSection("Begär en offert via formuläret.")).toContain("contact-form");
+  });
 });
 
 describe("buildAuditBriefContext", () => {

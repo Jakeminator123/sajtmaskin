@@ -168,6 +168,8 @@ function ProposalSurface({
   const hasVerified = proposal.items.some((item) => item.installMode === "verified");
   const adjusted = proposal.items.some((item) =>
     item.installMode === "verified" && effectiveInstallMode(item, proposal, adjustments) === "reference");
+  // An exact installation keeps the site's existing content and does not read the customization.
+  const exactOffered = proposal.items.some((item) => effectiveInstallMode(item, proposal, adjustments) === "verified");
 
   const pickInPreview = async () => {
     if (!picker || busy || picking) return;
@@ -214,7 +216,9 @@ function ProposalSurface({
               className="min-h-14 resize-none"
             />
             <p className="text-muted-foreground text-xs">
-              Skriv antal, färger och texter med egna ord. Det följer med blocket du väljer.
+              {exactOffered
+                ? "Exakt installation använder sajtens befintliga innehåll; skriv om texten för att få blocket ombyggt efter dina ord."
+                : "Skriv antal, färger och texter med egna ord. Det följer med blocket du väljer."}
             </p>
           </div>
 

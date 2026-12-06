@@ -100,8 +100,13 @@ describe("AI customer intent", () => {
 
 describe("generateSiteBriefObject expansion", () => {
   const assumptions = [{ area: "sections", text: "Vi lade till en del om vanliga rörjobb." }];
+  // Över ordgränsen (cirka 80 ord, H09) och med egna sidor och sektioner.
   const DETAILED = "Bygg en sajt för Lasses rör i Västerås med startsida, tjänster, priser och kontakt. " +
-    "Startsidan ska visa jourtelefon överst, tre vanliga jobb med fasta priser och ett kort stycke om Lasse.";
+    "Startsidan ska visa jourtelefon överst, tre vanliga jobb med fasta priser och ett kort stycke om Lasse. " +
+    "Tjänstesidan ska ha egna avsnitt för badrumsrenovering, byte av blandare, stopp i avlopp och installation av värmepump, " +
+    "vart och ett med en kort beskrivning, ungefärlig tidsåtgång och vad kunden själv behöver förbereda före besöket. " +
+    "Prissidan ska lista timpris, jourtillägg och framkörningsavgift i en enkel tabell. " +
+    "Kontaktsidan ska ha telefon, e-post, adress till verkstaden och ett formulär för offertförfrågningar.";
 
   it("asks a short open order for conventional sections and keeps the reported assumptions", async () => {
     const mod = await loadModule();
@@ -116,7 +121,7 @@ describe("generateSiteBriefObject expansion", () => {
     expect(call.system).toContain(mod.BRIEF_EXPANSION_GUIDANCE);
     // Påfyllnaden får inte dra in funktioner eller påhittade fakta.
     expect(mod.BRIEF_EXPANSION_GUIDANCE).toContain("Add no `requestedCapabilities`");
-    expect(mod.BRIEF_EXPANSION_GUIDANCE).toContain("Never invent names, addresses, phone numbers");
+    expect(call.system).toContain(mod.BRIEF_NO_INVENTED_FACTS_RULE);
     expect(result.brief.expansion).toEqual({ applied: true, assumptions });
     expect(result.trace.promptHash).not.toBe(mod.buildBriefTrace({
       prompt: "Rörmokare Lasse", modelId: "openai/gpt-6.2-sol", imageGenerations: false,
@@ -135,6 +140,10 @@ describe("generateSiteBriefObject expansion", () => {
     const call = generateObjectMock.mock.calls[0][0];
     expect(call.schema).toBe(mod.siteBriefOutputSchema);
     expect(call.system).not.toContain(mod.BRIEF_EXPANSION_GUIDANCE);
+    // H09: spärren mot påhittade uppgifter gäller även utan påfyllnad.
+    expect(mod.BRIEF_NO_INVENTED_FACTS_RULE).toContain("Never invent names, addresses, phone numbers");
+    expect(call.system).toContain(mod.BRIEF_NO_INVENTED_FACTS_RULE);
+    expect(mod.BRIEF_EXPANSION_GUIDANCE).not.toContain(mod.BRIEF_NO_INVENTED_FACTS_RULE);
     expect(result.brief).not.toHaveProperty("expansion");
   });
 

@@ -53,6 +53,30 @@
       "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
       "description": "Optional dossier choices in addition to those inherited from the scaffold."
     },
+    "domainProfiles": {
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "enum": [
+          "publishing",
+          "restaurant",
+          "hotel",
+          "spa-salon",
+          "clinic",
+          "event-venue",
+          "ecommerce",
+          "portfolio",
+          "saas",
+          "trades",
+          "agency",
+          "education",
+          "real-estate"
+        ]
+      },
+      "description": "Optional business profiles this variant is built for. When inferDomain(prompt) (src/lib/builder/domain-inference.ts) returns one of them, the keyword matcher counts it as one keyword hit, so the domain vocabulary in config/domain-rules.json reaches the variant choice without being copied into keywords. Mirrors DOMAIN_PROFILES except 'general'."
+    },
     "description": {
       "type": "string",
       "maxLength": 500,

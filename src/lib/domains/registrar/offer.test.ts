@@ -19,6 +19,7 @@ const vercelState = {
   purchaseEnabled: true,
   throwOnPrice: false,
   dnsAvailable: null as boolean | null,
+  lookups: [] as string[],
 };
 const tariff = { agreement: "fixture", validThrough: "2099-01-01", registrationOre: 9900, renewalOre: 15900 };
 
@@ -29,13 +30,15 @@ vi.mock("@/lib/loopia/loopia-client", () => ({
 
 vi.mock("@/lib/vercel/vercel-client", () => ({
   isVercelConfigured: () => vercelState.configured,
-  getDomainPrice: async () => {
+  getDomainPrice: async (domain: string) => {
+    vercelState.lookups.push(`price:${domain}`);
     if (vercelState.throwOnPrice || vercelState.priceUsd === null) {
       throw new Error("no price");
     }
     return { name: "x", price: vercelState.priceUsd, period: 1 };
   },
-  checkDomainAvailability: async () => {
+  checkDomainAvailability: async (domain: string) => {
+    vercelState.lookups.push(`availability:${domain}`);
     if (vercelState.available === null) throw new Error("no availability");
     return { name: "x", available: vercelState.available };
   },
@@ -72,6 +75,7 @@ beforeEach(() => {
   vercelState.purchaseEnabled = true;
   vercelState.throwOnPrice = false;
   vercelState.dnsAvailable = null;
+  vercelState.lookups = [];
   vi.stubEnv("LOOPIA_SE_RESELLER_TARIFF", undefined);
   vi.stubEnv("CRON_SECRET", "fixture");
   pricingState.markup = 2;
@@ -134,8 +138,30 @@ describe("resolveDomainOffer", () => {
     vercelState.priceUsd = 12;
     const offer = await resolveDomainOffer("ledig.se");
     expect(offer.availabilitySource).toBe("loopia");
-    expect(offer.quote.binding).toBe(true);
+    // H16: Vercel is no longer asked for .se, so its USD price cannot attach.
+    expect(offer.quote).toMatchObject({ binding: false, source: "reference" });
     expect(offer.purchasable).toBe(false);
+    expect(offer.purchaseBlockedReason).toBe("no_binding_price");
+  });
+
+  it.each(["ledig.se", "ledig.nu"])("H16: never asks Vercel about %s, a TLD it does not sell", async (domain) => {
+    const offer = await resolveDomainOffer(domain);
+    expect(vercelState.lookups).toEqual([]);
+    expect(offer).toMatchObject({ availabilitySource: "loopia", available: true, purchasable: false });
+  });
+
+  it("H16: .se without Loopia takes the DNS and reference-price path, still without Vercel", async () => {
+    loopiaState.configured = false;
+    vercelState.dnsAvailable = true;
+    const offer = await resolveDomainOffer("ledig.se");
+    expect(vercelState.lookups).toEqual([]);
+    expect(offer).toMatchObject({ available: true, availabilitySource: "dns", purchasable: false,
+      purchaseBlockedReason: "unknown_availability", quote: { binding: false, source: "reference" } });
+  });
+
+  it("H16: still asks Vercel for TLDs it sells", async () => {
+    await resolveDomainOffer("ledig.com");
+    expect(vercelState.lookups).toEqual(["price:ledig.com", "availability:ledig.com"]);
   });
 
   it("blocks the sale when purchases are switched off, and says so", async () => {

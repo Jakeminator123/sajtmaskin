@@ -184,6 +184,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
   const {
     readiness: deployReadiness,
     isLoading: isDeployReadinessLoading,
+    isError: deployReadinessError,
     mutate: mutateDeployReadiness,
   } = useChatReadiness(chatHooksChatId, derived.activeVersionId, {
     isGenerating: isAnyStreamingEarly,
@@ -610,6 +611,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     buildIntent: state.resolvedBuildIntent,
     themeColors: state.themeColors,
     designThemePreset: state.designTheme,
+    appProjectId: state.appProjectId,
   });
 
   // ── Prompt actions ───────────────────────────────────────────────────
@@ -962,6 +964,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     hydratedVercelProjectName,
     deployReadiness,
     isDeployReadinessLoading,
+    isDeployReadinessError: Boolean(deployReadinessError),
     externalProjectId: state.externalProjectId,
     currentPreviewUrl: state.currentPreviewUrl,
     previewBuildError,

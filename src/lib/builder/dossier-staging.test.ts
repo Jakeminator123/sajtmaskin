@@ -69,7 +69,7 @@ describe("getDossierStagingSpec", () => {
     expect(getDossierStagingSpec("brand-new-block")).toEqual({ kind: "none" });
   });
 
-  it.each(["content-comparison", "playable-piano"])("offers optional placement for %s", (id) => {
+  it.each(["content-comparison"])("offers optional placement for %s", (id) => {
     const spec = getDossierStagingSpec(id);
     expect(spec.kind).toBe("placement");
     expect(buildDossierStagingLines(spec, defaultDossierStagingAnswer(spec))).toEqual([]);

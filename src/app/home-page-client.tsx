@@ -7,6 +7,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Navbar } from "@/components/landing-v2/navbar";
 import { ChatArea } from "@/components/landing-v2/chat-area";
 import type { WizardData } from "@/components/modals/prompt-wizard-modal-v2";
+import { saveWizardBusinessFacts } from "@/components/modals/prompt-wizard/save-wizard-business-facts";
 import { useEntryParams } from "@/lib/entry/use-entry-params";
 import { useAuth } from "@/lib/auth/auth-store";
 import {
@@ -293,6 +294,8 @@ function RootLandingContent() {
             }),
           }).catch((err) => console.error("[RootLanding] Failed to save company profile:", err));
         }
+        // Awaited so the first brief reads the facts; a failure only shows a message.
+        await saveWizardBusinessFacts(project.id, wizardData.businessFacts);
 
         const response = await fetch("/api/prompts", {
           method: "POST",

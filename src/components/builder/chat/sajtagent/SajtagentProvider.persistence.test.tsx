@@ -50,7 +50,10 @@ function streamingReply() {
         ),
       );
     },
+    // The gateway ends every finished reply with [DONE]; a close without it
+    // is a cut-off reply (H04).
     end() {
+      controller.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
       controller.close();
     },
   };

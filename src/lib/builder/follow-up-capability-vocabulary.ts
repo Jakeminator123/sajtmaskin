@@ -49,7 +49,6 @@
  */
 
 import { PLAYABLE_GAME_ORDER_PATTERNS } from "./playable-game-intent";
-import { PLAYABLE_PIANO_PATTERN } from "./playable-piano-intent";
 
 export interface CapabilityVocabularyEntry {
   /** Require the original customer order, a catalog choice, or saved project files. */
@@ -453,11 +452,8 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
       /(?<![\p{L}\p{N}_])(?:läsförlopp(?:et)?|läsprogress(?:en)?|läsmätar(?:e|en)|reading[-\s]progress)(?![\p{L}\p{N}_])/iu,
     ],
   },
-  {
-    capability: "playable-piano",
-    requiresOrderEvidence: true,
-    patterns: [PLAYABLE_PIANO_PATTERN],
-  },
+  // playable-piano left with its dossier 2026-12-06 (ägarbeslut D2, H14): a
+  // playable instrument is ordinary generated code, not a catalog block.
   {
     capability: "video-embed",
     patterns: [

@@ -15,6 +15,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   describeDossierStatus,
+  describeDossierVerification,
   describeEnvKeyValueState,
   type DossierOverviewEntry,
 } from "@/lib/builder/dossier-overview";
@@ -114,6 +115,7 @@ export function DossiersPanelView({
 
   const renderRow = (entry: DossierOverviewEntry) => {
     const descriptor = describeDossierStatus(entry.status, stage, entry.class);
+    const verification = describeDossierVerification(entry);
     const classDescriptor = describeDossierClass(entry.class);
     const nextAction = describeDossierNextAction(entry, descriptor);
     const isExpanded = expandedId === entry.id;
@@ -143,6 +145,15 @@ export function DossiersPanelView({
               {resolveDossierGroup(entry.capability).label}
             </span>
           </span>
+          {verification ? (
+            <Badge
+              variant="outline"
+              className={cn("shrink-0 text-[11px]", TONE_BADGE_CLASS[verification.tone])}
+              title={verification.hint}
+            >
+              {verification.label}
+            </Badge>
+          ) : null}
           <Badge
             variant="outline"
             className={cn("text-[11px]", TONE_BADGE_CLASS[descriptor.tone])}
@@ -173,6 +184,9 @@ export function DossiersPanelView({
               <span className="rounded-md bg-gray-800/60 px-2 py-1">
                 Komplexitet: {entry.complexity}
               </span>
+              {verification ? (
+                <span className="rounded-md bg-gray-800/60 px-2 py-1">{verification.hint}</span>
+              ) : null}
             </div>
             {nextAction ? (
               <p className="rounded-md border border-amber-500/20 bg-amber-500/5 px-2.5 py-2 text-amber-200">

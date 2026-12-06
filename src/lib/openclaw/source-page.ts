@@ -1,3 +1,4 @@
+import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import { parseWebsiteInputUrl } from "@/lib/website-input-url";
 
 const WEB_ADDRESS_SPAN = /\b(?:https?:\/\/|www\.)[^\s<>"']+/giu;
@@ -42,7 +43,8 @@ export interface PublicSourcePage {
   url: string;
   title: string;
   passages: string[];
-  images: Array<{ url: string; alt?: string }>;
+  /** `kind: "logo"` marks the page's logo candidate (`readPublicSourcePage`). */
+  images: Array<{ url: string; alt?: string; kind?: "logo" }>;
 }
 
 /** The copy of a chosen picture that was saved for the site, on the host generated sites may use. */
@@ -56,15 +58,30 @@ export interface SelectedSourcePage {
   url: string;
   requestedUrl?: string;
   passage: string;
-  /** `saved` is set when the customer allowed reuse and the picture was stored for the site. */
-  image?: { url: string; alt?: string; saved?: SavedSourceImage };
+  /**
+   * `saved` is set when the customer allowed reuse and the picture was stored for the site.
+   * `kind: "logo"` is the read page's logo mark and follows the saved copy.
+   */
+  image?: { url: string; alt?: string; kind?: "logo"; saved?: SavedSourceImage };
 }
 
-/** A saved picture from a read page that the next build of this chat receives. */
+/** A saved picture from a read page that waits for a build of this chat. */
 export interface CarriedSourceImage extends SavedSourceImage {
   pageUrl: string;
   originalUrl: string;
   alt?: string;
+  /** The read page marked the picture as its logo. Without the mark the picture counts as a photo. */
+  kind?: "logo";
+  /**
+   * The customer ticked «Använd i nästa bygge». Without the tick only an
+   * agent action that names the picture hands it to a build.
+   */
+  chosenForBuild?: boolean;
+}
+
+/** Waiting pictures the customer ticked for the next build. */
+export function chosenCarriedSourceImageUrls(images: readonly CarriedSourceImage[]): string[] {
+  return images.filter((image) => image.chosenForBuild).map((image) => image.url);
 }
 
 const MAX_CARRIED_SOURCE_IMAGES = 3;
@@ -82,6 +99,7 @@ export function carriedSourceImageOf(source: SelectedSourcePage | undefined): Ca
     pageUrl: source.url,
     originalUrl: source.image.url,
     ...(source.image.alt ? { alt: source.image.alt } : {}),
+    ...(source.image.kind === "logo" ? { kind: "logo" as const } : {}),
   };
 }
 
@@ -108,14 +126,66 @@ export function orderExcludesPictures(order: string): boolean {
   return NO_PICTURES.test(order);
 }
 
-/** Only explicit action selections that still belong to this customer's queue can become attachments. */
+const EVERY_NO_PICTURES = new RegExp(NO_PICTURES.source, "giu");
+const NEGATES_PHOTOS = new RegExp(String.raw`(?:foto(?:t|n|na|grafi(?:et|er|erna)?)?|photos?)$`, "iu");
+const LOGO_WORDS = "logga(?:n)?|loggor(?:na)?|logotyp(?:en|er|erna)?|logo(?:s|n)?";
+// A mention is not a wish: «ta bort loggan, inga foton» names the logo too.
+// The customer has to ask for it, with at most two words such as «den» or
+// «vår nya» before the logo: «lägg in loggan», «behåll vår logga», «glöm inte
+// loggan», «bara loggan», «loggan ska med», «add/keep/use the logo». A
+// negation or a turn such as «men» ends the request.
+const REQUEST_GAP_WORD = String.raw`(?!(?:inte|ej|aldrig|ingen|inga|not|never|no|men|but|utom|förutom|except)\s)[\p{L}-]+\s+`;
+const LOGO_REQUEST = uWordRegex(
+  String.raw`(?:lägg(?:a)?(?:\s+(?:in|till|upp))?|sätt(?:a)?(?:\s+in)?|placera|(?:ha|ta)\s+med|behåll(?:a)?|använd(?:a)?|visa|(?:glöm|missa)\s+inte|bara|endast|add|put|place|keep|use|include|show|only|just)\s+(?:${REQUEST_GAP_WORD}){0,2}?(?:${LOGO_WORDS})` +
+    String.raw`|(?:${LOGO_WORDS})\s+(?:ska|skall|måste|får|bör)\s+(?:vara\s+)?(?:med|kvar)`,
+);
+// The order takes the logo back, which wins over any request:
+// - «inte», «utan», «inga», «don't» up to three words before the logo: «lägg
+//   inte in loggan», «inga foton eller loggor». The negation ends at «men»,
+//   «utom» and punctuation, «inga andra loggor» still asks for one, and «glöm
+//   inte loggan» asks for it.
+// - a removal verb up to three words before the logo: «ta bort loggan», «byt
+//   ut loggan mot text», «skippa loggan», «ta bort bara loggan».
+// - a negation up to two words after the logo: «loggan ska inte vara med»,
+//   «loggan ska bort», «keep the logo out».
+const NEGATION_GAP_WORD = String.raw`(?!(?:men|but|utom|förutom|except|bara|endast|only|just)\s)[\p{L}-]+\s+`;
+const REMOVAL_GAP_WORD = String.raw`(?!(?:men|but|och|and|utom|förutom|except)\s)[\p{L}-]+\s+`;
+const AFTER_LOGO_GAP_WORD = String.raw`(?!(?:men|but|och|and|eller|or|utom|förutom|except|bara|endast|only|just)\s)[\p{L}-]+\s+`;
+const LOGO_REFUSAL = uWordRegex(
+  [
+    String.raw`(?<!(?:glöm|missa)\s+)(?:utan|inga|ingen|inte|ej|aldrig|no|not|never|without|don['’]?t)\s+(?!(?:[\p{L}-]+\s+){0,2}(?:andra|övriga|other|additional)\s)(?:${NEGATION_GAP_WORD}){0,3}?(?:${LOGO_WORDS})`,
+    String.raw`(?:(?:ta|tar|plocka|plockar)\s+bort|(?:byt|byta|byter)(?:\s+ut)?|ersätt(?:a)?|skippa(?:r)?|stryk(?:a)?|släng|radera|dölj|göm|remove|delete|drop|skip|replace|hide|lose|ditch)\s+(?:${REMOVAL_GAP_WORD}){0,3}?(?:${LOGO_WORDS})`,
+    String.raw`(?:${LOGO_WORDS})\s+(?:${AFTER_LOGO_GAP_WORD}){0,2}?(?:inte|ej|aldrig|bort|not|never|out|off|away|removed|gone)`,
+  ].join("|"),
+);
+
+/**
+ * Whether the order lets a picture chosen for it through. Without a «no
+ * pictures» order every chosen picture goes along. «Lägg in loggan men inga
+ * foton» rules out photos and asks for the logo, so only a picture the read
+ * page marked as its logo goes along; a picture without the mark counts as a
+ * photo. «Utan bilder», «bildfritt», a logo that is only mentioned («ta bort
+ * loggan, inga foton») or taken back let no chosen picture through. When in
+ * doubt the picture stays out.
+ */
+export function orderKeepsChosenPicture(order: string, picture: { kind?: "logo" } | undefined): boolean {
+  const negations = [...order.matchAll(EVERY_NO_PICTURES)].map(([negation]) => negation);
+  if (negations.length === 0) return true;
+  if (picture?.kind !== "logo") return false;
+  // An address such as `…/logga.jpg` names a file, not the customer's wish.
+  const words = order.replace(WEB_ADDRESS_SPAN, " ");
+  return negations.every((negation) => NEGATES_PHOTOS.test(negation)) &&
+    LOGO_REQUEST.test(words) && !LOGO_REFUSAL.test(words);
+}
+
+/** Only explicit selections that still belong to this customer's queue and that the order lets through can become attachments. */
 export function carriedSourceImagesForAgentOrder(
   order: string,
   images: readonly CarriedSourceImage[],
   selectedUrls: readonly string[] | undefined,
 ): CarriedSourceImage[] {
-  if (!selectedUrls?.length || orderExcludesPictures(order)) return [];
-  return images.filter((image) => selectedUrls.includes(image.url));
+  if (!selectedUrls?.length) return [];
+  return images.filter((image) => selectedUrls.includes(image.url) && orderKeepsChosenPicture(order, image));
 }
 
 export function parseActionSourceImageUrls(value: unknown): string[] | undefined {

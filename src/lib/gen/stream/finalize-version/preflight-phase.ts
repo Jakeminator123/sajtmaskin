@@ -81,6 +81,41 @@ function buildThreeDStubIssues(
   }));
 }
 
+/**
+ * Imported-repo detection: a chat that started from a verbatim v0-template
+ * import carries edit_kind="imported_repo" on its origin version. Such a
+ * follow-up must relax the scaffold-only preflight gates (home-route min
+ * content, project-sanity) — an arbitrary v0 repo does not conform to the
+ * own-engine scaffold contract and would otherwise be false-blocked — and its
+ * manifest must stay verbatim in every autofix call of the finalize run.
+ *
+ * A boolean hint is a decision already made in this finalize run and is
+ * latched, so autofix, verifier and persistence cannot disagree.
+ */
+export async function resolveImportedRepoMode(params: {
+  chatId: string;
+  previousFiles?: ReadonlyArray<unknown> | null;
+  importedRepoModeHint?: boolean | null;
+}): Promise<boolean> {
+  const { chatId, previousFiles, importedRepoModeHint } = params;
+  if (!previousFiles || previousFiles.length === 0) return false;
+  if (typeof importedRepoModeHint === "boolean") return importedRepoModeHint;
+  try {
+    return await chatRepo.chatHasImportedRepoVersion(chatId);
+  } catch (error) {
+    // Unknown must never authorize own-engine scaffold/baseline mutation.
+    // A `null` hint marks an earlier failed lookup; this single retry fails
+    // closed the same way.
+    devLogAppend("in-progress", {
+      type: "preflight.imported-repo-lookup-failed",
+      chatId,
+      fallback: "imported-repo-mode",
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return true;
+  }
+}
+
 export interface PreflightPhaseResult {
   contentForVersion: string;
   emittedFiles: CodeFile[];
@@ -194,6 +229,9 @@ export async function runPreflightPhase(params: {
 
   const parseMergePreflightStartedAt = Date.now();
   onProgress?.("parse_merge_preflight", { phase: "start" });
+  // Before the partial-file repair: its autofix pass sees the merged project,
+  // which for an imported repo includes the repo's own package.json.
+  const importedRepoMode = await resolveImportedRepoMode({ chatId, previousFiles, importedRepoModeHint });
 
   const mergeParams = {
     chatId,
@@ -221,6 +259,7 @@ export async function runPreflightPhase(params: {
       builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),
       repairLedger,
       repairScopeId,
+      ...(importedRepoMode ? { verbatimRepo: true } : {}),
     });
     const repairedFiles = parseCodeProject(repair.repairedContent ?? "").files.filter(
       (file) => !isEnvArtifactPath(file.path),
@@ -274,34 +313,6 @@ export async function runPreflightPhase(params: {
         generatedFileCount: generatedFiles.length,
         previousFileCount: previousFiles.length,
       });
-    }
-  }
-
-  // Imported-repo detection: a chat that started from a verbatim v0-template
-  // import carries edit_kind="imported_repo" on its origin version. Such a
-  // follow-up must relax the scaffold-only preflight gates (home-route min
-  // content, project-sanity) — an arbitrary v0 repo does not conform to the
-  // own-engine scaffold contract and would otherwise be false-blocked.
-  let importedRepoMode = false;
-  if (previousFiles && previousFiles.length > 0) {
-    if (typeof importedRepoModeHint === "boolean") {
-      importedRepoMode = importedRepoModeHint;
-    } else {
-      try {
-        importedRepoMode = await chatRepo.chatHasImportedRepoVersion(chatId);
-      } catch (error) {
-        // Unknown must never authorize own-engine scaffold/baseline mutation.
-        // The verifier already kept the candidate manifest unchanged on the
-        // first lookup failure; preserve that same fail-closed contract when
-        // this single preflight retry also fails.
-        importedRepoMode = true;
-        devLogAppend("in-progress", {
-          type: "preflight.imported-repo-lookup-failed",
-          chatId,
-          fallback: "imported-repo-mode",
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
     }
   }
 
@@ -452,6 +463,7 @@ export async function runPreflightPhase(params: {
       builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),
       repairLedger,
       repairScopeId,
+      ...(importedRepoMode ? { verbatimRepo: true } : {}),
     });
     const repairedContent = partialRepair.repairedContent;
 

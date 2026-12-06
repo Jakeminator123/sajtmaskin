@@ -138,6 +138,21 @@ describe("mergePackageJsonWithBaseline", () => {
     expect(merged.dependencies.next).toBe(baseline.dependencies.next);
   });
 
+  it("H12: keeps the baseline build tooling when the model re-lists tailwind v3 or an older TypeScript", () => {
+    const merged = mergePackageJsonWithBaseline(
+      {
+        dependencies: { tailwindcss: "^3.4.1" },
+        devDependencies: { "@tailwindcss/postcss": "^4", typescript: "^5.0.0" },
+      } as Record<string, unknown>,
+      { dependencies: {} },
+    ) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
+    expect(baseline.devDependencies.tailwindcss).toBe("4.1.18");
+    for (const name of ["tailwindcss", "@tailwindcss/postcss", "typescript"]) {
+      expect(merged.devDependencies[name]).toBe(baseline.devDependencies[name]);
+      expect(merged.dependencies[name]).toBeUndefined();
+    }
+  });
+
   it("moves a misplaced next out of devDependencies", () => {
     const merged = mergePackageJsonWithBaseline(
       { devDependencies: { next: "16.2.9" } } as Record<string, unknown>,

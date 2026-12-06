@@ -35,16 +35,84 @@ export type DomainProfile = (typeof DOMAIN_PROFILES)[number];
 interface DomainRule {
   domain: DomainProfile;
   pattern: RegExp;
+  /** Only the specific terms: phrases and words that name the business itself. */
+  specificPattern: RegExp;
+  /** Every term except the generic feature words: what can open the order as the business. */
+  openingPattern: RegExp;
 }
 
-const DOMAIN_RULES: DomainRule[] = domainRules.map((entry) => ({
-  domain: entry.domain as DomainProfile,
-  pattern: buildDomainKeywordPattern([
+/**
+ * Generic words occur in many kinds of orders ("a plumber with a clear menu",
+ * "car repair workshop"). They still classify a prompt on their own, but a
+ * specific term or phrase from another domain outranks them (H08).
+ *
+ * Feature words name what the page should contain: a menu, pricing, a
+ * schedule, services. A feature word never outranks a specific term, even
+ * first in the order ("Hemsida med tydlig meny för en rörmokare", "Pricing
+ * page for a plumber", "Workshop-sida för bilverkstad"). With no specific term
+ * in the order the list order decides, so "Hemsida med tydlig meny för vårt
+ * företag" gives restaurant.
+ */
+const GENERIC_FEATURE_TERMS = new Set([
+  "meny",
+  "menu",
+  "pricing",
+  "workshop",
+  "schedule",
+  "subscription",
+  "tjänst",
+  "services",
+  "product",
+]);
+
+/**
+ * Business nouns say what the company is. As the order's first business word
+ * they keep their strength ("Bar och nattklubb … med kurs", "CRM platform for
+ * real estate agents", "Online shop selling plumbing parts").
+ */
+const GENERIC_BUSINESS_TERMS = new Set([
+  "bar",
+  "platform",
+  "företag",
+  "company",
+  // The scaffold-only ecommerce group; ecommerceIntent terms stay specific.
+  "shop",
+  "store",
+]);
+
+/**
+ * A Swedish compound ends in the business it names: "Thairestaurang",
+ * "Lunchrestaurang". Only the endings listed here match inside a longer word,
+ * and they count as specific terms. A compound that starts with one
+ * ("Restaurangbar", "restaurangutrustning") is not matched, and "bar" never
+ * matches inside a word ("hållbar", "barnkläder", "barber").
+ */
+const COMPOUND_ENDINGS: Partial<Record<DomainProfile, RegExp>> = {
+  restaurant: uWordRegex(String.raw`\p{L}+restaurang`),
+};
+
+function withCompounds(pattern: RegExp, compounds: RegExp | undefined): RegExp {
+  return compounds ? new RegExp(`${pattern.source}|${compounds.source}`, "iu") : pattern;
+}
+
+const DOMAIN_RULES: DomainRule[] = domainRules.map((entry) => {
+  const domain = entry.domain as DomainProfile;
+  const terms = [
     ...entry.keywords_sv,
     ...entry.keywords_en,
     ...Object.values(entry.keywords_shared ?? {}).flat(),
-  ]),
-}));
+  ];
+  const isFeature = (term: string) => GENERIC_FEATURE_TERMS.has(term.toLowerCase());
+  const build = (list: string[]) => withCompounds(buildDomainKeywordPattern(list), COMPOUND_ENDINGS[domain]);
+  return {
+    domain,
+    pattern: build(terms),
+    specificPattern: build(
+      terms.filter((term) => !isFeature(term) && !GENERIC_BUSINESS_TERMS.has(term.toLowerCase())),
+    ),
+    openingPattern: build(terms.filter((term) => !isFeature(term))),
+  };
+});
 
 export function isDomainProfile(value: string): value is DomainProfile {
   return (DOMAIN_PROFILES as readonly string[]).includes(value);
@@ -60,10 +128,27 @@ function findDomainRule(prompt: string, accepts?: (domain: DomainProfile) => boo
   const commerceText = withoutStorefrontDepictions(positive);
   const publicationText = withoutPressMentions(positive);
   const allowed = DOMAIN_RULES.filter(({ domain }) => !accepts || accepts(domain));
-  const matching = allowed.filter(({ domain, pattern }) =>
-    pattern.test(domain === "ecommerce" ? commerceText : domain === "publishing" ? publicationText : positive));
+  const textFor = (domain: DomainProfile) =>
+    domain === "ecommerce" ? commerceText : domain === "publishing" ? publicationText : positive;
+  const matching = allowed.filter(({ domain, pattern }) => pattern.test(textFor(domain)));
   const first = matching[0];
-  if (first?.domain !== "publishing" || matching.length < 2) return first;
+  if (first?.domain !== "publishing" || matching.length < 2) {
+    // Strength decides, not list position: a specific term or phrase outranks
+    // a generic word ("rörmokare … med tydlig meny" is a trade, not a
+    // restaurant). The order's first business word names the business even
+    // when it is generic ("Bar och nattklubb … med kurs", "CRM platform for
+    // real estate agents"), so it keeps its strength. A feature word gets no
+    // such strength and never outranks a specific term: "Hemsida med tydlig
+    // meny för en rörmokare" is still a trade. Equal strength keeps the list
+    // order, and with no specific term at all the list order decides as
+    // before, even for a feature word ("… meny för vårt företag" gives
+    // restaurant).
+    const specific = matching.filter(({ domain, specificPattern }) => specificPattern.test(textFor(domain)));
+    if (!specific.length) return first;
+    const openingAt = ({ domain, openingPattern }: DomainRule) => textFor(domain).search(openingPattern);
+    const opening = Math.min(...matching.map(openingAt).filter((index) => index >= 0));
+    return matching.find((rule) => specific.includes(rule) || openingAt(rule) === opening);
+  }
   // When the opening sentence establishes a business, a later publication can be a reference.
   // Two competing subjects in the same sentence need the model's decision.
   const publicationStart = publicationText.search(first.pattern);

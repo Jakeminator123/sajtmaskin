@@ -435,6 +435,7 @@ describe("resolveDeepBriefVisibilityFields", () => {
     ).toEqual({
       deepBriefReasoning: "Tänker igenom sidorna.",
       deepBriefBlueprint: null,
+      deepBriefAssumptions: null,
     });
 
     expect(
@@ -446,6 +447,7 @@ describe("resolveDeepBriefVisibilityFields", () => {
     ).toEqual({
       deepBriefReasoning: null,
       deepBriefBlueprint: "Pitch: Ett kafé.",
+      deepBriefAssumptions: null,
     });
 
     expect(
@@ -457,6 +459,7 @@ describe("resolveDeepBriefVisibilityFields", () => {
     ).toEqual({
       deepBriefReasoning: null,
       deepBriefBlueprint: "Pitch: Ett kafé.",
+      deepBriefAssumptions: null,
     });
   });
 
@@ -467,7 +470,47 @@ describe("resolveDeepBriefVisibilityFields", () => {
         meta: { deepBriefReasoning: "Ska inte synas." },
         initBrief: { oneSentencePitch: "Ett kafé." },
       }),
-    ).toEqual({ deepBriefReasoning: null, deepBriefBlueprint: null });
+    ).toEqual({ deepBriefReasoning: null, deepBriefBlueprint: null, deepBriefAssumptions: null });
+  });
+
+  it("H09: carries the brief's assumptions for the customer card only on a brief turn", () => {
+    const initBrief = {
+      oneSentencePitch: "Eriks Bygg, snickare i Uppsala.",
+      expansion: {
+        applied: true,
+        assumptions: [
+          { area: "sections", text: "Vi lade till en del om vanliga snickarjobb." },
+          { area: "copy", text: "Vi skrev en kort text om hur ett jobb går till." },
+        ],
+      },
+    };
+    const lines = ["Vi lade till en del om vanliga snickarjobb.", "Vi skrev en kort text om hur ett jobb går till."];
+
+    expect(
+      resolveDeepBriefVisibilityFields({
+        briefUsedThisTurn: true,
+        meta: { deepBriefReasoning: "Tänker.", deepBriefAssumptions: [" Från servern. ", 3, ""] },
+        initBrief,
+      }).deepBriefAssumptions,
+    ).toEqual(["Från servern."]);
+    expect(
+      resolveDeepBriefVisibilityFields({ briefUsedThisTurn: true, meta: {}, initBrief }).deepBriefAssumptions,
+    ).toEqual(lines);
+    expect(
+      resolveDeepBriefVisibilityFields({
+        briefUsedThisTurn: true,
+        meta: {},
+        initBrief: { ...initBrief, expansion: { applied: false, assumptions: [] } },
+      }).deepBriefAssumptions,
+    ).toBeNull();
+    // En uppföljning eller en tur utan brief visar aldrig kortet.
+    expect(
+      resolveDeepBriefVisibilityFields({
+        briefUsedThisTurn: false,
+        meta: { deepBriefAssumptions: ["Ska inte synas."] },
+        initBrief,
+      }).deepBriefAssumptions,
+    ).toBeNull();
   });
 });
 

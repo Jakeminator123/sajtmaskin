@@ -96,6 +96,19 @@ describe("ComponentProposalSurface: sida och plats", () => {
     expect(dialog.textContent).toContain("En exakt installation finns bara för platsen ”I stället för den befintliga sektionen”.");
   });
 
+  it("H07: säger att exakt installation använder sajtens innehåll tills kunden skriver om texten", () => {
+    render(<Harness onAccept={vi.fn<Accepted>()} />);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("Det följer med blocket du väljer.");
+    fireEvent.change(placementSelect(), { target: { value: "replace" } });
+    expect(dialog.textContent).toContain(
+      "Exakt installation använder sajtens befintliga innehåll; skriv om texten för att få blocket ombyggt efter dina ord.");
+    expect(dialog.textContent).not.toContain("Det följer med blocket du väljer.");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Anpassa blocket" }), { target: { value: "Tre nivåer" } });
+    expect(dialog.textContent).toContain("Det följer med blocket du väljer.");
+    expect(dialog.textContent).not.toContain("Exakt installation använder");
+  });
+
   it("visar exakt installation först när platsen är en ersättning utan sektionsnamn", () => {
     const onAccept = vi.fn<Accepted>();
     render(<Harness onAccept={onAccept} />);

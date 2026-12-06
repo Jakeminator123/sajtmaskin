@@ -264,7 +264,8 @@ export function buildDossierTruth(
         ),
         dependencies: [...(dossier.dependencies ?? [])].sort(),
         summarySv: dossier.summarySv ?? dossier.summary,
-        verificationStatus: dossier.verificationStatus ?? "accepted",
+        // validate-all requires the field (H14); omission is never acceptance.
+        verificationStatus: dossier.verificationStatus ?? "unverified",
         lastVerified: dossier.lastVerified,
         f2Disposition: f2Deferred ? "deferred" : "available",
         f2Reason: f2Deferred

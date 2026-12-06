@@ -1,3 +1,4 @@
+import type { DomainProfile } from "@/lib/builder/domain-inference";
 import type { ScaffoldId } from "../scaffolds/types";
 
 export type ScaffoldVariantId = string;
@@ -99,6 +100,13 @@ export interface ScaffoldVariant {
   sourceTemplateIds?: string[];
   /** Variant choices added to the parent scaffold's optional dossiers. */
   optionalDossierIds?: string[];
+  /**
+   * Business profiles this variant is built for (H08). When
+   * `inferDomain(prompt)` returns one of them, the keyword matcher counts that
+   * as one keyword hit. The domain vocabulary in `config/domain-rules.json`
+   * thereby reaches the variant choice without being copied into `keywords`.
+   */
+  domainProfiles?: DomainProfile[];
   default?: boolean;
 }
 

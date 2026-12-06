@@ -48,7 +48,7 @@ function dispatchInitBriefStatus(status: string | null): void {
 }
 
 export function useInitBrief(params: PromptAssistConfig) {
-  const { model, deep, imageGenerations, themeColors, designThemePreset } = params;
+  const { model, deep, imageGenerations, themeColors, designThemePreset, appProjectId } = params;
 
   const generateDynamicInstructions = useCallback(
     async (
@@ -123,10 +123,12 @@ export function useInitBrief(params: PromptAssistConfig) {
             temperature: 0.2,
             prompt: originalPrompt,
             imageGenerations,
+            ...(appProjectId ? { projectId: appProjectId } : {}),
             source: BRIEF_SOURCE_DYNAMIC_INSTRUCTIONS,
             ...buildChoices,
             designThemePreset,
             themeColors,
+            ...(options.attachedDocument ? { attachedDocument: true } : {}),
           }),
         });
 
@@ -195,7 +197,7 @@ export function useInitBrief(params: PromptAssistConfig) {
         dispatchInitBriefStatus(null);
       }
     },
-    [model, deep, imageGenerations, themeColors, designThemePreset],
+    [model, deep, imageGenerations, themeColors, designThemePreset, appProjectId],
   );
 
   return { generateDynamicInstructions };

@@ -48,10 +48,14 @@ export function tldOf(domain: string): string {
   return domain.split(".").pop()?.toLowerCase() ?? "";
 }
 
-/** Providers relevant for a TLD: specialists first, generalist last. */
+/**
+ * Providers relevant for a TLD: specialists first, generalist last. A TLD the
+ * generalist does not sell (`.se`, `.nu`) never reaches it: the specialist
+ * answers alone, or the offer falls back to DNS and a reference price.
+ */
 export function providersForTld(tld: string): RegistrarProvider[] {
   const specialists = SPECIALISTS.filter((p) => p.supportsTld(tld));
-  return [...specialists, GENERALIST];
+  return GENERALIST.supportsTld(tld) ? [...specialists, GENERALIST] : specialists;
 }
 
 /**

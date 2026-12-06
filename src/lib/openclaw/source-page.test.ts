@@ -5,12 +5,14 @@ import {
   carriedSourceImageOf,
   carriedSourceImageRefs,
   carriedSourceImagesForAgentOrder,
+  chosenCarriedSourceImageUrls,
   formatCarriedSourceImages,
   hostedMediaUrl,
   parseCarriedSourceImageRefs,
   formatSelectedSourcePage,
   isExplicitOpenClawWebSearch,
   orderExcludesPictures,
+  orderKeepsChosenPicture,
   requestedSourcePageUrl,
   sourcePageHost,
   unselectedSourcePageUrl,
@@ -196,6 +198,82 @@ describe("a picture saved from a read page", () => {
     expect(carriedSourceImagesForAgentOrder("Nämn logotypen.", waiting, undefined)).toEqual([]);
     expect(carriedSourceImagesForAgentOrder(`Gör om ${other.url}, nu utan bilder.`, waiting, [other.url])).toEqual([]);
     expect(carriedSourceImagesForAgentOrder("Visa den här.", [carried], [other.url])).toEqual([]);
+  });
+
+  const logo: CarriedSourceImage = { ...carried, kind: "logo" };
+  const photo: CarriedSourceImage = {
+    ...carried, url: "https://store.public.blob.vercel-storage.com/hero.jpg", originalUrl: "https://www.dg97.se/hero.jpg", alt: "Receptionen",
+  };
+
+  it("carries the read page's logo mark with the saved copy (H10)", () => {
+    expect(carriedSourceImageOf({ ...source, image: { ...source.image, kind: "logo" } })).toEqual(logo);
+  });
+
+  it.each([
+    "Lägg in loggan i sidhuvudet men inga foton.",
+    "Inga foton, bara loggan i sidhuvudet.",
+    "Inga foton men loggan ska med.",
+    "Glöm inte loggan, inga fotografier.",
+    "Behåll vår logga, inga foton.",
+    "Ha med loggan men inga foton.",
+    "Använd loggan i sidhuvudet, inga foton.",
+    "Add the logo to the header, no photos.",
+    "Keep the logo but no photos.",
+    "Use our logo in the header, no photos.",
+  ])("keeps the chosen logo for «%s» (H10)", (order) => {
+    expect(orderKeepsChosenPicture(order, logo)).toBe(true);
+    expect(carriedSourceImagesForAgentOrder(order, [logo], [logo.url])).toEqual([logo]);
+  });
+
+  it.each([
+    "Lägg in loggan i sidhuvudet men inga foton.",
+    "Add the logo to the header, no photos.",
+  ])("lets only the logo through when «%s» bans photos (H10)", (order) => {
+    // The ban on photos holds for each picture, also a ticked photo next to the logo.
+    expect(carriedSourceImagesForAgentOrder(order, [logo, photo], [logo.url, photo.url])).toEqual([logo]);
+    expect(carriedSourceImagesForAgentOrder(order, [photo], [photo.url])).toEqual([]);
+    expect(orderKeepsChosenPicture(order, photo)).toBe(false);
+    // A picture without the page's logo mark counts as a photo.
+    expect(carriedSourceImagesForAgentOrder(order, [carried], [carried.url])).toEqual([]);
+    expect(orderKeepsChosenPicture(order, undefined)).toBe(false);
+  });
+
+  it("lets every chosen picture through an order without a picture ban (H10)", () => {
+    expect(orderKeepsChosenPicture("Lägg in bilderna på startsidan.", photo)).toBe(true);
+    expect(carriedSourceImagesForAgentOrder("Lägg in bilderna på startsidan.", [logo, photo], [logo.url, photo.url]))
+      .toEqual([logo, photo]);
+  });
+
+  it.each([
+    "Lägg in loggan men inga bilder.",
+    "Gör sidan bildfri, loggan också.",
+    "Lägg inte in loggan, inga foton.",
+    "Inga foton eller loggor.",
+    "Inga foton på startsidan.",
+    `Gör om sidan utan foton. Den gamla filen var https://www.dg97.se/logga.jpg.`,
+    // A mention is not a wish (H10 review).
+    "Ta bort loggan, inga foton.",
+    "Byt ut loggan mot text, inga foton.",
+    "Skippa loggan och inga foton.",
+    "Loggan ska inte vara med, inga foton.",
+    "Använd inte loggan, inga foton.",
+    "Ta bort bara loggan, inga foton.",
+    "Inga foton, loggan ska bort.",
+    "Inga foton och loggan räcker inte.",
+    "Remove the logo, no photos.",
+    "Replace the logo with text, no photos.",
+    "Skip the logo and no photos.",
+    "The logo should not be included, no photos.",
+    "Don't use the logo, no photos.",
+    "Keep the logo out, no photos.",
+  ])("drops the chosen logo for «%s» (H10)", (order) => {
+    expect(orderKeepsChosenPicture(order, logo)).toBe(false);
+    expect(carriedSourceImagesForAgentOrder(order, [logo, photo], [logo.url, photo.url])).toEqual([]);
+  });
+
+  it("lists only the waiting pictures the customer ticked (H10)", () => {
+    const ticked = { ...carried, url: "https://store.public.blob.vercel-storage.com/ticked.jpg", chosenForBuild: true };
+    expect(chosenCarriedSourceImageUrls([carried, ticked])).toEqual([ticked.url]);
   });
 
   it("shows the short host name of the page", () => {

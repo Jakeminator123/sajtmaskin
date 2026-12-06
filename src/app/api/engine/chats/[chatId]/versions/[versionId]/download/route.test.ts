@@ -4,6 +4,9 @@ import JSZip from "jszip";
 const getEngineVersionForChatByIdForRequest = vi.hoisted(() => vi.fn());
 const getVersionFiles = vi.hoisted(() => vi.fn());
 const buildExportableProject = vi.hoisted(() => vi.fn());
+const trackSiteDownload = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/analytics/track-site-download", () => ({ trackSiteDownload }));
 
 vi.mock("@/lib/tenant", () => ({
   getEngineVersionForChatByIdForRequest,
@@ -74,6 +77,30 @@ describe("GET owner version download zip", () => {
 
     expect(res.status).toBe(404);
     expect(buildExportableProject).not.toHaveBeenCalled();
+    expect(trackSiteDownload).not.toHaveBeenCalled();
+  });
+
+  it("H17: counts a delivered ZIP as a download for /admin, and only then", async () => {
+    getEngineVersionForChatByIdForRequest.mockResolvedValue({ version: { id: "ver-abcdef123456" } });
+    getVersionFiles.mockResolvedValue([{ path: "app/page.tsx", content: "page" }]);
+    buildExportableProject.mockResolvedValue([
+      { path: "app/page.tsx", content: "page", language: "tsx" },
+    ]);
+    const req = new Request("http://localhost/api/engine/chats/chat-1/versions/ver-1/download");
+
+    const res = await GET(req, { params: Promise.resolve({ chatId: "chat-1", versionId: "ver-1" }) });
+
+    expect(res.status).toBe(200);
+    expect(trackSiteDownload).toHaveBeenCalledTimes(1);
+    expect(trackSiteDownload).toHaveBeenCalledWith(req, "zip");
+
+    trackSiteDownload.mockClear();
+    getVersionFiles.mockResolvedValue([]);
+    const empty = await GET(req, {
+      params: Promise.resolve({ chatId: "chat-1", versionId: "ver-1" }),
+    });
+    expect(empty.status).toBe(404);
+    expect(trackSiteDownload).not.toHaveBeenCalled();
   });
 
   it("does not expose unexpected internal errors", async () => {
