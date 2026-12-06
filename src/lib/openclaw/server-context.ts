@@ -49,6 +49,12 @@ type BuildOpenClawContextSystemMessageParams = {
   /** Kodnavigering: ägarverifierad chatt → minst manifestet (`read_files`). */
   navigate?: boolean;
   /**
+   * H11: lista övriga sökvägar utan storlek efter `manifestFileLimit`, så
+   * agenten som kan läsa filer ser alla. Standard = `navigate`; en tur som
+   * inte kan läsa filer (lästuren) behåller sin hårda manifestbudget.
+   */
+  manifestOtherPaths?: boolean;
+  /**
    * Ownership gate for generated file/code context. Generated files are fetched
    * ONLY for ids this verifier confirms the caller owns. Fail-closed: when it is
    * omitted (or returns `null`), no file/manifest context is injected, so a
@@ -184,6 +190,7 @@ export async function buildOpenClawContextSystemMessage(
     debug = false,
     edit = false,
     navigate = false,
+    manifestOtherPaths = navigate,
     verifyOwnership,
   } = params;
 
@@ -213,13 +220,14 @@ export async function buildOpenClawContextSystemMessage(
           includeFullText: codeContextMode === "full",
           maxFullTextChars: fullCodeContextMaxChars,
           maxManifestFiles: codeContextMode === "full" ? fullFileLimit : manifestFileLimit,
+          includeOtherPaths: manifestOtherPaths,
         })
       : null;
     if (fileContext) {
       fileBlock =
         codeContextMode === "full" && fileContext.fullText
           ? `[GENERERADE FILER — ${fileContext.files.length} filer]\n${fileContext.fullText}\n[/GENERERADE FILER]`
-          : `[FILMANIFEST — ${fileContext.files.length} filer, kompakt för tokenbudget]\n${fileContext.manifest}\n[/FILMANIFEST]`;
+          : `[FILMANIFEST — visar ${fileContext.manifestListed ?? fileContext.files.length} av ${fileContext.files.length} filer, viktigast först]\n${fileContext.manifest}\n[/FILMANIFEST]`;
     }
   }
 
