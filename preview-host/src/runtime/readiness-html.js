@@ -48,10 +48,11 @@ function htmlBodyHasMeaningfulVisibleText(html) {
     const classes = (attrs.class || "").split(/\s+/);
     const screenUtilities = classes.filter(c => /^(?:sm|md|lg|xl|2xl):/.test(c)).map(c => c.slice(c.indexOf(":") + 1));
     if (
-      Object.hasOwn(attrs, "hidden") || attrs["aria-hidden"]?.toLowerCase() === "true" ||
+      Object.hasOwn(attrs, "hidden") || Object.hasOwn(attrs, "inert") || attrs["aria-hidden"]?.toLowerCase() === "true" ||
       attrs["aria-busy"]?.toLowerCase() === "true" || attrs.role === "status" || attrs.role === "progressbar" ||
       (node.tagName === "dialog" && !Object.hasOwn(attrs, "open")) ||
       (classes.includes("hidden") && !screenUtilities.some(c => DISPLAY_UTILITIES.has(c))) ||
+      (classes.includes("invisible") && !screenUtilities.includes("visible")) ||
       (classes.includes("sr-only") && !screenUtilities.includes("not-sr-only")) ||
       /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attrs.style || "")
     ) continue;

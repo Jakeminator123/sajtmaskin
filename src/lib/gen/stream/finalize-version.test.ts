@@ -671,6 +671,28 @@ describe("finalizeAndSaveVersion", () => {
       );
     });
 
+    it.each([true, false])("passes imported=%s to the autofix calls before preflight", async (imported) => {
+      mockImportedContentThroughFinalize();
+      chatHasImportedRepoVersion.mockResolvedValue(imported);
+
+      await finalizeAndSaveVersion({
+        accumulatedContent: importedContent,
+        chatId: "chat_autofix_lane",
+        model: "gpt-5.4",
+        buildSpec: baseBuildSpec(),
+        previousFiles: importedFiles,
+        resolvedScaffold: null,
+        urlMap: {},
+        startedAt: Date.now() - 500,
+      });
+
+      // The pre-phase autofix and validateAndFix see the model's re-emitted
+      // repo manifest before preflight; the dependency validator needs the flag.
+      expect(chatHasImportedRepoVersion).toHaveBeenCalledTimes(1);
+      expect(runAutoFix.mock.calls[0]?.[1]?.verbatimRepo).toBe(imported ? true : undefined);
+      expect(validateAndFix.mock.calls[0]?.[1]?.verbatimRepo).toBe(imported ? true : undefined);
+    });
+
     it("keeps the baseline verifier merge when the lookup confirms an own-engine project", async () => {
       mockImportedContentThroughFinalize();
       chatHasImportedRepoVersion.mockResolvedValue(false);

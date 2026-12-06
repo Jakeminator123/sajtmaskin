@@ -9,6 +9,7 @@ import { sanitizeProjectPath } from "@/lib/utils/path-utils";
 import { getEngineVersionForChatByIdForRequest } from "@/lib/tenant";
 import { parseCodeFilesFromFilesJson } from "@/lib/gen/version-manager";
 import { buildPortableExportProject } from "@/lib/gen/export/build-portable-export-project";
+import { trackSiteDownload } from "@/lib/analytics/track-site-download";
 
 const MAX_DOWNLOAD_ID_CHARS = 128;
 const MAX_BACKOFFICE_PASSWORD_CHARS = 256;
@@ -218,13 +219,15 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      return processDownload(
+      const response = await processDownload(
         request,
         chatId.trim(),
         versionId.trim(),
         includeBackoffice === true,
         typeof password === "string" ? password : undefined,
       );
+      if (response.ok) trackSiteDownload(request, "zip", user.id);
+      return response;
     } catch (error) {
       console.error("[API/download] POST error:", error);
       return NextResponse.json({ success: false, error: "Invalid request body" }, { status: 400 });
@@ -258,6 +261,14 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    return processDownload(request, chatId, versionId, includeBackoffice, password || undefined);
+    const response = await processDownload(
+      request,
+      chatId,
+      versionId,
+      includeBackoffice,
+      password || undefined,
+    );
+    if (response.ok) trackSiteDownload(request, "zip", user.id);
+    return response;
   });
 }

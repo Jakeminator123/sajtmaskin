@@ -117,6 +117,21 @@ describe("POST /api/analytics", () => {
     expect(recordPageView).not.toHaveBeenCalled();
   });
 
+  it("H17: refuses the server-authored download events from the browser", async () => {
+    const { recordPageView } = await import("@/lib/db/services/analytics");
+    for (const path of ["/nedladdning/zip", "/nedladdning/github", "/nedladdning", "/nedladdning/zip   "]) {
+      const res = await POST(
+        new NextRequest("http://localhost/api/analytics", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path }),
+        }),
+      );
+      expect(res.status).toBe(400);
+    }
+    expect(recordPageView).not.toHaveBeenCalled();
+  });
+
   it("accepts the client-reported kostnadsfri wizard diagnostic", async () => {
     const { recordPageView } = await import("@/lib/db/services/analytics");
     const res = await POST(
