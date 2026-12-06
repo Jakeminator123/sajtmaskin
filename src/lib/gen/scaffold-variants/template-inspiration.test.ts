@@ -4,6 +4,9 @@ import type { CodeFile } from "../parser";
 import blobManifest from "../../templates/template-blob-manifest.json";
 import boldStartup from "../../../../config/scaffold-variants/landing-page/bold-startup.json";
 import warmLocal from "../../../../config/scaffold-variants/landing-page/warm-local.json";
+import eveningVenue from "../../../../config/scaffold-variants/landing-page/evening-venue.json";
+import heroFullbleedBg from "../../../../config/scaffold-variants/landing-page/hero-fullbleed-bg.json";
+import futuristicInvestment from "../../../../config/scaffold-variants/landing-page/futuristic-investment-landing.json";
 import cleanUtility from "../../../../config/scaffold-variants/app-shell/clean-utility.json";
 import {
   classifyVariantTemplateCandidate,
@@ -53,6 +56,75 @@ describe("selectVariantTemplateReference", () => {
     expect(choose(`Använd Interior Design Landing. ${restaurantOrder}`).reference?.templateId).toBe("iBPsMqPGRTZ");
     expect(choose(`Använd inga mallar. ${restaurantOrder}`).status).toBe("abstained");
     expect(choose(`Undvik Foodie wagon. ${restaurantOrder}`).reference?.templateId).not.toBe("GN3Z2rw5BZz");
+  });
+
+  // H08: excerpts are code. Tailwind's `focus-visible:ring` sits in almost
+  // every excerpt and section names ("hero", "contact") in every brief, so
+  // "Ring oss" chose Interior Design Landing and a plumber's brief chose a
+  // food-truck template.
+  const plumber = "Hemsida för rörmokare i Göteborg med jour.";
+  const plumberBrief = {
+    projectTitle: "Västkustens Rör",
+    primaryCallToAction: "Ring oss",
+    toneAndVoice: ["trygg", "warm"],
+    pages: [{
+      name: "Hem",
+      path: "/",
+      sections: [
+        { type: "hero", heading: "Rörmokare i Göteborg", bullets: ["Jour dygnet runt"] },
+        { type: "services", heading: "Tjänster", bullets: ["Akuta läckor"] },
+        { type: "testimonials", heading: "Omdömen", bullets: ["Snabb hjälp"] },
+        { type: "contact", heading: "Kontakt", bullets: ["Offertformulär"] },
+      ],
+    }],
+    visualDirection: { styleKeywords: ["warm", "trustworthy"], typography: { headings: "DM Serif Display", body: "DM Sans" } },
+    uiNotes: { components: ["hero", "contact form", "sticky header", "footer"], accessibility: ["visible focus ring"] },
+  };
+
+  it.each([false, true])("does not match code tokens or section names in excerpts (catalog=%s)", (searchCatalog) => {
+    const choose = (prompt: string, brief?: unknown) =>
+      decideVariantTemplateReference(warmLocal, { searchCatalog, selectionContext: { prompt, brief } });
+
+    expect(choose(plumber).status).toBe("abstained");
+    expect(choose(`${plumber} Ring oss dygnet runt.`).status).toBe("abstained");
+
+    const withBrief = choose(plumber, plumberBrief);
+    expect(withBrief.reference?.templateId).not.toBe("GN3Z2rw5BZz");
+    expect(withBrief.status).toBe("abstained");
+  });
+
+  // H08 review: a section name in the brief matched a title, so evening-venue
+  // and hero-fullbleed-bg chose "Shaders Hero Section" for a plumber on "hero"
+  // alone; without it they fell to `font-display` and the contact form. A
+  // single-source variant took its template on "display" alone.
+  it.each([false, true])("does not match a brief's section or component names in titles (catalog=%s)", (searchCatalog) => {
+    for (const variant of [eveningVenue, heroFullbleedBg, futuristicInvestment]) {
+      const decision = decideVariantTemplateReference(variant, {
+        searchCatalog,
+        selectionContext: { prompt: plumber, brief: plumberBrief },
+      });
+      expect(decision.reference?.templateId, variant.id).not.toBe("lJXGkoM1koN");
+      expect(decision.status, variant.id).toBe("abstained");
+    }
+    // The title still counts for a word that names the look.
+    expect(
+      decideVariantTemplateReference(eveningVenue, {
+        searchCatalog,
+        selectionContext: { prompt: "Kvällsklubb med en hero med shaders" },
+      }).reference?.templateId,
+    ).toMatch(/^(?:lJXGkoM1koN|R3n0gnvYFbO)$/);
+  });
+
+  // H08 review: the two-word rule guards against a chance word picking the
+  // wrong sibling. Skal Ventures is futuristic-investment-landing's only
+  // source, so one shared content word is enough.
+  it.each([false, true])("lets one excerpt word choose a single-source variant's template (catalog=%s)", (searchCatalog) => {
+    const choose = (prompt: string) =>
+      decideVariantTemplateReference(futuristicInvestment, { searchCatalog, selectionContext: { prompt } });
+
+    expect(choose("Dark futuristic landing page for a crypto investment fund").reference?.templateId)
+      .toBe("tnZGzubtsTc");
+    expect(choose(`${plumber} Ring oss dygnet runt.`).status).toBe("abstained");
   });
 
   // Fixtures: `Vt3PtqfiHkh`, `XOMN4texeRO`, `iBPsMqPGRTZ`, `ALfQrxyrJ8b`,

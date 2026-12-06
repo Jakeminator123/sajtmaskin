@@ -292,6 +292,34 @@ describe("buildOwnEngineGenerationStreamMeta", () => {
     expect(followUp.deepBriefBlueprint).toBeUndefined();
   });
 
+  it("H09: puts the brief's assumption lines on new-chat meta for the customer card", () => {
+    const metaBrief = {
+      oneSentencePitch: "Eriks Bygg, snickare i Uppsala.",
+      reasoningSummary: "Jag planerar en sida.",
+      expansion: {
+        applied: true,
+        assumptions: [{ area: "sections", text: "Vi lade till en del om vanliga snickarjobb." }],
+      },
+    };
+    const init = buildOwnEngineGenerationStreamMeta({
+      ...common,
+      routeVariant: "new-chat",
+      chatPrivacy: "private",
+      scaffoldLabel: null,
+      metaBriefApplied: true,
+      metaBrief,
+    });
+    expect(init.deepBriefAssumptions).toEqual(["Vi lade till en del om vanliga snickarjobb."]);
+
+    const followUp = buildOwnEngineGenerationStreamMeta({
+      ...common,
+      routeVariant: "follow-up",
+      metaBriefApplied: true,
+      metaBrief,
+    });
+    expect(followUp.deepBriefAssumptions).toBeUndefined();
+  });
+
   it("carries a non-empty source receipt and omits an empty one", () => {
     const dynamicContextPruning = {
       budgetTokens: 900, usedTokens: 912, keptBlockKeys: ["must_have"],

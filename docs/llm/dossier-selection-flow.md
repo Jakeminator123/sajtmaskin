@@ -108,7 +108,7 @@ hitta på en egen attrapp.
 
 | Fidelity | När | Effekt på prompt |
 |----------|-----|------------------|
-| `verbatim` | Integration-glue där paraphrasering bryter integrationen: webhook-signing, OAuth-callbacks, SDK-init, middleware. | Filen renderas i system-prompten under `## Dossier Files To Emit Verbatim`. Codegen-LLM:n **måste** emit:a den byte-exakt i sin CodeProject-output. |
+| `verbatim` | Integration-glue där paraphrasering bryter integrationen: webhook-signing, OAuth-callbacks, SDK-init, middleware. | Filen renderas i system-prompten under `## Dossier Files To Emit Verbatim`. Codegen-LLM:n **måste** emit:a den byte-exakt i sin CodeProject-output. Undantag på follow-up: en server/shared-fil med kontraktsrad renderas som den raden under `## Dossier Files Installed Automatically`, och LLM:n ska inte emit:a den (se block 3 nedan). |
 | `rewritable` | UI-komponenter, layout-mönster, render-glue som LLM:n ska adaptera. | Filen beskrivs i `instructions.md` och codegen-LLM:n får paraphrasera fritt. |
 
 Per-fil `injectionMode` overrider dossier-nivåns `codeFidelity`. Så en `rewritable`-dossier kan ha en (1) fil markerad `verbatim` (eller vice versa).
@@ -148,6 +148,12 @@ varningar om de saknas, men blockerar inte pool-laddningen.
 ### 3. `## Dossier Files To Emit Verbatim`
 
 Alla filer vars effektiva `injectionMode === "verbatim"`. Renderas som fenced code-blocks med fil-path som rubrik. Codegen-LLM:n måste emit:a oförändrade.
+
+Undantag på follow-up (H13): server/shared-filer med en rad i
+`src/lib/gen/dossiers/installed-file-contracts.ts` får en kontraktsrad under
+`## Dossier Files Installed Automatically` i stället för brödtexten.
+`applyDossierVerbatimPolicy` installerar dem byte för byte före importkontrollen.
+Förstabygget behåller alla brödtexter.
 
 ## När gäller vilken dossier-yta?
 

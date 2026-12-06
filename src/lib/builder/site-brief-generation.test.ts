@@ -15,6 +15,7 @@ import {
   siteBriefOutputSchema,
   siteBriefSchema,
 } from "./site-brief-generation";
+import { SHORT_BRIEF_MAX_WORDS } from "./prompt-strength";
 import { readCustomerIntentForPrompt } from "./customer-intent";
 import { designRouteSchema } from "./design-plan";
 import { getTemperatureConfig } from "./direct-model";
@@ -216,7 +217,7 @@ describe("brief expansion for short orders", () => {
     // En uppföljning utan sparad sammanfattning är fortfarande ingen första order.
     expect(shouldAssessBriefScope({ prompt: "Gör om designen helt", allowExpansion: false })).toBe(false);
     // En detaljerad order bakom en kort förberedd prompt (eller tvärtom) är inte öppen.
-    const detailed = Array.from({ length: 40 }, (_, i) => `detalj${i}`).join(" ");
+    const detailed = Array.from({ length: SHORT_BRIEF_MAX_WORDS + 10 }, (_, i) => `detalj${i}`).join(" ");
     expect(shouldAssessBriefScope({ prompt: "Rörmokare Lasse", originalCustomerPrompt: detailed })).toBe(false);
     expect(shouldAssessBriefScope({ prompt: detailed, originalCustomerPrompt: "Rörmokare Lasse" })).toBe(false);
     expect(shouldAssessBriefScope({ prompt: "Rörmokare Lasse", originalCustomerPrompt: " Rörmokare Lasse " })).toBe(true);
@@ -230,6 +231,14 @@ describe("brief expansion for short orders", () => {
     expect(shouldAssessBriefScope({ prompt })).toBe(true);
     expect(BRIEF_EXPANSION_GUIDANCE).toContain("exact number of sections");
     expect(BRIEF_EXPANSION_GUIDANCE).toContain("Preserve each section and feature the customer named");
+  });
+
+  it("H09: assesses a realistic two-sentence trade order above the old 30-word limit", () => {
+    const order = "Hej! Jag heter Erik och driver Eriks Bygg, en liten snickerifirma i Uppsala sedan några år. " +
+      "Jag vill ha en enkel och snygg hemsida där folk kan se vad jag gör och höra av sig om de behöver hjälp med renovering, altaner eller kök.";
+    expect(order.split(/\s+/).length).toBeGreaterThan(30);
+    expect(shouldAssessBriefScope({ prompt: order })).toBe(true);
+    expect(BRIEF_EXPANSION_VERSION).toBe("v4");
   });
 
   it("keys cached briefs on the expansion version only when it applies", () => {

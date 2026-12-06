@@ -100,6 +100,12 @@ vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: Request, _bucket: string, handler: () => Promise<Response>) => handler(),
 }));
 
+// H17: the project download route records the download after the response.
+// The recorder's database import is outside what this test covers.
+vi.mock("@/lib/analytics/track-site-download", () => ({
+  trackSiteDownload: vi.fn(),
+}));
+
 vi.mock("@/lib/ssrf-guard", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/ssrf-guard")>();
   return { ...actual, safeFetch };
@@ -310,7 +316,8 @@ describe("POST /api/engine/chats/init", () => {
     expect(initialProjectSave?.files).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ name: ".env.local" })]),
     );
-    expect(commitCredits).toHaveBeenCalled();
+    // H03: importens fasta drag får aldrig ge minussaldo.
+    expect(commitCredits).toHaveBeenCalledWith({ rejectIfNegative: true });
     expect(getStoredProjectEnvVarMap).not.toHaveBeenCalled();
   });
 

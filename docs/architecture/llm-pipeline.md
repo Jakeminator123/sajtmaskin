@@ -12,6 +12,13 @@ om generationen. Deep Brief, Byggval och tidigare versionsunderlag matas till
 [orchestrate.ts](../../src/lib/gen/orchestrate.ts). Vanlig follow-up återanvänder
 Snapshot-Brief; `clear-redesign` kan begära ny brief.
 
+Kundens [Företagsuppgifter](../../src/lib/builder/brief-business-facts.ts) från
+wizarden eller projektportalen når både klientens brief och serverbriefen som
+bekräftade uppgifter, efter projektets ägarkontroll. Bara ifyllda fält skickas.
+Wizarden sparar dem i projektet och skriver dem inte in i ordern. Kodgeneratorn
+får samma uppgifter, och första byggets kontaktkontroll räknar dem som kundens
+egna (se nedan).
+
 I Auto väljer Alina snabbändring eller byggkommando även för tydliga
 ändringsorder när agenten är tillgänglig och chatten har befogenhet att agera.
 Explicit Bygg, init, svar på byggmotorns motfrågor och bilagebundna ändringar
@@ -40,13 +47,29 @@ bevarar de beslutade ytorna och tillämpar vald temafamiljs accentfärger. Sakna
 en fullständig briefpalett används variantens färgläge som utgångspunkt.
 
 Deep Brief bedömer en kort första beställnings omfattning i samma modellanrop
-som planerar sajten. Antalet ord avgör om frågan ställs. När kunden lämnar
-innehållet öppet får modellen planera de sektioner en besökare brukar
-behöva för branschen och redovisar dem i `expansion.assumptions`. En order som
-begränsar sig själv, namnger sina delar, är en omdesign eller kommer från
-sajtanalysen byggs som den är skriven. Antagandena visas i byggloggen och följer
-med sektionsplanen till kodgeneratorn, där uppgifter som kunden inte har gett
-utelämnas tills kunden har lämnat dem. Påfyllnaden lägger inte till capabilities.
+som planerar sajten. Antalet ord (högst cirka 80,
+[prompt-strength.ts](../../src/lib/builder/prompt-strength.ts)) avgör om frågan
+ställs. När kunden lämnar innehållet öppet får modellen planera de sektioner en
+besökare brukar behöva för branschen och redovisar dem i
+`expansion.assumptions`. En order som begränsar sig själv, namnger sina delar,
+är en omdesign, kommer från sajtanalysen eller har ett bifogat dokument
+(text eller PDF, inte bara en bild) byggs som den är skriven. Det gäller både
+builderns brief och serverns reservbrief. Regeln mot påhittade namn,
+kontaktuppgifter, priser och öppettider gäller varje brief, inte bara
+påfyllnaden. Antagandena visas för kunden på genereringskortet i chatten, för
+admin i byggloggen, och följer med sektionsplanen till kodgeneratorn, där
+uppgifter som kunden inte har gett utelämnas tills kunden har lämnat dem.
+Påfyllnaden lägger inte till capabilities. I första bygget rapporterar
+verifiern e-post och telefonnummer i genererade filer som det rådgivande fyndet
+`unconfirmed-contact-fact` när värdet varken finns i ordern, i kundens
+Företagsuppgifter eller i företagsuppgiftsmodulen. Företagsuppgifterna följer
+med i genereringspaketet till
+[fast-path.ts](../../src/lib/gen/stream/finalize-version/fast-path.ts), så
+telefon och e-post från wizarden räknas även när modellen inte skrev modulen.
+Föregående version räknas inte som källa, och tidigare kundmeddelanden läses
+inte in, så uppföljningar kontrolleras inte. Fyndet blockerar inget. Id och
+flaggat värde sparas i verifierstegets telemetri
+(`meta.postStreamSteps.verifier.contactFactFindings`).
 
 [Capability-bryggan](../../src/lib/gen/capability-dossier-bridge.ts) undertrycker
 kontaktleverans när formulärsignalen enbart kommer från identifierade
@@ -297,9 +320,24 @@ Organisationsvid kontoavstämning är adminskyddad serverfunktion, aldrig
 debiteringens hot path eller en klientexponerad adminnyckel. Webhooken äger inte
 vanlig strömmad usage.
 
+1 kr = 1 credit: `sekPerCreditOre` är 100 och får aldrig överstiga paketpriset
+(`CREDIT_PACKAGE_SEK_PER_CREDIT_ORE` i `credit-packages.ts`). Admin kan inte spara
+ett högre värde, och en äldre lagrad rad (migrationens 300) läses och fryses som
+paketpriset. Admission kräver startkravet i `GENERATION_START_CREDITS`
+([pricing.ts](../../src/lib/credits/pricing.ts)), aldrig lägre än åtgärdens fasta
+pris. Planläget drar bara sitt fasta pris och kräver därför bara det.
+
 Finalize etablerar billing-marker och append-only claim-nycklar före best-effort
 usage-attachning. Settlement låser billing-/användarraden och uppdaterar saldo,
-transaktion och billing atomiskt; otillräckligt saldo får inte bli negativt.
+transaktion och billing atomiskt. En levererad version får dra saldot till högst
+`GENERATION_OVERDRAFT_CREDITS` (10) under noll; resten skrivs av, sparas som
+`price_breakdown.writtenOffCredits` och tas aldrig ut vid senare avstämning
+(status `written_off`). Negativt saldo stoppar nästa debiterbara åtgärd tills
+kontot fyllts på; nedladdning spärras aldrig. Fasta drag (mall, import,
+planläge, frågeguide, analys, tips, publicering) får aldrig ge minussaldo.
+Går bygget under noll får kunden nytt saldo och avskrivning i `done`
+(`creditNotice`). Admin redovisar Debiterat och Marginal netto, exklusive moms
+(`CREDIT_PACKAGE_VAT_PERCENT`); avskrivna credits räknas inte som intäkt.
 Sena repair-/verifier-anrop avstäms idempotent först när finalize-markören finns.
 Usage ensam får aldrig claima en slutförd version eller gratisrättigheten.
 
@@ -309,10 +347,11 @@ för ny usage; nya claims flyttar inte tidsgränsen eller den frysta prisregeln.
 VM-quality-gaten använder ingen LLM och skapar inte en sådan marker.
 
 Anonyma får inte generera. Ett konto har en kostnadsfri slutförd own-engine-
-version, skyddad av samma användarlås; den förblir gratis vid idempotent/sen
+version på nivån Låg eller Mellan, skyddad av samma användarlås; den förblir gratis vid idempotent/sen
 usage. Testkonton får kostnadsspår utan credit-drag. Saknat usage/pris innebär
 avstämningsbehov utan reservdrag, oberoende av gratisrättigheten. Informations-
-API:t annonserar gratisrättigheten endast för explicit codegen.
+API:t (`/api/credits/check`) svarar med grindens beslut (`evaluateCredits`) och
+annonserar gratisrättigheten endast för explicit codegen på Låg och Mellan.
 
 Durabla pending-rader och claims ger admin en retryväg om attachning bröts.
 Avstämning får också ta upp nya marker-avgränsade usage-rader; saknad billingrad

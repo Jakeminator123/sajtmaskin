@@ -90,6 +90,10 @@ const CONTEXT_BLOCK_PRIORITY_RULES: Array<{
   // CoreMessage/maxSteps/textDelta build breaks it exists to prevent.
   { match: /^ai sdk version contract/i, priority: 88, required: true },
   { match: /^dossier files to emit verbatim$/i, priority: 92, required: true },
+  // H13: the contract lines that replace server/shared file bodies on a
+  // follow-up. Same tier as the verbatim block: without them the model wires
+  // the client against a route it cannot see.
+  { match: /^dossier files installed automatically$/i, priority: 92, required: true },
   { match: /^tier-3 integration build plan$/i, priority: 93, required: true },
   { match: /^pre-generation contracts$/i, priority: 90, required: true },
   { match: /^project context$/i, priority: 88, required: true },

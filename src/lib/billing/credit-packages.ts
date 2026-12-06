@@ -36,6 +36,25 @@ export const CREDIT_PACKAGES = [
 export type CreditPackage = (typeof CREDIT_PACKAGES)[number];
 export type CreditPackageId = CreditPackage["id"];
 
+/**
+ * Vad kunden som minst betalar för en credit, i öre inklusive moms.
+ *
+ * Avräkningens kreditvärde (`sek_per_credit_ore`) får aldrig vara högre än
+ * detta: då räknas för få credits per bygge och varje bygge går med förlust
+ * (ägarbeslut E1 2026-12-06, 1 kr = 1 credit). Kodens standardvärde härleds
+ * härifrån och adminytan nekar högre värden.
+ */
+export const CREDIT_PACKAGE_SEK_PER_CREDIT_ORE = Math.min(
+  ...CREDIT_PACKAGES.map((pkg) => Math.floor((pkg.price * 100) / pkg.credits)),
+);
+
+/**
+ * Moms i procent som ingår i paketpriserna ovan, och därmed i avräkningens
+ * kreditvärde. Admin redovisar Debiterat och Marginal netto: momsen räknas bort
+ * på ett ställe i `generation-billing.ts`, som TS- och SQL-vägen delar.
+ */
+export const CREDIT_PACKAGE_VAT_PERCENT = 25;
+
 /** Gamla checkout-id:n före 1 kr = 1 credit. Mappar till samma kronor/credits. */
 export const LEGACY_CREDIT_PACKAGE_IDS = {
   "10_credits": "starter",

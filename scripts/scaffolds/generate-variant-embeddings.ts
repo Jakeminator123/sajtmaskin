@@ -4,8 +4,10 @@
  * Reads:  config/scaffold-variants/<scaffold-id>/<variant-id>.json
  * Writes: Vercel Blob `embeddings/variant-embeddings.json` (+ local cache)
  *
- * Embedding text per variant:
+ * Embedding text per variant (src/lib/gen/scaffold-variants/variant-embedding-text.ts):
  *   "{label}\n{description}\n{signatureMotif}\nKeywords: …\nPrompt cues: …"
+ * Each entry stores `textSha256` of that text, so variant-integrity.test.ts can
+ * tell when a variant changed after its embedding was made.
  *
  * Used at runtime by pickScaffoldVariantAsync to rank variants semantically
  * (better than the keyword array). Falls back to keyword scoring when
@@ -26,6 +28,10 @@ import {
   saveEmbeddingsArtifact,
 } from "../../src/lib/gen/embeddings/embeddings-storage";
 import { invalidateVariantEmbeddingsCache } from "../../src/lib/gen/scaffold-variants/matcher";
+import {
+  buildVariantEmbeddingText,
+  variantEmbeddingTextSha256,
+} from "../../src/lib/gen/scaffold-variants/variant-embedding-text";
 import { loadLocalEnv } from "../embeddings/load-local-env";
 import {
   blobSaveFailedMessage,
@@ -61,6 +67,8 @@ interface Variant {
 interface VariantEmbedding {
   id: string;
   scaffoldId: string;
+  /** SHA-256 of the embedded text; variant-integrity.test.ts flags drift (H08). */
+  textSha256: string;
   embedding: number[];
 }
 
@@ -96,32 +104,6 @@ function loadAllVariants(): Variant[] {
   return variants;
 }
 
-function buildEmbeddingText(v: Variant): string {
-  const lines = [
-    `Variant: ${v.label}`,
-    `Scaffold: ${v.scaffoldId}`,
-    `Description: ${v.description ?? ""}`,
-    `Signature motif: ${v.signatureMotif}`,
-    `Color mode: ${v.colorMode}`,
-    `Keywords: ${v.keywords.join(", ")}`,
-    `Prompt cues: ${v.promptHints.join("; ")}`,
-  ];
-  if (v.signaturePatterns) {
-    if (v.signaturePatterns.layouts.length > 0) {
-      lines.push(`Signature layouts: ${v.signaturePatterns.layouts.join("; ")}`);
-    }
-    if (v.signaturePatterns.motifs.length > 0) {
-      lines.push(`Signature motifs: ${v.signaturePatterns.motifs.join("; ")}`);
-    }
-    // antiPatterns utelämnas AVSIKTLIGT: embeddings hanterar inte negationer.
-    // "Never use a left-text + right-image grid" tillförde ändå grid-tokens,
-    // så varianter drog till sig prompts för precis det de förbjuder (t.ex.
-    // nature-flows "avoid perfectly symmetrical…" vann asymmetri-prompts i
-    // 2026-07-31-evalen). Embeddingen ska beskriva vad varianten ÄR.
-  }
-  return lines.join("\n");
-}
-
 async function main(): Promise<void> {
   loadLocalEnv();
   const requireBlob = parseRequireBlobFlag(process.argv.slice(2));
@@ -149,7 +131,7 @@ async function main(): Promise<void> {
 
   for (let i = 0; i < variants.length; i += BATCH_SIZE) {
     const batch = variants.slice(i, i + BATCH_SIZE);
-    const texts = batch.map(buildEmbeddingText);
+    const texts = batch.map(buildVariantEmbeddingText);
     const res = await openai.embeddings.create({ model: MODEL, input: texts, dimensions: DIMENSIONS });
     if (res.data.length !== batch.length) {
       throw new Error(`Mismatch: expected ${batch.length} got ${res.data.length}`);
@@ -158,6 +140,7 @@ async function main(): Promise<void> {
       all.push({
         id: batch[j]!.id,
         scaffoldId: batch[j]!.scaffoldId,
+        textSha256: variantEmbeddingTextSha256(batch[j]!),
         embedding: res.data[j]!.embedding,
       });
     }

@@ -78,3 +78,49 @@ describe("buildOpenClawContextSystemMessage ownership gate (Codex P1)", () => {
     expect(getVersionFiles).toHaveBeenCalledWith("owned-version");
   });
 });
+
+describe("H11: filmanifestet är fullständigt och prioriterat", () => {
+  it("listar sidor och importerade komponenter först, alla sökvägar, och säger visar X av N", async () => {
+    const page = [
+      'import { Hero } from "@/components/hero";',
+      'import ContactSection from "../components/contact-section";',
+      "export default function Page() { return <Hero />; }",
+    ].join("\n");
+    const baseline = [
+      "package.json", "next-env.d.ts", "tsconfig.json", "next.config.ts", "app/api/placeholder/route.ts",
+      "postcss.config.mjs", "eslint.config.mjs", "app/globals.css", "app/robots.ts", "app/sitemap.ts",
+      "lib/utils.ts", "lib/hooks/use-mobile.ts", "hooks/use-mobile.ts", "hooks/use-reduced-motion.ts", ".gitignore",
+      "components/ui/button.tsx", "components/ui/card.tsx",
+    ];
+    // Lagrad ordning: basfilerna först, som i en version där sidan kom sist.
+    getVersionFiles.mockResolvedValueOnce([
+      ...baseline.map((path) => ({ path, content: "x", language: "text" })),
+      { path: "components/site-footer.tsx", content: "footer", language: "tsx" },
+      { path: "app/layout.tsx", content: "layout", language: "tsx" },
+      { path: "components/contact-section.tsx", content: "contact", language: "tsx" },
+      { path: "components/hero.tsx", content: "hero", language: "tsx" },
+      { path: "app/page.tsx", content: page, language: "tsx" },
+    ]);
+    const { content } = await buildOpenClawContextSystemMessage({
+      messages: [{ role: "user", content: "kan du ändra telefonnumret?" }],
+      context: { page: "builder", chatId: "owned-chat", activeVersionId: "owned-version" },
+      navigate: true,
+      verifyOwnership: vi.fn(async () => ({ chatId: "owned-chat", versionId: "owned-version" })),
+    });
+    const manifest = /\[FILMANIFEST — visar (\d+) av (\d+) filer, viktigast först\]\n([\s\S]*?)\n\[\/FILMANIFEST\]/.exec(content);
+    expect(manifest).not.toBeNull();
+    expect(manifest![1]).toBe("22");
+    expect(manifest![2]).toBe("22");
+    const lines = manifest![3].split("\n");
+    expect(lines.slice(0, 4).map((line) => line.trim().split(" ")[0])).toEqual([
+      "app/page.tsx",
+      "app/layout.tsx",
+      "components/contact-section.tsx",
+      "components/hero.tsx",
+    ]);
+    // Taket på 16 med storlek; resten kompakt, basfiler som tsconfig sist.
+    expect(lines.filter((line) => /\(\w+, \d+b\)$/.test(line))).toHaveLength(16);
+    expect(lines.at(-1)).toMatch(/^ {2}Övriga sökvägar \(utan storlek\): .*tsconfig\.json/);
+    for (const path of baseline) expect(manifest![3]).toContain(path);
+  });
+});

@@ -21,6 +21,9 @@ vi.mock("@/lib/credits/pricing", () => ({
 vi.mock("@/lib/db/services/pricing-settings", () => ({
   resolvePricingSettings: vi.fn(async () => ({ creditActionPrices: {} })),
 }));
+vi.mock("@/lib/db/services/transactions", () => ({
+  InsufficientCreditsError: class extends Error {},
+}));
 vi.mock("@/lib/webscraper", () => ({
   validateAndNormalizeUrl,
   getCanonicalUrlKey,

@@ -345,6 +345,43 @@ describe("handleSseStream", () => {
       position: "bottom-right",
     });
     expect(toast.success).not.toHaveBeenCalledWith("Sajt skapad!");
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
+
+  // H03 (E3): ett bygge som gick klart under noll säger det i strömmen.
+  it("visar serverns saldobesked när bygget gick under noll", async () => {
+    const message =
+      "Bygget kostade mer än saldot räckte till. Saldot är nu -10 credits och 8 credits har skrivits av. Fyll på innan nästa bygge.";
+    consumeSseResponse.mockImplementation(
+      async (
+        _response: Response,
+        onEvent: (event: string, data: unknown, raw: string) => void,
+      ) => {
+        onEvent("chatId", { id: "chat_1" }, "");
+        onEvent("content", { text: "Byggt." }, "");
+        onEvent(
+          "done",
+          {
+            chatId: "chat_1",
+            versionId: "ver_1",
+            previewPending: true,
+            creditNotice: { balance: -10, writtenOffCredits: 8, message },
+          },
+          "",
+        );
+      },
+    );
+
+    const store = createMessageStore();
+    const { ctx, spies } = createContext(store.setMessages);
+
+    await handleSseStream(new Response(null), ctx, new AbortController().signal);
+
+    expect(toast.warning).toHaveBeenCalledWith(message, { id: "builder-credit-notice" });
+    expect(toast.success).toHaveBeenCalledWith("Sajten är sparad", expect.anything());
+    expect(spies.onGenerationComplete).toHaveBeenCalledWith(
+      expect.objectContaining({ chatId: "chat_1", versionId: "ver_1" }),
+    );
   });
 
   // Plan-läget avslutar utan version och utan preview — planen är resultatet.

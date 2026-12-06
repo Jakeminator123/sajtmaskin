@@ -43,6 +43,12 @@ import {
 } from "@/lib/projects/project-env-resolver";
 import { resolveSelectedDossiersWithVersionPresence } from "@/lib/gen/dossiers/version-presence";
 import { resolvePendingIntegrationDossiers } from "@/lib/gen/dossiers";
+import { findDemoMarkedFormLocations } from "@/lib/gen/verify/verified-demo-forms";
+import {
+  buildDemoFormPublishNotice,
+  buildFeatureRuntimePublishNotices,
+  buildPlannedIntegrationsPublishNotice,
+} from "@/lib/deploy/publish-notices";
 import { inspectMarketDataSource, marketDataOrderForVersion } from "@/lib/gen/verify/market-data-order";
 import { deriveTier3BuildSpecForVersion, readProductPostcheckVerdictForVersion } from "@/lib/gen/verify/tier3-readiness";
 import { hasRequiredRealBuildKeys } from "@/lib/integrations/tier3-build-spec";
@@ -89,17 +95,7 @@ function buildPlaceholderCoveredEnvWarning(keys: string[]): ChatReadinessItem {
     severity: "warning",
     action: "env",
     envKeys: keys,
-  };
-}
-
-function buildFeatureRuntimeEnvInfo(keys: string[]): ChatReadinessItem {
-  return {
-    id: "feature-runtime-env",
-    title: `${keys.length} ${keys.length === 1 ? "funktion behöver" : "funktioner behöver"} ställas in när ${keys.length === 1 ? "den används" : "de används"}.`,
-    detail: `Sajten syns utan dem, men ${keys.length === 1 ? "funktionen ber" : "funktionerna ber"} om nycklar när någon aktiverar ${keys.length === 1 ? "den" : "dem"}: ${keys.join(", ")}`,
-    severity: "warning",
-    action: "env",
-    envKeys: keys,
+    publish: {},
   };
 }
 
@@ -617,10 +613,6 @@ async function buildEngineReadiness(
     if (placeholderCoveredKeys.length > 0) {
       warnings.push(buildPlaceholderCoveredEnvWarning(placeholderCoveredKeys));
     }
-
-    if (featureRuntimeKeys.length > 0) {
-      warnings.push(buildFeatureRuntimeEnvInfo(featureRuntimeKeys));
-    }
   } else if (designDeployBlockingKeys.length > 0) {
     // M#li2 parity: the deploy route's F2 backstop 409:ar (`DEPLOY_MISSING_ENV`)
     // on exactly this shared set (`designDeployBlockingKeys`, resolver-derived).
@@ -643,6 +635,16 @@ async function buildEngineReadiness(
       blockers.push(buildMissingEnvBlocker(designDeployBlockingKeys));
     }
   }
+
+  // H02: what visitors meet on the published site, shown in the publish dialog
+  // in both stages. The deploy route reports the same feature-runtime keys as
+  // `envWarnings` for any stage, and a design follow-up can keep a built
+  // integration. Advisory only: none of these change `canDeploy`.
+  warnings.push(
+    ...buildFeatureRuntimePublishNotices({ featureRuntimeKeys, selectedDossiers }),
+  );
+  const demoFormNotice = buildDemoFormPublishNotice(findDemoMarkedFormLocations(versionRows));
+  if (demoFormNotice) warnings.push(demoFormNotice);
 
   const latestPreviewSignal = errorLogs.find(
     (log) =>
@@ -703,13 +705,16 @@ async function buildEngineReadiness(
       snapshot: chat.orchestration_snapshot,
       versionFiles: files,
     });
-    const tier3Spec = await deriveTier3BuildSpecForVersion(version.id, f3SelectedDossiers, {
-      preloadedFiles: files,
-    });
+    // Resolved before the spec so the H02 publish notice does not depend on it.
     const pendingDossiers = resolvePendingIntegrationDossiers({
       snapshot: chat.orchestration_snapshot as Record<string, unknown> | null,
       versionFiles: files,
       configuredEnvKeys: new Set(configuredEnvKeys),
+    });
+    const plannedNotice = buildPlannedIntegrationsPublishNotice(pendingDossiers);
+    if (plannedNotice) warnings.push(plannedNotice);
+    const tier3Spec = await deriveTier3BuildSpecForVersion(version.id, f3SelectedDossiers, {
+      preloadedFiles: files,
     });
     const pendingProviderContracts = readProviderContractsFromSnapshot(
       chat.orchestration_snapshot as Record<string, unknown> | null,

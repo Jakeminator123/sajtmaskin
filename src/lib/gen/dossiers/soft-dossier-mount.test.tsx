@@ -30,7 +30,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CommandPalette } from "../../../../data/dossiers/soft/cmdk-command-palette/components/command-palette";
 import { ContentComparison } from "../../../../data/dossiers/soft/content-comparison/components/content-comparison";
-import { PlayablePiano } from "../../../../data/dossiers/soft/playable-piano/components/playable-piano";
 import { ReadingProgress } from "../../../../data/dossiers/soft/reading-progress/components/reading-progress";
 import { ChartCard } from "../../../../data/dossiers/soft/dashboard-charts/components/chart-card";
 import { DataLineChart } from "../../../../data/dossiers/soft/dashboard-charts/components/line-chart";
@@ -59,7 +58,6 @@ const MOUNTED: Record<string, string> = {
   "dashboard-charts/components/chart-card.tsx": "denna fil",
   "dashboard-charts/components/line-chart.tsx": "denna fil",
   "content-comparison/components/content-comparison.tsx": "denna fil",
-  "playable-piano/components/playable-piano.tsx": "denna fil",
   "reading-progress/components/reading-progress.tsx": "denna fil",
   "local-text-draft/components/local-text-draft.tsx": "denna fil",
   "password-requirements/components/password-requirements.tsx": "denna fil",
@@ -516,58 +514,6 @@ describe("ReadingProgress — artikelns läsförlopp", () => {
     fireEvent.scroll(window);
     act(() => frame?.(2));
     expect(progress.value).toBe(100);
-  });
-});
-
-describe("PlayablePiano — pianots tangenttryck", () => {
-  it("spelar olika toner via tangentbord och knapp och stänger ljudkontexten", () => {
-    const gain = {
-      gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
-      connect: vi.fn(),
-      disconnect: vi.fn(),
-    };
-    const close = vi.fn(async () => {});
-    const frequencies: number[] = [];
-    vi.stubGlobal("AudioContext", class {
-      state = "running";
-      currentTime = 0;
-      destination = {};
-      close = close;
-      createGain = () => gain;
-      createOscillator() {
-        const frequency = { value: 0 };
-        return {
-          frequency,
-          connect: () => gain,
-          disconnect: vi.fn(),
-          start: () => frequencies.push(frequency.value),
-          stop: vi.fn(),
-        };
-      }
-    });
-
-    const { unmount } = render(<PlayablePiano />);
-    const piano = screen.getByRole("region", { name: "Spelbart piano" });
-    const secondKey = within(piano).getByRole("button", { name: "Spela D4" });
-
-    fireEvent.keyDown(piano, { key: "a" });
-    expect(screen.getByRole("status").textContent).toBe("Senast spelad ton: C4");
-
-    fireEvent.click(secondKey);
-    expect(screen.getByRole("status").textContent).toBe("Senast spelad ton: D4");
-    expect(secondKey.getAttribute("data-last-played")).toBe("true");
-    expect(frequencies).toEqual([261.63, 293.66]);
-
-    unmount();
-    expect(close).toHaveBeenCalledOnce();
-  });
-
-  it("visar att ljud saknas om webbläsaren saknar Web Audio", () => {
-    vi.stubGlobal("AudioContext", undefined);
-    render(<PlayablePiano />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Spela C4" }));
-    expect(screen.getByRole("status").textContent).toBe("Ljudet är inte tillgängligt i den här webbläsaren.");
   });
 });
 

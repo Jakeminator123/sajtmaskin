@@ -122,6 +122,28 @@ export function hasGenerationWarnings(toolParts: ToolPart[]): boolean {
 }
 
 /**
+ * Briefens antaganden för en kort beställning (H09). Model-info-delen bär dem
+ * bara på den tur som faktiskt körde en brief (`resolveDeepBriefVisibilityFields`),
+ * så uppföljningar och turer utan brief ger en tom lista.
+ */
+export function readBriefAssumptions(toolParts: ToolPart[]): string[] {
+  for (const { tool } of toolParts) {
+    if (tool.state !== "output-available") continue;
+    const { toolType } = resolveToolLabels(tool);
+    if (toolType !== "tool-model-info") continue;
+    const output = tool.output;
+    if (!output || typeof output !== "object") continue;
+    const lines = (output as { deepBriefAssumptions?: unknown }).deepBriefAssumptions;
+    if (!Array.isArray(lines)) continue;
+    return lines
+      .filter((line): line is string => typeof line === "string" && line.trim().length > 0)
+      .map((line) => line.trim())
+      .slice(0, 8);
+  }
+  return [];
+}
+
+/**
  * Orsaksraden som prompt-strategy redan visar i arbetsloggen. Återanvänds så
  * reparationskortet kan lyfta den överst utan en andra sanning.
  */

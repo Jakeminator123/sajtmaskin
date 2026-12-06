@@ -634,6 +634,8 @@ export async function POST(request: NextRequest) {
             { status: 503 },
           ),
         );
+      // Mallens fasta drag får aldrig ge minussaldo (H03). Ett kapplöpt drag
+      // hamnar här, och omförsöket möts av saldogrindens 402 i prepareCredits.
       const respondSettlementFailed = () =>
         attachSessionCookie(
           NextResponse.json(
@@ -689,7 +691,7 @@ export async function POST(request: NextRequest) {
         );
         if (!creditCheck.ok) return attachSessionCookie(creditCheck.response);
         try {
-          await creditCheck.commit();
+          await creditCheck.commit({ rejectIfNegative: true });
         } catch (error) {
           console.error("[credits] Failed to charge template:", error);
           return respondSettlementFailed();
@@ -910,7 +912,7 @@ export async function POST(request: NextRequest) {
         }
 
         try {
-          await creditCheck.commit();
+          await creditCheck.commit({ rejectIfNegative: true });
         } catch (error) {
           console.error("[credits] Failed to charge template:", error);
           return respondSettlementFailed();

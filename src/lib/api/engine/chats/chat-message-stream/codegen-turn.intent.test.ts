@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAiModelsManifest } from "@/lib/ai-models/load-manifest";
 import type { Version } from "@/lib/db/chat-repository/types";
 import { buildVersionSnapshotSourcePart } from "@/lib/gen/context/version-snapshot-source";
+import { buildVersionDesignPlanPart, type DesignPlan } from "@/lib/builder/design-plan";
 
 const resolvedEngineBudget = vi.hoisted(() => ({ seconds: undefined as number | undefined }));
 vi.mock("@/lib/gen/defaults", async (importOriginal) => {
@@ -302,6 +303,29 @@ describe("codegen consumes the same effective metadata without late promotion", 
       scaffoldId: "dashboard",
     });
     expect(createOwnEnginePipelineAndGenerationStream).not.toHaveBeenCalled();
+  });
+  it.each(["reference", "verified"] as const)(
+    "H07: a customer-chosen %s registry order resolves without catalog browsing", async (kind) => {
+      const input = params("audit");
+      const revision = "a".repeat(32);
+      const plan = { revision: "c".repeat(64), origin: "version", composition: null, sectionDecisions: [],
+        excludedCapabilities: [], site: null, primaryAction: null, routes: [], assets: [] };
+      input.engineChat.messages.push({ chat_id: input.chatId, id: "m-design", role: "assistant", content: "Design",
+        token_count: null, created_at: "", ui_parts: [buildVersionDesignPlanPart("design", plan as DesignPlan)] });
+      await expect(runCodegenTurn({
+        ...input, hasFollowUpBase: true, previousVersionId: "design", previousFilesRevision: revision,
+        existingVersionsForChat: [{ id: "design", chat_id: input.chatId, message_id: "m-design", files_revision: revision,
+          files_json: "[]", version_number: 1 } as Version],
+        ...(kind === "reference"
+          ? { registryReferenceOrder: true }
+          : { acceptedRegistryBlock: { choice: { planRevision: plan.revision } } as never }),
+      })).rejects.toBe(stopAtBoundary);
+      expect(vi.mocked(resolveOrchestrationBase).mock.calls[0][1]).toEqual({ includeRemoteUiRecipes: false });
+    },
+  );
+  it("H07: an ordinary follow-up keeps the default catalog access", async () => {
+    await expect(runCodegenTurn(params("audit"))).rejects.toBe(stopAtBoundary);
+    expect(vi.mocked(resolveOrchestrationBase).mock.calls[0]).toHaveLength(1);
   });
   it("keeps import mode scaffold-less despite a stale manual app selection", async () => {
     await expect(runCodegenTurn(params("audit", true))).rejects.toBe(stopAtBoundary);

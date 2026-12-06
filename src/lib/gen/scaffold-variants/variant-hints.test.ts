@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildVariantHintsForBrief, formatVariantHintsForPrompt } from "./variant-hints";
+import { buildVariantHintsForBrief, formatVariantHintsForPrompt, prepareInitDesignChoices } from "./variant-hints";
+import { pickScaffoldVariantWithReceipt } from "./matcher";
 import { getVariantById } from "./registry";
 import type { ScaffoldVariant } from "./types";
 import { getScaffoldById } from "../scaffolds";
@@ -135,6 +136,32 @@ describe("buildVariantHintsForBrief", () => {
       variantNoTokens,
     );
     expect(hints?.themeTokens).toBeNull();
+  });
+});
+
+describe("prepareInitDesignChoices for trades (H08)", () => {
+  // No landing-page keyword names a trade, so these orders used to score 0 and
+  // get a seed-hashed variant; warm-local reached the Deep Brief shortlist in
+  // about one order in four. The trades profile now counts as a keyword hit.
+  it.each([
+    "Snickare i Umeå, visa tjänster och kontakt",
+    "Hemsida för rörmokare i Göteborg med jour. Ring oss dygnet runt.",
+    "Elektriker i Malmö som vill ha fler offertförfrågningar",
+    "Vi är en målarfirma i Västerås och behöver en hemsida med referensjobb",
+    "Takläggare i Borås, visa tidigare tak och offertformulär",
+    // A feature word ("meny") before the trade must not make it a restaurant.
+    "Hemsida med tydlig meny för en rörmokare",
+  ])("gives a scored pick and warm-local among the candidates: %s", (prompt) => {
+    const scaffold = getScaffoldById("landing-page");
+    if (!scaffold) throw new Error("landing-page scaffold not registered");
+
+    const { pinned, candidates } = prepareInitDesignChoices(scaffold, prompt, {});
+    const pick = pickScaffoldVariantWithReceipt({ prompt, scaffoldId: "landing-page" });
+
+    expect(pinned).toBeNull();
+    expect(candidates.map(({ id }) => id)).toContain("warm-local");
+    expect(pick.selection.score).toBeGreaterThan(0);
+    expect(pick.selection.source).not.toBe("hash");
   });
 });
 

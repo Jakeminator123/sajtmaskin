@@ -7,6 +7,7 @@ import {
   chatUsesVerbatimRepo,
 } from "@/lib/gen/export/build-exportable-project";
 import { stripGeneratedEnvLocalForZip } from "@/lib/gen/export/strip-env-local-for-zip";
+import { trackSiteDownload } from "@/lib/analytics/track-site-download";
 
 export async function GET(
   req: Request,
@@ -38,6 +39,8 @@ export async function GET(
       const buffer = await zip.generateAsync({ type: "nodebuffer" });
       const filename = `version-${scopedVersion.version.id.slice(0, 8)}.zip`;
 
+      // Builderns «Ladda ner som ZIP». Skrivs efter svaret (H17).
+      trackSiteDownload(req, "zip");
       return new Response(new Uint8Array(buffer), {
         headers: {
           "Content-Type": "application/zip",

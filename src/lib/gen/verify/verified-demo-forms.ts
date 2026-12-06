@@ -144,6 +144,32 @@ function rootLayoutMountsSonner(file: CodeFile, files: readonly CodeFile[]): boo
   });
 }
 
+/**
+ * Every `<form>` marked `data-demo-only` (on the form or an ancestor), whatever
+ * its submit handler does. A superset of `findVerifiedDemoFormLocations`, which
+ * proves one exact local-confirmation shape for the verifier. None of these
+ * forms deliver anything, so the publish warning (H02) counts all of them.
+ */
+export function findDemoMarkedFormLocations(
+  files: readonly Pick<CodeFile, "path" | "content">[],
+): string[] {
+  const locations: string[] = [];
+  for (const file of files) {
+    if (!/\.[jt]sx$/i.test(file.path) || !file.content?.includes("data-demo-only")) continue;
+    const source = createTsxSourceFile(file.path, file.content);
+    function visit(node: ts.Node): void {
+      if (ts.isJsxElement(node) && node.openingElement.tagName.getText() === "form" &&
+          isDemoMarked(node.openingElement)) {
+        const position = source.getLineAndCharacterOfPosition(node.openingElement.getStart(source));
+        locations.push(`${file.path}:${position.line + 1}:${position.character + 1}`);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  return locations;
+}
+
 /** Recognise only the native local form pattern under a proven Sonner mount. */
 export function findVerifiedDemoFormLocations(files: readonly CodeFile[]): string[] {
   const roots = files.filter((file) => /^(?:src\/)?app\/layout\.[jt]sx?$/i.test(file.path));

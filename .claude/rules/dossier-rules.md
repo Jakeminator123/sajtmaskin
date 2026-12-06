@@ -17,6 +17,9 @@ Runtime läser **bara** `data/dossiers/{hard,soft}/<id>/`
 - `data/dossiers/_index/capability-map.json`: genererad vy (även `dossiers`,
   `labelsSv`, `policy`, `f2Policy`). Läses inte i runtime, men Backoffice
   konsumerar den, så `dossiers:capability-map:check` är blockerande CI.
+- `data/dossiers/_evidence/<id>.json`: bevispost för `verificationStatus:
+  "accepted"`, bunden till dossierns innehållshash. Skrivs bara efter ett
+  faktiskt prov med länk; skapa den aldrig för att få en kontroll grön.
 - `scripts/dossiers/` validerar/kurerar/regenererar;
   `backoffice/pages/dossiers.py` är adminvyn (Lista, AI-kuration, Systemkarta).
 - `_template_refs/dossier-references/repos/<id>/` är rå input i en syskonmapp

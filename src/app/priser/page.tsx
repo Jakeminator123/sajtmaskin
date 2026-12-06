@@ -56,7 +56,8 @@ export default function PriserPage() {
           </h1>
           <p className="mb-10 max-w-2xl text-sm leading-relaxed text-muted-foreground md:text-base">
             Credits köps som engångspaket. 1 kr = 1 credit, och credits går inte ut. Du kan börja
-            utan kreditkort — ett konto får en första slutförd generering utan att credits dras.
+            utan kreditkort — ett konto får en första slutförd generering på nivån Låg eller Mellan
+            utan att credits dras.
           </p>
 
           <div className="grid items-start gap-6 md:grid-cols-3">

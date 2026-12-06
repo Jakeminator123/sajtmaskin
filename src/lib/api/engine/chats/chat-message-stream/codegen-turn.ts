@@ -61,6 +61,8 @@ import { buildQaShortCircuitStream, generateQaShortCircuitText } from "./qa-shor
 /** Runs the codegen turn end-to-end and returns the streaming Response. */
 export async function runCodegenTurn(params: {
   acceptedRegistryBlock?: AcceptedRegistryBlock | null;
+  /** The customer chose a registry block as the reference for this build. */
+  registryReferenceOrder?: boolean;
   confirmedHeroOrder?: ConfirmedHeroOrder;
   req: Request;
   onGenerationStarted?: () => void;
@@ -370,7 +372,11 @@ export async function runCodegenTurn(params: {
   const orchestrationStartedAt = Date.now();
   const order = params.confirmedHeroOrder;
   if (order) orchestrationInput.confirmedHeroCorrection = order.choice;
-  const orchestrationBase = await resolveOrchestrationBase(orchestrationInput);
+  // The customer's chosen block is the order: catalog browsing would invite the
+  // generator to pick another one.
+  const orchestrationBase = await (params.acceptedRegistryBlock || params.registryReferenceOrder
+    ? resolveOrchestrationBase(orchestrationInput, { includeRemoteUiRecipes: false })
+    : resolveOrchestrationBase(orchestrationInput));
   if (params.acceptedRegistryBlock && priorDesignPlan) orchestrationBase.buildSpec.designPlan = priorDesignPlan;
   debugLog("orchestration", "Follow-up orchestration base resolved", {
     chatId,

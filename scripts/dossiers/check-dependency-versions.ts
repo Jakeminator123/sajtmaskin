@@ -4,7 +4,9 @@
  * Offline mode is part of normal CI: every non-builtin manifest dependency
  * must resolve to an explicit generated-project range (never `latest`).
  * Registry mode is intended for the scheduled maintenance workflow and proves
- * that every resolved range still exists on npm.
+ * that every resolved range still exists on npm, together with every package
+ * pin the export can write without a dossier (`KNOWN_PACKAGES` and the
+ * explicit `RADIX_PRIMITIVE_RANGES`).
  */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -12,7 +14,9 @@ import { pathToFileURL } from "node:url";
 
 import {
   isBuiltinPackage,
+  KNOWN_PACKAGES,
   parseManifestDependencySpec,
+  RADIX_PRIMITIVE_RANGES,
   resolveExportableVersion,
 } from "../../src/lib/gen/autofix/dep-completer";
 import { getAllDossiers } from "../../src/lib/gen/dossiers/registry";
@@ -133,6 +137,21 @@ export function evaluateDossierDependencyContracts(
   };
 }
 
+/**
+ * Rows for the registry check: every dossier range plus each package pin that
+ * no dossier covers. A pin-only row has no dossier ids.
+ */
+export function collectRegistryRows(
+  checked: readonly DependencyContractRow[],
+  pins: Readonly<Record<string, string>>,
+): DependencyContractRow[] {
+  const rows = new Map(checked.map((row) => [row.pkg, row]));
+  for (const [pkg, range] of Object.entries(pins)) {
+    if (!rows.has(pkg)) rows.set(pkg, { pkg, range, dossierIds: [] });
+  }
+  return Array.from(rows.values()).sort((a, b) => a.pkg.localeCompare(b.pkg));
+}
+
 async function poolMap<T, R>(items: readonly T[], fn: (item: T) => Promise<R>): Promise<R[]> {
   const output = new Array<R>(items.length);
   let cursor = 0;
@@ -184,7 +203,11 @@ async function main() {
     dependencies: entry.dependencies,
   }));
   const contract = evaluateDossierDependencyContracts(dossiers);
-  const registry = wantRegistry ? await checkRegistry(contract.checked) : [];
+  const registry = wantRegistry
+    ? await checkRegistry(
+        collectRegistryRows(contract.checked, { ...KNOWN_PACKAGES, ...RADIX_PRIMITIVE_RANGES }),
+      )
+    : [];
   const registryFailures = registry.filter((row) => !row.ok);
   const failed = contract.issues.length > 0 || registryFailures.length > 0;
 

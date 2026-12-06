@@ -1151,7 +1151,10 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(1);
     expect(events.filter((event) => event.event === "done")).toHaveLength(1);
     expect(commitCredits).toHaveBeenCalledTimes(1);
-    expect(commitCredits).toHaveBeenCalledWith({ chatId, versionId: "ver_golden_1", campaignGenerationEligible: true });
+    expect(commitCredits).toHaveBeenCalledWith(
+      { chatId, versionId: "ver_golden_1", campaignGenerationEligible: true },
+      { onSettlementNotice: expect.any(Function) },
+    );
   });
 
   it("a provider fault (revoked key) charges no credits and leaves a failed generation row", async () => {
@@ -1390,11 +1393,14 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     expect(result.error).toBe(markerError);
     expect(result.events.filter((event) => event.event === "done")).toHaveLength(0);
     expect(commitCreditsWithMarker).toHaveBeenCalledTimes(1);
-    expect(commitCreditsWithMarker).toHaveBeenCalledWith({
-      chatId: "chat_marker_failure",
-      versionId: "ver_golden_1",
-      campaignGenerationEligible: false,
-    });
+    expect(commitCreditsWithMarker).toHaveBeenCalledWith(
+      {
+        chatId: "chat_marker_failure",
+        versionId: "ver_golden_1",
+        campaignGenerationEligible: false,
+      },
+      { onSettlementNotice: expect.any(Function) },
+    );
     expect(failVersionVerificationMock).toHaveBeenCalledWith(
       "ver_golden_1",
       expect.stringContaining("streamavbrott"),
