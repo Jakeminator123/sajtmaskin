@@ -1344,3 +1344,77 @@ describe("GET readiness — late preview:client-error warnings (SM-050)", () => 
     expect(json.readiness?.warnings.map((w) => w.id)).not.toContain("late-client-error");
   });
 });
+
+describe("GET readiness — publish notices (H02)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getEngineChatByIdForRequest.mockResolvedValue({ id: "chat_1", project_id: "proj_1" });
+    maybeAutoAcceptTimedOutRepair.mockImplementation(async (v: unknown) => ({
+      version: v,
+      wasAutoAccepted: false,
+    }));
+    settleStaleVerificationIfNeeded.mockImplementation(async (v: unknown) => ({ version: v }));
+    promoteVersionIfUnleased.mockResolvedValue({ id: "ver_1", verification_state: "passed" });
+    resolveProjectEnv.mockResolvedValue({
+      source: "none",
+      projectId: null,
+      configuredKeys: new Set(),
+      configuredMap: {},
+    });
+    resolveEnvRequirementsFromVersionFiles.mockReturnValue(emptyEnvRequirements());
+    readAllowPlaceholdersInF3.mockResolvedValue(false);
+    resolveSelectedDossiersFromSnapshot.mockReturnValue([]);
+    getEngineVersionErrorLogs.mockResolvedValue([]);
+    createEngineVersionErrorLogs.mockResolvedValue(undefined);
+    deriveTier3BuildSpecForVersion.mockResolvedValue({ requirements: [] });
+    readProductPostcheckVerdictForVersion.mockResolvedValue({ verdict: "pending", retryable: true });
+    getPreferredVersion.mockResolvedValue({
+      id: "ver_1",
+      chat_id: "chat_1",
+      lifecycle_stage: "design",
+      verification_state: "passed",
+      release_state: "promoted",
+      verification_summary: null,
+    });
+  });
+
+  it("flags a design-stage demo form for confirmation without blocking deploy", async () => {
+    getVersionFiles.mockResolvedValue([
+      {
+        path: "app/page.tsx",
+        content: `"use client";
+export default function Page() {
+  return <section data-demo-only><form onSubmit={(e) => e.preventDefault()}><button type="submit">Skicka</button></form></section>;
+}`,
+      },
+    ]);
+
+    const { req, ctx } = readinessRequest();
+    const json = (await (await GET(req, ctx)).json()) as {
+      readiness?: { canDeploy: boolean; warnings: Array<{ id: string; publish?: { confirmLabel?: string } }> };
+    };
+
+    expect(json.readiness?.canDeploy).toBe(true);
+    const notice = json.readiness?.warnings.find((warning) => warning.id === "demo-form");
+    expect(notice?.publish?.confirmLabel).toMatch(/formuläret inte skickar/);
+  });
+
+  it("reports missing feature-runtime keys in the design stage too", async () => {
+    getVersionFiles.mockResolvedValue(minimalReadableVersionFiles());
+    resolveEnvRequirementsFromVersionFiles.mockReturnValue({
+      ...emptyEnvRequirements(),
+      requiredEnvKeys: ["CLERK_SECRET_KEY"],
+      missingEnvKeys: ["CLERK_SECRET_KEY"],
+      featureRuntimeKeys: ["CLERK_SECRET_KEY"],
+    });
+
+    const { req, ctx } = readinessRequest();
+    const json = (await (await GET(req, ctx)).json()) as {
+      readiness?: { canDeploy: boolean; warnings: Array<{ id: string; publish?: { confirmLabel?: string } }> };
+    };
+
+    expect(json.readiness?.canDeploy).toBe(true);
+    const notice = json.readiness?.warnings.find((warning) => warning.id.startsWith("feature-runtime-env"));
+    expect(notice?.publish?.confirmLabel).toMatch(/skyddade sidor blir öppna/);
+  });
+});
