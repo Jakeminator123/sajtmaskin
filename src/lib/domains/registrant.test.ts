@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CENTENARIAN_ID_ERROR,
   EMPTY_REGISTRANT_DRAFT,
   normalizeRegistrantDraft,
   normalizeSwedishIdNumber,
@@ -53,6 +54,40 @@ describe("holder details as people type them", () => {
     });
     expect(registrantSchema.safeParse({ ...draft, acceptedTerms: true }).success).toBe(true);
     expect(registrantFieldErrors(typed)).toEqual({});
+  });
+
+  it("keeps the holder's identity: a + or a holder over 100 is refused, never rewritten to -", () => {
+    const errorsFor = (orgno: string) => registrantFieldErrors({ ...typed, orgno });
+    const sent = (orgno: string) => normalizeRegistrantDraft({ ...typed, orgno }).orgno;
+    const accepted = (orgno: string) =>
+      registrantSchema.safeParse({ ...normalizeRegistrantDraft(typed), orgno, acceptedTerms: true }).success;
+
+    // Ten digits with -: passed on as typed.
+    expect(sent("800101-1234")).toBe("800101-1234");
+    expect(errorsFor("800101-1234")).toEqual({});
+    // Ten digits with +: the holder has turned 100. Kept as typed, refused with its own message.
+    expect(sent("260101+1234")).toBe("260101+1234");
+    expect(errorsFor("260101+1234").orgno).toBe(CENTENARIAN_ID_ERROR);
+    // Twelve digits below 100: the century is implied by -, so only it is dropped.
+    expect(sent("19800101-1234")).toBe("800101-1234");
+    expect(sent("198001011234")).toBe("800101-1234");
+    expect(errorsFor("19800101-1234")).toEqual({});
+    // Twelve digits for a holder over 100: 160101-1234 would be someone born 2016.
+    expect(sent("19160101-1234")).toBe("19160101-1234");
+    expect(errorsFor("191601011234").orgno).toBe(CENTENARIAN_ID_ERROR);
+    expect(errorsFor("19160101+1234").orgno).toBe(CENTENARIAN_ID_ERROR);
+    // The year the holder turns 100 is when + starts.
+    expect(normalizeSwedishIdNumber("19260601-1234", new Date("2025-12-31T12:00:00"))).toBe("260601-1234");
+    expect(normalizeSwedishIdNumber("19260601-1234", new Date("2026-01-01T12:00:00"))).toBe("19260601-1234");
+    // Invalid formats keep the plain message.
+    for (const orgno of ["12345", "80010-1234", "abc", "21000101-1234"]) {
+      expect(errorsFor(orgno).orgno).toBe("Skriv tio siffror, till exempel 556677-8899.");
+    }
+    // The server schema (purchase route and fulfilment) refuses every form but NNNNNN-NNNN.
+    expect(accepted("800101-1234")).toBe(true);
+    for (const orgno of ["260101+1234", "19160101-1234", "19800101-1234", "8001011234"]) {
+      expect(accepted(orgno)).toBe(false);
+    }
   });
 
   it("names each field the schema would refuse, in plain Swedish", () => {

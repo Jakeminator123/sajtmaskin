@@ -14,6 +14,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DomainManager } from "./DomainManager";
+import { CENTENARIAN_ID_ERROR } from "@/lib/domains/registrant";
 
 type FetchHandler = (url: string, init?: RequestInit) => Response | Promise<Response>;
 
@@ -133,6 +134,34 @@ describe("DomainManager error/status surfacing", () => {
     fireEvent.submit(form);
     await screen.findByText("Testkvittot");
     expect(checkout.mock.calls[0][0].registrant).toEqual({ ...fields, orgno: "800101-0000", company: "", acceptedTerms: true });
+  });
+
+  it("never rewrites the personnummer of a holder over 100 and sends nothing", async () => {
+    const checkout = vi.fn();
+    mockFetch((url, init) => {
+      if (url.includes("/api/domains/check")) return json({ results: [{ ...AVAILABLE_RESULT, purchasable: true, renewalSek: 159 }] });
+      checkout(JSON.parse(String(init?.body)));
+      return json({ error: "Testkvittot" }, 409);
+    });
+    render(<DomainManager open onClose={() => {}} chatId="chat_1" />);
+    fireEvent.change(screen.getByPlaceholderText(/mittforetag\.se/i), { target: { value: "mittforetag.se" } });
+    fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Köp" }));
+    const form = screen.getByRole("button", { name: /Till betalning/ }).closest("form")!;
+    fireEvent.click(screen.getByRole("radio", { name: "Privatperson" }));
+    const fields = { firstname: "Test", lastname: "Person", street: "Testgatan 1", zip: "123 45", city: "Teststad", phone: "070-0000000", email: "test@example.test" };
+    for (const [name, value] of Object.entries(fields)) fireEvent.change(form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!, { target: { value } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    const orgno = form.querySelector<HTMLInputElement>('input[name="orgno"]')!;
+    for (const typed of ["260101+0000", "19160101-0000"]) {
+      fireEvent.change(orgno, { target: { value: typed } });
+      fireEvent.blur(orgno);
+      expect(orgno.value).toBe(typed);
+      fireEvent.submit(form);
+      expect(screen.getByText(CENTENARIAN_ID_ERROR)).toBeTruthy();
+    }
+    await act(async () => {});
+    expect(checkout).not.toHaveBeenCalled();
   });
 
   it("starts the holder form from the account and the site's saved company details", async () => {

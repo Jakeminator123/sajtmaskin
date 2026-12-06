@@ -72,17 +72,37 @@ export function normalizeSwedishPhone(input: string): string {
   return digits.slice(0, areaLength) + "-" + digits.slice(areaLength);
 }
 
-/** `5566778899`, `556677-8899` and `19800101-1234` all become `NNNNNN-NNNN`. */
-export function normalizeSwedishIdNumber(input: string): string {
-  const digits = input.replace(/[\s+-]/g, "");
-  if (!/^\d+$/.test(digits)) return input.trim();
-  const ten = digits.length === 12 && /^(?:19|20)/.test(digits) ? digits.slice(2) : digits;
-  return ten.length === 10 ? ten.slice(0, 6) + "-" + ten.slice(6) : input.trim();
+/**
+ * `5566778899`, `556677-8899` and `19800101-1234` all become `NNNNNN-NNNN`.
+ * Loopia's ten-digit format keeps `-`, which is only right before the year the
+ * holder turns 100 (then Skatteverket writes `+`). A `+`, or twelve digits for
+ * someone that old, is left as typed for the schema to refuse: written with `-`
+ * it would name a person born a century later.
+ */
+export function normalizeSwedishIdNumber(input: string, now = new Date()): string {
+  const trimmed = input.trim();
+  if (trimmed.includes("+")) return trimmed;
+  const digits = trimmed.replace(/[\s-]/g, "");
+  if (!/^\d+$/.test(digits)) return trimmed;
+  if (digits.length === 12) {
+    const age = now.getFullYear() - Number(digits.slice(0, 4));
+    return age >= 0 && age < 100 ? digits.slice(2, 8) + "-" + digits.slice(8) : trimmed;
+  }
+  return digits.length === 10 ? digits.slice(0, 6) + "-" + digits.slice(6) : trimmed;
+}
+
+/** A `+` number, or twelve digits from 1900 on, for a holder who has turned 100. */
+function heldByCentenarian(input: string, now = new Date()): boolean {
+  const compact = input.replace(/\s/g, "");
+  if (/^(?:\d{2})?\d{6}\+\d{4}$/.test(compact)) return true;
+  const twelve = /^((?:19|20)\d{2})\d{4}-?\d{4}$/.exec(compact);
+  return twelve !== null && now.getFullYear() - Number(twelve[1]) >= 100;
 }
 
 /**
  * Accept the holder details the way people type them. The server schema stays
- * strict: this rewrites spacing and separators (a `+` becomes `-`) and drops the century digits of a twelve-digit ID number.
+ * strict: this rewrites spacing and separators and drops the century digits of
+ * a twelve-digit ID number, but never turns a `+` into `-`.
  */
 export function normalizeRegistrantDraft(draft: RegistrantDraft): RegistrantDraft {
   const collapse = (value: string) => value.replace(/\s+/g, " ").trim();
@@ -112,6 +132,9 @@ const FIELD_ERRORS: Record<keyof RegistrantDraft, string> = {
   phone: "Skriv ett svenskt nummer, till exempel 070-123 45 67.",
 };
 
+export const CENTENARIAN_ID_ERROR =
+  "Innehavaren har fyllt 100 år (numret skrivs med +), och det kan vi inte registrera här. Köp domänen hos en registrar i stället.";
+
 /** One plain-Swedish message per field that the strict schema would refuse. */
 export function registrantFieldErrors(
   draft: RegistrantDraft,
@@ -125,5 +148,6 @@ export function registrantFieldErrors(
       errors[field as keyof RegistrantDraft] = FIELD_ERRORS[field as keyof RegistrantDraft];
     }
   }
+  if (errors.orgno && heldByCentenarian(draft.orgno)) errors.orgno = CENTENARIAN_ID_ERROR;
   return errors;
 }

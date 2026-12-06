@@ -104,6 +104,16 @@ describe("Loopia XML-RPC", () => {
     expect(loopiaCredentials()).toEqual({ user: "half-pair", password: "documented-secret" });
   });
 
+  it.each([
+    { LOOPIA_API_USER: "documented-user", LOOPIA_API: "legacy-secret" },
+    { LOOPIA_USER: "legacy-user", LOOPIA_API_PASSWORD: "documented-secret" },
+  ])("never builds a login from one pair's user and the other pair's password: %j", (env) => {
+    for (const key of ["LOOPIA_API_USER", "LOOPIA_API_PASSWORD", "LOOPIA_USER", "LOOPIA_API"]) vi.stubEnv(key, "");
+    for (const [key, val] of Object.entries(env)) vi.stubEnv(key, val);
+    expect(loopiaCredentials()).toBeNull();
+    expect(isLoopiaConfigured()).toBe(false);
+  });
+
   it("reads availability and sends a holder for the exact DNS-capable reseller order", async () => {
     responds("OK", { status: "OK", order_reference: "ref1" });
     expect(await domainIsFree("exempel.se")).toBe("OK");
