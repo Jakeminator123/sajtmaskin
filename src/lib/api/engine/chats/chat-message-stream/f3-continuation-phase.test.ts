@@ -28,6 +28,7 @@ import { devLogAppend } from "@/lib/logging/dev-log";
 import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
 import {
   consumeF3MarkerPhaseB,
+  prepareF3ApprovalBuildRound,
   type F3ContinuationDecision,
 } from "./f3-continuation-phase";
 
@@ -68,6 +69,37 @@ beforeEach(() => {
   vi.mocked(chatRepo.addMessage).mockResolvedValue(
     undefined as unknown as Awaited<ReturnType<typeof chatRepo.addMessage>>,
   );
+});
+
+describe("empty F3 approval terminal receipt", () => {
+  it.each(["saved", "unconfirmed", "persist failure", "receipt failure"])("confirms only the persisted close-out (%s)", async boundary => {
+    const onCompleted = vi.fn(async () => { if (boundary === "receipt failure") throw new Error("receipt unavailable"); });
+    if (boundary === "persist failure") vi.mocked(chatRepo.addMessage).mockRejectedValueOnce(new Error("persist unavailable"));
+    else vi.mocked(chatRepo.addMessage).mockResolvedValueOnce(boundary === "unconfirmed" ? undefined as never : { id: "saved-close-out" } as never);
+    const response = await prepareF3ApprovalBuildRound({
+      f3ApprovalBuildRound: true, f3ContinuationDecision: makeDecision("approve"), engineChat: makeEngineChat(),
+      chatId: CHAT_ID, previousFiles: [], optimizedMessage: "Godkänn förslag", promptStartedAt: Date.now(),
+      req: new Request("https://test.local/stream"), attachSessionCookie: response => response, onCompleted,
+    });
+    expect(response).toBeInstanceOf(Response);
+    expect((response as Response).status).toBe(200);
+    expect(onCompleted).toHaveBeenCalledTimes(boundary === "saved" || boundary === "receipt failure" ? 1 : 0);
+    if (onCompleted.mock.calls.length) expect(vi.mocked(chatRepo.addMessage).mock.invocationCallOrder[0]).toBeLessThan(onCompleted.mock.invocationCallOrder[0]);
+    expect(chatRepo.appendF3ApprovedToSnapshot).not.toHaveBeenCalled();
+    await (response as Response).body?.cancel();
+  });
+
+  it("leaves a round that still proceeds to generation uncompleted", async () => {
+    const onCompleted = vi.fn();
+    const result = await prepareF3ApprovalBuildRound({
+      f3ApprovalBuildRound: false, f3ContinuationDecision: null, engineChat: makeEngineChat(), chatId: CHAT_ID,
+      previousFiles: [], optimizedMessage: "Bygg", promptStartedAt: Date.now(), req: new Request("https://test.local/stream"),
+      attachSessionCookie: response => response, onCompleted,
+    });
+    expect(result).not.toBeInstanceOf(Response);
+    expect(chatRepo.addMessage).not.toHaveBeenCalled();
+    expect(onCompleted).not.toHaveBeenCalled();
+  });
 });
 
 describe("consumeF3MarkerPhaseB — unrelated ('Annat') reply (M#li5)", () => {

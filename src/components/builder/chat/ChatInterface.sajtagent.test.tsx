@@ -4,11 +4,16 @@
  * ChatInterface.draft-retention.test.tsx.
  */
 import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
-import { act, useLayoutEffect, type ComponentProps } from "react";
+import { act, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useSendMessage } from "@/lib/hooks/chat/useSendMessage";
+import { DEFAULT_MODEL_TIER } from "@/lib/builder/defaults";
+import type { ChatMessage } from "@/lib/builder/types";
+import { usePersistedChatMessages } from "@/lib/hooks/usePersistedChatMessages";
 import type { MessageOptions } from "@/lib/hooks/chat/types";
 import type { UploadedFile } from "@/components/media/file-upload-zone";
 import type { SajtagentContextValue } from "./sajtagent/SajtagentProvider";
+import { toast } from "sonner";
 
 vi.mock("sonner", () => ({
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn() }),
@@ -67,6 +72,30 @@ function ComposerUnderTest(props: ComponentProps<typeof ChatInterface>) {
   const { composerMode, handleComposerModeChange } = useComposerMode(props.chatId);
   // Lägesväljaren bor i komposern intill Skicka; skalet äger bara läget.
   return <ChatInterface {...props} composerMode={composerMode} onComposerModeChange={handleComposerModeChange} />;
+}
+
+function BuildReceiptComposer({ chatId, projectId }: { chatId: string; projectId: string }) {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const serverMessages: ChatMessage[] = chatId === "chat_1" ? [{
+    id: "awaiting-builder", role: "assistant", content: "Vill du fortsätta?",
+    uiParts: [{ type: "tool:awaiting-input", state: "input-available", output: { question: "Vill du fortsätta?" } }],
+  }] : [];
+  usePersistedChatMessages({
+    chatId, chatIdParam: chatId, appProjectId: projectId, messages, setMessages, serverMessages, serverMessagesChatId: chatId,
+    cancelActiveGeneration: () => {}, isCreatingChat: false, isAnyStreaming: messages.some((message) => message.isStreaming),
+  });
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const lastSentSystemPromptRef = useRef<string | null>(null);
+  const { sendMessage } = useSendMessage({
+    chatId, appProjectId: projectId, setChatId: () => {}, chatIdParam: null, router: { replace: () => {} },
+    selectedModelTier: DEFAULT_MODEL_TIER, enableImageGenerations: false, enableThinking: false,
+    mutateVersions: () => {}, setCurrentPreviewUrl: () => {}, setMessages, resetBeforeCreateChat: () => {},
+  }, {
+    createNewChat: async () => false, streamAbortRef, lastSentSystemPromptRef,
+    startStreamSafetyTimer: () => {}, touchStreamSafetyTimer: () => {}, clearStreamSafetyTimer: () => {},
+  });
+  return <ComposerUnderTest chatId={chatId} onSendMessage={sendMessage}
+    builderAwaitingReply={Boolean(getLatestPendingReply(messages.map(toAIElementsFormat)))} />;
 }
 
 function makeAgent(overrides: Partial<SajtagentContextValue> = {}): SajtagentContextValue {
@@ -1502,4 +1531,236 @@ describe("ChatInterface — kvitto när ett utskick gått iväg (byggkuben)", ()
     expect(build).not.toHaveBeenCalled();
     expect(onTurnSent).not.toHaveBeenCalled();
   });
+});
+
+it("återhämtar byggfrågans kvitto via vanligt Skicka efter transportfel och bevarar nya frågor och chattbyte", async () => {
+  localStorage.clear();
+  const projectId = crypto.randomUUID();
+  const reply = "Ja";
+  const agent = makeAgent();
+  sajtagent.value = agent;
+  const fetchMock = vi.fn().mockResolvedValueOnce(new Response(new ReadableStream({
+    pull(controller) { controller.error(new TypeError("network error")); },
+  }), { headers: { "content-type": "text/event-stream" } }));
+  vi.stubGlobal("fetch", fetchMock);
+  let view = render(<BuildReceiptComposer key="chat_1" chatId="chat_1" projectId={projectId} />);
+
+  await typeAndSend(reply);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(agent.send).not.toHaveBeenCalled();
+  const first = fetchMock.mock.calls[0][1] as RequestInit;
+  await typeAndSend("Vad tycker du om färgerna?");
+  expect(agent.send).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  fetchMock.mockResolvedValueOnce(new Response('event: error\ndata: {"message":"Provider failed"}\n\nevent: done\ndata: {"buildRequestOutcome":"unknown"}\n\n', {
+    headers: { "content-type": "text/event-stream" },
+  }));
+  await typeAndSend(reply);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(agent.send).toHaveBeenCalledTimes(1);
+  const interruptedRetry = fetchMock.mock.calls[1][1] as RequestInit;
+  expect(interruptedRetry.headers).toEqual(first.headers);
+  expect(interruptedRetry.body).toEqual(first.body);
+  expect(JSON.parse(localStorage.getItem("sajtmaskin:messages:chat_1")!).find((message: ChatMessage) => message.role === "user")
+    .pendingBuildRequestId).toBe((first.headers as Record<string, string>)["x-build-request-id"]);
+  // A fresh mount starts empty and restores the real cache + session receipt.
+  view.unmount();
+  view = render(<BuildReceiptComposer key="chat_1" chatId="chat_1" projectId={projectId} />);
+
+  view.rerender(<BuildReceiptComposer key="chat_2" chatId="chat_2" projectId={projectId} />);
+  await typeAndSend(reply);
+  expect(agent.send).toHaveBeenCalledTimes(2);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+
+  view.rerender(<BuildReceiptComposer key="chat_1" chatId="chat_1" projectId={projectId} />);
+  fetchMock.mockResolvedValueOnce(Response.json({ id: "chat_1", reusedBuildRequest: true }));
+  fetchMock.mockResolvedValueOnce(Response.json({ state: "completed" }));
+  fetchMock.mockResolvedValueOnce(Response.json({ id: "chat_1", messages: [
+    { id: "awaiting-builder", role: "assistant", content: "Vill du fortsätta?",
+      uiParts: [{ type: "tool:awaiting-input", state: "input-available", output: { question: "Vill du fortsätta?" } }],
+    },
+    { id: "saved-user", role: "user", content: reply },
+    { id: "saved-answer", role: "assistant", content: "Klar" },
+  ] }));
+  await typeAndSend(reply);
+  expect(fetchMock).toHaveBeenCalledTimes(5);
+  expect(agent.send).toHaveBeenCalledTimes(2);
+  const recovered = fetchMock.mock.calls[2][1] as RequestInit;
+  expect(recovered.headers).toEqual(first.headers);
+  expect(recovered.body).toEqual(first.body);
+  expect(fetchMock.mock.calls[3][0]).toBe("/api/engine/chats/chat_1/build-request");
+  expect((fetchMock.mock.calls[3][1] as RequestInit).headers).toEqual({
+    "x-build-request-id": (first.headers as Record<string, string>)["x-build-request-id"],
+  });
+  expect(fetchMock.mock.calls[4][0]).toBe("/api/engine/chats/chat_1");
+  await typeAndSend(reply);
+  expect(agent.send).toHaveBeenCalledTimes(3);
+  expect(fetchMock).toHaveBeenCalledTimes(5);
+});
+
+
+const CAPTURE_PIXELS = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwyBNBAw/AcAR8oI+ItOQ4UAAAAASUVORK5CYII=";
+const CAPTURE_URL = "https://fixture.public.blob.vercel-storage.com/owner/capture.png";
+function completedCapture(id = "region-pixels", detail: Partial<import("@/lib/builder/inspect-events").InspectCaptureEventDetail> = {}) {
+  window.dispatchEvent(new CustomEvent(INSPECT_CAPTURE_EVENT, { detail: {
+    id, demoUrl: "https://preview.example/chat_1", xPercent: 50, yPercent: 50,
+    viewportWidth: 32, viewportHeight: 24, previewDataUrl: CAPTURE_PIXELS,
+    clip: { x: 8, y: 6, width: 16, height: 12 }, pointSummary: "Markerad yta", ...detail,
+  } }));
+}
+
+it.each(["Fråga", "Auto"])("sends a completed captured image as an owned read-only attachment in %s", async mode => {
+  const agent = makeAgent(); sajtagent.value = agent;
+  const build = vi.fn();
+  const upload = vi.fn(async (_url, init: RequestInit) => {
+    const file = (init.body as FormData).get("file") as File;
+    expect(file.type).toBe("image/png");
+    expect(file.size).toBe(atob(CAPTURE_PIXELS.split(",")[1]).length);
+    return Response.json({ success: true, media: { id: 42, url: CAPTURE_URL, mimeType: "image/png", storageType: "blob" } });
+  });
+  vi.stubGlobal("fetch", upload);
+  render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled onSendMessage={build} />);
+  fireEvent.click(screen.getByRole("radio", { name: mode }));
+  act(() => completedCapture());
+  await waitFor(() => expect(uploadZone.snapshot?.files).toContainEqual(expect.objectContaining({ id: "42", url: CAPTURE_URL, status: "success" })));
+  await typeAndSend("Vad visar den markerade ytan?");
+  expect(agent.send).toHaveBeenCalledExactlyOnceWith("Vad visar den markerade ytan?", expect.objectContaining({
+    allowBuild: false, restrictBuild: true, readTask: { attachmentIds: [42] },
+  }));
+  expect(build).not.toHaveBeenCalled();
+  expect(screen.queryByText("Markerade punkter från preview")).toBeNull();
+  expect(uploadZone.snapshot?.files).toEqual([]);
+  await typeAndSend("Vad tycker du om texten?");
+  expect(agent.send).toHaveBeenCalledTimes(2);
+});
+
+describe("capture uploads belong to the current composer and point instance", () => {
+  function uploads() {
+    const pending: Array<{ resolve: (response: Response) => void; reject: (error: Error) => void }> = [];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve, reject) => pending.push({ resolve, reject }))));
+    return pending;
+  }
+  const normal: UploadedFile = { id: "99", url: "https://files.example/normal.png", filename: "normal.png",
+    mimeType: "image/png", size: 12, status: "success", isPublicUrl: true };
+  function success(id: number) {
+    return Response.json({ success: true, media: { id, url: `${CAPTURE_URL}?id=${id}`, mimeType: "image/png", storageType: "blob" } });
+  }
+  async function settle(pending: ReturnType<typeof uploads>, index: number, outcome: string, id = 42) {
+    await act(async () => {
+      if (outcome === "network-error") pending[index].reject(new Error("Old upload failed"));
+      else pending[index].resolve(outcome === "success" ? success(id) : Response.json({ error: "Old upload failed" }, { status: 500 }));
+    });
+  }
+
+  it.each(["chat", "project", "A→B→A", "unmount"])("drops late upload success/error after %s while a new capture remains usable", async change => {
+    const pending = uploads();
+    const view = render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => uploadZone.snapshot?.onFilesChange([normal]));
+    act(() => completedCapture("same-id"));
+    expect(pending).toHaveLength(1);
+    if (change === "unmount") {
+      view.unmount();
+      await settle(pending, 0, "server-error");
+      expect(toast.error).not.toHaveBeenCalled();
+      return;
+    }
+    const next = change === "project" ? { chatId: "chat_1", projectId: "project_2" }
+      : { chatId: "chat_2", projectId: "project_1" };
+    view.rerender(<ComposerUnderTest {...next} mediaEnabled />);
+    if (change === "A→B→A") view.rerender(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    expect(screen.queryByText("Markerade punkter från preview")).toBeNull();
+    act(() => completedCapture("same-id", { pointSummary: "Ny markering" }));
+    await settle(pending, 0, "success");
+    expect(uploadZone.snapshot?.files).toEqual([normal]);
+    await settle(pending, 1, "success", 43);
+    expect(uploadZone.snapshot?.files?.map(file => file.id)).toEqual(["43", "99"]);
+    expect(screen.getByText("Ny markering")).toBeTruthy();
+  });
+
+  it.each(["server-error", "network-error"])("ignores a late %s after A→B→A without changing a new pending point", async outcome => {
+    const pending = uploads();
+    const view = render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => completedCapture("same-id"));
+    view.rerender(<ComposerUnderTest chatId="chat_2" projectId="project_2" mediaEnabled />);
+    view.rerender(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => completedCapture("same-id", { pointSummary: "Ny markering" }));
+    await settle(pending, 0, outcome);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(screen.queryByText("Old upload failed")).toBeNull();
+    expect(screen.getByText("Laddar upp punktbild...")).toBeTruthy();
+    await settle(pending, 1, "success", 43);
+    expect(uploadZone.snapshot?.files?.map(file => file.id)).toEqual(["43"]);
+  });
+
+  it.each(["success", "server-error", "network-error"])("ignores %s for a removed point and completes the other capture", async outcome => {
+    const pending = uploads();
+    render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => uploadZone.snapshot?.onFilesChange([normal]));
+    act(() => { completedCapture("removed", { xPercent: 10 }); completedCapture("kept", { xPercent: 70 }); });
+    const removed = screen.getByTitle("Punkt 2: x 10.0% y 50.0%").parentElement!;
+    fireEvent.click(within(removed).getByTitle("Ta bort punkt"));
+    await settle(pending, 0, outcome);
+    expect(uploadZone.snapshot?.files).toEqual([normal]);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(screen.getByText("Laddar upp punktbild...")).toBeTruthy();
+    await settle(pending, 1, "success", 43);
+    expect(uploadZone.snapshot?.files?.map(file => file.id)).toEqual(["43", "99"]);
+  });
+
+  it.each(["success", "server-error"])("keeps only the replacement when a repeated capture id gets a late %s", async outcome => {
+    const pending = uploads();
+    render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => completedCapture("same-id"));
+    act(() => completedCapture("same-id", { pointSummary: "Ersatt markering", xPercent: 70 }));
+    expect(screen.getByText("Ersatt markering")).toBeTruthy();
+    await settle(pending, 1, "success", 43);
+    await settle(pending, 0, outcome);
+    expect(uploadZone.snapshot?.files?.map(file => file.id)).toEqual(["43"]);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("does not resurrect the ninth capture's evicted point and keeps concurrent captures", async () => {
+    const pending = uploads();
+    render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled />);
+    act(() => { for (let index = 0; index < 9; index++) completedCapture(`point-${index}`); });
+    expect(screen.getAllByTitle("Ta bort punkt")).toHaveLength(8);
+    await settle(pending, 0, "success", 40);
+    expect(uploadZone.snapshot?.files).toEqual([]);
+    for (let index = 8; index > 0; index--) await settle(pending, index, "success", 40 + index);
+    expect(uploadZone.snapshot?.files).toHaveLength(8);
+    expect(uploadZone.snapshot?.files?.some(file => file.id === "40")).toBe(false);
+  });
+});
+
+it("keeps the exact completed capture URL in an ordinary builder send", async () => {
+  sajtagent.value = makeAgent();
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, media: { id: 42, url: CAPTURE_URL, mimeType: "image/png", storageType: "blob" } })));
+  render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled onSendMessage={build} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  act(() => completedCapture());
+  await waitFor(() => expect(uploadZone.snapshot?.files).toHaveLength(1));
+  await typeAndSend("Gör den markerade ytan större");
+  expect(build).toHaveBeenCalledWith(expect.stringContaining("Gör den markerade ytan större"), expect.objectContaining({
+    attachments: [expect.objectContaining({ url: CAPTURE_URL, mimeType: "image/png", purpose: "inspect point x=50.0 y=50.0" })],
+  }));
+});
+
+it.each(["pending", "failed", "unowned"])("does not silently omit a %s capture when asking Alina", async state => {
+  const agent = makeAgent(); sajtagent.value = agent;
+  let release!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(() => state === "pending" ? new Promise<Response>(resolve => { release = resolve; }) : Promise.resolve(
+    state === "failed" ? Response.json({ error: "Upload failed" }, { status: 500 })
+      : Response.json({ success: true, media: { id: "capture-without-media-id", url: CAPTURE_URL, mimeType: "image/png", storageType: "blob" } }),
+  )));
+  const build = vi.fn();
+  render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled onSendMessage={build} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
+  act(() => completedCapture());
+  await act(async () => {});
+  fireEvent.change(screen.getByRole("textbox", { name: "Skriv en uppdatering" }), { target: { value: "Vad visar bilden?" } });
+  expect(screen.getByRole("button", { name: "Skicka" }).hasAttribute("disabled")).toBe(true);
+  expect(agent.send).not.toHaveBeenCalled();
+  expect(build).not.toHaveBeenCalled();
+  if (state === "pending") await act(async () => { release(Response.json({ error: "Fixture closed" }, { status: 500 })); });
 });

@@ -14,7 +14,6 @@ type HealthFeatureFlags = {
 type Params = {
   fetchHealthFeatures: (signal?: AbortSignal) => Promise<HealthFeatureFlags | null>;
   featureWarnedRef: MutableRefObject<{ imageGen: boolean; blob: boolean }>;
-  setEnableImageGenerations: Dispatch<SetStateAction<boolean>>;
   setIsImageGenerationsSupported: Dispatch<SetStateAction<boolean>>;
   setIsMediaEnabled: Dispatch<SetStateAction<boolean>>;
 };
@@ -26,7 +25,6 @@ type Params = {
 export function useBuilderFeatureFlags({
   fetchHealthFeatures,
   featureWarnedRef,
-  setEnableImageGenerations,
   setIsImageGenerationsSupported,
   setIsMediaEnabled,
 }: Params) {
@@ -42,7 +40,8 @@ export function useBuilderFeatureFlags({
         if (!isActive) return;
         setIsMediaEnabled(blobEnabled);
         setIsImageGenerationsSupported(imageGenerationsEnabled);
-        if (!imageGenerationsEnabled) setEnableImageGenerations(false);
+        // Availability masks new requests in the controller. It must not
+        // overwrite the customer's persisted per-chat image preference.
         if (!imageGenerationsEnabled && !featureWarnedRef.current.imageGen) {
           featureWarnedRef.current.imageGen = true;
           const reason = reasons?.imageGenerations || "AI-konfiguration saknas";
@@ -67,5 +66,5 @@ export function useBuilderFeatureFlags({
       isActive = false;
       controller.abort();
     };
-  }, [fetchHealthFeatures, setIsMediaEnabled, setIsImageGenerationsSupported, setEnableImageGenerations, featureWarnedRef]);
+  }, [fetchHealthFeatures, setIsMediaEnabled, setIsImageGenerationsSupported, featureWarnedRef]);
 }

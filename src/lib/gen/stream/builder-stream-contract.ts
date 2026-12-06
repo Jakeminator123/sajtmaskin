@@ -21,7 +21,10 @@
  */
 
 export type BuilderMetaPayload = Record<string, unknown>;
-export type BuilderDonePayload = Record<string, unknown>;
+export type BuilderDonePayload = Record<string, unknown> & {
+  /** Only the execution owner may attest that a failed order persisted no artefact. */
+  buildRequestOutcome?: "failed" | "unknown";
+};
 export type BuilderErrorPayload = { message: string } & Record<string, unknown>;
 export type BuilderToolCallPayload = {
   toolName: string;

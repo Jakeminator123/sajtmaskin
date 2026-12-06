@@ -27,6 +27,7 @@ import { mergeDossierIdCapabilities } from "@/lib/builder/dossier-id-request";
 import { MAX_PROMPT_HANDOFF_CHARS } from "@/lib/builder/prompt-limits";
 import { orchestratePromptMessage } from "@/lib/builder/prompt-orchestration";
 import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
+import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, failBuildRequest, identifyBuildRequest, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { getGuidedChoicesForFirstChat } from "@/lib/db/services/guided-chat-order";
 import { getConfirmedHeroSource } from "@/lib/db/services/version-hero-orders";
@@ -122,6 +123,8 @@ export async function handleMessageStreamRequest(
   const runHandler = () => runWithGenerationWork(async (generationComplete) => {
     let acquiredGenerationLock: ChatGenerationLock | null = null;
     let acquiredUserGenerationLock: ChatGenerationLock | null = null;
+    let acceptedBuildRequest: BuildRequest | null = null;
+    let generationStarted = false;
     try {
       const response = await runWithLlmUsageContext({ sessionId }, async () => {
         const promptStartedAt = Date.now();
@@ -151,6 +154,7 @@ export async function handleMessageStreamRequest(
           promptSource,
         } = validationResult.data;
         const requestAttachments = normalizeRequestAttachments(attachments);
+        if (!validBuildRequestId(req.headers.get("x-build-request-id"))) return attachSessionCookie(NextResponse.json({ error: "invalid_build_request_id" }, { status: 400 }));
         let message = requestedMessage;
         let system = requestSystem;
         let parsedMeta = parseChatRequestMeta(meta);
@@ -195,6 +199,20 @@ export async function handleMessageStreamRequest(
           );
         }
 
+        // The same order must keep its identity across the requested project
+        // move and a later refetch. Verify the destination before looking up
+        // its receipt, but leave the actual move behind the chat lock/gates.
+        const requestedProjectId = parsedMeta.appProjectId;
+        const ownedBuildTarget = requestedProjectId && requestedProjectId !== engineChat.project_id
+          ? await getAppProjectByIdForRequest(req, requestedProjectId, { sessionId }) : null;
+        if (requestedProjectId && requestedProjectId !== engineChat.project_id && !ownedBuildTarget) {
+          return attachSessionCookie(NextResponse.json({ error: "forbidden" }, { status: 403 }));
+        }
+        const buildRequestProjectId = ownedBuildTarget?.id ?? engineChat.project_id;
+        const buildRequest = buildRequestProjectId
+          ? identifyBuildRequest(req, usageOwnerId, buildRequestProjectId, validationResult.data) : null;
+        const replay = await replayBuildRequest(buildRequest);
+        if (replay) return attachSessionCookie(replay);
         const generationLockResult = await acquireChatGenerationLock(engineChat.id);
         if (generationLockResult.status !== "acquired") {
           return attachSessionCookie(
@@ -397,14 +415,14 @@ export async function handleMessageStreamRequest(
           // IDOR guard: the caller can request a re-mapping to any
           // project id, so we must independently verify they actually
           // own the target project before re-pointing the chat row.
-          const ownedTarget = await getAppProjectByIdForRequest(req, metaAppProjectId, {
-            sessionId,
-          });
+          const ownedTarget = ownedBuildTarget;
           if (!ownedTarget) {
             return attachSessionCookie(NextResponse.json({ error: "forbidden" }, { status: 403 }));
           }
           try {
-            await chatRepo.updateChatProjectId(engineChat.id, ownedTarget.id);
+            if (!await chatRepo.updateChatProjectId(engineChat.id, ownedTarget.id)) {
+              return attachSessionCookie(NextResponse.json({ error: "project_mapping_unavailable" }, { status: 503 }));
+            }
             engineChat.project_id = ownedTarget.id;
           } catch (error) {
             console.warn(
@@ -416,6 +434,7 @@ export async function handleMessageStreamRequest(
                 error: error instanceof Error ? error.message : String(error),
               },
             );
+            return attachSessionCookie(NextResponse.json({ error: "project_mapping_unavailable" }, { status: 503 }));
           }
         }
 
@@ -654,6 +673,9 @@ export async function handleMessageStreamRequest(
           return attachSessionCookie(creditCheck.response);
         }
         acquiredUserGenerationLock = creditCheck.generationLock;
+        const accepted = await acceptBuildRequest(buildRequest, engineChat.id);
+        if (accepted) return attachSessionCookie(accepted);
+        acceptedBuildRequest = buildRequest;
         const { fileDerivedTier3BuildSpec, f3ResolvedBaseVersionId } = f3GateResult;
         // OMTAG Fas 2·A / E2: unified follow-up predicate. `isOrchestrationFollowUp`
         // drives routing + orchestration decisions in this function;
@@ -924,7 +946,9 @@ export async function handleMessageStreamRequest(
             });
 
         if (metaPlanMode) {
+          generationStarted = true;
           return runPlanModeTurn({
+            onCompleted: () => completeBuildRequest(acceptedBuildRequest),
             chatId,
             engineChat,
             message,
@@ -990,6 +1014,7 @@ export async function handleMessageStreamRequest(
         // P2 F3-loop (åtgärd 1): the approval round must BUILD, not
         // re-propose (see `prepareF3ApprovalBuildRound`).
         const f3ApprovalRound = await prepareF3ApprovalBuildRound({
+          onCompleted: () => completeBuildRequest(acceptedBuildRequest),
           f3ApprovalBuildRound,
           f3ContinuationDecision,
           engineChat,
@@ -1007,6 +1032,9 @@ export async function handleMessageStreamRequest(
         const { f3ApprovedDossierCapabilities, f3EffectiveApprovedProviders } = f3ApprovalRound;
 
         return await runCodegenTurn({
+          onGenerationStarted: () => { generationStarted = true; },
+          onConfirmedNoArtifact: () => failBuildRequest(acceptedBuildRequest),
+          onCompleted: (versionId) => completeBuildRequest(acceptedBuildRequest, versionId),
           acceptedRegistryBlock,
           confirmedHeroOrder,
           req,
@@ -1081,6 +1109,13 @@ export async function handleMessageStreamRequest(
         });
       }
     });
+      if (!response.ok && !generationStarted) await failBuildRequest(acceptedBuildRequest).catch(() => {});
+      if (acceptedBuildRequest) {
+        const work = generationComplete();
+        if (work) void work.then(() => settleBuildRequest(acceptedBuildRequest)).catch(() => {});
+        // A successful HTTP response alone is not proof of a persisted result.
+        else await settleBuildRequest(acceptedBuildRequest).catch(() => {});
+      }
       return bindUserGenerationLockToResponse(
         bindChatGenerationLockToResponse(response, acquiredGenerationLock),
         acquiredUserGenerationLock,

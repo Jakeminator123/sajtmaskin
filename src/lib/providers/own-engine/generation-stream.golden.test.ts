@@ -761,6 +761,64 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     };
   }
 
+  it.each(["question", "version"])("confirms the persisted %s with no original response reader", async ending => {
+    const onCompleted = vi.fn(async () => {});
+    if (ending === "question") {
+      const { EmptyGenerationError } = await import("@/lib/gen/stream/finalize-version");
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(new EmptyGenerationError("chat_receipt_terminal", null));
+    }
+    await runWithGenerationWork(async completion => {
+      const stream = createOwnEngineGenerationStream({
+        ...(ending === "question" ? f3ToolOnlyStreamParams("chat_receipt_terminal", 0) : {
+          ...providerFaultParams("chat_receipt_terminal", {}),
+          pipelineStream: pipelineStreamFromSsePayload(formatSSEEvent("content", { text: "generated output" }) + formatSSEEvent("done", {})),
+        }),
+        onCompleted,
+      });
+      await completion();
+      await stream.cancel();
+    });
+    expect(onCompleted).toHaveBeenCalledOnce();
+    if (ending === "question") {
+      expect(onCompleted).toHaveBeenCalledWith(undefined);
+      expect(addMessageMock.mock.invocationCallOrder[0]).toBeLessThan(onCompleted.mock.invocationCallOrder[0]);
+    } else {
+      const saved = await finalizeAndSaveVersionMock.mock.results[0].value;
+      expect(onCompleted).toHaveBeenCalledWith(saved.version.id);
+      expect(finalizeAndSaveVersionMock.mock.invocationCallOrder[0]).toBeLessThan(onCompleted.mock.invocationCallOrder[0]);
+    }
+  });
+
+  it.each(["question", "version"])("keeps a successful %s successful when receipt observation cannot be saved", async ending => {
+    const onCompleted = vi.fn(async () => { throw new Error("Receipt DB unavailable"); });
+    if (ending === "question") {
+      const { EmptyGenerationError } = await import("@/lib/gen/stream/finalize-version");
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(new EmptyGenerationError("chat_receipt_observer_failure", null));
+    }
+    const events = await collectSseEvents(createOwnEngineGenerationStream({
+      ...(ending === "question" ? f3ToolOnlyStreamParams("chat_receipt_observer_failure", 0) : {
+        ...providerFaultParams("chat_receipt_observer_failure", {}),
+        pipelineStream: pipelineStreamFromSsePayload(formatSSEEvent("content", { text: "generated output" }) + formatSSEEvent("done", {})),
+      }),
+      onCompleted,
+    }));
+    expect(onCompleted).toHaveBeenCalledOnce();
+    expect(events.filter(event => event.event === "done")).toHaveLength(1);
+    expect(events.filter(event => event.event === "error")).toHaveLength(0);
+    expect(events.find(event => event.event === "done")?.data).toMatchObject(ending === "question" ? { awaitingInput: true } : { versionId: "ver_golden_1" });
+    expect(finalizeAndSaveVersionMock).toHaveBeenCalledOnce();
+    expect(commitCredits).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a failed question write uncertain", async () => {
+    const onCompleted = vi.fn(async () => {});
+    const { EmptyGenerationError } = await import("@/lib/gen/stream/finalize-version");
+    finalizeAndSaveVersionMock.mockRejectedValueOnce(new EmptyGenerationError("chat_receipt_no_question", null));
+    addMessageMock.mockRejectedValueOnce(new Error("DB unavailable"));
+    await collectSseEvents(createOwnEngineGenerationStream({ ...f3ToolOnlyStreamParams("chat_receipt_no_question", 0), onCompleted }));
+    expect(onCompleted).not.toHaveBeenCalled();
+  });
+
   it("observes engine billing completion after reader cancellation", async () => {
     let finishBilling!: () => void;
     const billing = new Promise<void>((resolve) => { finishBilling = resolve; });
@@ -1020,6 +1078,49 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       commitCredits,
     };
   }
+
+  it.each([false, true])("confirms a no-artifact failure on the server when client cancellation is %s", async (cancelClient) => {
+    const onConfirmedNoArtifact = vi.fn(async () => {});
+    await runWithGenerationWork(async completion => {
+      const stream = createOwnEngineGenerationStream({
+        ...providerFaultParams("chat_receipt_failed", { message: "Provider failed", providerFault: true }),
+        onConfirmedNoArtifact,
+      });
+      if (cancelClient) await stream.cancel("connection dropped before done");
+      await completion();
+      if (!cancelClient) await stream.cancel();
+    });
+    expect(onConfirmedNoArtifact).toHaveBeenCalledOnce();
+  });
+
+  it("preserves unknown persistence outcomes instead of authorizing a second build", async () => {
+    const onConfirmedNoArtifact = vi.fn(async () => {});
+    const onCompleted = vi.fn(async () => {});
+    finalizeAndSaveVersionMock.mockRejectedValue(new Error("Persistence acknowledgement lost after write"));
+    const stream = createOwnEngineGenerationStream({
+      ...providerFaultParams("chat_receipt_unknown", {}),
+      onCompleted,
+      pipelineStream: pipelineStreamFromSsePayload(formatSSEEvent("content", { text: "generated output" }) + formatSSEEvent("done", {})),
+      onConfirmedNoArtifact,
+    });
+    const events = await collectSseEvents(stream);
+    expect(events.find(event => event.event === "done")?.data).toMatchObject({ buildRequestOutcome: "unknown" });
+    expect(onCompleted).not.toHaveBeenCalled();
+    expect(onConfirmedNoArtifact).not.toHaveBeenCalled();
+  });
+
+  it("preserves a recovered saved version after an upstream error", async () => {
+    const onConfirmedNoArtifact = vi.fn(async () => {});
+    const stream = createOwnEngineGenerationStream({
+      ...providerFaultParams("chat_receipt_recovered", {}),
+      pipelineStream: pipelineStreamFromSsePayload(formatSSEEvent("error", { message: "Connection ended" }) + formatSSEEvent("content", { text: "generated output" }) + formatSSEEvent("done", {})),
+      onConfirmedNoArtifact,
+    });
+    const events = await collectSseEvents(stream);
+    expect(events.find(event => event.event === "done")?.data).toMatchObject({ versionId: "ver_golden_1" });
+    expect(events.find(event => event.event === "done")?.data).not.toHaveProperty("buildRequestOutcome", "failed");
+    expect(onConfirmedNoArtifact).not.toHaveBeenCalled();
+  });
 
   it("settles one persisted version after multiple tool steps and one final completion", async () => {
     const chatId = "chat_multi_step_billing";

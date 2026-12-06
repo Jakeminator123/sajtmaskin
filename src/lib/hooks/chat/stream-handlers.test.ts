@@ -37,6 +37,7 @@ vi.mock("@/lib/utils/debug", () => ({
 }));
 
 import { handleSseStream, type StreamContext } from "./stream-handlers";
+import { ConfirmedBuildFailure } from "./build-request";
 
 function createMessageStore() {
   let messages: ChatMessage[] = [
@@ -197,7 +198,7 @@ describe("handleSseStream", () => {
     expect(toast.message).toHaveBeenCalledWith("Serverreparation tillgänglig", expect.anything());
   });
 
-  it("throws when an SSE error is followed by done without a recovered artifact", async () => {
+  it.each(["create", "send"] as const)("marks error→done as a confirmed terminal failure for %s", async (streamType) => {
     consumeSseResponse.mockImplementation(
       async (
         _response: Response,
@@ -205,18 +206,39 @@ describe("handleSseStream", () => {
       ) => {
         onEvent("chatId", { id: "chat_1" }, "");
         onEvent("error", { message: "Stream kaputt" }, "");
-        onEvent("done", { chatId: "chat_1" }, "");
+        onEvent("done", { chatId: "chat_1", buildRequestOutcome: "failed" }, "");
       },
     );
 
     const store = createMessageStore();
     const { ctx } = createContext(store.setMessages);
+    ctx.streamType = streamType;
+    if (streamType === "send") ctx.chatId = "chat_1";
 
     await expect(
       handleSseStream(new Response(null), ctx, new AbortController().signal),
-    ).rejects.toThrow("Stream kaputt");
+    ).rejects.toBeInstanceOf(ConfirmedBuildFailure);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(toast.warning).not.toHaveBeenCalled();
+  });
+
+  it.each(["failed", "unknown", "legacy"] as const)("uses the real first SSE read for error→done without chatId with outcome %s", async (outcome) => {
+    const realSse = await vi.importActual<typeof import("@/lib/builder/sse")>("@/lib/builder/sse");
+    consumeSseResponse.mockImplementationOnce(realSse.consumeSseResponse);
+    const done = outcome === "legacy" ? {} : { buildRequestOutcome: outcome };
+    let reads = 0;
+    const body = new ReadableStream<Uint8Array>({ pull(controller) {
+      reads++;
+      controller.enqueue(new TextEncoder().encode(`event: error\ndata: {"message":"Provider failed"}\n\nevent: done\ndata: ${JSON.stringify(done)}\n\n`));
+      controller.close();
+    } });
+    const store = createMessageStore();
+    const { ctx } = createContext(store.setMessages);
+    const failure = await handleSseStream(new Response(body), ctx, new AbortController().signal).catch(error => error);
+    expect(reads).toBe(1);
+    expect(failure).toBeInstanceOf(Error);
+    if (outcome === "failed") expect(failure).toBeInstanceOf(ConfirmedBuildFailure);
+    else expect(failure).not.toBeInstanceOf(ConfirmedBuildFailure);
   });
 
   it("surfaces an explicit empty-generation failure when done has no version or preview", async () => {

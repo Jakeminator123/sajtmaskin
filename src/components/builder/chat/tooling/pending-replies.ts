@@ -169,7 +169,9 @@ export function getLatestEnvRequirement(messages: AIElementsMessage[]): EnvRequi
 
 export function hasUserMessageAfter(messages: AIElementsMessage[], assistantMessageIndex: number): boolean {
   for (let index = assistantMessageIndex + 1; index < messages.length; index += 1) {
-    if (messages[index]?.role === "user") return true;
+    // An optimistic answer with an unknown receipt must still be routable to
+    // this question for recovery. Replayed server history has no local marker.
+    if (messages[index]?.role === "user" && !messages[index].pendingBuildRequestId) return true;
   }
   return false;
 }
