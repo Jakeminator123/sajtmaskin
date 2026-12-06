@@ -12,6 +12,12 @@
  * {@link READ_FILES_MAX_ROUNDS} rundor per användarfråga, och en teckenbudget
  * som klipper stora filer i stället för att svälla prompten.
  *
+ * H11: klippningen sker på hela rader. Filhuvudet säger vilka rader agenten
+ * ser («rad a–b av N») och var nästa runda ska börja (`startLine`), så en stor
+ * fil kan läsas klart över flera rundor. Begärda filer som inte rymdes i
+ * rundan redovisas som ej lästa i stället för att tappas tyst.
+ * `search_code` söker i samma ägarverifierade filer och ger `sökväg:rad`.
+ *
  * Budgeten härleds från chat-transportens tak per meddelande
  * (`OPENCLAW_CHAT_MAX_CONTENT_CHARS`): klienten klipper varje meddelande där
  * och servern avvisar allt över. En tur som är större skulle klippas TYST, och
@@ -37,15 +43,37 @@ export interface ReadableFile {
   content: string;
 }
 
+/** Radintervall i en fil, 1-baserat och inklusive. Saknas en gräns gäller filens början/slut. */
+export interface ReadFileRange {
+  startLine?: number;
+  endLine?: number;
+}
+
+export interface ReadFileRequest extends ReadFileRange {
+  path: string;
+}
+
 export interface SelectedFile {
   name: string;
   content: string;
+  /** Innehållet slutar före det begärda intervallets slut (teckenbudgeten). */
   truncated: boolean;
+  /** Första och sista raden i `content`, 1-baserade. */
+  startLine?: number;
+  endLine?: number;
+  /** Filens radantal. */
+  totalLines?: number;
+  /** Sista raden i det begärda intervallet. */
+  rangeEndLine?: number;
+  /** Sista raden är längre än budgeten och visas bara delvis. */
+  lineCut?: boolean;
 }
 
 export interface ReadFilesSelection {
   files: SelectedFile[];
   missing: string[];
+  /** Begärda sökvägar som inte lästes i rundan (teckenbudgeten eller taket på antal filer). */
+  skipped?: string[];
 }
 
 /** Samma normalisering som manifestet: inga inledande `./`, `/` eller backslash. */
@@ -57,14 +85,69 @@ export function normalizeReadPath(raw: string): string {
     .replace(/^\/+/, "");
 }
 
+/** Agentens radintervall per sökväg → begäran per fil (`read_files`-blockets form). */
+export function readFileRequestsFor(action: {
+  paths: readonly string[];
+  ranges?: Readonly<Record<string, ReadFileRange>>;
+}): Array<string | ReadFileRequest> {
+  return action.paths.map((path) => {
+    const range = action.ranges?.[path];
+    return range ? { path, ...range } : path;
+  });
+}
+
+/** Filens rader; en avslutande radbrytning ger ingen extra tom rad. */
+function splitFileLines(content: string): string[] {
+  const lines = content.split("\n");
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+/**
+ * Ta hela rader från `start` (index) fram till `end` (exklusivt) inom
+ * `budget` tecken. Ryms inte ens första raden tas inget (`next === start`),
+ * så nästa runda börjar på samma rad och får se den hel. Bara när
+ * `mayCutFirstLine` gäller (raden ensam är längre än taket per fil och kan
+ * aldrig visas hel) visas början av den (`lineCut`), så en minifierad rad
+ * inte låser läsningen.
+ */
+function takeLines(
+  lines: readonly string[],
+  start: number,
+  end: number,
+  budget: number,
+  mayCutFirstLine: boolean,
+): { text: string; next: number; lineCut: boolean } {
+  let text = "";
+  let index = start;
+  while (index < end) {
+    const piece = index > start ? `\n${lines[index]}` : lines[index];
+    if (text.length + piece.length > budget) break;
+    text += piece;
+    index += 1;
+  }
+  if (index === start && start < end && budget > 0 && mayCutFirstLine) {
+    return { text: lines[start].slice(0, budget), next: start + 1, lineCut: true };
+  }
+  return { text, next: index, lineCut: false };
+}
+
+function positiveLine(value: number | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 1 ? Math.trunc(value) : undefined;
+}
+
 /**
  * Plocka ut de begärda filerna ur versionens fillista. Okända sökvägar
  * rapporteras som saknade (modellen ska inte få tro att de lästes). Budgeten
- * klipper per fil och totalt; en klippt fil markeras så svaret kan säga det.
+ * klipper på hela rader per fil och totalt; en klippt fil bär sitt radintervall
+ * så turen kan säga var nästa runda börjar. Ryms inte filens första rad i det
+ * som är kvar av rundan tas inget ur filen (huvudet pekar på samma rad) och
+ * rundan slutar där. Sökvägar som inte ryms (taket på antal eller slut på
+ * budget) hamnar i `skipped`.
  */
 export function selectRequestedFiles(
   files: readonly ReadableFile[],
-  requestedPaths: readonly string[],
+  requests: readonly (string | ReadFileRequest)[],
   limits: {
     maxPaths?: number;
     maxCharsPerFile?: number;
@@ -74,56 +157,180 @@ export function selectRequestedFiles(
   const maxPaths = limits.maxPaths ?? READ_FILES_MAX_PATHS;
   const maxCharsPerFile = limits.maxCharsPerFile ?? READ_FILES_MAX_CHARS_PER_FILE;
   const maxTotalChars = limits.maxTotalChars ?? READ_FILES_MAX_TOTAL_CHARS;
+  /** En rad som ensam är längre än så här kan aldrig läsas hel i en runda. */
+  const lineCap = Math.min(maxCharsPerFile, maxTotalChars);
   const byName = new Map(files.map((file) => [normalizeReadPath(file.name), file]));
   const seen = new Set<string>();
   const selected: SelectedFile[] = [];
   const missing: string[] = [];
+  const skipped: string[] = [];
   let used = 0;
+  let exhausted = false;
 
-  for (const raw of requestedPaths) {
-    const path = normalizeReadPath(raw);
+  for (const raw of requests) {
+    const request: ReadFileRequest = typeof raw === "string" ? { path: raw } : raw;
+    const path = normalizeReadPath(request.path);
     if (!path || seen.has(path)) continue;
     seen.add(path);
-    if (selected.length + missing.length >= maxPaths) break;
+    if (selected.length + missing.length >= maxPaths || exhausted || used >= maxTotalChars) {
+      skipped.push(path);
+      continue;
+    }
     const file = byName.get(path);
     if (!file) {
       missing.push(path);
       continue;
     }
-    const remaining = Math.max(0, maxTotalChars - used);
-    const budget = Math.min(maxCharsPerFile, remaining);
-    const truncated = file.content.length > budget;
-    const content = truncated ? file.content.slice(0, budget) : file.content;
-    used += content.length;
-    selected.push({ name: path, content, truncated });
-    if (used >= maxTotalChars) break;
+    const lines = splitFileLines(file.content);
+    const totalLines = lines.length;
+    const startLine = positiveLine(request.startLine) ?? 1;
+    const requestedEnd = positiveLine(request.endLine);
+    const rangeEndLine = Math.min(totalLines, Math.max(startLine, requestedEnd ?? totalLines));
+    if (startLine > totalLines) {
+      // Utanför filen: tomt innehåll, och huvudet säger hur lång filen är.
+      selected.push({ name: path, content: "", truncated: false, startLine, endLine: totalLines, totalLines, rangeEndLine: totalLines });
+      continue;
+    }
+    const budget = Math.min(maxCharsPerFile, maxTotalChars - used);
+    const taken = takeLines(lines, startLine - 1, rangeEndLine, budget, lines[startLine - 1].length > lineCap);
+    // Inget fick plats: huvudet säger «läs från startLine» och resten av rundan är slut.
+    if (taken.next < startLine) exhausted = true;
+    used += taken.text.length;
+    selected.push({
+      name: path,
+      content: taken.text,
+      truncated: taken.lineCut || taken.next < rangeEndLine,
+      startLine,
+      // Sista visade raden; `startLine - 1` när inget fick plats.
+      endLine: taken.next,
+      totalLines,
+      rangeEndLine,
+      lineCut: taken.lineCut,
+    });
   }
 
-  return { files: selected, missing };
+  return { files: selected, missing, skipped };
 }
 
-const TURN_INTRO = `${READ_FILES_TURN_PREFIX} Här är innehållet i de filer du bad om. Svara nu på användarens fråga med koden framför dig; citera sökvägar.`;
-const TRUNCATED_MARK = " (klippt vid teckenbudgeten — be om resten i en ny runda om det behövs)";
+const TURN_INTRO = `${READ_FILES_TURN_PREFIX} Här är innehållet i de filer du bad om; filhuvudet säger vilka rader du ser. Svara nu på användarens fråga med koden framför dig; citera sökvägar.`;
 const PART_SEPARATOR = "\n\n";
 
-function fileHeader(name: string, truncated: boolean): string {
-  return `--- ${name}${truncated ? TRUNCATED_MARK : ""} ---\n`;
+interface FileWindow {
+  name: string;
+  startLine: number;
+  endLine: number;
+  totalLines: number;
+  rangeEndLine: number;
+  truncated: boolean;
+  lineCut: boolean;
+}
+
+function fileWindow(file: SelectedFile): FileWindow {
+  const totalLines = file.totalLines ?? splitFileLines(file.content).length;
+  const startLine = file.startLine ?? 1;
+  const endLine = file.endLine ?? totalLines;
+  return {
+    name: file.name,
+    startLine,
+    endLine,
+    totalLines,
+    rangeEndLine: file.rangeEndLine ?? totalLines,
+    truncated: file.truncated,
+    lineCut: file.lineCut ?? false,
+  };
+}
+
+/**
+ * Filhuvudet. En hel fil får det korta huvudet; ett utsnitt säger vilka rader
+ * det är och, om budgeten tog slut, var nästa runda ska börja.
+ */
+function fileHeader(view: FileWindow): string {
+  const { name, startLine, endLine, totalLines, rangeEndLine } = view;
+  if (startLine > totalLines) {
+    return `--- ${name} (filen har bara ${totalLines} rader) ---\n`;
+  }
+  if (endLine < startLine) {
+    return `--- ${name} (inget fick plats — läs från startLine ${startLine} i nästa runda) ---\n`;
+  }
+  if (startLine === 1 && endLine >= totalLines && !view.truncated) {
+    return `--- ${name} ---\n`;
+  }
+  let note = `rad ${startLine}–${endLine} av ${totalLines}`;
+  if (view.truncated) {
+    note += ", klippt vid teckenbudgeten";
+    if (view.lineCut) {
+      note += ` mitt i rad ${endLine} (raden är längre än taket per fil; resten av rad ${endLine} visas inte)`;
+    }
+    if (endLine < rangeEndLine) note += ` — läs vidare med startLine ${endLine + 1}`;
+  }
+  return `--- ${name} (${note}) ---\n`;
+}
+
+/**
+ * Längsta huvud filen kan få efter en extra klippning här: radnumren kan
+ * bara bli mindre, så samma tal med alla markörer på är en övre gräns.
+ */
+function worstCaseHeaderLength(view: FileWindow): number {
+  if (view.startLine > view.totalLines) return fileHeader(view).length;
+  const partial = fileHeader({
+    ...view,
+    truncated: true,
+    lineCut: true,
+    rangeEndLine: Math.max(view.rangeEndLine, view.endLine + 1),
+  }).length;
+  const empty = fileHeader({ ...view, endLine: view.startLine - 1, truncated: true }).length;
+  return Math.max(partial, empty);
+}
+
+/**
+ * Klipp ett utsnitt ytterligare på hela rader så turen ryms under taket. Bara
+ * en rad som ensam är längre än taket per fil (i urvalet redan klippt,
+ * `lineCut`) får klippas mitt i; annars tas inget och huvudet pekar på samma rad.
+ */
+function trimWindow(file: SelectedFile, view: FileWindow, budget: number): { content: string; view: FileWindow } {
+  if (file.content.length <= budget) return { content: file.content, view };
+  const lines = file.content.split("\n");
+  const mayCutFirstLine = view.lineCut || lines[0].length > READ_FILES_MAX_CHARS_PER_FILE;
+  const taken = takeLines(lines, 0, lines.length, budget, mayCutFirstLine);
+  const lastTaken = taken.next >= lines.length;
+  return {
+    content: taken.text,
+    view: {
+      ...view,
+      // Inget fick plats → endLine före startLine, och huvudet säger det.
+      endLine: view.startLine + taken.next - 1,
+      truncated: true,
+      lineCut: taken.lineCut || (lastTaken && view.lineCut),
+    },
+  };
+}
+
+const MAX_LISTED_SKIPPED = 8;
+
+function skippedLine(skipped: readonly string[]): string | null {
+  if (skipped.length === 0) return null;
+  const listed = skipped.slice(0, MAX_LISTED_SKIPPED).join(", ");
+  const more = skipped.length > MAX_LISTED_SKIPPED ? ` och ${skipped.length - MAX_LISTED_SKIPPED} till` : "";
+  return `Ej lästa i den här rundan (taket på ${READ_FILES_MAX_PATHS} filer eller teckenbudgeten): ${listed}${more}. ` +
+    "Du har inte sett dem; be om dem i nästa runda om de behövs.";
 }
 
 /**
  * Den interna turen modellen får tillbaka. Får inte tolkas som armering/stopp.
  *
  * Taket gäller den FÄRDIGA turen, inte bara filinnehållet: rubriken,
- * filhuvudena (med sina sökvägar, som kan vara långa) och raden om saknade
- * filer räknas av först, och innehållet får det som blir över. Därför kan
- * ingen kombination av namnlängder och klippningar trycka turen över
- * `OPENCLAW_CHAT_MAX_CONTENT_CHARS` — det låses av ett test.
+ * filhuvudena (med sina sökvägar, som kan vara långa) och raderna om saknade
+ * och ej lästa filer räknas av först, och innehållet får det som blir över.
+ * Därför kan ingen kombination av namnlängder och klippningar trycka turen
+ * över `OPENCLAW_CHAT_MAX_CONTENT_CHARS` — det låses av ett test.
  */
 export function buildReadFilesTurn(selection: ReadFilesSelection): string {
+  const notRead = skippedLine(selection.skipped ?? []);
   if (selection.files.length === 0) {
     return (
       `${READ_FILES_TURN_PREFIX} Ingen av de begärda filerna finns i versionen.` +
       (selection.missing.length > 0 ? ` Saknas: ${selection.missing.join(", ")}.` : "") +
+      (notRead ? ` ${notRead}` : "") +
       " Svara utifrån manifestet och säg vad du inte kunde läsa."
     );
   }
@@ -131,24 +338,23 @@ export function buildReadFilesTurn(selection: ReadFilesSelection): string {
     selection.missing.length > 0
       ? `Filer som inte finns i versionen: ${selection.missing.join(", ")}.`
       : null;
+  const tailLines = [missingLine, notRead].filter((line): line is string => Boolean(line));
 
-  // Fasta kostnader: intro, separatorer, varje filhuvud (räknat som klippt,
-  // så markören alltid får plats) och saknade-raden.
-  let fixed = TURN_INTRO.length + (missingLine ? PART_SEPARATOR.length + missingLine.length : 0);
-  for (const file of selection.files) {
-    fixed += PART_SEPARATOR.length + fileHeader(file.name, true).length;
-  }
+  // Fasta kostnader: intro, separatorer, varje filhuvud i sin längsta form
+  // och raderna om saknade och ej lästa filer.
+  const views = selection.files.map(fileWindow);
+  let fixed = TURN_INTRO.length;
+  for (const line of tailLines) fixed += PART_SEPARATOR.length + line.length;
+  for (const view of views) fixed += PART_SEPARATOR.length + worstCaseHeaderLength(view);
   let remaining = Math.max(0, OPENCLAW_CHAT_MAX_CONTENT_CHARS - fixed);
 
   const parts: string[] = [TURN_INTRO];
-  for (const file of selection.files) {
-    const budget = Math.min(file.content.length, remaining);
-    const truncated = file.truncated || budget < file.content.length;
-    const content = truncated ? file.content.slice(0, budget) : file.content;
-    remaining -= content.length;
-    parts.push(`${fileHeader(file.name, truncated)}${content}`);
-  }
-  if (missingLine) parts.push(missingLine);
+  selection.files.forEach((file, index) => {
+    const trimmed = trimWindow(file, views[index], remaining);
+    remaining -= trimmed.content.length;
+    parts.push(`${fileHeader(trimmed.view)}${trimmed.content}`);
+  });
+  parts.push(...tailLines);
   return parts.join(PART_SEPARATOR);
 }
 
@@ -158,4 +364,112 @@ export function buildReadFilesLimitTurn(): string {
     `${READ_FILES_TURN_PREFIX} Gränsen på ${READ_FILES_MAX_ROUNDS} läsrundor per fråga är nådd.` +
     " Svara nu med det du redan har läst, och säg om något behöver läsas i en ny fråga."
   );
+}
+
+// ---------------------------------------------------------------------------
+// H11: kodsökning (`search_code`)
+//
+// Söker i exakt de filer `read_files` får: klienten hämtar dem från samma
+// ägarverifierade filer-API för samma version och filrevision, och funktionen
+// här ser bara den listan. Ren text, skiftlägesokänsligt, inga reguljära
+// uttryck. Svaret är en `[Filinnehåll]`-tur och delar rundtaket.
+// ---------------------------------------------------------------------------
+
+export const CODE_SEARCH_MAX_HITS = 20;
+const CODE_SEARCH_EXCERPT_MAX_CHARS = 160;
+const CODE_SEARCH_EXCERPT_LEAD_CHARS = 60;
+
+export interface CodeSearchRequest {
+  query: string;
+  /** Filer eller mappar att söka i; tomt = hela versionen. */
+  paths?: readonly string[];
+}
+
+export interface CodeSearchHit {
+  path: string;
+  line: number;
+  excerpt: string;
+}
+
+export interface CodeSearchResult {
+  query: string;
+  scope: string[];
+  filesSearched: number;
+  totalHits: number;
+  hits: CodeSearchHit[];
+}
+
+function inSearchScope(path: string, scope: readonly string[]): boolean {
+  if (scope.length === 0) return true;
+  return scope.some((entry) => path === entry || path.startsWith(entry.endsWith("/") ? entry : `${entry}/`));
+}
+
+function searchExcerpt(line: string, matchIndex: number): string {
+  const indent = line.length - line.trimStart().length;
+  const text = line.trim();
+  if (text.length <= CODE_SEARCH_EXCERPT_MAX_CHARS) return text;
+  const at = Math.max(0, matchIndex - indent);
+  const start = Math.max(0, Math.min(at - CODE_SEARCH_EXCERPT_LEAD_CHARS, text.length - CODE_SEARCH_EXCERPT_MAX_CHARS));
+  const end = start + CODE_SEARCH_EXCERPT_MAX_CHARS;
+  return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
+}
+
+/** Träffar per rad i versionens filer, i filernas ordning, högst `maxHits`. */
+export function searchCodeInFiles(
+  files: readonly ReadableFile[],
+  request: CodeSearchRequest,
+  maxHits: number = CODE_SEARCH_MAX_HITS,
+): CodeSearchResult {
+  const query = request.query.trim();
+  const needle = query.toLowerCase();
+  const scope = (request.paths ?? []).map(normalizeReadPath).filter(Boolean);
+  const hits: CodeSearchHit[] = [];
+  let totalHits = 0;
+  let filesSearched = 0;
+  for (const file of files) {
+    const path = normalizeReadPath(file.name);
+    if (!path || !inSearchScope(path, scope)) continue;
+    filesSearched += 1;
+    if (!needle) continue;
+    splitFileLines(file.content).forEach((line, index) => {
+      const at = line.toLowerCase().indexOf(needle);
+      if (at < 0) return;
+      totalHits += 1;
+      if (hits.length < maxHits) hits.push({ path, line: index + 1, excerpt: searchExcerpt(line, at) });
+    });
+  }
+  return { query, scope, filesSearched, totalHits, hits };
+}
+
+const CODE_SEARCH_HOWTO =
+  "Varje rad är sökväg:rad: utdrag. Läs raderna runt en träff med read_files och startLine/endLine innan du citerar eller ändrar koden.";
+
+/** Den interna turen med sökträffarna; ryms alltid under transportens tak. */
+export function buildCodeSearchTurn(result: CodeSearchResult): string {
+  const where = result.scope.length > 0 ? ` i ${result.scope.join(", ")}` : "";
+  const head = `${READ_FILES_TURN_PREFIX} Kodsökning efter "${result.query}"${where} (${result.filesSearched} filer)`;
+  if (result.totalHits === 0) {
+    return `${head}: inga träffar. Pröva ett annat ord ur sidans text eller kod, eller läs filen med read_files.`
+      .slice(0, OPENCLAW_CHAT_MAX_CONTENT_CHARS);
+  }
+  const hitLines = result.hits.map((hit) => `${hit.path}:${hit.line}: ${hit.excerpt}`);
+  const compose = (shown: number): string => {
+    const summary = shown < result.totalHits
+      ? `visar ${shown} av ${result.totalHits} träffar (smalna av med paths eller ett längre sökord)`
+      : `${result.totalHits} ${result.totalHits === 1 ? "träff" : "träffar"}`;
+    return [`${head}: ${summary}. ${CODE_SEARCH_HOWTO}`, ...hitLines.slice(0, shown)].join("\n");
+  };
+  let shown = hitLines.length;
+  let turn = compose(shown);
+  while (turn.length > OPENCLAW_CHAT_MAX_CONTENT_CHARS && shown > 0) {
+    shown -= 1;
+    turn = compose(shown);
+  }
+  return turn.slice(0, OPENCLAW_CHAT_MAX_CONTENT_CHARS);
+}
+
+/** Filerna gick inte att hämta: säg det i stället för att påstå att inget hittades. */
+export function buildCodeSearchUnavailableTurn(): string {
+  return `${READ_FILES_TURN_PREFIX} Filerna gick inte att hämta just nu, så kodsökningen kunde inte köras.` +
+    " Svara utifrån manifestet och säg att du inte kunde söka i koden.";
 }

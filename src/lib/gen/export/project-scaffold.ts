@@ -501,8 +501,19 @@ const BASELINE_PINNED_DEPS = [
   "lucide-react",
 ] as const;
 
-/** Same idea as {@link BASELINE_PINNED_DEPS}, for load-bearing *dev* pins. */
-const BASELINE_PINNED_DEV_DEPS = ["eslint-config-next"] as const;
+/**
+ * Same idea as {@link BASELINE_PINNED_DEPS}, for load-bearing *dev* pins.
+ * The build tooling belongs here: the baseline `globals.css`
+ * (`@import "tailwindcss"`) and `postcss.config.mjs` (`@tailwindcss/postcss`)
+ * only build with the Tailwind v4 pair, and a re-listed version would also
+ * break the warm layer's dependency fingerprint.
+ */
+const BASELINE_PINNED_DEV_DEPS = [
+  "eslint-config-next",
+  "tailwindcss",
+  "@tailwindcss/postcss",
+  "typescript",
+] as const;
 
 /**
  * Heavy, capability-gated React-Three 3D stack. `three` is the shared peer
@@ -612,22 +623,18 @@ export function mergePackageJsonWithBaseline(
 
   applyThreeStackPolicy(dependencies, detected.dependencies);
 
+  // Home-section pins: an older leftover in the other section would still
+  // install and defeat the lock. Dev pins live in devDependencies and `next`
+  // in dependencies — never both.
   for (const key of BASELINE_PINNED_DEV_DEPS) {
     if (bDevDep[key] !== undefined) {
       devDependencies[key] = bDevDep[key];
+      delete dependencies[key];
     }
   }
-
-  // Home-section pins: an older leftover in the other section would still
-  // install and defeat the Next minor lock. `next` belongs in dependencies,
-  // `eslint-config-next` in devDependencies — never both.
   if (bDep.next !== undefined) {
     dependencies.next = bDep.next;
     delete devDependencies.next;
-  }
-  if (bDevDep["eslint-config-next"] !== undefined) {
-    devDependencies["eslint-config-next"] = bDevDep["eslint-config-next"];
-    delete dependencies["eslint-config-next"];
   }
 
   return {

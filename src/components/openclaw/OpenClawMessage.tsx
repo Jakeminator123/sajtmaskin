@@ -39,6 +39,7 @@ import {
   type OpenClawFillTextFieldAction,
   type OpenClawRequestRepairAction,
   type OpenClawReadFilesAction,
+  type OpenClawSearchCodeAction,
   type OpenClawStartBugHuntAction,
   type OpenClawStartBuildAction,
 } from "@/lib/openclaw/text-field-actions";
@@ -601,6 +602,10 @@ export function OpenClawMessage({
           <OpenClawReadFilesChip key="read_files" action={action} />
         ) : null}
 
+        {!isUser && action?.type === "search_code" ? (
+          <OpenClawSearchCodeChip key="search_code" action={action} />
+        ) : null}
+
         {!isUser && action?.type === "search_components" ? (
           <OpenClawSearchComponentsChip key="search_components" action={action} />
         ) : null}
@@ -988,7 +993,7 @@ function OpenClawReadFilesChip({ action }: { action: OpenClawReadFilesAction }) 
             : "mt-0.5 truncate font-mono text-[11px] leading-5 text-slate-200"
         }
       >
-        {action.paths.join(", ")}
+        {action.paths.map((path) => describeReadFileRange(path, action.ranges?.[path])).join(", ")}
       </p>
       {action.reason ? (
         <p
@@ -1001,6 +1006,51 @@ function OpenClawReadFilesChip({ action }: { action: OpenClawReadFilesAction }) 
           {action.reason}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/** H11: «app/page.tsx (rad 141–)» när agenten läser ett utsnitt. */
+function describeReadFileRange(path: string, range?: { startLine?: number; endLine?: number }): string {
+  if (!range) return path;
+  return `${path} (rad ${range.startLine ?? 1}–${range.endLine ?? ""})`;
+}
+
+/**
+ * H11: kodsökning. Sökningen utförs av `SajtagentProvider` i versionens
+ * ägarverifierade filer; det här är kvittensen på vad som söktes.
+ */
+function OpenClawSearchCodeChip({ action }: { action: OpenClawSearchCodeAction }) {
+  const isBuilder = useIsBuilderAppearance();
+  return (
+    <div
+      className={
+        isBuilder
+          ? BUILDER_CHIP_CLASS
+          : "min-w-0 rounded-xl border border-white/10 bg-slate-900/60 px-3 py-2 text-slate-200"
+      }
+      data-testid="openclaw-search-code"
+    >
+      <p
+        className={
+          isBuilder
+            ? BUILDER_CHIP_LABEL_CLASS
+            : "text-[11px] font-medium tracking-[0.16em] text-slate-300/80 uppercase"
+        }
+      >
+        {isBuilder ? <FileSearch aria-hidden="true" className="size-3.5 shrink-0" /> : null}
+        Söker i koden
+      </p>
+      <p
+        className={
+          isBuilder
+            ? "text-foreground mt-0.5 truncate font-mono text-[11px] leading-5"
+            : "mt-0.5 truncate font-mono text-[11px] leading-5 text-slate-200"
+        }
+      >
+        {action.query}
+        {action.paths?.length ? ` i ${action.paths.join(", ")}` : ""}
+      </p>
     </div>
   );
 }
