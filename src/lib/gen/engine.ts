@@ -211,6 +211,11 @@ export function generateCode(
     maxOutputTokens: maxTokens ?? ENGINE_MAX_OUTPUT_TOKENS,
     abortSignal: resolvedAbortSignal,
     ...(tools ? { tools, stopWhen: stepCountIs(maxSteps ?? 4) } : {}),
+    ...(tools?.browseUiRecipes && {
+      // A catalog can always offer another page. Reserve the last turn for the build.
+      prepareStep: ({ stepNumber }: { stepNumber: number }) =>
+        stepNumber >= (maxSteps ?? 4) - 1 ? { toolChoice: "none" as const } : {},
+    }),
     ...(providerOptions ? { providerOptions } : {}),
   });
 

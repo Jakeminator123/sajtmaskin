@@ -250,6 +250,9 @@ export async function persistTelemetryRecord(params: {
       telemetryMeta.sources = sources;
     }
 
+    const discovery = orchestrationStreamMeta?.recipeDiscovery;
+    if (discovery && typeof discovery === "object") telemetryMeta.recipeDiscovery = discovery;
+
     const pruning = orchestrationStreamMeta?.dynamicContextPruning;
     if (pruning && typeof pruning === "object" && !Array.isArray(pruning)) {
       telemetryMeta.dynamicContextPruning = pruning;

@@ -458,7 +458,7 @@ export function PlanDetail({
             {catalog && (
             <>
               <PolicyGuide sheet={catalog} />
-              <ComponentLibrary sheet={catalog} intents={plan.uiRecipeIntents} />
+              <ComponentLibrary sheet={catalog} />
             </>
           )}
           <Group title="Beräknat BuildSpec">

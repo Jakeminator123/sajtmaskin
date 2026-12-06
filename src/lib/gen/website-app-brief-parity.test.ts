@@ -14,18 +14,11 @@ vi.mock("./scaffolds/scaffold-search", () => ({
   })),
 }));
 
-vi.mock("./data/shadcn-ui-recipes", () => ({
-  resolveShadcnUiRecipes: vi.fn(async () => []),
-}));
-
 import { resolveOrchestrationBase } from "./orchestrate";
 import type { InferredCapabilities } from "./capability-inference";
-import { resolveShadcnUiRecipes } from "./data/shadcn-ui-recipes";
-import { MAX_UI_RECIPES_PER_GENERATION } from "./data/shadcn-ui-recipe-limits";
 import { searchScaffoldsWithDiagnostics } from "./scaffolds/scaffold-search";
 import { shouldRunServerAutoBrief } from "@/lib/builder/server-auto-brief-policy";
 
-const mockedResolveShadcnUiRecipes = vi.mocked(resolveShadcnUiRecipes);
 const mockedSearchScaffolds = vi.mocked(searchScaffoldsWithDiagnostics);
 
 /**
@@ -146,26 +139,13 @@ describe("B8 — brief-grinden har ingen längdgräns", () => {
 
 describe("B8 — orkestreringen berikar korta hemsideprompter", () => {
   beforeEach(() => {
-    mockedResolveShadcnUiRecipes.mockClear();
     mockedSearchScaffolds.mockClear();
   });
 
-  it("resolverar UI Recipes för en kort hemsideprompt", async () => {
-    await resolveOrchestrationBase(websiteInit(SHORT_WEBSITE_PROMPT));
-
-    expect(mockedResolveShadcnUiRecipes).toHaveBeenCalledTimes(1);
-    expect(mockedResolveShadcnUiRecipes).toHaveBeenCalledWith(
-      expect.objectContaining({
-        prompt: SHORT_WEBSITE_PROMPT,
-        maxRecipes: MAX_UI_RECIPES_PER_GENERATION,
-      }),
-    );
-  });
-
-  it("gör samma sak för en lång prompt — ingen längdberoende gren", async () => {
-    await resolveOrchestrationBase(websiteInit(LONG_WEBSITE_PROMPT));
-
-    expect(mockedResolveShadcnUiRecipes).toHaveBeenCalledTimes(1);
+  it.each([SHORT_WEBSITE_PROMPT, LONG_WEBSITE_PROMPT])("ger byggmodellen katalogåtkomst oavsett orderlängd", async (prompt) => {
+    const base = await resolveOrchestrationBase(websiteInit(prompt));
+    expect(base.uiRecipeDiscovery).toBeDefined();
+    expect(base.uiRecipes).toEqual([]);
   });
 
   it("låter embedding-scaffoldmatchning vara på som default", async () => {
