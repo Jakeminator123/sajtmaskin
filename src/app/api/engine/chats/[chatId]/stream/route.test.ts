@@ -4,10 +4,13 @@ const buildOrders = vi.hoisted(() => ({
   replay: vi.fn(async (_order: BuildRequest | null) => null as Response | null),
   accept: vi.fn(async (_order: BuildRequest | null, _chatId?: string) => null as Response | null),
   fail: vi.fn(async () => {}),
+  complete: vi.fn(async (_order: BuildRequest | null) => {}),
+  settle: vi.fn(async (_order: BuildRequest | null) => {}),
 }));
 vi.mock("@/lib/db/services/build-request", async (original) => ({
   ...await original<typeof import("@/lib/db/services/build-request")>(),
   replayBuildRequest: buildOrders.replay, acceptBuildRequest: buildOrders.accept, failBuildRequest: buildOrders.fail,
+  completeBuildRequest: buildOrders.complete, settleBuildRequest: buildOrders.settle,
 }));
 import type { AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import type { PostBuildRepairExecution } from "@/lib/openclaw/post-build-repair";
@@ -3385,6 +3388,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     });
 
     it("closes F3 honestly when the approval has NOTHING approvable — no providers, no persisted approvals, no file evidence (fix 5b)", async () => {
+      addMessage.mockResolvedValue({ id: "confirmed-f3-close-out" });
       getEngineChatByIdForRequest.mockResolvedValueOnce({
         id: "chat_1",
         project_id: "app_proj_1",
@@ -3402,7 +3406,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       const response = await POST(
         new Request("https://example.com/api/engine/chats/chat_1/stream", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "x-build-request-id": "22222222-2222-4222-8222-222222222222" },
           body: JSON.stringify({ message: "Godkänn förslag" }),
         }),
         { params: Promise.resolve({ chatId: "chat_1" }) },
@@ -3420,6 +3424,11 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       // … and NO generation runs (previously: a doomed silent round).
       expect(resolveOrchestrationBase).not.toHaveBeenCalled();
       expect(createOwnEnginePipelineAndGenerationStream).not.toHaveBeenCalled();
+      const accepted = buildOrders.accept.mock.calls[0][0];
+      expect(accepted).not.toBeNull();
+      expect(buildOrders.complete).toHaveBeenCalledExactlyOnceWith(accepted);
+      expect(buildOrders.settle).toHaveBeenCalledExactlyOnceWith(accepted);
+      expect(commitCredits).not.toHaveBeenCalled();
       const body = await response.text();
       expect(body).toContain("f3_approval_nothing_to_build");
     });

@@ -1014,6 +1014,7 @@ export async function handleMessageStreamRequest(
         // P2 F3-loop (åtgärd 1): the approval round must BUILD, not
         // re-propose (see `prepareF3ApprovalBuildRound`).
         const f3ApprovalRound = await prepareF3ApprovalBuildRound({
+          onCompleted: () => completeBuildRequest(acceptedBuildRequest),
           f3ApprovalBuildRound,
           f3ContinuationDecision,
           engineChat,

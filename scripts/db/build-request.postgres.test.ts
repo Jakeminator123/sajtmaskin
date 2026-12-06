@@ -237,4 +237,29 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
     expect(await service.readBuildRequestOutcome(userId, projectId, initKey, "other-chat")).toEqual({ state: "unknown" });
   });
 
+  it("replays a persisted F3 approval close-out with no integrations or original SSE reader", async () => {
+    const { prepareF3ApprovalBuildRound } = await import("../../src/lib/api/engine/chats/chat-message-stream/f3-continuation-phase");
+    const { F3_APPROVAL_NOTHING_TO_BUILD_MESSAGE } = await import("../../src/lib/gen/stream/f3-continuation");
+    const key = randomUUID(), request = order(key, `/api/engine/chats/${chatId}/stream`);
+    await service.acceptBuildRequest(request, chatId);
+    const before = (await pool.query("select count(*)::int as n from engine_versions where chat_id = $1", [chatId])).rows[0].n;
+    const onCompleted = vi.fn(() => service.completeBuildRequest(request));
+    const response = await prepareF3ApprovalBuildRound({
+      f3ApprovalBuildRound: true,
+      f3ContinuationDecision: { replyIntent: "approve", markerMessageId: "fixture-empty-marker", markerParentVersionId: null,
+        markerSuggestedProviders: [], markerRequestedEnvKeys: [], markerToolOnlyRounds: 1 },
+      engineChat: { id: chatId, project_id: projectId, orchestration_snapshot: null, messages: [] } as never,
+      chatId, previousFiles: [], optimizedMessage: "Godkänn förslag", promptStartedAt: Date.now(),
+      req: new Request("https://fixture.local/stream"), attachSessionCookie: response => response, onCompleted,
+    });
+    expect(response).toBeInstanceOf(Response);
+    await (response as Response).body?.cancel();
+    await service.settleBuildRequest(request);
+    const saved = await pool.query("select id from engine_messages where chat_id = $1 and role = 'assistant' and content = $2", [chatId, F3_APPROVAL_NOTHING_TO_BUILD_MESSAGE]);
+    expect(saved.rows).toHaveLength(1);
+    expect(await service.readBuildRequestOutcome(userId, projectId, key, chatId)).toEqual({ state: "completed" });
+    expect(onCompleted).toHaveBeenCalledOnce();
+    expect((await pool.query("select count(*)::int as n from engine_versions where chat_id = $1", [chatId])).rows[0].n).toBe(before);
+  });
+
 });
