@@ -673,7 +673,8 @@ describe("POST /api/template", () => {
         }),
       }),
     );
-    expect(commitCredits).toHaveBeenCalled();
+    // H03: mallens fasta drag får aldrig ge minussaldo.
+    expect(commitCredits).toHaveBeenCalledWith({ rejectIfNegative: true });
   });
 
   it("succeeds with previewUrl: null and a previewStartFailed advisory when preview-host is unavailable", async () => {

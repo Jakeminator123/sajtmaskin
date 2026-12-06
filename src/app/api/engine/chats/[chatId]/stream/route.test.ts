@@ -1143,6 +1143,13 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect.anything(),
       { rejectIfNegativeFixedCommit: true },
     );
+    // Planläget drar bara det fasta priset, så grinden kräver inte byggets startkrav (H03).
+    expect(prepareCredits).toHaveBeenCalledWith(
+      expect.anything(),
+      "prompt.refine",
+      expect.anything(),
+      expect.objectContaining({ allowFreeGeneration: false, fixedPriceOnly: true }),
+    );
   });
 
   it("rejects follow-up while another chat holds account admission, before paid work", async () => {

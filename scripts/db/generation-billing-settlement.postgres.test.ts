@@ -25,7 +25,9 @@ import { config as loadEnvFile } from "dotenv";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { CREDIT_PACKAGE_SEK_PER_CREDIT_ORE } from "../../src/lib/billing/credit-packages";
 import { calculateCustomerCharge, calculateModelCost } from "../../src/lib/billing/model-cost";
+import { GENERATION_OVERDRAFT_CREDITS } from "../../src/lib/credits/pricing";
 import { checkDbEnvTarget, loadDbTargets, resolveConfiguredDbUrl } from "./check-db-env-target.mjs";
 import { resolveSslConfig } from "./db-ssl.mjs";
 
@@ -92,6 +94,9 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
   const zeroSecondUsageId = `usage_gbtest_zero_2_${runTag}`;
   const initialBalance = 1_000_000;
   const frozenCostMicroUsd = 1_000_000;
+  // H03: nollsaldo-racet behöver en kostnad över övertrasseringsgränsen
+  // (10 credits) vid varje rimlig prisinställning, så att avskrivningen syns.
+  const zeroCostMicroUsd = 20_000_000;
   const model = "gpt-5.6-luna";
   const inputTokens = 1_000;
   const outputTokens = 100;
@@ -266,7 +271,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
         model,
         inputTokens,
         outputTokens,
-        frozenCostMicroUsd,
+        zeroCostMicroUsd,
         JSON.stringify({ ...costBreakdown, priceVersion: "gbtest-v1" }),
         zeroSecondVersionId,
       ],
@@ -489,6 +494,10 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       [historicalVersionId],
     );
     expect(beforeRetry[0]?.usage_started_at).toBeInstanceOf(Date);
+    // H03 E1: även när databasens rad står kvar på migrationens 300 öre fryses
+    // aldrig ett kreditvärde över paketpriset.
+    expect(settings.sekPerCreditOre).toBeLessThanOrEqual(CREDIT_PACKAGE_SEK_PER_CREDIT_ORE);
+    expect(beforeRetry[0]?.sek_per_credit_ore).toBe(settings.sekPerCreditOre);
 
     // A subsequent request may append its claim key through the same
     // idempotent conflict path, but must not move the boundary or re-freeze
@@ -602,15 +611,17 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
     );
   }, 60_000);
 
-  it("avvisar den andra av två parallella nollsaldo-generationer utan övertrassering", async () => {
+  it("H03: låter den andra av två parallella nollsaldo-generationer gå högst 10 credits under noll och skriver av resten", async () => {
     const settings = await billing.getGenerationBillingSettings();
     const expectedCharge = calculateCustomerCharge({
-      providerCostMicroUsd: frozenCostMicroUsd,
+      providerCostMicroUsd: zeroCostMicroUsd,
       usdToSekOre: settings.usdToSekOre,
       markupBasisPoints: settings.markupBasisPoints,
       sekPerCreditOre: settings.sekPerCreditOre,
     });
-    expect(expectedCharge.credits).toBeGreaterThan(0);
+    const expectedAdded = Math.min(expectedCharge.credits, GENERATION_OVERDRAFT_CREDITS);
+    const expectedWrittenOff = expectedCharge.credits - expectedAdded;
+    expect(expectedWrittenOff).toBeGreaterThan(0);
 
     await Promise.all(
       [zeroFirstVersionId, zeroSecondVersionId].map((versionId) =>
@@ -623,7 +634,8 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       ),
     );
 
-    const settlements = await Promise.allSettled(
+    // Båda versionerna är redan levererade. Ingen av avräkningarna får kasta.
+    const settlements = await Promise.all(
       [zeroFirstVersionId, zeroSecondVersionId].map(async (versionId) => ({
         versionId,
         result: await billing.settleGenerationBilling({
@@ -633,43 +645,42 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
         }),
       })),
     );
-    const fulfilled = settlements
-      .filter((settlement) => settlement.status === "fulfilled")
-      .map((settlement) => settlement.value);
-    const rejected = settlements.filter((settlement) => settlement.status === "rejected");
-    const freeSettlement = fulfilled.find(
+    const freeSettlement = settlements.find(
       (settlement) => settlement.result.status === "free_generation",
     );
-    expect(fulfilled).toHaveLength(1);
+    const writtenOffSettlement = settlements.find(
+      (settlement) => settlement.result.status === "written_off",
+    );
     expect(freeSettlement?.result).toMatchObject({
       creditsCharged: 0,
       creditsAddedThisRun: 0,
+      creditsWrittenOff: 0,
       freeGenerationApplied: true,
     });
-    expect(rejected).toHaveLength(1);
-    expect(rejected[0]).toMatchObject({
-      reason: {
-        name: "InsufficientCreditsError",
-        code: "INSUFFICIENT_CREDITS",
-        required: expectedCharge.credits,
-        available: 0,
-      },
+    expect(writtenOffSettlement?.result).toMatchObject({
+      creditsCharged: expectedAdded,
+      creditsAddedThisRun: expectedAdded,
+      creditsWrittenOff: expectedWrittenOff,
+      // Strömmens saldobesked läser detta: saldot efter avräkningen, under samma lås.
+      balanceAfter: -expectedAdded,
+      freeGenerationApplied: false,
     });
+    const writtenOffVersionId = writtenOffSettlement!.versionId;
 
-    const rejectedVersionId = [zeroFirstVersionId, zeroSecondVersionId].find(
-      (versionId) => versionId !== freeSettlement?.versionId,
-    )!;
-    await expect(
-      billing.settleGenerationBilling({
-        chatId: zeroChatId,
-        versionId: rejectedVersionId,
-        userId: zeroUserId,
-      }),
-    ).rejects.toMatchObject({
-      name: "InsufficientCreditsError",
-      code: "INSUFFICIENT_CREDITS",
-      required: expectedCharge.credits,
-      available: 0,
+    // En ny avstämning, även efter påfyllning, tar aldrig ut avskrivningen igen.
+    await pool.query("update users set diamonds = 1000 where id = $1", [zeroUserId]);
+    const retry = await billing.settleGenerationBilling({
+      chatId: zeroChatId,
+      versionId: writtenOffVersionId,
+      userId: zeroUserId,
+    });
+    expect(retry).toMatchObject({
+      status: "written_off",
+      creditsCharged: expectedAdded,
+      creditsAddedThisRun: 0,
+      creditsRefundedThisRun: 0,
+      creditsWrittenOff: expectedWrittenOff,
+      balanceAfter: 1000,
     });
 
     const { rows: userRows } = await pool.query<{
@@ -682,7 +693,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       [zeroUserId],
     );
     expect(userRows[0]).toEqual({
-      diamonds: 0,
+      diamonds: 1000,
       free_generation_available: false,
       free_generation_claimed_version_id: freeSettlement?.versionId,
     });
@@ -694,9 +705,11 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       free_generation_applied: boolean;
       llm_calls: number;
       transaction_ids: string[] | null;
+      written_off: number | null;
     }>(
       `select version_id, status, credits_charged,
-              free_generation_applied, llm_calls, transaction_ids
+              free_generation_applied, llm_calls, transaction_ids,
+              (price_breakdown ->> 'writtenOffCredits')::integer as written_off
          from generation_billings
         where version_id = any($1::text[])
         order by version_id`,
@@ -709,20 +722,24 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       free_generation_applied: true,
       llm_calls: 1,
       transaction_ids: [],
+      written_off: null,
     });
-    expect(byVersion.get(rejectedVersionId)).toMatchObject({
-      status: "pending",
-      credits_charged: 0,
+    expect(byVersion.get(writtenOffVersionId)).toMatchObject({
+      status: "written_off",
+      credits_charged: expectedAdded,
       free_generation_applied: false,
-      llm_calls: 0,
-      transaction_ids: null,
+      llm_calls: 1,
+      written_off: expectedWrittenOff,
     });
+    expect(byVersion.get(writtenOffVersionId)?.transaction_ids).toHaveLength(1);
 
-    const { rows: transactionRows } = await pool.query<{ count: string }>(
-      "select count(*)::text as count from transactions where user_id = $1",
-      [zeroUserId],
-    );
-    expect(transactionRows[0]?.count).toBe("0");
+    const { rows: transactionRows } = await pool.query<{
+      amount: number;
+      balance_after: number;
+    }>("select amount, balance_after from transactions where user_id = $1", [zeroUserId]);
+    expect(transactionRows).toEqual([
+      { amount: -expectedAdded, balance_after: -expectedAdded },
+    ]);
   }, 60_000);
 
   it("ger exakt en gratis version, debiterar nästa och är idempotent vid återkörning", async () => {

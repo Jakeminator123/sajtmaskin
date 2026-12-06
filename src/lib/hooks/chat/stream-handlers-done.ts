@@ -405,6 +405,11 @@ export function handleDoneEvent(
       toast.success(SITE_SAVED_TOAST_TITLE, SITE_SAVED_TOAST_OPTIONS);
     }
   }
+  // H03 (E3): bygget gick klart under noll. Servern formulerar beskedet.
+  const creditNotice = doneData.creditNotice as { message?: unknown } | null | undefined;
+  if (typeof creditNotice?.message === "string" && creditNotice.message.trim()) {
+    toast.warning(creditNotice.message, { id: "builder-credit-notice" });
+  }
   ctx.mutateVersions();
   const onlySelectVersionIfWasLatest = Boolean(doneData.onlySelectVersionIfWasLatest);
   ctx.onGenerationComplete?.({

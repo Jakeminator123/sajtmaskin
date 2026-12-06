@@ -243,9 +243,46 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
       recoveredAfterStreamAbort: recovered,
     });
 
-    expect(commitCredits).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_1", campaignGenerationEligible: eligible });
+    expect(commitCredits).toHaveBeenCalledWith(
+      { chatId: "chat_1", versionId: "ver_1", campaignGenerationEligible: eligible },
+      { onSettlementNotice: expect.any(Function) },
+    );
     expect(formatSSEEventMock.mock.calls.some(([event]) => event === "done")).toBe(true);
     expect(onDoneEmitted).toHaveBeenCalledTimes(1);
+  });
+
+  it("H03: carries the settlement's balance notice on done, and omits it when there is none", async () => {
+    const notice = {
+      balance: -10,
+      writtenOffCredits: 8,
+      message: "Bygget kostade mer än saldot räckte till. Saldot är nu -10 credits och 8 credits har skrivits av. Fyll på innan nästa bygge.",
+    };
+    const run = (commitCredits: Parameters<typeof runOwnEngineStreamPostFinalize>[0]["commitCredits"]) =>
+      runOwnEngineStreamPostFinalize({
+        sse: { enc: new TextEncoder(), safeEnqueue: () => {} },
+        chatId: "chat_1",
+        finalized: finalized as never,
+        accumulatedContent: "prefix",
+        toolSignaledProviders: new Set(),
+        engineStartedAt: Date.now(),
+        requestDeadlineEpochMs: 1_700_000_900_000,
+        commitCredits,
+        buildSpec: billingOrderBuildSpec,
+      });
+    const donePayload = () =>
+      formatSSEEventMock.mock.calls.filter(([event]) => event === "done").at(-1)?.[1] as
+        | Record<string, unknown>
+        | undefined;
+
+    await run(async (_target, hooks) => {
+      hooks?.onSettlementNotice?.(notice);
+    });
+    expect(donePayload()).toMatchObject({ versionId: "ver_1", creditNotice: notice });
+
+    formatSSEEventMock.mockClear();
+    await run(async () => {});
+    expect(donePayload()).toBeDefined();
+    expect(donePayload()).not.toHaveProperty("creditNotice");
   });
 
   it("does not emit done when the durable billing marker cannot be established", async () => {

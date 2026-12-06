@@ -5,6 +5,7 @@ import { CircleDollarSign, Coins, Globe, RotateCcw, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { CREDIT_PACKAGE_SEK_PER_CREDIT_ORE } from "@/lib/billing/credit-packages";
 import { isValidCreditPrice, type ModelTier } from "@/lib/credits/pricing";
 import {
   applyMarkupSek,
@@ -27,6 +28,13 @@ import {
   StatusBadge,
 } from "../ui-bits";
 import type { GenerationBillingPayload, PricingSettingsAdminPayload } from "../types";
+
+/** Avräkningens högsta tillåtna kreditvärde: paketpriset per credit (H03, E1). */
+const PACKAGE_SEK_PER_CREDIT = CREDIT_PACKAGE_SEK_PER_CREDIT_ORE / 100;
+
+function formatPackageSek(value: number): string {
+  return `${value.toLocaleString("sv-SE", { minimumFractionDigits: 2 })} kr`;
+}
 
 function parseDecimal(value: string): number {
   return Number(value.replace(",", "."));
@@ -101,7 +109,7 @@ export function PriserSection() {
   const [domainUsdToSek, setDomainUsdToSek] = useState(String(DEFAULT_DOMAIN_PRICING.usdToSek));
   const [billingMarkup, setBillingMarkup] = useState("2");
   const [billingUsdToSek, setBillingUsdToSek] = useState("10.5");
-  const [sekPerCredit, setSekPerCredit] = useState("3");
+  const [sekPerCredit, setSekPerCredit] = useState(String(PACKAGE_SEK_PER_CREDIT));
   const [creditDrafts, setCreditDrafts] = useState<Record<string, string>>({});
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
@@ -352,7 +360,10 @@ export function PriserSection() {
                 value={sekPerCredit}
                 onChange={(event) => setSekPerCredit(event.target.value)}
               />
-              <p className="text-muted-foreground text-xs">Nuvarande produktantagande är 3 kr.</p>
+              <p className="text-muted-foreground text-xs">
+                Paketen säljer en credit för {formatPackageSek(PACKAGE_SEK_PER_CREDIT)} (1 kr = 1
+                credit). Högre värden nekas, och en äldre sparad rad räknas aldrig högre.
+              </p>
             </div>
           </div>
           <div className="mt-4">
