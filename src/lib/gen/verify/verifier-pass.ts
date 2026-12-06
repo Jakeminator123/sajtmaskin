@@ -436,8 +436,11 @@ const EXAMPLE_LABEL_RE =
 const EXAMPLE_LABEL_WINDOW = 80;
 // `/* … */` (also `{/* … */}` in JSX) and a `//` comment that ends before the
 // value. A comment still open at the value holds the value itself and is kept.
-// `https://` in visible text is not a comment.
-const CLOSED_CODE_COMMENT_RE = /\/\*[\s\S]*?\*\/|(?<!:)\/\/[^\n]*\n/g;
+// `https://` in visible text is not a comment. A string or template literal is
+// matched first and kept, so a `/*` inside one (`"/tjanster/*"`) cannot pair
+// with the next JSX comment and remove the visible label between them (H18).
+const CLOSED_CODE_COMMENT_RE =
+  /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|\/\*[\s\S]*?\*\/|(?<!:)\/\/[^\n]*\n/g;
 
 function labelledAsExample(content: string, value: string): boolean {
   const haystack = content.toLowerCase();
@@ -447,7 +450,7 @@ function labelledAsExample(content: string, value: string): boolean {
       .slice(Math.max(0, index - 1000), index)
       .replace(/<[^<>]*>/g, " ")
       .replace(/<[^<>]*$/, " ")
-      .replace(CLOSED_CODE_COMMENT_RE, " ")
+      .replace(CLOSED_CODE_COMMENT_RE, (match) => (/^["'`]/.test(match) ? match : " "))
       .replace(/\s+/g, " ");
     for (const label of visibleBefore.matchAll(EXAMPLE_LABEL_RE)) {
       if (label.index >= visibleBefore.length - EXAMPLE_LABEL_WINDOW) return true;
