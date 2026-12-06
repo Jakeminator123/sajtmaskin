@@ -106,8 +106,8 @@ Fristående dossierer som tillkom den 3 december 2026:
 | `motion-reveal` | `motion` | `framer-motion` | baslinjens pin |
 | `data-table` | `data-table` | `@tanstack/react-table` | baslinjens pin |
 | `markdown-content` | `markdown-content` | `react-markdown`, `remark-gfm` | `KNOWN_PACKAGES` sedan tidigare |
-| `before-after-slider` | `before-after-slider` | `react-compare-slider` `^3.1.0` | ny, inte kontrollerad mot npm |
-| `qr-code` | `qr-code` | `qrcode.react` `^4.2.0` | ny, inte kontrollerad mot npm |
+| `before-after-slider` | `before-after-slider` | `react-compare-slider` `^3.1.0` | ny, registerkontrollerad i promote-PR #1942 |
+| `qr-code` | `qr-code` | `qrcode.react` `^4.2.0` | ny, registerkontrollerad i promote-PR #1942 |
 
 Tillkom samma dag i en andra omgång (B5):
 
@@ -115,11 +115,11 @@ Tillkom samma dag i en andra omgång (B5):
 |---|---|---|---|
 | `cookie-consent` | `cookie-consent` | inga | – |
 | `animated-logo-svg` | `animated-logo` (default) | `framer-motion` | baslinjens pin |
-| `animated-logo-lottie` | `animated-logo` | `@lottiefiles/dotlottie-react` `^0.13.0` | ny, inte kontrollerad mot npm |
-| `animated-logo-rive` | `animated-logo` | `@rive-app/react-canvas` `^4.18.0` | ny, inte kontrollerad mot npm |
+| `animated-logo-lottie` | `animated-logo` | `@lottiefiles/dotlottie-react` `^0.13.0` | ny, registerkontrollerad i promote-PR #1942 |
+| `animated-logo-rive` | `animated-logo` | `@rive-app/react-canvas` `^4.18.0` | ny, registerkontrollerad i promote-PR #1942 |
 
-`lenis` `^1` och `@number-flow/react` `^0.5` är rena paketpinnar utan dossier
-(inte kontrollerade mot npm). `gsap` får ingen dossier (ägarbeslut 2026-12-03);
+`lenis` `^1` och `@number-flow/react` `^0.5` är rena paketpinnar utan dossier.
+`gsap` får ingen dossier (ägarbeslut 2026-12-03);
 pinnen finns kvar så att en import inte ger ett trasigt bygge. När en form ska
 väljas gäller [principen i dossierkontraktet](contracts/dossier-system.md#dossier-block-eller-bara-paket).
 
@@ -127,10 +127,43 @@ Dossierpaketen ligger också i guest-imagens npm-cache
 (`preview-host/guest/warm/cache-packages.json`, genererad av
 `npm run preview-warm:write`), så att de installeras från disk ovanpå baslagret.
 
-De nya intervallen skrevs i en miljö utan nät. Kör
-`npm run dossiers:check-dependencies:registry` och `npm run baseline-deps:verify`
-(gäller även baslinjens nya `tw-animate-css` 1.4.0) innan ändringen når
-produktion.
+Dossierintervallen registerkontrollerades i promote-PR #1942 (jobbet
+`dependency-registry` i Dossier acceptance). Samma jobb kör
+`npm run dossiers:check-dependencies:registry` på promote-PR:er, varje vecka och
+manuellt. Det kontrollerar alla dossierintervall och dessutom varje paketpinne
+i `KNOWN_PACKAGES` och `RADIX_PRIMITIVE_RANGES`, också pinnar utan dossier.
+Baslinjens exakta versioner kontrolleras av `npm run baseline-deps:verify`.
+
+## Versionskontroll när en sajt genereras
+
+`dep-version-validator.ts` kontrollerar `package.json` i autofix-passet mot
+npm-registret (`npm-registry.ts`):
+
+- Ett semver-intervall måste matcha minst en publicerad version, även för
+  0.x-paket. En dist-tag (`next`, `canary`) måste finnas på paketet; `latest`
+  byts alltid mot ett fast intervall.
+- En spec som inte matchar ersätts med plattformens granskade intervall
+  (`KNOWN_PACKAGES` eller dossierns pin) om det är publicerat, annars med senaste
+  publicerade version inom modellens major, och sist med `^latest`.
+- git-, URL-, file- och workspace-specar avvisas i genererade sajter. De ersätts
+  som ovan (är registret nere: med det granskade intervallet); går det inte tas
+  beroendet bort. En varning räcker inte för dem, eftersom reparationsvägarna
+  bara behåller den rättade koden.
+- Ett paket som registret svarar 404 på behålls och blir en
+  `preview-blocking`-varning. Bara finalize-förfasen (`runAutofixPrePhase`)
+  läser markören och stoppar förhandsvisningen, så att reparationen ser felet.
+- Timeout och nätfel cachas inte; registrets svar (metadata och 404) cachas i
+  24 timmar.
+- Importerade repor kontrolleras inte: validatorn hoppar över anrop med
+  `verbatimRepo: true`. Finalize avgör läget en gång före autofix
+  (`resolveImportedRepoMode`) och skickar flaggan till förfasen,
+  `validateAndFix`, partial-file-reparationen och verifieraren; server-verify
+  skickar den till reparationsloopen. Baslinjens exakta pins frågas inte heller.
+
+Byggverktygen `tailwindcss`, `@tailwindcss/postcss` och `typescript` låses till
+baslinjens version i `mergePackageJsonWithBaseline`, liksom `eslint-config-next`
+och runtime-paketen `next`, `react`, `react-dom`, `radix-ui` och `lucide-react`.
+Övriga baspaket kan modellen fortfarande skriva över.
 
 ## Playwright — två spår
 

@@ -24,6 +24,7 @@ import {
 import { BriefUsageReceiptError, isBuilderAuthRequiredError } from "@/lib/hooks/chat/helpers-errors";
 import { debugLog } from "@/lib/utils/debug";
 import { pendingInitialBuild } from "@/lib/hooks/chat/build-request";
+import { isImageRequestAttachment, isVideoRequestAttachment } from "@/lib/gen/request-metadata";
 
 export type TemplateSwitchDialogState =
   | null
@@ -188,7 +189,7 @@ export function useBuilderPromptActions({
   }, [customInstructions, applyInstructionsOnce, pendingInstructionsRef, pendingInstructionsOnceRef]);
 
   const applyDynamicInstructionsForNewChat = useCallback(
-    async (message: string): Promise<string | null> => {
+    async (message: string, attachments?: CreateChatOptions["attachments"]): Promise<string | null> => {
       if (chatId) return null;
       const trimmed = message.trim();
       if (!trimmed) return null;
@@ -204,9 +205,15 @@ export function useBuilderPromptActions({
         return combined || null;
       }
       setIsPreparingPrompt(true);
+      // H09: an attached document (not a mood image or video) holds the content,
+      // so the brief must not expand a short order. Same rule as the server brief.
+      const attachedDocument = (attachments ?? []).some(
+        (attachment) => !isImageRequestAttachment(attachment) && !isVideoRequestAttachment(attachment),
+      );
       try {
         pendingBriefRef.current = await generateDynamicInstructions(trimmed, {
           forceDeepBrief: true,
+          ...(attachedDocument ? { attachedDocument: true } : {}),
         });
 
         const baseInstructions = customInstructions.trim();
@@ -324,7 +331,7 @@ export function useBuilderPromptActions({
         }, { projectId: appProjectId, scaffoldSelectionChanged: scaffoldSelectionChangedRef?.current }) : null;
         // A dropped build already has its immutable brief/body in storage. Reopen
         // it before calling /api/ai/brief again, including after a page reload.
-        const userInstructions = pending ? null : await applyDynamicInstructionsForNewChat(message);
+        const userInstructions = pending ? null : await applyDynamicInstructionsForNewChat(message, options?.attachments);
         // Dynamic path sets pendingInstructionsRef synchronously to `combined`; captureInstructionSnapshot
         // would overwrite it with stale `customInstructions` from the previous render (setState is async).
         if (userInstructions == null) {

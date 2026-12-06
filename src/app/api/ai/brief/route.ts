@@ -138,8 +138,12 @@ export async function POST(req: Request) {
         complexityHint,
         designThemePreset,
         themeColors,
+        attachedDocument,
       } = parsed.data;
       const prompt = splitStudioPageCopy(submittedPrompt)?.customerPrompt ?? submittedPrompt;
+      // H09: same rule as the server auto-brief. The attached document holds
+      // the content a short order leaves open, so the brief must not fill it in.
+      const expansionInput = attachedDocument ? { allowExpansion: false } : {};
       const normalizedModel = normalizeAssistModel(model);
       const briefSource = source?.trim() || "unspecified_client";
       const buildChoices: BriefBuildChoicesInput = {
@@ -161,7 +165,8 @@ export async function POST(req: Request) {
       const designVariantOptions = pinned ? [pinned.id] : candidates.map(({ id }) => id);
       const buildChoicesExtras = {
         ...briefBuildChoicesCacheExtras(buildChoices),
-        ...briefExpansionCacheExtras({ prompt }),
+        ...briefExpansionCacheExtras({ prompt, ...expansionInput }),
+        ...(attachedDocument && { attachedDocument: "true" }),
         ...(designVariantOptions.length > 0 && { designVariantOptions: JSON.stringify(designVariantOptions) }),
       };
       const buildChoicesHints = [
@@ -238,6 +243,7 @@ export async function POST(req: Request) {
           source: briefSource,
           variantHints: buildChoicesHints,
           extraHashFields: buildChoicesExtras,
+          ...expansionInput,
         });
         if (!result) {
           return NextResponse.json(

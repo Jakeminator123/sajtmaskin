@@ -9,6 +9,7 @@ import { getCurrentUser } from "@/lib/auth/auth";
 import { getAnalyticsStats, normalizeAnalyticsPath, recordPageView } from "@/lib/db/services/analytics";
 import { getSessionIdFromRequest } from "@/lib/auth/session";
 import { isServerOnlyKostnadsfriPath } from "@/lib/kostnadsfri/analytics-paths";
+import { isReservedSiteDownloadPath } from "@/lib/analytics/site-download-events";
 import { readRequestTextWithLimit } from "@/lib/api/read-limited-body";
 import { withRateLimit } from "@/lib/rate-limit";
 import { after, NextRequest, NextResponse } from "next/server";
@@ -54,8 +55,13 @@ async function handlePOST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Invalid referrer" }, { status: 400 });
     }
     // Authorize the exact path that gets persisted and read by the register.
+    // Download events (H17) are server-authored like the kostnadsfri funnel.
     const storedPath = normalizeAnalyticsPath(path);
-    if (!storedPath || isServerOnlyKostnadsfriPath(storedPath)) {
+    if (
+      !storedPath ||
+      isServerOnlyKostnadsfriPath(storedPath) ||
+      isReservedSiteDownloadPath(storedPath)
+    ) {
       return NextResponse.json({ success: false, error: "Path not allowed" }, { status: 400 });
     }
 

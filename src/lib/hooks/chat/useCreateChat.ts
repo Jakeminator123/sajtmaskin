@@ -348,6 +348,7 @@ export function useCreateChat(
           promptAssistDeep: deepBrief.promptAssistDeep,
           deepBriefReasoning: deepBriefVisibility.deepBriefReasoning,
           deepBriefBlueprint: deepBriefVisibility.deepBriefBlueprint,
+          deepBriefAssumptions: deepBriefVisibility.deepBriefAssumptions,
           mutedCapabilityLabels: Array.isArray(meta?.mutedCapabilityLabels)
             ? (meta.mutedCapabilityLabels as string[])
             : null,
