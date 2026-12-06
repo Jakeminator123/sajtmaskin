@@ -1,3 +1,5 @@
+import type { DossierIntegrationFile } from "./integration";
+
 /**
  * H13: one contract line per dossier server/shared file that the save pipeline
  * installs by itself, so a follow-up prompt can carry the contract instead of
@@ -42,10 +44,17 @@ export const INSTALLED_DOSSIER_FILE_CONTRACTS: Readonly<
   },
 };
 
-/** Contract line for a server/shared dossier file, or null when its body must stay in the prompt. */
-export function getInstalledDossierFileContract(
+/**
+ * Contract line a follow-up prompt shows instead of this server/shared verbatim
+ * file's body, or null when the body must stay in the prompt. The prompt
+ * (`sections/dossiers.ts`) and the install telemetry in
+ * `applyDossierVerbatimPolicy` both ask this, so a file the model was told not
+ * to emit is never logged as one it forgot.
+ */
+export function getFollowUpInstalledFileContract(
   dossierId: string,
-  manifestPath: string,
+  file: Pick<DossierIntegrationFile, "path" | "role" | "injectionMode">,
 ): string | null {
-  return INSTALLED_DOSSIER_FILE_CONTRACTS[dossierId]?.[manifestPath] ?? null;
+  if (file.injectionMode !== "verbatim" || file.role === "client") return null;
+  return INSTALLED_DOSSIER_FILE_CONTRACTS[dossierId]?.[file.path] ?? null;
 }

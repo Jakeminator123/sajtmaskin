@@ -13,12 +13,17 @@ vi.mock("@/lib/logging/dev-log", () => ({
   devLogFinalizeSite: vi.fn(),
 }));
 
+import { devLogAppend } from "@/lib/logging/dev-log";
 import type { CodeFile } from "@/lib/gen/parser";
 import { mergeGeneratedProjectFiles } from "@/lib/gen/stream/finalize-merge";
-import { INSTALLED_DOSSIER_FILE_CONTRACTS } from "./installed-file-contracts";
+import {
+  getFollowUpInstalledFileContract,
+  INSTALLED_DOSSIER_FILE_CONTRACTS,
+} from "./installed-file-contracts";
 import { projectDossierIntegration } from "./integration";
 import { getDossierById, getDossierFileContent } from "./registry";
 import type { DossierEntry } from "./types";
+import { applyDossierVerbatimPolicy, type VerbatimRestoreEvent } from "./verbatim-policy";
 
 const rows = Object.entries(INSTALLED_DOSSIER_FILE_CONTRACTS).flatMap(([dossierId, files]) =>
   Object.entries(files).map(([manifestPath, line]) => ({ dossierId, manifestPath, line })),
@@ -205,8 +210,7 @@ export async function VisitsSummary() {
       projectDossierIntegration(entry)
         .files.filter(
           (file) =>
-            file.injectionMode === "verbatim" &&
-            !(file.role !== "client" && INSTALLED_DOSSIER_FILE_CONTRACTS[entry.id]?.[file.path]),
+            file.injectionMode === "verbatim" && !getFollowUpInstalledFileContract(entry.id, file),
         )
         .map((file) => ({
           path: file.outputPath,
@@ -224,6 +228,7 @@ export async function VisitsSummary() {
       expect(generatedFiles.some((file) => file.path === outputPath)).toBe(false);
     }
 
+    vi.mocked(devLogAppend).mockClear();
     const result = mergeGeneratedProjectFiles({
       chatId: "h13-installed-contracts",
       originalFilesJson: JSON.stringify(generatedFiles),
@@ -232,6 +237,22 @@ export async function VisitsSummary() {
       resolvedScaffold: null,
       selectedDossiers: selected,
     });
+
+    // The planned installs are logged as such, never as files the model forgot.
+    const logged = vi.mocked(devLogAppend).mock.calls.flatMap(([, event]) => {
+      const payload = event as { type?: string; files?: VerbatimRestoreEvent[] };
+      return payload.type === "dossier_verbatim_restored" ? (payload.files ?? []) : [];
+    });
+    for (const row of rows) {
+      expect(logged).toContainEqual({
+        path: integrationFile(dossier(row.dossierId), row.manifestPath).outputPath,
+        dossierId: row.dossierId,
+        reason: "verbatim_installed_by_contract",
+      });
+    }
+    expect(logged.filter((file) => file.reason === "verbatim_file_missing_in_llm_output")).toEqual(
+      [],
+    );
 
     expect(result.incompleteFiles).toBeUndefined();
     expect(result.crossFileStubs).toEqual([]);
@@ -246,5 +267,37 @@ export async function VisitsSummary() {
     // The model's import of an un-emitted module resolved to the installed file.
     expect(byPath.has("lib/visits/server.tsx")).toBe(false);
     expect(byPath.get("components/visits-summary.tsx")).toBe(VISITS_SUMMARY);
+  });
+
+  it("H13: only a follow-up install of a contract-lined file escapes the omission reason", () => {
+    const selected = [dossier("resend-contact-form"), dossier("visitor-counter")];
+    const reasonsFor = (followUp: boolean) =>
+      new Map(
+        applyDossierVerbatimPolicy({ llmFiles: [], selectedDossiers: selected, followUp }).restored.map(
+          (event) => [`${event.dossierId}:${event.path}`, event.reason],
+        ),
+      );
+    const followUp = reasonsFor(true);
+    const firstBuild = reasonsFor(false);
+
+    let contractLined = 0;
+    let bodyInPrompt = 0;
+    for (const entry of selected) {
+      for (const file of projectDossierIntegration(entry).files) {
+        if (file.injectionMode !== "verbatim") continue;
+        const key = `${entry.id}:${file.outputPath}`;
+        // A first build carried every body, so a missing file is an omission.
+        expect(firstBuild.get(key), key).toBe("verbatim_file_missing_in_llm_output");
+        if (getFollowUpInstalledFileContract(entry.id, file)) {
+          contractLined += 1;
+          expect(followUp.get(key), key).toBe("verbatim_installed_by_contract");
+        } else {
+          bodyInPrompt += 1;
+          expect(followUp.get(key), key).toBe("verbatim_file_missing_in_llm_output");
+        }
+      }
+    }
+    expect(contractLined).toBeGreaterThan(0);
+    expect(bodyInPrompt).toBeGreaterThan(0);
   });
 });

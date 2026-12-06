@@ -10,7 +10,7 @@ import {
   type DossierEntry,
   type DossierSelectionResult,
 } from "../../dossiers";
-import { getInstalledDossierFileContract } from "../../dossiers/installed-file-contracts";
+import { getFollowUpInstalledFileContract } from "../../dossiers/installed-file-contracts";
 import { projectDossierIntegration } from "../../dossiers/integration";
 import {
   findDivergentDossierOutputPathConflicts,
@@ -557,8 +557,8 @@ export function renderDossierBlocks(
       // build keeps the body (its import check runs before the install), and
       // so does any file without a contract line.
       const contract =
-        opts.generationMode === "followUp" && file.role !== "client"
-          ? getInstalledDossierFileContract(sel.entry.id, file.path)
+        opts.generationMode === "followUp"
+          ? getFollowUpInstalledFileContract(sel.entry.id, file)
           : null;
       if (contract) {
         installedFiles.push({

@@ -442,6 +442,7 @@ export function mergeGeneratedProjectFiles({
       selectedDossiers: selectedDossiers ?? [],
       preservedVerbatim,
       chatId,
+      followUp: true,
     });
     const preservedPrepass = restorePreservedDossierVerbatimFiles({
       files: canonicalInstall.files,
@@ -511,6 +512,7 @@ export function mergeGeneratedProjectFiles({
       selectedDossiers: selectedDossiers ?? [],
       preservedVerbatim,
       chatId,
+      followUp: true,
     });
     // Merge metadata can still carry a whole-dossier removal for a scoped
     // edit. Keep the entire dossier if a rendered route still uses its files.
@@ -562,6 +564,7 @@ export function mergeGeneratedProjectFiles({
             llmFiles: postRemovalCrossFileResult.files,
             selectedDossiers: selectedDossiers ?? [],
             preservedVerbatim,
+            followUp: true,
           })
         : { files: postRemovalCrossFileResult.files, restored: [] };
     const postRemovalVerbatimDrift = finalDossierResult.restored.filter(
