@@ -1,4 +1,14 @@
 import { useCallback } from "react";
+import {
+  buildRequestIntent,
+  ConfirmedBuildFailure,
+  finishBuildRequest,
+  isBuildRequestPending,
+  isDefiniteBuildRejection,
+  pendingBuildRequest,
+  followReplayedBuildRequest,
+  restorePendingBuildChoices,
+} from "./build-request";
 import { toast } from "sonner";
 import { MODEL_LABELS, canonicalizeModelId, canonicalModelIdToOwnModelId, getBuildProfileId } from "@/lib/models/catalog";
 import { debugLog, errorLog } from "@/lib/utils/debug";
@@ -60,12 +70,16 @@ export function useSendMessage(
   const {
     chatId,
     activeVersionId,
+    userVersionSelection,
     latestKnownVersionId,
     appProjectId,
     selectedModelTier,
     isModelTierReady,
     enableImageGenerations,
     enableImageMaterialization = false,
+    blobMediaPreference,
+    imageGenerationPreference,
+    scaffoldSelectionChangedRef,
     enableThinking,
     designThemePreset,
     systemPrompt,
@@ -74,6 +88,7 @@ export function useSendMessage(
     buildIntent,
     setBuildIntent,
     buildMethod,
+    promptHandoffId,
     scaffoldMode,
     scaffoldId,
     themeColors,
@@ -129,6 +144,15 @@ export function useSendMessage(
         clearPendingBuilderDraft();
         return { status: "started", via: "new_chat", ...(versionId && { versionId }) };
       }
+
+      const orderScope = `${appProjectId ?? "project"}:${chatId}`;
+      const orderControls = { selectedModelTier, enableImageGenerations, enableImageMaterialization, enableThinking,
+        systemPrompt: systemPrompt?.trim() || undefined, designThemePreset, themeColors, scaffoldMode, scaffoldId, buildMethod, promptHandoffId, promptAssistModel,
+        ...(blobMediaPreference !== undefined && { blobMediaPreference }),
+        ...(imageGenerationPreference !== undefined && { imageGenerationPreference }) };
+      const recovery = restorePendingBuildChoices(orderScope, messageText, options, orderControls,
+        appProjectId ? { scope: `${appProjectId}:new`, chatId } : undefined,
+        { projectId: appProjectId, chatId, scaffoldSelectionChanged: scaffoldSelectionChangedRef?.current, versionSelection: userVersionSelection });
 
       const now = Date.now();
       const createdAt = new Date(now).toISOString();
@@ -252,6 +276,7 @@ export function useSendMessage(
       ]);
 
       let requestBody: Record<string, unknown> | null = null;
+      let pendingOrder: ReturnType<typeof pendingBuildRequest> | undefined;
       // Hoisted so the catch block can distinguish between client-initiated
       // aborts (we cancelled this controller) vs server/provider-initiated
       // aborts (controller still un-aborted but `fetch` rejected).
@@ -434,10 +459,17 @@ export function useSendMessage(
         startStreamSafetyTimer(STREAM_SAFETY_TIMEOUT_DEFAULT_MS);
 
         const streamRequestStartedAt = Date.now();
-        let response = await fetch(`${engineChatBaseUrl(chatId)}/stream`, {
+        const recoveredIntent = recovery && buildRequestIntent(messageText, { options, ...recovery.controls, buildIntent: effectiveBuildIntent });
+        const reconnect = recovery && recoveredIntent === recovery.order.intent && isBuildRequestPending(recovery.order.scope, recovery.order.id) ? recovery : undefined;
+        const intent = reconnect ? reconnect.order.intent : buildRequestIntent(messageText, { options, ...orderControls, buildIntent: effectiveBuildIntent });
+        let order = pendingBuildRequest(reconnect ? reconnect.order.scope : orderScope, intent,
+          `${engineChatBaseUrl(chatId)}/stream`, requestBody,
+          !reconnect && appProjectId ? { scope: `${appProjectId}:new`, chatId } : undefined, userVersionSelection);
+        pendingOrder = order;
+        let response = await fetch(order.url, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(requestBody),
+          headers: { "Content-Type": "application/json", "x-build-request-id": order.id },
+          body: JSON.stringify(order.body),
           signal: streamController.signal,
         });
         streamController.signal.throwIfAborted();
@@ -475,9 +507,12 @@ export function useSendMessage(
                 "En nyare version hade hunnit skapas — din ändring appliceras på den i stället.",
             });
             mutateVersions();
+            finishBuildRequest(order.scope, order.id);
+            order = pendingBuildRequest(orderScope, intent, `${engineChatBaseUrl(chatId)}/stream`, requestBody, undefined, userVersionSelection);
+            pendingOrder = order;
             response = await fetch(`${engineChatBaseUrl(chatId)}/stream`, {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json", "x-build-request-id": order.id },
               body: JSON.stringify(requestBody),
               signal: streamController.signal,
             });
@@ -493,6 +528,9 @@ export function useSendMessage(
             // ignore
           }
           streamController.signal.throwIfAborted();
+          if (isDefiniteBuildRejection(response.status, errorData)) {
+            finishBuildRequest(order.scope, order.id);
+          }
           if (handleGenerationLockUnavailable(response.status, errorData)) {
             return { status: "rejected", reason: "generation_lock_unavailable", turnRecorded: false };
           }
@@ -691,6 +729,27 @@ export function useSendMessage(
           );
         }
 
+        if (response.headers.get("content-type")?.includes("application/json")) {
+          const reused = await response.json();
+          if (reused.reusedBuildRequest === true && reused.id === chatId) {
+            options.onTurnAccepted?.();
+            const replayed = await followReplayedBuildRequest(chatId, order.id, streamController.signal, setMessages, touchStreamSafetyTimer);
+            streamController.signal.throwIfAborted();
+            finishBuildRequest(order.scope, order.id);
+            mutateVersions();
+            onGenerationComplete?.({ chatId, ...replayed });
+            clearPendingBuilderDraft();
+            if (isFirstBuildAfterGate && replayed.versionId) resetInitBuildChoices();
+            const versionId = replayed.versionId !== trimmedVersionId ? replayed.versionId : undefined;
+            if (versionId) dispatchBuilderVersionSaved({
+              chatId, versionId, baseVersionId: trimmedVersionId || undefined,
+              actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
+              turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
+            });
+            return { status: "started", via: "stream", ...(versionId && { versionId }) };
+          }
+          throw new Error("Ogiltigt svar från byggströmmen");
+        }
         // Servern har tagit emot turen: prompten bor i tråden från och med nu.
         // Bygget tar minuter, så den som håller ett utkast får veta det direkt.
         options.onTurnAccepted?.();
@@ -718,6 +777,7 @@ export function useSendMessage(
           streamController.signal,
         );
         streamController.signal.throwIfAborted();
+        finishBuildRequest(order.scope, order.id);
         // Byggval consumed on the answering turn — clear once a real version
         // lands so abandoned plan/contract choices cannot leak into the next
         // new chat in the same SPA session.
@@ -733,6 +793,11 @@ export function useSendMessage(
         });
         return { status: "started", via: "stream", ...(versionId && { versionId }) };
       } catch (error) {
+        if (error instanceof ConfirmedBuildFailure && pendingOrder) finishBuildRequest(pendingOrder.scope, pendingOrder.id);
+        if (pendingOrder && isBuildRequestPending(pendingOrder.scope, pendingOrder.id)) {
+          const pendingBuildRequestId = pendingOrder.id;
+          setMessages((prev) => prev.map((m) => m.id === userMessageId ? { ...m, pendingBuildRequestId } : m));
+        }
         if (isClientInitiatedAbort(error, streamController)) {
           debugLog("AI", "Streaming send aborted by client");
           return { status: "aborted", by: "client" };
@@ -784,11 +849,15 @@ export function useSendMessage(
     [
       chatId,
       activeVersionId,
+      userVersionSelection,
       latestKnownVersionId,
       appProjectId,
       createNewChat,
       enableImageGenerations,
       enableImageMaterialization,
+      blobMediaPreference,
+      imageGenerationPreference,
+      scaffoldSelectionChangedRef,
       enableThinking,
       designThemePreset,
       systemPrompt,
@@ -806,6 +875,7 @@ export function useSendMessage(
       buildIntent,
       setBuildIntent,
       buildMethod,
+      promptHandoffId,
       scaffoldMode,
       scaffoldId,
       themeColors,

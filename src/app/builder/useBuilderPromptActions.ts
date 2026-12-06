@@ -23,6 +23,7 @@ import {
 } from "@/lib/builder/pending-builder-draft";
 import { BriefUsageReceiptError, isBuilderAuthRequiredError } from "@/lib/hooks/chat/helpers-errors";
 import { debugLog } from "@/lib/utils/debug";
+import { pendingInitialBuild } from "@/lib/hooks/chat/build-request";
 
 export type TemplateSwitchDialogState =
   | null
@@ -37,6 +38,13 @@ type Args = {
   promptAssistModel: string;
   themeColors: ThemeColors | null;
   selectedModelTier: ModelTier;
+  enableImageGenerations?: boolean;
+  enableImageMaterialization?: boolean;
+  blobMediaPreference?: boolean;
+  imageGenerationPreference?: boolean;
+  scaffoldSelectionChangedRef?: MutableRefObject<boolean>;
+  enableThinking?: boolean;
+  scaffoldId?: string | null;
   isCreatingChat: boolean;
   isAnyStreaming: boolean;
   isTemplateLoading: boolean;
@@ -76,19 +84,26 @@ type Args = {
 export function useBuilderPromptActions({
   chatId,
   templateId,
-  scaffoldMode: _scaffoldMode,
+  scaffoldMode,
   customInstructions,
   applyInstructionsOnce,
-  promptAssistModel: _promptAssistModel,
-  themeColors: _themeColors,
-  selectedModelTier: _selectedModelTier,
+  promptAssistModel,
+  themeColors,
+  selectedModelTier,
+  enableImageGenerations,
+  enableImageMaterialization,
+  blobMediaPreference,
+  imageGenerationPreference,
+  scaffoldSelectionChangedRef,
+  enableThinking,
+  scaffoldId,
   isCreatingChat,
   isAnyStreaming,
   isTemplateLoading,
   isPreparingPrompt,
   buildMethod,
-  designTheme: _designTheme,
-  appProjectId: _appProjectId,
+  designTheme,
+  appProjectId,
   pendingBriefRef,
   promptHandoffId = null,
   auditHandoff = null,
@@ -297,7 +312,19 @@ export function useBuilderPromptActions({
         ]);
       }
       try {
-        const userInstructions = await applyDynamicInstructionsForNewChat(message);
+        const pending = isNewChat ? pendingInitialBuild(`${appProjectId ?? "new-chat"}:new`, message, options, {
+          selectedModelTier, designThemePreset: designTheme, themeColors, scaffoldMode, buildMethod, promptAssistModel, promptHandoffId,
+          systemPrompt: customInstructions.trim() || undefined,
+          ...(enableImageGenerations !== undefined && { enableImageGenerations }),
+          ...(enableImageMaterialization !== undefined && { enableImageMaterialization }),
+          ...(blobMediaPreference !== undefined && { blobMediaPreference }),
+          ...(imageGenerationPreference !== undefined && { imageGenerationPreference }),
+          ...(enableThinking !== undefined && { enableThinking }),
+          ...(scaffoldId !== undefined && { scaffoldId }),
+        }, { projectId: appProjectId, scaffoldSelectionChanged: scaffoldSelectionChangedRef?.current }) : null;
+        // A dropped build already has its immutable brief/body in storage. Reopen
+        // it before calling /api/ai/brief again, including after a page reload.
+        const userInstructions = pending ? null : await applyDynamicInstructionsForNewChat(message);
         // Dynamic path sets pendingInstructionsRef synchronously to `combined`; captureInstructionSnapshot
         // would overwrite it with stale `customInstructions` from the previous render (setState is async).
         if (userInstructions == null) {
@@ -346,6 +373,20 @@ export function useBuilderPromptActions({
       isAuthenticated,
       onAuthRequired,
       setEntryIntentActive,
+      appProjectId,
+      selectedModelTier,
+      designTheme,
+      themeColors,
+      scaffoldMode,
+      customInstructions,
+      enableImageGenerations,
+      enableImageMaterialization,
+      blobMediaPreference,
+      imageGenerationPreference,
+      scaffoldSelectionChangedRef,
+      enableThinking,
+      scaffoldId,
+      promptAssistModel,
     ],
   );
 

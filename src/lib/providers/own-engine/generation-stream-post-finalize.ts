@@ -123,7 +123,7 @@ export async function runOwnEngineStreamPostFinalize(params: {
   commitCredits: (target?: { chatId: string; versionId: string; campaignGenerationEligible?: boolean }) => Promise<void>;
   buildSpec: BuildSpec;
   /** Called immediately after the persisted-version `done` SSE is enqueued. */
-  onDoneEmitted?: () => void;
+  onDoneEmitted?: () => void | Promise<void>;
   /** Stream ended without a normal `done` event; prefer parsing raw accumulated SSE text for preview files. */
   recoveredAfterStreamAbort?: boolean;
   /** 0 = first generation, 1+ = quality-gate-triggered repair pass. */
@@ -276,7 +276,7 @@ export async function runOwnEngineStreamPostFinalize(params: {
       }),
     ),
   );
-  onDoneEmitted?.();
+  await onDoneEmitted?.();
 
   // Cross-file import repair diagnostics: stubs are shippable-but-hollow and
   // rewires are shippable-but-worth-surfacing. Keep both as warning rows, not

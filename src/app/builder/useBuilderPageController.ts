@@ -35,6 +35,7 @@ import { useBuilderEntryHydration } from "./page-controller/useBuilderEntryHydra
 import { useBuilderFeatureFlags } from "./page-controller/useBuilderFeatureFlags";
 import { useBuilderFilesContext } from "./page-controller/useBuilderFilesContext";
 import { useBuilderGenerationPreferences } from "./page-controller/useBuilderGenerationPreferences";
+import { useBuilderUserVersionSelection } from "./page-controller/useBuilderUserVersionSelection";
 import { useBuilderInstructionPreferences } from "./page-controller/useBuilderInstructionPreferences";
 import { useBuilderPreviewVersionSync } from "./page-controller/useBuilderPreviewVersionSync";
 import { useBuilderProjectHydration } from "./page-controller/useBuilderProjectHydration";
@@ -107,6 +108,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     filesContextKeyRef, promptFetchDoneRef,
     promptFetchInFlightRef,
   } = state;
+  const effectiveImageGenerations = state.enableImageGenerations && state.isImageGenerationsSupported;
 
   const {
     bumpPreviewRefreshToken,
@@ -503,11 +505,13 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
   // ── Chat messaging ───────────────────────────────────────────────────
   const createdChatSettingsRef = useRef<CreatedChatGenerationSettings | null>(null);
   const rememberCreatedChatSettings = useCallback((id: string, settings: ChatGenerationSettings) => {
-    createdChatSettingsRef.current = { chatId: id, ...settings };
-  }, []);
+    createdChatSettingsRef.current = { chatId: id, ...settings, imageGenerations: enableImageGenerations };
+  }, [enableImageGenerations]);
   const requestedUi = explicitBuilderUi(searchParams.get("ui"));
-  const isModelTierReady = useBuilderGenerationPreferences({
+  const { userVersionSelection, onUserVersionSelect } = useBuilderUserVersionSelection(state.chatId, state.appProjectId);
+  const { isModelTierReady, setCustomerDesignTheme, setCustomerScaffoldMode, setCustomerScaffoldId, scaffoldSelectionChangedRef } = useBuilderGenerationPreferences({
     chatId,
+    appProjectId: state.appProjectId,
     serverModelTier,
     createdChatSettingsRef,
     enableThinking,
@@ -520,12 +524,15 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     setEnableBlobMedia,
     designTheme,
     setDesignTheme,
+    setScaffoldMode: state.setScaffoldMode,
+    setScaffoldId: state.setScaffoldId,
   });
   const { isCreatingChat, createNewChat, sendMessage: rawSendMessage, cancelActiveGeneration } =
     useChatMessaging({
       chatId: state.chatId,
       builderUi: requestedUi,
       activeVersionId: derived.activeVersionId,
+      userVersionSelection,
       // 5-2 stale-base gate: the client's current notion of the newest version,
       // distinct from `activeVersionId` (which can be a deliberately-selected
       // older version). Forwarded as `meta.engineLatestKnownVersionId`.
@@ -538,8 +545,11 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
       linkedProjectId: state.externalProjectId,
       selectedModelTier: state.selectedModelTier,
       isModelTierReady,
-      enableImageGenerations: state.enableImageGenerations,
+      enableImageGenerations: effectiveImageGenerations,
+      imageGenerationPreference: state.enableImageGenerations,
       enableImageMaterialization: derived.mediaEnabled,
+      blobMediaPreference: state.enableBlobMedia,
+      scaffoldSelectionChangedRef,
       enableThinking: state.effectiveThinking,
       chatPrivacy: state.chatPrivacy,
       designThemePreset: state.designTheme,
@@ -596,7 +606,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
   const { generateDynamicInstructions } = useInitBrief({
     model: state.promptAssistModel,
     deep: state.promptAssistDeep,
-    imageGenerations: state.enableImageGenerations,
+    imageGenerations: effectiveImageGenerations,
     buildIntent: state.resolvedBuildIntent,
     themeColors: state.themeColors,
     designThemePreset: state.designTheme,
@@ -612,6 +622,13 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     promptAssistModel: state.promptAssistModel,
     themeColors: state.themeColors,
     selectedModelTier: state.selectedModelTier,
+    enableImageGenerations: effectiveImageGenerations,
+    imageGenerationPreference: state.enableImageGenerations,
+    enableImageMaterialization: derived.mediaEnabled,
+    blobMediaPreference: state.enableBlobMedia,
+    scaffoldSelectionChangedRef,
+    enableThinking: state.effectiveThinking,
+    scaffoldId: state.scaffoldId,
     isCreatingChat,
     isAnyStreaming: derived.isAnyStreaming,
     isTemplateLoading: state.isTemplateLoading,
@@ -656,6 +673,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     appliedPreviewHandoffKeysRef,
     setCurrentPreviewUrl: state.setCurrentPreviewUrl,
     setSelectedVersionId: state.setSelectedVersionId,
+    onUserVersionSelect,
     setIsVersionPanelCollapsed: state.setIsVersionPanelCollapsed,
   });
 
@@ -668,6 +686,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
   // ── Persisted messages ───────────────────────────────────────────────
   usePersistedChatMessages({
     chatId: state.chatId,
+    appProjectId: state.appProjectId,
     chatIdParam: state.chatIdParam,
     cancelActiveGeneration,
     isCreatingChat,
@@ -686,7 +705,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     isCreatingChat,
     isAnyStreaming: derived.isAnyStreaming,
     selectedModelTier: state.selectedModelTier,
-    enableImageGenerations: state.enableImageGenerations,
+    enableImageGenerations: effectiveImageGenerations,
     onChatCreated: rememberCreatedChatSettings,
     appProjectId: state.appProjectId,
     applyAppProjectId: projectActions.applyAppProjectId,
@@ -781,7 +800,6 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
   useBuilderFeatureFlags({
     fetchHealthFeatures,
     featureWarnedRef,
-    setEnableImageGenerations,
     setIsImageGenerationsSupported,
     setIsMediaEnabled,
   });
@@ -901,7 +919,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     promptAssistDeep: state.promptAssistDeep,
     customInstructions: state.customInstructions,
     applyInstructionsOnce: state.applyInstructionsOnce,
-    enableImageGenerations: state.enableImageGenerations,
+    enableImageGenerations: effectiveImageGenerations,
     enableThinking: state.enableThinking,
     chatPrivacy: state.chatPrivacy,
     setChatPrivacy: state.setChatPrivacy,
@@ -981,9 +999,9 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     setEnableBlobMedia: state.setEnableBlobMedia,
     setShowStructuredChat: state.setShowStructuredChat,
     setTipsEnabled,
-    setDesignTheme: state.setDesignTheme,
-    setScaffoldMode: state.setScaffoldMode,
-    setScaffoldId: state.setScaffoldId,
+    setDesignTheme: setCustomerDesignTheme,
+    setScaffoldMode: setCustomerScaffoldMode,
+    setScaffoldId: setCustomerScaffoldId,
     setIsImportModalOpen: state.setIsImportModalOpen,
     setDeployNameDialogOpen: state.setDeployNameDialogOpen,
     setDeployNameInput: state.setDeployNameInput,
