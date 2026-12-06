@@ -99,11 +99,18 @@ export async function evaluateCredits(
     campaignProjectId?: string | null;
     campaignPhase?: KostnadsfriCampaignRequestedPhase;
     campaignChatId?: string | null;
+    /**
+     * Körningen drar bara det fasta priset och avräknas aldrig mot en version
+     * (planläget). Grinden kräver då det fasta priset, inte byggets startkrav.
+     */
+    fixedPriceOnly?: boolean;
   } = {},
 ): Promise<CreditsEvaluation> {
   const pricing = await resolvePricingSettings();
   const cost = getCreditCost(action, context, pricing.creditActionPrices);
-  const required = getCreditStartRequirement(action, context, pricing.creditActionPrices);
+  const required = options.fixedPriceOnly
+    ? cost
+    : getCreditStartRequirement(action, context, pricing.creditActionPrices);
   const user = await getCurrentUser(req);
 
   if (user) {
@@ -244,6 +251,7 @@ export async function prepareCredits(
     campaignProjectId?: string | null;
     campaignPhase?: KostnadsfriCampaignRequestedPhase;
     campaignChatId?: string | null;
+    fixedPriceOnly?: boolean;
   } = {},
 ): Promise<PreparedCredits> {
   const evaluation = await evaluateCredits(req, action, context, options);

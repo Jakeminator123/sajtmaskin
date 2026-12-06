@@ -258,6 +258,53 @@ describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
     );
   });
 
+  it.each([
+    ["prompt.create", "premium", 10],
+    ["prompt.refine", "ultra", 30],
+  ] as const)(
+    "gates a plan-mode %s on %s on the fixed price it draws, not the build start requirement",
+    async (action, modelId, fixedPrice) => {
+      getCurrentUser.mockResolvedValue(account({ diamonds: 40, free_generation_available: false }));
+      const plan = await prepareCredits(
+        new Request("https://example.test"),
+        action,
+        { modelId },
+        { allowFreeGeneration: false, fixedPriceOnly: true },
+      );
+      expect(plan).toMatchObject({ ok: true, cost: fixedPrice });
+
+      getCurrentUser.mockResolvedValue(
+        account({ diamonds: fixedPrice - 1, free_generation_available: false }),
+      );
+      const short = await prepareCredits(
+        new Request("https://example.test"),
+        action,
+        { modelId },
+        { allowFreeGeneration: false, fixedPriceOnly: true },
+      );
+      expect(short.ok).toBe(false);
+      if (!short.ok) {
+        await expect(short.response.json()).resolves.toMatchObject({ required: fixedPrice });
+      }
+
+      // En vanlig byggkörning med samma saldo kräver fortfarande startkravet.
+      getCurrentUser.mockResolvedValue(account({ diamonds: 40, free_generation_available: false }));
+      const build = await prepareCredits(new Request("https://example.test"), action, { modelId });
+      expect(build.ok).toBe(false);
+    },
+  );
+
+  it("still blocks a plan-mode run while the balance is negative", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: -4, free_generation_available: false }));
+    const plan = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.create",
+      { modelId: "pro" },
+      { fixedPriceOnly: true },
+    );
+    expect(plan.ok).toBe(false);
+  });
+
   it("blocks every new build while the balance is negative, even the free or campaign one", async () => {
     getCurrentUser.mockResolvedValue(account({ diamonds: -4, free_generation_available: true }));
     const free = await prepareCredits(

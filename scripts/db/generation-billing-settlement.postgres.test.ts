@@ -25,6 +25,7 @@ import { config as loadEnvFile } from "dotenv";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { CREDIT_PACKAGE_SEK_PER_CREDIT_ORE } from "../../src/lib/billing/credit-packages";
 import { calculateCustomerCharge, calculateModelCost } from "../../src/lib/billing/model-cost";
 import { GENERATION_OVERDRAFT_CREDITS } from "../../src/lib/credits/pricing";
 import { checkDbEnvTarget, loadDbTargets, resolveConfiguredDbUrl } from "./check-db-env-target.mjs";
@@ -493,6 +494,10 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       [historicalVersionId],
     );
     expect(beforeRetry[0]?.usage_started_at).toBeInstanceOf(Date);
+    // H03 E1: även när databasens rad står kvar på migrationens 300 öre fryses
+    // aldrig ett kreditvärde över paketpriset.
+    expect(settings.sekPerCreditOre).toBeLessThanOrEqual(CREDIT_PACKAGE_SEK_PER_CREDIT_ORE);
+    expect(beforeRetry[0]?.sek_per_credit_ore).toBe(settings.sekPerCreditOre);
 
     // A subsequent request may append its claim key through the same
     // idempotent conflict path, but must not move the boundary or re-freeze

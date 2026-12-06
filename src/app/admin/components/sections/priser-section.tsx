@@ -362,16 +362,8 @@ export function PriserSection() {
               />
               <p className="text-muted-foreground text-xs">
                 Paketen säljer en credit för {formatPackageSek(PACKAGE_SEK_PER_CREDIT)} (1 kr = 1
-                credit). Högre värden nekas.
+                credit). Högre värden nekas, och en äldre sparad rad räknas aldrig högre.
               </p>
-              {billing.data?.settings &&
-                billing.data.settings.sekPerCreditOre > CREDIT_PACKAGE_SEK_PER_CREDIT_ORE && (
-                  <p role="alert" className="text-destructive text-xs">
-                    Sparat värde {formatPackageSek(billing.data.settings.sekPerCredit)} är högre
-                    än paketpriset. Byggen debiteras för få credits tills du sparar{" "}
-                    {formatPackageSek(PACKAGE_SEK_PER_CREDIT)}.
-                  </p>
-                )}
             </div>
           </div>
           <div className="mt-4">

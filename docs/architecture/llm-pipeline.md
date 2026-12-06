@@ -321,9 +321,11 @@ debiteringens hot path eller en klientexponerad adminnyckel. Webhooken äger int
 vanlig strömmad usage.
 
 1 kr = 1 credit: `sekPerCreditOre` är 100 och får aldrig överstiga paketpriset
-(`CREDIT_PACKAGE_SEK_PER_CREDIT_ORE` i `credit-packages.ts`). Admission kräver
-startkravet i `GENERATION_START_CREDITS` ([pricing.ts](../../src/lib/credits/pricing.ts)),
-aldrig lägre än åtgärdens fasta pris.
+(`CREDIT_PACKAGE_SEK_PER_CREDIT_ORE` i `credit-packages.ts`). Admin kan inte spara
+ett högre värde, och en äldre lagrad rad (migrationens 300) läses och fryses som
+paketpriset. Admission kräver startkravet i `GENERATION_START_CREDITS`
+([pricing.ts](../../src/lib/credits/pricing.ts)), aldrig lägre än åtgärdens fasta
+pris. Planläget drar bara sitt fasta pris och kräver därför bara det.
 
 Finalize etablerar billing-marker och append-only claim-nycklar före best-effort
 usage-attachning. Settlement låser billing-/användarraden och uppdaterar saldo,

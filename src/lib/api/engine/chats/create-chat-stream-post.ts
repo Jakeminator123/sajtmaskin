@@ -403,6 +403,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         const creditCheck = await prepareGenerationCredits(req, "prompt.create", creditContext, {
           sessionId,
           allowFreeGeneration: !metaPlanMode,
+          fixedPriceOnly: Boolean(metaPlanMode),
           campaignProjectId,
           campaignPhase: "initial",
         });

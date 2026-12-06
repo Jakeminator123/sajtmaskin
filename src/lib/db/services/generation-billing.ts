@@ -49,16 +49,28 @@ export type GenerationBillingSettings = {
   updatedBy: string | null;
 };
 
+/**
+ * Kreditvärdet som avräkningen och videopriset får använda (H03, E1).
+ *
+ * Migrationen och äldre databaser har raden 300 öre, och `ensureSettings`
+ * skriver aldrig över en befintlig rad. Värdet begränsas därför vid läsning,
+ * så att en lagrad rad över paketpriset räknas som paketpriset utan migration.
+ */
+function effectiveSekPerCreditOre(storedOre: number): number {
+  return Math.min(storedOre, CREDIT_PACKAGE_SEK_PER_CREDIT_ORE);
+}
+
 function mapSettings(
   row: typeof generationBillingSettings.$inferSelect,
 ): GenerationBillingSettings {
+  const sekPerCreditOre = effectiveSekPerCreditOre(row.sek_per_credit_ore);
   return {
     markupBasisPoints: row.markup_basis_points,
     markupMultiplier: row.markup_basis_points / 10_000,
     usdToSekOre: row.usd_to_sek_ore,
     usdToSek: row.usd_to_sek_ore / 100,
-    sekPerCreditOre: row.sek_per_credit_ore,
-    sekPerCredit: row.sek_per_credit_ore / 100,
+    sekPerCreditOre,
+    sekPerCredit: sekPerCreditOre / 100,
     updatedAt: row.updated_at?.toISOString() ?? null,
     updatedBy: row.updated_by,
   };
@@ -207,7 +219,7 @@ export async function establishGenerationBilling(input: GenerationBillingTarget)
       usage_started_at: input.usageStartsAtNow ? sql`NOW()` : null,
       markup_basis_points: settings.markup_basis_points,
       usd_to_sek_ore: settings.usd_to_sek_ore,
-      sek_per_credit_ore: settings.sek_per_credit_ore,
+      sek_per_credit_ore: effectiveSekPerCreditOre(settings.sek_per_credit_ore),
       pricing_version: MODEL_PRICE_VERSION,
     })
     .onConflictDoUpdate({

@@ -14,9 +14,8 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 Ägarens ord, ordagrant:
 
-- **E1:** «1kr till 1credit»
-- **E2:** «genereringarna drar alltså 2x (tror jag) eller liknande för vad mina utgifter är gentemot kunden»
-- **E3:** «de får generera klart till högst 10kr utöver saldo. De får också ladda ned.»
+- **E1 och E2:** «1kr till 1credit, men genereringarna drar altså 2x (tror jag) elelr liknande för vad mina utgifter är gentemot kunden»
+- **E3:** «de får generera klart till högst 10kr utlver saldo. De får också ladda ned.»
 
 ## Standardval som agenten redovisar på PR:en
 
@@ -36,7 +35,8 @@ i frågan.
   blir 100 öre brutto (1 kr inklusive moms, samma som paketpriset), inte 3 kr.
   Kodens standardvärde, hjälptexten i admin ("Nuvarande produktantagande är
   3 kr") och kommentaren i `pricing.ts` ("1 credit ≈ 3 SEK") rättas.
-  Produktionens databasrad ändras av ägaren på `/admin/priser`; ingen migration
+  Avräkningen läser aldrig ett kreditvärde över paketpriset, så databasraden
+  (3 kr i produktion) räknas som 1 kr utan att ändras; ingen migration
   appliceras i den här aktiviteten.
 - **E2:** Standardpåslaget 2 behålls. Det ger 1,6 gånger kostnaden netto efter
   moms; 2,5 ger 2 gånger netto. Ägaren väljer 2 eller 2,5 i admin.
