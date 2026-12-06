@@ -101,10 +101,38 @@ describe("acceptComponentProposalItem", () => {
   it("refuses a verified item without a design-plan base and sends nothing", async () => {
     expect(getBuilderBridge()).toBeNull();
     const result = await acceptComponentProposalItem({
-      proposal, item: proposal.items[0], route: "/priser", base: null,
+      proposal: { ...proposal, placement: { mode: "replace" } }, item: proposal.items[0], route: "/priser", base: null,
       target: { chatId: "chat_1", versionId: "v1" }, order: null, customerRequest: "Visa prisalternativ",
     });
     expect(result).toEqual({ ok: false, error: expect.stringContaining("installera exakt") });
+  });
+
+  it.each([
+    ["automatic", undefined],
+    ["a named section", { mode: "replace", anchor: "Våra paket" }],
+  ] as const)("never sends an own block as an exact section replacement for %s placement", async (_label, placement) => {
+    const sendMessage = vi.fn(async () => ({ status: "started", via: "stream" }) as const);
+    registerBuilderBridge({
+      getChatId: () => "chat_1", getActiveVersionId: () => "v1", canSend: () => true,
+      sendMessage, cancelGeneration: vi.fn(),
+    });
+    const placed: ComponentProposal = { ...proposal, ...(placement && { placement }) };
+    // Både kundens val i ytan och ett anrop utan justeringar går referensvägen.
+    for (const adjustments of [{ placement }, undefined]) {
+      sendMessage.mockClear();
+      const result = await acceptComponentProposalItem({
+        proposal: placed, item: placed.items[0], route: "/priser", base, adjustments,
+        target: { chatId: "chat_1", versionId: "v1" }, order: null, customerRequest: "Visa prisalternativ",
+      });
+      expect(result).toEqual({ ok: true });
+      const [text, options] = sendMessage.mock.calls[0] as unknown as [string, { buildOrder: Record<string, unknown> }];
+      expect(options.buildOrder).not.toHaveProperty("registryChoice");
+      expect(options.buildOrder.registryReference).toEqual({
+        itemId: "@sajtmaskin/pricing-section", title: "Prisdel", section: "Priser", route: "/priser",
+        ...(placement && { placement }),
+      });
+      expect(text).toContain(placement ? "i stället för sektionen ”Våra paket”" : "där den passar bäst på sidan");
+    }
   });
 
   it("sends a customized own block as a reference with the customer's words, never as an exact install", async () => {

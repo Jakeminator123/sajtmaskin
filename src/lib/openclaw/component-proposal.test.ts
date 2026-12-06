@@ -281,46 +281,51 @@ describe("customization", () => {
 
 describe("effectiveInstallMode", () => {
   const verified = { installMode: "verified" } as const;
-  const placed = { placement: { mode: "replace", anchor: "Priser" } } as const;
+  const replace = { placement: { mode: "replace" } } as const;
 
-  it("keeps an exact installation only when the customer changed neither place nor block", () => {
-    expect(effectiveInstallMode(verified, placed, undefined)).toBe("verified");
-    expect(effectiveInstallMode(verified, placed, { placement: placed.placement })).toBe("verified");
-    expect(effectiveInstallMode(verified, {}, { placement: undefined, customization: undefined })).toBe("verified");
+  it("keeps an exact installation only for an unnamed replacement the customer left as it was", () => {
+    expect(effectiveInstallMode(verified, replace, undefined)).toBe("verified");
+    expect(effectiveInstallMode(verified, replace, { placement: replace.placement })).toBe("verified");
+    // Kunden valde själv "i stället för den befintliga sektionen".
+    expect(effectiveInstallMode(verified, {}, { placement: { mode: "replace" } })).toBe("verified");
+    expect(effectiveInstallMode(verified, { placement: { mode: "after", anchor: "Hero" } }, { placement: { mode: "replace" } }))
+      .toBe("verified");
   });
 
-  it("does not count the agent's untouched draft as the customer's change", () => {
-    const drafted = { ...placed, customization: "Tre nivåer" } as const;
-    expect(effectiveInstallMode(verified, drafted, { placement: placed.placement, customization: "Tre nivåer" })).toBe("verified");
-    expect(effectiveInstallMode(verified, drafted, { placement: placed.placement, customization: "Fyra nivåer" })).toBe("reference");
-    expect(effectiveInstallMode(verified, drafted, { placement: placed.placement, customization: undefined })).toBe("reference");
+  it("never turns an automatic placement into a section replacement", () => {
+    // "Där den passar bäst" är inte en order om att ta bort något.
+    expect(effectiveInstallMode(verified, {}, undefined)).toBe("reference");
+    expect(effectiveInstallMode(verified, {}, { placement: undefined, customization: undefined })).toBe("reference");
+    expect(effectiveInstallMode(verified, replace, { placement: undefined })).toBe("reference");
   });
 
-  it("rebuilds an own block as a reference once it is customized or moved", () => {
-    expect(effectiveInstallMode(verified, placed, { placement: placed.placement, customization: "Tre nivåer" })).toBe("reference");
-    expect(effectiveInstallMode(verified, placed, { placement: { mode: "bottom" } })).toBe("reference");
-    expect(effectiveInstallMode(verified, placed, { placement: { mode: "replace", anchor: "Omdömen" } })).toBe("reference");
-    expect(effectiveInstallMode(verified, {}, { placement: { mode: "replace", anchor: "Omdömen" } })).toBe("reference");
-    expect(effectiveInstallMode({ installMode: "reference" }, placed, { placement: placed.placement })).toBe("reference");
+  it("never replaces another section than the one the customer or the agent named", () => {
+    // Den exakta installationen tar inte emot något sektionsnamn; den byter ut
+    // sidans motsvarande sektion, som kan vara en annan än den namngivna.
+    const named = { placement: { mode: "replace", anchor: "Priser" } } as const;
+    expect(effectiveInstallMode(verified, named, undefined)).toBe("reference");
+    expect(effectiveInstallMode(verified, named, { placement: named.placement })).toBe("reference");
+    expect(effectiveInstallMode(verified, replace, { placement: { mode: "replace", anchor: "Omdömen" } })).toBe("reference");
   });
 
-  it("never installs exactly at a place the exact installation cannot honor, even untouched", () => {
-    // Den exakta installationen byter ut sidans motsvarande sektion. En orörd
-    // föreslagen plats "efter Hero" skulle annars tyst bli en ersättning.
-    for (const placement of [{ mode: "after", anchor: "Hero" }, { mode: "top" }, { mode: "bottom" }] as const) {
+  it("never installs exactly where the block would be added, even when the placement is untouched", () => {
+    for (const placement of [{ mode: "after", anchor: "Hero" }, { mode: "after" }, { mode: "top" }, { mode: "bottom" }] as const) {
       expect(effectiveInstallMode(verified, { placement }, undefined)).toBe("reference");
       expect(effectiveInstallMode(verified, { placement }, { placement })).toBe("reference");
     }
-    expect(effectiveInstallMode(verified, { placement: { mode: "replace" } }, { placement: { mode: "replace" } })).toBe("verified");
-    expect(effectiveInstallMode(verified, {}, undefined)).toBe("verified");
   });
 
-  it("reads a replacement without a section name as the page's own section of that kind", () => {
-    // Byter kunden sida släpps den förra sidans sektionsnamn men läget står
-    // kvar: det är fortfarande just det den exakta installationen gör.
-    expect(effectiveInstallMode(verified, placed, { placement: { mode: "replace" } })).toBe("verified");
-    expect(effectiveInstallMode(verified, placed, { placement: undefined })).toBe("verified");
-    expect(effectiveInstallMode(verified, {}, { placement: { mode: "replace" } })).toBe("verified");
+  it("does not count the agent's untouched draft as the customer's change", () => {
+    const drafted = { ...replace, customization: "Tre nivåer" } as const;
+    expect(effectiveInstallMode(verified, drafted, undefined)).toBe("verified");
+    expect(effectiveInstallMode(verified, drafted, { placement: replace.placement, customization: "Tre nivåer" })).toBe("verified");
+    expect(effectiveInstallMode(verified, drafted, { placement: replace.placement, customization: "Fyra nivåer" })).toBe("reference");
+    expect(effectiveInstallMode(verified, drafted, { placement: replace.placement, customization: undefined })).toBe("reference");
+  });
+
+  it("rebuilds an own block as a reference once it is customized, and never upgrades a reference", () => {
+    expect(effectiveInstallMode(verified, replace, { placement: replace.placement, customization: "Tre nivåer" })).toBe("reference");
+    expect(effectiveInstallMode({ installMode: "reference" }, replace, { placement: replace.placement })).toBe("reference");
   });
 });
 

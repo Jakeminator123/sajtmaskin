@@ -140,14 +140,14 @@ I förslagsytan kan kunden:
 | Avvisa | **Inget av dem** eller stäng rutan. | Inget ändras. |
 | Lägga in | **Lägg in det här** på ett kort. | Valet blir en byggorder och en ny version. |
 
-Sajtmaskins egna block installeras exakt bara när kunden varken har skrivit om
-anpassningen eller flyttat dem; annars byggs de om som förlaga, och kortets
-märkning visar det före valet. En exakt installation byter ut sidans
-motsvarande sektion på plats. Står platsen på överst, längst ner eller efter en
-sektion byggs blocket därför alltid om som förlaga, också när platsen är Alinas
-orörda förslag. Detsamma gäller när kunden pekar ut en annan sektion att
-ersätta än den förslaget gällde. Alinas orörda utkast till anpassning räknas inte som en ändring:
-den exakta installationen fylls med kundens egen fråga.
+Sajtmaskins egna block installeras exakt bara när platsen är **I stället för
+den befintliga sektionen** och kunden inte har skrivit om anpassningen. En
+exakt installation byter ut sidans motsvarande sektion på plats och tar inte
+emot något sektionsnamn. Automatisk plats, överst, längst ner, efter en sektion
+eller i stället för en namngiven sektion bygger därför blocket som förlaga,
+också när platsen är Alinas orörda förslag. Kortets märkning visar vägen före
+valet. Alinas orörda utkast till anpassning räknas inte som en ändring: den
+exakta installationen fylls med kundens egen fråga.
 
 Vald sida och plats är bindande hela vägen till den sparade versionen.
 Ordertexten bär dem i klartext, och ordern sparas på kundraden som versionen

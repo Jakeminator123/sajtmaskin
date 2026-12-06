@@ -1367,6 +1367,12 @@ describe("komponentförslag från Alina (propose_components)", () => {
     expect(JSON.parse(String(init?.body))).toEqual({
       proposalId: "a-1", versionId: "version_1", customerRequest: question, action,
     });
+    // Alinas förslag namnger sektionen att ersätta. Den exakta installationen
+    // tar inte emot något sektionsnamn, så också det egna blocket är förlaga
+    // tills kunden väljer "i stället för den befintliga sektionen".
+    expect(within(dialog).queryByText("Verifierad installation")).toBeNull();
+    expect(within(dialog).getAllByText("Förlaga som byggs om")).toHaveLength(2);
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Plats" }), { target: { value: "replace" } });
     expect(within(dialog).getByText("Verifierad installation")).toBeTruthy();
     expect(within(dialog).getByText("Förlaga som byggs om")).toBeTruthy();
     expect(within(dialog).getByText("Tre priskort")).toBeTruthy();
@@ -1458,7 +1464,7 @@ describe("komponentförslag från Alina (propose_components)", () => {
 
   it("installerar ett eget block exakt när kunden lämnar Alinas utkast och plats orörda", async () => {
     stubProposalFetch(() => Response.json({
-      ok: true, proposal: { ...proposal(), customization: "Tre nivåer" },
+      ok: true, proposal: { ...proposal(), placement: { mode: "replace" }, customization: "Tre nivåer" },
       base: { versionId: "version_1", filesRevision, planRevision, routes: ["/", "/priser"] },
     }));
     const { bridge } = renderProposal();

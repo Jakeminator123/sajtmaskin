@@ -83,16 +83,29 @@ describe("ComponentProposalSurface: sida och plats", () => {
     expect([...placementSelect().options].map((option) => option.value)).toContain("replace:Våra paket");
   });
 
-  it("märker ett eget block som förlaga när förslagets orörda plats inte är en ersättning", () => {
-    render(<Harness onAccept={vi.fn<Accepted>()} value={{ ...proposal, placement: { mode: "after", anchor: "Hero" } }} />);
+  it.each([
+    ["efter en sektion", { mode: "after", anchor: "Hero" }],
+    ["en namngiven sektion", { mode: "replace", anchor: "Våra paket" }],
+    ["automatisk plats", undefined],
+  ] as const)("märker ett eget block som förlaga när förslagets orörda plats är %s", (_label, placement) => {
+    const { placement: _proposed, ...rest } = proposal;
+    render(<Harness onAccept={vi.fn<Accepted>()} value={{ ...rest, ...(placement && { placement }) }} />);
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).queryByText("Verifierad installation")).toBeNull();
     expect(within(dialog).getAllByText("Förlaga som byggs om")).toHaveLength(2);
-    expect(dialog.textContent).toContain("En exakt installation kan bara byta ut sidans befintliga sektion.");
+    expect(dialog.textContent).toContain("En exakt installation finns bara för platsen ”I stället för den befintliga sektionen”.");
   });
 
-  it("behåller exakt installation för en orörd ersättning", () => {
-    render(<Harness onAccept={vi.fn<Accepted>()} />);
-    expect(within(screen.getByRole("dialog")).getAllByText("Verifierad installation")).toHaveLength(1);
+  it("visar exakt installation först när platsen är en ersättning utan sektionsnamn", () => {
+    const onAccept = vi.fn<Accepted>();
+    render(<Harness onAccept={onAccept} />);
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(placementSelect(), { target: { value: "replace" } });
+    expect(within(dialog).getAllByText("Verifierad installation")).toHaveLength(1);
+    expect(dialog.textContent).not.toContain("En exakt installation finns bara");
+    fireEvent.click(screen.getAllByRole("button", { name: "Lägg in det här" })[0]);
+    expect(onAccept).toHaveBeenCalledWith("@sajtmaskin/pricing-section", "/", {
+      placement: { mode: "replace" }, customization: undefined,
+    });
   });
 });

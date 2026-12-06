@@ -129,17 +129,15 @@ export interface ComponentProposalAdjustments {
   customization?: string;
 }
 
-export function sameComponentPlacement(a: ComponentPlacement | undefined, b: ComponentPlacement | undefined): boolean {
-  return (a?.mode ?? null) === (b?.mode ?? null) && (a?.anchor ?? null) === (b?.anchor ?? null);
-}
-
 /**
- * En verifierad installation byter ut sidans motsvarande sektion på plats.
- * Den kan därför bara bära en placering som betyder just det: ingen angiven
- * plats, eller "i stället för".
+ * En verifierad installation byter ut sidans motsvarande sektion på plats,
+ * och tar inte emot något sektionsnamn. Den kan därför bara bära en enda
+ * placering: "i stället för den befintliga sektionen". Automatisk plats
+ * betyder inte "ersätt", och en namngiven sektion kan vara en annan än den
+ * installationen byter ut.
  */
 export function verifiedInstallCanHonorPlacement(placement: ComponentPlacement | undefined): boolean {
-  return !placement || placement.mode === "replace";
+  return placement?.mode === "replace" && !placement.anchor;
 }
 
 /**
@@ -149,17 +147,15 @@ export function verifiedInstallCanHonorPlacement(placement: ComponentPlacement |
  * anpassas eller läggas på en annan plats. Blocket används därför som
  * förlaga, och byggs om efter kundens ord, när:
  *
- * - kunden har skrivit om anpassningen,
- * - platsen som står i ytan är "överst", "längst ner" eller "efter", också
- *   när den är agentens orörda förslag (den exakta installationen skulle
- *   annars tyst ersätta en sektion i stället), eller
- * - kunden själv har pekat ut en annan sektion att ersätta än den förslaget
- *   gällde.
+ * - platsen som står i ytan är något annat än "i stället för den befintliga
+ *   sektionen": automatisk, överst, längst ner, efter en sektion eller i
+ *   stället för en namngiven sektion, också när den är agentens orörda
+ *   förslag, eller
+ * - kunden har skrivit om anpassningen.
  *
  * Agentens orörda utkast till anpassning räknas inte som en ändring: kunden
  * har då inte bett om något utöver sin fråga, som den exakta installationen
- * redan bär. Sidan följer med i båda vägarna och påverkar inte valet; en
- * ersättning utan sektionsnamn betyder sidans motsvarande sektion.
+ * redan bär. Sidan följer med i båda vägarna och påverkar inte valet.
  */
 export function effectiveInstallMode(
   item: Pick<ComponentProposalItem, "installMode">,
@@ -169,10 +165,9 @@ export function effectiveInstallMode(
   if (item.installMode !== "verified") return item.installMode;
   const placement = adjustments ? adjustments.placement : proposal.placement;
   if (!verifiedInstallCanHonorPlacement(placement)) return "reference";
-  if (!adjustments) return "verified";
-  const rewritten = (adjustments.customization ?? "") !== (proposal.customization ?? "");
-  const otherSection = Boolean(placement?.anchor) && !sameComponentPlacement(placement, proposal.placement);
-  return rewritten || otherSection ? "reference" : "verified";
+  const rewritten = Boolean(adjustments) &&
+    (adjustments?.customization ?? "") !== (proposal.customization ?? "");
+  return rewritten ? "reference" : "verified";
 }
 
 export const componentProposalIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,120}$/);

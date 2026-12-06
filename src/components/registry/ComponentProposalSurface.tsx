@@ -270,7 +270,7 @@ function ProposalSurface({
         {hasVerified && adjusted ? (
           <p role="status" className="text-muted-foreground shrink-0 text-xs">
             Med den här anpassningen eller platsen byggs också Sajtmaskins egna block om som förlaga.
-            En exakt installation kan bara byta ut sidans befintliga sektion.
+            En exakt installation finns bara för platsen ”I stället för den befintliga sektionen”.
           </p>
         ) : null}
 
