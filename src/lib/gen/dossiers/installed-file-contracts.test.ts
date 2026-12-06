@@ -229,6 +229,7 @@ export async function VisitsSummary() {
       originalFilesJson: JSON.stringify(generatedFiles),
       generatedFiles,
       previousFiles,
+      resolvedScaffold: null,
       selectedDossiers: selected,
     });
 
