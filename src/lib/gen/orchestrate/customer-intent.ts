@@ -158,6 +158,9 @@ export function resolveCustomerIntentSignals(intent: CustomerIntent, keywordCapa
   for (const { flag, dossierCapabilities } of INFERRED_CAPABILITY_DOSSIER_BRIDGE) {
     capabilities[flag] = dossierCapabilities.some((id) => positiveIds.has(id));
   }
+  // H05: the interpretation owns contact-form; the keyword gate only narrows
+  // the fallback path, so a requested form is never skipped by the bridge.
+  capabilities.needsContactForm = positiveIds.has("contact-form");
   for (const [id, flag] of Object.entries(inferredFlags)) {
     if (positiveIds.has(id)) capabilities[flag] = true;
     if (excludedIds.has(id)) capabilities[flag] = false;
