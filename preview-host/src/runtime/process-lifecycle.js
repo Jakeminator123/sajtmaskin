@@ -8,6 +8,7 @@ const { spawn } = require("node:child_process");
 const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const path = require("node:path");
+const { htmlBodyHasMeaningfulVisibleText } = require("./readiness-html.js");
 
 const { readStoreSync } = require("./../store.js");
 const {
@@ -149,7 +150,6 @@ function runtimeTargetLabel(target) {
 }
 
 const READINESS_INTERVAL_MS = 1200;
-const READINESS_EMPTY_BODY_MIN_CHARS = 50;
 /** Per-attempt fetch abort. The connect-fail window is wall-clock; a 90s abort would double it. */
 const READINESS_FETCH_TIMEOUT_MS = 8000;
 
@@ -658,18 +658,6 @@ function htmlLooksLikeBuildError(html) {
     NEXT_BUILD_ERROR_GENERIC_SIGNATURES.some((re) => re.test(text)) &&
     NEXT_DEV_OVERLAY_MARKERS.some((re) => re.test(text))
   );
-}
-
-function htmlBodyHasMeaningfulVisibleText(html) {
-  let snippet = html;
-  const bodyMatch = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-  if (bodyMatch) {
-    snippet = bodyMatch[1];
-  }
-  const withoutScripts = snippet.replace(/<script[\s\S]*?<\/script>/gi, "");
-  const withoutStyles = withoutScripts.replace(/<style[\s\S]*?<\/style>/gi, "");
-  const visible = withoutStyles.replace(/<[^>]+>/g, "");
-  return visible.trim().length >= READINESS_EMPTY_BODY_MIN_CHARS;
 }
 
 // A persistent Next build-error overlay never clears on its own (the code is
