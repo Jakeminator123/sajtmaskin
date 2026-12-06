@@ -1,0 +1,91 @@
+# H16: Drift och CI: fastnade byggordrar, lätt CI-profil och larm
+
+Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskningen 2026-12-06 vid `54423dc72`. Kontrollera fil:rad mot aktuell HEAD innan du ändrar.
+
+| | |
+|---|---|
+| Våg | 3 |
+| Insats | S |
+| Påverkan (1-5) | 3 |
+| Gäller | Produktion och CI |
+| Ägarbeslut | Ändring av CI-profilen ändrar beslutet 2026-11-18 (CI / Actions-minuter) i `docs/decisions/README.md` och är en CI-behörighet: registrerat ägarbeslut på PR:en och uppdaterad registerrad. Larmet (åtgärd 4) är en ny yta som väntar på ägarens uttryckliga OK (beslut N1 i masterplanen). Omstartsövningen (åtgärd 5) är ett produktionsavbrott och körs bara av Jakob eller med hans mandat för exakt tidpunkt. |
+
+## Mål
+
+En byggorder ska inte kunna stå som pågående för alltid, och en grön obligatorisk kontroll ska betyda att build och tester kördes.
+
+## Klart när
+
+- En byggorder utan avslut får en tidsgräns och markeras som misslyckad.
+- Lätt profil kan inte ge gröna obligatoriska kontroller på en preview-push utan att build körts.
+
+## Åtgärder
+
+### 1. Tidsgräns för byggorder som aldrig avslutas
+
+- **Insats:** S. **Påverkan:** 3.
+- **Varför:** En dödad Vercel-funktion lämnar ordern 'pending' för alltid, och samma text följer samma döda order.
+- **Hur:** src/lib/db/services/build-request.ts readBuildRequestOutcome: läs prompt_handoffs.created_at; pending, inte avslutad och äldre än 950 s plus marginal utan versionId → returnera 'failed' (eller nytt tillstånd 'expired') så att klienten startar en ny order. Klienten hanterar redan ConfirmedBuildFailure (useSendMessage.ts:796). Test i scripts/db/build-request.postgres.test.ts.
+- **Risk:** Marginalen måste överstiga maxDuration (950 s) så att en levande körning inte dubbleras. Debitering sker efteråt, så dubbel debitering kan inte uppstå.
+
+### 2. Stäng false-green-luckan i preview-mandatet
+
+- **Insats:** S. **Påverkan:** 2.
+- **Varför:** Lätt profil ger gröna obligatoriska kontroller utan build eller tester, och det stående mergemandatet läser bara 'gröna kontroller'.
+- **Hur:** Antingen: aggregatet quality i .github/workflows/ci.yml ska bli rött när scope=pr-light och diffen innehåller runtimekod på en PR som inte är draft. Eller: lägg till i .cursor/rules/pr-merge.mdc punkt 4 att fullt kvitto (run-full-ci eller ready_for_review) krävs, och kör `npm run claude:sync` och workflow:contract.
+- **Risk:** Den lätta profilen är ett ratificerat ägarbeslut ([docs/decisions/README.md](../../../../decisions/README.md), raden 2026-11-18 CI / Actions-minuter: "Övriga PR-headar publicerar light-kvitto … så required checks förblir gröna"). Båda alternativen är förslag om att ändra det beslutet. Alternativ 1 vänder beslutet, och då uppdateras registerraden i samma PR. Alternativ 2 lägger till ett krav på mergemandatet. Ändringen rör CI-behörighet och grindar och kräver därför registrerat ägarbeslut enligt pr-merge.mdc punkt 3. Fler fulla körningar ger fler betalda minuter.
+
+### 3. Hoppa över Vercel-prisfrågan för TLD:er som inte stöds (.se)
+
+- **Insats:** S. **Påverkan:** 1.
+- **Varför:** Felbrus i runtimefelen, och .se är huvud-TLD:n för målgruppen.
+- **Hur:** src/lib/domains (resolveDomainOffer/getQuote): fråga inte Vercel om .se och .nu; gå direkt till Loopia eller extern köplänk och logga på info-nivå. Test i domains/check/route.test.ts.
+- **Risk:** Låg.
+
+### 4. Larm för gateway, Fly-host och OOM
+
+- **Insats:** S. **Påverkan:** 3. **Ny yta; väntar på ägarens OK (beslut N1).**
+- **Varför:** I dag finns bara en operatörslokal Render-webhook. Ingen märker automatiskt att readiness faller, att Fly-hosten avviker från regeln i H06 eller att minnet tar slut (OOM).
+- **Hur:** En liten schemalagd kontroll (Vercel cron eller ett GitHub Actions-schema) som läser /api/openclaw/health (readiness=ready) och Fly /health (sourceSha är förfader till origin/preview eller origin/master och inte äldre än senaste hoständring där, enligt regeln i H06) och skickar ett ping till Jakob vid avvikelse. Kanalen och dess hemlighet väljs och läggs in av ägaren (ägaruppgift i masterplanen). Peka Render-webhookens OOM-/server-händelser till samma kanal. Dokumentera i docs/runbooks/openclaw-gateway.md.
+- **Risk:** Health-anropet får inte göra betalda modellanrop (det gör det inte i dag enligt DEPLOY_INFO.txt:192).
+
+### 5. Omstartsövning för gatewayn utanför kundtid
+
+- **Insats:** S. **Påverkan:** 3.
+- **Varför:** Rapportens punkt 13. Vi vet inte vad OpenClaws omstartsåterställning gör med stateless HTTP-turer (kostnad eller fel), eller hur lång tid omstarten tar med doctor.
+- **Hur:** Starta en Alina-tur och ett bygge och gör sedan Manual Restart i Render. Mät tiden till /health=200, läs loggen efter restart-recovery och restart-unrecoverable, och kontrollera att bygget blir klart och att kunden får ett begripligt fel. Skriv in utfallet i docs/runbooks/openclaw-gateway.md. Spela inte upp HTTP-turer om övningen visar att de körs om.
+- **Beror på:** Kostnads- och kapacitetsskydd för Alina före trafik
+- **Risk:** Render-tjänsten är produktionens gateway; några minuters avbrott för Alina. Stopp: agenten gör inte omstarten själv utan Jakobs uttryckliga mandat för exakt tidpunkt (ägaruppgift i masterplanen).
+
+### 6. Mindre och tätare promote, med gateway-ändringar separat
+
+- **Insats:** S. **Påverkan:** 2.
+- **Varför:** 1848 sökvägar på nio dagar gör både felsökning och återställning dyr, och en promote som rör infra/openclaw startar om Alina.
+- **Hur:** Föreslå ägaren en takt med mindre promotes (`npm run promote` körs bara med Jakobs mandat för varje promote; M1 gäller fram till dess). Lägg infra/openclaw-ändringar i en egen promote utanför kundtid. Lägg till en checkpunkt i promote-utskriften (scripts/workflow/promote.mjs:439-452 saknar den i dag) om att Fly /health.release.sourceSha följer regeln i H06.
+- **Risk:** Fler produktionssläpp kräver Jakobs uttryckliga mandat varje gång.
+
+## Fynd och bevis
+
+### #1935 täcker inte en dödad Vercel-funktion: byggordern blir 'pending' för alltid och samma text återanvänder samma order
+
+- **Allvar:** medel, inte motgranskat. **Typ:** bugg.
+- **Bevis:** build-request.ts:52 ger 'pending' så länge pending=true och settled≠true, utan tidsgräns; handler.ts:1119-1125 och create-chat-stream-post.ts:1291-1296 sätter settled bara i processen (void work.then); hooks/chat/build-request.ts:73 + :135-136 återanvänder order-id vid samma text och val; :255/:275 ger upp efter 20 min med 'Samma order behålls'.
+- **Scenario:** Ett bygge slår i maxDuration 950 s eller kraschar. Kunden ser 'Beställningen följs fortfarande av servern' efter 20 minuters väntan. Skickar kunden samma text igen följer klienten samma döda order i stället för att starta ett nytt bygge. Ingen debitering sker, men kunden sitter fast tills texten ändras eller fliken stängs.
+
+### Light CI-profil publicerar gröna obligatoriska kontroller utan att build eller tester körts
+
+- **Allvar:** medel, inte motgranskat. **Typ:** false-green.
+- **Bevis:** ci.yml:492-494 (build), 540-542 (backoffice-tests), 608-610 (schema-drift) ekar 'deferred … required check remains successful'; ci-scope.mjs:203-208 ger lätt profil för PR mot preview som inte är ready_for_review och saknar run-full-ci; gh api rules/branches/preview kräver just dessa kontroller; pr-merge.mdc:30-36 ger stående mergemandat när kontrollerna är gröna.
+- **Scenario:** En agent öppnar en icke-draft-PR med runtimekod utan etiketten run-full-ci. Alla obligatoriska kontroller blir gröna efter bara typecheck och lint, och PR:n squash-mergas enligt mandatet. Felet syns först i push-CI på preview (staging). I dag mildrat: alla sju senaste PR:er hade etiketten.
+
+### Stora releasepaket: 1848 sökvägar i en promote, nio dagar mellan produktionssläpp
+
+- **Allvar:** låg, inte motgranskat. **Typ:** lucka.
+- **Bevis:** e296d3602 '1848 ändrade sökvägar' (#1942); förra produktionsdeployen dpl_2ppQ… på e92cd606 2026-11-27 (Vercel list_deployments); git rev-list --count origin/master..origin/preview = 129 är en squash-artefakt (merge-base = e296d36, promote.mjs:316 och 335-336 jämför träd)
+- **Scenario:** Ett fel i en enskild ändring blir svårt att isolera och återställa i ett paket på 1848 sökvägar. En återställning tar också med orelaterade fixar. Gatewayn startar om vid samma promote.
+
+### .se-domäner loggas som runtimefel vid varje domänsökning
+
+- **Allvar:** låg, inte motgranskat. **Typ:** lucka.
+- **Bevis:** Vercel get_runtime_errors 24h: 'TLD .se is not currently supported' på /api/domains/check; domains/check/route.ts:132-139 provar alltid .se först
+- **Scenario:** Varje domänsökning ger en felgrupp som drunknar riktiga fel i övervakningen, och .se kan inte köpas via Vercel-vägen i appen.

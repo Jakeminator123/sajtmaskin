@@ -918,3 +918,12 @@ describe("autoprefixer is not a built-in", () => {
     expect(result.dependencies.autoprefixer).toBe(KNOWN_PACKAGES.autoprefixer);
   });
 });
+
+describe("unpublished package pins (H12)", () => {
+  // npm has no `visx` (the real package is `@visx/visx`). Without a pin the
+  // import stays an unknown package and the pre-VM TS2307 is kept.
+  it("H12: does not pin the unpublished `visx` package", () => {
+    expect(resolveKnownVersion("visx")).toBeUndefined();
+    expect(runDepCompleter('import { Group } from "visx";\n').dependencies.visx).toBeUndefined();
+  });
+});

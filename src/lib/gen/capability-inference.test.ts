@@ -4,7 +4,10 @@ import {
   hasOnlyAuthenticationForms,
   buildCapabilityHints,
   explicitlyRequests3D,
+  hasHeavyCapabilities,
 } from "./capability-inference";
+import { resolveDossierCapabilitiesFromInferredCapabilities } from "./capability-dossier-bridge";
+import { F2_PAYMENT_MOCK_SURFACE } from "./f2-visitor-copy";
 
 describe("inferCapabilities", () => {
   it("treats multiple page subjects as content without adding auth or app capabilities", () => {
@@ -134,11 +137,13 @@ describe("inferCapabilities", () => {
     expect(caps.needsCharts).toBe(true);
   });
 
-  it("detects forms + ecommerce without false positives on hospitality", () => {
+  it("detects forms + ecommerce, and a checkout form plans no contact form (H05)", () => {
     const caps = inferCapabilities("Build a webshop with a checkout form and product pages");
     expect(caps.needsEcommerce).toBe(true);
     expect(caps.needsPayments).toBe(true);
     expect(caps.needsForms).toBe(true);
+    // H05: a checkout form is Stripe's, not the Resend contact form.
+    expect(resolveDossierCapabilitiesFromInferredCapabilities(caps)).not.toContain("contact-form");
   });
 
   it.each([
@@ -160,6 +165,29 @@ describe("inferCapabilities", () => {
     ["Begär offert genom att ringa oss", false],
   ] as const)("detects Swedish quote and enquiry form compounds in %s", (prompt, expected) => {
     expect(inferCapabilities(prompt).needsForms).toBe(expected);
+  });
+
+  it.each([
+    ["Hemsida för en frisör med ett formulär", false],
+    ["Lägg till ett formulär längst ner", false],
+    ["Add a form to the start page", false],
+    ["A form with name and email fields", false],
+    ["Bygg en sida med ett formulär där besökare kan skicka meddelanden", true],
+    ["Hemsida för en rörmokare med ett kontaktformulär", true],
+    ["Lägg kontaktformuläret längst ner", true],
+    ["Snickare med ett förfrågningsformulär", true],
+    ["A site with a contact form", true],
+    ["A builder with a quote form", true],
+  ] as const)("H05: every form keeps needsForms, only contact, quote, enquiry and message-sending forms pick contact-form in %s", (prompt, contactForm) => {
+    const caps = inferCapabilities(prompt);
+    // A generic form keeps the form hint and the heavy context as before H05.
+    expect(caps.needsForms).toBe(true);
+    expect(hasHeavyCapabilities(caps)).toBe(true);
+    expect(buildCapabilityHints(caps)).toContain("react-hook-form + zod");
+    expect(caps.needsContactForm).toBe(contactForm);
+    expect(resolveDossierCapabilitiesFromInferredCapabilities(caps).includes("contact-form")).toBe(
+      contactForm,
+    );
   });
 
   it("detects calendar from Swedish 'almanacka' and implies needsForms", () => {
@@ -480,6 +508,18 @@ describe("buildCapabilityHints (pack-based)", () => {
     expect(hints).toContain("CheckoutButton");
     expect(hints).toContain("STRIPE_SECRET_KEY");
     expect(hints).toContain("warn-only");
+  });
+
+  it("F2 payments hint gives visitors the same neutral checkout text as the F2 contract (H02)", () => {
+    const caps = inferCapabilities("Lägg in stripe-betalning för bokpaketen");
+    expect(caps.needsPayments).toBe(true);
+    const hints = buildCapabilityHints(caps, { lifecycleStage: "design" })!;
+    expect(hints).toContain("Payments requested (F2 / design");
+    expect(hints).toContain(F2_PAYMENT_MOCK_SURFACE);
+    expect(hints).not.toContain("Bygg integrationer");
+    expect(hints).not.toContain("(demo)");
+    expect(hints).not.toContain("integrationsbygget");
+    expect(hints).not.toContain("previewpanelen");
   });
 
   it("generates hints for previously uncovered capabilities", () => {

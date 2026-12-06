@@ -26,6 +26,7 @@ import {
   parseComponentSearchResults,
 } from "@/lib/openclaw/component-search";
 import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "@/lib/openclaw/message-validation";
+import { REFINE_PROPOSAL_PREFIX } from "@/lib/openclaw/registry-advice";
 import {
   acceptedRegistryChoiceSchema,
   registryChoiceBaseSchema,
@@ -120,15 +121,15 @@ export async function requestComponentSearchTurn(
 }
 
 /**
- * Kundens begäran om andra förslag, som en fråga till Sajtagenten. Formen
- * ("Föreslå … blockalternativ") läses som en jämförelse av `registryAdviceKind`,
+ * Kundens begäran om andra förslag, som en fråga till Sajtagenten. Prefixet
+ * läses som en jämförelse av `registryAdviceKind` oavsett kundens ord efter det,
  * så turen aldrig bär byggmedgivande.
  */
 export const REFINE_AGENT_BUSY_MESSAGE =
   "Alina svarar på något annat just nu. Försök igen när hon är klar.";
 
 export function refineComponentProposalMessage(description: string): string {
-  return `Föreslå andra blockalternativ: ${description.replace(/\s+/g, " ").trim()}`;
+  return `${REFINE_PROPOSAL_PREFIX} ${description.replace(/\s+/g, " ").trim()}`;
 }
 
 /**

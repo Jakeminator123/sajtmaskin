@@ -1,3 +1,18 @@
+import type { DomainProfile } from "@/lib/builder/domain-inference";
+
+/**
+ * H08: the business profile, design direction and template a domain prompt
+ * must get. Without these the eval stayed green whatever profile, variant and
+ * template the order received.
+ */
+export interface EvalDesignExpectation {
+  domainProfile: DomainProfile;
+  /** Must be among the Deep Brief variant candidates for the matched scaffold. */
+  variantCandidate: string;
+  /** Allowed template decisions for `variantCandidate`: a template id or "abstained". */
+  templateDecisions: readonly string[];
+}
+
 export interface EvalPrompt {
   id: string;
   prompt: string;
@@ -8,6 +23,7 @@ export interface EvalPrompt {
     requiredFiles: string[];
     requiredImports: string[];
     shouldCompile: boolean;
+    design?: EvalDesignExpectation;
   };
 }
 
@@ -293,6 +309,12 @@ export const EVAL_PROMPTS: EvalPrompt[] = [
       requiredFiles: ["app/page.tsx"],
       requiredImports: [],
       shouldCompile: true,
+      // No inspiration, or warm-local's reviewed default; never a food truck.
+      design: {
+        domainProfile: "trades",
+        variantCandidate: "warm-local",
+        templateDecisions: ["abstained", "iBPsMqPGRTZ"],
+      },
     },
   },
   {
@@ -309,6 +331,13 @@ export const EVAL_PROMPTS: EvalPrompt[] = [
       requiredFiles: ["app/page.tsx"],
       requiredImports: [],
       shouldCompile: true,
+      // No inspiration, or one of editorial-serif's own sources (rwandan-media,
+      // Ai Blog, Stillpoint Studio); never a catalog template outside the variant.
+      design: {
+        domainProfile: "publishing",
+        variantCandidate: "editorial-serif",
+        templateDecisions: ["abstained", "1FuIGdkaNxS", "1fwaS3xF7MM", "XOMN4texeRO"],
+      },
     },
   },
 ];

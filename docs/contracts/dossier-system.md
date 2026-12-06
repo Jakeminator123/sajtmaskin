@@ -71,7 +71,7 @@ Aktuell capability→grupp-vy:
 | 5   | `ai`           | AI                  | `ai-chat`                                                                    |
 | 6   | `search-maps`  | Sök & karta         | `site-search`, `map-display`, `command-palette`                              |
 | 7   | `media`        | Media & galleri     | `gallery-lightbox`, `carousel`, `media-storage`, `video-embed`, `before-after-slider`                              |
-| 8   | `interactive`  | Interaktivt & 3D    | `visual-3d`, `physics-3d`, `physics-2d`, `scroll-story`, `spatial-canvas`, `interactive-game`, `dashboard-charts`, `playable-piano`, `theme-toggle`, `motion`, `animated-logo` (SVG default, Lottie och Rive som syskon) |
+| 8   | `interactive`  | Interaktivt & 3D    | `visual-3d`, `physics-3d`, `physics-2d`, `scroll-story`, `spatial-canvas`, `interactive-game`, `dashboard-charts`, `theme-toggle`, `motion`, `animated-logo` (SVG default, Lottie och Rive som syskon) |
 | 9   | `ops`          | Drift & mätning     | `analytics`, `cookie-consent`                                                |
 | 10  | `other`        | Övrigt              | (fångstnät för omappade capabilities)                                        |
 
@@ -245,7 +245,7 @@ kräver separat bevis.
 
 | Fidelity     | When                                                                                                                | Effect on prompt                                                                                                                                              |
 | ------------ | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `verbatim`   | Integration glue where paraphrasing breaks the integration: webhook signing, OAuth callbacks, SDK init, middleware. | The file is rendered into the system prompt under `## Dossier Files To Emit Verbatim`. The codegen LLM **must** emit it byte-exact in its CodeProject output. |
+| `verbatim`   | Integration glue where paraphrasing breaks the integration: webhook signing, OAuth callbacks, SDK init, middleware. | The file is rendered into the system prompt under `## Dossier Files To Emit Verbatim`. The codegen LLM **must** emit it byte-exact in its CodeProject output. On follow-ups, a server/shared file with a contract line renders as that line under `## Dossier Files Installed Automatically` instead, and the LLM must not emit it (see the prompt blocks below). |
 | `rewritable` | UI components, layout patterns, render glue the LLM should adapt to the project.                                    | The file is described via compact manifest-derived guidance in the prompt (see `promptInstructionMode` below) and the codegen LLM may paraphrase freely.      |
 
 The dossier-level `codeFidelity` is the default. Individual files can override via `files[].injectionMode`.
@@ -389,7 +389,7 @@ The block is emit-time prevention, which is the part the pipeline can guarantee:
 | `complexity`            | ✓                          | `simple` / `medium` / `advanced`.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `summary`               | ✓                          | 1-3 sentences. Used in prompt + backoffice.                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `lastVerified`          | ✓                          | ISO date YYYY-MM-DD for the latest completed human acceptance pass; for an explicitly `unverified` draft it remains only the imported source date. Cadence is owned by `config/dossier-verification-policy.json`.                                                                                                                                                                                                                                                       |
-| `verificationStatus`    | optional                   | `"accepted"` or `"unverified"`. `unverified` always fails the dedicated evidence/freshness gate regardless of date. Omitted remains backward-compatible with existing accepted manifests; all new AI/backoffice drafts are written as `unverified`.                                                                                                                                                                                                                     |
+| `verificationStatus`    | ✓ (`dossiers:validate-all`) | `"accepted"` or `"unverified"`. `accepted` requires an evidence record in `data/dossiers/_evidence/<id>.json` (see **Re-verification and acceptance evidence**); everything else is `unverified`, which always fails the dedicated evidence/freshness gate regardless of date. The runtime registry still loads a manifest without the field; CI rejects it. All new AI/backoffice drafts are written as `unverified`. |
 | `defaultForCapability`  | optional (default `false`) | Tie-breaker when two dossiers share the same capability.                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `relevanceKeywords`     | optional                   | Provider-specific keywords/phrases (max 12) marking an EXPLICIT ask for this dossier when several share one capability — e.g. `"supabase"` on `supabase-auth` under `auth`. A prompt hit overrides the `defaultForCapability` pick (Unicode word-boundary match, hyphen counts as part of the word). Keep high-precision; generic nouns belong in the follow-up capability vocabulary.                                                                                     |
 | `envVars`               | hard: optional · soft: empty/omit | External configuration needed at runtime. Each entry takes optional `enforcement` (P31): `"build"` (default — requires a real value or catalog-approved placeholder for F3), `"feature-runtime"` (UI shows banner / popup at runtime, F3 reports as warning not blocker), or `"warn-only"` (component self-disables on empty value), plus optional `setupUrl` to an official provider page for obtaining that exact value. See [glossary](../architecture/glossary.md). |
@@ -617,7 +617,7 @@ Output: `DossierSelectionResult` consumed by `src/lib/gen/system-prompt/` to ren
 
 - `## Available Dossiers` — compact list of selected dossiers.
 - `## Selected Dossier Instructions` — per-dossier runtime instructions, rendered per `promptInstructionMode`: `compact` (default; manifest-derived summary plus class, build step, `demoDescription`, env enforcement and compact env purpose), `selected-sections`, or `full` (the whole `instructions.md`). The full file is thus NOT injected by default. Instructions-only behavioral dossiers should use `selected-sections`; otherwise their actual rules never reach codegen.
-- `## Dossier Files To Emit Verbatim` — files whose effective injection mode is `verbatim`. Resolution: per-file `files[].injectionMode` overrides the dossier-level `codeFidelity`. So a `rewritable` dossier can still mark one file as `verbatim` (or vice-versa). On follow-ups, verbatim files already in the project render as pointers under `## Dossier Verbatim Files Already in Project`.
+- `## Dossier Files To Emit Verbatim` — files whose effective injection mode is `verbatim`. Resolution: per-file `files[].injectionMode` overrides the dossier-level `codeFidelity`. So a `rewritable` dossier can still mark one file as `verbatim` (or vice-versa). On follow-ups, verbatim files already in the project render as pointers under `## Dossier Verbatim Files Already in Project`, and server/shared verbatim files with a line in `src/lib/gen/dossiers/installed-file-contracts.ts` render as one contract line under `## Dossier Files Installed Automatically` instead of their body: `applyDossierVerbatimPolicy` installs them before the follow-up import check. First builds keep every body.
 
 ## Dossier, block eller bara paket
 
@@ -660,7 +660,7 @@ Tillämpning:
    ```
 3. The script samples README, `package.json`, `.env.example`, and ~6 source files, then calls GPT to produce a draft `manifest.json` + `instructions.md`.
 4. Review the draft in the backoffice Dossiers page (Redigera tab) and fix anything wrong before relying on it.
-5. Complete the acceptance checklist below. Only then bump `lastVerified` and remove the `notes` field.
+5. Complete the acceptance checklist below. Only then bump `lastVerified`, remove the `notes` field, set `verificationStatus: "accepted"` and write the evidence record.
 
 The script is intentionally one-at-a-time.
 
@@ -694,6 +694,33 @@ workflow runs this as a blocking evidence check; ordinary schema validation
 does not pretend the current unverified backlog is accepted.
 Provider-coupled (`hard`) dossiers expire sooner than provider-free (`soft`)
 dossiers because provider APIs, SDKs and webhook contracts drift faster.
+
+**Evidence is bound to the dossier's content** (H14, 2026-12-06). `accepted`
+requires `data/dossiers/_evidence/<id>.json`, owned by
+[`verification-evidence.mjs`](../../scripts/dossiers/verification-evidence.mjs):
+
+```json
+{
+  "id": "stripe-checkout",
+  "date": "<same as manifest lastVerified>",
+  "commit": "<git SHA the pass ran on>",
+  "contentHash": "sha256:<npm run dossiers:check-freshness -- --content-hash stripe-checkout>",
+  "levels": ["build", "demo", "live"],
+  "runUrl": "https://<link to the run or the recorded pass>"
+}
+```
+
+`contentHash` is a sha256 over the manifest without `lastVerified` and
+`verificationStatus`, plus `instructions.md` and every `files[]` file (key
+order and CRLF/LF do not count). `levels` names what the pass proved: `build` (checklist point 1), `demo`
+(point 2) and `live` (points 3-5); a `hard` dossier needs all three, a `soft`
+dossier `build` and `demo`. `dossiers:validate-all` (blocking on every PR)
+requires an explicit `verificationStatus` and rejects `accepted` without a
+well-formed record. A later change to the manifest, `instructions.md` or a
+shipped file makes the hash differ: validate-all only warns, and the freshness check reports the
+dossier as `changed-after-verification` until the pass is repeated or the
+status is set back to `unverified`. Write a record only after a real pass with
+a link to it; never create one to make a check green.
 
 Do **not** bump `lastVerified` just to make CI green. A completed pass means:
 

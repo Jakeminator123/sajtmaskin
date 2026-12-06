@@ -199,6 +199,30 @@ describe("runVerifierPass LLM availability receipt", () => {
     expect(String(generateObject.mock.calls[2]?.[0].prompt)).not.toContain("requested by the customer");
   });
 
+  it("H09: adds an advisory finding for a contact detail no confirmed source supplied", async () => {
+    const project = pageProject(
+      'export default function Page() { return <footer><a href="mailto:info@eriksbygg.se">info@eriksbygg.se</a></footer>; }',
+    );
+    generateObject.mockResolvedValue({ object: { blocking: [], quality: [] }, usage: {} });
+
+    const advised = await runVerifierPass(project, {
+      resolvedTier: "pro",
+      confirmedContactSources: ["Eriks Bygg, snickare i Uppsala"],
+    });
+    expect(advised.blocking).toEqual([]);
+    expect(advised.quality).toEqual([
+      expect.objectContaining({ id: "unconfirmed-contact-fact", detail: expect.stringContaining("info@eriksbygg.se") }),
+    ]);
+
+    const ordered = await runVerifierPass(project, {
+      resolvedTier: "pro",
+      confirmedContactSources: ["Eriks Bygg i Uppsala, mejla info@eriksbygg.se"],
+    });
+    expect(ordered.quality).toEqual([]);
+    // Without customer context there is nothing to compare against.
+    expect((await runVerifierPass(project, { resolvedTier: "pro" })).quality).toEqual([]);
+  });
+
   it("carries a telephone role stated after the literal into the real verifier request", async () => {
     const protectedContacts = requiredContactLiterals("Använd +1 202 555 0147 som klickbart telefonnummer på kontaktsidan.");
     generateObject.mockResolvedValueOnce({ object: { blocking: [], quality: [] }, usage: {} });

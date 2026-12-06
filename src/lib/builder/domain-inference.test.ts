@@ -52,6 +52,87 @@ describe("canonical domain inference", () => {
     expect(inferDomain(prompt)).toBe(expected);
   });
 
+  // H08: the first rule in list order used to win, so a generic word in an
+  // earlier profile ("meny", "bar", "pricing", "workshop", "schedule",
+  // "subscription", "platform") outranked the business the order names.
+  it.each([
+    ["Hemsida för rörmokare i Göteborg med tydlig meny", "trades"],
+    ["Car repair workshop in Malmö", "trades"],
+    ["Elektriker i Uppsala med tydlig pricing", "trades"],
+    ["Plumber with an online booking schedule", "trades"],
+    ["Städfirma med subscription för hemstädning varje vecka", "trades"],
+    ["Snickare som håller workshop i möbelrenovering", "trades"],
+    ["Boutique hotel with a rooftop bar", "hotel"],
+    ["Wedding venue with a bar and a dinner menu", "event-venue"],
+    ["Online course platform with pricing", "education"],
+    ["Frisörsalong med meny över behandlingar och priser", "spa-salon"],
+  ] as const)("H08: a specific term outranks a generic word in %s", (prompt, expected) => {
+    expect(inferDomain(prompt)).toBe(expected);
+  });
+
+  // H08 review: a business named only by a generic word ("bar", "platform",
+  // "shop", "store") lost to any specific word later in the order: a course,
+  // a conference or the customers of a SaaS or a shop.
+  it.each([
+    ["Bar och nattklubb i Stockholm med kurs i cocktails", "restaurant"],
+    // A compound only matches at its end ("Thairestaurang"), and "meny" is a
+    // feature word, so "Restaurangbar med meny och konferens" gives event-venue.
+    ["Bar med meny och konferens", "restaurant"],
+    ["Cocktail bar with event schedule and wedding venue rentals", "restaurant"],
+    ["CRM platform for real estate agents", "saas"],
+    ["Online shop selling plumbing parts", "ecommerce"],
+    ["Store for handmade furniture by a carpenter", "ecommerce"],
+    ["Hemsida med meny för en bar med kurs i cocktails", "restaurant"],
+  ] as const)("H08: the order's first business word keeps its strength in %s", (prompt, expected) => {
+    expect(inferDomain(prompt)).toBe(expected);
+  });
+
+  // H08 review 2: a feature word names what the page should contain, not the
+  // business, so it gets no strength even when it opens the order.
+  it.each([
+    ["Hemsida med tydlig meny för en rörmokare i Göteborg", "trades"],
+    ["Sida med meny och bokning för elektriker", "trades"],
+    ["Bygg en sida med meny, kontakt och priser för min frisörsalong", "spa-salon"],
+    ["Pricing page and booking for a plumber", "trades"],
+    ["Workshop-sida för bilverkstad", "trades"],
+    ["Schedule and subscription page for a cleaning company", "trades"],
+    ["Product page for a carpenter", "trades"],
+  ] as const)("H08: an opening feature word does not name the business in %s", (prompt, expected) => {
+    expect(inferDomain(prompt)).toBe(expected);
+  });
+
+  it("H08: lets the list order decide when the order has no specific term", () => {
+    // Neither "meny" (restaurant) nor "företag" (agency) is specific.
+    expect(inferDomain("Hemsida med tydlig meny för vårt företag")).toBe("restaurant");
+  });
+
+  // H08 review 3: a restaurant named by a food business word had only "meny"
+  // left, which has no strength, so a wedding, conference, festival or course
+  // won.
+  it.each([
+    ["Pizzeria med meny och catering till bröllop", "restaurant"],
+    ["Pizzeria i Malmö med meny, öppettider och konferens", "restaurant"],
+    ["Bageri med meny och kurs i surdegsbak", "restaurant"],
+    ["Sushi med meny och festival-schema", "restaurant"],
+    ["Food truck med meny som syns på festival", "restaurant"],
+    ["Thairestaurang med meny och catering för konferens", "restaurant"],
+    ["Kebab med meny, även catering till bröllop", "restaurant"],
+  ] as const)("H08: a food business word names the restaurant in %s", (prompt, expected) => {
+    expect(inferDomain(prompt)).toBe(expected);
+  });
+
+  // Catering, a menu and opening hours name no restaurant, a compound matches
+  // only at its end, and "bar" never matches inside a word.
+  it.each([
+    ["Bröllopslokal med catering och meny", "event-venue"],
+    ["Kurs i surdegsbak med schema", "education"],
+    ["Webshop för restaurangutrustning", "ecommerce"],
+    ["Barnkläder med meny och kurs i sömnad", "education"],
+    ["Barber med meny och kurs i skäggvård", "spa-salon"],
+  ] as const)("H08: food and compound words do not make a restaurant of %s", (prompt, expected) => {
+    expect(inferDomain(prompt)).toBe(expected);
+  });
+
   it("still reads a trade business that calls itself a company or lists services", () => {
     // `agency` owns "företag", "company" and "services": trades must come first.
     expect(inferDomain("Plumbing company in Austin with services and reviews")).toBe("trades");

@@ -50,8 +50,9 @@ def _join_or_dash(values: list[str]) -> str:
 
 
 def verification_date_label(status: Any) -> str:
-    """Use verification wording only for accepted (including legacy) rows."""
-    normalized = str(status or "accepted").strip().lower()
+    """Use verification wording only for explicitly accepted rows (H14: an
+    omitted status never means acceptance)."""
+    normalized = str(status or "").strip().lower()
     return (
         "Senast verifierad"
         if normalized == "accepted"

@@ -18,6 +18,7 @@ import {
 } from "@/lib/github/git-data-export";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { getSessionIdFromRequest } from "@/lib/auth/session";
+import { trackSiteDownload } from "@/lib/analytics/track-site-download";
 import {
   getProjectByIdForOwner,
   getProjectData,
@@ -260,6 +261,8 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      // Commiten har landat: räknas som nedladdning i `/admin` (H17), efter svaret.
+      trackSiteDownload(request, "github", user.id);
       return NextResponse.json({
         success: true,
         repo: result.repo.full_name,

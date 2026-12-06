@@ -8,11 +8,11 @@
   {
     "domain": "restaurant",
     "briefHint": "restaurant or cafe site",
-    "keywords_sv": [],
+    "keywords_sv": ["sushi", "kebab"],
     "keywords_en": ["takeaway"],
     "keywords_shared": {
-      "hospitality": ["restaurang", "café", "kafé", "bistro", "matrestaurang", "meny", "boka bord", "restaurant", "cafe", "menu", "book a table"],
-      "scaffoldHospitality": ["bar", "pub"]
+      "hospitality": ["restaurang", "café", "kafé", "bistro", "matrestaurang", "meny", "boka bord", "restaurant", "cafe", "menu", "book a table", "bakeri", "bageri", "bakery", "pizzeria"],
+      "scaffoldHospitality": ["bar", "pub", "konditori", "food truck"]
     }
   },
   {
@@ -48,7 +48,7 @@
   {
     "domain": "event-venue",
     "briefHint": "event or conference site",
-    "keywords_sv": ["bröllop", "konferens", "festlokal"],
+    "keywords_sv": ["bröllop", "bröllopslokal", "konferens", "festlokal"],
     "keywords_en": ["event venue", "wedding venue", "conference", "festival", "ticket", "schedule", "speaker", "workshop"]
   },
   {

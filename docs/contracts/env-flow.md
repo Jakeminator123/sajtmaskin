@@ -168,6 +168,11 @@ blockera på det som verkligen kräver en riktig integration.
   `missingEnvKeys` visas för diagnostik men är inte den blockerande listan.
   Readiness och deploy använder samma resolver
   (`src/lib/projects/project-env-resolver.ts`).
+- **Före publicering:** publiceringsdialogen visar readiness-varningar med
+  `publish` ([`publish-notices.ts`](../../src/lib/deploy/publish-notices.ts)):
+  `data-demo-only`-formulär, beställda men ej inkopplade funktioner och saknade
+  `feature-runtime`-nycklar per dossier i båda lägena. Demoformulär och Clerk
+  utan nycklar kräver en bekräftelse. Det är advisory; `canDeploy` påverkas inte.
 - **F3-readiness/stream:** `finalize-design` och stream-routen gatar på samma
   otäckta build-nycklar (`412 tier3_env_not_ready`). **Byggblock-popovern är den
   enda editorn för projekt-env i F2/F3** (ägarbeslut 2026-07-22), och vid 412

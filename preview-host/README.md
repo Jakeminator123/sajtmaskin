@@ -118,6 +118,8 @@ Machines-API-anrop), sparas som `metrics-history.ndjson` i datakatalogen
 ### Deploy till Fly
 
 Hosten är Fly-appen `vm-fly-jakem` (`fly.toml`, Dockerfile, remote builder).
+Samma host betjänar produktion och staging och har ingen egen staging, så varje
+deploy når kunderna direkt.
 Vercel deployar inte hosten — en mergad hoständring är inte live förrän någon
 kör deployen från ett träd som innehåller den.
 
@@ -132,8 +134,25 @@ curl.exe -s https://vm-fly-jakem.fly.dev/health
 Deploykommandot hittar `fly` eller `flyctl` på PATH, hämtar full Git-SHA och
 bygger från ett tillfälligt snapshot av den commitens hostfiler. Ändrade eller
 nya build-inputfiler måste först committas; orelaterade lokala filer och
-`node_modules` skickas inte. `npm --prefix preview-host run deploy -- --dry-run`
-kontrollerar samma snapshot lokalt utan Fly-anrop. Docker använder `npm ci`
+`node_modules` skickas inte.
+
+**Deploygrind.** Före bygget kör kommandot `git fetch origin preview master`
+och kräver att HEAD finns i `origin/preview` eller `origin/master`
+(`git merge-base --is-ancestor`). En grencommit som inte är mergad, en
+misslyckad fetch eller en jämförelse som inte går att göra stoppar deployen.
+Nödflaggan `npm --prefix preview-host run deploy -- --allow-unmerged` släpper
+igenom med en tydlig varning; använd den bara i en akut incident och deploya om
+från `preview` eller `master` direkt efteråt. Flaggan släpper inte igenom
+ocommittade build-inputs.
+
+Efter Fly-deployen läser kommandot `https://<app>.fly.dev/health` (appnamnet
+från `fly.toml`) och kräver att `release.sourceSha` är exakt den byggda
+commiten. Skiljer den sig, saknas den eller svarar health inte efter sex
+försök med fem sekunders mellanrum avslutas kommandot med fel och releasen
+räknas som overifierad. `npm --prefix preview-host run deploy -- --dry-run`
+kontrollerar samma snapshot och grind utan Fly-anrop. `npm run test:release`
+testar grinden mot ett lokalt Git-origin och ett injicerat health-svar, utan
+nätverk eller Fly-åtkomst. Docker använder `npm ci`
 med hostens lockfil. Basbilden är fortfarande en rörlig Node-tag: samma
 käll-SHA är inte ett löfte om identisk image-digest.
 
@@ -149,9 +168,9 @@ inbakade filen, aldrig huvudappens SHA eller runtime-env:
 
 Lokal start eller saknad/ogiltig metadata ger `sourceSha: null` och
 `status: "unknown"`; `ok: true` betyder endast att hostens health-rout svarar.
-Efter en godkänd deploy: jämför `release.sourceSha` med den avsedda commitens
-`git rev-parse HEAD`, kontrollera att alla aktiva Fly-maskiner kör samma image
-och spara release-/image-id från Fly tillsammans med health-svaret.
+Deploykommandot jämför `release.sourceSha` med den byggda commiten (se
+Deploygrind ovan). Kontrollera därefter att alla aktiva Fly-maskiner kör samma
+image och spara release-/image-id från Fly tillsammans med health-svaret.
 En saknad SHA, mismatch eller blandade maskinversioner är ofullständigt
 releasebevis. SHA-fältet bevisar varken funktion, säkerhet eller tenantisolering.
 

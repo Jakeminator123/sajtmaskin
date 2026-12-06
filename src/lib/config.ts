@@ -342,6 +342,15 @@ export const OPENCLAW = {
     return isAffirmativeEnvValue(env.OPENCLAW_MODEL_ROUTING_ENABLED);
   },
   /**
+   * Alina turns per day for all signed-out visitors together (H04, owner
+   * decision 2026-12-06). Default 1500; 0 closes guest chat. Anything that is
+   * not a whole number keeps the default rather than lifting the cap.
+   */
+  get guestDailyTurnCap(): number {
+    const raw = env.OPENCLAW_GUEST_DAILY_TURN_CAP?.trim();
+    return raw && /^\d+$/.test(raw) ? Number(raw) : 1500;
+  },
+  /**
    * Debug-mode gate — READ side only. When affirmative (OC_DEBUG or OC_DEBUGG),
    * OpenClaw gets privileged debug context (full code + findings + repo-context)
    * in every environment, production included. The former OC_DEBUG_ALLOW_PROD

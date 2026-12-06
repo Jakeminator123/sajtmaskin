@@ -196,6 +196,7 @@
     "OPENAI_WEBHOOK",
     "OPENCLAW_GATEWAY_TOKEN",
     "OPENCLAW_GATEWAY_URL",
+    "OPENCLAW_GUEST_DAILY_TURN_CAP",
     "OPENCLAW_MODEL_ROUTING_ENABLED",
     "PIPELINE_TEST_ACCOUNT_EMAIL",
     "PIPELINE_TEST_ACCOUNT_PASSWORD",
@@ -870,6 +871,12 @@
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "Server-owned OpenClaw routing across fast, balanced, and strong agent targets. Keep false/unset until the Render gateway health endpoint confirms all three agents, then enable on the Vercel targets that use OpenClaw."
+    },
+    {
+      "key": "OPENCLAW_GUEST_DAILY_TURN_CAP",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Alina turns per day for all signed-out visitors together (owner decision 2026-12-06). Unset keeps the default 1500; 0 closes guest chat; a value that is not a whole number keeps the default."
     },
     {
       "key": "IMPLEMENT_UNDERSCORE_CLAW",

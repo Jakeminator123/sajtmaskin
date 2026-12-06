@@ -1,4 +1,5 @@
 import type { DetectedIntegration } from "@/lib/gen/detect-integrations";
+import { OPEN_ROUTES_WITHOUT_KEY } from "@/lib/deploy/publish-notices";
 
 /**
  * Structured, UI-renderable warning for an env key that is NOT blocking
@@ -19,9 +20,6 @@ export type EnvDegradationWarning = {
   reason: "placeholder" | "feature-runtime";
   message: string;
 };
-
-/** Keys whose middleware degrades to open routes instead of a banner when missing. */
-const OPEN_ROUTES_WITHOUT_KEY = new Set(["CLERK_SECRET_KEY", "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"]);
 
 function buildIntegrationNameByKey(
   detectedIntegrations: DetectedIntegration[],
@@ -56,21 +54,23 @@ export function buildEnvDegradationWarnings(params: {
         key,
         integration,
         reason: "placeholder",
-        message: `${key} saknar ett riktigt värde och publiceras med en preview-platshållare — ${integration} fungerar inte med skarpa data förrän du fyller i ett riktigt värde under Miljövariabler.`,
+        message: `${key} saknar ett riktigt värde och publiceras med en preview-platshållare — ${integration} fungerar inte med skarpa data förrän du fyller i ett riktigt värde under Byggblock.`,
       };
     },
   );
 
   const featureRuntimeWarnings: EnvDegradationWarning[] = params.featureRuntimeKeys.map((key) => {
     const integration = nameByKey.get(key) ?? unknownIntegrationLabel;
+    // H02: "visar en infoskylt" was wrong for e.g. Resend, where the form
+    // thanks the visitor and the message is never sent.
     const effect = OPEN_ROUTES_WITHOUT_KEY.has(key)
       ? "körs i demoläge och skyddade sidor är öppna för alla"
-      : "visar en infoskylt för besökaren";
+      : "körs i demoläge: besökaren ser en demonotis och inget skickas eller sparas på riktigt";
     return {
       key,
       integration,
       reason: "feature-runtime",
-      message: `${key} är inte konfigurerad — ${integration} ${effect} tills du fyller i ett värde under Miljövariabler.`,
+      message: `${key} är inte konfigurerad — ${integration} ${effect} tills du fyller i ett värde under Byggblock.`,
     };
   });
 

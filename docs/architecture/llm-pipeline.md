@@ -12,6 +12,13 @@ om generationen. Deep Brief, Byggval och tidigare versionsunderlag matas till
 [orchestrate.ts](../../src/lib/gen/orchestrate.ts). Vanlig follow-up återanvänder
 Snapshot-Brief; `clear-redesign` kan begära ny brief.
 
+Kundens [Företagsuppgifter](../../src/lib/builder/brief-business-facts.ts) från
+wizarden eller projektportalen når både klientens brief och serverbriefen som
+bekräftade uppgifter, efter projektets ägarkontroll. Bara ifyllda fält skickas.
+Wizarden sparar dem i projektet och skriver dem inte in i ordern. Kodgeneratorn
+får samma uppgifter, och första byggets kontaktkontroll räknar dem som kundens
+egna (se nedan).
+
 I Auto väljer Alina snabbändring eller byggkommando även för tydliga
 ändringsorder när agenten är tillgänglig och chatten har befogenhet att agera.
 Explicit Bygg, init, svar på byggmotorns motfrågor och bilagebundna ändringar
@@ -40,13 +47,29 @@ bevarar de beslutade ytorna och tillämpar vald temafamiljs accentfärger. Sakna
 en fullständig briefpalett används variantens färgläge som utgångspunkt.
 
 Deep Brief bedömer en kort första beställnings omfattning i samma modellanrop
-som planerar sajten. Antalet ord avgör om frågan ställs. När kunden lämnar
-innehållet öppet får modellen planera de sektioner en besökare brukar
-behöva för branschen och redovisar dem i `expansion.assumptions`. En order som
-begränsar sig själv, namnger sina delar, är en omdesign eller kommer från
-sajtanalysen byggs som den är skriven. Antagandena visas i byggloggen och följer
-med sektionsplanen till kodgeneratorn, där uppgifter som kunden inte har gett
-utelämnas tills kunden har lämnat dem. Påfyllnaden lägger inte till capabilities.
+som planerar sajten. Antalet ord (högst cirka 80,
+[prompt-strength.ts](../../src/lib/builder/prompt-strength.ts)) avgör om frågan
+ställs. När kunden lämnar innehållet öppet får modellen planera de sektioner en
+besökare brukar behöva för branschen och redovisar dem i
+`expansion.assumptions`. En order som begränsar sig själv, namnger sina delar,
+är en omdesign, kommer från sajtanalysen eller har ett bifogat dokument
+(text eller PDF, inte bara en bild) byggs som den är skriven. Det gäller både
+builderns brief och serverns reservbrief. Regeln mot påhittade namn,
+kontaktuppgifter, priser och öppettider gäller varje brief, inte bara
+påfyllnaden. Antagandena visas för kunden på genereringskortet i chatten, för
+admin i byggloggen, och följer med sektionsplanen till kodgeneratorn, där
+uppgifter som kunden inte har gett utelämnas tills kunden har lämnat dem.
+Påfyllnaden lägger inte till capabilities. I första bygget rapporterar
+verifiern e-post och telefonnummer i genererade filer som det rådgivande fyndet
+`unconfirmed-contact-fact` när värdet varken finns i ordern, i kundens
+Företagsuppgifter eller i företagsuppgiftsmodulen. Företagsuppgifterna följer
+med i genereringspaketet till
+[fast-path.ts](../../src/lib/gen/stream/finalize-version/fast-path.ts), så
+telefon och e-post från wizarden räknas även när modellen inte skrev modulen.
+Föregående version räknas inte som källa, och tidigare kundmeddelanden läses
+inte in, så uppföljningar kontrolleras inte. Fyndet blockerar inget. Id och
+flaggat värde sparas i verifierstegets telemetri
+(`meta.postStreamSteps.verifier.contactFactFindings`).
 
 [Capability-bryggan](../../src/lib/gen/capability-dossier-bridge.ts) undertrycker
 kontaktleverans när formulärsignalen enbart kommer från identifierade

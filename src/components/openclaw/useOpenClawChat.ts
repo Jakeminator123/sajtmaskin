@@ -19,11 +19,13 @@ import { collectOpenClawClientContext } from "@/lib/openclaw/client-context";
 import {
   consumeGatewayStream,
   logOpenClawChatStreamEnd,
+  OPENCLAW_CHAT_LIMIT,
   OPENCLAW_DISPATCH_HEADER,
   OPENCLAW_FAST_UNAVAILABLE,
   OPENCLAW_DISPATCH_NOT_STARTED,
   OPENCLAW_DISPATCH_STARTED,
   OPENCLAW_EMPTY_REPLY_COPY,
+  OPENCLAW_TRUNCATED_REPLY_COPY,
   type GatewayErrorDescription,
   type OpenClawDispatchOutcome,
 } from "@/lib/openclaw/gateway-response";
@@ -488,6 +490,11 @@ export function useOpenClawChat() {
                 updateAssistantMessage(placeholderId, parsed.error.slice(0, 280));
                 return;
               }
+              // Alina's daily caps answer in plain Swedish (H04); no error code.
+              if (parsed?.code === OPENCLAW_CHAT_LIMIT && typeof parsed.error === "string") {
+                updateAssistantMessage(placeholderId, parsed.error.slice(0, 280));
+                return;
+              }
               const candidate =
                 (typeof parsed?.error === "string" && parsed.error) ||
                 (typeof parsed?.detail === "string" && parsed.detail) ||
@@ -566,6 +573,11 @@ export function useOpenClawChat() {
           // keys on a hunt-only reply; an empty or truncated stream must
           // not look like one and start a wake loop.
           updateAssistantMessage(placeholderId, OPENCLAW_EMPTY_REPLY_COPY);
+        } else if (!streamSummary.sawDoneMarker) {
+          // The connection closed before the gateway's end marker (H04): show
+          // the partial reply as interrupted, not as Alina's complete answer.
+          // The note stays out of `accumulated` for the same reason as above.
+          updateAssistantMessage(placeholderId, `${accumulated}\n\n${OPENCLAW_TRUNCATED_REPLY_COPY}`);
         } else {
           if (isPostBuildDigestTurn(userMsg) && rejectPostBuildAction(
             parseOpenClawMessage(accumulated), buildConsent && Boolean(repairMission),

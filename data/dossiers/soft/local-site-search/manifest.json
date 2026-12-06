@@ -25,6 +25,7 @@
     }
   ],
   "lastVerified": "2026-07-22",
+  "verificationStatus": "unverified",
   "sourceRepoUrl": "https://github.com/lucaong/minisearch",
   "promptInstructionMode": "selected-sections"
 }
