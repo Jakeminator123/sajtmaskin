@@ -513,13 +513,13 @@ const BRIEF_SIMPLIFIED_SYSTEM_PROMPT =
   "\n\nIMPORTANT: Keep your response concise. Arrays can be empty if you're unsure.";
 
 /** Bump when the expansion wording changes, so cached briefs are not reused across versions. */
-export const BRIEF_EXPANSION_VERSION = "v2";
+export const BRIEF_EXPANSION_VERSION = "v3";
 
 export const BRIEF_EXPANSION_GUIDANCE = [
   "FIRST-BUILD CONTENT SCOPE:",
   "Decide from the customer's actual request what content they left open. A short request can be complete. Before planning any sections, identify the requested deliverable, explicit limits, supplied facts and exclusions.",
   "- A specified list of content, named sections, exact number of sections, or deliberately minimal deliverable is binding. Set expansion.applied to false and assumptions to []. Plan precisely that content. For example, an order for exactly two sections gets those two. A name and phone number alone fit in one small contact section.",
-  "- Only if the content scope is open, plan the information a visitor needs. A business name and trade alone normally warrant four to six purposeful sections on one page. Choose them for this visitor's task. For an app, plan the screens and states needed for the primary task.",
+  "- Preserve each section and feature the customer named. Only if the content scope is open, plan the information a visitor needs. A business name and trade alone normally warrant four to six purposeful sections on one page. Choose them for this visitor's task. For an app, plan the screens and states needed for the primary task.",
   "- Report only the conventional content you added as planning assumptions. In `pages[].sections`, write bullets describing what each section should cover.",
   "- Never invent names, addresses, phone numbers, e-mail addresses, prices, opening hours, years in business, certifications, customer counts, awards or reviews. Omit unknown facts and contact links with missing destinations.",
   "- Add no `requestedCapabilities`, providers or packages because of this expansion. Use confirmed phone or email links in a contact section when available. Preserve image and form exclusions.",

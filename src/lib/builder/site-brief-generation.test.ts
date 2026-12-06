@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  BRIEF_EXPANSION_GUIDANCE,
   BRIEF_EXPANSION_VERSION,
   briefExpansionCacheExtras,
   briefGenerateObjectProviderOptions,
@@ -219,6 +220,16 @@ describe("brief expansion for short orders", () => {
     expect(shouldAssessBriefScope({ prompt: "Rörmokare Lasse", originalCustomerPrompt: detailed })).toBe(false);
     expect(shouldAssessBriefScope({ prompt: detailed, originalCustomerPrompt: "Rörmokare Lasse" })).toBe(false);
     expect(shouldAssessBriefScope({ prompt: "Rörmokare Lasse", originalCustomerPrompt: " Rörmokare Lasse " })).toBe(true);
+  });
+
+  it.each([
+    "Rörmokare Lasse med tjänster och kontakt",
+    "Rörmokare Lasse, två sektioner",
+    "Frisör i Malmö med bokning",
+  ])("lets the brief model assess named sections in the original order: %s", (prompt) => {
+    expect(shouldAssessBriefScope({ prompt })).toBe(true);
+    expect(BRIEF_EXPANSION_GUIDANCE).toContain("exact number of sections");
+    expect(BRIEF_EXPANSION_GUIDANCE).toContain("Preserve each section and feature the customer named");
   });
 
   it("keys cached briefs on the expansion version only when it applies", () => {
