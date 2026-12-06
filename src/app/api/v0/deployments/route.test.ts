@@ -221,14 +221,23 @@ describe("POST /api/v0/deployments", () => {
     getVersionFiles.mockResolvedValue([
       { path: "package.json", content: '{"name":"demo","private":true}' },
     ]);
-    getVersionFilesSnapshot.mockImplementation(async (versionId: string) => ({
-      files: await getVersionFiles(versionId),
-      filesJson: "[]",
-      filesRevision: "revision_1",
-      lifecycleStage: "design",
-      verificationState: "pending",
-      parentVersionId: null,
-    }));
+    // H01: by default the files snapshot is the SAME row the release gate read
+    // (no in-place save between the two reads), so its revision and lifecycle
+    // fields match the gated row. Tests that simulate an in-place save
+    // override this mock with a different revision/state.
+    getVersionFilesSnapshot.mockImplementation(async (versionId: string) => {
+      const gated = (await getEngineVersionForChatByIdForRequest.mock.results.at(-1)?.value)
+        ?.version;
+      return {
+        files: await getVersionFiles(versionId),
+        filesJson: "[]",
+        filesRevision: gated?.files_revision ?? null,
+        lifecycleStage: gated?.lifecycle_stage === "integrations" ? "integrations" : "design",
+        verificationState: gated?.verification_state ?? "pending",
+        releaseState: gated?.release_state ?? "draft",
+        parentVersionId: null,
+      };
+    });
     getEngineVersionErrorLogs.mockResolvedValue([]);
   });
 
@@ -815,12 +824,16 @@ describe("POST /api/v0/deployments", () => {
           chat_id: "chat_1",
           lifecycle_stage: "integrations",
           verification_state: "passed",
+          files_revision: "revision_1",
         },
       });
 
       const res = await POST(deployRequest());
       expect(res.status).toBe(200);
       expect(createVercelDeployment).toHaveBeenCalledTimes(1);
+      // H01: the response names the revision that was gated and published.
+      const json = (await res.json()) as { filesRevision?: string | null };
+      expect(json.filesRevision).toBe("revision_1");
     });
 
     it("allows deploy of a promoted F3 version", async () => {
@@ -833,12 +846,79 @@ describe("POST /api/v0/deployments", () => {
           lifecycle_stage: "integrations",
           release_state: "promoted",
           verification_state: "passed",
+          files_revision: "revision_1",
         },
       });
 
       const res = await POST(deployRequest());
       expect(res.status).toBe(200);
       expect(createVercelDeployment).toHaveBeenCalledTimes(1);
+    });
+
+    // H01: the gate judged the row read first; the files come from a second
+    // read. An in-place save in between (code view → same versionId) changes
+    // the revision and resets verification. The deploy must not ship that
+    // unverified content under the earlier approval.
+    it("H01: returns 409 DEPLOY_VERSION_CHANGED when the snapshot revision differs from the gated row (no charge, no Vercel call)", async () => {
+      const { commit } = mockHappyDeployInfra();
+      getEngineVersionForChatByIdForRequest.mockResolvedValue({
+        chat: { id: "chat_1", project_id: "proj_1" },
+        version: {
+          id: "ver_1",
+          chat_id: "chat_1",
+          lifecycle_stage: "integrations",
+          verification_state: "passed",
+          files_revision: "rev_A",
+        },
+      });
+      getVersionFilesSnapshot.mockResolvedValue({
+        files: [{ path: "package.json", content: '{"name":"edited-in-place"}' }],
+        filesJson: '[{"path":"package.json","content":"{\\"name\\":\\"edited-in-place\\"}"}]',
+        filesRevision: "rev_B",
+        lifecycleStage: "integrations",
+        verificationState: "pending",
+        releaseState: "draft",
+        parentVersionId: null,
+      });
+
+      const res = await POST(deployRequest());
+      expect(res.status).toBe(409);
+      const json = (await res.json()) as { code?: string; retryable?: boolean };
+      expect(json.code).toBe("DEPLOY_VERSION_CHANGED");
+      expect(json.retryable).toBe(true);
+      expect(commit).not.toHaveBeenCalled();
+      expect(createDeploymentRecord).not.toHaveBeenCalled();
+      expect(createVercelDeployment).not.toHaveBeenCalled();
+    });
+
+    it("H01: re-runs the release gate on the snapshot row when the revision matches but the state is no longer green", async () => {
+      const { commit } = mockHappyDeployInfra();
+      getEngineVersionForChatByIdForRequest.mockResolvedValue({
+        chat: { id: "chat_1", project_id: "proj_1" },
+        version: {
+          id: "ver_1",
+          chat_id: "chat_1",
+          lifecycle_stage: "integrations",
+          verification_state: "passed",
+          files_revision: "rev_A",
+        },
+      });
+      getVersionFilesSnapshot.mockResolvedValue({
+        files: [{ path: "package.json", content: '{"name":"demo","private":true}' }],
+        filesJson: "[]",
+        filesRevision: "rev_A",
+        lifecycleStage: "integrations",
+        verificationState: "pending",
+        releaseState: "draft",
+        parentVersionId: null,
+      });
+
+      const res = await POST(deployRequest());
+      expect(res.status).toBe(409);
+      const json = (await res.json()) as { code?: string };
+      expect(json.code).toBe("DEPLOY_RELEASE_GATE_NOT_GREEN");
+      expect(commit).not.toHaveBeenCalled();
+      expect(createVercelDeployment).not.toHaveBeenCalled();
     });
 
     it("keeps the soft F2 gate: a design version with pending state deploys fine", async () => {
