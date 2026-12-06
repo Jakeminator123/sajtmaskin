@@ -22,6 +22,12 @@ export type ChatReadinessItem = {
   action?: ChatReadinessAction;
   /** Env keys this item is about. Lets the UI open the env panel on the exact relevant keys. */
   envKeys?: string[];
+  /**
+   * H02: the publish dialog shows this item before deploy. With `confirmLabel`
+   * the owner must tick that sentence before Publicera is enabled. Advisory
+   * only: the deploy route never reads it, so demo sites stay publishable.
+   */
+  publish?: { confirmLabel?: string };
 };
 
 export function resolveReadinessCategoryFromSeverity(

@@ -187,11 +187,13 @@ describe("buildDynamicContext", () => {
         stylePack: "editorial",
         referenceCategories: [],
         forbiddenPatterns: [],
+        // Room for the F2 contract, Build Intent and the whole Brief-Locked
+        // block, but not for the scaffold variant.
         tokenBudgets: {
           scaffoldChars: 1_000,
           refsChars: 1_000,
-          systemContextChars: 4_800,
-          systemContextTokens: 1_500,
+          systemContextChars: 5_824,
+          systemContextTokens: 1_820,
         },
       },
       resolvedVariant: {
@@ -209,6 +211,12 @@ describe("buildDynamicContext", () => {
     const briefBlock = result.blocks.find((block) => block.title === "Brief-Locked Design Values");
     const variantBlock = result.blocks.find((block) => block.title === "Scaffold Variant (this generation)");
     expect(briefBlock).toMatchObject({ required: true, kept: true });
+    // A truncated heading stub also counts as kept; the values must survive.
+    expect(result.pruning.truncatedBlockKeys).not.toContain("brief_locked_design_values");
+    expect(result.context).toContain("- **Palette:** primary #f59e0b");
+    // The budget is tight: the variant does not fit whole.
+    expect([...result.pruning.droppedBlockKeys, ...(result.pruning.truncatedBlockKeys ?? [])])
+      .toContain("scaffold_variant_this_generation");
     expect(variantBlock?.priority).toBeLessThan(briefBlock?.priority ?? 0);
   });
 
