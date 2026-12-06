@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   getAllDossiers,
+  getDossierFileContent,
   getDossierInstructions,
+  selectDossiersForRequest,
   type DossierSelectionResult,
 } from "../../dossiers";
+import { splitContextIntoBudgetBlocks } from "../budget";
 import { renderCapabilityModifyHintBlock, renderDossierBlocks } from "./dossiers";
 
 describe("renderDossierBlocks — configuration guidance", () => {
@@ -818,5 +821,86 @@ describe("renderDossierBlocks — compact dossier instructions", () => {
         selected: authEntries,
       }),
     ).toThrow(/selected-output-conflict.*middleware\.ts/);
+  });
+});
+
+// H13 (helhetsgranskningen 2026-12-06): a follow-up save installs server and
+// shared verbatim files before its import check, so the prompt carries one
+// contract line per file instead of the body. Client verbatim files, shared
+// files without a contract line and every first build keep their bodies.
+describe("renderDossierBlocks — H13 installed server/shared files", () => {
+  const INSTALLED_PATHS = [
+    "app/api/contact/route.ts",
+    "app/api/visits/route.ts",
+    "lib/visits/server.ts",
+    "lib/visits/config.ts",
+  ];
+  const followUp = {
+    generationMode: "followUp" as const,
+    previousFilePaths: ["app/page.tsx", "app/layout.tsx"],
+  };
+
+  function contactBookingStats(): DossierSelectionResult {
+    const selection = selectDossiersForRequest({
+      requestedCapabilities: ["contact-form", "booking", "analytics"],
+    });
+    expect(selection.selected.map((selected) => selected.entry.id).sort()).toEqual([
+      "calcom-booking",
+      "resend-contact-form",
+      "visitor-counter",
+    ]);
+    return selection;
+  }
+
+  it("H13: a follow-up lists a contract line per server/shared file and drops its body", () => {
+    const text = renderDossierBlocks(contactBookingStats(), followUp).join("\n");
+
+    expect(text).toContain("## Dossier Files Installed Automatically");
+    for (const path of INSTALLED_PATHS) {
+      expect(text).toContain(`- \`${path}\` from \``);
+      expect(text).not.toContain(`file="${path}"`);
+    }
+    expect(text).toContain(
+      "POST `/api/contact` with JSON `{ name, email, message, subject?, _gotcha, elapsedMs }`",
+    );
+    expect(text).toContain('`503 { ok: false, error: "email-not-configured" }`');
+    expect(text).toContain("POST `/api/visits` with JSON `{ newVisitor }`");
+    // The route and store bodies themselves no longer reach the prompt.
+    expect(text).not.toContain("function isLikelyValidResendApiKey");
+    expect(text).not.toContain("async function redisPipeline");
+  });
+
+  it("H13: client verbatim files and a shared file without a contract line keep their exact body", () => {
+    const selection = contactBookingStats();
+    const text = renderDossierBlocks(selection, followUp).join("\n");
+
+    for (const [dossierId, path] of [
+      ["calcom-booking", "components/booking-calendar.tsx"],
+      ["visitor-counter", "components/visit-beacon.tsx"],
+      ["visitor-counter", "components/visitor-stats.tsx"],
+      ["resend-contact-form", "components/integration-config-notice.tsx"],
+    ] as const) {
+      const entry = selection.selected.find((selected) => selected.entry.id === dossierId)!.entry;
+      const content = getDossierFileContent(entry.class, dossierId, path)!.trimEnd();
+      expect(text).toContain(`\`\`\`tsx file="${path}"\n${content}\n\`\`\``);
+    }
+  });
+
+  it("H13: a first build still carries every server/shared body", () => {
+    const text = renderDossierBlocks(contactBookingStats(), { generationMode: "init" }).join("\n");
+
+    expect(text).not.toContain("## Dossier Files Installed Automatically");
+    for (const path of INSTALLED_PATHS) {
+      expect(text).toContain(`file="${path}"`);
+    }
+  });
+
+  it("H13: the contract block is a required budget block at the verbatim tier", () => {
+    const text = renderDossierBlocks(contactBookingStats(), followUp).join("\n");
+    const block = splitContextIntoBudgetBlocks(text).find(
+      (candidate) => candidate.title === "Dossier Files Installed Automatically",
+    );
+
+    expect(block).toMatchObject({ required: true, priority: 92 });
   });
 });

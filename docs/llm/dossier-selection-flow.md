@@ -149,6 +149,12 @@ varningar om de saknas, men blockerar inte pool-laddningen.
 
 Alla filer vars effektiva `injectionMode === "verbatim"`. Renderas som fenced code-blocks med fil-path som rubrik. Codegen-LLM:n måste emit:a oförändrade.
 
+Undantag på follow-up (H13): server/shared-filer med en rad i
+`src/lib/gen/dossiers/installed-file-contracts.ts` får en kontraktsrad under
+`## Dossier Files Installed Automatically` i stället för brödtexten.
+`applyDossierVerbatimPolicy` installerar dem byte för byte före importkontrollen.
+Förstabygget behåller alla brödtexter.
+
 ## När gäller vilken dossier-yta?
 
 | Situation | Brief | Capabilities | Dossiers |
