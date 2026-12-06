@@ -838,11 +838,22 @@ writeFileSync(hangScript, "setTimeout(() => {}, 60000)\n");
   });
   check("waitForReady accepts a real ready page", goodResolved === true);
 
-  const shortCustomerPage = "<!doctype html><html><body><main><section><h1>Rörmokare <span>Lasse</span></h1></section></main></body></html>";
+  const { htmlBodyHasMeaningfulVisibleText } = require("../src/runtime/readiness-html.js");
+  const pageWith = body => `<!doctype html><html><head><title>Rörmokare Lasse</title></head><body>${body}</body></html>`;
+  const customerHeading = "<h1>Rörmokare <span>Lasse</span></h1>";
+  const shortCustomerPage = pageWith(`<main><section>${customerHeading}</section></main>`);
   await withServer(shortCustomerPage, async (url) => {
     await waitForReady(url);
     check("a customer name as the only heading is a ready page", true);
   });
+  for (const [label, body, ready] of [
+    ["unmarked short loading page", "<main><h1>Loading your account</h1><p>Please wait.</p></main>", false],
+    ["closed dialog", `<main><dialog>${customerHeading}</dialog></main>`, false],
+    ["collapsed details", `<main><details><summary>Open</summary>${customerHeading}</details></main>`, false],
+    ["unresolved Suspense fallback", `<main><!--$?--><template id=\"B:0\"></template>${customerHeading}<!--/$--></main>`, false],
+    ["settled heading beside a pending widget", `<main>${customerHeading}<!--$?--><i>…</i><!--/$--></main>`, true],
+    ["responsive desktop content", '<main class="hidden md:block"><p>Regular desktop content that has more than fifty visible characters.</p></main>', true],
+  ]) check(label, htmlBodyHasMeaningfulVisibleText(pageWith(body)) === ready);
 
   let dashboardResolved = false;
   await withServer(errorDashboardHtml, async (url) => {

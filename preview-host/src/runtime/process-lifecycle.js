@@ -8,7 +8,7 @@ const { spawn } = require("node:child_process");
 const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const path = require("node:path");
-const { parse } = require("parse5");
+const { htmlBodyHasMeaningfulVisibleText } = require("./readiness-html.js");
 
 const { readStoreSync } = require("./../store.js");
 const {
@@ -150,7 +150,6 @@ function runtimeTargetLabel(target) {
 }
 
 const READINESS_INTERVAL_MS = 1200;
-const READINESS_EMPTY_BODY_MIN_CHARS = 50;
 /** Per-attempt fetch abort. The connect-fail window is wall-clock; a 90s abort would double it. */
 const READINESS_FETCH_TIMEOUT_MS = 8000;
 
@@ -659,42 +658,6 @@ function htmlLooksLikeBuildError(html) {
     NEXT_BUILD_ERROR_GENERIC_SIGNATURES.some((re) => re.test(text)) &&
     NEXT_DEV_OVERLAY_MARKERS.some((re) => re.test(text))
   );
-}
-
-const NON_CONTENT_TAGS = new Set(["script", "style", "template", "noscript", "svg", "nextjs-portal"]);
-
-function htmlBodyHasMeaningfulVisibleText(html) {
-  const document = parse(html);
-  const root = document.childNodes.find(node => node.tagName === "html");
-  const body = root?.childNodes.find(node => node.tagName === "body");
-  if (!body) return false;
-
-  // A complete customer page can consist of a single name. A heading in the
-  // main landmark is sufficient even below the general body-text threshold.
-  const pending = [{ node: body, inMain: false, inHeading: false }];
-  let visibleChars = 0;
-  while (pending.length) {
-    const { node, inMain, inHeading } = pending.pop();
-    if (node.nodeName === "#text") {
-      const text = node.value.replace(/[\s\p{Default_Ignorable_Code_Point}]+/gu, " ").trim();
-      if (text && inHeading) return true;
-      visibleChars += text.length;
-      if (visibleChars >= READINESS_EMPTY_BODY_MIN_CHARS) return true;
-      continue;
-    }
-    if (!node.tagName || NON_CONTENT_TAGS.has(node.tagName)) continue;
-    const attrs = Object.fromEntries(node.attrs.map(({ name, value }) => [name, value]));
-    if (
-      Object.hasOwn(attrs, "hidden") || attrs["aria-hidden"]?.toLowerCase() === "true" ||
-      /(?:^|\s)(?:hidden|sr-only)(?:\s|$)/.test(attrs.class || "") ||
-      /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attrs.style || "")
-    ) continue;
-    if (attrs["aria-busy"]?.toLowerCase() === "true" || attrs.role === "status" || attrs.role === "progressbar") continue;
-    const main = inMain || node.tagName === "main" || attrs.role === "main";
-    const heading = inHeading || (main && (node.tagName === "h1" || attrs.role === "heading"));
-    for (const child of node.childNodes) pending.push({ node: child, inMain: main, inHeading: heading });
-  }
-  return false;
 }
 
 // A persistent Next build-error overlay never clears on its own (the code is
