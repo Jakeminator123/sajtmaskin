@@ -1110,6 +1110,11 @@ describe("H16b: the commit guard reads its policy from its own repository, never
     60_000,
   );
 
+  // H18: every deny() starts with "Denied fail-closed", so the test names the
+  // intended reason: the copy's own policy file could not be read.
+  const POLICY_UNREADABLE_RE =
+    /^Denied fail-closed: commit guard could not verify the change \(ENOENT\b[^)]*guard-without-policy[\\/]config[\\/]agent-workflow\.json/u;
+
   it("H16b: denies fail-closed when the guard's own repository has no policy, even if the cwd has one", () => {
     // The guard's module closure without config/ beside it, started from the
     // real repo root whose complete policy must not be borrowed.
@@ -1117,12 +1122,16 @@ describe("H16b: the commit guard reads its policy from its own repository, never
     for (const dir of ["scripts/workflow", ".cursor/hooks"]) {
       cpSync(join(repoRoot, dir), join(copy, dir), { recursive: true });
     }
-    const verdict = cursorGuard(
-      join(copy, "scripts/workflow/commit-guard.mjs"),
-      repoRoot,
-      commitIn(clean),
-    );
+    const guard = (command: string) =>
+      cursorGuard(join(copy, "scripts/workflow/commit-guard.mjs"), repoRoot, command);
+    const verdict = guard(commitIn(clean));
     expect(verdict.permission).toBe("deny");
-    expect(verdict.agent_message).toMatch(/Denied fail-closed/u);
+    expect(verdict.agent_message).toMatch(POLICY_UNREADABLE_RE);
+
+    // H18: a deny for another reason from the same copy does not satisfy it.
+    const other = guard(`cd "${clean}" && git --work-tree=. commit -m x`);
+    expect(other.permission).toBe("deny");
+    expect(other.agent_message).toMatch(/Denied fail-closed/u);
+    expect(other.agent_message).not.toMatch(POLICY_UNREADABLE_RE);
   }, 60_000);
 });

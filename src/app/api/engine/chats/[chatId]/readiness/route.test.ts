@@ -1399,6 +1399,34 @@ export default function Page() {
     expect(notice?.publish?.confirmLabel).toMatch(/formuläret inte skickar/);
   });
 
+  it.each([
+    ["no contact-form dossier", undefined, false],
+    ["a pending contact-form dossier", { mutedCapabilities: ["contact-form"] }, true],
+  ])("names Bygg integrationer in the demo-form notice only with %s (H18)", async (_label, snapshot, namesPath) => {
+    getEngineChatByIdForRequest.mockResolvedValue({
+      id: "chat_1",
+      project_id: "proj_1",
+      orchestration_snapshot: snapshot,
+    });
+    getVersionFiles.mockResolvedValue([
+      {
+        path: "app/page.tsx",
+        content: `"use client";
+export default function Page() {
+  return <section data-demo-only><form onSubmit={(e) => e.preventDefault()}><button type="submit">Skicka</button></form></section>;
+}`,
+      },
+    ]);
+
+    const { req, ctx } = readinessRequest();
+    const json = (await (await GET(req, ctx)).json()) as {
+      readiness?: { warnings: Array<{ id: string; detail?: string }> };
+    };
+
+    const notice = json.readiness?.warnings.find((warning) => warning.id === "demo-form");
+    expect(notice?.detail?.includes("Bygg integrationer")).toBe(namesPath);
+  });
+
   it("reports missing feature-runtime keys in the design stage too", async () => {
     getVersionFiles.mockResolvedValue(minimalReadableVersionFiles());
     resolveEnvRequirementsFromVersionFiles.mockReturnValue({

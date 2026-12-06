@@ -10,6 +10,21 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Produktion och preview |
 | Ägarbeslut | Standardval: varning och bekräftelse (advisory), inte blockering. Policyn att demo får publiceras behålls. |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1949, mergad till `preview` (`af58e90bc`). Produktionen får ändringen vid promote.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Varna före publicering | Byggd | Publiceringsdialogen varnar för demoformulär, planerade funktioner och saknade nycklar. Demoformulär och Clerk utan nycklar kräver ikryssad bekräftelse. Det är en varning, ingen spärr. |
+| 2. Besökarneutral demotext | Delvis | Byggd för F2-kontraktet och F2-tipset för betalning, för nya generationer. Resends notis skrevs om i H05 (#1952). Notiserna i `mailchimp-newsletter`, `openai-chat` och `calcom-booking` är orörda: dossierfilerna jämförs byte för byte, så en textändring kan flytta befintliga kunders versioner till migrering. Hör till H13/H14. |
+| 3. Demoformulär vid publicering | Delvis | Varningen i publiceringsdialogen är byggd. Alternativet att codegen byter toasten mot `mailto:`/`tel:` kräver ägarbeslut och ägs av B2-T1. Portalens "Publicera om" visar ingen dialog. |
+
+**Uppföljning ur granskningarna:**
+
+- Demoformulärets publiceringsvarning hänvisade alltid till Bygg integrationer (P2, påverkan 2). Rättningen finns i [H18](H18-uppfoljningar-ur-granskningarna.md) (#1968, U1).
+- Ingen kontroll i riktig webbläsare; dialogen är testad i jsdom.
+
 ## Mål
 
 Ägaren ska varnas före publicering när sajten har demoformulär, planerade funktioner eller integrationer utan nycklar, och besökaren ska få en kontaktväg i stället för byggarjargong.

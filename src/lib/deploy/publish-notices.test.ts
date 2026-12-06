@@ -17,8 +17,8 @@ function selected(id: string): SelectedDossier {
 
 describe("publish notices (H02)", () => {
   it("asks the owner to confirm before publishing a demo form", () => {
-    expect(buildDemoFormPublishNotice([])).toBeNull();
-    const notice = buildDemoFormPublishNotice(["app/offert/page.tsx:12:9"]);
+    expect(buildDemoFormPublishNotice([], [])).toBeNull();
+    const notice = buildDemoFormPublishNotice(["app/offert/page.tsx:12:9"], []);
     expect(notice).toMatchObject({
       id: "demo-form",
       severity: "warning",
@@ -26,6 +26,16 @@ describe("publish notices (H02)", () => {
       publish: { confirmLabel: DEMO_FORM_PUBLISH_CONFIRM },
     });
     expect(notice?.detail).toContain("inget mejlas till dig");
+  });
+
+  it("names Bygg integrationer for a demo form only when a contact-form dossier is planned (H18)", () => {
+    const location = ["app/offert/page.tsx:12:9"];
+    const withoutDossier = buildDemoFormPublishNotice(location, [selected("clerk-auth")]);
+    expect(withoutDossier?.detail).not.toContain("Bygg integrationer");
+    expect(withoutDossier?.detail).toContain("Be i chatten att formuläret byts mot din telefon och e-post.");
+
+    const withDossier = buildDemoFormPublishNotice(location, [selected("resend-contact-form")]);
+    expect(withDossier?.detail).toContain("Koppla e-post med Bygg integrationer");
   });
 
   it("names ordered integrations the version does not contain", () => {

@@ -11,6 +11,18 @@ Del av [masterplanen](../00-master-plan.md). Beställd av ägaren 2026-12-06
 | Gäller | `/admin` (Översikt eller Statistik) |
 | Ägarbeslut | Beställt. Ny lagring blir en egen ny tabell, och apply kräver ett eget DB-uppdrag; använd i första hand data som redan lagras. Lägger PR:n till en migration krävs riktad review och registrerat ägarbeslut på PR:en före merge (`pr-merge.mdc` punkt 3). |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1961, mergad till `preview` (`69622a374`). S1 har en rad i `docs/decisions/README.md`. Produktionen får ändringen vid promote.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Kartlägg vad som redan lagras | Byggd | Kampanjkonton märks med `users.provider` (`kostnadsfri`, `kostnadsfri_claimed`). ZIP och GitHub-export loggades inte förut. |
+| 2. Konton | Byggd | `/admin` (Översikt) visar konton totalt och nya senaste dygnet, 7 och 30 dagarna, uppdelat på ursprung. |
+| 3. Nedladdningar | Byggd | Lyckade nedladdningar loggas i den befintliga `page_views` efter svaret. Ingen ny tabell och ingen migration. |
+
+**Uppföljning ur granskningarna:** inga kvarstående fynd. Mätningen av ZIP och GitHub börjar när koden når respektive miljö, i produktion först vid promote. Admins egna testnedladdningar räknas med, och ett sparat kampanjkonto räknas både som kampanjkonto och som kundens eget konto (båda står i UI:t).
+
 ## Mål
 
 Ägaren ska i `/admin` se hur många konton som finns, hur många som är nya, hur
