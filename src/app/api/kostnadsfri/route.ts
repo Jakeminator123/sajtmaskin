@@ -475,6 +475,8 @@ export async function POST(request: NextRequest) {
     if (companyProfile) extraData.profile = companyProfile;
     const quickSite = preparingQuick ? prepareQuickSite({
       companyName, industry, businessDescription: companyProfile?.businessDescription,
+      registeredOffice: companyProfile?.registeredOffice, city: companyProfile?.city,
+      orgNumber: companyProfile?.orgNumber, registeredAt: companyProfile?.registeredAt,
     }) : null;
     const quick = quickSite ? newQuickDemo(quickSite, expiresAt) : null;
     if (quick) extraData.quickDemo = quick;

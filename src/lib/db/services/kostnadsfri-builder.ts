@@ -155,7 +155,7 @@ export async function openQuickBuilder(input: Input) {
       database: tx,
       modelTier: DEFAULT_MODEL_ID,
     });
-    const introduction = `Här är sajtförslaget för ${site.companyName}. Beskriv vad du vill ändra i designen, innehållet eller funktionerna.`;
+    const introduction = `Här är sajtförslaget för ${site.companyName}. Beskriv vad du vill ändra i designen, innehållet eller funktionerna – till exempel «lägg in vårt telefonnummer och vår e-post», «byt till blå färger» eller «skriv om rubriken».`;
     const { version } = await chatRepo.addAssistantMessageAndCreateDraftVersion(
       chat.id,
       introduction,

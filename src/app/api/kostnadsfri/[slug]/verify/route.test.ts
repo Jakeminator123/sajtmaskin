@@ -33,6 +33,9 @@ vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({
   getKostnadsfriBoundProjectIdForOwner,
 }));
 
+const ensureQuickDemo = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
+vi.mock("@/lib/db/services/kostnadsfri-quick", () => ({ ensureQuickDemo }));
+
 vi.mock("@/lib/db/services/users", () => ({
   updateUserLastLogin: vi.fn(async () => undefined),
 }));
@@ -90,6 +93,8 @@ afterEach(() => {
   getKostnadsfriBoundProjectIdForOwner.mockResolvedValue(null);
   delete process.env.KOSTNADSFRI_PASSWORD_SEED;
   delete process.env.KOSTNADSFRI_API_KEY;
+  delete process.env.QUICK_KOSTNADSFRI;
+  ensureQuickDemo.mockResolvedValue(null);
 });
 
 beforeEach(() => {
@@ -634,3 +639,95 @@ describe("kostnadsfri verify route — kampanjkonto", () => {
     expect(setAuthCookie).not.toHaveBeenCalled();
   });
 });
+
+describe("kostnadsfri verify route: snabbförslag efter rätt kod", () => {
+  const quickDraft = {
+    version: 1 as const,
+    nonce: "11111111-2222-4333-8444-555555555555",
+    expiresAt: Date.now() + 86_400_000,
+    site: {},
+    completed: [],
+    attempts: 0,
+    demoUserId: null,
+    pending: null,
+  };
+
+  function enableQuick() {
+    process.env.QUICK_KOSTNADSFRI = "1";
+    process.env.KOSTNADSFRI_PASSWORD_SEED = "test-seed";
+    verifyPassword.mockReturnValue(true);
+  }
+
+  async function verify(row = pageRow({ industry: "Taxi" }), extra: Record<string, unknown> = {}) {
+    getKostnadsfriPageBySlug.mockResolvedValue(row);
+    const res = await POST(verifyRequest("zax-2-0-ab", "secret", undefined, extra), {
+      params: Promise.resolve({ slug: "zax-2-0-ab" }),
+    });
+    return { res, body: await res.json() };
+  }
+
+  it("lämnar guiden orörd när snabbspåret är avstängt", async () => {
+    verifyPassword.mockReturnValue(true);
+    const { res, body } = await verify();
+    expect(res.status).toBe(200);
+    expect(body.quickPath).toBeUndefined();
+    expect(ensureQuickDemo).not.toHaveBeenCalled();
+  });
+
+  it("ger kampanjbesökaren en relativ adress till förslaget, med mejlets spårning", async () => {
+    enableQuick();
+    const row = pageRow({ industry: "Taxi" });
+    ensureQuickDemo.mockResolvedValue({ page: row, draft: quickDraft });
+    getAcceptedKostnadsfriMailEvent.mockResolvedValue(null);
+    const { body } = await verify(row, { mailId: "a".repeat(32), variant: "animated" });
+    expect(body.account).toBe("campaign");
+    const url = new URL(body.quickPath, "http://localhost");
+    expect(body.quickPath.startsWith("/kostnadsfri/zax-2-0-ab?visa=")).toBe(true);
+    expect(url.searchParams.get("visa")).toMatch(/^[\w-]{43}$/);
+    expect(url.searchParams.get("mail_id")).toBe("a".repeat(32));
+    expect(url.searchParams.get("variant")).toBe("animated");
+    expect(url.hash).toMatch(/^#demo=[\w-]{43}$/);
+  });
+
+  it("bygger förslaget av radens bransch och den verifierade profilen", async () => {
+    enableQuick();
+    const row = pageRow({
+      industry: "Taxi",
+      extra_data: { profile: { registeredOffice: "Kista", businessDescription: "Bolaget ska bedriva taxitrafik samt därmed förenlig verksamhet." } },
+    });
+    await verify(row);
+    const [slug, prepare] = ensureQuickDemo.mock.calls[0] as unknown as [string, (page: typeof row) => unknown];
+    expect(slug).toBe("zax-2-0-ab");
+    expect(prepare(row)).toMatchObject({ template: "transport", place: "Kista", offerings: [{ title: "Taxitrafik" }] });
+  });
+
+  it("behåller guiden för eget konto och för ett bygge som startade i guiden", async () => {
+    enableQuick();
+    getCurrentUser.mockResolvedValue({ id: "user_own", email: "eget@example.com", provider: "email" });
+    expect((await verify()).body.quickPath).toBeUndefined();
+    getCurrentUser.mockResolvedValue(null);
+    getKostnadsfriBoundProjectIdForOwner.mockResolvedValue("project_legacy");
+    const { body } = await verify();
+    expect(body.boundProjectId).toBe("project_legacy");
+    expect(body.quickPath).toBeUndefined();
+    expect(ensureQuickDemo).not.toHaveBeenCalled();
+  });
+
+  it("leder tillbaka till förslaget när projektet skapades från det", async () => {
+    enableQuick();
+    getKostnadsfriBoundProjectIdForOwner.mockResolvedValue("project_quick");
+    const row = pageRow({ industry: "Taxi", extra_data: { quickBuilder: { version: 1 } } });
+    ensureQuickDemo.mockResolvedValue({ page: row, draft: quickDraft });
+    expect((await verify(row)).body.quickPath).toContain("?visa=");
+  });
+
+  it("verifierar ändå när förslaget inte kan förberedas", async () => {
+    enableQuick();
+    ensureQuickDemo.mockRejectedValue(new Error("db down"));
+    const { res, body } = await verify();
+    expect(res.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.quickPath).toBeUndefined();
+  });
+});
+

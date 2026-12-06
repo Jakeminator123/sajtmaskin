@@ -39,6 +39,7 @@ import {
   readPendingInitBuild,
 } from "@/lib/kostnadsfri/pending-init-build";
 import type { KostnadsfriOpenClawConfig } from "@/lib/kostnadsfri/openclaw-config";
+import { openQuickProposal, quickProposalPath } from "@/lib/kostnadsfri/quick-proposal";
 import { createProject } from "@/lib/projects/project-client";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 
@@ -173,8 +174,17 @@ export function KostnadsfriPage({
     data: KostnadsfriCompanyData,
     account: CampaignAccountStatus,
     boundProjectId: string | null,
+    quickPath: string | null,
   ) => {
     clearCampaignClaimPendingIfSlugDiffers(slug);
+    // Snabbförslaget är redo: visa det direkt i stället för guiden. Påbörjade
+    // guidesvar behålls, och adressen måste höra till just den här inbjudan.
+    const proposal = wizardData ? null : quickProposalPath(slug, quickPath);
+    if (proposal) {
+      openQuickProposal(proposal);
+      // Knappen står kvar i «Verifierar» tills webbläsaren har bytt sida.
+      return new Promise<void>(() => {});
+    }
     // Verify set (campaign) or cleared (claimed) the auth cookie; refresh the
     // store before the next phase so «Fortsätt» does not read a stale session.
     // An unavailable lookup may also have cleared another invitation's session;

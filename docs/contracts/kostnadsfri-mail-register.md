@@ -23,6 +23,17 @@ samma inbjudan och mejl återanvänder länkarna. Ett uppföljningsmejl får ett
 - `quickPreviewUrl` är den längre reservadressen för samma förslag.
   Spara utskickets utfärdade adresser före SMTP så att ett återförsök använder samma innehåll.
 
+Sedan 2026-12-06 förbereds ett förslag för varje inbjudan med igenkänd bransch
+eller läsbar verksamhetsbeskrivning, inte bara för de tre fotomallarna. `industry`
+är fortfarande registrets etikett som fritext; Sajtmaskin sorterar den till ett
+av fjorton teman och visar etiketten som den är. `Lagerbolag`, och `Övrigt` utan
+användbar verksamhet, får som förut enbart den vanliga inbjudan. Svaret har samma
+fält som tidigare, så avsändaren behöver inte ändras.
+
+Företag som fått den vanliga inbjudan (länk och kod) får samma förslag efter rätt
+kod: `POST /api/kostnadsfri/<slug>/verify` svarar då med `quickPath`. Det gäller
+uppföljningsmejl och äldre utskick, och kräver ingen ny registrering.
+
 `GET /api/kostnadsfri` returnerar `pages[].quickBuilder` per företag.
 Fältet kan saknas hos en äldre API-version. Värdet `null` betyder att
 bygguppgifterna saknas eller att projektets bindning inte kan verifieras.
