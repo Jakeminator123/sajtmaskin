@@ -129,20 +129,28 @@ export function buildRequestIntent(message: string, options: unknown) {
   return normalizedJson([message.trim(), options, getCurrentInitBuildChoices()]);
 }
 
-/** Restore only the theme of this project's still-pending, bound initial order. */
-export function readPendingInitialDesignTheme(projectId: string | null | undefined, chatId: string): DesignTheme | null {
+/** A pending follow-up owns the palette before an older bound initial order. */
+export function readPendingBuildDesignTheme(projectId: string | null | undefined, chatId: string): DesignTheme | null {
   if (!projectId) return null;
-  const scope = `${projectId}:new`;
-  const saved = readForRecovery(scope);
-  try {
-    if (!saved || saved.scope !== scope || saved.chatId !== chatId || saved.url !== `${ENGINE_CHATS_API_PREFIX}/stream`) return null;
-    const [text, controls] = JSON.parse(saved.intent);
-    if (typeof text !== "string" || !recoverableBuildRequestId(projectId, chatId, {
-      role: "user", content: text, pendingBuildRequestId: saved.id,
-    })) return null;
-    const theme = controls?.designThemePreset;
-    return typeof theme === "string" && normalizeDesignTheme(theme) === theme ? theme as DesignTheme : null;
-  } catch { return null; }
+  for (const initial of [false, true]) {
+    const scope = initial ? `${projectId}:new` : `${projectId}:${chatId}`;
+    const saved = readForRecovery(scope);
+    try {
+      if (!saved || saved.scope !== scope || (initial && saved.chatId !== chatId) ||
+          saved.url !== (initial ? `${ENGINE_CHATS_API_PREFIX}/stream` : `${engineChatBaseUrl(chatId)}/stream`)) continue;
+      const submittedProject = (saved.body?.meta as Record<string, unknown> | undefined)?.appProjectId;
+      if (submittedProject != null && submittedProject !== projectId) continue;
+      const [text, controls] = JSON.parse(saved.intent);
+      if (typeof text !== "string" || recoverableBuildRequestId(projectId, chatId, {
+        role: "user", content: text, pendingBuildRequestId: saved.id,
+      }) !== saved.id) continue;
+      const theme = controls?.designThemePreset;
+      // A valid older-format follow-up without a palette must not revive the
+      // palette of an earlier init order instead.
+      return typeof theme === "string" && normalizeDesignTheme(theme) === theme ? theme as DesignTheme : null;
+    } catch { /* An invalid local receipt cannot restore a palette. */ }
+  }
+  return null;
 }
 
 function matchesSubmittedInputs(saved: PendingBuildRequest, message: string, options: unknown, controls: Record<string, unknown>) {

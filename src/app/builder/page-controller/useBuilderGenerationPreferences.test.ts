@@ -29,6 +29,12 @@ function pendingBlueInit(projectId: string, chatId: string) {
   return order;
 }
 
+function pendingFollowup(projectId: string, chatId: string, theme: DesignTheme | undefined = "blue") {
+  return pendingBuildRequest(`${projectId}:${chatId}`, buildRequestIntent("Gör kontaktsidan tydligare", {
+    options: {}, ...(theme && { designThemePreset: theme, themeColors: getThemeColors(theme) }),
+  }), `/api/engine/chats/${chatId}/stream`, { message: "Gör kontaktsidan tydligare" });
+}
+
 /** The shell's real state shape, so the hook's setters act on live state. */
 function useHarness(chatId: string | null, serverModelTier?: ModelTier | null, appProjectId?: string | null) {
   const [enableThinking, setEnableThinking] = useState(false);
@@ -108,6 +114,62 @@ describe("pending initial theme belongs only to its submitted project and chat",
   it.each(["project", "chat", "finished"])("does not restore a different or closed init receipt: %s", (change) => {
     const projectId = crypto.randomUUID();
     const order = pendingBlueInit(projectId, "created");
+    if (change === "finished") finishBuildRequest(order.scope, order.id);
+    const view = renderHook(() => useHarness(change === "chat" ? "other" : "created", "max", change === "project" ? crypto.randomUUID() : projectId));
+    expect(view.result.current.designTheme).toBe("off");
+  });
+});
+
+describe("pending follow-up theme stays with its own message and receipt", () => {
+  it("prefers a valid pending follow-up over a remaining initial order", () => {
+    const projectId = crypto.randomUUID();
+    pendingBlueInit(projectId, "created");
+    pendingFollowup(projectId, "created", "green");
+    const view = renderHook(() => useHarness("created", "max", projectId));
+    expect(view.result.current.designTheme).toBe("green");
+  });
+  it.each(["without-page-instance", "without-palette"])("handles older stored follow-ups without borrowing init's palette: %s", change => {
+    const projectId = crypto.randomUUID();
+    pendingBlueInit(projectId, "created");
+    const order = pendingFollowup(projectId, "created", "green");
+    const key = `sajtmaskin:pending-build:${order.scope}`;
+    const saved = JSON.parse(sessionStorage.getItem(key)!);
+    delete saved.pageInstance;
+    if (change === "without-palette") {
+      const intent = JSON.parse(saved.intent);
+      delete intent[1].designThemePreset;
+      delete intent[1].themeColors;
+      saved.intent = JSON.stringify(intent);
+    }
+    sessionStorage.setItem(key, JSON.stringify(saved));
+    const view = renderHook(() => useHarness("created", "max", projectId));
+    expect(view.result.current.designTheme).toBe(change === "without-palette" ? "off" : "green");
+  });
+  it.each([false, true])("keeps an explicit Auto choice while the follow-up's project hydrates: %s", customerChoseAuto => {
+    const projectId = crypto.randomUUID();
+    pendingFollowup(projectId, "created");
+    const view = renderHook(({ project }) => useHarness("created", "max", project), { initialProps: { project: null as string | null } });
+    if (customerChoseAuto) act(() => view.result.current.setDesignTheme("off"));
+    view.rerender({ project: projectId });
+    expect(view.result.current.designTheme).toBe(customerChoseAuto ? "off" : "blue");
+  });
+  it.each(["project", "chat", "finished", "url", "message", "id", "scope", "body-project", "intent", "theme"])("ignores a foreign, closed or invalid pending theme: %s", change => {
+    const projectId = crypto.randomUUID();
+    const order = pendingFollowup(projectId, "created");
+    const key = `sajtmaskin:pending-build:${order.scope}`;
+    const saved = JSON.parse(sessionStorage.getItem(key)!);
+    if (change === "url") saved.url = "/api/engine/chats/other/stream";
+    if (change === "message") saved.body.message = "En annan beställning";
+    if (change === "id") saved.id = "old-non-receipt-id";
+    if (change === "scope") saved.scope = `${projectId}:other`;
+    if (change === "body-project") saved.body.meta = { appProjectId: "another-project" };
+    if (change === "intent") saved.intent = "broken-json";
+    if (change === "theme") {
+      const intent = JSON.parse(saved.intent);
+      intent[1].designThemePreset = "unknown-theme";
+      saved.intent = JSON.stringify(intent);
+    }
+    sessionStorage.setItem(key, JSON.stringify(saved));
     if (change === "finished") finishBuildRequest(order.scope, order.id);
     const view = renderHook(() => useHarness(change === "chat" ? "other" : "created", "max", change === "project" ? crypto.randomUUID() : projectId));
     expect(view.result.current.designTheme).toBe("off");

@@ -18,7 +18,7 @@ import {
 import { consumeFirstBuildFromWelcome } from "@/lib/builder/welcome-composer-bridge";
 import { useLocalStorageBooleanSync } from "@/lib/hooks/useLocalStorageSync";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
-import { readPendingInitialDesignTheme } from "@/lib/hooks/chat/build-request";
+import { readPendingBuildDesignTheme } from "@/lib/hooks/chat/build-request";
 
 type Params = {
   chatId: string | null;
@@ -162,7 +162,7 @@ export function useBuilderGenerationPreferences({
   // Now: the welcome state remembers its draft for this tab only; a chat opened
   // from a URL (`?chatId=` at mount, or `?project=` hydrated later) starts at
   // Auto (its colors already live in its own globals.css), except while
-  // recovering its own pending initial order; a chat created here
+  // recovering its own pending build order; a chat created here
   // keeps the choice it was built with; switching from one chat to another
   // clears it. "Ny chatt" resets it in useBuilderProjectActions.
   const initialChatIdRef = useRef(chatId);
@@ -214,10 +214,10 @@ export function useBuilderGenerationPreferences({
     }
     const edit = customerThemeChangeRef.current;
     const customerChangedTheme = edit?.chatId === chatId && (!edit.projectId || edit.projectId === appProjectId);
-    const pendingTheme = readPendingInitialDesignTheme(appProjectId, chatId);
+    const pendingTheme = readPendingBuildDesignTheme(appProjectId, chatId);
     if (!customerChangedTheme && pendingTheme !== null) {
       // F5 must restore the submitted palette before normal intent matching.
-      // This is scoped to an active init receipt, never another site's draft.
+      // This is scoped to its pending receipt, never another site's draft.
       if (designTheme !== pendingTheme) setDesignTheme(pendingTheme);
       return;
     }
