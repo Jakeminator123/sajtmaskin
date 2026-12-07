@@ -525,6 +525,14 @@ describe("useCreateChat auth gate", () => {
     expect(String(toast.error.mock.calls[0]?.[0])).toBe("API-nyckel saknas eller är ogiltig.");
   });
 
+  // H20 möter H25: ett kreditavslag är inget avstannat bygge. Orderns kvitto
+  // läses inte, och inget «Försök igen» läggs på skärmen.
+  const expectNoStalledBuildHandling = () => {
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/build-request"))).toEqual([]);
+    expect(toast.message).not.toHaveBeenCalled();
+    expect(toast.error.mock.calls.filter((call) => call[1]?.action)).toEqual([]);
+  };
+
   // H25 D3: kreditgrindens 402 före bygget. `false` låter rutan behålla
   // kundens text, och byggaren öppnar köpvägen.
   it("keeps the draft and opens the buy-credits path on the credit gate's 402", async () => {
@@ -553,6 +561,7 @@ describe("useCreateChat auth gate", () => {
     expect(String(toast.error.mock.calls[0]?.[0])).toBe(serverMessage);
     expect(messagesBox.current).toEqual([]);
     expect(readPendingBuilderDraft()?.text).toBe("Bygg en kaffesajt");
+    expectNoStalledBuildHandling();
   });
 
   // H25: i ett kampanjprojekt (Kostnadsfri) ska avslaget se ut som före H25.
@@ -584,6 +593,7 @@ describe("useCreateChat auth gate", () => {
     expect(readPendingBuilderDraft()).toBeNull();
     expect(kept).toBe(true);
     expect(toast.error.mock.calls.map((call) => String(call[0]))).toEqual([serverMessage]);
+    expectNoStalledBuildHandling();
   });
 
   it("keeps the old error path for a 402 that is not the credit gate", async () => {

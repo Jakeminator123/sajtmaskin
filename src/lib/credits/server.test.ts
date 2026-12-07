@@ -8,6 +8,7 @@ const resolvePricingSettings = vi.hoisted(() =>
   vi.fn(async () => ({ creditActionPrices: {} as Record<string, unknown> })),
 );
 const getKostnadsfriCampaignPolicy = vi.hoisted(() => vi.fn());
+const isKostnadsfriCampaignProject = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser }));
 vi.mock("@/lib/db/services/transactions", () => ({
@@ -18,6 +19,9 @@ vi.mock("@/lib/db/services/users", () => ({ isTestUser }));
 vi.mock("@/lib/db/services/pricing-settings", () => ({ resolvePricingSettings }));
 vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({
   getKostnadsfriCampaignPolicy,
+}));
+vi.mock("@/lib/db/services/kostnadsfri-campaign-project", () => ({
+  isKostnadsfriCampaignProject,
 }));
 
 const { prepareCredits, remainingCreditsAfterCharge } = await import("./server");
@@ -39,6 +43,7 @@ beforeEach(() => {
   getTransactionByIdempotency.mockResolvedValue(null);
   resolvePricingSettings.mockResolvedValue({ creditActionPrices: {} });
   getKostnadsfriCampaignPolicy.mockResolvedValue(null);
+  isKostnadsfriCampaignProject.mockResolvedValue(false);
 });
 
 describe("prepareCredits kostnadsfri campaign", () => {
@@ -167,7 +172,133 @@ describe("prepareCredits kostnadsfri campaign", () => {
       expect(body).toMatchObject({ insufficientCredits: true });
       expect(body).not.toHaveProperty("campaignProject");
     }
+    expect(isKostnadsfriCampaignProject).not.toHaveBeenCalled();
   });
+
+  // Planläget räknas inte mot kampanjen (inget `campaignProjectId` i
+  // prövningen), men kunden i ett kampanjprojekt ska se avslaget som före H25.
+  const planModeInCampaignProject = {
+    sessionId: "sess_1",
+    allowFreeGeneration: false,
+    fixedPriceOnly: true,
+    campaignProjectId: null,
+    campaignPhase: "continuation" as const,
+    campaignChatId: "chat_1",
+    campaignRefusalProjectId: "project_1",
+  };
+
+  it("marks a plan-mode credit refusal in a campaign project without evaluating the campaign", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 0, free_generation_available: false }));
+    isKostnadsfriCampaignProject.mockResolvedValue(true);
+
+    const prepared = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.refine",
+      { modelId: "ultra" },
+      planModeInCampaignProject,
+    );
+
+    expect(prepared.ok).toBe(false);
+    if (!prepared.ok) {
+      expect(prepared.response.status).toBe(402);
+      await expect(prepared.response.json()).resolves.toMatchObject({
+        insufficientCredits: true,
+        campaignProject: true,
+      });
+    }
+    expect(isKostnadsfriCampaignProject).toHaveBeenCalledWith("project_1", "user_1");
+    expect(getKostnadsfriCampaignPolicy).not.toHaveBeenCalled();
+  });
+
+  it("leaves a plan-mode credit refusal unmarked in an ordinary project, or when the lookup fails", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 0, free_generation_available: false }));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    isKostnadsfriCampaignProject
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error("db down"));
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const prepared = await prepareCredits(
+        new Request("https://example.test"),
+        "prompt.refine",
+        { modelId: "ultra" },
+        planModeInCampaignProject,
+      );
+      expect(prepared.ok).toBe(false);
+      if (!prepared.ok) {
+        expect(prepared.response.status).toBe(402);
+        const body = await prepared.response.json();
+        expect(body).toMatchObject({ insufficientCredits: true });
+        expect(body).not.toHaveProperty("campaignProject");
+      }
+    }
+    expect(isKostnadsfriCampaignProject).toHaveBeenCalledTimes(2);
+    errorSpy.mockRestore();
+  });
+
+  it.each([
+    ["prompt.create", "premium", 10],
+    ["prompt.refine", "ultra", 30],
+  ] as const)(
+    "still gates and charges a plan-mode %s in a campaign project on the fixed price alone",
+    async (action, modelId, fixedPrice) => {
+      isKostnadsfriCampaignProject.mockResolvedValue(true);
+      const plainPlanMode = { sessionId: "sess_1", allowFreeGeneration: false, fixedPriceOnly: true };
+
+      // Med saldo: inget kampanjsteg, ingen gratisversion, det fasta priset dras.
+      getCurrentUser.mockResolvedValue(account({ diamonds: 40, free_generation_available: true }));
+      const plan = await prepareCredits(
+        new Request("https://example.test"),
+        action,
+        { modelId },
+        planModeInCampaignProject,
+      );
+      expect(plan).toMatchObject({
+        ok: true,
+        cost: fixedPrice,
+        usingFreeGeneration: false,
+        campaignBenefit: null,
+        campaignProject: false,
+      });
+      if (!plan.ok) return;
+      await plan.commit({ rejectIfNegative: true });
+      expect(createTransaction).toHaveBeenCalledOnce();
+      expect(createTransaction.mock.calls[0]?.[0]).toBe("user_1");
+      expect(createTransaction.mock.calls[0]?.[2]).toBe(-fixedPrice);
+      // Uppslagningen görs bara för ett avslag, aldrig för en godkänd körning.
+      expect(isKostnadsfriCampaignProject).not.toHaveBeenCalled();
+
+      // Utan saldo: samma krav och samma besked som i ett vanligt projekt.
+      getCurrentUser.mockResolvedValue(
+        account({ diamonds: fixedPrice - 1, free_generation_available: true }),
+      );
+      const short = await prepareCredits(
+        new Request("https://example.test"),
+        action,
+        { modelId },
+        planModeInCampaignProject,
+      );
+      const ordinary = await prepareCredits(
+        new Request("https://example.test"),
+        action,
+        { modelId },
+        plainPlanMode,
+      );
+      expect(short.ok).toBe(false);
+      expect(ordinary.ok).toBe(false);
+      if (!short.ok && !ordinary.ok) {
+        const shortBody = await short.response.json();
+        const ordinaryBody = await ordinary.response.json();
+        expect(shortBody).toMatchObject({ required: fixedPrice, current: fixedPrice - 1 });
+        expect({ ...shortBody, campaignProject: undefined }).toEqual({
+          ...ordinaryBody,
+          campaignProject: undefined,
+        });
+        expect(short.response.status).toBe(ordinary.response.status);
+      }
+      expect(getKostnadsfriCampaignPolicy).not.toHaveBeenCalled();
+    },
+  );
 
   it("treats a reserved last slot as verifying instead of exhausted or paid", async () => {
     getCurrentUser.mockResolvedValue(account());
@@ -397,6 +528,22 @@ describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
       undefined,
       { rejectIfNegative: true, idempotencyKey: "build_request:order-1" },
     );
+  });
+
+  it("H20 meets H25: a run on one of the free versions charges nothing, also under the order's key", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 0, free_generation_available: true }));
+    const check = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.refine",
+      { modelId: "premium" },
+      { allowFreeGeneration: true },
+    );
+    expect(check).toMatchObject({ ok: true, usingFreeGeneration: true });
+    if (!check.ok) return;
+    // A free run that ends without a version (a question, an empty answer)
+    // reaches the fixed charge with the order's key. It must stay free.
+    await check.commit({ rejectIfNegative: true, idempotencyKey: "build_request:order-1" });
+    expect(createTransaction).not.toHaveBeenCalled();
   });
 
   it.each([

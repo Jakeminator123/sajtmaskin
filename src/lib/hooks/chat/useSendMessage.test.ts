@@ -1132,6 +1132,14 @@ describe("useSendMessage outcome contract", () => {
     expect(String(toast.error.mock.calls[0]?.[0])).toBe("API-nyckel saknas eller är ogiltig.");
   });
 
+  // H20 möter H25: ett kreditavslag är inget avstannat bygge. Orderns kvitto
+  // läses inte, och inget «Försök igen» läggs på skärmen.
+  const expectNoStalledBuildHandling = () => {
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/build-request"))).toEqual([]);
+    expect(toast.message).not.toHaveBeenCalled();
+    expect(toast.error.mock.calls.filter((call) => call[1]?.action)).toEqual([]);
+  };
+
   // H25 D3: kreditgrindens 402 ligger före user-raden. Kundens text ligger
   // kvar (turen är inte nedskriven) och byggaren öppnar köpvägen.
   it("keeps the draft and opens the buy-credits path on the credit gate's 402", async () => {
@@ -1165,6 +1173,7 @@ describe("useSendMessage outcome contract", () => {
     expect(String(toast.error.mock.calls[0]?.[0])).toBe(serverMessage);
     expect(messagesBox.current.some((message) => message.role === "user")).toBe(false);
     expect(readPendingBuilderDraft()?.text).toBe("Byt rubriken på startsidan");
+    expectNoStalledBuildHandling();
     clearPendingBuilderDraft();
   });
 
@@ -1198,6 +1207,7 @@ describe("useSendMessage outcome contract", () => {
     expect(readPendingBuilderDraft()).toBeNull();
     expect(outcome).toEqual({ status: "failed", message: serverMessage });
     expect(toast.error.mock.calls.map((call) => String(call[0]))).toEqual([serverMessage]);
+    expectNoStalledBuildHandling();
   });
 
   it("does not open the buy-credits path for a 402 that is not the credit gate", async () => {

@@ -663,6 +663,9 @@ export async function handleMessageStreamRequest(
           campaignProjectId: !metaPlanMode ? engineChat.project_id : null,
           campaignPhase: "continuation",
           campaignChatId: chatId,
+          // Planläget räknas inte mot kampanjen, men ett kreditavslag i ett
+          // kampanjprojekt ska visas som före H25. Bara för fältet i 402-svaret.
+          campaignRefusalProjectId: metaPlanMode ? engineChat.project_id : null,
         });
         if (!creditCheck.ok) {
           // Grinden ligger före prompt-loggen och före user-raden, så ett avslag

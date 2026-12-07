@@ -219,6 +219,27 @@ export async function evaluateCredits(
   };
 }
 
+/**
+ * Om ett kreditavslag gäller ett kampanjprojekt, för en körning som inte
+ * prövades mot kampanjen. En ren läsning som bara styr fältet i 402-svaret:
+ * går den inte att göra står avslaget kvar utan fältet.
+ */
+async function isRefusalInCampaignProject(
+  projectId: string | null | undefined,
+  user: User | null,
+): Promise<boolean> {
+  if (!projectId || !user) return false;
+  try {
+    const { isKostnadsfriCampaignProject } = await import(
+      "@/lib/db/services/kostnadsfri-campaign-project"
+    );
+    return await isKostnadsfriCampaignProject(projectId, user.id);
+  } catch (error) {
+    console.error("[credits] Kunde inte läsa om avslaget gäller ett kampanjprojekt:", error);
+    return false;
+  }
+}
+
 export type PreparedCredits =
   | {
       ok: true;
@@ -265,6 +286,13 @@ export async function prepareCredits(
     campaignPhase?: KostnadsfriCampaignRequestedPhase;
     campaignChatId?: string | null;
     fixedPriceOnly?: boolean;
+    /**
+     * Projektet för en körning som medvetet inte prövas mot kampanjen
+     * (planläget skickar inget `campaignProjectId`). Används bara för att
+     * märka ett kreditavslag med `campaignProject`; det påverkar aldrig om
+     * körningen får börja eller vad den kostar.
+     */
+    campaignRefusalProjectId?: string | null;
   } = {},
 ): Promise<PreparedCredits> {
   const evaluation = await evaluateCredits(req, action, context, options);
@@ -283,6 +311,10 @@ export async function prepareCredits(
 
   if (!evaluation.allowed) {
     const status = evaluation.failureType === "auth" ? 401 : evaluation.failureType === "campaign_verifying" ? 409 : 402;
+    const refusedInCampaignProject =
+      evaluation.failureType === "insufficient" &&
+      (evaluation.campaignProject ||
+        (await isRefusalInCampaignProject(options.campaignRefusalProjectId, evaluation.user)));
     const response = NextResponse.json(
       {
         success: false,
@@ -294,10 +326,7 @@ export async function prepareCredits(
         // H25: byggaren öppnar köpvägen på ett kreditavslag. I ett
         // kampanjprojekt ska avslaget visas som före H25 (bara beskedet), så
         // svaret säger att det gäller ett sådant. Fältet saknas annars.
-        campaignProject:
-          evaluation.failureType === "insufficient" && evaluation.campaignProject
-            ? true
-            : undefined,
+        campaignProject: refusedInCampaignProject ? true : undefined,
       },
       { status },
     );
