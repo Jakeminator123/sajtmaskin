@@ -82,8 +82,10 @@ bilden saknar fingeravtryck) tills `--first-guest-image` har körts.
   fel och avbrott; misslyckas förstörelsen stannar kommandot med fel och
   exakt kommando för hand. Dödas processen hårt (`kill -9`, strömavbrott)
   körs ingen städning; nästa körning pekar ut maskinen.
-- `fly machine exec` bryter efter ungefär en minut, så rökprovet läser bara
-  agentens `/health` (med tio försök) och kör inga långa jobb i maskinen.
+- `fly machine exec` bryter efter ungefär en minut, så rökprovet läser
+  agentens `/health` (med tio försök) och kör inga långa jobb genom exec.
+  Bildens självtest från H27 startas därför fristående och läses ur en
+  resultatfil.
 - Larmet läser hostens publika `/health`. Ett nätfel (efter tre försök) blir
   rött som okänt utfall, aldrig som gammal bild. En host från före H22 ger
   bara en varning: deployas hosten aldrig med H22 blir larmet aldrig skarpt.
@@ -92,5 +94,9 @@ bilden saknar fingeravtryck) tills `--first-guest-image` har körts.
   installeras med `npm install` utan lockfil. Samma fingeravtryck lovar inte
   identisk image-digest eller identiska paketversioner i det varma lagret.
 - En stagad `PREVIEW_GUEST_IMAGE` från ett avbrutet försök följer med nästa
-  hostdeploy, också med `--host-only`. Kommandot kan inte se stagade
-  hemligheter; det skriver ut vad som är stagat när hostdeployen fallerar.
+  hostdeploy, också med `--host-only`. Rättelse (H27): att kommandot inte
+  kan se stagade hemligheter stämde inte, `fly secrets list` visar status
+  `Staged` utan värdet. Sedan
+  [H27](H27-fly-baslagret-anvands-pa-plats.md) stannar en hostdeploy utan
+  gäststeg på en stagad hemlighet om inte `--apply-staged-guest-image` anges,
+  och ett avbrott under stagningen eller hostdeployen säger vad som är stagat.

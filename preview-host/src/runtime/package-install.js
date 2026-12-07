@@ -898,15 +898,18 @@ const DEPENDENCY_INSTALL_POLICY = "2026-07-13-dev-deps-local-toolchain";
  * that step, seed and delta install included.
  *
  * `details` carries optional seed facts for comparing before/after an image
- * change: `seedMethod` (`hardlink`/`copy`), `seedDurationMs` and
- * `deltaPackageCount`. Only known keys with valid values are kept.
+ * change: `seedMethod`, `seedDurationMs` and `deltaPackageCount`. Only known
+ * keys with valid values are kept. `seedMethod` is `in-place` (the guest's
+ * `live` workspace took over the image's baseline directory, H27), `copy`
+ * (older images) or `hardlink` (images built between #1916 and H27).
  */
 const INSTALL_TYPES = ["skip", "warm-seed", "base-seed", "workspace-reuse", "cold-install"];
+const SEED_METHODS = ["in-place", "copy", "hardlink"];
 
 function pickInstallMetricDetails(source) {
   const out = {};
   if (!source || typeof source !== "object") return out;
-  if (source.seedMethod === "hardlink" || source.seedMethod === "copy") out.seedMethod = source.seedMethod;
+  if (SEED_METHODS.includes(source.seedMethod)) out.seedMethod = source.seedMethod;
   for (const key of ["seedDurationMs", "deltaPackageCount"]) {
     if (Number.isFinite(source[key]) && source[key] >= 0) out[key] = Math.round(source[key]);
   }
@@ -1192,6 +1195,7 @@ module.exports = {
   runInstallCommandWithFallback,
   dependencyFingerprint,
   INSTALL_TYPES,
+  SEED_METHODS,
   installMetrics,
   pickInstallMetricDetails,
   canInstallOnWarmBase,

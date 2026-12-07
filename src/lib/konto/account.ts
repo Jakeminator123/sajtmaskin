@@ -86,8 +86,9 @@ export interface KontoDomain {
 
 /**
  * The price notes on one domain row, from the order's own amounts only. The
- * first-year price shows for every order that is not refunded; the renewal
- * price only for an active domain.
+ * first-year price shows for every order that is not refunded or being
+ * refunded (`kontoDomain` drops it then); the renewal price only for an
+ * active domain.
  */
 export function kontoDomainPrices(row: Pick<KontoDomain, "priceSek" | "renewalSek" | "tone">): string[] {
   const notes: string[] = [];
@@ -99,6 +100,10 @@ export function kontoDomainPrices(row: Pick<KontoDomain, "priceSek" | "renewalSe
 /**
  * One paid domain order as the account page shows it. Unpaid, expired and
  * cancelled checkouts are not domains the customer has, so they never get here.
+ *
+ * "Aktiv" follows the project's current verified domain, not the order's
+ * `domain_added_to_project`: that flag records that the purchase once connected
+ * the domain and stays set after the customer disconnects it.
  */
 export function kontoDomain(order: {
   id: string;
@@ -110,11 +115,15 @@ export function kontoDomain(order: {
   domain_added_to_project: boolean;
   registered_at: Date | null;
   failure_reason: string | null;
+  project_custom_domain: string | null;
+  project_custom_domain_verified_at: Date | null;
 }): KontoDomain | null {
+  const connected = Boolean(order.project_custom_domain_verified_at) && order.project_custom_domain === order.domain;
+  const refundPending = order.status === "registration_failed" && Boolean(order.failure_reason?.startsWith("refund_pending:"));
   const state = ((): Pick<KontoDomain, "statusLabel" | "tone" | "detail"> | null => {
     switch (order.status) {
       case "registered":
-        return order.domain_added_to_project
+        return connected
           ? { statusLabel: "Aktiv", tone: "ok", detail: "Kopplad till din sajt." }
           : { statusLabel: "Registrerad", tone: "ok", detail: "Inte kopplad till en sajt ännu." };
       case "paid":
@@ -123,7 +132,7 @@ export function kontoDomain(order: {
           ? { statusLabel: "Registreras", tone: "pending", detail: "Vi följer upp köpet hos Loopia." }
           : { statusLabel: "Registreras", tone: "pending", detail: "Betalningen är mottagen." };
       case "registration_failed":
-        return order.failure_reason?.startsWith("refund_pending:")
+        return refundPending
           ? { statusLabel: "Återbetalas", tone: "pending", detail: "Köpet kunde inte slutföras." }
           : { statusLabel: "Behöver hjälp", tone: "problem", detail: "Kontakta oss och ange order " + order.id + "." };
       case "refunded":
@@ -138,7 +147,8 @@ export function kontoDomain(order: {
     domain: order.domain,
     ...state,
     projectId: order.project_id,
-    priceSek: order.price_ore === null ? null : order.price_ore / 100,
+    // Like a refunded order: a price next to "Återbetalas" would read as paid.
+    priceSek: order.price_ore === null || refundPending ? null : order.price_ore / 100,
     renewalSek: order.renewal_price_ore === null ? null : order.renewal_price_ore / 100,
     registeredAt: order.registered_at?.toISOString() ?? null,
   };
