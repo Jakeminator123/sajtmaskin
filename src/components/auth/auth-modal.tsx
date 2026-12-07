@@ -23,6 +23,12 @@ interface AuthModalProps {
   returnTo?: string;
   /** Runs only after an inline e-postlogin has updated the auth store. */
   onSuccess?: (user: AuthUser) => void | Promise<void>;
+  /**
+   * Registreringen hör till ett kampanjprojekt (inbjudan eller «Spara kontot»).
+   * Där gäller inbjudans egna steg och inte kontots tre gratisversioner (H25),
+   * så rutan lovar dem inte.
+   */
+  campaignProject?: boolean;
 }
 
 export function AuthModal({
@@ -31,6 +37,7 @@ export function AuthModal({
   defaultMode = "login",
   returnTo,
   onSuccess,
+  campaignProject = false,
 }: AuthModalProps) {
   const [mode, setMode] = useState<"login" | "register" | "forgot">(defaultMode);
   const [email, setEmail] = useState("");
@@ -297,11 +304,13 @@ export function AuthModal({
           <p className="text-muted-foreground mt-2 text-sm">
             {mode === "login"
               ? "Logga in för att fortsätta bygga"
-              : "Få dina tre första versioner gratis, till exempel ett bygge och två ändringar"}
+              : campaignProject
+                ? "Skapa ett konto för att fortsätta med hemsidan från inbjudan"
+                : "Få dina tre första versioner gratis, till exempel ett bygge och två ändringar"}
           </p>
 
           {/* Account-bound free versions (H25) */}
-          {mode === "register" && (
+          {mode === "register" && !campaignProject && (
             <div className="border-primary/25 bg-primary/10 mt-4 inline-flex items-center gap-2 rounded-full border px-4 py-2">
               <Wand2 className="text-primary h-4 w-4" />
               <span className="text-primary text-sm font-medium">

@@ -78,7 +78,8 @@ export async function listAdminUsers(query: string, offset: number, actorId: str
       )})`,
       createdAt: users.created_at,
       lastLoginAt: users.last_login_at,
-      projectCount: sql<number>`(SELECT count(*)::int FROM ${appProjects} WHERE ${appProjects.user_id} = ${users.id})`,
+      // Samma skäl som ovan: `eq(...)` behåller tabellnamnen i delfrågan.
+      projectCount: sql<number>`(SELECT count(*)::int FROM ${appProjects} WHERE ${eq(appProjects.user_id, users.id)})`,
     })
     .from(users)
     .where(

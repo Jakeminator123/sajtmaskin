@@ -132,6 +132,7 @@ export function CampaignAccountBanner() {
         onClose={() => setAuthOpen(false)}
         defaultMode={authMode}
         returnTo={currentBuilderReturnTo()}
+        campaignProject
       />
     </>
   );

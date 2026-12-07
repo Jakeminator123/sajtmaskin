@@ -188,6 +188,7 @@ export function RequireAuthModal({ isOpen, onClose, reason, returnTo }: RequireA
         }}
         defaultMode={authMode}
         returnTo={returnTo}
+        campaignProject={reason === "kostnadsfri"}
       />
     </>
   );

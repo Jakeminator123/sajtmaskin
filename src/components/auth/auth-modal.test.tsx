@@ -208,3 +208,26 @@ describe("AuthModal onSuccess", () => {
     expect(screen.queryByText("Kunde inte ansluta till servern")).toBeNull();
   });
 });
+
+// H25: kontots tre gratisversioner gäller inte i ett kampanjprojekt, där
+// inbjudans egna steg gäller. Registreringsrutan lovar dem därför inte när
+// den öppnas från inbjudan eller från «Spara kontot».
+describe("AuthModal registreringslöftet", () => {
+  it("promises the account's three free versions on an ordinary registration", () => {
+    const view = render(<AuthModal isOpen onClose={vi.fn()} defaultMode="register" />);
+
+    expect(view.queryByText(/tre första versioner gratis/)).toBeTruthy();
+    expect(view.queryByText("Tre gratis versioner upp till nivån Hög")).toBeTruthy();
+    view.unmount();
+  });
+
+  it("does not promise them when the registration belongs to a campaign project", () => {
+    const view = render(
+      <AuthModal isOpen onClose={vi.fn()} defaultMode="register" campaignProject />,
+    );
+
+    expect(view.getByRole("heading", { name: "Skapa konto" })).toBeTruthy();
+    expect(view.queryAllByText(/tre|gratis/i).map((node) => node.textContent)).toEqual([]);
+    view.unmount();
+  });
+});

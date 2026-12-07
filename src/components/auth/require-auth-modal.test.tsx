@@ -2,9 +2,15 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const push = vi.hoisted(() => vi.fn());
+const authModalProps = vi.hoisted(() => vi.fn());
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
-vi.mock("./auth-modal", () => ({ AuthModal: () => null }));
+vi.mock("./auth-modal", () => ({
+  AuthModal: (props: Record<string, unknown>) => {
+    authModalProps(props);
+    return null;
+  },
+}));
 
 import { RequireAuthModal } from "./require-auth-modal";
 
@@ -44,5 +50,16 @@ describe("RequireAuthModal", () => {
     expect(screen.getByText(/ett bygge och två ändringar, upp till nivån Hög/)).toBeTruthy();
     expect(screen.getByText("Tre första versionerna gratis")).toBeTruthy();
     expect(screen.queryByText(/första generering/i)).toBeNull();
+    expect(authModalProps.mock.lastCall?.[0]).toMatchObject({ campaignProject: false });
+  });
+
+  // H25: i ett kampanjprojekt gäller inbjudans egna steg, inte kontots tre
+  // gratisversioner. Rutan och registreringen efter den lovar därför inte dem.
+  it("does not promise the account's three free versions on a campaign invitation", () => {
+    render(<RequireAuthModal isOpen onClose={vi.fn()} reason="kostnadsfri" />);
+
+    expect(screen.getByText("Första bygget och en ändringsrunda ingår")).toBeTruthy();
+    expect(screen.queryAllByText(/tre/i).map((node) => node.textContent)).toEqual([]);
+    expect(authModalProps.mock.lastCall?.[0]).toMatchObject({ campaignProject: true });
   });
 });

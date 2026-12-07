@@ -235,4 +235,24 @@ describe("admin user management", () => {
     );
     expect(query.params).toEqual([true]);
   });
+
+  // Samma fel i kolumnen Projekt: med ett naket "id" räknar delfrågan mot
+  // app_projects.id och blir 0 för alla konton, så listan visar «0 projekt»
+  // och raderingsknappen spärras aldrig för ett konto som äger projekt.
+  it("counts the projects of the listed account, not of the project row itself", async () => {
+    state.rows = [[]];
+    await listAdminUsers("", 0, "operator");
+    const fields = db.select.mock.calls[0][0] as Record<string, SQL>;
+
+    const query = new QueryBuilder()
+      .select({ projectCount: fields.projectCount })
+      .from(users)
+      .toSQL();
+
+    expect(query.sql).toBe(
+      'select (SELECT count(*)::int FROM "app_projects" WHERE ' +
+        '"app_projects"."user_id" = "users"."id") from "users"',
+    );
+    expect(query.params).toEqual([]);
+  });
 });
