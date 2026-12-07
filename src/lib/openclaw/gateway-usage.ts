@@ -107,7 +107,7 @@ export interface OpenClawChatTurn {
   guest: boolean;
   fastMode: boolean;
   startedAt: number;
-  /** H23: how much of the site's code the turn carried (`small_site` = the whole code, automatically). */
+  /** H23: how much of the site's code the turn carried (`small_site_full` = the whole code, automatically; otherwise the code context mode). */
   codeContext?: string;
   /** Set by the first record; later calls for the same turn are no-ops. */
   recorded?: boolean;

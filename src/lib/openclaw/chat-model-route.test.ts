@@ -4,6 +4,7 @@ import {
   latestOpenClawCustomerTurn,
   resolveOpenClawChatModelRoute,
 } from "./chat-model-route";
+import { buildArmedContinuationPrompt, buildArmedHandshakePrompt } from "./debug/armed-continuation";
 import { OPENCLAW_GUEST_ROUTE } from "./model-routing";
 
 /** An owner in the builder: all powers on, the manifest floor as code context. */
@@ -83,6 +84,36 @@ describe("Alinas modellval per tur (H23, ägarbeslut 2026-12-07)", () => {
       enabled: true, guest: false, messages, codeContextMode: "manifest", canAct: true,
     });
     expect(route.lane).toBe("balanced");
+  });
+
+  it("ger stark modell för mandatets egna väckningar under armerad autonomi", () => {
+    const handshake = buildArmedHandshakePrompt({ remaining: 2 });
+    const continuation = buildArmedContinuationPrompt({ remaining: 2, versionStatus: "ready" });
+    // Väckningen bär inget medgivande per tur (buildConsent är av), men svaret
+    // är nästa byggorder och skickas av sig självt under mandatet.
+    for (const wake of [handshake, continuation, "[Automatisk fortsättning] Builderturen är klar."]) {
+      expect(decideOpenClawTurnNeed({ messages: [{ role: "user", content: wake }], armedAutonomy: true })).toBe("change");
+      expect(ownerRoute(wake, { armedAutonomy: true, buildConsent: false }).lane).toBe("strong");
+    }
+    expect(ownerRoute(handshake, { armedAutonomy: true })).toMatchObject({ lane: "strong", reason: "change_request" });
+    // Befogenheten armerad autonomi räcker som rätt att agera.
+    expect(ownerRoute(handshake, { armedAutonomy: true, canAct: false }).lane).toBe("strong");
+    // En läsrunda efter väckningen tjänar väckningen.
+    expect(resolveOpenClawChatModelRoute({
+      enabled: true, guest: false, codeContextMode: "manifest", canAct: true, armedAutonomy: true,
+      messages: [
+        { role: "user", content: handshake },
+        { role: "assistant", content: "Jag tittar i app/page.tsx." },
+        { role: "user", content: "[Filinnehåll] Här är innehållet.\n\n--- app/page.tsx ---\nexport default function Page() {}" },
+      ],
+    }).reason).toBe("change_request");
+    // Utan befogenheten kan väckningen inte agera och väljer modell som vanlig text.
+    expect(decideOpenClawTurnNeed({ messages: [{ role: "user", content: handshake }] })).toBe("simple");
+    expect(ownerRoute(handshake).lane).not.toBe("strong");
+    // En gäst får aldrig stark modell, inte heller med en väckningstext.
+    expect(resolveOpenClawChatModelRoute({
+      enabled: true, guest: true, messages: [{ role: "user", content: handshake }], armedAutonomy: true, canAct: true,
+    })).toEqual(OPENCLAW_GUEST_ROUTE);
   });
 
   it("ger aldrig en gäst stark modell", () => {

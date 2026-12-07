@@ -647,6 +647,7 @@ export async function POST(req: NextRequest) {
           codeContextMode,
           debug,
           canAct: powers.any,
+          armedAutonomy: powers.armedAutonomy,
           buildConsent: body.buildConsent === true,
           repairOnly: body.repairOnly === true,
           hasAttachment: Boolean(carriedImages),

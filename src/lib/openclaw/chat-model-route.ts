@@ -3,9 +3,11 @@
  *
  * Starka modellen väljs för turer som sannolikt ändrar sajten eller kräver en
  * djup genomgång: bygge, reparation, snabbändring, buggjakt, uttrycklig
- * granskning, bilaga eller kod att analysera. Att befogenheter är påslagna
- * räcker inte längre; en enkel fråga eller småprat från en ägare går till en
- * lättare modell. Gäster får alltid den lätta modellen (H04).
+ * granskning, bilaga eller kod att analysera. Dit hör också mandatets egna
+ * väckningar under armerad autonomi: svaret på dem skickas av sig självt. Att
+ * befogenheter är påslagna räcker inte längre; en enkel fråga eller småprat
+ * från en ägare går till en lättare modell. Gäster får alltid den lätta
+ * modellen (H04).
  *
  * Ren funktion utan nätverk. Den läser kundens senaste tur, inte Alinas egna
  * uppslag (`[Filinnehåll]`, `[Registerträffar]`): en läsrunda väljer modell
@@ -14,7 +16,7 @@
 
 import { composerAllowsAgentBuild, isExplicitOpenClawSiteReview } from "@/lib/builder/composer-route";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
-import { isAgentLookupTurn } from "./agent-message-kind";
+import { isAgentLookupTurn, isArmedWakeTurn } from "./agent-message-kind";
 import {
   decideOpenClawRoutingIntent,
   type OpenClawChatMessageLike,
@@ -63,9 +65,15 @@ export function decideOpenClawTurnNeed(input: {
   repairOnly?: boolean;
   /** Pictures that ride along to the next build order. */
   hasAttachment?: boolean;
+  /** The armed-autonomy power is on (server-resolved), so a mandate wake can act. */
+  armedAutonomy?: boolean;
 }): OpenClawTurnNeed {
   if (input.repairOnly) return "repair";
   const text = latestOpenClawCustomerTurn(input.messages).trim();
+  // A mandate wake carries no per-turn consent, yet its answer is the next
+  // build order and is sent by itself. The client only sends a wake while the
+  // mandate is active; the server sees the power, not the mandate.
+  if (text && input.armedAutonomy && isArmedWakeTurn(text)) return "change";
   if (text && CODE_TO_ANALYZE.test(text)) return "code";
   if (text && (
     decideOpenClawRoutingIntent({ messages: [{ role: "user", content: text }] }) === "review" ||
@@ -92,6 +100,7 @@ export function resolveOpenClawChatModelRoute(input: {
   buildConsent?: boolean;
   repairOnly?: boolean;
   hasAttachment?: boolean;
+  armedAutonomy?: boolean;
 }): OpenClawModelRoute {
   if (input.guest) return OPENCLAW_GUEST_ROUTE;
   const customerText = latestOpenClawCustomerTurn(input.messages);
@@ -103,7 +112,8 @@ export function resolveOpenClawChatModelRoute(input: {
     }),
     codeContextMode: input.codeContextMode,
     debug: input.debug,
-    canAct: input.canAct,
+    // The armed-autonomy power is itself an edit power.
+    canAct: input.canAct || input.armedAutonomy,
     turnNeed: decideOpenClawTurnNeed(input),
   });
 }

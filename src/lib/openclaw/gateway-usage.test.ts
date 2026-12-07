@@ -29,7 +29,7 @@ function strongTurn(): OpenClawChatTurn {
     guest: false,
     fastMode: false,
     startedAt: Date.now(),
-    codeContext: "small_site",
+    codeContext: "small_site_full",
   };
 }
 
@@ -81,7 +81,7 @@ describe("recordOpenClawChatTurn (H23)", () => {
         lane: "strong",
         routeReason: "change_request",
         priceModel: "gpt-6.2-astra",
-        codeContext: "small_site",
+        codeContext: "small_site_full",
       }),
     }));
   });

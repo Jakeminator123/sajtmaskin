@@ -30,7 +30,7 @@ Gatewayen har tre agentmål för Alina som sajtagent och en avgränsad profil f�
 | --- | --- | --- | --- | --- |
 | Snabb | `sajtagenten-fast` | `openai/gpt-6.2-sol` | `low` | Tips, hälsningar, enkla frågor och alla gäster |
 | Normal | `sajtagenten-balanced` | `openai/gpt-6.2-sol` | `medium` | Frågor med kod-/filkontext, även en liten sajts hela kod |
-| Stark | `sajtagenten` | `openai/gpt-6.2-astra` | `high` | Bygge, reparation och snabbändring när befogenhet finns, buggjakt, granskning, debug, «läs koden», inklistrad kod och bilaga (H23) |
+| Stark | `sajtagenten` | `openai/gpt-6.2-astra` | `high` | Bygge, reparation och snabbändring när befogenhet finns, mandatets egna väckningar under armerad autonomi, buggjakt, granskning, debug, «läs koden», inklistrad kod och bilaga (H23) |
 | Alina | `alina-init` | Samma modellpolicy som stark | `high` | Behöriga studiosamtal, råd i förhandsmiljön |
 
 Appen väljer bara agent-id. Provider/modell, fallbackkedjor och thinking ägs av
@@ -42,7 +42,9 @@ Varje chattur skrivs till `llm_usage` (fas `openclaw`, workload `openclaw_chat`)
 med agent-id som modell, spår, regelns namn (`meta.routeReason`), kodkontext och
 tokens. Kostnaden räknas mot spårets standardmodell i `generate-config.mjs`
 (`OPENCLAW_LANE_PRICE_MODELS`, låst av ett paritetstest). Överstyr Render
-modellen med `OPENCLAW_MODEL_*` är kostnaden en uppskattning.
+modellen med `OPENCLAW_MODEL_*` är kostnaden en uppskattning. Turer på OpenAI
+Fast (`meta.fastMode`) räknas också med standardpris; deras verkliga kostnad kan
+vara högre.
 
 ### Alinas samtal och råd
 

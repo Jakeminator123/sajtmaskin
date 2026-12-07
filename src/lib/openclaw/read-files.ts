@@ -25,6 +25,7 @@
  * filhuvuden och innehåll — under taket, och det låses av ett test.
  */
 
+import { isAgentLookupTurn } from "./agent-message-kind";
 import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "./message-validation";
 
 export const READ_FILES_MAX_PATHS = 4;
@@ -494,8 +495,10 @@ export function buildCodeSearchUnavailableTurn(): string {
 // tidigare frågor följde med i varje anrop och tog plats från själva samtalet.
 // När historiken byggs för ett anrop ersätts de med en kort markering som
 // säger vad som lästes; bara läsrundorna efter kundens senaste tur skickas i
-// full längd. Kundens och Alinas egna meddelanden rörs aldrig, och det som
-// sparas i chatten är oförändrat.
+// full längd. Kundens senaste tur är samma tur som modellvalet läser
+// (`latestOpenClawCustomerTurn`): Alinas egna uppslag, `[Filinnehåll]` och
+// `[Registerträffar]`, börjar ingen ny runda. Kundens och Alinas egna
+// meddelanden rörs aldrig, och det som sparas i chatten är oförändrat.
 // ---------------------------------------------------------------------------
 
 /** Kortare läsresultat (gränsbesked, «ingen fil hittades») är redan korta och behålls. */
@@ -535,7 +538,9 @@ function compactedReadTurn(content: string, fullCodeAttached: boolean): string {
 
 /**
  * Historiken som skickas till modellen. Läsrundor före kundens senaste tur
- * blir en kort markering. Med `fullCodeAttached` (hela koden i byggkontexten)
+ * blir en kort markering. En registersökning (`[Registerträffar]`) hör till
+ * samma fråga som läsrundan före den, så filerna Alina läste för frågan finns
+ * kvar när hon svarar. Med `fullCodeAttached` (hela koden i byggkontexten)
  * gäller det även den pågående rundan, så samma kod inte skickas två gånger.
  * Med `maxMessages` släpps de rensade markeringarna, äldst först, innan
  * klienten klipper till de senaste meddelandena, så att kundens och Alinas
@@ -548,7 +553,7 @@ export function compactOpenClawReadHistory<T extends { role: string; content: st
   let currentRoundStart = messages.length;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    if (message.role === "user" && message.content.trim() && !isReadFilesTurn(message)) {
+    if (message.role === "user" && message.content.trim() && !isAgentLookupTurn(message.content)) {
       currentRoundStart = index + 1;
       break;
     }

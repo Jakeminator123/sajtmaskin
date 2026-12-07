@@ -27,7 +27,16 @@ describe("chat-context-policy", () => {
     ["Det är ett stavfel i rubriken", "review"],
     ["Felet syns på mobilen", "review"],
     ["Jag får ett felmeddelande", "review"],
-  ])("H23: reads «fel» only as an error, not inside telefon or våffel: %s", (content, expected) => {
+    ["Felix heter min kollega, vad ska vi skriva om honom?", "general"],
+    ["Ofelia vill ha en bokningsknapp", "general"],
+    ["Felicia och Felipe står i receptionen", "general"],
+    ["Vi säljer gafflar, tofflor och Eiffeltornet i miniatyr", "general"],
+    ["Fel!", "review"],
+    ["Det blir 404-fel på kontaktsidan", "review"],
+    ["Öppettiderna är felaktiga", "review"],
+    ["Rätta skrivfelen i om oss-texten", "review"],
+    ["Det står fel telefonnummer", "review"],
+  ])("H23: reads «fel» only as an error, not inside telefon, våffel or a name: %s", (content, expected) => {
     expect(decideOpenClawRoutingIntent({ messages: [{ role: "user", content }] })).toBe(expected);
   });
 

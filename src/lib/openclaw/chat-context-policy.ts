@@ -1,3 +1,5 @@
+import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
+
 export interface OpenClawChatMessageLike {
   role?: string | null;
   content?: string | null;
@@ -120,11 +122,17 @@ const EDIT_CODE_CONTEXT_TERMS = [
 const REVIEW_WORD = /(?<![\p{L}\p{N}_])review/u;
 
 /**
- * H23: "fel" som delsträng träffade "telefon" och "våffel", så en fråga om
- * telefonnumret blev granskning och gick till den starka modellen. Sammansatta
- * fel ("stavfel", "felet", "felmeddelande") träffar fortfarande.
+ * H23: "fel" som delsträng träffade "telefon", "våffel", "Felix" och "Ofelia",
+ * så en fråga om telefonnumret blev granskning och gick till den starka
+ * modellen. Ordet läses nu som helt ord (`uWordRegex`): "fel" ensamt eller
+ * sist i en sammansättning, med böjning ("stavfel", "felet", "404-fel"), eller
+ * först i en sammansättning ("felmeddelande", "felaktig"). Ord på "-ffel"
+ * (våffel, gaffel) och namn på "Feli-" (Felix, Felicia, Felipe) träffar inte.
  */
-const ERROR_WORD = /(?<!tele|f)fel/u;
+const ERROR_WORD = uWordRegex(
+  String.raw`(?:\p{L}*(?<!f))?fel(?:et|en|ets|ens)?|fel(?!i[xcpk])\p{L}+`,
+  "u",
+);
 
 // Match the entire turn. A greeting followed by a build or review request needs normal routing.
 const GREETING = /^(?:(?:hej|hejsan|hallå|tjena|hello|hi|hey)[!,.?\s]*)?(?:hur (?:är|ar) läget|hur är det med dig|hur mår du|how are you)[!.?\s]*$|^(?:hej|hejsan|hallå|tjena|hello|hi|hey)[!.?\s]*$/u;

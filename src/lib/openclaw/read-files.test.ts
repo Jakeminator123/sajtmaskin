@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { COMPONENT_SEARCH_TURN_PREFIX } from "./component-search";
 import { parseArmingDirective, parseStopDirective } from "./debug/armed-mandate";
 import {
   normalizeOpenClawClientMessages,
@@ -448,6 +449,27 @@ describe("H23: äldre läsrundor rensas ur det som skickas", () => {
     const sent = compactOpenClawReadHistory(conversation(), { fullCodeAttached: true });
     expect(sent[8].content).toContain("Du läste: components/footer.tsx");
     expect(sent[8].content).toContain("Hela koden finns under [GENERERADE FILER]");
+  });
+
+  it("behåller filerna Alina läste när en registersökning följer i samma fråga", () => {
+    const registryTurn = `${COMPONENT_SEARCH_TURN_PREFIX} Här är registrens träffar för dina sökfraser. pricing: 3 träffar.`;
+    const round = [
+      { role: "user", content: "Föreslå en bättre prissektion som passar min startsida" },
+      { role: "assistant", content: "Jag läser startsidan." },
+      { role: "user", content: readTurn() },
+      { role: "assistant", content: "Jag söker i katalogen." },
+      { role: "user", content: registryTurn },
+    ];
+    // Registersökningen är Alinas eget uppslag, inte en ny fråga från kunden.
+    expect(compactOpenClawReadHistory(round)).toEqual(round);
+    // Samma följd över taket släpper inget: läsrundan hör till den pågående frågan.
+    expect(compactOpenClawReadHistory(round, { maxMessages: 4 })).toEqual(round);
+
+    // Kundens nästa fråga gör läsrundan gammal; registerträffarna rörs inte.
+    const next = [...round, { role: "assistant", content: "Här är ett förslag." }, { role: "user", content: "Tack, och sidfoten?" }];
+    const sent = compactOpenClawReadHistory(next);
+    expect(sent[2].content).toMatch(/^\[Filinnehåll\] Läsrunda rensad ur samtalet/);
+    expect(sent[4]).toBe(next[4]);
   });
 
   it("behåller korta läsbesked och ändrar inget utan läsrundor", () => {

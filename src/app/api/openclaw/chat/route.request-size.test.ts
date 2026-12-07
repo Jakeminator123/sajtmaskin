@@ -8,6 +8,9 @@
  * (a) en liten sajt, där hela koden följer med automatiskt;
  * (b) ett långt samtal med många läsrundor på en större sajt.
  *
+ * Samma uppställning låser också modellvalet för mandatets väckning och att en
+ * läsrunda följer med när en registersökning kommer efter i samma fråga.
+ *
  * Gränserna nedan är uttalade tak, inte mätvärden: ändras ett anrop så att de
  * passeras ska det vara ett beslut, inte en bieffekt.
  */
@@ -85,6 +88,8 @@ vi.mock("@/lib/tenant", () => ({
 }));
 
 import { POST } from "./route";
+import { COMPONENT_SEARCH_TURN_PREFIX } from "@/lib/openclaw/component-search";
+import { buildArmedHandshakePrompt } from "@/lib/openclaw/debug/armed-continuation";
 import { normalizeOpenClawClientMessages, OPENCLAW_CHAT_MAX_MESSAGES } from "@/lib/openclaw/message-validation";
 import { buildReadFilesTurn, compactOpenClawReadHistory, selectRequestedFiles } from "@/lib/openclaw/read-files";
 import { OPENCLAW_SMALL_SITE_FULL_CODE_MAX_CHARS } from "@/lib/openclaw/server-context";
@@ -117,8 +122,10 @@ async function send(messages: Message[]) {
   }));
   expect(response.status).toBe(200);
   await response.text();
+  const call = mocks.gateway.mock.calls.at(-1)![0] as { route: { lane: string; reason: string } };
   const body = mocks.gateway.mock.calls.at(-1)![0].body as { messages: Array<{ role: string; content: string }> };
   return {
+    route: call.route,
     sent: body.messages,
     chars: body.messages.reduce((sum, message) => sum + message.content.length, 0),
     conversation: body.messages.filter((message) => message.role !== "system"),
@@ -195,5 +202,33 @@ describe("H23: storleken på ett helt anrop till Alina", () => {
     for (const message of own) expect(conversation).toContainEqual(message);
     // Före H23 trängde läsrundorna ut de första frågorna.
     expect(before).not.toContainEqual(store[0]);
+  });
+});
+
+describe("H23: modellval och läsrundor genom den riktiga routen", () => {
+  it("ger mandatets väckning stark modell under armerad autonomi och en enkel fråga en lättare", async () => {
+    mocks.files = siteFiles(30, 120_000);
+    const wake = await send([{ role: "user", content: buildArmedHandshakePrompt({ remaining: 2 }) }]);
+    expect(wake.route).toMatchObject({ lane: "strong", reason: "change_request" });
+    const question = await send([{ role: "user", content: "Vad står det i sidfoten?" }]);
+    expect(question.route.lane).toBe("balanced");
+  });
+
+  it("låter filerna Alina läste följa med när en registersökning kommer efter i samma fråga", async () => {
+    mocks.files = siteFiles(30, 120_000);
+    const read = buildReadFilesTurn(selectRequestedFiles(
+      mocks.files.map((entry) => ({ name: entry.path, content: entry.content })),
+      ["app/page.tsx", "components/section-1.tsx"],
+    ));
+    expect(read.length).toBeGreaterThan(7_000);
+    const messages: Message[] = [
+      { role: "user", content: "Föreslå en bättre prissektion som passar min startsida" },
+      { role: "assistant", content: `Jag läser startsidan. <openclaw-action>{"type":"read_files","paths":["app/page.tsx"],"reason":"Se sidan"}</openclaw-action>` },
+      { role: "user", content: read },
+      { role: "assistant", content: `Jag söker i katalogen. <openclaw-action>{"type":"search_components","queries":["pricing"]}</openclaw-action>` },
+      { role: "user", content: `${COMPONENT_SEARCH_TURN_PREFIX} Här är registrens träffar för dina sökfraser. pricing: 3 träffar.` },
+    ];
+    const { conversation } = await send(messages);
+    expect(conversation).toEqual(messages);
   });
 });
