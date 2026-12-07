@@ -7,7 +7,7 @@
  * Sedan 2026-11-11 (C2) är Verktyg-raden hopfälld bakom knappen «Verktyg»;
  * testerna fäller ut den först. Ett påslaget läge fäller ut raden själv.
  * Sedan H29 ligger allt underlag (filer, mediebiblioteket, text eller PDF,
- * webbsida, Figma) bakom plusknappen «Lägg till underlag».
+ * webbsida, Figma) och «Skapa media» bakom plusknappen «Lägg till underlag».
  */
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useImperativeHandle } from "react";
@@ -46,6 +46,14 @@ vi.mock("@/components/media/file-upload-zone", () => ({
 
 vi.mock("@/components/media/media-drawer", () => ({
   MediaDrawer: ({ isOpen }: { isOpen: boolean }) => (isOpen ? <div role="dialog" aria-label="Mediebibliotek" /> : null),
+}));
+
+vi.mock("@/components/media/video-generation-panel", () => ({
+  VideoGenerationPanel: ({ intent, onClose }: { intent?: { prompt: string; insert: boolean }; onClose: () => void }) => (
+    <section aria-label="Skapa media" data-prompt={intent?.prompt} data-insert={String(intent?.insert)}>
+      <button type="button" onClick={onClose}>Stäng</button>
+    </section>
+  ),
 }));
 
 vi.mock("@/components/media/text-uploader", () => ({
@@ -250,9 +258,9 @@ describe("ChatInterface — lugnare inmatning", () => {
       />,
     );
 
-    // Underlag: fem vägar bakom ett plus.
+    // Underlag: fem vägar bakom ett plus, och Skapa media.
     const menu = openAttachMenu();
-    const titles = ["Ladda upp filer", "Från mediebiblioteket", "Text eller PDF till bygget", "Läs en webbsida", "Figma-länk"];
+    const titles = ["Ladda upp filer", "Från mediebiblioteket", "Text eller PDF till bygget", "Läs en webbsida", "Figma-länk", "Skapa media"];
     const items = within(menu).getAllByRole("menuitem");
     expect(items).toHaveLength(titles.length);
     items.forEach((item, index) => expect(item.textContent?.startsWith(titles[index])).toBe(true));
@@ -281,6 +289,23 @@ describe("ChatInterface — lugnare inmatning", () => {
     expect(screen.getByRole("button", { name: "Markera element" })).toBeTruthy();
     expect(screen.getByRole("radiogroup", { name: "Mottagare för nästa meddelande" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Skicka" })).toBeTruthy();
+  });
+
+  it("H29: Skapa media öppnar video och bild på ett ställe, en i taget", () => {
+    render(<ChatInterface chatId="chat_1" projectId="proj_1" mediaEnabled />);
+    fireEvent.click(within(openAttachMenu()).getByRole("menuitem", { name: /^Skapa media/ }));
+    const panel = screen.getByRole("region", { name: "Skapa media" });
+    // Ingen färdig beställning: kunden skriver och godkänner priset i panelen.
+    expect(panel.dataset.prompt).toBe("");
+    expect(panel.dataset.insert).toBe("false");
+
+    const again = within(openAttachMenu()).getByRole("menuitem", { name: /^Skapa media/ });
+    expect(again.getAttribute("aria-disabled")).toBe("true");
+    expect(again.textContent).toContain("redan öppen");
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+    fireEvent.click(within(screen.getByRole("region", { name: "Skapa media" })).getByRole("button", { name: "Stäng" }));
+    expect(screen.queryByRole("region", { name: "Skapa media" })).toBeNull();
   });
 
   it("H29: utan media finns webbsidan och Figma kvar i menyn", () => {

@@ -20,6 +20,7 @@ import {
 import { MediaDrawer } from "@/components/media/media-drawer";
 import { VideoGenerationPanel } from "@/components/media/video-generation-panel";
 import { resolveVideoGenerationIntent, type VideoGenerationIntent } from "@/lib/media/video-generation-intent";
+import { VIDEO_FROM_TEXT_ENABLED } from "@/lib/media/video-generation-contract";
 import { BUILDER_VIDEO_DRAFT_EVENT, resumeVideoInsertion, type BuilderVideoDraft } from "@/lib/media/video-builder-action";
 import { TextUploader } from "@/components/media/text-uploader";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -35,6 +37,7 @@ import {
   AlertCircle,
   ArrowUp,
   Bot,
+  Clapperboard,
   Figma,
   FileText,
   Globe,
@@ -1362,7 +1365,13 @@ export function ChatInterface({
 
   const currentDecision = resolveDecisionFor(input.trim());
   const routeDescription = resolveVideoGenerationIntent(input, files)
-    ? { tone: "agent" as const, label: "Skapa video", hint: "Välj startbild och godkänn priset för videon." }
+    ? {
+        tone: "agent" as const,
+        label: "Skapa video",
+        hint: VIDEO_FROM_TEXT_ENABLED
+          ? "Godkänn priset för videon. En startbild är valfri."
+          : "Välj startbild och godkänn priset för videon.",
+      }
     : unselectedSourcePageUrl(input, sourceSelection?.source)
     ? { tone: "agent" as const, label: "Läser en webbsida", hint: "Välj det textstycke eller den bild du vill använda." }
     : describeDecision(currentDecision, !input.trim() && !hasComposerAttachments, input.trim());
@@ -1776,7 +1785,7 @@ export function ChatInterface({
                     disabled={inputDisabled}
                     aria-label="Lägg till underlag"
                     title={mediaEnabled
-                      ? "Lägg till filer, något ur mediebiblioteket, text eller PDF, en webbsida eller en Figma-länk"
+                      ? "Lägg till filer, något ur mediebiblioteket, text eller PDF, en webbsida eller en Figma-länk, eller skapa media"
                       : "Lägg till en webbsida eller en Figma-länk"}
                     className={cn(COMPOSER_ICON_BUTTON, "data-[state=open]:border-primary/50 data-[state=open]:bg-primary/10 data-[state=open]:text-foreground")}
                   >
@@ -1868,6 +1877,28 @@ export function ChatInterface({
                       <span className="text-muted-foreground text-[11px]">En design att bygga efter</span>
                     </span>
                   </DropdownMenuItem>
+                  {/* H29 B: video och bild på ett ställe. Priset visas och
+                      godkänns i panelen före beställningen, som förut. */}
+                  {mediaEnabled && (projectId || chatId) ? (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className={ATTACH_MENU_ITEM}
+                        disabled={Boolean(activeVideoDraft)}
+                        onSelect={() =>
+                          setVideoDraft({ scope: videoScope, id: crypto.randomUUID(), intent: { prompt: "", insert: false } })
+                        }
+                      >
+                        <Clapperboard aria-hidden="true" />
+                        <span className="grid">
+                          Skapa media
+                          <span className="text-muted-foreground text-[11px]">
+                            {activeVideoDraft ? "Skapa media är redan öppen nedanför" : "Video eller bild till sajten, med pris före beställning"}
+                          </span>
+                        </span>
+                      </DropdownMenuItem>
+                    </>
+                  ) : null}
                 </DropdownMenuContent>
               </DropdownMenu>
               {previewModes?.inspectAvailable ? (

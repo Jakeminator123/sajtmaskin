@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BUILDER_VIDEO_DRAFT_EVENT, type BuilderVideoDraft } from "@/lib/media/video-builder-action";
 import { registerBuilderBridge, resetBuilderBridgeForTests } from "@/lib/openclaw/builder-bridge";
 import { VideoGenerationPanel } from "./video-generation-panel";
@@ -175,4 +175,49 @@ it("suppresses a late paid response after a chat switch", async () => {
   await act(async () => complete(Response.json({ job: ready })));
   expect(sendMessage).not.toHaveBeenCalled();
   expect(screen.queryByRole("link", { name: "Öppna film.mp4" })).toBeNull();
+});
+
+describe("H29: Skapa media", () => {
+  it("has Video and Bild in one place; Bild explains how the build gets images and orders nothing", async () => {
+    const fetchMock = quoteFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()} />);
+    expect(screen.getByRole("region", { name: "Skapa media" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Beställ video för 18 krediter" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Video" }).getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Bild" }));
+    expect(screen.getByRole("status").textContent).toContain("En egen bildgenerator finns inte än");
+    expect(screen.queryByRole("button", { name: /Beställ video/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Video" }));
+    expect(screen.getByRole("button", { name: "Beställ video för 18 krediter" })).toBeTruthy();
+    expect(fetchMock.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
+  });
+
+  it("still needs a start image while video from text is switched off", async () => {
+    vi.stubGlobal("fetch", quoteFetch());
+    render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()} />);
+    const order = await screen.findByRole<HTMLButtonElement>("button", { name: "Beställ video för 18 krediter" });
+    fireEvent.change(screen.getByLabelText("Beskriv hur videon ska röra sig"), { target: { value: "En solnedgång över havet" } });
+    expect(order.disabled).toBe(true);
+    expect(screen.getByLabelText("Startbild från mediebanken")).toBeTruthy();
+  });
+
+  it("orders from only the description, at the shown price, when video from text is switched on", async () => {
+    const fetchMock = quoteFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()} allowTextOnly />);
+    const order = await screen.findByRole<HTMLButtonElement>("button", { name: "Beställ video för 18 krediter" });
+    expect(screen.getByRole("option", { name: "Ingen startbild, bara beskrivningen" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Beskriv hur videon ska röra sig"), { target: { value: "En solnedgång över havet" } });
+    expect(order.disabled).toBe(false);
+    fireEvent.click(order);
+    await screen.findByRole("link", { name: "Öppna film.mp4" });
+    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(posts).toHaveLength(1);
+    const body = JSON.parse(String(posts[0]?.[1]?.body));
+    expect(body).toMatchObject({ projectId: "site-a", prompt: "En solnedgång över havet", maxCredits: 18 });
+    expect(body).not.toHaveProperty("sourceMediaId");
+  });
 });

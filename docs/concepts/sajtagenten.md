@@ -39,7 +39,7 @@ Verktyg, så raden får plats på 390 px. På mobil är knapparna 44 px.
 
 | Knapp | Innehåll |
 |---|---|
-| Lägg till underlag | **Ladda upp filer**, **Från mediebiblioteket**, **Text eller PDF till bygget**, **Läs en webbsida** och **Figma-länk**. Webbsidan och Figma-fältet öppnas ovanför raden. Text eller PDF är avstängd i Fråga och medan ett bygge pågår, och menyn säger varför. Utan media finns bara webbsidan och Figma. |
+| Lägg till underlag | **Ladda upp filer**, **Från mediebiblioteket**, **Text eller PDF till bygget**, **Läs en webbsida** och **Figma-länk**. Webbsidan och Figma-fältet öppnas ovanför raden. Text eller PDF är avstängd i Fråga och medan ett bygge pågår, och menyn säger varför. Under ett streck: **Skapa media**, som öppnar video och bild på ett ställe under raden (samma panel som mediebibliotekets **Skapa media**, [`video-generation-panel.tsx`](../../src/components/media/video-generation-panel.tsx)). Video beställs där med priset visat och godkänt före beställningen, som förut, och kräver en startbild så länge `VIDEO_FROM_TEXT_ENABLED` är av. Bild säger att en egen bildgenerator inte finns än och hur bygget skaffar bilder. Utan media finns bara webbsidan och Figma. |
 | Verktyg | **Plan**, **Förbättra texten**, **Block**, röst och modellnivå. I byggkuben har Verktyg-sidan modellnivån, så komposern visar den inte där. |
 
 ## Alinas bild och röst i samma samtal
