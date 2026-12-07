@@ -96,6 +96,10 @@ const supplierRole = /\b(?:grossist\w*|partihandel\w*|aterforsalj\w*|leverantor\
 function descriptionSupports(template: SiteTemplate, description: string): boolean {
   if (/\b(?:inte|ej|utan|ingen|inga|inget)\b/.test(description)) return false;
   if (/\b(?:till|for)\s+(?:[ck]afeer|konditorier|barberare|frisorer|salonger|hotell|vildmarkshotell|skogshotell|naturhotell)\b/.test(description)) return false;
+  // En krog, pub eller bar som också har café är en restaurang: branschtemat mat
+  // visar hela verksamheten, fotomallen bara kaffe och bakverk.
+  // «pub- och barverksamhet» räknas, men inte «kaffebar-» eller «mjölkbar-».
+  if (template === "cafe" && /\b(?:bar|baren|pub|puben|vinbar|cocktailbar|krog|krogen)\b|restaurang|(?<![a-z])(?:pub|bar)(?:-|verksamhet|rorelse)/.test(description)) return false;
   if (chooseTemplate(description) === template) return true;
   if (template === "cafe") {
     return !/\b(?:bar|pub|vinbar|cocktailbar|restaurang)\b/.test(description) && /\b(?:kaffe|bakverk|bakelser)\b/.test(description);
@@ -132,13 +136,22 @@ function confirmedOfferings(template: SiteTemplate, signals: string, isDemo: boo
 
 /**
  * Ett nytt förslag för mejlet och för koden: fotomallen när undertypen är
- * styrkt, annars branschtemat. `null` när branschen inte känns igen, eftersom
- * ägarens ja (PR #1946, 2026-12-06) gäller inbjudningar med igenkänd bransch.
- * Det neutrala temat «original» skapas därför aldrig här; ett redan sparat
- * förslag med det temat läses och visas som förut.
+ * styrkt, annars branschtemat. Utan igenkänd bransch («Övrigt», saknad eller
+ * okänd etikett) blir det det neutrala temat «original», så varje företag får
+ * en grundsida (ägarbeslut D7, 2026-12-07). `null` bara för lagerbolag och
+ * namn som inte går att visa.
  */
 export function prepareQuickSite(profile: Profile): QuickSite | null {
-  const site = preparePhotoQuickSite(profile) ?? prepareThemedQuickSite(profile);
+  return preparePhotoQuickSite(profile) ?? prepareThemedQuickSite(profile);
+}
+
+/**
+ * Förslaget efter koden i den klassiska inbjudan (länk och kod). Den vägen är
+ * kampanjens mätbas och ändras inte av D7: utan igenkänd bransch eller styrkt
+ * fotomall får företaget guiden, som före 2026-12-07.
+ */
+export function prepareRecognizedQuickSite(profile: Profile): QuickSite | null {
+  const site = prepareQuickSite(profile);
   return site?.template === "original" ? null : site;
 }
 
@@ -152,6 +165,10 @@ export function preparePhotoQuickSite(profile: Profile): PhotoQuickSite | null {
   const narrowIndustry = preciseIndustry.test(industry) ? industry : "";
   const template = chooseTemplate([companyKey, description, narrowIndustry].join(" "));
   if (!template) return null;
+  // Pub, krog och restaurang i namnet är aldrig bara ett kafé. «Bar» i namnet
+  // («Espresso Bar») avgörs av verksamhetstexten när den finns.
+  if (template === "cafe" && /\b(?:pub|puben|krog|krogen)\b|restaurang/.test(companyKey)) return null;
+  if (template === "cafe" && !description && /\b(?:bar|baren)\b/.test(companyKey)) return null;
   if (industry && industry !== "ovrigt" && !compatibleIndustry[template].test(industry)) return null;
   if (description && !descriptionSupports(template, description)) return null;
 
