@@ -155,6 +155,40 @@ describe("a follow-up whose stream falls silent", () => {
     expect(isBuildRequestPending("project_1:chat_1", orderIdOf(posts()[0]))).toBe(false);
   });
 
+  it("says the build runs on while the receipt is pending, then shows the finished version", async () => {
+    snapshot = [{ id: "u", role: "user", content: "Byt färg på knappen" }, { id: "a", role: "assistant", content: "Klart" }];
+    const { result, box, params, assistant } = harness();
+    let sent!: Promise<SendMessageOutcome>;
+    await act(async () => { sent = result.current.sendMessage("Byt färg på knappen"); });
+    await advance(STREAM_SILENCE_TIMEOUT_MS);
+    expect(receiptReads()).toHaveLength(1);
+    expect(assistant()?.isStreaming).toBe(false);
+    expect(assistant()?.content).toContain(STALLED_BUILD_MESSAGES.running);
+    expect(assistant()?.content).not.toContain(STALLED_BUILD_MESSAGES.checking);
+    expect(toast.message).not.toHaveBeenCalled();
+
+    buildState = { state: "completed", versionId: "v2" };
+    await advance(20_000);
+    expect(await sent).toEqual({ status: "started", via: "stream", versionId: "v2" });
+    expect(box.messages).toEqual(snapshot);
+    expect(params.onGenerationComplete).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "v2" });
+  });
+
+  it("replaces the running line with the failure when the pending build then fails", async () => {
+    const { result, assistant } = harness();
+    let sent!: Promise<SendMessageOutcome>;
+    await act(async () => { sent = result.current.sendMessage("Byt färg på knappen"); });
+    await advance(STREAM_SILENCE_TIMEOUT_MS);
+    expect(assistant()?.content).toContain(STALLED_BUILD_MESSAGES.running);
+
+    buildState = { state: "failed" };
+    await advance(20_000);
+    expect(await sent).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.failed, stalledBuild: "failed" });
+    expect(assistant()?.content).toContain(STALLED_BUILD_MESSAGES.failed);
+    expect(assistant()?.content).not.toContain(STALLED_BUILD_MESSAGES.running);
+    expect(retryAction().label).toBe("Försök igen");
+  });
+
   it("keeps the order of a build with an unknown outcome and offers no rebuild", async () => {
     buildState = { state: "unknown" };
     const { result, assistant } = harness();
@@ -222,6 +256,24 @@ describe("a new site whose stream falls silent", () => {
     expect(await created).toBe(true);
     expect(result.current.isCreatingChat).toBe(false);
     expect(String(receiptReads()[0][0])).toBe(`${engineChatBaseUrl("chat_new")}/build-request`);
+    expect(box.messages).toEqual(snapshot);
+    expect(params.onGenerationComplete).toHaveBeenCalledWith({ chatId: "chat_new", versionId: "v1" });
+  });
+
+  it("says the build runs on while its receipt is pending, then shows the version", async () => {
+    snapshot = [{ id: "u", role: "user", content: "Bygg en kaffesajt" }, { id: "a", role: "assistant", content: "Sidan är klar" }];
+    const { result, box, params, assistant } = harness({ chatId: null });
+    let created!: Promise<boolean>;
+    await act(async () => { created = result.current.createNewChat("Bygg en kaffesajt"); });
+    await advance(STREAM_SILENCE_TIMEOUT_MS);
+    expect(await created).toBe(true);
+    expect(receiptReads()).toHaveLength(1);
+    expect(assistant()?.isStreaming).toBe(false);
+    expect(assistant()?.content).toContain(STALLED_BUILD_MESSAGES.running);
+    expect(assistant()?.content).not.toContain(STALLED_BUILD_MESSAGES.checking);
+
+    buildState = { state: "completed", versionId: "v1" };
+    await advance(20_000);
     expect(box.messages).toEqual(snapshot);
     expect(params.onGenerationComplete).toHaveBeenCalledWith({ chatId: "chat_new", versionId: "v1" });
   });

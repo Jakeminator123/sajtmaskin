@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
-import { acceptsQuickKey, isQuickMailViewToken, newQuickDemo, quickEditingPaused, quickInviteUrl, quickSessionKey, readQuickDemo, sameQuickCompany } from "./quick-access";
+import { acceptsQuickKey, isQuickMailViewToken, newQuickDemo, quickEditingPaused, quickInviteUrl, quickSessionKey, readQuickDemo, readQuickDemoForReentry, sameQuickCompany } from "./quick-access";
 import { reserveQuickEdit, settleQuickEdit } from "./quick-edit";
 import { prepareQuickMailTokens } from "./quick-mail-link";
 import { prepareQuickSite } from "./quick-site";
@@ -58,6 +58,29 @@ describe("personal quick invite", () => {
     expect(sameQuickCompany(page, profile.companyName, "5569999999")).toBe(false);
     vi.stubEnv("QUICK_KOSTNADSFRI", "0");
     expect(readQuickDemo(page)).toBeNull();
+  });
+  // Återinträde (ägarbeslut 2026-12-07): a proposal that opened the builder keeps its keys.
+  it("keeps the keys of a proposal that opened the builder after its time limit and the end date", () => {
+    const { page, draft } = fixture();
+    const marker = { version: 1, projectId: "project", chatId: "chat", initialVersionId: "seed",
+      priorTextEdits: 0, expiresAt: draft.expiresAt };
+    const opened = { ...page, extra_data: { ...(page.extra_data as object), quickBuilder: marker } } as KostnadsfriPage;
+    const later = draft.expiresAt + 1;
+    const view = new URL(quickInviteUrl(page, draft)).searchParams.get("visa");
+    // The proposal itself has ended either way.
+    expect(readQuickDemo(opened, later)).toBeNull();
+    expect(readQuickDemo({ ...opened, status: "expired" })).toBeNull();
+    // Its keys still lead back to the builder it opened.
+    const kept = readQuickDemoForReentry(opened, later)!;
+    expect(kept).toEqual(draft);
+    expect(acceptsQuickKey(opened, kept, view, "view")).toBe(true);
+    expect(readQuickDemoForReentry({ ...opened, status: "expired" } as KostnadsfriPage, later)).toEqual(draft);
+    // Never a proposal that was not opened, an opted-out company or with the flag off.
+    expect(readQuickDemoForReentry(page, later)).toBeNull();
+    expect(readQuickDemoForReentry({ ...opened, extra_data: { ...(opened.extra_data as object),
+      unsubscribedAt: new Date().toISOString() } } as KostnadsfriPage, later)).toBeNull();
+    vi.stubEnv("QUICK_KOSTNADSFRI", "0");
+    expect(readQuickDemoForReentry(opened, later)).toBeNull();
   });
   it("charges successful changes once, releases failures and fences stale workers", () => {
     const { draft } = fixture();

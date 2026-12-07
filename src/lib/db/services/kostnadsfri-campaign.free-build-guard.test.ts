@@ -217,12 +217,24 @@ describe("quick campaign policy with cost guards", () => {
 describe("quick builder reached through the classic password", () => {
   beforeEach(() => useFixture(verifiedQuickPage, quickEntitlement));
 
-  it("is never blocked by the cap, the failures or the tier", async () => {
+  it("is never blocked by the cap or the failures", async () => {
     vi.stubEnv("KOSTNADSFRI_DAILY_FREE_BUILDS", "0");
     for (let i = 0; i < 5; i += 1) turn(`2026-12-07T0${i}:00:00.000Z`);
-    await expect(quickPolicy("ultra")).resolves.toEqual({
+    await expect(quickPolicy("premium")).resolves.toEqual({
       entitlementId: "ent", quickRemaining: 3, quickVerifying: 0,
       benefit: { entitlementId: "ent", phase: "quick_followup_1" },
+    });
+  });
+
+  // Ägarbeslut 2026-12-07: the tier rule holds on every path, not only D5's mail link.
+  it("gives a free change only at Låg, Mellan or Hög, never at Extra hög", async () => {
+    vi.stubEnv("KOSTNADSFRI_DAILY_FREE_BUILDS", "0");
+    for (let i = 0; i < 5; i += 1) turn(`2026-12-07T0${i}:00:00.000Z`);
+    for (const tier of ["pro", "max", "premium"]) {
+      expect((await quickPolicy(tier))?.benefit?.phase).toBe("quick_followup_1");
+    }
+    await expect(quickPolicy("ultra")).resolves.toEqual({
+      entitlementId: "ent", quickRemaining: 3, quickVerifying: 0, benefit: null, quickBlocked: "tier",
     });
   });
 });
@@ -247,6 +259,44 @@ describe("classic campaign policy under the cap", () => {
     await expect(classicPolicy()).resolves.toEqual({
       entitlementId: "classic-ent", benefit: { entitlementId: "classic-ent", phase: "initial" },
     });
+  });
+
+  it("gives the guide's first build and its follow-up free only up to Hög", async () => {
+    const guidePolicy = (phase: "initial" | "continuation", modelTier: string, chatId: string | null) =>
+      getKostnadsfriCampaignPolicy({ projectId: "project", userId: "user", phase, chatId, modelTier });
+    await expect(guidePolicy("initial", "ultra", null)).resolves.toEqual({ entitlementId: "classic-ent", benefit: null });
+    for (const tier of ["pro", "max", "premium"]) {
+      expect((await guidePolicy("initial", tier, null))?.benefit?.phase).toBe("initial");
+    }
+
+    useFixture(classicPage, { ...classicEntitlement, initial_chat_id: "guide-chat", initial_version_id: "v1" });
+    expect((await guidePolicy("continuation", "premium", "guide-chat"))?.benefit?.phase).toBe("followup");
+    await expect(guidePolicy("continuation", "ultra", "guide-chat")).resolves.toEqual({
+      entitlementId: "classic-ent", benefit: null,
+    });
+  });
+
+  // Återinträde (ägarbeslut 2026-12-07) leads back after the end date, but the
+  // guide's unused free change ends with it, like the quick builder's changes.
+  const guideAfter = (phase: "initial" | "continuation", chatId: string | null) =>
+    getKostnadsfriCampaignPolicy({ projectId: "project", userId: "user", phase, chatId, modelTier: "premium" });
+  const builtGuide = { ...classicEntitlement, initial_chat_id: "guide-chat", initial_version_id: "v1" };
+
+  it.each([
+    ["status expired", { status: "expired" }],
+    ["expires_at passed", { expires_at: new Date("2026-12-07T09:59:59.000Z") }],
+  ])("gives no free build or change of the guide after the invitation's end date (%s)", async (_label, ended) => {
+    useFixture({ ...classicPage, ...ended }, builtGuide);
+    await expect(guideAfter("continuation", "guide-chat")).resolves.toEqual({
+      entitlementId: "classic-ent", benefit: null,
+    });
+    useFixture({ ...classicPage, ...ended }, classicEntitlement);
+    await expect(guideAfter("initial", null)).resolves.toEqual({ entitlementId: "classic-ent", benefit: null });
+  });
+
+  it("still gives the guide's unused change just before the end date", async () => {
+    useFixture({ ...classicPage, expires_at: new Date("2026-12-07T10:00:01.000Z") }, builtGuide);
+    expect((await guideAfter("continuation", "guide-chat"))?.benefit?.phase).toBe("followup");
   });
 });
 

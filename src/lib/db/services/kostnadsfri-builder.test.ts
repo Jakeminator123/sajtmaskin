@@ -218,13 +218,45 @@ describe("openQuickBuilder transaction", () => {
   it.each([
     ["transfer", "UPDATE users SET provider = ?", KOSTNADSFRI_CAMPAIGN_CLAIMED_PROVIDER],
     ["unsubscribe", "UPDATE kostnadsfri_pages SET extra_data = json_set(extra_data, '$.unsubscribedAt', ?)", new Date().toISOString()],
-    ["expiry", "UPDATE kostnadsfri_pages SET expires_at = ?", new Date(0).toISOString()],
   ])("denies a replay after %s without allocating another project", async (_type, statement, value) => {
     await openQuickBuilder(input);
     fixture.db.prepare(statement).run(value);
     await expect(openQuickBuilder(input)).rejects.toMatchObject({ status: 403 });
     expect(persistedRows().projects).toHaveLength(1);
     expect(persistedRows().versions).toHaveLength(1);
+  });
+
+  // Återinträde (ägarbeslut 2026-12-07): the same keys lead back to the same project.
+  it("hands back the opened project after the invitation's end date and the proposal's time limit, never a new one", async () => {
+    const first = await openQuickBuilder(input);
+    fixture.db.prepare("UPDATE kostnadsfri_pages SET expires_at = ?").run(new Date(0).toISOString());
+    const ended = await openQuickBuilder(input);
+    expect(ended.marker).toEqual(first.marker);
+    expect(ended.quickStartId).toBeNull();
+
+    fixture.db.prepare("UPDATE kostnadsfri_pages SET expires_at = NULL").run();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(draft.expiresAt + 1);
+      const late = await openQuickBuilder(input);
+      expect(late.marker).toEqual(first.marker);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(persistedRows().projects).toHaveLength(1);
+    expect(persistedRows().versions).toHaveLength(1);
+    expect(persistedRows().entitlements).toHaveLength(1);
+  });
+
+  it("opens nothing for a proposal past its time limit that never opened the builder", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(draft.expiresAt + 1);
+      await expect(openQuickBuilder(input)).rejects.toMatchObject({ status: 403 });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(persistedRows().projects).toHaveLength(0);
   });
 
   describe("mail token start right and the pending Alina start", () => {

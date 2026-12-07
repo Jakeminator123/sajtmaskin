@@ -110,17 +110,36 @@ gratisplats: avbrutna och misslyckade byggen, en version som lämnade tillbaka
 platsen, men också svar på en integrationsfråga och betalda turer. Skyddet kan
 alltså ta slut på gratisändringarna tidigare, men det stoppar aldrig ett betalt
 bygge. En version som väntar på verifiering håller sin plats och räknas inte.
-Gratis gäller bara Låg, Mellan och Hög: väljer kunden Extra hög i en sådan
-byggare lämnar uppföljningsströmmen kampanjen utanför kreditgrinden
-(`kostnadsfriQuickTierLocked` i `chat-message-stream/handler.ts`), så bygget blir
-ett vanligt betalt bygge och tar ingen gratisplats. När taket nås kommer
+Gratis gäller bara Låg, Mellan och Hög, och sedan 2026-12-07 på alla vägar:
+kreditgrinden skickar körningens nivå till kampanjpolicyn, och i en byggare från
+mejlets direktlänk lämnar uppföljningsströmmen dessutom kampanjen utanför
+grinden (`kostnadsfriQuickTierLocked` i `chat-message-stream/handler.ts`). Extra
+hög blir ett vanligt betalt bygge och tar ingen gratisplats; ett osparat
+kampanjkonto får kreditavslaget. När taket nås kommer
 mottagaren ändå in i byggaren med sitt utkast, och starten väntar kvar: öppnar
-mottagaren mejlets länk igen senare leder «Fortsätt där ni slutade» till byggaren
-med samma oförbrukade start, som då körs. Om byggarens första
+mottagaren mejlets länk igen senare, medan förslaget gäller, leder «Fortsätt där
+ni slutade» till byggaren med samma oförbrukade start, som då körs. Om byggarens första
 sändning inte kommer i gång lämnas starten tillbaka och kan köras igen; `byggstart`
 skrivs ändå bara en gång per start. Den klassiska vägen, även snabbförslaget
 efter lösenordet och mejlets längre reservadress `quickPreviewUrl`, räknas inte
-och stoppas inte.
+och stoppas inte av taket eller försöksspärren; bara nivåregeln gäller där.
+
+Återinträde (ägarbeslut 2026-12-07): när byggaren har öppnats från förslaget
+leder mejlets korta länk, den långa reservadressen och länk med kod tillbaka
+till samma projekt i byggaren, även efter förslagets tidsgräns och efter
+inbjudans slutdatum (`readQuickDemoForReentry`, `getKostnadsfriReentryProject`).
+Då visar förslagssidan bara läget och «Fortsätt i byggaren»; textändringar,
+nedladdning (tillståndet svarar `live: false`, så knappen visas inte), en
+väntande start och nya gratisändringar ges inte. Bildlänken i
+mejlet slutar gälla som förut. Ett förslag som aldrig öppnade byggaren ger
+samma svar som förut. Har kontot sparats öppnar länken ingen byggare; förslagssidan
+visar då samma besked som före tidsgränsen (sajten finns under Projekt efter
+inloggning), och koden ger `claimed` före slutdatum. Guidens gratisbygge och
+ändring slutar med inbjudans slutdatum; koden leder efter det tillbaka till
+projektet men ger inget gratisbygge. Godtagen följd: den som bara har sluggen kan
+se om en utgången inbjudan har ett byggt osparat projekt, eftersom sidan då visar
+kodrutan i stället för «Länken har gått ut» och verify svarar 401 på fel kod i
+stället för 403.
 
 ### Stegen i registret (sedan 2026-12-07)
 

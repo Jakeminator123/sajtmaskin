@@ -7,7 +7,8 @@ import {
 } from "@/lib/kostnadsfri/openclaw-config";
 import { KostnadsfriPage } from "@/components/kostnadsfri/kostnadsfri-page";
 import { QuickDemoPage } from "@/components/kostnadsfri/quick-demo-page";
-import { acceptsQuickKey, QUICK_EDIT_LIMIT, readQuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { getKostnadsfriReentryProject } from "@/lib/db/services/kostnadsfri-campaign";
+import { acceptsQuickKey, QUICK_EDIT_LIMIT, readQuickDemoForReentry } from "@/lib/kostnadsfri/quick-access";
 import { renderQuickSiteHtml } from "@/lib/kostnadsfri/quick-site";
 import { buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 
@@ -66,7 +67,8 @@ export default async function KostnadsfriSlugPage({ params, searchParams }: Page
     const page = await getKostnadsfriPageBySlug(slug);
     if (page) {
       if (typeof query?.visa === "string") {
-        const quick = readQuickDemo(page);
+        // Återinträde (2026-12-07): a proposal that opened the builder keeps its keys.
+        const quick = readQuickDemoForReentry(page);
         if (quick && acceptsQuickKey(page, quick, query.visa, "view")) {
           const mailId = typeof query.mail_id === "string" && /^[a-f0-9]{32}$/.test(query.mail_id) ? query.mail_id : undefined;
           // Bara mejlets korta länk (27 tecken) får Alinas frågor. Den långa
@@ -80,8 +82,10 @@ export default async function KostnadsfriSlugPage({ params, searchParams }: Page
         }
       }
       // Check if DB page is still accessible (expiry etc.)
+      // Past the end date the code still leads back to a site built on the
+      // invitation's unsaved campaign account (återinträde 2026-12-07).
       const access = isPageAccessible(page);
-      if (!access.accessible) {
+      if (!access.accessible && !(await getKostnadsfriReentryProject(slug).catch(() => null))) {
         expiredReason = access.reason ?? "Länken är inte längre giltig.";
       } else {
         companyName = page.company_name;

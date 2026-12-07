@@ -42,6 +42,8 @@ interface PasswordGateProps {
     boundProjectId: string | null,
     /** Adressen till det färdiga snabbförslaget, när inbjudan har ett. */
     quickPath: string | null,
+    /** Byggaren med sajten som redan byggts på inbjudans osparade kampanjkonto. */
+    reentryPath: string | null,
   ) => void | Promise<void>;
 }
 
@@ -101,6 +103,7 @@ export function PasswordGate({ slug, companyName, onSuccess }: PasswordGateProps
           readAccountStatus(data.account),
           typeof data.boundProjectId === "string" && data.boundProjectId ? data.boundProjectId : null,
           typeof data.quickPath === "string" && data.quickPath ? data.quickPath : null,
+          typeof data.reentryPath === "string" && data.reentryPath ? data.reentryPath : null,
         );
       } catch {
         setError("Kunde inte ansluta. Kontrollera din internetanslutning.");

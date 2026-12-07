@@ -255,12 +255,16 @@ export async function readReplayedBuildChat(chatId: string, signal: AbortSignal)
 }
 
 /**
- * Lines the customer sees after the connection to a build was lost. `failed`
- * is said only when the server knows nothing was saved; when it cannot know,
- * the line is `unknown`, which offers no new build.
+ * Lines the customer sees after the connection to a build was lost. `running`
+ * replaces `checking` once the receipt says the build is still going: it
+ * finishes on the server without the customer (H24). `failed` is said only
+ * when the server knows nothing was saved; when it cannot know, the line is
+ * `unknown`, which offers no new build. Every line is shown after «Varning: »
+ * (`appendStreamWarning`), so it has to read as a warning.
  */
 export const STALLED_BUILD_MESSAGES = {
   checking: "Vi tappade kontakten med bygget. Vi kollar om det hann bli klart …",
+  running: "Kontakten bröts, men bygget fortsätter på servern. Den nya versionen visas här när den är klar.",
   failed: "Bygget avbröts innan något sparades. Tryck på Försök igen för att bygga på nytt.",
   unknown: "Bygget stannade och vi kan inte se om något hann sparas. Titta i versionslistan, eller ladda om sidan, innan du bygger igen.",
   unresolved: "Vi kunde inte nå bygget just nu. Tryck på Försök igen för att kolla igen.",
@@ -388,6 +392,7 @@ export async function readChatBuild(chatId: string, signal: AbortSignal): Promis
  * order is finished here so that a new attempt gets a new order id. An
  * unknown outcome may have saved a paid version, so its order is kept and no
  * retry is offered; an unresolved read is kept so a retry reconnects to it.
+ * `onRunning` runs once, at the first read that finds the build still going.
  * Never resubmits.
  */
 export async function resolveStalledBuildRequest(
@@ -395,9 +400,16 @@ export async function resolveStalledBuildRequest(
   order: { scope: string; id: string },
   signal: AbortSignal,
   onSnapshot: (messages: ChatMessage[]) => void,
+  onRunning?: () => void,
 ): Promise<StalledBuildOutcome> {
+  let running = false;
+  const pending = () => {
+    if (running) return;
+    running = true;
+    onRunning?.();
+  };
   try {
-    const replayed = await followReplayedBuildRequest(chatId, order.id, signal, onSnapshot, () => {});
+    const replayed = await followReplayedBuildRequest(chatId, order.id, signal, onSnapshot, pending);
     finishBuildRequest(order.scope, order.id);
     return { state: "completed", ...replayed };
   } catch (error) {

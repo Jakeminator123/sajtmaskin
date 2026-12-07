@@ -342,7 +342,8 @@ export function useSendMessage(
           : m));
         showLine(STALLED_BUILD_MESSAGES.checking);
         try {
-          const outcome = await resolveStalledBuildRequest(chatId, order, recovery.signal, setMessages);
+          const outcome = await resolveStalledBuildRequest(chatId, order, recovery.signal, setMessages,
+            () => showLine(STALLED_BUILD_MESSAGES.running));
           if (outcome.state === "completed") {
             return completeFollowedOrder(order, outcome.versionId ? { versionId: outcome.versionId } : {});
           }
