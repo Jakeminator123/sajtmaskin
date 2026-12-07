@@ -11,6 +11,7 @@ hälsa kunder som kommer via kampanjmejlets länk.
 | Våg | 4 |
 | Insats | M |
 | Påverkan (1-5) | 4 |
+| PR | A mergad till `preview` (#2001), inte i produktion. B inte påbörjad. |
 | Gäller | `/api/alina/*`, scenens filer under `/video/alina/presenter-v2/`, Alinas röstsammanfattning i `/api/openclaw/chat`, byggaren och chattpanelen, `/admin/alina` |
 | Ägarbeslut | 2026-12-07, se nedan och [registret](../../../../decisions/README.md). Ingen migration och ingen CI-ändring. Tre nya miljövariabler med ofarliga standardvärden. |
 
