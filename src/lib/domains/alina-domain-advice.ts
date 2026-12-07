@@ -26,16 +26,35 @@ export async function domainAdvice(
       .then(({ getDomainOrderSummary }) => getDomainOrderSummary(userId, chatId, normalized.domain))
       .catch(() => null),
   ]);
+  let available = offer?.available ?? null;
+  let purchasable = offer?.purchasable ?? false;
+  /**
+   * DNS-beskedet är bara en ledtråd: ett registrerat namn utan DNS svarar
+   * NXDOMAIN och ser ledigt ut. Samma kontroll som domänsökningen
+   * (`api/domains/check`): registret får sista ordet, och utan registrets
+   * besked är ledigt ingen bekräftad uppgift. En registrars eget besked rörs inte.
+   */
+  if (offer?.availabilitySource === "dns" && available === true) {
+    const registered = await import("./rdap-client")
+      .then(({ lookupWhois, summarizeWhois }) =>
+        lookupWhois(normalized.domain).then((whois) => summarizeWhois(whois)?.registered ?? null),
+      )
+      .catch(() => null);
+    if (registered !== false) {
+      available = registered === true ? false : null;
+      purchasable = false;
+    }
+  }
   return (
     instruction +
     "\nBekräftade uppgifter för detta namn och denna kunds chatt:\n" +
     JSON.stringify({
       domain: normalized.domain,
-      available: offer?.available ?? null,
+      available,
       priceSek: offer?.quote.customerSek ?? null,
       estimated: !offer?.quote.binding,
       renewalSek: offer?.quote.renewalSek ?? null,
-      purchasable: offer?.purchasable ?? false,
+      purchasable,
       orderStatus: order?.status ?? null,
       linked: order?.linked ?? null,
     })
