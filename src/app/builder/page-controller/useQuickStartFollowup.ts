@@ -23,6 +23,8 @@ const QUICK_START_URL = "/api/kostnadsfri/quick-start";
 export const QUICK_START_RETRY_MESSAGE =
   "Det första bygget kom inte i gång. Utkastet finns kvar.";
 export const QUICK_START_RETRY_LABEL = "Försök igen";
+/** One retry on screen at a time; leaving the chat or the builder removes it. */
+export const QUICK_START_RETRY_TOAST_ID = "sajtmaskin-quick-start-retry";
 
 type Params = {
   isAuthenticated: boolean;
@@ -40,7 +42,8 @@ type Params = {
 };
 
 type StartRequest = Omit<QuickStartConsumeRequest, "action">;
-type PendingSend = { prompt: string; request: StartRequest };
+/** `baseVersionId`: the seeded version the server's `started` answer builds on. */
+type PendingSend = { prompt: string; request: StartRequest; baseVersionId: string };
 
 function stripQuickStartParam() {
   if (typeof window === "undefined") return;
@@ -96,12 +99,19 @@ function isFinalRefusal(httpStatus: number): boolean {
  * the existing generation overlay shows the base page with the shimmer while the
  * first real version is built.
  *
- * When the send does not get going (refused, failed, aborted, the tier keeps
- * changing back, or the client sees another version), the hook hands the start
- * back to the server (`action: "release"`) and shows «Försök igen», which trades
- * the id again. A consume that fails on the network, 429 or 503 keeps the id
- * and offers the same retry; only 400/401/403 drop it. The composer is not used: in an open chat it ignores prefilled
- * text, so a prompt put there would be lost.
+ * When the send does not get going (refused, failed, stopped with Avbryt, the
+ * tier keeps changing back, or the client stands on another base), the hook
+ * hands the start back to the server (`action: "release"`) and shows «Försök
+ * igen» in that chat, which trades the id again. The start stays used when the
+ * build may still run on the server: another build already runs in the chat,
+ * the stream was let go without Avbryt (leaving the builder or the chat, Hem, a
+ * template switch; H24 lets that build finish), or a lost stream left the build
+ * unresolved. A lost stream whose build failed is handed back quietly, since
+ * the chat already offers its own «Försök igen». A newer version that comes
+ * while the send waits counts as the server's `moved_on`: nothing is sent and
+ * nothing is said. A consume that fails on the network, 429 or 503 keeps the id
+ * and offers the same retry; only 400/401/403 drop it. The composer is not used:
+ * in an open chat it ignores prefilled text, so a prompt put there would be lost.
  *
  * The id and chat come from the first render only, never the live URL; see
  * `canAutoStartQuickFollowup` for why nothing in the URL may be the prompt.
@@ -131,10 +141,12 @@ export function useQuickStartFollowup({
   const tierRequestsRef = useRef(0);
   const mountedRef = useRef(true);
   const latestVersionIdRef = useRef(latestVersionId);
+  const chatIdRef = useRef(chatId);
   const [pendingSend, setPendingSend] = useState<PendingSend | null>(null);
 
   useEffect(() => {
     latestVersionIdRef.current = latestVersionId;
+    chatIdRef.current = chatId;
   });
 
   useEffect(() => {
@@ -143,6 +155,15 @@ export function useQuickStartFollowup({
       mountedRef.current = false;
     };
   }, []);
+
+  // The retry belongs to the chat its start was made for: leaving that chat or
+  // the builder removes it, so a late click never trades the start elsewhere.
+  useEffect(
+    () => () => {
+      toast.dismiss(QUICK_START_RETRY_TOAST_ID);
+    },
+    [chatId],
+  );
 
   // Both live in refs so the retry toast, created in an earlier render, calls the current versions.
   const consumeRef = useRef<(request: StartRequest) => Promise<void>>(async () => {});
@@ -155,8 +176,10 @@ export function useQuickStartFollowup({
     // The only way back to the first build in this page load, so it stays until
     // the visitor acts or closes it. Nothing retries by itself.
     const offerRetry = (request: StartRequest) => {
-      if (!mountedRef.current) return;
+      // Only where it can run: in the builder, in the chat the start belongs to.
+      if (!mountedRef.current || chatIdRef.current !== request.chatId) return;
       toast(QUICK_START_RETRY_MESSAGE, {
+        id: QUICK_START_RETRY_TOAST_ID,
         duration: Infinity,
         closeButton: true,
         action: {
@@ -225,7 +248,7 @@ export function useQuickStartFollowup({
       // The only place a send is unlocked: a fresh `started` for the client's own base.
       sentRef.current = false;
       tierRequestsRef.current = 0;
-      setPendingSend({ prompt: payload.prompt, request });
+      setPendingSend({ prompt: payload.prompt, request, baseVersionId: payload.baseVersionId });
     };
   });
 
@@ -270,7 +293,7 @@ export function useQuickStartFollowup({
   // `sentRef`, and it sets a new `pendingSend` in the same synchronous step.
   useEffect(() => {
     if (!pendingSend || sentRef.current) return;
-    const { prompt, request } = pendingSend;
+    const { prompt, request, baseVersionId } = pendingSend;
     if (request.chatId !== chatId) {
       // The customer opened another chat before the send: hand the start back
       // quietly so a later visit to this chat can run it.
@@ -279,6 +302,16 @@ export function useQuickStartFollowup({
       return;
     }
     if (isStreaming) return;
+    if (!latestVersionId) return;
+    if (latestVersionId !== baseVersionId) {
+      // A newer version came while the send waited, for example a build that
+      // ran on after the customer left (H24): the site has moved on, as the
+      // server's `moved_on`. Nothing is sent and nothing is said; the server
+      // refuses the release once that version is saved, so the start stays used.
+      sentRef.current = true;
+      void handBackRef.current(request, false);
+      return;
+    }
     if (!isModelTierReady()) return;
     if (selectedModelTier !== QUICK_START_MODEL_TIER) {
       if (tierRequestsRef.current >= MAX_TIER_REQUESTS) {
@@ -295,6 +328,21 @@ export function useQuickStartFollowup({
     sentRef.current = true;
     void sendMessage(prompt)
       .then((outcome) => {
+        // Another build already runs in this chat, for example the first build
+        // the server keeps going after the customer left: nothing goes back, so
+        // a later visit gets `consumed` instead of starting a second build.
+        if (outcome.status === "rejected" && outcome.reason === "generation_in_progress") return;
+        // Let go without Avbryt (leaving the builder or the chat, Hem, a template
+        // switch): the server may still finish the build, as after a closed tab,
+        // so the start stays used. Avbryt stopped the build and falls through.
+        if (outcome.status === "aborted" && outcome.by === "client" && !outcome.stoppedByCustomer) return;
+        if (outcome.status === "failed" && outcome.stalledBuild) {
+          // A lost stream: the chat has already said what became of the build.
+          // A failed build goes back quietly, since the chat offers its own
+          // «Försök igen»; an unresolved one may still run, so the start stays used.
+          if (outcome.stalledBuild === "failed") void handBackRef.current(request, false);
+          return;
+        }
         if (
           outcome.status === "rejected" ||
           outcome.status === "failed" ||

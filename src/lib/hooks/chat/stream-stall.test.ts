@@ -127,7 +127,7 @@ describe("a follow-up whose stream falls silent", () => {
 
     await advance(1);
     const outcome = await sent;
-    expect(outcome).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.failed });
+    expect(outcome).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.failed, stalledBuild: "failed" });
     expect(assistant()?.isStreaming).toBe(false);
     expect(assistant()?.content).toContain(STALLED_BUILD_MESSAGES.failed);
     expect(assistant()?.content).not.toContain(STALLED_BUILD_MESSAGES.checking);
@@ -161,7 +161,7 @@ describe("a follow-up whose stream falls silent", () => {
     let sent!: Promise<SendMessageOutcome>;
     await act(async () => { sent = result.current.sendMessage("Byt färg på knappen"); });
     await advance(STREAM_SILENCE_TIMEOUT_MS);
-    expect(await sent).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.unknown });
+    expect(await sent).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.unknown, stalledBuild: "unknown" });
     expect(assistant()?.content).toContain(STALLED_BUILD_MESSAGES.unknown);
     expect(toast.message).toHaveBeenCalledWith(STALLED_BUILD_MESSAGES.unknown);
     expect(isBuildRequestPending("project_1:chat_1", orderIdOf(posts()[0]))).toBe(true);
@@ -277,7 +277,7 @@ describe("a follow-up whose connection breaks", () => {
     const { result, assistant } = harness();
     let outcome!: SendMessageOutcome;
     await act(async () => { outcome = await result.current.sendMessage("Byt färg på knappen"); });
-    expect(outcome).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.failed });
+    expect(outcome).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.failed, stalledBuild: "failed" });
     expect(receiptReads()).toHaveLength(1);
     expect(assistant()?.content).toContain(STALLED_BUILD_MESSAGES.failed);
     expect(toast.error).not.toHaveBeenCalled();
@@ -295,7 +295,7 @@ describe("a follow-up whose connection breaks", () => {
     const { result, assistant } = harness();
     let outcome!: SendMessageOutcome;
     await act(async () => { outcome = await result.current.sendMessage("Byt färg på knappen"); });
-    expect(outcome).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.failed });
+    expect(outcome).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.failed, stalledBuild: "failed" });
     expect(receiptReads()).toHaveLength(1);
     expect(assistant()?.content).toContain(STALLED_BUILD_MESSAGES.failed);
     expect(toast.error).not.toHaveBeenCalled();
