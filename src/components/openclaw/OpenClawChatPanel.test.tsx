@@ -86,6 +86,30 @@ describe("OpenClawChatPanel", () => {
     }, location.origin);
   });
 
+  it("calls back when the scene says it cannot speak, and turns the panel's avatar off (H30)", () => {
+    const onUnavailable = vi.fn();
+    render(<AlinaStage reply={null} draft="" onUnavailable={onUnavailable} />);
+    const target = (screen.getByTitle("Alina i studion") as HTMLIFrameElement).contentWindow!;
+    fireEvent(window, new MessageEvent("message", { origin: "https://elsewhere.example", source: target,
+      data: { type: "alina:unavailable" } }));
+    expect(onUnavailable).not.toHaveBeenCalled();
+    fireEvent(window, new MessageEvent("message", { origin: location.origin, source: target,
+      data: { type: "alina:unavailable" } }));
+    expect(onUnavailable).toHaveBeenCalledOnce();
+  });
+
+  it("goes back to text when the panel's scene cannot speak (H30)", () => {
+    act(() => useOpenClawStore.setState({ avatarMode: true }));
+    render(<OpenClawChatPanel onClose={vi.fn()} localAlina />);
+    const target = (screen.getByTitle("Alina i studion") as HTMLIFrameElement).contentWindow!;
+    act(() => {
+      fireEvent(window, new MessageEvent("message", { origin: location.origin, source: target,
+        data: { type: "alina:unavailable" } }));
+    });
+    expect(useOpenClawStore.getState().avatarMode).toBe(false);
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+  });
+
   it("uses viewport-clamped sizing classes for narrow screens", () => {
     const { container } = render(<OpenClawChatPanel onClose={vi.fn()} />);
     const panel = container.firstElementChild as HTMLElement | null;

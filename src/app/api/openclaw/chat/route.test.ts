@@ -512,6 +512,26 @@ describe("POST /api/openclaw/chat dispatch receipt", () => {
     }
     await response.text();
   });
+  it.each([
+    ["accounts", { id: "reader", name: "Anna" }, true],
+    ["accounts", null, false],
+    ["admin", { id: "reader", name: "Anna" }, false],
+  ])("adds hosted voice per ALINA_AVATAR_AUDIENCE=%s (H30, signed in=%j)", async (audience, user, voiced) => {
+    vi.stubEnv("ALINA_AVATAR_AUDIENCE", audience);
+    try {
+      vi.mocked(getCurrentUser).mockResolvedValueOnce(user as Awaited<ReturnType<typeof getCurrentUser>>);
+      mocks.studio.mockReturnValueOnce({ origin: "https://studio.example" });
+      if (!voiced) mocks.admin.mockResolvedValueOnce({ ok: false, response: new Response(null, { status: user ? 403 : 401 }) });
+      const response = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "hej" }], alinaVoice: true })));
+      expect(response.headers.has("x-alina-lane")).toBe(voiced);
+      expect(mocks.admin).toHaveBeenCalledTimes(voiced ? 0 : 1);
+      if (voiced) expect(JSON.stringify(mocks.gateway.mock.calls[0][0].body.messages)).toContain("[ALINA-TAL]");
+      else expect(response.status).toBe(user ? 403 : 401);
+      await response.text();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("binds Alina to the verified owner, project, chat, and saved business", async () => {
     mocks.studio.mockReturnValue(true);
     mocks.admin.mockResolvedValue({ ok: true, user: { id: "owner-1", name: "Eva", email: "private@example.test" } });

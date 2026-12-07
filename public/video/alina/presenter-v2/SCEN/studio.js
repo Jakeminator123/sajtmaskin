@@ -84,6 +84,10 @@ entrancePoster.onload = () => {
   if (phase === "ENTRÉ" && film.readyState < 2) draw(entrancePoster);
 };
 entrancePoster.src = "entre-start.webp";
+function unavailable() {
+  // The enclosing chat hides the scene and keeps answering in text (H30).
+  if (embedded && !editing && parent !== window) parent.postMessage({ type: "alina:unavailable" }, location.origin);
+}
 function reportState(value) {
   phase = value;
   el("state").textContent = value;
@@ -621,7 +625,10 @@ async function queueSpeech(body, {method = config.method, readyAt = Date.now(), 
     }
     return true;
   } catch (err) {
-    if (current === epoch) el("line").textContent = err.message;
+    if (current === epoch) {
+      el("line").textContent = err.message;
+      if (!audition) unavailable();
+    }
     return false;
   } finally {
     if (speechInFlight === current) speechInFlight = null;
@@ -808,6 +815,7 @@ window.addEventListener("message", (event) => {
   }
   hydrate();
   if (parent !== window) parent.postMessage({ type: "alina:ready" }, location.origin);
+  if (!connected || !config.enabled) unavailable();
   if (connected && config.enabled && !editing) greet();
   else if (editing && params.get("pose") === "sova") startSleep();
   else {

@@ -1,7 +1,12 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { useAuthStore, type AuthUser } from "@/lib/auth/auth-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readAlinaAvatarEnabled, resetAlinaAvatarConfigForTests, useAlinaAvatarEnabled } from "./use-alina-config";
+import {
+  forgetAlinaAvatarConfig,
+  readAlinaAvatarEnabled,
+  resetAlinaAvatarConfigForTests,
+  useAlinaAvatarEnabled,
+} from "./use-alina-config";
 
 const respond = (status: number, body: unknown = {}) =>
   vi.fn(async () => ({ ok: status >= 200 && status < 300, status, json: async () => body }));
@@ -33,6 +38,8 @@ describe("readAlinaAvatarEnabled — /api/alina/config is the only switch", () =
     ["not allowed for this account", 403, {}],
     ["talserver switched the chat off", 200, { enabled: false }],
     ["a body without the flag", 200, { debugEnabled: false }],
+    ["the account reached its daily cap (H30)", 200, { enabled: false, reason: "user_cap" }],
+    ["the visitor is outside ALINA_AVATAR_AUDIENCE (H30)", 200, { enabled: false, reason: "audience" }],
   ])("is off when %s", async (_case, status, body) => {
     vi.stubGlobal("fetch", respond(status, body));
     await expect(readAlinaAvatarEnabled()).resolves.toBe(false);
@@ -45,6 +52,14 @@ describe("readAlinaAvatarEnabled — /api/alina/config is the only switch", () =
     await expect(readAlinaAvatarEnabled()).resolves.toBe(true);
     await expect(readAlinaAvatarEnabled()).resolves.toBe(true);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again after the scene went back to text (H30)", async () => {
+    vi.stubGlobal("fetch", respond(200, { enabled: true }));
+    await expect(readAlinaAvatarEnabled()).resolves.toBe(true);
+    forgetAlinaAvatarConfig();
+    vi.stubGlobal("fetch", respond(200, { enabled: false, reason: "user_cap" }));
+    await expect(readAlinaAvatarEnabled()).resolves.toBe(false);
   });
 
   it("rechecks a mounted studio after sign-in and clears the old result on sign-out", async () => {

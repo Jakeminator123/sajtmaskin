@@ -79,6 +79,7 @@ de sex PR:erna på preview, sedan agent, dossiers och kundunderlag.
 | 4 | [H26 Admin visar tratt och köp](aktiviteter/H26-admin-visar-tratt-och-kop.md) | S | 3 | Mergad. | #1973 |
 | 4 | [H27 Fly-baslagret används på plats](aktiviteter/H27-fly-baslagret-anvands-pa-plats.md) | M | 4 | Mergad. Gästen använder baslagret på plats, och rökprovet visar det innan bilden kopplas in. Bildbytet på Fly väntar på ägaren (se H22). | #1979 |
 | 4 | [H29 Kuben snyggare och smidigare](aktiviteter/H29-kuben-snyggare-och-smidigare.md) | M | 4 | Mergad. Färre knappar, egen förslagssida, Skapa media med Video och Bild, och Alinas kommentar efter bygget. Video från enbart text är avstängd tills ägaren valt modell och pris. Kända P3 står i aktivitetsfilen. | #1977 |
+| 4 | [H30 Alina talar för kunder med kostnadstak](aktiviteter/H30-alina-talar-for-kunder.md) | M | 4 | PR A pågår: publiken `ALINA_AVATAR_AUDIENCE` (standard bara admin), tak 5 USD per konto och 10 USD för alla per UTC-dygn, munbilder för kunder och text vid tak eller fel. Aktiveringen, poddens drift och månadsbromsen väntar på ägaren. PR B (kampanjlänkens hälsning) återstår. | – |
 
 Insats: S = högst en halv dags agentarbete, M = 1-3 dagar, L = mer. Planen
 själv (H00) är PR #1950. "Mergad" betyder mergad till `preview`; inget är

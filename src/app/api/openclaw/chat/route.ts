@@ -35,6 +35,7 @@ import { buildOpenClawPreviewLogBlock } from "@/lib/openclaw/preview-log-context
 import { postOpenClawChatCompletion } from "@/lib/openclaw/gateway-client";
 import { ALINA_SPEECH_HEADER, ALINA_SPEECH_PROMPT, splitAlinaSpeech } from "@/lib/openclaw/alina-speech";
 import { alinaArithmeticAnswer } from "@/lib/openclaw/alina-arithmetic";
+import { alinaAudience } from "@/lib/avatar/alina-audience";
 import { hostedAlina } from "@/lib/avatar/alina-hosted";
 import { requireAdminAccess } from "@/lib/auth/admin";
 import {
@@ -290,9 +291,14 @@ export async function POST(req: NextRequest) {
         alinaUser = await import("@/lib/auth/auth").then(({ getCurrentUser }) => getCurrentUser(req)).catch(() => null);
       } else {
         if (!hostedAlina()) return NextResponse.json({}, { status: 404 });
-        const access = await requireAdminAccess(req);
-        if (!access.ok) return access.response;
-        alinaUser = access.user;
+        // H30: the spoken summary follows ALINA_AVATAR_AUDIENCE, like the stage.
+        if (requester && alinaAudience().accounts) {
+          alinaUser = requester;
+        } else {
+          const access = await requireAdminAccess(req);
+          if (!access.ok) return access.response;
+          alinaUser = access.user;
+        }
       }
       const chatId = body.context?.chatId;
       if (typeof chatId === "string" && chatId.trim()) {

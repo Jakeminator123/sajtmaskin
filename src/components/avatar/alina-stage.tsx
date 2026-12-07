@@ -12,10 +12,12 @@ type Props = {
   waitingForModel?: boolean;
   /** Tallest the scene may be (CSS length); the width follows its format. */
   maxHeight?: string;
+  /** The scene cannot speak (cap, talserver error): the parent goes back to text (H30). */
+  onUnavailable?: () => void;
 };
 
 export function AlinaStage({
-  reply, draft, userTurn, expression, interrupted, waitingForModel, maxHeight = "40dvh",
+  reply, draft, userTurn, expression, interrupted, waitingForModel, maxHeight = "40dvh", onUnavailable,
 }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
@@ -28,6 +30,7 @@ export function AlinaStage({
     function receive(event: MessageEvent) {
       if (event.origin !== location.origin || event.source !== frame.current?.contentWindow) return;
       if (event.data?.type === "alina:ready") setReady(true);
+      if (event.data?.type === "alina:unavailable") onUnavailable?.();
       if (event.data?.type === "alina:format") {
         setRatio(
           event.data.format === "portrait" ? 3 / 4 : event.data.format === "square" ? 1 : 16 / 9,
@@ -36,7 +39,7 @@ export function AlinaStage({
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, []);
+  }, [onUnavailable]);
   useEffect(() => {
     if (!ready) return;
     if (draft && draft !== lastDraft.current)
