@@ -18,6 +18,7 @@ handskrivna guider förklarar ansvar och stabila kontrakt.
 | Invariants och kvalitetsgrindar | [Runtime-kontrakt](architecture/runtime-contracts.md) · [Quality gate](architecture/quality-gate-flow.md) |
 | Schema och maskinägda referenser | [Schemaindex](schemas/README.md) · [Genererat index](generated/README.md) |
 | Utveckling, Buggpass, preview, PR och drift | [Runbook-index](runbooks/README.md) |
+| Buggranskning före merge (`buggranskning`-status) | [Buggranskning](buggranskning.md) |
 | Miljövariabler och DB-identitet | [ENV](ENV.md) |
 | Beroendeuppdateringar | [Dependency-policy](dependency-policy.md) |
 | Pågående arbete | [Aktiva planer](plans/active/README.md) · [Buggbaklog](../BUG-SWARM-BACKLOG.md) |

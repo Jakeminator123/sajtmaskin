@@ -23,6 +23,7 @@
     "verify:pr": "node scripts/workflow/verify-pr.mjs",
     "verify:pr:plan": "node scripts/workflow/verify-pr.mjs --plan",
     "bugpass": "node scripts/workflow/bugpass.mjs",
+    "review:status": "node scripts/review/post-buggranskning-status.mjs",
     "preview:prepare": "node scripts/workflow/preview-push.mjs --prepare",
     "preview:push": "node scripts/workflow/preview-push.mjs",
     "hotfix:prepare": "node scripts/workflow/hotfix-push.mjs --prepare",

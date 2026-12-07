@@ -45,6 +45,8 @@ en full snapshot.
 ## 5. Agera
 
 - Redovisa bug-score och verdikt per PR i chatten.
+- Sätt statusen `buggranskning` på granskad head: `MERGE` ger `success`,
+  annars `failure` med största fyndet (`docs/buggranskning.md`).
 - Småfel: rätta, kör berörda kontroller och pusha. Ny head kräver ny bug-koll.
 - Större fel (`BLOCK`, eller `FIX FIRST` som inte rättas): blockerar merge tills
   det rättats eller avfärdats med konkret bevis. Rapportera annars till ansvarig

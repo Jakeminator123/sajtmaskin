@@ -293,7 +293,14 @@ describe("Protect master ruleset drift", () => {
       "dossier-acceptance",
       "dossier-acceptance-master",
       "GitGuardian Security Checks",
+      "buggranskning",
     ]);
+    // Extern commit-status utan app-bindning: vem som helst med skrivrätt kan sätta den.
+    expect(
+      resolveExpectedStatusChecks(spec).find(
+        (check: StatusCheck) => check.context === "buggranskning",
+      ),
+    ).toEqual({ context: "buggranskning" });
     expect(contexts).not.toContain("review-window");
   });
 
