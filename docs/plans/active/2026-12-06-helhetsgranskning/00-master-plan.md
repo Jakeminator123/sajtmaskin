@@ -12,7 +12,7 @@ därefter (#1990, #1991 och #1992) granskades oberoende var för sig; se
 Produktionen är promotad två gånger 2026-12-07: #1995 (`master` @ `e6ab356af`)
 och #2002 (`master` @ `6ddc491a4`, med #1993 och #1997-#2000). `master` har
 samma innehåll som `preview` utom #2001 (H30 PR A), som bara finns på
-`preview`. Historiksynken till `preview` är #1996 och #2003 (öppen). Fly-hosten
+`preview`. Historiksynken till `preview` är #1996 och #2003. Fly-hosten
 deployades vid båda promoterna och kör gästbilden `g2db1f496152b-edff23ea2`
 från `edff23ea2`. Nästa promote görs på ägarens uttryckliga ord.
 
