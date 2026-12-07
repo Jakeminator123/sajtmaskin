@@ -22,15 +22,11 @@ export interface AnalyticsStats {
   uniqueVisitors: DbCount;
   totalUsers: DbCount;
   totalProjects: DbCount;
-  totalGenerations: DbCount;
-  totalRefines: DbCount;
   metricScopes: {
     totalPageViews: "period";
     uniqueVisitors: "period";
     totalUsers: "period";
     totalProjects: "period";
-    totalGenerations: "all_time";
-    totalRefines: "all_time";
   };
   recentPageViews: { path: string; count: DbCount }[];
   dailyViews: { date: string; views: DbCount; unique: DbCount }[];
