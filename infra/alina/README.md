@@ -31,7 +31,8 @@ Webbappen räknar kundernas repliker med samma formel som talserverns reservatio
 Innan publiken öppnas:
 
 - CPU-podden måste vara igång dygnet runt. Annars får kunderna bara text.
-- Höj `ALINA_MONTHLY_STOP_USD` på podden till minst cirka 350 USD. Webbappens gemensamma tak på 10 USD per dygn kan ge 310 USD för ElevenLabs en månad med 31 dygn, och nödbromsen räknar dessutom administratörernas prov på GPU (i hostat läge går Alinas modellanrop via OpenClaw-gatewayen och räknas inte mot bromsen). Den nuvarande nödbromsen på 200 USD skulle annars stoppa talet för alla, även administratörerna, före månadens slut.
+- Höj inte `ALINA_MONTHLY_STOP_USD` på podden över 200 USD (ägarbeslut 2026-12-07: Alina på RunPod får inte dra över 200 USD per månad). Bromsen räknar reservationerna för ElevenLabs och administratörernas prov på GPU (i hostat läge går Alinas modellanrop via OpenClaw-gatewayen och räknas inte mot bromsen). CPU-poddens timkostnad räknas inte: ska hela månaden rymmas i 200 USD sätts bromsen till 200 minus poddens månadskostnad.
+- Webbappens gemensamma tak på 10 USD per dygn kan ge 310 USD i reservationer en månad med 31 dygn. Då stoppar nödbromsen talet för alla, även administratörerna, före månadens slut, och kunderna får text. Ska talet räcka månaden ut sätts `ALINA_GLOBAL_DAILY_USD` i Vercel till högst bromsen delad med 31 (6 vid 200 USD).
 - Webbappens tak räknar varje replik, även när talservern återanvänder en inspelning. Talserverns egen budgetbok är därför lägre än webbappens räkning.
 
 ## Drift och krediter
