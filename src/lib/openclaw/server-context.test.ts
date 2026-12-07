@@ -15,7 +15,11 @@ vi.mock("@/lib/gen/version-manager", () => ({
 }));
 
 import {
+  buildOpenClawContextBlock,
   buildOpenClawContextSystemMessage,
+  OPENCLAW_CONTEXT_FIELD_MAX_CHARS,
+  OPENCLAW_CONTEXT_RECENT_MESSAGES_MAX,
+  OPENCLAW_CONTEXT_URL_MAX_CHARS,
   OPENCLAW_SMALL_SITE_FULL_CODE_MAX_CHARS,
   OPENCLAW_SMALL_SITE_FULL_CODE_MAX_FILES,
   type OpenClawOwnershipVerifier,
@@ -188,5 +192,42 @@ describe("H23: hela koden för en liten sajt", () => {
     expect(fullCode).toBeNull();
     expect(content).not.toContain("[GENERERADE FILER");
     expect(getLatestVersionFiles).not.toHaveBeenCalled();
+  });
+});
+
+describe("OC-1: tak på kontextobjektet", () => {
+  it("kortar fält och webbadresser, behåller de nio senaste raderna och hoppar över trasiga poster", () => {
+    const demoUrl = `https://preview.example/${"a".repeat(3_000)}`;
+    const block = buildOpenClawContextBlock({
+      page: "builder",
+      buildIntent: "b".repeat(1_000),
+      demoUrl,
+      recentMessages: [
+        ...Array.from({ length: 12 }, (_, index) => ({ role: "user", content: `rad-${index}` })),
+        null,
+      ],
+      textFields: [null, { target: "landing.freeform.primary", value: "Hej" }],
+    });
+    expect(block).toContain(`\nByggintention: ${"b".repeat(OPENCLAW_CONTEXT_FIELD_MAX_CHARS)}\n`);
+    expect(block).toContain(`\nDemo-URL: ${demoUrl.slice(0, OPENCLAW_CONTEXT_URL_MAX_CHARS)}\n`);
+    // De nio sista posterna: åtta rader och en trasig post som hoppas över.
+    expect(block.split("\n").filter((line) => line.startsWith("  användaren: "))).toEqual(
+      Array.from({ length: OPENCLAW_CONTEXT_RECENT_MESSAGES_MAX - 1 }, (_, index) => `  användaren: rad-${index + 4}`),
+    );
+    expect(block).toContain("- target: landing.freeform.primary");
+  });
+
+  it("håller blocket inom budgeten och säger att resten är utelämnad", () => {
+    const block = buildOpenClawContextBlock(
+      {
+        page: "builder",
+        recentMessages: Array.from({ length: 9 }, (_, index) => ({ role: "user", content: `rad-${index} `.padEnd(2_200, "x") })),
+      },
+      { contextMaxChars: 5_000 },
+    );
+    expect(block.length).toBeLessThanOrEqual(5_000);
+    expect(block).toContain("  användaren: rad-0 ");
+    expect(block).not.toContain("  användaren: rad-2 ");
+    expect(block).toContain("\n(Resten av byggkontexten är utelämnad: den var större än budgeten.)\n[/BUILDER-KONTEXT]");
   });
 });
