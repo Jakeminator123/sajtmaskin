@@ -1,4 +1,18 @@
-import type { CreditPackageId } from "./credit-packages";
+import type { CreditPackage, CreditPackageId } from "./credit-packages";
+
+/**
+ * Pris per credit och rabatt för ett paket, till exempel «0,90 kr per credit ·
+ * Spara 10 %». Talen räknas ur paketets pris och credits.
+ */
+export function creditPackagePriceNote(pkg: Pick<CreditPackage, "price" | "credits" | "savings">): string {
+  const perCredit = (pkg.price / pkg.credits).toLocaleString("sv-SE", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return pkg.savings > 0
+    ? `${perCredit} kr per credit · Spara ${pkg.savings} %`
+    : `${perCredit} kr per credit`;
+}
 
 /** Marknadstext per paket. Pris och storlek ägs av `credit-packages.ts`. */
 export const creditPackageCopy: Record<

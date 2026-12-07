@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   creditPackageIdFromPurchaseDescription,
-  getCreditPackageById,
+  resolvePurchasedCreditPackage,
 } from "@/lib/billing/credit-packages";
 import { db } from "@/lib/db/client";
 import {
@@ -20,7 +20,8 @@ import { assertDbConfigured } from "./shared";
  * Ett köp är en rad i `transactions` med `type = 'purchase'`, skriven av
  * Stripe-webhooken (`amount` = credits, `description` = `Köp: <paket-id>`).
  * Beloppet i kronor sparas inte. Credits är sanningen; kronor visas bara som
- * ungefärliga när paketets id och köpets credits stämmer med ett paket i dag.
+ * ungefärliga när paketets id och köpets credits stämmer med paketet i dag
+ * eller med en tidigare storlek av det (`PREVIOUS_CREDIT_PACKAGE_SIZES`).
  * Bara läsning: ingen migration och inga anrop till Stripe.
  */
 
@@ -33,14 +34,14 @@ export type PurchaseTotals = {
   buyers: number;
   /** Summan av de köp vars pris kan härledas ur paketet; ungefärlig. */
   approxSek: number;
-  /** Köp där priset inte kan härledas (okänt eller äldre paket med andra credits). */
+  /** Köp där priset inte kan härledas (okänt paket eller okänd storlek). */
   unknownSekPurchases: number;
 };
 
 export type PurchasePackageRow = {
   /** Paket-id ur webhookens text, `null` när texten saknar id. */
   packageId: string | null;
-  /** Paketets namn när köpets credits stämmer med paketet i dag. */
+  /** Paketets namn när köpets credits stämmer med paketet i dag eller tidigare. */
   packageName: string | null;
   creditsPerPurchase: number;
   purchases: number;
@@ -88,16 +89,16 @@ function toIso(value: unknown): string {
 
 /**
  * Paketet bakom ett köp, när det kan avgöras säkert: id:t (även ett äldre id)
- * pekar på ett paket i dag och köpet gav exakt paketets credits. Ett äldre
- * köp med andra credits får inget paket och inget pris.
+ * pekar på ett paket i dag och köpet gav exakt paketets credits, i dag eller
+ * i en tidigare storlek. Priset är det som gällde för den storleken. Ett köp
+ * med andra credits får inget paket och inget pris.
  */
 export function resolvePurchasePackage(
   packageId: string | null | undefined,
   credits: number,
 ): { name: string; approxSek: number } | null {
-  const pkg = packageId ? getCreditPackageById(packageId) : undefined;
-  if (!pkg || pkg.credits !== credits) return null;
-  return { name: pkg.name, approxSek: pkg.price };
+  const purchase = resolvePurchasedCreditPackage(packageId, credits);
+  return purchase ? { name: purchase.pkg.name, approxSek: purchase.price } : null;
 }
 
 function emptyTotals(): PurchaseTotals {

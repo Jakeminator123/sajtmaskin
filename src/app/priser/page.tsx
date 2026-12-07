@@ -7,14 +7,14 @@ import {
   FaqPageJsonLd,
   SoftwareApplicationJsonLd,
 } from "@/components/layout/json-ld";
-import { creditPackageCopy } from "@/lib/billing/credit-package-copy";
+import { creditPackageCopy, creditPackagePriceNote } from "@/lib/billing/credit-package-copy";
 import { CREDIT_PACKAGES } from "@/lib/billing/credit-packages";
 import { publicCanonicalPath, publicPageAlternates } from "@/lib/public-canonical-url";
 import { DEFAULT_PUBLIC_OG_IMAGE } from "@/lib/seo-landing-pages/metadata";
 
 const title = "Priser – credits utan prenumeration";
 const description =
-  "Sajtmaskins priser: credits som engångsköp, 1 kr = 1 credit. Ingen prenumeration. De tre första versionerna är gratis upp till nivån Hög.";
+  "Sajtmaskins priser: credits som engångsköp utan prenumeration. Större paket ger fler credits per krona. De tre första versionerna är gratis upp till nivån Hög.";
 
 export const metadata: Metadata = {
   title,
@@ -55,9 +55,10 @@ export default function PriserPage() {
             Priser
           </h1>
           <p className="mb-10 max-w-2xl text-sm leading-relaxed text-muted-foreground md:text-base">
-            Credits köps som engångspaket. 1 kr = 1 credit, och credits går inte ut. Du kan börja
-            utan kreditkort — ett nytt konto får sina tre första färdiga versioner på nivån Låg,
-            Mellan eller Hög utan att credits dras, till exempel ett bygge och två ändringar.
+            Credits köps som engångspaket och går inte ut. I Startpaketet kostar en credit 1 kr,
+            och de större paketen ger fler credits per krona. Du kan börja utan kreditkort — ett
+            nytt konto får sina tre första färdiga versioner på nivån Låg, Mellan eller Hög utan att
+            credits dras, till exempel ett bygge och två ändringar.
           </p>
 
           <div className="grid items-start gap-6 md:grid-cols-3">
@@ -76,12 +77,17 @@ export default function PriserPage() {
                     <h2 className="text-lg font-semibold text-foreground">{pkg.name}</h2>
                     <p className="mt-1 text-sm text-muted-foreground">{copy.description}</p>
                   </div>
-                  <p className="text-3xl font-semibold text-foreground">
-                    {`${pkg.price} kr`}
-                    <span className="ml-2 text-sm font-normal text-muted-foreground">
-                      {`${pkg.credits} credits`}
-                    </span>
-                  </p>
+                  <div>
+                    <p className="text-3xl font-semibold text-foreground">
+                      {`${pkg.price} kr`}
+                      <span className="ml-2 text-sm font-normal text-muted-foreground">
+                        {`${pkg.credits} credits`}
+                      </span>
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {creditPackagePriceNote(pkg)}
+                    </p>
+                  </div>
                   <ul className="flex-1 space-y-2 text-sm text-muted-foreground">
                     {copy.features.map((feature) => (
                       <li key={feature}>{feature}</li>

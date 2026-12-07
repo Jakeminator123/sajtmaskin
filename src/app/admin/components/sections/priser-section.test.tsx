@@ -148,6 +148,17 @@ describe("PriserSection", () => {
     expect(label.closest("ul")?.parentElement?.className).toContain("min-w-0");
   });
 
+  it("says the credit value is the list price and that the margin does not deduct the package discount", () => {
+    render(<PriserSection />);
+
+    expect(screen.getByText(/Listpriset för en credit är 1,00 kr \(Startpaketet/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        /Debiterat och Marginal under Genereringar räknas på listpris\. Paketrabatten \(upp till 15 %\) är inte avdragen/,
+      ),
+    ).toBeTruthy();
+  });
+
   it("labels domain reset as a stored default, never as code takeover", () => {
     render(<PriserSection />);
 

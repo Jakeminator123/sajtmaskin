@@ -5,13 +5,17 @@ import { useRouter } from "next/navigation";
 import { AuthModal } from "./auth-modal";
 import { Button } from "@/components/ui/button";
 import { Coins, Wand2, Lock, X } from "lucide-react";
+import { buyCreditsHref } from "@/lib/billing/buy-credits-return";
 import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
 
 interface RequireAuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   reason: "generation" | "refine" | "credits" | "download" | "save" | "builder" | "kostnadsfri";
-  /** First-party path Google / e-postverifiering ska återvända till. */
+  /**
+   * First-party path Google / e-postverifiering ska återvända till. Med
+   * `credits` följer en byggarsökväg med till köpsidan som väg tillbaka.
+   */
   returnTo?: string;
 }
 
@@ -141,7 +145,7 @@ export function RequireAuthModal({ isOpen, onClose, reason, returnTo }: RequireA
                   <Button
                     onClick={() => {
                       onClose();
-                      router.push("/buy-credits");
+                      router.push(buyCreditsHref(returnTo));
                     }}
                     className="bg-primary text-primary-foreground hover:bg-primary-hover h-11 w-full font-medium"
                   >
