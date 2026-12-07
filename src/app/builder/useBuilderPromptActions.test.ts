@@ -350,4 +350,26 @@ describe("useBuilderPromptActions", () => {
     expect(createNewChat).not.toHaveBeenCalled();
     expect(readPendingBuilderDraft()?.text).toBe("Bygg en pizzeria");
   });
+
+  // H24: only Avbryt stops a build on the server (`stoppedByCustomer`). Hem and
+  // a template switch let go of the stream and leave the build running, so
+  // they must not claim a stop the server never got.
+  it("H24: Hem lets go of a running build without claiming that the customer stopped it", () => {
+    const args = makeArgs({ isAnyStreaming: true });
+    const { result } = renderHook(() => useBuilderPromptActions(args));
+    act(() => result.current.handleGoHome());
+    expect(args.cancelActiveGeneration).toHaveBeenCalledOnce();
+    expect(args.cancelActiveGeneration).toHaveBeenCalledWith();
+    expect(args.router.push).toHaveBeenCalledWith("/");
+  });
+
+  it("H24: a template switch during a build lets go of it without claiming that the customer stopped it", () => {
+    const args = makeArgs({ isAnyStreaming: true, chatId: "chat_1" });
+    const { result } = renderHook(() => useBuilderPromptActions(args));
+    act(() => result.current.handleStartFromTemplate("template_1"));
+    expect(result.current.templateSwitchDialog).toEqual({ kind: "abort-gen", templateId: "template_1" });
+    act(() => result.current.confirmTemplateSwitchDialog());
+    expect(args.cancelActiveGeneration).toHaveBeenCalledOnce();
+    expect(args.cancelActiveGeneration).toHaveBeenCalledWith();
+  });
 });
