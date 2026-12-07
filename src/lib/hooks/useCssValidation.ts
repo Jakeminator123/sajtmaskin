@@ -1,6 +1,7 @@
 "use client";
 
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
+import { fetchRetryingVersionBusy } from "@/lib/builder/fetch-retrying-version-busy";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 
@@ -19,6 +20,8 @@ export interface CssValidationResult {
     }>;
   }>;
   fixed?: boolean;
+  /** A repair offer (or supersede) is pending on the version: nothing was written. */
+  verdictKept?: boolean;
   message?: string;
   previewUrl?: string | null;
 }
@@ -59,7 +62,8 @@ export function useCssValidation(options: UseCssValidationOptions = {}) {
       setIsValidating(true);
 
       try {
-        const response = await fetch(`${engineChatBaseUrl(chatId)}/validate-css`, {
+        // Bounded retry while a verify/repair holds the version lock (409).
+        const response = await fetchRetryingVersionBusy(`${engineChatBaseUrl(chatId)}/validate-css`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ versionId, autoFix }),
@@ -87,7 +91,7 @@ export function useCssValidation(options: UseCssValidationOptions = {}) {
 
             if (result.fixed) {
               toast.success(`Fixed ${errorCount} CSS issues automatically`);
-            } else if (errorCount > 0) {
+            } else if (errorCount > 0 && !result.verdictKept) {
               toast.error(
                 `Found ${errorCount} CSS issues that may cause preview errors. Consider reviewing globals.css.`,
                 { duration: 6000 },
