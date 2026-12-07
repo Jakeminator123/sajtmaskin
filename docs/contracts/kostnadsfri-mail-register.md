@@ -78,8 +78,8 @@ sökvägen `/kostnadsfri/<slug>/<steg>`. De skrivs bara av servern och
 `/api/analytics` tar aldrig emot dem. `alina`, frågestegen, `bygge` och `byggstart`
 bär bara det mejl-id som servern själv har verifierat ur mejlets korta länk, i
 `page_views.referrer` (`kostnadsfri-klick/<variant>/<mailId>`); ett mejl-id som
-webbläsaren skickar i en header sparas aldrig på dem. Stegen ingår ännu inte i
-svaret från `GET /api/kostnadsfri`; läsningen byggs separat.
+webbläsaren skickar i en header sparas aldrig på dem. Hur stegen läses står
+under [Stegen i registret](#stegen-i-registret-sedan-2026-12-07).
 
 Räkna antalet olika mejl-id per steg, inte antalet rader. En länkskanner i en
 mejltjänst som kör JavaScript kan öppna länken och skriva `snabbvisning` och
@@ -121,6 +121,53 @@ sändning inte kommer i gång lämnas starten tillbaka och kan köras igen; `byg
 skrivs ändå bara en gång per start. Den klassiska vägen, även snabbförslaget
 efter lösenordet och mejlets längre reservadress `quickPreviewUrl`, räknas inte
 och stoppas inte.
+
+### Stegen i registret (sedan 2026-12-07)
+
+Tillägget är additivt. Befintliga fält behåller namn, form och betydelse, och
+den gamla fixturen nedan är fortfarande giltig. En äldre API-version saknar
+fälten. Ett verifierat mejl-id betyder ett accepterat mejl (`outcome=accepted`)
+i `kostnadsfri_mail_events` för samma slug som raden, och det är det id som
+radens `referrer` pekar på. Raden måste också vara skriven när eller efter att
+mejlservern accepterade mejlet (`smtp_accepted_at`); en äldre rad, till exempel
+när någon provar länken före utskicket, räknas som rad utan mejlkoppling.
+
+`pages[].steps` gäller de senaste 90 dagarna:
+
+| Fält | Betydelse |
+|---|---|
+| `byMail` | En post per verifierat mejl-id för inbjudan (första mejlet eller påminnelse) som nått minst ett steg. Sorterad på `messageId` stigande. Varje post har `messageId`, `variant` (`text`/`animated`), `mailStep` (`first`/`follow`) och `firstAt`. |
+| `byMail[].firstAt` | Första gången inom fönstret (90 dagar) som mejlet nådde steget, som ISO-tid i UTC. Steg som inte nåtts saknas. Upprepade rader för samma mejl och steg räknas en gång. |
+| `unlinked` | Antal stegrader utan verifierat mejl-id, per steg. Nyckeln saknas när antalet är noll. |
+
+Har stegen lästs men inbjudan saknar steg blir värdet
+`{ "byMail": [], "unlinked": {} }`. Kunde stegen inte läsas är värdet `null`.
+
+`pages[].accountSaved` är `true` när inbjudans kampanjkonto har sparats till
+kundens eget konto, `false` annars och `null` när det inte gick att läsa.
+Värdet gäller sedan start, inte de 90 dagarna, och säger inte när kontot sparades.
+
+Kuvertet `steps` på toppnivå har `available`, `complete`, `windowDays` (90) och
+`checkedAt`. `available=false` kräver att varje `pages[].steps` är `null` eller
+saknas, och kan aldrig vara `complete`. `complete=false` betyder att läsningen
+nådde sitt tak och att stegen är en undre gräns. Stegen räknas i SQL per
+sökväg och mejl-id, så registrets tak på 5 000 besöksrader påverkar dem inte,
+och stegraderna tar inte längre plats under det taket.
+
+Adminens tratt för direktlänken använder samma rader. Kohorten är accepterade
+första mejl under perioden vars mejl-id fick en förberedd `/q`-länk via
+`quickMailTrace`. Nämnaren är kohortens storlek per mejlvariant och täljarna är
+distinkta mejl-id i kohorten som nått steget. Verifierade mejl-id utanför
+kohorten och inbjudningar med rader utan mejlkoppling (räknade per inbjudan,
+inte per rad som i `unlinked`) redovisas separat. Första bygget klart och
+Ändrade igen läses från `quickBuilder.completedEdits` (minst 1 respektive 2) för
+den inbjudan vars byggprojekt är kopplat till just det mejlet. Sparade kontot
+räknas med samma koppling och `users.provider = kostnadsfri_claimed`. Saknas
+bygguppgifter för ett mejl är byggstegen och Sparade kontot en undre gräns.
+Byggstegen och Sparade kontot kräver dessutom mejlets `byggstart`-rad, så
+tratten aldrig visar fler byggen än starter; kopplade byggen utan `byggstart`-rad
+(till exempel gjorda innan stegen fanns, eller en start som aldrig kördes) redovisas
+som ett eget tal.
 
 ## Registrera ett accepterat mejl
 

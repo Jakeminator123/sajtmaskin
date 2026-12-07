@@ -3,6 +3,7 @@ import { z } from "zod/v4";
 import { requireAdminAccess } from "@/lib/auth/admin";
 import { getMailboxFeedback } from "@/lib/db/services/kostnadsfri-mail-feedback";
 import { getKostnadsfriQuickBuilderBySlug } from "@/lib/db/services/kostnadsfri-quick-builder-stats";
+import { getKostnadsfriStepFunnel } from "@/lib/db/services/kostnadsfri-step-stats";
 import { hashPassword, verifyPassword } from "@/lib/auth/auth";
 import {
   createKostnadsfriPage,
@@ -90,6 +91,8 @@ export async function GET(req: NextRequest) {
     ]);
 
     const quickBuilders = await getKostnadsfriQuickBuilderBySlug(rows);
+    // Never throws: a failed read comes back as available=false.
+    const stepFunnel = await getKostnadsfriStepFunnel({ days, pages: rows, quickBuilders, checkedAt });
     const pages = rows.map((page) => {
       const access = isPageAccessible(page);
       return {
@@ -135,6 +138,7 @@ export async function GET(req: NextRequest) {
       mailStats: mailStats
         ? { available: true, ...mailStats }
         : { available: false, total: null, accepted: null, delivered: null, replied: null, byVariant: [] },
+      stepFunnel,
     });
   } catch (error) {
     console.error("[API/admin/kostnadsfri] Failed to load:", error);
