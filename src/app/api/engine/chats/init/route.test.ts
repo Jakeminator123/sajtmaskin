@@ -273,6 +273,7 @@ describe("POST /api/engine/chats/init", () => {
         chatId: "chat_import",
         versionId: "ver_import",
         filesRevision: "revision_import",
+        modelTier: "premium",
         origin: { kind: "zip" },
         baseline: expect.objectContaining({
           versionId: "ver_import",
@@ -364,6 +365,10 @@ describe("POST /api/engine/chats/init", () => {
         database: "project-cap-tx",
         modelTier: expected,
       });
+      // Den slutliga skrivningen ersätter snapshoten och måste bära samma nivå.
+      expect(persistImportedRepoInitialization).toHaveBeenCalledWith(
+        expect.objectContaining({ modelTier: expected }),
+      );
     },
   );
 
