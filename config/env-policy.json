@@ -16,8 +16,10 @@
     "GOOGLE_CLIENT_ID_DEV",
     "GOOGLE_CLIENT_SECRET_DEV",
     "GOOGLE_REDIRECT_URI",
+    "LOOPIA_API",
     "LOOPIA_API_PASSWORD",
     "LOOPIA_API_USER",
+    "LOOPIA_USER",
     "LOOPIA_SE_RESELLER_TARIFF",
     "DOMAIN_CONNECT_PRIVATE_KEY",
     "DOMAIN_CONNECT_TRUSTED_ORIGINS",
@@ -149,8 +151,10 @@
     "KV_REST_API_TOKEN",
     "KV_REST_API_URL",
     "KV_URL",
+    "LOOPIA_API",
     "LOOPIA_API_PASSWORD",
     "LOOPIA_API_USER",
+    "LOOPIA_USER",
     "LOOPIA_SE_RESELLER_TARIFF",
     "DOMAIN_CONNECT_PRIVATE_KEY",
     "DOMAIN_CONNECT_TRUSTED_ORIGINS",
@@ -1039,6 +1043,18 @@
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "Required where Loopia-backed domain flows are used."
+    },
+    {
+      "key": "LOOPIA_USER",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": [],
+      "notes": "Older local spelling of LOOPIA_API_USER. Read only when the documented pair is incomplete. Use LOOPIA_API_USER in Vercel."
+    },
+    {
+      "key": "LOOPIA_API",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": [],
+      "notes": "Older local spelling of LOOPIA_API_PASSWORD (the API password, not a URL). Read only when the documented pair is incomplete. Use LOOPIA_API_PASSWORD in Vercel."
     },
     {
       "key": "UNSPLASH_ACCESS_KEY",

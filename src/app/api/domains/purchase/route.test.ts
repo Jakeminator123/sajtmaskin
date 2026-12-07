@@ -74,7 +74,10 @@ describe("POST /api/domains/purchase", () => {
   });
 
   it.each([{ priceSek: 199 }, { renewalSek: 250 }, { registrant: { ...holder, acceptedTerms: false } },
-    { registrant: { ...holder, orgno: "" } }])("rejects a changed price or incomplete holder %j", async (change) => {
+    { registrant: { ...holder, orgno: "" } },
+    // The server never rewrites a personnummer: a + or twelve digits are refused, not turned into NNNNNN-NNNN.
+    { registrant: { ...holder, orgno: "260101+0000" } }, { registrant: { ...holder, orgno: "19160101-0000" } },
+  ])("rejects a changed price or incomplete holder %j", async (change) => {
     const response = await POST(request({ ...checkout, ...change }));
     expect(response.status).toBeGreaterThanOrEqual(400);
     expect(createPendingDomainOrder).not.toHaveBeenCalled();

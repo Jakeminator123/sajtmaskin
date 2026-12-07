@@ -69,3 +69,65 @@ export function mergeKontoTransactions<T extends { id: string }>(
 export function kontoOlderHistoryNotice(shown: number): string {
   return `Visar de ${shown} senaste. Äldre poster finns.`;
 }
+
+export type KontoDomainTone = "ok" | "pending" | "problem" | "muted";
+
+export interface KontoDomain {
+  id: string;
+  domain: string;
+  statusLabel: string;
+  tone: KontoDomainTone;
+  detail: string;
+  projectId: string;
+  priceSek: number | null;
+  renewalSek: number | null;
+  registeredAt: string | null;
+}
+
+/**
+ * One paid domain order as the account page shows it. Unpaid, expired and
+ * cancelled checkouts are not domains the customer has, so they never get here.
+ */
+export function kontoDomain(order: {
+  id: string;
+  domain: string;
+  status: string | null;
+  project_id: string;
+  price_ore: number | null;
+  renewal_price_ore: number | null;
+  domain_added_to_project: boolean;
+  registered_at: Date | null;
+  failure_reason: string | null;
+}): KontoDomain | null {
+  const state = ((): Pick<KontoDomain, "statusLabel" | "tone" | "detail"> | null => {
+    switch (order.status) {
+      case "registered":
+        return order.domain_added_to_project
+          ? { statusLabel: "Aktiv", tone: "ok", detail: "Kopplad till din sajt." }
+          : { statusLabel: "Registrerad", tone: "ok", detail: "Inte kopplad till en sajt ännu." };
+      case "paid":
+      case "registering":
+        return order.failure_reason === "awaiting_registrar_review"
+          ? { statusLabel: "Registreras", tone: "pending", detail: "Vi följer upp köpet hos Loopia." }
+          : { statusLabel: "Registreras", tone: "pending", detail: "Betalningen är mottagen." };
+      case "registration_failed":
+        return order.failure_reason?.startsWith("refund_pending:")
+          ? { statusLabel: "Återbetalas", tone: "pending", detail: "Köpet kunde inte slutföras." }
+          : { statusLabel: "Behöver hjälp", tone: "problem", detail: "Kontakta oss och ange order " + order.id + "." };
+      case "refunded":
+        return { statusLabel: "Återbetald", tone: "muted", detail: "Köpet gick inte igenom och pengarna är tillbaka." };
+      default:
+        return null;
+    }
+  })();
+  if (!state) return null;
+  return {
+    id: order.id,
+    domain: order.domain,
+    ...state,
+    projectId: order.project_id,
+    priceSek: order.price_ore === null ? null : order.price_ore / 100,
+    renewalSek: order.renewal_price_ore === null ? null : order.renewal_price_ore / 100,
+    registeredAt: order.registered_at?.toISOString() ?? null,
+  };
+}
