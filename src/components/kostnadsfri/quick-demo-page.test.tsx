@@ -52,6 +52,20 @@ describe("QuickDemoPage", () => {
     expect(screen.getByRole("button", { name: "Öppna i byggaren" })).toBeTruthy();
   });
 
+  it.each([
+    [2, "Två ändringar ingår utan kostnad.", "2 fria ändringar kvar"],
+    [1, "En ändring ingår utan kostnad.", "1 fri ändring kvar"],
+    [0, "De fria ändringarna är använda.", "0 fria ändringar kvar"],
+  ])("lovar aldrig fler fria ändringar än räknaren visar (%i kvar)", async (remaining, promise, counter) => {
+    window.location.hash = "#demo=" + "e".repeat(43);
+    answerState({ remaining, canStart: true });
+    render(<QuickDemoPage {...props} />);
+    const alina = await screen.findByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    await waitFor(() => expect(alina.textContent).toContain(promise));
+    expect(alina.textContent).not.toContain("Tre ändringar ingår utan kostnad");
+    expect(screen.getByText(counter)).toBeTruthy();
+  });
+
   it("visar bara förslaget för en länk utan ägarnyckel", async () => {
     const fetchMock = answerState({ remaining: 3 });
     render(<QuickDemoPage {...props} />);

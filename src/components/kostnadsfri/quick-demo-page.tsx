@@ -23,6 +23,14 @@ const primary = `rounded-full bg-brand-teal px-5 py-2 text-sm font-semibold text
 const toggle = (active: boolean) =>
   `rounded-full px-3 py-1 text-xs font-medium ${active ? "bg-zinc-100 text-zinc-950" : "text-zinc-300 hover:text-white"} ${focus}`;
 
+/** Alinas löfte följer räknaren: hon lovar aldrig fler fria ändringar än som finns kvar. */
+function freeEditsPromise(remaining: number): string {
+  if (remaining >= 3) return "Tre ändringar ingår utan kostnad.";
+  if (remaining === 2) return "Två ändringar ingår utan kostnad.";
+  if (remaining === 1) return "En ändring ingår utan kostnad.";
+  return "De fria ändringarna är använda.";
+}
+
 export function QuickDemoPage({
   slug,
   companyName,
@@ -245,7 +253,7 @@ export function QuickDemoPage({
                 {canBuild
                   ? inBuilder
                     ? `Sajten för ${companyName} ligger i byggaren. Fortsätt där och säg vad som ska ändras.`
-                    : `Det här är ett första förslag för ${companyName}. Öppna det i byggaren och säg vad ni vill ändra – färger, text eller kontaktuppgifter. Tre ändringar ingår utan kostnad.`
+                    : `Det här är ett första förslag för ${companyName}. Öppna det i byggaren och säg vad ni vill ändra – färger, text eller kontaktuppgifter. ${freeEditsPromise(remaining)}`
                   : `Det här är ett första förslag för ${companyName}. Öppna länken från mejlet för att göra det till ert eget.`}
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
