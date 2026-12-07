@@ -265,8 +265,9 @@ export function useQuickStartFollowup({
   // tier from its own closure, so it must be the one built with "premium".
   // `isModelTierReady` is a ref-backed function whose changes do not show up
   // in any dependency, so this effect checks on every render while a send waits.
-  // `sentRef` ends the wait and the prompt is dropped; only a retry the server
-  // answers with `started` sets a new `pendingSend`.
+  // `sentRef` ends the wait for good: the stale `pendingSend` stays in state but
+  // is never sent. Only a retry the server answers with `started` clears
+  // `sentRef`, and it sets a new `pendingSend` in the same synchronous step.
   useEffect(() => {
     if (!pendingSend || sentRef.current) return;
     const { prompt, request } = pendingSend;
@@ -274,7 +275,6 @@ export function useQuickStartFollowup({
       // The customer opened another chat before the send: hand the start back
       // quietly so a later visit to this chat can run it.
       sentRef.current = true;
-      setPendingSend(null);
       void handBackRef.current(request, false);
       return;
     }
@@ -284,7 +284,6 @@ export function useQuickStartFollowup({
       if (tierRequestsRef.current >= MAX_TIER_REQUESTS) {
         // Something keeps changing the tier back: do not build on another tier.
         sentRef.current = true;
-        setPendingSend(null);
         void handBackRef.current(request, true);
         return;
       }
@@ -294,7 +293,6 @@ export function useQuickStartFollowup({
     }
 
     sentRef.current = true;
-    setPendingSend(null);
     void sendMessage(prompt)
       .then((outcome) => {
         if (
