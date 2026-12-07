@@ -30,6 +30,18 @@ När byggmotorn väntar på ett val kan du besvara det i samma chatt. Du kan ock
 ställa en ny fråga till Alina medan byggfrågan väntar. Om du till exempel
 skriver ett företagsnamn som svar finns **Svara på byggfrågan** i Auto.
 
+### Komposerns knappar
+
+Under textrutan finns en rad: plus (**Lägg till underlag**), Markera element,
+**Verktyg**, lägesväljaren och Skicka. Allt annat ligger bakom plus eller
+Verktyg, så raden får plats på 390 px. På mobil är knapparna 44 px.
+Ägare: [`ChatInterface.tsx`](../../src/components/builder/chat/ChatInterface.tsx).
+
+| Knapp | Innehåll |
+|---|---|
+| Lägg till underlag | **Ladda upp filer**, **Från mediebiblioteket**, **Text eller PDF till bygget**, **Läs en webbsida** och **Figma-länk**. Webbsidan och Figma-fältet öppnas ovanför raden. Text eller PDF är avstängd i Fråga och medan ett bygge pågår, och menyn säger varför. Utan media finns bara webbsidan och Figma. |
+| Verktyg | **Plan**, **Förbättra texten**, **Block**, röst och modellnivå. I byggkuben har Verktyg-sidan modellnivån, så komposern visar den inte där. |
+
 ## Alinas bild och röst i samma samtal
 
 Alinas scen (`SajtagentAvatar` → `AlinaStage`) läser upp hennes befintliga

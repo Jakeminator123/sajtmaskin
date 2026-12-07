@@ -6,8 +6,11 @@
  *
  * Sedan 2026-11-11 (C2) är Verktyg-raden hopfälld bakom knappen «Verktyg»;
  * testerna fäller ut den först. Ett påslaget läge fäller ut raden själv.
+ * Sedan H29 ligger allt underlag (filer, mediebiblioteket, text eller PDF,
+ * webbsida, Figma) bakom plusknappen «Lägg till underlag».
  */
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useImperativeHandle } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SajtagentContextValue } from "./sajtagent/SajtagentProvider";
 
@@ -16,7 +19,10 @@ const composer = vi.hoisted(() => ({
   voiceRecorder: vi.fn<(props: { onRecordingChange?: (on: boolean) => void }) => React.ReactNode>(
     () => null,
   ),
-  fileUploadZone: vi.fn<() => React.ReactNode>(() => null),
+  fileUploadZone: vi.fn<
+    (props: { ref?: React.Ref<{ openPicker: () => void }>; hideAddButton?: boolean }) => React.ReactNode
+  >(() => null),
+  openPicker: vi.fn(),
 }));
 
 vi.mock("./sajtagent/SajtagentProvider", () => ({
@@ -33,16 +39,17 @@ vi.mock("@/components/forms/voice-recorder", () => ({
 
 vi.mock("@/components/media/file-upload-zone", () => ({
   FileUploadZone: composer.fileUploadZone,
+  MAX_UPLOAD_FILES: 5,
   filesToAttachments: () => [],
   filesToPromptText: () => "",
 }));
 
 vi.mock("@/components/media/media-drawer", () => ({
-  MediaDrawer: () => null,
+  MediaDrawer: ({ isOpen }: { isOpen: boolean }) => (isOpen ? <div role="dialog" aria-label="Mediebibliotek" /> : null),
 }));
 
 vi.mock("@/components/media/text-uploader", () => ({
-  TextUploader: () => null,
+  TextUploader: ({ isOpen }: { isOpen: boolean }) => (isOpen ? <div role="dialog" aria-label="Text eller PDF" /> : null),
 }));
 
 vi.mock("@/lib/hooks/useIntegrationStatus", () => ({
@@ -85,6 +92,12 @@ function makeAgent(): SajtagentContextValue {
 
 function openTools() {
   fireEvent.click(screen.getByRole("button", { name: "Verktyg" }));
+}
+
+/** Radix öppnar menyn på Enter (jsdom saknar pekarhändelserna). */
+function openAttachMenu() {
+  fireEvent.keyDown(screen.getByRole("button", { name: "Lägg till underlag" }), { key: "Enter" });
+  return screen.getByRole("menu");
 }
 
 describe("ChatInterface — previewlägen i Verktyg-raden", () => {
@@ -179,7 +192,12 @@ describe("ChatInterface — lugnare inmatning", () => {
         Röstinspelning
       </button>
     ));
-    composer.fileUploadZone.mockImplementation(() => <button type="button">Lägg till media</button>);
+    // Riktiga zonen visar bara bilagorna i komposern (`hideAddButton`);
+    // plusknappens meny öppnar dess filväljare genom handtaget.
+    composer.fileUploadZone.mockImplementation((props) => {
+      useImperativeHandle(props.ref, () => ({ openPicker: composer.openPicker }));
+      return props.hideAddButton ? null : <button type="button">Lägg till media</button>;
+    });
   });
 
   afterEach(() => {
@@ -189,7 +207,7 @@ describe("ChatInterface — lugnare inmatning", () => {
     vi.clearAllMocks();
   });
 
-  it("visar bara textfält, bilaga, läge, mottagare och Skicka tills Verktyg fälls ut", () => {
+  it("visar bara textfält, plus, läge, mottagare och Skicka tills Verktyg fälls ut", () => {
     composer.agent = makeAgent();
     render(
       <ChatInterface
@@ -201,17 +219,101 @@ describe("ChatInterface — lugnare inmatning", () => {
       />,
     );
     expect(screen.getByRole("textbox", { name: "Skriv en uppdatering" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Lägg till media" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Lägg till underlag" })).toBeTruthy();
+    // Bara ett plus i komposern: zonens egen knapp är dold.
+    expect(screen.queryByRole("button", { name: "Lägg till media" })).toBeNull();
     // Utan `onComposerModeChange` äger den som renderar komposern läget.
     expect(screen.queryByRole("radiogroup", { name: "Mottagare för nästa meddelande" })).toBeNull();
     expect(screen.getByTestId("composer-route-hint")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Markera element" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Skicka" })).toBeTruthy();
 
-    for (const name of ["Plan", "Förbättra texten", "Lägg till block", "Media", "Text/PDF", "Röstinspelning"]) {
+    for (const name of ["Plan", "Förbättra texten", "Lägg till block", "Röstinspelning"]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
     expect(screen.queryByRole("slider")).toBeNull();
+    // Webbsidepanelen är stängd (och då dold) tills menyn öppnar den.
+    expect((screen.getByLabelText("Publik URL").closest("details") as HTMLDetailsElement).open).toBe(false);
+  });
+
+  it("H29: ingen funktion försvann när knapparna slogs ihop", () => {
+    composer.agent = makeAgent();
+    render(
+      <ChatInterface
+        chatId="chat_1"
+        mediaEnabled
+        composerMode="auto"
+        onComposerModeChange={vi.fn()}
+        previewModes={buildPreviewModes()}
+        selectedModelTier="pro"
+        onSelectedModelTierChange={vi.fn()}
+      />,
+    );
+
+    // Underlag: fem vägar bakom ett plus.
+    const menu = openAttachMenu();
+    const titles = ["Ladda upp filer", "Från mediebiblioteket", "Text eller PDF till bygget", "Läs en webbsida", "Figma-länk"];
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items).toHaveLength(titles.length);
+    items.forEach((item, index) => expect(item.textContent?.startsWith(titles[index])).toBe(true));
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /^Ladda upp filer/ }));
+    expect(composer.openPicker).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(openAttachMenu()).getByRole("menuitem", { name: /^Från mediebiblioteket/ }));
+    expect(screen.getByRole("dialog", { name: "Mediebibliotek" })).toBeTruthy();
+
+    fireEvent.click(within(openAttachMenu()).getByRole("menuitem", { name: /^Text eller PDF/ }));
+    expect(screen.getByRole("dialog", { name: "Text eller PDF" })).toBeTruthy();
+
+    fireEvent.click(within(openAttachMenu()).getByRole("menuitem", { name: /^Läs en webbsida/ }));
+    expect((screen.getByLabelText("Publik URL").closest("details") as HTMLDetailsElement).open).toBe(true);
+
+    fireEvent.click(within(openAttachMenu()).getByRole("menuitem", { name: /^Figma-länk/ }));
+    expect(screen.getByRole("textbox", { name: "Figma-länk" })).toBeTruthy();
+
+    // Resten: Verktyg-raden, markera, läge och Skicka.
+    openTools();
+    const row = screen.getByRole("group", { name: "Fler verktyg" });
+    for (const name of ["Plan", "Förbättra texten", "Lägg till block", "Röstinspelning"]) {
+      expect(within(row).getByRole("button", { name })).toBeTruthy();
+    }
+    expect(within(row).getByRole("slider")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Markera element" })).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "Mottagare för nästa meddelande" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Skicka" })).toBeTruthy();
+  });
+
+  it("H29: utan media finns webbsidan och Figma kvar i menyn", () => {
+    render(<ChatInterface chatId="chat_1" previewModes={buildPreviewModes()} />);
+    const menu = openAttachMenu();
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(2);
+    expect(within(menu).getByRole("menuitem", { name: /^Läs en webbsida/ })).toBeTruthy();
+    expect(within(menu).getByRole("menuitem", { name: /^Figma-länk/ })).toBeTruthy();
+  });
+
+  it("H29: Text eller PDF är avstängd med ett skäl i Fråga-läget", () => {
+    render(
+      <ChatInterface chatId="chat_1" mediaEnabled composerMode="agent" onComposerModeChange={vi.fn()} />,
+    );
+    const item = within(openAttachMenu()).getByRole("menuitem", { name: /^Text eller PDF/ });
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(item.textContent).toContain("Byt till Auto eller Bygg");
+  });
+
+  it("H29: kubens Verktyg-sida äger modellnivån, så komposern visar den inte", () => {
+    render(
+      <ChatInterface
+        chatId="chat_1"
+        selectedModelTier="pro"
+        onSelectedModelTierChange={vi.fn()}
+        modelTierElsewhere
+      />,
+    );
+    openTools();
+    expect(screen.queryByRole("slider")).toBeNull();
+    expect(screen.getByRole("button", { name: "Verktyg" }).getAttribute("title")).toBe(
+      "Verktyg: plan, förbättra texten, block och röst",
+    );
   });
 
   it("visar lägesväljaren intill Skicka när skalet lämnar över lägesbytet", () => {
@@ -246,8 +348,12 @@ describe("ChatInterface — lugnare inmatning", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const row = screen.getByRole("group", { name: "Fler verktyg" });
     expect(row.id).toBe(rowId);
-    for (const name of ["Plan", "Förbättra texten", "Lägg till block", "Media", "Text/PDF", "Röstinspelning"]) {
+    for (const name of ["Plan", "Förbättra texten", "Lägg till block", "Röstinspelning"]) {
       expect(within(row).getByRole("button", { name })).toBeTruthy();
+    }
+    // Underlag bor bakom plusknappen sedan H29, inte i raden.
+    for (const name of ["Media", "Text/PDF"]) {
+      expect(within(row).queryByRole("button", { name })).toBeNull();
     }
 
     fireEvent.click(toggle);

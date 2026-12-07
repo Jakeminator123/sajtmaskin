@@ -584,6 +584,8 @@ export function BuilderShellContent(vm: BuilderViewModel) {
               onSelectedModelTierChange={vm.setSelectedModelTier}
               // I kuben har avataren en egen sida; komposern visar då ingen egen knapp.
               avatarElsewhere={cubeActive}
+              // Kubens Verktyg-sida har modellnivån; komposern visar den inte där.
+              modelTierElsewhere={cubeActive}
               onTurnSent={handleComposerTurn}
               onTurnKept={handleComposerTurnKept}
               previewModes={
