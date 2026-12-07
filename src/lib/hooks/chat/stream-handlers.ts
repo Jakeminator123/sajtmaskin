@@ -4,6 +4,7 @@ import {
   finalizeStreamStats,
   initStreamStats,
 } from "./helpers";
+import { StreamEndedEarlyError } from "./helpers-errors";
 import {
   handleContentEvent,
   handleIntegrationEvent,
@@ -196,10 +197,10 @@ export async function handleSseStream(
       abortErr.name = "AbortError";
       throw abortErr;
     }
-    throw new Error(
-      state.pendingStreamErrorMessage ||
-        "Streamen avslutades innan genereringen var klar. Försök igen.",
-    );
+    // The server reported its own error before the body stopped: show that.
+    if (state.pendingStreamErrorMessage) throw new Error(state.pendingStreamErrorMessage);
+    // Otherwise the body just stopped; the sender reads the order's receipt.
+    throw new StreamEndedEarlyError();
   }
   if (ctx.streamType === "create" && !state.chatIdFromStream) {
     throw new Error("No chat ID returned from stream");

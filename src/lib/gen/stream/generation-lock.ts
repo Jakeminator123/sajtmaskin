@@ -14,6 +14,7 @@
 import { randomUUID } from "node:crypto";
 import { REDIS_KEY_PREFIX } from "@/lib/config";
 import { getRedis } from "@/lib/data/redis";
+import { keepGenerationCleanupAlive } from "./generation-work";
 
 export const CHAT_GENERATION_LOCK_TTL_SECONDS = 12 * 60;
 // Admission includes pre-stream work and cleanup. This exceeds the deployed
@@ -178,24 +179,20 @@ export function bindChatGenerationLockToResponse(
 ): Response {
   if (!lock) return response;
   let released = false;
+  let releasing: Promise<void> = Promise.resolve();
   const releaseOnce = (handlerFinished = false) => {
     if (released) return;
     // Without execution tracking, an abort is not proof that billing stopped.
     if (options.signal?.aborted && !options.workComplete && !handlerFinished) return;
     released = true;
-    if (options.workComplete) {
-      void options.workComplete.then(
-        () => releaseChatGenerationLock(lock),
-        () => releaseChatGenerationLock(lock),
-      );
-    } else {
-      void releaseChatGenerationLock(lock);
-    }
+    const release = () => releaseChatGenerationLock(lock);
+    releasing = options.workComplete ? options.workComplete.then(release, release) : release();
   };
   const contentType = response.headers.get("content-type") ?? "";
   const isSse = contentType.includes("text/event-stream");
   if (!isSse || !response.body) {
     releaseOnce(true);
+    keepGenerationCleanupAlive(releasing);
     return response;
   }
 
@@ -207,11 +204,14 @@ export function bindChatGenerationLockToResponse(
       releaseOnce();
     },
   });
-  response.body.pipeTo(transform.writable).catch(() => {
+  const delivered = response.body.pipeTo(transform.writable).catch(() => {
     // Read-side cancellation is not execution completion. A tracked engine
     // releases after cleanup; unknown streams conservatively keep the TTL.
     if (options.workComplete || !options.retainOnFailure) releaseOnce();
   });
+  // The response ending, or the client leaving, must not freeze the release
+  // halfway: keep the invocation alive until the lock is actually free.
+  keepGenerationCleanupAlive(delivered.then(() => releasing));
 
   return new Response(transform.readable, {
     status: response.status,

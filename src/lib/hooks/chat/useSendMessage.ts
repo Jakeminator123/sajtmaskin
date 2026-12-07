@@ -7,16 +7,22 @@ import {
   isDefiniteBuildRejection,
   pendingBuildRequest,
   followReplayedBuildRequest,
+  announceBuildBusy,
+  announceStalledBuild,
+  dismissBuildRetry,
+  resolveStalledBuildRequest,
   restorePendingBuildChoices,
+  STALLED_BUILD_MESSAGES,
+  startBuildCheck,
 } from "./build-request";
 import { toast } from "sonner";
 import { MODEL_LABELS, canonicalizeModelId, canonicalModelIdToOwnModelId, getBuildProfileId } from "@/lib/models/catalog";
 import { debugLog, errorLog } from "@/lib/utils/debug";
 import { PROMPT_SOURCE_UI_PART_TYPE } from "@/lib/builder/types";
-import { STREAM_SAFETY_TIMEOUT_DEFAULT_MS } from "./constants";
 import type {
   MessageOptions,
   ChatMessagingParams,
+  RetryBuildRef,
   SendMessageOutcome,
 } from "./types";
 import {
@@ -25,8 +31,11 @@ import {
   CREATE_CHAT_CONNECTION_BROKEN_MESSAGE,
   isSajtmaskinAuthRequired,
   isAbortLikeError,
+  isBrokenStream,
+  isBuildCancelled,
   isClientInitiatedAbort,
   isNetworkError,
+  isStreamStalled,
 } from "./helpers";
 import { handleSseStream } from "./stream-handlers";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
@@ -36,7 +45,7 @@ import {
   serializeAttachmentUrls,
 } from "@/lib/builder/pending-builder-draft";
 import { runF3FinalizeAction } from "@/lib/builder/f3-finalize-action";
-import { appendStreamWarning } from "@/lib/builder/stream-warning";
+import { appendStreamWarning, splitTrailingStreamWarning } from "@/lib/builder/stream-warning";
 import { dispatchF3Requirements, dispatchF3Status } from "@/lib/builder/project-env-events";
 import {
   buildInitBuildChoicesInstructions,
@@ -62,9 +71,11 @@ export function useSendMessage(
     ) => Promise<boolean>;
     streamAbortRef: React.MutableRefObject<AbortController | null>;
     lastSentSystemPromptRef: React.MutableRefObject<string | null>;
-    startStreamSafetyTimer: (timeoutMs?: number) => void;
+    startStreamSafetyTimer: () => void;
     touchStreamSafetyTimer: () => void;
     clearStreamSafetyTimer: () => void;
+    /** The public send (with its autofix bookkeeping) for a toast's «Försök igen». */
+    retryBuildRef?: RetryBuildRef;
   },
 ) {
   const {
@@ -116,6 +127,7 @@ export function useSendMessage(
     startStreamSafetyTimer,
     touchStreamSafetyTimer,
     clearStreamSafetyTimer,
+    retryBuildRef,
   } = deps;
 
   const sendMessage = useCallback(
@@ -126,6 +138,8 @@ export function useSendMessage(
       if (!messageText?.trim()) {
         return { status: "rejected", reason: "empty_message", turnRecorded: false };
       }
+      // A new send makes an older failure's «Försök igen» stale.
+      dismissBuildRetry();
 
       if (isAuthReady && isAuthenticated === false) {
         savePendingBuilderDraft({
@@ -209,8 +223,11 @@ export function useSendMessage(
         errorData: Record<string, unknown> | null,
       ): boolean => {
         if (status !== 409 || errorData?.reason !== "generation_in_progress") return false;
-        toast.error("En generation pågår redan. Vänta tills den är klar.");
-        settleRejectedTurn("En generation pågår redan — vänta tills den är klar.");
+        // The composer keeps its draft for this outcome (`turnRecorded: false`),
+        // so its Skicka is the retry. Laga and repairs have no draft to resend.
+        settleRejectedTurn(announceBuildBusy(options.onTurnAccepted
+          ? undefined
+          : { chatId, run: () => retryBuildRef?.current?.({ chatId, message: messageText, options }) }));
         return true;
       };
       const handleGenerationLockUnavailable = (
@@ -281,7 +298,64 @@ export function useSendMessage(
       // aborts (we cancelled this controller) vs server/provider-initiated
       // aborts (controller still un-aborted but `fetch` rejected).
       let streamController: AbortController | null = null;
+      // The server accepted the order and its stream began: from here a broken
+      // connection is read from the receipt instead of reported as an error.
+      let streamOpened = false;
+      let sentBaseVersionId: string | undefined;
       const isFirstBuildAfterGate = !activeVersionId;
+
+      /** A followed order finished on the server: show it like a streamed one. */
+      const completeFollowedOrder = (
+        order: { scope: string; id: string },
+        replayed: { versionId?: string },
+      ): SendMessageOutcome => {
+        finishBuildRequest(order.scope, order.id);
+        mutateVersions();
+        onGenerationComplete?.({ chatId, ...replayed });
+        clearPendingBuilderDraft();
+        if (isFirstBuildAfterGate && replayed.versionId) resetInitBuildChoices();
+        const versionId = replayed.versionId !== sentBaseVersionId ? replayed.versionId : undefined;
+        if (versionId) dispatchBuilderVersionSaved({
+          chatId, versionId, baseVersionId: sentBaseVersionId || undefined,
+          actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
+          turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
+        });
+        return { status: "started", via: "stream", ...(versionId && { versionId }) };
+      };
+
+      /**
+       * The stream went silent and was given up, or the connection broke.
+       * Release "Bygger …" at once and read what the order became, instead of
+       * an error or a spinner that never ends. A new send, Avbryt or leaving
+       * the chat ends the check.
+       */
+      const recoverStalledStream = async (
+        order: { scope: string; id: string },
+      ): Promise<SendMessageOutcome> => {
+        const recovery = startBuildCheck();
+        streamAbortRef.current = recovery;
+        const showLine = (line: string) => setMessages((prev) => prev.map((m) => m.id === assistantMessageId
+          ? { ...m, content: appendStreamWarning(splitTrailingStreamWarning(m.content ?? "").body, line), isStreaming: false }
+          : m));
+        showLine(STALLED_BUILD_MESSAGES.checking);
+        try {
+          const outcome = await resolveStalledBuildRequest(chatId, order, recovery.signal, setMessages);
+          if (outcome.state === "completed") {
+            return completeFollowedOrder(order, outcome.versionId ? { versionId: outcome.versionId } : {});
+          }
+          mutateVersions();
+          // A failed order is finished, so a retry builds anew; an unresolved one reconnects.
+          const message = announceStalledBuild(outcome.state, {
+            chatId, run: () => retryBuildRef?.current?.({ chatId, message: messageText, options }),
+          });
+          showLine(message);
+          return { status: "failed", message };
+        } catch {
+          return { status: "aborted", by: "client" };
+        } finally {
+          if (streamAbortRef.current === recovery) streamAbortRef.current = null;
+        }
+      };
 
       try {
         // Follow-ups are delta operations; keep the user's wording intact.
@@ -381,6 +455,7 @@ export function useSendMessage(
         const trimmedVersionId = usedEngineBaseVersionOverride
           ? engineBaseVersionIdOverride.trim()
           : activeVersionId?.trim();
+        sentBaseVersionId = trimmedVersionId;
         if (trimmedVersionId) {
           promptMeta.engineBaseVersionId = trimmedVersionId;
         }
@@ -456,7 +531,7 @@ export function useSendMessage(
         streamAbortRef.current?.abort();
         streamController = new AbortController();
         streamAbortRef.current = streamController;
-        startStreamSafetyTimer(STREAM_SAFETY_TIMEOUT_DEFAULT_MS);
+        startStreamSafetyTimer();
 
         const streamRequestStartedAt = Date.now();
         const recoveredIntent = recovery && buildRequestIntent(messageText, { options, ...recovery.controls, buildIntent: effectiveBuildIntent });
@@ -735,24 +810,14 @@ export function useSendMessage(
             options.onTurnAccepted?.();
             const replayed = await followReplayedBuildRequest(chatId, order.id, streamController.signal, setMessages, touchStreamSafetyTimer);
             streamController.signal.throwIfAborted();
-            finishBuildRequest(order.scope, order.id);
-            mutateVersions();
-            onGenerationComplete?.({ chatId, ...replayed });
-            clearPendingBuilderDraft();
-            if (isFirstBuildAfterGate && replayed.versionId) resetInitBuildChoices();
-            const versionId = replayed.versionId !== trimmedVersionId ? replayed.versionId : undefined;
-            if (versionId) dispatchBuilderVersionSaved({
-              chatId, versionId, baseVersionId: trimmedVersionId || undefined,
-              actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
-              turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
-            });
-            return { status: "started", via: "stream", ...(versionId && { versionId }) };
+            return completeFollowedOrder(order, replayed);
           }
           throw new Error("Ogiltigt svar från byggströmmen");
         }
         // Servern har tagit emot turen: prompten bor i tråden från och med nu.
         // Bygget tar minuter, så den som håller ett utkast får veta det direkt.
         options.onTurnAccepted?.();
+        streamOpened = true;
         const streamResult = await handleSseStream(
           response,
           {
@@ -794,9 +859,15 @@ export function useSendMessage(
         return { status: "started", via: "stream", ...(versionId && { versionId }) };
       } catch (error) {
         if (error instanceof ConfirmedBuildFailure && pendingOrder) finishBuildRequest(pendingOrder.scope, pendingOrder.id);
+        // Avbryt stops the build on the server too: the same text sent again
+        // (Laga always is) must order anew, not follow the stopped build.
+        if (pendingOrder && isBuildCancelled(streamController?.signal)) finishBuildRequest(pendingOrder.scope, pendingOrder.id);
         if (pendingOrder && isBuildRequestPending(pendingOrder.scope, pendingOrder.id)) {
           const pendingBuildRequestId = pendingOrder.id;
           setMessages((prev) => prev.map((m) => m.id === userMessageId ? { ...m, pendingBuildRequestId } : m));
+          if (isStreamStalled(streamController?.signal) || (streamOpened && isBrokenStream(error, streamController?.signal))) {
+            return await recoverStalledStream(pendingOrder);
+          }
         }
         if (isClientInitiatedAbort(error, streamController)) {
           debugLog("AI", "Streaming send aborted by client");
@@ -885,6 +956,7 @@ export function useSendMessage(
       startStreamSafetyTimer,
       touchStreamSafetyTimer,
       clearStreamSafetyTimer,
+      retryBuildRef,
       streamAbortRef,
       lastSentSystemPromptRef,
       setPreviewPending,

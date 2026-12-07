@@ -11,7 +11,7 @@ import { clearFirstBuildFromWelcome, noteFirstBuildFromWelcome } from "@/lib/bui
 import { useChatMessaging } from "./useChatMessaging";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
 
-vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn(), message: vi.fn() }) }));
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn(), message: vi.fn(), dismiss: vi.fn() }) }));
 vi.mock("@/lib/utils/debug", () => ({ debugLog: vi.fn(), errorLog: vi.fn(), warnLog: vi.fn() }));
 
 const fetchMock = vi.fn();
@@ -91,11 +91,13 @@ describe("submitted palettes across a real page module reload", () => {
       useMessaging: (await import("./useChatMessaging")).useChatMessaging,
     };
     const reloaded = renderHook(() => useThemeBuild(projectId, chatId, reloadedModules, versionId));
+    // The broken stream read its receipt (unreachable here), which kept the order.
+    expect(fetchMock.mock.calls[1][0]).toBe(`/api/engine/chats/${chatId}/build-request`);
     // Another broken stream keeps the user row bound to this exact saved order.
     fetchMock.mockRejectedValueOnce(new TypeError("network error during reconnect"));
     await act(async () => { await reloaded.result.current.sendMessage(message); });
-    expect(fetchMock.mock.calls[1][0]).toBe(url);
-    expect(fetchMock.mock.calls[1][1]).toMatchObject({ headers: original.headers, body: original.body });
+    expect(fetchMock.mock.calls[2][0]).toBe(url);
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({ headers: original.headers, body: original.body });
     expect(reloaded.result.current.designTheme).toBe("blue");
     expect(reloaded.result.current.messages.find(row => row.role === "user" && row.content === message)?.pendingBuildRequestId).toBe(id);
 
@@ -141,15 +143,17 @@ describe("initial theme recovery through generation preferences and normal messa
     if (nextTheme) act(() => restored.result.current.setDesignTheme(nextTheme));
     fetchMock.mockResolvedValueOnce(Response.json({ reason: "generation_in_progress" }, { status: 409 }));
     await act(async () => { await restored.result.current.sendMessage("Bygg en sajt för Solrosen AB"); });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    const retry = fetchMock.mock.calls[1][1] as RequestInit;
+    // The order, its broken stream's receipt read (unreachable here), and the retry.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/engine/chats/theme-chat/build-request");
+    const retry = fetchMock.mock.calls[2][1] as RequestInit;
     if (nextTheme) {
-      expect(fetchMock.mock.calls[1][0]).toBe("/api/engine/chats/theme-chat/stream");
+      expect(fetchMock.mock.calls[2][0]).toBe("/api/engine/chats/theme-chat/stream");
       expect(retry.headers).not.toEqual(original.headers);
       expect(retry.body).not.toBe(original.body);
     } else {
       expect(retry.headers).toEqual(original.headers);
-      expect(fetchMock.mock.calls[1][0]).toBe("/api/engine/chats/stream");
+      expect(fetchMock.mock.calls[2][0]).toBe("/api/engine/chats/stream");
       expect(retry.body).toBe(original.body);
     }
     expect(hydratedTheme).toBe("blue");
