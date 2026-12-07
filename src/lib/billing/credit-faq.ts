@@ -7,7 +7,7 @@ import { GENERATION_OVERDRAFT_CREDITS } from "@/lib/credits/pricing";
 export const homepageCreditFaq = [
   {
     q: "Vad är en credit?",
-    a: "1 kr = 1 credit. Credits är tillgodohavande du köper som engångspaket och använder när du bygger, ändrar eller publicerar.",
+    a: "Credits är tillgodohavande du köper som engångspaket och använder när du bygger, ändrar eller publicerar. En credit kostar 1 kr i Startpaketet, och större paket ger fler credits per krona.",
   },
   {
     q: "När används credits?",

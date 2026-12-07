@@ -31,6 +31,33 @@ describe("RequireAuthModal", () => {
     expect(push).toHaveBeenCalledWith("/buy-credits");
   });
 
+  it("takes the builder path along to the buy page as the way back", () => {
+    render(
+      <RequireAuthModal
+        isOpen
+        onClose={vi.fn()}
+        reason="credits"
+        returnTo="/builder?chatId=chat_1&project=p1"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Köp credits" }));
+
+    expect(push).toHaveBeenCalledWith(
+      "/buy-credits?returnTo=%2Fbuilder%3FchatId%3Dchat_1%26project%3Dp1",
+    );
+  });
+
+  it("drops a way back that does not lead to the builder", () => {
+    render(
+      <RequireAuthModal isOpen onClose={vi.fn()} reason="credits" returnTo="//evil.example/builder" />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Köp credits" }));
+
+    expect(push).toHaveBeenCalledWith("/buy-credits");
+  });
+
   it("lets the customer close the buy path and keep building later", () => {
     const onClose = vi.fn();
     render(<RequireAuthModal isOpen onClose={onClose} reason="credits" />);

@@ -41,13 +41,60 @@ export function buildCreditPackagePriceDataLineItem(
   };
 }
 
-export function buildCreditPackageLineItem(
+/**
+ * Sant när Stripes pris tar exakt paketets belopp i öre, i svenska kronor, som
+ * ett aktivt engångspris.
+ */
+export function stripePriceMatchesCreditPackage(
+  price: Pick<Stripe.Price, "active" | "currency" | "type" | "unit_amount">,
   packageData: CreditPackageForCheckout,
-): CreditCheckoutLineItem {
-  if (packageData.priceId) {
-    return { price: packageData.priceId, quantity: 1 };
+): boolean {
+  return (
+    price.active === true &&
+    price.type === "one_time" &&
+    price.currency === "sek" &&
+    price.unit_amount === packageData.price * 100
+  );
+}
+
+/**
+ * Ett konfigurerat `STRIPE_PRICE_*` används bara när Stripes pris har paketets
+ * belopp och valutan sek. Annars kunde en gammal katalogpost ta det gamla
+ * beloppet för paketets nya credits. Ett pris i Stripe kan inte byta belopp
+ * eller valuta efter att det skapats, så kontrollen gäller även när sessionen
+ * skapas strax efter. Allt annat, även ett fel vid uppslaget, loggas och ger
+ * `price_data` från paketlistan.
+ */
+export async function resolveVerifiedConfiguredPriceId(
+  stripe: Stripe,
+  packageData: CreditPackageForCheckout,
+): Promise<string | undefined> {
+  const priceId = packageData.priceId;
+  if (!priceId) return undefined;
+  try {
+    const price = await stripe.prices.retrieve(priceId);
+    if (stripePriceMatchesCreditPackage(price, packageData)) return priceId;
+    console.warn(
+      "[Stripe/checkout] Konfigurerat price-id har inte paketets belopp — använder price_data",
+      {
+        packageId: packageData.id,
+        priceId,
+        expectedUnitAmount: packageData.price * 100,
+        priceUnitAmount: price.unit_amount,
+        priceCurrency: price.currency,
+        priceType: price.type,
+        priceActive: price.active,
+      },
+    );
+  } catch (error) {
+    console.warn("[Stripe/checkout] Konfigurerat price-id kunde inte läsas — använder price_data", {
+      packageId: packageData.id,
+      priceId,
+      stripeCode: error instanceof Stripe.errors.StripeError ? error.code : undefined,
+      stripeMessage: error instanceof Error ? error.message : String(error),
+    });
   }
-  return buildCreditPackagePriceDataLineItem(packageData);
+  return undefined;
 }
 
 /**
@@ -71,8 +118,10 @@ export async function createCreditCheckoutSession(
   packageData: CreditPackageForCheckout,
   sessionParams: Omit<Stripe.Checkout.SessionCreateParams, "line_items">,
 ): Promise<Stripe.Checkout.Session> {
-  const configuredPriceId = packageData.priceId;
-  const primaryLineItem = buildCreditPackageLineItem(packageData);
+  const verifiedPriceId = await resolveVerifiedConfiguredPriceId(stripe, packageData);
+  const primaryLineItem: CreditCheckoutLineItem = verifiedPriceId
+    ? { price: verifiedPriceId, quantity: 1 }
+    : buildCreditPackagePriceDataLineItem(packageData);
 
   try {
     return await stripe.checkout.sessions.create({
@@ -81,7 +130,7 @@ export async function createCreditCheckoutSession(
     });
   } catch (error) {
     if (
-      !configuredPriceId ||
+      !verifiedPriceId ||
       !(error instanceof Stripe.errors.StripeInvalidRequestError) ||
       !isStripeMissingConfiguredPriceError(error)
     ) {
@@ -92,7 +141,7 @@ export async function createCreditCheckoutSession(
       "[Stripe/checkout] Konfigurerat price-id avvisades av Stripe — faller tillbaka på price_data",
       {
         packageId: packageData.id,
-        priceId: configuredPriceId,
+        priceId: verifiedPriceId,
         stripeCode: error.code,
         stripeParam: error.param,
         stripeMessage: error.message,

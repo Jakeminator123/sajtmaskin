@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { CREDIT_PACKAGES, PREVIOUS_CREDIT_PACKAGE_SIZES } from "@/lib/billing/credit-packages";
 import {
   SEO_LANDING_CTA_HREF,
   SEO_LANDING_PAGES,
@@ -10,7 +11,12 @@ import {
 
 const APP_DIR = join(process.cwd(), "src/app");
 
-const VOLATILE_PRICE_PATTERNS = [/\d+\s*kr\b/i, /\b(?:49|99|179)\b/];
+// Paketens tal, dagens och tidigare, ägs av `credit-packages.ts` och visas på /priser.
+const PACKAGE_NUMBERS = [...CREDIT_PACKAGES, ...PREVIOUS_CREDIT_PACKAGE_SIZES].flatMap((pkg) => [
+  pkg.price,
+  pkg.credits,
+]);
+const VOLATILE_PRICE_PATTERNS = [/\d+\s*kr\b/i, new RegExp(`\\b(?:${PACKAGE_NUMBERS.join("|")})\\b`)];
 
 const CROWNING_PATTERNS = [
   /Sajtmaskin är bäst/i,

@@ -1,20 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Stripe from "stripe";
 import {
-  buildCreditPackageLineItem,
   buildCreditPackagePriceDataLineItem,
   createCreditCheckoutSession,
   isStripeMissingConfiguredPriceError,
+  resolveVerifiedConfiguredPriceId,
+  stripePriceMatchesCreditPackage,
   type CreditPackageForCheckout,
 } from "./stripe-credit-checkout";
 
 const PACKAGE: CreditPackageForCheckout = {
   id: "popular",
-  name: "Popular",
-  diamonds: 99,
-  price: 99,
+  name: "Mellanpaket",
+  diamonds: 400,
+  price: 360,
   priceId: "price_valid",
 };
+
+const MATCHING_PRICE = { active: true, type: "one_time", currency: "sek", unit_amount: 36000 } as const;
 
 function missingPriceError(): Stripe.errors.StripeInvalidRequestError {
   return new Stripe.errors.StripeInvalidRequestError({
@@ -69,36 +72,36 @@ describe("isStripeMissingConfiguredPriceError", () => {
   });
 });
 
-describe("buildCreditPackageLineItem", () => {
-  it("använder konfigurerat price-id när det finns", () => {
-    expect(buildCreditPackageLineItem(PACKAGE)).toEqual({
-      price: "price_valid",
-      quantity: 1,
-    });
-  });
-
-  it("bygger price_data utan price-id", () => {
-    const withoutPriceId = { ...PACKAGE, priceId: undefined };
-    expect(buildCreditPackageLineItem(withoutPriceId)).toEqual(
-      buildCreditPackagePriceDataLineItem(withoutPriceId),
-    );
+describe("stripePriceMatchesCreditPackage", () => {
+  it("godtar bara ett aktivt engångspris med paketets belopp i öre och sek", () => {
+    expect(stripePriceMatchesCreditPackage(MATCHING_PRICE, PACKAGE)).toBe(true);
+    // Den gamla katalogposten: 99 kr för Mellanpaketet.
+    expect(stripePriceMatchesCreditPackage({ ...MATCHING_PRICE, unit_amount: 9900 }, PACKAGE)).toBe(false);
+    expect(stripePriceMatchesCreditPackage({ ...MATCHING_PRICE, currency: "eur" }, PACKAGE)).toBe(false);
+    expect(stripePriceMatchesCreditPackage({ ...MATCHING_PRICE, unit_amount: null }, PACKAGE)).toBe(false);
+    expect(stripePriceMatchesCreditPackage({ ...MATCHING_PRICE, type: "recurring" }, PACKAGE)).toBe(false);
+    expect(stripePriceMatchesCreditPackage({ ...MATCHING_PRICE, active: false }, PACKAGE)).toBe(false);
   });
 });
 
 describe("createCreditCheckoutSession", () => {
   const create = vi.fn();
+  const retrieve = vi.fn();
   const stripe = {
     checkout: { sessions: { create } },
+    prices: { retrieve },
   } as unknown as Stripe;
 
   beforeEach(() => {
     vi.clearAllMocks();
     create.mockResolvedValue({ id: "cs_test", url: "https://checkout.stripe.test/cs_test" });
+    retrieve.mockResolvedValue(MATCHING_PRICE);
   });
 
-  it("skapar session med price-id när Stripe accepterar det", async () => {
+  it("skapar session med price-id när Stripes pris har paketets belopp", async () => {
     await createCreditCheckoutSession(stripe, PACKAGE, { mode: "payment" });
 
+    expect(retrieve).toHaveBeenCalledWith("price_valid");
     expect(create).toHaveBeenCalledTimes(1);
     expect(create).toHaveBeenCalledWith({
       mode: "payment",
@@ -106,7 +109,60 @@ describe("createCreditCheckoutSession", () => {
     });
   });
 
-  it("faller tillbaka på price_data med rätt belopp och valuta", async () => {
+  it("frågar inte Stripe om något pris när inget price-id är konfigurerat", async () => {
+    const withoutPriceId = { ...PACKAGE, priceId: undefined };
+    await createCreditCheckoutSession(stripe, withoutPriceId, { mode: "payment" });
+
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledWith({
+      mode: "payment",
+      line_items: [buildCreditPackagePriceDataLineItem(withoutPriceId)],
+    });
+  });
+
+  it.each([
+    ["en gammal katalogpost med fel belopp", { ...MATCHING_PRICE, unit_amount: 9900 }],
+    ["ett pris i annan valuta", { ...MATCHING_PRICE, currency: "eur" }],
+  ])("använder price_data, inte %s", async (_label, price) => {
+    retrieve.mockResolvedValueOnce(price);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await createCreditCheckoutSession(stripe, PACKAGE, { mode: "payment" });
+
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0]?.[0]).toEqual({
+      mode: "payment",
+      line_items: [
+        {
+          price_data: {
+            currency: "sek",
+            unit_amount: 36000,
+            product_data: { name: "Mellanpaket", description: "400 credits för Sajtmaskin", images: [] },
+          },
+          quantity: 1,
+        },
+      ],
+    });
+    expect(warnSpy).toHaveBeenCalledWith(
+      "[Stripe/checkout] Konfigurerat price-id har inte paketets belopp — använder price_data",
+      expect.objectContaining({ packageId: "popular", priceId: "price_valid", expectedUnitAmount: 36000 }),
+    );
+    warnSpy.mockRestore();
+  });
+
+  it("använder price_data när priset inte går att läsa", async () => {
+    retrieve.mockRejectedValueOnce(missingPriceError());
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    expect(await resolveVerifiedConfiguredPriceId(stripe, PACKAGE)).toBeUndefined();
+    expect(warnSpy).toHaveBeenCalledWith(
+      "[Stripe/checkout] Konfigurerat price-id kunde inte läsas — använder price_data",
+      expect.objectContaining({ packageId: "popular", priceId: "price_valid", stripeCode: "resource_missing" }),
+    );
+    warnSpy.mockRestore();
+  });
+
+  it("faller tillbaka på price_data med rätt belopp och valuta när sessionen avvisar ett kontrollerat price-id", async () => {
     create
       .mockRejectedValueOnce(missingPriceError())
       .mockResolvedValueOnce({ id: "cs_fallback", url: "https://checkout.stripe.test/cs_fallback" });
@@ -123,10 +179,10 @@ describe("createCreditCheckoutSession", () => {
         {
           price_data: {
             currency: "sek",
-            unit_amount: 9900,
+            unit_amount: 36000,
             product_data: {
-              name: "Popular",
-              description: "99 credits för Sajtmaskin",
+              name: "Mellanpaket",
+              description: "400 credits för Sajtmaskin",
             },
           },
           quantity: 1,
