@@ -2,18 +2,19 @@
 
 /**
  * Byggloggen som egen yta i byggkuben: det senaste byggets läge, filer och —
- * för admin — arbetsloggen.
+ * med full logg — arbetsloggen.
  *
  * Läser samma byggdata som byggkortet i chatten (`MessageList` →
  * `GenerationSurface`) men är en ren läsvy: inga knappar, inga motfrågor.
  * Kortet i Svar-sidan äger fortfarande det som går att göra. Samma regel som
- * där avgör vad som syns: arbetsloggen (modellnamn, profiler, faser) är för
- * admin, alla andra ser läge och filer.
+ * där avgör vad som syns: arbetsloggen (modellnamn, profiler, faser) kräver
+ * full logg (`useFullBuildLog`: admin som slagit på den med gesten), alla
+ * andra ser läge och filer.
  */
 
 import { useMemo } from "react";
 import { AlertTriangle, CheckCircle2, FileCode2, Loader2 } from "lucide-react";
-import { useAuthStore } from "@/lib/auth/auth-store";
+import { useFullBuildLog } from "@/lib/builder/full-build-log";
 import { toAIElementsFormat, type MessagePart } from "@/lib/builder/message-adapter";
 import type { ChatMessage } from "@/lib/builder/types";
 import { parseGenerationContent } from "../../chat/generation-content";
@@ -87,7 +88,7 @@ export function selectLatestBuild(
 export function CubeBuildLogFace({
   messages, isStreaming, selectedMessageId, onShowLatest, preview,
 }: CubeBuildLogFaceProps) {
-  const isAdmin = useAuthStore((state) => state.user?.isAdmin === true);
+  const fullLog = useFullBuildLog();
   const latest = useMemo(() => selectLatestBuild(messages, preview, isStreaming), [messages, preview, isStreaming]);
   const log = useMemo(() => {
     if (!selectedMessageId || selectedMessageId === latest?.id) return latest;
@@ -152,7 +153,12 @@ export function CubeBuildLogFace({
       </div>
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3">
-        {isAdmin && items.length > 0 ? <AgentWorkLog items={items} /> : null}
+        {fullLog ? (
+          <p className="text-muted-foreground text-[11px]" data-testid="cube-buildlog-full">
+            Full logg på i den här webbläsaren. Fem snabba tryck på Bygglogg stänger av.
+          </p>
+        ) : null}
+        {fullLog && items.length > 0 ? <AgentWorkLog items={items} /> : null}
 
         {files.length > 0 ? (
           <section aria-label="Filer" className="space-y-2">
@@ -170,7 +176,7 @@ export function CubeBuildLogFace({
           </section>
         ) : null}
 
-        {!isAdmin && files.length === 0 ? (
+        {!fullLog && files.length === 0 ? (
           <p className="text-muted-foreground text-xs leading-5">
             {building
               ? "Filerna visas här så snart byggmotorn börjar skriva dem."

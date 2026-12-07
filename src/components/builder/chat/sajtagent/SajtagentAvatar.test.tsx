@@ -153,6 +153,19 @@ describe("SajtagentAvatar — byggkubens Alina-sida (variant stage)", () => {
     expect(screen.getByText("Prata med Alina")).toBeTruthy();
   });
 
+  it("pekar på chattsidan, eller på textrutan nedanför när komposern står under scenen", () => {
+    const { unmount } = render(<SajtagentAvatar variant="stage" />);
+    fireEvent.click(screen.getByRole("button", { name: "Visa Alina" }));
+    expect(screen.getByText(/textrutan på chattsidan/)).toBeTruthy();
+    unmount();
+
+    render(<SajtagentAvatar variant="stage" composerBelow />);
+    expect(screen.getByText(/textrutan nedanför/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Visa Alina" }));
+    expect(screen.getByText("Skriv eller använd mikrofonen i textrutan nedanför.")).toBeTruthy();
+    expect(screen.queryByText(/chattsidan/)).toBeNull();
+  });
+
   it("säger att hon svarar i text när talservern saknas", () => {
     state.configEnabled = false;
     render(<SajtagentAvatar variant="stage" />);

@@ -6,6 +6,7 @@ import { buildPlanModeAssistantMessage } from "@/lib/gen/plan/review";
 import { buildF3AwaitingInputUiPart } from "@/lib/gen/stream/f3-continuation";
 import { MessageList } from "./MessageList";
 import { useAuthStore, type AuthUser } from "@/lib/auth/auth-store";
+import { resetFullBuildLogForTests, setFullBuildLogForTests } from "@/lib/builder/full-build-log";
 
 vi.mock("streamdown", () => ({
   Streamdown: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -190,8 +191,10 @@ describe("MessageList", () => {
       },
     ];
 
-    // The work log in "Visa detaljer" is admin-only.
+    // The work log in "Visa detaljer" needs the full log: an admin who
+    // switched it on with the hidden gesture (H29).
     useAuthStore.setState({ user: { id: "admin_1", isAdmin: true } as AuthUser });
+    setFullBuildLogForTests(true);
     render(<MessageList chatId="chat_live_progress" messages={messages} isStreaming />);
 
     expect(screen.getByText("Arbetar med din sajt")).toBeTruthy();
@@ -201,6 +204,57 @@ describe("MessageList", () => {
     expect(screen.getByText("Validerar genererad kod (pass 1)")).toBeTruthy();
     expect(screen.getByText("Pågår")).toBeTruthy();
     useAuthStore.setState({ user: null });
+    resetFullBuildLogForTests();
+  });
+
+  describe("H29: full log behind the admin's hidden gesture on «Visa detaljer»", () => {
+    const built: ChatMessage[] = [
+      { id: "u1", role: "user", content: "Bygg en sajt." },
+      {
+        id: "a1",
+        role: "assistant",
+        content: 'Klart.\n\n```tsx file="app/page.tsx"\nexport default function Page() { return null; }\n```',
+        uiParts: [
+          {
+            type: "tool:engine-validate_syntax",
+            toolName: "Validering (syntax + typecheck)",
+            toolCallId: "progress:validate_syntax",
+            state: "output-available",
+            output: { steps: ["Validerar genererad kod (pass 1)"] },
+          },
+        ],
+      },
+    ];
+    const pressDetails = (times: number) => {
+      for (let press = 0; press < times; press += 1) {
+        fireEvent.click(screen.getByRole("button", { name: /(Visa|Dölj) detaljer/ }));
+      }
+    };
+
+    it("an admin sees the customer's details until five quick presses switch the full log on", () => {
+      useAuthStore.setState({ user: { id: "admin_1", isAdmin: true } as AuthUser });
+      try {
+        render(<MessageList chatId="chat_gesture" messages={built} />);
+        pressDetails(1);
+        expect(screen.queryByText("Validerar genererad kod (pass 1)")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Visa råtext" })).toBeNull();
+        pressDetails(4);
+        // Five presses: the drawer is open and the full log is on.
+        expect(screen.getByText("Validerar genererad kod (pass 1)")).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Visa råtext" })).toBeTruthy();
+      } finally {
+        useAuthStore.setState({ user: null });
+        resetFullBuildLogForTests();
+      }
+    });
+
+    it("the same presses do nothing for a customer", () => {
+      render(<MessageList chatId="chat_gesture" messages={built} />);
+      pressDetails(5);
+      expect(screen.queryByText("Validerar genererad kod (pass 1)")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Visa råtext" })).toBeNull();
+      resetFullBuildLogForTests();
+    });
   });
 
   it("surfaces a terminal tool error in the live header while the stream continues", () => {
@@ -965,7 +1019,7 @@ describe("MessageList", () => {
       },
     ];
 
-    render(<MessageList chatId="chat_autofix" messages={messages} />);
+    const view = render(<MessageList chatId="chat_autofix" messages={messages} />);
 
     // A normal user prompt keeps its user bubble styling.
     const normalRow = screen.getByText("Gör headern större.").closest("[data-role]");
@@ -980,9 +1034,21 @@ describe("MessageList", () => {
     expect(repairRow?.getAttribute("data-role")).toBe("system");
     expect(repairRow?.getAttribute("data-role")).not.toBe("user");
 
-    // Expanding still surfaces the real prompt for debugging.
-    fireEvent.click(screen.getByRole("button", { name: /Visa underlaget/ }));
-    expect(screen.getByText(/Issues detected: typecheck failed/)).toBeTruthy();
+    // H29: the prompt is a run order. The customer only sees the label...
+    expect(screen.queryByRole("button", { name: /Visa underlaget/ })).toBeNull();
+    view.unmount();
+
+    // ...and the admin's full log still surfaces the real prompt for debugging.
+    useAuthStore.setState({ user: { id: "admin_1", isAdmin: true } as AuthUser });
+    setFullBuildLogForTests(true);
+    try {
+      render(<MessageList chatId="chat_autofix" messages={messages} />);
+      fireEvent.click(screen.getByRole("button", { name: /Visa underlaget/ }));
+      expect(screen.getByText(/Issues detected: typecheck failed/)).toBeTruthy();
+    } finally {
+      useAuthStore.setState({ user: null });
+      resetFullBuildLogForTests();
+    }
   });
 
   it("labels the original generation and the AUTO-FIX repair as two distinct cards", () => {
@@ -1252,7 +1318,7 @@ describe("MessageList", () => {
       },
     ];
 
-    render(<MessageList chatId="chat_f3_kick" messages={messages} />);
+    const view = render(<MessageList chatId="chat_f3_kick" messages={messages} />);
 
     const normalRow = screen.getByText("Gör headern större.").closest("[data-role]");
     expect(normalRow?.getAttribute("data-role")).toBe("user");
@@ -1267,11 +1333,22 @@ describe("MessageList", () => {
     const kickRow = kickLabel.closest("[data-role]");
     expect(kickRow?.getAttribute("data-role")).toBe("system");
     expect(kickRow?.getAttribute("data-role")).not.toBe("user");
+    // H29: a run order — the prompt is in the admin's full log only.
+    expect(screen.queryByRole("button", { name: /Visa underlaget/ })).toBeNull();
+    view.unmount();
 
-    fireEvent.click(screen.getByRole("button", { name: /Visa underlaget/ }));
-    expect(
-      screen.getByText("Bygg integrationer nu utifrån den finaliserade designversionen."),
-    ).toBeTruthy();
+    useAuthStore.setState({ user: { id: "admin_1", isAdmin: true } as AuthUser });
+    setFullBuildLogForTests(true);
+    try {
+      render(<MessageList chatId="chat_f3_kick" messages={messages} />);
+      fireEvent.click(screen.getByRole("button", { name: /Visa underlaget/ }));
+      expect(
+        screen.getByText("Bygg integrationer nu utifrån den finaliserade designversionen."),
+      ).toBeTruthy();
+    } finally {
+      useAuthStore.setState({ user: null });
+      resetFullBuildLogForTests();
+    }
   });
 
   it("renders a legacy F3-kick prompt (content prefix, no marker) as a system row", async () => {

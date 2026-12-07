@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useAuthStore } from "@/lib/auth/auth-store";
+import { resetFullBuildLogForTests, setFullBuildLogForTests } from "@/lib/builder/full-build-log";
 import type { ChatMessage } from "@/lib/builder/types";
 import type { OpenClawMessage } from "@/lib/openclaw/openclaw-store";
 import { MessageList } from "./MessageList";
@@ -108,7 +110,7 @@ describe("MessageList — Alina i samma tidslinje", () => {
   // Prompten agenten skrev till byggmotorn visades som en blå användarbubbla,
   // som om kunden skrivit den direkt efter sin egen fråga.
   it("visar Alinas byggorder som en hopfälld systemrad, inte som kundens bubbla", () => {
-    render(
+    const list = (
       <MessageList
         chatId="chat_1"
         messages={[
@@ -124,16 +126,30 @@ describe("MessageList — Alina i samma tidslinje", () => {
           agent("q1", "user", "Kan du lägga till en karta?", { anchorBuilderMessageId: "a1" }),
           agent("r1", "assistant", "Jag lägger in en karta.", { anchorBuilderMessageId: "a1" }),
         ]}
-      />,
+      />
     );
+    const view = render(list);
     expect(screen.getByText("Alinas byggorder")).toBeTruthy();
-    // Underlaget finns ett klick bort men ligger inte som en bubbla i flödet.
+    // Ordern ligger inte som en bubbla i flödet, och sedan H29 är ordertexten
+    // en körorder: kunden ser bara raden.
     expect(screen.queryByText("Lägg till en inbäddad karta under kontaktuppgifterna.")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Visa underlaget/ }));
-    expect(screen.getByText("Lägg till en inbäddad karta under kontaktuppgifterna.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Visa underlaget/ })).toBeNull();
     // Kundens enda användarbubbla är frågan till agenten.
     const roles = Array.from(document.querySelectorAll("[data-role]")).map((el) => el.getAttribute("data-role"));
     expect(roles).toEqual(["assistant", "user", "assistant", "system", "assistant"]);
+    view.unmount();
+
+    // Adminens fulla logg har ordertexten ett klick bort.
+    useAuthStore.setState({ user: { isAdmin: true } as never });
+    setFullBuildLogForTests(true);
+    try {
+      render(list);
+      fireEvent.click(screen.getByRole("button", { name: /Visa underlaget/ }));
+      expect(screen.getByText("Lägg till en inbäddad karta under kontaktuppgifterna.")).toBeTruthy();
+    } finally {
+      useAuthStore.setState({ user: null });
+      resetFullBuildLogForTests();
+    }
   });
 
   // Raden skrivs för modellen och visade interna versions-id:n för kunden.

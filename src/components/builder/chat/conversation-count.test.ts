@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { F3_KICK_PROMPT, PROMPT_SOURCE_UI_PART_TYPE, type ChatMessage } from "@/lib/builder/types";
 import type { OpenClawMessage } from "@/lib/openclaw/openclaw-store";
-import { countVisibleConversationMessages } from "./conversation-count";
+import { countIncomingConversationMessages, countVisibleConversationMessages } from "./conversation-count";
 
 const user = (id: string, content: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
   id,
@@ -93,5 +93,24 @@ describe("countVisibleConversationMessages", () => {
     expect(
       countVisibleConversationMessages([user("db-u1", "Bygg"), reply("db-a1", "Klart.")], agentRows),
     ).toBe(4);
+  });
+});
+
+// Buggjakten på H29: kuben räknade kundens eget utskick som oläst.
+describe("countIncomingConversationMessages", () => {
+  it("räknar det som kommit till kunden, inte det kunden själv skrev", () => {
+    const builder = [user("u1", "Bygg en sajt"), reply("a1", "Klart."), user("u2", "Gör rubriken större")];
+    const agentRows = [agent("q1", "user", "Vad tycker du?"), agent("r1", "assistant", "Snyggt!")];
+    expect(countVisibleConversationMessages(builder, agentRows)).toBe(5);
+    expect(countIncomingConversationMessages(builder, agentRows)).toBe(2);
+  });
+
+  it("räknar ett bygge som strömmar och hoppar över interna rader och syntetiska prompts", () => {
+    expect(
+      countIncomingConversationMessages(
+        [user("u1", "Bygg"), reply("a1", "", { isStreaming: true }), user("k1", F3_KICK_PROMPT)],
+        [agent("i1", "assistant", "[Byggresultat] ready", { kind: "internal" })],
+      ),
+    ).toBe(1);
   });
 });
