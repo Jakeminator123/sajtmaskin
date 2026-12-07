@@ -175,8 +175,18 @@ export function KostnadsfriPage({
     account: CampaignAccountStatus,
     boundProjectId: string | null,
     quickPath: string | null,
+    reentryPath: string | null = null,
   ) => {
     clearCampaignClaimPendingIfSlugDiffers(slug);
+    // Sajten är redan byggd på inbjudans osparade kampanjkonto: tillbaka till
+    // den i byggaren, även efter förslagets tidsgräns och inbjudans slutdatum.
+    // Guiden skulle annars börja om och stoppas av saldot. Bara en relativ
+    // adress till byggaren följs.
+    if (reentryPath?.startsWith("/builder?project=")) {
+      clearPendingInitBuild(slug);
+      openQuickProposal(reentryPath);
+      return new Promise<void>(() => {});
+    }
     // Snabbförslaget är redo: visa det direkt i stället för guiden. Påbörjade
     // guidesvar behålls, och adressen måste höra till just den här inbjudan.
     const proposal = wizardData ? null : quickProposalPath(slug, quickPath);

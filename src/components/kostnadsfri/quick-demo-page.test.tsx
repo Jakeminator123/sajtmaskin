@@ -387,6 +387,21 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect((await within(panel).findByRole("alert")).textContent).toBe("Fortsätt redigera i byggaren.");
   });
 
+  // Återinträde (ägarbeslut 2026-12-07): past the proposal's time limit the server
+  // refuses the download, so the page does not offer it.
+  it("erbjuder ingen nedladdning efter förslagets tidsgräns, bara byggaren", async () => {
+    answerFlow({ remaining: 0, canStart: true, inBuilder: true, live: true });
+    render(<QuickDemoPage {...mailProps} />);
+    await screen.findByRole("button", { name: "Fortsätt där ni slutade" });
+    expect(screen.getByRole("button", { name: "Ladda ned ursprungsförslaget" })).toBeTruthy();
+    cleanup();
+
+    answerFlow({ remaining: 0, canStart: true, inBuilder: true, live: false });
+    render(<QuickDemoPage {...mailProps} />);
+    await screen.findByRole("button", { name: "Fortsätt där ni slutade" });
+    expect(screen.queryByRole("button", { name: /Ladda ned/ })).toBeNull();
+  });
+
   it("säger sanningen när mejllänken inte får starta och pekar på Projekt", async () => {
     const fetchMock = answerFlow({ remaining: 3, canStart: false });
     render(<QuickDemoPage {...mailProps} />);
