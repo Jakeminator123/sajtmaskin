@@ -53,6 +53,14 @@ export type CommitCreditsOnceOptions = {
    * before the stream emits `done`.
    */
   rejectIfNegativeFixedCommit?: boolean;
+  /**
+   * The build order's receipt id (H20). A build that ends without a version
+   * charges the fixed price, and that row has no version to be found by. With
+   * the order's id as its idempotency key, a receipt whose invocation died
+   * after the charge is seen as charged (build-request.ts) and is not built
+   * again, and the same order can never be charged the fixed price twice.
+   */
+  fixedChargeKey?: string | null;
 };
 
 /**
@@ -171,11 +179,13 @@ export function createCommitCreditsOnce(
 
     // Fasta drag får aldrig ge minussaldo (H03). Planläget nekas före `done`;
     // annat redan levererat arbete loggas i stället för att övertrassera.
+    const fixedChargeKey = options.fixedChargeKey?.trim();
+    const fixedCharge = { rejectIfNegative: true, ...(fixedChargeKey && { idempotencyKey: fixedChargeKey }) };
     if (options.rejectIfNegativeFixedCommit) {
-      await creditCheck.commit({ rejectIfNegative: true });
+      await creditCheck.commit(fixedCharge);
     } else {
       try {
-        await creditCheck.commit({ rejectIfNegative: true });
+        await creditCheck.commit(fixedCharge);
       } catch (error) {
         console.error("[credits] Failed to charge:", error);
       }

@@ -379,6 +379,26 @@ describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
     );
   });
 
+  it("H20: charges under a key given at commit, without that key ever passing the gate", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 60, free_generation_available: false }));
+    const check = await prepareCredits(new Request("https://example.test"), "prompt.refine", { modelId: "premium" });
+    expect(check.ok).toBe(true);
+    if (!check.ok) return;
+    // The build order is accepted after the gate, so the gate never looked the key up.
+    expect(getTransactionByIdempotency).not.toHaveBeenCalled();
+    expect(check.usingExistingEntitlement).toBe(false);
+    await check.commit({ rejectIfNegative: true, idempotencyKey: "build_request:order-1" });
+    expect(createTransaction).toHaveBeenCalledWith(
+      "user_1",
+      "prompt_refine",
+      -check.cost,
+      expect.any(String),
+      undefined,
+      undefined,
+      { rejectIfNegative: true, idempotencyKey: "build_request:order-1" },
+    );
+  });
+
   it.each([
     ["prompt.create", "premium", 10],
     ["prompt.refine", "ultra", 30],

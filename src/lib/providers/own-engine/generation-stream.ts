@@ -1,4 +1,5 @@
 import { trackGenerationWork } from "@/lib/gen/stream/generation-work";
+import { BUILDER_STREAM_PING_INTERVAL_MS } from "@/lib/gen/stream/builder-stream-contract";
 import { previewUrlField } from "@/lib/api/preview-url-contract";
 import { formatSSEEvent } from "@/lib/streaming";
 import { parseSSEBuffer, SuspenseLineProcessor } from "@/lib/gen/stream/sse-parser";
@@ -713,7 +714,7 @@ export function createOwnEngineGenerationStream(
       enginePingTimer = setInterval(() => {
         if (engineControllerClosed) return;
         safeEnqueue(enc.encode(formatSSEEvent("ping", { ts: Date.now() })));
-      }, 15000);
+      }, BUILDER_STREAM_PING_INTERVAL_MS);
 
       const resolvedTier: CanonicalModelId | undefined = isCanonicalModelId(meta.modelTier)
         ? (meta.modelTier as CanonicalModelId)

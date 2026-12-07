@@ -15,7 +15,7 @@ import { useChatMessaging } from "./useChatMessaging";
 import { usePersistedChatMessages } from "@/lib/hooks/usePersistedChatMessages";
 import { loadPersistedMessages, persistMessages } from "@/lib/builder/messages-storage";
 import { readPendingBuilderDraft } from "@/lib/builder/pending-builder-draft";
-import { STREAM_SAFETY_TIMEOUT_DEFAULT_MS } from "./constants";
+import { STREAM_RESPONSE_TIMEOUT_MS } from "./constants";
 
 const handleSseStream = vi.hoisted(() => vi.fn());
 const toast = vi.hoisted(() => {
@@ -25,6 +25,7 @@ const toast = vi.hoisted(() => {
     warning: vi.fn(),
     error: vi.fn(),
     message: vi.fn(),
+    dismiss: vi.fn(),
   });
 });
 
@@ -38,7 +39,7 @@ vi.mock("@/lib/utils/debug", () => ({
 }));
 
 import { useCreateChat } from "./useCreateChat";
-import { ConfirmedBuildFailure, isBuildRequestPending } from "./build-request";
+import { ConfirmedBuildFailure, isBuildRequestPending, STALLED_BUILD_MESSAGES } from "./build-request";
 
 const fetchMock = vi.fn();
 
@@ -174,7 +175,7 @@ describe("creation cancellation during explicit URL navigation", () => {
     let oldRequest!: Promise<boolean>;
     await act(async () => { oldRequest = result.current.createNewChat("A STREAMING"); });
     expect(result.current.isCreatingChat).toBe(true);
-    const timerIndex = setTimer.mock.calls.findIndex(([, delay]) => delay === STREAM_SAFETY_TIMEOUT_DEFAULT_MS);
+    const timerIndex = setTimer.mock.calls.findIndex(([, delay]) => delay === STREAM_RESPONSE_TIMEOUT_MS);
     expect(timerIndex).toBeGreaterThanOrEqual(0);
     const oldTimer = setTimer.mock.results[timerIndex].value;
     rerender({ urlChatId: "B" });
@@ -207,7 +208,7 @@ describe("creation cancellation during explicit URL navigation", () => {
     rerender({ urlChatId: "B" });
     await act(async () => { newRequest = result.current.createNewChat("NEW PROMPT"); });
     const timerIndexes = setTimer.mock.calls.flatMap(([, delay], index) =>
-      delay === STREAM_SAFETY_TIMEOUT_DEFAULT_MS ? [index] : []);
+      delay === STREAM_RESPONSE_TIMEOUT_MS ? [index] : []);
     expect(timerIndexes).toHaveLength(2);
     const newTimer = setTimer.mock.results[timerIndexes[1]].value;
     clearTimer.mockClear();
@@ -421,21 +422,24 @@ describe("useCreateChat broken-stream handling", () => {
     expect(assistant?.content).not.toMatch(/Failed to create chat/i);
   });
 
-  it("does not start a second codegen when an opened SSE stream disconnects", async () => {
+  it("does not start a second codegen when an opened SSE stream disconnects; the kept order is offered again", async () => {
     fetchMock.mockResolvedValue(sseResponse());
     handleSseStream.mockRejectedValue(new TypeError("network error"));
     const { result, messagesBox } = createHarness();
 
     await create(result);
 
+    // No chat id arrived, so there is no receipt to read yet: the order is kept for a reconnect.
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe(`${ENGINE_CHATS_API_PREFIX}/stream`);
     expect(fetchMock.mock.calls.some(([url]) => isSyncCreateUrl(url))).toBe(false);
     expect(handleSseStream).toHaveBeenCalledTimes(1);
-    expect(toast.error).toHaveBeenCalledWith(CREATE_CHAT_CONNECTION_BROKEN_MESSAGE);
-    expect(String(toast.error.mock.calls[0]?.[0])).not.toMatch(/Failed to create chat/i);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.message).toHaveBeenCalledWith(STALLED_BUILD_MESSAGES.unresolved,
+      expect.objectContaining({ action: expect.objectContaining({ label: "Försök igen" }) }));
     const assistant = messagesBox.current.find((m) => m.role === "assistant");
-    expect(assistant?.content).toContain(CREATE_CHAT_CONNECTION_BROKEN_MESSAGE);
+    expect(assistant?.content).toContain(STALLED_BUILD_MESSAGES.unresolved);
+    expect(assistant?.content).not.toMatch(/Failed to create chat/i);
   });
 
   it("still surfaces HTTP errors from the stream route without a sync POST", async () => {

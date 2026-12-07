@@ -192,6 +192,24 @@ describe("createCommitCreditsOnce", () => {
     expect(establishGenerationBilling).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a build that ended without a version", {}],
+    ["a plan turn", { rejectIfNegativeFixedCommit: true }],
+  ] as const)("H20: ties the fixed charge of %s to its build order", async (_label, options) => {
+    const check = creditCheck();
+    const commit = createCommitCreditsOnce(check as never, { ...options, fixedChargeKey: " build_request:order-1 " });
+    await commit();
+    expect(check.commit).toHaveBeenCalledOnce();
+    expect(check.commit).toHaveBeenCalledWith({ rejectIfNegative: true, idempotencyKey: "build_request:order-1" });
+  });
+
+  it("H20: a version settles through its own ledger and never spends the order's fixed-charge key", async () => {
+    const check = creditCheck();
+    await createCommitCreditsOnce(check as never, { fixedChargeKey: "build_request:order-1" })({ chatId: "chat_1", versionId: "version_1" });
+    expect(check.commit).not.toHaveBeenCalled();
+    expect(settleGenerationBilling).toHaveBeenCalledOnce();
+  });
+
   it("H03: keeps the targetless charge-after path tolerant but never overdraws it", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const error = new Error("fixed debit unavailable");

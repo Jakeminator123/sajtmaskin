@@ -4,7 +4,7 @@ import type { MutableRefObject } from "react";
 import { PROMPT_SOURCE_UI_PART_TYPE, type ChatMessage } from "@/lib/builder/types";
 import { DEFAULT_MODEL_TIER } from "@/lib/builder/defaults";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
-import { CREATE_CHAT_CONNECTION_BROKEN_MESSAGE } from "./helpers-errors";
+import { CREATE_CHAT_CONNECTION_BROKEN_MESSAGE, GENERATION_IN_PROGRESS_MESSAGE } from "./helpers-errors";
 import type {
   ChatMessagingParams,
   MessageOptions,
@@ -21,6 +21,7 @@ const toast = vi.hoisted(() => {
     warning: vi.fn(),
     error: vi.fn(),
     message: vi.fn(),
+    dismiss: vi.fn(),
   });
 });
 
@@ -38,7 +39,7 @@ vi.mock("@/lib/utils/debug", () => ({
 
 import { DEFAULT_INIT_BUILD_CHOICES, resetInitBuildChoices, setCurrentInitBuildChoices } from "@/lib/builder/init-build-choices";
 import { useSendMessage } from "./useSendMessage";
-import { ConfirmedBuildFailure, isBuildRequestPending } from "./build-request";
+import { ConfirmedBuildFailure, isBuildRequestPending, STALLED_BUILD_MESSAGES } from "./build-request";
 import { getLatestPendingReply } from "@/components/builder/chat/tooling/pending-replies";
 import { toAIElementsFormat } from "@/lib/builder/message-adapter";
 import { resolveComposerDecision } from "@/lib/builder/composer-route";
@@ -64,6 +65,9 @@ function sseResponse() {
 function isMessagesUrl(url: unknown): boolean {
   return String(url).includes("/messages");
 }
+
+/** Build orders only: a broken stream also reads its receipt (GET). */
+const posts = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
 
 function createHarness(
   overrides?: Partial<ChatMessagingParams>,
@@ -835,6 +839,8 @@ describe("useSendMessage outcome contract", () => {
             controller.error(boundary === "server-abort" ? new DOMException("stream aborted", "AbortError") : new TypeError("network error"));
           } });
         fetchMock.mockResolvedValueOnce(new Response(body, { headers: { "content-type": "text/event-stream" } }));
+        // A broken connection reads the receipt; an unreachable read keeps the order.
+        if (boundary === "stream") fetchMock.mockResolvedValueOnce(jsonResponse(503, {}));
       }
       expect((await send(result, reply)).status).not.toBe("started");
       const original = fetchMock.mock.calls[0][1] as RequestInit;
@@ -856,7 +862,7 @@ describe("useSendMessage outcome contract", () => {
         { id: "saved-user", role: "user", content: reply }, { id: "saved-answer", role: "assistant", content: "Klar" },
       ] }));
       expect(await send(result, reply)).toMatchObject({ status: "started" });
-      const recovered = fetchMock.mock.calls[1][1] as RequestInit;
+      const recovered = posts()[1][1] as RequestInit;
       expect(recovered.headers).toEqual(original.headers);
       expect(recovered.body).toEqual(original.body);
       expect(messagesBox.current.map((message) => message.id)).toEqual([question.id, "saved-user", "saved-answer"]);
@@ -914,6 +920,7 @@ describe("useSendMessage outcome contract", () => {
   it("reuses the order and original payload after a full-build stream drops, then reloads saved messages", async () => {
     const scope = `project_${crypto.randomUUID()}`;
     fetchMock.mockResolvedValueOnce(sseResponse());
+    fetchMock.mockResolvedValueOnce(jsonResponse(503, {})); // the receipt read after the drop
     handleSseStream.mockRejectedValueOnce(new TypeError("network error"));
     const { result, messagesBox } = createHarness({ appProjectId: scope });
     await send(result, "Bygg en ny sida");
@@ -922,7 +929,7 @@ describe("useSendMessage outcome contract", () => {
       fetchMock.mockResolvedValueOnce(jsonResponse(200, { state: "completed" }));
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", messages: [{ id: "saved-user", role: "user", content: "Bygg en ny sida" }, { id: "saved-answer", role: "assistant", content: "Klar" }] }));
     expect(await send(result, "Bygg en ny sida")).toMatchObject({ status: "started" });
-    const retry = fetchMock.mock.calls[1][1] as RequestInit;
+    const retry = posts()[1][1] as RequestInit;
     expect(retry.headers).toEqual(first.headers);
     expect(retry.body).toEqual(first.body);
     expect(messagesBox.current.map(message => message.id)).toEqual(["saved-user", "saved-answer"]);
@@ -1248,7 +1255,7 @@ describe("useSendMessage outcome contract", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(handleSseStream).not.toHaveBeenCalled();
     expect(mutateVersions).not.toHaveBeenCalled();
-    expect(String(toast.error.mock.calls[0]?.[0])).toMatch(/generation pågår/i);
+    expect(toast.error.mock.calls[0]?.[0]).toBe(GENERATION_IN_PROGRESS_MESSAGE);
   });
 
   it("reports rejected/generation_lock_unavailable on a 503 from the lock", async () => {
@@ -1480,25 +1487,25 @@ describe("useSendMessage outcome contract", () => {
     expect(assistant?.content).not.toMatch(/Failed to send message/i);
   });
 
-  it("does not start a second codegen when an opened SSE stream disconnects", async () => {
-    fetchMock.mockResolvedValue(sseResponse());
+  it("does not start a second codegen when an opened SSE stream disconnects; it reads the receipt instead", async () => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST" ? sseResponse() : jsonResponse(200, { state: "failed" }));
     handleSseStream.mockRejectedValue(new TypeError("network error"));
     const { result, messagesBox } = createHarness();
 
     const outcome = await send(result, "Uppdatera hero copy");
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(`${engineChatBaseUrl("chat_1")}/stream`);
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      `${engineChatBaseUrl("chat_1")}/stream`, `${engineChatBaseUrl("chat_1")}/build-request`,
+    ]);
+    expect(posts()).toHaveLength(1);
     expect(fetchMock.mock.calls.some(([url]) => isMessagesUrl(url))).toBe(false);
     expect(handleSseStream).toHaveBeenCalledTimes(1);
-    expect(outcome).toEqual({
-      status: "failed",
-      message: CREATE_CHAT_CONNECTION_BROKEN_MESSAGE,
-    });
-    expect(toast.error).toHaveBeenCalledWith(CREATE_CHAT_CONNECTION_BROKEN_MESSAGE);
-    expect(String(toast.error.mock.calls[0]?.[0])).not.toMatch(/Failed to send message/i);
+    expect(outcome).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.failed });
+    expect(toast.error).not.toHaveBeenCalled();
     const assistant = messagesBox.current.find((m) => m.role === "assistant");
-    expect(assistant?.content).toContain(CREATE_CHAT_CONNECTION_BROKEN_MESSAGE);
+    expect(assistant?.content).toContain(STALLED_BUILD_MESSAGES.failed);
+    expect(assistant?.content).not.toMatch(/Failed to send message/i);
   });
 
   it("reports aborted/client when this client cancelled the stream", async () => {
@@ -1575,11 +1582,14 @@ describe("following a still-running accepted full build", () => {
     });
     handleSseStream.mockRejectedValueOnce(new TypeError("network error"));
     try {
-      await send(result, "Bygg integrationen");
+      // The broken stream follows its own receipt; the customer's retry takes over that check.
+      let dropped!: Promise<SendMessageOutcome>;
+      await act(async () => { dropped = result.current.sendMessage("Bygg integrationen"); });
       const first = fetchMock.mock.calls[0][1] as RequestInit;
       const id = (first.headers as Record<string, string>)["x-build-request-id"];
       let retry!: Promise<SendMessageOutcome>;
       await act(async () => { retry = result.current.sendMessage("Bygg integrationen"); });
+      expect(await dropped).toEqual({ status: "aborted", by: "client" });
       expect(isBuildRequestPending(`${project}:chat_1`, id)).toBe(true);
       expect(messagesBox.current.some(m => m.id === terminal.id)).toBe(false);
       completed = true;
