@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  kontoDomainPrices,
   kontoOlderHistoryNotice,
   loginMethodLabel,
   mergeKontoTransactions,
@@ -90,6 +91,20 @@ describe("mergeKontoTransactions", () => {
     expect(
       mergeKontoTransactions([{ id: "tx_1" }, { id: "tx_2" }], [{ id: "tx_2" }, { id: "tx_3" }]),
     ).toEqual([{ id: "tx_1" }, { id: "tx_2" }, { id: "tx_3" }]);
+  });
+});
+
+describe("kontoDomainPrices", () => {
+  it("shows the first-year price the order already holds, and renewal only for an active domain", () => {
+    expect(kontoDomainPrices({ priceSek: 189, renewalSek: 229, tone: "ok" })).toEqual([
+      "Första året 189 kr.",
+      "Förnyelse 229 kr per år.",
+    ]);
+    expect(kontoDomainPrices({ priceSek: 189, renewalSek: 229, tone: "pending" })).toEqual(["Första året 189 kr."]);
+    expect(kontoDomainPrices({ priceSek: 189, renewalSek: 229, tone: "problem" })).toEqual(["Första året 189 kr."]);
+    // A refunded order says the money is back; a price would read as paid.
+    expect(kontoDomainPrices({ priceSek: 189, renewalSek: 229, tone: "muted" })).toEqual([]);
+    expect(kontoDomainPrices({ priceSek: null, renewalSek: null, tone: "ok" })).toEqual([]);
   });
 });
 

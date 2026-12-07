@@ -8,7 +8,7 @@ const secrets = vi.hoisted(() => ({
 vi.mock("@/lib/config", () => ({ SECRETS: secrets }));
 vi.mock("@/lib/db/client", () => ({ db: {}, dbConfigured: true }));
 
-import { isAdminEmail, isTestUser } from "./users";
+import { isAdminEmail, isTestUser, privilegedAccountEmails } from "./users";
 
 const originalAdminEmails = process.env.ADMIN_EMAILS;
 
@@ -44,5 +44,25 @@ describe("privileged email classification", () => {
 
     expect(isTestUser({ email: " ADMIN@example.test " } as Parameters<typeof isTestUser>[0])).toBe(true);
     expect(isTestUser({ email: "customer@example.test" } as Parameters<typeof isTestUser>[0])).toBe(false);
+  });
+
+  it("H26: lists exactly the addresses isAdminEmail accepts, normalized and once each", () => {
+    process.env.ADMIN_EMAILS = " First@example.test,second@example.test,first@example.test ";
+    secrets.superadminEmail = " SuperAdmin@Example.test ";
+    secrets.testUserEmail = "second@example.test";
+
+    const listed = privilegedAccountEmails();
+
+    expect(listed.sort()).toEqual([
+      "first@example.test",
+      "second@example.test",
+      "superadmin@example.test",
+    ]);
+    for (const email of listed) expect(isAdminEmail(email)).toBe(true);
+  });
+
+  it("H26: lists nothing when no admin or test address is configured", () => {
+    expect(privilegedAccountEmails()).toEqual([]);
+    expect(isAdminEmail("anyone@example.test")).toBe(false);
   });
 });

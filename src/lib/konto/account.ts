@@ -85,6 +85,18 @@ export interface KontoDomain {
 }
 
 /**
+ * The price notes on one domain row, from the order's own amounts only. The
+ * first-year price shows for every order that is not refunded; the renewal
+ * price only for an active domain.
+ */
+export function kontoDomainPrices(row: Pick<KontoDomain, "priceSek" | "renewalSek" | "tone">): string[] {
+  const notes: string[] = [];
+  if (row.priceSek != null && row.tone !== "muted") notes.push("Första året " + row.priceSek + " kr.");
+  if (row.renewalSek != null && row.tone === "ok") notes.push("Förnyelse " + row.renewalSek + " kr per år.");
+  return notes;
+}
+
+/**
  * One paid domain order as the account page shows it. Unpaid, expired and
  * cancelled checkouts are not domains the customer has, so they never get here.
  */
