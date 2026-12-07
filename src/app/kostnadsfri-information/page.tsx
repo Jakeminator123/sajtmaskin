@@ -113,8 +113,8 @@ export default function KostnadsfriInformationPage() {
                   </li>
                   <li>
                     Spara inbjudans konto med er e-post eller Google när ni vill publicera. Hemsidan
-                    flyttas då till ert eget konto. Sparar ni inte, loggar ni in igen med länken och
-                    koden.
+                    flyttas då till ert eget konto. Sparar ni inte kommer ni in igen med länken och
+                    koden, men bara så länge inbjudan gäller.
                   </li>
                 </ol>
                 <p>
