@@ -19,8 +19,8 @@ import { IntroVideo } from "./intro-video";
 
 /** Written out because the film must not be the only carrier of this. */
 const STEPS = [
-  "Svara på tre korta frågor om er verksamhet.",
-  "Sajtmaskin bygger ett förslag på er nya webbplats.",
+  "Ange koden från mejlet.",
+  "Sajtmaskin tar fram ett förslag på er nya webbplats.",
   "Ni behöver inte installera något — allt sker i webbläsaren.",
 ];
 
@@ -40,6 +40,8 @@ interface PasswordGateProps {
     data: KostnadsfriCompanyData,
     account: CampaignAccountStatus,
     boundProjectId: string | null,
+    /** Adressen till det färdiga snabbförslaget, när inbjudan har ett. */
+    quickPath: string | null,
   ) => void | Promise<void>;
 }
 
@@ -86,7 +88,11 @@ export function PasswordGate({ slug, companyName, onSuccess }: PasswordGateProps
           const remainingHeader = response.headers?.get("X-RateLimit-Remaining");
           const remaining = remainingHeader ? Number(remainingHeader) : Number.NaN;
           setAttemptsLeft(Number.isFinite(remaining) ? remaining : null);
-          setError(data.error || "Felaktigt lösenord.");
+          setError(
+            data.error === "Felaktigt lösenord."
+              ? "Koden stämmer inte. Kontrollera stora och små bokstäver."
+              : data.error || "Koden stämmer inte.",
+          );
           return;
         }
 
@@ -94,6 +100,7 @@ export function PasswordGate({ slug, companyName, onSuccess }: PasswordGateProps
           data.companyData,
           readAccountStatus(data.account),
           typeof data.boundProjectId === "string" && data.boundProjectId ? data.boundProjectId : null,
+          typeof data.quickPath === "string" && data.quickPath ? data.quickPath : null,
         );
       } catch {
         setError("Kunde inte ansluta. Kontrollera din internetanslutning.");
@@ -147,7 +154,7 @@ export function PasswordGate({ slug, companyName, onSuccess }: PasswordGateProps
               Kom igång
             </h2>
             <p className="mt-2 text-sm text-muted-foreground">
-              Ange lösenordet du fick i mailet för att komma igång
+              Skriv eller klistra in koden från mejlet för att komma igång.
             </p>
 
             <form onSubmit={handleSubmit} className="mt-6 space-y-4">
@@ -156,23 +163,29 @@ export function PasswordGate({ slug, companyName, onSuccess }: PasswordGateProps
                   htmlFor={passwordId}
                   className="mb-2 block text-sm font-medium text-card-foreground"
                 >
-                  Lösenord från mejlet
+                  Koden från mejlet
                 </label>
+                {/* Koden är en engångsinbjudan, inget lösenord: den visas i klartext
+                    så att åtta blandade tecken går att läsa av och rätta. */}
                 <input
                   id={passwordId}
-                  type="password"
+                  type="text"
+                  inputMode="text"
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value);
                     if (error) setError(null);
                   }}
-                  placeholder="Ange lösenord..."
+                  placeholder="Åtta tecken, till exempel kR7mXp2q"
                   autoComplete="one-time-code"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   autoFocus
                   disabled={isLoading}
                   aria-invalid={error ? true : undefined}
                   aria-describedby={error ? errorId : undefined}
-                  className="w-full rounded-xl border border-border bg-background px-4 py-3.5 text-foreground placeholder-muted-foreground transition-colors focus:border-brand-teal focus:ring-2 focus:ring-brand-teal/30 focus:outline-none disabled:opacity-50"
+                  className="w-full rounded-xl border border-border bg-background px-4 py-3.5 font-mono text-lg tracking-[0.12em] text-foreground placeholder-muted-foreground transition-colors placeholder:font-sans placeholder:text-sm placeholder:tracking-normal focus:border-brand-teal focus:ring-2 focus:ring-brand-teal/30 focus:outline-none disabled:opacity-50"
                 />
               </div>
 

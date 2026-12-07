@@ -180,6 +180,50 @@ describe("POST /api/kostnadsfri", () => {
       expect(JSON.stringify(first.page)).not.toContain("quickDemo");
     } finally { vi.unstubAllEnvs(); }
   });
+
+  // Ägarens ja (PR #1946, 2026-12-06) gäller inbjudningar med igenkänd bransch.
+  const kennel = "Bolaget ska bedriva hundpensionat samt därmed förenlig verksamhet.";
+  it.each([
+    ["Övrigt", "Övrigt"],
+    ["an unknown label", "Zzz"],
+    ["no label", undefined],
+  ])("gives %s with a readable business the ordinary invitation without a proposal", async (_label, industry) => {
+    vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    try {
+      createKostnadsfriPage.mockImplementationOnce(async (data: { slug: string }) =>
+        pageRow({ slug: data.slug, company_name: "Hundgården AB" }));
+      const res = await POST(postRequest({
+        quickPreview: true, companyName: "Hundgården AB", industry, profile: { businessDescription: kennel },
+      }));
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(body.quickPreviewUrl).toBeUndefined();
+      expect(body.page.password).toEqual(expect.any(String));
+      expect(insertQuickInvitation).not.toHaveBeenCalled();
+      expect(createKostnadsfriPage.mock.calls[0][0].extraData).not.toHaveProperty("quickDemo");
+    } finally {
+      vi.unstubAllEnvs();
+      createKostnadsfriPage.mockReset(); // An unused one-time row must not reach the next test.
+    }
+  });
+
+  it.each([
+    ["a recognized industry", "Hundgården AB", "Djurvård/Veterinär", kennel, "natur"],
+    ["a confirmed photo template under Övrigt", "Melvins Barbershop AB", "Övrigt", "Bolaget ska bedriva herrklippning och skäggvård.", "barber"],
+  ])("prepares a proposal in the mail path for %s", async (_label, companyName, industry, businessDescription, template) => {
+    vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    try {
+      insertQuickInvitation.mockImplementationOnce(async (data: { slug: string; extraData: Record<string, unknown> }) =>
+        pageRow({ slug: data.slug, company_name: companyName, extra_data: data.extraData }));
+      const body = await (await POST(postRequest({
+        quickPreview: true, companyName, industry, profile: { businessDescription },
+      }))).json();
+      expect(body.quickPreviewUrl).toMatch(/\?visa=[\w-]{43}#demo=[\w-]{43}$/);
+      expect(insertQuickInvitation.mock.calls[0][0].extraData.quickDemo.site.template).toBe(template);
+      expect(createKostnadsfriPage).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("rejects a missing or wrong api key", async () => {
     for (const key of [null, "fel-nyckel"]) {
       const res = await POST(postRequest({ companyName: "Acme AB" }, key));
