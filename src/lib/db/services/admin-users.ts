@@ -69,7 +69,13 @@ export async function listAdminUsers(query: string, offset: number, actorId: str
       emailVerified: users.email_verified,
       freeGenerationAvailable: users.free_generation_available,
       // H25: kontots redan gratisavräknade versioner, för «N gratisversioner kvar».
-      freeGenerationsUsed: sql<number>`(SELECT count(*)::int FROM ${generationBillings} WHERE ${generationBillings.user_id} = ${users.id} AND ${generationBillings.free_generation_applied})`,
+      // Villkoret är ett eget SQL-fragment: i urvalet för en fråga utan join
+      // skriver Drizzle kolumner utan tabellnamn, och ett naket "id" inne i
+      // delfrågan pekar då på generation_billings.id i stället för users.id.
+      freeGenerationsUsed: sql<number>`(SELECT count(*)::int FROM ${generationBillings} WHERE ${and(
+        eq(generationBillings.user_id, users.id),
+        eq(generationBillings.free_generation_applied, true),
+      )})`,
       createdAt: users.created_at,
       lastLoginAt: users.last_login_at,
       projectCount: sql<number>`(SELECT count(*)::int FROM ${appProjects} WHERE ${appProjects.user_id} = ${users.id})`,

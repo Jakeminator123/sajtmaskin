@@ -47,6 +47,8 @@ vi.mock("./transactions", () => ({ createTransaction }));
 vi.mock("@/lib/db/billing-retention-guard", () => ({ assertNoProtectedBillingRows }));
 import { createAdminUser, deleteAdminUser, grantAdminCredits, listAdminUsers } from "./admin-users";
 import { users, transactions } from "@/lib/db/schema";
+import type { SQL } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -209,5 +211,28 @@ describe("admin user management", () => {
     expect(db.select.mock.calls[0][0]).toHaveProperty("freeGenerationsUsed");
     expect(result.users.map((user) => user.freeGenerationsRemaining)).toEqual([3, 2, 1, 0]);
     expect(result.users[0]).not.toHaveProperty("freeGenerationsUsed");
+  });
+
+  // H25: raderna ovan kommer från en attrapp. Det här fallet skriver ut frågan
+  // med riktiga Drizzle. I urvalet för en fråga utan join skriver Drizzle
+  // kolumner utan tabellnamn, och ett naket "id" inne i delfrågan pekar då på
+  // generation_billings.id: räkningen blir 0 för alla konton och admin ser
+  // «3 gratisversioner kvar» även när två är använda.
+  it("counts the used free versions of the listed account, not of the billing row itself", async () => {
+    state.rows = [[]];
+    await listAdminUsers("", 0, "operator");
+    const fields = db.select.mock.calls[0][0] as Record<string, SQL>;
+
+    const query = new QueryBuilder()
+      .select({ freeGenerationsUsed: fields.freeGenerationsUsed })
+      .from(users)
+      .toSQL();
+
+    expect(query.sql).toBe(
+      'select (SELECT count(*)::int FROM "generation_billings" WHERE ' +
+        '("generation_billings"."user_id" = "users"."id" and ' +
+        '"generation_billings"."free_generation_applied" = $1)) from "users"',
+    );
+    expect(query.params).toEqual([true]);
   });
 });
