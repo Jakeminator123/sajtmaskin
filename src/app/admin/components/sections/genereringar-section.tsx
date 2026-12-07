@@ -178,7 +178,7 @@ export function GenereringarSection() {
         <StatCard
           label="Debiterat"
           value={formatSek(data?.summary.billableOre ?? 0)}
-          hint="Credits × radens kr/credit, exkl. moms"
+          hint="Credits × radens kr/credit (högst listpriset), exkl. moms"
           icon={Coins}
         />
         <StatCard

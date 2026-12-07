@@ -521,6 +521,9 @@ export async function POST(req: NextRequest) {
         // H23: a small site goes whole to a signed-in owner, behind the same
         // ownership gate as «läs koden»; guests keep the manifest-free path.
         smallSiteFullCode: !guest,
+        // OC-1: the context object is client-supplied for guests too, so its
+        // block is capped, with a smaller budget for guests.
+        guest,
         verifyOwnership,
       });
       messages.push({

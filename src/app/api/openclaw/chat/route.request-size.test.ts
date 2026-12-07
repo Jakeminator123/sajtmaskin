@@ -9,7 +9,8 @@
  * (b) ett långt samtal med många läsrundor på en större sajt.
  *
  * Samma uppställning låser också modellvalet för mandatets väckning och att en
- * läsrunda följer med när en registersökning kommer efter i samma fråga.
+ * läsrunda följer med när en registersökning kommer efter i samma fråga, och
+ * kontextobjektets tak (OC-1) för en gäst och för en inloggad ägare.
  *
  * Gränserna nedan är uttalade tak, inte mätvärden: ändras ett anrop så att de
  * passeras ska det vara ett beslut, inte en bieffekt.
@@ -28,6 +29,13 @@ const SMALL_SITE_REQUEST_MAX_CHARS = 100_000;
  * läsrundan är hel. Mätt: cirka 36 000; samma samtal före H23 cirka 99 000.
  */
 const LONG_READ_CONVERSATION_MAX_CHARS = 60_000;
+/**
+ * OC-1: en gästs systemmeddelanden när kontextobjektet är på över en miljon
+ * tecken: systemprompterna (cirka 9 300 tecken 2026-12-07) plus gästens
+ * kontextbudget (16 000). Mätt: cirka 23 000; samma anrop före OC-1 cirka
+ * 1 217 000.
+ */
+const GUEST_SYSTEM_MAX_CHARS = 30_000;
 
 const mocks = vi.hoisted(() => ({
   gateway: vi.fn(),
@@ -88,11 +96,20 @@ vi.mock("@/lib/tenant", () => ({
 }));
 
 import { POST } from "./route";
+import { getCurrentUser } from "@/lib/auth/auth";
 import { COMPONENT_SEARCH_TURN_PREFIX } from "@/lib/openclaw/component-search";
 import { buildArmedHandshakePrompt } from "@/lib/openclaw/debug/armed-continuation";
-import { normalizeOpenClawClientMessages, OPENCLAW_CHAT_MAX_MESSAGES } from "@/lib/openclaw/message-validation";
+import {
+  normalizeOpenClawClientMessages,
+  OPENCLAW_CHAT_MAX_MESSAGES,
+  OPENCLAW_GUEST_MAX_CONTENT_CHARS,
+  OPENCLAW_GUEST_MAX_MESSAGES,
+} from "@/lib/openclaw/message-validation";
 import { buildReadFilesTurn, compactOpenClawReadHistory, selectRequestedFiles } from "@/lib/openclaw/read-files";
-import { OPENCLAW_SMALL_SITE_FULL_CODE_MAX_CHARS } from "@/lib/openclaw/server-context";
+import {
+  OPENCLAW_GUEST_CONTEXT_MAX_CHARS,
+  OPENCLAW_SMALL_SITE_FULL_CODE_MAX_CHARS,
+} from "@/lib/openclaw/server-context";
 
 type Message = { role: "user" | "assistant"; content: string };
 
@@ -110,25 +127,33 @@ function siteFiles(count: number, totalChars: number) {
   });
 }
 
-async function send(messages: Message[]) {
+/** Skickar ett anrop genom routen och returnerar det som gick till gatewayn. */
+async function dispatch(body: Record<string, unknown>) {
   mocks.gateway.mockResolvedValueOnce({ response: new Response("data: [DONE]\n\n"), route: { lane: "balanced" } });
   const response = await POST(new NextRequest("http://localhost/api/openclaw/chat", {
     method: "POST",
-    body: JSON.stringify({
-      messages,
-      context: { page: "builder", chatId: "chat-1", activeVersionId: "v1" },
-      powers: ["armed_autonomy", "quick_edit", "live_review"],
-    }),
+    body: JSON.stringify(body),
   }));
   expect(response.status).toBe(200);
   await response.text();
-  const call = mocks.gateway.mock.calls.at(-1)![0] as { route: { lane: string; reason: string } };
-  const body = mocks.gateway.mock.calls.at(-1)![0].body as { messages: Array<{ role: string; content: string }> };
+  const call = mocks.gateway.mock.calls.at(-1)![0] as {
+    route: { lane: string; reason: string };
+    body: { messages: Array<{ role: string; content: string }> };
+  };
+  return { route: call.route, sent: call.body.messages };
+}
+
+async function send(messages: Message[]) {
+  const { route, sent } = await dispatch({
+    messages,
+    context: { page: "builder", chatId: "chat-1", activeVersionId: "v1" },
+    powers: ["armed_autonomy", "quick_edit", "live_review"],
+  });
   return {
-    route: call.route,
-    sent: body.messages,
-    chars: body.messages.reduce((sum, message) => sum + message.content.length, 0),
-    conversation: body.messages.filter((message) => message.role !== "system"),
+    route,
+    sent,
+    chars: sent.reduce((sum, message) => sum + message.content.length, 0),
+    conversation: sent.filter((message) => message.role !== "system"),
   };
 }
 
@@ -240,5 +265,108 @@ describe("H23: modellval och läsrundor genom den riktiga routen", () => {
     ];
     const { conversation } = await send(messages);
     expect(conversation).toEqual(messages);
+  });
+});
+
+/** Ett vanligt byggarsamtal i övre änden, så som buildern skickar det (`use-dev-context-effects.ts`). */
+function normalBuilderContext() {
+  return {
+    page: "builder",
+    projectId: "p1",
+    chatId: "chat-1",
+    buildMethod: "freeform",
+    activeVersionId: "v1",
+    demoUrl: "https://preview.sajtmaskin.se/s/chat-1/v1?ts=1765100000",
+    selectedModelTier: "pro",
+    selectedModelLabel: "Hög",
+    promptAssistModel: "assist-fast",
+    promptAssistLabel: "Snabb",
+    promptAssistDeep: false,
+    scaffoldMode: "auto",
+    scaffoldId: "salon-modern",
+    // Den första briefen och de åtta senaste raderna, alla på serverns radtak (2 200 tecken).
+    recentMessages: [
+      { role: "user", content: "[Första briefen] Bygg en sajt för Zax Frisör i Kista. ".padEnd(2_200, "ö") },
+      ...Array.from({ length: 8 }, (_, index) => ({
+        role: index % 2 === 0 ? "user" : "assistant",
+        content: `Rad ${index + 1}: `.padEnd(2_200, "å"),
+      })),
+    ],
+    // Buildern skickar upp till 30 000 tecken; kodavsnittet tar de första 16 000.
+    currentCode: `export default function Page() {\n${"  <p>Rad med text på sidan.</p>\n".repeat(1_000)}}\n`.slice(0, 30_000),
+    isStreaming: false,
+    activeVersionStatus: "ready",
+    activeVersionIsLatest: true,
+    chatMessageCount: 17,
+    lastMessageId: "m-17",
+    awaitingInput: false,
+    textFields: [{
+      target: "builder.chat.primary",
+      label: "Builderns huvudprompt",
+      kind: "textarea",
+      placeholder: "Fråga eller beskriv en ändring…",
+      value: "",
+      canWrite: true,
+      multiline: true,
+    }],
+  };
+}
+
+describe("OC-1: kontextobjektets storlek genom den riktiga routen", () => {
+  it("håller en gästs systemmeddelanden under taket när kontextobjektet är på över en miljon tecken", async () => {
+    vi.mocked(getCurrentUser).mockResolvedValueOnce(null);
+    const { sent } = await dispatch({
+      messages: [{ role: "user", content: "Vad kostar det att bygga en sajt hos er?" }],
+      context: {
+        page: "builder",
+        recentMessages: Array.from({ length: 500 }, (_, index) => ({
+          role: index % 2 === 0 ? "user" : "assistant",
+          content: `Rad ${index}: `.padEnd(2_200, "x"),
+        })),
+        buildIntent: "b".repeat(100_000),
+      },
+    });
+    const system = sent.filter((message) => message.role === "system");
+    const block = system.find((message) => message.content.startsWith("[BUILDER-KONTEXT]"))?.content ?? "";
+    expect(block).toContain("Sida: builder");
+    // Nine recent messages alone are 19 800 characters after the per-message cap,
+    // so the block only fits if the route passes `guest` and the guest budget holds.
+    expect(block.length).toBeLessThanOrEqual(OPENCLAW_GUEST_CONTEXT_MAX_CHARS);
+    // H04: a guest's context never costs more than the guest's own message cap.
+    expect(OPENCLAW_GUEST_CONTEXT_MAX_CHARS).toBeLessThanOrEqual(
+      OPENCLAW_GUEST_MAX_MESSAGES * OPENCLAW_GUEST_MAX_CONTENT_CHARS,
+    );
+    expect(system.reduce((sum, message) => sum + message.content.length, 0)).toBeLessThan(GUEST_SYSTEM_MAX_CHARS);
+  });
+
+  it("lämnar en inloggad ägares vanliga byggarkontext orörd", async () => {
+    const context = normalBuilderContext();
+    const { sent } = await dispatch({
+      messages: [{ role: "user", content: "Förklara kodsnutten i sidhuvudet" }],
+      context,
+    });
+    const block = sent.find((message) =>
+      message.role === "system" && message.content.startsWith("[BUILDER-KONTEXT]"))?.content ?? "";
+    // Varje värde kommer fram ordagrant och ingenting är utelämnat.
+    for (const line of [
+      "Sida: builder",
+      "Chatt-ID: chat-1",
+      "Byggmetod: freeform",
+      "Aktiv version: v1",
+      `Demo-URL: ${context.demoUrl}`,
+      "Byggprofil: Hög",
+      "Deep Brief-modell: Snabb",
+      "Deep brief: av",
+      "Scaffold-läge: auto",
+      "Scaffold: salon-modern",
+      "- target: builder.chat.primary",
+      "  placeholder: Fråga eller beskriv en ändring…",
+    ]) {
+      expect(block).toContain(`\n${line}\n`);
+    }
+    for (const message of context.recentMessages) {
+      expect(block).toContain(`\n  ${message.role === "user" ? "användaren" : "byggmotorn"}: ${message.content}\n`);
+    }
+    expect(block).toContain(`\n\`\`\`\n${context.currentCode.slice(0, 16_000)}\n\`\`\`\n[/BUILDER-KONTEXT]`);
   });
 });

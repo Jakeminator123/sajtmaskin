@@ -594,14 +594,15 @@ describe("summarizeGenerationBillingRows", () => {
     });
   });
 
-  it("uses credit value after rounding, not list price, net of VAT", () => {
-    // 2 credits à 3 kr = 6 kr brutto = 4,80 kr exkl. 25 % moms.
+  it("uses the row's credit value after rounding, at most the list price, net of VAT", () => {
+    // 2 credits från en äldre rad på 3 kr räknas till listpriset 1 kr (PENG-1):
+    // 2 kr brutto = 1,60 kr exkl. 25 % moms.
     expect(
       billedOreTowardAdminRevenue({
         creditsCharged: 2,
         sekPerCreditOre: 300,
       }),
-    ).toBe(480);
+    ).toBe(160);
     expect(
       summarizeGenerationBillingRows([
         {
@@ -612,16 +613,16 @@ describe("summarizeGenerationBillingRows", () => {
       ]),
     ).toEqual({
       providerCostOre: 180,
-      billableOre: 480,
-      marginOre: 300,
+      billableOre: 160,
+      marginOre: -20,
     });
   });
 
   it("subtracts both costs from the paid generation's net credit value", () => {
     expect(summarizeGenerationBillingRows([paid, free])).toEqual({
       providerCostOre: 500,
-      billableOre: 480,
-      marginOre: -20,
+      billableOre: 160,
+      marginOre: -340,
     });
   });
 
