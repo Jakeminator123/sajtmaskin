@@ -17,7 +17,10 @@ import { and, eq, inArray, gt, isNull, isNotNull, lt, or, sql } from "drizzle-or
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { appProjects, domainOrders } from "@/lib/db/schema";
-import type { DomainOrderStatus as DomainOrderStatusType } from "@/lib/domains/order-status";
+import {
+  LIVE_DOMAIN_ORDER_STATUSES,
+  type DomainOrderStatus as DomainOrderStatusType,
+} from "@/lib/domains/order-status";
 import { assertDbConfigured } from "./shared";
 import { hasPostgresErrorCode } from "../postgres-errors";
 
@@ -87,34 +90,91 @@ export async function createPendingDomainOrder(
 ): Promise<DomainOrder> {
   assertDbConfigured();
   await releaseExpiredPendingOrders(input.domain);
+  try {
+    const rows = await db.insert(domainOrders).values(pendingOrderValues(input)).returning();
+    return rows[0];
+  } catch (error) {
+    if (isUniqueViolation(error)) throw new DomainAlreadyOrderedError(input.domain);
+    throw error;
+  }
+}
 
+function pendingOrderValues(input: CreatePendingDomainOrderInput) {
   const now = new Date();
   const expiresAt = new Date(now.getTime() + PENDING_ORDER_TTL_MS);
+  return {
+    id: nanoid(),
+    user_id: input.userId,
+    chat_id: input.chatId,
+    project_id: input.projectId,
+    vercel_project_id: input.vercelProjectId,
+    domain: input.domain.toLowerCase(),
+    registrar: input.registrar,
+    status: "pending_payment",
+    price_ore: input.priceOre,
+    wholesale_ore: input.wholesaleOre,
+    currency: input.currency,
+    registrant_encrypted: input.holder?.encrypted,
+    terms_accepted_at: input.holder ? now : null,
+    renewal_price_ore: input.holder?.renewalOre,
+    expires_at: expiresAt,
+    reconcile_after: input.holder ? expiresAt : null,
+    created_at: now,
+    updated_at: now,
+  };
+}
+
+/**
+ * The order that holds a name, read only for the customer who placed it.
+ *
+ * The `user_id` predicate is the whole point: when the name is held by
+ * someone else this returns nothing, so the purchase route cannot leak
+ * another customer's session, holder or order id.
+ */
+export async function getLiveDomainOrderForUser(
+  domain: string,
+  userId: string,
+): Promise<DomainOrder | null> {
+  assertDbConfigured();
+  const rows = await db
+    .select()
+    .from(domainOrders)
+    .where(and(
+      sql`lower(${domainOrders.domain}) = ${domain.toLowerCase()}`,
+      inArray(domainOrders.status, [...LIVE_DOMAIN_ORDER_STATUSES]),
+      eq(domainOrders.user_id, userId),
+    ))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/**
+ * Replace a customer's unpaid order with a new one, after Stripe has
+ * confirmed that the old Checkout is closed and unpaid. Call it only then:
+ * this function does not ask Stripe.
+ *
+ * One transaction: the old row leaves the live-domain index and the new row
+ * enters it. A concurrent replacement waits on the old row's lock, matches
+ * nothing once this one commits, and then loses at the unique index, so only
+ * one new order (and one new Checkout) can come out of it. If the webhook
+ * already released the old row, the update matches nothing and the insert
+ * still decides. A rollback leaves the old row as it was.
+ */
+export async function replaceClosedPendingDomainOrder(
+  previous: { orderId: string; userId: string; sessionId: string },
+  input: CreatePendingDomainOrderInput,
+): Promise<DomainOrder> {
+  assertDbConfigured();
   try {
-    const rows = await db
-      .insert(domainOrders)
-      .values({
-        id: nanoid(),
-        user_id: input.userId,
-        chat_id: input.chatId,
-        project_id: input.projectId,
-        vercel_project_id: input.vercelProjectId,
-        domain: input.domain.toLowerCase(),
-        registrar: input.registrar,
-        status: "pending_payment",
-        price_ore: input.priceOre,
-        wholesale_ore: input.wholesaleOre,
-        currency: input.currency,
-        registrant_encrypted: input.holder?.encrypted,
-        terms_accepted_at: input.holder ? now : null,
-        renewal_price_ore: input.holder?.renewalOre,
-        expires_at: expiresAt,
-        reconcile_after: input.holder ? expiresAt : null,
-        created_at: now,
-        updated_at: now,
-      })
-      .returning();
-    return rows[0];
+    return await db.transaction(async (tx) => {
+      await tx.update(domainOrders)
+        .set({ status: "canceled", registrant_encrypted: null, reconcile_after: null,
+          failure_reason: "checkout_replaced", updated_at: new Date() })
+        .where(and(eq(domainOrders.id, previous.orderId), eq(domainOrders.user_id, previous.userId),
+          eq(domainOrders.status, "pending_payment"), eq(domainOrders.stripe_session_id, previous.sessionId)));
+      const rows = await tx.insert(domainOrders).values(pendingOrderValues(input)).returning();
+      return rows[0];
+    });
   } catch (error) {
     if (isUniqueViolation(error)) throw new DomainAlreadyOrderedError(input.domain);
     throw error;

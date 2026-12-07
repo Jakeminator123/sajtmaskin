@@ -6,7 +6,12 @@ const resolveDomainOffer = vi.hoisted(() => vi.fn());
 const resolveChatProjectContext = vi.hoisted(() => vi.fn());
 const getDomainOrderById = vi.hoisted(() => vi.fn());
 const createPendingDomainOrder = vi.hoisted(() => vi.fn());
+const getLiveDomainOrderForUser = vi.hoisted(() => vi.fn());
+const replaceClosedPendingDomainOrder = vi.hoisted(() => vi.fn());
+const AlreadyOrdered = vi.hoisted(() => class DomainAlreadyOrderedError extends Error {});
 const createSession = vi.hoisted(() => vi.fn());
+const retrieveSession = vi.hoisted(() => vi.fn());
+const expireSession = vi.hoisted(() => vi.fn());
 const holder = { firstname: "Test", lastname: "Person", company: "", orgno: "000000-0000",
   street: "Testvägen 1", zip: "12345", city: "Teststad", email: "holder@example.test", phone: "070-0000000", acceptedTerms: true };
 const checkout = { domain: "exempel.se", chatId: "chat_1", registrant: holder, priceSek: 200, renewalSek: 300 };
@@ -26,19 +31,41 @@ vi.mock("@/lib/domains/customer-domain-flow", () => ({ customerDomainWritesEnabl
 vi.mock("@/lib/domains/registrar", () => ({ resolveDomainOffer }));
 vi.mock("@/lib/domains/resolve-vercel-project", () => ({ resolveChatProjectContext }));
 vi.mock("@/lib/db/services/domain-orders", () => ({
-  DomainAlreadyOrderedError: class DomainAlreadyOrderedError extends Error {},
+  DomainAlreadyOrderedError: AlreadyOrdered,
   attachStripeSession: vi.fn(),
   createPendingDomainOrder,
   getDomainOrderById,
+  getLiveDomainOrderForUser,
+  replaceClosedPendingDomainOrder,
   PENDING_ORDER_TTL_MS: 60_000,
 }));
 vi.mock("stripe", () => ({
   default: class FakeStripe {
-    checkout = { sessions: { create: createSession } };
+    checkout = { sessions: { create: createSession, retrieve: retrieveSession, expire: expireSession } };
   },
 }));
 
 const { GET, POST } = await import("./route");
+const { encryptValue } = await import("@/lib/crypto/env-var-cipher");
+
+/** The caller's own unpaid order, with the Checkout it was given. */
+function startedOrder(change: Record<string, unknown> = {}) {
+  return { id: "order0", user_id: "user_1", project_id: "project1", chat_id: "chat_1", domain: "exempel.se",
+    registrar: "loopia", status: "pending_payment", price_ore: 20000, renewal_price_ore: 30000, currency: "SEK",
+    registrant_encrypted: encryptValue(JSON.stringify(holder)), stripe_session_id: "cs_0",
+    expires_at: new Date(Date.now() + 600_000), ...change };
+}
+const openSession = { id: "cs_0", mode: "payment", status: "open", payment_status: "unpaid",
+  url: "https://checkout.stripe.test/cs_0", amount_total: 20000, currency: "sek",
+  metadata: { kind: "domain_purchase", domainOrderId: "order0", userId: "user_1", domain: "exempel.se" } };
+const closedSession = { ...openSession, status: "expired", url: null };
+const paidSession = { ...openSession, status: "complete", payment_status: "paid", url: null, payment_intent: "pi_0" };
+
+/** The insert lost to a live order; `order` is what the caller's own lookup finds. */
+function nameHeldBy(order: Record<string, unknown> | null) {
+  createPendingDomainOrder.mockRejectedValue(new AlreadyOrdered("exempel.se"));
+  getLiveDomainOrderForUser.mockResolvedValue(order);
+}
 
 function request(body: Record<string, unknown>) {
   return new Request("http://localhost/api/domains/purchase", {
@@ -49,12 +76,13 @@ function request(body: Record<string, unknown>) {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   getCurrentUser.mockResolvedValue({ id: "user_1", provider: "email" });
   resolveChatProjectContext.mockResolvedValue({ ok: true, appProjectId: "project1", vercelProjectId: null });
   resolveDomainOffer.mockResolvedValue({ purchasable: true, fulfilmentRegistrar: "loopia", quote: { binding: true, customerSek: 200, wholesaleSek: 100, renewalSek: 300 } });
   createPendingDomainOrder.mockResolvedValue({ id: "order1", expires_at: new Date(Date.now() + 2700000) });
   createSession.mockResolvedValue({ id: "cs_1", url: "https://checkout.stripe.test/fixture" });
+  getProjectByIdForOwner.mockResolvedValue({ id: "project1" });
 });
 
 describe("POST /api/domains/purchase", () => {
@@ -113,6 +141,192 @@ describe("POST /api/domains/purchase", () => {
     expect(response.status).toBe(400);
     expect(resolveChatProjectContext).not.toHaveBeenCalled();
     expect(resolveDomainOffer).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/domains/purchase when the name is already held", () => {
+  it("hands the same customer with the same terms the same open payment page", async () => {
+    nameHeldBy(startedOrder());
+    retrieveSession.mockResolvedValue(openSession);
+    const response = await POST(request(checkout));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ resumed: true, orderId: "order0", url: openSession.url });
+    expect(retrieveSession).toHaveBeenCalledWith("cs_0");
+    expect(createSession).not.toHaveBeenCalled();
+    expect(expireSession).not.toHaveBeenCalled();
+    expect(replaceClosedPendingDomainOrder).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["changed holder details", { registrant: { ...holder, street: "Nyvägen 2" } }, "project1"],
+    ["another project of the same account", {}, "project2"],
+  ])("closes the old Checkout with Stripe before replacing the order (%s)", async (_label, change, projectId) => {
+    resolveChatProjectContext.mockResolvedValue({ ok: true, appProjectId: projectId, vercelProjectId: null });
+    nameHeldBy(startedOrder());
+    retrieveSession.mockResolvedValue(openSession);
+    expireSession.mockResolvedValue(closedSession);
+    replaceClosedPendingDomainOrder.mockResolvedValue({ id: "order2", expires_at: new Date(Date.now() + 2700000) });
+    createSession.mockResolvedValue({ id: "cs_2", url: "https://checkout.stripe.test/cs_2" });
+    const response = await POST(request({ ...checkout, ...change }));
+    expect(response.status).toBe(200);
+    expect((await response.json()).url).toBe("https://checkout.stripe.test/cs_2");
+    expect(expireSession).toHaveBeenCalledWith("cs_0");
+    expect(replaceClosedPendingDomainOrder).toHaveBeenCalledWith(
+      { orderId: "order0", userId: "user_1", sessionId: "cs_0" },
+      expect.objectContaining({ domain: "exempel.se", projectId, priceOre: 20000 }),
+    );
+    // The reservation is replaced only after Stripe answered that the page is closed.
+    expect(expireSession.mock.invocationCallOrder[0]).toBeLessThan(replaceClosedPendingDomainOrder.mock.invocationCallOrder[0]);
+    expect(createSession).toHaveBeenCalledTimes(1);
+    expect(createSession.mock.calls[0][0].metadata.domainOrderId).toBe("order2");
+  });
+
+  it("replaces an order whose payment page Stripe already closed, without expiring it again", async () => {
+    nameHeldBy(startedOrder({ expires_at: new Date(Date.now() - 1000) }));
+    retrieveSession.mockResolvedValue(closedSession);
+    replaceClosedPendingDomainOrder.mockResolvedValue({ id: "order2", expires_at: new Date(Date.now() + 2700000) });
+    const response = await POST(request(checkout));
+    expect(response.status).toBe(200);
+    expect(expireSession).not.toHaveBeenCalled();
+    expect(replaceClosedPendingDomainOrder).toHaveBeenCalledTimes(1);
+    expect(createSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a new purchase as before when an expired reservation has been released", async () => {
+    const response = await POST(request(checkout));
+    expect(response.status).toBe(200);
+    expect(getLiveDomainOrderForUser).not.toHaveBeenCalled();
+    expect(retrieveSession).not.toHaveBeenCalled();
+    expect(createSession).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the same terms", checkout, () => retrieveSession.mockResolvedValue(paidSession)],
+    ["changed details paid a moment before the expire", { ...checkout, registrant: { ...holder, city: "Annanstad" } }, () => {
+      retrieveSession.mockResolvedValueOnce(openSession).mockResolvedValueOnce(paidSession);
+      expireSession.mockRejectedValue(new Error("This Checkout Session is not in an expireable state"));
+    }],
+  ])("reports a payment that went through and creates nothing new (%s)", async (_label, body, arrange) => {
+    nameHeldBy(startedOrder());
+    arrange();
+    const response = await POST(request(body));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ outcome: "already_paid", orderId: "order0" });
+    expect(replaceClosedPendingDomainOrder).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+  });
+
+  it("reports a paid order that the webhook already moved on", async () => {
+    nameHeldBy(startedOrder({ status: "registering" }));
+    const response = await POST(request(checkout));
+    expect(await response.json()).toMatchObject({ outcome: "already_paid", orderId: "order0" });
+    expect(retrieveSession).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Stripe cannot be read", { ...checkout, registrant: { ...holder, city: "Annanstad" } }, () => retrieveSession.mockRejectedValue(new Error("timeout"))],
+    ["the expire fails and the page is still open", { ...checkout, registrant: { ...holder, city: "Annanstad" } }, () => {
+      retrieveSession.mockResolvedValue(openSession);
+      expireSession.mockRejectedValue(new Error("timeout"));
+    }],
+    ["the expire fails and Stripe cannot be read again", { ...checkout, registrant: { ...holder, city: "Annanstad" } }, () => {
+      retrieveSession.mockResolvedValueOnce(openSession).mockRejectedValueOnce(new Error("timeout"));
+      expireSession.mockRejectedValue(new Error("timeout"));
+    }],
+    ["Stripe answers for another order", checkout, () => retrieveSession.mockResolvedValue({ ...openSession, metadata: { ...openSession.metadata, domainOrderId: "other" } })],
+  ])("leaves the old order untouched when %s", async (_label, body, arrange) => {
+    nameHeldBy(startedOrder());
+    arrange();
+    const response = await POST(request(body));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ reason: "checkout_unavailable" });
+    expect(replaceClosedPendingDomainOrder).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the name is held by another customer", null, null],
+    ["the order's project is no longer the caller's", startedOrder(), null],
+  ])("says only that the name is taken when %s", async (_label, order, project) => {
+    nameHeldBy(order);
+    getProjectByIdForOwner.mockResolvedValue(project);
+    const response = await POST(request(checkout));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "Domänen håller redan på att köpas. Försök igen om en stund.", reason: "already_ordered" });
+    // The lookup is scoped to the caller, so another customer's order is never read.
+    expect(getLiveDomainOrderForUser).toHaveBeenCalledWith("exempel.se", "user_1");
+    expect(retrieveSession).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+  });
+
+  it("does not open a second payment page while the first is still being created", async () => {
+    nameHeldBy(startedOrder({ stripe_session_id: null }));
+    const response = await POST(request({ ...checkout, registrant: { ...holder, city: "Annanstad" } }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ reason: "checkout_pending" });
+    expect(retrieveSession).not.toHaveBeenCalled();
+    expect(expireSession).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+  });
+
+  it("creates no Checkout when a concurrent replacement already took the name", async () => {
+    nameHeldBy(startedOrder());
+    retrieveSession.mockResolvedValue(closedSession);
+    replaceClosedPendingDomainOrder.mockRejectedValue(new AlreadyOrdered("exempel.se"));
+    const response = await POST(request(checkout));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ reason: "checkout_pending" });
+    expect(createSession).not.toHaveBeenCalled();
+  });
+
+  it("gives two simultaneous requests with the same terms the same payment page", async () => {
+    nameHeldBy(startedOrder());
+    retrieveSession.mockResolvedValue(openSession);
+    const answers = await Promise.all([POST(request(checkout)), POST(request(checkout))]);
+    const urls = await Promise.all(answers.map(async (answer) => (await answer.json()).url));
+    expect(urls).toEqual([openSession.url, openSession.url]);
+    expect(createSession).not.toHaveBeenCalled();
+    expect(expireSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/domains/purchase { resumeOrderId }", () => {
+  it("returns the open payment page of the caller's own order without touching it", async () => {
+    getDomainOrderById.mockResolvedValue(startedOrder());
+    retrieveSession.mockResolvedValue(openSession);
+    const response = await POST(request({ resumeOrderId: "order0" }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ resumed: true, url: openSession.url });
+    expect(getDomainOrderById).toHaveBeenCalledWith("order0", "user_1");
+    expect(getProjectByIdForOwner).toHaveBeenCalledWith("project1", { userId: "user_1" });
+    expect(createPendingDomainOrder).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+    expect(expireSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [closedSession, 409, { reason: "checkout_closed" }],
+    [paidSession, 200, { outcome: "already_paid", orderId: "order0" }],
+  ])("explains a payment page that cannot be continued", async (session, status, body) => {
+    getDomainOrderById.mockResolvedValue(startedOrder());
+    retrieveSession.mockResolvedValue(session);
+    const response = await POST(request({ resumeOrderId: "order0" }));
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject(body);
+    expect(createSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another customer's order", null, { id: "project1" }],
+    ["an order in a project the caller no longer owns", startedOrder(), null],
+  ])("reveals nothing about %s", async (_label, order, project) => {
+    getDomainOrderById.mockResolvedValue(order);
+    getProjectByIdForOwner.mockResolvedValue(project);
+    const response = await POST(request({ resumeOrderId: "order0" }));
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "Ordern hittades inte." });
+    expect(retrieveSession).not.toHaveBeenCalled();
   });
 });
 

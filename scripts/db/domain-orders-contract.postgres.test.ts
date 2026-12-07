@@ -187,6 +187,71 @@ describe.skipIf(!target.url)("domänköpets idempotenskontrakt mot riktig Postgr
     ).rejects.toMatchObject({ code: UNIQUE_VIOLATION });
   });
 
+  // Samma två satser som `replaceClosedPendingDomainOrder` kör i en
+  // transaktion när Stripe bekräftat att den gamla betalningssidan är stängd.
+  const REPLACE_OLD = `update domain_orders set status = 'canceled', registrant_encrypted = null,
+      reconcile_after = null, failure_reason = 'checkout_replaced', updated_at = now()
+    where id = $1 and user_id = $2 and status = 'pending_payment' and stripe_session_id = $3`;
+  const INSERT_NEW = `insert into domain_orders (id, project_id, domain, status, user_id)
+    values ($1, $2, $3, 'pending_payment', $4)`;
+
+  it("ersätter en obetald order i samma transaktion som den nya reserveras", async () => {
+    // Den gamla raden lämnar live-indexet och den nya går in i samma
+    // transaktion, så namnet är aldrig fritt för någon annan däremellan.
+    const domain = `dotest-${runTag}-replace.example`;
+    const session = `cs_test_${runTag}_replace`;
+    const oldId = await insertOrder({ domain, status: "pending_payment", sessionId: session });
+    const newId = `ord_${randomUUID()}`;
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      expect((await client.query(REPLACE_OLD, [oldId, `usr_${runTag}`, session])).rowCount).toBe(1);
+      await client.query(INSERT_NEW, [newId, `prj_${runTag}`, domain, `usr_${runTag}`]);
+      await client.query("commit");
+    } finally {
+      client.release(true);
+    }
+    const { rows } = await pool.query<{ id: string; status: string }>(
+      "select id, status from domain_orders where domain = $1 order by status",
+      [domain],
+    );
+    expect(rows).toEqual([{ id: oldId, status: "canceled" }, { id: newId, status: "pending_payment" }]);
+  });
+
+  it("låter bara en av två samtidiga ersättningar reservera namnet", async () => {
+    // Två flikar som båda fått Stripes bekräftelse: den andra väntar på den
+    // förstas radlås, träffar sedan ingen rad och förlorar vid indexet. Bara
+    // en ny order kan alltså få en betalningssida.
+    const domain = `dotest-${runTag}-race.example`;
+    const session = `cs_test_${runTag}_race`;
+    const oldId = await insertOrder({ domain, status: "pending_payment", sessionId: session });
+    const first = await pool.connect();
+    const second = await pool.connect();
+    try {
+      await first.query("begin");
+      await second.query("begin");
+      expect((await first.query(REPLACE_OLD, [oldId, `usr_${runTag}`, session])).rowCount).toBe(1);
+      const secondUpdate = second.query(REPLACE_OLD, [oldId, `usr_${runTag}`, session]);
+      await first.query(INSERT_NEW, [`ord_${randomUUID()}`, `prj_${runTag}`, domain, `usr_${runTag}`]);
+      await first.query("commit");
+      expect((await secondUpdate).rowCount).toBe(0);
+      await expect(
+        second.query(INSERT_NEW, [`ord_${randomUUID()}`, `prj_${runTag}`, domain, `usr_${runTag}`]),
+      ).rejects.toMatchObject({ code: UNIQUE_VIOLATION });
+      await second.query("rollback");
+    } finally {
+      // Förstörda anslutningar rullar tillbaka en avbruten transaktion och
+      // släpper ett radlås om testet faller mitt i.
+      first.release(true);
+      second.release(true);
+    }
+    const { rows } = await pool.query(
+      "select id from domain_orders where domain = $1 and status = 'pending_payment'",
+      [domain],
+    );
+    expect(rows).toHaveLength(1);
+  });
+
   it("avvisar två ordrar för samma Stripe-session", async () => {
     const sessionId = `cs_test_${runTag}`;
     await insertOrder({

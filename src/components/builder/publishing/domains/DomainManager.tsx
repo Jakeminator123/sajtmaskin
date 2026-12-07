@@ -88,7 +88,7 @@ type DomainOrderStatus = {
  */
 const IN_FLIGHT_ORDER_STATUSES = new Set(["pending_payment", "paid", "registering"]);
 
-function describeOrderStatus(order: DomainOrderStatus): {
+function describeOrderStatus(order: DomainOrderStatus, paidAtStripe = false): {
   tone: "pending" | "success" | "error";
   title: string;
   detail: string;
@@ -136,6 +136,9 @@ function describeOrderStatus(order: DomainOrderStatus): {
         detail: "Betalningen är mottagen. Vi registrerar domänen hos registraren nu.",
       };
     default:
+      // Stripe already reported the payment; the stored order follows shortly.
+      if (paidAtStripe) return { tone: "pending", title: "Betalningen är mottagen",
+        detail: "Vi väntar på bekräftelsen från Stripe och registrerar sedan domänen." };
       return {
         tone: "pending",
         title: "Väntar på betalning",
@@ -280,7 +283,12 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
   const [isVerifying, setIsVerifying] = useState(false);
   const [isPurchasing, setIsPurchasing] = useState(false);
   const [purchaseError, setPurchaseError] = useState<string | null>(null);
+  const [purchaseNotice, setPurchaseNotice] = useState<string | null>(null);
   const [orderStatus, setOrderStatus] = useState<DomainOrderStatus | null>(null);
+  // The customer came back from Stripe without paying. The stored order, not
+  // the return URL, says whether that purchase can still be continued.
+  const [checkoutLeft, setCheckoutLeft] = useState(false);
+  const startedOrder = checkoutLeft && orderStatus?.status === "pending_payment" ? orderStatus : null;
   const verifyIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const orderIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const orderRequestRef = useRef<AbortController | null>(null);
@@ -325,7 +333,9 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
       setIsVerifying(false);
       setIsPurchasing(false);
       setPurchaseError(null);
+      setPurchaseNotice(null);
       setOrderStatus(null);
+      setCheckoutLeft(false);
       setHolderPrefill(undefined);
       if (verifyIntervalRef.current) {
         clearInterval(verifyIntervalRef.current);
@@ -459,19 +469,41 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
 
   // Coming back from Stripe: the redirect carries the order id, so the dialog
   // resumes on the purchase step instead of dropping the customer on a blank
-  // search with no trace of the payment they just made.
+  // search with no trace of the payment they just made. A canceled return
+  // shows the started purchase, so the customer can continue it or start over.
   useEffect(() => {
     if (!open || typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const orderId = params.get("domainOrder");
     if (!orderId) return;
-    if (params.get("domainPurchase") === "canceled") {
-      setStep("search");
-      return;
-    }
+    setCheckoutLeft(params.get("domainPurchase") === "canceled");
     setStep("purchase");
     startOrderPolling(orderId);
   }, [open, startOrderPolling]);
+
+  /**
+   * Follow the purchase route's answer: to Stripe when there is a payment
+   * page, to the order's status when the payment already went through.
+   * Returns false when the answer is an error for the caller to show.
+   */
+  const followCheckout = useCallback(
+    (res: Response, data: { url?: unknown; outcome?: unknown; orderId?: unknown } | null) => {
+      if (res.ok && typeof data?.url === "string") {
+        window.location.href = data.url;
+        return true;
+      }
+      if (res.ok && data?.outcome === "already_paid" && typeof data.orderId === "string") {
+        setCheckoutLeft(false);
+        setIsPurchasing(false);
+        setPurchaseNotice("Köpet är redan betalt. Du behöver inte betala igen.");
+        setStep("purchase");
+        startOrderPolling(data.orderId);
+        return true;
+      }
+      return false;
+    },
+    [startOrderPolling],
+  );
 
   const handlePurchase = useCallback(
     async (selected: DomainSearchResult, registrant: Registrant) => {
@@ -488,16 +520,83 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
           body: JSON.stringify({ domain: selected.domain, chatId, registrant, priceSek: selected.price, renewalSek: selected.renewalSek }),
         });
         const data = await res.json().catch(() => null);
-        if (!res.ok || !data?.url) {
-          throw new Error(data?.error || "Kunde inte starta köpet.");
-        }
-        window.location.href = data.url as string;
+        if (!followCheckout(res, data)) throw new Error(data?.error || "Kunde inte starta köpet.");
       } catch (err) {
         setPurchaseError(err instanceof Error ? err.message : "Kunde inte starta köpet.");
         setIsPurchasing(false);
       }
     },
-    [chatId],
+    [chatId, followCheckout],
+  );
+
+  // Back to the same payment page. The holder details stay on the server, so
+  // the customer does not have to type them again.
+  const handleResumeCheckout = useCallback(
+    async (orderId: string) => {
+      setIsPurchasing(true);
+      setPurchaseError(null);
+      try {
+        const res = await fetch("/api/domains/purchase", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ resumeOrderId: orderId }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!followCheckout(res, data)) throw new Error(data?.error || "Kunde inte öppna betalningen.");
+      } catch (err) {
+        setPurchaseError(err instanceof Error ? err.message : "Kunde inte öppna betalningen.");
+        setIsPurchasing(false);
+      }
+    },
+    [followCheckout],
+  );
+
+  // New details start a new purchase. The server closes the old payment page
+  // with Stripe before it replaces the reservation.
+  const handleChangeDetails = useCallback(
+    (order: DomainOrderStatus) => {
+      stopOrderPolling();
+      setPurchaseError(null);
+      if (order.priceSek == null || order.renewalSek == null) {
+        setQuery(order.domain);
+        setStep("search");
+        return;
+      }
+      setSelectedDomain({
+        domain: order.domain,
+        available: true,
+        purchasable: true,
+        provider: "loopia",
+        price: order.priceSek,
+        renewalSek: order.renewalSek,
+        currency: order.currency ?? "SEK",
+        purchaseUrl: null,
+        error: null,
+      });
+      setStep("buy");
+    },
+    [stopOrderPolling],
+  );
+
+  const startedOrderActions = (order: DomainOrderStatus) => (
+    <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+      <Button
+        className={"flex-1 " + TAP}
+        disabled={isPurchasing}
+        onClick={() => void handleResumeCheckout(order.id)}
+      >
+        {isPurchasing && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}
+        Fortsätt till betalningen
+      </Button>
+      <Button
+        variant="outline"
+        className={"flex-1 " + TAP}
+        disabled={isPurchasing}
+        onClick={() => handleChangeDetails(order)}
+      >
+        Ändra uppgifter
+      </Button>
+    </div>
   );
 
   const startVerifyPolling = useCallback(
@@ -705,9 +804,29 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
           {step === "purchase" && (
             <div className="border-border rounded-lg border p-4">
               {purchaseError && <p role="alert" className="text-sm text-red-600">{purchaseError}</p>}
-              {orderStatus ? (
+              {purchaseNotice && <p role="status" className="text-brand-teal mb-2 text-sm font-medium">{purchaseNotice}</p>}
+              {startedOrder ? (
+                <>
+                  <div className="flex items-start gap-2">
+                    <span className="mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full bg-amber-400" aria-hidden />
+                    <div>
+                      <p className="font-semibold">Köpet av {startedOrder.domain} är påbörjat</p>
+                      <p className="text-muted-foreground mt-1 text-sm">
+                        Du har inte betalat ännu. Fortsätt där du var, eller ändra uppgifterna och börja om.
+                      </p>
+                    </div>
+                  </div>
+                  {startedOrder.priceSek != null && (
+                    <p className="text-muted-foreground mt-3 text-xs">
+                      {startedOrder.domain} · {startedOrder.priceSek} {startedOrder.currency ?? "SEK"} första året
+                      {startedOrder.renewalSek != null && ` · Förnyelse ${startedOrder.renewalSek} kr/år`}
+                    </p>
+                  )}
+                  {startedOrderActions(startedOrder)}
+                </>
+              ) : orderStatus ? (
                 (() => {
-                  const described = describeOrderStatus(orderStatus);
+                  const described = describeOrderStatus(orderStatus, Boolean(purchaseNotice));
                   return (
                     <>
                       <div className="flex items-start gap-2">
@@ -773,8 +892,9 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
                   Besök {orderStatus.domain} <ExternalLink className="ml-1 h-3.5 w-3.5" />
                 </Button>
               )}
-              <Button variant="outline" className={"w-full " + TAP} onClick={() => {
+              <Button variant={startedOrder ? "ghost" : "outline"} className={"w-full " + TAP} onClick={() => {
                 stopOrderPolling();
+                setPurchaseNotice(null);
                 const url = new URL(window.location.href);
                 url.searchParams.delete("domainOrder");
                 url.searchParams.delete("domainPurchase");
@@ -812,6 +932,14 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
               {searchError && (
                 <div className="rounded-md border border-red-200 bg-red-50 p-2.5 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-400">
                   {searchError}
+                </div>
+              )}
+
+              {startedOrder && results?.some((r) => r.domain === startedOrder.domain) && (
+                <div role="status" className="rounded-md border border-amber-300/60 bg-amber-50 p-3 text-sm dark:border-amber-900 dark:bg-amber-950/30">
+                  <p className="font-medium">Du har ett påbörjat köp av {startedOrder.domain}</p>
+                  <p className="text-muted-foreground mt-1 text-xs">Det är inte betalt ännu.</p>
+                  {startedOrderActions(startedOrder)}
                 </div>
               )}
 
@@ -941,6 +1069,12 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
                   Ledig
                 </Badge>
               </div>
+              {startedOrder?.domain === selectedDomain.domain && (
+                <p className="text-muted-foreground text-xs">
+                  Du har redan ett påbörjat köp av {selectedDomain.domain}. Med nya uppgifter stänger vi den förra
+                  betalningen innan du skickas vidare.
+                </p>
+              )}
               <RegistrantForm
                 key={selectedDomain.domain}
                 domain={selectedDomain.domain}

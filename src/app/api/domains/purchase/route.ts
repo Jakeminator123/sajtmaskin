@@ -16,6 +16,13 @@
  *  - **Reserve before paying.** The order row is inserted first, so the
  *    partial unique index on live domains rejects a second buyer at the
  *    database rather than after both have paid.
+ *  - **One payable Checkout per name.** A customer who left Stripe and comes
+ *    back gets the same payment page if nothing changed. Changed details
+ *    replace the order only after Stripe has confirmed that the old page is
+ *    closed and unpaid. Another customer's order is never described.
+ *
+ * POST { resumeOrderId } hands back the open payment page of the caller's own
+ * unpaid order, for a customer whose holder details are no longer in the form.
  *
  * Fulfilment (the registrar call) deliberately does NOT happen here — it hangs
  * off the Stripe webhook, because a card charge that succeeds while our
@@ -28,8 +35,9 @@ import { getCurrentUser } from "@/lib/auth/auth";
 import { FEATURES, SECRETS, URLS } from "@/lib/config";
 import { withRateLimit } from "@/lib/rate-limit";
 import { resolveDomainOffer } from "@/lib/domains/registrar";
-import { encryptValue, hasEnvVarEncryptionKey } from "@/lib/crypto/env-var-cipher";
-import { registrantSchema } from "@/lib/domains/registrant";
+import { decryptValue, encryptValue, hasEnvVarEncryptionKey } from "@/lib/crypto/env-var-cipher";
+import { registrantSchema, type Registrant } from "@/lib/domains/registrant";
+import { closeDomainCheckout, readDomainCheckout } from "@/lib/domains/open-checkout";
 import { normalizeObservedDomain } from "@/lib/domains/domain-observation";
 import { sekToOre } from "@/lib/domains/pricing";
 import { resolveChatProjectContext } from "@/lib/domains/resolve-vercel-project";
@@ -41,7 +49,11 @@ import {
   attachStripeSession,
   createPendingDomainOrder,
   getDomainOrderById,
+  getLiveDomainOrderForUser,
+  replaceClosedPendingDomainOrder,
   PENDING_ORDER_TTL_MS,
+  type CreatePendingDomainOrderInput,
+  type DomainOrder,
 } from "@/lib/db/services/domain-orders";
 import {
   campaignAccountBlockedBody,
@@ -62,6 +74,150 @@ const BLOCKED_COPY: Record<string, string> = {
   no_registrar_for_tld: "Vi kan inte registrera den här toppdomänen ännu.",
   purchase_disabled: "Domänköp är inte aktiverat i den här miljön.",
 };
+
+type CheckoutSessions = NonNullable<typeof stripe>["checkout"]["sessions"];
+
+/** The name is held by an order the caller may not see. Says nothing about it. */
+function alreadyOrdered() {
+  return NextResponse.json(
+    { error: "Domänen håller redan på att köpas. Försök igen om en stund.", reason: "already_ordered" },
+    { status: 409 },
+  );
+}
+
+/** The caller's own order is paid: the payment stands and nothing new is created. */
+function alreadyPaid(order: DomainOrder) {
+  return NextResponse.json({ success: true, outcome: "already_paid", orderId: order.id, domain: order.domain });
+}
+
+function checkoutStarting() {
+  return NextResponse.json(
+    { error: "Betalningen för domänen startas redan. Vänta en stund och försök igen.", reason: "checkout_pending" },
+    { status: 409 },
+  );
+}
+
+function paymentProcessing() {
+  return NextResponse.json(
+    { error: "Betalningen behandlas hos Stripe. Vänta en stund innan du försöker igen.", reason: "payment_processing" },
+    { status: 409 },
+  );
+}
+
+/** Stripe could not confirm anything, so the started purchase stays as it was. */
+function checkoutUnavailable() {
+  return NextResponse.json(
+    { error: "Vi når inte betalningen just nu. Ditt påbörjade köp finns kvar, försök igen om en stund.", reason: "checkout_unavailable" },
+    { status: 503 },
+  );
+}
+
+function resumedCheckout(order: DomainOrder, url: string) {
+  return NextResponse.json({
+    success: true,
+    resumed: true,
+    orderId: order.id,
+    domain: order.domain,
+    priceSek: order.price_ore === null ? null : order.price_ore / 100,
+    currency: order.currency ?? "SEK",
+    url,
+  });
+}
+
+/** Holder details compared field by field, independent of key order. */
+function sameHolder(stored: string | null, holder: Registrant): boolean {
+  if (!stored) return false;
+  try {
+    const previous = JSON.parse(decryptValue(stored)) as Record<string, unknown>;
+    const current = holder as Record<string, unknown>;
+    const keys = new Set([...Object.keys(previous), ...Object.keys(current)]);
+    return [...keys].every((key) => previous[key] === current[key]);
+  } catch {
+    return false;
+  }
+}
+
+/** Everything the customer approved for the open order, compared with this request. */
+function sameTerms(order: DomainOrder, terms: CreatePendingDomainOrderInput, holder: Registrant): boolean {
+  return order.user_id === terms.userId && order.project_id === terms.projectId &&
+    order.chat_id === terms.chatId && order.domain === terms.domain.toLowerCase() &&
+    order.registrar === terms.registrar && order.price_ore === terms.priceOre &&
+    order.currency === terms.currency && order.renewal_price_ore === terms.holder?.renewalOre &&
+    sameHolder(order.registrant_encrypted, holder);
+}
+
+/**
+ * The caller lost the reservation insert. If the name is held by their own
+ * order: hand back the same open payment page, report a payment that already
+ * went through, or (changed details, or a page that can no longer be paid)
+ * replace the order once Stripe has confirmed the old page closed unpaid.
+ * Returns the new order when a Checkout should be created for it.
+ */
+async function continueOwnOrder(
+  sessions: CheckoutSessions,
+  terms: CreatePendingDomainOrderInput,
+  holder: Registrant,
+): Promise<NextResponse | DomainOrder> {
+  const existing = await getLiveDomainOrderForUser(terms.domain, terms.userId);
+  if (!existing || !(await getProjectByIdForOwner(existing.project_id, { userId: terms.userId }))) {
+    return alreadyOrdered();
+  }
+  if (existing.status !== "pending_payment") return alreadyPaid(existing);
+  // No session yet: another request is still creating it (a double click or
+  // a second tab). Replacing now could leave two payable pages.
+  const sessionId = existing.stripe_session_id;
+  if (!sessionId) return checkoutStarting();
+
+  let current = await readDomainCheckout(sessions, existing);
+  if (current.state === "open") {
+    if (sameTerms(existing, terms, holder)) return resumedCheckout(existing, current.url);
+    current = await closeDomainCheckout(sessions, existing);
+  }
+  if (current.state === "paid") return alreadyPaid(existing);
+  if (current.state === "processing") return paymentProcessing();
+  if (current.state !== "closed") return checkoutUnavailable();
+
+  try {
+    return await replaceClosedPendingDomainOrder({ orderId: existing.id, userId: terms.userId, sessionId }, terms);
+  } catch (error) {
+    // A concurrent replacement won the name; its Checkout is the only one.
+    if (error instanceof DomainAlreadyOrderedError) return checkoutStarting();
+    throw error;
+  }
+}
+
+/** POST { resumeOrderId }: the caller's own open payment page, or why there is none. */
+async function resumeOwnOrder(
+  sessions: CheckoutSessions,
+  userId: string,
+  rawOrderId: unknown,
+): Promise<NextResponse> {
+  const orderId = typeof rawOrderId === "string" ? rawOrderId.trim() : "";
+  if (!orderId || orderId.length > MAX_DOMAIN_RESOURCE_ID_CHARS) {
+    return NextResponse.json({ error: "orderId krävs." }, { status: 400 });
+  }
+  const order = await getDomainOrderById(orderId, userId);
+  if (!order || !(await getProjectByIdForOwner(order.project_id, { userId }))) {
+    return NextResponse.json({ error: "Ordern hittades inte." }, { status: 404 });
+  }
+  if (order.status === "paid" || order.status === "registering" || order.status === "registered") {
+    return alreadyPaid(order);
+  }
+  if (order.status !== "pending_payment") return checkoutClosed();
+  if (!order.stripe_session_id) return checkoutStarting();
+  const current = await readDomainCheckout(sessions, order);
+  if (current.state === "open") return resumedCheckout(order, current.url);
+  if (current.state === "paid") return alreadyPaid(order);
+  if (current.state === "processing") return paymentProcessing();
+  return current.state === "closed" ? checkoutClosed() : checkoutUnavailable();
+}
+
+function checkoutClosed() {
+  return NextResponse.json(
+    { error: "Betalningssidan har stängts. Fyll i uppgifterna igen för att köpa domänen.", reason: "checkout_closed" },
+    { status: 409 },
+  );
+}
 
 export async function GET(req: NextRequest) {
   return withRateLimit(req, "domains:purchase", async () => {
@@ -119,12 +275,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let body: { domain?: unknown; chatId?: unknown; registrant?: unknown; priceSek?: unknown; renewalSek?: unknown };
+    let body: { domain?: unknown; chatId?: unknown; registrant?: unknown; priceSek?: unknown; renewalSek?: unknown; resumeOrderId?: unknown };
     try {
       body = await req.json();
       if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Invalid body");
     } catch {
       return NextResponse.json({ error: "Ogiltig begäran." }, { status: 400 });
+    }
+    if (body.resumeOrderId !== undefined) {
+      return resumeOwnOrder(stripe.checkout.sessions, user.id, body.resumeOrderId);
     }
 
     const domainInput = typeof body.domain === "string" ? body.domain.trim().toLowerCase() : "";
@@ -172,35 +331,38 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const terms: CreatePendingDomainOrderInput = {
+      userId: user.id,
+      chatId,
+      projectId: context.appProjectId,
+      vercelProjectId: context.vercelProjectId,
+      domain,
+      registrar: offer.fulfilmentRegistrar,
+      priceOre,
+      wholesaleOre:
+        offer.quote.wholesaleSek === null ? null : sekToOre(offer.quote.wholesaleSek),
+      currency: "SEK",
+      holder: { encrypted: encryptValue(JSON.stringify(holder.data)), renewalOre: sekToOre(offer.quote.renewalSek) },
+    };
+
     // Reserve first. A concurrent buyer loses here, at the unique index,
     // instead of after their card has been charged.
-    let order;
+    let order: DomainOrder;
     try {
-      order = await createPendingDomainOrder({
-        userId: user.id,
-        chatId,
-        projectId: context.appProjectId,
-        vercelProjectId: context.vercelProjectId,
-        domain,
-        registrar: offer.fulfilmentRegistrar,
-        priceOre,
-        wholesaleOre:
-          offer.quote.wholesaleSek === null ? null : sekToOre(offer.quote.wholesaleSek),
-        currency: "SEK",
-        holder: { encrypted: encryptValue(JSON.stringify(holder.data)), renewalOre: sekToOre(offer.quote.renewalSek) },
-      });
+      order = await createPendingDomainOrder(terms);
     } catch (error) {
-      if (error instanceof DomainAlreadyOrderedError) {
-        return NextResponse.json(
-          {
-            error: "Domänen håller redan på att köpas. Försök igen om en stund.",
-            reason: "already_ordered",
-          },
-          { status: 409 },
-        );
+      if (!(error instanceof DomainAlreadyOrderedError)) {
+        console.error("[domains/purchase] Could not reserve domain");
+        return NextResponse.json({ error: "Kunde inte skapa ordern." }, { status: 500 });
       }
-      console.error("[domains/purchase] Could not reserve domain");
-      return NextResponse.json({ error: "Kunde inte skapa ordern." }, { status: 500 });
+      try {
+        const next = await continueOwnOrder(stripe.checkout.sessions, terms, holder.data);
+        if (next instanceof NextResponse) return next;
+        order = next;
+      } catch {
+        console.error("[domains/purchase] Could not continue the started purchase");
+        return NextResponse.json({ error: "Kunde inte skapa ordern." }, { status: 500 });
+      }
     }
 
     try {
