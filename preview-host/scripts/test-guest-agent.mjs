@@ -204,6 +204,7 @@ try {
   const health = await waitForAgent();
   check("health reports agent identity and chatId", health.agent === "sajtmaskin-preview-guest" && health.chatId === chatId);
   check("health reports warm fingerprint", typeof health.warm?.fingerprint === "string");
+  check("health reports release null without a baked guest-release.json (H22)", health.release === null);
 
   // 2. Auth.
   const noAuth = await call("GET", "/health", undefined, {});
@@ -437,14 +438,27 @@ try {
       };
       return { guest, calls };
     };
+    // H22 D6: one host log line per installation, captured instead of stdout.
+    const installLines = [];
+    const writeInstallLogLine = (line) => installLines.push(line);
+    const lastInstallLine = () => {
+      const line = installLines.at(-1) ?? "";
+      return line.startsWith("[preview-host] guest-install ") ? JSON.parse(line.slice("[preview-host] guest-install ".length)) : null;
+    };
     const run = async (workspace, packageJson, options) => {
       await putPackageJson(workspace, packageJson);
       const { guest, calls } = makeGuest(options);
-      const outcome = await installInGuest({ guest, workspace, filesJson: { "package.json": packageJson }, log: async () => {} });
-      return { outcome, calls, state: await stateOf(workspace) };
+      const linesBefore = installLines.length;
+      const outcome = await installInGuest({ guest, workspace, filesJson: { "package.json": packageJson }, log: async () => {}, writeInstallLogLine });
+      return { outcome, calls, state: await stateOf(workspace), lines: installLines.length - linesBefore, line: lastInstallLine() };
     };
 
     const exactRun = await run("verify-flow-exact", WARM_BASELINE);
+    check(
+      `warm-seed writes one install log line (${JSON.stringify(exactRun.line)})`,
+      exactRun.lines === 1 && exactRun.line?.installType === "warm-seed" && exactRun.line.ok === true &&
+        typeof exactRun.line.durationMs === "number" && exactRun.line.deltaPackageCount === null,
+    );
     check(
       `exact baseline reports warm-seed (${JSON.stringify(exactRun.outcome.installType)}, ${exactRun.outcome.seedMethod})`,
       exactRun.outcome.installType === "warm-seed" && exactRun.outcome.seededFrom === "warm" && exactRun.calls.installs === 0 &&
@@ -460,9 +474,17 @@ try {
     check("base-seed runs the package manager once, on top of the baseline", baseRun.calls.installs === 1 && baseRun.calls.removals === 0 &&
       readFileSync(join(modulesOf("verify-flow-base"), "next", "package.json"), "utf8").includes("16.4.2") && existsSync(join(modulesOf("verify-flow-base"), "three")));
     check("base-seed stamps the fingerprint only after the install", baseRun.state.dependencyState?.fingerprint === fp(withThree));
+    check(
+      `base-seed writes one install log line with the delta size and nothing about the chat (${installLines.at(-1)})`,
+      baseRun.lines === 1 && baseRun.line?.installType === "base-seed" && baseRun.line.deltaPackageCount === 1 && baseRun.line.ok === true &&
+        Object.keys(baseRun.line).sort().join(",") === "deltaPackageCount,durationMs,installType,ok" &&
+        !/three|verify-flow|chat/.test(installLines.at(-1)),
+    );
     const again = await makeGuest();
-    const skipped = await installInGuest({ guest: again.guest, workspace: "verify-flow-base", filesJson: { "package.json": withThree }, log: async () => {} });
+    const linesBeforeSkip = installLines.length;
+    const skipped = await installInGuest({ guest: again.guest, workspace: "verify-flow-base", filesJson: { "package.json": withThree }, log: async () => {}, writeInstallLogLine });
     check("the next boot with the same dependencies skips", skipped.installType === "skip" && again.calls.installs === 0);
+    check("a skip is not an installation and writes no install log line", installLines.length === linesBeforeSkip);
 
     const driftRun = await run("verify-flow-drift", otherNext);
     check(
@@ -472,11 +494,31 @@ try {
     );
     check("cold-install got no seeded baseline", readFileSync(join(modulesOf("verify-flow-drift"), "next", "package.json"), "utf8").includes("0.0.0-installed"));
 
+    check(
+      "cold-install writes one install log line",
+      driftRun.lines === 1 && driftRun.line?.installType === "cold-install" && driftRun.line.ok === true && driftRun.line.deltaPackageCount === null,
+    );
+
     const failRun = await run("verify-flow-fallback", withThree, { failInstalls: 1 });
     check(
       "a failed install on the baseline drops the seed and falls back to a full install",
       failRun.outcome.installType === "cold-install" && failRun.outcome.seededFrom === null && failRun.calls.installs === 2 && failRun.calls.removals === 1 &&
         readFileSync(join(modulesOf("verify-flow-fallback"), "next", "package.json"), "utf8").includes("0.0.0-installed"),
+    );
+    check("a base seed that falls back is still ONE install log line (cold-install)", failRun.lines === 1 && failRun.line?.installType === "cold-install");
+
+    await putPackageJson("verify-flow-failed", otherNext);
+    const failedGuest = makeGuest({ failInstalls: 2 });
+    const linesBeforeFailure = installLines.length;
+    const failedInstall = await installInGuest({
+      guest: failedGuest.guest, workspace: "verify-flow-failed",
+      filesJson: { "package.json": otherNext }, log: async () => {}, writeInstallLogLine,
+    }).then(() => null, (err) => err);
+    const failedLine = lastInstallLine();
+    check(
+      `a failed installation writes one line with ok:false (${installLines.at(-1)})`,
+      failedInstall instanceof Error && installLines.length === linesBeforeFailure + 1 && failedLine?.ok === false &&
+        failedLine.installType === "cold-install" && typeof failedLine.failureReason === "string",
     );
 
     const cleanupWorkspace = "verify-flow-cleanup-error";
