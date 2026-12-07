@@ -171,12 +171,39 @@ async function runInstallAttemptsInGuest(guest, workspace, install) {
 }
 
 /**
+ * H22: one host log line (Fly logs) per installation in a guest, so a guest
+ * image change can be compared before and after without opening sessions.
+ * Only how node_modules was reached and how long it took: no chat id, file,
+ * package name or command output.
+ */
+function guestInstallLogLine(metrics, { ok = true, failureReason = null } = {}) {
+  return `[preview-host] guest-install ${JSON.stringify({
+    installType: metrics.installType,
+    durationMs: Number.isFinite(metrics.durationMs) ? Math.round(metrics.durationMs) : null,
+    deltaPackageCount: Number.isFinite(metrics.deltaPackageCount) ? metrics.deltaPackageCount : null,
+    ok,
+    ...(ok ? {} : { failureReason: typeof failureReason === "string" ? failureReason : "unknown" }),
+  })}`;
+}
+
+function writeGuestInstallLogLine(line) {
+  console.log(line);
+}
+
+/**
  * Guest-side counterpart of `runInstallCommand`: fingerprint skip, warm
  * seed, install + fallback, dependency postcondition, fingerprint stamp and
  * stale-lockfile round trip. Same outcome shape as the host version so the
  * boot path's session bookkeeping is unchanged.
  */
-async function installInGuest({ guest, workspace, filesJson, previewSessionId, log }) {
+async function installInGuest({
+  guest,
+  workspace,
+  filesJson,
+  previewSessionId,
+  log,
+  writeInstallLogLine = writeGuestInstallLogLine,
+}) {
   const emit = log ?? (previewSessionId ? (message) => appendRuntimeLog(previewSessionId, message) : async () => {});
   const startedAtMs = Date.now();
   const fingerprint = dependencyFingerprint(filesJson);
@@ -204,6 +231,11 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
     const seeded = await guest.seedNodeModules(workspace, { fingerprint, from: "warm" }).catch(() => null);
     if (seeded?.seeded) {
       await emit(`Seeded node_modules from the guest image's warm layer (fingerprint ${fingerprint.slice(0, 12)}, ${seeded.method ?? "copy"}).`);
+      const warmMetrics = installMetrics("warm-seed", startedAtMs, "warm", {
+        seedMethod: seeded.method,
+        seedDurationMs: seeded.durationMs,
+      });
+      writeInstallLogLine(guestInstallLogLine(warmMetrics));
       return {
         installed: true,
         skipped: false,
@@ -211,10 +243,7 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
         peerConflictDetected: false,
         installKind: "strict_pass",
         dependencyFingerprint: fingerprint,
-        ...installMetrics("warm-seed", startedAtMs, "warm", {
-          seedMethod: seeded.method,
-          seedDurationMs: seeded.durationMs,
-        }),
+        ...warmMetrics,
       };
     }
   }
@@ -281,13 +310,15 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
     const error = new Error(
       `${install.logLabel} failed with exit code ${installResult.exitCode ?? "unknown"} (${failureReason}${priorReason})`,
     );
+    const failedMetrics = metrics();
+    writeInstallLogLine(guestInstallLogLine(failedMetrics, { ok: false, failureReason }));
     error.installDiagnostics = {
       exitCode: installResult.exitCode ?? null,
       signal: installResult.signal ?? null,
       failureReason,
       runtime: "machine",
       npmDebugLog: null,
-      ...metrics(),
+      ...failedMetrics,
     };
     throw error;
   }
@@ -295,6 +326,7 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
     await emit(
       `${install.logLabel} exited 0 in guest but the dependency postcondition failed (checked via ${postcondition.checkedWith}): missing ${postcondition.missing.join(", ")}.`,
     );
+    writeInstallLogLine(guestInstallLogLine(metrics(), { ok: false, failureReason: "postcondition_failed" }));
     throw new Error(
       `Dependency postcondition failed after install: missing ${postcondition.missing.join(", ")} (checked via ${postcondition.checkedWith}).`,
     );
@@ -316,6 +348,7 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
     installOutput: installResult.output,
     ...metrics(),
   };
+  writeInstallLogLine(guestInstallLogLine(outcome));
   if (install.lockfileStale) {
     for (const name of install.packageManager === "pnpm"
       ? ["pnpm-lock.yaml", "pnpm-lock.yml"]
@@ -585,6 +618,7 @@ module.exports = {
   REMOTE_POLL_INTERVAL_MS,
   createRemoteDevChild,
   destroyProjectMachineForChat,
+  guestInstallLogLine,
   installInGuest,
   isMachineRuntime,
   noteGuestActivity,
