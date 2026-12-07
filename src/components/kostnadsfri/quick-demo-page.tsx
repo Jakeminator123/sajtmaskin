@@ -18,8 +18,10 @@ interface Props {
 
 const focus =
   "focus-visible:ring-2 focus-visible:ring-brand-teal focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 focus-visible:outline-none";
-const secondary = `rounded-full border border-zinc-600 px-4 py-2 text-sm font-medium hover:bg-zinc-800 disabled:opacity-50 ${focus}`;
-const primary = `rounded-full bg-brand-teal px-5 py-2 text-sm font-semibold text-zinc-950 hover:bg-brand-teal/90 disabled:opacity-60 ${focus}`;
+// 44 px tryckyta på mobil; datorn behåller knapparnas egen höjd.
+const tap = "max-sm:min-h-11";
+const secondary = `rounded-full border border-zinc-600 px-4 py-2 text-sm font-medium hover:bg-zinc-800 disabled:opacity-50 ${tap} ${focus}`;
+const primary = `rounded-full bg-brand-teal px-5 py-2 text-sm font-semibold text-zinc-950 hover:bg-brand-teal/90 disabled:opacity-60 ${tap} ${focus}`;
 const toggle = (active: boolean) =>
   `rounded-full px-3 py-1 text-xs font-medium ${active ? "bg-zinc-100 text-zinc-950" : "text-zinc-300 hover:text-white"} ${focus}`;
 
@@ -153,11 +155,14 @@ export function QuickDemoPage({
   const builderLabel = (start: string) =>
     busy === "builder" ? "Öppnar byggaren …" : inBuilder ? "Fortsätt i byggaren" : start;
 
+  // På mobil är rubrikraden kort och Alinas kort litet, så att förslaget syns.
+  // Medan Alina visas erbjuder hennes kort byggaren, så rubrikradens likadana
+  // knapp väntar på mobil tills hon stängs.
   return (
     <main className="flex h-dvh min-h-96 flex-col bg-zinc-950 text-zinc-100">
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-zinc-800 px-4 py-2.5">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-zinc-800 px-4 py-2 sm:py-2.5">
         <div className="min-w-0">
-          <p className="text-xs text-zinc-400">Privat sajtförslag från Sajtmaskin</p>
+          <p className="text-xs text-zinc-400 max-sm:sr-only">Privat sajtförslag från Sajtmaskin</p>
           <strong className="block truncate">Utformat för {companyName}</strong>
         </div>
         <div
@@ -194,7 +199,7 @@ export function QuickDemoPage({
           </button>
           {canBuild && !switchAccount && (
             <button
-              className={primary}
+              className={`${primary}${greeting ? " max-sm:hidden" : ""}`}
               type="button"
               onClick={() => openBuilder()}
               disabled={Boolean(busy)}
@@ -239,24 +244,38 @@ export function QuickDemoPage({
         {greeting && (
           <aside
             aria-label="Alina, Sajtmaskins sajtagent"
-            className="absolute right-4 bottom-4 left-4 flex max-w-sm gap-3 rounded-2xl border border-zinc-700 bg-zinc-950/95 p-4 shadow-2xl sm:left-auto"
+            className="absolute right-2 bottom-2 left-2 flex max-w-sm gap-3 rounded-2xl border border-zinc-700 bg-zinc-950 p-3 shadow-2xl sm:right-4 sm:bottom-4 sm:left-auto sm:p-4"
           >
             <span
               aria-hidden
-              className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand-teal font-semibold text-zinc-950"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-teal font-semibold text-zinc-950 sm:h-10 sm:w-10"
             >
               A
             </span>
             <div className="min-w-0 text-sm">
-              <p className="font-semibold">Hej, jag är Alina.</p>
-              <p className="mt-1 text-zinc-300">
-                {canBuild
-                  ? inBuilder
-                    ? `Sajten för ${companyName} ligger i byggaren. Fortsätt där och säg vad som ska ändras.`
-                    : `Det här är ett första förslag för ${companyName}. Öppna det i byggaren och säg vad ni vill ändra – färger, text eller kontaktuppgifter. ${freeEditsPromise(remaining)}`
-                  : `Det här är ett första förslag för ${companyName}. Öppna länken från mejlet för att göra det till ert eget.`}
+              {/* På mobil löper hälsningen och texten ihop och detaljerna om vad
+                  som kan ändras faller bort; löftet om fria ändringar står kvar. */}
+              <p>
+                <strong className="font-semibold sm:block">Hej, jag är Alina.</strong>{" "}
+                <span className="text-zinc-300 sm:mt-1 sm:block">
+                  {canBuild ? (
+                    inBuilder ? (
+                      `Sajten för ${companyName} ligger i byggaren. Fortsätt där och säg vad som ska ändras.`
+                    ) : (
+                      <>
+                        {`Det här är ett första förslag för ${companyName}. `}
+                        <span className="max-sm:hidden">
+                          Öppna det i byggaren och säg vad ni vill ändra – färger, text eller kontaktuppgifter.{" "}
+                        </span>
+                        {freeEditsPromise(remaining)}
+                      </>
+                    )
+                  ) : (
+                    `Det här är ett första förslag för ${companyName}. Öppna länken från mejlet för att göra det till ert eget.`
+                  )}
+                </span>
               </p>
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="mt-2 flex flex-wrap gap-2 sm:mt-3">
                 {canBuild && !switchAccount && (
                   <button
                     className={primary}

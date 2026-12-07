@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { Coins, Eye, FolderOpen, Link2, MousePointerClick, Users, Wand2 } from "lucide-react";
+import { Eye, FolderOpen, Link2, MousePointerClick, Users } from "lucide-react";
 import {
   ChartContainer,
   ChartTooltip,
@@ -103,7 +103,7 @@ export function StatistikSection() {
       >
         {data && (
           <>
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <StatCard
                 label="Sidvisningar"
                 value={data.totalPageViews}
@@ -128,23 +128,11 @@ export function StatistikSection() {
                 hint={scopeHint(data.metricScopes.totalProjects)}
                 icon={FolderOpen}
               />
-              <StatCard
-                label="Gästbyggen"
-                value={data.totalGenerations}
-                hint={scopeHint(data.metricScopes.totalGenerations)}
-                icon={Wand2}
-              />
-              <StatCard
-                label="Gäständringar"
-                value={data.totalRefines}
-                hint={scopeHint(data.metricScopes.totalRefines)}
-                icon={Coins}
-              />
             </div>
 
             <p className="text-muted-foreground text-xs">
-              Gästbyggen och gäständringar räknas totalt sedan start — de lagras som en räknare per
-              gästsession, inte per dag.
+              Byggen, ändringar och köp per konto finns på Översikt (Från konto till köp och
+              Creditköp) och under Genereringar.
             </p>
 
             <SectionCard

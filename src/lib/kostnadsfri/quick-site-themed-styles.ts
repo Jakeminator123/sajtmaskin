@@ -18,7 +18,7 @@ a{color:inherit;text-decoration:none}
 a:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
 h1,h2,h3,p,ol,dl,dd{margin:0}
 ol{padding:0;list-style:none}
-h1,h2,h3,.intro,.about-text,.wordmark,.footbrand{overflow-wrap:anywhere}
+h1,h2,h3,.intro,.about-text,.wordmark,.footbrand{overflow-wrap:break-word}
 .wrap{width:min(calc(100% - 48px),1180px);margin-inline:auto}
 .skip{position:absolute;top:6px;left:10px;z-index:3;padding:.55em 1em;background:var(--paper);color:var(--ink);transform:translateY(-160%)}
 .skip:focus{transform:none}
@@ -34,6 +34,8 @@ h1{font-size:clamp(2.6rem,6vw,5.3rem);line-height:1.03;letter-spacing:-.035em;ma
 h1 em{font-style:normal;color:var(--accent)}
 h2{font-size:clamp(1.9rem,3.6vw,3.1rem);line-height:1.1;letter-spacing:-.03em;margin-top:12px}
 .upper h1,.upper h2,.upper .wordmark,.upper .footbrand{text-transform:uppercase;letter-spacing:.01em}
+.long-name .named{font-size:clamp(1.5rem,2.7vw,2.4rem)}
+.long-name h1.named{font-size:clamp(1.9rem,4.4vw,3.6rem)}
 .intro{font-size:clamp(1.02rem,1.25vw,1.2rem);color:var(--muted);max-width:34rem;margin-top:22px}
 .actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
 .action,.ghost{display:inline-flex;align-items:center;gap:14px;padding:13px 22px;border-radius:999px;font-weight:650;font-size:.92rem;line-height:1.4}
@@ -93,6 +95,7 @@ footer{background:var(--deep);color:var(--paper)}
 .wrap{width:calc(100% - 36px)}
 .headrow{min-height:64px}
 .headrow nav{font-size:.8rem;gap:14px}
+.headrow nav a,.wordmark,.footrow>a{display:flex;align-items:center;min-height:44px}
 .headrow nav a:nth-child(2){display:none}
 .wordmark{max-width:46%}
 .hero-grid,.about,.contact-box{grid-template-columns:1fr}

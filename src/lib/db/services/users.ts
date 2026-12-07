@@ -193,10 +193,18 @@ export function isTestUser(user: User | null | undefined): boolean {
   return isAdminEmail(user.email);
 }
 
+/**
+ * Admin- och testkontonas adresser, normaliserade: samma lista som
+ * {@link isAdminEmail} prövar. Admins statistik utesluter de här kontona i SQL.
+ */
+export function privilegedAccountEmails(): string[] {
+  return [...new Set([...getAdminEmails(), ...getPrivilegedEnvEmails()])];
+}
+
 export function isAdminEmail(email: string): boolean {
   const lower = email.trim().toLowerCase();
   if (!lower) return false;
-  return getAdminEmails().includes(lower) || getPrivilegedEnvEmails().includes(lower);
+  return privilegedAccountEmails().includes(lower);
 }
 
 // --- Email verification ---
