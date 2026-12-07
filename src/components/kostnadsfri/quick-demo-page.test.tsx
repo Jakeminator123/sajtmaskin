@@ -607,6 +607,20 @@ describe("QuickDemoPage med Alinas röst", () => {
   }
   const configCalls = (fetchMock: ReturnType<typeof answerVoice>) =>
     fetchMock.mock.calls.filter(([url]) => url === "/api/alina/config").length;
+  /**
+   * Waits until every answer has been read and rendered, not only until the call
+   * was made: a scene that an answer would mount is there when this returns.
+   */
+  async function settled(fetchMock: { mock: { calls: unknown[]; results: Array<{ value: unknown }> } }) {
+    let seen = -1;
+    while (seen !== fetchMock.mock.calls.length) {
+      seen = fetchMock.mock.calls.length;
+      await act(async () => {
+        await Promise.allSettled(fetchMock.mock.results.map((result) => result.value));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+  }
 
   function readyScene() {
     const frame = screen.getByTitle("Alina i studion") as HTMLIFrameElement;
@@ -630,6 +644,10 @@ describe("QuickDemoPage med Alinas röst", () => {
     // The scene sits between the sheet's head and the log, and stays small.
     expect(frame.compareDocumentPosition(within(panel).getByRole("log")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(frame.parentElement!.className).toMatch(/(?:^|\s)shrink-0(?:\s|$)/);
+    // With the scene the sheet is taller on a phone, so the question and the answers fit below it.
+    expect(panel.className).toContain("max-h-[84dvh]");
+    expect(panel.className).not.toContain("max-h-[60dvh]");
+    expect(within(panel).getByRole("button", { name: "Stäng av rösten" })).toBeTruthy();
     expect(configCalls(fetchMock)).toBe(1);
     // The config is asked only after the state call, which set the pass.
     expect(fetchMock.mock.calls[0][0]).toBe("/api/kostnadsfri/jalles-taxi-ab/demo");
@@ -671,6 +689,30 @@ describe("QuickDemoPage med Alinas röst", () => {
     expect(screen.queryByTitle("Alina i studion")).toBeNull();
   });
 
+  it("«Stäng av rösten» tar bort scenen för resten av besöket, även efter bakåtknappen", async () => {
+    const fetchMock = answerVoice({ remaining: 3, canStart: true, inBuilder: false, voice: true });
+    render(<QuickDemoPage {...voiceProps} />);
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    await within(panel).findByTitle("Alina i studion");
+    fireEvent.click(within(panel).getByRole("button", { name: "Stäng av rösten" }));
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    // Without the scene: the usual sheet height, no button, and the conversation goes on in text.
+    expect(within(panel).queryByRole("button", { name: "Stäng av rösten" })).toBeNull();
+    expect(panel.className).toContain("max-h-[60dvh]");
+    expect(panel.className).not.toContain("max-h-[84dvh]");
+    expect(within(panel).queryByRole("alert")).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
+    expect(await within(panel).findByRole("heading", { name: personal.questions[1].prompt })).toBeTruthy();
+    // The back button's new state call offers the voice again: the choice stands.
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url !== "/api/alina/config")).toHaveLength(2));
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    await settled(fetchMock);
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    expect(configCalls(fetchMock)).toBe(1);
+  });
+
   it("är tyst efter «Titta på utkastet först» tills nästa rad kommer", async () => {
     answerVoice({ remaining: 3, canStart: true, inBuilder: false, voice: true });
     render(<QuickDemoPage {...voiceProps} />);
@@ -694,6 +736,9 @@ describe("QuickDemoPage med Alinas röst", () => {
     render(<QuickDemoPage {...voiceProps} />);
     await screen.findByRole("heading", { name: personal.questions[0].prompt });
     await waitFor(() => expect(configCalls(fetchMock)).toBe(calls));
+    // The config's answer must be read before the absence of the scene says anything.
+    await settled(fetchMock);
+    expect(configCalls(fetchMock)).toBe(calls);
     expect(screen.queryByTitle("Alina i studion")).toBeNull();
   });
 
@@ -709,6 +754,8 @@ describe("QuickDemoPage med Alinas röst", () => {
     window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
     await screen.findByRole("heading", { name: personal.questions[0].prompt });
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url !== "/api/alina/config")).toHaveLength(2));
+    await settled(fetchMock);
     expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/alina/config")).toHaveLength(1);
   });
 });

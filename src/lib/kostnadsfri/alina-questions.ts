@@ -392,16 +392,36 @@ export function buildAlinaStart(site: QuickSite, options?: AlinaStartOptions): A
 
 const FIRST_NAME = /^\p{L}+(?:[-’']\p{L}+)*$/u;
 
+/**
+ * First words of a contact field that are a role, a title, a department or a
+ * greeting, not a person's first name. Small letters, compared per `sv-SE`.
+ */
+const NOT_A_FIRST_NAME = new Set([
+  "admin", "administration", "advokat", "ansvarig", "att", "attn", "bokning", "bokningar", "butik", "butiken",
+  "butikschef", "ceo", "cfo", "chef", "chefen", "cto", "doktor", "dr", "ej", "ekonomi", "ekonomiavdelningen",
+  "familj", "familjen", "firma", "firman", "fru", "fröken", "försäljning", "hallå", "hej", "hejsan", "herr", "hr",
+  "info", "information", "ing", "ingenjör", "kontakt", "kontakta", "kontaktperson", "kontor", "kontoret",
+  "kundservice", "kundtjänst", "ledning", "ledningen", "mr", "mrs", "ms", "mvh", "namn", "okänd", "order",
+  "ordförande", "personal", "platschef", "prof", "professor", "reception", "receptionen", "saknas", "service",
+  "sir", "styrelse", "styrelsen", "support", "sälj", "team", "teamet", "test", "the", "vd", "verkstad",
+  "verkstaden", "vice", "ägare", "ägaren",
+]);
+
 function wordKey(value: string): string {
   return value.normalize("NFC").replace(/\s+/g, " ").trim().toLocaleLowerCase("sv-SE");
 }
 
 /**
  * The contact person's first name for Alina's greeting (H30 PR B), or nothing.
- * Like the talserver's `FIRST_NAME` (`scripts/alina/server.py`): the first
- * word, letters with optional parts after a hyphen or apostrophe, 2–30
- * characters. An all-caps word of at most three letters (VD, AB, CEO) is a
- * title, not a name. A word in only capitals or only small letters gets an
+ * A wrong name said aloud is worse than no name, so the rule is strict and the
+ * neutral greeting is the fallback. Like the talserver's `FIRST_NAME`
+ * (`scripts/alina/server.py`): the first word, letters with optional parts
+ * after a hyphen or apostrophe, 2–30 characters. The field often holds only
+ * the first name (`firstName` in `agent-brief.ts` reads it the same way), so
+ * one word is enough. An all-caps word of at most three letters (VD, AB, CEO)
+ * is a title, and so is a first word in `NOT_A_FIRST_NAME` (Info, Styrelsen,
+ * Herr). The rule cannot tell a surname written first («Svensson Anna»), or a
+ * role word outside the list, from a first name. A word in only capitals or only small letters gets an
  * initial capital per part (`JAKOB`, `jakob` → `Jakob`); mixed case is kept. A
  * contact that is the company's name, or starts with the company name's first
  * word, is not a person's name.
@@ -416,7 +436,7 @@ export function alinaContactFirstName(
   if (!FIRST_NAME.test(word) || length < 2 || length > 30) return undefined;
   const upper = word.toLocaleUpperCase("sv-SE");
   const lower = word.toLocaleLowerCase("sv-SE");
-  if (word === upper && length <= 3) return undefined;
+  if ((word === upper && length <= 3) || NOT_A_FIRST_NAME.has(lower)) return undefined;
   const company = wordKey(companyName ?? "");
   if (company && (wordKey(contact) === company || lower === company.split(" ")[0])) return undefined;
   if (word !== upper && word !== lower) return word;

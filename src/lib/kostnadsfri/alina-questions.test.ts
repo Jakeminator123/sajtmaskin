@@ -255,6 +255,12 @@ describe("alinaContactFirstName", () => {
     ["  Åsa   Öberg ", "Fika AB", "Åsa"],
     ["Bo Ek", "Fika AB", "Bo"],
     ["Ölwen", null, "Ölwen"],
+    // A name that only starts like a listed word is still a name.
+    ["Infanta Berg", "Fika AB", "Infanta"],
+    ["Hejdi Ek", "Fika AB", "Hejdi"],
+    ["Anna Svensson VD", "Fika AB", "Anna"],
+    // Known limit: a surname written first cannot be told from a first name.
+    ["Svensson Anna", "Fika AB", "Svensson"],
   ])("godtar %j hos %j som %j", (contact, company, expected) => {
     expect(alinaContactFirstName(contact, company)).toBe(expected);
   });
@@ -267,6 +273,22 @@ describe("alinaContactFirstName", () => {
     ["fika ab", "Fika AB"],
     ["Fika Andersson", "Fika AB"],
     ["Jakob1", "Fika AB"],
+    // Roles, titles, departments and greetings as first word.
+    ["Info", "Fika AB"],
+    ["Reception", "Fika AB"],
+    ["kundtjänst", "Fika AB"],
+    ["Info Fika", "Kaffe AB"],
+    ["info avdelningen", "Fika AB"],
+    ["Vd Anna Svensson", "Fika AB"],
+    ["Styrelsen i Fika", "Kaffe AB"],
+    ["STYRELSEN I FIKA", "Kaffe AB"],
+    ["Hej Hej", "Fika AB"],
+    ["Herr Svensson", "Fika AB"],
+    ["Dr Anna Berg", "Fika AB"],
+    ["Familjen Svensson", "Fika AB"],
+    ["Kundtjänst Väst", "Fika AB"],
+    ["Ägaren Anna", "Fika AB"],
+    ["ÄGAREN ANNA", "Fika AB"],
     ["J.", "Fika AB"],
     ["J", "Fika AB"],
     ["info@fika.se", "Fika AB"],

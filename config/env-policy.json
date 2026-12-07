@@ -879,7 +879,7 @@
       "key": "ALINA_GLOBAL_DAILY_USD",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["preview", "production"],
-      "notes": "Daily cap in USD for all accounts' spoken Alina replies together, per UTC day (H30). Unset keeps the default 10; 0 closes speech for everyone except administrators; a value that is not a plain amount keeps the default."
+      "notes": "Daily cap in USD for all accounts' and all campaign mail pages' spoken Alina replies together, per UTC day (H30, shared with H30 PR B: campaign visits can use it up, and accounts then get text until the next UTC day). Unset keeps the default 10; 0 closes speech for everyone except administrators; a value that is not a plain amount keeps the default."
     },
     {
       "key": "ALINA_CAMPAIGN_PAGE_DAILY_USD",

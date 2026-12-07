@@ -46,19 +46,21 @@ val nedan gäller.
 ## Åtgärder PR B
 
 Ägarens ord och orkestratorns val står i [registret](../../../../decisions/README.md).
-Utan `campaign` i `ALINA_AVATAR_AUDIENCE` ändras ingenting för någon.
+Utan `campaign` i `ALINA_AVATAR_AUDIENCE` ändras ingenting på mejllänkens sida.
+Två delar gäller oavsett: B10 (den neutrala välkomsten, som gäller redan med
+`accounts`) och raden om kampanjsidor på `/admin/alina` (B7).
 
 | Del | Vad ändrades | Test |
 |---|---|---|
 | B1. Publik | `campaign` i `ALINA_AVATAR_AUDIENCE` (`alina-audience.ts`) släpper aldrig in ett konto på egen hand. Den låter kampanjsidans signerade pass tala. | `alina-local.test.ts` |
 | B2. Pass | `src/lib/avatar/alina-campaign-pass.ts`: HMAC-SHA256 med `JWT_SECRET` via Web Crypto (fungerar i proxyn), slug och utgång om två timmar, i en httpOnly-cookie med `sameSite: strict`. Inget pass i produktion utan hemlighet. | `alina-campaign-pass.test.ts` |
 | B3. Vem som får passet | Sidans statusanrop (`/api/kostnadsfri/<slug>/demo`) sätter passet och `voice: true` bara när `campaign` är med, talservern är konfigurerad, förslaget är live, mejltoken finns, bygget kan starta och ingen byggmarkör finns. Passet tas bort när buildern öppnas. | `demo/route.test.ts` |
-| B4. Hälsning med förnamn | `alinaContactFirstName` tar första ordet i `contact_name` när det ser ut som ett förnamn (bokstäver, 2–30 tecken, inte en förkortning med versaler, inte företagsnamnet). Sidan visar då «Hej Jakob, jag är Alina.» och «Först har jag bara …». Annars är texten som i dag. Förnamnet når aldrig byggprompten eller QuickSite (D3). | `alina-questions.test.ts`, `alina-start-prompt.test.ts`, `page.test.tsx` |
+| B4. Hälsning med förnamn | `alinaContactFirstName` tar första ordet i `contact_name` när det ser ut som ett förnamn (bokstäver, 2–30 tecken, inte en förkortning med versaler, inte företagsnamnet, inte ett rollord, en titel eller en hälsning som Info, Styrelsen, Herr eller Hej). Sidan visar då «Hej Jakob, jag är Alina.» och «Först har jag bara …». Annars är texten som i dag. Förnamnet når aldrig byggprompten eller QuickSite (D3). | `alina-questions.test.ts`, `alina-start-prompt.test.ts`, `page.test.tsx` |
 | B5. Manus | `src/lib/kostnadsfri/alina-voice-lines.ts`: hälsningen med första meningen om frågorna och första frågan, sedan varje fråga när den blir aktuell och avslutet. Bara text som också visas. | `alina-voice-lines.test.ts` |
-| B6. Talrutten | Passet får bara säga en exakt del av sidans manus (scenens uppdelning speglad i `alina-speech-parts.ts`, låst mot `studio.js`), med munbilder och talserverägaren `campaign-<slug>`. Fält som röst, tempo och testnamn nekas. Konfigurationen, jobben och medierna följer samma pass. | `route.test.ts` ("H30 PR B"), `alina-scene.test.ts` |
-| B7. Tak per kampanjsida | `ALINA_CAMPAIGN_PAGE_DAILY_USD` (standard 1) räknas före det gemensamma taket i samma atomiska skript. Nått tak ger text (`campaign_cap`). Raden i `llm_usage` har inget konto och bär `meta.campaign`. `/admin/alina` visar konton och kampanjsidor som nått taket och publiken. | `alina-speech-budget.test.ts` |
+| B6. Talrutten | Passet får bara säga en exakt del av sidans manus (scenens uppdelning speglad i `alina-speech-parts.ts`, låst mot `studio.js`), med munbilder och talserverägaren `campaign-<slug>`, och bara medan förslaget är live och buildern inte har öppnats. Manuset läses från passets egen sida. Fält som röst, tempo och testnamn nekas. Konfigurationen, jobben och medierna följer samma pass. | `route.test.ts` ("H30 PR B"), `alina-scene.test.ts` |
+| B7. Tak per kampanjsida | `ALINA_CAMPAIGN_PAGE_DAILY_USD` (standard 1) räknas före det gemensamma taket i samma atomiska skript. Det gemensamma taket (`ALINA_GLOBAL_DAILY_USD`) delas av konton och kampanjsidor. Nått tak ger text (`campaign_cap`). Raden i `llm_usage` har inget konto och bär `meta.campaign`. `/admin/alina` visar konton och kampanjsidor som nått taket och publiken. | `alina-speech-budget.test.ts` |
 | B8. Scenens filer | `src/proxy.ts` öppnar `/video/alina/presenter-v2/` för ett giltigt pass när `campaign` är med. | `proxy.test.ts` |
-| B9. Sidan | Scenen tar `greet=0` och hoppar då över sin egen välkomst. `AlinaStage` får `skipWelcome` och `speakInitialReply`. Startpanelen visar scenen mellan rubriken och loggen (högst `min(9rem, 18dvh)`) och tystnar vid återbesök. `QuickDemoPage` frågar `/api/alina/config` efter statusanropet och går tillbaka till text vid tak, fel eller avstängd talserver, utan felruta. | `alina-stage.test.tsx`, `quick-demo-page.test.tsx`, `alina-scene.test.ts` |
+| B9. Sidan | Scenen tar `greet=0` och hoppar då över sin egen välkomst. `AlinaStage` får `skipWelcome` och `speakInitialReply`. Startpanelen visar scenen mellan rubriken och loggen (högst `min(9rem, 14dvh)`) och tystnar vid återbesök. Med scenen är arket högre på mobil (`max-h-[84dvh]`), så att frågan och svarsknapparna ryms under den. «Stäng av rösten» i arkets huvud tar bort scenen tills sidan laddas om. `QuickDemoPage` frågar `/api/alina/config` efter statusanropet och går tillbaka till text vid tak, fel eller avstängd talserver, utan felruta. | `alina-stage.test.tsx`, `quick-demo-page.test.tsx`, `alina-scene.test.ts` |
 | B10. Osparat konto | Kampanjens osparade konto får den neutrala välkomsten, inte företagsnamnet. | `alina-local.test.ts` |
 | B11. Miljö och docs | `src/lib/env.ts`, `config/env-policy.json`, `docs/ENV.md`, `infra/alina/README.md`, registret och [mejlregistrets kontrakt](../../../../contracts/kostnadsfri-mail-register.md). | `registry.test.ts`, `docs:check` |
 
@@ -70,6 +72,7 @@ Utan `campaign` i `ALINA_AVATAR_AUDIENCE` ändras ingenting för någon.
 | Höjs `ALINA_MONTHLY_STOP_USD` på podden till minst cirka 350 USD? | Det gemensamma taket på 10 USD per dygn kan ge 310 USD en månad med 31 dygn, och nödbromsen räknar även administratörernas prov på GPU. Med nuvarande 200 USD stoppar nödbromsen talet för alla, även admin, före månadens slut. |
 | När sätts `ALINA_AVATAR_AUDIENCE=accounts` i Vercel, först i preview? | Standardvärdet `admin` gör mergen ofarlig. Aktiveringen är ägarens steg: variabeln ändras i Vercel och gäller från nästa deploy (en omdeploy räcker). Ingen kodändring behövs. |
 | När sätts `ALINA_AVATAR_AUDIENCE=accounts,campaign` (PR B)? | Utan `campaign` hälsar Alina inte på mejllänkens sida. Aktiveringen är samma Vercel-steg. `ALINA_CAMPAIGN_PAGE_DAILY_USD` behöver bara sättas för ett annat tak än 1 USD. |
+| Hur ofta är första ordet i `contact_name` ett förnamn i produktionens rader? | Regeln i B4 kan inte skilja ett efternamn som står först («Svensson Anna»), eller ett rollord utanför listan, från ett förnamn. Alina säger då fel namn högt. Räkna raderna innan `campaign` slås på. |
 | Är det godtaget att kontaktens förnamn skickas till ElevenLabs? | Hälsningen «Hej Jakob, jag är Alina.» är text som talservern läser upp, så förnamnet går till ElevenLabs som en del av repliken. Förnamnet når aldrig byggprompten. |
 
 ## Uppföljningar
@@ -86,8 +89,19 @@ Utan `campaign` i `ALINA_AVATAR_AUDIENCE` ändras ingenting för någon.
 - PR B: konfigurationen läser inte databasen för passet. Ett förslag som
   slutar vara live under passets två timmar fångas först i talrutten, som då
   svarar med text.
-- PR B: scenen och talet är inte provade i en riktig webbläsare mot en
-  talserver; testerna kör jsdom och mockar talservern.
+- PR B: sidan är provad i en riktig webbläsare (Edge, 1280×800, 390×664,
+  360×640 och 360×560) mot en stubbad talserver. Webbappens `/api/alina`-rutt
+  gick inte att köra lokalt utan databas och är bara täckt av enhetstester. En
+  riktig talserver och ElevenLabs är inte provade.
+- PR B: webbläsaren spelar inget ljud före besökarens första tryck. Scenen
+  visar då «Spela med ljud». Svarar besökaren på första frågan utan att trycka
+  där hörs inte hälsningen, bara de senare raderna. Texten visas alltid.
+- PR B: en full genomgång av en sida kostar cirka 32 cent mot det gemensamma
+  taket. Med standardvärdet 10 USD räcker det till cirka 31 kampanjbesök per
+  dygn; därefter får även inloggade konton text till nästa UTC-dygn.
+- PR B: `/api/alina/*` har ingen egen begränsning av antal anrop. Taken
+  begränsar kostnaden, inte anropen.
+- PR B: «Stäng av rösten» går inte att ångra utan att ladda om sidan.
 - PR B: scenens ram ger ett extra tabbsteg i startpanelen.
 
 ## Risk

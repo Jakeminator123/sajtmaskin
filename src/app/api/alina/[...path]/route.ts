@@ -21,6 +21,7 @@ import { getKostnadsfriPageBySlug } from "@/lib/db/services/kostnadsfri";
 import { buildPersonalAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { isAlinaVoiceScriptPart } from "@/lib/kostnadsfri/alina-voice-lines";
 import { readQuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { hasQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
 
 type Context = { params: Promise<{ path: string[] }> };
 
@@ -66,8 +67,9 @@ async function customerConfig(request: NextRequest, visitor: AlinaVisitor, budge
 /**
  * The campaign page's pass may say only the page's own script (H30 PR B): a
  * reply that is exactly one of the scene's speech requests for a line of the
- * start the page shows, while the proposal is live. Anything else is refused
- * before a charge. The reply is charged to the page's bucket and spoken as
+ * start the page shows, while the proposal is live and the builder has not
+ * opened (the demo route offers the voice on the same terms). Anything else is
+ * refused before a charge. The reply is charged to the page's bucket and spoken as
  * `campaign-<slug>` with timed visemes.
  */
 async function campaignSpeech(request: NextRequest, visitor: AlinaCampaignVisitor, input: Record<string, unknown>) {
@@ -84,7 +86,7 @@ async function campaignSpeech(request: NextRequest, visitor: AlinaCampaignVisito
   } catch {
     return NextResponse.json({ error: ALINA_VOICE_UNAVAILABLE_COPY }, { status: 503, headers: privateHeaders });
   }
-  const live = page && readQuickDemo(page);
+  const live = page && !hasQuickBuilderCampaignMarker(page.extra_data) && readQuickDemo(page);
   if (!page || !live || !isAlinaVoiceScriptPart(buildPersonalAlinaStart(live.site, page), text))
     return NextResponse.json({ error: ALINA_VOICE_UNAVAILABLE_COPY }, { status: 403, headers: privateHeaders });
   const charged = await chargeAlinaCampaignSpeech(visitor.slug, alinaSpeechCostCents(text));

@@ -323,7 +323,8 @@ describe("the campaign mail page's pass speaks only the page's script (H30 PR B)
     draft = newQuickDemo(prepareQuickSite({ companyName: "Fika AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!);
     row = { slug, id: 5, company_name: "Fika AB", contact_name: "Jakob Eberg", status: "active", expires_at: null,
       extra_data: { quickDemo: draft } } as unknown as KostnadsfriPage;
-    db.page.mockImplementation(async () => row);
+    // Only the pass's own page exists: a lookup of any other slug finds nothing.
+    db.page.mockImplementation(async (wanted: string) => (wanted === slug ? row : null));
     pass = (await createAlinaCampaignPass(slug))!;
   });
   afterEach(() => vi.unstubAllEnvs());
@@ -351,6 +352,7 @@ describe("the campaign mail page's pass speaks only the page's script (H30 PR B)
       expect(budget.record).toHaveBeenLastCalledWith({ campaign: slug, text, kind: "reply", admin: false });
     }
     expect(budget.campaignCharge).toHaveBeenCalledTimes(parts.length);
+    expect(db.page.mock.calls.every(([wanted]) => wanted === slug)).toBe(true);
     expect(budget.charge).not.toHaveBeenCalled();
     expect(requireAdminAccess).not.toHaveBeenCalled();
   });
@@ -375,6 +377,26 @@ describe("the campaign mail page's pass speaks only the page's script (H30 PR B)
     expect(budget.campaignCharge).not.toHaveBeenCalled();
   });
 
+  it("refuses another page's real opening line: the script is read from the pass's own page", async () => {
+    const otherDraft = newQuickDemo(prepareQuickSite({ companyName: "Bageri AB", industry: "Restaurang/Café", businessDescription: "Bageri med surdegsbröd." })!);
+    const other = { ...row, slug: "bageri-ab", id: 6, company_name: "Bageri AB", contact_name: "Anna Berg",
+      extra_data: { quickDemo: otherDraft } } as unknown as KostnadsfriPage;
+    db.page.mockImplementation(async (wanted: string) => (wanted === slug ? row : wanted === other.slug ? other : null));
+    // The first speech request of page B's opening line, as its scene sends it.
+    const theirs = alinaSpeechParts(alinaOpeningLine(buildPersonalAlinaStart(otherDraft.site, other), true))[0]!;
+    expect(theirs).toContain("Hej Anna, jag är Alina.");
+    expect(alinaVoiceScript(script()).flatMap(alinaSpeechParts)).not.toContain(theirs);
+    // Page A's pass: page B's line is not in page A's script.
+    expect((await speak({ kind: "reply", text: theirs })).status).toBe(403);
+    expect(db.page).toHaveBeenCalledExactlyOnceWith(slug);
+    expect(budget.campaignCharge).not.toHaveBeenCalled();
+    // Page B's own pass says it, charged to page B.
+    const response = await speak({ kind: "reply", text: theirs }, { cookie: (await createAlinaCampaignPass(other.slug))! });
+    expect(response.status).toBe(200);
+    expect(db.page).toHaveBeenLastCalledWith(other.slug);
+    expect(budget.campaignCharge).toHaveBeenCalledExactlyOnceWith(other.slug, expect.any(Number));
+  });
+
   it.each([
     ["an expired pass", async () => (await createAlinaCampaignPass(slug, Date.now() - 3 * 60 * 60 * 1000))!],
     ["a pass from another secret", async () => {
@@ -397,6 +419,7 @@ describe("the campaign mail page's pass speaks only the page's script (H30 PR B)
     ["past its time limit", () => { draft.expiresAt = Date.now() - 1000; }],
     ["unsubscribed", () => { row.extra_data = { quickDemo: draft, unsubscribedAt: "2026-12-01T00:00:00Z" }; }],
     ["past the invitation's end date", () => { row.status = "expired" as KostnadsfriPage["status"]; }],
+    ["already open in the builder", () => { row.extra_data = { quickDemo: draft, quickBuilder: { version: 1 } }; }],
     ["gone", () => db.page.mockResolvedValue(null)],
   ])("refuses the script of a proposal that is %s, before any charge", async (_label, change) => {
     change();

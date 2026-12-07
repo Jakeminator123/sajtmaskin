@@ -75,17 +75,23 @@ function AlinaSheet({
   children,
   compact = false,
   split = false,
+  tall = false,
+  action,
 }: {
   children: ReactNode;
   compact?: boolean;
   /** Samtalet rullar för sig och svarsknapparna står kvar längst ned i arket. */
   split?: boolean;
+  /** Med Alinas scen (H30 PR B): högre ark på mobil, så att frågan och svaren ryms under den. */
+  tall?: boolean;
+  /** Sist i arkets huvud, till exempel knappen som stänger av rösten. */
+  action?: ReactNode;
 }) {
   return (
     <aside
       aria-label={ALINA_PANEL_LABEL}
       data-testid="alina-start-panel"
-      className={`absolute inset-x-0 bottom-0 z-10 flex flex-col gap-3 ${split ? "overflow-hidden" : "overflow-y-auto overscroll-contain"} rounded-t-2xl border border-zinc-700 bg-zinc-950 p-4 text-zinc-100 shadow-2xl sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[24rem] sm:rounded-2xl ${compact ? "max-h-[40dvh]" : "max-h-[60dvh]"} sm:max-h-[calc(100%-2rem)]`}
+      className={`absolute inset-x-0 bottom-0 z-10 flex flex-col gap-3 ${split ? "overflow-hidden" : "overflow-y-auto overscroll-contain"} rounded-t-2xl border border-zinc-700 bg-zinc-950 p-4 text-zinc-100 shadow-2xl sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[24rem] sm:rounded-2xl ${compact ? "max-h-[40dvh]" : tall ? "max-h-[84dvh]" : "max-h-[60dvh]"} sm:max-h-[calc(100%-2rem)]`}
     >
       <div className="flex items-center gap-2">
         <AlinaMark />
@@ -93,6 +99,7 @@ function AlinaSheet({
           <p className="text-sm font-semibold">Alina</p>
           <p className="text-xs text-zinc-400">Sajtmaskins sajtagent</p>
         </div>
+        {action ? <div className="ml-auto shrink-0">{action}</div> : null}
       </div>
       {children}
     </aside>
@@ -277,7 +284,21 @@ export function AlinaStartPanel({
   const reply = useMemo(() => ({ id: spoken.id, text: spoken.text, summary: false }), [spoken.id, spoken.text]);
 
   return (
-    <AlinaSheet split>
+    <AlinaSheet
+      split
+      tall={voice}
+      action={
+        voice ? (
+          <button
+            type="button"
+            onClick={onVoiceUnavailable}
+            className={`rounded-full px-3 py-1 text-xs font-medium text-zinc-300 underline-offset-4 hover:text-white hover:underline ${tap} ${focus}`}
+          >
+            Stäng av rösten
+          </button>
+        ) : undefined
+      }
+    >
       {voice ? (
         // Between the sheet's head and the log, small enough that the answers stay
         // visible on a small phone. Back from the draft the current line is silent.
@@ -285,7 +306,7 @@ export function AlinaStartPanel({
           reply={reply}
           draft=""
           userTurn={spoken.id}
-          maxHeight="min(9rem, 18dvh)"
+          maxHeight="min(9rem, 14dvh)"
           onUnavailable={onVoiceUnavailable}
           skipWelcome
           speakInitialReply={!returning}

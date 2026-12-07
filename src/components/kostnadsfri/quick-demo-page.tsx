@@ -96,6 +96,11 @@ export function QuickDemoPage({
   const [voiceOffered, setVoiceOffered] = useState(false);
   /** `/api/alina/config` answered on for that pass: the scene is in her panel. */
   const [voiceOn, setVoiceOn] = useState(false);
+  /**
+   * The visitor turned the voice off, or the scene could not speak: no scene
+   * until the page is loaded again, also after the back button's new state call.
+   */
+  const voiceDropped = useRef(false);
   const withAlina = Boolean(alina);
   const viewed = useRef(false);
   const initialized = useRef(false);
@@ -135,7 +140,7 @@ export function QuickDemoPage({
           setLive(state.live !== false);
           setRemaining(state.remaining);
           setVerifying(state.verifying ?? 0);
-          setVoiceOffered(state.voice === true);
+          setVoiceOffered(state.voice === true && !voiceDropped.current);
         })
         .catch(() => setStateFailed(true))
         .finally(() => setStateLoaded(true)),
@@ -214,8 +219,10 @@ export function QuickDemoPage({
     };
   }, [alina, voiceOffered, slug]);
 
-  // The scene cannot speak (cap, talserver error): text for the rest of the visit.
+  // The scene cannot speak (cap, talserver error), or the visitor chose «Stäng av
+  // rösten»: text for the rest of the visit.
   const dropVoice = useCallback(() => {
+    voiceDropped.current = true;
     forgetAlinaAvatarConfig();
     setVoiceOffered(false);
     setVoiceOn(false);
