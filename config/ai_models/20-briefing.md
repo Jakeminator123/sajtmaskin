@@ -15,7 +15,7 @@ Deep Brief använder **`provider/model`**-format, t.ex.:
 
 - `openai/gpt-6.2-sol` (default)
 - `openai/gpt-5.6-sol` / `-terra` (kvar för sparade val och env)
-- `anthropic-direct/claude-opus-4-8` (direktlista med API-format i suffix)
+- `anthropic-direct/claude-opus-5-5` / `anthropic-direct/claude-fable-5-2` / `anthropic-direct/claude-opus-4-8` (direktlista med API-format i suffix)
 
 Sparade val och miljöinställningar för GPT-6.1 Sol och Luna översätts till `openai/gpt-6.2-sol` före anropet.
 

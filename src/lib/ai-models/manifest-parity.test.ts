@@ -83,7 +83,11 @@ describe("config/ai_models/manifest.json parity", () => {
       "openai/gpt-5.6-sol",
       "openai/gpt-5.6-terra",
       "openai/gpt-5.5",
+      "anthropic/claude-fable-5.2",
+      "anthropic/claude-opus-5.5",
       "anthropic/claude-opus-4.8",
+      "anthropic-direct/claude-fable-5-2",
+      "anthropic-direct/claude-opus-5-5",
       "anthropic-direct/claude-opus-4-8",
     ]) {
       expect(allowed.models).toContain(id);
@@ -105,7 +109,7 @@ describe("config/ai_models/manifest.json parity", () => {
       pro: "gpt-6.2-sol",
       max: "gpt-6.2-sol",
       codex: "gpt-6.2-sol",
-      anthropic: "claude-opus-4.8",
+      anthropic: "claude-opus-5.5",
       ultra: "gpt-6.2-astra",
     });
     expect(getBuildProfileDefaultOwnEngineModel("premium")).toBe(m.buildProfiles.defaults.premium);
@@ -240,7 +244,7 @@ describe("config/ai_models/manifest.json parity", () => {
     expect(briefing.max.briefingModel).toBe("openai/gpt-6.2-sol");
     expect(briefing.premium.briefingModel).toBe("openai/gpt-6.2-sol");
     expect(briefing.codex.briefingModel).toBe("openai/gpt-6.2-sol");
-    expect(briefing.anthropic.briefingModel).toBe("anthropic/claude-opus-4.8");
+    expect(briefing.anthropic.briefingModel).toBe("anthropic/claude-opus-5.5");
   });
 
   it("routes the advanced audit to Astra and the public audit to Sol", () => {

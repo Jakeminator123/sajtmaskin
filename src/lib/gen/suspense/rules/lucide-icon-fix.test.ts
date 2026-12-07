@@ -43,6 +43,18 @@ describe("findNearestIcon — semantic alias map (SAJ-15 / A2)", () => {
 });
 
 describe("lucideIconFix", () => {
+  it.each(["type LucideIcon", "type LucideIcon as IconComponent"])(
+    "preserves %s while repairing a value icon in the same import",
+    (typeSpecifier) => {
+      const line = `import { ${typeSpecifier}, arrowRight } from "lucide-react";`;
+      const fixed = lucideIconFix.transform(line, {});
+
+      expect(fixed).toBe(
+        `import { ${typeSpecifier}, ArrowRight as arrowRight } from "lucide-react";`,
+      );
+    },
+  );
+
   it("does not rewrite LucideIcon into a fallback runtime icon alias", () => {
     const line = 'import { LucideIcon, Flame } from "lucide-react";';
     const fixed = lucideIconFix.transform(line, {} as never);

@@ -53,7 +53,7 @@ const PACKAGE_JSON = `{
     "radix-ui": "1.8.3",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
-    "tailwind-merge": "3.3.0",
+    "tailwind-merge": "3.7.3",
     "lucide-react": "0.577.0",
     "next-themes": "0.4.6",
     "sonner": "2.0.8",
@@ -77,15 +77,15 @@ const PACKAGE_JSON = `{
     "tw-animate-css": "1.4.0"
   },
   "devDependencies": {
-    "eslint": "9.39.4",
+    "eslint": "9.39.5",
     "eslint-config-next": "16.5.1",
     "typescript": "5.9.3",
-    "@types/node": "24.19.2",
+    "@types/node": "24.19.4",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@types/canvas-confetti": "1.9.0",
-    "@tailwindcss/postcss": "4.1.18",
-    "tailwindcss": "4.1.18"
+    "@tailwindcss/postcss": "4.3.5",
+    "tailwindcss": "4.3.5"
   },
   "overrides": {
     "postcss": "^8.5.10"
@@ -982,6 +982,7 @@ export function buildCompleteProject(
   generatedFiles: CodeFile[],
   uiComponents?: Array<{ filename: string; content: string }>,
   envLocalOptions?: ProjectEnvLocalOptions,
+  selectedDossierDependencies?: Record<string, string>,
 ): CodeFile[] {
   const result: CodeFile[] = [];
 
@@ -1045,11 +1046,19 @@ export function buildCompleteProject(
     ...filteredGeneratedFiles.map((f) => f.content),
     ...(uiComponents ?? []).map((component) => component.content),
   ].join("\n");
-  const detected = runDepCompleter(allCode);
+  const { dependencies: importedDependencies } = runDepCompleter(allCode);
+  // Selected dossiers can declare peers and types that never appear in imports.
+  // Add them at assembly too, even if autofix had no valid manifest to update.
+  const dependencies = selectedDossierDependencies
+    ? {
+        ...withoutUnusedThreeStack(selectedDossierDependencies, importedDependencies),
+        ...importedDependencies,
+      }
+    : importedDependencies;
 
   const mergeModelPackageJson = (file: CodeFile): CodeFile => {
     if (file.path !== "package.json") return file;
-    return applyBaselinePackageJsonMerge([file], detected)[0]!;
+    return applyBaselinePackageJsonMerge([file], { dependencies })[0]!;
   };
 
   const mergeModelTsconfig = (file: CodeFile): CodeFile => {
@@ -1072,7 +1081,7 @@ export function buildCompleteProject(
   for (const [filePath, content] of baselineFiles) {
     if (filePath === rootLayout && hasRootLayout) continue;
     if (filePath === "package.json" && !generatedPaths.has(filePath)) {
-      result.push(applyBaselinePackageJsonMerge([], detected)[0]!);
+      result.push(applyBaselinePackageJsonMerge([], { dependencies })[0]!);
       continue;
     }
     if (!generatedPaths.has(filePath)) {

@@ -27,11 +27,14 @@ async function loadEngineModule() {
       stepCountIs: actual.stepCountIs,
     };
   });
-  vi.doMock("./models", () => ({
-    DEFAULT_MODEL: "gpt-5.4",
-    getOpenAIModel: getOpenAIModelMock,
-    isAnthropicModel: (id: string) => id.startsWith("claude-"),
-  }));
+  vi.doMock("./models", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("./models")>();
+    return {
+      ...actual,
+      DEFAULT_MODEL: "gpt-5.4",
+      getOpenAIModel: getOpenAIModelMock,
+    };
+  });
   vi.doMock("./request-metadata", () => ({
     buildUserPromptContent: (prompt: string) => prompt,
   }));
@@ -91,6 +94,30 @@ describe("generateCode providerOptions", () => {
         thinking: { type: "adaptive" },
         effort: "high",
       },
+    });
+  });
+
+  it("sends xhigh as is to Opus 5.5 together with the Opus 4.8 refusal fallback", async () => {
+    const { generateCode } = await loadEngineModule();
+
+    generateCode({
+      prompt: "Build this",
+      systemPrompt: "System",
+      model: "claude-opus-5.5",
+      thinking: true,
+      reasoningEffort: "xhigh",
+    });
+
+    expect(streamTextMock.mock.calls[0][0].providerOptions).toEqual({
+      anthropic: {
+        thinking: { type: "adaptive" },
+        effort: "xhigh",
+        fallbacks: [{ model: "claude-opus-4-8" }],
+      },
+    });
+    expect(createCodeGenSSEStreamMock.mock.calls[0][1].usageMeta).toMatchObject({
+      effectiveReasoningEffort: "xhigh",
+      reasoningClampReason: null,
     });
   });
 

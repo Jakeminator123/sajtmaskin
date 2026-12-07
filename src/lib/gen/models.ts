@@ -12,6 +12,40 @@ export function isAnthropicModel(id: string): boolean {
   return ANTHROPIC_PREFIX_RE.test(id);
 }
 
+/**
+ * Claude API id for an internal or "provider/model" id: drops the provider
+ * prefix and turns a trailing `5.5` into `5-5` (`claude-opus-5.5` →
+ * `claude-opus-5-5`).
+ */
+export function toAnthropicApiModelId(id: string): string {
+  return id
+    .trim()
+    .replace(/^anthropic(?:-direct)?\//, "")
+    .replace(/(\d+)\.(\d+)$/g, "$1-$2");
+}
+
+/**
+ * Claude 5 models (Opus 5.5, Fable 5.2 and the rest of the 5 family) accept
+ * effort `xhigh`. Older models keep the previous `xhigh` → `max` mapping.
+ */
+export function supportsAnthropicXhighEffort(id: string): boolean {
+  return /^claude-[a-z]+-5(?:-|$)/.test(toAnthropicApiModelId(id));
+}
+
+/**
+ * Server-side refusal fallback per Claude model (`providerOptions.anthropic.fallbacks`).
+ * When the primary model's safety classifier declines a turn, the Claude API
+ * reruns it on the next model in the same call. Fable 5.2 → Opus 5.5 → Opus 4.8.
+ */
+const ANTHROPIC_FALLBACK_CHAIN: Record<string, readonly string[]> = {
+  "claude-fable-5-2": ["claude-opus-5-5", "claude-opus-4-8"],
+  "claude-opus-5-5": ["claude-opus-4-8"],
+};
+
+export function getAnthropicFallbackModels(id: string): readonly string[] {
+  return ANTHROPIC_FALLBACK_CHAIN[toAnthropicApiModelId(id)] ?? [];
+}
+
 export type LanguageModelProvider = "openai" | "anthropic";
 
 /**
@@ -31,8 +65,7 @@ export function createProviderLanguageModel(
         "ANTHROPIC_API_KEY is not configured. Set it in your environment to use Anthropic models.",
       );
     }
-    const normalizedId = modelId.replace(/(\d+)\.(\d+)$/g, "$1-$2");
-    return createAnthropic({ apiKey })(normalizedId);
+    return createAnthropic({ apiKey })(toAnthropicApiModelId(modelId));
   }
 
   const apiKey = process.env.OPENAI_API_KEY?.trim();

@@ -52,6 +52,8 @@ describe("resolveChatModelTier — shared Sol build model", () => {
       resolveChatModelTier({ model: "gpt-5.6-sol", orchestration_snapshot: { modelTier: "nope" } }),
     ).toBe("max");
     expect(resolveChatModelTier({ model: "claude-opus-4.8" })).toBe("anthropic");
+    expect(resolveChatModelTier({ model: "claude-opus-5.5" })).toBe("anthropic");
+    expect(resolveChatModelTier({ model: "claude-fable-5.2" })).toBe("anthropic");
     expect(resolveChatModelTier(null)).toBeNull();
   });
 });

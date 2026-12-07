@@ -31,7 +31,7 @@ export const TYPICAL_TIER_MODELS: Record<ModelTier, { build: string; support: st
   codex: { build: "gpt-6.2-sol", support: "gpt-6.2-sol" },
   premium: { build: "gpt-6.2-astra", support: "gpt-6.2-sol" },
   ultra: { build: "gpt-6.2-astra", support: "gpt-6.2-astra" },
-  anthropic: { build: "claude-opus-4.8", support: "claude-opus-4.8" },
+  anthropic: { build: "claude-opus-5.5", support: "claude-opus-5.5" },
 };
 
 function bucket(inputTokens: number, cachedInputTokens: number, outputTokens: number): TokenBucket {
