@@ -136,7 +136,7 @@ describe("package declarations in ordinary F2 finalization", () => {
 
   it("keeps the existing manifest byte-for-byte when a Motion follow-up emits only the page", async () => {
     const initial = packageManifest(await runFinalizeFastPath(params("init")));
-    expect(initial.parsed.dependencies["framer-motion"]).toBe("12.38.0");
+    expect(initial.parsed.dependencies["framer-motion"]).toBe(getBaselinePackagePins()["framer-motion"]);
     const result = await runFinalizeFastPath({
       ...params("followup"),
       originalPrompt: "Om paketet redan finns, animera innehållet. Installera inga npm-paket och behåll resten.",

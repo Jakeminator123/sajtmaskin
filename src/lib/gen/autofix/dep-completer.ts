@@ -369,7 +369,7 @@ export const KNOWN_PACKAGES: Record<string, string> = {
  * them instead of the unified `radix-ui`). Most are 1.x, but not all — a
  * blanket `^1` would ask npm for a major that was never published for e.g.
  * dropdown-menu/select (2.x) or form (0.x). The non-1.x majors below are the
- * ones `radix-ui@1.8.1` itself depends on; `dep-completer.test.ts` locks them
+ * ones the installed `radix-ui` itself depends on; `dep-completer.test.ts` locks them
  * against the installed `radix-ui` manifest.
  */
 const RADIX_PRIMITIVE_PREFIX = "@radix-ui/react-";

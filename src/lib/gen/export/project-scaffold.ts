@@ -47,9 +47,9 @@ const PACKAGE_JSON = `{
     "lint": "eslint ."
   },
   "dependencies": {
-    "next": "16.4.6",
-    "react": "19.2.4",
-    "react-dom": "19.2.4",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "radix-ui": "1.8.3",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
@@ -78,11 +78,11 @@ const PACKAGE_JSON = `{
   },
   "devDependencies": {
     "eslint": "9.39.4",
-    "eslint-config-next": "16.4.6",
+    "eslint-config-next": "16.5.1",
     "typescript": "5.9.3",
     "@types/node": "24.19.2",
-    "@types/react": "19.2.13",
-    "@types/react-dom": "19.2.3",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "@types/canvas-confetti": "1.9.0",
     "@tailwindcss/postcss": "4.1.18",
     "tailwindcss": "4.1.18"
@@ -513,6 +513,8 @@ const BASELINE_PINNED_DEV_DEPS = [
   "tailwindcss",
   "@tailwindcss/postcss",
   "typescript",
+  "@types/react",
+  "@types/react-dom",
 ] as const;
 
 /**
@@ -618,25 +620,22 @@ export function mergePackageJsonWithBaseline(
   for (const key of BASELINE_PINNED_DEPS) {
     if (bDep[key] !== undefined) {
       dependencies[key] = bDep[key];
+      delete devDependencies[key];
     }
   }
 
   applyThreeStackPolicy(dependencies, detected.dependencies);
 
   // Home-section pins: an older leftover in the other section would still
-  // install and defeat the lock. Dev pins live in devDependencies and `next`
-  // in dependencies — never both.
+  // install and defeat the lock. Each pin lives in its baseline section,
+  // never both. React's types must move with the runtime: react-dom types
+  // from a newer minor can require that same minor of @types/react.
   for (const key of BASELINE_PINNED_DEV_DEPS) {
     if (bDevDep[key] !== undefined) {
       devDependencies[key] = bDevDep[key];
       delete dependencies[key];
     }
   }
-  if (bDep.next !== undefined) {
-    dependencies.next = bDep.next;
-    delete devDependencies.next;
-  }
-
   return {
     ...b,
     ...model,

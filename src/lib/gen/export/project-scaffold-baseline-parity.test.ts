@@ -134,6 +134,48 @@ describe("project-scaffold baseline parity with platform package.json", () => {
   }
 });
 
+describe("generated Next/React runtime matches the installed platform", () => {
+  const generated = readGeneratedBaselineDeps();
+  const lock = JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf8")) as {
+    packages: Record<string, { version?: string }>;
+  };
+
+  // The warm verifier reads the platform's installed types and runtime. A
+  // declared major alone admitted React 19.3 APIs while customer projects
+  // still installed React 19.2. Compare the resolved versions as well.
+  for (const pkg of ["next", "eslint-config-next", "react", "react-dom", "@types/react", "@types/react-dom"]) {
+    it(`${pkg}: customer pin matches the platform lockfile`, () => {
+      const installed = lock.packages[`node_modules/${pkg}`]?.version;
+      expect(installed, `${pkg} missing from platform lockfile`).toBeTruthy();
+      expect(generated[pkg]).toBe(installed);
+    });
+  }
+
+  it.each([
+    { devDependencies: { "@types/react": "19.2.13" } },
+    { devDependencies: { "@types/react": "19.2.13", "@types/react-dom": "19.2.3" } },
+    { devDependencies: { react: "19.2.4", "react-dom": "19.2.4" } },
+    { dependencies: { "@types/react": "19.2.13", "@types/react-dom": "19.2.3" } },
+  ])("emits a coherent React tree from an older or misplaced model declaration: %j", (model) => {
+    const files = buildCompleteProject([
+      { path: "package.json", content: JSON.stringify(model), language: "json" },
+    ]);
+    const emitted = JSON.parse(files.find((file) => file.path === "package.json")!.content) as {
+      dependencies: Record<string, string>;
+      devDependencies: Record<string, string>;
+    };
+
+    for (const pkg of ["react", "react-dom"]) {
+      expect(emitted.dependencies[pkg]).toBe(generated[pkg]);
+      expect(emitted.devDependencies[pkg]).toBeUndefined();
+    }
+    for (const pkg of ["@types/react", "@types/react-dom"]) {
+      expect(emitted.devDependencies[pkg]).toBe(generated[pkg]);
+      expect(emitted.dependencies[pkg]).toBeUndefined();
+    }
+  });
+});
+
 /**
  * The React-Three 3D stack is no longer in the generated baseline (it is
  * capability-gated and injected on demand). Its pins now live in
