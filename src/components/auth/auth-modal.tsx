@@ -26,7 +26,8 @@ interface AuthModalProps {
   /**
    * Registreringen hör till ett kampanjprojekt (inbjudan eller «Spara kontot»).
    * Där gäller inbjudans egna steg och inte kontots tre gratisversioner (H25),
-   * så rutan lovar dem inte.
+   * så rutan visar raden och märket från före H25, ordagrant: mejlkampanjen
+   * är jämförelsegrupp i en mätning, och första bygget är kostnadsfritt där.
    */
   campaignProject?: boolean;
 }
@@ -305,16 +306,18 @@ export function AuthModal({
             {mode === "login"
               ? "Logga in för att fortsätta bygga"
               : campaignProject
-                ? "Skapa ett konto för att fortsätta med hemsidan från inbjudan"
+                ? "Få din första generering gratis"
                 : "Få dina tre första versioner gratis, till exempel ett bygge och två ändringar"}
           </p>
 
-          {/* Account-bound free versions (H25) */}
-          {mode === "register" && !campaignProject && (
+          {/* Account-bound free versions (H25); kampanjprojekt behåller märket från före H25 */}
+          {mode === "register" && (
             <div className="border-primary/25 bg-primary/10 mt-4 inline-flex items-center gap-2 rounded-full border px-4 py-2">
               <Wand2 className="text-primary h-4 w-4" />
               <span className="text-primary text-sm font-medium">
-                Tre gratis versioner upp till nivån Hög
+                {campaignProject
+                  ? "En kostnadsfri första generering"
+                  : "Tre gratis versioner upp till nivån Hög"}
               </span>
             </div>
           )}

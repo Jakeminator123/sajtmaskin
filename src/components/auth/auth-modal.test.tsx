@@ -210,24 +210,33 @@ describe("AuthModal onSuccess", () => {
 });
 
 // H25: kontots tre gratisversioner gäller inte i ett kampanjprojekt, där
-// inbjudans egna steg gäller. Registreringsrutan lovar dem därför inte när
-// den öppnas från inbjudan eller från «Spara kontot».
+// inbjudans egna steg gäller. När rutan öppnas från inbjudan eller från
+// «Spara kontot» visar den därför raden och märket från före H25, ordagrant:
+// mejlkampanjen är jämförelsegrupp i en mätning och ska se samma ruta som då,
+// och första bygget är fortfarande kostnadsfritt i ett kampanjprojekt.
 describe("AuthModal registreringslöftet", () => {
   it("promises the account's three free versions on an ordinary registration", () => {
     const view = render(<AuthModal isOpen onClose={vi.fn()} defaultMode="register" />);
 
-    expect(view.queryByText(/tre första versioner gratis/)).toBeTruthy();
-    expect(view.queryByText("Tre gratis versioner upp till nivån Hög")).toBeTruthy();
+    expect(
+      view.getByText(
+        "Få dina tre första versioner gratis, till exempel ett bygge och två ändringar",
+      ),
+    ).toBeTruthy();
+    expect(view.getByText("Tre gratis versioner upp till nivån Hög")).toBeTruthy();
+    expect(view.queryAllByText(/första generering/i).map((node) => node.textContent)).toEqual([]);
     view.unmount();
   });
 
-  it("does not promise them when the registration belongs to a campaign project", () => {
+  it("keeps the line and badge from before H25 when the registration belongs to a campaign project", () => {
     const view = render(
       <AuthModal isOpen onClose={vi.fn()} defaultMode="register" campaignProject />,
     );
 
     expect(view.getByRole("heading", { name: "Skapa konto" })).toBeTruthy();
-    expect(view.queryAllByText(/tre|gratis/i).map((node) => node.textContent)).toEqual([]);
+    expect(view.getByText("Få din första generering gratis")).toBeTruthy();
+    expect(view.getByText("En kostnadsfri första generering")).toBeTruthy();
+    expect(view.queryAllByText(/tre/i).map((node) => node.textContent)).toEqual([]);
     view.unmount();
   });
 });

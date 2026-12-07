@@ -54,10 +54,16 @@ describe("RequireAuthModal", () => {
   });
 
   // H25: i ett kampanjprojekt gäller inbjudans egna steg, inte kontots tre
-  // gratisversioner. Rutan och registreringen efter den lovar därför inte dem.
+  // gratisversioner. Rutan är densamma som före H25, och registreringen efter
+  // den får veta att den hör till ett kampanjprojekt.
   it("does not promise the account's three free versions on a campaign invitation", () => {
     render(<RequireAuthModal isOpen onClose={vi.fn()} reason="kostnadsfri" />);
 
+    expect(
+      screen.getByText(
+        "Efter frågorna behövs ett konto. Första bygget och en ändringsrunda ingår i inbjudan.",
+      ),
+    ).toBeTruthy();
     expect(screen.getByText("Första bygget och en ändringsrunda ingår")).toBeTruthy();
     expect(screen.queryAllByText(/tre/i).map((node) => node.textContent)).toEqual([]);
     expect(authModalProps.mock.lastCall?.[0]).toMatchObject({ campaignProject: true });
