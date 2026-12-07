@@ -262,6 +262,58 @@ export function useChatMessaging(params: ChatMessagingParams): ChatMessagingRetu
         if (found.message) retryBuildRef.current?.({ chatId: openedChatId, message: found.message, newSite: found.newSite });
       },
     });
+    /** Follow one running order to its end. `following` belongs to this run alone. */
+    const follow = async (found: { newSite?: boolean; message?: string }, key: string, following: AbortController) => {
+      streamAbortRef.current = following;
+      const rowId = `resumed-build-${key}`;
+      const row = { id: rowId, role: "assistant" as const, content: "", thinking: "", isStreaming: true, uiParts: [] };
+      setMessages((prev) => prev.some((message) => message.id === rowId)
+        ? prev.map((message) => message.id === rowId ? { ...message, content: "", isStreaming: true } : message)
+        : [...prev, row]);
+      const dropRow = () => setMessages((prev) => prev.filter((message) => message.id !== rowId));
+      try {
+        const replayed = await followReplayedBuildRequest(openedChatId, key, following.signal, setMessages, () => {});
+        finishOrder(key);
+        deps().mutateVersions();
+        // An added call site (H24): the completion a streamed build gets, for
+        // a build that finished while its customer was away.
+        deps().onGenerationComplete?.({ chatId: openedChatId, ...replayed });
+      } catch (error) {
+        if (isBuildCancelled(following.signal)) {
+          dropRow();
+          finishOrder(key);
+          void requestBuildStop({ chatId: openedChatId }, key);
+          return;
+        }
+        if (following.signal.aborted) {
+          dropRow();
+          return;
+        }
+        deps().mutateVersions();
+        const state = error instanceof ConfirmedBuildFailure ? "failed"
+          : error instanceof UnknownBuildOutcome ? "unknown" : "unresolved";
+        if (state === "failed") {
+          finishOrder(key);
+          firstAnnouncement(key);
+        }
+        // Only a build the server knows saved nothing may be ordered again.
+        // One that could not be reached may still be running, or be done by
+        // the time «Försök igen» is pressed: that retry reads the same order
+        // again and orders nothing.
+        const line = announceStalledBuild(state, state === "unresolved" ? {
+          chatId: openedChatId,
+          run: () => {
+            if ((activeChatIdRef.current ?? null) !== openedChatId) return;
+            if (streamAbortRef.current || generationActiveRef.current) return;
+            void follow(found, key, startBuildCheck());
+          },
+        } : retry(found));
+        setMessages((prev) => prev.map((message) => message.id === rowId
+          ? { ...message, content: line, isStreaming: false } : message));
+      } finally {
+        if (streamAbortRef.current === following) streamAbortRef.current = null;
+      }
+    };
     void (async () => {
       const found = await readChatBuild(openedChatId, check.signal);
       if (!found || check.signal.aborted || activeChatIdRef.current !== openedChatId) return;
@@ -275,44 +327,7 @@ export function useChatMessaging(params: ChatMessagingParams): ChatMessagingRetu
         return;
       }
       if (found.state !== "pending" || !found.buildRequestId || streamAbortRef.current) return;
-      const key = found.buildRequestId;
-      streamAbortRef.current = check;
-      const rowId = `resumed-build-${key}`;
-      setMessages((prev) => prev.some((message) => message.id === rowId) ? prev : [...prev, {
-        id: rowId, role: "assistant", content: "", thinking: "", isStreaming: true, uiParts: [],
-      }]);
-      const dropRow = () => setMessages((prev) => prev.filter((message) => message.id !== rowId));
-      try {
-        const replayed = await followReplayedBuildRequest(openedChatId, key, check.signal, setMessages, () => {});
-        finishOrder(key);
-        deps().mutateVersions();
-        // An added call site (H24): the completion a streamed build gets, for
-        // a build that finished while its customer was away.
-        deps().onGenerationComplete?.({ chatId: openedChatId, ...replayed });
-      } catch (error) {
-        if (isBuildCancelled(check.signal)) {
-          dropRow();
-          finishOrder(key);
-          void requestBuildStop({ chatId: openedChatId }, key);
-          return;
-        }
-        if (check.signal.aborted) {
-          dropRow();
-          return;
-        }
-        deps().mutateVersions();
-        const state = error instanceof ConfirmedBuildFailure ? "failed"
-          : error instanceof UnknownBuildOutcome ? "unknown" : "unresolved";
-        if (state === "failed") {
-          finishOrder(key);
-          firstAnnouncement(key);
-        }
-        const line = announceStalledBuild(state, retry(found));
-        setMessages((prev) => prev.map((message) => message.id === rowId
-          ? { ...message, content: line, isStreaming: false } : message));
-      } finally {
-        if (streamAbortRef.current === check) streamAbortRef.current = null;
-      }
+      await follow(found, found.buildRequestId, check);
     })();
   }, [chatId, params.resumeBuildOnOpen, setMessages]);
 

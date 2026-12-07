@@ -88,6 +88,10 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   "download:create": { maxRequests: 10, windowMs: 60 * 1000 },
   "chat:create": { maxRequests: 15, windowMs: 60 * 1000 },
   "message:send": { maxRequests: 30, windowMs: 60 * 1000 },
+  // Avbryt (H24): ett stopp för en order som servern inte hunnit anta lämnar
+  // en gravsten i kvittotabellen. Bucketen följer message:send, så ett stopp
+  // per skickad order alltid ryms, och räknas per konto.
+  "build:stop": { maxRequests: 30, windowMs: 60 * 1000 },
   "deployment:create": { maxRequests: 8, windowMs: 60 * 1000 },
   // A3: manuell "Publicera om med fix" — driver en riktig LLM-repair-loop, så
   // håll den tight (i linje med engine:repair) för att kapa runaway-kostnad.

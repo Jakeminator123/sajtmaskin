@@ -22,6 +22,7 @@ import {
   type ChatGenerationLock,
 } from "@/lib/gen/stream/generation-lock";
 import { generationAbortSignal, GenerationStoppedError, runWithGenerationWork, watchGenerationStop } from "@/lib/gen/stream/generation-work";
+import { RATE_LIMITS, resetMemoryRateLimitStoreForTests } from "@/lib/rate-limit";
 import { DELETE, GET } from "./route";
 
 const key = "11111111-1111-4111-8111-111111111111";
@@ -30,6 +31,8 @@ const ctx = { params: Promise.resolve({ chatId: "chat" }) };
 beforeEach(() => {
   vi.clearAllMocks();
   resetChatGenerationLocksForTests();
+  // Avbryt is counted per account (build:stop); no test may inherit another's stops.
+  resetMemoryRateLimitStoreForTests();
   currentUser.mockResolvedValue({ id: "signed-in-owner" });
   ownedChat.mockResolvedValue("owned-project");
   ownedProject.mockResolvedValue({ id: "owned-project" });
@@ -160,6 +163,21 @@ describe("H24: Avbryt stops the order's build and frees its locks now", () => {
     expect((await stop()).status).toBe(401);
     expect(stopOrder).not.toHaveBeenCalled();
     expect(await acquireUserGenerationLock("signed-in-owner")).toEqual({ status: "held" });
+  });
+
+  it("counts Avbryt per account, so one caller cannot fill the receipt table with stops for orders that never came", async () => {
+    currentUser.mockResolvedValue({ id: "caller-in-a-loop" });
+    // No such order: each stop that gets through leaves a tombstone row.
+    stopOrder.mockResolvedValue({ id: "build_request:never-sent", stopped: true, locks: [] });
+    const allowed = RATE_LIMITS["build:stop"]!.maxRequests;
+    for (let i = 0; i < allowed; i += 1) expect((await stop()).status).toBe(200);
+    const refused = await stop();
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("cache-control")).toBe("no-store");
+    expect(stopOrder).toHaveBeenCalledTimes(allowed);
+    // Another account is not held back by it.
+    currentUser.mockResolvedValue({ id: "signed-in-owner" });
+    expect((await stop()).status).toBe(200);
   });
 
   it("needs a valid order id before it looks at the caller", async () => {

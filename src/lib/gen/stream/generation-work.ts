@@ -124,13 +124,21 @@ export function generationAbortSignal(req: Request): AbortSignal {
 
 /** How often a running build reads its receipt for Avbryt from another instance. */
 export const GENERATION_STOP_POLL_MS = 2_000;
+/** A read still unanswered after this many intervals no longer holds back the next one. */
+const STOP_READ_PATIENCE_INTERVALS = 5;
+/** Reads given up on may each still hold a database connection the build needs, so they stay few. */
+const MAX_ABANDONED_STOP_READS = 2;
 const runsHere = new Map<string, AbortController>();
+const unref = (timer: unknown) => (timer as { unref?: () => void }).unref?.();
 
 /**
  * Follow the build's receipt for an explicit stop. Avbryt may land on any
  * instance, so the stop is written to shared state and read here; the poll
  * ends with the run. Read errors are ignored: a build is never stopped on a
- * guess, and the next read tries again.
+ * guess, and the next read tries again. A read that never answers (a
+ * connection the pooler dropped silently) is given up on after a few
+ * intervals, so one hung read cannot make the build impossible to stop; its
+ * late answer still counts.
  */
 export function watchGenerationStop(
   id: string,
@@ -143,16 +151,32 @@ export function watchGenerationStop(
   if (controller.signal.aborted) return;
   runsHere.set(id, controller);
   let reading = false;
+  let abandoned = 0;
+  let patience: ReturnType<typeof setTimeout> | null = null;
   const timer = setInterval(() => {
-    if (reading || controller.signal.aborted) return;
+    if (reading || abandoned >= MAX_ABANDONED_STOP_READS || controller.signal.aborted) return;
     reading = true;
-    void stopRequested()
+    let givenUp = false;
+    const waiting = setTimeout(() => {
+      givenUp = true;
+      abandoned += 1;
+      reading = false;
+    }, intervalMs * STOP_READ_PATIENCE_INTERVALS);
+    unref(waiting);
+    patience = waiting;
+    // Started inside the chain: a reader that throws at once is a failed read too.
+    void Promise.resolve().then(stopRequested)
       .then((stop) => { if (stop) controller.abort(new GenerationStoppedError()); }, () => {})
-      .finally(() => { reading = false; });
+      .finally(() => {
+        clearTimeout(waiting);
+        if (givenUp) abandoned -= 1;
+        else reading = false;
+      });
   }, intervalMs);
-  (timer as { unref?: () => void }).unref?.();
+  unref(timer);
   const stop = () => {
     clearInterval(timer);
+    if (patience) clearTimeout(patience);
     if (runsHere.get(id) === controller) runsHere.delete(id);
   };
   controller.signal.addEventListener("abort", stop, { once: true });
@@ -198,7 +222,8 @@ export function detachGenerationFromClient(response: Response): Response {
     start(controller) { downstream = controller; },
     cancel() { downstream = null; },
   });
-  if (client?.aborted) downstream = null;
+  // A client already gone gets an ended body, never one left open for good.
+  if (client?.aborted) leave();
   else client?.addEventListener("abort", leave, { once: true });
   if (buildSignal.aborted) stopBuild();
   else buildSignal.addEventListener("abort", stopBuild, { once: true });

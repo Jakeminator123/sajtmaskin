@@ -336,6 +336,66 @@ describe("H24: a build with a receipt runs to its end when the customer leaves",
     expect(await response.text()).toContain("event: done");
   });
 
+  it("can still be stopped after a read of the shared stop that never answers", async () => {
+    const shared = { stopRequested: false };
+    const client = new AbortController();
+    const stopRequested = vi.fn<() => Promise<boolean>>()
+      // A connection the pooler dropped silently: the read neither answers nor fails.
+      .mockImplementationOnce(() => new Promise<boolean>(() => {}))
+      .mockImplementation(async () => shared.stopRequested);
+    const { build, signal } = await startBuild(client, {
+      outlivesClient: true, stopId: "build_request:read-hangs", stopRequested,
+    });
+    await vi.waitFor(() => expect(stopRequested).toHaveBeenCalled());
+    shared.stopRequested = true;
+    await vi.waitFor(() => expect(signal.aborted).toBe(true));
+    expect(signal.reason).toBeInstanceOf(GenerationStoppedError);
+    build.gate.resolve();
+    await build.finished();
+  });
+
+  it("gives up on only a few hung reads, so the poll cannot take the build's database connections", async () => {
+    const client = new AbortController();
+    const stopRequested = vi.fn(() => new Promise<boolean>(() => {}));
+    const { response, build, signal } = await startBuild(client, {
+      outlivesClient: true, stopId: "build_request:reads-hang", stopRequested,
+    });
+    await vi.waitFor(() => expect(stopRequested).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(stopRequested).toHaveBeenCalledTimes(2);
+    expect(signal.aborted).toBe(false);
+    build.gate.resolve();
+    expect(await response.text()).toContain("event: done");
+  });
+
+  it("treats a reader of the shared stop that throws at once as a failed read", async () => {
+    const client = new AbortController();
+    const stopRequested = vi.fn((): Promise<boolean> => { throw new Error("no database client"); });
+    const { response, build, signal } = await startBuild(client, {
+      outlivesClient: true, stopId: "build_request:read-throws", stopRequested,
+    });
+    await vi.waitFor(() => expect(stopRequested.mock.calls.length).toBeGreaterThan(1));
+    expect(signal.aborted).toBe(false);
+    build.gate.resolve();
+    expect(await response.text()).toContain("event: done");
+  });
+
+  it("ends the body of a client that had already left, and builds on", async () => {
+    const client = new AbortController();
+    client.abort(new DOMException("The client closed the connection", "AbortError"));
+    const { response, build, signal } = await startBuild(client, { outlivesClient: true });
+    const first = await Promise.race([
+      response.body!.getReader().read(),
+      new Promise<"open">((resolve) => setTimeout(() => resolve("open"), 100)),
+    ]);
+    expect(first).toEqual({ done: true, value: undefined });
+    expect(signal.aborted).toBe(false);
+    build.gate.resolve();
+    await build.finished();
+    expect(build.outcome.version).toBe("ver_left");
+    await invocationIdle();
+  });
+
   it("stops at once when Avbryt reaches the instance that runs the build, and only while it runs", async () => {
     const client = new AbortController();
     const { response, build, signal } = await startBuild(client, {

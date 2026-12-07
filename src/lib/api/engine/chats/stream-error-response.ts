@@ -68,7 +68,9 @@ export function buildStreamErrorResponse(
   try {
     recordPromptToDone(
       Date.now() - promptStartedAt,
-      req.signal?.aborted ? "aborted" : "failed",
+      // The build's own signal: a build that ran on after its customer left and
+      // then failed is a failure, not an abort (H24).
+      generationAbortSignal(req)?.aborted ? "aborted" : "failed",
       kind,
     );
   } catch {

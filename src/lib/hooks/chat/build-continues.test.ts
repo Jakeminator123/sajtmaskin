@@ -192,6 +192,39 @@ describe("coming back to a build that ran on", () => {
     expect(toast.message).toHaveBeenCalledOnce();
   });
 
+  it("reads the same order again, and orders nothing, when the running build could not be reached", async () => {
+    let reachable = false;
+    const snapshot = [
+      { id: "m1", role: "user", content: "Byt färg på knappen" },
+      { id: "m2", role: "assistant", content: "Klart: knappen är grön." },
+    ];
+    serve((url, init) => {
+      if (latest(url, init)) return Response.json({ state: "pending", buildRequestId: orderId, message: "Byt färg på knappen" });
+      if (followed(url, init)) {
+        // The phone was asleep or the network dropped: the read fails, the build runs on.
+        if (!reachable) throw new TypeError("Failed to fetch");
+        return Response.json({ state: "completed", versionId: "ver_9" });
+      }
+      if (url === "/api/engine/chats/chat_1") return Response.json({ id: "chat_1", messages: snapshot });
+      return undefined;
+    });
+    const onGenerationComplete = vi.fn();
+    const { box } = harness({ resumeBuildOnOpen: true, onGenerationComplete });
+    await vi.waitFor(() => expect(toast.message).toHaveBeenCalledOnce());
+    const [line, toastOptions] = toast.message.mock.calls[0]!;
+    expect(line).toBe(STALLED_BUILD_MESSAGES.unresolved);
+    expect(box.messages).toEqual([expect.objectContaining({ content: line, isStreaming: false })]);
+
+    // Meanwhile the build finished. «Försök igen» must find that, not build the order a second time.
+    reachable = true;
+    await act(async () => { toastOptions.action.onClick(); });
+    await vi.waitFor(() => expect(onGenerationComplete).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_9" }));
+    expect(onGenerationComplete).toHaveBeenCalledOnce();
+    expect(box.messages).toEqual(snapshot);
+    expect(posts()).toEqual([]);
+    expect(stops()).toEqual([]);
+  });
+
   it("says nothing about a build the customer stopped with Avbryt", async () => {
     serve((url, init) => latest(url, init)
       ? Response.json({ state: "failed", buildRequestId: orderId, stopped: true, message: "Byt färg på knappen" })
