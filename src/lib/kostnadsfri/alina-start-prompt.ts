@@ -9,7 +9,7 @@ import {
 import type { QuickSite } from "./quick-site";
 
 /**
- * Första byggprompten i direktlänksflödet (ägarbeslut D3, 2026-12-07).
+ * Första byggprompten i direktlänksflödet (beslut D3, 2026-12-07).
  *
  * Prompten blir kundens eget första meddelande i chatten, så den är kort,
  * vanlig svenska utan interna ord. Företagsdata går bara in via allowlistan i

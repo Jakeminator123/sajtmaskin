@@ -11,7 +11,7 @@ import {
 
 /**
  * Alinas steg på förslagssidan i direktlänksflödet: en kort, manusstyrd chatt
- * med högst tre frågor innan bygget startar (ägarbeslut D2). Frågorna kommer
+ * med högst tre frågor innan bygget startar (beslut D2). Frågorna kommer
  * färdiga från servern (`buildAlinaStart`); här finns ingen modell och inget
  * anrop förrän kunden trycker på «Bygg vår sajt».
  *

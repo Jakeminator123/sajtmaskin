@@ -5,7 +5,7 @@ import { engineMessages, generationBillings, kostnadsfriPages } from "@/lib/db/s
 
 /**
  * Cost guards for campaign-free builds in builders opened from the mail's own
- * direct link (owner decision D5, 2026-12-07; the marker's `origin: "mail"`).
+ * direct link (decision D5, 2026-12-07; the marker's `origin: "mail"`).
  * They are a backstop against runaway cost and abuse, not a limit on normal
  * use: every recipient keeps the first build plus the other free changes as
  * long as the day's total stays under the cap.

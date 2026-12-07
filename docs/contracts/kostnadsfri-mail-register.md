@@ -19,7 +19,7 @@ ger fortfarande 409.
 
 - `quickMailUrl` är knappens och textdelens färdiga adress under `/q/`. Sedan
   2026-12-07 har den inget ägarfragment: länken ensam låter mottagaren öppna
-  förslaget och starta bygget (ägarbeslut D1). Äldre länkar med `#demo=` fungerar
+  förslaget och starta bygget (beslut D1). Äldre länkar med `#demo=` fungerar
   som förut. Lägg inte till ett fragment själv.
 - En okänd, utgången eller återkallad `/q/`-länk visar en kort svensk sida (404,
   HTML) som säger att länken inte längre fungerar och att ett svar på mejlet ger
@@ -71,7 +71,7 @@ koden leder till, och mejlets längre reservadress `quickPreviewUrl`) räknas
 exakt som förut: `snabbvisning` skrivs först när
 besökaren har godkänt cookies, en gång per sidladdning, och aldrig utan samtycke.
 
-Stegen nedan (ägarbeslut D6, 2026-12-07) skrivs som rader i `page_views` med
+Stegen nedan (beslut D6, 2026-12-07) skrivs som rader i `page_views` med
 sökvägen `/kostnadsfri/<slug>/<steg>`. De skrivs bara av servern och
 `/api/analytics` tar aldrig emot dem. `alina`, frågestegen, `bygge` och `byggstart`
 bär bara det mejl-id som servern själv har verifierat ur mejlets korta länk, i
@@ -99,7 +99,7 @@ data; överhoppade frågor utelämnas). Registrets verksamhetstext, grundår och
 webbplats används inte, och aldrig org.nr, e-post, telefon, kontaktperson eller
 adress. Källa: `src/lib/kostnadsfri/alina-start-prompt.ts`.
 
-Kostnadsskydd (ägarbeslut D5): gäller byggare som öppnats med mejlets egen
+Kostnadsskydd (beslut D5): gäller byggare som öppnats med mejlets egen
 direktlänk. Gratisbyggen stoppas efter tre misslyckade gratisförsök per
 inbjudan (insläppta byggen som inte gav en sparad version, även avbrutna) och
 när `KOSTNADSFRI_DAILY_FREE_BUILDS` insläppta byggen har gjorts under det

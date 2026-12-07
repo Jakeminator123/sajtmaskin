@@ -73,7 +73,7 @@ export function acceptsQuickKey(page: KostnadsfriPage, draft: QuickDemo, key: un
 
 /**
  * The mail's own 27-char `/q` token. Alone it gives the right to start the
- * builder (owner decision D1, 2026-12-07); the long 43-char view key does not.
+ * builder (decision D1, 2026-12-07); the long 43-char view key does not.
  */
 export function isQuickMailViewToken(page: KostnadsfriPage, draft: QuickDemo, key: unknown): boolean {
   return typeof key === "string" && key.length === 27 && quickMailTraceForToken(key, page, draft, "view") !== null;

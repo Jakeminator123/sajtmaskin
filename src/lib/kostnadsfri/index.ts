@@ -60,7 +60,7 @@ export interface KostnadsfriCompanyData {
   /**
    * Bolagsfakta från utskicksverktyget. Förifyller mini-wizarden; går aldrig
    * direkt in i generationsprompten (ägarbeslut 2026-09-15). Undantag för
-   * direktlänkens Alina-start (ägarbeslut D3, 2026-12-07): den första
+   * direktlänkens Alina-start (beslut D3, 2026-12-07): den första
    * byggprompten får företagets namn, bransch och ort ur en allowlista, plus
    * mottagarens svar, se `alina-start-prompt.ts`. Verksamhetstext, grundår och
    * webbplats tillåts av D3 men används inte. Aldrig org.nr, e-post, telefon,

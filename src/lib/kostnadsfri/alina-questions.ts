@@ -2,7 +2,7 @@ import type { QuickSite } from "./quick-site";
 import type { ThemedQuickSite } from "./quick-site-themed";
 
 /**
- * Alinas frågor på förslagssidan i direktlänksflödet (ägarbeslut D2,
+ * Alinas frågor på förslagssidan i direktlänksflödet (beslut D2,
  * 2026-12-07): fasta per branschtema, högst tre, utan modellanrop och utan
  * kostnad. Frågorna byggs ur det sparade förslaget, så den första frågan kan
  * erbjuda företagets egna registrerade verksamheter som snabbval.
