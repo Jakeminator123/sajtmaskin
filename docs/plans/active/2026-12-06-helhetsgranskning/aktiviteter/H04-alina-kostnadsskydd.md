@@ -7,17 +7,17 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Våg | 2 |
 | Insats | S |
 | Påverkan (1-5) | 4 |
-| Gäller | Produktion och preview. Gateway-ändringen kräver en Render-deploy som startar om Alina; föreslå ägaren en egen promote utanför kundtid. |
+| Gäller | Produktion och preview. Gateway-ändringen kräver en Render-deploy som startar om Alina. Den gick ut med promoten #1995; se Läge. |
 | Ägarbeslut | A1 (ja, se masterplanen): anonyma får chatta med Alina. Orkestratorns val: anonym chatt på lätt nivå med dygnskvot, starkaste nivån kräver inloggning, och takvärdena i tabellen nedan. Ny kvot är en säkerhetsnära ändring och kräver registrerat ägarbeslut på PR:en. |
 
 ## Läge efter våg 3 (2026-12-06)
 
-**PR:** #1958, mergad till `preview` (`2ea562a57`). Ägarbeslutet A1 finns i `docs/decisions/README.md` och som PR-kommentar på #1958. Produktionen får ändringen vid promote.
+**PR:** #1958, mergad till `preview` (`2ea562a57`). Ägarbeslutet A1 finns i `docs/decisions/README.md` och som PR-kommentar på #1958. Produktionen fick ändringen i promoten #1995 (2026-12-07).
 
 | Åtgärd | Läge | Varför eller nästa steg |
 |---|---|---|
 | 1. Dygnskvot och loggning i `llm_usage` | Byggd | 300 turer per dygn och konto. Varje Alina-tur skrivs till `llm_usage` med fil, agent och tokens när gatewayn skickar usage. |
-| 2. Kostnads- och kapacitetsskydd | Byggd | Gäster: alltid lätt fil, 30 turer per dygn och IP (IPv6 per /64), 2 000 tecken, 12 meddelanden historik, gemensamt tak 1 500 turer (`OPENCLAW_GUEST_DAILY_TURN_CAP`). Gatewayns `maxConcurrent` gäller först efter en Render-deploy. |
+| 2. Kostnads- och kapacitetsskydd | Byggd | Gäster: alltid lätt fil, 30 turer per dygn och IP (IPv6 per /64), 2 000 tecken, 12 meddelanden historik, gemensamt tak 1 500 turer (`OPENCLAW_GUEST_DAILY_TURN_CAP`). Gatewayns `maxConcurrent` gäller först efter en Render-deploy. #1995 ändrade `infra/openclaw/`, som Render enligt `infra/openclaw/render.yaml` deployar om från `master`; deployen är inte kontrollerad mot Render. |
 | 3. Markera avhuggna svar | Byggd | Ett svar utan `[DONE]` markeras som avbrutet. |
 | 4. Belägg modellval och kostnad | Delvis | Kodsidan är byggd (`llm_usage`). Ägaren kontrollerar `OPENCLAW_MODEL_ROUTING_ENABLED` och OpenAI-budgeten (masterplanens ägaruppgifter). |
 | 5. Gateway-lanes i AI-manifestet | Återstår | Utan den är `model` i `llm_usage` gatewayns alias (`openclaw:sajtagenten-fast`), så kostnadsuppslaget blir tomt. |

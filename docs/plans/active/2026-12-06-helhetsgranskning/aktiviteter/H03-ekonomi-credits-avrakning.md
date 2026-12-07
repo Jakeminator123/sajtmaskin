@@ -12,7 +12,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 ## Läge efter våg 3 (2026-12-06)
 
-**PR:** #1954, mergad till `preview` (`21825f0d9`). Ägarbeslutet och bekräftelsen av standardvalen är registrerade som PR-kommentarer. Två oberoende granskare på `b0f7356f6` gav ett P1 och P2-fynd. De rättades i `e04e1c82f`, och eftergranskningen gav MERGE där. Full CI var grön på `e04e1c82f` (`quality-core` med Postgres-testet för avräkningen, `quality-tests` 1-4). Produktionen räknar 3 kr per credit tills promote; ägaren behöver inte ändra `/admin/priser`.
+**PR:** #1954, mergad till `preview` (`21825f0d9`). Ägarbeslutet och bekräftelsen av standardvalen är registrerade som PR-kommentarer. Två oberoende granskare på `b0f7356f6` gav ett P1 och P2-fynd. De rättades i `e04e1c82f`, och eftergranskningen gav MERGE där. Full CI var grön på `e04e1c82f` (`quality-core` med Postgres-testet för avräkningen, `quality-tests` 1-4). Produktionen räknar 1 kr per credit sedan promoten #1995 (2026-12-07); ägaren behövde inte ändra `/admin/priser`.
 
 | Åtgärd | Läge | Varför eller nästa steg |
 |---|---|---|

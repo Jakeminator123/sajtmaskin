@@ -12,7 +12,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 ## Läge efter våg 3 (2026-12-06)
 
-**PR:** #1960, mergad till `preview` (`279d8321a`). Produktionen får ändringen vid promote, tillsammans med #1941.
+**PR:** #1960, mergad till `preview` (`279d8321a`). Produktionen fick ändringen i promoten #1995 (2026-12-07), tillsammans med #1941.
 
 | Åtgärd | Läge | Varför eller nästa steg |
 |---|---|---|
