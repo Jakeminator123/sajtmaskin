@@ -77,10 +77,10 @@ const PACKAGE_JSON = `{
     "tw-animate-css": "1.4.0"
   },
   "devDependencies": {
-    "eslint": "9.39.4",
+    "eslint": "9.39.5",
     "eslint-config-next": "16.5.1",
     "typescript": "5.9.3",
-    "@types/node": "24.19.2",
+    "@types/node": "24.19.4",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@types/canvas-confetti": "1.9.0",
