@@ -11,7 +11,7 @@ hälsa kunder som kommer via kampanjmejlets länk.
 | Våg | 4 |
 | Insats | M |
 | Påverkan (1-5) | 4 |
-| PR | A mergad till `preview` (#2001), inte i produktion. PR B byggd på en egen gren, inte mergad. |
+| PR | A (#2001) och B (#2006) till `preview`, inte i produktion. |
 | Gäller | `/api/alina/*`, scenens filer under `/video/alina/presenter-v2/`, Alinas röstsammanfattning i `/api/openclaw/chat`, byggaren och chattpanelen, `/admin/alina`; i PR B även kampanjmejlets sida `/kostnadsfri/<slug>?visa=<token>` och `/api/kostnadsfri/<slug>/demo` |
 | Ägarbeslut | 2026-12-07, se nedan och [registret](../../../../decisions/README.md). Ingen migration och ingen CI-ändring. Fyra nya miljövariabler med ofarliga standardvärden (tre i PR A, `ALINA_CAMPAIGN_PAGE_DAILY_USD` i PR B). |
 
@@ -43,7 +43,7 @@ val nedan gäller.
 | A6. Synlighet | Varje tal som talservern tar emot skrivs till `llm_usage` med `phase: "alina_speech"`, uppskattad kostnad i `cost_microusd` och `meta.estimated: true`, även för admin. `/admin/alina` visar dagens gemensamma förbrukning mot taket, hur många konton som nått sitt tak och publiken. | `alina-speech-budget.test.ts` |
 | A7. Miljö och docs | `src/lib/env.ts`, `config/env-policy.json`, `docs/ENV.md`, `infra/alina/README.md` och registret. | `registry.test.ts`, `docs:check` |
 
-## Åtgärder PR B
+## Åtgärder PR B (#2006)
 
 Ägarens ord och orkestratorns val står i [registret](../../../../decisions/README.md).
 Utan `campaign` i `ALINA_AVATAR_AUDIENCE` ändras ingenting på mejllänkens sida.
