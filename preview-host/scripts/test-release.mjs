@@ -175,11 +175,20 @@ try {
   const noFly = () => { throw new Error("must not call Fly"); };
   const noHealth = async () => { throw new Error("must not read health"); };
   const noNpm = () => { throw new Error("must not run npm"); };
+  // H27 D5: a host deploy without a guest step first asks whether
+  // PREVIEW_GUEST_IMAGE is staged (test-guest-release.mjs tests the answers).
+  const secretsList = (args) => {
+    if (args[0] !== "secrets" || args[1] !== "list") return null;
+    assert.deepEqual(args, ["secrets", "list", "-a", "local-test-app", "--json"]);
+    return { status: 0, stdout: JSON.stringify([{ name: "PREVIEW_GUEST_IMAGE", digest: "1b2c3d4e5f6a7b8c", status: "Deployed" }]) };
+  };
   const fakeFly = {
     hostDir: fixtureHost,
     findExecutable: () => "local-test-fly",
     runFly: (executable, args, options) => {
       assert.equal(executable, "local-test-fly");
+      const listed = secretsList(args);
+      if (listed) return listed;
       assert.deepEqual(args, [
         "deploy", "--remote-only", "--config", "fly.toml",
         "--build-arg", `PREVIEW_HOST_BUILD_SHA=${committedSha}`,
@@ -201,7 +210,7 @@ try {
   assert.ok(logs.some((line) => line.startsWith("Verified:")), "H06: deploy ends with a verified live release");
   await assert.rejects(main([], {
     ...fakeFly,
-    runFly: (...args) => { fakeFly.runFly(...args); return { status: 1 }; },
+    runFly: (...args) => secretsList(args[1]) ?? (fakeFly.runFly(...args), { status: 1 }),
   }), /Fly deploy failed/);
   assert.ok(!fs.existsSync(uploadedContext), "failed deploy cleans temporary upload context");
   await main(["--dry-run"], { ...fakeFly, findExecutable: noFly, getHealth: noHealth });
@@ -257,6 +266,8 @@ try {
   await main(["--allow-unmerged"], {
     ...fakeFly,
     runFly: (executable, args) => {
+      const listed = secretsList(args);
+      if (listed) return listed;
       assert.ok(args.includes(`PREVIEW_HOST_BUILD_SHA=${unmergedSha}`));
       return { status: 0 };
     },
