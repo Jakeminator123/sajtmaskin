@@ -27,6 +27,7 @@ import { mergeDossierIdCapabilities } from "@/lib/builder/dossier-id-request";
 import { MAX_PROMPT_HANDOFF_CHARS } from "@/lib/builder/prompt-limits";
 import { orchestratePromptMessage } from "@/lib/builder/prompt-orchestration";
 import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
+import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
 import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, failBuildRequest, identifyBuildRequest, readBuildStopRequested, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { getGuidedChoicesForFirstChat } from "@/lib/db/services/guided-chat-order";
@@ -193,7 +194,7 @@ export async function handleMessageStreamRequest(
               {
                 success: false,
                 error:
-                  "Skapa ett konto eller logga in för att fortsätta bygga. Kontot får en kostnadsfri första generering.",
+                  `Skapa ett konto eller logga in för att fortsätta bygga. ${FREE_GENERATION_ACCOUNT_PROMISE}`,
                 requiresAuth: true,
               },
               { status: 401 },
@@ -663,6 +664,9 @@ export async function handleMessageStreamRequest(
           campaignProjectId: !metaPlanMode ? engineChat.project_id : null,
           campaignPhase: "continuation",
           campaignChatId: chatId,
+          // Planläget räknas inte mot kampanjen, men ett kreditavslag i ett
+          // kampanjprojekt ska visas som före H25. Bara för fältet i 402-svaret.
+          campaignRefusalProjectId: metaPlanMode ? engineChat.project_id : null,
         });
         if (!creditCheck.ok) {
           // Grinden ligger före prompt-loggen och före user-raden, så ett avslag

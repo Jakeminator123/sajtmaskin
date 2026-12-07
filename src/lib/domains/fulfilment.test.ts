@@ -131,6 +131,14 @@ describe("domain registration and financial recovery", () => {
     expect(mock.register).not.toHaveBeenCalled();
   });
 
+  it("refunds a late payment on a replaced order instead of registering it without its holder", async () => {
+    // A replaced order has its holder cleared. If Stripe still reports a payment
+    // for it and the name is free again, the revived order must not be registered.
+    expect((await fulfilDomainOrder({ ...order, registrant_encrypted: null })).status).toBe("refunded");
+    expect(mock.claim).toHaveBeenCalledWith("order1", "refund_pending: missing_holder");
+    expect(mock.register).not.toHaveBeenCalled();
+  });
+
   it("returns a captured payment if the encrypted holder cannot be recovered before dispatch", async () => {
     expect((await fulfilDomainOrder({ ...order, registrant_encrypted: "enc:corrupt" })).status).toBe("refunded");
     expect(mock.register).not.toHaveBeenCalled();

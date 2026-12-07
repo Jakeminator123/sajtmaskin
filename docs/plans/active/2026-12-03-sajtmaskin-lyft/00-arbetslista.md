@@ -649,13 +649,11 @@ och `npm run docs:check`.
   - Ett delvis seedat `node_modules` kan ge fel peer-upplösning; efterkontrollen fångar det.
   - Hårdlänkar mellan volymer fungerar inte; reserven är kopiering.
   - Imagen växer med cachen (uppskattat 150–300 MB).
-- **Manuellt (Jakob), efter merge:**
-  1. `cd preview-host/guest && fly deploy --build-only --push -a sajtmaskin-preview-guests`.
-     Notera image-referensen.
-  2. `fly secrets set --stage -a vm-fly-jakem PREVIEW_GUEST_IMAGE=registry.fly.io/sajtmaskin-preview-guests:<tag>`.
-  3. `npm --prefix preview-host run deploy`.
-  4. Kontrollera `/health` och `fly machines list`, och jämför `installMetrics` före och efter
-     på några chattar.
+- **Manuellt (Jakob), efter merge:** `npm --prefix preview-host run deploy` (H22) bygger,
+  röktestar och stagear gästbilden och deployar sedan hosten; det första bytet kräver
+  `--first-guest-image` och H27. Flöde, återställning och vad som kontrolleras för hand:
+  [`preview-host/guest/README.md`](../../../../preview-host/guest/README.md#ny-gästavbild-ett-kommando).
+  Jämför sedan `installMetrics` före och efter på några chattar.
 - **Kostnad:** 7 USD.
 
 ---

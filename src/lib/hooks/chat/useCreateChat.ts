@@ -33,6 +33,7 @@ import {
   isBrokenStream,
   isBuildCancelled,
   isClientInitiatedAbort,
+  isInsufficientCreditsRefusal,
   isNetworkError,
   isStreamStalled,
   updateCreateChatLockChatId,
@@ -106,6 +107,7 @@ export function useCreateChat(
     isAuthReady,
     isAuthenticated,
     onAuthRequired,
+    onCreditsRequired,
   } = params;
 
   const {
@@ -751,6 +753,25 @@ export function useCreateChat(
             setMessages([]);
             return false;
           }
+          // H25 D3: kreditgrinden nekade bygget innan någon chatt skapades.
+          // `false` låter rutan behålla kundens text, och byggarens modal
+          // visar vägen till «Köp credits».
+          if (isInsufficientCreditsRefusal(response.status, errorData)) {
+            savePendingBuilderDraft({
+              text: initialMessage,
+              attachmentUrls: serializeAttachmentUrls(options.attachments),
+            });
+            toast.error(
+              buildApiErrorMessage({
+                response,
+                errorData,
+                fallbackMessage: "Du behöver fler credits för att bygga.",
+              }),
+            );
+            onCreditsRequired?.();
+            setMessages([]);
+            return false;
+          }
           throw new Error(
             buildApiErrorMessage({ response, errorData, fallbackMessage: "Failed to create chat" }),
           );
@@ -964,6 +985,7 @@ export function useCreateChat(
       isAuthReady,
       isAuthenticated,
       onAuthRequired,
+      onCreditsRequired,
     ],
   );
 

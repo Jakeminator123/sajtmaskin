@@ -405,6 +405,12 @@ export type ChatMessagingParams = {
    */
   onAuthRequired?: (reason: "generation" | "refine") => void;
   /**
+   * The credit gate refused a build or change (402 `insufficientCredits`).
+   * Builder opens its existing modal with «Köp credits» (H25 D3); the
+   * composer keeps the draft.
+   */
+  onCreditsRequired?: () => void;
+  /**
    * H24: opening a chat follows a build that still runs on the server (the
    * customer closed the tab or left the chat), shows its version when it is
    * done, or offers «Försök igen» when it failed. Only the builder sets it.
@@ -422,6 +428,9 @@ export type ChatMessagingParams = {
  * - `empty_message` — nothing to send.
  * - `auth_required` — Sajtmaskin login is missing or the session expired.
  *   The composer keeps the draft; Builder's login modal should already be open.
+ * - `insufficient_credits` — the credit gate refused the turn (402) before the
+ *   user row. The composer keeps the draft; Builder's credits modal with
+ *   «Köp credits» should already be open.
  * - `create_chat_failed` — no chat existed and creating one failed.
  * - `stale_base_version` — server head moved past the base this request was
  *   built on, and the single auto-rebase retry did not resolve it (409).
@@ -437,6 +446,7 @@ export type ChatMessagingParams = {
 export type SendMessageRejectionReason =
   | "empty_message"
   | "auth_required"
+  | "insufficient_credits"
   | "create_chat_failed"
   | "stale_base_version"
   | "hero_correction_unavailable"

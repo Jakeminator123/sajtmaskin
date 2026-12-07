@@ -14,6 +14,11 @@
  *       prints the smoke token and prints the rollback first.
  *   D5. `guest-status` tells OK, stale image, unknown and "the host cannot
  *       say yet" (a warning) apart, and retries /health.
+ *   H27 D2/D5. The smoke test runs the image self-test; a host deploy that
+ *       builds no guest image stops on a staged PREVIEW_GUEST_IMAGE unless
+ *       --apply-staged-guest-image; Ctrl-C while staging or deploying says
+ *       what is staged; --first-guest-image needs an answer from /health;
+ *       the cleanup only touches this run's smoke machine.
  *
  * No Fly, no network: Fly, npm and /health are injected; Git runs against a
  * temporary repository with a local bare origin.
@@ -31,7 +36,7 @@ const require = createRequire(import.meta.url);
 const {
   compileDockerignore, dirtyGuestInputs, fingerprintFromEntries, gitReader, isExcluded, readGuestTree,
 } = require("./lib/guest-fingerprint.cjs");
-const { checkGuestHealth } = require("./lib/guest-deploy.cjs");
+const { SELFTEST_POLLS, checkGuestHealth, checkSelftestReport, readStagedGuestImage, smokeTestGuestImage } = require("./lib/guest-deploy.cjs");
 const { main } = require("./deploy.cjs");
 const { formatOutcome, guestStatus } = require("./guest-status.cjs");
 const {
@@ -270,12 +275,29 @@ try {
   const otherTag = `g${"e".repeat(12)}-${"1".repeat(9)}`;
   const otherGuest = { imageTag: otherTag, fingerprint: "e".repeat(12), expectedFingerprint: "e".repeat(12), current: true };
   const FIRST = ["--first-guest-image"];
-  const smokeCalls = ["machine run", "machines list", "machine wait", "machine exec", "machine destroy", "machines list"];
+  // H27: /health, then the image self-test is started and its result file read (once when it is already done).
+  const smokeCalls = ["machine run", "machines list", "machine wait", "machine exec", "machine exec", "machine exec", "machine destroy", "machines list"];
+  const selftestSteps = ["preflight", "write", "seed", "dev-start", "first-page", "add-package", "page-after-add", "second-workspace", "cleanup"];
+  const stepMs = { seed: 12, "first-page": 17_000, "add-package": 9_000 };
+  const passingSelftest = () => ({
+    selftest: "sajtmaskin-preview-guest-selftest", ok: true, running: false, exitCode: 0, error: null,
+    limits: { maxSeedMs: 20_000 }, package: "three", totalMs: 61_234,
+    steps: selftestSteps.map((step) => ({ step, ok: true, ms: stepMs[step] ?? 100, ...(step === "seed" ? { detail: { method: "in-place", mode: "exact" } } : {}) })),
+  });
 
-  function makeFly({ live = { release: { sourceSha: sha4 }, guest: oldGuest }, after, fail = {}, during = {}, execHealth, npmStatus = 0, otherMachines = [] } = {}) {
+  // `fly secrets list --json` as flyctl prints it (internal/command/secrets/list.go).
+  const secretsListed = (guestStatus) => ({
+    status: 0,
+    stdout: `${JSON.stringify([
+      { name: "DATABASE_URL", digest: "0a1b2c3d4e5f6a7b", status: "Deployed" },
+      ...(guestStatus === undefined ? [] : [{ name: "PREVIEW_GUEST_IMAGE", digest: "1b2c3d4e5f6a7b8c", ...(guestStatus === null ? {} : { status: guestStatus }) }]),
+    ], null, 2)}\n`,
+  });
+  function makeFly({ live = { release: { sourceSha: sha4 }, guest: oldGuest }, after, fail = {}, during = {}, execHealth, selftestLaunch, selftestReport, npmStatus = 0, otherMachines = [], secrets = () => secretsListed("Deployed") } = {}) {
     const state = {
       calls: [], events: [], logs: [], warnings: [], npm: [], sleeps: 0, token: null, name: null, deployed: false, build: null,
       destroyed: [], smokeCwds: new Set(), signals: new EventEmitter(), listenersDuringRun: null,
+      selftestLaunches: [], selftestOut: null, selftestReads: 0, listenersAt: {},
     };
     const afterHealth = after ?? { release: { sourceSha: sha5 }, guest: currentAfterDeploy };
     const keyOf = (args) => (args[0] === "deploy" ? (args.includes("--build-only") ? "build" : "host") : `${args[0]} ${args[1]}`);
@@ -289,6 +311,7 @@ try {
         assert.ok(options.cwd && fs.existsSync(options.cwd) && fs.readdirSync(options.cwd).length === 0,
           `D4(c): ${key} runs in an empty directory, never where a fly.toml lies`);
       }
+      state.listenersAt[key] = state.signals.listenerCount("SIGINT");
       during[key]?.(state, args);
       if (fail[key]) return fail[key](state, args);
       switch (key) {
@@ -319,11 +342,27 @@ try {
           return { status: 0, stdout: "" };
         case "machine exec": {
           assert.equal(args[2], "smoke1");
-          assert.ok(args.at(-1).includes(`x-sajtmaskin-guest-token:${state.token}`), "D4: the exec sends the smoke token header");
-          const health = execHealth
-            ? execHealth(state)
-            : { ok: true, chatId: state.name, release: { sourceSha: sha5, fingerprint: fingerprint5 }, warm: { fingerprint: "w".repeat(64), cache: { failed: 0 } } };
-          return { status: 0, stdout: `${JSON.stringify(health)}\n` };
+          const command = args.at(-1);
+          if (command.includes("/health")) {
+            assert.ok(command.includes(`x-sajtmaskin-guest-token:${state.token}`), "D4: the exec sends the smoke token header");
+            const health = execHealth
+              ? execHealth(state)
+              : { ok: true, chatId: state.name, release: { sourceSha: sha5, fingerprint: fingerprint5 }, warm: { fingerprint: "w".repeat(64), cache: { failed: 0 } } };
+            return { status: 0, stdout: `${JSON.stringify(health)}\n` };
+          }
+          if (command.includes("selftest.cjs")) {
+            state.selftestLaunches.push(command);
+            state.selftestOut = command.match(/--out (\S+)/)?.[1] ?? null;
+            if (selftestLaunch) return selftestLaunch(state);
+            return { status: 0, stdout: `${JSON.stringify({ selftest: "sajtmaskin-preview-guest-selftest", detached: true, pid: 42, out: state.selftestOut })}\n` };
+          }
+          if (command.startsWith("cat ")) {
+            assert.equal(command, `cat ${state.selftestOut}`, "H27 D2: the result file the self-test was started with is read");
+            state.selftestReads += 1;
+            const report = selftestReport ? selftestReport(state) : passingSelftest();
+            return { status: 0, stdout: `${JSON.stringify(report, null, 2)}\n` };
+          }
+          throw new Error(`unexpected exec ${command}`);
         }
         case "machine destroy":
           state.destroyed.push(args[2]);
@@ -331,6 +370,9 @@ try {
         case "secrets set":
           state.stageArgs = args;
           return { status: 0 };
+        case "secrets list":
+          state.secretsListArgs = args;
+          return secrets(state);
         case "host":
           state.hostArgs = args;
           state.deployed = true;
@@ -450,11 +492,78 @@ try {
   const previousLine = fly.events.findIndex((event) => event === `log:Previous guest image: registry.fly.io/local-test-guests:${OLD_TAG}`);
   const rollbackLine = fly.events.findIndex((event) => event.startsWith("log:Rollback if needed:") &&
     event.includes(`fly secrets set --stage -a local-test-app PREVIEW_GUEST_IMAGE=registry.fly.io/local-test-guests:${OLD_TAG}`) &&
-    event.includes("npm --prefix preview-host run deploy -- --host-only"));
-  assert.ok(previousLine >= 0 && rollbackLine >= 0, "D4: the old tag and the exact rollback are printed");
+    event.includes("npm --prefix preview-host run deploy -- --host-only --apply-staged-guest-image"));
+  assert.ok(previousLine >= 0 && rollbackLine >= 0, "D4: the old tag and the exact rollback (staged on purpose) are printed");
+  assert.deepEqual([fly.listenersAt["machine run"], fly.listenersAt["secrets set"], fly.listenersAt.host], [1, 1, 1],
+    "D5 P3: one interrupt handler during the smoke test (its own) and while staging and deploying the host (the deploy's)");
   assert.ok(rollbackLine < fly.events.indexOf("fly:secrets set"), "D4: before the host is pointed at the new image");
   assert.ok(fly.logs.includes(`Verified: guest.current is true (${tag5}).`), "D4(f)");
   assert.ok(!fly.printed().includes(fly.token), "D4: the smoke token is never printed");
+  // H27 D2: the image self-test runs in the smoke machine, once, and the smoke test says how long the seed took.
+  assert.equal(fly.selftestLaunches.length, 1, "H27 D2: the self-test is started once");
+  assert.equal(
+    fly.selftestLaunches[0],
+    `/usr/bin/env SAJTMASKIN_GUEST_TOKEN=${fly.token} /usr/local/bin/node /opt/sajtmaskin-guest/scripts/selftest.cjs --detach --out ${fly.selftestOut} --max-seed-ms 20000`,
+    "H27 D2: started detached with the smoke token, a result file and the 20 s seed limit",
+  );
+  assert.match(fly.selftestOut, /^\/tmp\/sajtmaskin-selftest-[a-f0-9]{8}\.json$/);
+  assert.ok(fly.logs.includes("Smoke test passed: seed in-place 0.0 s (limit 20.0 s), first page 17.0 s, three added in 9.0 s, total 61.2 s."),
+    `H27 D2: the smoke test reports the seed time (${fly.logs.filter((line) => line.startsWith("Smoke test")).join(" | ")})`);
+  assert.ok(fly.events.indexOf("log:Smoke test passed: seed in-place 0.0 s (limit 20.0 s), first page 17.0 s, three added in 9.0 s, total 61.2 s.") < fly.events.indexOf("fly:machine destroy"));
+
+  // H27 D2, the smoke test alone (no Git work per case): the same fake Fly.
+  const smokeBuild = { app: "local-test-guests", region: "arn", imageRef: imageRef5, sourceSha: sha5, fingerprint: fingerprint5, shortFingerprint: previewShort };
+  const smokeOnly = (state, extra = {}) => smokeTestGuestImage({
+    build: smokeBuild, fly: "local-test-fly", runFly: state.runFly, signals: state.signals,
+    sleep: async () => { state.sleeps += 1; },
+    log: (line) => { state.logs.push(line); state.events.push(`log:${line}`); },
+    warn: (line) => { state.warnings.push(line); state.events.push(`warn:${line}`); },
+    ...extra,
+  });
+  // A self-test that is still running is read again, 5 s apart.
+  fly = makeFly({ selftestReport: (state) => (state.selftestReads < 3 ? { selftest: "x", ok: null, running: true } : passingSelftest()) });
+  await smokeOnly(fly);
+  assert.deepEqual([fly.selftestReads, fly.sleeps, fly.destroyed], [3, 3, ["smoke1"]], "H27 D2: polled until finished");
+  // ... a failed self-test stops the deploy before anything is staged, with the step and its error, token redacted.
+  const failingSelftest = (state) => ({
+    ...passingSelftest(), ok: false, exitCode: 1, totalMs: 170_400,
+    error: `seed: seed took 169000 ms, limit 20000 ms (token ${state.token})`,
+    steps: [{ step: "preflight", ok: true, ms: 40 }, { step: "write", ok: true, ms: 30 }, { step: "seed", ok: false, ms: 169_000, error: "seed took 169000 ms, limit 20000 ms" }],
+  });
+  fly = makeFly({ selftestReport: failingSelftest });
+  const selftestFailure = await failed(main(FIRST, fly.deps()));
+  assert.match(selftestFailure.message, /^Guest smoke test failed for .*: the self-test failed at seed: seed: seed took 169000 ms, limit 20000 ms \(token <redacted>\) \(seed \? 169\.0 s \(limit 20\.0 s\), total 170\.4 s\)\. Nothing was staged and the host is unchanged\.$/);
+  assert.ok(!fly.printed().includes(fly.token) && !selftestFailure.message.includes(fly.token));
+  assert.deepEqual([fly.destroyed, fly.untouched()], [["smoke1"], true], "H27 D2: destroyed, host untouched after a failed self-test");
+  // ... a report that says ok without an in-place seed within the limit does not pass either.
+  fly = makeFly({ selftestReport: () => {
+    const report = passingSelftest();
+    report.steps.find((entry) => entry.step === "seed").detail.method = "hardlink";
+    return report;
+  } });
+  assert.match((await failed(smokeOnly(fly))).message, /the seed was hardlink in 0\.0 s, expected in-place within 20\.0 s/);
+  assert.deepEqual(fly.destroyed, ["smoke1"]);
+  fly = makeFly({ selftestReport: () => ({ ...passingSelftest(), steps: passingSelftest().steps.filter((entry) => entry.step !== "first-page") }) });
+  assert.match((await failed(smokeOnly(fly))).message, /the self-test reports ok without passing first-page/);
+  // ... a start that fails is not retried (a second start would find the baseline used up).
+  fly = makeFly({ selftestLaunch: () => ({ status: 1, stderr: "Error: 408 timeout\n" }) });
+  assert.match((await failed(smokeOnly(fly))).message, /the image self-test did not start \(Error: 408 timeout\)/);
+  assert.deepEqual([fly.selftestLaunches.length, fly.selftestReads, fly.destroyed], [1, 0, ["smoke1"]]);
+  fly = makeFly({ selftestLaunch: () => ({ status: 0, stdout: "Exit code: 127\n", stderr: "env: can't execute 'node': No such file or directory\n" }) });
+  assert.match((await failed(smokeOnly(fly))).message, /the image self-test did not start \(the answer was not the detached launch: env: can't execute 'node'/);
+  // ... one that never finishes fails after the last read.
+  fly = makeFly({ selftestReport: () => ({ selftest: "x", ok: null, running: true }) });
+  assert.match((await failed(smokeOnly(fly))).message, new RegExp(`the image self-test did not finish within ${SELFTEST_POLLS} reads 5\\.0 s apart \\(last: still running\\)`));
+  assert.deepEqual([fly.selftestReads, fly.destroyed], [SELFTEST_POLLS, ["smoke1"]]);
+  // ... an unreadable result file is read again until the last read, and says what Fly printed.
+  fly = makeFly({ selftestReport: () => "cat: can't open" });
+  assert.match((await failed(smokeOnly(fly))).message, /did not finish within \d+ reads .*\(last: .*cat: can't open/);
+  // ... and Ctrl-C while waiting for it destroys the machine.
+  fly = makeFly();
+  const selftestInterrupt = await failed(smokeOnly(fly, { sleep: async () => { fly.signals.emit("SIGINT"); } }));
+  assert.equal(selftestInterrupt.message, "Guest smoke test interrupted by SIGINT. No smoke machine is left. Nothing was staged and the host is unchanged.");
+  assert.deepEqual(fly.calls, ["machine run", "machines list", "machine wait", "machine exec", "machine exec", "machine destroy", "machines list"],
+    "H27 D2: no read after the interrupt, only the cleanup");
 
   // Once the image in use carries a fingerprint, a different one is replaced without any flag.
   fly = makeFly({ live: { release: { sourceSha: sha4 }, guest: otherGuest } });
@@ -575,6 +684,31 @@ try {
   assert.ok(leftoverWarning?.includes("fly machine destroy left1 -a local-test-guests --force") && leftoverWarning.includes("fly machine destroy left2 "));
   assert.ok(!/left3|other1|smoke1/.test(leftoverWarning), "D4(c): only live smoke machines from earlier runs");
   assert.deepEqual(fly.destroyed, ["smoke1"], "D4(c): the command destroys only its own machine");
+  // D5 P3: also when its id is not known (the run failed or was interrupted
+  // before the list) and other runs' live smoke machines, by role and by
+  // name, are listed before it: only the machine with this run's name goes.
+  const otherRuns = [
+    { id: "left1", name: "anything", state: "started", config: { metadata: { sajtmaskin_role: "smoke-test" } } },
+    { id: "left2", name: "smoke-aaaaaaaaa-bbbbbb", state: "started", config: { metadata: { sajtmaskin_role: "smoke-test" } } },
+  ];
+  const runFailsAfterCreate = (state, args) => {
+    state.name = args[args.indexOf("--name") + 1];
+    return { status: 1, stderr: "Error: timed out waiting for machine\n" };
+  };
+  fly = makeFly({ otherMachines: otherRuns, fail: { "machine run": runFailsAfterCreate } });
+  await failed(smokeOnly(fly));
+  assert.deepEqual(fly.destroyed, ["smoke1"], "D5 P3: after a failed run only this run's machine is destroyed");
+  assert.deepEqual(fly.calls, ["machine run", "machines list", "machine destroy", "machines list"]);
+  fly = makeFly({ otherMachines: otherRuns, during: { "machine run": (state) => state.signals.emit("SIGINT") } });
+  await failed(smokeOnly(fly));
+  assert.deepEqual(fly.destroyed, ["smoke1"], "D5 P3: after Ctrl-C during the run only this run's machine is destroyed");
+  // Nothing of this run's in the list: nothing is destroyed, the others are only named.
+  fly = makeFly({ otherMachines: otherRuns, fail: { "machine run": () => ({ status: 1, stderr: "Error: could not reserve capacity\n" }) } });
+  await failed(smokeOnly(fly));
+  assert.deepEqual(fly.destroyed, [], "D5 P3: other runs' smoke machines are never destroyed");
+  assert.ok(!fly.calls.includes("machine destroy"));
+  const othersNamed = fly.warnings.find((line) => line.startsWith("Smoke machines from an earlier run are still in local-test-guests"));
+  assert.ok(othersNamed?.includes("fly machine destroy left1 ") && othersNamed.includes("fly machine destroy left2 ") && !othersNamed.includes("other1"));
 
   // (c) Interrupted (Ctrl-C, kill, closed terminal) at any point while the
   // machine can exist: it is destroyed, nothing is staged, the host is not deployed.
@@ -668,28 +802,149 @@ try {
   // The image in use already matches: host deploy only, still verified.
   fly = makeFly({ live: { release: { sourceSha: sha4 }, guest: { imageTag: tag5, fingerprint: previewShort, expectedFingerprint: masterShort, current: false } } });
   await main([], fly.deps());
-  assert.deepEqual(fly.calls, ["host"], "D4: a current guest image is not rebuilt");
+  assert.deepEqual(fly.calls, ["secrets list", "host"], "D4: a current guest image is not rebuilt");
   assert.deepEqual(fly.npm, []);
   assert.ok(fly.logs.some((line) => line.startsWith("Guest step: skipped (the image in use")));
 
-  // /health unreachable before the deploy, with the flag: the guest step runs
-  // and says that the previous image is unknown.
+  // D5 P3: /health unreachable before the deploy, with the flag: refused, because
+  // the image in use may carry a fingerprint and the build could replace a tag in use.
   fly = makeFly({ live: new Error("HTTP 503") });
+  const unreachableFirst = await failed(main(FIRST, fly.deps(noFlyLookup)));
+  assert.match(unreachableFirst.message, /^Deploy stopped: --first-guest-image needs to see that the guest image in use has no fingerprint, and https:\/\/local-test-app\.fly\.dev\/health did not answer \(health request failed: HTTP 503\)\. Run the command again when \/health answers; .*--host-only\. Nothing was built, pushed, set or deployed\.$/);
+  assert.deepEqual([fly.calls, fly.npm], [[], []], "D5 P3: nothing is built before /health answers");
+  await assert.rejects(main(["--plan", ...FIRST], makeFly({ live: new Error("HTTP 503") }).deps(noFlyLookup)), /--first-guest-image needs to see/);
+  // A host that answers without a guest image: the flag runs the guest step and says the previous image is unknown.
+  fly = makeFly({ live: { release: { sourceSha: sha4 } } });
   await main(FIRST, fly.deps());
   assert.ok(fly.calls.includes("build") && fly.calls.includes("secrets set"));
-  assert.ok(fly.logs.includes("Guest image in use: unknown, health request failed: HTTP 503."));
+  assert.ok(fly.logs.includes("Guest image in use: unknown, the live host does not report guest (it predates H22)."));
   assert.ok(fly.warnings.some((line) => line.startsWith("Previous guest image: unknown") && line.includes("preview-host/guest/README.md")), "D4: an unknown old image is said out loud");
 
   // --host-only: no guest step, verification does not require guest.current.
   fly = makeFly({ after: { release: { sourceSha: sha5 }, guest: oldGuest } });
   await main(["--host-only"], fly.deps());
-  assert.deepEqual(fly.calls, ["host"]);
+  assert.deepEqual(fly.calls, ["secrets list", "host"]);
+  assert.deepEqual(fly.secretsListArgs, ["secrets", "list", "-a", "local-test-app", "--json"], "D5 P2: the host app's secrets, as JSON");
   assert.ok(fly.warnings.some((line) => line.startsWith("WARNING: --host-only keeps the guest image in use (sha-e66108eeb)")));
   assert.ok(fly.warnings.some((line) => line.startsWith("--host-only: guest.current unknown")));
+  assert.ok(!fly.warnings.some((line) => /staged/i.test(line)), "D5 P2: a deployed PREVIEW_GUEST_IMAGE is no warning");
   // ... also from a host that predates H22 (the first deploy after the merge).
   fly = makeFly({ live: { release: { sourceSha: sha4 } }, after: { release: { sourceSha: sha5 }, guest: oldGuest } });
   await main(["--host-only"], fly.deps());
-  assert.deepEqual(fly.calls, ["host"], "D4: --host-only deploys the host alone when the image in use is unknown");
+  assert.deepEqual(fly.calls, ["secrets list", "host"], "D4: --host-only deploys the host alone when the image in use is unknown");
+
+  // ---- D5 P2: a PREVIEW_GUEST_IMAGE left staged by an earlier deploy goes live
+  // with any host deploy. A deploy that builds no guest image stops on it.
+  for (const status of ["Staged", "Partial"]) {
+    fly = makeFly({ secrets: () => secretsListed(status) });
+    const stopped = await failed(main(["--host-only"], fly.deps()));
+    assert.deepEqual(fly.calls, ["secrets list"], `D5 P2: --host-only stops before the host deploy on ${status}`);
+    assert.match(stopped.message, new RegExp(`^Deploy stopped before the host deploy\\. Nothing was built, pushed, set or deployed\\.\\nPREVIEW_GUEST_IMAGE is staged on local-test-app \\(fly secrets list -a local-test-app shows ${status}\\).*--host-only is meant to keep the image in use\\.`));
+    assert.ok(stopped.message.includes(`  a) Keep the image in use: stage it again, then deploy the host with that value on purpose:\n       fly secrets set --stage -a local-test-app PREVIEW_GUEST_IMAGE=registry.fly.io/local-test-guests:${OLD_TAG}\n       npm --prefix preview-host run deploy -- --host-only --apply-staged-guest-image`));
+    assert.match(stopped.message, /\n {2}b\) Switch on purpose: put the staged image live as it is: npm --prefix preview-host run deploy -- --host-only --apply-staged-guest-image; or build, smoke-test and stage the image this source expects: npm --prefix preview-host run deploy -- --first-guest-image/);
+  }
+  // The guest step skipped because the image in use is current: the same stop, and no way that builds again.
+  const currentLive = { release: { sourceSha: sha4 }, guest: { imageTag: tag5, fingerprint: previewShort, expectedFingerprint: previewShort, current: true } };
+  fly = makeFly({ live: currentLive, secrets: () => secretsListed("Staged") });
+  let stopped = await failed(main([], fly.deps()));
+  assert.deepEqual(fly.calls, ["secrets list"]);
+  assert.match(stopped.message, /although the guest step is skipped\./);
+  assert.match(stopped.message, new RegExp(`PREVIEW_GUEST_IMAGE=registry\\.fly\\.io/local-test-guests:${tag5}\\n`));
+  assert.doesNotMatch(stopped.message, /or build, smoke-test/, "D5 P2: no rebuild is offered when the image in use is current");
+  // An image in use from an earlier source: the ordinary deploy is offered as the way to switch.
+  fly = makeFly({ live: { release: { sourceSha: sha4 }, guest: otherGuest }, secrets: () => secretsListed("Staged") });
+  stopped = await failed(main(["--host-only"], fly.deps()));
+  assert.match(stopped.message, /; or build, smoke-test and stage the image this source expects: npm --prefix preview-host run deploy$/m);
+  // --apply-staged-guest-image: the staged value goes live on purpose (a rollback or a deliberate switch).
+  fly = makeFly({ secrets: () => secretsListed("Staged"), after: { release: { sourceSha: sha5 }, guest: currentAfterDeploy } });
+  await main(["--host-only", "--apply-staged-guest-image"], fly.deps());
+  assert.deepEqual(fly.calls, ["secrets list", "host"], "D5 P2: the flag lets the host deploy put the staged image live");
+  assert.ok(fly.logs.includes("PREVIEW_GUEST_IMAGE is staged on local-test-app (Staged); --apply-staged-guest-image: this host deploy puts it live."));
+  assert.ok(!fly.warnings.some((line) => line.startsWith("WARNING: --host-only keeps the guest image in use")), "D5 P2: no claim that the image is kept");
+  // ... and says so when nothing is staged.
+  fly = makeFly({ after: { release: { sourceSha: sha5 }, guest: oldGuest } });
+  await main(["--host-only", "--apply-staged-guest-image"], fly.deps());
+  assert.ok(fly.warnings.includes("--apply-staged-guest-image: nothing is staged (PREVIEW_GUEST_IMAGE is deployed on local-test-app); the host deploy keeps the guest image in use."));
+  await assert.rejects(main(["--apply-staged-guest-image"], makeFly().deps(noFlyLookup)), /--apply-staged-guest-image goes with --host-only/);
+  await assert.rejects(main([...FIRST, "--apply-staged-guest-image"], makeFly().deps(noFlyLookup)), /--apply-staged-guest-image goes with --host-only/);
+  // Not set at all: nothing to stop on.
+  fly = makeFly({ secrets: () => secretsListed(undefined), after: { release: { sourceSha: sha5 }, guest: oldGuest } });
+  await main(["--host-only"], fly.deps());
+  assert.deepEqual([fly.calls, fly.warnings.some((line) => /staged/i.test(line))], [["secrets list", "host"], false]);
+  // What cannot be read is never "nothing staged". --host-only is there to keep
+  // the guest image in use, so it stops; only the explicit flag goes on, with a
+  // warning and the way back. A list whose entries carry no `name` (another
+  // flyctl format) cannot be read either: PREVIEW_GUEST_IMAGE may be in it.
+  const ALLOW_UNKNOWN = "--allow-unknown-staged-guest-image";
+  const unreadableSecrets = [
+    [() => ({ status: 1, stderr: "Error: unauthorized\n" }), /fly secrets list failed: Error: unauthorized/],
+    [() => ({ status: 0, stdout: "NAME\tDIGEST\tSTATUS\nPREVIEW_GUEST_IMAGE\t1b2c\tStaged\n" }), /fly secrets list --json did not print a list/],
+    [() => secretsListed("Unknown"), /flyctl reports status Unknown/],
+    [() => secretsListed(null), /flyctl reports no deployment status/],
+    [() => ({ error: new Error("spawnSync fly ETIMEDOUT") }), /fly secrets list failed: spawnSync fly ETIMEDOUT/],
+    [() => ({ status: 0, stdout: JSON.stringify([{ Name: "PREVIEW_GUEST_IMAGE", Digest: "1b2c3d4e5f6a7b8c", Status: "Staged" }]) }), /fly secrets list --json printed an entry without a name/],
+    [() => ({ status: 0, stdout: JSON.stringify(["PREVIEW_GUEST_IMAGE"]) }), /fly secrets list --json printed an entry without a name/],
+  ];
+  const keptImage = { release: { sourceSha: sha5 }, guest: oldGuest };
+  const wayBack = `fly secrets set --stage -a local-test-app PREVIEW_GUEST_IMAGE=registry.fly.io/local-test-guests:${OLD_TAG}  then  npm --prefix preview-host run deploy -- --host-only --apply-staged-guest-image`;
+  const unknownWarning = (state) => state.warnings.find((line) => line.startsWith("WARNING: could not tell whether PREVIEW_GUEST_IMAGE is staged on local-test-app"));
+  for (const [secrets, reason] of unreadableSecrets) {
+    // --host-only: stop before the host deploy, say why and name the flag that goes on anyway.
+    fly = makeFly({ secrets, after: keptImage });
+    const unread = await failed(main(["--host-only"], fly.deps()));
+    assert.deepEqual(fly.calls, ["secrets list"], `P2: --host-only stops before the host deploy on an unreadable answer (${reason})`);
+    assert.match(unread.message, /^Deploy stopped before the host deploy\. Nothing was built, pushed, set or deployed\.\nCould not tell whether PREVIEW_GUEST_IMAGE is staged on local-test-app \(/);
+    assert.ok(reason.test(unread.message), `P2: the stop says why (${reason})`);
+    assert.match(unread.message, /--host-only is meant to keep the image in use/);
+    assert.ok(unread.message.includes("fly secrets list -a local-test-app"), "P2: the stop says how to look by hand");
+    assert.ok(unread.message.includes(`npm --prefix preview-host run deploy -- --host-only ${ALLOW_UNKNOWN}`), "P2: and names the flag that goes on anyway");
+    assert.ok(unread.message.includes("npm --prefix preview-host run deploy -- --host-only --apply-staged-guest-image"), "P2: and the flag for a staged image that is meant");
+    // The explicit flag: a warning with the way back, then the host deploy.
+    fly = makeFly({ secrets, after: keptImage });
+    await main(["--host-only", ALLOW_UNKNOWN], fly.deps());
+    assert.deepEqual(fly.calls, ["secrets list", "host"], `P2: ${ALLOW_UNKNOWN} warns and goes on (${reason})`);
+    assert.ok(unknownWarning(fly) && reason.test(unknownWarning(fly)), `D5 P2: the warning says why (${reason})`);
+    assert.ok(unknownWarning(fly).includes(wayBack), "D5 P2: with the way back to the image in use");
+    // --apply-staged-guest-image already says a staged image is meant: a warning is enough.
+    fly = makeFly({ secrets, after: keptImage });
+    await main(["--host-only", "--apply-staged-guest-image"], fly.deps());
+    assert.deepEqual(fly.calls, ["secrets list", "host"]);
+    assert.ok(unknownWarning(fly)?.includes("this host deploy puts it live (as asked)"));
+    // Without --host-only (the guest step skipped, the image in use is current): a
+    // warning, and the check afterwards requires guest.current.
+    fly = makeFly({ live: currentLive, secrets });
+    await main([], fly.deps());
+    assert.deepEqual(fly.calls, ["secrets list", "host"]);
+    assert.ok(unknownWarning(fly) && reason.test(unknownWarning(fly)));
+  }
+  // The flag is only about an answer that cannot be read: a staged image still stops,
+  // a readable answer makes it a no-op that says so, and it goes with --host-only alone.
+  fly = makeFly({ secrets: () => secretsListed("Staged") });
+  assert.match((await failed(main(["--host-only", ALLOW_UNKNOWN], fly.deps()))).message, /PREVIEW_GUEST_IMAGE is staged on local-test-app/);
+  assert.deepEqual(fly.calls, ["secrets list"], `P2: ${ALLOW_UNKNOWN} does not let a staged image through`);
+  fly = makeFly({ after: keptImage });
+  await main(["--host-only", ALLOW_UNKNOWN], fly.deps());
+  assert.ok(fly.warnings.includes(`${ALLOW_UNKNOWN} has no effect: fly secrets list answered (PREVIEW_GUEST_IMAGE is deployed on local-test-app).`));
+  await assert.rejects(main([ALLOW_UNKNOWN], makeFly().deps(noFlyLookup)), /--allow-unknown-staged-guest-image goes with --host-only/);
+  await assert.rejects(main(["--host-only", "--apply-staged-guest-image", ALLOW_UNKNOWN], makeFly().deps(noFlyLookup)), /use one of them/);
+  assert.equal(readStagedGuestImage({ fly: "f", runFly: () => ({ status: 0, stdout: "null\n" }), hostApp: "a" }).state, "absent", "D5 P2: an app without secrets");
+
+  // ---- D5 P3: Ctrl-C (or a kill) while the image is staged or the host deployed
+  // says what is staged and how to undo it, and stops before the next step.
+  fly = makeFly({ during: { "secrets set": (state) => state.signals.emit("SIGINT") } });
+  failure = await failed(main(FIRST, fly.deps()));
+  assert.equal(failure.message, `Interrupted by SIGINT while PREVIEW_GUEST_IMAGE was being staged on local-test-app. It may now be staged as ${imageRef5} (fly secrets list -a local-test-app shows Staged), and a staged value goes live with the next host deploy. The host was not deployed. To keep the guest image in use: fly secrets set --stage -a local-test-app PREVIEW_GUEST_IMAGE=registry.fly.io/local-test-guests:${OLD_TAG}  then  npm --prefix preview-host run deploy -- --host-only --apply-staged-guest-image. To switch to the new image instead, run the deploy again.`);
+  assert.ok(!fly.calls.includes("host"), "D5 P3: no host deploy after an interrupted stage");
+  assert.equal(fly.signals.listenerCount("SIGINT"), 0, "D5 P3: the handler is removed");
+  fly = makeFly({ during: { host: (state) => state.signals.emit("SIGTERM") } });
+  failure = await failed(main(FIRST, fly.deps()));
+  assert.match(failure.message, new RegExp(`^Interrupted by SIGTERM during the host deploy\\. PREVIEW_GUEST_IMAGE is staged as ${imageRef5.replace(/[.]/g, "\\.")}; check fly status -a local-test-app and fly releases -a local-test-app .*To return to the previous guest image: fly secrets set --stage .*--host-only --apply-staged-guest-image$`));
+  assert.ok(!fly.events.includes("health") || fly.events.lastIndexOf("health") < fly.events.indexOf("fly:host"), "D5 P3: the release is not polled after the interrupt");
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) assert.equal(fly.signals.listenerCount(signal), 0);
+  // A host-only deploy stages nothing, so it installs no handler (Ctrl-C stops it as before).
+  fly = makeFly({ after: { release: { sourceSha: sha5 }, guest: oldGuest } });
+  await main(["--host-only"], fly.deps());
+  assert.equal(fly.listenersAt.host, 0);
 
   // --plan: the comparison and the steps, nothing else.
   fly = makeFly();
@@ -699,6 +954,7 @@ try {
   planText = fly.logs.join("\n");
   assert.match(planText, /Guest step: needed \(--first-guest-image: the image in use is unknown: the tag sha-e66108eeb carries no fingerprint/);
   assert.match(planText, new RegExp(`--no-cache --image-label ${tag5}`));
+  assert.match(planText, /the image self-test must pass \(seed in place within 20 s, next dev, the first page, a package from the cache\)/, "H27 D2: the plan names the self-test");
   assert.match(planText, new RegExp(`fly secrets set --stage -a local-test-app PREVIEW_GUEST_IMAGE=${imageRef5.replace(/[.]/g, "\\.")}`));
   assert.match(planText, /verify https:\/\/local-test-app\.fly\.dev\/health: release\.sourceSha [a-f0-9]{40} and guest\.current true/);
   assert.ok(fly.logs.at(-1).startsWith("--plan: nothing was built"));
@@ -706,6 +962,20 @@ try {
   await main(["--plan"], fly.deps(noFlyLookup));
   assert.match(fly.logs.join("\n"), /Guest step: needed \(the image in use has fingerprint e{12}[\s\S]*Plan:\n {2}1\. npm run preview-warm:check/);
   assert.deepEqual(fly.calls, []);
+  // D5 P2: without a guest step the plan names the staged check, and what the flag changes.
+  fly = makeFly({ live: currentLive });
+  await main(["--plan"], fly.deps(noFlyLookup));
+  assert.match(fly.logs.join("\n"), /Plan:\n {2}1\. fly secrets list -a local-test-app --json: stop if PREVIEW_GUEST_IMAGE is staged \(it would go live with this host deploy\)\n {2}2\. fly deploy /);
+  fly = makeFly();
+  await main(["--plan", "--host-only", "--apply-staged-guest-image"], fly.deps(noFlyLookup));
+  assert.match(fly.logs.join("\n"), /1\. fly secrets list -a local-test-app --json: a staged PREVIEW_GUEST_IMAGE goes live with this host deploy \(--apply-staged-guest-image\)/);
+  fly = makeFly();
+  await main(["--plan", "--host-only"], fly.deps(noFlyLookup));
+  assert.match(fly.logs.join("\n"), /1\. fly secrets list -a local-test-app --json: stop if PREVIEW_GUEST_IMAGE is staged, or if that cannot be read \(it would go live with this host deploy\)\n/);
+  fly = makeFly();
+  await main(["--plan", "--host-only", "--allow-unknown-staged-guest-image"], fly.deps(noFlyLookup));
+  assert.match(fly.logs.join("\n"), /1\. fly secrets list -a local-test-app --json: stop if PREVIEW_GUEST_IMAGE is staged; warn if that cannot be read \(--allow-unknown-staged-guest-image\)\n/);
+  assert.deepEqual(fly.calls, [], "D5 P2: --plan makes no Fly call, not even the secrets list");
   await assert.rejects(main(["--plan", "--dry-run"], makeFly().deps()), /Use --plan or --dry-run, not both/);
 
   // Uncommitted guest build input: refused before anything runs.
@@ -719,6 +989,13 @@ try {
   // Pure smoke check helper: every field is required.
   assert.deepEqual(checkGuestHealth({ ok: true, chatId: "n", release: { sourceSha: sha5, fingerprint: fingerprint5 }, warm: { fingerprint: "w", cache: { failed: 0 } } },
     { chatId: "n", sourceSha: sha5, fingerprint: fingerprint5 }), []);
+  // H27 D2: the self-test verdict. A looser limit in the report never raises the 20 s one.
+  assert.deepEqual(checkSelftestReport(passingSelftest()).problems, []);
+  const slowSeed = passingSelftest();
+  slowSeed.limits.maxSeedMs = 600_000;
+  slowSeed.steps.find((entry) => entry.step === "seed").ms = 46_000;
+  assert.match(checkSelftestReport(slowSeed).problems.join(";"), /the seed was in-place in 46\.0 s, expected in-place within 20\.0 s/);
+  assert.match(checkSelftestReport(null).problems.join(";"), /the self-test failed: no error reported/);
 
   console.log("OK guest release (H22): Git fingerprint, baked identity in agent /health, guest-status outcomes, first guest image only on request, deploy guest step with smoke test, cleanup on failure and interrupt, rollback and token redaction");
 } finally {

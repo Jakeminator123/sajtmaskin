@@ -63,7 +63,7 @@ export const PUBLISHED_BLOG_POSTS: readonly PublishedBlogPost[] = [
           "Byrå eller frilans: ni köper tid och omdöme. Bra när varumärket eller integrationerna är tunga. Dyrare i kronor, billigare i er kalender om ni inte vill lära er ett verktyg.",
           "Klassiskt CMS (till exempel WordPress): låg start om ni redan kan det, mer ansvar för uppdateringar, tillägg och säkerhet.",
           "Visuell builder med prenumeration: mall och editor, sidan lever ofta i leverantörens hosting. Månadskostnaden är förutsägbar så länge ni stannar.",
-          "AI-builder med credits: ni beskriver verksamheten och granskar ett utkast. I Sajtmaskin är credits engångsköp, inte en månadsavgift, och första slutförda genereringen kan ske utan att credits dras. Publicering debiterar credits. Aktuella paket finns på prissidan.",
+          "AI-builder med credits: ni beskriver verksamheten och granskar ett utkast. I Sajtmaskin är credits engångsköp, inte en månadsavgift, och de tre första färdiga versionerna, till exempel ett bygge och två ändringar upp till nivån Hög, kan ske utan att credits dras. Publicering debiterar credits. Aktuella paket finns på prissidan.",
         ],
       },
       {
@@ -147,7 +147,7 @@ export const PUBLISHED_BLOG_POSTS: readonly PublishedBlogPost[] = [
         heading: "Steg 4 — Välj arbetssätt",
         paragraphs: [
           "Gör det själv med en builder om du kan avsätta tid att granska texter. Anlita hjälp om du inte kommer att underhålla sidan.",
-          "Beskriv firman i Sajtmaskin, titta på utkastet, rätta namn och påståenden. Credits är engångsköp; första slutförda genereringen kan ske utan att credits dras. Publicering är ett eget steg och debiterar credits.",
+          "Beskriv firman i Sajtmaskin, titta på utkastet, rätta namn och påståenden. Credits är engångsköp; de tre första färdiga versionerna, till exempel ett bygge och två ändringar upp till nivån Hög, kan ske utan att credits dras. Publicering är ett eget steg och debiterar credits.",
         ],
       },
       {
@@ -227,7 +227,7 @@ export const PUBLISHED_BLOG_POSTS: readonly PublishedBlogPost[] = [
         heading: "Under: utkast, inte leverans",
         paragraphs: [
           "Ni beskriver, får en första version, tittar i preview. I Sajtmaskin ändrar ni sedan med vanliga meningar och sektionsredigering. Första bygget har taket tre sidor.",
-          "Ett konto får en första slutförd generering utan att credits dras. Mallimport räknas inte som den gratis genereringen. Vidare ändringar och publicering använder credits som engångsköp.",
+          "Ett konto får sina tre första färdiga versioner utan att credits dras, till exempel ett bygge och två ändringar upp till nivån Hög. Mallimport räknas inte som någon av de gratis versionerna. Fler ändringar och publicering använder credits som engångsköp.",
           "Läs varje påstående högt. Skulle ni säga det till en kund i telefon? Om inte — rätta eller ta bort.",
         ],
       },

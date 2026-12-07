@@ -1218,6 +1218,84 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     expect(prewarmPreviewSession).not.toHaveBeenCalled();
   });
 
+  // H25: byggaren öppnar köpvägen på ett kreditavslag, utom i ett
+  // kampanjprojekt. Planläget räknas inte mot kampanjen, så grinden får
+  // projektet enbart för uppgiften i avslaget, aldrig för själva prövningen.
+  it("asks the gate to mark a plan-mode refusal in a campaign project without evaluating the campaign", async () => {
+    const refusal = { insufficientCredits: true, campaignProject: true, error: "Du behöver minst 10 credits." };
+    prepareCredits.mockResolvedValueOnce({
+      ok: false,
+      cost: 10,
+      response: new Response(JSON.stringify(refusal), {
+        status: 402,
+        headers: { "content-type": "application/json" },
+      }),
+    });
+    createChatSchemaSafeParse.mockImplementationOnce((body: Record<string, unknown>) => ({
+      success: true,
+      data: {
+        message: typeof body.message === "string" ? body.message : "",
+        attachments: [],
+        projectId: null,
+        system: "",
+        modelId: "test-model-id",
+        thinking: true,
+        imageGenerations: true,
+        chatPrivacy: "private",
+        designSystemId: null,
+        meta: { appProjectId: "app_proj_1", planMode: true },
+      },
+    }));
+
+    const response = await POST(
+      new Request("https://example.com/api/engine/chats/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Planera en ny marknadssajt." }),
+      }),
+    );
+
+    expect(response.status).toBe(402);
+    expect(await response.json()).toEqual(refusal);
+    expect(createChat).not.toHaveBeenCalled();
+    expect(prepareCredits).toHaveBeenCalledWith(
+      expect.anything(),
+      "prompt.create",
+      expect.anything(),
+      expect.objectContaining({
+        allowFreeGeneration: false,
+        fixedPriceOnly: true,
+        campaignProjectId: null,
+        campaignRefusalProjectId: "app_proj_1",
+      }),
+    );
+  });
+
+  it("sends no refusal project to the gate for an ordinary build", async () => {
+    prepareCredits.mockResolvedValueOnce({
+      ok: false,
+      cost: 10,
+      response: new Response(JSON.stringify({ error: "insufficient_credits" }), {
+        status: 402,
+        headers: { "content-type": "application/json" },
+      }),
+    });
+
+    const response = await POST(
+      new Request("https://example.com/api/engine/chats/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Build a simple site" }),
+      }),
+    );
+
+    expect(response.status).toBe(402);
+    const options = prepareCredits.mock.calls.at(-1)?.[3] as Record<string, unknown>;
+    expect(options).toMatchObject({ allowFreeGeneration: true, fixedPriceOnly: false });
+    expect(options.campaignProjectId).toEqual(expect.any(String));
+    expect(options.campaignRefusalProjectId ?? null).toBeNull();
+  });
+
   it("does NOT prewarm a create/init plan-mode request", async () => {
     computePlanModePlannerPrompts.mockReturnValueOnce({
       planPreamble: "PLAN",

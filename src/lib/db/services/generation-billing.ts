@@ -1,10 +1,14 @@
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, ne, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import {
   CREDIT_PACKAGE_SEK_PER_CREDIT_ORE,
   CREDIT_PACKAGE_VAT_PERCENT,
 } from "@/lib/billing/credit-packages";
-import { GENERATION_OVERDRAFT_CREDITS } from "@/lib/credits/pricing";
+import {
+  FREE_GENERATION_VERSIONS,
+  GENERATION_OVERDRAFT_CREDITS,
+  remainingFreeGenerationVersions,
+} from "@/lib/credits/pricing";
 import {
   calculateCustomerCharge,
   calculateModelCost,
@@ -150,7 +154,7 @@ export type GenerationBillingTarget = {
   /**
    * Successful own-engine finalize defaults to eligible. Post-processing that
    * has to create a marker for an older/imported version must pass false so it
-   * cannot consume the user's one free site generation.
+   * cannot consume one of the account's free versions (H25).
    */
   freeGenerationEligible?: boolean;
   /**
@@ -434,6 +438,11 @@ export type GenerationChargeDecision = {
   status: string;
   freeGenerationApplied: boolean;
   shouldClaimFreeGeneration: boolean;
+  /**
+   * Claimen tar kontots sista kostnadsfria version (H25), så
+   * `users.free_generation_available` stängs i samma transaktion.
+   */
+  freeGenerationExhausted: boolean;
   campaignFreeApplied: boolean;
   shouldClaimCampaignFree: boolean;
 };
@@ -450,6 +459,11 @@ export function resolveGenerationChargeDecision(input: {
   existingFreeGenerationApplied: boolean;
   freeGenerationEligible: boolean;
   freeGenerationAvailable: boolean;
+  /**
+   * Kontots andra versioner som redan avräknats gratis
+   * (`free_generation_applied`), räknade under användarens radlås (H25).
+   */
+  freeGenerationsUsed: number;
   existingCampaignFreeApplied?: boolean;
   campaignFreeEligible?: boolean;
 }): GenerationChargeDecision {
@@ -482,7 +496,10 @@ export function resolveGenerationChargeDecision(input: {
     input.freeGenerationEligible &&
     !input.existingFreeGenerationApplied &&
     input.lockedCredits === 0 &&
-    input.freeGenerationAvailable;
+    input.freeGenerationAvailable &&
+    input.freeGenerationsUsed < FREE_GENERATION_VERSIONS;
+  const freeGenerationExhausted =
+    shouldClaimFreeGeneration && input.freeGenerationsUsed + 1 >= FREE_GENERATION_VERSIONS;
   const freeGenerationApplied = input.existingFreeGenerationApplied || shouldClaimFreeGeneration;
 
   if (!input.hasOwner) {
@@ -495,8 +512,8 @@ export function resolveGenerationChargeDecision(input: {
     desiredCredits = 0;
     if (input.hasCompletePrice) status = "campaign_free_generation";
   } else if (freeGenerationApplied) {
-    // The first successfully-finalized version owns the entitlement even when
-    // its telemetry still needs reconciliation. Waive/refund the customer
+    // A successfully-finalized version that took one of the account's free
+    // slots owns it even when its telemetry still needs reconciliation. Waive/refund the customer
     // charge independently, but retain the diagnostic status until the usage
     // snapshot is complete enough to label `free_generation`.
     desiredCredits = 0;
@@ -510,9 +527,51 @@ export function resolveGenerationChargeDecision(input: {
     status,
     freeGenerationApplied,
     shouldClaimFreeGeneration,
+    freeGenerationExhausted,
     campaignFreeApplied,
     shouldClaimCampaignFree,
   };
+}
+
+/**
+ * Kontots versioner som redan avräknats gratis. Avräkningen anropar den först
+ * när användarens rad är låst: en parallell avräkning av en annan version
+ * håller samma lås tills den committat, och i READ COMMITTED ser nästa sats
+ * dess `free_generation_applied`. Därför kan två samtidiga byggen aldrig ge
+ * fler än {@link FREE_GENERATION_VERSIONS} gratis (H25).
+ */
+async function countFreeGenerationVersions(
+  executor: Pick<typeof db, "select">,
+  userId: string,
+  excludeVersionId?: string,
+): Promise<number> {
+  const rows = await executor
+    .select({ used: sql<number>`count(*)::int` })
+    .from(generationBillings)
+    .where(
+      and(
+        eq(generationBillings.user_id, userId),
+        eq(generationBillings.free_generation_applied, true),
+        excludeVersionId ? ne(generationBillings.version_id, excludeVersionId) : undefined,
+      ),
+    );
+  return Number(rows[0]?.used ?? 0);
+}
+
+/**
+ * Kostnadsfria versioner kvar för kontot (H25), för kontosvaret till
+ * byggaren. Ett konto utan flaggan läses aldrig mot databasen.
+ */
+export async function getRemainingFreeGenerationVersions(user: {
+  id: string;
+  free_generation_available: boolean;
+}): Promise<number> {
+  if (!user.free_generation_available) return 0;
+  assertDbConfigured();
+  return remainingFreeGenerationVersions({
+    available: true,
+    used: await countFreeGenerationVersions(db, user.id),
+  });
 }
 
 /** Avskrivna credits som en tidigare avräkning sparat på versionens rad. */
@@ -698,6 +757,15 @@ export async function settleGenerationBilling(
       if (!lockedUsers[0]) throw new Error("Billing user not found");
       lockedUser = lockedUsers[0];
     }
+    // H25: räknas efter användarens radlås, bara när versionen kan ta en plats.
+    const freeGenerationsUsed =
+      owner &&
+      !quick &&
+      lockedUser?.freeGenerationAvailable &&
+      locked.free_generation_eligible &&
+      !locked.free_generation_applied
+        ? await countFreeGenerationVersions(tx, owner.id, input.versionId)
+        : 0;
 
     const approvedQuickStatus = hasCompletePrice ? "campaign_free_generation" : quote.llmCalls === 0
       ? "no_usage" : quote.incompleteUsageIds.length ? "usage_incomplete" : "unpriced";
@@ -705,7 +773,7 @@ export async function settleGenerationBilling(
       desiredCredits: 0,
       status: quick.outcome === "approved" ? approvedQuickStatus
         : quick.outcome === "pending" ? "campaign_verification_pending" : "campaign_verification_unapproved",
-      freeGenerationApplied: false, shouldClaimFreeGeneration: false,
+      freeGenerationApplied: false, shouldClaimFreeGeneration: false, freeGenerationExhausted: false,
       campaignFreeApplied: quick.outcome === "approved", shouldClaimCampaignFree: false,
     } : resolveGenerationChargeDecision({
       hasOwner: Boolean(owner),
@@ -721,6 +789,7 @@ export async function settleGenerationBilling(
       existingFreeGenerationApplied: locked.free_generation_applied,
       freeGenerationEligible: locked.free_generation_eligible,
       freeGenerationAvailable: lockedUser?.freeGenerationAvailable ?? false,
+      freeGenerationsUsed,
       existingCampaignFreeApplied: locked.campaign_free_applied,
       campaignFreeEligible,
     });
@@ -745,10 +814,13 @@ export async function settleGenerationBilling(
         .where(eq(kostnadsfriCampaignEntitlements.id, campaignEntitlement.id));
     }
     if (owner && decision.shouldClaimFreeGeneration) {
+      // H25: flaggan står kvar tills kontots sista kostnadsfria version är
+      // avräknad. `free_generation_claimed_*` pekar på den senast claimade
+      // versionen, och när flaggan stängts alltså på den som tog sista platsen.
       await tx
         .update(users)
         .set({
-          free_generation_available: false,
+          ...(decision.freeGenerationExhausted ? { free_generation_available: false } : {}),
           free_generation_claimed_version_id: input.versionId,
           free_generation_claimed_at: now,
           updated_at: now,

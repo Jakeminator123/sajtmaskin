@@ -137,17 +137,26 @@ async function assertLiveRelease(sourceSha, healthUrl, {
   throw new Error(`Fly deploy finished, but ${healthUrl} does not report ${sourceSha} (${observed}). Treat the release as unverified and check fly status and fly releases.`);
 }
 
-const { FIRST_GUEST_IMAGE, GUEST_NO_CACHE } = guestDeploy;
-const FLAGS = ["--plan", "--host-only", "--dry-run", ALLOW_UNMERGED, FIRST_GUEST_IMAGE, GUEST_NO_CACHE];
+const { ALLOW_UNKNOWN_STAGED_GUEST_IMAGE, APPLY_STAGED_GUEST_IMAGE, FIRST_GUEST_IMAGE, GUEST_IMAGE_SECRET, GUEST_NO_CACHE } = guestDeploy;
+const FLAGS = ["--plan", "--host-only", "--dry-run", ALLOW_UNMERGED, FIRST_GUEST_IMAGE, GUEST_NO_CACHE, APPLY_STAGED_GUEST_IMAGE, ALLOW_UNKNOWN_STAGED_GUEST_IMAGE];
 
 function parseArgs(args) {
-  const usage = `Usage: npm run deploy [-- [--plan] [--host-only | ${FIRST_GUEST_IMAGE}] [${GUEST_NO_CACHE}] [--dry-run] [${ALLOW_UNMERGED}]]. Build context and identity cannot be overridden.`;
+  const usage = `Usage: npm run deploy [-- [--plan] [--host-only [${APPLY_STAGED_GUEST_IMAGE} | ${ALLOW_UNKNOWN_STAGED_GUEST_IMAGE}] | ${FIRST_GUEST_IMAGE}] [${GUEST_NO_CACHE}] [--dry-run] [${ALLOW_UNMERGED}]]. Build context and identity cannot be overridden.`;
   if (args.some((arg) => !FLAGS.includes(arg)) || new Set(args).size !== args.length) throw new Error(usage);
   if (args.includes("--plan") && args.includes("--dry-run")) throw new Error(`Use --plan or --dry-run, not both. ${usage}`);
   for (const guestFlag of [FIRST_GUEST_IMAGE, GUEST_NO_CACHE]) {
     if (args.includes("--host-only") && args.includes(guestFlag)) {
       throw new Error(`--host-only skips the guest step, ${guestFlag} is about the guest step: use one of them. ${usage}`);
     }
+  }
+  if (args.includes(APPLY_STAGED_GUEST_IMAGE) && !args.includes("--host-only")) {
+    throw new Error(`${APPLY_STAGED_GUEST_IMAGE} goes with --host-only: it puts a staged ${GUEST_IMAGE_SECRET} live with a host deploy that builds no guest image. ${usage}`);
+  }
+  if (args.includes(ALLOW_UNKNOWN_STAGED_GUEST_IMAGE) && !args.includes("--host-only")) {
+    throw new Error(`${ALLOW_UNKNOWN_STAGED_GUEST_IMAGE} goes with --host-only: it lets a host deploy that should keep the guest image go on when fly secrets list cannot say whether ${GUEST_IMAGE_SECRET} is staged. ${usage}`);
+  }
+  if (args.includes(ALLOW_UNKNOWN_STAGED_GUEST_IMAGE) && args.includes(APPLY_STAGED_GUEST_IMAGE)) {
+    throw new Error(`${APPLY_STAGED_GUEST_IMAGE} already goes on when the staged state cannot be read, ${ALLOW_UNKNOWN_STAGED_GUEST_IMAGE} is for keeping the image in use: use one of them. ${usage}`);
   }
   return {
     dryRun: args.includes("--dry-run"),
@@ -156,6 +165,8 @@ function parseArgs(args) {
     allowUnmerged: args.includes(ALLOW_UNMERGED),
     firstGuestImage: args.includes(FIRST_GUEST_IMAGE),
     guestNoCache: args.includes(GUEST_NO_CACHE),
+    applyStagedGuestImage: args.includes(APPLY_STAGED_GUEST_IMAGE),
+    allowUnknownStagedGuestImage: args.includes(ALLOW_UNKNOWN_STAGED_GUEST_IMAGE),
   };
 }
 
@@ -179,21 +190,32 @@ async function readHealthOnce(getHealth, healthUrl) {
   }
 }
 
-function planSteps({ guestStep, guest, hostApp, healthUrl, sourceSha, hostOnly, guestNoCache }) {
+function stagedCheckPlan({ hostOnly, applyStagedGuestImage, allowUnknownStagedGuestImage }) {
+  if (applyStagedGuestImage) return `a staged ${GUEST_IMAGE_SECRET} goes live with this host deploy (${APPLY_STAGED_GUEST_IMAGE})`;
+  if (allowUnknownStagedGuestImage) return `stop if ${GUEST_IMAGE_SECRET} is staged; warn if that cannot be read (${ALLOW_UNKNOWN_STAGED_GUEST_IMAGE})`;
+  return `stop if ${GUEST_IMAGE_SECRET} is staged${hostOnly ? ", or if that cannot be read" : ""} (it would go live with this host deploy)`;
+}
+
+function planSteps({ guestStep, guest, hostApp, healthUrl, sourceSha, hostOnly, guestNoCache, applyStagedGuestImage, allowUnknownStagedGuestImage }) {
   const steps = [];
   if (guestStep) {
     steps.push("npm run preview-warm:check (repo root)");
     steps.push(`fly ${guestDeploy.guestBuildArgs(guest, { noCache: guestNoCache }).join(" ")} (guest files at ${sourceSha})`);
-    steps.push(`smoke test: one throwaway machine from ${guest.imageRef} in ${guest.app}; its /health must report release.fingerprint ${guest.shortFingerprint}…, a warm fingerprint and warm.cache.failed 0; destroyed afterwards, also when the test fails or the command is interrupted`);
+    steps.push(`smoke test: one throwaway machine from ${guest.imageRef} in ${guest.app}; its /health must report release.fingerprint ${guest.shortFingerprint}…, a warm fingerprint and warm.cache.failed 0, and the image self-test must pass (seed in place within 20 s, next dev, the first page, a package from the cache); destroyed afterwards, also when the test fails or the command is interrupted`);
     steps.push("print the guest image in use and the rollback command");
     steps.push(`fly ${guestDeploy.stageGuestImageArgs(hostApp, guest.imageRef).join(" ")}`);
+  } else {
+    steps.push(`fly secrets list -a ${hostApp} --json: ${stagedCheckPlan({ hostOnly, applyStagedGuestImage, allowUnknownStagedGuestImage })}`);
   }
   steps.push(`fly ${deployArgs(sourceSha, guest.fingerprint).join(" ")} (host files at ${sourceSha})`);
   steps.push(`verify ${healthUrl}: release.sourceSha ${sourceSha}${hostOnly ? "" : " and guest.current true"}`);
   return steps.map((step, index) => `  ${index + 1}. ${step}`);
 }
 
-/** H22 (a)-(d): warm check, build and push, smoke test, stage the new image on the host. */
+/**
+ * H22 (a)-(c): warm check, build and push, smoke test; returns the rollback
+ * commands. `main` stages the image (d) under its interrupt watcher.
+ */
 async function runGuestStep({ guest, live, hostApp, hostDir, fly, runFly, runNpm, readGit, sleep, randomToken, signals, noCache, log, warn }) {
   const repoRoot = String(readGit(["rev-parse", "--show-toplevel"])).trim();
   log("Guest 1/4: npm run preview-warm:check");
@@ -222,12 +244,57 @@ async function runGuestStep({ guest, live, hostApp, hostDir, fly, runFly, runNpm
     warn(`Previous guest image: unknown (${live.reason}). Fly does not show secret values; take the previous PREVIEW_GUEST_IMAGE from the last deploy output, or for the image built by hand before H22 from preview-host/guest/README.md ("Första gästbilden"), if you may need to roll back.`);
   }
   log(`Rollback if needed: ${rollback.join("  then  ")}`);
-  log(`Guest 4/4: fly ${guestDeploy.stageGuestImageArgs(hostApp, guest.imageRef).join(" ")}`);
-  const staged = runFly(fly, guestDeploy.stageGuestImageArgs(hostApp, guest.imageRef), { stdio: "inherit" });
-  if (staged?.error || staged?.status !== 0) {
-    throw new Error(`Staging PREVIEW_GUEST_IMAGE failed (${staged?.signal || staged?.status || staged?.error?.message}). ${guest.imageRef} is pushed and tested, the host is unchanged; run the deploy again.`);
-  }
   return rollback;
+}
+
+/**
+ * P2 after H22: a PREVIEW_GUEST_IMAGE left staged (an earlier deploy stopped
+ * after staging) goes live with ANY host deploy. Before a host deploy that
+ * builds no guest image: stop on Staged/Partial unless
+ * --apply-staged-guest-image says it is meant; never assume that nothing is
+ * staged. When the state cannot be read, --host-only (whose whole point is
+ * to keep the guest image) stops too unless
+ * --allow-unknown-staged-guest-image is given; the other cases warn, and the
+ * deploy without --host-only requires guest.current afterwards.
+ */
+function checkStagedGuestImage({ fly, runFly, hostApp, guest, live, options, cwd, nothingDone, log, warn }) {
+  const staged = guestDeploy.readStagedGuestImage({ fly, runFly, hostApp, cwd });
+  const flag = options.applyStagedGuestImage;
+  if (options.allowUnknownStagedGuestImage && staged.state !== "unknown" && staged.state !== "staged") {
+    warn(`${ALLOW_UNKNOWN_STAGED_GUEST_IMAGE} has no effect: fly secrets list answered (${GUEST_IMAGE_SECRET} is ${staged.state === "absent" ? "not set" : "deployed"} on ${hostApp}).`);
+  }
+  if (staged.state === "staged") {
+    if (flag) {
+      log(`${GUEST_IMAGE_SECRET} is staged on ${hostApp} (${staged.status}); ${APPLY_STAGED_GUEST_IMAGE}: this host deploy puts it live.`);
+      return;
+    }
+    const ordinary = guestDeploy.decideGuestStep({ hostOnly: false, firstGuestImage: false, build: guest, live });
+    throw new Error([
+      `Deploy stopped before the host deploy. ${nothingDone}`,
+      ...guestDeploy.stagedGuestImageRefusal({ hostApp, guestApp: guest.app, live, status: staged.status, hostOnly: options.hostOnly, ordinary }),
+    ].join("\n"));
+  }
+  if (staged.state === "unknown") {
+    if (options.hostOnly && !flag && !options.allowUnknownStagedGuestImage) {
+      throw new Error([
+        `Deploy stopped before the host deploy. ${nothingDone}`,
+        ...guestDeploy.unknownStagedGuestImageRefusal({ hostApp, reason: staged.reason }),
+      ].join("\n"));
+    }
+    const inUse = live.imageTag ? `registry.fly.io/${guest.app}:${live.imageTag}` : null;
+    warn(`WARNING: could not tell whether ${GUEST_IMAGE_SECRET} is staged on ${hostApp} (${staged.reason}). If it is, this host deploy puts it live${flag ? " (as asked)" : " and changes the guest image"}. Check with fly secrets list -a ${hostApp}${flag ? "" : `; to return to the image in use afterwards: ${guestDeploy.rollbackCommands(hostApp, inUse).join("  then  ")}`}.`);
+    return;
+  }
+  if (flag) {
+    warn(`${APPLY_STAGED_GUEST_IMAGE}: nothing is staged (${GUEST_IMAGE_SECRET} is ${staged.state === "absent" ? "not set" : "deployed"} on ${hostApp}); the host deploy keeps the guest image in use.`);
+  }
+}
+
+function interruptedWhileStaging({ signal, hostApp, guest, rollback, during }) {
+  if (during === "staging") {
+    return `Interrupted by ${signal} while ${GUEST_IMAGE_SECRET} was being staged on ${hostApp}. It may now be staged as ${guest.imageRef} (fly secrets list -a ${hostApp} shows Staged), and a staged value goes live with the next host deploy. The host was not deployed. To keep the guest image in use: ${rollback.join("  then  ")}. To switch to the new image instead, run the deploy again.`;
+  }
+  return `Interrupted by ${signal} during the host deploy. ${GUEST_IMAGE_SECRET} is staged as ${guest.imageRef}; check fly status -a ${hostApp} and fly releases -a ${hostApp} to see whether the host deploy went through. If it did not, the staged value goes live with the next host deploy. To return to the previous guest image: ${rollback.join("  then  ")}`;
 }
 
 function findFly() {
@@ -275,13 +342,22 @@ async function main(args, {
       // The flag is the deliberate first switch only; it must not become a habit.
       throw new Error(`Deploy stopped: ${FIRST_GUEST_IMAGE} is only for a host whose guest image has no fingerprint. The image in use is ${live.imageTag} (fingerprint ${live.fingerprint}), so the guest step is automatic: run the deploy without the flag. ${nothingDone}`);
     }
-    if (options.hostOnly && live.fingerprint !== guest.shortFingerprint) {
+    if (options.firstGuestImage && live.kind === "unreachable") {
+      // Without an answer the image in use may well carry a fingerprint, and
+      // the build below could then replace a tag in use before any test.
+      throw new Error(`Deploy stopped: ${FIRST_GUEST_IMAGE} needs to see that the guest image in use has no fingerprint, and ${healthUrl} did not answer (${live.reason}). Run the command again when /health answers; to deploy only the host meanwhile: npm --prefix preview-host run deploy -- --host-only. ${nothingDone}`);
+    }
+    if (options.hostOnly && !options.applyStagedGuestImage && live.fingerprint !== guest.shortFingerprint) {
       warn(`WARNING: --host-only keeps the guest image in use (${live.imageTag ?? "unknown"}), which is not the one this source expects (${guest.tag}). The host will report guest.current false or null until the next deploy without --host-only.`);
     }
     if (options.guestNoCache && !decision.run && !decision.blocked) {
       warn(`${GUEST_NO_CACHE} has no effect: the guest step is skipped (${decision.reason}).`);
     }
-    const planInput = { guest, hostApp, healthUrl, sourceSha: release.sourceSha, hostOnly: options.hostOnly, guestNoCache: options.guestNoCache };
+    const planInput = {
+      guest, hostApp, healthUrl, sourceSha: release.sourceSha, hostOnly: options.hostOnly,
+      guestNoCache: options.guestNoCache, applyStagedGuestImage: options.applyStagedGuestImage,
+      allowUnknownStagedGuestImage: options.allowUnknownStagedGuestImage,
+    };
     if (decision.blocked) {
       // H22: the first switch of guest image is never a side effect of a host deploy.
       const refusal = guestDeploy.firstGuestImageRefusal({ build: guest, live });
@@ -307,15 +383,38 @@ async function main(args, {
         guest, live, hostApp, hostDir, fly, runFly, runNpm, readGit, sleep, randomToken, signals,
         noCache: options.guestNoCache, log, warn,
       });
+    } else {
+      checkStagedGuestImage({ fly, runFly, hostApp, guest, live, options, cwd: release.contextDir, nothingDone, log, warn });
     }
-    const stagedNote = rollback
-      ? ` PREVIEW_GUEST_IMAGE is staged as ${guest.imageRef} and applies at the next host deploy; to undo: ${rollback.join("  then  ")}`
-      : "";
-    const result = runFly(fly, deployArgs(release.sourceSha, guest.fingerprint), {
-      cwd: release.contextDir, stdio: "inherit",
-    });
-    if (result.error) throw new Error(`Fly deploy failed (${result.error.message}).${stagedNote}`);
-    if (result.status !== 0) throw new Error(`Fly deploy failed (${result.signal || result.status}).${stagedNote}`);
+    // From the stage on, Ctrl-C (or a kill) must not leave a staged secret
+    // behind without a word: record it and say what is staged. Installed only
+    // here: before the stage Ctrl-C stops the build at once, and the smoke
+    // test has its own handler that destroys its machine.
+    const interrupts = rollback ? guestDeploy.watchInterrupts(signals) : null;
+    try {
+      if (rollback) {
+        const stageArgs = guestDeploy.stageGuestImageArgs(hostApp, guest.imageRef);
+        log(`Guest 4/4: fly ${stageArgs.join(" ")}`);
+        const staged = runFly(fly, stageArgs, { stdio: "inherit" });
+        const signal = await interrupts.settle();
+        if (signal) throw new Error(interruptedWhileStaging({ signal, hostApp, guest, rollback, during: "staging" }));
+        if (staged?.error || staged?.status !== 0) {
+          throw new Error(`Staging ${GUEST_IMAGE_SECRET} failed (${staged?.signal || staged?.status || staged?.error?.message}). ${guest.imageRef} is pushed and tested, the host is unchanged; run the deploy again.`);
+        }
+      }
+      const stagedNote = rollback
+        ? ` ${GUEST_IMAGE_SECRET} is staged as ${guest.imageRef} and applies at the next host deploy; to undo: ${rollback.join("  then  ")}`
+        : "";
+      const result = runFly(fly, deployArgs(release.sourceSha, guest.fingerprint), {
+        cwd: release.contextDir, stdio: "inherit",
+      });
+      const signal = await interrupts?.settle();
+      if (signal) throw new Error(interruptedWhileStaging({ signal, hostApp, guest, rollback, during: "host deploy" }));
+      if (result.error) throw new Error(`Fly deploy failed (${result.error.message}).${stagedNote}`);
+      if (result.status !== 0) throw new Error(`Fly deploy failed (${result.signal || result.status}).${stagedNote}`);
+    } finally {
+      interrupts?.stop();
+    }
     let health;
     try {
       health = await assertLiveRelease(release.sourceSha, healthUrl, { getHealth, sleep, requireGuestCurrent: !options.hostOnly });

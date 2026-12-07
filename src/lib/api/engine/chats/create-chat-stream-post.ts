@@ -406,6 +406,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           fixedPriceOnly: Boolean(metaPlanMode),
           campaignProjectId,
           campaignPhase: "initial",
+          // Planläget räknas inte mot kampanjen, men ett kreditavslag i ett
+          // kampanjprojekt ska visas som före H25. Bara för fältet i 402-svaret.
+          campaignRefusalProjectId: metaPlanMode ? projectIdForChat : null,
         });
         if (!creditCheck.ok) {
           if (guidedOrder) {
