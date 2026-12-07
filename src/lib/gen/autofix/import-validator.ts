@@ -1,3 +1,4 @@
+import ts from "typescript";
 import { SHADCN_COMPONENTS } from "@/lib/gen/data/shadcn-components";
 import { LUCIDE_ICONS } from "@/lib/gen/data/lucide-icons";
 import { buildLocalDeclarationIndex } from "./local-declarations";
@@ -7,7 +8,9 @@ import {
   parseSpecifier,
 } from "@/lib/gen/suspense/rules/lucide-icon-fix";
 import {
+  collectImportBindingRows,
   countParseErrors,
+  createTsxSourceFile,
   findIntroducedDuplicateImportBindings,
   isGuardablePath,
 } from "./rules/import-binding-ast";
@@ -595,6 +598,23 @@ const REACT_HOOKS: Record<string, true> = {
 function detectMissingImports(code: string): { code: string; fixes: AutoFixEntry[] } {
   const fixes: AutoFixEntry[] = [];
   const lines = code.split("\n");
+  const source = createTsxSourceFile("generated.tsx", code);
+  const actualImportedNames = new Set(collectImportBindingRows(source).map(({ name }) => name));
+  // Only actual import statements are editable. A code example inside a
+  // template literal can contain identical text and still be valid TSX.
+  const lucideNamedImportLines = new Set<number>();
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) ||
+        statement.moduleSpecifier.text !== "lucide-react") continue;
+    const clause = statement.importClause;
+    if (!clause || clause.isTypeOnly || !clause.namedBindings || !ts.isNamedImports(clause.namedBindings)) continue;
+    const startLine = source.getLineAndCharacterOfPosition(statement.getStart(source)).line;
+    if (source.getLineAndCharacterOfPosition(statement.getEnd()).line !== startLine) continue;
+    const match = lines[startLine].match(LUCIDE_NAMED_VALUE_IMPORT_LINE_RE);
+    // Comment-bearing and multiline imports get a separate declaration;
+    // comma surgery must not change comments or require a parser rollback.
+    if (match && !/\/\*|\/\//.test(match[2])) lucideNamedImportLines.add(startLine);
+  }
 
   // Multi-line aware (M#imp1): the old per-line scan could not see bindings
   // inside multi-line import blocks, so already-imported names got re-added
@@ -615,14 +635,23 @@ function detectMissingImports(code: string): { code: string; fixes: AutoFixEntry
   // names never suppress a runtime import.
   const localDecls = buildLocalDeclarationIndex(code);
 
-  const jsxTagRe = /<([A-Z][A-Za-z0-9]*)\b/g;
   const jsxTagsNeedingImport = new Set<string>();
-  for (const m of code.matchAll(jsxTagRe)) {
-    const tag = m[1];
-    if (importedNames.has(tag)) continue;
-    if (localDecls.isValueInScope(tag, m.index ?? 0)) continue;
-    jsxTagsNeedingImport.add(tag);
-  }
+  const namespaceRoots = new Set<string>();
+  const visitJsx = (node: ts.Node): void => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const tag = node.tagName;
+      if (ts.isIdentifier(tag) && /^[A-Z]/.test(tag.text) &&
+          !actualImportedNames.has(tag.text) && !localDecls.isValueInScope(tag.text, node.getStart(source))) {
+        jsxTagsNeedingImport.add(tag.text);
+      } else if (ts.isPropertyAccessExpression(tag)) {
+        let root: ts.Expression = tag.expression;
+        while (ts.isPropertyAccessExpression(root)) root = root.expression;
+        if (ts.isIdentifier(root) && /^[a-z]/.test(root.text)) namespaceRoots.add(root.text);
+      }
+    }
+    ts.forEachChild(node, visitJsx);
+  };
+  visitJsx(source);
 
   const typeUsageRe = /:\s*(Metadata)\b/g;
   for (const m of code.matchAll(typeUsageRe)) {
@@ -641,7 +670,7 @@ function detectMissingImports(code: string): { code: string; fixes: AutoFixEntry
   const newImports: string[] = [];
 
   for (const tag of jsxTagsNeedingImport) {
-    if (importedNames.has(tag)) continue;
+    if (actualImportedNames.has(tag)) continue;
 
     if (NEXT_AUTO_IMPORTS[tag]) {
       newImports.push(NEXT_AUTO_IMPORTS[tag]);
@@ -682,7 +711,7 @@ function detectMissingImports(code: string): { code: string; fixes: AutoFixEntry
 
     if (LUCIDE_ICONS.has(tag)) {
       const existing = lines.findIndex(
-        (line) => LUCIDE_NAMED_VALUE_IMPORT_LINE_RE.test(line),
+        (_line, index) => lucideNamedImportLines.has(index),
       );
       if (existing >= 0) {
         lines[existing] = lines[existing].replace(
@@ -710,21 +739,13 @@ function detectMissingImports(code: string): { code: string; fixes: AutoFixEntry
 
   // ───────────────────────────────────────────────────────────────────────
   // SAJ-61 P0/c2: JSX namespace usage (e.g. `<motion.div>` / `<motion.aside>`).
-  // The default `jsxTagRe` only matches PascalCase tags, so `motion.div`
+  // The PascalCase tag scan does not cover property access, so `motion.div`
   // sneaks past — the LLM emits bare `motion.X` JSX without the
   // accompanying `import { motion } from "framer-motion"`. Look up the
   // namespace root (`motion`) in `KNOWN_MODULE_SPECIFIERS` and add the
   // canonical named import when none is present.
   // ───────────────────────────────────────────────────────────────────────
-  // `motion.div`, `motion.aside`, `motion.section` — `motion` is the
-  // namespace root (lowercase), the second segment is a native HTML tag
-  // (also lowercase) or a custom subcomponent (PascalCase). We only care
-  // about the root, so match either.
-  const jsxNamespaceRe = /<([a-z][A-Za-z0-9]*)\.[A-Za-z][\w$]*/g;
-  const namespaceRoots = new Set<string>();
-  for (const m of code.matchAll(jsxNamespaceRe)) {
-    namespaceRoots.add(m[1]);
-  }
+  // Roots come from actual JSX nodes above, never displayed code examples.
   for (const ns of namespaceRoots) {
     if (importedNames.has(ns)) continue;
     let resolvedModule: string | null = null;

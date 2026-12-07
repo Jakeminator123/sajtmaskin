@@ -125,6 +125,11 @@ export default function Page() {
       before: 'import { Flame, } from "lucide-react";',
       after: 'import { Flame, Menu } from "lucide-react";',
     },
+    {
+      kind: "named import with a trailing comma and comment",
+      before: 'import { Flame, /* keep this note */ } from "lucide-react";',
+      after: 'import { Flame, /* keep this note */ } from "lucide-react";\nimport { Menu } from "lucide-react"',
+    },
   ])("adds a JSX value import with $kind", ({ before, after }) => {
     const path = "app/page.tsx";
     const files: CodeFile[] = [
@@ -161,6 +166,43 @@ export default function Page() {
     const again = repairGeneratedFiles(repaired.files);
     expect(again.files[0]!.content).toBe(content);
     expect(again.fixes).toHaveLength(0);
+  });
+
+  it("leaves displayed import and JSX examples unchanged", () => {
+    const content = [
+      'import * as Icons from "lucide-react";',
+      'const example = `',
+      'import { Flame } from "lucide-react";',
+      '<Menu />',
+      '`;',
+      'export default function Page() { return <pre><Icons.Star />{example}</pre>; }',
+    ].join("\n");
+    const repaired = repairGeneratedFiles([{ path: "app/page.tsx", language: "tsx", content }]);
+
+    expect(repaired.files[0]!.content).toBe(content);
+    expect(repaired.fixes).toHaveLength(0);
+  });
+
+  it.each(["Flame", "Menu"])("adds a real missing icon without editing a displayed %s import", (displayedIcon) => {
+    const example = `const example = \`\nimport { ${displayedIcon} } from "lucide-react";\n\`;`;
+    const content = [
+      'import * as Icons from "lucide-react";',
+      example,
+      'export default function Page() { return <main><Menu /><pre><Icons.Star />{example}</pre></main>; }',
+    ].join("\n");
+    const repaired = repairGeneratedFiles([{ path: "app/page.tsx", language: "tsx", content }]);
+    const fixed = repaired.files[0]!.content;
+    expect(fixed).toContain(example);
+    const source = createTsxSourceFile("app/page.tsx", fixed);
+    const menuImport = source.statements.find((statement) =>
+      ts.isImportDeclaration(statement) &&
+      statement.importClause?.namedBindings &&
+      ts.isNamedImports(statement.importClause.namedBindings) &&
+      statement.importClause.namedBindings.elements.some((specifier) => specifier.name.text === "Menu"),
+    );
+    expect(menuImport?.getText(source)).toBe('import { Menu } from "lucide-react"');
+    expect(countParseErrors(fixed, "app/page.tsx")).toBe(0);
+    expect(repairGeneratedFiles(repaired.files).files[0]!.content).toBe(fixed);
   });
 
   it("is idempotent: a second repair pass adds nothing and reports no fixes", () => {

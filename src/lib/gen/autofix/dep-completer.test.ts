@@ -583,14 +583,14 @@ describe("completeProjectDependencies", () => {
       },
     ]);
 
-    expect(result.pinnedDependencies["radix-ui"]).toBe("1.8.1");
+    expect(result.pinnedDependencies["radix-ui"]).toBe(KNOWN_PACKAGES["radix-ui"]);
     const pkg = JSON.parse(
       result.files.find((file) => file.path === "package.json")!.content,
     ) as {
       dependencies: Record<string, string>;
       devDependencies: Record<string, string>;
     };
-    expect(pkg.dependencies["radix-ui"]).toBe("1.8.1");
+    expect(pkg.dependencies["radix-ui"]).toBe(KNOWN_PACKAGES["radix-ui"]);
     expect(pkg.dependencies.next).toBe("14.2.0");
     expect(pkg.dependencies.react).toBe("^18");
     expect(pkg.dependencies["kept-template-package"]).toBe("~2.3.4");
