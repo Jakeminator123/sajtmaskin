@@ -7,7 +7,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Våg | 2 |
 | Insats | M |
 | Påverkan (1-5) | 4 |
-| Gäller | Preview (inte i produktion). Blockerar promote av #1943 och #1940. |
+| Gäller | Preview vid granskningen, där felet blockerade promote av #1943 och #1940. Alla tre kom i produktion med promoten #1995 (2026-12-07). |
 | Ägarbeslut | Standardval: små local-layout-följdändringar får inte katalogverktygen; plusknappens standardläge lämnas orört tills ägaren beslutar (masterplanen, beslut R1). |
 
 ## Läge efter våg 3 (2026-12-06)

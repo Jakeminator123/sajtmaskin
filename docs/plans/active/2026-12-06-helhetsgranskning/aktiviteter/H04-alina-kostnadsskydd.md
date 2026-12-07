@@ -7,7 +7,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Våg | 2 |
 | Insats | S |
 | Påverkan (1-5) | 4 |
-| Gäller | Produktion och preview. Gateway-ändringen kräver en Render-deploy som startar om Alina; föreslå ägaren en egen promote utanför kundtid. |
+| Gäller | Produktion och preview. Gateway-ändringen kräver en Render-deploy som startar om Alina. Den gick ut med promoten #1995; se Läge. |
 | Ägarbeslut | A1 (ja, se masterplanen): anonyma får chatta med Alina. Orkestratorns val: anonym chatt på lätt nivå med dygnskvot, starkaste nivån kräver inloggning, och takvärdena i tabellen nedan. Ny kvot är en säkerhetsnära ändring och kräver registrerat ägarbeslut på PR:en. |
 
 ## Läge efter våg 3 (2026-12-06)

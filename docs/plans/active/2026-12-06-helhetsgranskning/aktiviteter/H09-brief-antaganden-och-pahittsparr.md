@@ -7,7 +7,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Våg | 1 |
 | Insats | M |
 | Påverkan (1-5) | 4 |
-| Gäller | Preview (#1938). Blockerar promote av #1938. |
+| Gäller | Preview (#1938) vid granskningen, där felet blockerade promote av #1938. Båda kom i produktion med promoten #1995 (2026-12-07). |
 | Ägarbeslut | Standardval: påhittspärren gäller oberoende av ordgränsen; expansionsgränsen höjs från 30 till cirka 80 ord; kontrollen i åtgärd 2 är rådgivande i första steget. Synligt märkta exempel är tillåtna enligt beslutet 2026-11-20. |
 
 ## Läge efter våg 3 (2026-12-06)
