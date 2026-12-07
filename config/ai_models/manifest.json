@@ -878,8 +878,8 @@
     },
     "streamSafetyTimeoutMs": {
       "envKey": "SAJTMASKIN_STREAM_SAFETY_TIMEOUT_MS",
-      "default": 920000,
-      "min": 60000,
+      "default": 50000,
+      "min": 30000,
       "max": 1800000
     },
     "verifyRepairRouteMaxDurationSeconds": {

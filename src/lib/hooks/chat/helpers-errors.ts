@@ -193,6 +193,71 @@ export function buildApiErrorMessage(params: {
   return message;
 }
 
+/**
+ * Abort reason when the client gives up a silent build stream. Named
+ * AbortError so every abort-shaped check still treats it as the client's own
+ * abort; the sender tells it apart to read the build's state instead.
+ */
+export class StreamStalledError extends Error {
+  override name = "AbortError";
+  constructor() {
+    super("Byggströmmen var tyst för länge");
+  }
+}
+
+export function isStreamStalled(signal: AbortSignal | null | undefined): boolean {
+  return Boolean(signal?.aborted && signal.reason instanceof StreamStalledError);
+}
+
+/**
+ * Abort reason when the customer presses Avbryt. The server stops the build
+ * too, so its order is finished: the same text sent again (Laga always is)
+ * orders anew instead of following the stopped build. Leaving the chat aborts
+ * without this reason and keeps the order, so coming back reconnects.
+ */
+export class BuildCancelledError extends Error {
+  override name = "AbortError";
+  constructor() {
+    super("Bygget avbröts");
+  }
+}
+
+export function isBuildCancelled(signal: AbortSignal | null | undefined): boolean {
+  return Boolean(signal?.aborted && signal.reason instanceof BuildCancelledError);
+}
+
+/**
+ * The build stream closed without a `done` frame and without the server
+ * reporting an error. A function the platform killed (its time ceiling, a
+ * crash) ends its response like that: the body just stops, with nothing for
+ * the browser to report as a network error.
+ */
+export class StreamEndedEarlyError extends Error {
+  constructor() {
+    super("Streamen avslutades innan genereringen var klar. Försök igen.");
+  }
+}
+
+/**
+ * The response stream broke on the way, not by our own abort: every error the
+ * sender used to report as "Anslutningen bröts" ({@link isNetworkError}), and
+ * a body that stopped before `done` ({@link StreamEndedEarlyError}).
+ * Browsers report a lost connection as a TypeError (iOS "Load failed" after
+ * the page was in the background, Chrome offline or a network change). Once
+ * the server accepted the order, its receipt says what the build became.
+ */
+export function isBrokenStream(error: unknown, signal: AbortSignal | null | undefined): boolean {
+  return !signal?.aborted && (isNetworkError(error) || error instanceof StreamEndedEarlyError);
+}
+
+/**
+ * A 409 from the build lock. The lock may belong to a build that is still
+ * ending (its cleanup releases it), so say that nothing started and when to
+ * try again instead of only "wait".
+ */
+export const GENERATION_IN_PROGRESS_MESSAGE =
+  "Ett annat bygge pågår eller håller på att avslutas, så det här startade inte. Försök igen om en stund.";
+
 /** User-facing copy when a codegen SSE connection drops (new chat or follow-up). Do not retry via a non-streaming POST. */
 export const CREATE_CHAT_CONNECTION_BROKEN_MESSAGE =
   "Anslutningen bröts. Beställningen kan redan vara sparad. Försök igen för att återansluta.";

@@ -296,6 +296,8 @@ export function BuilderHeader(props: {
             title="Avbryt pågående generering"
           >
             <X className="h-4 w-4" />
+            {/* A bare cross reads as "close" on a phone; say what it stops. */}
+            <span>Avbryt</span>
           </Button>
         ) : null}
 
