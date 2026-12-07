@@ -78,7 +78,7 @@ inmatningen.
 |---|---|
 | Chatt | Inmatningen. Det du skickar vrider fram Svar. |
 | Svar | Tidslinjen. Svar som kommer medan en annan sida står fram räknas på fliken. |
-| Bygglogg | F3-ytorna, senaste byggets läge och filer; arbetsloggen bara för admin. |
+| Bygglogg | F3-ytorna, senaste byggets läge och filer; arbetsloggen bara med full logg (se nedan). |
 | Verktyg | Modellnivå, resonemang, AI-bilder och kommentar efter bygge. |
 | Alina | Alinas scen som egen yta; knappen vid komposern visas då inte. |
 | Sajtkarta | Versionens sidor som träd; ett klick visar sidan i förhandsvisningen. |
@@ -247,6 +247,15 @@ Under ett armerat mandat äger continuation-slingan väckningen i stället
 | `[Automatisk fortsättning]`, `[Automatisk väckning]`, `[Byggresultat]`, `[Filinnehåll]`, `[Registerträffar]` | En kort statusrad — aldrig en användarbubbla. |
 | Byggen, reparationer och småändringar | En kvittens när de kört direkt («Direktbygg», «Reparation», «Snabbändring»), annars ett kort med en knapp. |
 | Byggmotorns svar, kontroller och filer | Byggkortet som förut; detaljer under «Visa detaljer». |
+| Builderns körordrar: reparationsprompten, integrationsbyggets start och Alinas byggorder | En rad som säger vad som kördes. Ordertexten finns bara i den fulla loggen. Byggunderlag från kundens egna svar och audit går fortfarande att visa för alla. |
+
+**Full logg.** Modellens resonemang, arbetsloggen, råtexten och körordrarnas
+text visas bara för admin, och bara när admin har slagit på full logg med
+fem snabba tryck på byggkubens flik **Bygglogg**, eller på **Visa detaljer**
+i ett byggkort i den vanliga chatten. Samma gest stänger av. Valet sparas per
+webbläsare. För alla andra gör gesten ingenting, och servern skickar samma
+data som förut. Ägare:
+[`full-build-log.ts`](../../src/lib/builder/full-build-log.ts).
 
 Agentens samtal persisteras i `agent_messages` per chatt
 ([`agent-history.ts`](../../src/lib/openclaw/agent-history.ts)); byggmotorns

@@ -8,7 +8,7 @@
  * |---|---|---|
  * | Chatt | Komposern | `ChatInterface` (utlopp) |
  * | Svar | Den gemensamma tidslinjen | `MessageList` (utlopp) |
- * | Bygglogg | F3-ytorna, senaste byggets läge, filer och arbetslogg | F3-ytorna (utlopp), `CubeBuildLogFace` |
+ * | Bygglogg | F3-ytorna, senaste byggets läge, filer och (full logg) arbetslogg | F3-ytorna (utlopp), `CubeBuildLogFace` |
  * | Verktyg | Befogenheter, modellnivå och byggval | `CubeToolsFace` |
  * | Alina | Alina med röst och bild (id `avatar`) | `SajtagentAvatar` (scen) |
  * | Sajtkarta | Sajtens sidor; ett klick visar sidan | `CubeSitemapFace` |
@@ -44,6 +44,7 @@ import { RelocationOutlet, type RelocationSlot } from "@/components/builder/cube
 import { SajtagentAvatar } from "@/components/builder/chat/sajtagent/SajtagentAvatar";
 import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvider";
 import { countVisibleConversationMessages } from "@/components/builder/chat/conversation-count";
+import { useFullBuildLogGesture } from "@/lib/builder/full-build-log";
 import type { BuilderViewModel } from "../useBuilderPageController";
 
 /** Utloppen för det innehåll som skalet äger och kuben bara visar. */
@@ -231,6 +232,7 @@ export function BuilderCubeSurface({
   }, [revealFace]);
   const showBuildLog = useCallback(() => openBuildLog(null), [openBuildLog]);
   useImperativeHandle(openBuildLogRef, () => openBuildLog, [openBuildLog]);
+  const fullLogGesture = useFullBuildLogGesture();
 
   const isStreaming = vm.isAnyStreaming;
   const composerStatus = isStreaming ? "Bygger …" : statusText;
@@ -317,6 +319,9 @@ export function BuilderCubeSurface({
         label: "Bygglogg",
         icon: <ScrollText />,
         badge: isStreaming || statusText || noticesPending ? "dot" : undefined,
+        // Adminens dolda gest (fem snabba tryck) slår på full logg; för alla
+        // andra är den `undefined`.
+        onTabPress: fullLogGesture,
         content: (
           <div className="flex h-full min-h-0 flex-col">
             {/* F3-ytorna bär sina egna marginaler; tomt utlopp tar ingen plats. */}
@@ -376,6 +381,7 @@ export function BuilderCubeSurface({
       agent?.available,
       agent?.configured,
       composerStatus,
+      fullLogGesture,
       inlineConversation,
       timelineInChat,
       composerInHistory,

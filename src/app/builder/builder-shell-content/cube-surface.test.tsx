@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Relocatable, useRelocationSlot } from "@/components/builder/cube/relocation";
 import type { CubeFaceId } from "@/components/builder/cube/cube-model";
 import { CUBE_LAYOUT_STORAGE_KEY, defaultCubeLayout } from "@/components/builder/cube/cube-layout-storage";
+import { useAuthStore } from "@/lib/auth/auth-store";
+import { FULL_BUILD_LOG_STORAGE_KEY, resetFullBuildLogForTests } from "@/lib/builder/full-build-log";
 import type { ChatMessage } from "@/lib/builder/types";
 import type { OpenClawMessage } from "@/lib/openclaw/openclaw-store";
 import type { BuilderViewModel } from "../useBuilderPageController";
@@ -19,13 +21,17 @@ vi.mock("@/components/builder/chat/sajtagent/SajtagentAvatar", () => ({
     <div data-testid="avatar" data-variant={variant} />
   ),
 }));
-vi.mock("@/components/builder/cube/faces/CubeBuildLogFace", () => ({
-  CubeBuildLogFace: ({ messages, isStreaming, selectedMessageId }: {
-    messages: unknown[]; isStreaming: boolean; selectedMessageId?: string | null;
-  }) => (
-    <div data-testid="buildlog" data-messages={messages.length} data-streaming={String(isStreaming)} data-selected={selectedMessageId} />
-  ),
-}));
+vi.mock("@/components/builder/cube/faces/CubeBuildLogFace", async () => {
+  const { useFullBuildLog } = await import("@/lib/builder/full-build-log");
+  return {
+    CubeBuildLogFace: ({ messages, isStreaming, selectedMessageId }: {
+      messages: unknown[]; isStreaming: boolean; selectedMessageId?: string | null;
+    }) => (
+      <div data-testid="buildlog" data-messages={messages.length} data-streaming={String(isStreaming)}
+        data-selected={selectedMessageId} data-full={String(useFullBuildLog())} />
+    ),
+  };
+});
 vi.mock("@/components/builder/cube/faces/CubeToolsFace", () => ({
   CubeToolsFace: (props: { locked: boolean; agentConfigured: boolean; selectedModelTier: string }) => (
     <div
@@ -155,12 +161,62 @@ it("reveals and focuses the log requested by the relocated answers face", async 
   await waitFor(() => expect([face("buildlog"), tab(/^Bygglogg/)]).toContain(document.activeElement));
 });
 
+describe("H29: the admin's hidden full-log gesture on the Bygglogg tab", () => {
+  afterEach(() => useAuthStore.setState({ user: null }));
+
+  it("five quick presses switch the full log on and off for an admin, saved in this browser", () => {
+    useAuthStore.setState({ user: { isAdmin: true } as never });
+    render(<Harness />);
+    const log = () => within(face("buildlog")).getByTestId("buildlog");
+    // Admin sees what the customer sees until the gesture is done.
+    expect(log().dataset.full).toBe("false");
+
+    for (let press = 0; press < 4; press += 1) fireEvent.click(tab(/^Bygglogg/));
+    expect(log().dataset.full).toBe("false");
+    fireEvent.click(tab(/^Bygglogg/));
+    expect(log().dataset.full).toBe("true");
+    expect(window.localStorage.getItem(FULL_BUILD_LOG_STORAGE_KEY)).toBe("1");
+
+    for (let press = 0; press < 5; press += 1) fireEvent.click(tab(/^Bygglogg/));
+    expect(log().dataset.full).toBe("false");
+    expect(window.localStorage.getItem(FULL_BUILD_LOG_STORAGE_KEY)).toBeNull();
+  });
+
+  it("does nothing for anyone who is not admin, not even with a saved choice", () => {
+    useAuthStore.setState({ user: { isAdmin: false } as never });
+    // Say an admin used this browser before.
+    window.localStorage.setItem(FULL_BUILD_LOG_STORAGE_KEY, "1");
+    render(<Harness />);
+    expect(within(face("buildlog")).getByTestId("buildlog").dataset.full).toBe("false");
+    for (let press = 0; press < 10; press += 1) fireEvent.click(tab(/^Bygglogg/));
+    expect(within(face("buildlog")).getByTestId("buildlog").dataset.full).toBe("false");
+    // The presses were not even counted: the saved choice is untouched.
+    expect(window.localStorage.getItem(FULL_BUILD_LOG_STORAGE_KEY)).toBe("1");
+  });
+
+  it("needs the presses close together", () => {
+    useAuthStore.setState({ user: { isAdmin: true } as never });
+    const now = vi.spyOn(Date, "now");
+    try {
+      render(<Harness />);
+      for (let press = 0; press < 5; press += 1) {
+        now.mockReturnValue(1_000_000 + press * 900);
+        fireEvent.click(tab(/^Bygglogg/));
+      }
+      expect(within(face("buildlog")).getByTestId("buildlog").dataset.full).toBe("false");
+    } finally {
+      now.mockRestore();
+    }
+  });
+});
+
 const face = (id: CubeFaceId) => document.querySelector(`[data-cube-face="${id}"]`) as HTMLElement;
 const tab = (name: RegExp | string) => screen.getByRole("tab", { name });
 const selected = (name: RegExp | string) => tab(name).getAttribute("aria-selected") === "true";
 
 beforeEach(() => {
   window.localStorage.clear();
+  resetFullBuildLogForTests();
   agentState.value = null;
   // Reduced motion: the cube lands on a face at once instead of turning over
   // several animation frames, so a face is interactive as soon as it is chosen.

@@ -41,7 +41,7 @@ import { VersionFeedback } from "@/components/builder/chat/VersionFeedback";
 import { Streamdown } from "streamdown";
 import { STREAMDOWN_PLAIN_COMPONENTS } from "./message-markdown";
 import { GenerationSurface } from "./GenerationSurface";
-import { useAuthStore } from "@/lib/auth/auth-store";
+import { useFullBuildLog, useFullBuildLogGesture } from "@/lib/builder/full-build-log";
 import { isGenerationReviewPart, reconcileCanonicalPreviewParts, type CanonicalGenerationStatus, type GenerationTurnKind } from "./generation-surface-state";
 import { code as streamdownCode } from "@streamdown/code";
 import { planIsVerifiedReady, toAIElementsFormat } from "@/lib/builder/message-adapter";
@@ -172,9 +172,11 @@ const MessageListComponent = ({
   // Utan props läses Sajtagenten från providern (buildern); utan provider
   // (tester, andra ytor) finns inga agentrader alls.
   const sajtagent = useSajtagent();
-  // Model reasoning and the internal work log are for admins; everyone else
-  // gets a short Swedish summary in "Visa detaljer" (prod 2026-11-11).
-  const showInternalDetails = useAuthStore((state) => state.user?.isAdmin === true);
+  // Model reasoning, the internal work log and the builder's own run orders
+  // need the full log: an admin who switched it on with the hidden gesture
+  // (H29). Everyone else gets a short Swedish summary in "Visa detaljer".
+  const showInternalDetails = useFullBuildLog();
+  const fullLogGesture = useFullBuildLogGesture();
   // «Hur blev resultatet?» väntar på att förhandsvisningen visar just den här
   // versionen (riggen 2026-11-11: frågan kom 85 s innan sajten syntes), men
   // uteblir aldrig: utan förhandsvisning (stängd, ingen post för chatten)
@@ -764,6 +766,7 @@ const MessageListComponent = ({
                       actions={renderCompactTools(actionToolParts)}
                       turnKind={turnKind}
                       showInternalDetails={showInternalDetails}
+                      onDetailsPress={fullLogGesture}
                       onOpenBuildLog={onOpenBuildLog ? () => onOpenBuildLog(message.id) : undefined}
                     />
                     {planParts.map((part, index) => (
@@ -799,9 +802,13 @@ const MessageListComponent = ({
                     <span className="text-muted-foreground text-sm">Startar bygget…</span>
                   ) : null
                 ) : isAutoRepairPrompt ? (
-                  <AutoRepairMessageRow content={textContent} isInProgress={isRepairInProgress} />
+                  <AutoRepairMessageRow
+                    content={textContent}
+                    isInProgress={isRepairInProgress}
+                    showContent={showInternalDetails}
+                  />
                 ) : isF3KickPrompt ? (
-                  <F3KickMessageRow content={textContent} />
+                  <F3KickMessageRow content={textContent} showContent={showInternalDetails} />
                 ) : isAuditPrompt ? (
                   <HandoffPromptMessageRow
                     content={textContent}
@@ -815,10 +822,13 @@ const MessageListComponent = ({
                     icon={ClipboardList}
                   />
                 ) : isAgentBuildOrder ? (
+                  // En körorder: kunden ser att Alina beställde ett bygge,
+                  // ordertexten finns i den fulla loggen.
                   <HandoffPromptMessageRow
                     content={textContent}
                     label="Alinas byggorder"
                     icon={Bot}
+                    showContent={showInternalDetails}
                   />
                 ) : (
                   <CollapsibleUserMessage content={textContent} />
@@ -999,14 +1009,17 @@ export const MessageList = memo(MessageListComponent);
 function AutoRepairMessageRow({
   content,
   isInProgress,
+  showContent,
 }: {
   content: string;
   isInProgress: boolean;
+  showContent: boolean;
 }) {
   return (
     <SyntheticSystemPromptRow
       content={content}
       idleLabel={isInProgress ? "Automatisk reparation" : "Automatisk reparation kördes"}
+      showContent={showContent}
     />
   );
 }
@@ -1016,11 +1029,12 @@ function AutoRepairMessageRow({
  * The persisted content stays the synthetic prompt for F3-continuation
  * readers; only the visible copy is honest.
  */
-function F3KickMessageRow({ content }: { content: string }) {
+function F3KickMessageRow({ content, showContent }: { content: string; showContent: boolean }) {
   return (
     <SyntheticSystemPromptRow
       content={content}
       idleLabel="Integrationsbygge startat utifrån den finaliserade designversionen."
+      showContent={showContent}
     />
   );
 }
@@ -1029,14 +1043,21 @@ function auditHandoffLabel(domain: string | null): string {
   return domain ? `Audit: ${domain}` : "Audit";
 }
 
+/**
+ * A handoff row with its prompt one click away. `showContent=false` keeps only
+ * the label: the builder's own run orders (H29) are in the full log, while the
+ * customer's own material (audit, campaign answers) stays visible to everyone.
+ */
 function HandoffPromptMessageRow({
   content,
   label,
   icon: Icon,
+  showContent = true,
 }: {
   content: string;
   label: string;
   icon: LucideIcon;
+  showContent?: boolean;
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
 
@@ -1049,7 +1070,7 @@ function HandoffPromptMessageRow({
         <Icon className="h-3.5 w-3.5" aria-hidden="true" />
         <span>{label}</span>
       </div>
-      {isExpanded ? (
+      {!showContent ? null : isExpanded ? (
         <div className="space-y-2">
           <MessageResponse>
             <Streamdown
@@ -1080,12 +1101,15 @@ function HandoffPromptMessageRow({
   );
 }
 
+/** A machine-written run order: the label for everyone, the prompt in the full log. */
 function SyntheticSystemPromptRow({
   content,
   idleLabel,
+  showContent,
 }: {
   content: string;
   idleLabel: string;
+  showContent: boolean;
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
   const lineCount = content.split("\n").length;
@@ -1098,7 +1122,7 @@ function SyntheticSystemPromptRow({
       >
         <span>{idleLabel}</span>
       </div>
-      {isExpanded ? (
+      {!showContent ? null : isExpanded ? (
         <div className="space-y-2">
           <MessageResponse>
             <Streamdown

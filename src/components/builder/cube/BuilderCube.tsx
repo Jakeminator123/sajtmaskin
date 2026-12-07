@@ -96,6 +96,11 @@ export interface CubeFaceSpec {
   icon: ReactNode;
   content: ReactNode;
   badge?: number | "dot";
+  /**
+   * Körs vid varje tryck på sidans flik eller kortfältsknapp, utöver att
+   * sidan visas. Bygglogg-fliken räknar trycken för adminens dolda gest.
+   */
+  onTabPress?: () => void;
 }
 
 export interface CubeCardsState {
@@ -1096,7 +1101,10 @@ export function BuilderCube({
             aria-controls={panelId(face)}
             aria-label={`${spec.label}${badgeText(spec.badge)}`}
             tabIndex={selected ? 0 : -1}
-            onClick={() => onActiveFaceChange(face)}
+            onClick={() => {
+              onActiveFaceChange(face);
+              spec.onTabPress?.();
+            }}
             onKeyDown={(e) => onTabKeyDown(e, face)}
             className={cn(
               "focus-visible:ring-ring relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[10px] font-medium transition-colors outline-none focus-visible:ring-2",
@@ -1454,7 +1462,10 @@ export function BuilderCube({
                 aria-controls={panelId(face)}
                 aria-label={`${spec.label}${badgeText(spec.badge)}`}
                 title={expanded ? `Fäll ned ${spec.label}` : `Öppna ${spec.label}`}
-                onClick={() => toggleCard(face)}
+                onClick={() => {
+                  toggleCard(face);
+                  spec.onTabPress?.();
+                }}
                 className={cn(
                   "focus-visible:ring-ring relative flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs outline-none focus-visible:ring-2",
                   expanded
