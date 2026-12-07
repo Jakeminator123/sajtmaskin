@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { STALLED_BUILD_MESSAGES } from "@/lib/hooks/chat/build-request";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import type { QuickStartConsumeResponse } from "@/lib/kostnadsfri/quick-start";
 import {
@@ -373,24 +374,49 @@ describe("useQuickStartFollowup", () => {
     expect(retryToast()).toBeUndefined();
   });
 
-  // The builder's chat reset aborts the send and clears the chat id in one effect: the
-  // answer arrives before the render with the new chat id.
-  it("keeps the start used when a chat reset aborts the send and clears the chat in the same batch", async () => {
+  // Hem and a template switch let go of the stream first and navigate afterwards: the
+  // answer arrives while the builder is still open on the same chat (review of #1991, P1).
+  it("keeps the start used when the stream is let go without Avbryt while the builder is still open", async () => {
     const fetchMock = mockConsumeAndRelease();
     let finish: (outcome: SendMessageOutcome) => void = () => undefined;
     const sendMessage = vi.fn(() => new Promise<SendMessageOutcome>((resolve) => { finish = resolve; }));
-    const props = baseProps({ sendMessage });
-    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    renderHook(useQuickStartFollowup, { initialProps: baseProps({ sendMessage }) });
     await flush();
     await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
 
-    await act(async () => {
-      finish({ status: "aborted", by: "client" });
-      rerender({ ...props, chatId: null });
-    });
+    await act(async () => finish({ status: "aborted", by: "client" }));
     await flush();
 
     expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["consume"]);
+    expect(retryToast()).toBeUndefined();
+  });
+
+  // A lost stream is followed by the chat, which tells the customer what became of the build.
+  it.each([
+    ["unresolved", STALLED_BUILD_MESSAGES.unresolved],
+    ["unknown", STALLED_BUILD_MESSAGES.unknown],
+  ] as const)("keeps the start used and says nothing more when a lost stream leaves the build %s", async (state, message) => {
+    const fetchMock = mockConsumeAndRelease();
+    const sendMessage = vi.fn(async (): Promise<SendMessageOutcome> => ({ status: "failed", message, stalledBuild: state }));
+    renderHook(useQuickStartFollowup, { initialProps: baseProps({ sendMessage }) });
+    await flush();
+    await flush();
+
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["consume"]);
+    expect(retryToast()).toBeUndefined();
+  });
+
+  it("hands the start back quietly when a lost stream's build failed, since the chat offers its own retry", async () => {
+    const fetchMock = mockConsumeAndRelease();
+    const sendMessage = vi.fn(async (): Promise<SendMessageOutcome> =>
+      ({ status: "failed", message: STALLED_BUILD_MESSAGES.failed, stalledBuild: "failed" }));
+    renderHook(useQuickStartFollowup, { initialProps: baseProps({ sendMessage }) });
+    await flush();
+    await flush();
+
+    await waitFor(() => expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["consume", "release"]));
+    await flush();
     expect(retryToast()).toBeUndefined();
   });
 
@@ -451,7 +477,7 @@ describe("useQuickStartFollowup", () => {
   it.each([
     ["fails", async (): Promise<SendMessageOutcome> => ({ status: "failed", message: "Nätverksfel" })],
     ["is aborted", async (): Promise<SendMessageOutcome> => ({ status: "aborted", by: "server" })],
-    ["is cancelled in the builder", async (): Promise<SendMessageOutcome> => ({ status: "aborted", by: "client" })],
+    ["is stopped with Avbryt", async (): Promise<SendMessageOutcome> => ({ status: "aborted", by: "client", stoppedByCustomer: true })],
     ["throws", async (): Promise<SendMessageOutcome> => { throw new Error("boom"); }],
   ])("hands the start back and offers a retry when the send %s", async (_label, send) => {
     const fetchMock = mockConsumeAndRelease();

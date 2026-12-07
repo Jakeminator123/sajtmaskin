@@ -495,8 +495,28 @@ export type SendMessageOutcome =
        */
       turnRecorded: boolean;
     }
-  | { status: "aborted"; by: "client" | "server" }
-  | { status: "failed"; message: string };
+  | {
+      status: "aborted";
+      by: "client" | "server";
+      /**
+       * Set when the customer pressed Avbryt (`cancelActiveGeneration({
+       * stoppedByCustomer: true })`), which stops the build on the server too.
+       * A client abort without it (leaving the chat or the builder, a template
+       * switch, Hem) can leave the build running on the server.
+       */
+      stoppedByCustomer?: true;
+    }
+  | {
+      status: "failed";
+      message: string;
+      /**
+       * Set when the stream was lost and the build's state was read afterwards:
+       * the customer has already been told (`STALLED_BUILD_MESSAGES`), with a
+       * «Försök igen» where one helps. `failed`: the server knows nothing was
+       * saved. `unresolved`/`unknown`: the build may still run on the server.
+       */
+      stalledBuild?: "failed" | "unresolved" | "unknown";
+    };
 
 /**
  * A toast's «Försök igen». `chatId` is the chat the failure happened in

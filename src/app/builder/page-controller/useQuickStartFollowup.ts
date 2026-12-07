@@ -104,12 +104,14 @@ function isFinalRefusal(httpStatus: number): boolean {
  * hands the start back to the server (`action: "release"`) and shows «Försök
  * igen» in that chat, which trades the id again. The start stays used when the
  * build may still run on the server: another build already runs in the chat,
- * or the customer left the builder or the chat mid-send (H24 lets that build
- * finish). A newer version that comes while the send waits counts as the
- * server's `moved_on`: nothing is sent and nothing is said. A consume that fails
- * on the network, 429 or 503 keeps the id and offers the same retry; only
- * 400/401/403 drop it. The composer is not used: in an open chat it ignores
- * prefilled text, so a prompt put there would be lost.
+ * the stream was let go without Avbryt (leaving the builder or the chat, Hem, a
+ * template switch; H24 lets that build finish), or a lost stream left the build
+ * unresolved. A lost stream whose build failed is handed back quietly, since
+ * the chat already offers its own «Försök igen». A newer version that comes
+ * while the send waits counts as the server's `moved_on`: nothing is sent and
+ * nothing is said. A consume that fails on the network, 429 or 503 keeps the id
+ * and offers the same retry; only 400/401/403 drop it. The composer is not used:
+ * in an open chat it ignores prefilled text, so a prompt put there would be lost.
  *
  * The id and chat come from the first render only, never the live URL; see
  * `canAutoStartQuickFollowup` for why nothing in the URL may be the prompt.
@@ -141,9 +143,6 @@ export function useQuickStartFollowup({
   const latestVersionIdRef = useRef(latestVersionId);
   const chatIdRef = useRef(chatId);
   const [pendingSend, setPendingSend] = useState<PendingSend | null>(null);
-  // A send that ended `aborted` by this client, decided in the render after it.
-  const abortedSendRef = useRef<StartRequest | null>(null);
-  const [abortedSendCount, setAbortedSendCount] = useState(0);
 
   useEffect(() => {
     latestVersionIdRef.current = latestVersionId;
@@ -253,19 +252,6 @@ export function useQuickStartFollowup({
     };
   });
 
-  // A send this client aborted. Avbryt in the chat stops the build on the
-  // server, so the start goes back with «Försök igen». Leaving the chat lets the
-  // build run on there (H24), so the start stays used. Decided one render after
-  // the answer: a chat reset that aborts the send sets its new chat id in the
-  // same batch, before this effect reads it.
-  useEffect(() => {
-    const request = abortedSendRef.current;
-    if (!request) return;
-    abortedSendRef.current = null;
-    if (request.chatId !== chatId) return;
-    void handBackRef.current(request, true);
-  }, [abortedSendCount, chatId]);
-
   // Phase 1: consume the pending start once.
   useEffect(() => {
     if (consumeStartedRef.current) return;
@@ -346,13 +332,15 @@ export function useQuickStartFollowup({
         // the server keeps going after the customer left: nothing goes back, so
         // a later visit gets `consumed` instead of starting a second build.
         if (outcome.status === "rejected" && outcome.reason === "generation_in_progress") return;
-        if (outcome.status === "aborted" && outcome.by === "client") {
-          // The builder was left mid-send: the server may still finish the
-          // build, as after a closed tab, so the start stays used. Otherwise
-          // the effect above decides once the chat id of this batch is known.
-          if (!mountedRef.current) return;
-          abortedSendRef.current = request;
-          setAbortedSendCount((count) => count + 1);
+        // Let go without Avbryt (leaving the builder or the chat, Hem, a template
+        // switch): the server may still finish the build, as after a closed tab,
+        // so the start stays used. Avbryt stopped the build and falls through.
+        if (outcome.status === "aborted" && outcome.by === "client" && !outcome.stoppedByCustomer) return;
+        if (outcome.status === "failed" && outcome.stalledBuild) {
+          // A lost stream: the chat has already said what became of the build.
+          // A failed build goes back quietly, since the chat offers its own
+          // «Försök igen»; an unresolved one may still run, so the start stays used.
+          if (outcome.stalledBuild === "failed") void handBackRef.current(request, false);
           return;
         }
         if (
