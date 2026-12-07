@@ -11,6 +11,10 @@ import { noteAccountCreatedIfSignup } from "@/lib/ads/fire-google-ads-conversion
 import { noteOpenAiOrderCreated, noteOpenAiRegistrationIfSignup } from "@/lib/ads/fire-openai-ads";
 import { CreditPackageGrid } from "@/components/billing/CreditPackageGrid";
 import { CreditCostTable } from "@/components/billing/CreditCostTable";
+import {
+  BUY_CREDITS_RETURN_TO_PARAM,
+  sanitizeBuilderReturnTo,
+} from "@/lib/billing/buy-credits-return";
 import { resolveCreditPackageId } from "@/lib/billing/credit-packages";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -133,6 +137,10 @@ function BuyCreditsContent() {
   const searchParams = useSearchParams();
   const { isAuthenticated, isInitialized, diamonds, fetchUser } = useAuth();
   const requestedPackageId = resolveCreditPackageId(searchParams.get("package") ?? "") ?? null;
+  // Byggaren skickar hit kunden när credits tar slut (H25). Vägen tillbaka
+  // valideras igen här, även efter resan via Stripe.
+  const builderReturnTo = sanitizeBuilderReturnTo(searchParams.get(BUY_CREDITS_RETURN_TO_PARAM));
+  const checkoutCanceled = searchParams.get("canceled") === "true";
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("register");
   const [selectedPackage, setSelectedPackage] = useState<string | null>(null);
@@ -324,7 +332,9 @@ function BuyCreditsContent() {
       const response = await fetch("/api/stripe/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ packageId }),
+        body: JSON.stringify(
+          builderReturnTo ? { packageId, returnTo: builderReturnTo } : { packageId },
+        ),
       });
       const data = await response.json();
       if (data.success && data.url) {
@@ -422,20 +432,30 @@ function BuyCreditsContent() {
             </div>
           )}
           {purchaseState === "confirmed" && (
-            <div className="border-brand-teal/30 bg-brand-teal/5 mb-8 flex items-center gap-3 rounded-lg border p-4">
+            <div className="border-brand-teal/30 bg-brand-teal/5 mb-8 flex flex-wrap items-center gap-3 rounded-lg border p-4">
               <CheckCircle className="text-brand-teal h-5 w-5 shrink-0" />
-              <p className="text-brand-teal text-sm">
+              <p className="text-brand-teal flex-1 text-sm">
                 Tack för ditt köp! Dina credits har lagts till på ditt konto.
               </p>
+              {builderReturnTo && <BackToBuilderLink href={builderReturnTo} />}
             </div>
           )}
           {purchaseState === "pending_slow" && (
-            <div className="border-border bg-card/60 mb-8 flex items-center gap-3 rounded-lg border p-4">
+            <div className="border-border bg-card/60 mb-8 flex flex-wrap items-center gap-3 rounded-lg border p-4">
               <Loader2 className="text-muted-foreground h-5 w-5 shrink-0" />
-              <p className="text-muted-foreground text-sm">
+              <p className="text-muted-foreground flex-1 text-sm">
                 Vi väntar fortfarande på bekräftelse av ditt köp. Ladda om sidan om en stund för
                 att kontrollera igen.
               </p>
+              {builderReturnTo && <BackToBuilderLink href={builderReturnTo} />}
+            </div>
+          )}
+          {checkoutCanceled && purchaseState === "idle" && (
+            <div className="border-border bg-card/60 mb-8 flex flex-wrap items-center gap-3 rounded-lg border p-4">
+              <p className="text-muted-foreground flex-1 text-sm">
+                Köpet avbröts. Du kan välja ett paket igen när du vill.
+              </p>
+              {builderReturnTo && <BackToBuilderLink href={builderReturnTo} />}
             </div>
           )}
 
@@ -901,6 +921,18 @@ function BuyCreditsContent() {
         defaultMode={authMode}
       />
     </div>
+  );
+}
+
+// ─── Way back to the builder (H25) ────────────────────────────────
+function BackToBuilderLink({ href }: { href: string }) {
+  return (
+    <Button asChild size="sm" variant="outline" className="shrink-0">
+      <Link href={href}>
+        <ArrowLeft className="mr-1.5 h-4 w-4" />
+        Tillbaka till bygget
+      </Link>
+    </Button>
   );
 }
 

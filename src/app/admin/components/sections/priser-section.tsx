@@ -5,7 +5,10 @@ import { CircleDollarSign, Coins, Globe, RotateCcw, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { CREDIT_PACKAGE_SEK_PER_CREDIT_ORE } from "@/lib/billing/credit-packages";
+import {
+  CREDIT_PACKAGE_SEK_PER_CREDIT_ORE,
+  CREDIT_PACKAGES,
+} from "@/lib/billing/credit-packages";
 import { isValidCreditPrice, type ModelTier } from "@/lib/credits/pricing";
 import {
   applyMarkupSek,
@@ -30,8 +33,11 @@ import {
 import type { GenerationBillingPayload, PricingSettingsAdminPayload } from "../types";
 import { DomainReadinessCard } from "./domain-readiness-card";
 
-/** Avräkningens högsta tillåtna kreditvärde: paketpriset per credit (H03, E1). */
+/** Avräkningens högsta tillåtna kreditvärde: listpriset per credit (H03, E1). */
 const PACKAGE_SEK_PER_CREDIT = CREDIT_PACKAGE_SEK_PER_CREDIT_ORE / 100;
+
+/** Största paketrabatten mot listpriset, i procent. */
+const MAX_PACKAGE_DISCOUNT_PERCENT = Math.max(...CREDIT_PACKAGES.map((pkg) => pkg.savings));
 
 function formatPackageSek(value: number): string {
   return `${value.toLocaleString("sv-SE", { minimumFractionDigits: 2 })} kr`;
@@ -362,11 +368,16 @@ export function PriserSection() {
                 onChange={(event) => setSekPerCredit(event.target.value)}
               />
               <p className="text-muted-foreground text-xs">
-                Paketen säljer en credit för {formatPackageSek(PACKAGE_SEK_PER_CREDIT)} (1 kr = 1
-                credit). Högre värden nekas, och en äldre sparad rad räknas aldrig högre.
+                Listpriset för en credit är {formatPackageSek(PACKAGE_SEK_PER_CREDIT)} (Startpaketet,
+                1 kr = 1 credit). Högre värden nekas, och en äldre sparad rad räknas aldrig högre.
               </p>
             </div>
           </div>
+          <p className="text-muted-foreground mt-4 text-xs">
+            Debiterat och Marginal under Genereringar räknas på listpris. Paketrabatten (upp till{" "}
+            {MAX_PACKAGE_DISCOUNT_PERCENT} %) är inte avdragen, så marginalen på credits från de
+            större paketen är lägre än siffran visar.
+          </p>
           <div className="mt-4">
             <Button
               onClick={() => void saveBilling()}

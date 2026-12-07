@@ -19,8 +19,8 @@ describe("getPackageById", () => {
   it("resolves retired package ids to canonical checkout rows", () => {
     expect(getPackageById("25_credits")).toMatchObject({
       id: "popular",
-      diamonds: 99,
-      price: 99,
+      diamonds: 400,
+      price: 360,
     });
   });
 

@@ -92,11 +92,11 @@ describe("H03: avräkning över saldot (ägarbeslut E3)", () => {
   });
 });
 
-describe("H03: avräkningens kreditvärde kan inte sättas över paketpriset", () => {
-  it("rejects a credit value above what the customer pays per credit before touching the database", async () => {
+describe("H03: avräkningens kreditvärde kan inte sättas över listpriset", () => {
+  it("rejects a credit value above the list price per credit before touching the database", async () => {
     await expect(
       updateGenerationBillingSettings({ markupMultiplier: 2, usdToSek: 10.5, sekPerCredit: 3, updatedBy: "admin_1" }),
-    ).rejects.toThrow(/mellan 0,01 och 1,00 kr/);
+    ).rejects.toThrow(/mellan 0,01 och 1,00 kr, som är listpriset för en credit/);
     await expect(
       updateGenerationBillingSettings({ markupMultiplier: 2, usdToSek: 10.5, sekPerCredit: 1.01, updatedBy: "admin_1" }),
     ).rejects.toBeInstanceOf(RangeError);

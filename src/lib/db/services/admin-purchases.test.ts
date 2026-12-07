@@ -78,6 +78,24 @@ describe("H26: getAdminPurchaseStats", () => {
     ]);
   });
 
+  it("sums old and new package sizes at the price each purchase paid", async () => {
+    groupRows.value = [
+      { description: "Köp: popular", credits: 400, privileged: false, total: 2, day: 1, week: 2, month: 2 },
+      { description: "Köp: popular", credits: 99, privileged: false, total: 3, day: 0, week: 0, month: 1 },
+    ];
+    buyerRow.value = { total: 4, day: 1, week: 2, month: 3 };
+
+    const stats = await getAdminPurchaseStats(NOW);
+
+    expect(stats.total).toEqual({
+      purchases: 5, credits: 2 * 400 + 3 * 99, buyers: 4, approxSek: 2 * 360 + 3 * 99, unknownSekPurchases: 0,
+    });
+    expect(stats.packages).toEqual([
+      { packageId: "popular", packageName: "Mellanpaket", creditsPerPurchase: 99, purchases: 3, credits: 297, approxSek: 297 },
+      { packageId: "popular", packageName: "Mellanpaket", creditsPerPurchase: 400, purchases: 2, credits: 800, approxSek: 720 },
+    ]);
+  });
+
   it("leaves admin and test purchases out of the sums but keeps them visible and marked in the list", async () => {
     privilegedEmails.value = ["admin@example.test"];
     groupRows.value = [
@@ -140,10 +158,26 @@ describe("H26: getAdminPurchaseStats", () => {
 
 describe("H26: resolvePurchasePackage", () => {
   it("derives kronor only when the id, also an older one, and the credits match a package today", () => {
-    expect(resolvePurchasePackage("starter", 49)).toEqual({ name: "Startpaket", approxSek: 49 });
-    expect(resolvePurchasePackage("50_credits", 179)).toEqual({ name: "Storpaket", approxSek: 179 });
+    expect(resolvePurchasePackage("starter", 180)).toEqual({ name: "Startpaket", approxSek: 180 });
+    expect(resolvePurchasePackage("popular", 400)).toEqual({ name: "Mellanpaket", approxSek: 360 });
+    expect(resolvePurchasePackage("pro", 850)).toEqual({ name: "Storpaket", approxSek: 720 });
     expect(resolvePurchasePackage("50_credits", 50)).toBeNull();
-    expect(resolvePurchasePackage("okänt", 49)).toBeNull();
-    expect(resolvePurchasePackage(null, 49)).toBeNull();
+    expect(resolvePurchasePackage("okänt", 180)).toBeNull();
+    expect(resolvePurchasePackage(null, 180)).toBeNull();
+  });
+
+  // Köp före prisändringen 2026-12-07 kostade lika många kronor som de gav
+  // credits. De behåller sitt namn och sitt belopp, även bakom ett äldre id.
+  it("keeps the amount and name of purchases made at the earlier sizes", () => {
+    expect(resolvePurchasePackage("starter", 49)).toEqual({ name: "Startpaket", approxSek: 49 });
+    expect(resolvePurchasePackage("popular", 99)).toEqual({ name: "Mellanpaket", approxSek: 99 });
+    expect(resolvePurchasePackage("pro", 179)).toEqual({ name: "Storpaket", approxSek: 179 });
+    expect(resolvePurchasePackage("10_credits", 49)).toEqual({ name: "Startpaket", approxSek: 49 });
+    expect(resolvePurchasePackage("25_credits", 99)).toEqual({ name: "Mellanpaket", approxSek: 99 });
+    expect(resolvePurchasePackage("50_credits", 179)).toEqual({ name: "Storpaket", approxSek: 179 });
+    // Ett äldre id med de allra första storlekarna har fortfarande inget pris.
+    expect(resolvePurchasePackage("10_credits", 10)).toBeNull();
+    // Ett pakets tidigare storlek ger inte ett annat pakets pris.
+    expect(resolvePurchasePackage("pro", 99)).toBeNull();
   });
 });

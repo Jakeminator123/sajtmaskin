@@ -1,7 +1,7 @@
 "use client";
 
 import { CheckCircle2, Loader2 } from "lucide-react";
-import { creditPackageCopy } from "@/lib/billing/credit-package-copy";
+import { creditPackageCopy, creditPackagePriceNote } from "@/lib/billing/credit-package-copy";
 import { Button } from "@/components/ui/button";
 import {
   CREDIT_PACKAGES,
@@ -54,9 +54,7 @@ export function CreditPackageGrid({
               <span className="text-foreground text-3xl font-semibold">{pkg.price} kr</span>
               <span className="text-muted-foreground mb-1 text-sm">{pkg.credits} credits</span>
             </div>
-            <p className="text-muted-foreground -mt-2 text-xs">
-              {(pkg.price / pkg.credits).toFixed(1)} kr/credit
-            </p>
+            <p className="text-muted-foreground -mt-2 text-xs">{creditPackagePriceNote(pkg)}</p>
             <div className="bg-border/20 h-px" />
             <ul className="flex-1 space-y-3">
               {copy.features.map((feature) => (
