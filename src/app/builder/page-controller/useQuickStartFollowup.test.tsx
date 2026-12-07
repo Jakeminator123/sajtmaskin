@@ -3,10 +3,15 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import type { QuickStartConsumeResponse } from "@/lib/kostnadsfri/quick-start";
-import { QUICK_START_RETRY_LABEL, QUICK_START_RETRY_MESSAGE, useQuickStartFollowup } from "./useQuickStartFollowup";
+import {
+  QUICK_START_RETRY_LABEL,
+  QUICK_START_RETRY_MESSAGE,
+  QUICK_START_RETRY_TOAST_ID,
+  useQuickStartFollowup,
+} from "./useQuickStartFollowup";
 
 const mocks = vi.hoisted(() => ({
-  toast: Object.assign(vi.fn(), { info: vi.fn() }),
+  toast: Object.assign(vi.fn(), { info: vi.fn(), dismiss: vi.fn() }),
 }));
 
 vi.mock("sonner", () => ({ toast: mocks.toast }));
@@ -85,6 +90,7 @@ describe("useQuickStartFollowup", () => {
     setUrl(`?project=project_1&chatId=chat_marker&quickStart=${QUICK_START_ID}`);
     mocks.toast.mockClear();
     mocks.toast.info.mockClear();
+    mocks.toast.dismiss.mockClear();
   });
 
   afterEach(() => {
@@ -264,7 +270,7 @@ describe("useQuickStartFollowup", () => {
     const fetchMock = mockConsumeAndRelease();
     const sendMessage = vi
       .fn<(text: string) => Promise<SendMessageOutcome>>()
-      .mockResolvedValueOnce({ status: "rejected", reason: "generation_in_progress", turnRecorded: false })
+      .mockResolvedValueOnce({ status: "rejected", reason: "generation_lock_unavailable", turnRecorded: false })
       .mockResolvedValueOnce({ status: "started", via: "stream" });
     const props = baseProps({ sendMessage });
     const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
@@ -320,9 +326,132 @@ describe("useQuickStartFollowup", () => {
     expect(sendMessage).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the start used when another build already runs in the chat", async () => {
+    const fetchMock = mockConsumeAndRelease();
+    const sendMessage = vi.fn(async (): Promise<SendMessageOutcome> =>
+      ({ status: "rejected", reason: "generation_in_progress", turnRecorded: false }));
+    renderHook(useQuickStartFollowup, { initialProps: baseProps({ sendMessage }) });
+    await flush();
+    await flush();
+
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["consume"]);
+    expect(retryToast()).toBeUndefined();
+  });
+
+  it("keeps the start used when the customer leaves the builder mid-send, since the server may finish the build", async () => {
+    const fetchMock = mockConsumeAndRelease();
+    let finish: (outcome: SendMessageOutcome) => void = () => undefined;
+    const sendMessage = vi.fn(() => new Promise<SendMessageOutcome>((resolve) => { finish = resolve; }));
+    const { unmount } = renderHook(useQuickStartFollowup, { initialProps: baseProps({ sendMessage }) });
+    await flush();
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+
+    unmount();
+    await act(async () => finish({ status: "aborted", by: "client" }));
+    await flush();
+
+    expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["consume"]);
+    expect(retryToast()).toBeUndefined();
+  });
+
+  // H24: leaving the chat lets go of the stream (`aborted` by the client) while the build runs on.
+  it("keeps the start used when the customer opens another chat mid-send", async () => {
+    const fetchMock = mockConsumeAndRelease();
+    let finish: (outcome: SendMessageOutcome) => void = () => undefined;
+    const sendMessage = vi.fn(() => new Promise<SendMessageOutcome>((resolve) => { finish = resolve; }));
+    const props = baseProps({ sendMessage });
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+
+    rerender({ ...props, chatId: "chat_other" });
+    await act(async () => finish({ status: "aborted", by: "client" }));
+    await flush();
+
+    expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["consume"]);
+    expect(retryToast()).toBeUndefined();
+  });
+
+  // The builder's chat reset aborts the send and clears the chat id in one effect: the
+  // answer arrives before the render with the new chat id.
+  it("keeps the start used when a chat reset aborts the send and clears the chat in the same batch", async () => {
+    const fetchMock = mockConsumeAndRelease();
+    let finish: (outcome: SendMessageOutcome) => void = () => undefined;
+    const sendMessage = vi.fn(() => new Promise<SendMessageOutcome>((resolve) => { finish = resolve; }));
+    const props = baseProps({ sendMessage });
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      finish({ status: "aborted", by: "client" });
+      rerender({ ...props, chatId: null });
+    });
+    await flush();
+
+    expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["consume"]);
+    expect(retryToast()).toBeUndefined();
+  });
+
+  it("does not build on a newer version that came while the send waited", async () => {
+    const fetchMock = mockConsumeAndRelease();
+    let ready = false;
+    const props = baseProps({ isModelTierReady: () => ready });
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    // A build that ran on after the customer left is followed in the chat, and ends in version 2.
+    rerender({ ...props, isStreaming: true });
+    ready = true;
+    rerender({ ...props, isStreaming: true });
+    rerender({ ...props, isStreaming: false, latestVersionId: "version_2" });
+    await flush();
+    rerender({ ...props, latestVersionId: "version_2" });
+    await flush();
+
+    expect(props.sendMessage).not.toHaveBeenCalled();
+    expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["consume", "release"]);
+    expect(retryToast()).toBeUndefined();
+  });
+
+  it("hands the start back without a retry when the send fails after the customer opened another chat", async () => {
+    const fetchMock = mockConsumeAndRelease();
+    let finish: (outcome: SendMessageOutcome) => void = () => undefined;
+    const sendMessage = vi.fn(() => new Promise<SendMessageOutcome>((resolve) => { finish = resolve; }));
+    const props = baseProps({ sendMessage });
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+
+    rerender({ ...props, chatId: "chat_other" });
+    await act(async () => finish({ status: "failed", message: "Nätverksfel" }));
+    await flush();
+
+    expect(bodies(fetchMock).at(-1)).toMatchObject({ action: "release", chatId: "chat_marker" });
+    expect(retryToast()).toBeUndefined();
+  });
+
+  it("removes the retry when the customer leaves the builder", async () => {
+    mockConsumeAndRelease();
+    const { unmount } = renderHook(useQuickStartFollowup, {
+      initialProps: baseProps({ latestVersionId: "version_2" }),
+    });
+    await flush();
+    await flush();
+    await waitFor(() => expect(retryToast()).toBeDefined());
+    const call = mocks.toast.mock.calls.find((args) => args[0] === QUICK_START_RETRY_MESSAGE)!;
+    expect(call[1]).toMatchObject({ id: QUICK_START_RETRY_TOAST_ID });
+    mocks.toast.dismiss.mockClear();
+
+    unmount();
+
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith(QUICK_START_RETRY_TOAST_ID);
+  });
+
   it.each([
     ["fails", async (): Promise<SendMessageOutcome> => ({ status: "failed", message: "Nätverksfel" })],
     ["is aborted", async (): Promise<SendMessageOutcome> => ({ status: "aborted", by: "server" })],
+    ["is cancelled in the builder", async (): Promise<SendMessageOutcome> => ({ status: "aborted", by: "client" })],
     ["throws", async (): Promise<SendMessageOutcome> => { throw new Error("boom"); }],
   ])("hands the start back and offers a retry when the send %s", async (_label, send) => {
     const fetchMock = mockConsumeAndRelease();
