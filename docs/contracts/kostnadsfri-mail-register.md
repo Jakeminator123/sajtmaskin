@@ -12,9 +12,18 @@ företagsprofilen, `quickPreview: true` och
 `quickMailTrace: { mailId, variant }`. `mailId` är utskickets 32 gemena
 hextecken och `variant` är `rent` eller `animated`. Samma förberedelse för
 samma inbjudan och mejl återanvänder länkarna. Ett uppföljningsmejl får ett eget id.
+Finns företagsraden redan utan förslag, till exempel från en tidigare vanlig
+inbjudan, förbereder samma `quickPreview`-anrop förslaget för den raden i stället
+för att svara 409, så länge det är samma företag. Ett annat företag på samma slug
+ger fortfarande 409.
 
-- `quickMailUrl` är knappens och textdelens färdiga adress under `/q/`. Bevara
-  dess ägarfragment när det finns. Mottagaren ser förslaget direkt och väljer själv att öppna byggaren.
+- `quickMailUrl` är knappens och textdelens färdiga adress under `/q/`. Sedan
+  2026-12-07 har den inget ägarfragment: länken ensam låter mottagaren öppna
+  förslaget och starta bygget (ägarbeslut D1). Äldre länkar med `#demo=` fungerar
+  som förut. Lägg inte till ett fragment själv.
+- En okänd, utgången eller återkallad `/q/`-länk visar en kort svensk sida (404,
+  HTML) som säger att länken inte längre fungerar och att ett svar på mejlet ger
+  en ny länk. `GET /q/` skriver aldrig något.
 - `quickPreviewImageUrl` finns när en faktisk skärmbild är redo. Den har en
   separat nyckel under `/q-image/`. Bildhämtning skapar varken klick, demokonto eller projekt.
 - `quickPreviewImagePending: true` betyder att skärmbilden fortfarande förbereds på servern.
@@ -51,6 +60,36 @@ bygguppgifterna saknas eller att projektets bindning inte kan verifieras.
 En inbjudan utan aktiverat byggprojekt ger `{ "activated": false, "completedEdits": 0, "mailMessageId": null }`.
 Själva aktiveringen sparar en grundversion och ger noll kodändringar.
 Det äldre textverktygets sparade ändringar redovisas i `quick.edits`.
+
+### Steg i direktlänksflödet
+
+Förslagssidan räknar `snabbvisning` på sidans första statusanrop per sidladdning,
+även utan cookie-samtycke, och inte igen vid ett senare samtycke. Stegen nedan
+(ägarbeslut D6, 2026-12-07) skrivs som rader i `page_views` med sökvägen
+`/kostnadsfri/<slug>/<steg>`. De skrivs bara av servern, i samma transaktion som
+handlingen, och `/api/analytics` tar aldrig emot dem. Varje rad bär mejlets
+korrelation i `page_views.referrer` (`kostnadsfri-klick/<variant>/<mailId>`) när
+länkens mejl-id är verifierat. Stegen ingår ännu inte i svaret från
+`GET /api/kostnadsfri`; läsningen byggs separat.
+
+| Steg | Betydelse och när det skrivs |
+|---|---|
+| `alina` | Alinas frågor visades för en sida som får starta bygget. Skrivs på sidans första statusanrop per sidladdning, bara när sidan öppnades med mejlets korta länk (27 tecken) och inget byggprojekt finns än. Statusanropet har ingen egen handling att dela transaktion med, så raden skrivs direkt efter svaret. |
+| `fraga1-besvarad`, `fraga2-besvarad`, `fraga3-besvarad` | Frågan på plats 1–3 besvarades med ett snabbval eller egen text. Skrivs tillsammans med `bygge`. |
+| `fraga1-hoppad`, `fraga2-hoppad`, `fraga3-hoppad` | Frågan på plats 1–3 hoppades över. Skrivs tillsammans med `bygge`. |
+| `bygge` | Mottagaren tryckte på knappen som startar bygget, och den väntande engångsstarten skapades i samma transaktion som kontot, projektet och grundversionen. |
+| `byggstart` | Byggaren hämtade den väntande starten och det första riktiga bygget skickades. Skrivs i samma transaktion som starten förbrukas, med korrelationen som sparades vid `bygge`. |
+
+Kostnadsskydd (ägarbeslut D5): gäller byggare som öppnats med mejlets egen
+direktlänk. Gratisbyggen stoppas efter tre misslyckade gratisförsök per
+inbjudan (insläppta byggen som inte gav en sparad version, även avbrutna) och
+när `KOSTNADSFRI_DAILY_FREE_BUILDS` insläppta byggen har gjorts under det
+svenska dygnet, för alla inbjudningar tillsammans (se [ENV.md](../ENV.md)).
+Gratis gäller bara Låg, Mellan och Hög. När taket nås kommer mottagaren ändå in
+i byggaren med sin grundsida, och starten väntar kvar. Om byggarens första
+sändning inte kommer i gång lämnas starten tillbaka och kan köras igen; `byggstart`
+skrivs ändå bara en gång per start. Den klassiska vägen, även snabbförslaget
+efter lösenordet, räknas inte och stoppas inte.
 
 ## Registrera ett accepterat mejl
 

@@ -14,10 +14,12 @@ import { getKostnadsfriCampaignPolicy } from "@/lib/db/services/kostnadsfri-camp
 import { hasQuickBuilderCampaignMarker, readQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
 import { createKostnadsfriCampaignReceipt, KOSTNADSFRI_CAMPAIGN_COOKIE, KOSTNADSFRI_CAMPAIGN_RECEIPT_MAX_AGE } from "@/lib/kostnadsfri/campaign-receipt";
 import { quickMailCorrelationFromView } from "@/lib/kostnadsfri/quick-mail-link";
-import { isInviteSlug, kostnadsfriEventPath, quickMailCorrelationReferrer, type KostnadsfriAnalyticsEvent } from "@/lib/kostnadsfri/analytics-paths";
+import { isInviteSlug, kostnadsfriEventPath, kostnadsfriStepEventPath, quickMailCorrelationReferrer, type KostnadsfriAnalyticsEvent } from "@/lib/kostnadsfri/analytics-paths";
+import { alinaStartInputSchema, normalizeAlinaAnswers } from "@/lib/kostnadsfri/alina-start-prompt";
+import { QUICK_START_PARAM } from "@/lib/kostnadsfri/quick-start";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
-import { acceptsQuickKey, QUICK_EDIT_LIMIT, quickEditingPaused, quickEnabled, quickSessionKey, readQuickDemo, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { acceptsQuickKey, isQuickMailViewToken, QUICK_EDIT_LIMIT, quickEditingPaused, quickEnabled, quickSessionKey, readQuickDemo, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { reserveQuickEdit, rewriteQuickSite, settleQuickEdit } from "@/lib/kostnadsfri/quick-edit";
 import { renderQuickSiteHtml, type QuickSite } from "@/lib/kostnadsfri/quick-site";
 import { withRateLimit } from "@/lib/rate-limit";
@@ -27,10 +29,11 @@ const cookieName = "sajtmaskin_quick_demo";
 const privateHeaders = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow" };
 const editKeySchema = z.string().regex(/^[\w-]{43}$/);
 const action = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("view"), editKey: editKeySchema.optional() }),
-  z.object({ kind: z.literal("state"), editKey: editKeySchema.optional() }), z.object({ kind: z.literal("download") }),
+  z.object({ kind: z.literal("view"), editKey: editKeySchema.optional(), firstLoad: z.boolean().optional() }),
+  z.object({ kind: z.literal("state"), editKey: editKeySchema.optional(), firstLoad: z.boolean().optional() }), z.object({ kind: z.literal("download") }),
   z.object({ kind: z.literal("start"), editKey: editKeySchema }),
-  z.object({ kind: z.literal("builder"), editKey: editKeySchema.optional(), switchAccount: z.boolean().optional() }),
+  z.object({ kind: z.literal("builder"), editKey: editKeySchema.optional(), switchAccount: z.boolean().optional(),
+    start: alinaStartInputSchema.optional() }),
   z.object({ kind: z.literal("edit"), id: z.uuid(), wish: z.string().trim().min(2).max(800) }),
 ]);
 
@@ -45,7 +48,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { slug } = await params;
   if (!isInviteSlug(slug) || request.headers.get("origin") !== request.nextUrl.origin) return denied();
   return withRateLimit(request, "kostnadsfri:demo", async () => {
-    const body = await readRequestTextWithLimit(request, 3_072);
+    const body = await readRequestTextWithLimit(request, 4_096);
     if (!body.ok) return reply({ error: "För stort önskemål." }, 413);
     let json: unknown;
     try { json = JSON.parse(body.text); } catch { return reply({ error: "Ogiltig begäran." }, 400); }
@@ -59,7 +62,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const session = ensureSessionIdFromRequest(request);
     const cookie = request.cookies.get(cookieName)?.value;
     const hasSessionKey = acceptsQuickKey(page, draft, cookie, "session", session.sessionId);
-    const correlation = quickMailCorrelationFromView(viewKey, page, draft) ??
+    // D1: the mail's own 27-char token gives the start right; the long view key does not.
+    const hasMailToken = isQuickMailViewToken(page, draft, viewKey);
+    const serverCorrelation = quickMailCorrelationFromView(viewKey, page, draft);
+    const correlation = serverCorrelation ??
       quickMailCorrelationReferrer(request.headers.get("x-mail-id"), request.headers.get("x-mail-variant"));
     const userAgent = request.headers.get("user-agent") ?? undefined;
     const metric = (kind: Exclude<KostnadsfriAnalyticsEvent, "besok">, userId?: string | null) =>
@@ -91,13 +97,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const hasEditKey = acceptsQuickKey(page, draft, command.editKey, "edit");
       let canEdit = false;
       let canStart = false;
-      if (hasEditKey || (hasSessionKey && draft.demoUserId)) {
+      if (hasEditKey || hasMailToken || (hasSessionKey && draft.demoUserId)) {
         const owner = await getUserByEmail(kostnadsfriCampaignEmail(slug));
         const available = owner
           ? isUnclaimedCampaignAccount(owner) && (!draft.demoUserId || draft.demoUserId === owner.id)
           : !draft.demoUserId;
         canEdit = Boolean(draft.demoUserId) && hasSessionKey && available;
-        canStart = hasEditKey && available;
+        canStart = (hasEditKey || hasMailToken) && available;
       }
       const marker = readQuickBuilderCampaignMarker(page.extra_data);
       let remaining = QUICK_EDIT_LIMIT - draft.completed.length;
@@ -107,7 +113,17 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         remaining = policy?.quickRemaining ?? 0;
         verifying = policy?.quickVerifying ?? 0;
       }
-      if (command.kind === "view") track("snabbvisning");
+      // The page's first state call counts the view without consent (D6); later calls do not.
+      if (command.kind === "view" || command.firstLoad) track("snabbvisning");
+      // Alina's question flow is shown only to the mail token's page that may still start.
+      if (command.firstLoad && canStart && hasMailToken && !marker) {
+        after(async () => {
+          try {
+            await recordPageView(kostnadsfriStepEventPath(slug, "alina"), session.sessionId, undefined,
+              undefined, userAgent, serverCorrelation);
+          } catch { console.error("[kostnadsfri/demo] Kunde inte registrera händelsen", "alina"); }
+        });
+      }
       return withSession(reply({ remaining, verifying, canEdit, canStart, inBuilder: Boolean(marker && (canEdit || canStart)), paused: quickEditingPaused(draft) }));
     }
     if (command.kind === "download") {
@@ -116,7 +132,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         "Content-Type": "text/html; charset=utf-8", "Content-Disposition": `attachment; filename="${slug}.html"` } }));
     }
     if (command.kind === "builder") {
-      if (!acceptsQuickKey(page, draft, command.editKey, "edit") && !(hasSessionKey && draft.demoUserId)) return denied();
+      if (!acceptsQuickKey(page, draft, command.editKey, "edit") && !hasMailToken && !(hasSessionKey && draft.demoUserId)) return denied();
       const email = kostnadsfriCampaignEmail(slug);
       const current = await getCurrentUser(request);
       if (current && current.email !== email && !command.switchAccount) {
@@ -125,11 +141,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const user = await findOrCreateKostnadsfriCampaignUser({ email, companyName: page.company_name });
       if (!isUnclaimedCampaignAccount(user)) return denied();
       try {
+        const start = command.start ? { answers: normalizeAlinaAnswers(draft.site, command.start.answers) } : undefined;
         const opened = await openQuickBuilder({ slug, userId: user.id, sessionId: session.sessionId, viewKey,
-          editKey: command.editKey, sessionKey: cookie, correlation, userAgent });
+          editKey: command.editKey, sessionKey: cookie, correlation, userAgent, start });
         const secure = request.nextUrl.protocol === "https:";
         await setAuthCookie(createToken(user.id, user.email), { secure });
         const query = new URLSearchParams({ project: opened.marker.projectId, chatId: opened.marker.chatId });
+        if (opened.quickStartId) query.set(QUICK_START_PARAM, opened.quickStartId);
         const response = reply({ url: "/builder?" + query.toString() });
         response.cookies.set(cookieName, quickSessionKey(page, opened.draft, session.sessionId), {
           httpOnly: true, secure, sameSite: "strict", path: `/api/kostnadsfri/${slug}/demo`,

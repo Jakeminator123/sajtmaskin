@@ -30,6 +30,7 @@ import { isShimOrMissingPreviewUrl } from "@/lib/gen/preview/legacy/compatibilit
 import { presentReadinessFailure } from "@/lib/gen/preview/readiness-failure";
 import { useBuilderActiveVersionInfo } from "./page-controller/useBuilderActiveVersionInfo";
 import { useBuilderAutoStartGeneration } from "./page-controller/useBuilderAutoStartGeneration";
+import { useQuickStartFollowup } from "./page-controller/useQuickStartFollowup";
 import { useBuilderDeploymentStatusSync } from "./page-controller/useBuilderDeploymentStatusSync";
 import { useBuilderEntryHydration } from "./page-controller/useBuilderEntryHydration";
 import { useBuilderFeatureFlags } from "./page-controller/useBuilderFeatureFlags";
@@ -913,6 +914,21 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     isModelTierReady: isNewBuildTierReady,
     setSelectedModelTier,
     promptActions,
+  });
+
+  // Alina start (2026-12-07): the quick proposal's first follow-up on Hög.
+  useQuickStartFollowup({
+    isAuthenticated,
+    chatId: state.chatId,
+    appProjectId: state.appProjectId,
+    latestVersionId: derived.latestVersionId,
+    isStreaming: isAnyStreamingEarly,
+    templateId,
+    promptParam,
+    isModelTierReady,
+    selectedModelTier: state.selectedModelTier,
+    setSelectedModelTier,
+    sendMessage,
   });
 
   // =====================================================================

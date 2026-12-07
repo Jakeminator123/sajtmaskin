@@ -16,6 +16,8 @@ const createKostnadsfriPageWithMailEvent = vi.hoisted(() => vi.fn());
 const registerQuickMailLink = vi.hoisted(() => vi.fn());
 const prepareQuickEmailImage = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db/services/kostnadsfri-quick-mail-link", () => ({ registerQuickMailLink }));
+const ensureQuickDemo = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/services/kostnadsfri-quick", () => ({ ensureQuickDemo }));
 vi.mock("@/lib/kostnadsfri/quick-email-image", () => ({ prepareQuickEmailImage }));
 
 vi.mock("@/lib/db/services/kostnadsfri", () => ({
@@ -36,6 +38,9 @@ vi.mock("@/lib/auth/auth", () => ({
 }));
 
 import { GET, POST } from "./route";
+import type { KostnadsfriPage } from "@/lib/db/services/shared";
+import { newQuickDemo, readQuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import {
   parseKostnadsfriRegisterEnvelopes,
   parseKostnadsfriRegisterResponse,
@@ -117,8 +122,10 @@ describe("POST /api/kostnadsfri", () => {
       expect(first.quickPreviewImageUrl).toBeUndefined();
       expect(click.pathname).toBe(`/q/${view}`);
       expect(click.search).toBe("");
-      expect(click.hash).toMatch(/^#demo=[\w-]{43}$/);
-      expect(click.hash).toBe(new URL(first.quickPreviewUrl).hash);
+      // D1: new mail links carry no owner fragment; the long fallback keeps it.
+      expect(click.hash).toBe("");
+      expect(new URL(first.quickPreviewUrl).search).toMatch(/^\?visa=[\w-]{43}$/);
+      expect(new URL(first.quickPreviewUrl).hash).toMatch(/^#demo=[\w-]{43}$/);
       expect(registerQuickMailLink).toHaveBeenCalledWith(page.slug, { name: input.companyName, email: input.contactEmail, orgNumber: undefined }, trace);
       expect(recordKostnadsfriMailEventForSubscribedPage).not.toHaveBeenCalled();
       getKostnadsfriPageBySlug.mockResolvedValueOnce(page);
@@ -179,6 +186,76 @@ describe("POST /api/kostnadsfri", () => {
       expect(legacy.status).toBe(409);
       expect(JSON.stringify(first.page)).not.toContain("quickDemo");
     } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("prepares the proposal for an existing invitation row without one instead of answering 409", async () => {
+    vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    try {
+      const input = { quickPreview: true, companyName: "A&M Café AB", industry: "Restaurang/Café",
+        contactEmail: "hej@example.com", profile: { businessDescription: "Kafé med kaffe och bakverk." } };
+      const row = pageRow({ slug: "a-m-cafe-ab", company_name: input.companyName, industry: "Restaurang/Café",
+        contact_email: input.contactEmail, extra_data: { profile: { businessDescription: "Kafé med kaffe och bakverk." } } });
+      getKostnadsfriPageBySlug.mockResolvedValueOnce(row);
+      let prepared: ReturnType<typeof prepareQuickSite> = null;
+      ensureQuickDemo.mockImplementationOnce(async (_slug: string, prepare: (page: typeof row) => ReturnType<typeof prepareQuickSite>) => {
+        prepared = prepare(row);
+        const draft = newQuickDemo(prepared!);
+        return { page: { ...row, extra_data: { ...(row.extra_data as unknown as Record<string, unknown>), quickDemo: draft } }, draft };
+      });
+      const res = await POST(postRequest(input));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body).toMatchObject({ success: true, updated: true, page: { id: row.id, slug: row.slug } });
+      expect(body.quickPreviewUrl).toMatch(/\?visa=[\w-]{43}#demo=[\w-]{43}$/);
+      expect(body.page.password).toBeUndefined();
+      expect(ensureQuickDemo).toHaveBeenCalledWith("a-m-cafe-ab", expect.any(Function));
+      expect(prepared).toMatchObject({ companyName: input.companyName, template: "cafe" });
+      expect(createKostnadsfriPage).not.toHaveBeenCalled();
+      expect(insertQuickInvitation).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("still answers 409 for a different company at the same slug or when no proposal can be prepared", async () => {
+    vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    try {
+      const input = { quickPreview: true, companyName: "A&M Café AB", industry: "Restaurang/Café", contactEmail: "hej@example.com" };
+      getKostnadsfriPageBySlug.mockResolvedValueOnce(pageRow({ slug: "a-m-cafe-ab", company_name: input.companyName,
+        contact_email: "annan@example.com" }));
+      expect((await POST(postRequest(input))).status).toBe(409);
+      expect(ensureQuickDemo).not.toHaveBeenCalled();
+      getKostnadsfriPageBySlug.mockResolvedValueOnce(pageRow({ slug: "a-m-cafe-ab", company_name: input.companyName,
+        contact_email: input.contactEmail }));
+      ensureQuickDemo.mockResolvedValueOnce(null);
+      expect((await POST(postRequest(input))).status).toBe(409);
+      // The classic call (no quickPreview) never prepares anything.
+      getKostnadsfriPageBySlug.mockResolvedValueOnce(pageRow({ slug: "a-m-cafe-ab", company_name: input.companyName,
+        contact_email: input.contactEmail }));
+      expect((await POST(postRequest({ companyName: input.companyName, contactEmail: input.contactEmail }))).status).toBe(409);
+      expect(ensureQuickDemo).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("never stores a proposal that the stored-site reader would reject (Taxi with many slash parts)", async () => {
+    vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    try {
+      const industry = ["Taxi", ..."abcdefghijklmnopqrstuvwxyzå"].join("/");
+      const saved = (data: { slug: string; extraData?: Record<string, unknown> }) =>
+        pageRow({ slug: data.slug, company_name: "Jalles Taxi AB", industry, extra_data: data.extraData ?? null });
+      insertQuickInvitation.mockImplementationOnce(async data => saved(data));
+      createKostnadsfriPage.mockImplementationOnce(async data => saved(data));
+      const res = await POST(postRequest({ quickPreview: true, companyName: "Jalles Taxi AB", industry }));
+      expect(res.status).toBe(200);
+      const inserted = (insertQuickInvitation.mock.calls[0] ?? createKostnadsfriPage.mock.calls[0])[0];
+      const row = saved(inserted) as unknown as KostnadsfriPage;
+      const stored = (inserted.extraData as { quickDemo?: unknown } | undefined)?.quickDemo;
+      // Readable or absent, never a stored-but-unreadable draft.
+      if (stored) expect(readQuickDemo(row)).toEqual(stored);
+      else expect((await res.json()).quickPreviewUrl).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+      createKostnadsfriPage.mockReset();
+      insertQuickInvitation.mockReset();
+    }
   });
 
   // Ägarens ja (PR #1946, 2026-12-06) gäller inbjudningar med igenkänd bransch.

@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { db } from "@/lib/db/client";
+import { db, dbConfigured } from "@/lib/db/client";
 import {
   appProjects,
   engineChats,
@@ -27,10 +27,18 @@ import {
   type QuickBuilderCampaignPhase,
 } from "@/lib/kostnadsfri/quick-builder-campaign";
 import { unsubscribedAtFromExtra } from "@/lib/kostnadsfri/unsubscribe";
+import {
+  countFailedQuickFreeAttempts,
+  countQuickFreeBuildsToday,
+  decideQuickFreeBuildBlock,
+  readKostnadsfriDailyFreeBuildLimit,
+  type QuickFreeBuildBlock,
+} from "./kostnadsfri-free-build-guard";
 import { hasTerminalServerResumeFailure } from "./server-repair-budget";
 import { assertDbConfigured, type KostnadsfriPage } from "./shared";
 
 export type { KostnadsfriCampaignPhase } from "@/lib/kostnadsfri/quick-builder-campaign";
+export type { QuickFreeBuildBlock } from "./kostnadsfri-free-build-guard";
 export type KostnadsfriCampaignRequestedPhase = "initial" | "followup" | "continuation";
 
 export type KostnadsfriCampaignBenefit = {
@@ -43,6 +51,8 @@ export type KostnadsfriCampaignPolicy = {
   benefit: KostnadsfriCampaignBenefit | null;
   quickRemaining?: number;
   quickVerifying?: number;
+  /** Set when a quick slot exists but a D5 cost guard withholds it (benefit is then null). */
+  quickBlocked?: QuickFreeBuildBlock;
 };
 
 export function resolveKostnadsfriCampaignPhase(input: {
@@ -533,6 +543,12 @@ export async function getKostnadsfriCampaignPolicy(input: {
   sessionId?: string | null;
   phase: KostnadsfriCampaignRequestedPhase;
   chatId?: string | null;
+  /**
+   * Requested tier; only Låg, Mellan and Hög may use a direct-link quick slot.
+   * The credit gate does not pass it (its file is owned elsewhere); the
+   * follow-up stream asks `kostnadsfriQuickTierLocked` first instead.
+   */
+  modelTier?: string | null;
 }): Promise<KostnadsfriCampaignPolicy | null> {
   assertDbConfigured();
   return db.transaction(async (tx) => {
@@ -584,7 +600,22 @@ export async function getKostnadsfriCampaignPolicy(input: {
         chatId: input.chatId, followupVersionId: entitlement.followup_version_id, reservedSlots }) : [];
       const quickVerifying = marker && input.phase === "continuation" && input.chatId === marker.chatId
         ? reservedSlots.filter((slot) => isQuickBuilderCampaignPhase(slot.phase) && !slot.approved).length : 0;
-      return { entitlementId: entitlement.id, quickRemaining: slots.length + quickVerifying, quickVerifying,
+      const quickRemaining = slots.length + quickVerifying;
+      // D5 guards: only builders opened from the mail's own link. The classic
+      // path's password leads to the same quick builder without an origin.
+      if (slots[0] && marker?.origin === "mail") {
+        const limit = readKostnadsfriDailyFreeBuildLimit();
+        const quickBlocked = decideQuickFreeBuildBlock({
+          limit,
+          modelTier: input.modelTier,
+          failedAttempts: limit > 0 ? await countFailedQuickFreeAttempts(tx, marker.chatId) : 0,
+          usedToday: limit > 0 ? await countQuickFreeBuildsToday(tx) : 0,
+        });
+        if (quickBlocked) {
+          return { entitlementId: entitlement.id, quickRemaining, quickVerifying, benefit: null, quickBlocked };
+        }
+      }
+      return { entitlementId: entitlement.id, quickRemaining, quickVerifying,
         benefit: slots[0] ? { entitlementId: entitlement.id, phase: slots[0] } : null };
     }
     if ((entitlement.kostnadsfri_page_id && !page) || reservedSlots.some((slot) => isQuickBuilderCampaignPhase(slot.phase))) {
@@ -626,4 +657,36 @@ export async function getKostnadsfriCampaignPolicy(input: {
       benefit: decision.benefit,
     };
   });
+}
+
+/**
+ * D5 tier lock for direct-link builders: true when a follow-up in the marker
+ * chat of a builder opened from the mail's own link asks for a tier above Hög.
+ * The caller then leaves the campaign out of the credit gate, so the run is an
+ * ordinary paid run and never takes a free quick slot. Classic campaign
+ * projects (no origin) are untouched. Reads only when the tier is not free.
+ */
+export async function kostnadsfriQuickTierLocked(input: {
+  projectId: string | null | undefined;
+  chatId: string;
+  modelTier: string | null | undefined;
+}): Promise<boolean> {
+  if (!input.projectId || !input.modelTier) return false;
+  if (decideQuickFreeBuildBlock({ limit: 1, usedToday: 0, failedAttempts: 0, modelTier: input.modelTier }) !== "tier") {
+    return false;
+  }
+  if (!dbConfigured) return false;
+  const [entitlement] = await db
+    .select({ pageId: kostnadsfriCampaignEntitlements.kostnadsfri_page_id })
+    .from(kostnadsfriCampaignEntitlements)
+    .where(eq(kostnadsfriCampaignEntitlements.project_id, input.projectId))
+    .limit(1);
+  if (!entitlement?.pageId) return false;
+  const [page] = await db
+    .select({ extra: kostnadsfriPages.extra_data })
+    .from(kostnadsfriPages)
+    .where(eq(kostnadsfriPages.id, entitlement.pageId))
+    .limit(1);
+  const marker = readQuickBuilderCampaignMarker(page?.extra);
+  return Boolean(marker && marker.origin === "mail" && marker.projectId === input.projectId && marker.chatId === input.chatId);
 }

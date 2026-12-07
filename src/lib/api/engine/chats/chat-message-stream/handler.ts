@@ -30,6 +30,7 @@ import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
 import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, failBuildRequest, identifyBuildRequest, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { getGuidedChoicesForFirstChat } from "@/lib/db/services/guided-chat-order";
+import { kostnadsfriQuickTierLocked } from "@/lib/db/services/kostnadsfri-campaign";
 import { getConfirmedHeroSource } from "@/lib/db/services/version-hero-orders";
 import type { ConfirmedHeroOrder } from "@/lib/builder/init-build-choices";
 import { restoreGuidedInit } from "../restore-guided-init";
@@ -655,11 +656,19 @@ export async function handleMessageStreamRequest(
           imageGenerations: resolvedImageGenerations,
           attachmentsCount: requestAttachments.length,
         };
+        // D5 (2026-12-07): a direct-link quick builder is free only on Låg,
+        // Mellan and Hög. Above that the campaign stays out of the gate, so the
+        // run is an ordinary paid run and never takes a free quick slot.
+        const campaignTierLocked = !metaPlanMode && await kostnadsfriQuickTierLocked({
+          projectId: engineChat.project_id,
+          chatId,
+          modelTier: resolvedModelId,
+        });
         const creditCheck = await prepareGenerationCredits(req, "prompt.refine", creditContext, {
           sessionId,
           allowFreeGeneration: !metaPlanMode,
           fixedPriceOnly: Boolean(metaPlanMode),
-          campaignProjectId: !metaPlanMode ? engineChat.project_id : null,
+          campaignProjectId: !metaPlanMode && !campaignTierLocked ? engineChat.project_id : null,
           campaignPhase: "continuation",
           campaignChatId: chatId,
         });

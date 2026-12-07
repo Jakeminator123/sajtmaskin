@@ -1,0 +1,245 @@
+// @vitest-environment node
+import { createHash } from "node:crypto";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { getTableColumns, getTableName } from "drizzle-orm";
+import type { PgTable } from "drizzle-orm/pg-core";
+import { drizzle } from "drizzle-orm/pg-proxy";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { appProjects, engineVersions, kostnadsfriCampaignEntitlements, kostnadsfriPages, pageViews, users } from "@/lib/db/schema";
+import { buildAlinaQuestions } from "@/lib/kostnadsfri/alina-questions";
+import { KOSTNADSFRI_CAMPAIGN_CLAIMED_PROVIDER, KOSTNADSFRI_CAMPAIGN_PROVIDER } from "@/lib/kostnadsfri/campaign-account";
+import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
+import { newQuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
+import { readQuickStartRecord, type QuickStartRecord } from "@/lib/kostnadsfri/quick-start";
+import { consumeQuickStart, QuickStartDenied, releaseQuickStart } from "./kostnadsfri-quick-start";
+
+const effects = vi.hoisted(() => ({
+  transaction: vi.fn(),
+  select: vi.fn(),
+  policy: vi.fn(),
+}));
+vi.mock("@/lib/db/client", () => ({ db: { transaction: effects.transaction, select: effects.select }, dbConfigured: true }));
+vi.mock("./kostnadsfri-campaign", async (original) => ({
+  ...await original<typeof import("./kostnadsfri-campaign")>(),
+  getKostnadsfriCampaignPolicy: effects.policy,
+}));
+
+// In-memory adapter in the style of kostnadsfri-builder.test.ts: real Drizzle SQL
+// on node:sqlite, FIFO write transactions. It does not model PostgreSQL row locks.
+function createFixture() {
+  const db = new DatabaseSync(":memory:");
+  db.function("now", () => new Date().toISOString());
+  db.function("md5", { deterministic: true }, (value) => createHash("md5").update(String(value)).digest("hex"));
+  db.function("jsonb_concat", (left, right) => JSON.stringify({ ...JSON.parse(String(left)), ...JSON.parse(String(right)) }));
+  const tables: Array<[PgTable, string?]> = [
+    [appProjects, "PRIMARY KEY (id)"], [engineVersions, "PRIMARY KEY (id), UNIQUE (chat_id, version_number)"],
+    [kostnadsfriCampaignEntitlements, "PRIMARY KEY (id), UNIQUE (project_id), UNIQUE (invitation_slug)"],
+    [kostnadsfriPages, "PRIMARY KEY (id), UNIQUE (slug)"], [pageViews], [users, "PRIMARY KEY (id), UNIQUE (email)"],
+  ];
+  for (const [table, constraints] of tables) {
+    const columns = Object.values(getTableColumns(table)).map((column) => {
+      const quoted = `"${column.name}"`;
+      if (table === engineVersions && column.name === "files_revision") return `${quoted} TEXT GENERATED ALWAYS AS (md5(files_json)) STORED`;
+      if (table === pageViews && column.name === "id") return `${quoted} INTEGER PRIMARY KEY`;
+      return `${quoted} ${column.dataType === "number" || column.dataType === "boolean" ? "INTEGER" : "TEXT"}`;
+    });
+    db.exec(`CREATE TABLE "${getTableName(table)}" (${[...columns, ...(constraints ? [constraints] : [])].join(", ")})`);
+  }
+  const locks: string[] = [];
+  const writer = drizzle(async (query, params) => {
+    if (/ for update$/i.test(query)) locks.push(query.match(/from "(\w+)"/i)?.[1] ?? "?");
+    const sqliteQuery = query
+      .replace(/ for (?:update|share)$/i, "")
+      .replace(/::jsonb\b/gi, "")
+      .replace(/\bdefault(?=,|\))/gi, "null")
+      .replace(/coalesce\(("kostnadsfri_pages"\."extra_data"), '\{\}'\) \|\| (\$\d+)/gi, "jsonb_concat(coalesce($1, '{}'), $2)");
+    const statement = db.prepare(sqliteQuery);
+    statement.setReturnArrays(true);
+    const bindings = Object.fromEntries(params.map((value, index) => [`$${index + 1}`, (typeof value === "boolean" ? Number(value) : value) as SQLInputValue]));
+    if (statement.columns().length) return { rows: statement.all(bindings) };
+    const result = statement.run(bindings);
+    return { rows: [], rowCount: result.changes };
+  });
+  let tail: Promise<unknown> = Promise.resolve();
+  function transaction<T>(callback: (tx: typeof writer) => Promise<T>) {
+    const result = tail.then(async () => {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const value = await callback(writer);
+        db.exec("COMMIT");
+        return value;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    });
+    tail = result.catch(() => undefined);
+    return result;
+  }
+  return { db, writer, transaction, locks };
+}
+
+const slug = "provekafe-ab";
+const ownerId = "campaign-owner";
+const projectId = "quick-project";
+const chatId = "quick-chat";
+const versionId = "seeded-v1";
+const startId = "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
+const correlation = `kostnadsfri-klick/rent/${"d".repeat(32)}`;
+let fixture: ReturnType<typeof createFixture>;
+let owner: { id: string; email: string; provider: string };
+let record: QuickStartRecord;
+
+const storedRecord = () => readQuickStartRecord(JSON.parse(String(fixture.db.prepare("SELECT extra_data FROM kostnadsfri_pages").get()?.extra_data)));
+const events = () => fixture.db.prepare("SELECT path, user_id, referrer FROM page_views ORDER BY id").all();
+const release = (overrides: Partial<Parameters<typeof releaseQuickStart>[0]> = {}) =>
+  releaseQuickStart({ id: startId, projectId, chatId, user: owner, ...overrides });
+const consume = (overrides: Partial<Parameters<typeof consumeQuickStart>[0]> = {}) =>
+  consumeQuickStart({ id: startId, projectId, chatId, user: owner, sessionId: "guest", userAgent: "test", ...overrides });
+
+beforeEach(() => {
+  vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+  vi.stubEnv("KOSTNADSFRI_PASSWORD_SEED", "quick-start-test-only");
+  fixture = createFixture();
+  effects.transaction.mockReset().mockImplementation(fixture.transaction);
+  effects.select.mockReset().mockImplementation((...args: Parameters<typeof fixture.writer.select>) => fixture.writer.select(...args));
+  effects.policy.mockReset().mockResolvedValue({ entitlementId: "entitlement", quickRemaining: 3, quickVerifying: 0,
+    benefit: { entitlementId: "entitlement", phase: "quick_followup_1" } });
+  const site = prepareQuickSite({ companyName: "Provekafé AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
+  const draft = { ...newQuickDemo(site), demoUserId: ownerId };
+  const [focus] = buildAlinaQuestions(site);
+  record = {
+    version: 1, id: startId, projectId, chatId, initialVersionId: versionId, correlation, createdAt: Date.now(), consumedAt: null,
+    answers: [
+      { questionId: focus.id, position: 1, kind: "choice", choiceId: focus.choices[0].id, label: focus.choices[0].label },
+      { questionId: "action", position: 2, kind: "skipped" },
+      { questionId: "edge", position: 3, kind: "text", text: "Vi bakar allt själva" },
+    ],
+  };
+  const extra = {
+    quickDemo: draft,
+    quickBuilder: { version: 1, projectId, chatId, initialVersionId: versionId, priorTextEdits: 0, expiresAt: draft.expiresAt },
+    quickStart: record,
+    profile: { orgNumber: "556000-0000", businessDescription: "Kafé med kaffe och bakverk.", streetAddress: "Kafégatan 1" },
+  };
+  owner = { id: ownerId, email: kostnadsfriCampaignEmail(slug), provider: KOSTNADSFRI_CAMPAIGN_PROVIDER };
+  fixture.db.prepare("INSERT INTO users (id, email, provider) VALUES (?, ?, ?)").run(owner.id, owner.email, owner.provider);
+  fixture.db.prepare("INSERT INTO kostnadsfri_pages (id, slug, company_name, industry, contact_email, contact_name, status, extra_data) VALUES (17, ?, ?, ?, ?, ?, 'active', ?)")
+    .run(slug, site.companyName, "Restaurang/Café", "kontakt@provekafe.example", "Pia Provsson", JSON.stringify(extra));
+  fixture.db.prepare("INSERT INTO app_projects (id, user_id, name) VALUES (?, ?, ?)").run(projectId, ownerId, site.companyName);
+  fixture.db.prepare("INSERT INTO kostnadsfri_campaign_entitlements (id, invitation_slug, kostnadsfri_page_id, project_id, user_id, session_id, initial_chat_id, initial_version_id) VALUES ('entitlement', ?, 17, ?, ?, 'guest', ?, ?)")
+    .run(slug, projectId, ownerId, chatId, versionId);
+  fixture.db.prepare("INSERT INTO engine_versions (id, chat_id, version_number, files_json) VALUES (?, ?, 1, '[]')").run(versionId, chatId);
+});
+
+afterEach(() => {
+  fixture.db.close();
+  vi.unstubAllEnvs();
+});
+
+describe("consumeQuickStart", () => {
+  it("releases the composed prompt exactly once and records byggstart in the same transaction", async () => {
+    const first = await consume();
+    expect(first).toMatchObject({ status: "started", modelTier: "premium", baseVersionId: versionId, httpStatus: 200 });
+    if (first.status !== "started") throw new Error("unreachable");
+    expect(first.prompt).toContain("Provekafé AB");
+    expect(first.prompt).toContain("«Vi bakar allt själva»");
+    for (const hidden of ["556000-0000", "kontakt@provekafe.example", "Pia Provsson", "Kafégatan"]) expect(first.prompt).not.toContain(hidden);
+    expect(effects.policy).toHaveBeenCalledWith({ projectId, userId: ownerId, chatId, phase: "continuation" });
+    expect(fixture.locks).toContain("kostnadsfri_pages");
+    expect(storedRecord()?.consumedAt).toEqual(expect.any(Number));
+    expect(storedRecord()?.answers).toEqual(record.answers);
+    expect(events()).toEqual([{ path: `/kostnadsfri/${slug}/byggstart`, user_id: ownerId, referrer: correlation }]);
+
+    expect(await consume()).toMatchObject({ status: "unavailable", reason: "consumed", httpStatus: 409 });
+    expect(events()).toHaveLength(1);
+  });
+
+  it("gives one start to two concurrent tabs", async () => {
+    const results = await Promise.all([consume(), consume()]);
+    expect(results.map((result) => result.status).sort()).toEqual(["started", "unavailable"]);
+    expect(results.find((result) => result.status === "unavailable")).toMatchObject({ reason: "consumed" });
+    expect(events()).toHaveLength(1);
+  });
+
+  it("refuses another account, a claimed account and a non-owner without consuming", async () => {
+    await expect(consume({ user: { id: "intruder", email: "someone@example.com", provider: "email" } })).rejects.toBeInstanceOf(QuickStartDenied);
+    await expect(consume({ user: { ...owner, provider: KOSTNADSFRI_CAMPAIGN_CLAIMED_PROVIDER } })).rejects.toBeInstanceOf(QuickStartDenied);
+    fixture.db.prepare("UPDATE app_projects SET user_id = 'someone-else'").run();
+    await expect(consume()).rejects.toBeInstanceOf(QuickStartDenied);
+    fixture.db.prepare("UPDATE app_projects SET user_id = ?").run(ownerId);
+    effects.policy.mockResolvedValueOnce(null);
+    await expect(consume()).rejects.toBeInstanceOf(QuickStartDenied);
+    expect(storedRecord()?.consumedAt).toBeNull();
+    expect(events()).toEqual([]);
+  });
+
+  it.each([
+    ["an unknown id", { id: "00000000-0000-4000-8000-000000000000" }],
+    ["another chat", { chatId: "other-chat" }],
+    ["another project", { projectId: "other-project" }],
+  ])("answers not_found for %s", async (_label, overrides) => {
+    expect(await consume(overrides)).toMatchObject({ status: "unavailable", reason: "not_found", httpStatus: 404 });
+    expect(storedRecord()?.consumedAt).toBeNull();
+  });
+
+  it.each(["daily_cap", "disabled"] as const)("keeps the pending start when the %s guard applies", async (reason) => {
+    effects.policy.mockResolvedValueOnce({ entitlementId: "entitlement", quickRemaining: 3, quickVerifying: 0, benefit: null, quickBlocked: reason });
+    const result = await consume();
+    expect(result).toMatchObject({ status: "capped", reason, httpStatus: 200 });
+    if (result.status !== "capped") throw new Error("unreachable");
+    expect(result.message).not.toContain("!");
+    expect(storedRecord()?.consumedAt).toBeNull();
+    expect(events()).toEqual([]);
+    expect(await consume()).toMatchObject({ status: "started" });
+  });
+
+  it("answers no_free_build when no free slot is left or another guard applies", async () => {
+    effects.policy.mockResolvedValueOnce({ entitlementId: "entitlement", quickRemaining: 0, benefit: null });
+    expect(await consume()).toMatchObject({ status: "unavailable", reason: "no_free_build", httpStatus: 409 });
+    effects.policy.mockResolvedValueOnce({ entitlementId: "entitlement", quickRemaining: 3, benefit: null, quickBlocked: "failed_attempts" });
+    expect(await consume()).toMatchObject({ status: "unavailable", reason: "no_free_build", httpStatus: 409 });
+    expect(storedRecord()?.consumedAt).toBeNull();
+  });
+
+  it("answers moved_on once the chat has a version after the seeded one", async () => {
+    fixture.db.prepare("INSERT INTO engine_versions (id, chat_id, version_number, files_json) VALUES ('v2', ?, 2, '[]')").run(chatId);
+    expect(await consume()).toMatchObject({ status: "unavailable", reason: "moved_on", httpStatus: 409 });
+    expect(storedRecord()?.consumedAt).toBeNull();
+    expect(events()).toEqual([]);
+  });
+});
+
+describe("releaseQuickStart", () => {
+  it("hands a consumed start back after a failed send, so it can start again, and counts byggstart once", async () => {
+    expect(await consume()).toMatchObject({ status: "started" });
+    const firstConsumedAt = storedRecord()?.firstConsumedAt;
+    expect(firstConsumedAt).toEqual(expect.any(Number));
+
+    expect(await release()).toEqual({ status: "released", httpStatus: 200 });
+    expect(storedRecord()).toMatchObject({ consumedAt: null, firstConsumedAt, answers: record.answers });
+
+    expect(await consume()).toMatchObject({ status: "started" });
+    expect(storedRecord()?.firstConsumedAt).toBe(firstConsumedAt);
+    expect(events()).toEqual([{ path: `/kostnadsfri/${slug}/byggstart`, user_id: ownerId, referrer: correlation }]);
+  });
+
+  it("changes nothing once the build has made a new version", async () => {
+    expect(await consume()).toMatchObject({ status: "started" });
+    fixture.db.prepare("INSERT INTO engine_versions (id, chat_id, version_number, files_json) VALUES ('v2', ?, 2, '[]')").run(chatId);
+    expect(await release()).toMatchObject({ status: "unavailable", reason: "moved_on", httpStatus: 409 });
+    expect(storedRecord()?.consumedAt).toEqual(expect.any(Number));
+  });
+
+  it("is a no-op on an open start and refuses other accounts and unknown starts", async () => {
+    expect(await release()).toEqual({ status: "released", httpStatus: 200 });
+    expect(storedRecord()?.consumedAt).toBeNull();
+    expect(await consume()).toMatchObject({ status: "started" });
+    await expect(release({ user: { id: "intruder", email: "someone@example.com", provider: "email" } })).rejects.toBeInstanceOf(QuickStartDenied);
+    await expect(release({ user: { ...owner, provider: KOSTNADSFRI_CAMPAIGN_CLAIMED_PROVIDER } })).rejects.toBeInstanceOf(QuickStartDenied);
+    expect(await release({ id: "00000000-0000-4000-8000-000000000000" })).toMatchObject({ status: "unavailable", reason: "not_found" });
+    expect(await release({ chatId: "other-chat" })).toMatchObject({ status: "unavailable", reason: "not_found" });
+    expect(storedRecord()?.consumedAt).toEqual(expect.any(Number));
+  });
+});

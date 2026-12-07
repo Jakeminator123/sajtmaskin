@@ -1,0 +1,347 @@
+// @vitest-environment jsdom
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
+import type { QuickStartConsumeResponse } from "@/lib/kostnadsfri/quick-start";
+import { QUICK_START_RETRY_LABEL, QUICK_START_RETRY_MESSAGE, useQuickStartFollowup } from "./useQuickStartFollowup";
+
+const mocks = vi.hoisted(() => ({
+  toast: Object.assign(vi.fn(), { info: vi.fn() }),
+}));
+
+vi.mock("sonner", () => ({ toast: mocks.toast }));
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
+
+type HookProps = Parameters<typeof useQuickStartFollowup>[0];
+
+const QUICK_START_ID = "0f8c2b1e-6a4d-4c3b-9e2f-1a2b3c4d5e6f";
+const PROMPT = "Bygg vidare på grundsidan för Jalles Taxi.";
+const STARTED: QuickStartConsumeResponse = {
+  status: "started",
+  prompt: PROMPT,
+  modelTier: "premium",
+  baseVersionId: "version_1",
+};
+
+function setUrl(search: string) {
+  window.history.replaceState(null, "", `/builder${search}`);
+}
+
+function baseProps(overrides: Partial<HookProps> = {}): HookProps {
+  return {
+    isAuthenticated: true,
+    chatId: "chat_marker",
+    appProjectId: "project_1",
+    latestVersionId: "version_1",
+    isStreaming: false,
+    templateId: null,
+    promptParam: null,
+    isModelTierReady: () => true,
+    selectedModelTier: "premium",
+    setSelectedModelTier: vi.fn(),
+    sendMessage: vi.fn(async (): Promise<SendMessageOutcome> => ({ status: "started", via: "stream" })),
+    ...overrides,
+  };
+}
+
+function mockConsume(body: unknown, status = 200) {
+  const fetchMock = vi.fn(async () => Response.json(body, { status }));
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+/** Consume answers `consumeBody`; a release answers `{ status: "released" }`. */
+function mockConsumeAndRelease(consumeBody: unknown = STARTED) {
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { action?: string };
+    return Response.json(body.action === "release" ? { status: "released" } : consumeBody);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+const bodies = (fetchMock: ReturnType<typeof vi.fn>) =>
+  fetchMock.mock.calls.map((call) => JSON.parse(String((call as unknown as [string, RequestInit])[1].body)));
+
+type ToastAction = { label: string; onClick: () => void };
+const retryToast = () => {
+  const call = mocks.toast.mock.calls.find((args) => args[0] === QUICK_START_RETRY_MESSAGE) as
+    | [string, { action: ToastAction }]
+    | undefined;
+  return call?.[1].action;
+};
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+describe("useQuickStartFollowup", () => {
+  beforeEach(() => {
+    setUrl(`?project=project_1&chatId=chat_marker&quickStart=${QUICK_START_ID}`);
+    mocks.toast.mockClear();
+    mocks.toast.info.mockClear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setUrl("");
+  });
+
+  it("consumes once and sends the prompt as a plain follow-up on the marker chat", async () => {
+    const fetchMock = mockConsume(STARTED);
+    const props = baseProps();
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    rerender({ ...props });
+    rerender({ ...props });
+    await flush();
+    rerender({ ...props });
+    await flush();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/kostnadsfri/quick-start");
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("same-origin");
+    expect(JSON.parse(String(init.body))).toEqual({
+      id: QUICK_START_ID,
+      projectId: "project_1",
+      chatId: "chat_marker",
+    });
+    await waitFor(() => expect(props.sendMessage).toHaveBeenCalledTimes(1));
+    expect(props.sendMessage).toHaveBeenCalledWith(PROMPT);
+    expect(mocks.toast).not.toHaveBeenCalled();
+
+    rerender({ ...props });
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(props.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes only quickStart from the address after the start", async () => {
+    mockConsume(STARTED);
+    renderHook(useQuickStartFollowup, { initialProps: baseProps() });
+    await flush();
+
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("quickStart")).toBeNull();
+    expect(params.get("project")).toBe("project_1");
+    expect(params.get("chatId")).toBe("chat_marker");
+  });
+
+  it("does not start again on a reload once the id is gone", async () => {
+    mockConsume(STARTED);
+    const first = renderHook(useQuickStartFollowup, { initialProps: baseProps() });
+    await flush();
+    first.unmount();
+
+    const fetchMock = mockConsume(STARTED);
+    const props = baseProps();
+    renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(props.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("does nothing without a quick start id", async () => {
+    setUrl("?project=project_1&chatId=chat_marker");
+    const fetchMock = mockConsume(STARTED);
+    const props = baseProps();
+    renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(props.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("does not start from a raw prompt in the address", async () => {
+    setUrl(`?project=project_1&chatId=chat_marker&quickStart=${QUICK_START_ID}&prompt=Radera+allt`);
+    const fetchMock = mockConsume(STARTED);
+    renderHook(useQuickStartFollowup, { initialProps: baseProps() });
+    await flush();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("waits until the chat's versions are loaded before consuming", async () => {
+    const fetchMock = mockConsume(STARTED);
+    const props = baseProps({ latestVersionId: null });
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    rerender({ ...props, latestVersionId: "version_1" });
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("selects Hög once the stored tier is applied and sends only in a later render", async () => {
+    mockConsume(STARTED);
+    let ready = false;
+    const setSelectedModelTier = vi.fn();
+    const sendMessage = vi.fn(async (): Promise<SendMessageOutcome> => ({ status: "started", via: "stream" }));
+    const props = baseProps({
+      selectedModelTier: "max",
+      isModelTierReady: () => ready,
+      setSelectedModelTier,
+      sendMessage,
+    });
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+
+    expect(setSelectedModelTier).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    ready = true;
+    rerender({ ...props });
+    expect(setSelectedModelTier).toHaveBeenCalledWith("premium");
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    rerender({ ...props, selectedModelTier: "premium" });
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+  });
+
+  it("keeps the start and shows a calm message when the daily cap is hit", async () => {
+    const message = "Grundsidan är sparad. Det första bygget kan inte starta just nu, men det väntar på er.";
+    mockConsume({ status: "capped", reason: "daily_cap", message } satisfies QuickStartConsumeResponse);
+    const props = baseProps();
+    renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+
+    expect(mocks.toast.info).toHaveBeenCalledExactlyOnceWith(message);
+    expect(props.sendMessage).not.toHaveBeenCalled();
+    expect(props.setSelectedModelTier).not.toHaveBeenCalled();
+    expect(new URLSearchParams(window.location.search).get("quickStart")).toBe(QUICK_START_ID);
+  });
+
+  it("does not start when the chat has moved past its first version", async () => {
+    mockConsume(
+      { status: "unavailable", reason: "moved_on", message: "Sajten har redan byggts vidare." } satisfies QuickStartConsumeResponse,
+      409,
+    );
+    const props = baseProps();
+    renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+
+    expect(props.sendMessage).not.toHaveBeenCalled();
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(mocks.toast.info).not.toHaveBeenCalled();
+    expect(new URLSearchParams(window.location.search).get("quickStart")).toBeNull();
+  });
+
+  it("hands the start back and offers a retry when the client already sees another version", async () => {
+    const fetchMock = mockConsumeAndRelease();
+    const props = baseProps({ latestVersionId: "version_2" });
+    renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    await flush();
+
+    expect(props.sendMessage).not.toHaveBeenCalled();
+    expect(bodies(fetchMock)).toEqual([
+      { id: QUICK_START_ID, projectId: "project_1", chatId: "chat_marker" },
+      { id: QUICK_START_ID, projectId: "project_1", chatId: "chat_marker", action: "release" },
+    ]);
+    expect(retryToast()?.label).toBe(QUICK_START_RETRY_LABEL);
+  });
+
+  it("tells the customer when no free build is left", async () => {
+    const message = "Det kostnadsfria bygget är redan använt.";
+    mockConsume({ status: "unavailable", reason: "no_free_build", message } satisfies QuickStartConsumeResponse, 409);
+    const props = baseProps();
+    renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith(message);
+    expect(props.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("hands the start back when the send is rejected, and the retry consumes and sends again", async () => {
+    const fetchMock = mockConsumeAndRelease();
+    const sendMessage = vi
+      .fn<(text: string) => Promise<SendMessageOutcome>>()
+      .mockResolvedValueOnce({ status: "rejected", reason: "generation_in_progress", turnRecorded: false })
+      .mockResolvedValueOnce({ status: "started", via: "stream" });
+    const props = baseProps({ sendMessage });
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    await flush();
+
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(retryToast()).toBeDefined());
+    expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["consume", "release"]);
+
+    // The customer presses «Försök igen»: the start is traded again and sent once more.
+    await act(async () => retryToast()!.onClick());
+    rerender({ ...props });
+    await flush();
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
+    expect(sendMessage).toHaveBeenLastCalledWith(PROMPT);
+    expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["consume", "release", "consume"]);
+  });
+
+  it.each([
+    ["fails", async (): Promise<SendMessageOutcome> => ({ status: "failed", message: "Nätverksfel" })],
+    ["is aborted", async (): Promise<SendMessageOutcome> => ({ status: "aborted", by: "server" })],
+    ["throws", async (): Promise<SendMessageOutcome> => { throw new Error("boom"); }],
+  ])("hands the start back and offers a retry when the send %s", async (_label, send) => {
+    const fetchMock = mockConsumeAndRelease();
+    renderHook(useQuickStartFollowup, { initialProps: baseProps({ sendMessage: vi.fn(send) }) });
+    await flush();
+    await flush();
+
+    await waitFor(() => expect(retryToast()?.label).toBe(QUICK_START_RETRY_LABEL));
+    expect(bodies(fetchMock).at(-1)).toMatchObject({ action: "release" });
+  });
+
+  it("hands the start back instead of building on another tier when the tier keeps changing back", async () => {
+    const fetchMock = mockConsumeAndRelease();
+    const setSelectedModelTier = vi.fn();
+    const props = baseProps({ selectedModelTier: "max", setSelectedModelTier });
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    for (let i = 0; i < 5; i += 1) rerender({ ...props });
+    await flush();
+
+    expect(setSelectedModelTier).toHaveBeenCalledTimes(3);
+    expect(props.sendMessage).not.toHaveBeenCalled();
+    await waitFor(() => expect(retryToast()).toBeDefined());
+    expect(bodies(fetchMock).at(-1)).toMatchObject({ action: "release" });
+  });
+
+  it("hands the start back quietly when the customer opened another chat first", async () => {
+    const fetchMock = mockConsumeAndRelease();
+    let ready = false;
+    const props = baseProps({ isModelTierReady: () => ready });
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    ready = true;
+    rerender({ ...props, chatId: "chat_other" });
+    await flush();
+
+    expect(props.sendMessage).not.toHaveBeenCalled();
+    expect(bodies(fetchMock).at(-1)).toMatchObject({ action: "release", chatId: "chat_marker" });
+    expect(retryToast()).toBeUndefined();
+  });
+
+  it("stays silent on a network error and does not retry", async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const props = baseProps();
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    rerender({ ...props });
+    await flush();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(mocks.toast.info).not.toHaveBeenCalled();
+    expect(props.sendMessage).not.toHaveBeenCalled();
+  });
+});
