@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { alinaAvailable, alinaUser, alinaVisitor, forwardAlina, type AlinaVisitor } from "@/lib/avatar/alina-local";
-import { ALINA_VOICE_UNAVAILABLE_COPY } from "@/lib/avatar/alina-audience";
+import { ALINA_VOICE_UNAVAILABLE_COPY, alinaSameOrigin } from "@/lib/avatar/alina-audience";
 import { hostedAlina } from "@/lib/avatar/alina-hosted";
 import {
   ALINA_SPEECH_MAX_CHARS,
   alinaSpeechChars,
   alinaSpeechCostCents,
+  alinaWelcomeName,
   alinaWelcomeText,
   chargeAlinaSpeech,
   peekAlinaSpeech,
@@ -115,19 +116,26 @@ export async function POST(request: NextRequest, context: Context) {
     }
     displayName = input.testName.trim().slice(0, 45);
   }
+  // Hosted speech sends exactly what the cap counted: the trimmed reply (JS
+  // trims more than Python's strip, e.g. U+FEFF) and a customer's first name.
+  const text = visitor && typeof input.text === "string" ? input.text.trim() : input.text;
+  const welcomeName = customer ? alinaWelcomeName(displayName) : displayName;
   const body =
     input.kind === "welcome"
-      ? { kind: "welcome", name: displayName }
-      : { kind: "reply", text: input.text };
+      ? { kind: "welcome", name: welcomeName }
+      : { kind: "reply", text };
   // A customer's reply never starts a GPU: timed visemes only.
   const method = customer ? "visemes" : input.method;
   const payload = { ...body, ...(method ? { method } : {}),
     ...(voicePreview ? { voice: input.voice, tempo: input.tempo } : {}) };
   if (!visitor) return forwardAlina(request, "/api/alina/" + route, payload, owner);
 
-  const spoken = input.kind === "welcome" ? alinaWelcomeText(displayName)
-    : typeof input.text === "string" ? input.text.trim() : "";
+  const spoken = input.kind === "welcome" ? alinaWelcomeText(welcomeName)
+    : typeof text === "string" ? text : "";
   if (customer) {
+    // Before any charge: forwardAlina would refuse a cross-site write after it.
+    if (!alinaSameOrigin(request))
+      return NextResponse.json({ error: "Begäran måste komma från samma sajt." }, { status: 403 });
     const chars = alinaSpeechChars(spoken);
     if (chars < 1 || chars > ALINA_SPEECH_MAX_CHARS)
       return NextResponse.json({ error: `Repliken får innehålla 1–${ALINA_SPEECH_MAX_CHARS} tecken.` }, { status: 400 });

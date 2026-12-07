@@ -6,7 +6,7 @@ import { requireAdminAccess } from "@/lib/auth/admin";
 import { isAdminEmailEdge } from "@/lib/auth/edge-auth";
 import { OPENCLAW } from "@/lib/config";
 import { checkOpenClawGatewayHealth } from "@/lib/openclaw/status";
-import { ALINA_VOICE_UNAVAILABLE_COPY, alinaAudience, alinaAudienceAdmits } from "./alina-audience";
+import { ALINA_VOICE_UNAVAILABLE_COPY, alinaAudience, alinaAudienceAdmits, alinaSameOrigin } from "./alina-audience";
 import { hostedAlina } from "./alina-hosted";
 
 /** A signed-in visitor that `ALINA_AVATAR_AUDIENCE` admits to hosted speech (H30). */
@@ -61,9 +61,7 @@ export async function forwardAlina(
   const remote = hostedAlina();
   if (!remote && !isLocalAlinaRequest(request))
     return NextResponse.json({ error: "Alinas studio är avstängd." }, { status: 404 });
-  const origin =
-    request.nextUrl.protocol + "//" + (request.headers.get("host") ?? request.nextUrl.host);
-  if (request.method === "POST" && request.headers.get("origin") !== origin) {
+  if (!alinaSameOrigin(request)) {
     return NextResponse.json({ error: "Begäran måste komma från samma sajt." }, { status: 403 });
   }
   // Only a visitor the route admitted (H30) skips the admin gate. A customer

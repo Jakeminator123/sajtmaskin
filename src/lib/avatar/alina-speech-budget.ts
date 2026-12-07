@@ -8,7 +8,7 @@ import { recordLlmUsage } from "@/lib/observability/llm-usage";
  * användare och dag»).
  *
  * Each reply is charged in cents with the talserver's own reservation formula
- * (`scripts/alina/server.py`, `prepare_render`: max 0.02 USD, 1 USD per 1,000
+ * (`scripts/alina/server.py`, `prepare_render`: at least 0.02 USD, 1 USD per 1,000
  * characters). Two Upstash buckets per UTC day: the account's own
  * (`ALINA_USER_DAILY_USD`, default 5) and one for all accounts together
  * (`ALINA_GLOBAL_DAILY_USD`, default 10). The account's bucket is checked
@@ -42,11 +42,17 @@ export function alinaSpeechCostCents(text: string): number {
 }
 
 /**
- * Upper bound of the talserver's welcome (`welcome()` in server.py). It may
- * fall back to the shorter neutral greeting, never to a longer one.
+ * The name a customer's welcome sends: the first word, at most 45 code
+ * points. `welcome()` in server.py keeps at most this word (Python splits on
+ * more whitespace), or falls back to the shorter neutral greeting.
  */
+export function alinaWelcomeName(name: string): string {
+  return Array.from(name.trim().split(/\s+/)[0] ?? "").slice(0, 45).join("");
+}
+
+/** The welcome charged for `alinaWelcomeName(name)`: never shorter than the talserver's. */
 export function alinaWelcomeText(name: string): string {
-  const first = name.trim().split(/\s+/)[0]?.slice(0, 45) ?? "";
+  const first = alinaWelcomeName(name);
   return `Hej${first ? " " + first : ""}! Jag heter Alina. Vad vill du skapa idag?`;
 }
 

@@ -54,6 +54,15 @@ describe("readAlinaAvatarEnabled — /api/alina/config is the only switch", () =
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("asks again on the next mount after a talserver or counter outage, but keeps a refusal (H30)", async () => {
+    vi.stubGlobal("fetch", respond(200, { enabled: false, reason: "unavailable" }));
+    await expect(readAlinaAvatarEnabled()).resolves.toBe(false);
+    vi.stubGlobal("fetch", respond(200, { enabled: false, reason: "audience" }));
+    await expect(readAlinaAvatarEnabled()).resolves.toBe(false);
+    await expect(readAlinaAvatarEnabled()).resolves.toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("asks again after the scene went back to text (H30)", async () => {
     vi.stubGlobal("fetch", respond(200, { enabled: true }));
     await expect(readAlinaAvatarEnabled()).resolves.toBe(true);

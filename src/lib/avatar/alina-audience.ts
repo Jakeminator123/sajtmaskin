@@ -12,6 +12,8 @@
  * keeps the avatar closed rather than open. No server imports: `src/proxy.ts`
  * reads this for the scene's private files.
  */
+import type { NextRequest } from "next/server";
+
 export type AlinaAudience = { accounts: boolean };
 
 /**
@@ -35,4 +37,13 @@ export function alinaAudienceAdmits(
   visitor: { signedIn: boolean; admin: boolean },
 ): boolean {
   return visitor.admin || (visitor.signedIn && audience.accounts);
+}
+
+/**
+ * A browser write must come from this site. `forwardAlina` checks it, and the
+ * speech route checks it before a customer's reply is charged (H30).
+ */
+export function alinaSameOrigin(request: NextRequest): boolean {
+  const origin = request.nextUrl.protocol + "//" + (request.headers.get("host") ?? request.nextUrl.host);
+  return request.method !== "POST" || request.headers.get("origin") === origin;
 }

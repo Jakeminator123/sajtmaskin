@@ -28,7 +28,9 @@ export function readAlinaAvatarEnabled(visitor = visitorKey(useAuthStore.getStat
         if (pending?.request === request) pending = null;
         return false;
       }
-      const data = (await response.json()) as { enabled?: unknown } | null;
+      const data = (await response.json()) as { enabled?: unknown; reason?: unknown } | null;
+      // A talserver or counter outage is retried on the next mount, like a 503 (H30).
+      if (data?.reason === "unavailable" && pending?.request === request) pending = null;
       return data?.enabled === true;
     })
     .catch(() => {

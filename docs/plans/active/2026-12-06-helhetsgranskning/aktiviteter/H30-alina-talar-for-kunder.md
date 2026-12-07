@@ -55,7 +55,7 @@ val nedan gäller.
 | Fråga | Varför |
 |---|---|
 | Ska CPU-podden på RunPod gå dygnet runt, och vad kostar den per timme? | Talet för kunder kräver att podden är igång. Poddens timpris ligger utanför taken ovan och bokförs separat. |
-| Höjs `ALINA_MONTHLY_STOP_USD` på podden till cirka 300 USD? | Det gemensamma taket på 10 USD per dygn kan ge cirka 300 USD i månaden. Med nuvarande 200 USD stoppar nödbromsen talet för alla, även admin, före månadens slut. |
+| Höjs `ALINA_MONTHLY_STOP_USD` på podden till minst cirka 350 USD? | Det gemensamma taket på 10 USD per dygn kan ge 310 USD en månad med 31 dygn, och nödbromsen räknar även modellanropen och administratörernas prov. Med nuvarande 200 USD stoppar nödbromsen talet för alla, även admin, före månadens slut. |
 | När sätts `ALINA_AVATAR_AUDIENCE=accounts` i Vercel, först i preview? | Standardvärdet `admin` gör mergen ofarlig. Aktiveringen är ägarens steg: variabeln ändras i Vercel och gäller från nästa deploy (en omdeploy räcker). Ingen kodändring behövs. |
 
 ## Uppföljningar (inte i PR A)
@@ -74,5 +74,9 @@ val nedan gäller.
 
 - Kostnad: med publiken öppen och båda taken fulla blir talet högst cirka
   10 USD per dygn, plus poddens drift.
+- Modellkostnad: med `accounts` går kundernas turer i avatarläget till spåret
+  `alina-init` (`src/app/api/openclaw/chat/route.ts:295` och `:651`). Den
+  LLM-kostnaden ligger utanför taltaket; kontots vanliga turtak (300 per dygn,
+  `src/lib/openclaw/chat-quota.ts`) gäller.
 - Åtkomst: inloggade kunder når scenens filer och sina egna taljobb. Studions
   regissörsvy, drift och röstprov kräver fortfarande admin.

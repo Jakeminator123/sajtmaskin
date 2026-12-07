@@ -25,10 +25,11 @@ vi.mock("@/lib/avatar/alina-speech-budget", async (importOriginal) => ({
   recordAlinaSpeech: budget.record,
 }));
 
-function post(body: object, route = "speech") {
+function post(body: object, route = "speech", origin = "http://localhost:3000") {
   const request = new NextRequest("http://localhost:3000/api/alina/" + route, {
     method: "POST",
     body: JSON.stringify(body),
+    headers: { origin },
   });
   return POST(request, { params: Promise.resolve({ path: [route] }) });
 }
@@ -182,16 +183,48 @@ describe("hosted speech for the audience in ALINA_AVATAR_AUDIENCE (H30)", () => 
     expect(response.status).toBe(200);
     expect(budget.charge).toHaveBeenCalledWith("123", 3);
     expect(forwardAlina).toHaveBeenCalledWith(expect.anything(), "/api/alina/speech",
-      { kind: "reply", text: "  " + "a".repeat(21) + " ", method: "visemes" }, undefined, customer);
+      { kind: "reply", text: "a".repeat(21), method: "visemes" }, undefined, customer);
     expect(budget.record).toHaveBeenCalledWith({ userId: "123", text: "a".repeat(21), kind: "reply", admin: false });
   });
 
-  it("charges a customer's welcome at the length of their first name", async () => {
+  it("charges a customer's welcome at the length of the first name it sends", async () => {
     alinaVisitor.mockResolvedValue({ ok: true, visitor: customer });
     await post({ kind: "welcome" });
     expect(budget.charge).toHaveBeenCalledWith("123", 6);
     expect(forwardAlina).toHaveBeenCalledWith(expect.anything(), "/api/alina/speech",
-      { kind: "welcome", name: "Anna-Lisa Lind", method: "visemes" }, undefined, customer);
+      { kind: "welcome", name: "Anna-Lisa", method: "visemes" }, undefined, customer);
+  });
+
+  // The talserver's length: Python's strip() keeps U+FEFF, which JS trim() removes.
+  const talserverChars = (text: string) =>
+    Array.from(text.replace(/^[\t-\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t-\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu, "")).length;
+
+  it.each([
+    ["leading", "\uFEFF".repeat(449) + "a"],
+    ["trailing", "a" + "\uFEFF".repeat(449)],
+    ["both", "\uFEFF".repeat(200) + " a " + "\uFEFF".repeat(249)],
+  ])("sends the talserver exactly the reply it charged, even with %s BOM padding (P1)", async (_case, text) => {
+    alinaVisitor.mockResolvedValue({ ok: true, visitor: customer });
+    await post({ kind: "reply", text });
+    const sent = forwardAlina.mock.calls[0][2] as { text: string };
+    expect(budget.charge).toHaveBeenCalledWith("123", 2);
+    expect(talserverChars(sent.text)).toBe(1);
+  });
+
+  it("charges a welcome with a long astral first name at the talserver's length (P1)", async () => {
+    alinaVisitor.mockResolvedValue({ ok: true, visitor: { ...customer, name: "\u{20000}".repeat(46) + " Lind" } });
+    await post({ kind: "welcome" });
+    const sent = forwardAlina.mock.calls[0][2] as { name: string };
+    expect(Array.from(sent.name)).toHaveLength(45);
+    // welcome() in server.py: "Hej " + 45 code points + "! Jag heter Alina. Vad vill du skapa idag?" = 91.
+    expect(budget.charge).toHaveBeenCalledWith("123", 10);
+  });
+
+  it("refuses a cross-site write before the reply is charged (P3)", async () => {
+    alinaVisitor.mockResolvedValue({ ok: true, visitor: customer });
+    expect((await post({ kind: "reply", text: "Hej." }, "speech", "https://elsewhere.example")).status).toBe(403);
+    expect(budget.charge).not.toHaveBeenCalled();
+    expect(forwardAlina).not.toHaveBeenCalled();
   });
 
   it.each([
