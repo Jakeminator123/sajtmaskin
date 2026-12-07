@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useRef } from "react";
 import { GUIDED_BUILD_SOURCE } from "@/lib/builder/guided-build-choices";
-import { toast } from "sonner";
 import { warnLog } from "@/lib/utils/debug";
-import { STREAM_SAFETY_TIMEOUT_DEFAULT_MS } from "./constants";
+import {
+  STREAM_RESPONSE_TIMEOUT_MS,
+  STREAM_RESUME_GRACE_MS,
+  STREAM_SILENCE_TIMEOUT_MS,
+  STREAM_TIMER_LATE_MS,
+} from "./constants";
 import type {
   ChatMessagingParams,
   ChatMessagingReturn,
   MessageOptions,
   SendMessageOutcome,
 } from "./types";
-import { clearCreateChatLock } from "./helpers";
+import { clearCreateChatLock, StreamStalledError } from "./helpers";
 import { useCreateChat } from "./useCreateChat";
 import { useSendMessage } from "./useSendMessage";
 import { useAutoFix } from "./useAutoFix";
@@ -31,43 +35,77 @@ export function useChatMessaging(params: ChatMessagingParams): ChatMessagingRetu
 
   const streamAbortRef = useRef<AbortController | null>(null);
   const lastSentSystemPromptRef = useRef<string | null>(null);
-  const activeStreamTimeoutMsRef = useRef<number>(STREAM_SAFETY_TIMEOUT_DEFAULT_MS);
   const streamingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const timerDueAtRef = useRef(0);
+  // "response": waiting for the first byte (no pings yet). "stream": every
+  // event, pings included, proves the stream alive.
+  const streamPhaseRef = useRef<"idle" | "response" | "stream">("idle");
+  const lastStreamActivityAtRef = useRef(0);
 
-  const touchStreamSafetyTimer = useCallback(
-    (timeoutMs?: number) => {
-      const resolvedTimeoutMs = timeoutMs ?? activeStreamTimeoutMsRef.current;
-      if (streamingTimerRef.current) clearTimeout(streamingTimerRef.current);
-      streamingTimerRef.current = setTimeout(() => {
-        streamingTimerRef.current = null;
-        warnLog("v0", "Stream safety timeout reached — force-clearing isStreaming");
-        streamAbortRef.current?.abort();
-        toast.error("Genereringen tog för lång tid. Försök igen eller kör reparera preview.", {
-          duration: 8000,
-        });
-        setMessages((prev) =>
-          prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)),
-        );
-      }, resolvedTimeoutMs);
-    },
-    [setMessages],
-  );
+  /**
+   * The stream-safety timer. A started stream that stays silent for a few
+   * missed pings is given up with `StreamStalledError`; the sender then reads
+   * the build's state instead of showing an error or "Bygger …" forever.
+   */
+  const armStreamTimer = useCallback((delayMs: number) => {
+    if (streamingTimerRef.current) clearTimeout(streamingTimerRef.current);
+    timerDueAtRef.current = Date.now() + delayMs;
+    const fire = () => {
+      streamingTimerRef.current = null;
+      // Hidden pages show the customer nothing and, on mobile, have their
+      // network suspended. Decide when the page is looked at again.
+      const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+      // A late timer means JavaScript was suspended; buffered events may be
+      // about to arrive. Give the stream one ping to prove itself.
+      if (hidden || Date.now() - timerDueAtRef.current > STREAM_TIMER_LATE_MS) {
+        timerDueAtRef.current = Date.now() + STREAM_RESUME_GRACE_MS;
+        streamingTimerRef.current = setTimeout(fire, STREAM_RESUME_GRACE_MS);
+        return;
+      }
+      warnLog("builder", "Stream gave no sign of life — giving it up and reading the build state", {
+        phase: streamPhaseRef.current,
+      });
+      streamPhaseRef.current = "idle";
+      streamAbortRef.current?.abort(new StreamStalledError());
+    };
+    streamingTimerRef.current = setTimeout(fire, delayMs);
+  }, []);
 
-  const startStreamSafetyTimer = useCallback(
-    (timeoutMs?: number) => {
-      activeStreamTimeoutMsRef.current = timeoutMs ?? STREAM_SAFETY_TIMEOUT_DEFAULT_MS;
-      touchStreamSafetyTimer(activeStreamTimeoutMsRef.current);
-    },
-    [touchStreamSafetyTimer],
-  );
+  const touchStreamSafetyTimer = useCallback(() => {
+    streamPhaseRef.current = "stream";
+    lastStreamActivityAtRef.current = Date.now();
+    armStreamTimer(STREAM_SILENCE_TIMEOUT_MS);
+  }, [armStreamTimer]);
+
+  const startStreamSafetyTimer = useCallback(() => {
+    streamPhaseRef.current = "response";
+    armStreamTimer(STREAM_RESPONSE_TIMEOUT_MS);
+  }, [armStreamTimer]);
 
   const clearStreamSafetyTimer = useCallback(() => {
     if (streamingTimerRef.current) {
       clearTimeout(streamingTimerRef.current);
       streamingTimerRef.current = null;
     }
-    activeStreamTimeoutMsRef.current = STREAM_SAFETY_TIMEOUT_DEFAULT_MS;
+    streamPhaseRef.current = "idle";
   }, []);
+
+  // Back on screen or back online: a stream that has been silent longer than
+  // one ping must prove it is alive within the grace, or it is given up.
+  useEffect(() => {
+    const checkStreamAlive = () => {
+      if (document.visibilityState === "hidden" || streamPhaseRef.current !== "stream") return;
+      if (Date.now() - lastStreamActivityAtRef.current <= STREAM_RESUME_GRACE_MS) return;
+      if (timerDueAtRef.current - Date.now() <= STREAM_RESUME_GRACE_MS && streamingTimerRef.current) return;
+      armStreamTimer(STREAM_RESUME_GRACE_MS);
+    };
+    document.addEventListener("visibilitychange", checkStreamAlive);
+    window.addEventListener("online", checkStreamAlive);
+    return () => {
+      document.removeEventListener("visibilitychange", checkStreamAlive);
+      window.removeEventListener("online", checkStreamAlive);
+    };
+  }, [armStreamTimer]);
 
   useEffect(() => {
     if (!chatId) {
@@ -95,12 +133,16 @@ export function useChatMessaging(params: ChatMessagingParams): ChatMessagingRetu
     [params.buildIntent, params.buildMethod, params.builderUi],
   );
 
+  // A toast's «Försök igen» must go through the public send below, so a retry
+  // keeps the autofix bookkeeping of a normal send.
+  const retrySendRef = useRef<((message: string, options?: MessageOptions) => Promise<SendMessageOutcome>) | null>(null);
   const sharedDeps = {
     streamAbortRef,
     lastSentSystemPromptRef,
     startStreamSafetyTimer,
     touchStreamSafetyTimer: touchStreamSafetyTimer as () => void,
     clearStreamSafetyTimer,
+    retrySendRef,
   };
 
   const {
@@ -143,6 +185,9 @@ export function useChatMessaging(params: ChatMessagingParams): ChatMessagingRetu
     },
     [sendMessageRaw],
   );
+  useEffect(() => {
+    retrySendRef.current = sendMessage;
+  }, [sendMessage]);
 
   const isGenerationActive = useCallback(() => generationActiveRef.current, []);
 

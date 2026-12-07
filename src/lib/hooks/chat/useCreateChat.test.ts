@@ -14,7 +14,7 @@ import type { ChatMessagingParams } from "./types";
 import { useChatMessaging } from "./useChatMessaging";
 import { usePersistedChatMessages } from "@/lib/hooks/usePersistedChatMessages";
 import { loadPersistedMessages, persistMessages } from "@/lib/builder/messages-storage";
-import { STREAM_SAFETY_TIMEOUT_DEFAULT_MS } from "./constants";
+import { STREAM_RESPONSE_TIMEOUT_MS } from "./constants";
 
 const handleSseStream = vi.hoisted(() => vi.fn());
 const toast = vi.hoisted(() => {
@@ -173,7 +173,7 @@ describe("creation cancellation during explicit URL navigation", () => {
     let oldRequest!: Promise<boolean>;
     await act(async () => { oldRequest = result.current.createNewChat("A STREAMING"); });
     expect(result.current.isCreatingChat).toBe(true);
-    const timerIndex = setTimer.mock.calls.findIndex(([, delay]) => delay === STREAM_SAFETY_TIMEOUT_DEFAULT_MS);
+    const timerIndex = setTimer.mock.calls.findIndex(([, delay]) => delay === STREAM_RESPONSE_TIMEOUT_MS);
     expect(timerIndex).toBeGreaterThanOrEqual(0);
     const oldTimer = setTimer.mock.results[timerIndex].value;
     rerender({ urlChatId: "B" });
@@ -206,7 +206,7 @@ describe("creation cancellation during explicit URL navigation", () => {
     rerender({ urlChatId: "B" });
     await act(async () => { newRequest = result.current.createNewChat("NEW PROMPT"); });
     const timerIndexes = setTimer.mock.calls.flatMap(([, delay], index) =>
-      delay === STREAM_SAFETY_TIMEOUT_DEFAULT_MS ? [index] : []);
+      delay === STREAM_RESPONSE_TIMEOUT_MS ? [index] : []);
     expect(timerIndexes).toHaveLength(2);
     const newTimer = setTimer.mock.results[timerIndexes[1]].value;
     clearTimer.mockClear();

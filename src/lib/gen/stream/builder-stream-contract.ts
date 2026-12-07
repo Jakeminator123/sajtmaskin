@@ -20,6 +20,13 @@
  * select a provider and pipe its output through this contract.
  */
 
+/**
+ * A long-running builder stream pings at this interval while it is otherwise
+ * silent. The client's silence window (`routeTimeouts.streamSafetyTimeoutMs`)
+ * is a few missed pings, so a stream that stops pinging is given up quickly.
+ */
+export const BUILDER_STREAM_PING_INTERVAL_MS = 15_000;
+
 export type BuilderMetaPayload = Record<string, unknown>;
 export type BuilderDonePayload = Record<string, unknown> & {
   /** Only the execution owner may attest that a failed order persisted no artefact. */

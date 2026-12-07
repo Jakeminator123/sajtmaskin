@@ -44,6 +44,8 @@ export {
   isAbortLikeError,
   isClientInitiatedAbort,
   isSajtmaskinAuthRequired,
+  isStreamStalled,
+  StreamStalledError,
   buildStreamErrorMessage,
 } from "./helpers-errors";
 

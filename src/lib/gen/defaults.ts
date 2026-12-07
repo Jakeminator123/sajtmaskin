@@ -98,7 +98,12 @@ export const BRIEF_MAX_OUTPUT_TOKENS = readIntEnv(
 // TIMEOUTS
 // ============================================================================
 
-export const STREAM_SAFETY_TIMEOUT_DEFAULT_MS = readIntEnv(
+/**
+ * The client's silence window once a builder stream has started: how long it
+ * may go without any event (pings included, every 15 s) before the client
+ * gives it up and reads the build's state instead.
+ */
+export const STREAM_SILENCE_TIMEOUT_MS = readIntEnv(
   rt.streamSafetyTimeoutMs.envKey,
   rt.streamSafetyTimeoutMs.default,
   rt.streamSafetyTimeoutMs.min,
@@ -124,6 +129,14 @@ export const VERIFY_REPAIR_ROUTE_BUDGET_SECONDS = rt.verifyRepairRouteMaxDuratio
 // Same rule for the create/follow-up stream routes: their baked `maxDuration`
 // comes from this default, so anything that must outlast a build derives here.
 export const ENGINE_ROUTE_BUDGET_SECONDS = rt.engineRouteMaxDurationSeconds.default;
+
+/**
+ * The client's wait for a build response to start. Brief and orchestration run
+ * before the server sends its first byte and before it pings, so the silence
+ * window does not apply yet. Kept 30 s under the route ceiling so the client
+ * gives up before the platform kills the request.
+ */
+export const STREAM_RESPONSE_TIMEOUT_MS = ENGINE_ROUTE_BUDGET_SECONDS * 1000 - 30_000;
 
 /** Watchdog for versions stuck in `verifying` — aligned with the static repair/quality-gate route budget. */
 export const STALE_VERIFICATION_TIMEOUT_MS = VERIFY_REPAIR_ROUTE_BUDGET_SECONDS * 1000;

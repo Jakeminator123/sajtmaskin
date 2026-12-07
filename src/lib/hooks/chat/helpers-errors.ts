@@ -193,6 +193,22 @@ export function buildApiErrorMessage(params: {
   return message;
 }
 
+/**
+ * Abort reason when the client gives up a silent build stream. Named
+ * AbortError so every abort-shaped check still treats it as the client's own
+ * abort; the sender tells it apart to read the build's state instead.
+ */
+export class StreamStalledError extends Error {
+  override name = "AbortError";
+  constructor() {
+    super("Byggströmmen var tyst för länge");
+  }
+}
+
+export function isStreamStalled(signal: AbortSignal | null | undefined): boolean {
+  return Boolean(signal?.aborted && signal.reason instanceof StreamStalledError);
+}
+
 /** User-facing copy when a codegen SSE connection drops (new chat or follow-up). Do not retry via a non-streaming POST. */
 export const CREATE_CHAT_CONNECTION_BROKEN_MESSAGE =
   "Anslutningen bröts. Beställningen kan redan vara sparad. Försök igen för att återansluta.";

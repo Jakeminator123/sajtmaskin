@@ -7,13 +7,15 @@ import {
   isDefiniteBuildRejection,
   pendingBuildRequest,
   followReplayedBuildRequest,
+  announceStalledBuild,
+  resolveStalledBuildRequest,
   restorePendingBuildChoices,
+  STALLED_BUILD_MESSAGES,
 } from "./build-request";
 import { toast } from "sonner";
 import { MODEL_LABELS, canonicalizeModelId, canonicalModelIdToOwnModelId, getBuildProfileId } from "@/lib/models/catalog";
 import { debugLog, errorLog } from "@/lib/utils/debug";
 import { PROMPT_SOURCE_UI_PART_TYPE } from "@/lib/builder/types";
-import { STREAM_SAFETY_TIMEOUT_DEFAULT_MS } from "./constants";
 import type {
   MessageOptions,
   ChatMessagingParams,
@@ -27,6 +29,7 @@ import {
   isAbortLikeError,
   isClientInitiatedAbort,
   isNetworkError,
+  isStreamStalled,
 } from "./helpers";
 import { handleSseStream } from "./stream-handlers";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
@@ -36,7 +39,7 @@ import {
   serializeAttachmentUrls,
 } from "@/lib/builder/pending-builder-draft";
 import { runF3FinalizeAction } from "@/lib/builder/f3-finalize-action";
-import { appendStreamWarning } from "@/lib/builder/stream-warning";
+import { appendStreamWarning, splitTrailingStreamWarning } from "@/lib/builder/stream-warning";
 import { dispatchF3Requirements, dispatchF3Status } from "@/lib/builder/project-env-events";
 import {
   buildInitBuildChoicesInstructions,
@@ -62,9 +65,13 @@ export function useSendMessage(
     ) => Promise<boolean>;
     streamAbortRef: React.MutableRefObject<AbortController | null>;
     lastSentSystemPromptRef: React.MutableRefObject<string | null>;
-    startStreamSafetyTimer: (timeoutMs?: number) => void;
+    startStreamSafetyTimer: () => void;
     touchStreamSafetyTimer: () => void;
     clearStreamSafetyTimer: () => void;
+    /** The public send (with its autofix bookkeeping) for a toast's «Försök igen». */
+    retrySendRef?: React.MutableRefObject<
+      ((message: string, options?: MessageOptions) => Promise<SendMessageOutcome>) | null
+    >;
   },
 ) {
   const {
@@ -116,6 +123,7 @@ export function useSendMessage(
     startStreamSafetyTimer,
     touchStreamSafetyTimer,
     clearStreamSafetyTimer,
+    retrySendRef,
   } = deps;
 
   const sendMessage = useCallback(
@@ -281,7 +289,58 @@ export function useSendMessage(
       // aborts (we cancelled this controller) vs server/provider-initiated
       // aborts (controller still un-aborted but `fetch` rejected).
       let streamController: AbortController | null = null;
+      let sentBaseVersionId: string | undefined;
       const isFirstBuildAfterGate = !activeVersionId;
+
+      /** A followed order finished on the server: show it like a streamed one. */
+      const completeFollowedOrder = (
+        order: { scope: string; id: string },
+        replayed: { versionId?: string },
+      ): SendMessageOutcome => {
+        finishBuildRequest(order.scope, order.id);
+        mutateVersions();
+        onGenerationComplete?.({ chatId, ...replayed });
+        clearPendingBuilderDraft();
+        if (isFirstBuildAfterGate && replayed.versionId) resetInitBuildChoices();
+        const versionId = replayed.versionId !== sentBaseVersionId ? replayed.versionId : undefined;
+        if (versionId) dispatchBuilderVersionSaved({
+          chatId, versionId, baseVersionId: sentBaseVersionId || undefined,
+          actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
+          turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
+        });
+        return { status: "started", via: "stream", ...(versionId && { versionId }) };
+      };
+
+      /**
+       * The stream went silent and was given up. Release "Bygger …" at once
+       * and read what the order became, instead of an error or a spinner that
+       * never ends. A new send or Avbryt ends the check.
+       */
+      const recoverStalledStream = async (
+        order: { scope: string; id: string },
+      ): Promise<SendMessageOutcome> => {
+        const recovery = new AbortController();
+        streamAbortRef.current = recovery;
+        const showLine = (line: string) => setMessages((prev) => prev.map((m) => m.id === assistantMessageId
+          ? { ...m, content: appendStreamWarning(splitTrailingStreamWarning(m.content ?? "").body, line), isStreaming: false }
+          : m));
+        showLine(STALLED_BUILD_MESSAGES.checking);
+        try {
+          const outcome = await resolveStalledBuildRequest(chatId, order, recovery.signal, setMessages);
+          if (outcome.state === "completed") {
+            return completeFollowedOrder(order, outcome.versionId ? { versionId: outcome.versionId } : {});
+          }
+          mutateVersions();
+          // A failed order is finished, so a retry builds anew; an unresolved one reconnects.
+          const message = announceStalledBuild(outcome.state, () => { void retrySendRef?.current?.(messageText, options); });
+          showLine(message);
+          return { status: "failed", message };
+        } catch {
+          return { status: "aborted", by: "client" };
+        } finally {
+          if (streamAbortRef.current === recovery) streamAbortRef.current = null;
+        }
+      };
 
       try {
         // Follow-ups are delta operations; keep the user's wording intact.
@@ -381,6 +440,7 @@ export function useSendMessage(
         const trimmedVersionId = usedEngineBaseVersionOverride
           ? engineBaseVersionIdOverride.trim()
           : activeVersionId?.trim();
+        sentBaseVersionId = trimmedVersionId;
         if (trimmedVersionId) {
           promptMeta.engineBaseVersionId = trimmedVersionId;
         }
@@ -456,7 +516,7 @@ export function useSendMessage(
         streamAbortRef.current?.abort();
         streamController = new AbortController();
         streamAbortRef.current = streamController;
-        startStreamSafetyTimer(STREAM_SAFETY_TIMEOUT_DEFAULT_MS);
+        startStreamSafetyTimer();
 
         const streamRequestStartedAt = Date.now();
         const recoveredIntent = recovery && buildRequestIntent(messageText, { options, ...recovery.controls, buildIntent: effectiveBuildIntent });
@@ -735,18 +795,7 @@ export function useSendMessage(
             options.onTurnAccepted?.();
             const replayed = await followReplayedBuildRequest(chatId, order.id, streamController.signal, setMessages, touchStreamSafetyTimer);
             streamController.signal.throwIfAborted();
-            finishBuildRequest(order.scope, order.id);
-            mutateVersions();
-            onGenerationComplete?.({ chatId, ...replayed });
-            clearPendingBuilderDraft();
-            if (isFirstBuildAfterGate && replayed.versionId) resetInitBuildChoices();
-            const versionId = replayed.versionId !== trimmedVersionId ? replayed.versionId : undefined;
-            if (versionId) dispatchBuilderVersionSaved({
-              chatId, versionId, baseVersionId: trimmedVersionId || undefined,
-              actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
-              turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
-            });
-            return { status: "started", via: "stream", ...(versionId && { versionId }) };
+            return completeFollowedOrder(order, replayed);
           }
           throw new Error("Ogiltigt svar från byggströmmen");
         }
@@ -797,6 +846,7 @@ export function useSendMessage(
         if (pendingOrder && isBuildRequestPending(pendingOrder.scope, pendingOrder.id)) {
           const pendingBuildRequestId = pendingOrder.id;
           setMessages((prev) => prev.map((m) => m.id === userMessageId ? { ...m, pendingBuildRequestId } : m));
+          if (isStreamStalled(streamController?.signal)) return await recoverStalledStream(pendingOrder);
         }
         if (isClientInitiatedAbort(error, streamController)) {
           debugLog("AI", "Streaming send aborted by client");
@@ -885,6 +935,7 @@ export function useSendMessage(
       startStreamSafetyTimer,
       touchStreamSafetyTimer,
       clearStreamSafetyTimer,
+      retrySendRef,
       streamAbortRef,
       lastSentSystemPromptRef,
       setPreviewPending,

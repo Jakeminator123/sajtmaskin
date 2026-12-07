@@ -872,11 +872,13 @@ def _render_repair_budget_timeout(ctx: BackofficeContext, man_path, manifest: di
         help="Quality-gate och manuell repair. Styr även stale-verification-watchdog.",
     )
     stream_timeout = _setting_number_input(
-        "Klientens stream-safety-timeout (millisekunder)",
+        "Klientens tystnadsvakt i byggströmmen (millisekunder)",
         rt.get("streamSafetyTimeoutMs"),
-        920000,
+        50000,
         step=1000,
         key="rt_stream",
+        help="Så länge får en startad byggström vara tyst innan klienten ger upp den och läser byggets läge. "
+        "Servern pingar var 15:e sekund; håll värdet över några missade pingar.",
     )
 
     _render_route_timeout_drift_status(ctx, manifest)
