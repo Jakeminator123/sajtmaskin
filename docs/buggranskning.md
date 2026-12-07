@@ -82,7 +82,8 @@ med konkret bevis i PR:en.
 - Promote-PR mot `master` och synk-PR behöver egen status på sin head.
   Granskningen kan fokusera på integrationen eftersom varje ingående PR redan
   granskats.
-- Direktpush till `preview` enligt Buggpass går via adminundantaget som förut.
+- Direktpush till `preview` går som förut via Jakobs adminundantag
+  ([Buggpass](runbooks/buggpass.md#github-och-pr-vägen)).
 
 ## SAJTMASKIN-BUGGRANSKARE
 

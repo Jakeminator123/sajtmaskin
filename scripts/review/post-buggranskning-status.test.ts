@@ -262,6 +262,16 @@ describe("run", () => {
     expect(lines.join("\n")).toContain(`[dry-run] POST https://api.github.com/repos/`);
   });
 
+  it("suggests --pr when success is bound to a bare SHA", async () => {
+    const lines: string[] = [];
+    await run(["--sha", HEAD, "--state", "success", "--reviewer", "Opus", "--dry-run"], {
+      env: {},
+      fetchImpl: vi.fn(),
+      log: (line) => lines.push(line),
+    });
+    expect(lines.join("\n")).toContain("Tips: lägg till --pr");
+  });
+
   it("dry-run with --pr only reads the PR and never posts", async () => {
     const fetchImpl = fakeGitHub();
     await run(["--pr", "7", "--state", "pending", "--dry-run"], {

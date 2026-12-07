@@ -382,6 +382,8 @@ export async function run(argv, deps = {}) {
   const endpoint = `/repos/${options.repository}/statuses/${target.sha}`;
   if (target.pr) {
     log(`PR #${target.pr.number} mot ${target.pr.baseRef || "?"}: head ${target.sha}`);
+  } else if (options.state === "success") {
+    log("Tips: lägg till --pr <nr> så kontrolleras att SHA:n fortfarande är PR:ens head.");
   }
 
   if (options.dryRun) {
