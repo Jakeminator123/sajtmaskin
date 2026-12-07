@@ -6,7 +6,7 @@
  *
  * | Sida | Innehåll | Ägare |
  * |---|---|---|
- * | Chatt | Komposern | `ChatInterface` (utlopp) |
+ * | Chatt | Komposern och det senaste svaret | `ChatInterface` (utlopp), `latest-reply.ts` |
  * | Svar | Den gemensamma tidslinjen | `MessageList` (utlopp) |
  * | Bygglogg | F3-ytorna, senaste byggets läge, filer och (full logg) arbetslogg | F3-ytorna (utlopp), `CubeBuildLogFace` |
  * | Verktyg | Befogenheter, modellnivå och byggval | `CubeToolsFace` |
@@ -22,8 +22,9 @@
  * svar som inte har visats.
  */
 
-import { useCallback, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import {
+  ArrowRight,
   Bot,
   FolderTree,
   Loader2,
@@ -41,6 +42,7 @@ import { CubeBuildLogFace, type BuildLogPreview } from "@/components/builder/cub
 import { CubeSitemapFace } from "@/components/builder/cube/faces/CubeSitemapFace";
 import { CubeToolsFace } from "@/components/builder/cube/faces/CubeToolsFace";
 import { CubeSheetOutlet, useCubeSheetState } from "@/components/builder/cube/cube-sheet";
+import { latestConversationReply } from "@/components/builder/cube/latest-reply";
 import { RelocationOutlet, type RelocationSlot } from "@/components/builder/cube/relocation";
 import { SajtagentAvatar } from "@/components/builder/chat/sajtagent/SajtagentAvatar";
 import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvider";
@@ -116,8 +118,16 @@ export function focusAfterLayoutSwitch(root: ParentNode): void {
   }
 }
 
-const FACE_BUTTON_CLASS =
-  "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none";
+/** Hur länge «Skriv ett nytt meddelande» väntar på att Chatt-sidan vridits fram. */
+const COMPOSER_FOCUS_WAIT_MS = 1500;
+
+/**
+ * Olästa rader, som flikens märke räknar dem: svar och Alinas egna utskick.
+ * Därför «nytt»/«nya» och inte «svar».
+ */
+function unreadLabel(unread: number): string {
+  return unread === 1 ? "1 nytt" : `${unread} nya`;
+}
 
 export function BuilderCubeSurface({
   vm,
@@ -216,7 +226,6 @@ export function BuilderCubeSurface({
     },
     [embedded, setLayout],
   );
-  const showChat = useCallback(() => revealFace("chat"), [revealFace]);
   const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
   const logContainer = useRef<HTMLDivElement>(null);
   const openBuildLog = useCallback((messageId: string | null) => {
@@ -241,6 +250,49 @@ export function BuilderCubeSurface({
     if (sheetActive) dismissSheet();
     setActiveFace(face);
   }, [sheetActive, dismissSheet]);
+  const showAnswers = useCallback(() => changeFace("answers"), [changeFace]);
+
+  // Chatt-sidan visar det senaste svaret i stället för en tom vägvisning, så
+  // den som skriver ser vad som kom utan att vrida kuben.
+  const latestReply = useMemo(
+    () => latestConversationReply(vm.messages, agentMessages ?? []),
+    [vm.messages, agentMessages],
+  );
+
+  // «Skriv ett nytt meddelande» på Svar-sidan vrider fram Chatt och lägger
+  // markören i komposern när sidan går att nå (efter vridningen).
+  const previewId = useId();
+  const chatFaceRef = useRef<HTMLDivElement>(null);
+  const composerFocusFrame = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (composerFocusFrame.current !== null) cancelAnimationFrame(composerFocusFrame.current);
+  }, []);
+  const writeNewMessage = useCallback(() => {
+    changeFace("chat");
+    if (composerFocusFrame.current !== null) cancelAnimationFrame(composerFocusFrame.current);
+    const started = performance.now();
+    const tryFocus = () => {
+      composerFocusFrame.current = null;
+      const root = chatFaceRef.current;
+      const field =
+        root?.querySelector<HTMLTextAreaElement>('textarea[data-openclaw-text-target="builder.chat.primary"]') ??
+        root?.querySelector<HTMLTextAreaElement>("textarea");
+      if (field && !field.disabled && !field.closest("[inert]")) {
+        field.focus({ preventScroll: true });
+        return;
+      }
+      if (performance.now() - started < COMPOSER_FOCUS_WAIT_MS) {
+        composerFocusFrame.current = requestAnimationFrame(tryFocus);
+      }
+    };
+    composerFocusFrame.current = requestAnimationFrame(tryFocus);
+  }, [changeFace]);
+
+  // Ett svar som kommer medan en annan sida än Chatt och Svar står fram får
+  // en knapp över sidan. Chatt-sidan visar själv det senaste svaret.
+  const newReplyPill =
+    unread > 0 && !cardsMode && !sheetActive && activeFace !== "chat" && activeFace !== "answers";
+  const answersLabel = inlineConversation ? "Historik" : "Svar";
 
   const isStreaming = vm.isAnyStreaming;
   const composerStatus = isStreaming ? "Bygger …" : statusText;
@@ -256,9 +308,47 @@ export function BuilderCubeSurface({
           // Ytan ovanför komposern växer (`flex-1`) i stället för att
           // komposern slutjusteras: innehåll som svämmar över uppåt i en
           // slutjusterad flexbox går inte att rulla till.
-          <div className="flex h-full min-h-0 flex-col overflow-y-auto">
+          <div ref={chatFaceRef} className="flex h-full min-h-0 flex-col overflow-y-auto">
             {timelineInChat ? (
               <RelocationOutlet slot={slots.timeline} className="relative min-h-0 flex-1 overflow-hidden" />
+            ) : !cardsMode && !inlineConversation && latestReply ? (
+              <div className="flex flex-1 flex-col justify-end px-4 pt-4 pb-2">
+                <button
+                  type="button"
+                  onClick={showAnswers}
+                  data-testid="cube-latest-reply"
+                  data-unread={unread > 0 ? "" : undefined}
+                  aria-label={`Läs hela svaret från ${latestReply.from === "agent" ? "Alina" : "Sajtmaskin"}${unread > 0 ? `, ${unreadLabel(unread)}` : ""}`}
+                  aria-describedby={previewId}
+                  className="group border-border/70 bg-muted/25 hover:bg-muted/50 hover:border-border focus-visible:ring-ring data-unread:border-primary/40 data-unread:bg-primary/5 w-full rounded-xl border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
+                >
+                  <span className="flex items-center gap-2 text-xs">
+                    <span className="bg-primary/10 text-primary flex size-6 shrink-0 items-center justify-center rounded-full">
+                      <Bot className="size-3.5" aria-hidden="true" />
+                    </span>
+                    <span className="text-foreground font-medium">
+                      {latestReply.from === "agent" ? "Alina" : "Sajtmaskin"}
+                    </span>
+                    {unread > 0 ? (
+                      <span className="bg-primary text-primary-foreground rounded-full px-1.5 py-0.5 text-[10px] leading-none font-semibold">
+                        {unreadLabel(unread)}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">Senaste svaret</span>
+                    )}
+                  </span>
+                  <span
+                    id={previewId}
+                    className="text-foreground/85 mt-2 line-clamp-4 block text-[13px] leading-5 wrap-break-word"
+                  >
+                    {latestReply.text}
+                  </span>
+                  <span className="text-primary mt-2 inline-flex items-center gap-1 text-xs font-medium">
+                    Läs hela svaret
+                    <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
+                  </span>
+                </button>
+              </div>
             ) : !cardsMode && !inlineConversation ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-4 text-center">
                 <span className="bg-primary/10 text-primary flex size-10 items-center justify-center rounded-full">
@@ -301,7 +391,7 @@ export function BuilderCubeSurface({
         ),
       },
       answers: {
-        label: inlineConversation ? "Historik" : "Svar",
+        label: answersLabel,
         icon: <Bot />,
         badge: unread > 0 ? unread : undefined,
         content: (
@@ -313,10 +403,17 @@ export function BuilderCubeSurface({
             {composerInHistory ? (
               <RelocationOutlet slot={slots.composer} />
             ) : !cardsMode && !inlineConversation ? (
-              <div className="border-border/60 shrink-0 border-t p-2">
-                <button type="button" onClick={showChat} className={`${FACE_BUTTON_CLASS} w-full`}>
-                  <PenLine className="size-3" aria-hidden="true" />
-                  Skriv ett nytt meddelande
+              // Ser ut som komposerns textruta: ett tryck vrider fram Chatt med
+              // markören i komposern. Utkastet ligger kvar där.
+              <div className="border-border/60 shrink-0 border-t px-3 py-2.5">
+                <button
+                  type="button"
+                  onClick={writeNewMessage}
+                  data-testid="cube-write-new"
+                  className="border-border/70 bg-background/80 text-muted-foreground hover:border-primary/40 hover:text-foreground focus-visible:ring-ring flex h-10 w-full items-center gap-2 rounded-xl border px-3 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none max-sm:h-11"
+                >
+                  <span className="min-w-0 flex-1 truncate">Skriv ett nytt meddelande</span>
+                  <PenLine className="size-4 shrink-0" aria-hidden="true" />
                 </button>
               </div>
             ) : null}
@@ -401,7 +498,11 @@ export function BuilderCubeSurface({
       selectedLogId,
       preview,
       showBuildLog,
-      showChat,
+      showAnswers,
+      writeNewMessage,
+      latestReply,
+      previewId,
+      answersLabel,
       sitemapVisible,
       slots.composer,
       slots.notices,
@@ -431,7 +532,26 @@ export function BuilderCubeSurface({
       faces={faces}
       activeFace={activeFace}
       onActiveFaceChange={changeFace}
-      overlay={<CubeSheetOutlet />}
+      overlay={
+        <>
+          <CubeSheetOutlet />
+          {/* Läses upp när ett svar kommer bakom en annan sida. */}
+          <div role="status" className="absolute inset-x-0 bottom-3 flex justify-center px-3">
+            {newReplyPill ? (
+              <button
+                type="button"
+                onClick={showAnswers}
+                data-testid="cube-new-reply"
+                className="bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:ring-ring pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium shadow-lg shadow-black/30 transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none max-sm:h-11 max-sm:px-4"
+              >
+                <Bot className="size-3.5" aria-hidden="true" />
+                {unreadLabel(unread)} i {answersLabel}
+                <ArrowRight className="size-3" aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+        </>
+      }
       overlayActive={sheetActive}
       position={{ x: layout.cube.x, y: layout.cube.y }}
       onPositionChange={(position) => setLayout((l) => ({ ...l, cube: { ...l.cube, ...position } }))}

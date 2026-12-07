@@ -193,6 +193,104 @@ describe("H29: a cube sheet (the block proposal) over the face in front", () => 
   });
 });
 
+describe("H29: the response flow between Chatt and Svar", () => {
+  const twoMore = () =>
+    makeVm({ messages: [message("u1", "user"), message("a1"), message("u2", "user"), message("a2")] });
+
+  it("shows the latest reply on Chatt instead of an empty guide, and leads to Svar", () => {
+    render(<Harness />);
+    const card = within(face("chat")).getByTestId("cube-latest-reply");
+    expect(card.textContent).toContain("Meddelande a1");
+    expect(card.textContent).toContain("Senaste svaret");
+    expect(card.getAttribute("aria-label")).toBe("Läs hela svaret från Sajtmaskin");
+    expect(within(face("chat")).queryByText("Vad vill du göra med sajten?")).toBeNull();
+    fireEvent.click(card);
+    expect(selected(/^Svar/)).toBe(true);
+  });
+
+  it("keeps the guide while there is no reply yet", () => {
+    render(<Harness vm={makeVm({ messages: [message("u1", "user")] })} />);
+    expect(within(face("chat")).getByText("Vad vill du göra med sajten?")).toBeTruthy();
+    expect(screen.queryByTestId("cube-latest-reply")).toBeNull();
+  });
+
+  it("names Alina when her reply is the latest", () => {
+    agentState.value = {
+      available: true,
+      messages: [agentMessage("r1", { content: "Snyggt hero-parti!", anchorBuilderMessageId: "a1" })],
+    };
+    render(<Harness />);
+    const card = screen.getByTestId("cube-latest-reply");
+    expect(card.textContent).toContain("Snyggt hero-parti!");
+    expect(card.getAttribute("aria-label")).toBe("Läs hela svaret från Alina");
+  });
+
+  it("marks a reply that arrives while the user writes, without moving the composer", () => {
+    const { rerender } = render(<Harness />);
+    const composer = screen.getByLabelText("Skriv en uppdatering");
+    composer.focus();
+    rerender(<Harness vm={makeVm({ messages: [message("u1", "user"), message("a1"), message("a2")] })} />);
+    const card = screen.getByTestId("cube-latest-reply");
+    expect(card.textContent).toContain("Meddelande a2");
+    expect(card.textContent).toContain("1 nytt");
+    expect(card.getAttribute("aria-label")).toBe("Läs hela svaret från Sajtmaskin, 1 nytt");
+    expect(selected("Chatt")).toBe(true);
+    expect(document.activeElement).toBe(composer);
+    // Chatt shows the reply itself: no extra button over the face.
+    expect(screen.queryByTestId("cube-new-reply")).toBeNull();
+  });
+
+  it("puts a button over another face when something new arrives in Svar, and it leads there", () => {
+    const { rerender } = render(<Harness />);
+    fireEvent.click(tab("Verktyg"));
+    expect(screen.queryByTestId("cube-new-reply")).toBeNull();
+
+    rerender(<Harness vm={twoMore()} />);
+    expect(selected("Verktyg")).toBe(true);
+    const pill = screen.getByRole("button", { name: "2 nya i Svar" });
+    expect(pill.closest("[data-cube-overlay]")).toBeTruthy();
+    // Announced politely by the status region it appears in.
+    expect(pill.closest('[role="status"]')).toBeTruthy();
+
+    fireEvent.click(pill);
+    expect(selected(/^Svar/)).toBe(true);
+    expect(screen.queryByTestId("cube-new-reply")).toBeNull();
+  });
+
+  it("does not put the button over the proposal side", () => {
+    function WithSheet({ vm, sheet }: { vm?: BuilderViewModel; sheet: boolean }) {
+      return (
+        <CubeSheetProvider>
+          <Harness vm={vm} />
+          {sheet ? (
+            <CubeSheet title="Välj block" onClose={() => {}}>
+              <button type="button">Lägg in det här</button>
+            </CubeSheet>
+          ) : null}
+        </CubeSheetProvider>
+      );
+    }
+    const { rerender } = render(<WithSheet sheet={false} />);
+    fireEvent.click(tab("Verktyg"));
+    rerender(<WithSheet vm={twoMore()} sheet />);
+    expect(screen.getByRole("dialog", { name: "Välj block" })).toBeTruthy();
+    expect(screen.queryByTestId("cube-new-reply")).toBeNull();
+
+    rerender(<WithSheet vm={twoMore()} sheet={false} />);
+    expect(screen.getByTestId("cube-new-reply")).toBeTruthy();
+  });
+
+  it("«Skriv ett nytt meddelande» turns to Chatt and puts the cursor in the composer", async () => {
+    render(<Harness />);
+    fireEvent.click(tab(/^Svar/));
+    const write = within(face("answers")).getByRole("button", { name: "Skriv ett nytt meddelande" });
+    write.focus();
+    fireEvent.click(write);
+    expect(selected("Chatt")).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Skriv en uppdatering")));
+  });
+});
+
 describe("H29: the admin's hidden full-log gesture on the Bygglogg tab", () => {
   afterEach(() => useAuthStore.setState({ user: null }));
 

@@ -9,14 +9,14 @@ Del av [masterplanen](../00-master-plan.md). Underlag: ägarens önskemål
 | Våg | Efter våg 3. Raden i masterplanen läggs till separat. |
 | Insats | L |
 | Påverkan (1-5) | 3 |
-| Gäller | Komposerns knappar, byggloggen, builderns körordrar i tidslinjen och förslagsytan i kuben |
+| Gäller | Komposerns knappar, byggloggen, builderns körordrar i tidslinjen, förslagsytan och svarsflödet i kuben |
 | Ägarbeslut | 2026-12-07, ordagrant: «Massa, elelr några kanske onödiga knappar typ som "media"/"text/pdf" och andra saker kanske kan slås samamn elelr ta bort.» och «e till att byggloggar oh körordrar och annatläggs in propert om det ens sak synas.. Kanke kan en hemlig inställning med att man typ klickar 5 gångr snabbt på ett vist ställe ta fram all den logg som finns elelr ngr. men för varnliga användare ska det inte det..» Inga priser, credits, startkrav eller kvoter ändras. Ingen migration och inga nya beroenden. |
 
 ## Mål
 
 Komposern ska ha färre knappar utan att någon funktion försvinner. Loggar och
 körordrar syns bara för admin som ber om dem. Förslagsytan är en del av kuben,
-inte en ruta över allt.
+inte en ruta över allt. Den som skriver ser vad som kom utan att vrida kuben.
 
 ## Klart när
 
@@ -25,6 +25,7 @@ inte en ruta över allt.
 | A. Färre knappar i komposern | Ett plus, **Lägg till underlag**, samlar uppladdning, mediebiblioteket, text eller PDF, webbsidan och Figma-länken. Knapparna Media och Text/PDF och uppladdningszonens egen plusknapp är borta ur komposern; webbsidans panel ligger inte längre i Verktyg-raden. Blockknappen heter **Block**. I byggkuben visar komposern inte modellnivån, som redan finns på kubens Verktyg-sida (`modelTierElsewhere`). Knapparna är 44 px på mobil. | `ChatInterface.preview-modes.test.tsx` (ingen funktion försvann, menyn utan media, Text eller PDF avstängd i Fråga, modellnivån i kuben), `SourcePagePanel.test.tsx` |
 | D. Full logg bakom en dold gest | `src/lib/builder/full-build-log.ts`: fem snabba tryck (inom 2 s) på kubens flik Bygglogg (`CubeFaceSpec.onTabPress`, även kortfältets knapp) eller på «Visa detaljer» i ett byggkort slår på eller av full logg. Bara admin (`useAuthStore` `user.isAdmin`); för alla andra räknas inga tryck och ett sparat val gäller inte. Valet sparas per webbläsare och en toast säger läget. Full logg styr arbetsloggen i Bygglogg, resonemang, arbetslogg och råtext under «Visa detaljer», och ordertexten i körordrarnas rader (reparationsprompten, integrationsbyggets start, Alinas byggorder). Admin ser det kunden ser tills gesten är gjord. Servern skickar samma data som förut. | `cube-surface.test.tsx` (admin på och av, icke-admin ingenting även med sparat val, för långsamma tryck), `MessageList.test.tsx` (gesten på «Visa detaljer» för admin och kund, körordrar), `MessageList.sajtagent.test.tsx`, `CubeBuildLogFace.test.tsx`, `BuilderCube.test.tsx` |
 | C. Förslagsytan som en sida i kuben | `src/components/builder/cube/cube-sheet.tsx`: skalet lägger `CubeSheetProvider` runt chattpanelen och kuben lägger ett utlopp över sidan som står fram (`BuilderCube.overlay`). `ComponentProposalSurface` visar sig där som en egen sida som vrids fram (Web Animations, ingen rörelse vid `prefers-reduced-motion`), med Stäng, Escape och **Visa större** (dialogen, med **Visa i kuben** tillbaka). Sidorna under är `inert` medan den visas, och ett flikbyte stänger den. Fokus flyttas in och tillbaka till knappen som öppnade den. Den döljs medan kunden pekar på sajten, som förut. Kolumnerna följer ytans bredd (`@container`), och i dialogen rullar allt mellan rubrik och fot tillsammans så korten inte kläms på mobil. Vanlig chatt, kortläget och förhandsvisningens Föreslå har dialogen. | `cube-sheet.test.tsx` (sida i kuben, fokus in och tillbaka, Escape, Stäng, större och tillbaka med texten kvar, dialog utan kub), `cube-surface.test.tsx` (sidorna inert, flikbyte stänger), `ComponentProposalSurface.test.tsx`, `PreviewPanelProposeTab.test.tsx` |
+| F. Svarsflödet i kuben | Chatt-sidan visar det senaste svaret (Alinas eller byggmotorns, i tidslinjens ordning, utan markdown och action-block) som ett kort i stället för den tomma vägvisningen; vägvisningen finns kvar tills något svar finns (`src/components/builder/cube/latest-reply.ts`). Ett svar som kommer medan kunden skriver märks «1 nytt» på kortet utan att kuben vrids eller fokus flyttas. Står en annan sida fram visas en knapp «N nya i Svar» längst ned på den, i en statusregion som läses upp; den döljs under förslagsytan. **Skriv ett nytt meddelande** på Svar ser ut som inmatningen och vrider fram Chatt med markören i komposern. Knapparna är 44 px på mobil. | `cube-surface.test.tsx` (senaste svaret och vägen till Svar, vägvisningen utan svar, Alina som avsändare, «1 nytt» medan kunden skriver, knappen över en annan sida, inte under förslagsytan, markören i komposern), `latest-reply.test.ts` |
 
 ## Risk
 

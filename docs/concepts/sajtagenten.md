@@ -76,8 +76,8 @@ inmatningen.
 
 | Sida | Innehåll |
 |---|---|
-| Chatt | Inmatningen. Det du skickar vrider fram Svar. |
-| Svar | Tidslinjen. Svar som kommer medan en annan sida står fram räknas på fliken. |
+| Chatt | Inmatningen och det senaste svaret som ett kort ([`latest-reply.ts`](../../src/components/builder/cube/latest-reply.ts)); ett tryck på kortet visar Svar. Det du skickar vrider fram Svar. Ett svar som kommer medan du skriver märks «1 nytt» på kortet, och kuben vrids inte. |
+| Svar | Tidslinjen, och under den en rad som ser ut som inmatningen: **Skriv ett nytt meddelande** vrider fram Chatt med markören i inmatningen. Nytt som kommer medan en annan sida står fram räknas på fliken, och en knapp («1 nytt i Svar») längst ned på den sidan leder hit. |
 | Bygglogg | F3-ytorna, senaste byggets läge och filer; arbetsloggen bara med full logg (se nedan). |
 | Verktyg | Modellnivå, resonemang, AI-bilder och kommentar efter bygge. |
 | Alina | Alinas scen som egen yta; knappen vid komposern visas då inte. |
