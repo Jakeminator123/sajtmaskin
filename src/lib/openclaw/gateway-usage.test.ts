@@ -1,5 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
-import { observeOpenClawGatewayStream, type OpenClawStreamObservation } from "./gateway-usage";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const recordLlmUsage = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/observability/llm-usage", () => ({ recordLlmUsage }));
+
+import {
+  observeOpenClawGatewayStream,
+  recordObservedOpenClawChatTurn,
+  recordOpenClawChatTurn,
+  type OpenClawChatTurn,
+  type OpenClawStreamObservation,
+} from "./gateway-usage";
+import { OPENCLAW_STRONG_ROUTE } from "./model-routing";
 
 function chunked(...parts: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -10,6 +21,21 @@ function chunked(...parts: string[]): ReadableStream<Uint8Array> {
     },
   });
 }
+
+function strongTurn(): OpenClawChatTurn {
+  return {
+    route: { ...OPENCLAW_STRONG_ROUTE, reason: "change_request" },
+    userId: "owner",
+    guest: false,
+    fastMode: false,
+    startedAt: Date.now(),
+    codeContext: "small_site_full",
+  };
+}
+
+beforeEach(() => {
+  recordLlmUsage.mockReset();
+});
 
 describe("observeOpenClawGatewayStream (H04)", () => {
   it("H04: forwards the bytes unchanged and reads a usage chunk split across reads", async () => {
@@ -37,5 +63,44 @@ describe("observeOpenClawGatewayStream (H04)", () => {
     stop.abort();
     await observed.cancel("stopped");
     expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ end: "cancelled", usage: null }));
+  });
+});
+
+describe("recordOpenClawChatTurn (H23)", () => {
+  it("prices the turn as the lane's default model and names the rule that chose it", () => {
+    recordOpenClawChatTurn(strongTurn(), {
+      ok: true,
+      observation: { usage: { prompt_tokens: 900, completion_tokens: 40 }, sawDone: true, sawError: false, end: "done" },
+    });
+    expect(recordLlmUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      phase: "openclaw",
+      model: "openclaw:sajtagenten",
+      priceModel: "gpt-6.2-astra",
+      usage: { prompt_tokens: 900, completion_tokens: 40 },
+      meta: expect.objectContaining({
+        lane: "strong",
+        routeReason: "change_request",
+        priceModel: "gpt-6.2-astra",
+        codeContext: "small_site_full",
+      }),
+    }));
+  });
+
+  it("never fails the answer when recording throws", async () => {
+    recordLlmUsage.mockImplementation(() => {
+      throw new Error("usage store down");
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const turn = strongTurn();
+      const body = 'data: {"choices":[{"delta":{"content":"Hej"}}]}\n\ndata: [DONE]\n\n';
+      const observed = observeOpenClawGatewayStream(chunked(body), (observation) =>
+        recordObservedOpenClawChatTurn(turn, observation, false));
+      await expect(new Response(observed).text()).resolves.toBe(body);
+      expect(recordLlmUsage).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledWith("[openclaw/usage] Kunde inte logga Alinas tur:", "usage store down");
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
