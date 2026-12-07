@@ -24,6 +24,12 @@ const STAGES: ReadonlyArray<{ id: ReadinessStage; title: string; open: string; c
   },
 ];
 
+// On a phone the header is one column: title, description, then the probe
+// button on its own row, so the button neither squeezes the text nor runs past
+// the card. Desktop keeps the button beside the title.
+const ACTION_BELOW_ON_MOBILE =
+  "max-sm:[&_[data-slot=card-header]>*]:[grid-column:1/-1] max-sm:[&_[data-slot=card-action]]:[grid-row:3] max-sm:[&_[data-slot=card-action]]:justify-self-start";
+
 function CheckRow({ check }: { check: ReadinessCheck }) {
   const Icon = check.state === "ok" ? CheckCircle2 : check.state === "missing" ? XCircle : CircleDashed;
   const tone =
@@ -31,7 +37,8 @@ function CheckRow({ check }: { check: ReadinessCheck }) {
   return (
     <li className="flex items-start gap-2 text-sm">
       <Icon className={"mt-0.5 h-4 w-4 shrink-0 " + tone} aria-hidden />
-      <span>
+      {/* Env names like SAJTMASKIN_CUSTOMER_DOMAIN_WRITES break rather than widen the card. */}
+      <span className="min-w-0 break-words">
         <span className="font-medium">{check.label}</span>
         <span className="sr-only">
           {check.state === "ok" ? " (klart)" : check.state === "missing" ? " (saknas)" : " (inte provat)"}
@@ -62,10 +69,12 @@ export function DomainReadinessCard() {
       title="Domänköp: vad saknas?"
       description="Läget i den här miljön för .se-domäner via Loopia. Sidan läser bara inställningar och köper aldrig något."
       icon={PlugZap}
+      className={ACTION_BELOW_ON_MOBILE}
       action={
         <Button
           variant="outline"
           size="sm"
+          className="max-sm:h-11"
           disabled={readiness.loading}
           onClick={() => (probe ? void readiness.reload() : setProbe(true))}
         >
@@ -84,7 +93,7 @@ export function DomainReadinessCard() {
               {STAGES.map((stage) => {
                 const open = stages[stage.id];
                 return (
-                  <div key={stage.id} className="border-border space-y-3 rounded-md border p-3">
+                  <div key={stage.id} className="border-border min-w-0 space-y-3 rounded-md border p-3">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-sm font-semibold">{stage.title}</p>
                       <StatusBadge tone={open ? "ok" : "warn"}>{open ? "Öppet" : "Stängt"}</StatusBadge>
@@ -98,7 +107,7 @@ export function DomainReadinessCard() {
                         ))}
                     </ul>
                     {methods && (
-                      <p className="text-muted-foreground text-xs">
+                      <p className="text-muted-foreground text-xs break-words">
                         Kryssa i hos Loopia:{" "}
                         <span className="font-mono">{methods[stage.id].join(", ")}</span>
                       </p>

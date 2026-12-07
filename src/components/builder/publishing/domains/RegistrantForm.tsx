@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Lock } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 import {
+  CENTENARIAN_ID_ERROR,
   EMPTY_REGISTRANT_DRAFT,
   normalizeRegistrantDraft,
   normalizeSwedishIdNumber,
@@ -69,6 +70,18 @@ const PLACEHOLDER: Partial<Record<Field, string>> = {
   phone: "070-123 45 67",
 };
 
+// A private holder sees the personnummer format, not an organisation number.
+// It is a format, not a real-looking number, and validation is unchanged.
+const PERSON_ID_PLACEHOLDER = "ÅÅMMDD-XXXX";
+const PERSON_ID_ERROR = "Skriv tio siffror, till exempel ÅÅMMDD-XXXX.";
+
+function placeholderFor(field: Field, kind: HolderKind): string | undefined {
+  return field === "orgno" && kind === "person" ? PERSON_ID_PLACEHOLDER : PLACEHOLDER[field];
+}
+
+/** Mobile touch height. Desktop keeps each control's own size. */
+const TAP = "max-sm:h-11";
+
 export function RegistrantForm({
   domain,
   price,
@@ -124,6 +137,8 @@ export function RegistrantForm({
   const errors: Partial<Record<Field, string>> = { ...registrantFieldErrors(draft) };
   if (kind === "company" && !draft.company.trim()) errors.company = "Fyll i företagets namn.";
   if (kind === "person") delete errors.company;
+  // Same rule as for an organisation number; only the example changes.
+  if (kind === "person" && errors.orgno && errors.orgno !== CENTENARIAN_ID_ERROR) errors.orgno = PERSON_ID_ERROR;
   const shown = (field: Field) => (submitted || checked.has(field) ? errors[field] : undefined);
 
   // Privatperson empties a prefilled organisation number the customer has not
@@ -176,7 +191,7 @@ export function RegistrantForm({
               role="radio"
               aria-checked={kind === option}
               onClick={() => chooseKind(option)}
-              className={`rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
+              className={`rounded-md border px-3 py-2 text-sm font-medium transition-colors max-sm:min-h-11 ${
                 kind === option
                   ? "border-brand-teal bg-brand-teal/10 text-foreground"
                   : "border-border text-muted-foreground hover:text-foreground"
@@ -207,7 +222,8 @@ export function RegistrantForm({
                   name={field}
                   value={draft[field]}
                   autoComplete={AUTOCOMPLETE[field]}
-                  placeholder={PLACEHOLDER[field]}
+                  placeholder={placeholderFor(field, kind)}
+                  className={TAP}
                   type={field === "email" ? "email" : field === "phone" ? "tel" : "text"}
                   inputMode={field === "zip" ? "numeric" : undefined}
                   maxLength={field === "email" ? 254 : 140}
@@ -237,11 +253,11 @@ export function RegistrantForm({
         </div>
       </fieldset>
 
-      <label className="flex items-start gap-2 text-sm">
+      <label className="flex items-start gap-2 text-sm max-sm:min-h-11">
         <input
           type="checkbox"
           name="terms"
-          className="mt-1"
+          className="mt-1 max-sm:mt-0 max-sm:size-5 max-sm:shrink-0"
           checked={terms}
           onChange={(event) => setTerms(event.target.checked)}
         />
@@ -273,7 +289,7 @@ export function RegistrantForm({
         </span>
       </label>
 
-      <Button type="submit" disabled={busy} className="w-full">
+      <Button type="submit" disabled={busy} className={"w-full " + TAP}>
         {busy ? "Öppnar betalningen…" : "Till betalning · " + price + " kr"}
       </Button>
       <p className="text-muted-foreground flex items-center justify-center gap-1.5 text-xs">

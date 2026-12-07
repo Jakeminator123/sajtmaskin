@@ -11,7 +11,7 @@
  * fetch is mocked per-endpoint via a URL switch (mirrors SeoOptInPanel.test).
  */
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DomainManager } from "./DomainManager";
 import { CENTENARIAN_ID_ERROR } from "@/lib/domains/registrant";
@@ -74,6 +74,100 @@ describe("DomainManager error/status surfacing", () => {
       window.history.replaceState({}, "", originalUrl);
       vi.useRealTimers();
     }
+  });
+
+  it.each([
+    // [stored order, the step shown as current, steps shown as done]
+    [{ status: "pending_payment" }, "Betalning", 2],
+    [{ status: "registering" }, "Registrering", 3],
+    [{ status: "paid" }, "Registrering", 3],
+    [{ status: "registered", linkedToProject: true }, null, 4],
+  ])("never shows the purchase further along than the stored order (%o)", async (stored, current, done) => {
+    const originalUrl = window.location.href;
+    mockFetch(() => json({ order: { id: "o", domain: "exempel.se", ...stored } }));
+    window.history.replaceState({}, "", "/builder?domainOrder=o");
+    try {
+      await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+      const stepper = screen.getByRole("list", { name: "Steg i domänköpet" });
+      expect(stepper.textContent).not.toContain("Klart");
+      const currentStep = within(stepper).queryByRole("listitem", { current: "step" });
+      expect(currentStep?.textContent ?? null).toBe(current === null ? null : String(done + 1) + current);
+      expect(stepper.querySelectorAll("svg")).toHaveLength(done);
+    } finally {
+      window.history.replaceState({}, "", originalUrl);
+    }
+  });
+
+  it.each([
+    { status: "refunded" },
+    { status: "registration_failed" },
+    { status: "expired" },
+    { status: "registering", needsReview: true },
+    { status: "registration_failed", refundPending: true },
+  ])("shows no purchase steps for a stopped order (%o)", async (stored) => {
+    const originalUrl = window.location.href;
+    mockFetch(() => json({ order: { id: "o", domain: "exempel.se", ...stored } }));
+    window.history.replaceState({}, "", "/builder?domainOrder=o");
+    try {
+      await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+      expect(screen.queryByRole("list", { name: "Steg i domänköpet" })).toBeNull();
+      expect(screen.queryByRole("list", { name: "Så långt har köpet kommit" })).toBeNull();
+    } finally {
+      window.history.replaceState({}, "", originalUrl);
+    }
+  });
+
+  it("gives every control in the search and holder form a 44 px touch height on mobile", async () => {
+    mockFetch((url) => {
+      if (url.includes("/api/domains/check")) {
+        return json({ results: [
+          { ...AVAILABLE_RESULT, purchasable: true, renewalSek: 159 },
+          { ...AVAILABLE_RESULT, domain: "mittforetag.nu", available: false },
+        ] });
+      }
+      return json({}, 404);
+    });
+    render(<DomainManager open onClose={() => {}} chatId="chat_1" />);
+    fireEvent.change(screen.getByPlaceholderText(/mittforetag\.se/i), { target: { value: "mittforetag" } });
+    fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
+    await screen.findByRole("button", { name: "Köp" });
+    const dialog = screen.getByRole("dialog");
+    const tall = (element: Element) => /(?:^|\s)max-sm:(?:min-)?h-11(?:\s|$)/.test(element.className);
+    const short = () => [...dialog.querySelectorAll("button, input")].filter((element) => !tall(element))
+      .map((element) => element.textContent || element.getAttribute("name") || element.getAttribute("placeholder"));
+    // The dialog's own close cross gets its 44 px from the dialog's classes.
+    expect(dialog.className).toMatch(/max-sm:\[&>\[data-slot=dialog-close\]\]:size-11/);
+    expect(short()).toEqual(["Close"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Köp" }));
+    const terms = dialog.querySelector('input[name="terms"]')!;
+    expect(terms.className).toMatch(/max-sm:size-5/);
+    // The terms box is enlarged and its whole label row, 44 px tall, toggles it.
+    expect(tall(terms.closest("label")!)).toBe(true);
+    expect(short()).toEqual(["terms", "Close"]);
+  });
+
+  it("shows the personnummer format to a private holder and the organisation number to a company", async () => {
+    mockFetch((url) => {
+      if (url.includes("/api/domains/check")) return json({ results: [{ ...AVAILABLE_RESULT, purchasable: true, renewalSek: 159 }] });
+      return json({}, 404);
+    });
+    render(<DomainManager open onClose={() => {}} chatId="chat_1" />);
+    fireEvent.change(screen.getByPlaceholderText(/mittforetag\.se/i), { target: { value: "mittforetag.se" } });
+    fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Köp" }));
+    const form = screen.getByRole("button", { name: /Till betalning/ }).closest("form")!;
+    const orgno = () => form.querySelector<HTMLInputElement>('input[name="orgno"]')!;
+    expect(orgno().placeholder).toBe("556677-8899");
+    fireEvent.click(screen.getByRole("radio", { name: "Privatperson" }));
+    expect(orgno().placeholder).toBe("ÅÅMMDD-XXXX");
+    // The rule is the same; only the example in the message follows the holder.
+    fireEvent.change(orgno(), { target: { value: "12345" } });
+    fireEvent.submit(form);
+    expect(screen.getByText("Skriv tio siffror, till exempel ÅÅMMDD-XXXX.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Företag" }));
+    expect(orgno().placeholder).toBe("556677-8899");
+    expect(screen.getByText("Skriv tio siffror, till exempel 556677-8899.")).toBeTruthy();
   });
 
   it("opens the holder form with both prices and waits for consent before checkout", async () => {

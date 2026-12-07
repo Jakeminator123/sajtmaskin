@@ -1,6 +1,6 @@
 import { and, desc, gt, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { appProjects, guestUsage, pageViews, users } from "@/lib/db/schema";
+import { appProjects, pageViews, users } from "@/lib/db/schema";
 import { assertDbConfigured } from "./shared";
 
 const PATH_MAX = 512;
@@ -43,21 +43,23 @@ export async function recordPageView(
   });
 }
 
+/**
+ * Besöksstatistik för `/admin/statistik`. Gästbyggen och gäständringar ur
+ * `guest_usage` visas inte längre (H26): ingen kod har skrivit tabellen sedan
+ * användningsdebiteringen (#954), så talen var frusna. Byggen och köp per
+ * konto visar `/admin` (Översikt) och `/admin/genereringar`.
+ */
 export async function getAnalyticsStats(days = 30): Promise<{
   days: number;
   totalPageViews: number;
   uniqueVisitors: number;
   totalUsers: number;
   totalProjects: number;
-  totalGenerations: number;
-  totalRefines: number;
   metricScopes: {
     totalPageViews: "period";
     uniqueVisitors: "period";
     totalUsers: "period";
     totalProjects: "period";
-    totalGenerations: "all_time";
-    totalRefines: "all_time";
   };
   recentPageViews: { path: string; count: number }[];
   dailyViews: { date: string; views: number; unique: number }[];
@@ -87,13 +89,6 @@ export async function getAnalyticsStats(days = 30): Promise<{
     .select({ count: sql<number>`count(*)` })
     .from(appProjects)
     .where(gt(appProjects.created_at, startDate));
-
-  const [guestTotals] = await db
-    .select({
-      generations: sql<number>`coalesce(sum(${guestUsage.generations_used}), 0)`,
-      refines: sql<number>`coalesce(sum(${guestUsage.refines_used}), 0)`,
-    })
-    .from(guestUsage);
 
   const recentPageViews = await db
     .select({ path: pageViews.path, count: sql<number>`count(*)` })
@@ -132,15 +127,11 @@ export async function getAnalyticsStats(days = 30): Promise<{
     uniqueVisitors: uniqueVisitors?.count ?? 0,
     totalUsers: totalUsers?.count ?? 0,
     totalProjects: totalProjects?.count ?? 0,
-    totalGenerations: guestTotals?.generations ?? 0,
-    totalRefines: guestTotals?.refines ?? 0,
     metricScopes: {
       totalPageViews: "period",
       uniqueVisitors: "period",
       totalUsers: "period",
       totalProjects: "period",
-      totalGenerations: "all_time",
-      totalRefines: "all_time",
     },
     recentPageViews,
     dailyViews,
