@@ -64,7 +64,7 @@ export async function postOpenClawChatCompletion(params: GatewayChatRequest): Pr
     const detail = await response.clone().text().catch(() => "");
     if (isUnknownAgentResponse(detail, params.route)) {
       console.warn(
-        `[openclaw/gateway] lane=${params.route.lane} agent=${params.route.agentId} fallback=strong reason=unknown_agent`,
+        `[openclaw/gateway] lane=${params.route.lane} agent=${params.route.agentId} rule=${params.route.reason} fallback=strong reason=unknown_agent`,
       );
       const fallbackResponse = await send({
         ...params,
@@ -79,7 +79,7 @@ export async function postOpenClawChatCompletion(params: GatewayChatRequest): Pr
   }
 
   console.info(
-    `[openclaw/gateway] lane=${params.route.lane} agent=${params.route.agentId} fallback=none status=${response.status}`,
+    `[openclaw/gateway] lane=${params.route.lane} agent=${params.route.agentId} rule=${params.route.reason} fallback=none status=${response.status}`,
   );
   return { response, route: params.route, fellBackToStrong: false };
 }

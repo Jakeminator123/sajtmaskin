@@ -11,6 +11,12 @@ describe("buildOpenClawNavigationSystemPrompt", () => {
     expect(prompt).toContain("[Filinnehåll]");
   });
 
+  it("H23: säger att en liten sajt kommer hel och att äldre läsrundor är rensade", () => {
+    const prompt = buildOpenClawNavigationSystemPrompt();
+    expect(prompt).toContain("hela koden under [GENERERADE FILER]");
+    expect(prompt).toContain("Äldre läsrundor i samtalet är ersatta");
+  });
+
   it("innehåller ett exempelblock som parsern godtar", () => {
     const prompt = buildOpenClawNavigationSystemPrompt();
     const start = prompt.indexOf("<openclaw-action>");

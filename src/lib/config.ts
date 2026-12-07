@@ -8,6 +8,7 @@ import { pickVercelAccessTokenFromEnv } from "@/lib/vercel";
 import { getAppBaseUrl } from "./app-url";
 import { getServerEnv } from "./env";
 import { isAffirmativeEnvValue, sanitizeEnvString } from "./env-affirmative";
+import { resolveOpenClawModelRoutingFlag } from "./openclaw/model-routing";
 
 const env = getServerEnv();
 
@@ -339,7 +340,8 @@ export const OPENCLAW = {
     return this.enabled && this.tokenConfigured && this.implementationFlagEnabled;
   },
   get modelRoutingEnabled(): boolean {
-    return isAffirmativeEnvValue(env.OPENCLAW_MODEL_ROUTING_ENABLED);
+    // H23: same on-values as before; an unknown value also warns once.
+    return resolveOpenClawModelRoutingFlag(env.OPENCLAW_MODEL_ROUTING_ENABLED);
   },
   /**
    * Alina turns per day for all signed-out visitors together (H04, owner

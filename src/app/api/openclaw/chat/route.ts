@@ -24,7 +24,12 @@ import {
 } from "@/lib/openclaw/edit-system-prompt";
 import { buildOpenClawNavigationSystemPrompt } from "@/lib/openclaw/navigation-system-prompt";
 import { OPENCLAW_VIDEO_PROPOSAL_PROMPT } from "@/lib/openclaw/video-proposal";
-import { buildOpenClawContextSystemMessage } from "@/lib/openclaw/server-context";
+import {
+  buildOpenClawContextSystemMessage,
+  type OpenClawFullCodeContext,
+} from "@/lib/openclaw/server-context";
+import { compactOpenClawReadHistory } from "@/lib/openclaw/read-files";
+import { resolveOpenClawChatModelRoute } from "@/lib/openclaw/chat-model-route";
 import { buildOpenClawReviewContext } from "@/lib/openclaw/review-context";
 import { buildOpenClawPreviewLogBlock } from "@/lib/openclaw/preview-log-context";
 import { postOpenClawChatCompletion } from "@/lib/openclaw/gateway-client";
@@ -42,11 +47,7 @@ import {
 import { alinaConversation, alinaIdentity, alinaVersionConversation } from "@/lib/openclaw/alina-scope";
 import type { getCurrentUser } from "@/lib/auth/auth";
 import { extractBriefSummaryFromSnapshot } from "@/lib/gen/orchestration-snapshot";
-import {
-  ALINA_INIT_ROUTE,
-  OPENCLAW_GUEST_ROUTE,
-  resolveOpenClawModelRoute,
-} from "@/lib/openclaw/model-routing";
+import { ALINA_INIT_ROUTE } from "@/lib/openclaw/model-routing";
 import {
   limitOpenClawGuestMessages,
   validateOpenClawChatMessages,
@@ -394,6 +395,7 @@ export async function POST(req: NextRequest) {
     if (carriedImages) messages.push({ role: "system", content: carriedImages });
 
     let codeContextMode: OpenClawCodeContextMode = "none";
+    let fullCode: OpenClawFullCodeContext = null;
     const versionHeaders: Record<string, string> = {};
 
     const expectedFilesRevision = body.context?.expectedFilesRevision;
@@ -516,6 +518,9 @@ export async function POST(req: NextRequest) {
         debug: debugOwned,
         edit: editOwned,
         navigate: navigateOwned,
+        // H23: a small site goes whole to a signed-in owner, behind the same
+        // ownership gate as «läs koden»; guests keep the manifest-free path.
+        smallSiteFullCode: !guest,
         verifyOwnership,
       });
       messages.push({
@@ -523,6 +528,7 @@ export async function POST(req: NextRequest) {
         content: contextMessage.content,
       });
       codeContextMode = contextMessage.codeContextMode;
+      fullCode = contextMessage.fullCode ?? null;
 
       // Fas 1: on review/bug intent, surface the REAL persisted verify/repair
       // findings for the active version (errorManifest, failed checks) so the
@@ -625,20 +631,26 @@ export async function POST(req: NextRequest) {
     if (projectName) messages.push({ role: "system", content: "Ägarverifierat projektnamn (data): " + JSON.stringify(projectName.slice(0, 240)) + ". Kundens verksamhet beskrivs i briefen. Skilj den från beställarens namn." });
     if (registryAdvice === "decline") messages.push({ role: "system", content: REGISTRY_DECLINE_PROMPT });
     if (labVoice) messages.push({role: "system", content: ALINA_SPEECH_PROMPT});
-    messages.push(...clientMessages);
+    // H23: older read rounds become a short marker in what the model gets; the
+    // saved chat is unchanged. With the whole code in the context, no read
+    // result repeats it.
+    messages.push(...compactOpenClawReadHistory(clientMessages, { fullCodeAttached: fullCode !== null }));
 
+    // H23 (owner decision 2026-12-07): the strong lane for turns that will
+    // probably change the site or need a deep look, not for powers alone.
     const modelRoute = labVoice
       ? ALINA_INIT_ROUTE
-      : guest
-        ? OPENCLAW_GUEST_ROUTE
-        : resolveOpenClawModelRoute({
-            enabled: OPENCLAW.modelRoutingEnabled,
-            surface: "chat",
-            routingIntent,
-            codeContextMode,
-            debug,
-            hasActivePowers: powers.any,
-          });
+      : resolveOpenClawChatModelRoute({
+          enabled: OPENCLAW.modelRoutingEnabled,
+          guest,
+          messages: clientMessages,
+          codeContextMode,
+          debug,
+          canAct: powers.any,
+          buildConsent: body.buildConsent === true,
+          repairOnly: body.repairOnly === true,
+          hasAttachment: Boolean(carriedImages),
+        });
 
     // This is the interactive answer, not the builder's background generation.
     // Stopping the answer must also cancel a gateway still waiting for headers.
@@ -656,6 +668,7 @@ export async function POST(req: NextRequest) {
       guest,
       fastMode,
       startedAt: Date.now(),
+      codeContext: fullCode === "small_site" ? "small_site_full" : codeContextMode,
     };
     try {
       // From this point a thrown request is delivery-uncertain. Set the marker

@@ -1,5 +1,5 @@
 import { recordLlmUsage } from "@/lib/observability/llm-usage";
-import type { OpenClawModelRoute } from "./model-routing";
+import { OPENCLAW_LANE_PRICE_MODELS, type OpenClawModelRoute } from "./model-routing";
 
 /**
  * Alina's turns in `llm_usage` (H04). The gateway sends a trailing usage chunk
@@ -107,6 +107,8 @@ export interface OpenClawChatTurn {
   guest: boolean;
   fastMode: boolean;
   startedAt: number;
+  /** H23: how much of the site's code the turn carried (`small_site` = the whole code, automatically). */
+  codeContext?: string;
   /** Set by the first record; later calls for the same turn are no-ops. */
   recorded?: boolean;
 }
@@ -114,7 +116,11 @@ export interface OpenClawChatTurn {
 /**
  * One `llm_usage` row per Alina turn; the first outcome recorded wins.
  * `model` is the gateway agent the app chose (`openclaw:<agent>`); the provider
- * model behind each lane is set on the Render service.
+ * model behind each lane is set on the Render service. H23: the tokens are
+ * priced as the lane's default model (`OPENCLAW_LANE_PRICE_MODELS`), so the
+ * row carries a cost, and `meta.routeReason` names the rule that chose the
+ * lane. Recording never throws into the turn: a failure is logged and the
+ * answer streams on.
  */
 export function recordOpenClawChatTurn(
   turn: OpenClawChatTurn,
@@ -126,27 +132,38 @@ export function recordOpenClawChatTurn(
 ): void {
   if (turn.recorded) return;
   turn.recorded = true;
-  const observation = result.observation;
-  recordLlmUsage({
-    phase: "openclaw",
-    workload: "openclaw_chat",
-    model: turn.route.model,
-    usage: observation?.usage ?? undefined,
-    retainWithoutTokens: true,
-    userId: turn.userId,
-    durationMs: Date.now() - turn.startedAt,
-    ok: result.ok,
-    errorCode: result.errorCode ?? null,
-    meta: {
-      lane: turn.route.lane,
-      agentId: turn.route.agentId,
-      routeReason: turn.route.reason,
-      guest: turn.guest,
-      fastMode: turn.fastMode,
-      usageReported: Boolean(observation?.usage),
-      ...(observation && { streamEnd: observation.end }),
-    },
-  });
+  try {
+    const observation = result.observation;
+    const priceModel = OPENCLAW_LANE_PRICE_MODELS[turn.route.lane];
+    recordLlmUsage({
+      phase: "openclaw",
+      workload: "openclaw_chat",
+      model: turn.route.model,
+      priceModel,
+      usage: observation?.usage ?? undefined,
+      retainWithoutTokens: true,
+      userId: turn.userId,
+      durationMs: Date.now() - turn.startedAt,
+      ok: result.ok,
+      errorCode: result.errorCode ?? null,
+      meta: {
+        lane: turn.route.lane,
+        agentId: turn.route.agentId,
+        routeReason: turn.route.reason,
+        priceModel,
+        guest: turn.guest,
+        fastMode: turn.fastMode,
+        usageReported: Boolean(observation?.usage),
+        ...(turn.codeContext && { codeContext: turn.codeContext }),
+        ...(observation && { streamEnd: observation.end }),
+      },
+    });
+  } catch (error) {
+    console.warn(
+      "[openclaw/usage] Kunde inte logga Alinas tur:",
+      error instanceof Error ? error.message : error,
+    );
+  }
 }
 
 /** Record a streamed turn once its observation settles. */

@@ -13,6 +13,17 @@ import {
 } from "@/lib/openclaw/chat-context-policy";
 import { resolveFileContext } from "@/lib/openclaw/resolve-file-context";
 
+/**
+ * H23 (ägarbeslut 2026-12-07): en liten sajt skickas hel, automatiskt, till en
+ * inloggad ägare. Gränserna gäller samma filurval som «läs koden»: alla filer
+ * i den aktiva versionen och summan av deras tecken.
+ */
+export const OPENCLAW_SMALL_SITE_FULL_CODE_MAX_CHARS = 60_000;
+export const OPENCLAW_SMALL_SITE_FULL_CODE_MAX_FILES = 40;
+
+/** Vilken kod turen bar: hela koden på begäran («läs koden», debug), hela koden för en liten sajt eller ingen. */
+export type OpenClawFullCodeContext = "requested" | "small_site" | null;
+
 type BuildContextBlockOptions = {
   fileBlock?: string | null;
   includeCurrentCode?: boolean;
@@ -54,6 +65,12 @@ type BuildOpenClawContextSystemMessageParams = {
    * inte kan läsa filer (lästuren) behåller sin hårda manifestbudget.
    */
   manifestOtherPaths?: boolean;
+  /**
+   * H23: a signed-in owner gets the whole code instead of the manifest when
+   * the active version is small (`OPENCLAW_SMALL_SITE_FULL_CODE_*`). Same file
+   * read and the same ownership gate as «läs koden»; never for guests.
+   */
+  smallSiteFullCode?: boolean;
   /**
    * Ownership gate for generated file/code context. Generated files are fetched
    * ONLY for ids this verifier confirms the caller owns. Fail-closed: when it is
@@ -179,7 +196,7 @@ export function buildOpenClawContextBlock(
 
 export async function buildOpenClawContextSystemMessage(
   params: BuildOpenClawContextSystemMessageParams,
-): Promise<{ codeContextMode: OpenClawCodeContextMode; content: string }> {
+): Promise<{ codeContextMode: OpenClawCodeContextMode; content: string; fullCode: OpenClawFullCodeContext }> {
   const {
     messages,
     context,
@@ -191,6 +208,7 @@ export async function buildOpenClawContextSystemMessage(
     edit = false,
     navigate = false,
     manifestOtherPaths = navigate,
+    smallSiteFullCode = false,
     verifyOwnership,
   } = params;
 
@@ -205,6 +223,7 @@ export async function buildOpenClawContextSystemMessage(
   });
 
   let fileBlock: string | null = null;
+  let fullCode: OpenClawFullCodeContext = null;
   const chatId = typeof context.chatId === "string" ? context.chatId : "";
   const versionId = typeof context.activeVersionId === "string" ? context.activeVersionId : "";
 
@@ -215,24 +234,40 @@ export async function buildOpenClawContextSystemMessage(
     const owned = verifyOwnership
       ? await verifyOwnership(chatId, versionId || null)
       : null;
+    // H23: a manifest turn reads the full text too when the site may be
+    // small; `resolveFileContext` only returns it under the character limit.
+    const smallSiteCandidate = smallSiteFullCode && codeContextMode === "manifest";
     const fileContext = owned
       ? await resolveFileContext(owned.chatId, owned.versionId, {
-          includeFullText: codeContextMode === "full",
-          maxFullTextChars: fullCodeContextMaxChars,
+          includeFullText: codeContextMode === "full" || smallSiteCandidate,
+          maxFullTextChars: codeContextMode === "full"
+            ? fullCodeContextMaxChars
+            : OPENCLAW_SMALL_SITE_FULL_CODE_MAX_CHARS,
           maxManifestFiles: codeContextMode === "full" ? fullFileLimit : manifestFileLimit,
           includeOtherPaths: manifestOtherPaths,
         })
       : null;
     if (fileContext) {
-      fileBlock =
-        codeContextMode === "full" && fileContext.fullText
-          ? `[GENERERADE FILER — ${fileContext.files.length} filer]\n${fileContext.fullText}\n[/GENERERADE FILER]`
-          : `[FILMANIFEST — visar ${fileContext.manifestListed ?? fileContext.files.length} av ${fileContext.files.length} filer, viktigast först]\n${fileContext.manifest}\n[/FILMANIFEST]`;
+      const smallSite = smallSiteCandidate && Boolean(fileContext.fullText) &&
+        fileContext.files.length <= OPENCLAW_SMALL_SITE_FULL_CODE_MAX_FILES;
+      if (codeContextMode === "full" && fileContext.fullText) {
+        fullCode = "requested";
+        fileBlock = `[GENERERADE FILER — ${fileContext.files.length} filer]\n${fileContext.fullText}\n[/GENERERADE FILER]`;
+      } else if (smallSite) {
+        fullCode = "small_site";
+        fileBlock =
+          `[GENERERADE FILER — hela koden i den aktiva versionen, ${fileContext.files.length} filer. ` +
+          "Du har allt innehåll här, så read_files och search_code behövs inte för den här versionen.]\n" +
+          `${fileContext.fullText}\n[/GENERERADE FILER]`;
+      } else {
+        fileBlock = `[FILMANIFEST — visar ${fileContext.manifestListed ?? fileContext.files.length} av ${fileContext.files.length} filer, viktigast först]\n${fileContext.manifest}\n[/FILMANIFEST]`;
+      }
     }
   }
 
   return {
     codeContextMode,
+    fullCode,
     content: buildOpenClawContextBlock(context, {
       fileBlock,
       includeCurrentCode: codeContextMode === "light",

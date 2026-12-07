@@ -119,6 +119,13 @@ const EDIT_CODE_CONTEXT_TERMS = [
  */
 const REVIEW_WORD = /(?<![\p{L}\p{N}_])review/u;
 
+/**
+ * H23: "fel" som delsträng träffade "telefon" och "våffel", så en fråga om
+ * telefonnumret blev granskning och gick till den starka modellen. Sammansatta
+ * fel ("stavfel", "felet", "felmeddelande") träffar fortfarande.
+ */
+const ERROR_WORD = /(?<!tele|f)fel/u;
+
 // Match the entire turn. A greeting followed by a build or review request needs normal routing.
 const GREETING = /^(?:(?:hej|hejsan|hallå|tjena|hello|hi|hey)[!,.?\s]*)?(?:hur (?:är|ar) läget|hur är det med dig|hur mår du|how are you)[!.?\s]*$|^(?:hej|hejsan|hallå|tjena|hello|hi|hey)[!.?\s]*$/u;
 
@@ -138,7 +145,7 @@ const REVIEW_INTENT_TERMS = [
   "debug",
   "bugg",
   "bug",
-  "fel",
+  ERROR_WORD,
   "vad kan förbättras",
   "vad kan forbattras",
   "vad borde jag ändra",

@@ -21,6 +21,16 @@ describe("chat-context-policy", () => {
     expect(decideOpenClawRoutingIntent({ messages: [{ role: "user", content }] })).toBe(expected);
   });
 
+  it.each([
+    ["Vilket telefonnummer står på kontaktsidan?", "general"],
+    ["Vi har ett våffelcafé och en gaffel i loggan", "general"],
+    ["Det är ett stavfel i rubriken", "review"],
+    ["Felet syns på mobilen", "review"],
+    ["Jag får ett felmeddelande", "review"],
+  ])("H23: reads «fel» only as an error, not inside telefon or våffel: %s", (content, expected) => {
+    expect(decideOpenClawRoutingIntent({ messages: [{ role: "user", content }] })).toBe(expected);
+  });
+
   it("finds the latest user message", () => {
     expect(
       getLatestOpenClawUserText([

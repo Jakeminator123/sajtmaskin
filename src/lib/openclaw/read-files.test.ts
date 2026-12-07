@@ -10,6 +10,7 @@ import {
   buildReadFilesLimitTurn,
   buildReadFilesTurn,
   CODE_SEARCH_MAX_HITS,
+  compactOpenClawReadHistory,
   normalizeReadPath,
   READ_FILES_MAX_CHARS_PER_FILE,
   READ_FILES_MAX_PATHS,
@@ -408,5 +409,71 @@ describe("H11: search_code i versionens filer", () => {
       expect(parsed.action).toBeNull();
       expect(parsed.actionError).toContain("Kodsökningen");
     }
+  });
+});
+
+describe("H23: äldre läsrundor rensas ur det som skickas", () => {
+  const bigFile = { name: "app/page.tsx", content: Array.from({ length: 400 }, (_, i) => `rad ${i} ${"x".repeat(30)}`).join("\n") };
+  const readTurn = (name = "app/page.tsx") =>
+    buildReadFilesTurn(selectRequestedFiles([{ ...bigFile, name }, { name: "components/hero.tsx", content: "hero ".repeat(200) }], [name, "components/hero.tsx"]));
+  const searchTurn = () => buildCodeSearchTurn(searchCodeInFiles([bigFile], { query: "rad 1" }));
+
+  function conversation() {
+    return [
+      { role: "user", content: "Vad står i hero?" },
+      { role: "assistant", content: "Jag tittar i app/page.tsx." },
+      { role: "user", content: readTurn() },
+      { role: "assistant", content: "Jag söker." },
+      { role: "user", content: searchTurn() },
+      { role: "assistant", content: "Hero säger hej." },
+      { role: "user", content: "Och sidfoten?" },
+      { role: "assistant", content: "Jag tittar i components/footer.tsx." },
+      { role: "user", content: readTurn("components/footer.tsx") },
+    ];
+  }
+
+  it("ersätter tidigare läsrundor med en markering och behåller den pågående i full längd", () => {
+    const input = conversation();
+    const sent = compactOpenClawReadHistory(input);
+    expect(sent).toHaveLength(input.length);
+    expect(sent[2].content).toMatch(/^\[Filinnehåll\] Läsrunda rensad ur samtalet för att spara plats\. Du läste: app\/page\.tsx \(rad 1–\d+ av 400\), components\/hero\.tsx\. Innehållet kan ha ändrats/);
+    expect(sent[4].content).toMatch(/^\[Filinnehåll\] Läsrunda rensad .* Du läste: Kodsökning efter "rad 1" \(1 filer\)\./);
+    expect(sent[8]).toEqual(input[8]);
+    // Kundens och Alinas egna meddelanden är orörda.
+    for (const index of [0, 1, 3, 5, 6, 7]) expect(sent[index]).toBe(input[index]);
+    expect(JSON.stringify(sent).length).toBeLessThan(JSON.stringify(input).length / 2);
+  });
+
+  it("rensar även den pågående rundan när hela koden redan finns i byggkontexten", () => {
+    const sent = compactOpenClawReadHistory(conversation(), { fullCodeAttached: true });
+    expect(sent[8].content).toContain("Du läste: components/footer.tsx");
+    expect(sent[8].content).toContain("Hela koden finns under [GENERERADE FILER]");
+  });
+
+  it("behåller korta läsbesked och ändrar inget utan läsrundor", () => {
+    const short = [{ role: "user", content: "Fråga" }, { role: "user", content: buildReadFilesLimitTurn() }, { role: "user", content: "Ny fråga" }];
+    expect(compactOpenClawReadHistory(short)).toEqual(short);
+    const plain = [{ role: "user", content: "Hej" }, { role: "assistant", content: "Hej!" }];
+    expect(compactOpenClawReadHistory(plain)).toEqual(plain);
+  });
+
+  it("släpper rensade läsrundor först när samtalet är längre än taket, så samtalet får platserna", () => {
+    const rounds = Array.from({ length: 8 }, (_, round) => [
+      { role: "user", content: `Fråga ${round}` },
+      { role: "assistant", content: `Jag läser ${round}.` },
+      { role: "user", content: readTurn() },
+      { role: "assistant", content: `Jag läser mer ${round}.` },
+      { role: "user", content: readTurn() },
+      { role: "assistant", content: `Svar ${round}.` },
+    ]).flat();
+    expect(rounds).toHaveLength(48);
+    const sent = normalizeOpenClawClientMessages(compactOpenClawReadHistory(rounds, { maxMessages: 40 }));
+    expect(sent).toHaveLength(40);
+    // Alla 32 meddelanden från kunden och Alina finns kvar; läsrundorna fick ge plats.
+    const conversationOnly = rounds.filter((message) => !message.content.startsWith("[Filinnehåll]"));
+    expect(sent.filter((message) => !message.content.startsWith("[Filinnehåll]"))).toEqual(conversationOnly);
+    // Den senaste läsrundan (pågående frågan) skickas i full längd.
+    expect(sent.at(-2)).toEqual(rounds.at(-2));
+    expect(sent.at(-1)).toEqual(rounds.at(-1));
   });
 });
