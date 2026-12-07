@@ -18,7 +18,9 @@ import { renderQuickSiteHtml } from "@/lib/kostnadsfri/quick-site";
  * 2. Without DB record: derives company name from slug, password verified deterministically
  *
  * This means ANY slug works — no pre-creation needed.
- * Flow: PasswordGate -> MiniWizard -> follow-up wait -> one init-build -> Builder
+ * Flow: PasswordGate -> MiniWizard -> follow-up wait -> one init-build -> Builder.
+ * With `?visa=<nyckel>` the prepared quick proposal is shown instead, and a
+ * verified code leads there too when the invitation has one (verify `quickPath`).
  */
 
 interface PageProps {
