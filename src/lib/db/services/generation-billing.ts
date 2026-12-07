@@ -1215,22 +1215,25 @@ export type GenerationBillingLedgerRow = {
  * visar Debiterat och Marginal netto, så bruttot delas med (100 + moms) / 100.
  * Paketrabatten (2026-12-07) är inte avdragen: en credit ur ett större paket
  * räknas till listpris här, fast kunden betalade mindre för den.
- * TS-vägen och SQL-vägen ({@link chargedCreditValueSql}) använder samma
- * nämnare och avrundar per rad, så de kan inte glida isär.
+ * TS-vägen och SQL-vägen ({@link chargedCreditValueSql}) använder samma tak,
+ * samma nämnare och avrundar per rad, så de kan inte glida isär.
  */
 export const ADMIN_REVENUE_GROSS_PERCENT = 100 + CREDIT_PACKAGE_VAT_PERCENT;
 
 /**
  * Nettokreditvärde exklusive moms enligt radens snapshot, inte vad kunden
- * betalade för paketet. Avskrivna credits ingår inte: bara `creditsCharged`
- * räknas som intäkt.
+ * betalade för paketet. Snapshotet räknas högst till listpriset, samma tak som
+ * avräkningen ({@link effectiveSekPerCreditOre}): rader från före taket
+ * (2026-12-06) bär inställningen 300 öre, fast listpriset har varit 1 kr per
+ * credit sedan 2026-09-13 (PENG-1). Avskrivna credits ingår inte: bara
+ * `creditsCharged` räknas som intäkt.
  */
 export function billedOreTowardAdminRevenue(row: {
   creditsCharged: number;
   sekPerCreditOre: number;
 }): number {
   return Math.round(
-    (Number(row.creditsCharged) * Number(row.sekPerCreditOre) * 100) /
+    (Number(row.creditsCharged) * effectiveSekPerCreditOre(Number(row.sekPerCreditOre)) * 100) /
       ADMIN_REVENUE_GROSS_PERCENT,
   );
 }
@@ -1253,11 +1256,11 @@ export function summarizeGenerationBillingRows(rows: GenerationBillingLedgerRow[
   };
 }
 
-/** SQL-motsvarigheten till {@link billedOreTowardAdminRevenue}, summerad. */
+/** SQL-motsvarigheten till {@link billedOreTowardAdminRevenue}, summerad, med samma tak. */
 function chargedCreditValueSql(tableAlias?: "gb") {
   const credits = tableAlias ? sql`gb.credits_charged` : sql`credits_charged`;
   const rate = tableAlias ? sql`gb.sek_per_credit_ore` : sql`sek_per_credit_ore`;
-  return sql`COALESCE(SUM(ROUND(${credits} * ${rate} * 100.0 / ${ADMIN_REVENUE_GROSS_PERCENT}::numeric)), 0)::integer`;
+  return sql`COALESCE(SUM(ROUND(${credits} * LEAST(${rate}, ${CREDIT_PACKAGE_SEK_PER_CREDIT_ORE}::integer) * 100.0 / ${ADMIN_REVENUE_GROSS_PERCENT}::numeric)), 0)::integer`;
 }
 
 export function mapGenerationBillingUserSummary(row: {

@@ -24,12 +24,42 @@ export const OPENCLAW_SMALL_SITE_FULL_CODE_MAX_FILES = 40;
 /** Vilken kod turen bar: hela koden på begäran («läs koden», debug), hela koden för en liten sajt eller ingen. */
 export type OpenClawFullCodeContext = "requested" | "small_site" | null;
 
+/*
+ * OC-1: kontextobjektet kommer från klienten, även från en utloggad besökare,
+ * och blir systemtext i varje tur som inte är en hälsning. Det begränsas här,
+ * för alla anropare, innan blocket byggs.
+ */
+/** Buildern skickar de åtta senaste raderna plus den första briefen (`buildRecentContextMessages`). */
+export const OPENCLAW_CONTEXT_RECENT_MESSAGES_MAX = 9;
+/** Id:n, lägen och etiketter; normala värden är under 100 tecken. */
+export const OPENCLAW_CONTEXT_FIELD_MAX_CHARS = 300;
+export const OPENCLAW_CONTEXT_URL_MAX_CHARS = 2_048;
+/**
+ * Budget för allt i blocket som kommer ur kontextobjektet, inklusive
+ * kodavsnittet. Serverns filblock (manifest eller hel kod) ligger utanför och
+ * har egna tak (H23). Inloggad: nio rader på 2 200 tecken, kodavsnittet på
+ * 16 000 och kompositörens textfält blir cirka 37 000 tecken (mätt i
+ * `route.request-size.test.ts`).
+ */
+export const OPENCLAW_CONTEXT_MAX_CHARS = 48_000;
+/**
+ * Gäst: landningssidan med wizarden öppen (fyra textfält på 2 200 tecken) ryms.
+ * Taket ligger under H04:s meddelandetak för gäster (12 × 2 000 tecken).
+ */
+export const OPENCLAW_GUEST_CONTEXT_MAX_CHARS = 16_000;
+
+const CONTEXT_OPEN = "[BUILDER-KONTEXT]";
+const CONTEXT_CLOSE = "[/BUILDER-KONTEXT]";
+const CONTEXT_TRUNCATED_NOTE = "(Resten av byggkontexten är utelämnad: den var större än budgeten.)";
+
 type BuildContextBlockOptions = {
   fileBlock?: string | null;
   includeCurrentCode?: boolean;
   fieldValueMaxChars?: number;
   recentMessageMaxChars?: number;
   currentCodeMaxChars?: number;
+  /** OC-1: total budget for the client-supplied part of the block. */
+  contextMaxChars?: number;
 };
 
 /**
@@ -71,6 +101,8 @@ type BuildOpenClawContextSystemMessageParams = {
    * read and the same ownership gate as «läs koden»; never for guests.
    */
   smallSiteFullCode?: boolean;
+  /** OC-1: a signed-out visitor gets the smaller context budget. */
+  guest?: boolean;
   /**
    * Ownership gate for generated file/code context. Generated files are fetched
    * ONLY for ids this verifier confirms the caller owns. Fail-closed: when it is
@@ -95,6 +127,26 @@ function normalizeCodeSnippet(value: unknown, maxLength: number): string {
   return value.trim().slice(0, maxLength);
 }
 
+/**
+ * OC-1: keeps whole parts, in order, while the block stays within `maxChars`.
+ * The note and the closing tag count too, so the block without the server's
+ * file block never exceeds the budget.
+ */
+function fitContextParts(parts: string[], maxChars: number): string[] {
+  const whole = parts.reduce((sum, part) => sum + part.length + 1, CONTEXT_CLOSE.length);
+  if (whole <= maxChars) return parts;
+  const room = maxChars - CONTEXT_CLOSE.length - CONTEXT_TRUNCATED_NOTE.length - 1;
+  const kept: string[] = [];
+  let used = 0;
+  for (const part of parts) {
+    if (used + part.length + 1 > room) break;
+    kept.push(part);
+    used += part.length + 1;
+  }
+  kept.push(CONTEXT_TRUNCATED_NOTE);
+  return kept;
+}
+
 export function buildOpenClawContextBlock(
   ctx: Record<string, unknown>,
   options?: BuildContextBlockOptions,
@@ -102,29 +154,34 @@ export function buildOpenClawContextBlock(
   const fieldValueMaxChars = options?.fieldValueMaxChars ?? 2_200;
   const recentMessageMaxChars = options?.recentMessageMaxChars ?? 2_200;
   const currentCodeMaxChars = options?.currentCodeMaxChars ?? 16_000;
-  const parts: string[] = ["[BUILDER-KONTEXT]"];
+  const contextMaxChars = options?.contextMaxChars ?? OPENCLAW_CONTEXT_MAX_CHARS;
+  const parts: string[] = [CONTEXT_OPEN];
+  const pushField = (label: string, value: unknown, maxLength = OPENCLAW_CONTEXT_FIELD_MAX_CHARS) => {
+    const text = normalizeContextText(value, maxLength);
+    if (text) parts.push(`${label}: ${text}`);
+  };
 
-  if (ctx.page) parts.push(`Sida: ${ctx.page}`);
-  if (ctx.companyName) parts.push(`Företag: ${normalizeContextText(ctx.companyName, 160)}`);
-  if (ctx.activeEntryMode) parts.push(`Aktivt läge: ${ctx.activeEntryMode}`);
+  pushField("Sida", ctx.page);
+  pushField("Företag", ctx.companyName, 160);
+  pushField("Aktivt läge", ctx.activeEntryMode);
   if (typeof ctx.wizardOpen === "boolean") {
     parts.push(`Wizard öppen: ${ctx.wizardOpen ? "ja" : "nej"}`);
   }
-  if (ctx.expandedSection) parts.push(`Öppen sektion: ${ctx.expandedSection}`);
-  if (ctx.buildIntent) parts.push(`Byggintention: ${ctx.buildIntent}`);
-  if (ctx.chatId) parts.push(`Chatt-ID: ${ctx.chatId}`);
-  if (ctx.buildMethod) parts.push(`Byggmetod: ${ctx.buildMethod}`);
-  if (ctx.activeVersionId) parts.push(`Aktiv version: ${ctx.activeVersionId}`);
-  if (ctx.demoUrl) parts.push(`Demo-URL: ${ctx.demoUrl}`);
-  if (ctx.auditUrl) parts.push(`Audit-URL: ${ctx.auditUrl}`);
-  if (ctx.auditedUrl) parts.push(`Senast analyserad URL: ${ctx.auditedUrl}`);
-  if (ctx.selectedModelLabel) parts.push(`Byggprofil: ${ctx.selectedModelLabel}`);
-  if (ctx.promptAssistLabel) parts.push(`Deep Brief-modell: ${ctx.promptAssistLabel}`);
+  pushField("Öppen sektion", ctx.expandedSection);
+  pushField("Byggintention", ctx.buildIntent);
+  pushField("Chatt-ID", ctx.chatId);
+  pushField("Byggmetod", ctx.buildMethod);
+  pushField("Aktiv version", ctx.activeVersionId);
+  pushField("Demo-URL", ctx.demoUrl, OPENCLAW_CONTEXT_URL_MAX_CHARS);
+  pushField("Audit-URL", ctx.auditUrl, OPENCLAW_CONTEXT_URL_MAX_CHARS);
+  pushField("Senast analyserad URL", ctx.auditedUrl, OPENCLAW_CONTEXT_URL_MAX_CHARS);
+  pushField("Byggprofil", ctx.selectedModelLabel);
+  pushField("Deep Brief-modell", ctx.promptAssistLabel);
   if (typeof ctx.promptAssistDeep === "boolean") {
     parts.push(`Deep brief: ${ctx.promptAssistDeep ? "på" : "av"}`);
   }
-  if (ctx.scaffoldMode) parts.push(`Scaffold-läge: ${ctx.scaffoldMode}`);
-  if (ctx.scaffoldId) parts.push(`Scaffold: ${ctx.scaffoldId}`);
+  pushField("Scaffold-läge", ctx.scaffoldMode);
+  pushField("Scaffold", ctx.scaffoldId);
   if (ctx.isStreaming) parts.push("(AI genererar just nu)");
 
   // Kampanjflödets faktaunderlag. Klientstyrt, så det normaliseras om här —
@@ -152,9 +209,10 @@ export function buildOpenClawContextBlock(
         ? "\nSenaste meddelanden mellan användaren och byggmotorn (byggmotorns svar är inte dina):"
         : "\nSenaste meddelanden i buildern:",
     );
-    for (const message of ctx.recentMessages as { role: string; content: string }[]) {
-      const role = normalizeContextText(message.role, 24);
-      const content = normalizeContextText(message.content, recentMessageMaxChars);
+    for (const message of ctx.recentMessages.slice(-OPENCLAW_CONTEXT_RECENT_MESSAGES_MAX)) {
+      if (!message || typeof message !== "object") continue;
+      const role = normalizeContextText((message as { role?: unknown }).role, 24);
+      const content = normalizeContextText((message as { content?: unknown }).content, recentMessageMaxChars);
       if (!role || !content) continue;
       const label = builderPage ? BUILDER_CONTEXT_ROLE_LABELS[role] ?? role : role;
       parts.push(`  ${label}: ${content}`);
@@ -163,7 +221,8 @@ export function buildOpenClawContextBlock(
 
   if (Array.isArray(ctx.textFields) && ctx.textFields.length > 0) {
     parts.push("\n[SKRIVBARA TEXTFÄLT]");
-    for (const field of ctx.textFields.slice(0, 6) as Array<Record<string, unknown>>) {
+    for (const field of ctx.textFields.slice(0, 6) as Array<Record<string, unknown> | null>) {
+      if (!field || typeof field !== "object") continue;
       const target = normalizeContextText(field.target, 160);
       if (!target) continue;
       const label = normalizeContextText(field.label, 160) || target;
@@ -181,17 +240,17 @@ export function buildOpenClawContextBlock(
     parts.push("[/SKRIVBARA TEXTFÄLT]");
   }
 
-  if (options?.fileBlock) {
-    parts.push(`\n${options.fileBlock}`);
-  } else if (options?.includeCurrentCode) {
+  if (!options?.fileBlock && options?.includeCurrentCode) {
     const currentCode = normalizeCodeSnippet(ctx.currentCode, currentCodeMaxChars);
     if (currentCode) {
       parts.push(`\nKodavsnitt (första ~${currentCodeMaxChars} tecken):\n\`\`\`\n${currentCode}\n\`\`\``);
     }
   }
 
-  parts.push("[/BUILDER-KONTEXT]");
-  return parts.join("\n");
+  const kept = fitContextParts(parts, contextMaxChars);
+  if (options?.fileBlock) kept.push(`\n${options.fileBlock}`);
+  kept.push(CONTEXT_CLOSE);
+  return kept.join("\n");
 }
 
 export async function buildOpenClawContextSystemMessage(
@@ -209,6 +268,7 @@ export async function buildOpenClawContextSystemMessage(
     navigate = false,
     manifestOtherPaths = navigate,
     smallSiteFullCode = false,
+    guest = false,
     verifyOwnership,
   } = params;
 
@@ -272,6 +332,7 @@ export async function buildOpenClawContextSystemMessage(
       fileBlock,
       includeCurrentCode: codeContextMode === "light",
       currentCodeMaxChars,
+      contextMaxChars: guest ? OPENCLAW_GUEST_CONTEXT_MAX_CHARS : OPENCLAW_CONTEXT_MAX_CHARS,
     }),
   };
 }

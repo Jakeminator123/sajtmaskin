@@ -2,7 +2,14 @@
 
 Status: aktiv. Granskningens bas: `preview` @ `54423dc72`. Läge efter våg 3
 (2026-12-06): alla 19 PR:er (#1948-#1966) är mergade till `preview` @
-`21825f0d9`. Produktion `master` @ `e296d3602` är oförändrad (ingen promote).
+`21825f0d9`. Läge efter våg 4 (2026-12-07): H20-H27 och H29 är mergade (H28
+användes inte), liksom de PR:er som står under [Övrigt som mergades
+2026-12-07](#övrigt-som-mergades-2026-12-07). En slutgranskning i sex ytor gick
+igenom allt som skilde `preview` @ `46c0371f8` från `master`. Det som mergades
+därefter (#1990, #1991 och #1992) granskades oberoende var för sig; se
+[Slutgranskning före promote](#slutgranskning-före-promote-2026-12-07).
+Produktion `master` @ `e296d3602` är oförändrad tills promote, som görs på
+ägarens uttryckliga ord.
 
 Planen samlar det som en extern helhetsbedömning och en oberoende granskning i
 tolv delar kom fram till. Granskningen körde 22 agenter read-only; alla 23 höga
@@ -63,12 +70,63 @@ de sex PR:erna på preview, sedan agent, dossiers och kundunderlag.
 | 3 | [H16 Drift och CI](aktiviteter/H16-drift-och-ci-luckor.md) | S | 3 | Mergad (åtgärd 3 och checkpunkten i 6). Åtgärd 1, 2, 4 och 5 återstår och väntar på ägaren. | #1962 |
 | 3 | [H16b Commit-skyddet](aktiviteter/H16-drift-och-ci-luckor.md) | S | – | Mergad (`c6a07ba62`). Ägarbeslutet är registrerat som PR-kommentar. | #1963 |
 | 3 | [H19 Hög som förval och importens grind](aktiviteter/H19-hog-som-forval-och-importgrind.md) | M | 4 | Ägarbeslut 2026-12-06: nya byggen förväljer Hög när kunden kan starta där, annars högsta nivå saldot räcker till; gratisgenereringen gäller även Hög (D1-D3). Importen kräver bara sitt fasta pris (D4). Befintliga chattar behåller Mellan. | #1969 |
-| 4 | [H20 Ett avstannat bygge släpper spärren](aktiviteter/H20-avstannat-bygge-slapper-sparren.md) | M | 4 | Byggd i fyra delar med test (D1-D4): städningen körs klart, ett dött kvitto läses som misslyckat och byggs om bara när inget sparats eller debiterats sedan det skrevs (annars okänt, inget nytt bygge), en tyst ström ges upp efter 50 s och 409 förklaras. Fyra uppföljningar och tre ägarfrågor står i aktivitetsfilen. Väntar på granskning. | #1970 |
-| 4 | [H24 Bygget går klart när kunden lämnar](aktiviteter/H24-bygget-gar-klart-nar-kunden-lamnar.md) | M | 4 | Byggd i fem delar med test (D1-D5): ett bygge med order-id körs klart på servern när kunden lämnar, Avbryt stoppar det via kvittot och släpper spärrarna direkt, och den som kommer tillbaka ser bygget, versionen eller «Försök igen». Tre ägarfrågor står i aktivitetsfilen. Väntar på granskning. | #1990 |
+| 4 | [H20 Ett avstannat bygge släpper spärren](aktiviteter/H20-avstannat-bygge-slapper-sparren.md) | M | 4 | Mergad (D1-D4): städningen körs klart, ett dött kvitto läses som misslyckat och byggs om bara när inget sparats eller debiterats sedan det skrevs (annars okänt, inget nytt bygge), en tyst ström ges upp efter 50 s och 409 förklaras. Fyra uppföljningar och tre ägarfrågor står i aktivitetsfilen. | #1970 |
+| 4 | H21 Mobil och ordval efter domänköpet och snabbförslaget | S | 2 | Mergad. Ingen egen aktivitetsfil; PR:en beskriver ändringarna. | #1972 |
+| 4 | [H22 Fly-gästbilden kan inte bli gammal](aktiviteter/H22-fly-gastavbilden-kan-inte-bli-gammal.md) | M | 4 | Mergad. Ett kommando bygger, rökprovar och kopplar in gästbilden, och ett dagligt jobb larmar när bilden i drift är gammal. Bilden byts på Fly först på ägarens ord, eftersom hosten delas med produktionen. | #1974 |
+| 4 | [H23 Alina får hel kod och rätt modell](aktiviteter/H23-alina-hel-kod-och-ratt-modell.md) | M | 4 | Mergad. Alina får hela koden för små sajter, rätt modell per tur och syns med kostnad. Uppföljningarna står i aktivitetsfilen. | #1975 |
+| 4 | [H24 Bygget går klart när kunden lämnar](aktiviteter/H24-bygget-gar-klart-nar-kunden-lamnar.md) | M | 4 | Mergad (D1-D5): ett bygge med order-id körs klart på servern när kunden lämnar, Avbryt (och mallbyte efter bekräftelse) stoppar det via kvittot och släpper spärrarna direkt, och den som kommer tillbaka ser bygget, versionen eller «Försök igen». Orkestratorns val står som PR-kommentar på #1990, och kända P3 står i PR:en. | #1990 |
+| 4 | [H25 Tre första versionerna gratis](aktiviteter/H25-tre-forsta-versionerna-gratis.md) | M | 5 | Mergad. Ett nytt konto får sina tre första färdiga versioner gratis upp till Hög, och 402 öppnar köpvägen utom i kampanjprojekt. Konton som redan använt sin gratisgenerering får inga fler. | #1976 |
+| 4 | [H26 Admin visar tratt och köp](aktiviteter/H26-admin-visar-tratt-och-kop.md) | S | 3 | Mergad. | #1973 |
+| 4 | [H27 Fly-baslagret används på plats](aktiviteter/H27-fly-baslagret-anvands-pa-plats.md) | M | 4 | Mergad. Gästen använder baslagret på plats, och rökprovet visar det innan bilden kopplas in. Bildbytet på Fly väntar på ägaren (se H22). | #1979 |
+| 4 | [H29 Kuben snyggare och smidigare](aktiviteter/H29-kuben-snyggare-och-smidigare.md) | M | 4 | Mergad. Färre knappar, egen förslagssida, Skapa media med Video och Bild, och Alinas kommentar efter bygget. Video från enbart text är avstängd tills ägaren valt modell och pris. Kända P3 står i aktivitetsfilen. | #1977 |
 
 Insats: S = högst en halv dags agentarbete, M = 1-3 dagar, L = mer. Planen
 själv (H00) är PR #1950. "Mergad" betyder mergad till `preview`; inget är
 promotat. GitHub äger PR:ens läge.
+
+## Övrigt som mergades 2026-12-07
+
+PR:er utan H-nummer som gick in under natten och dagen. Ägarbesluten står i
+[`docs/decisions/README.md`](../../../decisions/README.md) och som
+PR-kommentarer.
+
+| PR | Vad |
+|---|---|
+| #1946 | Alla branscher får ett personligt snabbförslag på kostnadsfri-länken. |
+| #1947 | Domänköp via Loopia blir tydligare och visar vad som saknas. |
+| #1971 | Importen behåller sin nivå, och registret går före DNS. |
+| #1978 (F4) | En push till en klar PR med högriskändring kör full CI. |
+| #1980 | Automatiska filrättningar skriver inte över varandra, och kontosidan visar domänens aktuella koppling. |
+| #1981 (F5) | Ett avbrutet domänköp går att fortsätta eller göra om. Ett köp utan Stripe-session släpps direkt. |
+| #1982 | Branschsidorna får eget utseende, och «Övrigt» får en neutral grundsida. |
+| #1983 | Mejllänken går direkt till Alina, som ställer frågor och startar första bygget på Hög. |
+| #1984 | Creditpaketen kostar 180, 360 och 720 kr för 180, 400 och 850 credits. Rabatterna (cirka 10 och 15 %) och att priserna gäller alla kunder är orkestratorns val; ägaren bekräftar dem. |
+| #1991 | Första bygget från mejllänken lämnas bara tillbaka när kunden själv stoppat det. Förutsätter H24 (#1990) och promotas tillsammans med den. |
+| #1992 | Admin och register-API:t visar direktlänkens steg per mejl. |
+
+## Slutgranskning före promote (2026-12-07)
+
+Sex read-only-granskare läste `git diff origin/master..preview` @ `46c0371f8`,
+en yta var: pengar; kostnadsfri och kampanjerna; Alina, OpenClaw och Skapa
+media; publicering, domäner och Fly; byggmotorns kontroller; konton, admin,
+databas och byggarens gränssnitt. Varje fynd på P0-P2 motgranskades av en egen
+skeptiker. Byggets livscykel granskades i H24:s buggjakt och oberoende
+granskning (#1990), och #1991 och #1992 granskades oberoende av sessionen som
+skrev dem. Inga P0 eller P1 hittades.
+
+| Fynd | Allvar | Läge |
+|---|---|---|
+| OC-1: kontextobjektet i Alinas chatt hade inget tak, så en gäst kunde göra varje tur ungefär hundra gånger dyrare än H04 räknar med | P2 | Rättat i #1994 |
+| PENG-1: admin räknade generationsrader från före promote till 3 kr per credit | P3 | Rättat i #1994 |
+| KF-1: D5 räknar autofix-rader som kundturer | P3 | Kvar. Hör ihop med uppföljningen att märka insläppta gratisförsök på user-raden. |
+| KF-2: räknaren visar fria ändringar medan D5 spärrar | P3 | Kvar. Ett eget besked i kreditgrinden är en ändring i betalvägen. |
+| KF-3: informationssidan beskriver det gamla flödet | P3 | Rättas i en egen PR efter promote. |
+| BM-a, BM-b, BM-c: validate-images, en efterrättning på en pending-rad och kundens sparning via `/files` skriver utan full versionskontroll | P3 | Kvar, kända sedan #1980 och H01 åtgärd 2. |
+| BM-d: efterrättningar landar ofta efter godkännandet och behåller bedömningen | P3 | Kvar, hänger på ägarbeslutet i H01 åtgärd 2. |
+
+Inga migrationer sedan `master`; `schema.ts` ändrar bara kommentarer. Fyra nya
+miljövariabler, alla valfria med standardvärde. `infra/openclaw` ändras, så
+Render bygger om och startar om gatewayn när promoten når `master`.
 
 ## Arbetssätt
 
@@ -127,7 +185,7 @@ egna commits. Ägarens ord står
 ordagrant inom «»; fetstil är en kort sammanfattning av svaret. Allt annat är
 orkestratorns standardval och gäller tills ägaren säger annat.
 
-| Beslut | Registrerat 2026-12-06 |
+| Beslut | Registrerat |
 |---|---|
 | A1 | I registret på preview (#1958) och som PR-kommentar på #1958 |
 | S1 | I registret på preview (#1961) |
@@ -135,7 +193,9 @@ orkestratorns standardval och gäller tills ägaren säger annat.
 | H16b | Som PR-kommentar på #1963 (mergad). Ingen rad i registret. |
 | D2 | I registret på preview (#1965) |
 | H19 | I registret via #1969; orkestratorn lägger beslutet som PR-kommentar där |
-| M1 | Inte registrerat. Görs av en vanlig PR mot preview före promote. |
+| M1 | I registret via #1994. Ägarens mandat för promoten registreras på promote-PR:n. |
+| H24 | I registret via #1994 och som PR-kommentar på #1990 |
+| H25, paketpriserna, direktlänken (D1-D8) | I registret via #1976, #1984 och #1983, och som PR-kommentarer där |
 
 ### Ekonomi (styr H03)
 
@@ -211,6 +271,9 @@ och villkor är inte ratificerade. Kraven ägs av
 | OK eller nej på H15 åtgärd 2, 4, 5 och 6 (N1), och om kontaktuppgifter får sparas i frågeguidens utkast i webbläsaren | H15 | Nya ytor. Utkastet sparar i dag inte kontaktuppgifterna. |
 | Köra och publicera 5-10 exempelbyggen för `/exempel` | H15 | Åtgärd 3. Betalda byggen och publicering i produktion. |
 | Beslut om H16 åtgärd 1 i en säkrare variant (egen PR) | H16 | Tidsgränsen som den står i planen kan ge en andra version och en andra debitering. |
+| Bekräfta paketrabatterna (cirka 10 och 15 %) och att de nya priserna gäller alla kunder | #1984 | Orkestratorns val på nattmandatet 2026-12-07. Ägaren bestämde startpaketet (180 kr) och att rabatten är fallande. |
+| Välja modell och pris för video från enbart text | H29 | Avstängd tills dess. Video med startbild och Bild fungerar. |
+| Byta Fly-gästbilden med `npm --prefix preview-host run deploy` | H22, H27 | Hosten delas med produktionen, så bytet görs bara på ägarens ord. Kommandot rökprovar bilden innan den kopplas in. |
 | Godkänna tidpunkt för omstartsövningen av gatewayn i Render | H16 | Åtgärd 5. Avsiktligt produktionsavbrott för Alina; agenten startar inte om utan Jakobs mandat för exakt tidpunkt. |
 | Välja kanal för driftlarm och lägga dess hemlighet i GitHub eller Vercel (om larmet godkänns enligt N1) | H16 | Åtgärd 4. Larmet behöver en kanal och en hemlighet som bara ägaren lägger in. |
 | Behålla Actions-policyn 24882 för `pull_request_target`, eller ta bort basvakten (`pr-base-guard.yml`) och då uppdatera `.github/README.md` och kontraktet i `scripts/workflow/check-contract.mjs` | H16 | GitHub stoppar som standard `pull_request_target` i publika repon, så basvakten och Dependabot-arbetsflödets `pull_request_target`-körningar startade inte 2026-12-02 till 2026-12-06. Policyn skapades 2026-12-06 16:33Z och släpper `pull_request_target` och `workflow_run` bara för `pr-base-guard.yml` och `dependabot-automerge.yml`. Den är en CI-behörighet, och vem som skapade den syns inte i API:t. |
@@ -258,8 +321,8 @@ Inga aktiviteter här. Läget 2026-12-06 enligt orkestratorns logg:
 | Sak | Läge |
 |---|---|
 | Codex lokala grenar | Sex analytiker och sex oberoende motgranskare läste 19 lokala `codex/*`-grenar. Slutsats utan avvikande röst: allt arbete finns på preview. 11 `kvitto-*`-grenar är mellanlägen av #1935; övriga motsvarar #1932, #1934 och #1937 eller är lokala provsammanslagningar. 18 grenar raderades lokalt. `codex/kostnadsfri-mail-feedback-laptop` och dess worktree står kvar orörda. |
-| #1946 Personligt snabbförslag för alla branscher (kostnadsfri) | Pågår. Öppen draft, skriven av en annan Claude-session. Orkestratorn har tagit över, slår ihop den med preview och låter granska den. Kräver ägarens registrerade beslut före merge (inloggningsyta). |
-| #1947 Domänköp via Loopia tydligare | Pågår. Samma läge som #1946. Kräver ägarens registrerade beslut före merge (betalningsnära kod och personuppgifter). |
+| #1946 Personligt snabbförslag för alla branscher (kostnadsfri) | Mergad 2026-12-07 med registrerat ägarbeslut; se [Övrigt som mergades 2026-12-07](#övrigt-som-mergades-2026-12-07). |
+| #1947 Domänköp via Loopia tydligare | Mergad 2026-12-07 med registrerat ägarbeslut; se samma avsnitt. |
 
 ## Inte verifierat
 
