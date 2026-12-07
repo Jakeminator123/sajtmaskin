@@ -16,6 +16,7 @@ import {
 import { ADMIN_SECTIONS, ADMIN_SECTION_KIND_LABEL } from "../../admin-nav";
 import type { AnalyticsStats, DatabaseStats, EnvStatusPayload } from "../types";
 import type { AdminGrowthStats } from "@/lib/db/services/admin-growth-stats";
+import { GrowthFunnelCard } from "./growth-funnel-card";
 import { GrowthStatsCard } from "./growth-stats-card";
 
 /**
@@ -150,6 +151,13 @@ export function OversiktSection() {
       </SectionCard>
 
       <GrowthStatsCard
+        stats={growth.data}
+        loading={growth.loading}
+        error={growth.error}
+        onRetry={() => void growth.reload()}
+      />
+
+      <GrowthFunnelCard
         stats={growth.data}
         loading={growth.loading}
         error={growth.error}

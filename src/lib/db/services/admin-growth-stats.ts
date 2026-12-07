@@ -10,9 +10,11 @@ import {
   SITE_DOWNLOAD_EVENT_PATHS,
 } from "@/lib/analytics/site-download-events";
 import { assertDbConfigured } from "./shared";
+import { privilegedAccountEmails } from "./users";
 
 /**
- * Konton och nedladdningar för `/admin` (H17, ägarbeslut S1 2026-12-06).
+ * Konton och nedladdningar för `/admin` (H17, ägarbeslut S1 2026-12-06), och
+ * tratten från konto till köp (H26).
  *
  * Bara antal, aldrig e-post eller andra uppgifter per konto. Perioderna är
  * glidande fönster bakåt från `now`: senaste dygnet, 7 och 30 dagarna.
@@ -49,6 +51,27 @@ export type DownloadCounts = {
   accounts: number;
 };
 
+/** Tratten håller isär frivilliga konton och Kostnadsfri-kampanjkonton (sparade och osparade). */
+export type FunnelSegment = "voluntary" | "campaign";
+
+/**
+ * Konton skapade i perioden (kohort) och hur många av dem som någon gång har
+ * nått varje steg. Ett bygge är en färdig version (`generation_billings`).
+ */
+export type FunnelCounts = {
+  accounts: number;
+  /** Minst en färdig version. */
+  built: number;
+  /** Minst två färdiga versioner: en ändring eller ett andra bygge. */
+  builtTwice: number;
+  /** Fått en version gratis: kontots gratisbygge eller kampanjens. */
+  usedFreeBuild: number;
+  /** Minst ett creditköp (`transactions.type = 'purchase'`). */
+  purchased: number;
+};
+
+export type FunnelBySegment = Record<FunnelSegment, FunnelCounts>;
+
 export type AdminGrowthStats = {
   generatedAt: string;
   accounts: { total: AccountCounts; periods: Record<GrowthPeriod, AccountCounts> };
@@ -56,6 +79,12 @@ export type AdminGrowthStats = {
     periods: Record<GrowthPeriod, DownloadCounts>;
     /** Första ZIP- eller GitHub-händelsen; `null` tills någon har laddat ner. */
     trackedSince: string | null;
+  };
+  funnel: {
+    total: FunnelBySegment;
+    periods: Record<GrowthPeriod, FunnelBySegment>;
+    /** Admin- och testkonton som tratten utesluter, oavsett när de skapades. */
+    excludedAccounts: number;
   };
 };
 
@@ -77,6 +106,101 @@ function toCount(value: unknown): number {
 
 function countWhere(condition: SQL | undefined): SQL<number> {
   return sql<number>`(count(*) filter (where ${condition}))::int`;
+}
+
+/**
+ * Sant för admin- och testkonton: samma adresser som `isAdminEmail` och
+ * avräkningens `isTestUser` känner igen (`ADMIN_EMAILS`, `SUPERADMIN_EMAIL`,
+ * `TEST_USER_EMAIL`). Adresserna går som parametrar och lämnar aldrig servern.
+ */
+export function privilegedAccountSql(email: SQL): SQL<boolean> {
+  const emails = privilegedAccountEmails();
+  return emails.length > 0
+    ? sql<boolean>`(lower(btrim(${email})) in ${emails})`
+    : sql<boolean>`false`;
+}
+
+/** Postgres-booleaner kommer som `true`, men tål `'t'` från en annan drivrutin. */
+export function toFlag(value: unknown): boolean {
+  return value === true || value === "t" || value === "true";
+}
+
+function emptyFunnelCounts(): FunnelCounts {
+  return { accounts: 0, built: 0, builtTwice: 0, usedFreeBuild: 0, purchased: 0 };
+}
+
+function emptyFunnelBySegment(): FunnelBySegment {
+  return { voluntary: emptyFunnelCounts(), campaign: emptyFunnelCounts() };
+}
+
+function funnelSegmentForProvider(provider: string | null | undefined): FunnelSegment {
+  return accountOriginForProvider(provider) === "voluntary" ? "voluntary" : "campaign";
+}
+
+/**
+ * Tratten per kohort (H26). Frågan grupperar konton på ursprung och hur långt
+ * de kommit, så svaret är några få rader oavsett antal konton. Byggen räknas
+ * på kontot som byggde; ett sparat kampanjkontos byggen stannar där.
+ */
+async function getFunnelCounts(now: Date): Promise<AdminGrowthStats["funnel"]> {
+  const result = await db.execute(sql`
+    WITH builds AS (
+      SELECT
+        user_id,
+        count(*) AS versions,
+        bool_or(free_generation_applied OR campaign_free_applied) AS used_free
+      FROM generation_billings
+      WHERE user_id IS NOT NULL
+      GROUP BY user_id
+    ),
+    buyers AS (
+      SELECT DISTINCT user_id FROM transactions WHERE type = 'purchase'
+    )
+    SELECT
+      u.provider AS provider,
+      ${privilegedAccountSql(sql`u.email`)} AS privileged,
+      LEAST(COALESCE(b.versions, 0), 2)::int AS versions,
+      COALESCE(b.used_free, false) AS "usedFree",
+      (p.user_id IS NOT NULL) AS purchased,
+      count(*)::int AS total,
+      (count(*) FILTER (WHERE u.created_at > ${periodStart(now, "day")}))::int AS day,
+      (count(*) FILTER (WHERE u.created_at > ${periodStart(now, "week")}))::int AS week,
+      (count(*) FILTER (WHERE u.created_at > ${periodStart(now, "month")}))::int AS month
+    FROM users u
+    LEFT JOIN builds b ON b.user_id = u.id
+    LEFT JOIN buyers p ON p.user_id = u.id
+    GROUP BY 1, 2, 3, 4, 5
+  `);
+  const rows = ((result as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? []);
+
+  const total = emptyFunnelBySegment();
+  const periods = Object.fromEntries(
+    PERIOD_KEYS.map((period) => [period, emptyFunnelBySegment()]),
+  ) as Record<GrowthPeriod, FunnelBySegment>;
+  let excludedAccounts = 0;
+
+  for (const row of rows) {
+    if (toFlag(row.privileged)) {
+      excludedAccounts += toCount(row.total);
+      continue;
+    }
+    const segment = funnelSegmentForProvider(row.provider as string | null);
+    const versions = toCount(row.versions);
+    const usedFree = toFlag(row.usedFree);
+    const purchased = toFlag(row.purchased);
+    const targets: Array<[FunnelCounts, number]> = [
+      [total[segment], toCount(row.total)],
+      ...PERIOD_KEYS.map((period) => [periods[period][segment], toCount(row[period])] as [FunnelCounts, number]),
+    ];
+    for (const [counts, accounts] of targets) {
+      counts.accounts += accounts;
+      if (versions >= 1) counts.built += accounts;
+      if (versions >= 2) counts.builtTwice += accounts;
+      if (usedFree) counts.usedFreeBuild += accounts;
+      if (purchased) counts.purchased += accounts;
+    }
+  }
+  return { total, periods, excludedAccounts };
 }
 
 async function getAccountCounts(now: Date): Promise<AdminGrowthStats["accounts"]> {
@@ -167,6 +291,10 @@ async function getDownloadCounts(now: Date): Promise<AdminGrowthStats["downloads
 
 export async function getAdminGrowthStats(now: Date = new Date()): Promise<AdminGrowthStats> {
   assertDbConfigured();
-  const [accounts, downloads] = await Promise.all([getAccountCounts(now), getDownloadCounts(now)]);
-  return { generatedAt: now.toISOString(), accounts, downloads };
+  const [accounts, downloads, funnel] = await Promise.all([
+    getAccountCounts(now),
+    getDownloadCounts(now),
+    getFunnelCounts(now),
+  ]);
+  return { generatedAt: now.toISOString(), accounts, downloads, funnel };
 }
