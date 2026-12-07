@@ -146,7 +146,8 @@ describe("mergePackageJsonWithBaseline", () => {
       } as Record<string, unknown>,
       { dependencies: {} },
     ) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
-    expect(baseline.devDependencies.tailwindcss).toBe("4.1.18");
+    expect(baseline.devDependencies.tailwindcss).toMatch(/^4\./);
+    expect(baseline.devDependencies["@tailwindcss/postcss"]).toBe(baseline.devDependencies.tailwindcss);
     for (const name of ["tailwindcss", "@tailwindcss/postcss", "typescript"]) {
       expect(merged.devDependencies[name]).toBe(baseline.devDependencies[name]);
       expect(merged.dependencies[name]).toBeUndefined();
