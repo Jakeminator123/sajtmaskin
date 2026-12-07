@@ -363,6 +363,92 @@ describe("CI scope decision", () => {
     });
   });
 
+  describe("new heads on a ready (non-draft) preview PR", () => {
+    const highRiskPaths = [
+      "docs/schemas/strict/new.schema.json",
+      "AGENTS.md",
+      ".github/workflows/ci.yml",
+      "scripts/db/run-migrations.ts",
+      "package-lock.json",
+      "new-zone/value.custom",
+      "config/ai_models/pricing.json",
+    ];
+
+    it.each(highRiskPaths)("runs full CI when a push to a ready PR changes high-risk %s", (path) => {
+      const result = decide([path], { eventAction: "synchronize" });
+
+      expect(result).toMatchObject({ runHeavy: true, highRisk: true, safeDocsOnly: false });
+      expect(result.reason).toBe(`non-draft-high-risk:${result.highRiskReasons.join(",")}`);
+    });
+
+    it.each(["opened", "reopened"])("runs full CI when a ready high-risk PR is %s", (eventAction) => {
+      expect(decide(["scripts/db/run-migrations.ts"], { eventAction })).toMatchObject({
+        runHeavy: true,
+        reason: expect.stringMatching(/^non-draft-high-risk:/u),
+      });
+      expect(decide(["scripts/db/run-migrations.ts"], { eventAction, isDraft: true })).toMatchObject({
+        runHeavy: false,
+        reason: "draft-low-risk",
+      });
+    });
+
+    it.each(highRiskPaths)("keeps a push to a draft PR light for high-risk %s", (path) => {
+      expect(decide([path], { eventAction: "synchronize", isDraft: true })).toMatchObject({
+        runHeavy: false,
+        highRisk: true,
+        reason: "draft-low-risk",
+      });
+    });
+
+    it.each(["src/lib/hooks/chat/useAutoFix.ts", "src/components/ExampleCard.tsx"])(
+      "keeps a push to a ready PR light when %s is not high-risk",
+      (path) => {
+        expect(decide([path], { eventAction: "synchronize" })).toMatchObject({
+          runHeavy: false,
+          highRisk: false,
+          reason: "pr-light",
+        });
+      },
+    );
+
+    it("keeps a push to a ready PR light when it only touches safe docs", () => {
+      expect(decide(["README.md", "docs/example-guide.md"], { eventAction: "synchronize" })).toMatchObject({
+        runHeavy: false,
+        safeDocsOnly: true,
+        highRisk: false,
+        reason: "safe-docs-only",
+      });
+    });
+
+    it("leaves ready_for_review, the label, Dependabot, preview pushes and Master PRs unchanged", () => {
+      const path = "scripts/db/run-migrations.ts";
+      for (const options of [
+        { eventAction: "ready_for_review" },
+        { eventAction: "ready_for_review", isDraft: true },
+        { eventAction: "synchronize", labels: [FULL_CI_LABEL] },
+        { eventAction: "synchronize", isDraft: true, labels: [FULL_CI_LABEL] },
+        { eventAction: "synchronize", prUser: DEPENDABOT_LOGIN },
+        { eventName: "push", ref: "refs/heads/preview" },
+      ]) {
+        const result = decide([path], options);
+        expect(result, JSON.stringify(options)).toMatchObject({
+          runHeavy: true,
+          reason: `high-risk:${result.highRiskReasons.join(",")}`,
+        });
+      }
+      expect(decide([path], { eventAction: "synchronize", baseRef: "master" })).toMatchObject({
+        runHeavy: true,
+        reason: "trusted-pull_request-full",
+      });
+      expect(
+        decide(["package-lock.json"], { eventAction: "synchronize", prUser: DEPENDABOT_LOGIN, isDraft: true }),
+      ).toMatchObject({ runHeavy: false, reason: "draft-low-risk" });
+      expect(
+        decide(["src/lib/hooks/chat/useAutoFix.ts"], { eventAction: "synchronize", labels: [FULL_CI_LABEL] }),
+      ).toMatchObject({ runHeavy: true, reason: "ready-runtime" });
+    });
+  });
+
   it("parses GitHub label JSON from the workflow payload", () => {
     expect(parseCiLabels(`["${FULL_CI_LABEL}","needs-review"]`)).toEqual([FULL_CI_LABEL, "needs-review"]);
     expect(parseCiLabels([{ name: FULL_CI_LABEL }, { name: FULL_CI_LABEL }])).toEqual([FULL_CI_LABEL]);

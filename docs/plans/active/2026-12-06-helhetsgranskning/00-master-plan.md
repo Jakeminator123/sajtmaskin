@@ -100,9 +100,10 @@ promotat. GitHub äger PR:ens läge.
   mandatet i `pr-merge.mdc` punkt 4. Betalning, säkerhet, databas (ny migration
   eller schemaändring), CI-behörigheter och grindar väntar på riktad review och
   registrerat ägarbeslut på PR:en (`pr-merge.mdc` punkt 3).
-- Full CI-profil körs bara vid `ready_for_review` eller med etiketten
-  `run-full-ci` (`scripts/workflow/ci-scope.mjs:113-117`). En push till en PR
-  som redan är klar kör lätt profil. Kön gör därför så här: Update branch medan
+- Full CI-profil körs vid `ready_for_review`, med etiketten `run-full-ci` och
+  (F4) vid varje ny head på en klar PR vars diff är högrisk (`decideCiScope` i
+  `scripts/workflow/ci-scope.mjs`). En push till en klar PR utan högriskdiff
+  kör fortfarande lätt profil. Kön gör därför så här: Update branch medan
   PR:n är draft, sedan `gh pr ready`, sedan vänta på den fulla körningen.
 - Pre-push-hooken nekar detached HEAD (`scripts/workflow/verify-pr.mjs:178-179`).
   En köworktree behöver därför en lokal hjälpgren.

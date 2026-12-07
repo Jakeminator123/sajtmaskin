@@ -20,8 +20,8 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 // Vanlig klassificerad runtime får vänta på full CI tills en draft märks ready;
 // control-plane-registret är inte en komplett owner-map, så saknad registerowner
 // är information och inte i sig högrisk. Dessa ytor är däremot för riskfyllda
-// för att någonsin ta draft-genvägen: de styr CI, dependencies, data-/control-
-// plane eller fristående verifieringslanes.
+// för lätta kvitton på en klar PR (varje ny head kör full CI): de styr CI,
+// dependencies, data-/control-plane eller fristående verifieringslanes.
 export const HIGH_RISK_GROUPS = Object.freeze([
   "agent",
   "controlPlane",
@@ -110,6 +110,10 @@ export function parseCiLabels(labels) {
   }).filter(Boolean))];
 }
 
+// En klar (icke-draft) PR är mergebar direkt. När en av dessa händelser ger den
+// en ny head med högriskdiff får lätta kvitton inte ersätta full CI.
+const READY_HEAD_ACTIONS = new Set(["opened", "synchronize", "reopened"]);
+
 function wantsExplicitPrFull({ eventAction, labels, prUser, isDraft }) {
   if (eventAction === "ready_for_review") return true;
   if (parseCiLabels(labels).includes(FULL_CI_LABEL)) return true;
@@ -119,12 +123,14 @@ function wantsExplicitPrFull({ eventAction, labels, prUser, isDraft }) {
 /**
  * Decide which CI profile is safe for one already-classified diff.
  *
- * Preview PRs default to the light profile (contracts + required-check receipts)
- * even when they are non-draft or touch high-risk paths. Heavy CI — full tests,
- * e2e, production build — runs on: push to master; push to preview (staging
- * gate, one run per merge); workflow_dispatch; PRs targeting master; the
- * `ready_for_review` event; the `run-full-ci` label; and non-draft Dependabot
- * PRs. An unprovable empty diff stays fail-closed. Master stays full.
+ * Preview PRs default to the light profile (contracts + required-check receipts):
+ * drafts at any risk, and non-draft heads without a high-risk reason. Heavy CI —
+ * full tests, e2e, production build — runs on: push to master; push to preview
+ * (staging gate, one run per merge); workflow_dispatch; PRs targeting master;
+ * the `ready_for_review` event; the `run-full-ci` label; non-draft Dependabot
+ * PRs; and `opened`/`synchronize`/`reopened` on a non-draft PR whose diff has a
+ * high-risk reason (`non-draft-high-risk:*`). Safe docs stay light. An
+ * unprovable empty diff stays fail-closed. Master stays full.
  *
  * @param {{
  *   eventName?: string,
@@ -189,6 +195,8 @@ export function decideCiScope({
     prUser,
     isDraft: effectiveDraft,
   });
+  const readyHighRiskHead =
+    event === "pull_request" && highRisk && !effectiveDraft && READY_HEAD_ACTIONS.has(action);
 
   let runHeavy = true;
   let reason = `trusted-${event || "unknown"}-full`;
@@ -202,6 +210,8 @@ export function decideCiScope({
       reason = `high-risk:${highRiskReasons.join(",")}`;
     } else if (explicitPrFull) {
       reason = highRisk ? `high-risk:${highRiskReasons.join(",")}` : "ready-runtime";
+    } else if (readyHighRiskHead) {
+      reason = `non-draft-high-risk:${highRiskReasons.join(",")}`;
     } else {
       runHeavy = false;
       reason = effectiveDraft ? "draft-low-risk" : "pr-light";

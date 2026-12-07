@@ -35,7 +35,8 @@ Körda riktade kontroller:
 
 > Vanliga PR-pushar kör light CI (kontrakt + typecheck/lint). Full suite körs
 > vid `ready_for_review`, etiketten `run-full-ci`, Dependabot, promote mot
-> `master`, eller efter merge (push till `preview`/`master`).
+> `master`, varje ny head på en klar (icke-draft) PR med högriskdiff, eller
+> efter merge (push till `preview`/`master`).
 >
 > Lämna som draft medan arbete, CI-fixar eller reviewtriage återstår. GitHubs
 > ruleset, required checks, reviews och trådstatus äger mergebarheten.
