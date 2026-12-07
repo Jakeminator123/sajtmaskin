@@ -119,9 +119,10 @@ describe("admission counters (SQL run against SQLite)", () => {
   function message(chat: string, at: string, role = "user") {
     sqlite.prepare("insert into engine_messages values (?, ?, ?, ?)").run(`m${++seq}`, chat, role, at);
   }
+  /** Production writes `free_generation_eligible = false` for every row of a quick chat. */
   function bill(row: { chat: string; entitlement?: string | null; phase?: string | null; breakdown?: object | null; eligible?: boolean }) {
     sqlite.prepare("insert into generation_billings values (?, ?, ?, ?, ?, ?, '2026-12-01T00:00:00.000Z')").run(
-      `v${++seq}`, row.chat, row.entitlement ?? null, row.phase ?? null, row.eligible === false ? 0 : 1,
+      `v${++seq}`, row.chat, row.entitlement ?? null, row.phase ?? null, row.eligible === true ? 1 : 0,
       row.breakdown ? JSON.stringify(row.breakdown) : null,
     );
   }
@@ -157,7 +158,7 @@ describe("admission counters (SQL run against SQLite)", () => {
     bill({ chat: "mail-a", breakdown: { quickBuilderEntitlementId: "ent" } });
     message("mail-a", "2026-12-01T10:20:00.000Z"); // kept free slot
     bill({ chat: "mail-a", entitlement: "ent", phase: "quick_followup_1", breakdown: { quickBuilderEntitlementId: "ent" } });
-    bill({ chat: "mail-a", eligible: false }); // post-processing marker without a turn
+    bill({ chat: "mail-a" }); // post-processing marker without a turn
     message("mail-a", "2026-12-01T10:30:00.000Z", "assistant");
     message("mail-b", "2026-12-01T10:40:00.000Z"); // another invitation
     expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(2);
@@ -166,5 +167,25 @@ describe("admission counters (SQL run against SQLite)", () => {
     expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(3);
     expect(await countFailedQuickFreeAttempts(tx, "mail-b")).toBe(1);
     expect(await countFailedQuickFreeAttempts(tx, "empty")).toBe(0);
+  });
+
+  it("counts kept quick slots without the free-generation flag, so one failure and two kept builds leave change 3 open", async () => {
+    message("mail-a", "2026-12-01T10:00:00.000Z"); // first build, kept
+    bill({ chat: "mail-a", entitlement: "ent", phase: "quick_followup_1" });
+    message("mail-a", "2026-12-01T10:10:00.000Z"); // aborted: no billing row
+    message("mail-a", "2026-12-01T10:20:00.000Z"); // second build, kept
+    bill({ chat: "mail-a", entitlement: "ent", phase: "quick_followup_2" });
+    const failed = await countFailedQuickFreeAttempts(tx, "mail-a");
+    expect(failed).toBe(1);
+    expect(decideQuickFreeBuildBlock({ limit: 150, usedToday: 3, failedAttempts: failed, modelTier: "max" })).toBeNull();
+
+    // The flag alone keeps nothing: a row with it but without a quick slot is no kept build.
+    message("mail-a", "2026-12-01T10:30:00.000Z");
+    bill({ chat: "mail-a", eligible: true });
+    expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(2);
+    // Neither does a slot of the classic campaign's phases.
+    message("mail-a", "2026-12-01T10:40:00.000Z");
+    bill({ chat: "mail-a", entitlement: "ent", phase: "followup" });
+    expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(3);
   });
 });

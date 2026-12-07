@@ -161,9 +161,9 @@ export function useQuickStartFollowup({
         closeButton: true,
         action: {
           label: QUICK_START_RETRY_LABEL,
+          // The send unlocks only when the server answers `started` again (below):
+          // a refused or moved-on start must never send the earlier prompt.
           onClick: () => {
-            sentRef.current = false;
-            tierRequestsRef.current = 0;
             void consumeRef.current(request);
           },
         },
@@ -222,6 +222,9 @@ export function useQuickStartFollowup({
         await handBackRef.current(request, false);
         return;
       }
+      // The only place a send is unlocked: a fresh `started` for the client's own base.
+      sentRef.current = false;
+      tierRequestsRef.current = 0;
       setPendingSend({ prompt: payload.prompt, request });
     };
   });
@@ -262,7 +265,8 @@ export function useQuickStartFollowup({
   // tier from its own closure, so it must be the one built with "premium".
   // `isModelTierReady` is a ref-backed function whose changes do not show up
   // in any dependency, so this effect checks on every render while a send waits.
-  // `sentRef` ends the wait; a retry sets a new `pendingSend`.
+  // `sentRef` ends the wait and the prompt is dropped; only a retry the server
+  // answers with `started` sets a new `pendingSend`.
   useEffect(() => {
     if (!pendingSend || sentRef.current) return;
     const { prompt, request } = pendingSend;
@@ -270,6 +274,7 @@ export function useQuickStartFollowup({
       // The customer opened another chat before the send: hand the start back
       // quietly so a later visit to this chat can run it.
       sentRef.current = true;
+      setPendingSend(null);
       void handBackRef.current(request, false);
       return;
     }
@@ -279,6 +284,7 @@ export function useQuickStartFollowup({
       if (tierRequestsRef.current >= MAX_TIER_REQUESTS) {
         // Something keeps changing the tier back: do not build on another tier.
         sentRef.current = true;
+        setPendingSend(null);
         void handBackRef.current(request, true);
         return;
       }
@@ -288,6 +294,7 @@ export function useQuickStartFollowup({
     }
 
     sentRef.current = true;
+    setPendingSend(null);
     void sendMessage(prompt)
       .then((outcome) => {
         if (

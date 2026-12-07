@@ -284,6 +284,42 @@ describe("useQuickStartFollowup", () => {
     expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["consume", "release", "consume"]);
   });
 
+  // A retry the server refuses must never send the earlier prompt (review of #1983, P1).
+  it.each([
+    ["the site has moved on", { status: "unavailable", reason: "moved_on", message: "Sajten har redan ändrats." }, 200],
+    ["the start is already used", { status: "unavailable", reason: "consumed", message: "Starten är redan använd." }, 200],
+    ["the day's cap is reached", { status: "capped", reason: "daily_cap", message: "Dagens fria byggen är slut." }, 200],
+    ["403", { error: "Starten är inte tillgänglig." }, 403],
+    ["a start on another base", { ...STARTED, baseVersionId: "version_9" }, 200],
+  ])("does not send again when the retry is answered with %s", async (_label, retryBody, retryStatus) => {
+    let consumes = 0;
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { action?: string };
+      if (body.action === "release") return Response.json({ status: "released" });
+      consumes += 1;
+      return consumes === 1 ? Response.json(STARTED) : Response.json(retryBody, { status: retryStatus });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const sendMessage = vi
+      .fn<(text: string) => Promise<SendMessageOutcome>>()
+      .mockResolvedValue({ status: "failed", message: "Nätverksfel" });
+    const props = baseProps({ sendMessage });
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    await flush();
+    await waitFor(() => expect(retryToast()).toBeDefined());
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+
+    await act(async () => retryToast()!.onClick());
+    for (let i = 0; i < 3; i += 1) {
+      rerender({ ...props });
+      await flush();
+    }
+
+    expect(consumes).toBe(2);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["fails", async (): Promise<SendMessageOutcome> => ({ status: "failed", message: "Nätverksfel" })],
     ["is aborted", async (): Promise<SendMessageOutcome> => ({ status: "aborted", by: "server" })],

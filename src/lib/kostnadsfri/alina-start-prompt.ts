@@ -54,14 +54,24 @@ const PHOTO_CATEGORY: Record<string, string> = {
   wilderness: "Vildmarkshotell",
 };
 
-/** Collapses whitespace and removes the quote marks the prompt uses around data. */
+/**
+ * Collapses whitespace and removes the quote marks the prompt uses around data.
+ * Control characters (U+0000 included) become spaces and lone surrogates are
+ * dropped: the text is stored as JSON in Postgres, which refuses both.
+ */
 function cleanText(value: string): string {
-  return value.replace(/[«»]/g, "").replace(/\s+/g, " ").trim();
+  return value.replace(/\p{Cs}/gu, "").replace(/\p{Cc}/gu, " ").replace(/[«»]/g, "").replace(/\s+/g, " ").trim();
+}
+
+/** The first `max` UTF-16 units, without splitting a surrogate pair. */
+function sliceUnits(value: string, max: number): string {
+  const cut = value.slice(0, max);
+  return cut.length < value.length && /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
 }
 
 function capText(value: string, max: number): string {
   if (value.length <= max) return value;
-  const cut = value.slice(0, max - 1);
+  const cut = sliceUnits(value, max - 1);
   const space = cut.lastIndexOf(" ");
   return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
@@ -89,7 +99,7 @@ export function normalizeAlinaAnswers(site: QuickSite, answers: AlinaAnswerInput
       seen.add(question.id);
       normalized.push({ ...base, kind: "choice", choiceId: choice.id, label: cleanText(choice.label) });
     } else if (answer.text !== undefined) {
-      const text = cleanText(answer.text).slice(0, ALINA_FREE_TEXT_MAX).trim();
+      const text = sliceUnits(cleanText(answer.text), ALINA_FREE_TEXT_MAX).trim();
       if (!text) continue;
       seen.add(question.id);
       normalized.push({ ...base, kind: "text", text });

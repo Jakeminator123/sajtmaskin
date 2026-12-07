@@ -1,7 +1,8 @@
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { isFreeGenerationModelTier } from "@/lib/credits/pricing";
 import type { db } from "@/lib/db/client";
 import { engineMessages, generationBillings, kostnadsfriPages } from "@/lib/db/schema";
+import { QUICK_BUILDER_CAMPAIGN_PHASES } from "@/lib/kostnadsfri/quick-builder-campaign";
 
 /**
  * Cost guards for campaign-free builds in builders opened from the mail's own
@@ -18,10 +19,11 @@ import { engineMessages, generationBillings, kostnadsfriPages } from "@/lib/db/s
  *   else invalid = default).
  * - At most three failed free attempts per invitation.
  *
- * Both counters count at admission, not at finalize: the follow-up stream
- * writes the customer's user row only after the credit gate let the build in,
- * so an aborted, failed or ineligible run is counted as well (it cost provider
- * tokens) and a build still running counts toward the day.
+ * Both counters count customer turns, not finalized versions: the follow-up
+ * stream writes a build's user row only after the credit gate let it in, so an
+ * aborted, failed or ineligible run is counted as well (it cost provider
+ * tokens) and a build still running counts toward the day. Answers to an
+ * integration question write their row before the gate and count too.
  *
  * The classic campaign path (password, guide, login, and the quick proposal the
  * password leads to) carries no origin and is never counted or blocked.
@@ -115,12 +117,19 @@ export async function countQuickFreeBuildsToday(tx: GuardTransaction, now: Date 
 }
 
 /**
- * Admitted builds in the invitation's marker chat that did not end in a kept
- * version: user rows minus billed versions. A released quick attempt keeps its
- * billing row but loses the slot (`campaign_entitlement_id` null with the
- * entitlement id in the breakdown), so it counts as failed. Post-processing
- * markers that never had a customer turn (`free_generation_eligible = false`)
- * are left out.
+ * Turns in the invitation's marker chat that did not end in a kept free build:
+ * user rows minus the quick slots the chat's versions still hold. A version
+ * holds a slot while its billing row carries the entitlement and a
+ * `quick_followup_*` phase, also while verification is pending. Production
+ * writes `free_generation_eligible = false` for those rows, so the flag cannot
+ * tell them apart. A released attempt keeps its billing row but loses the slot
+ * (`campaign_entitlement_id` null), and post-processing markers never hold one,
+ * so neither counts as kept.
+ *
+ * Conservative on purpose: a turn that never asked for a build (an answer to an
+ * integration question, a plan-mode turn paid with credits) or a paid run also
+ * counts as failed. All of them cost a turn; at most they end the free changes
+ * early, never a paid run.
  */
 export async function countFailedQuickFreeAttempts(tx: GuardTransaction, chatId: string): Promise<number> {
   const turns = toCount(await tx
@@ -132,8 +141,8 @@ export async function countFailedQuickFreeAttempts(tx: GuardTransaction, chatId:
     .from(generationBillings)
     .where(and(
       eq(generationBillings.chat_id, chatId),
-      sql`${generationBillings.free_generation_eligible} = true`,
-      sql`not (${generationBillings.campaign_entitlement_id} is null and (${generationBillings.price_breakdown} ->> 'quickBuilderEntitlementId') is not null)`,
+      sql`${generationBillings.campaign_entitlement_id} is not null`,
+      inArray(generationBillings.campaign_phase, [...QUICK_BUILDER_CAMPAIGN_PHASES]),
     )));
   return Math.max(0, turns - kept);
 }

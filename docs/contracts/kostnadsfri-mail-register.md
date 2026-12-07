@@ -45,7 +45,9 @@ kod: `POST /api/kostnadsfri/<slug>/verify` svarar då med `quickPath`. Det gäll
 uppföljningsmejl och äldre utskick, och kräver ingen ny registrering. Den vägen är
 kampanjens mätbas och ändras inte av D7: efter koden skapas ett nytt förslag bara
 vid igenkänd bransch eller styrkt fotomall, annars får företaget guiden. Ett
-förslag som redan är sparat visas som det är.
+förslag som redan är sparat visas som det är. Det gäller också ett neutralt
+förslag som mejlvägen har lagt till när en befintlig inbjudan utan förslag
+registrerades igen med `quickPreview`.
 
 `GET /api/kostnadsfri` returnerar `pages[].quickBuilder` per företag.
 Fältet kan saknas hos en äldre API-version. Värdet `null` betyder att
@@ -101,9 +103,13 @@ adress. Källa: `src/lib/kostnadsfri/alina-start-prompt.ts`.
 
 Kostnadsskydd (beslut D5): gäller byggare som öppnats med mejlets egen
 direktlänk. Gratisbyggen stoppas efter tre misslyckade gratisförsök per
-inbjudan (insläppta byggen som inte gav en sparad version, även avbrutna) och
-när `KOSTNADSFRI_DAILY_FREE_BUILDS` insläppta byggen har gjorts under det
+inbjudan och när `KOSTNADSFRI_DAILY_FREE_BUILDS` kundturer har gjorts under det
 svenska dygnet, för alla inbjudningar tillsammans (se [ENV.md](../ENV.md)).
+Misslyckat är en kundtur i byggarens chatt som inte slutade i en sparad
+gratisplats: avbrutna och misslyckade byggen, en version som lämnade tillbaka
+platsen, men också svar på en integrationsfråga och betalda turer. Skyddet kan
+alltså ta slut på gratisändringarna tidigare, men det stoppar aldrig ett betalt
+bygge. En version som väntar på verifiering håller sin plats och räknas inte.
 Gratis gäller bara Låg, Mellan och Hög: väljer kunden Extra hög i en sådan
 byggare lämnar uppföljningsströmmen kampanjen utanför kreditgrinden
 (`kostnadsfriQuickTierLocked` i `chat-message-stream/handler.ts`), så bygget blir

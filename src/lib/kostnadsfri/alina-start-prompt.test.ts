@@ -107,6 +107,31 @@ describe("Alina start prompt", () => {
     expect(prompt).not.toContain(`${questions[0].promptLabel}:`);
   });
 
+  it("removes control characters and lone surrogates, which Postgres JSON refuses, and keeps whole emoji", () => {
+    const questions = buildAlinaQuestions(site);
+    const last = questions[questions.length - 1];
+    const normalized = normalizeAlinaAnswers(site, [
+      { questionId: last.id, text: "Boka\u0000stuga\u0007 🌲 nu\uD800 och\uDC00 här\u009F" },
+      { questionId: questions[0].id, text: "\u0000\u0001\uDFFF" },
+    ]);
+    expect(normalized).toEqual([
+      { questionId: last.id, position: last.position, kind: "text", text: "Boka stuga 🌲 nu och här" },
+    ]);
+    const prompt = composeAlinaStartPrompt({ site, facts: alinaCompanyFacts(page, site), answers: normalized });
+    // The prompt's own line breaks are its only control characters.
+    expect(prompt.replace(/\n/g, "")).not.toMatch(/\p{Cc}|\p{Cs}/u);
+    expect(prompt).toContain("«Boka stuga 🌲 nu och här»");
+  });
+
+  it("never splits an emoji when the free text is cut at the limit", () => {
+    const questions = buildAlinaQuestions(site);
+    const last = questions[questions.length - 1];
+    const text = `${"a".repeat(ALINA_FREE_TEXT_MAX - 1)}🌲`;
+    const [answer] = normalizeAlinaAnswers(site, [{ questionId: last.id, text }]);
+    expect(answer.text).toBe("a".repeat(ALINA_FREE_TEXT_MAX - 1));
+    expect(answer.text).not.toMatch(/\p{Cs}/u);
+  });
+
   it("leaves out the wishes block when every question was skipped", () => {
     const answers = normalizeAlinaAnswers(site, buildAlinaQuestions(site).map((question) => ({ questionId: question.id, skipped: true as const })));
     expect(answers.every((answer) => answer.kind === "skipped")).toBe(true);

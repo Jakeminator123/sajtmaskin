@@ -87,9 +87,10 @@ function useFixture(page: object, entitlement: object) {
   };
 }
 
-function bill(row: { entitlement?: string | null; phase?: string | null; breakdown?: object | null; at: string; chat?: string }) {
-  sqlite.prepare("insert into generation_billings values (?, ?, ?, ?, 0, 1, ?, ?)").run(
-    `v${++seq}`, row.chat ?? "chat", row.entitlement ?? null, row.phase ?? null,
+/** Like production: every row of a quick chat has `free_generation_eligible = false`. */
+function bill(row: { entitlement?: string | null; phase?: string | null; breakdown?: object | null; at: string; chat?: string; applied?: boolean }) {
+  sqlite.prepare("insert into generation_billings values (?, ?, ?, ?, ?, 0, ?, ?)").run(
+    `v${++seq}`, row.chat ?? "chat", row.entitlement ?? null, row.phase ?? null, row.applied ? 1 : 0,
     row.breakdown ? JSON.stringify(row.breakdown) : null, row.at,
   );
 }
@@ -190,6 +191,18 @@ describe("quick campaign policy with cost guards", () => {
     // Ineligible version: a turn that ended without any billing row.
     turn("2026-12-05T10:40:00.000Z");
     await expect(quickPolicy()).resolves.toMatchObject({ benefit: null, quickBlocked: "failed_attempts" });
+  });
+
+  it("gives change 3 after one failed attempt and two kept builds", async () => {
+    turn("2026-12-05T10:00:00.000Z");
+    bill({ entitlement: "ent", phase: "quick_followup_1", applied: true, at: "2026-12-05T10:02:00.000Z" });
+    turn("2026-12-05T10:10:00.000Z"); // aborted
+    turn("2026-12-05T10:20:00.000Z");
+    bill({ entitlement: "ent", phase: "quick_followup_2", applied: true, at: "2026-12-05T10:22:00.000Z" });
+    await expect(quickPolicy("max")).resolves.toMatchObject({
+      benefit: { entitlementId: "ent", phase: "quick_followup_3" },
+    });
+    expect((await quickPolicy("max"))?.quickBlocked).toBeUndefined();
   });
 
   it("does not add a guard when no quick slot is left", async () => {
