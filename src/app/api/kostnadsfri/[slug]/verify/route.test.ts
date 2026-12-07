@@ -701,7 +701,8 @@ describe("kostnadsfri verify route: snabbförslag efter rätt kod", () => {
     expect(prepare(row)).toMatchObject({ template: "transport", place: "Kista", offerings: [{ title: "Taxitrafik" }] });
   });
 
-  // Ägarens ja 2026-12-06 gäller verifierade inbjudningar med igenkänd bransch.
+  // Den klassiska vägen (länk och kod) är kampanjens mätbas och ändras inte av D7
+  // (2026-12-07): utan igenkänd bransch får företaget guiden, som förut.
   it("skapar inget nytt förslag efter koden när branschen inte känns igen", async () => {
     enableQuick();
     const unknown = pageRow({
@@ -712,6 +713,7 @@ describe("kostnadsfri verify route: snabbförslag efter rätt kod", () => {
     const [, prepare] = ensureQuickDemo.mock.calls[0] as unknown as [string, (page: Record<string, unknown>) => unknown];
     expect(prepare(unknown)).toBeNull();
     expect(prepare({ ...unknown, industry: null })).toBeNull();
+    expect(prepare({ ...unknown, industry: "Lagerbolag" })).toBeNull();
     expect(prepare({ ...unknown, industry: "Taxi" })).toMatchObject({ template: "transport" });
 
     // En fotomall kräver en styrkt undertyp och räknas som igenkänd.

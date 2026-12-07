@@ -35,17 +35,17 @@ ger fortfarande 409.
 Sedan 2026-12-06 förbereds ett förslag för varje inbjudan med igenkänd bransch,
 inte bara för de tre fotomallarna. `industry` är fortfarande registrets etikett
 som fritext; Sajtmaskin sorterar den till ett av tretton branschteman och visar
-etiketten som den är. Förslaget, och därmed dess begränsade gratispott, ges bara
-vid igenkänd bransch eller styrkt fotomall. Utan styrkt fotomall får `Övrigt`,
-`Lagerbolag` och en saknad eller okänd etikett som förut enbart den vanliga
-inbjudan, även när verksamhetsbeskrivningen är läsbar. Svaret har samma fält som
-tidigare, så avsändaren behöver inte ändras.
+etiketten som den är. Sedan 2026-12-07 (beslut D7) får även `Övrigt` och en
+saknad eller okänd etikett ett förslag i mejlvägen (`quickPreview`): ett neutralt
+tema med samma registeruppgifter. `Lagerbolag` får som förut enbart den vanliga
+inbjudan. Svaret har samma fält som tidigare, så avsändaren behöver inte ändras.
 
 Företag som fått den vanliga inbjudan (länk och kod) får samma förslag efter rätt
 kod: `POST /api/kostnadsfri/<slug>/verify` svarar då med `quickPath`. Det gäller
-uppföljningsmejl och äldre utskick, och kräver ingen ny registrering. Samma regel
-gäller efter koden: utan igenkänd bransch eller styrkt fotomall får företaget
-guiden. Ett förslag som redan är sparat visas som det är.
+uppföljningsmejl och äldre utskick, och kräver ingen ny registrering. Den vägen är
+kampanjens mätbas och ändras inte av D7: efter koden skapas ett nytt förslag bara
+vid igenkänd bransch eller styrkt fotomall, annars får företaget guiden. Ett
+förslag som redan är sparat visas som det är.
 
 `GET /api/kostnadsfri` returnerar `pages[].quickBuilder` per företag.
 Fältet kan saknas hos en äldre API-version. Värdet `null` betyder att

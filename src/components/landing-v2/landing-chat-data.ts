@@ -76,8 +76,8 @@ export const homepageTrustPoints = [
     body: "Publicera först. Därefter kan du koppla din egen adress.",
   },
   {
-    title: "En första generering utan credits",
-    body: "Ett konto får en slutförd generering utan att credits dras.",
+    title: "Tre första versioner utan credits",
+    body: "Ett konto får sina tre första färdiga versioner utan att credits dras, till exempel ett bygge och två ändringar upp till nivån Hög.",
   },
   {
     title: "Inget kort för att börja",

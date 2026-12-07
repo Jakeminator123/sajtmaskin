@@ -332,7 +332,7 @@ Förvald nivå för ett nytt bygge är Hög (`DEFAULT_MODEL_ID`, ägarbeslut
 2026-12-06, H19). `resolveNewBuildDefaultTier` i
 [pricing.ts](../../src/lib/credits/pricing.ts) sänker förvalet till den högsta
 nivå saldot räcker till (Mellan, sedan Låg) när kunden inte kan starta på Hög
-och inte har gratisgenereringen kvar; byggaren tillämpar den utan att ändra
+och inte har någon gratisversion kvar; byggaren tillämpar den utan att ändra
 kundens eget val, och importen använder den för den importerade chattens nivå.
 En befintlig chatt eller version utan sparad nivå räknas och byggs på Mellan
 (`LEGACY_FALLBACK_MODEL_ID`). Grinden avgör alltid.
@@ -356,9 +356,16 @@ Den skapar en marker med `free_generation_eligible = false` och en DB-tidsgräns
 för ny usage; nya claims flyttar inte tidsgränsen eller den frysta prisregeln.
 VM-quality-gaten använder ingen LLM och skapar inte en sådan marker.
 
-Anonyma får inte generera. Ett konto har en kostnadsfri slutförd own-engine-
-version på nivån Låg, Mellan eller Hög, skyddad av samma användarlås; den förblir gratis vid idempotent/sen
-usage. Testkonton får kostnadsspår utan credit-drag. Saknat usage/pris innebär
+Anonyma får inte generera. Ett konto får sina tre första slutförda own-engine-
+versioner gratis på nivån Låg, Mellan eller Hög (`FREE_GENERATION_VERSIONS`,
+ägarbeslut 2026-12-07, H25), i praktiken ett bygge och två ändringar.
+Avräkningen räknar kontots gratisavräknade versioner under samma användarlås,
+så samtidiga byggen aldrig ger fler än tre, och `free_generation_available`
+står kvar tills den tredje är avräknad. Planläge, manuell reparation, mall,
+import, kampanjprojekt och Extra hög tar ingen plats, och ett bygge utan
+färdig version förbrukar inget. En gratisversion förblir gratis vid
+idempotent/sen usage. Ett 402-svar i byggaren öppnar modalen med «Köp credits»
+och sparar kundens text. Testkonton får kostnadsspår utan credit-drag. Saknat usage/pris innebär
 avstämningsbehov utan reservdrag, oberoende av gratisrättigheten. Informations-
 API:t (`/api/credits/check`) svarar med grindens beslut (`evaluateCredits`) och
 annonserar gratisrättigheten endast för explicit codegen på Låg, Mellan och Hög.

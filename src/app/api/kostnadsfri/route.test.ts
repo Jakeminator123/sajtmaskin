@@ -280,19 +280,16 @@ describe("POST /api/kostnadsfri", () => {
     }
   });
 
-  // Ägarens ja (PR #1946, 2026-12-06) gäller inbjudningar med igenkänd bransch.
+  // Beslut D7 (2026-12-07): okänd bransch får det neutrala temat; ett lagerbolag
+  // har ingen verksamhet att visa och får den vanliga inbjudan utan förslag.
   const kennel = "Bolaget ska bedriva hundpensionat samt därmed förenlig verksamhet.";
-  it.each([
-    ["Övrigt", "Övrigt"],
-    ["an unknown label", "Zzz"],
-    ["no label", undefined],
-  ])("gives %s with a readable business the ordinary invitation without a proposal", async (_label, industry) => {
+  it("gives a shelf company the ordinary invitation without a proposal", async () => {
     vi.stubEnv("QUICK_KOSTNADSFRI", "1");
     try {
       createKostnadsfriPage.mockImplementationOnce(async (data: { slug: string }) =>
-        pageRow({ slug: data.slug, company_name: "Hundgården AB" }));
+        pageRow({ slug: data.slug, company_name: "Hyllan AB" }));
       const res = await POST(postRequest({
-        quickPreview: true, companyName: "Hundgården AB", industry, profile: { businessDescription: kennel },
+        quickPreview: true, companyName: "Hyllan AB", industry: "Lagerbolag", profile: { businessDescription: "Bolaget ska vara ett lagerbolag." },
       }));
       const body = await res.json();
       expect(res.status).toBe(200);
@@ -309,6 +306,9 @@ describe("POST /api/kostnadsfri", () => {
   it.each([
     ["a recognized industry", "Hundgården AB", "Djurvård/Veterinär", kennel, "natur"],
     ["a confirmed photo template under Övrigt", "Melvins Barbershop AB", "Övrigt", "Bolaget ska bedriva herrklippning och skäggvård.", "barber"],
+    ["Övrigt with the neutral theme", "Hundgården AB", "Övrigt", kennel, "original"],
+    ["an unknown label with the neutral theme", "Hundgården AB", "Zzz", kennel, "original"],
+    ["no label with the neutral theme", "Hundgården AB", undefined, kennel, "original"],
   ])("prepares a proposal in the mail path for %s", async (_label, companyName, industry, businessDescription, template) => {
     vi.stubEnv("QUICK_KOSTNADSFRI", "1");
     try {

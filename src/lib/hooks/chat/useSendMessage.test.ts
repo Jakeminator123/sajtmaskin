@@ -43,6 +43,7 @@ import { ConfirmedBuildFailure, isBuildRequestPending, STALLED_BUILD_MESSAGES } 
 import { getLatestPendingReply } from "@/components/builder/chat/tooling/pending-replies";
 import { toAIElementsFormat } from "@/lib/builder/message-adapter";
 import { resolveComposerDecision } from "@/lib/builder/composer-route";
+import { clearPendingBuilderDraft, readPendingBuilderDraft } from "@/lib/builder/pending-builder-draft";
 
 let capturedBody: Record<string, unknown> | null = null;
 const fetchMock = vi.fn();
@@ -1129,6 +1130,99 @@ describe("useSendMessage outcome contract", () => {
     });
     expect(onAuthRequired).not.toHaveBeenCalled();
     expect(String(toast.error.mock.calls[0]?.[0])).toBe("API-nyckel saknas eller är ogiltig.");
+  });
+
+  // H20 möter H25: ett kreditavslag är inget avstannat bygge. Orderns kvitto
+  // läses inte, och inget «Försök igen» läggs på skärmen.
+  const expectNoStalledBuildHandling = () => {
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/build-request"))).toEqual([]);
+    expect(toast.message).not.toHaveBeenCalled();
+    expect(toast.error.mock.calls.filter((call) => call[1]?.action)).toEqual([]);
+  };
+
+  // H25 D3: kreditgrindens 402 ligger före user-raden. Kundens text ligger
+  // kvar (turen är inte nedskriven) och byggaren öppnar köpvägen.
+  it("keeps the draft and opens the buy-credits path on the credit gate's 402", async () => {
+    clearPendingBuilderDraft();
+    const onCreditsRequired = vi.fn();
+    const onAuthRequired = vi.fn();
+    const serverMessage = "Du behöver minst 39 credits för Förfina. Du har 0 credits.";
+    fetchMock.mockResolvedValue(
+      jsonResponse(402, {
+        success: false,
+        error: serverMessage,
+        insufficientCredits: true,
+        required: 39,
+        current: 0,
+      }),
+    );
+    const { result, messagesBox } = createHarness({
+      isAuthReady: true,
+      isAuthenticated: true,
+      onAuthRequired,
+      onCreditsRequired,
+    });
+
+    expect(await send(result, "Byt rubriken på startsidan")).toEqual({
+      status: "rejected",
+      reason: "insufficient_credits",
+      turnRecorded: false,
+    });
+    expect(onCreditsRequired).toHaveBeenCalledTimes(1);
+    expect(onAuthRequired).not.toHaveBeenCalled();
+    expect(String(toast.error.mock.calls[0]?.[0])).toBe(serverMessage);
+    expect(messagesBox.current.some((message) => message.role === "user")).toBe(false);
+    expect(readPendingBuilderDraft()?.text).toBe("Byt rubriken på startsidan");
+    expectNoStalledBuildHandling();
+    clearPendingBuilderDraft();
+  });
+
+  // H25: i ett kampanjprojekt (Kostnadsfri) ska avslaget se ut som före H25.
+  // Kampanjen är jämförelsegrupp i en mätning, och ett osparat kampanjkonto
+  // kan inte köpa credits: bara felbeskedet, ingen köpväg, ingen sparad text.
+  it("keeps the pre-H25 error for the credit gate's 402 in a campaign project", async () => {
+    clearPendingBuilderDraft();
+    const onCreditsRequired = vi.fn();
+    const serverMessage = "Du behöver minst 39 credits för Förfina. Du har 0 credits.";
+    fetchMock.mockResolvedValue(
+      jsonResponse(402, {
+        success: false,
+        error: serverMessage,
+        requiresAuth: false,
+        insufficientCredits: true,
+        required: 39,
+        current: 0,
+        campaignProject: true,
+      }),
+    );
+    const { result } = createHarness({
+      isAuthReady: true,
+      isAuthenticated: true,
+      onCreditsRequired,
+    });
+
+    const outcome = await send(result, "Byt rubriken på startsidan");
+
+    expect(onCreditsRequired).not.toHaveBeenCalled();
+    expect(readPendingBuilderDraft()).toBeNull();
+    expect(outcome).toEqual({ status: "failed", message: serverMessage });
+    expect(toast.error.mock.calls.map((call) => String(call[0]))).toEqual([serverMessage]);
+    expectNoStalledBuildHandling();
+  });
+
+  it("does not open the buy-credits path for a 402 that is not the credit gate", async () => {
+    const onCreditsRequired = vi.fn();
+    fetchMock.mockResolvedValue(jsonResponse(402, { code: "quota_exceeded" }));
+    const { result } = createHarness({
+      isAuthReady: true,
+      isAuthenticated: true,
+      onCreditsRequired,
+    });
+
+    const outcome = await send(result, "Byt rubriken på startsidan");
+
+    expect(outcome.status).toBe("failed");
+    expect(onCreditsRequired).not.toHaveBeenCalled();
   });
 
   it("reports rejected/stale_base_version when the rebase retry also hits 409", async () => {

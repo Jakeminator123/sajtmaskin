@@ -71,7 +71,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
   // H19: förvalets hämtning av kontot loggar inte ut kunden på ett tillfälligt fel.
   const refreshAccount = useAuthStore((state) => state.refreshAccount);
   const [authModalReason, setAuthModalReason] = useState<
-    "builder" | "save" | "generation" | "refine" | null
+    "builder" | "save" | "generation" | "refine" | "credits" | null
   >(null);
   const [tipsEnabled, setTipsEnabled] = useState(false);
 
@@ -598,6 +598,8 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
       isAuthReady: isInitialized,
       isAuthenticated,
       onAuthRequired: (reason) => setAuthModalReason(reason),
+      // H25 D3: kreditgrindens 402 öppnar köpvägen; texten i rutan ligger kvar.
+      onCreditsRequired: () => setAuthModalReason("credits"),
     });
 
   const sendMessage = rawSendMessage;

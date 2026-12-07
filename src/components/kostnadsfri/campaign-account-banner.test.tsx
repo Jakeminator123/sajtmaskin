@@ -3,6 +3,7 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CAMPAIGN_CLAIM_MARKER_COOKIE,
+  KOSTNADSFRI_CAMPAIGN_PROVIDER,
   readCampaignClaimPending,
   writeCampaignClaimPending,
 } from "@/lib/kostnadsfri/campaign-account";
@@ -13,10 +14,16 @@ const store = vi.hoisted(() => ({
   fetchUser: vi.fn(async () => undefined),
 }));
 const mutate = vi.hoisted(() => vi.fn());
+const authModalProps = vi.hoisted(() => vi.fn());
 
 vi.mock("sonner", () => ({ toast }));
 vi.mock("swr", () => ({ useSWRConfig: () => ({ mutate }) }));
-vi.mock("@/components/auth/auth-modal", () => ({ AuthModal: () => null }));
+vi.mock("@/components/auth/auth-modal", () => ({
+  AuthModal: (props: Record<string, unknown>) => {
+    authModalProps(props);
+    return null;
+  },
+}));
 vi.mock("@/lib/auth/auth-store", () => ({
   useAuthStore: (selector: (state: typeof store) => unknown) => selector(store),
 }));
@@ -116,5 +123,22 @@ describe("CampaignAccountBanner — slutför sparandet", () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(document.cookie).not.toContain(CAMPAIGN_CLAIM_MARKER_COOKIE);
+  });
+});
+
+// H25: kunden sparar kontot för sitt kampanjprojekt, där kontots tre
+// gratisversioner inte gäller. Registreringsrutan ska inte lova dem här.
+describe("CampaignAccountBanner — spara kontot", () => {
+  it("öppnar registreringen utan löftet om kontots tre gratisversioner", () => {
+    const ownAccount = store.user;
+    store.user = { id: "user_campaign", provider: KOSTNADSFRI_CAMPAIGN_PROVIDER };
+    try {
+      const view = render(<CampaignAccountBanner />);
+
+      expect(view.getByRole("region", { name: "Spara kontot" })).toBeTruthy();
+      expect(authModalProps.mock.lastCall?.[0]).toMatchObject({ campaignProject: true });
+    } finally {
+      store.user = ownAccount;
+    }
   });
 });

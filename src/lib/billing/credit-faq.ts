@@ -15,7 +15,7 @@ export const homepageCreditFaq = [
   },
   {
     q: "Finns det en gratis start?",
-    a: "Ja. Du kan börja utan kreditkort. Ett konto får en första slutförd generering på nivån Låg, Mellan eller Hög utan att credits dras. Mallimport räknas inte som den gratis genereringen.",
+    a: "Ja. Du kan börja utan kreditkort. Ett nytt konto får sina tre första färdiga versioner på nivån Låg, Mellan eller Hög utan att credits dras, till exempel ett bygge och två ändringar. Mallimport räknas inte som någon av de gratis versionerna.",
   },
   {
     q: "Vad händer när credits tar slut?",
