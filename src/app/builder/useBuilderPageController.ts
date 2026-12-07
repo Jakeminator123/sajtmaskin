@@ -530,12 +530,13 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     setScaffoldId: state.setScaffoldId,
   });
   // H19 D3: ett nytt bygge förväljer Hög när kunden kan starta på Hög.
-  const { setCustomerModelTier, isNewBuildTierReady } = useNewBuildDefaultTier({
+  const { setCustomerModelTier, resetNewBuildTier, isNewBuildTierReady } = useNewBuildDefaultTier({
     chatId,
     templateId,
     buildMethod,
     user: authUser,
     isAuthInitialized: isInitialized,
+    refreshAccount: fetchUser,
     selectedModelTier,
     setSelectedModelTier,
   });
@@ -1068,14 +1069,16 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
       }
       autoProjectInitRef.current = false;
       projectActions.resetToNewChat();
-    }, [projectActions, autoProjectInitRef, state.chatId, state.messages.length]),
+      resetNewBuildTier();
+    }, [projectActions, autoProjectInitRef, state.chatId, state.messages.length, resetNewBuildTier]),
     newChatConfirmOpen,
     cancelNewChat: useCallback(() => setNewChatConfirmOpen(false), []),
     confirmNewChat: useCallback(() => {
       setNewChatConfirmOpen(false);
       autoProjectInitRef.current = false;
       projectActions.resetToNewChat();
-    }, [projectActions, autoProjectInitRef]),
+      resetNewBuildTier();
+    }, [projectActions, autoProjectInitRef, resetNewBuildTier]),
 
     // Deploy actions
     handleOpenDeployDialog: deployActions.handleOpenDeployDialog,

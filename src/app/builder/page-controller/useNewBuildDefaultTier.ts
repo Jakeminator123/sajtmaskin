@@ -1,7 +1,7 @@
 "use client";
 
 import type { Dispatch, SetStateAction } from "react";
-import { useCallback, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { DEFAULT_MODEL_TIER } from "@/lib/builder/defaults";
 import { getCreditCost, resolveNewBuildDefaultTier } from "@/lib/credits/pricing";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
@@ -13,6 +13,8 @@ type Params = {
   /** Kontot ur auth-storen; `null` för en gäst eller innan kontot är känt. */
   user?: { diamonds: number; freeGenerationAvailable?: boolean; isAdmin?: boolean } | null;
   isAuthInitialized: boolean;
+  /** Hämtar kontot igen (auth-storens `fetchUser`). */
+  refreshAccount: () => Promise<void>;
   selectedModelTier: ModelTier;
   setSelectedModelTier: Dispatch<SetStateAction<ModelTier>>;
 };
@@ -27,8 +29,13 @@ type Params = {
  *
  * Kundens eget val (`setCustomerModelTier`) ändras aldrig, och en befintlig
  * chatt behåller sin sparade nivå (`useBuilderGenerationPreferences`). Valet
- * glöms först när byggaren går tillbaka till ett nytt bygge. Servern är alltid
- * grinden; det här är bara förvalet.
+ * glöms först när byggaren går tillbaka till ett nytt bygge, antingen för att
+ * chatten släpps eller för att kunden trycker «Ny» (`resetNewBuildTier`).
+ *
+ * Auth-storen hämtar kontot när byggaren monteras och uppdateras inte efter
+ * ett bygge. Saldot och den kostnadsfria genereringen kan alltså vara inaktuella
+ * när byggaren går tillbaka till ett nytt bygge, så kontot hämtas igen och
+ * förvalet väntar på svaret. Servern är alltid grinden; det här är bara förvalet.
  *
  * `isNewBuildTierReady` är falskt tills förvalet hunnit sättas från det färska
  * kontot, så att mallimporten och det guidade bygget inte startar på en nivå
@@ -40,18 +47,39 @@ export function useNewBuildDefaultTier({
   buildMethod,
   user,
   isAuthInitialized,
+  refreshAccount,
   selectedModelTier,
   setSelectedModelTier,
 }: Params) {
   const [previousChatId, setPreviousChatId] = useState(chatId);
   const [customerChose, setCustomerChose] = useState(false);
+  // Varje gång byggaren går tillbaka till ett nytt bygge räknas `refreshRequest`
+  // upp; kontot räknas som inaktuellt tills just den hämtningen är klar.
+  const [refreshRequest, setRefreshRequest] = useState(0);
+  const [refreshDone, setRefreshDone] = useState(0);
   if (previousChatId !== chatId) {
     setPreviousChatId(chatId);
-    if (!chatId) setCustomerChose(false);
+    if (!chatId) {
+      setCustomerChose(false);
+      setRefreshRequest((request) => request + 1);
+    }
   }
 
+  useEffect(() => {
+    if (refreshRequest === 0) return;
+    let current = true;
+    refreshAccount()
+      .catch(() => {})
+      .finally(() => {
+        if (current) setRefreshDone(refreshRequest);
+      });
+    return () => {
+      current = false;
+    };
+  }, [refreshRequest, refreshAccount]);
+
   const account = user ?? null;
-  const accountKnown = isAuthInitialized || account !== null;
+  const accountKnown = (isAuthInitialized || account !== null) && refreshDone === refreshRequest;
   const firstStep = templateId ? "prompt.refine" : "prompt.create";
   const templateCost = templateId
     ? getCreditCost("prompt.template", { modelId: DEFAULT_MODEL_TIER })
@@ -80,11 +108,22 @@ export function useNewBuildDefaultTier({
     [setSelectedModelTier],
   );
 
+  /** «Ny»: glöm kundens val och sätt förvalet igen från ett nyhämtat konto. */
+  const resetNewBuildTier = useCallback(() => {
+    setCustomerChose(false);
+    setRefreshRequest((request) => request + 1);
+  }, []);
+
   // Ett sparat konto i webbläsaren ger förvalet direkt, men ett bygge som
   // startar av sig självt väntar på det färska kontot från servern.
   const isNewBuildTierReady =
     Boolean(chatId) ||
     (isAuthInitialized && target !== null && (customerChose || selectedModelTier === target));
 
-  return { setCustomerModelTier, isNewBuildTierReady, newBuildDefaultTier: target };
+  return {
+    setCustomerModelTier,
+    resetNewBuildTier,
+    isNewBuildTierReady,
+    newBuildDefaultTier: target,
+  };
 }

@@ -1,6 +1,6 @@
-import { act, renderHook } from "@testing-library/react";
-import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { useCallback, useState } from "react";
+import { describe, expect, it, vi } from "vitest";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
 import { useNewBuildDefaultTier } from "./useNewBuildDefaultTier";
 
@@ -13,6 +13,8 @@ type Props = {
   isAuthInitialized?: boolean;
 };
 
+const keepAccount = () => Promise.resolve();
+
 function useHarness({ chatId, templateId = null, buildMethod = null, user, isAuthInitialized = true }: Props) {
   const [selectedModelTier, setSelectedModelTier] = useState<ModelTier>("premium");
   const result = useNewBuildDefaultTier({
@@ -21,6 +23,28 @@ function useHarness({ chatId, templateId = null, buildMethod = null, user, isAut
     buildMethod,
     user,
     isAuthInitialized,
+    refreshAccount: keepAccount,
+    selectedModelTier,
+    setSelectedModelTier,
+  });
+  return { selectedModelTier, setSelectedModelTier, ...result };
+}
+
+/**
+ * Modell av auth-storen i byggaren: kontot hämtas när byggaren monteras
+ * (`stale`) och ändras sedan bara när någon hämtar det igen (`fresh`).
+ */
+function useStoreHarness({ chatId, stale, fresh }: { chatId: string | null; stale: Account; fresh: Account }) {
+  const [user, setUser] = useState<Account>(stale);
+  const [selectedModelTier, setSelectedModelTier] = useState<ModelTier>("premium");
+  const refreshAccount = useCallback(async () => setUser(fresh), [fresh]);
+  const result = useNewBuildDefaultTier({
+    chatId,
+    templateId: null,
+    buildMethod: null,
+    user,
+    isAuthInitialized: true,
+    refreshAccount,
     selectedModelTier,
     setSelectedModelTier,
   });
@@ -113,7 +137,7 @@ describe("useNewBuildDefaultTier (H19 D3)", () => {
     expect(result.current.isNewBuildTierReady).toBe(true);
   });
 
-  it("glömmer kundens val och sätter förvalet igen när byggaren går till ett nytt bygge", () => {
+  it("glömmer kundens val och sätter förvalet igen när byggaren går till ett nytt bygge", async () => {
     const { result, rerender } = renderHook((props: Props) => useHarness(props), {
       initialProps: { chatId: null, user: paidOnly(20) } as Props,
     });
@@ -124,6 +148,53 @@ describe("useNewBuildDefaultTier (H19 D3)", () => {
     // «Ny chatt» återställer nivån till konstanten innan chatten släpps.
     act(() => result.current.setSelectedModelTier("premium"));
     rerender({ chatId: null, user: paidOnly(20) });
+    await waitFor(() => expect(result.current.selectedModelTier).toBe("max"));
+  });
+
+  it("räknar förvalet på ett nyhämtat konto efter ett bygge, inte på storens gamla saldo", async () => {
+    // Nytt konto: 49 credits och gratisbygget kvar. Första bygget går gratis på
+    // Hög, men storen säger fortfarande att gratisbygget finns kvar.
+    const stale: Account = { diamonds: 49, freeGenerationAvailable: true };
+    const fresh = paidOnly(49);
+    const { result, rerender } = renderHook(useStoreHarness, {
+      initialProps: { chatId: null as string | null, stale, fresh },
+    });
+    expect(result.current.selectedModelTier).toBe("premium");
+    rerender({ chatId: "chat_1", stale, fresh });
+
+    // «Ny»: utan nyhämtat konto blev förvalet Hög och starten stoppades (60 > 49).
+    rerender({ chatId: null, stale, fresh });
+    expect(result.current.isNewBuildTierReady).toBe(false);
+    await waitFor(() => expect(result.current.selectedModelTier).toBe("max"));
+    expect(result.current.isNewBuildTierReady).toBe(true);
+  });
+
+  it("hämtar kontot igen och sätter förvalet när kunden trycker «Ny» i en tom byggare", async () => {
+    const refreshAccount = vi.fn(() => Promise.resolve());
+    const { result } = renderHook(() => {
+      const [selectedModelTier, setSelectedModelTier] = useState<ModelTier>("premium");
+      const hook = useNewBuildDefaultTier({
+        chatId: null,
+        templateId: null,
+        buildMethod: null,
+        user: paidOnly(49),
+        isAuthInitialized: true,
+        refreshAccount,
+        selectedModelTier,
+        setSelectedModelTier,
+      });
+      return { selectedModelTier, setSelectedModelTier, ...hook };
+    });
     expect(result.current.selectedModelTier).toBe("max");
+    act(() => result.current.setCustomerModelTier("pro"));
+
+    // resetToNewChat skriver konstanten (Hög) och ber hooken om ett nytt förval.
+    act(() => {
+      result.current.setSelectedModelTier("premium");
+      result.current.resetNewBuildTier();
+    });
+    await waitFor(() => expect(result.current.selectedModelTier).toBe("max"));
+    expect(result.current.isNewBuildTierReady).toBe(true);
+    expect(refreshAccount).toHaveBeenCalledTimes(1);
   });
 });
