@@ -3,8 +3,8 @@
  * GET /api/credits/check?action=generate|refine&executionMode=codegen|plan|repair
  *
  * Svarar med samma beslut som grinden (`evaluateCredits` i
- * `@/lib/credits/server`): startkrav per nivå, gratisgenerering bara på Låg
- * och Mellan, och spärr när saldot är negativt (H03).
+ * `@/lib/credits/server`): startkrav per nivå, gratisgenerering bara på Låg,
+ * Mellan och Hög, och spärr när saldot är negativt (H03, H19).
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -77,7 +77,7 @@ export async function GET(req: NextRequest) {
     const evaluation = await evaluateCredits(req, action, context, {
       allowFreeGeneration: codegenGeneration,
     });
-    // Gratisgenereringen gäller bara explicit codegen på Låg och Mellan.
+    // Gratisgenereringen gäller bara explicit codegen på Låg, Mellan och Hög.
     const freeGenerationEligible = codegenGeneration && evaluation.freeGenerationTierAllowed;
     const user = evaluation.user;
 

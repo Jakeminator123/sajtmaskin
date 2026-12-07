@@ -10,7 +10,7 @@ import { useInitBrief } from "@/lib/hooks/useInitBrief";
 import { useChatMessaging } from "@/lib/hooks/chat/useChatMessaging";
 import { useVersions } from "@/lib/hooks/useVersions";
 import { useChatReadiness } from "@/lib/hooks/useChatReadiness";
-import { useAuth } from "@/lib/auth/auth-store";
+import { useAuth, useAuthStore } from "@/lib/auth/auth-store";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useRef, useState, useTransition } from "react";
 import type { ChatGenerationSettings, CreatedChatGenerationSettings } from "@/lib/builder/chat-generation-settings";
@@ -35,6 +35,7 @@ import { useBuilderEntryHydration } from "./page-controller/useBuilderEntryHydra
 import { useBuilderFeatureFlags } from "./page-controller/useBuilderFeatureFlags";
 import { useBuilderFilesContext } from "./page-controller/useBuilderFilesContext";
 import { useBuilderGenerationPreferences } from "./page-controller/useBuilderGenerationPreferences";
+import { useNewBuildDefaultTier } from "./page-controller/useNewBuildDefaultTier";
 import { useBuilderUserVersionSelection } from "./page-controller/useBuilderUserVersionSelection";
 import { useBuilderInstructionPreferences } from "./page-controller/useBuilderInstructionPreferences";
 import { useBuilderPreviewVersionSync } from "./page-controller/useBuilderPreviewVersionSync";
@@ -65,7 +66,9 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
   // webbläsarens confirm(), och texten säger det som stämmer: den nuvarande
   // chatten finns kvar i historiken.
   const [newChatConfirmOpen, setNewChatConfirmOpen] = useState(false);
-  const { fetchUser, isAuthenticated, isLoading: isAuthLoading, isInitialized } = useAuth();
+  const { user: authUser, fetchUser, isAuthenticated, isLoading: isAuthLoading, isInitialized } = useAuth();
+  // H19: förvalets hämtning av kontot loggar inte ut kunden på ett tillfälligt fel.
+  const refreshAccount = useAuthStore((state) => state.refreshAccount);
   const [authModalReason, setAuthModalReason] = useState<
     "builder" | "save" | "generation" | "refine" | null
   >(null);
@@ -528,6 +531,17 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     setScaffoldMode: state.setScaffoldMode,
     setScaffoldId: state.setScaffoldId,
   });
+  // H19 D3: ett nytt bygge förväljer Hög när kunden kan starta på Hög.
+  const { setCustomerModelTier, resetNewBuildTier, isNewBuildTierReady } = useNewBuildDefaultTier({
+    chatId,
+    templateId,
+    buildMethod,
+    user: authUser,
+    isAuthInitialized: isInitialized,
+    refreshAccount,
+    selectedModelTier,
+    setSelectedModelTier,
+  });
   const { isCreatingChat, createNewChat, sendMessage: rawSendMessage, cancelActiveGeneration } =
     useChatMessaging({
       chatId: state.chatId,
@@ -707,6 +721,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     isCreatingChat,
     isAnyStreaming: derived.isAnyStreaming,
     selectedModelTier: state.selectedModelTier,
+    isModelTierReady: isNewBuildTierReady,
     enableImageGenerations: effectiveImageGenerations,
     onChatCreated: rememberCreatedChatSettings,
     appProjectId: state.appProjectId,
@@ -895,6 +910,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     promptParam,
     guidedProjectId: entry.source === GUIDED_BUILD_SOURCE ? projectParam : null,
     hydratedPromptId: state.promptHandoffId,
+    isModelTierReady: isNewBuildTierReady,
     setSelectedModelTier,
     promptActions,
   });
@@ -992,8 +1008,9 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     setAppProjectName: state.setAppProjectName,
     mediaProjectId: hydratedChatProjectId ?? state.appProjectId,
 
-    // Setters the shell needs for onChange handlers
-    setSelectedModelTier: state.setSelectedModelTier,
+    // Setters the shell needs for onChange handlers. The tier slider is the
+    // customer's own choice, which the new-build default never overrides (H19).
+    setSelectedModelTier: setCustomerModelTier,
     setPromptAssistDeep: state.setPromptAssistDeep,
     setCustomInstructions: state.setCustomInstructions,
     setApplyInstructionsOnce: state.setApplyInstructionsOnce,
@@ -1054,14 +1071,16 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
       }
       autoProjectInitRef.current = false;
       projectActions.resetToNewChat();
-    }, [projectActions, autoProjectInitRef, state.chatId, state.messages.length]),
+      resetNewBuildTier();
+    }, [projectActions, autoProjectInitRef, state.chatId, state.messages.length, resetNewBuildTier]),
     newChatConfirmOpen,
     cancelNewChat: useCallback(() => setNewChatConfirmOpen(false), []),
     confirmNewChat: useCallback(() => {
       setNewChatConfirmOpen(false);
       autoProjectInitRef.current = false;
       projectActions.resetToNewChat();
-    }, [projectActions, autoProjectInitRef]),
+      resetNewBuildTier();
+    }, [projectActions, autoProjectInitRef, resetNewBuildTier]),
 
     // Deploy actions
     handleOpenDeployDialog: deployActions.handleOpenDeployDialog,
