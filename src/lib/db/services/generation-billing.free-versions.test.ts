@@ -1,0 +1,471 @@
+// @vitest-environment node
+/**
+ * H25: avräkningen ger kontots tre första färdiga versioner gratis, aldrig fler.
+ *
+ * Testet kör den riktiga `settleGenerationBilling` mot en databasattrapp i
+ * minnet. Attrappen har radlås som hålls till transaktionens slut och
+ * skrivningar som andra transaktioner ser först efter commit, och varje sats
+ * läser det som är committat när den körs (som READ COMMITTED i Postgres). Varje
+ * anrop släpper händelseslingan, så samtidiga avräkningar flätas in i varandra.
+ * Det bevisar ordningen lås, räkna, skriv i koden, inte Postgres själv; det gör
+ * `scripts/db/generation-billing-settlement.postgres.test.ts` i CI:s
+ * Postgres-lane.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getTableName, type SQL, type Table } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
+import { calculateCustomerCharge } from "@/lib/billing/model-cost";
+import { FREE_GENERATION_VERSIONS, GENERATION_OVERDRAFT_CREDITS } from "@/lib/credits/pricing";
+
+type Row = Record<string, unknown>;
+
+const fake = vi.hoisted(() => ({ db: null as unknown }));
+vi.mock("@/lib/db/client", () => ({ dbConfigured: true, db: fake.db }));
+
+const dialect = new PgDialect();
+const state = {
+  users: new Map<string, Row>(),
+  /** generation_billings, nyckel version_id. */
+  billings: new Map<string, Row>(),
+  usage: [] as Row[],
+  transactions: [] as Row[],
+  locks: new Map<string, Promise<void>>(),
+  /** Ordningen för lås och räkning per transaktion, för ordningstestet. */
+  trace: [] as string[],
+};
+
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+function render(condition: SQL | undefined) {
+  return condition ? dialect.sqlToQuery(condition) : { sql: "", params: [] as unknown[] };
+}
+
+function project(row: Row, projection: Record<string, unknown> | undefined): Row {
+  if (!projection) return { ...row };
+  return Object.fromEntries(
+    Object.entries(projection).map(([key, column]) => [key, row[(column as { name: string }).name]]),
+  );
+}
+
+function createScope(txId: number) {
+  const writes: Array<{ table: string; key: string; changes: Row }> = [];
+  const inserts: Row[] = [];
+  const held: Array<() => void> = [];
+
+  const view = (table: string, key: string): Row | undefined => {
+    const base = table === "users" ? state.users.get(key) : state.billings.get(key);
+    if (!base) return undefined;
+    return writes
+      .filter((write) => write.table === table && write.key === key)
+      .reduce<Row>((row, write) => ({ ...row, ...write.changes }), { ...base });
+  };
+
+  const lock = async (key: string) => {
+    const prior = state.locks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    state.locks.set(key, prior.then(() => mine));
+    await prior;
+    held.push(release);
+  };
+
+  const read = (table: string, projection: Record<string, unknown> | undefined, condition: SQL) => {
+    const { sql, params } = render(condition);
+    if (table === "users") {
+      const row = view("users", String(params[0]));
+      return row ? [project(row, projection)] : [];
+    }
+    if (table === "llm_usage") return state.usage.filter((row) => row.version_id === params[0]);
+    if (table === "generation_billings") {
+      if (projection && "used" in projection) {
+        state.trace.push(`count:${txId}`);
+        const excluded = sql.includes("<>") ? params[2] : undefined;
+        const used = [...state.billings.keys()]
+          .map((key) => view("generation_billings", key)!)
+          .filter(
+            (row) =>
+              row.user_id === params[0] &&
+              row.free_generation_applied === true &&
+              row.version_id !== excluded,
+          ).length;
+        return [{ used }];
+      }
+      const row = view("generation_billings", String(params[0]));
+      return row ? [project(row, projection)] : [];
+    }
+    throw new Error(`unexpected read from ${table}`);
+  };
+
+  const api = {
+    select: (projection?: Record<string, unknown>) => ({
+      from: (table: Table) => {
+        const name = getTableName(table);
+        return {
+          where: (condition: SQL) => {
+            const run = async () => {
+              await tick();
+              return read(name, projection, condition);
+            };
+            return {
+              then: (resolve: (rows: Row[]) => unknown, reject?: (error: unknown) => unknown) =>
+                run().then(resolve, reject),
+              limit: () => run(),
+              for: async () => {
+                await tick();
+                const key = render(condition).params[0];
+                state.trace.push(`lock:${name}:${txId}`);
+                await lock(`${name}:${String(key)}`);
+                return read(name, projection, condition);
+              },
+            };
+          },
+        };
+      },
+    }),
+    update: (table: Table) => ({
+      set: (changes: Row) => ({
+        where: async (condition: SQL) => {
+          await tick();
+          const name = getTableName(table);
+          const key = String(render(condition).params[0]);
+          if (name === "users") {
+            writes.push({ table: name, key, changes });
+            return;
+          }
+          if (name === "generation_billings") {
+            const versionId = [...state.billings.values()].find((row) => row.id === key)?.version_id;
+            if (typeof versionId !== "string") throw new Error(`no billing row ${key}`);
+            writes.push({ table: name, key: versionId, changes });
+            return;
+          }
+          throw new Error(`unexpected write to ${name}`);
+        },
+      }),
+    }),
+    insert: (table: Table) => ({
+      values: async (row: Row) => {
+        await tick();
+        if (getTableName(table) !== "transactions") throw new Error("unexpected insert");
+        inserts.push(row);
+      },
+    }),
+  };
+
+  return {
+    api,
+    commit() {
+      for (const write of writes) {
+        const target = write.table === "users" ? state.users : state.billings;
+        target.set(write.key, { ...target.get(write.key), ...write.changes });
+      }
+      state.transactions.push(...inserts);
+    },
+    release() {
+      for (const release of held.splice(0)) release();
+    },
+  };
+}
+
+let txSeq = 0;
+fake.db = {
+  select: (projection?: Record<string, unknown>) => createScope(0).api.select(projection),
+  transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+    const scope = createScope(++txSeq);
+    try {
+      const result = await fn(scope.api);
+      scope.commit();
+      return result;
+    } finally {
+      scope.release();
+    }
+  },
+};
+
+const billing = await import("./generation-billing");
+
+const USER = "user_h25";
+const CHAT = "chat_h25";
+const COST_MICRO_USD = 1_000_000;
+const PRICING = { usdToSekOre: 1_050, markupBasisPoints: 20_000, sekPerCreditOre: 100 };
+const EXPECTED_CHARGE = calculateCustomerCharge({ providerCostMicroUsd: COST_MICRO_USD, ...PRICING }).credits;
+
+function seedUser(overrides: Row = {}) {
+  state.users.set(USER, {
+    id: USER,
+    email: "kund@example.test",
+    provider: "email",
+    diamonds: 100,
+    free_generation_available: true,
+    free_generation_claimed_version_id: null,
+    free_generation_claimed_at: null,
+    ...overrides,
+  });
+}
+
+/** En färdig version: finalize har skrivit markören och modellanropet är loggat. */
+function seedVersion(versionId: string, overrides: Row = {}) {
+  state.billings.set(versionId, {
+    id: `gb_${versionId}`,
+    version_id: versionId,
+    chat_id: CHAT,
+    user_id: USER,
+    status: "pending",
+    provider_cost_microusd: 0,
+    markup_basis_points: PRICING.markupBasisPoints,
+    usd_to_sek_ore: PRICING.usdToSekOre,
+    sek_per_credit_ore: PRICING.sekPerCreditOre,
+    credits_charged: 0,
+    free_generation_eligible: true,
+    free_generation_applied: false,
+    campaign_entitlement_id: null,
+    campaign_phase: null,
+    campaign_free_applied: false,
+    usage_started_at: null,
+    llm_calls: 0,
+    price_breakdown: null,
+    transaction_ids: [],
+    ...overrides,
+  });
+  state.usage.push({
+    id: `usage_${versionId}`,
+    version_id: versionId,
+    chat_id: CHAT,
+    user_id: USER,
+    phase: "codegen",
+    provider: "openai",
+    model: "h25-test-model",
+    input_tokens: 1_000,
+    cached_input_tokens: 0,
+    cache_write_tokens: 0,
+    output_tokens: 100,
+    reasoning_tokens: 0,
+    cost_microusd: COST_MICRO_USD,
+    pricing_version: "h25-test",
+    cost_breakdown: { model: "h25-test-model", estimated: false, costUsd: 1 },
+    ok: true,
+    created_at: new Date("2026-12-07T10:00:00.000Z"),
+  });
+}
+
+const settle = (versionId: string) =>
+  billing.settleGenerationBilling({ chatId: CHAT, versionId, userId: USER, isTest: false });
+const user = () => state.users.get(USER)!;
+const freeRows = () =>
+  [...state.billings.values()].filter((row) => row.free_generation_applied === true);
+const remaining = () =>
+  billing.getRemainingFreeGenerationVersions({
+    id: USER,
+    free_generation_available: user().free_generation_available as boolean,
+  });
+
+function resetState() {
+  state.users.clear();
+  state.billings.clear();
+  state.usage = [];
+  state.transactions = [];
+  state.locks.clear();
+  state.trace = [];
+  txSeq = 0;
+}
+
+beforeEach(resetState);
+
+describe("H25: kontots tre första färdiga versioner är gratis", () => {
+  it("ger bygget och två ändringar gratis, stänger flaggan på den tredje och debiterar den fjärde som vanligt", async () => {
+    expect(FREE_GENERATION_VERSIONS).toBe(3);
+    expect(EXPECTED_CHARGE).toBeGreaterThan(0);
+    seedUser({ diamonds: 100 });
+    for (const id of ["v1", "v2", "v3", "v4"]) seedVersion(id);
+
+    for (const id of ["v1", "v2"]) {
+      expect(await settle(id)).toMatchObject({
+        status: "free_generation",
+        creditsCharged: 0,
+        creditsAddedThisRun: 0,
+        freeGenerationApplied: true,
+      });
+      // Flaggan står kvar, så grinden släpper in nästa ändring på nollsaldo.
+      expect(user()).toMatchObject({
+        diamonds: 100,
+        free_generation_available: true,
+        free_generation_claimed_version_id: id,
+      });
+    }
+
+    expect(await settle("v3")).toMatchObject({ status: "free_generation", freeGenerationApplied: true });
+    expect(user()).toMatchObject({
+      diamonds: 100,
+      free_generation_available: false,
+      free_generation_claimed_version_id: "v3",
+    });
+    expect(user().free_generation_claimed_at).toBeInstanceOf(Date);
+
+    expect(await settle("v4")).toMatchObject({
+      status: "charged",
+      creditsCharged: EXPECTED_CHARGE,
+      creditsAddedThisRun: EXPECTED_CHARGE,
+      balanceAfter: 100 - EXPECTED_CHARGE,
+      freeGenerationApplied: false,
+    });
+    expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE, free_generation_claimed_version_id: "v3" });
+    expect(state.transactions).toEqual([
+      expect.objectContaining({ type: "generation_usage", amount: -EXPECTED_CHARGE, balance_after: 100 - EXPECTED_CHARGE }),
+    ]);
+    expect(freeRows().map((row) => row.version_id).sort()).toEqual(["v1", "v2", "v3"]);
+  });
+
+  it("visar hur många gratisversioner kontot har kvar", async () => {
+    seedUser({ diamonds: 0 });
+    for (const id of ["v1", "v2", "v3"]) seedVersion(id);
+    expect(await remaining()).toBe(3);
+    for (const [id, left] of [["v1", 2], ["v2", 1], ["v3", 0]] as const) {
+      await settle(id);
+      expect(await remaining()).toBe(left);
+    }
+  });
+
+  it("debiterar den fjärde versionen exakt som ett konto utan gratisrätt", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("paid");
+    const withoutFreeRight = await settle("paid");
+
+    resetState();
+    seedUser({ diamonds: 100 });
+    for (const id of ["v1", "v2", "v3", "v4"]) seedVersion(id);
+    for (const id of ["v1", "v2", "v3"]) await settle(id);
+    const fourth = await settle("v4");
+
+    expect(fourth).toMatchObject({
+      status: withoutFreeRight.status,
+      creditsCharged: withoutFreeRight.creditsCharged,
+      creditsAddedThisRun: withoutFreeRight.creditsAddedThisRun,
+      balanceAfter: withoutFreeRight.balanceAfter,
+    });
+  });
+
+  it("ger aldrig fler än tre gratis när fyra färdiga versioner avräknas samtidigt", async () => {
+    seedUser({ diamonds: 0 });
+    const ids = ["v1", "v2", "v3", "v4"];
+    for (const id of ids) seedVersion(id);
+
+    const results = await Promise.all(ids.map(async (id) => ({ id, result: await settle(id) })));
+
+    const free = results.filter(({ result }) => result.freeGenerationApplied);
+    const paid = results.filter(({ result }) => !result.freeGenerationApplied);
+    expect(free).toHaveLength(3);
+    expect(paid).toHaveLength(1);
+    for (const { result } of free) {
+      expect(result).toMatchObject({ status: "free_generation", creditsCharged: 0 });
+    }
+    // Saldot var noll: den fjärde går som vanligt högst 10 credits under noll.
+    expect(paid[0].result).toMatchObject({
+      status: "written_off",
+      creditsAddedThisRun: GENERATION_OVERDRAFT_CREDITS,
+      creditsWrittenOff: EXPECTED_CHARGE - GENERATION_OVERDRAFT_CREDITS,
+      balanceAfter: -GENERATION_OVERDRAFT_CREDITS,
+    });
+    expect(freeRows()).toHaveLength(3);
+    expect(user()).toMatchObject({ diamonds: -GENERATION_OVERDRAFT_CREDITS, free_generation_available: false });
+    expect(free.map(({ id }) => id)).toContain(user().free_generation_claimed_version_id);
+  });
+
+  it("ger kontots sista plats till exakt en av två samtidiga ändringar", async () => {
+    seedUser({ diamonds: 100 });
+    for (const id of ["v1", "v2", "v3", "v4"]) seedVersion(id);
+    await settle("v1");
+    await settle("v2");
+
+    const raced = await Promise.all(["v3", "v4"].map(async (id) => ({ id, result: await settle(id) })));
+
+    expect(raced.filter(({ result }) => result.freeGenerationApplied)).toHaveLength(1);
+    expect(raced.find(({ result }) => !result.freeGenerationApplied)?.result).toMatchObject({
+      status: "charged",
+      creditsCharged: EXPECTED_CHARGE,
+    });
+    expect(freeRows()).toHaveLength(3);
+    expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE, free_generation_available: false });
+  });
+
+  it("räknar kontots gratisversioner först när användarraden är låst", async () => {
+    seedUser();
+    seedVersion("v1");
+    await settle("v1");
+    const lockUser = state.trace.indexOf("lock:users:1");
+    const count = state.trace.indexOf("count:1");
+    expect(lockUser).toBeGreaterThanOrEqual(0);
+    expect(count).toBeGreaterThan(lockUser);
+  });
+
+  it("tar inte en ny plats när en gratis version avräknas igen", async () => {
+    seedUser({ diamonds: 0 });
+    for (const id of ["v1", "v2"]) seedVersion(id);
+    await settle("v1");
+    expect(await settle("v1")).toMatchObject({ status: "free_generation", creditsAddedThisRun: 0 });
+    expect(await remaining()).toBe(2);
+    expect(await settle("v2")).toMatchObject({ status: "free_generation" });
+    expect(user()).toMatchObject({ free_generation_available: true, diamonds: 0 });
+    expect(await remaining()).toBe(1);
+  });
+
+  it("ger inga gratisversioner till ett konto vars flagga redan är stängd", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("v1");
+
+    expect(await settle("v1")).toMatchObject({
+      status: "charged",
+      creditsCharged: EXPECTED_CHARGE,
+      freeGenerationApplied: false,
+    });
+    expect(user()).toMatchObject({
+      free_generation_available: false,
+      free_generation_claimed_version_id: null,
+    });
+    expect(state.trace.some((entry) => entry.startsWith("count:"))).toBe(false);
+    expect(await remaining()).toBe(0);
+  });
+
+  // Extra hög, kampanjprojekt och reparation får markören
+  // `free_generation_eligible = false` (credits-handler.ts och repair/route.ts);
+  // planläge, mall och import avräknas aldrig mot en version.
+  it("debiterar en ej berättigad version efter gratisbygget utan att den tar en plats", async () => {
+    seedUser({ diamonds: 100 });
+    seedVersion("v1");
+    seedVersion("extra-hog", { free_generation_eligible: false });
+    seedVersion("v2");
+    seedVersion("v3");
+    seedVersion("v4");
+
+    await settle("v1");
+    expect(await settle("extra-hog")).toMatchObject({
+      status: "charged",
+      creditsCharged: EXPECTED_CHARGE,
+      freeGenerationApplied: false,
+    });
+    expect(user()).toMatchObject({ free_generation_available: true, free_generation_claimed_version_id: "v1" });
+
+    expect(await settle("v2")).toMatchObject({ status: "free_generation" });
+    expect(await settle("v3")).toMatchObject({ status: "free_generation" });
+    expect(await settle("v4")).toMatchObject({ status: "charged" });
+    expect(freeRows().map((row) => row.version_id).sort()).toEqual(["v1", "v2", "v3"]);
+  });
+
+  it("förbrukar inget när ett bygge misslyckas utan färdig version", async () => {
+    seedUser({ diamonds: 0 });
+    for (const id of ["v1", "v2", "v3"]) seedVersion(id);
+    await settle("v1");
+
+    // Ett misslyckat bygge når aldrig finalize, så ingen markör finns. Sen
+    // usage för versionen får inte skapa någon avräkning eller ta en plats.
+    expect(
+      await billing.settleExistingGenerationBillingIfPresent({ chatId: CHAT, versionId: "failed", userId: USER }),
+    ).toBeNull();
+    expect(user()).toMatchObject({ free_generation_available: true, free_generation_claimed_version_id: "v1" });
+    expect(await remaining()).toBe(2);
+
+    expect(await settle("v2")).toMatchObject({ status: "free_generation" });
+    expect(await settle("v3")).toMatchObject({ status: "free_generation" });
+    expect(state.transactions).toEqual([]);
+  });
+});

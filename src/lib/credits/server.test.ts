@@ -244,6 +244,55 @@ describe("prepareCredits account-bound free generation", () => {
     if (!ultra.ok) expect(ultra.response.status).toBe(402);
   });
 
+  // H25: flaggan står nu kvar efter gratisbygget. Samma anrop som
+  // anropsställena gör får ändå aldrig gå gratis.
+  it.each([
+    [
+      "planläge",
+      "prompt.refine",
+      { modelId: "premium" },
+      {
+        allowFreeGeneration: false,
+        fixedPriceOnly: true,
+        campaignProjectId: null,
+        campaignPhase: "continuation",
+        campaignChatId: "chat_1",
+      },
+    ],
+    ["manuell reparation", "prompt.refine", { modelId: "premium" }, { allowFreeGeneration: false }],
+    ["mallimport", "prompt.template", { quality: "premium" }, { sessionId: "sess_1", idempotencyKey: "op_1" }],
+    ["ZIP- eller GitHub-import", "prompt.create", { modelId: "pro" }, { sessionId: "sess_1", fixedPriceOnly: true }],
+    [
+      "kampanjprojekt",
+      "prompt.refine",
+      { modelId: "premium" },
+      {
+        allowFreeGeneration: true,
+        campaignProjectId: "project_1",
+        campaignPhase: "continuation",
+        campaignChatId: "chat_1",
+      },
+    ],
+    ["Extra hög", "prompt.create", { modelId: "ultra" }, { allowFreeGeneration: true }],
+  ] as const)(
+    "keeps %s paid while the account still has free versions left",
+    async (_path, action, context, options) => {
+      getKostnadsfriCampaignPolicy.mockResolvedValue(
+        "campaignProjectId" in options && options.campaignProjectId
+          ? { entitlementId: "campaign_1", benefit: null }
+          : null,
+      );
+      getCurrentUser.mockResolvedValue(account({ diamonds: 0, free_generation_available: true }));
+      const broke = await prepareCredits(new Request("https://example.test"), action, context, options);
+      expect(broke.ok).toBe(false);
+      if (!broke.ok) expect(broke.response.status).toBe(402);
+
+      getCurrentUser.mockResolvedValue(account({ diamonds: 500, free_generation_available: true }));
+      const paying = await prepareCredits(new Request("https://example.test"), action, context, options);
+      expect(paying).toMatchObject({ ok: true, usingFreeGeneration: false });
+    },
+  );
+
   it.each(["prompt.create", "prompt.refine"] as const)(
     "tells a guest about the three free versions on %s",
     async (action) => {

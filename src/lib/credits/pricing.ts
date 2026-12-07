@@ -122,8 +122,8 @@ export const FREE_GENERATION_MODEL_TIERS: readonly ModelTier[] = ["pro", "max", 
  * Antal färdiga versioner ett nytt konto får utan debitering (H25): i
  * praktiken ett bygge och två ändringar. Bygge och ändring räknas lika; varje
  * färdig version på en nivå i {@link FREE_GENERATION_MODEL_TIERS} som
- * avräknas gratis tar en plats. Orkestratorns tolkning av ägarens ord
- * 2026-12-07, väntar på ägarens ja.
+ * avräknas gratis tar en plats. Ägarbeslut 2026-12-07 (H25, registrerat i
+ * `docs/decisions/README.md`).
  *
  * Ingen ny kolumn: `settleGenerationBilling` räknar kontots rader med
  * `generation_billings.free_generation_applied` under användarens radlås och
