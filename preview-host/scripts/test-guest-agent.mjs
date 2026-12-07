@@ -340,6 +340,7 @@ try {
   const health = await waitForAgent();
   check("health reports agent identity and chatId", health.agent === "sajtmaskin-preview-guest" && health.chatId === chatId);
   check("health reports warm fingerprint", typeof health.warm?.fingerprint === "string");
+  check("health reports release null without a baked guest-release.json (H22)", health.release === null);
 
   // 2. Auth.
   const noAuth = await call("GET", "/health", undefined, {});
@@ -642,16 +643,32 @@ try {
       };
       return { guest, calls };
     };
+    // H22 D6: one host log line per installation, captured instead of stdout.
+    const installLines = [];
+    const writeInstallLogLine = (line) => installLines.push(line);
+    const lastInstallLine = () => {
+      const line = installLines.at(-1) ?? "";
+      return line.startsWith("[preview-host] guest-install ") ? JSON.parse(line.slice("[preview-host] guest-install ".length)) : null;
+    };
     const install = async (machine, workspace, packageJson, options) => {
       const { guest, calls } = makeGuest(machine, options);
       const logs = [];
+      const linesBefore = installLines.length;
       const outcome = await installInGuest({
         guest,
         workspace,
         filesJson: { "package.json": packageJson },
         log: async (message) => logs.push(message),
+        writeInstallLogLine,
       });
-      return { outcome, calls, logs, state: await stateOf(workspace, machine.url) };
+      return {
+        outcome,
+        calls,
+        logs,
+        state: await stateOf(workspace, machine.url),
+        lines: installLines.length - linesBefore,
+        line: lastInstallLine(),
+      };
     };
     const run = async (machine, workspace, packageJson, options) => {
       await putPackageJson(workspace, packageJson, {}, machine.url);
@@ -667,6 +684,11 @@ try {
           typeof exactRun.outcome.seedDurationMs === "number" && exactRun.calls.installs === 0 &&
           exactRun.state.dependencyState?.fingerprint === fp(WARM_BASELINE) && isLink(join(exactMachine.root, "live")),
       );
+      check(
+        `warm-seed writes one install log line (${JSON.stringify(exactRun.line)})`,
+        exactRun.lines === 1 && exactRun.line?.installType === "warm-seed" && exactRun.line.ok === true &&
+          typeof exactRun.line.durationMs === "number" && exactRun.line.deltaPackageCount === null,
+      );
 
       const baseMachine = await fresh("base");
       const baseProject = join(baseMachine.warmDir, "project");
@@ -681,8 +703,15 @@ try {
         baseRun.calls.installs === 1 && baseRun.calls.removals === 0 && nextVersionIn(baseProject) === "16.4.2" && existsSync(join(baseProject, "node_modules", "three")),
       );
       check("base-seed stamps the fingerprint only after the install", baseRun.state.dependencyState?.fingerprint === fp(withThree));
+      check(
+        `base-seed writes one install log line with the delta size and nothing about the chat (${installLines.at(-1)})`,
+        baseRun.lines === 1 && baseRun.line?.installType === "base-seed" && baseRun.line.deltaPackageCount === 1 && baseRun.line.ok === true &&
+          Object.keys(baseRun.line).sort().join(",") === "deltaPackageCount,durationMs,installType,ok" &&
+          !/three|live|verify-flow|chat/.test(installLines.at(-1)),
+      );
       const skipped = await install(baseMachine, "live", withThree);
       check("the next boot with the same dependencies skips", skipped.outcome.installType === "skip" && skipped.calls.installs === 0);
+      check("a skip is not an installation and writes no install log line", skipped.lines === 0);
 
       const verifyRun = await run(baseMachine, "verify-flow-second", withThree);
       check(
@@ -726,6 +755,43 @@ try {
           !existsSync(join(driftMachine.warmDir, warmInPlace.CLAIM_NAME)),
       );
       check("cold-install got no seeded baseline", nextVersionIn(join(driftMachine.root, "live")) === "0.0.0-installed");
+      check(
+        "cold-install writes one install log line",
+        driftRun.lines === 1 && driftRun.line?.installType === "cold-install" && driftRun.line.ok === true && driftRun.line.deltaPackageCount === null,
+      );
+
+      await putPackageJson("verify-flow-failed", otherNext, {}, driftMachine.url);
+      const failedGuest = makeGuest(driftMachine, { failInstalls: 2 });
+      const linesBeforeFailure = installLines.length;
+      const failedInstall = await installInGuest({
+        guest: failedGuest.guest, workspace: "verify-flow-failed",
+        filesJson: { "package.json": otherNext }, log: async () => {}, writeInstallLogLine,
+      }).then(() => null, (err) => err);
+      const failedLine = lastInstallLine();
+      check(
+        `a failed installation writes one line with ok:false (${installLines.at(-1)})`,
+        failedInstall instanceof Error && installLines.length === linesBeforeFailure + 1 && failedLine?.ok === false &&
+          failedLine.installType === "cold-install" && typeof failedLine.failureReason === "string",
+      );
+
+      // An install that exits 0 but leaves the dependencies out is a failed installation too.
+      await putPackageJson("verify-flow-postcondition", otherNext, {}, driftMachine.url);
+      const emptyGuest = makeGuest(driftMachine);
+      emptyGuest.guest.exec = async (name, { command }) =>
+        command.startsWith("npm ls")
+          ? { exitCode: 0, durationMs: 1, output: JSON.stringify({ dependencies: {} }) }
+          : { exitCode: 0, signal: null, timedOut: false, durationMs: 1, output: "" };
+      const linesBeforePostcondition = installLines.length;
+      const postconditionError = await installInGuest({
+        guest: emptyGuest.guest, workspace: "verify-flow-postcondition",
+        filesJson: { "package.json": otherNext }, log: async () => {}, writeInstallLogLine,
+      }).then(() => null, (err) => err);
+      const postconditionLine = lastInstallLine();
+      check(
+        `a failed dependency postcondition writes one line with ok:false (${installLines.at(-1)})`,
+        /Dependency postcondition failed/.test(postconditionError?.message ?? "") && installLines.length === linesBeforePostcondition + 1 &&
+          postconditionLine?.ok === false && postconditionLine.failureReason === "postcondition_failed" && postconditionLine.installType === "cold-install",
+      );
 
       const lockedFiles = { "package.json": withThree, "package-lock.json": "{}" };
       await callAt(driftMachine.url, "PUT", "/workspaces/verify-flow-lock", {
@@ -747,6 +813,7 @@ try {
           failRun.calls.removals === 1 && nextVersionIn(join(failMachine.root, "live")) === "0.0.0-installed" &&
           failRun.state.dependencyState?.fingerprint === fp(withThree),
       );
+      check("a base seed that falls back is still ONE install log line (cold-install)", failRun.lines === 1 && failRun.line?.installType === "cold-install");
       const reoffer = await seed("live", { fingerprint: fp(WARM_BASELINE), from: "warm" }, failMachine.url);
       check("... and the dropped baseline is never offered again", reoffer.body.seeded === false && reoffer.body.reason === "warm_in_use");
 

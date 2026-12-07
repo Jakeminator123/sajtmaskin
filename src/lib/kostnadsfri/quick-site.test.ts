@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isQuickSite, preparePhotoQuickSite, prepareQuickSite, renderQuickSiteHtml } from "./quick-site";
-import { prepareThemedQuickSite, quickActivities } from "./quick-site-themed";
+import { prepareThemedQuickSite, quickActivities, quickMonogram } from "./quick-site-themed";
 import { QUICK_THEMES, QUICK_THEME_IDS, quickCategoryLabel, quickThemeForIndustry } from "./quick-site-themes";
 
 describe("förberedda, portabla pilotsajter", () => {
@@ -213,6 +213,54 @@ describe("branschtemade snabbförslag", () => {
     for (const invalid of [{ ...site, look: 6 }, { ...site, look: 1.5 }, { ...site, template: "barber" }, { ...site, category: "" },
       { ...site, orgNumber: "1" }, { ...site, isDemo: true }, { ...site, offerings: [] }, { ...site, about: undefined }]) {
       expect(isQuickSite(invalid)).toBe(false);
+    }
+  });
+
+  it("har tretton branschteman och ett neutralt tema", () => {
+    expect(QUICK_THEME_IDS.filter((id) => id !== "original")).toEqual(Object.keys(REGISTER_LABELS).sort());
+    expect(Object.keys(REGISTER_LABELS)).toHaveLength(13);
+  });
+
+  it.each([
+    ["Norrlands Snickeri & Inredning", "NS"],
+    ["Kod i Väst", "KV"],
+    ["Bygg och Montage i Uppsala", "BM"],
+    ["AB Testbolaget", "T"],
+    ["Testsnickeriet Bygg- och Inredningsentreprenader i Uppland Aktiebolag", "TB"],
+    ["Hus & Hem HB", "HH"],
+    ["Exempelbolaget", "E"],
+    ["Och", "O"],
+  ])("bygger monogrammet av de bärande orden i %s", (brand, mark) => {
+    expect(quickMonogram(brand)).toBe(mark);
+  });
+
+  it("bryter långa namn mellan orden och ger rubrikerna med namnet plats på mobil", () => {
+    const long = prepareThemedQuickSite({
+      companyName: "Testsnickeriet Bygg- och Inredningsentreprenader i Uppland Aktiebolag", industry: "Snickeri/Inredning",
+    })!;
+    const html = renderQuickSiteHtml(long);
+    expect(html).toMatch(/<body class="[^"]*\blong-name\b/);
+    expect(html).toContain('<h2 id="om-rubrik" class="named">');
+    expect(html).toContain('<h2 id="kontakt-rubrik" class="named">');
+    expect(html).toContain(".long-name .named{font-size:");
+    // Ett ord bryts bara när det ensamt är längre än raden.
+    expect(html).toContain("overflow-wrap:break-word");
+    expect(html).not.toMatch(/overflow-wrap:anywhere|word-break:\s*break-all/);
+
+    const short = renderQuickSiteHtml(prepareThemedQuickSite({ companyName: "Kod i Väst AB", industry: "Taxi" })!);
+    expect(short).not.toMatch(/<body class="[^"]*\blong-name\b|class="named"/);
+    const photo = renderQuickSiteHtml(prepareQuickSite({ companyName: "A&M Café AB" })!);
+    expect(photo).toContain("overflow-wrap:break-word");
+    expect(photo).not.toMatch(/overflow-wrap:anywhere|word-break:\s*break-all/);
+  });
+
+  it("ger menyns och sidfotens länkar 44 px tryckyta på mobil", () => {
+    const mobileRules = (html: string) => /@media\(max-width:740px\)\{([\s\S]*?)\n\}/.exec(html)?.[1] ?? "";
+    for (const html of [
+      renderQuickSiteHtml(prepareThemedQuickSite({ companyName: "Kod i Väst AB", industry: "Taxi" })!),
+      renderQuickSiteHtml(prepareQuickSite({ companyName: "A&M Café AB" })!),
+    ]) {
+      expect(mobileRules(html)).toContain(".headrow nav a,.wordmark,.footrow>a{display:flex;align-items:center;min-height:44px}");
     }
   });
 

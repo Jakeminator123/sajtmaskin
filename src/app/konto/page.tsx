@@ -13,6 +13,7 @@ import {
   KONTO_LOAD_OLDER_LABEL,
   KONTO_SIGNED_OUT_TITLE,
   type KontoDomain,
+  kontoDomainPrices,
   kontoOlderHistoryNotice,
   mergeKontoTransactions,
   shouldApplyKontoResponse,
@@ -113,7 +114,7 @@ function DomainList({ domains }: { domains: KontoDomain[] | null | undefined }) 
           Publicera för att söka en ledig adress eller koppla en du redan äger.
         </p>
         <Link href="/projects">
-          <Button variant="outline" className="gap-2">
+          <Button variant="outline" className="gap-2 max-sm:h-11">
             <Globe className="h-4 w-4" />
             Välj sajt
           </Button>
@@ -136,14 +137,14 @@ function DomainList({ domains }: { domains: KontoDomain[] | null | undefined }) 
               {[
                 row.detail,
                 row.registeredAt ? "Registrerad " + formatDay(row.registeredAt) + "." : null,
-                row.renewalSek != null && row.tone === "ok" ? "Förnyelse " + row.renewalSek + " kr per år." : null,
+                ...kontoDomainPrices(row),
               ]
                 .filter(Boolean)
                 .join(" ")}
             </p>
           </div>
           <Link href={`/projects/${row.projectId}`}>
-            <Button variant="outline" size="sm" className="gap-2">
+            <Button variant="outline" size="sm" className="gap-2 max-sm:h-11">
               Öppna sajten
               <ArrowRight className="h-3.5 w-3.5" />
             </Button>

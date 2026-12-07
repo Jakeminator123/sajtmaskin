@@ -17,12 +17,150 @@ här bilden; ingenting här deployas med `fly deploy` som en tjänst.
 | `warm/cache-packages.json` | Genererad lista (`npm run preview-warm:write`) över dossierpaket utanför baslinjen. Bygget lägger dem och deras beroenden i npm-cachen, så att deltat ovanpå baslagret installeras från disk. Redigera aldrig för hand. |
 | `scripts/fill-warm-cache.cjs` | Byggsteg som fyller npm-cachen från listan: en tillfällig installation av baslinjen plus listan, som sedan tas bort. Fäller aldrig bygget; utfallet skrivs till `.sajtmaskin-warm-cache.json` och syns i `/health` (`warm.cache`). |
 | `scripts/write-warm-state.cjs` | Stämplar den varma baslinjens fingerprint (samma algoritm som hostens `dependencyFingerprint`). |
+| `scripts/write-guest-release.cjs`, `lib/release.js` | Bakar in bildens identitet (`guest-release.json`: käll-SHA och gästens fingeravtryck) från deploykommandots build-args. Bygget fäller utan dem. Agentens `/health` visar dem som `release`, och `null` när filen saknas (lokalt och i bilder från före H22). |
 | `scripts/selftest.cjs` | Självtest inne i en ny maskin före deploy: samma steg som hosten tar för en ny chatt, mot agentens eget API. Se § Självtest före deploy. |
 | `Dockerfile`, `fly.toml` | Bild (node:24-alpine, egen användare `guest`) och gäst-appens hem. |
 
 Agentens miljö är **bara** token, chatId och portar. Hostens API-nyckel,
 Fly-token eller andra projekts filer finns inte i maskinen. Dev-servern
 binder `127.0.0.1`; syskonmaskiner kommer inte åt den utan token.
+
+## Ny gästavbild: ett kommando
+
+Bilden byggs aldrig för hand. Kör samma kommando som för hosten, från en
+uppdaterad checkout av `preview` eller `master`:
+
+```powershell
+npm --prefix preview-host run deploy -- --plan   # visar jämförelsen och stegen, ändrar inget
+npm --prefix preview-host run deploy
+```
+
+Kommandot räknar gästens fingeravtryck vid käll-SHA:n
+(`scripts/lib/guest-fingerprint.cjs`: blob-hasharna i Git för allt under
+`guest/` som `.dockerignore` släpper in, så README-ändringar räknas inte och
+radslut i arbetskopian spelar ingen roll) och jämför det med bilden som
+hostens `/health` visar (`guest.fingerprint`):
+
+| Bilden i drift | Vad kommandot gör |
+|---|---|
+| Samma fingeravtryck | Deployar bara hosten. |
+| Annat fingeravtryck (en bild som kommandot byggt tidigare) | Kör gäststeget nedan och sedan hosten, utan flagga. |
+| Okänt fingeravtryck: host från före H22, bild byggd för hand, ingen bild, eller `/health` svarar inte | Stannar innan något byggs eller ändras och säger varför. Se [Första gästbilden](#första-gästbilden). |
+
+Gäststeget:
+
+1. `npm run preview-warm:check` i reporoten.
+2. Bygg och pusha bilden ur commitens gästfiler med taggen
+   `g<fingeravtryck12>-<sha9>` och build-args `GUEST_SOURCE_SHA` och
+   `GUEST_FINGERPRINT` (`fly deploy --build-only --push --image-label …`).
+3. Rökprov: en engångsmaskin ur den nya bilden i gäst-appen, med slumpad
+   token som aldrig skrivs ut. Agentens `/health` (via `fly machine exec`)
+   ska visa rätt `release.fingerprint` och `release.sourceSha`,
+   `warm.fingerprint` och `warm.cache.failed: 0`. Maskinen förstörs alltid:
+   också när provet fallerar och när kommandot avbryts (Ctrl-C, `kill`,
+   stängt terminalfönster). Går den inte att förstöra stannar kommandot med
+   fel och skriver ut exakt `fly machine destroy …`; inget stageas då.
+4. Kommandot skriver ut bilden som används nu och exakt
+   återställningskommando, och sätter sedan
+   `fly secrets set --stage -a vm-fly-jakem PREVIEW_GUEST_IMAGE=<ny bild>`.
+
+Fallerar 1–3 avbryts allt innan hosten rörs. Därefter kommer hostens
+vanliga deploy (med grinden mot `preview`/`master`) och kontrollen att
+`/health` visar rätt `release.sourceSha` och `guest.current: true`.
+
+**Rökprovets maskin.** Den heter `smoke-<sha9>-<slump>`, har metadata
+`sajtmaskin_role=smoke-test` (hostens städning rör bara `preview-guest`) och
+startas med `--rm`, så Fly tar bort den om den avslutas av sig själv.
+Kommandot skriver ut maskinens id och förstörelsekommandot direkt när den
+finns, och varnar om rökprovsmaskiner från en tidigare körning ligger kvar.
+Dödas processen hårt (`kill -9`, strömavbrott) hinner ingen städning köras:
+kontrollera då `fly machines list -a sajtmaskin-preview-guests`.
+
+**`warm.cache.failed` är inte 0.** Bildbygget fäller aldrig på ett paket som
+inte gick att lägga i npm-cachen, och Flys byggcache sparar det lagret, så
+samma bygge ger samma bild igen. Kör om med `--guest-no-cache` (bygger om
+alla lager). Fallerar det igen går ett paket i `warm/cache-packages.json`
+inte att installera: rätta listan med `npm run preview-warm:write`, eller
+deploya bara hosten med `--host-only`.
+
+**Vad fingeravtrycket inte täcker.** Det täcker gästens committade filer,
+inte det som hämtas när bilden byggs: basbilden `node:24-alpine` är en
+rörlig tagg, och det varma lagret installeras med `npm install` utan lockfil,
+så npm kan välja nyare versioner inom samma intervall vid ett senare bygge
+(eller efter `--guest-no-cache`). Samma fingeravtryck lovar därför inte
+identisk image-digest eller identiskt `node_modules` i det varma lagret.
+
+### Första gästbilden
+
+Så länge bilden i drift saknar fingeravtryck byter kommandot aldrig gästbild
+av sig självt: annars skulle en vanlig hostdeploy, också en orelaterad
+hostfix, byta den bild varje ny förhandsvisning startar ur. Utan flagga
+stannar det och visar de två vägarna:
+
+```powershell
+npm --prefix preview-host run deploy -- --host-only           # bara hosten, gästbilden behålls
+npm --prefix preview-host run deploy -- --first-guest-image   # bygg och koppla in den första bilden med fingeravtryck
+```
+
+Före `--first-guest-image`:
+
+- **H27 ska vara mergad** i commiten som deployas (baslagret används på plats
+  i gästen). En mätning 2026-12-07 visade att gästkoden före H27 länkar
+  baslagret fil för fil genom overlayfs: 169 s mot 46 s för en kall
+  installation, så nya chattar skulle bli långsammare än i dag.
+- Kör `--plan --first-guest-image` och läs stegen.
+- Bilden i drift före H22 byggdes för hand 2026-11-20:
+  `registry.fly.io/sajtmaskin-preview-guests:deployment-01M7WKWV1JHQEDFZ1MMBERSBGC`.
+  En host från före H22 kan inte visa den, så det är den referensen som ska
+  in i återställningskommandot vid första bytet.
+
+Kontrollera för hand vid den första riktiga körningen (kommandot är bara
+provat mot simulerade `fly`-anrop):
+
+- Den pushade bilden heter `registry.fly.io/sajtmaskin-preview-guests:g<fingeravtryck12>-<sha9>`,
+  alltså att `--image-label` gav den tagg kommandot räknade ut.
+- `fly machines list -a sajtmaskin-preview-guests` visar inga `smoke-*`-maskiner efteråt.
+- `fly logs -a vm-fly-jakem --no-tail | Select-String guest-install` visar
+  `warm-seed` eller `base-seed` för nya chattar, och tiderna är inte sämre än före bytet.
+- Ingen `PREVIEW_GUEST_IMAGE` är redan stagad på hosten från ett avbrutet
+  försök: `fly secrets list -a vm-fly-jakem` visar `Staged` vid hemligheten
+  (värdet visas aldrig). En stagad hemlighet följer med nästa hostdeploy,
+  också med `--host-only`; kommandot kontrollerar inte det själv.
+- Efter en återställning: `/health` visar den gamla taggen i `guest.imageTag`.
+
+När en bild med fingeravtryck väl är i drift nekas `--first-guest-image`, och
+bytet sker utan flagga varje gång gästens filer ändrats.
+
+**Återställning.** Kommandot skriver ut raderna före steg 4, till exempel:
+
+```powershell
+fly secrets set --stage -a vm-fly-jakem PREVIEW_GUEST_IMAGE=registry.fly.io/sajtmaskin-preview-guests:<gammal tagg>
+npm --prefix preview-host run deploy -- --host-only
+```
+
+`--host-only` hoppar över gäststeget och kräver inte `guest.current`; det
+varnar i stället. Kan hosten inte visa den gamla taggen (en host från före
+H22) säger kommandot det, och då måste den förra referensen tas ur förra
+deployens utskrift eller, för bilden från före H22, ur avsnittet ovan: Fly
+visar inte hemliga värden.
+
+**Kontroll i drift.** `curl.exe -s https://vm-fly-jakem.fly.dev/health` visar
+`guest: { imageTag, fingerprint, expectedFingerprint, current }`, där
+`current` är `null` när någon sida är okänd. `npm run
+preview-host:guest-status` jämför bilden i drift med `origin/master` och
+`origin/preview`:
+
+| Utfall | Exit | Betyder |
+|---|---|---|
+| OK | 0 | Bilden i drift matchar `origin/master` eller `origin/preview`. |
+| Varning | 0 | Hosten är från före H22 och saknar fältet `guest`. Larmet är inte skarpt förrän hosten deployats; ingen kan åtgärda det innan dess. |
+| Gammal bild | 1 | Bilden matchar ingen av grenarna, eller saknar fingeravtryck (byggd för hand). Meddelandet säger vad som ska köras. |
+| Okänt | 2 | `/health` svarar inte efter tre försök, hosten har ingen gästbild, eller Git fallerar. Aldrig rapporterat som gammal bild. |
+
+Workflowet
+[`preview-guest-image.yml`](../../.github/workflows/preview-guest-image.yml)
+kör det en gång per dygn: grönt med en varningsruta för varningen, rött för
+gammal bild och okänt.
 
 ## Pilot steg för steg
 
@@ -33,21 +171,17 @@ binder `127.0.0.1`; syskonmaskiner kommer inte åt den utan token.
    fly apps create sajtmaskin-preview-guests --org <org>
    ```
 
-2. Bygg och pusha bilden utan att starta någon maskin:
-
-   ```powershell
-   cd preview-host/guest
-   fly deploy --build-only --push -a sajtmaskin-preview-guests
-   ```
-
-   Anteckna bildreferensen (`registry.fly.io/sajtmaskin-preview-guests:deployment-…`).
+2. Bilden byggs, märks och röktestas av deploykommandot (avsnittet Ny
+   gästavbild ovan), aldrig med `fly deploy --build-only` för hand. Bilden
+   heter `registry.fly.io/sajtmaskin-preview-guests:g<fingeravtryck12>-<sha9>`;
+   `npm --prefix preview-host run deploy -- --plan` visar taggen.
 
 3. Skapa en Fly-token som **bara** får hantera maskiner i gäst-appen
    (`fly tokens create deploy -a sajtmaskin-preview-guests`), aldrig en
    org-/personlig token. Sätt den på **pilothosten**, inte på `vm-fly-jakem`:
 
    ```powershell
-   fly secrets set --stage -a vm-fly-pilot PREVIEW_GUEST_FLY_API_TOKEN=<gäst-app-token> PREVIEW_GUEST_FLY_APP=sajtmaskin-preview-guests PREVIEW_GUEST_IMAGE=registry.fly.io/sajtmaskin-preview-guests:deployment-XXXX PREVIEW_GUEST_MACHINES_API_BASE=http://_api.internal:4280
+   fly secrets set --stage -a vm-fly-pilot PREVIEW_GUEST_FLY_API_TOKEN=<gäst-app-token> PREVIEW_GUEST_FLY_APP=sajtmaskin-preview-guests PREVIEW_GUEST_IMAGE=registry.fly.io/sajtmaskin-preview-guests:g<fingeravtryck12>-<sha9> PREVIEW_GUEST_MACHINES_API_BASE=http://_api.internal:4280
    ```
 
    `--stage` är avgörande: utan flaggan startar `fly secrets set` själv om
@@ -109,7 +243,11 @@ binder `127.0.0.1`; syskonmaskiner kommer inte åt den utan token.
   `PREVIEW_GUEST_HOST_IDENTITY`. Maskiner från en annan host rörs aldrig.
 - Installationen i en ny gäst har tre vägar, och hostens `/status.installMetrics`
   visar vilken som togs (`installType`, `durationMs`, `seededFrom` samt
-  `seedMethod`, `seedDurationMs` och `deltaPackageCount` när de finns):
+  `seedMethod`, `seedDurationMs` och `deltaPackageCount` när de finns).
+  Hosten skriver dessutom en rad per installation i Fly-loggen, utan chattens
+  innehåll: `[preview-host] guest-install {"installType":…,"durationMs":…,"deltaPackageCount":…,"ok":…}`
+  (`failureReason` när `ok` är `false`). Se raderna med
+  `fly logs -a vm-fly-jakem --no-tail | Select-String guest-install`.
   - `warm-seed`: fingeravtrycket är baslinjens. `live` tar baslagret på plats,
     ingen pakethanterare körs.
   - `base-seed`: projektet är baslinjen plus extra paket. `live` tar baslagret
@@ -159,12 +297,14 @@ binder `127.0.0.1`; syskonmaskiner kommer inte åt den utan token.
 - `SAJTMASKIN_GUEST_WARM_IN_PLACE=0` i bilden stänger av vägen; då installerar
   varje projekt (`warm_in_place_disabled`). Bilder byggda mellan #1916 och H27
   rapporterar `seedMethod: "hardlink"` och äldre `"copy"`; hosten godtar alla tre.
-- Ny bild: pusha, kör självtestet i en engångsmaskin (nedan), uppdatera
-  `PREVIEW_GUEST_IMAGE`; hosten byter ut gäster med gammal bild vid nästa boot.
+- Ny bild: `npm --prefix preview-host run deploy` (avsnittet Ny gästavbild);
+  hosten byter ut gäster med gammal bild vid nästa boot.
 - Ändrad baslinje (`PACKAGE_JSON` i `src/lib/gen/export/project-scaffold.ts`),
   ändrade dossierberoenden eller ändrad `DEPENDENCY_INSTALL_POLICY`: kör
-  `npm run preview-warm:write` och bygg en **ny gäst-image**. Förrän den nya bilden är aktiv träffar
-  warm-lagret inte och varje ny chat gör en vanlig install.
+  `npm run preview-warm:write`, committa och merga. Fingeravtrycket ändras då,
+  så nästa `npm --prefix preview-host run deploy` bygger en ny gästavbild, och
+  det dagliga larmet blir rött tills den är i drift. Förrän den nya bilden är
+  aktiv träffar warm-lagret inte och varje ny chat gör en vanlig install.
 - Nödläge: `PREVIEW_HOST_ISOLATION=shared` återgår till baslinjen
   (`docs/runbooks/preview-host-shared-baseline.md`), men **först** måste
   hostens VM-storlek höjas igen (kontrollplanet kör `performance-1x`/2 GB och
@@ -211,4 +351,5 @@ som fallerar stoppar resten.
 cd preview-host
 npm run test:guest-agent   # agentens egna kontrakt, baslagret på plats och självtestet
 npm run test:isolation     # host + agent + fejkat Machines-API, end to end
+npm run test:guest-release # fingeravtryck, /health, guest-status och deployens gäststeg utan Fly
 ```

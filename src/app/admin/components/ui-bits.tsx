@@ -220,7 +220,7 @@ export function DataState({
         <AlertDescription className="flex flex-col items-start gap-2">
           <span>{error}</span>
           {onRetry && (
-            <Button variant="outline" size="sm" onClick={onRetry}>
+            <Button variant="outline" size="sm" className="max-sm:h-11" onClick={onRetry}>
               Försök igen
             </Button>
           )}

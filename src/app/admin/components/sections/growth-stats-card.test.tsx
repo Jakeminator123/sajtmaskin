@@ -12,12 +12,15 @@ const counts = (all: number) => ({
   campaignClaimed: 1,
 });
 const downloads = { total: 6, zip: 3, github: 1, quickDemo: 2, accounts: 2 };
+const zeroFunnel = { accounts: 0, built: 0, builtTwice: 0, usedFreeBuild: 0, purchased: 0 };
+const funnel = { voluntary: zeroFunnel, campaign: zeroFunnel };
 
 function stats(trackedSince: string | null): AdminGrowthStats {
   return {
     generatedAt: "2026-12-06T12:00:00.000Z",
     accounts: { total: counts(1234), periods: { day: counts(4), week: counts(9), month: counts(30) } },
     downloads: { periods: { day: downloads, week: downloads, month: downloads }, trackedSince },
+    funnel: { total: funnel, periods: { day: funnel, week: funnel, month: funnel }, excludedAccounts: 0 },
   };
 }
 

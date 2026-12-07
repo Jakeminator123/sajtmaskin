@@ -38,6 +38,7 @@ const {
 const { childEnv, createDevProcessManager, runCommand } = require("./lib/process.js");
 const { resolveWarmBaseDeltaFromDisk } = require("./lib/warm-base.js");
 const { isDirectoryLink, takeOverWarmBaseline, warmInPlaceRefusal } = require("./lib/warm-in-place.js");
+const { RELEASE_FILE_NAME, readGuestRelease } = require("./lib/release.js");
 
 const AGENT_NAME = "sajtmaskin-preview-guest";
 const AGENT_VERSION = "1";
@@ -74,6 +75,8 @@ function loadConfig(env = process.env) {
     // Kill switch for the in-place warm baseline (set in the image, never per
     // machine). "0" refuses every warm seed, so every project installs.
     warmInPlace: env.SAJTMASKIN_GUEST_WARM_IN_PLACE?.trim() !== "0",
+    // Baked by the image build next to this file (H22), never from the environment.
+    releaseFile: path.join(__dirname, RELEASE_FILE_NAME),
   };
 }
 
@@ -131,6 +134,8 @@ async function readJsonBody(req) {
 
 function createAgent(config) {
   const devProcess = createDevProcessManager();
+  // The image is immutable, so its identity is read once.
+  const release = config.releaseFile ? readGuestRelease(config.releaseFile) : null;
   const proxy = httpProxy.createProxyServer({
     target: `http://127.0.0.1:${config.devPort}`,
     ws: true,
@@ -222,6 +227,8 @@ function createAgent(config) {
         ok: true,
         agent: AGENT_NAME,
         agentVersion: AGENT_VERSION,
+        // H22: { sourceSha, fingerprint } of this image; null before H22 and locally.
+        release,
         chatId: config.chatId,
         devPort: config.devPort,
         warm: warmState() ? { fingerprint: warmState().fingerprint, cache: warmCacheState() } : null,
