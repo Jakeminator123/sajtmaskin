@@ -28,6 +28,11 @@
       "vendor": "Anthropic",
       "url": "https://platform.claude.com/docs/en/about-claude/models/overview",
       "note": "Claude base and prompt-cache rates. Verified 2026-08-12."
+    },
+    {
+      "vendor": "Anthropic",
+      "url": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "note": "Added 2026-12-07 for Claude Opus 5.5 ($4/$20) and Claude Fable 5.2 ($8/$40) from the Claude API reference; not verified with a billed call of our own. Opus 5.5 cache reads $0.20 per the same reference; Fable 5.2 cache read/write use the 0.1x/1.25x multipliers of the other Claude rows (assumption)."
     }
   ],
   "unit": "usd_per_1M_tokens",
@@ -277,6 +282,24 @@
       "match": ["text-embedding-3-large"],
       "tiers": {
         "standard": { "input": 0.13, "cachedInput": null, "output": null }
+      }
+    },
+    "claude-fable-5.2": {
+      "provider": "anthropic",
+      "label": "Claude Fable 5.2",
+      "match": ["claude-fable-5.2", "claude-fable-5-2"],
+      "sourceNote": "Från Claude-API-referensen 2026-12-07, inte verifierat med eget anrop. Cache-läsning (0,1x) och cache-skrivning (1,25x, 5-minuterscache) följer övriga Claude-rader, antagande.",
+      "tiers": {
+        "standard": { "input": 8, "cachedInput": 0.8, "cacheWriteInput": 10, "output": 40 }
+      }
+    },
+    "claude-opus-5.5": {
+      "provider": "anthropic",
+      "label": "Claude Opus 5.5",
+      "match": ["claude-opus-5.5", "claude-opus-5-5"],
+      "sourceNote": "Från Claude-API-referensen 2026-12-07 (in $4, ut $20, cache-läsning $0,20), inte verifierat med eget anrop. Cache-skrivning 1,25x (5-minuterscache) som övriga Claude-rader, antagande.",
+      "tiers": {
+        "standard": { "input": 4, "cachedInput": 0.2, "cacheWriteInput": 5, "output": 20 }
       }
     },
     "claude-opus-4.8": {

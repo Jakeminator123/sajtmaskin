@@ -37,8 +37,11 @@ const MODEL_CONTEXT_WINDOWS: Partial<Record<OwnModelId, number>> = {
   // Sonnet 4.6 is retired (aliased to Opus 4.8); kept only so any persisted
   // row that still names it resolves to the 200k baseline instead of undefined.
   "claude-sonnet-4.6": 200_000,
-  // Opus 4.8 is the anthropic-tier build model (2026-06-28) and supports a 1M
-  // default context window (clamped to the 3.0x budget ceiling).
+  // Opus 5.5 is the anthropic-tier build model (2026-12-07); Fable 5.2 and
+  // Opus 4.8 are the alternative/fallback. All have a 1M context window
+  // (clamped to the 3.0x budget ceiling).
+  "claude-fable-5.2": 1_000_000,
+  "claude-opus-5.5": 1_000_000,
   "claude-opus-4.8": 1_000_000,
   "claude-opus-4.6": 200_000,
 };
