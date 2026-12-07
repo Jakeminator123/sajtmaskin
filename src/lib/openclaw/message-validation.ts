@@ -11,6 +11,28 @@ export type OpenClawMessageValidationResult =
 export const OPENCLAW_CHAT_MAX_MESSAGES = 40;
 export const OPENCLAW_CHAT_MAX_CONTENT_CHARS = 8_000;
 
+/** Signed-out visitors' conversation bounds (H04, owner decision 2026-12-06). */
+export const OPENCLAW_GUEST_MAX_MESSAGES = 12;
+export const OPENCLAW_GUEST_MAX_CONTENT_CHARS = 2_000;
+
+/**
+ * Bounds an already validated guest conversation. The newest message must fit
+ * the guest length, so a long question is refused (null) rather than answered
+ * half-read. Earlier messages, such as Alina's own long answers, are cut to the
+ * same length, and only the newest twelve are sent on.
+ */
+export function limitOpenClawGuestMessages(
+  messages: ValidatedOpenClawChatMessage[],
+): ValidatedOpenClawChatMessage[] | null {
+  const latest = messages.at(-1);
+  if (!latest || latest.content.length > OPENCLAW_GUEST_MAX_CONTENT_CHARS) return null;
+  return messages.slice(-OPENCLAW_GUEST_MAX_MESSAGES).map((message) =>
+    message.content.length > OPENCLAW_GUEST_MAX_CONTENT_CHARS
+      ? { ...message, content: message.content.slice(0, OPENCLAW_GUEST_MAX_CONTENT_CHARS) }
+      : message,
+  );
+}
+
 export type OpenClawClientMessageLike = {
   role: string;
   content: string;

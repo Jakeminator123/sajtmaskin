@@ -16,8 +16,10 @@
     "GOOGLE_CLIENT_ID_DEV",
     "GOOGLE_CLIENT_SECRET_DEV",
     "GOOGLE_REDIRECT_URI",
+    "LOOPIA_API",
     "LOOPIA_API_PASSWORD",
     "LOOPIA_API_USER",
+    "LOOPIA_USER",
     "LOOPIA_SE_RESELLER_TARIFF",
     "DOMAIN_CONNECT_PRIVATE_KEY",
     "DOMAIN_CONNECT_TRUSTED_ORIGINS",
@@ -143,14 +145,17 @@
     "GOOGLE_CLIENT_SECRET_DEV",
     "IMPLEMENT_UNDERSCORE_CLAW",
     "KOSTNADSFRI_API_KEY",
+    "KOSTNADSFRI_DAILY_FREE_BUILDS",
     "KOSTNADSFRI_LOOKUP_SECRET",
     "KOSTNADSFRI_LOOKUP_URL",
     "KOSTNADSFRI_PASSWORD_SEED",
     "KV_REST_API_TOKEN",
     "KV_REST_API_URL",
     "KV_URL",
+    "LOOPIA_API",
     "LOOPIA_API_PASSWORD",
     "LOOPIA_API_USER",
+    "LOOPIA_USER",
     "LOOPIA_SE_RESELLER_TARIFF",
     "DOMAIN_CONNECT_PRIVATE_KEY",
     "DOMAIN_CONNECT_TRUSTED_ORIGINS",
@@ -196,6 +201,7 @@
     "OPENAI_WEBHOOK",
     "OPENCLAW_GATEWAY_TOKEN",
     "OPENCLAW_GATEWAY_URL",
+    "OPENCLAW_GUEST_DAILY_TURN_CAP",
     "OPENCLAW_MODEL_ROUTING_ENABLED",
     "PIPELINE_TEST_ACCOUNT_EMAIL",
     "PIPELINE_TEST_ACCOUNT_PASSWORD",
@@ -306,6 +312,12 @@
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["preview", "production"],
       "notes": "Value 1 accepts explicitly requested quick campaign invitations. Existing and unsupported invitations use the regular flow."
+    },
+    {
+      "key": "KOSTNADSFRI_DAILY_FREE_BUILDS",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Backstop for campaign-free generations in builders opened from the mail's own /q link, per Stockholm day across all invitations (decision D5 2026-12-07, taken on Jakob's delegation; see docs/decisions/README.md). Unset keeps the default 150; 0 turns free direct-link builds off; a value that is not a whole number keeps the default. Counts builds admitted by the credit gate, including aborted, failed and running ones. The classic campaign path, including the quick proposal reached after the password, is not counted or blocked."
     },
     {
       "key": "NODE_ENV",
@@ -872,6 +884,12 @@
       "notes": "Server-owned OpenClaw routing across fast, balanced, and strong agent targets. Keep false/unset until the Render gateway health endpoint confirms all three agents, then enable on the Vercel targets that use OpenClaw."
     },
     {
+      "key": "OPENCLAW_GUEST_DAILY_TURN_CAP",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Alina turns per day for all signed-out visitors together (owner decision 2026-12-06). Unset keeps the default 1500; 0 closes guest chat; a value that is not a whole number keeps the default."
+    },
+    {
       "key": "IMPLEMENT_UNDERSCORE_CLAW",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
@@ -1032,6 +1050,18 @@
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "Required where Loopia-backed domain flows are used."
+    },
+    {
+      "key": "LOOPIA_USER",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": [],
+      "notes": "Older local spelling of LOOPIA_API_USER. Read only when the documented pair is incomplete. Use LOOPIA_API_USER in Vercel."
+    },
+    {
+      "key": "LOOPIA_API",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": [],
+      "notes": "Older local spelling of LOOPIA_API_PASSWORD (the API password, not a URL). Read only when the documented pair is incomplete. Use LOOPIA_API_PASSWORD in Vercel."
     },
     {
       "key": "UNSPLASH_ACCESS_KEY",
@@ -1283,19 +1313,19 @@
       "key": "STRIPE_PRICE_STARTER",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Optional Stripe price id for the Starter pack (49 kr / 49 credits). Keep unset so checkout uses price_data from credit-packages.ts. If set it must be a price_ id whose amount matches 49 SEK. Non-sensitive catalog id; do not use the retired STRIPE_PRICE_10_CREDITS name."
+      "notes": "Optional Stripe price id for the Starter pack (180 kr / 180 credits). Keep unset so checkout uses price_data from credit-packages.ts. Checkout uses a set price_ id only when Stripe reports an active one-time price of 18000 öre in sek; otherwise it logs and falls back to price_data. Non-sensitive catalog id; do not use the retired STRIPE_PRICE_10_CREDITS name."
     },
     {
       "key": "STRIPE_PRICE_POPULAR",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Optional Stripe price id for the Popular pack (99 kr / 99 credits). Keep unset so checkout uses price_data from credit-packages.ts. If set it must be a price_ id whose amount matches 99 SEK. Non-sensitive catalog id; do not use the retired STRIPE_PRICE_25_CREDITS name."
+      "notes": "Optional Stripe price id for the Popular pack (360 kr / 400 credits). Keep unset so checkout uses price_data from credit-packages.ts. Checkout uses a set price_ id only when Stripe reports an active one-time price of 36000 öre in sek; otherwise it logs and falls back to price_data. Non-sensitive catalog id; do not use the retired STRIPE_PRICE_25_CREDITS name."
     },
     {
       "key": "STRIPE_PRICE_PRO",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Optional Stripe price id for the Pro pack (179 kr / 179 credits). Keep unset so checkout uses price_data from credit-packages.ts. If set it must be a price_ id whose amount matches 179 SEK. Non-sensitive catalog id; do not use the retired STRIPE_PRICE_50_CREDITS name."
+      "notes": "Optional Stripe price id for the Pro pack (720 kr / 850 credits). Keep unset so checkout uses price_data from credit-packages.ts. Checkout uses a set price_ id only when Stripe reports an active one-time price of 72000 öre in sek; otherwise it logs and falls back to price_data. Non-sensitive catalog id; do not use the retired STRIPE_PRICE_50_CREDITS name."
     },
     {
       "key": "STRIPE_SECRET_KEY",

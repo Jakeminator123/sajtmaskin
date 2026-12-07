@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { generateObject } from "ai";
+import { emailLiterals, normalizeTelephone, phoneLiterals } from "@/lib/builder/customer-contact-order";
 import { parseCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { resolveHtmlInterfaceTag } from "@/lib/gen/autofix/rules/dom-builtin-jsx-fixer";
 import { toAnthropicEffort, type ReasoningEffort, type ReasoningMode } from "@/lib/gen/engine";
@@ -19,6 +20,7 @@ import {
 } from "@/lib/models/openai-capabilities";
 import { recordLlmUsage } from "@/lib/observability/llm-usage";
 import { incVerifierBlocking, recordPhaseDuration } from "@/lib/observability/metrics";
+import { isBusinessFactsModulePath } from "@/lib/projects/business-facts-module";
 import { findVerifiedDemoFormLocations } from "./verified-demo-forms";
 
 /** OpenAI structured-output strict mode requires no optional object keys — keep paths inside `detail`. */
@@ -367,6 +369,148 @@ export function checkNavigationPlaceholderActions(
       });
       if (findings.length >= maxFindings) break;
     }
+  }
+  return findings;
+}
+
+export const UNCONFIRMED_CONTACT_FACT_FINDING_ID = "unconfirmed-contact-fact";
+
+// Visitor-facing source only. API routes and server actions hold sender
+// addresses, configs and manifests hold package specifiers.
+const CONTACT_SCAN_PATH_RE = /\.(?:[cm]?[jt]sx?|html?|mdx?)$/i;
+const CONTACT_SCAN_SKIP_PATH_RE =
+  /(?:^|\/)(?:app|pages)\/api\/|(?:^|\/)components\/ui\/|\.config\.[cm]?[jt]s$/i;
+const SERVER_ONLY_SOURCE_RE = /^\s*["']use server["']|\bimport\s+["']server-only["']/m;
+// `logo@2x.png` matches the address shape; an image name is not a mailbox.
+const FILE_EXTENSION_TLD_RE =
+  /^(?:png|jpe?g|webp|gif|svg|avif|ico|[cm]?[jt]sx?|css|json|html?|mdx?|txt|pdf|mp4|webm)$/i;
+
+function contactEmails(text: string): string[] {
+  return emailLiterals(text).filter((address) => {
+    const tld = address.slice(address.lastIndexOf(".") + 1);
+    return /^[a-z]{2,24}$/.test(tld) && !FILE_EXTENSION_TLD_RE.test(tld);
+  });
+}
+
+// Text that is never a published contact detail: SVG geometry
+// (`viewBox="0 0 1440 320"` reads as the number 001440320), a form field's
+// example value (`placeholder="070-123 45 67"`, `placeholder="namn@exempel.se"`)
+// and colours with alpha (`#00000000`).
+const NON_CONTACT_ATTRIBUTE_RE =
+  /(?<![\w-])(?:viewBox|d|points|transform|gradientTransform|patternTransform|values|keyTimes|keySplines|stroke-?dasharray|placeholder)\s*[=:]\s*\{?\s*(["'`])(?:(?!\1)[\s\S])*\1/gi;
+const HEX_COLOUR_RE = /#[0-9a-f]{3,8}(?![0-9a-z])/gi;
+// "V-07 (2026-11-11)" is a label and a date, not a number to dial.
+const ISO_DATE_RE = /(?:19|20)\d{2}-[01]\d-[0-3]\d/;
+// Two lone zeros open a coordinate list ("the viewBox, e.g. 0 0 120 40").
+const COORDINATE_LIST_RE = /^0\s+0(?:\s|$)/;
+
+function withoutNonContactText(text: string): string {
+  return text.replace(NON_CONTACT_ATTRIBUTE_RE, " ").replace(HEX_COLOUR_RE, " ");
+}
+
+// A dialable number starts with a trunk 0 or a country code. Dotted values are
+// clock ranges ("08.00-17.00"); dates and prices start with other digits.
+function contactPhones(text: string): string[] {
+  return phoneLiterals(text).filter(
+    (value) =>
+      !value.includes(".") &&
+      !ISO_DATE_RE.test(value) &&
+      !COORDINATE_LIST_RE.test(value) &&
+      /^(?:\+|0)/.test(normalizeTelephone(value)),
+  );
+}
+
+function canonicalPhone(value: string): string {
+  return normalizeTelephone(value).replace(/^(?:\+|00)46/, "0");
+}
+
+// Owner decision 2026-11-20 (config/prompt-core/04-coding-direction.md): a
+// sample value labelled visibly next to it is allowed, e.g. «Exempel på
+// kontaktuppgifter – byt till era egna» on the line above. Markup and code
+// comments between the label and the value are not visible, so they are not
+// counted. The window reaches the values right below a one-line label, not the
+// next section. A domain, an identifier or a longer word is not a label
+// (`info@exempel.se`, `example.com`, `exampleLinks`, «exempelvis»).
+const EXAMPLE_LABEL_RE =
+  /(?<![\p{L}\d@./-])(?:(?:exempel|example)(?![\p{L}\d_]|\.[\p{L}\d])|t\.\s?ex\.|ex\.|e\.\s?g\.)/giu;
+const EXAMPLE_LABEL_WINDOW = 80;
+// `/* … */` (also `{/* … */}` in JSX) and a `//` comment that ends before the
+// value. A comment still open at the value holds the value itself and is kept.
+// `https://` in visible text is not a comment. A string or template literal is
+// matched first and kept, so a `/*` inside one (`"/tjanster/*"`) cannot pair
+// with the next JSX comment and remove the visible label between them (H18).
+const CLOSED_CODE_COMMENT_RE =
+  /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|\/\*[\s\S]*?\*\/|(?<!:)\/\/[^\n]*\n/g;
+
+function labelledAsExample(content: string, value: string): boolean {
+  const haystack = content.toLowerCase();
+  const needle = value.toLowerCase();
+  for (let index = haystack.indexOf(needle); index !== -1; index = haystack.indexOf(needle, index + 1)) {
+    const visibleBefore = content
+      .slice(Math.max(0, index - 1000), index)
+      .replace(/<[^<>]*>/g, " ")
+      .replace(/<[^<>]*$/, " ")
+      .replace(CLOSED_CODE_COMMENT_RE, (match) => (/^["'`]/.test(match) ? match : " "))
+      .replace(/\s+/g, " ");
+    for (const label of visibleBefore.matchAll(EXAMPLE_LABEL_RE)) {
+      if (label.index >= visibleBefore.length - EXAMPLE_LABEL_WINDOW) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * H09: e-mail addresses and phone numbers in generated visitor-facing files
+ * that no confirmed source supplied. Confirmed sources are the caller's texts
+ * (the customer's own wording) plus the business-facts module, which publish
+ * rewrites from Företagsuppgifter. A previous generated version is not a
+ * source: a value the model invented once stays reported. Placeholder
+ * addresses such as `hello@example.com` are reported the same way unless the
+ * customer wrote them. A value with a visible example label right before one
+ * of its occurrences in the file is allowed and not reported.
+ *
+ * Advisory (quality): prompt rules remain the guard against invented contact
+ * details; the finalize verifier step keeps these findings in its persisted
+ * step telemetry without adding a blocking gate. Street addresses are not
+ * detected.
+ */
+export function checkUnconfirmedContactFacts(
+  files: Array<Pick<CodeFile, "path" | "content">>,
+  confirmedSources: readonly string[],
+  options: { maxFindings?: number } = {},
+): VerifierFindings["quality"] {
+  const maxFindings = options.maxFindings ?? 8;
+  const sources = [
+    ...confirmedSources,
+    ...files.filter((file) => isBusinessFactsModulePath(file.path)).map((file) => file.content ?? ""),
+  ];
+  const confirmedEmails = new Set(sources.flatMap(contactEmails));
+  const confirmedPhones = new Set(sources.flatMap(contactPhones).map(canonicalPhone));
+  const findings: VerifierFindings["quality"] = [];
+  for (const file of files) {
+    if (findings.length >= maxFindings) break;
+    const path = (file.path ?? "").replace(/\\/g, "/");
+    const source = file.content ?? "";
+    if (!source || !CONTACT_SCAN_PATH_RE.test(path) || CONTACT_SCAN_SKIP_PATH_RE.test(path)) continue;
+    if (isBusinessFactsModulePath(path) || SERVER_ONLY_SOURCE_RE.test(source)) continue;
+    const content = withoutNonContactText(source);
+    const unconfirmedPhones = new Map<string, string>();
+    const labelledPhones = new Set<string>();
+    for (const phone of contactPhones(content)) {
+      const key = canonicalPhone(phone);
+      if (confirmedPhones.has(key)) continue;
+      if (labelledAsExample(content, phone)) labelledPhones.add(key);
+      else if (!unconfirmedPhones.has(key)) unconfirmedPhones.set(key, phone);
+    }
+    const unconfirmed = [
+      ...contactEmails(content).filter((email) => !confirmedEmails.has(email) && !labelledAsExample(content, email)),
+      ...[...unconfirmedPhones].filter(([key]) => !labelledPhones.has(key)).map(([, phone]) => phone),
+    ];
+    if (unconfirmed.length === 0) continue;
+    findings.push({
+      id: UNCONFIRMED_CONTACT_FACT_FINDING_ID,
+      detail: `${path}: contact detail ${unconfirmed.slice(0, 4).map((value) => JSON.stringify(value)).join(", ")} is not in the customer's order or the confirmed business facts.`,
+    });
   }
   return findings;
 }
@@ -1467,6 +1611,12 @@ export async function runVerifierPass(
     /** Lifecycle stage of the build; see {@link buildVerifierSystemPrompt}. */
     stage?: string | null;
     protectedContacts?: readonly string[];
+    /**
+     * The customer's own texts, whose e-mail addresses and phone numbers count
+     * as confirmed. Never generated output. Omitted: the advisory
+     * `unconfirmed-contact-fact` scan does not run (H09).
+     */
+    confirmedContactSources?: readonly string[];
   },
 ): Promise<VerifierPassResult> {
   const verifierStartedAt = Date.now();
@@ -1504,7 +1654,9 @@ export async function runVerifierPass(
       ...undefinedJsx,
       ...navigationPlaceholders,
     ],
-    quality: [],
+    quality: opts.confirmedContactSources
+      ? checkUnconfirmedContactFacts(files, opts.confirmedContactSources)
+      : [],
   };
 
   const hasKey = Boolean(

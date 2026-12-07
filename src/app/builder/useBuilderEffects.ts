@@ -26,6 +26,11 @@ type UseBuilderEffectsArgs = {
   isCreatingChat: boolean;
   isAnyStreaming: boolean;
   selectedModelTier: ModelTier;
+  /**
+   * False tills det nya byggets förval är satt (H19). Den automatiska
+   * mallimporten väntar, annars startar den på en nivå och sedan igen på nästa.
+   */
+  isModelTierReady?: boolean;
   enableImageGenerations: boolean;
   onChatCreated: (chatId: string, settings: ChatGenerationSettings) => void;
   appProjectId: string | null;
@@ -53,6 +58,7 @@ export function useBuilderEffects({
   isCreatingChat,
   isAnyStreaming,
   selectedModelTier,
+  isModelTierReady = true,
   enableImageGenerations,
   onChatCreated,
   appProjectId,
@@ -223,6 +229,7 @@ export function useBuilderEffects({
     if (!auditPromptLoaded) return;
     if (!templateId || chatId) return;
     if (isCreatingChat || isAnyStreaming) return;
+    if (!isModelTierReady) return;
     const initKey = buildTemplateInitAttemptKey(appProjectId, templateId, selectedModelTier);
     if (templateInitAttemptKeyRef.current === initKey) return;
     templateInitAttemptKeyRef.current = initKey;
@@ -234,6 +241,7 @@ export function useBuilderEffects({
     isCreatingChat,
     isAnyStreaming,
     selectedModelTier,
+    isModelTierReady,
     appProjectId,
     runTemplateInit,
     templateInitAttemptKeyRef,

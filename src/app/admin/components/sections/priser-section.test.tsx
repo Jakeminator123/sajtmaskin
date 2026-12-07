@@ -42,12 +42,38 @@ function pricingPayload(): PricingSettingsAdminPayload {
   };
 }
 
+function readinessPayload(probed: boolean) {
+  return {
+    checks: [
+      { id: "loopia_credentials", stage: "search", label: "Loopia-användare och lösenord", state: "ok", detail: "Finns i miljön." },
+      {
+        id: "loopia_login",
+        stage: "search",
+        label: "Inloggning mot Loopia",
+        state: probed ? "ok" : "unknown",
+        detail: probed ? "Loopia svarade på en sökning. Inget köptes." : "Inte provad.",
+      },
+      { id: "loopia_tariff", stage: "purchase", label: "Avtalat pris", state: "missing", detail: "Saknas." },
+      { id: "dns_writes", stage: "connect", label: "Automatisk koppling", state: "missing", detail: "Avstängt." },
+    ],
+    stages: { search: true, purchase: false, connect: false },
+    loopiaMethods: {
+      search: ["domainIsFree"],
+      purchase: ["createNewAccount", "getOrderStatus", "getDomain"],
+      connect: ["getSubdomains", "addSubdomain", "getZoneRecords", "addZoneRecord"],
+    },
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   const payload = pricingPayload();
   vi.mocked(useAdminResource).mockImplementation((url) => {
     if (String(url).includes("generation-billing")) {
       return { data: null, loading: false, error: null, status: 200, reload };
+    }
+    if (String(url).includes("domains/readiness")) {
+      return { data: readinessPayload(String(url).includes("probe=1")), loading: false, error: null, status: 200, reload };
     }
     return { data: payload, loading: false, error: null, status: 200, reload };
   });
@@ -86,6 +112,51 @@ describe("PriserSection", () => {
     expect(JSON.parse(String(init.body))).toEqual({
       creditActionPrices: { wizard: 14 },
     });
+  });
+
+  it("shows what domain purchase is waiting for and probes Loopia only on request", () => {
+    render(<PriserSection />);
+
+    const card = screen.getByText("Domänköp: vad saknas?").closest("[data-slot='card']") as HTMLElement;
+    expect(card).toBeTruthy();
+    expect(within(card).getAllByText("Stängt")).toHaveLength(2);
+    expect(within(card).getAllByText("Öppet")).toHaveLength(1);
+    expect(within(card).getByText("createNewAccount, getOrderStatus, getDomain")).toBeTruthy();
+    // The writes gate closes every link, own domains included (linkCustomerDomain).
+    expect(within(card).getByText("Ingen domän kan kopplas i appen, varken köpt eller egen.")).toBeTruthy();
+    expect(within(card).getByText("Inte provad.")).toBeTruthy();
+    expect(vi.mocked(useAdminResource).mock.calls.some(([url]) => String(url).includes("probe=1"))).toBe(false);
+
+    fireEvent.click(within(card).getByRole("button", { name: "Prova inloggningen hos Loopia" }));
+    expect(within(card).getByText("Loopia svarade på en sökning. Inget köptes.")).toBeTruthy();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the domain card's probe button and long setting names inside the card on a phone", () => {
+    render(<PriserSection />);
+
+    const card = screen.getByText("Domänköp: vad saknas?").closest("[data-slot='card']") as HTMLElement;
+    // On mobile the header is one column and the action gets its own row below the description.
+    expect(card.className).toContain("max-sm:[&_[data-slot=card-header]>*]:[grid-column:1/-1]");
+    expect(card.className).toContain("max-sm:[&_[data-slot=card-action]]:[grid-row:3]");
+    expect(within(card).getByRole("button", { name: "Prova inloggningen hos Loopia" }).className).toMatch(
+      /(?:^|\s)max-sm:h-11(?:\s|$)/,
+    );
+    // A stage box may shrink below its longest word, and the check text breaks instead.
+    const label = within(card).getByText("Avtalat pris");
+    expect(label.parentElement?.className).toMatch(/min-w-0 break-words/);
+    expect(label.closest("ul")?.parentElement?.className).toContain("min-w-0");
+  });
+
+  it("says the credit value is the list price and that the margin does not deduct the package discount", () => {
+    render(<PriserSection />);
+
+    expect(screen.getByText(/Listpriset för en credit är 1,00 kr \(Startpaketet/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        /Debiterat och Marginal under Genereringar räknas på listpris\. Paketrabatten \(upp till 15 %\) är inte avdragen/,
+      ),
+    ).toBeTruthy();
   });
 
   it("labels domain reset as a stored default, never as code takeover", () => {

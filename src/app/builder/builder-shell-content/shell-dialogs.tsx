@@ -2,6 +2,10 @@
 
 import { DeployNameDialog } from "@/components/builder/publishing/DeployNameDialog";
 import {
+  isPublishCheckUnavailable,
+  publishNoticesFromReadiness,
+} from "@/lib/builder/deploy-readiness-ui";
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -44,6 +48,11 @@ export function BuilderShellDialogs({
             isSaving={false}
             projectId={vm.appProjectId ?? null}
             existingHostingName={vm.hydratedVercelProjectName ?? null}
+            publishNotices={publishNoticesFromReadiness(vm.deployReadiness)}
+            publishCheckUnavailable={isPublishCheckUnavailable(vm.deployReadiness, {
+              isLoading: vm.isDeployReadinessLoading,
+              isError: vm.isDeployReadinessError,
+            })}
             onDeployNameChange={(value) => {
               vm.setDeployNameInput(value);
               if (vm.deployNameError) vm.setDeployNameError(null);
@@ -101,6 +110,7 @@ export function BuilderShellDialogs({
             onClose={() => vm.setDomainManagerOpen(false)}
             chatId={vm.chatId}
             deploymentId={vm.activeDeploymentId ?? vm.liveDeploymentId}
+            projectId={vm.appProjectId ?? null}
           />
 
           <SeoReportDialog

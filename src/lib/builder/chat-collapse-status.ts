@@ -18,6 +18,16 @@ import type { VersionDisplayStatus } from "@/lib/builder/version-status-display"
 export const CHAT_COLLAPSE_STATUS_MAX_CHARS = 60;
 
 /**
+ * Står vid «Bygger …» (H24): bygget körs klart på servern även när kunden
+ * stänger fliken, byter chatt, går till Hem eller tappar nätet. Bara Avbryt
+ * och ett bekräftat mallbyte («Avbryta pågående generering?») stoppar det.
+ */
+export const BUILD_CONTINUES_WHEN_LEFT = "Du kan lämna sidan. Bygget blir klart ändå.";
+
+/** Sägs när kunden har lämnat ett pågående bygge (Hem, Alinas kort): det stoppades inte. */
+export const BUILD_CONTINUES_AFTER_LEAVING = "Bygget fortsätter och blir klart ändå.";
+
+/**
  * Versionslägen som betyder "den här versionen bär dig inte vidare". De väger
  * tyngst: allt annat (F3) beskriver ett senare steg som ändå inte
  * går att nå.

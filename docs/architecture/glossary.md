@@ -9,7 +9,7 @@ Slå upp produktord i **Kärntermer**, adresser i **Publicering och URL-nivåer*
 | own-engine | Sajtmaskins kodgenerator i buildern. |
 | Init | Första genereringen i en chatt. Här väljs projektets grund. |
 | Byggval | Reglage för init. Användarens låsta val har företräde framför tolkningen av prompten. |
-| Företagsuppgifter | Projektets öppettider och kontaktuppgifter i `project_data.meta.business`. De ger promptens `Business Facts` och den publicerade sajtens `lib/business-facts.ts`. Wizardens fritext finns i `company_profiles`. |
+| Företagsuppgifter | Projektets öppettider och kontaktuppgifter i `project_data.meta.business`. Kunden fyller i dem i wizardens första steg eller i projektportalen. De ger Deep Briefs bekräftade uppgifter, promptens `Business Facts` och den publicerade sajtens `lib/business-facts.ts`. Wizardens övriga svar finns i `company_profiles`. |
 | Follow-up | Ändring av en befintlig version. Projektets grund följer med tills användaren ändrar den. |
 | Briefing | Produktlagret som tar fram underlaget för kodgeneratorn. |
 | Deep Brief | Briefingens modellsteg som strukturerar fritext inför Orkestrering. |
@@ -50,7 +50,7 @@ Slå upp produktord i **Kärntermer**, adresser i **Publicering och URL-nivåer*
 | Designläge / designversion | Byggläget **Design**, med renderbar preview som mål. Äldre namn är F2. |
 | Integrationsbygge / integrationsversion | Byggläget **Integrationer**, med fungerande integration, bygge och publicerbarhet som mål. Äldre namn är F3. |
 | `setupUrl` / `sourceRepoUrl` | `envVars[].setupUrl` leder till tjänsten där användaren hämtar ett värde. `sourceRepoUrl` anger dossierimplementationens ursprung. |
-| Dossier-verifiering | Vid `verificationStatus: "unverified"` anger `lastVerified` källans eller importens datum. Acceptans kräver separat bevis. |
+| Dossier-verifiering | Vid `verificationStatus: "unverified"` anger `lastVerified` källans eller importens datum. `accepted` kräver en bevispost i `data/dossiers/_evidence/<id>.json` vars innehållshash stämmer med dossiern; ändras koden efter provet räknas den som ändrad efter verifiering. |
 | dossierEnvScope | Avgränsar exempelvärden och pipeline-skapad `.env.local` till de valda dossierernas miljönycklar. |
 | pipeline-authored `.env.local` | Placeholderfil som scaffold-merge kan lägga i ett genererat projekt. Känns igen på `PIPELINE_ENV_LOCAL_MARKER`. |
 | buildBlockingKeys | Dossiernycklar med `enforcement: "build"` som saknar godtagbart värde och därmed blockerar integrationspublicering. |
@@ -85,7 +85,7 @@ Slå upp produktord i **Kärntermer**, adresser i **Publicering och URL-nivåer*
 | Error-log RAG | TF-IDF-sökning i historiska fel och rättningar. |
 | Internt `@sajtmaskin`-register | Sajtmaskins kuraterade, självbärande register för shadcn-kompatibla block. |
 | Registry Discovery | Söker i officiella och externa shadcn-register via HTTP. |
-| Komponentförslag | `propose_components` eller **Föreslå** visar 1–4 verkliga registerblock. Kundens val skapar byggordern. |
+| Komponentförslag | `propose_components` eller **Föreslå** visar 1–4 verkliga registerblock. Alina söker först med `search_components` och ser träffarna. Kunden kan anpassa, välja plats eller peka på sajten; bara kundens val skapar byggordern. |
 | Scout (agentroll) | `/scout` läser och föreslår ändringar. |
 | Builder (agentroll) | `/builder` skriver kod och lämnar PR. |
 | Steward (agentroll) | `/steward` landar färdiga PR:er och städar med `tidy`. |

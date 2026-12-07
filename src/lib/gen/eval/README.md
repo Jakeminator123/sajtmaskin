@@ -137,7 +137,7 @@ Codegen-lanen kör `prepareGenerationContext()` + `generateCode()` och preflight
 
 ## Lägga till en ny codegen-prompt
 
-1. Ny entry i `EVAL_PROMPTS` i `prompts.ts`.
+1. Ny entry i `EVAL_PROMPTS` i `prompts.ts`. En branschprompt får `expected.design`: domänprofil, en variant som ska finnas bland kandidaterna och de tillåtna mallbesluten. Den blockerande checken `design-expectations` underkänner körningen när något av dem avviker, och `design-expectations.test.ts` prövar samma förväntan utan modellanrop.
 2. Kör `npm run eval -- --prompts=<id>` lokalt.
 3. Vill du ha den i den committade baselinen: kör `--full`, jämför utskriften och uppdatera `eval-baseline.json` medvetet.
 4. Commita `prompts.ts` och ev. `eval-baseline.json`.

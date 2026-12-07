@@ -17,6 +17,7 @@ import {
 } from "@/lib/db/services/generation-billing";
 import { dbConfigured } from "@/lib/db/client";
 import { prepareCredits } from "@/lib/credits/server";
+import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
 import { getVersionFilesSnapshot } from "@/lib/gen/version-manager";
 import {
   markVersionRepairing,
@@ -48,7 +49,7 @@ import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { readRecurringPatternsForChat } from "@/lib/logging/recurring-patterns-reader";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { emit as emitBusEvent } from "@/lib/logging/event-bus";
-import { DEFAULT_MODEL_ID, resolveChatModelTier } from "@/lib/models/catalog";
+import { LEGACY_FALLBACK_MODEL_ID, resolveChatModelTier } from "@/lib/models/catalog";
 import { resolvePhaseModel, resolvePhaseThinking } from "@/lib/models/phase-routing";
 import {
   LLM_FIXER_RETRY_TIMEOUT_MS,
@@ -248,7 +249,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         {
           success: false,
           error:
-            "Skapa ett konto eller logga in för att fortsätta bygga. Kontot får en kostnadsfri första generering.",
+            `Skapa ett konto eller logga in för att fortsätta bygga. ${FREE_GENERATION_ACCOUNT_PROMISE}`,
           requiresAuth: true,
         },
         { status: 401 },
@@ -664,7 +665,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     ];
     let llmPasses = 0;
     const originatingChat = await getChat(chatId).catch(() => null);
-    const fixerTier = resolveChatModelTier(originatingChat) ?? DEFAULT_MODEL_ID;
+    const fixerTier = resolveChatModelTier(originatingChat) ?? LEGACY_FALLBACK_MODEL_ID;
     const fixerModel = resolvePhaseModel(fixerTier, "fixer").modelId;
     const fixerThinking = resolvePhaseThinking(fixerTier, "fixer");
 

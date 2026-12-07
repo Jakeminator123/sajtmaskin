@@ -110,6 +110,7 @@
     }
   ],
   "lastVerified": "2026-07-08",
+  "verificationStatus": "unverified",
   "sourceRepoUrl": "https://github.com/vercel/nextjs-subscription-payments",
   "promptInstructionMode": "selected-sections"
 }

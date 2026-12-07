@@ -5,7 +5,9 @@ import {
 
 import { parseOpenClawVideoProposal, type OpenClawVideoProposal } from "./video-proposal";
 import { parseAgentBuildReferences, type AgentBuildReferences } from "./agent-build-order";
+import { parseActionSourceImageUrls } from "./source-page";
 import { parseProposeComponentsAction, type OpenClawProposeComponentsAction } from "./component-proposal";
+import { parseSearchComponentsAction, type OpenClawSearchComponentsAction } from "./component-search";
 
 const OPENCLAW_ACTION_OPEN_TAG = "<openclaw-action>";
 const OPENCLAW_ACTION_CLOSE_TAG = "</openclaw-action>";
@@ -31,6 +33,7 @@ export interface OpenClawFillTextFieldAction {
   type: "fill_text_field";
   target: string;
   value: string;
+  sourceImageUrls?: string[];
   label?: string;
   focus?: boolean;
   /**
@@ -81,6 +84,7 @@ export interface OpenClawStartBugHuntAction {
 export interface OpenClawStartBuildAction {
   type: "start_build";
   prompt: string;
+  sourceImageUrls?: string[];
   references?: AgentBuildReferences;
   label?: string;
   reason?: string;
@@ -94,6 +98,22 @@ export interface OpenClawStartBuildAction {
 export interface OpenClawReadFilesAction {
   type: "read_files";
   paths: string[];
+  /**
+   * H11: radintervall per sökväg (1-baserade, inklusive), så en stor fil kan
+   * läsas klart över flera rundor. Saknas en sökväg här läses filen från början.
+   */
+  ranges?: Record<string, { startLine?: number; endLine?: number }>;
+  reason?: string;
+}
+
+/**
+ * H11: kodsökning. Ren läsning i samma ägarverifierade filer som `read_files`;
+ * svaret är `sökväg:rad: utdrag` i en intern `[Filinnehåll]`-tur.
+ */
+export interface OpenClawSearchCodeAction {
+  type: "search_code";
+  query: string;
+  paths?: string[];
   reason?: string;
 }
 
@@ -103,9 +123,11 @@ export type OpenClawAction =
   | OpenClawStartBugHuntAction
   | OpenClawStartBuildAction
   | OpenClawReadFilesAction
+  | OpenClawSearchCodeAction
   | OpenClawVideoProposal
   | OpenClawApplyQuickEditAction
-  | OpenClawProposeComponentsAction;
+  | OpenClawProposeComponentsAction
+  | OpenClawSearchComponentsAction;
 
 export interface ParsedOpenClawMessage {
   visibleContent: string;
@@ -321,6 +343,12 @@ function parseOpenClawAction(value: unknown): OpenClawActionParseResult {
       ? { action: parsed, error: null }
       : { action: null, error: "Läsförfrågan saknar giltiga filsökvägar." };
   }
+  if (type === "search_code") {
+    const parsed = parseOpenClawSearchCodeAction(value);
+    return parsed
+      ? { action: parsed, error: null }
+      : { action: null, error: "Kodsökningen saknar ett sökord (2–120 tecken på en rad)." };
+  }
   if (type === "propose_video_generation") {
     const parsed = parseOpenClawVideoProposal(value as Record<string, unknown>);
     return parsed
@@ -333,6 +361,13 @@ function parseOpenClawAction(value: unknown): OpenClawActionParseResult {
     return parsed
       ? { action: parsed, error: null }
       : { action: null, error: "Komponentförslaget saknar en beskrivning av vad kunden behöver." };
+  }
+  if (type === "search_components") {
+    // Ren läsning: klienten söker i förslagskatalogen och svarar med en intern tur.
+    const parsed = parseSearchComponentsAction(value);
+    return parsed
+      ? { action: parsed, error: null }
+      : { action: null, error: "Registersökningen saknar sökfraser." };
   }
   if (type === "apply_quick_edit") {
     // Validera i stället för att parsa: förfiltret har redan tydliga svenska
@@ -380,23 +415,90 @@ function isSafeRelativePath(path: string): boolean {
   return !path.split("/").some((segment) => segment === "..");
 }
 
+const READ_FILES_MAX_LINE = 1_000_000;
+
+function parseActionPath(entry: unknown): string | null {
+  if (typeof entry !== "string") return null;
+  const path = entry.replace(/\\/g, "/").trim().replace(/^(\.\/)+/, "").slice(0, READ_FILES_PATH_MAX_CHARS);
+  return isSafeRelativePath(path) ? path : null;
+}
+
+function parseLineNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= READ_FILES_MAX_LINE
+    ? value
+    : undefined;
+}
+
+/** Radintervall ur ett objekt; ett slut före starten ignoreras. */
+function parseLineRange(source: Record<string, unknown>): { startLine?: number; endLine?: number } | null {
+  const startLine = parseLineNumber(source.startLine);
+  let endLine = parseLineNumber(source.endLine);
+  if (endLine !== undefined && endLine < (startLine ?? 1)) endLine = undefined;
+  if (startLine === undefined && endLine === undefined) return null;
+  return { ...(startLine !== undefined ? { startLine } : {}), ...(endLine !== undefined ? { endLine } : {}) };
+}
+
+/**
+ * `paths` tar sökvägar eller `{path,startLine,endLine}` (H11). Med en enda
+ * sökväg godtas också `startLine`/`endLine` direkt i blocket, eftersom
+ * fortsättningsmarkören säger «läs vidare med startLine N».
+ */
 function parseOpenClawReadFilesAction(value: unknown): OpenClawReadFilesAction | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Record<string, unknown>;
   if (candidate.type !== "read_files") return null;
   if (!Array.isArray(candidate.paths)) return null;
   const paths: string[] = [];
+  const ranges: Record<string, { startLine?: number; endLine?: number }> = {};
   for (const entry of candidate.paths) {
-    if (typeof entry !== "string") continue;
-    const path = entry.replace(/\\/g, "/").trim().replace(/^(\.\/)+/, "").slice(0, READ_FILES_PATH_MAX_CHARS);
-    if (!isSafeRelativePath(path) || paths.includes(path)) continue;
+    const isObject = Boolean(entry) && typeof entry === "object";
+    const path = parseActionPath(isObject ? (entry as Record<string, unknown>).path : entry);
+    if (!path || paths.includes(path)) continue;
     paths.push(path);
+    const range = isObject ? parseLineRange(entry as Record<string, unknown>) : null;
+    if (range) ranges[path] = range;
     if (paths.length >= READ_FILES_MAX_PATHS_PARSED) break;
   }
   if (paths.length === 0) return null;
+  const topLevelRange = paths.length === 1 && !ranges[paths[0]] ? parseLineRange(candidate) : null;
+  if (topLevelRange) ranges[paths[0]] = topLevelRange;
   const reason =
     typeof candidate.reason === "string" ? candidate.reason.trim().slice(0, 400) : "";
-  return { type: "read_files", paths, reason: reason || undefined };
+  return {
+    type: "read_files",
+    paths,
+    ...(Object.keys(ranges).length > 0 ? { ranges } : {}),
+    reason: reason || undefined,
+  };
+}
+
+const SEARCH_CODE_QUERY_MIN_CHARS = 2;
+const SEARCH_CODE_QUERY_MAX_CHARS = 120;
+
+function parseOpenClawSearchCodeAction(value: unknown): OpenClawSearchCodeAction | null {
+  if (!value || typeof value !== "object") return null;
+  const candidate = value as Record<string, unknown>;
+  if (candidate.type !== "search_code") return null;
+  const query = typeof candidate.query === "string" ? candidate.query.trim() : "";
+  if (query.length < SEARCH_CODE_QUERY_MIN_CHARS || query.length > SEARCH_CODE_QUERY_MAX_CHARS ||
+      /[\r\n]/.test(query)) return null;
+  const paths: string[] = [];
+  if (Array.isArray(candidate.paths)) {
+    for (const entry of candidate.paths) {
+      const path = parseActionPath(entry);
+      if (!path || paths.includes(path)) continue;
+      paths.push(path);
+      if (paths.length >= READ_FILES_MAX_PATHS_PARSED) break;
+    }
+  }
+  const reason =
+    typeof candidate.reason === "string" ? candidate.reason.trim().slice(0, 400) : "";
+  return {
+    type: "search_code",
+    query,
+    ...(paths.length > 0 ? { paths } : {}),
+    reason: reason || undefined,
+  };
 }
 
 const START_BUILD_PROMPT_MAX_CHARS = 6_000;
@@ -411,6 +513,7 @@ function parseOpenClawStartBuildAction(value: unknown): OpenClawStartBuildAction
       : "";
   if (!prompt) return null;
   const references = parseAgentBuildReferences(candidate.references);
+  const sourceImageUrls = parseActionSourceImageUrls(candidate.sourceImageUrls);
   const label =
     typeof candidate.label === "string" ? candidate.label.trim().slice(0, 160) : "";
   const reason =
@@ -418,6 +521,7 @@ function parseOpenClawStartBuildAction(value: unknown): OpenClawStartBuildAction
   return {
     type: "start_build",
     prompt,
+    ...(sourceImageUrls && { sourceImageUrls }),
     ...(references && { references }),
     label: label || undefined,
     reason: reason || undefined,
@@ -456,11 +560,13 @@ function parseOpenClawFillTextFieldAction(
     typeof candidate.label === "string" ? candidate.label.trim().slice(0, 160) : "";
 
   if (!target || !textValue.trim()) return null;
+  const sourceImageUrls = parseActionSourceImageUrls(candidate.sourceImageUrls);
 
   return {
     type: "fill_text_field",
     target,
     value: textValue,
+    ...(sourceImageUrls && { sourceImageUrls }),
     label: label || undefined,
     focus: candidate.focus !== false,
     submit: candidate.submit === true,

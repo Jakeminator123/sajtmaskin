@@ -11,12 +11,30 @@ const getKostnadsfriVisitStats = vi.hoisted(() => vi.fn());
 const getKostnadsfriGenerationBySlug = vi.hoisted(() => vi.fn());
 const getKostnadsfriQuickBuilderBySlug = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db/services/kostnadsfri-quick-builder-stats", () => ({ getKostnadsfriQuickBuilderBySlug }));
+const getKostnadsfriRegisterSteps = vi.hoisted(() => vi.fn());
+const getKostnadsfriAccountSavedBySlug = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/services/kostnadsfri-step-stats", () => ({ getKostnadsfriRegisterSteps, getKostnadsfriAccountSavedBySlug }));
 const recordKostnadsfriMailEventForSubscribedPage = vi.hoisted(() => vi.fn());
 const createKostnadsfriPageWithMailEvent = vi.hoisted(() => vi.fn());
 const registerQuickMailLink = vi.hoisted(() => vi.fn());
 const prepareQuickEmailImage = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db/services/kostnadsfri-quick-mail-link", () => ({ registerQuickMailLink }));
+const ensureQuickDemo = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/services/kostnadsfri-quick", () => ({ ensureQuickDemo }));
 vi.mock("@/lib/kostnadsfri/quick-email-image", () => ({ prepareQuickEmailImage }));
+// Passes through to the real stored-site reader unless a test makes it reject.
+const quickSiteGuard = vi.hoisted(() => ({ reject: false, calls: [] as unknown[] }));
+vi.mock("@/lib/kostnadsfri/quick-site", async (original) => {
+  const actual = await original<typeof import("@/lib/kostnadsfri/quick-site")>();
+  return {
+    ...actual,
+    isQuickSite: (value: unknown) => {
+      if (!quickSiteGuard.reject) return actual.isQuickSite(value);
+      quickSiteGuard.calls.push(value);
+      return false;
+    },
+  };
+});
 
 vi.mock("@/lib/db/services/kostnadsfri", () => ({
   getKostnadsfriPageBySlug,
@@ -36,6 +54,8 @@ vi.mock("@/lib/auth/auth", () => ({
 }));
 
 import { GET, POST } from "./route";
+import { newQuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import {
   parseKostnadsfriRegisterEnvelopes,
   parseKostnadsfriRegisterResponse,
@@ -89,6 +109,8 @@ beforeEach(() => {
   getKostnadsfriGenerationBySlug.mockResolvedValue(new Map());
   getKostnadsfriQuickBuilderBySlug.mockImplementation(async (rows: { slug: string }[]) =>
     new Map(rows.map(({ slug }) => [slug, { activated: false, completedEdits: 0, mailMessageId: null }])));
+  getKostnadsfriRegisterSteps.mockResolvedValue({ bySlug: new Map(), complete: true });
+  getKostnadsfriAccountSavedBySlug.mockResolvedValue(new Map());
 });
 
 afterEach(() => {
@@ -117,8 +139,10 @@ describe("POST /api/kostnadsfri", () => {
       expect(first.quickPreviewImageUrl).toBeUndefined();
       expect(click.pathname).toBe(`/q/${view}`);
       expect(click.search).toBe("");
-      expect(click.hash).toMatch(/^#demo=[\w-]{43}$/);
-      expect(click.hash).toBe(new URL(first.quickPreviewUrl).hash);
+      // D1: new mail links carry no owner fragment; the long fallback keeps it.
+      expect(click.hash).toBe("");
+      expect(new URL(first.quickPreviewUrl).search).toMatch(/^\?visa=[\w-]{43}$/);
+      expect(new URL(first.quickPreviewUrl).hash).toMatch(/^#demo=[\w-]{43}$/);
       expect(registerQuickMailLink).toHaveBeenCalledWith(page.slug, { name: input.companyName, email: input.contactEmail, orgNumber: undefined }, trace);
       expect(recordKostnadsfriMailEventForSubscribedPage).not.toHaveBeenCalled();
       getKostnadsfriPageBySlug.mockResolvedValueOnce(page);
@@ -180,6 +204,130 @@ describe("POST /api/kostnadsfri", () => {
       expect(JSON.stringify(first.page)).not.toContain("quickDemo");
     } finally { vi.unstubAllEnvs(); }
   });
+
+  it("prepares the proposal for an existing invitation row without one instead of answering 409", async () => {
+    vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    try {
+      const input = { quickPreview: true, companyName: "A&M Café AB", industry: "Restaurang/Café",
+        contactEmail: "hej@example.com", profile: { businessDescription: "Kafé med kaffe och bakverk." } };
+      const row = pageRow({ slug: "a-m-cafe-ab", company_name: input.companyName, industry: "Restaurang/Café",
+        contact_email: input.contactEmail, extra_data: { profile: { businessDescription: "Kafé med kaffe och bakverk." } } });
+      getKostnadsfriPageBySlug.mockResolvedValueOnce(row);
+      let prepared: ReturnType<typeof prepareQuickSite> = null;
+      ensureQuickDemo.mockImplementationOnce(async (_slug: string, prepare: (page: typeof row) => ReturnType<typeof prepareQuickSite>) => {
+        prepared = prepare(row);
+        const draft = newQuickDemo(prepared!);
+        return { page: { ...row, extra_data: { ...(row.extra_data as unknown as Record<string, unknown>), quickDemo: draft } }, draft };
+      });
+      const res = await POST(postRequest(input));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body).toMatchObject({ success: true, updated: true, page: { id: row.id, slug: row.slug } });
+      expect(body.quickPreviewUrl).toMatch(/\?visa=[\w-]{43}#demo=[\w-]{43}$/);
+      expect(body.page.password).toBeUndefined();
+      expect(ensureQuickDemo).toHaveBeenCalledWith("a-m-cafe-ab", expect.any(Function));
+      expect(prepared).toMatchObject({ companyName: input.companyName, template: "cafe" });
+      expect(createKostnadsfriPage).not.toHaveBeenCalled();
+      expect(insertQuickInvitation).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("still answers 409 for a different company at the same slug or when no proposal can be prepared", async () => {
+    vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    try {
+      const input = { quickPreview: true, companyName: "A&M Café AB", industry: "Restaurang/Café", contactEmail: "hej@example.com" };
+      getKostnadsfriPageBySlug.mockResolvedValueOnce(pageRow({ slug: "a-m-cafe-ab", company_name: input.companyName,
+        contact_email: "annan@example.com" }));
+      expect((await POST(postRequest(input))).status).toBe(409);
+      expect(ensureQuickDemo).not.toHaveBeenCalled();
+      getKostnadsfriPageBySlug.mockResolvedValueOnce(pageRow({ slug: "a-m-cafe-ab", company_name: input.companyName,
+        contact_email: input.contactEmail }));
+      ensureQuickDemo.mockResolvedValueOnce(null);
+      expect((await POST(postRequest(input))).status).toBe(409);
+      // The classic call (no quickPreview) never prepares anything.
+      getKostnadsfriPageBySlug.mockResolvedValueOnce(pageRow({ slug: "a-m-cafe-ab", company_name: input.companyName,
+        contact_email: input.contactEmail }));
+      expect((await POST(postRequest({ companyName: input.companyName, contactEmail: input.contactEmail }))).status).toBe(409);
+      expect(ensureQuickDemo).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("never stores a proposal that the stored-site reader would reject", async () => {
+    vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    // Which real input fails the stored-site reader changes with the themes, so
+    // the reader is made to reject this ordinary, recognized café proposal.
+    quickSiteGuard.reject = true;
+    try {
+      createKostnadsfriPage.mockImplementationOnce(async (data: { slug: string; extraData?: Record<string, unknown> }) =>
+        pageRow({ slug: data.slug, company_name: "Kafé Exempel AB", extra_data: data.extraData ?? null }));
+      const res = await POST(postRequest({
+        quickPreview: true, companyName: "Kafé Exempel AB", industry: "Restaurang/Café",
+        profile: { businessDescription: "Kafé med kaffe och bakverk." }, quickMailTrace: { mailId: "c".repeat(32), variant: "rent" },
+      }));
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      // The guard ran on the prepared draft and turned it down.
+      expect(quickSiteGuard.calls).toEqual([expect.objectContaining({ companyName: "Kafé Exempel AB" })]);
+      // No proposal page and no link: only the ordinary invitation, as for an unrecognized industry.
+      expect(insertQuickInvitation).not.toHaveBeenCalled();
+      expect(registerQuickMailLink).not.toHaveBeenCalled();
+      expect(prepareQuickEmailImage).not.toHaveBeenCalled();
+      expect(createKostnadsfriPage.mock.calls[0][0].extraData ?? {}).not.toHaveProperty("quickDemo");
+      expect(body.quickPreviewUrl).toBeUndefined();
+      expect(body.quickMailUrl).toBeUndefined();
+      expect(body.quickPreviewImageUrl).toBeUndefined();
+    } finally {
+      quickSiteGuard.reject = false;
+      quickSiteGuard.calls = [];
+      vi.unstubAllEnvs();
+      createKostnadsfriPage.mockReset();
+      insertQuickInvitation.mockReset();
+    }
+  });
+
+  // Beslut D7 (2026-12-07): okänd bransch får det neutrala temat; ett lagerbolag
+  // har ingen verksamhet att visa och får den vanliga inbjudan utan förslag.
+  const kennel = "Bolaget ska bedriva hundpensionat samt därmed förenlig verksamhet.";
+  it("gives a shelf company the ordinary invitation without a proposal", async () => {
+    vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    try {
+      createKostnadsfriPage.mockImplementationOnce(async (data: { slug: string }) =>
+        pageRow({ slug: data.slug, company_name: "Hyllan AB" }));
+      const res = await POST(postRequest({
+        quickPreview: true, companyName: "Hyllan AB", industry: "Lagerbolag", profile: { businessDescription: "Bolaget ska vara ett lagerbolag." },
+      }));
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(body.quickPreviewUrl).toBeUndefined();
+      expect(body.page.password).toEqual(expect.any(String));
+      expect(insertQuickInvitation).not.toHaveBeenCalled();
+      expect(createKostnadsfriPage.mock.calls[0][0].extraData).not.toHaveProperty("quickDemo");
+    } finally {
+      vi.unstubAllEnvs();
+      createKostnadsfriPage.mockReset(); // An unused one-time row must not reach the next test.
+    }
+  });
+
+  it.each([
+    ["a recognized industry", "Hundgården AB", "Djurvård/Veterinär", kennel, "natur"],
+    ["a confirmed photo template under Övrigt", "Melvins Barbershop AB", "Övrigt", "Bolaget ska bedriva herrklippning och skäggvård.", "barber"],
+    ["Övrigt with the neutral theme", "Hundgården AB", "Övrigt", kennel, "original"],
+    ["an unknown label with the neutral theme", "Hundgården AB", "Zzz", kennel, "original"],
+    ["no label with the neutral theme", "Hundgården AB", undefined, kennel, "original"],
+  ])("prepares a proposal in the mail path for %s", async (_label, companyName, industry, businessDescription, template) => {
+    vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    try {
+      insertQuickInvitation.mockImplementationOnce(async (data: { slug: string; extraData: Record<string, unknown> }) =>
+        pageRow({ slug: data.slug, company_name: companyName, extra_data: data.extraData }));
+      const body = await (await POST(postRequest({
+        quickPreview: true, companyName, industry, profile: { businessDescription },
+      }))).json();
+      expect(body.quickPreviewUrl).toMatch(/\?visa=[\w-]{43}#demo=[\w-]{43}$/);
+      expect(insertQuickInvitation.mock.calls[0][0].extraData.quickDemo.site.template).toBe(template);
+      expect(createKostnadsfriPage).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("rejects a missing or wrong api key", async () => {
     for (const key of [null, "fel-nyckel"]) {
       const res = await POST(postRequest({ companyName: "Acme AB" }, key));
@@ -1076,6 +1224,8 @@ describe("GET /api/kostnadsfri", () => {
         quick: { views: 0, accounts: 0, downloads: 0, requests: 0, edits: 0, errors: 0 },
         quickBuilder: { activated: false, completedEdits: 0, mailMessageId: null },
         generation: { state: "not-started", completedAt: null, siteId: null },
+        steps: { byMail: [], unlinked: {} },
+        accountSaved: false,
       },
       {
         slug: "beta-ab",
@@ -1094,8 +1244,13 @@ describe("GET /api/kostnadsfri", () => {
         quick: { views: 0, accounts: 0, downloads: 0, requests: 0, edits: 0, errors: 0 },
         quickBuilder: { activated: false, completedEdits: 0, mailMessageId: null },
         generation: { state: "not-started", completedAt: null, siteId: null },
+        steps: { byMail: [], unlinked: {} },
+        accountSaved: false,
       },
     ]);
+    expect(body.steps).toEqual({ available: true, windowDays: 90, checkedAt: body.registry.checkedAt, complete: true });
+    expect(getKostnadsfriRegisterSteps).toHaveBeenCalledWith({ days: 90, slugs: ["acme-ab", "beta-ab"] });
+    expect(getKostnadsfriAccountSavedBySlug).toHaveBeenCalledWith(["acme-ab", "beta-ab"]);
     expect(JSON.stringify(body)).not.toContain("password_hash");
     expect(JSON.stringify(body)).not.toContain("hemligt");
   });
@@ -1235,5 +1390,59 @@ describe("GET /api/kostnadsfri", () => {
       complete: true,
       nextCursor: null,
     });
+  });
+
+  it("adds the direct-link steps and the saved account per page, and the parser keeps them", async () => {
+    listKostnadsfriPages.mockResolvedValueOnce([pageRow(), pageRow({ id: 2, slug: "beta-ab" })]);
+    const steps = {
+      byMail: [{
+        messageId: "a".repeat(32), variant: "text", mailStep: "first",
+        firstAt: { alina: "2026-12-01T08:00:00.000Z", bygge: "2026-12-01T08:03:00.000Z" },
+      }],
+      unlinked: { alina: 2 },
+    };
+    getKostnadsfriRegisterSteps.mockResolvedValueOnce({ bySlug: new Map([["acme-ab", steps]]), complete: false });
+    getKostnadsfriAccountSavedBySlug.mockResolvedValueOnce(new Map([["acme-ab", true], ["beta-ab", false]]));
+
+    const body = await (await GET(getRequest())).json();
+    const pages = parseKostnadsfriRegisterResponse(body);
+    expect(pages[0]).toMatchObject({ steps, accountSaved: true });
+    expect(pages[1]).toMatchObject({ steps: { byMail: [], unlinked: {} }, accountSaved: false });
+    expect(parseKostnadsfriRegisterEnvelopes(body).steps).toMatchObject({ available: true, complete: false, windowDays: 90 });
+  });
+
+  it("returns null steps and an unavailable step envelope when the step read fails", async () => {
+    listKostnadsfriPages.mockResolvedValueOnce([pageRow()]);
+    getKostnadsfriRegisterSteps.mockRejectedValueOnce(new Error("steps down"));
+
+    const body = await (await GET(getRequest())).json();
+    expect(body.pages[0].steps).toBeNull();
+    expect(body.pages[0].accountSaved).toBe(false);
+    expect(parseKostnadsfriRegisterEnvelopes(body).steps).toMatchObject({ available: false, complete: false, windowDays: 90 });
+  });
+
+  it("returns null accountSaved instead of false when the users read fails", async () => {
+    listKostnadsfriPages.mockResolvedValueOnce([pageRow()]);
+    getKostnadsfriAccountSavedBySlug.mockRejectedValueOnce(new Error("users down"));
+
+    const body = await (await GET(getRequest())).json();
+    expect(parseKostnadsfriRegisterResponse(body)[0]).toMatchObject({ accountSaved: null, steps: { byMail: [] } });
+    expect(body.steps).toMatchObject({ available: true, complete: true });
+  });
+});
+
+describe("POST /api/kostnadsfri — register fields", () => {
+  it("does not add steps or accountSaved to a POST response", async () => {
+    getKostnadsfriPageBySlug.mockResolvedValueOnce(null);
+    createKostnadsfriPage.mockImplementationOnce(async (input: { slug: string; companyName: string }) =>
+      pageRow({ slug: input.slug, company_name: input.companyName }));
+
+    const res = await POST(postRequest({ companyName: "Acme AB" }));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.page).not.toHaveProperty("steps");
+    expect(body.page).not.toHaveProperty("accountSaved");
+    expect(body).not.toHaveProperty("steps");
+    expect(getKostnadsfriRegisterSteps).not.toHaveBeenCalled();
   });
 });

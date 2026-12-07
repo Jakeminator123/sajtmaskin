@@ -6,11 +6,13 @@ const buildOrders = vi.hoisted(() => ({
   fail: vi.fn(async () => {}),
   complete: vi.fn(async (_order: BuildRequest | null) => {}),
   settle: vi.fn(async (_order: BuildRequest | null) => {}),
+  stopRequested: vi.fn(async (_order: BuildRequest) => false),
 }));
 vi.mock("@/lib/db/services/build-request", async (original) => ({
   ...await original<typeof import("@/lib/db/services/build-request")>(),
   replayBuildRequest: buildOrders.replay, acceptBuildRequest: buildOrders.accept, failBuildRequest: buildOrders.fail,
   completeBuildRequest: buildOrders.complete, settleBuildRequest: buildOrders.settle,
+  readBuildStopRequested: buildOrders.stopRequested,
 }));
 import type { AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import type { PostBuildRepairExecution } from "@/lib/openclaw/post-build-repair";
@@ -50,6 +52,8 @@ const getGuidedChoicesForFirstChat = vi.hoisted(() => vi.fn());
 const getVersionHeroChoice = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db/services/version-hero-orders", () => ({ getConfirmedHeroSource: getVersionHeroChoice }));
 vi.mock("@/lib/db/services/guided-chat-order", () => ({ getGuidedChoicesForFirstChat }));
+const kostnadsfriQuickTierLocked = vi.hoisted(() => vi.fn(async () => false));
+vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({ kostnadsfriQuickTierLocked }));
 const getChatByV0ChatIdForRequest = vi.hoisted(() => vi.fn());
 const resolveFollowUpPreviousFiles = vi.hoisted(() => vi.fn());
 const resolveFollowUpPreviousBase = vi.hoisted(() => vi.fn());
@@ -212,6 +216,9 @@ vi.mock("@/lib/models/selection", () => ({
 vi.mock("@/lib/models/catalog", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/models/catalog")>()),
   DEFAULT_MODEL_ID: "test-model-id",
+  // H19: en befintlig chatt utan sparad nivå faller tillbaka på reservnivån,
+  // inte på det nya byggets förval.
+  LEGACY_FALLBACK_MODEL_ID: "test-legacy-model-id",
   DEFAULT_OWN_MODEL_ID: "gpt-5.4",
   MODEL_LABELS: {
     "test-tier": "Test Tier",
@@ -252,8 +259,11 @@ vi.mock("@/lib/builder/site-brief-generation", async (importOriginal) => ({
 // kept as-is so unrelated consumers behave exactly like production.
 const openClawEditEnabled = vi.hoisted(() => ({ value: false }));
 const registryReceiptTestKey = vi.hoisted(() => "local-menu-receipt-test");
-const readRegistryReferenceInstructions = vi.hoisted(() => vi.fn(async () => null as string | null));
-vi.mock("@/lib/openclaw/registry-reference.server", () => ({ readRegistryReferenceInstructions }));
+const readRegistryReferenceSource = vi.hoisted(() => vi.fn(async () => null as Record<string, unknown> | null));
+vi.mock("@/lib/openclaw/registry-reference.server", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/openclaw/registry-reference.server")>(),
+  readRegistryReferenceSource,
+}));
 
 vi.mock("@/lib/config", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/config")>();
@@ -496,7 +506,8 @@ import { devLogAppend } from "@/lib/logging/dev-log";
 import { buildF3AwaitingInputUiPart } from "@/lib/gen/stream/f3-continuation";
 import { createOwnEnginePipelineAndGenerationStream } from "@/lib/own-engine/session/own-engine-pipeline-generation";
 
-import { acquireUserGenerationLock, resetChatGenerationLocksForTests } from "@/lib/gen/stream/generation-lock";
+import { acquireChatGenerationLock, acquireUserGenerationLock, resetChatGenerationLocksForTests } from "@/lib/gen/stream/generation-lock";
+import { GENERATION_STOP_POLL_MS, GenerationStoppedError, trackGenerationWork } from "@/lib/gen/stream/generation-work";
 import { POST, maxDuration, runtime } from "./route";
 
 describe("POST /api/engine/chats/[chatId]/stream", () => {
@@ -976,9 +987,160 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       body: JSON.stringify({ message: "Bygg om startsidan" }),
     }), { params: Promise.resolve({ chatId: "chat_1" }) });
     expect(response.ok).toBe(false);
-    expect(buildOrders.accept).toHaveBeenCalledWith(expect.objectContaining({ projectId: "app_proj_1" }), "chat_1");
+    expect(buildOrders.accept).toHaveBeenCalledWith(expect.objectContaining({ projectId: "app_proj_1" }), "chat_1",
+      expect.objectContaining({ message: "Bygg om startsidan" }));
     expect(buildOrders.fail).toHaveBeenCalledOnce();
     expect(createGenerationPipeline).not.toHaveBeenCalled();
+  });
+
+  it("H20: ties a charge without a version to the accepted order, and leaves an unkeyed request as before", async () => {
+    const send = (headers: Record<string, string>) => POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
+      method: "POST", headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({ message: "Bygg om startsidan" }),
+    }), { params: Promise.resolve({ chatId: "chat_1" }) });
+
+    createGenerationPipeline
+      .mockImplementationOnce(() => buildPipelineStream([{ event: "done", data: {} }]))
+      .mockImplementationOnce(() => buildPipelineStream([{ event: "done", data: {} }]));
+    await readSseEvents(await send({ "x-build-request-id": "11111111-1111-4111-8111-111111111111" }));
+    const accepted = buildOrders.accept.mock.calls[0][0]!;
+    expect(accepted.id).toMatch(/^build_request:[0-9a-f]{64}$/);
+    expect(createCommitCreditsOnce).toHaveBeenLastCalledWith(expect.anything(), {
+      rejectIfNegativeFixedCommit: false, fixedChargeKey: accepted.id,
+    });
+
+    await readSseEvents(await send({}));
+    expect(createCommitCreditsOnce).toHaveBeenLastCalledWith(expect.anything(), { rejectIfNegativeFixedCommit: false });
+  });
+
+  describe("H24: the build runs to its end when the customer leaves", () => {
+    const orderId = "11111111-1111-4111-8111-111111111111";
+
+    /**
+     * Engine like the real one: tracked work that stops on its build signal
+     * (as the model call does) and writes without a guard, so a cancelled
+     * stream ends it.
+     */
+    function engineThatWaits() {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const cancelled = vi.fn();
+      const commit = vi.fn(async () => undefined);
+      createCommitCreditsOnce.mockReturnValueOnce(commit);
+      const seen: { signal?: AbortSignal } = {};
+      vi.mocked(createOwnEnginePipelineAndGenerationStream).mockImplementationOnce((input) => {
+        input.onGenerationStarted?.();
+        const signal = input.pipeline.abortSignal;
+        seen.signal = signal;
+        const encoder = new TextEncoder();
+        const write = (controller: ReadableStreamDefaultController<Uint8Array>, event: string, data: unknown) =>
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        return new ReadableStream<Uint8Array>({
+          start(controller) {
+            void trackGenerationWork(async () => {
+              write(controller, "progress", { step: "generating" });
+              await gate;
+              if (signal.aborted) {
+                await input.commitCredits();
+                try { controller.close(); } catch { /* reader cancelled */ }
+                return;
+              }
+              write(controller, "content", { text: "<main>Klar</main>" });
+              const finalized = await finalizeOrHandleEmptyGeneration({
+                emptyGenerationReason: "done_empty_output",
+                finalizeParams: { chatId: input.chatId, accumulatedContent: "<main>Klar</main>" },
+              });
+              await input.onCompleted?.(finalized.version?.id);
+              await input.commitCredits();
+              write(controller, "done", { chatId: input.chatId, versionId: finalized.version?.id ?? null });
+              controller.close();
+            });
+          },
+          cancel: cancelled,
+        });
+      });
+      return { release, cancelled, commit, seen };
+    }
+
+    const send = (signal: AbortSignal) => POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
+      method: "POST", signal,
+      headers: { "content-type": "application/json", "x-build-request-id": orderId },
+      body: JSON.stringify({ message: "Bygg om startsidan" }),
+    }), { params: Promise.resolve({ chatId: "chat_1" }) });
+
+    const locksFree = async () => {
+      expect(await acquireChatGenerationLock("chat_1")).toMatchObject({ status: "acquired" });
+      expect(await acquireUserGenerationLock("user_1")).toMatchObject({ status: "acquired" });
+    };
+
+    it("saves the version, settles and releases the locks after the request signal aborts and the body is cancelled", async () => {
+      const engine = engineThatWaits();
+      const client = new AbortController();
+      const response = await send(client.signal);
+      expect(response.status).toBe(200);
+      const reader = response.body!.getReader();
+      await reader.read();
+      // What Next does when the tab closes: the request signal first, then the body.
+      client.abort(new DOMException("The client closed the connection", "AbortError"));
+      await reader.cancel("client left");
+
+      engine.release();
+      const accepted = buildOrders.accept.mock.calls[0][0]!;
+      await vi.waitFor(() => expect(buildOrders.settle).toHaveBeenCalledWith(accepted));
+      expect(finalizeOrHandleEmptyGeneration).toHaveBeenCalledWith(expect.objectContaining({
+        finalizeParams: expect.objectContaining({ accumulatedContent: "<main>Klar</main>" }),
+      }));
+      expect(buildOrders.complete).toHaveBeenCalledWith(accepted, "ver_2");
+      expect(engine.commit).toHaveBeenCalledOnce();
+      expect(engine.cancelled).not.toHaveBeenCalled();
+      expect(buildOrders.complete.mock.invocationCallOrder[0]).toBeLessThan(buildOrders.settle.mock.invocationCallOrder[0]!);
+      await vi.waitFor(locksFree);
+      expect(engine.seen.signal?.aborted).toBe(false);
+    });
+
+    it("keeps an unkeyed follow-up on the old rule: it stops with its client", async () => {
+      const engine = engineThatWaits();
+      const client = new AbortController();
+      const response = await POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
+        method: "POST", signal: client.signal, headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "Bygg om startsidan" }),
+      }), { params: Promise.resolve({ chatId: "chat_1" }) });
+      const reader = response.body!.getReader();
+      await reader.read();
+      client.abort();
+      await reader.cancel("client left");
+      expect(engine.seen.signal?.aborted).toBe(true);
+      engine.release();
+      await vi.waitFor(() => expect(engine.commit).toHaveBeenCalledOnce());
+      expect(finalizeOrHandleEmptyGeneration).not.toHaveBeenCalled();
+    });
+
+    it("stops on Avbryt that another instance wrote to the receipt, like a disconnect did, and releases the locks", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      try {
+        const engine = engineThatWaits();
+        const response = await send(new AbortController().signal);
+        const reader = response.body!.getReader();
+        await reader.read();
+        const accepted = buildOrders.accept.mock.calls[0][0]!;
+        buildOrders.stopRequested.mockImplementation(async (order) => order.id === accepted.id);
+        await vi.advanceTimersByTimeAsync(GENERATION_STOP_POLL_MS);
+        await vi.waitFor(() => expect(engine.seen.signal?.aborted).toBe(true));
+        expect(engine.seen.signal?.reason).toBeInstanceOf(GenerationStoppedError);
+        // The body is cancelled after the signal, as when a client left before H24.
+        await vi.waitFor(() => expect(engine.cancelled).toHaveBeenCalledOnce());
+
+        engine.release();
+        await vi.waitFor(() => expect(buildOrders.settle).toHaveBeenCalledWith(accepted));
+        expect(finalizeOrHandleEmptyGeneration).not.toHaveBeenCalled();
+        // What a stopped build costs is still decided by the engine itself.
+        expect(engine.commit).toHaveBeenCalledOnce();
+        await vi.waitFor(locksFree);
+      } finally {
+        buildOrders.stopRequested.mockReset().mockResolvedValue(false);
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("keeps a construction error after generation starts uncertain instead of authorizing a second build", async () => {
@@ -1038,8 +1200,8 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
   it.each([
     [undefined, "ultra", "ultra"],
-    [undefined, "historic-unknown", "test-model-id"],
-    ["pro", "ultra", "test-model-id"],
+    [undefined, "historic-unknown", "test-legacy-model-id"],
+    ["pro", "ultra", "test-legacy-model-id"],
   ])("hands off the correct tier when requested %s and stored %s", async (modelId, storedTier, fallbackTier) => {
     sendMessageSchemaSafeParse.mockReturnValueOnce({
       success: true,
@@ -1140,6 +1302,13 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect.anything(),
       { rejectIfNegativeFixedCommit: true },
     );
+    // Planläget drar bara det fasta priset, så grinden kräver inte byggets startkrav (H03).
+    expect(prepareCredits).toHaveBeenCalledWith(
+      expect.anything(),
+      "prompt.refine",
+      expect.anything(),
+      expect.objectContaining({ allowFreeGeneration: false, fixedPriceOnly: true }),
+    );
   });
 
   it("rejects follow-up while another chat holds account admission, before paid work", async () => {
@@ -1203,6 +1372,84 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       );
     });
     expect(prepareGenerationContext).not.toHaveBeenCalled();
+  });
+
+  // H25: byggaren öppnar köpvägen på ett kreditavslag, utom i ett
+  // kampanjprojekt. Planläget räknas inte mot kampanjen, så grinden får
+  // projektet enbart för uppgiften i avslaget, aldrig för själva prövningen.
+  it("ber grinden märka ett plan-lägesavslag i ett kampanjprojekt utan att pröva kampanjen", async () => {
+    const refusal = { insufficientCredits: true, campaignProject: true, error: "Du behöver minst 30 credits." };
+    prepareCredits.mockResolvedValueOnce({
+      ok: false,
+      cost: 30,
+      response: new Response(JSON.stringify(refusal), {
+        status: 402,
+        headers: { "Content-Type": "application/json" },
+      }),
+    });
+    sendMessageSchemaSafeParse.mockImplementationOnce((body: Record<string, unknown>) => ({
+      success: true,
+      data: {
+        message: typeof body.message === "string" ? body.message : "",
+        attachments: [],
+        modelId: "test-model-id",
+        thinking: true,
+        imageGenerations: true,
+        system: "",
+        designSystemId: null,
+        meta: { appProjectId: "app_proj_1", planMode: true },
+      },
+    }));
+
+    const response = await POST(
+      new Request("https://example.com/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Planera nästa iteration." }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+
+    expect(response.status).toBe(402);
+    expect(await response.json()).toEqual(refusal);
+    expect(prepareCredits).toHaveBeenCalledWith(
+      expect.any(Request),
+      "prompt.refine",
+      expect.any(Object),
+      expect.objectContaining({
+        allowFreeGeneration: false,
+        fixedPriceOnly: true,
+        campaignProjectId: null,
+        campaignRefusalProjectId: "app_proj_1",
+      }),
+    );
+  });
+
+  it("skickar inget avslagsprojekt till grinden för ett vanligt bygge", async () => {
+    getVersionsByChat.mockResolvedValueOnce([]);
+    resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+    prepareCredits.mockResolvedValueOnce({
+      ok: false,
+      cost: 10,
+      response: new Response(JSON.stringify({ error: "insufficient_credits" }), {
+        status: 402,
+        headers: { "Content-Type": "application/json" },
+      }),
+    });
+
+    const response = await POST(
+      new Request("https://example.com/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Bygg den första versionen nu." }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+
+    expect(response.status).toBe(402);
+    const options = prepareCredits.mock.calls.at(-1)?.[3] as Record<string, unknown>;
+    expect(options).toMatchObject({ campaignProjectId: "app_proj_1", allowFreeGeneration: true });
+    expect(options.campaignRefusalProjectId ?? null).toBeNull();
   });
 
   it("passes engineBaseVersionId from meta into follow-up base resolution", async () => {
@@ -1549,13 +1796,22 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       section: "Priser",
       route: "/priser",
     } as const;
-    const instructions = "REGISTERKÄLLA: @shadcnblocks/pricing4 som förlaga.";
+    const source = {
+      name: "pricing4",
+      type: "registry:block",
+      files: [{ path: "blocks/pricing4.tsx", type: "registry:block", content: "export function Pricing4() { return <section />; }" }],
+    };
 
-    async function postReference({ message }: { message?: string } = {}) {
+    async function postReference(
+      { message, customization, placement }: {
+        message?: string; customization?: string; placement?: { mode: "replace" | "after" | "top" | "bottom"; anchor?: string };
+      } = {},
+    ) {
       const { registryReferenceCustomerOrder } = await import("@/lib/openclaw/component-proposal");
-      const text = message ?? registryReferenceCustomerOrder(reference);
+      const sent = { ...reference, ...(placement && { placement }), ...(customization && { customization }) };
+      const text = message ?? registryReferenceCustomerOrder(sent);
       const order = {
-        originalCustomerPrompt: text, agentCustomerTurnId: "u", agentActionId: "a", registryReference: reference,
+        originalCustomerPrompt: text, agentCustomerTurnId: "u", agentActionId: "a", registryReference: sent,
       };
       getEngineChatByIdForRequest.mockResolvedValue({
         id: "chat_1", project_id: "app_proj_1", scaffold_id: "landing-page", messages: [],
@@ -1582,30 +1838,55 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       const response = await postReference({ message: "Lägg in tre priskort någonstans." });
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({ error: "invalid_registry_reference" });
-      expect(readRegistryReferenceInstructions).not.toHaveBeenCalled();
+      expect(readRegistryReferenceSource).not.toHaveBeenCalled();
       expect(prepareCredits).not.toHaveBeenCalled();
       expect(createGenerationPipeline).not.toHaveBeenCalled();
     });
 
+    it("binder kundens anpassning i ordertexten: utan den avvisas ordern, med den når den källhämtningen", async () => {
+      const { registryReferenceCustomerOrder } = await import("@/lib/openclaw/component-proposal");
+      const customization = "Tre nivåer i blått, gult och vitt";
+      const stripped = await postReference({ customization, message: registryReferenceCustomerOrder(reference) });
+      expect(stripped.status).toBe(409);
+      expect(await stripped.json()).toMatchObject({ error: "invalid_registry_reference" });
+      expect(readRegistryReferenceSource).not.toHaveBeenCalled();
+
+      readRegistryReferenceSource.mockResolvedValueOnce(null);
+      const exact = await postReference({ customization });
+      expect(await exact.json()).toMatchObject({ error: "registry_reference_unavailable" });
+      expect(readRegistryReferenceSource).toHaveBeenCalledWith({ ...reference, customization }, expect.anything());
+    });
+
     it("startar ingen generation när blockets källa inte går att läsa", async () => {
-      readRegistryReferenceInstructions.mockResolvedValueOnce(null);
+      readRegistryReferenceSource.mockResolvedValueOnce(null);
       const response = await postReference();
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({ error: "registry_reference_unavailable" });
-      expect(readRegistryReferenceInstructions).toHaveBeenCalledWith(reference, expect.anything());
+      expect(readRegistryReferenceSource).toHaveBeenCalledWith(reference, expect.anything());
       expect(prepareCredits).not.toHaveBeenCalled();
       expect(addMessage).not.toHaveBeenCalled();
       expect(createGenerationPipeline).not.toHaveBeenCalled();
     });
 
-    it("skickar ordern med källans instruktioner sist till ordinarie generation", async () => {
-      readRegistryReferenceInstructions.mockResolvedValueOnce(instructions);
-      const response = await postReference();
+    it("skickar ordern med källan, sidfilen och kundens placering sist till ordinarie generation", async () => {
+      readRegistryReferenceSource.mockResolvedValueOnce(source);
+      const placement = { mode: "replace", anchor: "Våra priser" } as const;
+      const response = await postReference({ placement });
       expect(response.status).toBe(200);
       await readSseEvents(response);
       expect(createGenerationPipeline).toHaveBeenCalledTimes(1);
       const prompt = String(createGenerationPipeline.mock.calls[0][0].prompt);
-      expect(prompt.endsWith(instructions)).toBe(true);
+      const { registryReferenceCustomerOrder } = await import("@/lib/openclaw/component-proposal");
+      expect(prompt).toContain(registryReferenceCustomerOrder({ ...reference, placement }));
+      expect(prompt).toContain("the page for route /priser (`app/priser/page.tsx`)");
+      expect(prompt).toContain('REPLACE the existing section "Våra priser" on that page');
+      expect(prompt).toContain("export function Pricing4()");
+      expect(prompt).not.toContain("homepage (`app/page.tsx`)");
+      // Ordern, med sida och placering, sparas på kundraden som versionen hör till.
+      expect(addMessage).toHaveBeenCalledWith("chat_1", "user", registryReferenceCustomerOrder({ ...reference, placement }),
+        undefined, [expect.objectContaining({
+          type: "sajtagent-build-order", registryReference: { ...reference, placement },
+        })]);
     });
   });
 
@@ -2052,6 +2333,43 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       }),
     );
     expect(prewarmPreviewSession).not.toHaveBeenCalled();
+    expect(createGenerationPipeline).not.toHaveBeenCalled();
+  });
+
+  it("leaves a direct-link campaign out of the credit gate above Hög (D5 tier lock)", async () => {
+    kostnadsfriQuickTierLocked.mockResolvedValueOnce(true);
+    prepareCredits.mockResolvedValueOnce({
+      ok: false,
+      cost: 10,
+      response: new Response(JSON.stringify({ error: "insufficient_credits" }), {
+        status: 402,
+        headers: { "Content-Type": "application/json" },
+      }),
+    });
+
+    const response = await POST(
+      new Request("https://example.com/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Bygg den första versionen nu." }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+
+    expect(response.status).toBe(402);
+    expect(kostnadsfriQuickTierLocked).toHaveBeenCalledWith({
+      projectId: "app_proj_1",
+      chatId: "chat_1",
+      modelTier: "test-model-id",
+    });
+    // The campaign account cannot buy, so a refusal still names the campaign
+    // project and the builder shows the message instead of the buy dialog (H25).
+    expect(prepareCredits).toHaveBeenCalledWith(
+      expect.any(Request),
+      "prompt.refine",
+      expect.any(Object),
+      expect.objectContaining({ campaignProjectId: null, campaignRefusalProjectId: "app_proj_1" }),
+    );
     expect(createGenerationPipeline).not.toHaveBeenCalled();
   });
 

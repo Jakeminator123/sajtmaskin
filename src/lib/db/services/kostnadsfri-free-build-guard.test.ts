@@ -1,0 +1,191 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { sql, type SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
+
+vi.mock("@/lib/db/client", () => ({ db: {}, dbConfigured: false }));
+
+const {
+  KOSTNADSFRI_DAILY_FREE_BUILDS_DEFAULT,
+  KOSTNADSFRI_MAX_FAILED_FREE_ATTEMPTS,
+  countFailedQuickFreeAttempts,
+  countQuickFreeBuildsToday,
+  decideQuickFreeBuildBlock,
+  readKostnadsfriDailyFreeBuildLimit,
+  stockholmDayStart,
+} = await import("./kostnadsfri-free-build-guard");
+
+type GuardTx = Parameters<typeof countQuickFreeBuildsToday>[0];
+
+describe("readKostnadsfriDailyFreeBuildLimit", () => {
+  it.each([
+    [undefined, KOSTNADSFRI_DAILY_FREE_BUILDS_DEFAULT],
+    ["", KOSTNADSFRI_DAILY_FREE_BUILDS_DEFAULT],
+    ["abc", KOSTNADSFRI_DAILY_FREE_BUILDS_DEFAULT],
+    ["-3", KOSTNADSFRI_DAILY_FREE_BUILDS_DEFAULT],
+    ["1.5", KOSTNADSFRI_DAILY_FREE_BUILDS_DEFAULT],
+    ["99999999999999999999", KOSTNADSFRI_DAILY_FREE_BUILDS_DEFAULT],
+    ["0", 0],
+    ["12", 12],
+    [" 40 ", 40],
+  ])("reads %j as %i", (raw, expected) => {
+    expect(readKostnadsfriDailyFreeBuildLimit({ KOSTNADSFRI_DAILY_FREE_BUILDS: raw })).toBe(expected);
+  });
+
+  it("defaults to the owner's backstop of 150 and reads process.env by default", () => {
+    expect(KOSTNADSFRI_DAILY_FREE_BUILDS_DEFAULT).toBe(150);
+    vi.stubEnv("KOSTNADSFRI_DAILY_FREE_BUILDS", "7");
+    try {
+      expect(readKostnadsfriDailyFreeBuildLimit()).toBe(7);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe("decideQuickFreeBuildBlock", () => {
+  const open = { limit: 150, usedToday: 0, failedAttempts: 0 };
+
+  it("lets Låg, Mellan and Hög through and blocks Extra hög", () => {
+    for (const modelTier of ["pro", "max", "premium", undefined, null]) {
+      expect(decideQuickFreeBuildBlock({ ...open, modelTier })).toBeNull();
+    }
+    expect(decideQuickFreeBuildBlock({ ...open, modelTier: "ultra" })).toBe("tier");
+  });
+
+  it("refuses the fourth attempt after three failed free attempts", () => {
+    expect(decideQuickFreeBuildBlock({ ...open, failedAttempts: KOSTNADSFRI_MAX_FAILED_FREE_ATTEMPTS - 1 })).toBeNull();
+    expect(decideQuickFreeBuildBlock({ ...open, failedAttempts: KOSTNADSFRI_MAX_FAILED_FREE_ATTEMPTS })).toBe("failed_attempts");
+  });
+
+  it("allows build N and blocks build N+1 of the day", () => {
+    expect(decideQuickFreeBuildBlock({ ...open, limit: 5, usedToday: 4 })).toBeNull();
+    expect(decideQuickFreeBuildBlock({ ...open, limit: 5, usedToday: 5 })).toBe("daily_cap");
+  });
+
+  it("orders disabled > tier > failed_attempts > daily_cap", () => {
+    const all = { limit: 0, usedToday: 9, failedAttempts: 3, modelTier: "ultra" };
+    expect(decideQuickFreeBuildBlock(all)).toBe("disabled");
+    expect(decideQuickFreeBuildBlock({ ...all, limit: 9 })).toBe("tier");
+    expect(decideQuickFreeBuildBlock({ ...all, limit: 9, modelTier: "premium" })).toBe("failed_attempts");
+    expect(decideQuickFreeBuildBlock({ ...all, limit: 9, modelTier: "premium", failedAttempts: 0 })).toBe("daily_cap");
+  });
+});
+
+describe("stockholmDayStart", () => {
+  it.each([
+    ["winter day", "2026-12-07T10:00:00.000Z", "2026-12-06T23:00:00.000Z"],
+    ["summer day", "2026-07-01T12:00:00.000Z", "2026-06-30T22:00:00.000Z"],
+    ["just after Stockholm midnight, still the previous UTC day", "2026-12-07T23:30:00.000Z", "2026-12-07T23:00:00.000Z"],
+    ["just before Stockholm midnight", "2026-12-07T22:59:59.999Z", "2026-12-06T23:00:00.000Z"],
+    ["spring-forward day", "2026-03-29T12:00:00.000Z", "2026-03-28T23:00:00.000Z"],
+    ["fall-back day", "2026-10-25T12:00:00.000Z", "2026-10-24T22:00:00.000Z"],
+  ])("%s", (_label, now, expected) => {
+    expect(stockholmDayStart(new Date(now)).toISOString()).toBe(expected);
+  });
+});
+
+describe("admission counters (SQL run against SQLite)", () => {
+  let sqlite: DatabaseSync;
+  const dialect = new PgDialect();
+
+  beforeEach(() => {
+    sqlite = new DatabaseSync(":memory:");
+    sqlite.exec(`create table generation_billings (version_id text, chat_id text, campaign_entitlement_id text,
+      campaign_phase text, free_generation_eligible integer, price_breakdown text, created_at text)`);
+    sqlite.exec("create table engine_messages (id text, chat_id text, role text, created_at text)");
+    sqlite.exec("create table kostnadsfri_pages (id integer, extra_data text)");
+    const mail = (chatId: string) => ({ quickBuilder: { version: 1, chatId, origin: "mail" } });
+    sqlite.prepare("insert into kostnadsfri_pages values (1, ?)").run(JSON.stringify(mail("mail-a")));
+    sqlite.prepare("insert into kostnadsfri_pages values (2, ?)").run(JSON.stringify(mail("mail-b")));
+    sqlite.prepare("insert into kostnadsfri_pages values (3, ?)").run(JSON.stringify({ quickBuilder: { version: 1, chatId: "verified" } }));
+    sqlite.prepare("insert into kostnadsfri_pages values (4, ?)").run(JSON.stringify({ profile: {} }));
+  });
+  afterEach(() => sqlite.close());
+
+  const tx = {
+    select: () => ({
+      from: (table: unknown) => ({
+        where: async (where: SQL) => {
+          const query = dialect.sqlToQuery(sql`select count(*) as count from ${table} where ${where}`);
+          const bindings = Object.fromEntries(query.params.map((value, index) => [`$${index + 1}`, value as SQLInputValue]));
+          return sqlite.prepare(query.sql).all(bindings);
+        },
+      }),
+    }),
+  } as unknown as GuardTx;
+
+  let seq = 0;
+  function message(chat: string, at: string, role = "user") {
+    sqlite.prepare("insert into engine_messages values (?, ?, ?, ?)").run(`m${++seq}`, chat, role, at);
+  }
+  /** Production writes `free_generation_eligible = false` for every row of a quick chat. */
+  function bill(row: { chat: string; entitlement?: string | null; phase?: string | null; breakdown?: object | null; eligible?: boolean }) {
+    sqlite.prepare("insert into generation_billings values (?, ?, ?, ?, ?, ?, '2026-12-01T00:00:00.000Z')").run(
+      `v${++seq}`, row.chat, row.entitlement ?? null, row.phase ?? null, row.eligible === true ? 1 : 0,
+      row.breakdown ? JSON.stringify(row.breakdown) : null,
+    );
+  }
+
+  it("counts admitted builds of direct-link builders since Stockholm midnight, so build N+1 is blocked and the next day resets", async () => {
+    const limit = 3;
+    const morning = new Date("2026-12-07T08:00:00.000Z");
+    message("mail-a", "2026-12-06T22:30:00.000Z"); // yesterday in Stockholm
+    message("mail-a", "2026-12-06T23:00:00.000Z"); // exactly Stockholm midnight
+    message("mail-a", "2026-12-07T07:00:00.000Z", "assistant"); // not a customer turn
+    message("verified", "2026-12-07T07:10:00.000Z"); // password path: never counted
+    message("ordinary", "2026-12-07T07:20:00.000Z"); // not a kostnadsfri builder
+    message("mail-b", "2026-12-07T07:30:00.000Z"); // running or aborted: still counted
+
+    const used = await countQuickFreeBuildsToday(tx, morning);
+    expect(used).toBe(2);
+    expect(decideQuickFreeBuildBlock({ limit, usedToday: used, failedAttempts: 0 })).toBeNull();
+
+    message("mail-b", "2026-12-07T08:00:00.000Z");
+    const full = await countQuickFreeBuildsToday(tx, morning);
+    expect(full).toBe(3);
+    expect(decideQuickFreeBuildBlock({ limit, usedToday: full, failedAttempts: 0 })).toBe("daily_cap");
+
+    const nextStockholmDay = new Date("2026-12-07T23:30:00.000Z");
+    const reset = await countQuickFreeBuildsToday(tx, nextStockholmDay);
+    expect(reset).toBe(0);
+    expect(decideQuickFreeBuildBlock({ limit, usedToday: reset, failedAttempts: 0 })).toBeNull();
+  });
+
+  it("counts every admitted build in the chat that did not keep a version as failed", async () => {
+    message("mail-a", "2026-12-01T10:00:00.000Z"); // aborted: no billing row
+    message("mail-a", "2026-12-01T10:10:00.000Z"); // released attempt
+    bill({ chat: "mail-a", breakdown: { quickBuilderEntitlementId: "ent" } });
+    message("mail-a", "2026-12-01T10:20:00.000Z"); // kept free slot
+    bill({ chat: "mail-a", entitlement: "ent", phase: "quick_followup_1", breakdown: { quickBuilderEntitlementId: "ent" } });
+    bill({ chat: "mail-a" }); // post-processing marker without a turn
+    message("mail-a", "2026-12-01T10:30:00.000Z", "assistant");
+    message("mail-b", "2026-12-01T10:40:00.000Z"); // another invitation
+    expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(2);
+
+    message("mail-a", "2026-12-01T11:00:00.000Z"); // ineligible version: no billing row
+    expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(3);
+    expect(await countFailedQuickFreeAttempts(tx, "mail-b")).toBe(1);
+    expect(await countFailedQuickFreeAttempts(tx, "empty")).toBe(0);
+  });
+
+  it("counts kept quick slots without the free-generation flag, so one failure and two kept builds leave change 3 open", async () => {
+    message("mail-a", "2026-12-01T10:00:00.000Z"); // first build, kept
+    bill({ chat: "mail-a", entitlement: "ent", phase: "quick_followup_1" });
+    message("mail-a", "2026-12-01T10:10:00.000Z"); // aborted: no billing row
+    message("mail-a", "2026-12-01T10:20:00.000Z"); // second build, kept
+    bill({ chat: "mail-a", entitlement: "ent", phase: "quick_followup_2" });
+    const failed = await countFailedQuickFreeAttempts(tx, "mail-a");
+    expect(failed).toBe(1);
+    expect(decideQuickFreeBuildBlock({ limit: 150, usedToday: 3, failedAttempts: failed, modelTier: "max" })).toBeNull();
+
+    // The flag alone keeps nothing: a row with it but without a quick slot is no kept build.
+    message("mail-a", "2026-12-01T10:30:00.000Z");
+    bill({ chat: "mail-a", eligible: true });
+    expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(2);
+    // Neither does a slot of the classic campaign's phases.
+    message("mail-a", "2026-12-01T10:40:00.000Z");
+    bill({ chat: "mail-a", entitlement: "ent", phase: "followup" });
+    expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(3);
+  });
+});

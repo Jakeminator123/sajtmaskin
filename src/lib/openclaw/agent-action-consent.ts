@@ -29,9 +29,8 @@
  * ofarliga och en omladdning börjar på noll.
  */
 import { composerAllowsAgentBuild } from "@/lib/builder/composer-route";
-import { classifyAgentMessage, isPostBuildDigestTurn } from "@/lib/openclaw/agent-message-kind";
+import { classifyAgentMessage, isAgentLookupTurn, isPostBuildDigestTurn } from "@/lib/openclaw/agent-message-kind";
 import type { OpenClawMessage } from "@/lib/openclaw/openclaw-store";
-import { READ_FILES_TURN_PREFIX } from "@/lib/openclaw/read-files";
 
 /** Högst så här många automatiska åtgärder per användaruppdrag. */
 export const AGENT_MISSION_ACTION_BUDGET = 3;
@@ -114,8 +113,9 @@ export function resolveAgentActionConsent(
     const candidate = messages[cursor];
     if (candidate.role !== "user") continue;
     const isChatTurn = classifyAgentMessage(candidate) === "chat";
-    // En filtur tjänar frågan före den: det riktiga uppdraget ligger längre bak.
-    if (!isChatTurn && candidate.content.trimStart().startsWith(READ_FILES_TURN_PREFIX)) continue;
+    // En uppslagstur (filer, registerträffar) tjänar frågan före den: det
+    // riktiga uppdraget ligger längre bak.
+    if (!isChatTurn && isAgentLookupTurn(candidate.content)) continue;
 
     if (candidate.hydrated) return denied("hydrated", candidate.id);
     if (candidate.allowBuild !== true) {

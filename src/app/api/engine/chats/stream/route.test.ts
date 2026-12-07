@@ -26,6 +26,29 @@ vi.mock("@/lib/api/engine/chats/create-chat-stream-post", () => ({
   handleCreateChatStreamPost,
 }));
 
+// No signed-in user unless a case says so: an unkeyed order then never reaches the receipt.
+const currentUser = vi.hoisted(() => vi.fn(async (_req: Request) => null as { id: string } | null));
+vi.mock("@/lib/auth/auth", async (original) => ({
+  ...await original<typeof import("@/lib/auth/auth")>(),
+  getCurrentUser: currentUser,
+}));
+type BuildOrder = import("@/lib/db/services/build-request").BuildRequest | null;
+const buildOrders = vi.hoisted(() => ({
+  replay: vi.fn(async (_order: BuildOrder) => null as Response | null),
+  accept: vi.fn(async (_order: BuildOrder, _chatId?: string, _admission?: unknown) => null as Response | null),
+  bind: vi.fn(async (_order: BuildOrder, _chatId: string, _lock?: unknown) => {}),
+  fail: vi.fn(async (_order: BuildOrder) => {}),
+  complete: vi.fn(async (_order: BuildOrder, _versionId?: string) => {}),
+  settle: vi.fn(async (_order: BuildOrder) => {}),
+  stopRequested: vi.fn(async (_order: NonNullable<BuildOrder>) => false),
+}));
+vi.mock("@/lib/db/services/build-request", async (original) => ({
+  ...await original<typeof import("@/lib/db/services/build-request")>(),
+  replayBuildRequest: buildOrders.replay, acceptBuildRequest: buildOrders.accept, bindBuildRequestChat: buildOrders.bind,
+  failBuildRequest: buildOrders.fail, completeBuildRequest: buildOrders.complete, settleBuildRequest: buildOrders.settle,
+  readBuildStopRequested: buildOrders.stopRequested,
+}));
+
 vi.mock("@/lib/observability/llm-usage", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/observability/llm-usage")>()),
   attachVersionToPendingUsageAsync,
@@ -402,6 +425,7 @@ vi.mock("@/lib/gen/stream/shared-own-engine-helpers", () => ({
 }));
 
 import { acquireUserGenerationLock, resetChatGenerationLocksForTests } from "@/lib/gen/stream/generation-lock";
+import { GENERATION_STOP_POLL_MS, GenerationStoppedError } from "@/lib/gen/stream/generation-work";
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { POST, maxDuration, runtime } from "./route";
 
@@ -836,7 +860,8 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     expect(writeOrchestrationDynamicDump).toHaveBeenCalledTimes(1);
     expect(createGenerationPipeline).toHaveBeenCalledWith(
       expect.objectContaining({
-        abortSignal: request.signal,
+        // The build's own signal (H24): it follows this unkeyed request's client.
+        abortSignal: expect.any(AbortSignal),
         thinking: true,
         showReasoningSummary: false,
         reasoningEffort: "xhigh",
@@ -854,6 +879,119 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
         selectedDossierIds: expect.any(Array),
       }),
     );
+  });
+
+  describe("H24: a new site is built to its end when the customer leaves", () => {
+    const orderId = "33333333-3333-4333-8333-333333333333";
+
+    /** The provider stream: it fails with an AbortError once the build's signal fires, like the real model call. */
+    function modelStream(signal: AbortSignal | undefined) {
+      const encoder = new TextEncoder();
+      let controller!: ReadableStreamDefaultController<Uint8Array>;
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+          controller = c;
+          signal?.addEventListener("abort", () => {
+            try { c.error(new DOMException("This operation was aborted", "AbortError")); } catch { /* closed */ }
+          }, { once: true });
+        },
+      });
+      const send = (event: string, data: unknown) => {
+        // A stopped model sends nothing more.
+        try { controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)); } catch { /* aborted */ }
+      };
+      const end = () => { try { controller.close(); } catch { /* aborted */ } };
+      return { stream, send, end };
+    }
+
+    it("saves the version, bills, settles the receipt and frees the account after the request signal aborts", async () => {
+      currentUser.mockResolvedValue({ id: "user_1" });
+      try {
+        let model: ReturnType<typeof modelStream> | undefined;
+        let buildSignal: AbortSignal | undefined;
+        createGenerationPipeline.mockImplementationOnce(({ abortSignal }: { abortSignal?: AbortSignal }) => {
+          buildSignal = abortSignal;
+          model = modelStream(abortSignal);
+          return model.stream;
+        });
+        finalizeOrHandleEmptyGeneration.mockResolvedValue({ version: { id: "ver_h24" }, messageId: "msg_h24",
+          previewUrl: null, preflight: { previewBlocked: false, verificationBlocked: false, previewBlockingReason: null },
+          contentForVersion: "<main>Klar</main>", rejectedShrinks: [], rejectedStructural: [], crossFileStubs: [] });
+        const client = new AbortController();
+        const response = await POST(new Request("https://example.com/api/engine/chats/stream", {
+          method: "POST", signal: client.signal,
+          headers: { "Content-Type": "application/json", "x-build-request-id": orderId },
+          body: JSON.stringify({ message: "Bygg en sajt för mitt kafé" }),
+        }));
+        expect(response.status).toBe(200);
+        const accepted = buildOrders.accept.mock.calls[0]?.[0];
+        expect(accepted).toMatchObject({ userId: "user_1", projectId: "app_proj_1" });
+        await vi.waitFor(() => expect(model).toBeDefined());
+
+        // The tab closes before the model has written anything.
+        const reader = response.body!.getReader();
+        client.abort(new DOMException("The client closed the connection", "AbortError"));
+        await reader.cancel("client left");
+
+        model!.send("content", { text: "<main>Klar</main>" });
+        model!.send("done", { promptTokens: 3, completionTokens: 5 });
+        model!.end();
+
+        await vi.waitFor(() => expect(buildOrders.settle).toHaveBeenCalledWith(accepted));
+        expect(finalizeOrHandleEmptyGeneration).toHaveBeenCalledWith(expect.objectContaining({
+          finalizeParams: expect.objectContaining({ chatId: "engine_chat_1", accumulatedContent: "<main>Klar</main>" }),
+        }));
+        expect(buildOrders.complete).toHaveBeenCalledWith(accepted, "ver_h24");
+        // The version's charge is established and settled, as for a customer who stayed.
+        expect(establishGenerationBilling).toHaveBeenCalledWith(expect.objectContaining({ chatId: "engine_chat_1", versionId: "ver_h24" }));
+        await vi.waitFor(() => expect(settleGenerationBilling).toHaveBeenCalledWith(expect.objectContaining({ versionId: "ver_h24" })));
+        await vi.waitFor(async () => {
+          expect(await acquireUserGenerationLock("user_1")).toMatchObject({ status: "acquired" });
+        });
+        expect(buildSignal?.aborted).toBe(false);
+        // Avbryt can reach the order and the new chat's lock through the receipt.
+        expect(accepted).toMatchObject({ key: orderId });
+        expect(buildOrders.bind).toHaveBeenCalledWith(accepted, "engine_chat_1", expect.objectContaining({ chatId: expect.any(String) }));
+      } finally {
+        currentUser.mockReset().mockResolvedValue(null);
+      }
+    });
+
+    it("stops on Avbryt that another instance wrote to the receipt and frees the account", async () => {
+      currentUser.mockResolvedValue({ id: "user_1" });
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      try {
+        let model: ReturnType<typeof modelStream> | undefined;
+        let buildSignal: AbortSignal | undefined;
+        createGenerationPipeline.mockImplementationOnce(({ abortSignal }: { abortSignal?: AbortSignal }) => {
+          buildSignal = abortSignal;
+          model = modelStream(abortSignal);
+          return model.stream;
+        });
+        const response = await POST(new Request("https://example.com/api/engine/chats/stream", {
+          method: "POST", headers: { "Content-Type": "application/json", "x-build-request-id": orderId },
+          body: JSON.stringify({ message: "Bygg en sajt för mitt kafé" }),
+        }));
+        expect(response.status).toBe(200);
+        const accepted = buildOrders.accept.mock.calls[0]?.[0];
+        await vi.waitFor(() => expect(model).toBeDefined());
+        const events = readSseEvents(response);
+        buildOrders.stopRequested.mockImplementation(async (order) => order.id === accepted?.id);
+        await vi.advanceTimersByTimeAsync(GENERATION_STOP_POLL_MS);
+        await vi.waitFor(() => expect(buildSignal?.aborted).toBe(true));
+        expect(buildSignal?.reason).toBeInstanceOf(GenerationStoppedError);
+        await events;
+        await vi.waitFor(() => expect(buildOrders.settle).toHaveBeenCalledWith(accepted));
+        expect(buildOrders.complete).not.toHaveBeenCalledWith(accepted, expect.any(String));
+        await vi.waitFor(async () => {
+          expect(await acquireUserGenerationLock("user_1")).toMatchObject({ status: "acquired" });
+        });
+      } finally {
+        buildOrders.stopRequested.mockReset().mockResolvedValue(false);
+        vi.useRealTimers();
+        currentUser.mockReset().mockResolvedValue(null);
+      }
+    });
   });
 
   it("starts one guided generation and settles one version across two tabs and a later retry", async () => {
@@ -1080,6 +1218,84 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     expect(prewarmPreviewSession).not.toHaveBeenCalled();
   });
 
+  // H25: byggaren öppnar köpvägen på ett kreditavslag, utom i ett
+  // kampanjprojekt. Planläget räknas inte mot kampanjen, så grinden får
+  // projektet enbart för uppgiften i avslaget, aldrig för själva prövningen.
+  it("asks the gate to mark a plan-mode refusal in a campaign project without evaluating the campaign", async () => {
+    const refusal = { insufficientCredits: true, campaignProject: true, error: "Du behöver minst 10 credits." };
+    prepareCredits.mockResolvedValueOnce({
+      ok: false,
+      cost: 10,
+      response: new Response(JSON.stringify(refusal), {
+        status: 402,
+        headers: { "content-type": "application/json" },
+      }),
+    });
+    createChatSchemaSafeParse.mockImplementationOnce((body: Record<string, unknown>) => ({
+      success: true,
+      data: {
+        message: typeof body.message === "string" ? body.message : "",
+        attachments: [],
+        projectId: null,
+        system: "",
+        modelId: "test-model-id",
+        thinking: true,
+        imageGenerations: true,
+        chatPrivacy: "private",
+        designSystemId: null,
+        meta: { appProjectId: "app_proj_1", planMode: true },
+      },
+    }));
+
+    const response = await POST(
+      new Request("https://example.com/api/engine/chats/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Planera en ny marknadssajt." }),
+      }),
+    );
+
+    expect(response.status).toBe(402);
+    expect(await response.json()).toEqual(refusal);
+    expect(createChat).not.toHaveBeenCalled();
+    expect(prepareCredits).toHaveBeenCalledWith(
+      expect.anything(),
+      "prompt.create",
+      expect.anything(),
+      expect.objectContaining({
+        allowFreeGeneration: false,
+        fixedPriceOnly: true,
+        campaignProjectId: null,
+        campaignRefusalProjectId: "app_proj_1",
+      }),
+    );
+  });
+
+  it("sends no refusal project to the gate for an ordinary build", async () => {
+    prepareCredits.mockResolvedValueOnce({
+      ok: false,
+      cost: 10,
+      response: new Response(JSON.stringify({ error: "insufficient_credits" }), {
+        status: 402,
+        headers: { "content-type": "application/json" },
+      }),
+    });
+
+    const response = await POST(
+      new Request("https://example.com/api/engine/chats/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Build a simple site" }),
+      }),
+    );
+
+    expect(response.status).toBe(402);
+    const options = prepareCredits.mock.calls.at(-1)?.[3] as Record<string, unknown>;
+    expect(options).toMatchObject({ allowFreeGeneration: true, fixedPriceOnly: false });
+    expect(options.campaignProjectId).toEqual(expect.any(String));
+    expect(options.campaignRefusalProjectId ?? null).toBeNull();
+  });
+
   it("does NOT prewarm a create/init plan-mode request", async () => {
     computePlanModePlannerPrompts.mockReturnValueOnce({
       planPreamble: "PLAN",
@@ -1135,6 +1351,13 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     await planResponseParams.commitCredits();
     expect(commitCredits).toHaveBeenCalledOnce();
     expect(commitCredits).toHaveBeenCalledWith({ rejectIfNegative: true });
+    // Planläget drar bara det fasta priset, så grinden kräver inte byggets startkrav (H03).
+    expect(prepareCredits).toHaveBeenCalledWith(
+      expect.anything(),
+      "prompt.create",
+      expect.anything(),
+      expect.objectContaining({ allowFreeGeneration: false, fixedPriceOnly: true }),
+    );
 
     expect(createPromptLog).toHaveBeenCalledWith(
       expect.objectContaining({

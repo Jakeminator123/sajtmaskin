@@ -31,13 +31,14 @@ const {
   readDependencyState,
   readWorkspaceFile,
   removeWorkspace,
-  seedDirectory,
   workspaceDirFor,
   writeDependencyState,
   writeWorkspaceSnapshot,
 } = require("./lib/workspace.js");
 const { childEnv, createDevProcessManager, runCommand } = require("./lib/process.js");
 const { resolveWarmBaseDeltaFromDisk } = require("./lib/warm-base.js");
+const { isDirectoryLink, takeOverWarmBaseline, warmInPlaceRefusal } = require("./lib/warm-in-place.js");
+const { RELEASE_FILE_NAME, readGuestRelease } = require("./lib/release.js");
 
 const AGENT_NAME = "sajtmaskin-preview-guest";
 const AGENT_VERSION = "1";
@@ -71,8 +72,11 @@ function loadConfig(env = process.env) {
     root: path.resolve(env.SAJTMASKIN_GUEST_ROOT?.trim() || "/workspace"),
     devPort: readIntEnv("SAJTMASKIN_GUEST_DEV_PORT", 3000),
     warmDir: path.resolve(env.SAJTMASKIN_GUEST_WARM_DIR?.trim() || "/opt/sajtmaskin-warm"),
-    // Kill switch for hard-linked warm seeds (set in the image, never per machine).
-    seedLinks: env.SAJTMASKIN_GUEST_SEED_LINKS?.trim() !== "0",
+    // Kill switch for the in-place warm baseline (set in the image, never per
+    // machine). "0" refuses every warm seed, so every project installs.
+    warmInPlace: env.SAJTMASKIN_GUEST_WARM_IN_PLACE?.trim() !== "0",
+    // Baked by the image build next to this file (H22), never from the environment.
+    releaseFile: path.join(__dirname, RELEASE_FILE_NAME),
   };
 }
 
@@ -130,6 +134,8 @@ async function readJsonBody(req) {
 
 function createAgent(config) {
   const devProcess = createDevProcessManager();
+  // The image is immutable, so its identity is read once.
+  const release = config.releaseFile ? readGuestRelease(config.releaseFile) : null;
   const proxy = httpProxy.createProxyServer({
     target: `http://127.0.0.1:${config.devPort}`,
     ws: true,
@@ -221,6 +227,8 @@ function createAgent(config) {
         ok: true,
         agent: AGENT_NAME,
         agentVersion: AGENT_VERSION,
+        // H22: { sourceSha, fingerprint } of this image; null before H22 and locally.
+        release,
         chatId: config.chatId,
         devPort: config.devPort,
         warm: warmState() ? { fingerprint: warmState().fingerprint, cache: warmCacheState() } : null,
@@ -286,74 +294,64 @@ function createAgent(config) {
         const from = body.from === "live" ? "live" : "warm";
         if (!fingerprint) return json(res, 200, { ok: true, seeded: false, reason: "missing_fingerprint" });
         const fs = require("node:fs");
+        const refuse = (reason) => json(res, 200, { ok: true, seeded: false, reason });
+        const failed = (error) => refuse(`share_failed:${error instanceof Error ? error.message : "unknown"}`);
         const startedAtMs = Date.now();
-        let sourceDir = null;
-        // "exact": the source tree IS the project's tree (fingerprint equal).
-        // "base": the warm baseline is a subset; the caller installs the delta.
-        let mode = "exact";
-        let deltaPackages = [];
-        if (from === "warm") {
-          const warm = warmState();
-          if (!warm) return json(res, 200, { ok: true, seeded: false, reason: "fingerprint_mismatch" });
-          if (warm.fingerprint.toLowerCase() !== fingerprint) {
-            // Only a caller that asks for it gets a partial tree: an older
-            // control plane would stamp it as complete.
-            if (body.mode !== "base") {
-              return json(res, 200, { ok: true, seeded: false, reason: "fingerprint_mismatch" });
-            }
-            const delta = resolveWarmBaseDeltaFromDisk({
-              warmProjectDir: path.join(config.warmDir, "project"),
-              workspaceDir: dir,
-            });
-            if (!delta.ok) {
-              return json(res, 200, { ok: true, seeded: false, reason: `base_mismatch:${delta.reason}` });
-            }
-            mode = "base";
-            deltaPackages = delta.deltaPackages;
-          }
-          sourceDir = path.join(config.warmDir, "project", "node_modules");
-        } else {
+        if (from === "live") {
           const liveDir = workspaceDir("live");
           const liveState = readDependencyState(liveDir);
-          if (!liveState || liveState.fingerprint.toLowerCase() !== fingerprint) {
-            return json(res, 200, { ok: true, seeded: false, reason: "fingerprint_mismatch" });
-          }
-          sourceDir = path.join(liveDir, "node_modules");
-        }
-        if (!fs.existsSync(sourceDir)) {
-          return json(res, 200, { ok: true, seeded: false, reason: "source_node_modules_missing" });
-        }
-        let method = "copy";
-        try {
-          // The tree is about to be replaced: an older stamp must not survive a
-          // failed or partial seed and later read as "fingerprint unchanged".
-          clearDependencyState(dir);
-          if (from === "warm") {
-            method = seedDirectory(sourceDir, path.join(dir, "node_modules"), {
-              preferLinks: config.seedLinks,
-            }).method;
-          } else {
+          if (!liveState || liveState.fingerprint.toLowerCase() !== fingerprint) return refuse("fingerprint_mismatch");
+          // A live workspace on the warm baseline is mostly read-only image
+          // files; copying them is the slow path H27 removed. Install instead.
+          if (isDirectoryLink(liveDir)) return refuse("live_uses_warm_in_place");
+          const sourceDir = path.join(liveDir, "node_modules");
+          if (!fs.existsSync(sourceDir)) return refuse("source_node_modules_missing");
+          try {
+            // The tree is about to be replaced: an older stamp must not survive a
+            // failed or partial seed and later read as "fingerprint unchanged".
+            clearDependencyState(dir);
             // live → verify stays a full copy: the two workspaces must not share files.
             copyDirectory(sourceDir, path.join(dir, "node_modules"));
+          } catch (error) {
+            return failed(error);
           }
+          writeDependencyState(dir, fingerprint);
+          return json(res, 200, { ok: true, seeded: true, method: "copy", from, mode: "exact", durationMs: Date.now() - startedAtMs });
+        }
+        // "exact": the baseline IS the project's tree (fingerprint equal).
+        // "base": the baseline is a subset; the caller installs the delta.
+        const warm = warmState();
+        if (!warm) return refuse("fingerprint_mismatch");
+        const exact = warm.fingerprint.toLowerCase() === fingerprint;
+        // Only a caller that asks for it gets a partial tree: an older control
+        // plane would stamp it as complete.
+        if (!exact && body.mode !== "base") return refuse("fingerprint_mismatch");
+        const inPlace = { warmDir: config.warmDir, workspaceName: name, workspaceDir: dir, enabled: config.warmInPlace };
+        const refusal = warmInPlaceRefusal(inPlace);
+        if (refusal) return refuse(refusal);
+        let deltaPackages = [];
+        if (!exact) {
+          const delta = resolveWarmBaseDeltaFromDisk({ warmProjectDir: path.join(config.warmDir, "project"), workspaceDir: dir });
+          if (!delta.ok) return refuse(`base_mismatch:${delta.reason}`);
+          deltaPackages = delta.deltaPackages;
+        }
+        try {
+          clearDependencyState(dir);
+          takeOverWarmBaseline(inPlace);
         } catch (error) {
-          return json(res, 200, {
-            ok: true,
-            seeded: false,
-            reason: `share_failed:${error instanceof Error ? error.message : "unknown"}`,
-          });
+          return failed(error);
         }
         // A base seed is incomplete until the caller has installed the delta and
         // checked it; the caller stamps the fingerprint then (`deps-state`).
-        if (mode === "exact") writeDependencyState(dir, fingerprint);
+        if (exact) writeDependencyState(dir, fingerprint);
         return json(res, 200, {
           ok: true,
           seeded: true,
-          method,
+          method: "in-place",
           from,
-          mode,
+          mode: exact ? "exact" : "base",
           durationMs: Date.now() - startedAtMs,
-          ...(mode === "base" ? { deltaPackages } : {}),
+          ...(exact ? {} : { deltaPackages }),
         });
       }
       if (sub === "exec" && method === "POST") {

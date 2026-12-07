@@ -31,7 +31,32 @@ const INTERNAL_TURN_LABELS: ReadonlyArray<{ prefix: string; label: string }> = [
   { prefix: "[Automatisk väckning]", label: "Alina förbereder nästa steg" },
   { prefix: POST_BUILD_DIGEST_PREFIX, label: "Alina tittar på den nya versionen" },
   { prefix: "[Filinnehåll]", label: "Alina läser filer" },
+  { prefix: "[Registerträffar]", label: "Alina söker i registren" },
 ];
+
+/**
+ * Uppslagsturer: svaret på agentens egen läsning (`read_files`) eller
+ * registersökning (`search_components`). De tjänar kundfrågan före dem, så
+ * medgivande och uppdrag läses från den frågan och inte från uppslaget.
+ */
+const AGENT_LOOKUP_TURN_PREFIXES: readonly string[] = ["[Filinnehåll]", "[Registerträffar]"];
+
+export function isAgentLookupTurn(content: string): boolean {
+  const trimmed = content.trimStart();
+  return AGENT_LOOKUP_TURN_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+/**
+ * Mandatväckningar: turerna det armerade mandatet skickar själv
+ * (`armed-continuation.ts`). Alinas svar på dem är nästa steg i mandatet och
+ * skickas av sig självt, utan klientens medgivande per tur.
+ */
+const ARMED_WAKE_TURN_PREFIXES: readonly string[] = ["[Automatisk fortsättning]", "[Automatisk väckning]"];
+
+export function isArmedWakeTurn(content: string): boolean {
+  const trimmed = content.trimStart();
+  return ARMED_WAKE_TURN_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
 
 export const AGENT_INTERNAL_TURN_PREFIXES: readonly string[] = INTERNAL_TURN_LABELS.map(
   (entry) => entry.prefix,

@@ -247,6 +247,11 @@ export function splitModelId(raw: string | null | undefined): {
 export type RecordLlmUsageInput = {
   phase: LlmPhase | string;
   model: string | null | undefined;
+  /**
+   * Price the tokens as this model when `model` is an alias without a price,
+   * such as an OpenClaw agent target (H23). `model` is stored unchanged.
+   */
+  priceModel?: string | null;
   /** Rå usage från SDK:et — normaliseras här. */
   usage?: unknown;
   /** Persist a successful call whose measurement matters even without token counts. */
@@ -299,6 +304,7 @@ export function buildLlmUsageRecord(input: RecordLlmUsageInput): CreateLlmUsageR
     phase: String(input.phase),
     model,
     provider,
+    ...(input.priceModel ? { priceModel: input.priceModel } : {}),
     workload: input.workload ?? null,
     runId: input.runId ?? context.runId ?? context.claimKey ?? null,
     chatId: input.chatId ?? context.chatId ?? null,
@@ -390,7 +396,7 @@ export async function recordLlmUsageAsync(input: RecordLlmUsageInput): Promise<v
     // En versionerad usage-rad kan även skrivas medan finalize fortfarande
     // pågår. Räkna därför bara om när finalize redan etablerat versionens
     // billing-rad; usage får aldrig själv skapa completion-markören eller
-    // claima gratisgenereringen.
+    // claima någon av kontots gratisversioner.
     if (created.version_id && created.chat_id) {
       try {
         const { settleExistingGenerationBillingIfPresent } =

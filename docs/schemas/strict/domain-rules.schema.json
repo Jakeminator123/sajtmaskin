@@ -19,6 +19,7 @@
       "domain": {
         "type": "string",
         "enum": [
+          "publishing",
           "restaurant",
           "hotel",
           "spa-salon",
@@ -27,6 +28,7 @@
           "ecommerce",
           "portfolio",
           "saas",
+          "trades",
           "agency",
           "education",
           "real-estate",

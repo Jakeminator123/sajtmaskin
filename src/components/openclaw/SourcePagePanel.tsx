@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { Globe } from "lucide-react";
+import { Globe, X } from "lucide-react";
 import type { UploadedFile } from "@/components/media/file-upload-zone";
 import { PROJECT_MEDIA_LIBRARY_CATEGORY } from "@/lib/media/project-media-library";
 import type { PublicSourcePage, SelectedSourcePage } from "@/lib/openclaw/source-page";
@@ -22,6 +22,8 @@ export function replaceImportedSourceImage(files: UploadedFile[], previousId?: s
 
 export interface SourcePagePanelHandle {
   read: (url: string) => void;
+  /** Öppnar panelen och flyttar fokus till adressfältet. */
+  open: () => void;
 }
 
 export function SourcePagePanel({
@@ -35,8 +37,9 @@ export function SourcePagePanel({
 }: {
   ref?: Ref<SourcePagePanelHandle>;
   /**
-   * `composer` = builderns verktygsrad: sammanfattningen ser ut som radens
-   * övriga knappar och den öppna panelen tar hela radens bredd.
+   * `composer` = builderns komposer: panelen öppnas från «Lägg till»-menyn
+   * (`ref.open()`) och syns bara medan den är öppen, med en rubrik som stänger
+   * den igen.
    */
   variant?: "plain" | "composer";
   disabled?: boolean;
@@ -114,6 +117,11 @@ export function SourcePagePanel({
       if (details.current) details.current.open = true;
       if (readUrl.current !== url && !activeRequest.current && !disabled) readPage(url);
     },
+    open() {
+      if (details.current) details.current.open = true;
+      // Panelen blir synlig i samma bild; fokus flyttas när den är utlagd.
+      requestAnimationFrame(() => document.getElementById(id)?.focus({ preventScroll: true }));
+    },
   }));
 
   function usePage() {
@@ -121,7 +129,10 @@ export function SourcePagePanel({
     const image = page.images.find((candidate) => candidate.url === imageUrl);
     const source = { url: page.url, requestedUrl: readUrl.current, passage, image };
     const accept = (imported?: ImportedSourceImage) => {
-      onUse(source, imported);
+      // The saved copy travels with the selection, so a later build can use it.
+      onUse(image && imported
+        ? { ...source, image: { ...image, saved: { url: imported.url, filename: imported.filename, mimeType: imported.mimeType } } }
+        : source, imported);
       setPassage("");
       setImageUrl("");
       setPermit(false);
@@ -162,16 +173,27 @@ export function SourcePagePanel({
   }
 
   return (
-    <details ref={details} className={composer ? "group max-w-full text-xs open:basis-full" : "max-w-full text-sm"}>
+    <details
+      ref={details}
+      className={composer
+        ? "border-border/60 bg-background/60 max-w-full rounded-xl border text-xs [&:not([open])]:hidden"
+        : "max-w-full text-sm"}
+    >
       <summary
         className={composer
-          ? "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring group-open:border-primary/50 group-open:bg-primary/10 group-open:text-foreground inline-flex h-8 cursor-pointer list-none items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none [&::-webkit-details-marker]:hidden"
+          ? "text-foreground hover:bg-muted/50 focus-visible:ring-ring flex min-h-9 cursor-pointer list-none items-center gap-1.5 rounded-t-xl px-2.5 text-[11.5px] font-medium focus-visible:ring-2 focus-visible:outline-none max-sm:min-h-11 [&::-webkit-details-marker]:hidden"
           : "cursor-pointer"}
       >
-        {composer ? <Globe className="size-3" aria-hidden="true" /> : null}
+        {composer ? <Globe className="text-muted-foreground size-3.5" aria-hidden="true" /> : null}
         Läs en webbsida
+        {composer ? (
+          <span className="text-muted-foreground ml-auto inline-flex items-center gap-1 font-normal" aria-hidden="true">
+            Stäng
+            <X className="size-3.5" />
+          </span>
+        ) : null}
       </summary>
-      <div className={composer ? "border-border/60 bg-background/60 mt-1.5 grid gap-2 rounded-lg border p-2.5 [&_button]:border-border/70 [&_button]:bg-background [&_button]:h-8 [&_button]:rounded-lg [&_button]:px-2.5 [&_button]:font-medium [&_button:disabled]:opacity-40 [&_input[type=text]]:border-border/70 [&_input[type=text]]:bg-background [&_input[type=text]]:h-8 [&_input[type=text]]:rounded-lg [&_select]:border-border/70 [&_select]:bg-background [&_select]:rounded-lg" : "mt-2 grid gap-2"}>
+      <div className={composer ? "grid gap-2 px-2.5 pb-2.5 [&_button]:border-border/70 [&_button]:bg-background [&_button]:h-8 [&_button]:rounded-lg [&_button]:px-2.5 [&_button]:font-medium [&_button:disabled]:opacity-40 max-sm:[&_button]:h-11 [&_input[type=text]]:border-border/70 [&_input[type=text]]:bg-background [&_input[type=text]]:h-8 [&_input[type=text]]:rounded-lg max-sm:[&_input[type=text]]:h-11 [&_select]:border-border/70 [&_select]:bg-background [&_select]:rounded-lg" : "mt-2 grid gap-2"}>
         <p className={composer ? "text-muted-foreground" : undefined}>Skriv ”Sök på webben …” i chatten när du vill söka bredare.</p>
         <label htmlFor={id}>Publik URL</label>
         <input id={id} type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false}
@@ -203,7 +225,9 @@ export function SourcePagePanel({
                 <select className="block w-full rounded border p-2" value={imageUrl} disabled={pending || disabled}
                   onChange={(event) => { setImageUrl(event.target.value); setPermit(false); }}>
                   <option value="">Välj bild</option>
-                  {page.images.map(({ url, alt }) => <option key={url} value={url}>{alt || url}</option>)}
+                  {page.images.map(({ url, alt, kind }) => (
+                    <option key={url} value={url}>{kind === "logo" ? `Logga: ${alt || url}` : alt || url}</option>
+                  ))}
                 </select>
               </label>
             )}

@@ -1,3 +1,18 @@
+import type { DomainProfile } from "@/lib/builder/domain-inference";
+
+/**
+ * H08: the business profile, design direction and template a domain prompt
+ * must get. Without these the eval stayed green whatever profile, variant and
+ * template the order received.
+ */
+export interface EvalDesignExpectation {
+  domainProfile: DomainProfile;
+  /** Must be among the Deep Brief variant candidates for the matched scaffold. */
+  variantCandidate: string;
+  /** Allowed template decisions for `variantCandidate`: a template id or "abstained". */
+  templateDecisions: readonly string[];
+}
+
 export interface EvalPrompt {
   id: string;
   prompt: string;
@@ -8,6 +23,7 @@ export interface EvalPrompt {
     requiredFiles: string[];
     requiredImports: string[];
     shouldCompile: boolean;
+    design?: EvalDesignExpectation;
   };
 }
 
@@ -277,6 +293,51 @@ export const EVAL_PROMPTS: EvalPrompt[] = [
       requiredFiles: ["app/page.tsx"],
       requiredImports: [],
       shouldCompile: true,
+    },
+  },
+  {
+    // Everyday local trade: no 3D, no storefront. Exercises the `trades`
+    // domain profile (phone-first CTA, services, service area, trust
+    // signals) and the compound-word form detection ("offertformulär").
+    id: "plumber-local-trade",
+    prompt:
+      "Hemsida för rörmokaren Västkustens Rör i Göteborg med jour dygnet runt. Visa tjänster, serviceområde, omdömen och ett offertformulär.",
+    intent: "website",
+    expected: {
+      minFiles: 1,
+      maxFiles: 12,
+      requiredFiles: ["app/page.tsx"],
+      requiredImports: [],
+      shouldCompile: true,
+      // No inspiration, or warm-local's reviewed default; never a food truck.
+      design: {
+        domainProfile: "trades",
+        variantCandidate: "warm-local",
+        templateDecisions: ["abstained", "iBPsMqPGRTZ"],
+      },
+    },
+  },
+  {
+    // Publication, not a personal blog: exercises the `publishing` domain
+    // profile (lead story, category sections, article route) and the blog
+    // scaffold match for Swedish compounds ("nyhetsmagasin", "artiklar").
+    id: "news-magazine",
+    prompt:
+      "Nyhetsmagasin om teknik med artiklar och kategorier. Förstasidan ska ha en huvudnyhet, senaste nytt och ett nyhetsbrev.",
+    intent: "website",
+    expected: {
+      minFiles: 3,
+      maxFiles: 16,
+      requiredFiles: ["app/page.tsx"],
+      requiredImports: [],
+      shouldCompile: true,
+      // No inspiration, or one of editorial-serif's own sources (rwandan-media,
+      // Ai Blog, Stillpoint Studio); never a catalog template outside the variant.
+      design: {
+        domainProfile: "publishing",
+        variantCandidate: "editorial-serif",
+        templateDecisions: ["abstained", "1FuIGdkaNxS", "1fwaS3xF7MM", "XOMN4texeRO"],
+      },
     },
   },
 ];

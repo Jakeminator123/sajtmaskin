@@ -4,12 +4,13 @@ import type { SQL } from "drizzle-orm";
 
 const limit = vi.hoisted(() => vi.fn());
 const join = vi.hoisted(() => vi.fn());
+const where = vi.hoisted(() => vi.fn());
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
 vi.mock("@/lib/db/client", () => {
   const select = {
     from: () => select,
     leftJoin: (table: unknown, condition: SQL) => { join(table, condition); return select; },
-    where: () => select,
+    where: (condition: SQL) => { where(condition); return select; },
     orderBy: () => select,
     limit,
   };
@@ -76,5 +77,13 @@ describe("getKostnadsfriVisitStats", () => {
     expect(compiled.sql).toContain('"kostnadsfri_mail_events"."slug" = split_part("page_views"."path"');
     expect(compiled.sql).toContain('"kostnadsfri_mail_events"."outcome" = ');
     expect(compiled.params).toContain("accepted");
+  });
+
+  it("keeps direct-link step rows out of the capped read so the legacy numbers mean what they meant", async () => {
+    limit.mockResolvedValueOnce([]);
+    await getKostnadsfriVisitStats(90);
+    const compiled = new PgDialect().sqlToQuery(where.mock.calls.at(-1)![0] as SQL);
+    expect(compiled.sql).toContain(`split_part("page_views"."path", '/', 4) not in`);
+    expect(compiled.params).toEqual(expect.arrayContaining(["/kostnadsfri/%", "alina", "bygge", "byggstart", "fraga3-hoppad"]));
   });
 });

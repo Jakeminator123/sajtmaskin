@@ -23,6 +23,7 @@ import type { CodeFile } from "@/lib/gen/parser";
 import type { createPreviewPrewarmLeaseKey } from "@/lib/gen/preview/preview-prewarm";
 import { prewarmPreviewSession } from "@/lib/gen/preview/preview-prewarm";
 import { dumpOwnEngineCodegenFromFullSystem } from "@/lib/gen/prompt-dump";
+import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
 import { logRequestKindClassification } from "../request-kind-log";
 import type {
   normalizeRequestAttachments,
@@ -61,6 +62,8 @@ import { buildQaShortCircuitStream, generateQaShortCircuitText } from "./qa-shor
 /** Runs the codegen turn end-to-end and returns the streaming Response. */
 export async function runCodegenTurn(params: {
   acceptedRegistryBlock?: AcceptedRegistryBlock | null;
+  /** The customer chose a registry block as the reference for this build. */
+  registryReferenceOrder?: boolean;
   confirmedHeroOrder?: ConfirmedHeroOrder;
   req: Request;
   onGenerationStarted?: () => void;
@@ -232,7 +235,7 @@ export async function runCodegenTurn(params: {
         wrapStreamForPromptToDoneMetric(buildQaShortCircuitStream({ chatId, text: assistantText }), {
           kind: "followup",
           promptStartedAt,
-          signal: req.signal,
+          signal: generationAbortSignal(req),
           chatId,
         }),
         { headers: createSSEHeaders() },
@@ -266,7 +269,7 @@ export async function runCodegenTurn(params: {
       const assistantText = (
         await generateQaShortCircuitText({
           optimizedMessage,
-          signal: req.signal,
+          signal: generationAbortSignal(req),
         })
       ).trim();
       if (!assistantText) {
@@ -370,7 +373,11 @@ export async function runCodegenTurn(params: {
   const orchestrationStartedAt = Date.now();
   const order = params.confirmedHeroOrder;
   if (order) orchestrationInput.confirmedHeroCorrection = order.choice;
-  const orchestrationBase = await resolveOrchestrationBase(orchestrationInput);
+  // The customer's chosen block is the order: catalog browsing would invite the
+  // generator to pick another one.
+  const orchestrationBase = await (params.acceptedRegistryBlock || params.registryReferenceOrder
+    ? resolveOrchestrationBase(orchestrationInput, { includeRemoteUiRecipes: false })
+    : resolveOrchestrationBase(orchestrationInput));
   if (params.acceptedRegistryBlock && priorDesignPlan) orchestrationBase.buildSpec.designPlan = priorDesignPlan;
   debugLog("orchestration", "Follow-up orchestration base resolved", {
     chatId,
@@ -583,7 +590,7 @@ export async function runCodegenTurn(params: {
       model: generatorModel,
       chatHistory,
       thinking: effectiveGeneratorThinking,
-      abortSignal: req.signal,
+      abortSignal: generationAbortSignal(req),
       maxSteps: resolveOwnEngineMaxSteps({
         buildSpec: orchestrationBase.buildSpec,
         userMessage: followUpIntentMessage,

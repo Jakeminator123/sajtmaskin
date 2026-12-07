@@ -69,9 +69,13 @@ export function hasRegistrySiteOrder(text: string): boolean {
     !OPTIONS.test(opening) && !NON_ORDERING_USE.test(prompt));
 }
 
+/** Opens the app's "Visa andra förslag" turn. The customer's words after it describe new options, never a build. */
+export const REFINE_PROPOSAL_PREFIX = "Föreslå andra blockalternativ:";
+
 export function registryAdviceKind(text: string): "compare" | "decline" | null {
   const prompt = text.trim();
   if (DECLINE.test(prompt)) return "decline";
+  if (prompt.startsWith(REFINE_PROPOSAL_PREFIX)) return "compare";
   if (BUILD_CLAUSE.test(prompt)) return null;
 
   const discovery = DISCOVERY_OPENER.test(prompt);

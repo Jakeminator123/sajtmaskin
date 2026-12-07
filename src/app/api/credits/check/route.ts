@@ -1,13 +1,15 @@
 /**
  * API Route: Check if user can generate/refine
  * GET /api/credits/check?action=generate|refine&executionMode=codegen|plan|repair
+ *
+ * Svarar med samma beslut som grinden (`evaluateCredits` i
+ * `@/lib/credits/server`): startkrav per nivå, kontots gratisversioner bara på
+ * Låg, Mellan och Hög, och spärr när saldot är negativt (H03, H19, H25).
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth/auth";
-import { isTestUser } from "@/lib/db/services/users";
-import { getCreditCost, type CreditAction, type PricingContext } from "@/lib/credits/pricing";
-import { resolvePricingSettings } from "@/lib/db/services/pricing-settings";
+import { evaluateCredits } from "@/lib/credits/server";
+import { FREE_GENERATION_ACCOUNT_PROMISE, type CreditAction, type PricingContext } from "@/lib/credits/pricing";
 
 const VALID_ACTIONS = new Set<CreditAction>([
   "prompt.create",
@@ -56,7 +58,7 @@ function resolveExecutionMode(searchParams: URLSearchParams): CreditsExecutionMo
 
   // Legacy callers still receive the same response shape, but missing mode is
   // deliberately fail-safe: only an explicit own-engine codegen check may
-  // advertise or spend the account's one free generation.
+  // advertise or spend the account's free versions.
   return "other";
 }
 
@@ -70,28 +72,26 @@ export async function GET(req: NextRequest) {
       quality: (searchParams.get("quality") as PricingContext["quality"]) || null,
       target: (searchParams.get("target") as PricingContext["target"]) || null,
     };
-    const pricing = await resolvePricingSettings();
-    const cost = getCreditCost(action, context, pricing.creditActionPrices);
     const isGenerationAction = action === "prompt.create" || action === "prompt.refine";
-    const freeGenerationEligible = isGenerationAction && executionMode === "codegen";
-
-    // Try to get authenticated user
-    const user = await getCurrentUser(req);
+    const codegenGeneration = isGenerationAction && executionMode === "codegen";
+    const evaluation = await evaluateCredits(req, action, context, {
+      allowFreeGeneration: codegenGeneration,
+    });
+    // Gratisversionerna gäller bara explicit codegen på Låg, Mellan och Hög.
+    const freeGenerationEligible = codegenGeneration && evaluation.freeGenerationTierAllowed;
+    const user = evaluation.user;
 
     if (user) {
       // Admin/test users always have unlimited credits
-      const isAdmin = isTestUser(user);
-      const usingFreeGeneration =
-        !isAdmin && freeGenerationEligible && user.free_generation_available;
-      const canProceed = isAdmin || usingFreeGeneration || user.diamonds >= cost;
-
+      const isAdmin = evaluation.isTest;
       return NextResponse.json({
         success: true,
-        canProceed,
-        reason: canProceed ? null : "Du har slut på credits. Köp fler för att fortsätta.",
+        canProceed: evaluation.allowed,
+        reason: evaluation.allowed ? null : evaluation.reason,
         authenticated: true,
         balance: isAdmin ? 9999 : user.diamonds,
-        cost: isAdmin ? 0 : cost,
+        cost: isAdmin ? 0 : evaluation.cost,
+        required: isAdmin ? 0 : evaluation.required,
         executionMode,
         freeGenerationEligible,
         // Effective availability for this exact operation. Keep the raw
@@ -99,7 +99,8 @@ export async function GET(req: NextRequest) {
         // as payment for work where it is deliberately disabled.
         freeGenerationAvailable: freeGenerationEligible && user.free_generation_available,
         accountFreeGenerationAvailable: user.free_generation_available,
-        usingFreeGeneration,
+        // A denied start (negative balance) spends nothing, not even the entitlement.
+        usingFreeGeneration: evaluation.allowed && evaluation.usingFreeGeneration,
       });
     }
 
@@ -107,10 +108,11 @@ export async function GET(req: NextRequest) {
       success: true,
       canProceed: false,
       reason: freeGenerationEligible
-        ? "Skapa ett konto eller logga in för att fortsätta. Kontot får en kostnadsfri första generering."
+        ? `Skapa ett konto eller logga in för att fortsätta. ${FREE_GENERATION_ACCOUNT_PROMISE}`
         : "Skapa ett konto eller logga in för att fortsätta.",
       authenticated: false,
-      cost,
+      cost: evaluation.cost,
+      required: evaluation.required,
       executionMode,
       freeGenerationEligible,
       requiresAuth: true,

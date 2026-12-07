@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { omitSourceImageUrls } from "./source-page";
 import type { Message, Version } from "@/lib/db/chat-repository/types";
 import { AGENT_BUILD_ORDER_PART, parseAgentBuildOrder, type AgentBuildOrder } from "./agent-build-order";
 import { readVersionDesignPlan } from "@/lib/builder/design-plan";
@@ -148,13 +149,13 @@ export function resolveAcceptedRegistryBlock(
   };
 }
 
-export function registryBlockInstructions(block: AcceptedRegistryBlock): string {
+export function registryBlockInstructions(block: AcceptedRegistryBlock, omittedImageUrls: readonly string[] = []): string {
   return [
     `Customer-approved section ${block.choice.section} at route ${block.choice.route} on design plan ${block.choice.planRevision}. Registry source revision ${block.sourceRevision}.`,
     `In ${block.pagePath}, import { ${block.entryExport} } from "${block.entryImport}" and render it as a self-closing component in the default page's returned JSX. Replace the corresponding existing <section> in place. Preserve all unrelated markup, links, typography, and theme tokens.`,
     CUSTOMER_PROPS[block.choice.section],
     "Pass the existing section's exact customer text, prices and links in their current reading order. Use inline literal props or top-level literal const data for verification. The existing section anchor is carried across by the engine. Sites without a verifiable existing section need a separate content edit first.",
-    ...(block.customerRequest ? [`Original customer request (JSON text): ${JSON.stringify(block.customerRequest)}`] : []),
+    ...(block.customerRequest ? [`Original customer request (JSON text): ${JSON.stringify(omitSourceImageUrls(block.customerRequest, omittedImageUrls))}`] : []),
     "Emit only the changed page. The engine provides these exact registry files and their dependencies.",
     ...block.files.filter(({ path }) => path.startsWith("components/blocks/") && !path.includes("/registry-ui/"))
       .map((file) => [file.path, file.content].join("\n")),

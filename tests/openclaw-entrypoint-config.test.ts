@@ -502,3 +502,29 @@ describe.skipIf(!shell)("docker-entrypoint.sh config generation", { timeout: 30_
     ).toThrow();
   });
 });
+
+// Runs the generator directly with Node, so it needs no POSIX shell.
+describe("generate-config.mjs concurrency cap (H04)", () => {
+  function generate(env: Record<string, string>) {
+    const dir = mkdtempSync(path.join(tmpdir(), "openclaw-concurrency-"));
+    sandboxes.push(dir);
+    const configFile = path.join(dir, "openclaw.json");
+    execFileSync(process.execPath, [CONFIG_GENERATOR, configFile, dir], {
+      env: { NODE_ENV: "test", OPENCLAW_GATEWAY_TOKEN: "test-token", ...env },
+      stdio: "pipe",
+    });
+    return JSON.parse(readFileSync(configFile, "utf8")) as { agents: { defaults: { maxConcurrent: number } } };
+  }
+
+  it("H04: caps parallel agent runs at 4 by default and honours an override", () => {
+    expect(generate({}).agents.defaults.maxConcurrent).toBe(4);
+    expect(generate({ OPENCLAW_MAX_CONCURRENT: " 6 " }).agents.defaults.maxConcurrent).toBe(6);
+  });
+
+  it.each(["0", "-2", "four", "1.5", "1000"])(
+    "H04: refuses OPENCLAW_MAX_CONCURRENT=%s instead of writing an unbounded config",
+    (value) => {
+      expect(() => generate({ OPENCLAW_MAX_CONCURRENT: value })).toThrow();
+    },
+  );
+});

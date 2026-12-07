@@ -11,7 +11,7 @@ import { resetInitBuildChoices } from "@/lib/builder/init-build-choices";
 import { useChatMessaging } from "./useChatMessaging";
 import { bindPendingBuildChat, buildRequestIntent, pendingBuildRequest } from "./build-request";
 
-vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn(), message: vi.fn() }) }));
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn(), message: vi.fn(), dismiss: vi.fn() }) }));
 vi.mock("@/lib/utils/debug", () => ({ debugLog: vi.fn(), errorLog: vi.fn(), warnLog: vi.fn() }));
 const noop = () => {};
 const router = { replace: noop };
@@ -44,11 +44,16 @@ function useVersionFlow(props: { projectId: string; chatId: string; versions: Ve
   return { ...messaging, ...callbacks, activeVersionId: derived.activeVersionId, userVersionSelection };
 }
 
+/** Build orders only: each broken stream also reads its receipt (GET, unreachable here). */
+const posts = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
+
 beforeEach(() => {
   sessionStorage.clear(); localStorage.clear(); resetInitBuildChoices(); fetchMock.mockReset();
-  fetchMock.mockImplementation(async () => new Response(new ReadableStream({
-    pull(controller) { controller.error(new TypeError("network error")); },
-  }), { headers: { "content-type": "text/event-stream" } }));
+  fetchMock.mockImplementation(async (url: string) => String(url).endsWith("/build-request")
+    ? new Response(null, { status: 503 })
+    : new Response(new ReadableStream({
+      pull(controller) { controller.error(new TypeError("network error")); },
+    }), { headers: { "content-type": "text/event-stream" } }));
   vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => { vi.unstubAllGlobals(); resetInitBuildChoices(); });
@@ -60,14 +65,14 @@ describe("manual base-version intent versus automatic version synchronization", 
     act(() => view.result.current.handleVersionSelect("ver_1"));
     fetchMock.mockResolvedValueOnce(Response.json({ reason: "stale_base_version", latestVersionId: "ver_4" }, { status: 409 }));
     await act(async () => { await view.result.current.sendMessage("Ändra rubriken till Sommar"); });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    const rebased = fetchMock.mock.calls[1][1] as RequestInit;
+    expect(posts()).toHaveLength(2);
+    const rebased = posts()[1][1] as RequestInit;
     expect(JSON.parse(String(rebased.body)).meta.engineBaseVersionId).toBe("ver_4");
     view.rerender({ ...props, versions: [version(4), ...initialVersions] });
     await act(async () => { await view.result.current.sendMessage("Ändra rubriken till Sommar"); });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect((fetchMock.mock.calls[2][1] as RequestInit).headers).toEqual(rebased.headers);
-    expect((fetchMock.mock.calls[2][1] as RequestInit).body).toBe(rebased.body);
+    expect(posts()).toHaveLength(3);
+    expect((posts()[2][1] as RequestInit).headers).toEqual(rebased.headers);
+    expect((posts()[2][1] as RequestInit).body).toBe(rebased.body);
   });
 
   it("retires an init receipt only when the next send deliberately chooses a base version", () => {
@@ -94,6 +99,27 @@ describe("manual base-version intent versus automatic version synchronization", 
     expect(view.result.current.userVersionSelection).toBeUndefined();
   });
 
+  it("H20: builds the same instruction on a just-restored version instead of reusing the order a lost connection left behind", async () => {
+    const props = { projectId: crypto.randomUUID(), chatId: "version-chat", versions: initialVersions };
+    const view = renderHook(useVersionFlow, { initialProps: props });
+    await act(async () => { await view.result.current.sendMessage("Ändra rubriken till Sommar"); });
+    const first = posts()[0][1] as RequestInit;
+    expect(JSON.parse(String(first.body)).meta.engineBaseVersionId).toBe("ver_3");
+
+    // Återställ answers with the id of the draft it just created, and the
+    // version history selects it before the version list has been refetched.
+    act(() => view.result.current.handleVersionSelect("ver_5"));
+    view.rerender({ ...props, versions: [version(5), ...initialVersions] });
+    expect(view.result.current.activeVersionId).toBe("ver_5");
+
+    await act(async () => { await view.result.current.sendMessage("Ändra rubriken till Sommar"); });
+    expect(posts()).toHaveLength(2);
+    const next = posts()[1][1] as RequestInit;
+    expect(next.headers).not.toEqual(first.headers);
+    expect(JSON.parse(String(next.body)).meta.engineBaseVersionId).toBe("ver_5");
+    view.unmount();
+  });
+
   it.each(["manual-other", "automatic", "manual-same"] as const)("keeps the correct order after a disconnected send: %s", async (change) => {
     const projectId = crypto.randomUUID();
     const props = { projectId, chatId: "version-chat", versions: initialVersions };
@@ -113,8 +139,8 @@ describe("manual base-version intent versus automatic version synchronization", 
       expect(view.result.current.userVersionSelection?.versionId).toBe(change === "manual-other" ? "ver_1" : "ver_3");
     }
     await act(async () => { await view.result.current.sendMessage("Ändra rubriken till Sommar"); });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    const next = fetchMock.mock.calls[1][1] as RequestInit;
+    expect(posts()).toHaveLength(2);
+    const next = posts()[1][1] as RequestInit;
     if (change === "manual-other") {
       expect(next.headers).not.toEqual(first.headers);
       expect(JSON.parse(String(next.body)).meta.engineBaseVersionId).toBe("ver_1");
@@ -129,15 +155,15 @@ describe("manual base-version intent versus automatic version synchronization", 
     view.rerender({ ...props, versions: [version(4), version(2)] });
     expect(view.result.current.activeVersionId).toBe("ver_4");
     await act(async () => { await view.result.current.sendMessage("Ändra rubriken till Sommar"); });
-    expect((fetchMock.mock.calls[2][1] as RequestInit).headers).toEqual(next.headers);
-    expect((fetchMock.mock.calls[2][1] as RequestInit).body).toBe(next.body);
+    expect((posts()[2][1] as RequestInit).headers).toEqual(next.headers);
+    expect((posts()[2][1] as RequestInit).body).toBe(next.body);
     view.unmount();
 
     const reloaded = renderHook(useVersionFlow, { initialProps: { ...props, versions: [version(4), version(2)] } });
     expect(reloaded.result.current.userVersionSelection).toBeUndefined();
     await act(async () => { await reloaded.result.current.sendMessage("Ändra rubriken till Sommar"); });
-    expect((fetchMock.mock.calls[3][1] as RequestInit).headers).toEqual(next.headers);
-    expect((fetchMock.mock.calls[3][1] as RequestInit).body).toBe(next.body);
+    expect((posts()[3][1] as RequestInit).headers).toEqual(next.headers);
+    expect((posts()[3][1] as RequestInit).body).toBe(next.body);
     reloaded.unmount();
   });
 });

@@ -141,7 +141,7 @@ For a soft dossier, remove `providers`, `demoDescription`, and `envVars` entirel
 | `files` | array | no | Source files shipped under the dossier folder. `path` is relative to the dossier dir (e.g. `components/foo.tsx`). `role` is `client` / `server` / `shared`. Optional `injectionMode` overrides `codeFidelity` per file. |
 | `exposes` | array | no | Symbols the codegen LLM may import. `import` is the **target site's** import path (typically `@/components/<file>`). |
 | `lastVerified` | date | yes | YYYY-MM-DD for the latest acceptance evidence, or the imported source date while `verificationStatus` is `unverified`. |
-| `verificationStatus` | enum | recommended | New drafts must use `unverified`; change to `accepted` only after the acceptance checklist has real evidence. Omission is backward compatibility for existing accepted manifests, not an authoring default. |
+| `verificationStatus` | enum | yes | New drafts must use `unverified`. Change to `accepted` only after the acceptance checklist has real evidence and `data/dossiers/_evidence/<id>.json` records it (`dossiers:validate-all` rejects an omitted value and `accepted` without a record). |
 | `sourceRepoUrl` | URI | no | Optional pointer to the upstream reference. |
 | `notes` | string (≤600) | no | Curator-only. NOT surfaced to the LLM. |
 
@@ -243,7 +243,9 @@ local `npx tsc --noEmit` pointing at the file before declaring it ready.
    and is importable via the path declared in `exposes[].import`.
 7. A new draft has `verificationStatus: "unverified"` and `lastVerified` records
    its imported source date. Change the status to `accepted` and update the date
-   only after visually verifying a sample brief on a real preview build.
+   only after the acceptance checklist in
+   [`dossier-system.md`](../contracts/dossier-system.md#re-verification-and-acceptance-evidence)
+   has passed, and write its evidence record in `data/dossiers/_evidence/<id>.json`.
 8. If a new capability is introduced, add its dossier-group mapping, regenerate
    the capability-map projection, AND add a matching `RULE` in
    [`src/lib/gen/capability-inference.ts`](../../src/lib/gen/capability-inference.ts)

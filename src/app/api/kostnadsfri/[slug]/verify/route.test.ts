@@ -33,14 +33,17 @@ vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({
   getKostnadsfriBoundProjectIdForOwner,
 }));
 
+const ensureQuickDemo = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
+vi.mock("@/lib/db/services/kostnadsfri-quick", () => ({ ensureQuickDemo }));
+
 vi.mock("@/lib/db/services/users", () => ({
   updateUserLastLogin: vi.fn(async () => undefined),
 }));
 
-vi.mock("@/lib/rate-limit", () => ({
-  withRateLimit: (_request: unknown, _endpoint: string, handler: () => Promise<Response>) =>
-    handler(),
-}));
+const withRateLimit = vi.hoisted(() =>
+  vi.fn((_request: unknown, _endpoint: string, handler: () => Promise<Response>) => handler()),
+);
+vi.mock("@/lib/rate-limit", () => ({ withRateLimit }));
 
 vi.mock("@/lib/db/services/kostnadsfri", () => ({
   getKostnadsfriPageBySlug,
@@ -90,6 +93,8 @@ afterEach(() => {
   getKostnadsfriBoundProjectIdForOwner.mockResolvedValue(null);
   delete process.env.KOSTNADSFRI_PASSWORD_SEED;
   delete process.env.KOSTNADSFRI_API_KEY;
+  delete process.env.QUICK_KOSTNADSFRI;
+  ensureQuickDemo.mockResolvedValue(null);
 });
 
 beforeEach(() => {
@@ -634,3 +639,156 @@ describe("kostnadsfri verify route — kampanjkonto", () => {
     expect(setAuthCookie).not.toHaveBeenCalled();
   });
 });
+
+describe("kostnadsfri verify route: snabbförslag efter rätt kod", () => {
+  const quickDraft = {
+    version: 1 as const,
+    nonce: "11111111-2222-4333-8444-555555555555",
+    expiresAt: Date.now() + 86_400_000,
+    site: {},
+    completed: [],
+    attempts: 0,
+    demoUserId: null,
+    pending: null,
+  };
+
+  function enableQuick() {
+    process.env.QUICK_KOSTNADSFRI = "1";
+    process.env.KOSTNADSFRI_PASSWORD_SEED = "test-seed";
+    verifyPassword.mockReturnValue(true);
+  }
+
+  async function verify(row = pageRow({ industry: "Taxi" }), extra: Record<string, unknown> = {}) {
+    getKostnadsfriPageBySlug.mockResolvedValue(row);
+    const res = await POST(verifyRequest("zax-2-0-ab", "secret", undefined, extra), {
+      params: Promise.resolve({ slug: "zax-2-0-ab" }),
+    });
+    return { res, body: await res.json() };
+  }
+
+  it("lämnar guiden orörd när snabbspåret är avstängt", async () => {
+    verifyPassword.mockReturnValue(true);
+    const { res, body } = await verify();
+    expect(res.status).toBe(200);
+    expect(body.quickPath).toBeUndefined();
+    expect(ensureQuickDemo).not.toHaveBeenCalled();
+  });
+
+  it("ger kampanjbesökaren en relativ adress till förslaget, med mejlets spårning", async () => {
+    enableQuick();
+    const row = pageRow({ industry: "Taxi" });
+    ensureQuickDemo.mockResolvedValue({ page: row, draft: quickDraft });
+    getAcceptedKostnadsfriMailEvent.mockResolvedValue(null);
+    const { body } = await verify(row, { mailId: "a".repeat(32), variant: "animated" });
+    expect(body.account).toBe("campaign");
+    const url = new URL(body.quickPath, "http://localhost");
+    expect(body.quickPath.startsWith("/kostnadsfri/zax-2-0-ab?visa=")).toBe(true);
+    expect(url.searchParams.get("visa")).toMatch(/^[\w-]{43}$/);
+    expect(url.searchParams.get("mail_id")).toBe("a".repeat(32));
+    expect(url.searchParams.get("variant")).toBe("animated");
+    expect(url.hash).toMatch(/^#demo=[\w-]{43}$/);
+  });
+
+  it("bygger förslaget av radens bransch och den verifierade profilen", async () => {
+    enableQuick();
+    const row = pageRow({
+      industry: "Taxi",
+      extra_data: { profile: { registeredOffice: "Kista", businessDescription: "Bolaget ska bedriva taxitrafik samt därmed förenlig verksamhet." } },
+    });
+    await verify(row);
+    const [slug, prepare] = ensureQuickDemo.mock.calls[0] as unknown as [string, (page: typeof row) => unknown];
+    expect(slug).toBe("zax-2-0-ab");
+    expect(prepare(row)).toMatchObject({ template: "transport", place: "Kista", offerings: [{ title: "Taxitrafik" }] });
+  });
+
+  // Den klassiska vägen (länk och kod) är kampanjens mätbas och ändras inte av D7
+  // (2026-12-07): utan igenkänd bransch får företaget guiden, som förut.
+  it("skapar inget nytt förslag efter koden när branschen inte känns igen", async () => {
+    enableQuick();
+    const unknown = pageRow({
+      industry: "Övrigt",
+      extra_data: { profile: { businessDescription: "Bolaget ska bedriva taxitrafik samt därmed förenlig verksamhet." } },
+    });
+    await verify(unknown);
+    const [, prepare] = ensureQuickDemo.mock.calls[0] as unknown as [string, (page: Record<string, unknown>) => unknown];
+    expect(prepare(unknown)).toBeNull();
+    expect(prepare({ ...unknown, industry: null })).toBeNull();
+    expect(prepare({ ...unknown, industry: "Lagerbolag" })).toBeNull();
+    expect(prepare({ ...unknown, industry: "Taxi" })).toMatchObject({ template: "transport" });
+
+    // En fotomall kräver en styrkt undertyp och räknas som igenkänd.
+    const barber = pageRow({
+      company_name: "Melvins Barbershop AB",
+      industry: "Övrigt",
+      extra_data: { profile: { businessDescription: "Bolaget ska bedriva herrklippning och skäggvård." } },
+    });
+    await verify(barber);
+    const [, preparePhoto] = ensureQuickDemo.mock.calls[1] as unknown as [string, (page: typeof barber) => unknown];
+    expect(preparePhoto(barber)).toMatchObject({ template: "barber" });
+  });
+
+  it("behåller guiden för eget konto och för ett bygge som startade i guiden", async () => {
+    enableQuick();
+    getCurrentUser.mockResolvedValue({ id: "user_own", email: "eget@example.com", provider: "email" });
+    expect((await verify()).body.quickPath).toBeUndefined();
+    getCurrentUser.mockResolvedValue(null);
+    getKostnadsfriBoundProjectIdForOwner.mockResolvedValue("project_legacy");
+    const { body } = await verify();
+    expect(body.boundProjectId).toBe("project_legacy");
+    expect(body.quickPath).toBeUndefined();
+    expect(ensureQuickDemo).not.toHaveBeenCalled();
+  });
+
+  it("leder tillbaka till förslaget när projektet skapades från det", async () => {
+    enableQuick();
+    getKostnadsfriBoundProjectIdForOwner.mockResolvedValue("project_quick");
+    const row = pageRow({ industry: "Taxi", extra_data: { quickBuilder: { version: 1 } } });
+    ensureQuickDemo.mockResolvedValue({ page: row, draft: quickDraft });
+    expect((await verify(row)).body.quickPath).toContain("?visa=");
+  });
+
+  it("verifierar ändå när förslaget inte kan förberedas", async () => {
+    enableQuick();
+    ensureQuickDemo.mockRejectedValue(new Error("db down"));
+    const { res, body } = await verify();
+    expect(res.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.quickPath).toBeUndefined();
+  });
+});
+
+// Ägarbeslutet 2026-12-06 (PR #1946) gäller med begränsningen av kodförsök kvar:
+// koden ger nu också förslagets nycklar, så gränsen får inte falla bort.
+describe("kostnadsfri verify route: begränsning av kodförsök", () => {
+  it("prövar varje kod genom IP-gränsen, 10 försök per 15 minuter", async () => {
+    const { RATE_LIMITS } = await vi.importActual<typeof import("@/lib/rate-limit")>("@/lib/rate-limit");
+    expect(RATE_LIMITS["kostnadsfri:verify"]).toEqual({ maxRequests: 10, windowMs: 15 * 60 * 1000 });
+    getKostnadsfriPageBySlug.mockResolvedValue(pageRow());
+
+    const res = await POST(verifyRequest("zax-2-0-ab", "fel"), { params: Promise.resolve({ slug: "zax-2-0-ab" }) });
+
+    expect(res.status).toBe(401);
+    expect(withRateLimit).toHaveBeenCalledTimes(1);
+    expect(withRateLimit.mock.calls[0]?.[1]).toBe("kostnadsfri:verify");
+  });
+
+  it("svarar 429 utan att pröva koden, logga in eller skapa förslaget när gränsen är nådd", async () => {
+    process.env.QUICK_KOSTNADSFRI = "1";
+    process.env.KOSTNADSFRI_PASSWORD_SEED = "test-seed";
+    verifyPassword.mockReturnValue(true);
+    getKostnadsfriPageBySlug.mockResolvedValue(pageRow({ industry: "Taxi" }));
+    withRateLimit.mockImplementationOnce(async () =>
+      new Response(JSON.stringify({ error: "Too many requests" }), { status: 429 }),
+    );
+
+    const res = await POST(verifyRequest("zax-2-0-ab", "secret"), { params: Promise.resolve({ slug: "zax-2-0-ab" }) });
+
+    expect(res.status).toBe(429);
+    expect(getKostnadsfriPageBySlug).not.toHaveBeenCalled();
+    expect(verifyPassword).not.toHaveBeenCalled();
+    expect(findOrCreateKostnadsfriCampaignUser).not.toHaveBeenCalled();
+    expect(ensureQuickDemo).not.toHaveBeenCalled();
+    expect(res.headers.get("set-cookie")).toBeNull();
+  });
+});
+

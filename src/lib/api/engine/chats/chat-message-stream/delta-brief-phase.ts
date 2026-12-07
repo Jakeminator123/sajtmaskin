@@ -32,6 +32,7 @@ import {
   OPENCLAW_PREPARED_PROMPT_SOURCE,
 } from "@/lib/openclaw/prepared-prompt";
 import { shouldIgnorePersistedScaffoldForMatch } from "@/lib/providers/own-engine/follow-up-clarification";
+import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
 import { debugLog } from "@/lib/utils/debug";
 import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
 
@@ -231,9 +232,11 @@ export async function runClearRedesignDeltaBriefPhase(params: {
       modelTier: resolvedModelTier,
       assistModelHint: metaPromptAssistModel,
       imageGenerations: resolvedImageGenerations,
-      signal: req.signal,
+      signal: generationAbortSignal(req),
       variantHints: deltaVariantHintsText,
       priorDesignContext: priorContext,
+      // A redesign order is short by nature; the existing site is its content.
+      allowExpansion: false,
     });
     if (deltaBriefResult) {
       metaBrief = deltaBriefResult.brief;

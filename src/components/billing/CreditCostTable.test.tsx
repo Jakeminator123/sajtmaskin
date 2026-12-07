@@ -1,36 +1,82 @@
-import { describe, expect, it } from "vitest";
-import { CREDIT_COST_BREAKDOWN } from "@/lib/credits/pricing";
-import { CREDIT_PACKAGES } from "@/lib/billing/credit-packages";
-import { smallestPackageExample } from "./CreditCostTable";
+/**
+ * H03: prissidan visar startkrav och typisk kostnad för byggen, inte ett fast
+ * slutpris eller ett exakt paketexempel. Assertions använder vanliga
+ * DOM-egenskaper; repo saknar jest-dom.
+ */
+import { render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  DEFAULT_CREDIT_ACTION_PRICES,
+  GENERATION_OVERDRAFT_CREDITS,
+  GENERATION_START_CREDITS,
+  TYPICAL_GENERATION_CREDITS,
+} from "@/lib/credits/pricing";
+import { CreditCostTable, generationPriceRows, lowestFixedPromptPrice } from "./CreditCostTable";
 
-describe("smallestPackageExample", () => {
-  it("describes what the smallest package covers with the default prices", () => {
-    const text = smallestPackageExample(CREDIT_COST_BREAKDOWN);
-    const pkg = CREDIT_PACKAGES[0];
-    if (CREDIT_COST_BREAKDOWN.generatePro + CREDIT_COST_BREAKDOWN.deploy > pkg.credits) {
-      expect(text).toBeNull();
-      return;
-    }
-    expect(text).toContain(`${pkg.name} (${pkg.credits} credits)`);
-    expect(text).toContain("en generering");
-    expect(text).toContain("en publicering");
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({ ok: false, json: async () => ({}) }),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("H03: prissidan visar startkrav och typisk kostnad", () => {
+  it("lists start requirement and typical range for every selectable tier", () => {
+    const rows = generationPriceRows(DEFAULT_CREDIT_ACTION_PRICES);
+    expect(rows.map((row) => row.label)).toEqual([
+      "Generering (Låg)",
+      "Generering (Mellan)",
+      "Generering (Hög)",
+      "Generering (Extra hög)",
+      "Förfining (Låg)",
+      "Förfining (Mellan)",
+      "Förfining (Hög)",
+      "Förfining (Extra hög)",
+    ]);
+    const premiumCreate = rows.find((row) => row.label === "Generering (Hög)");
+    expect(premiumCreate?.start).toBe(GENERATION_START_CREDITS.promptCreate.premium);
+    expect(premiumCreate?.typical).toEqual(TYPICAL_GENERATION_CREDITS.promptCreate.premium);
+    const proRefine = rows.find((row) => row.label === "Förfining (Låg)");
+    expect(proRefine?.start).toBe(GENERATION_START_CREDITS.promptRefine.pro);
+    expect(proRefine?.typical).toEqual(TYPICAL_GENERATION_CREDITS.promptRefine.pro);
   });
 
-  it("never promises more than the package holds", () => {
-    expect(
-      smallestPackageExample({ ...CREDIT_COST_BREAKDOWN, generatePro: 1_000 }),
-    ).toBeNull();
-    expect(smallestPackageExample({ ...CREDIT_COST_BREAKDOWN, refinePro: 0 })).toBeNull();
-  });
-
-  it("counts refinements left after one generation and one publish", () => {
-    const text = smallestPackageExample({
-      ...CREDIT_COST_BREAKDOWN,
-      generatePro: 10,
-      deploy: 9,
-      refinePro: 5,
+  it("follows an admin price that is higher than the start table", () => {
+    const rows = generationPriceRows({
+      ...DEFAULT_CREDIT_ACTION_PRICES,
+      promptCreate: { ...DEFAULT_CREDIT_ACTION_PRICES.promptCreate, ultra: 140 },
     });
-    const refines = Math.floor((CREDIT_PACKAGES[0].credits - 19) / 5);
-    expect(text).toContain(`${refines} förfiningar`);
+    expect(rows.find((row) => row.label === "Generering (Extra hög)")?.start).toBe(140);
+  });
+
+  it("names the lowest fixed price for plan mode and clarifying questions", () => {
+    expect(lowestFixedPromptPrice(DEFAULT_CREDIT_ACTION_PRICES)).toBe(
+      DEFAULT_CREDIT_ACTION_PRICES.promptRefine.pro,
+    );
+  });
+
+  it("renders start requirement, typical cost and the overdraft rule without a package promise", () => {
+    render(<CreditCostTable />);
+
+    expect(
+      screen.getAllByText(`Minst ${GENERATION_START_CREDITS.promptCreate.pro} i saldo`).length,
+    ).toBeGreaterThan(0);
+    const typical = TYPICAL_GENERATION_CREDITS.promptCreate.max;
+    expect(screen.getAllByText(`typiskt ${typical.low}–${typical.high} credits`).length).toBeGreaterThan(0);
+    expect(
+      screen.getByText(new RegExp(`upp till ${GENERATION_OVERDRAFT_CREDITS} credits mer än saldot`)),
+    ).toBeTruthy();
+    expect(screen.getByText(/Nedladdning fungerar alltid/)).toBeTruthy();
+    // H25: tre gratis versioner, ett bygge och två ändringar, upp till Hög.
+    expect(
+      screen.getByText(
+        /De tre första färdiga versionerna på Låg, Mellan eller Hög är kostnadsfria .*ett bygge och två ändringar/,
+      ),
+    ).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/räcker till/);
   });
 });

@@ -257,6 +257,12 @@ export type ModelInfoData = {
   deepBriefReasoning?: string | null;
   /** Fallback ritning when reasoning is missing. */
   deepBriefBlueprint?: string | null;
+  /**
+   * What the init brief assumed for a short order, in the customer's language.
+   * Rendered for every customer on the generation card (H09), not only in the
+   * admin log.
+   */
+  deepBriefAssumptions?: string[] | null;
 };
 
 export type IntegrationSseSignal = {
@@ -398,6 +404,18 @@ export type ChatMessagingParams = {
    * `refine` for a follow-up. Those reasons do not navigate away on dismiss.
    */
   onAuthRequired?: (reason: "generation" | "refine") => void;
+  /**
+   * The credit gate refused a build or change (402 `insufficientCredits`).
+   * Builder opens its existing modal with «Köp credits» (H25 D3); the
+   * composer keeps the draft.
+   */
+  onCreditsRequired?: () => void;
+  /**
+   * H24: opening a chat follows a build that still runs on the server (the
+   * customer closed the tab or left the chat), shows its version when it is
+   * done, or offers «Försök igen» when it failed. Only the builder sets it.
+   */
+  resumeBuildOnOpen?: boolean;
 };
 
 /**
@@ -410,6 +428,9 @@ export type ChatMessagingParams = {
  * - `empty_message` — nothing to send.
  * - `auth_required` — Sajtmaskin login is missing or the session expired.
  *   The composer keeps the draft; Builder's login modal should already be open.
+ * - `insufficient_credits` — the credit gate refused the turn (402) before the
+ *   user row. The composer keeps the draft; Builder's credits modal with
+ *   «Köp credits» should already be open.
  * - `create_chat_failed` — no chat existed and creating one failed.
  * - `stale_base_version` — server head moved past the base this request was
  *   built on, and the single auto-rebase retry did not resolve it (409).
@@ -425,6 +446,7 @@ export type ChatMessagingParams = {
 export type SendMessageRejectionReason =
   | "empty_message"
   | "auth_required"
+  | "insufficient_credits"
   | "create_chat_failed"
   | "stale_base_version"
   | "hero_correction_unavailable"
@@ -479,8 +501,42 @@ export type SendMessageOutcome =
        */
       turnRecorded: boolean;
     }
-  | { status: "aborted"; by: "client" | "server" }
-  | { status: "failed"; message: string };
+  | {
+      status: "aborted";
+      by: "client" | "server";
+      /**
+       * Set when the customer pressed Avbryt (`cancelActiveGeneration({
+       * stoppedByCustomer: true })`), which stops the build on the server too.
+       * A client abort without it (leaving the chat or the builder, a template
+       * switch, Hem) can leave the build running on the server.
+       */
+      stoppedByCustomer?: true;
+    }
+  | {
+      status: "failed";
+      message: string;
+      /**
+       * Set when the stream was lost and the build's state was read afterwards:
+       * the customer has already been told (`STALLED_BUILD_MESSAGES`), with a
+       * «Försök igen» where one helps. `failed`: the server knows nothing was
+       * saved. `unresolved`/`unknown`: the build may still run on the server.
+       */
+      stalledBuild?: "failed" | "unresolved" | "unknown";
+    };
+
+/**
+ * A toast's «Försök igen». `chatId` is the chat the failure happened in
+ * (`null`: a new site before its chat existed); a click in any other chat does
+ * nothing. `newSite` retries a new site as a new site, never as a follow-up in
+ * the versionless chat its failed build left behind.
+ */
+export type BuildRetryRequest = {
+  chatId: string | null;
+  message: string;
+  options?: MessageOptions;
+  newSite?: boolean;
+};
+export type RetryBuildRef = MutableRefObject<((request: BuildRetryRequest) => void) | null>;
 
 export type ChatMessagingReturn = {
   isCreatingChat: boolean;
@@ -493,5 +549,11 @@ export type ChatMessagingReturn = {
     messageText: string,
     options?: MessageOptions,
   ) => Promise<SendMessageOutcome>;
-  cancelActiveGeneration: () => void;
+  /**
+   * `stoppedByCustomer` (Avbryt): the server is told to stop the build, so its
+   * order is finished and the same text sent again orders anew. Without it
+   * (leaving the chat, a reset) the build runs on on the server and the order
+   * is kept, so coming back follows it.
+   */
+  cancelActiveGeneration: (options?: { stoppedByCustomer?: boolean }) => void;
 };

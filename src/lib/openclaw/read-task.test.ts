@@ -157,6 +157,27 @@ it("uses a selected URL only as source text and clearly distinguishes alt metada
   expect(safeFetch).not.toHaveBeenCalled();
 });
 
+it("tells the reader that a saved picture waits for the customer's tick (H10), and refuses a copy on another host", async () => {
+  logIn();
+  create.mockResolvedValue({ output_text: "Loggan är sparad. Säg var den ska sitta." });
+  const saved = { url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg" };
+  const source = (copy: typeof saved) => ({ source: {
+    url: "https://www.dg97.se/", passage: "",
+    image: { url: "https://www.dg97.se/logga.jpg", alt: "DG97 - Kontorshotell", saved: copy },
+  } });
+  const response = await answerOpenClawReadTask(request, source(saved), "använd den här loggan");
+  expect(response.status).toBe(200);
+  const [payload] = create.mock.calls[0]!;
+  expect(payload.instructions).toContain("sparad för sajten och väntar i skrivrutan");
+  expect(payload.instructions).toContain("«Använd i nästa bygge»");
+  expect(payload.instructions).toContain("Be inte kunden ladda upp den igen");
+  expect(payload.input[0].content[0].text).toContain(`"savedImage":"${saved.url}"`);
+
+  const forged = await answerOpenClawReadTask(request, source({ ...saved, url: "https://evil.example/kallbild.jpg" }), "använd den här loggan");
+  expect(forged.status).toBe(400);
+  expect(create).toHaveBeenCalledTimes(1);
+});
+
 it("sends the owned image to vision without web search or executable action markup", async () => {
   logIn();
   const url = "https://files.public.blob.vercel-storage.com/owner/media/chair.png";

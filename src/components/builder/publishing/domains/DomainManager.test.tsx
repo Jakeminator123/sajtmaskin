@@ -11,9 +11,10 @@
  * fetch is mocked per-endpoint via a URL switch (mirrors SeoOptInPanel.test).
  */
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DomainManager } from "./DomainManager";
+import { CENTENARIAN_ID_ERROR } from "@/lib/domains/registrant";
 
 type FetchHandler = (url: string, init?: RequestInit) => Response | Promise<Response>;
 
@@ -60,14 +61,210 @@ describe("DomainManager error/status surfacing", () => {
     try {
       await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
       expect(screen.getByText(/Vi kontrollerar DNS och HTTPS/)).toBeTruthy();
+      const stages = () => screen.getAllByRole("listitem").map((item) => item.textContent);
+      expect(stages()).toEqual(expect.arrayContaining(["Betalning klar", "Registrering hos Loopia klar", "Koppling till din sajt pågår"]));
+      expect(screen.queryByRole("button", { name: /Besök exempel\.se/ })).toBeNull();
       await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
       expect(screen.getByText(/din sajt är tillgänglig via HTTPS/)).toBeTruthy();
+      expect(stages()).toContain("Koppling till din sajt klar");
+      expect(screen.getByRole("button", { name: /Besök exempel\.se/ })).toBeTruthy();
       await act(async () => { await vi.advanceTimersByTimeAsync(24_000); });
       expect(orders).toHaveBeenCalledTimes(2);
     } finally {
       window.history.replaceState({}, "", originalUrl);
       vi.useRealTimers();
     }
+  });
+
+  it.each([
+    // [stored order, the step shown as current, steps shown as done]
+    [{ status: "pending_payment" }, "Betalning", 2],
+    [{ status: "registering" }, "Registrering", 3],
+    [{ status: "paid" }, "Registrering", 3],
+    [{ status: "registered", linkedToProject: true }, null, 4],
+  ])("never shows the purchase further along than the stored order (%o)", async (stored, current, done) => {
+    const originalUrl = window.location.href;
+    mockFetch(() => json({ order: { id: "o", domain: "exempel.se", ...stored } }));
+    window.history.replaceState({}, "", "/builder?domainOrder=o");
+    try {
+      await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+      const stepper = screen.getByRole("list", { name: "Steg i domänköpet" });
+      expect(stepper.textContent).not.toContain("Klart");
+      const currentStep = within(stepper).queryByRole("listitem", { current: "step" });
+      expect(currentStep?.textContent ?? null).toBe(current === null ? null : String(done + 1) + current);
+      expect(stepper.querySelectorAll("svg")).toHaveLength(done);
+    } finally {
+      window.history.replaceState({}, "", originalUrl);
+    }
+  });
+
+  it.each([
+    { status: "refunded" },
+    { status: "registration_failed" },
+    { status: "expired" },
+    { status: "registering", needsReview: true },
+    { status: "registration_failed", refundPending: true },
+  ])("shows no purchase steps for a stopped order (%o)", async (stored) => {
+    const originalUrl = window.location.href;
+    mockFetch(() => json({ order: { id: "o", domain: "exempel.se", ...stored } }));
+    window.history.replaceState({}, "", "/builder?domainOrder=o");
+    try {
+      await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+      expect(screen.queryByRole("list", { name: "Steg i domänköpet" })).toBeNull();
+      expect(screen.queryByRole("list", { name: "Så långt har köpet kommit" })).toBeNull();
+    } finally {
+      window.history.replaceState({}, "", originalUrl);
+    }
+  });
+
+  describe("after the customer left Stripe without paying", () => {
+    const started = { id: "o", domain: "exempel.se", status: "pending_payment", priceSek: 200, renewalSek: 300, currency: "SEK" };
+    let originalUrl = "";
+    const checkout = vi.fn<(body: Record<string, unknown>) => void>();
+
+    function returnCanceled(answer: (body: Record<string, unknown>) => Response) {
+      checkout.mockClear();
+      mockFetch((url, init) => {
+        if (url.startsWith("/api/domains/purchase?orderId=")) return json({ order: started });
+        if (url === "/api/domains/purchase") {
+          const body = JSON.parse(String(init?.body));
+          checkout(body);
+          return answer(body);
+        }
+        if (url.includes("/api/domains/check")) {
+          return json({ results: [{ ...AVAILABLE_RESULT, domain: "exempel.se", price: 200, purchasable: true, renewalSek: 300 }] });
+        }
+        return json({}, 404);
+      });
+      window.history.replaceState({}, "", "/builder?domainOrder=o&domainPurchase=canceled");
+    }
+
+    beforeEach(() => { originalUrl = window.location.href; });
+    afterEach(() => { window.history.replaceState({}, "", originalUrl); });
+
+    it("shows the started purchase and continues to the same payment page", async () => {
+      returnCanceled(() => json({ success: true, resumed: true,
+        url: `${window.location.origin}/builder?domainOrder=o&domainPurchase=canceled#betalning-cs_0` }));
+      await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+      expect(screen.getByText("Köpet av exempel.se är påbörjat")).toBeTruthy();
+      const resume = screen.getByRole("button", { name: "Fortsätt till betalningen" });
+      const change = screen.getByRole("button", { name: "Ändra uppgifter" });
+      for (const button of [resume, change]) expect(button.className).toMatch(/(?:^|\s)max-sm:h-11(?:\s|$)/);
+      fireEvent.click(resume);
+      await waitFor(() => expect(window.location.hash).toBe("#betalning-cs_0"));
+      // Only the order id travels: the holder details stay on the server.
+      expect(checkout).toHaveBeenCalledWith({ resumeOrderId: "o" });
+    });
+
+    it("lets the customer change the details and start over with the new holder", async () => {
+      returnCanceled(() => json({ error: "Testkvittot" }, 409));
+      await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+      fireEvent.click(screen.getByRole("button", { name: "Ändra uppgifter" }));
+      expect(screen.getByText(/Du har redan ett påbörjat köp av exempel\.se/)).toBeTruthy();
+      const form = screen.getByRole("button", { name: /Till betalning · 200 kr/ }).closest("form")!;
+      fireEvent.click(screen.getByRole("radio", { name: "Privatperson" }));
+      const fields = { firstname: "Ny", lastname: "Innehavare", orgno: "800101-0000", street: "Nyvägen 2", zip: "123 45", city: "Teststad", phone: "070-0000000", email: "ny@example.test" };
+      for (const [name, value] of Object.entries(fields)) fireEvent.change(form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!, { target: { value } });
+      fireEvent.click(screen.getByRole("checkbox"));
+      fireEvent.submit(form);
+      await screen.findByText("Testkvittot");
+      expect(checkout).toHaveBeenCalledWith(expect.objectContaining({
+        domain: "exempel.se", chatId: "chat_1", priceSek: 200, renewalSek: 300,
+        registrant: expect.objectContaining({ street: "Nyvägen 2" }),
+      }));
+    });
+
+    it("shows the started purchase again when the customer searches the same name", async () => {
+      returnCanceled(() => json({}, 404));
+      await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+      fireEvent.click(screen.getByRole("button", { name: /Tillbaka till domänsök/ }));
+      fireEvent.change(screen.getByPlaceholderText(/mittforetag\.se/i), { target: { value: "exempel.se" } });
+      fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
+      const notice = await screen.findByText("Du har ett påbörjat köp av exempel.se");
+      const box = notice.closest("[role=status]") as HTMLElement;
+      expect(within(box).getByRole("button", { name: "Fortsätt till betalningen" })).toBeTruthy();
+      expect(within(box).getByRole("button", { name: "Ändra uppgifter" })).toBeTruthy();
+    });
+
+    it("keeps the reason the payment page could not be opened while the order is still followed", async () => {
+      const reason = "Vi når inte betalningen just nu. Ditt påbörjade köp finns kvar, försök igen om en stund.";
+      returnCanceled(() => json({ error: reason, reason: "checkout_unavailable" }, 503));
+      vi.useFakeTimers();
+      try {
+        await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+        fireEvent.click(screen.getByRole("button", { name: "Fortsätt till betalningen" }));
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        expect(screen.getByRole("alert").textContent).toBe(reason);
+        // The next successful read of the order must not wipe an answer it did not give.
+        await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+        expect(screen.getByRole("alert").textContent).toBe(reason);
+        expect((screen.getByRole("button", { name: "Fortsätt till betalningen" }) as HTMLButtonElement).disabled).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("follows a payment that already went through instead of asking for another", async () => {
+      returnCanceled(() => json({ success: true, outcome: "already_paid", orderId: "o", domain: "exempel.se" }));
+      await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+      fireEvent.click(screen.getByRole("button", { name: "Fortsätt till betalningen" }));
+      expect(await screen.findByText("Köpet är redan betalt. Du behöver inte betala igen.")).toBeTruthy();
+      expect(screen.getByText("Betalningen är mottagen")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Fortsätt till betalningen" })).toBeNull();
+    });
+  });
+
+  it("gives every control in the search and holder form a 44 px touch height on mobile", async () => {
+    mockFetch((url) => {
+      if (url.includes("/api/domains/check")) {
+        return json({ results: [
+          { ...AVAILABLE_RESULT, purchasable: true, renewalSek: 159 },
+          { ...AVAILABLE_RESULT, domain: "mittforetag.nu", available: false },
+        ] });
+      }
+      return json({}, 404);
+    });
+    render(<DomainManager open onClose={() => {}} chatId="chat_1" />);
+    fireEvent.change(screen.getByPlaceholderText(/mittforetag\.se/i), { target: { value: "mittforetag" } });
+    fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
+    await screen.findByRole("button", { name: "Köp" });
+    const dialog = screen.getByRole("dialog");
+    const tall = (element: Element) => /(?:^|\s)max-sm:(?:min-)?h-11(?:\s|$)/.test(element.className);
+    const short = () => [...dialog.querySelectorAll("button, input")].filter((element) => !tall(element))
+      .map((element) => element.textContent || element.getAttribute("name") || element.getAttribute("placeholder"));
+    // The dialog's own close cross gets its 44 px from the dialog's classes.
+    expect(dialog.className).toMatch(/max-sm:\[&>\[data-slot=dialog-close\]\]:size-11/);
+    expect(short()).toEqual(["Close"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Köp" }));
+    const terms = dialog.querySelector('input[name="terms"]')!;
+    expect(terms.className).toMatch(/max-sm:size-5/);
+    // The terms box is enlarged and its whole label row, 44 px tall, toggles it.
+    expect(tall(terms.closest("label")!)).toBe(true);
+    expect(short()).toEqual(["terms", "Close"]);
+  });
+
+  it("shows the personnummer format to a private holder and the organisation number to a company", async () => {
+    mockFetch((url) => {
+      if (url.includes("/api/domains/check")) return json({ results: [{ ...AVAILABLE_RESULT, purchasable: true, renewalSek: 159 }] });
+      return json({}, 404);
+    });
+    render(<DomainManager open onClose={() => {}} chatId="chat_1" />);
+    fireEvent.change(screen.getByPlaceholderText(/mittforetag\.se/i), { target: { value: "mittforetag.se" } });
+    fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Köp" }));
+    const form = screen.getByRole("button", { name: /Till betalning/ }).closest("form")!;
+    const orgno = () => form.querySelector<HTMLInputElement>('input[name="orgno"]')!;
+    expect(orgno().placeholder).toBe("556677-8899");
+    fireEvent.click(screen.getByRole("radio", { name: "Privatperson" }));
+    expect(orgno().placeholder).toBe("ÅÅMMDD-XXXX");
+    // The rule is the same; only the example in the message follows the holder.
+    fireEvent.change(orgno(), { target: { value: "12345" } });
+    fireEvent.submit(form);
+    expect(screen.getByText("Skriv tio siffror, till exempel ÅÅMMDD-XXXX.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Företag" }));
+    expect(orgno().placeholder).toBe("556677-8899");
+    expect(screen.getByText("Skriv tio siffror, till exempel 556677-8899.")).toBeTruthy();
   });
 
   it("opens the holder form with both prices and waits for consent before checkout", async () => {
@@ -81,18 +278,178 @@ describe("DomainManager error/status surfacing", () => {
     fireEvent.change(screen.getByPlaceholderText(/mittforetag\.se/i), { target: { value: "mittforetag.se" } });
     fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
     fireEvent.click(await screen.findByRole("button", { name: "Köp" }));
-    expect(screen.getByText(/Första året kostar 99 kr.*159 kr/)).toBeTruthy();
+    const summary = screen.getByText("Första året").closest("dl")!;
+    expect(summary.textContent).toMatch(/Första året99 kr.*Därefter159 kr per år/);
+    expect(screen.getByRole("listitem", { current: "step" }).textContent).toContain("Dina uppgifter");
     expect(checkout).not.toHaveBeenCalled();
-    const pay = screen.getByRole("button", { name: /Till betalning/ });
+    const pay = screen.getByRole("button", { name: /Till betalning · 99 kr/ });
     const form = pay.closest("form")!;
     fireEvent.submit(form);
     expect(checkout).not.toHaveBeenCalled();
-    const fields = { firstname: "Test", lastname: "Person", orgno: "000000-0000", street: "Testgatan 1", zip: "12345", city: "Teststad", phone: "070-0000000", email: "test@example.test" };
+    expect(screen.getByText("Fyll i företagets namn.")).toBeTruthy();
+    expect(screen.getByText("Godkänn villkoren för att gå vidare.")).toBeTruthy();
+    // Typed the way people type: the form rewrites separators, never digits.
+    const fields = { company: "Test AB", firstname: "Test", lastname: "Person", orgno: "5566778899", street: "Testgatan 1", zip: "12345", city: "Teststad", phone: "+46 70 000 00 00", email: "Test@Example.test" };
+    for (const [name, value] of Object.entries(fields)) fireEvent.change(form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!, { target: { value } });
+    fireEvent.submit(form);
+    expect(checkout).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.submit(form);
+    await screen.findByText("Testkvittot");
+    expect(checkout).toHaveBeenCalledWith(expect.objectContaining({
+      priceSek: 99,
+      renewalSek: 159,
+      registrant: { ...fields, orgno: "556677-8899", zip: "123 45", phone: "070-0000000", email: "test@example.test", acceptedTerms: true },
+    }));
+  });
+
+  it("registers a private holder without a company name", async () => {
+    const checkout = vi.fn();
+    mockFetch((url, init) => {
+      if (url.includes("/api/domains/check")) return json({ results: [{ ...AVAILABLE_RESULT, purchasable: true, renewalSek: 159 }] });
+      checkout(JSON.parse(String(init?.body)));
+      return json({ error: "Testkvittot" }, 409);
+    });
+    render(<DomainManager open onClose={() => {}} chatId="chat_1" />);
+    fireEvent.change(screen.getByPlaceholderText(/mittforetag\.se/i), { target: { value: "mittforetag.se" } });
+    fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Köp" }));
+    const form = screen.getByRole("button", { name: /Till betalning/ }).closest("form")!;
+    fireEvent.change(form.querySelector<HTMLInputElement>('input[name="company"]')!, { target: { value: "Ska inte följa med" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Privatperson" }));
+    expect(form.querySelector('input[name="company"]')).toBeNull();
+    expect(screen.getByLabelText("Personnummer")).toBeTruthy();
+    const fields = { firstname: "Test", lastname: "Person", orgno: "19800101-0000", street: "Testgatan 1", zip: "123 45", city: "Teststad", phone: "070-0000000", email: "test@example.test" };
     for (const [name, value] of Object.entries(fields)) fireEvent.change(form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!, { target: { value } });
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.submit(form);
     await screen.findByText("Testkvittot");
-    expect(checkout).toHaveBeenCalledWith(expect.objectContaining({ priceSek: 99, renewalSek: 159, registrant: expect.objectContaining({ acceptedTerms: true }) }));
+    expect(checkout.mock.calls[0][0].registrant).toEqual({ ...fields, orgno: "800101-0000", company: "", acceptedTerms: true });
+  });
+
+  it("never rewrites the personnummer of a holder over 100 and sends nothing", async () => {
+    const checkout = vi.fn();
+    mockFetch((url, init) => {
+      if (url.includes("/api/domains/check")) return json({ results: [{ ...AVAILABLE_RESULT, purchasable: true, renewalSek: 159 }] });
+      checkout(JSON.parse(String(init?.body)));
+      return json({ error: "Testkvittot" }, 409);
+    });
+    render(<DomainManager open onClose={() => {}} chatId="chat_1" />);
+    fireEvent.change(screen.getByPlaceholderText(/mittforetag\.se/i), { target: { value: "mittforetag.se" } });
+    fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Köp" }));
+    const form = screen.getByRole("button", { name: /Till betalning/ }).closest("form")!;
+    fireEvent.click(screen.getByRole("radio", { name: "Privatperson" }));
+    const fields = { firstname: "Test", lastname: "Person", street: "Testgatan 1", zip: "123 45", city: "Teststad", phone: "070-0000000", email: "test@example.test" };
+    for (const [name, value] of Object.entries(fields)) fireEvent.change(form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!, { target: { value } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    const orgno = form.querySelector<HTMLInputElement>('input[name="orgno"]')!;
+    for (const typed of ["260101+0000", "19160101-0000"]) {
+      fireEvent.change(orgno, { target: { value: typed } });
+      fireEvent.blur(orgno);
+      expect(orgno.value).toBe(typed);
+      fireEvent.submit(form);
+      expect(screen.getByText(CENTENARIAN_ID_ERROR)).toBeTruthy();
+    }
+    await act(async () => {});
+    expect(checkout).not.toHaveBeenCalled();
+  });
+
+  it("starts the holder form from the account and the site's saved company details", async () => {
+    const { useAuthStore } = await import("@/lib/auth/auth-store");
+    const previous = useAuthStore.getState().user;
+    useAuthStore.setState({ user: { id: "u", name: "Anna Maria Exempel", email: "konto@example.test" } as never });
+    try {
+      mockFetch((url) => {
+        if (url.includes("/api/domains/check")) return json({ results: [{ ...AVAILABLE_RESULT, purchasable: true, renewalSek: 159 }] });
+        if (url.includes("/api/projects/proj_1/preferences")) {
+          return json({ success: true, preferences: { business: { hours: { mode: "unspecified", week: null }, lastSetAt: null,
+            contact: { phone: "+46 8 123 456 78", email: "info@example.test", orgNumber: "556677-8899", address: { street: "Testgatan 1", postalCode: "123 45", city: "Teststad" } } } } });
+        }
+        return json({}, 404);
+      });
+      render(<DomainManager open onClose={() => {}} chatId="chat_1" projectId="proj_1" />);
+      fireEvent.change(screen.getByPlaceholderText(/mittforetag\.se/i), { target: { value: "mittforetag.se" } });
+      fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
+      fireEvent.click(await screen.findByRole("button", { name: "Köp" }));
+      const form = screen.getByRole("button", { name: /Till betalning/ }).closest("form")!;
+      const read = (name: string) => form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.value;
+      fireEvent.change(form.querySelector<HTMLInputElement>('input[name="city"]')!, { target: { value: "Egen ort" } });
+      await waitFor(() => expect(read("orgno")).toBe("556677-8899"));
+      expect(read("firstname")).toBe("Anna Maria");
+      expect(read("lastname")).toBe("Exempel");
+      expect(read("email")).toBe("konto@example.test");
+      expect(read("phone")).toBe("08-12345678");
+      expect(read("street")).toBe("Testgatan 1");
+      expect(read("zip")).toBe("123 45");
+      expect(read("city")).toBe("Egen ort");
+      expect(read("company")).toBe("");
+      expect(screen.getByText(/Vi har fyllt i det vi redan vet/)).toBeTruthy();
+    } finally {
+      useAuthStore.setState({ user: previous });
+    }
+  });
+
+  it("never puts the site's organisation number in a private holder's personnummer", async () => {
+    let release: () => void = () => {};
+    const factsArrive = new Promise<void>((resolve) => { release = resolve; });
+    mockFetch(async (url) => {
+      if (url.includes("/api/domains/check")) return json({ results: [{ ...AVAILABLE_RESULT, purchasable: true, renewalSek: 159 }] });
+      if (url.includes("/api/projects/proj_1/preferences")) {
+        await factsArrive;
+        return json({ success: true, preferences: { business: { hours: { mode: "unspecified", week: null }, lastSetAt: null,
+          contact: { phone: null, email: null, orgNumber: "556677-8899", address: { street: "Testgatan 1", postalCode: "123 45", city: "Teststad" } } } } });
+      }
+      return json({}, 404);
+    });
+    render(<DomainManager open onClose={() => {}} chatId="chat_1" projectId="proj_1" />);
+    fireEvent.change(screen.getByPlaceholderText(/mittforetag\.se/i), { target: { value: "mittforetag.se" } });
+    fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Köp" }));
+    const form = screen.getByRole("button", { name: /Till betalning/ }).closest("form")!;
+    const read = (name: string) => form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.value;
+    // Chosen before the site's details arrive: the late prefill skips the number.
+    fireEvent.click(screen.getByRole("radio", { name: "Privatperson" }));
+    await act(async () => { release(); });
+    await waitFor(() => expect(read("street")).toBe("Testgatan 1"));
+    expect(read("orgno")).toBe("");
+    // Företag brings the organisation number back; Privatperson empties it again.
+    fireEvent.click(screen.getByRole("radio", { name: "Företag" }));
+    expect(read("orgno")).toBe("556677-8899");
+    fireEvent.click(screen.getByRole("radio", { name: "Privatperson" }));
+    expect(read("orgno")).toBe("");
+    // A number the customer typed is theirs and survives the switch.
+    fireEvent.change(form.querySelector<HTMLInputElement>('input[name="orgno"]')!, { target: { value: "800101-0000" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Företag" }));
+    expect(read("orgno")).toBe("800101-0000");
+  });
+
+  it("guides to a registrar when a free domain cannot be bought here, and links a taken one the customer owns", async () => {
+    mockFetch((url) => {
+      if (url.includes("/api/domains/check")) {
+        return json({ results: [
+          { ...AVAILABLE_RESULT, priceEstimated: true, purchasable: false, purchaseUrl: "https://registrar.example/kop" },
+          { ...AVAILABLE_RESULT, domain: "mittforetag.nu", available: false },
+        ] });
+      }
+      return json({}, 404);
+    });
+    render(<DomainManager open onClose={() => {}} chatId="chat_1" />);
+    fireEvent.change(screen.getByPlaceholderText(/mittforetag\.se/i), { target: { value: "mittforetag" } });
+    fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
+    await screen.findByText(/Köp direkt här är inte öppet ännu/);
+    expect(screen.queryByRole("button", { name: "Köp" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Välj" }));
+    const link = screen.getByRole("link", { name: /Köp mittforetag\.se hos registrar/ });
+    expect(link.getAttribute("href")).toBe("https://registrar.example/kop");
+    expect(screen.getByText(/priset ovan är en uppskattning/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Till betalning/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Tillbaka/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Den är min" }));
+    expect((screen.getByPlaceholderText("exempel.se") as HTMLInputElement).value).toBe("mittforetag.nu");
+    expect(screen.getByRole("button", { name: /Koppla mittforetag\.nu/ })).toBeTruthy();
   });
 
   it("shows a search error banner instead of 'Inga resultat hittades'", async () => {
@@ -173,7 +530,7 @@ describe("DomainManager error/status surfacing", () => {
 
     // Search #2 resolves with results.
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Koppla" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Välj" })).toBeTruthy();
     });
 
     // Now the stale search #1 fails — the guard must drop it.
@@ -187,7 +544,7 @@ describe("DomainManager error/status surfacing", () => {
 
     expect(screen.queryByText(/^stale$/i)).toBeNull();
     expect(screen.queryByText(/Sökning misslyckades/i)).toBeNull();
-    expect(screen.getByRole("button", { name: "Koppla" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Välj" })).toBeTruthy();
   });
 
   it("resets the search spinner when the dialog closes mid-search", async () => {
@@ -284,11 +641,11 @@ describe("DomainManager error/status surfacing", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Koppla" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Välj" })).toBeTruthy();
     });
 
     // Select → connect step
-    fireEvent.click(screen.getByRole("button", { name: "Koppla" }));
+    fireEvent.click(screen.getByRole("button", { name: "Välj" }));
     await waitFor(() => {
       expect(
         screen.getByRole("button", { name: /Koppla mittforetag\.se/i }),
@@ -346,9 +703,9 @@ describe("DomainManager error/status surfacing", () => {
       });
       fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
       await waitFor(() => {
-        expect(screen.getByRole("button", { name: "Koppla" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Välj" })).toBeTruthy();
       });
-      fireEvent.click(screen.getByRole("button", { name: "Koppla" }));
+      fireEvent.click(screen.getByRole("button", { name: "Välj" }));
       await waitFor(() => {
         expect(
           screen.getByRole("button", { name: /Koppla mittforetag\.se/i }),
@@ -428,10 +785,10 @@ describe("DomainManager error/status surfacing", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Koppla" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Välj" })).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Koppla" }));
+    fireEvent.click(screen.getByRole("button", { name: "Välj" }));
     await waitFor(() => {
       expect(
         screen.getByRole("button", { name: /Koppla mittforetag\.se/i }),
@@ -464,10 +821,10 @@ describe("DomainManager error/status surfacing", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Koppla" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Välj" })).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Koppla" }));
+    fireEvent.click(screen.getByRole("button", { name: "Välj" }));
     await waitFor(() => {
       expect(
         screen.getByRole("button", { name: /Koppla mittforetag\.se/i }),

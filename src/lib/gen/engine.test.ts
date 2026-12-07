@@ -230,6 +230,14 @@ describe("generateCode providerOptions", () => {
     expect(streamTextMock.mock.calls[0][0].providerOptions).toBeUndefined();
   });
 
+  it("reserves the final catalog-enabled step for the generated files", async () => {
+    const { generateCode } = await loadEngineModule();
+    generateCode({ prompt: "Build this", systemPrompt: "System", tools: { browseUiRecipes: {} } as never, maxSteps: 4 });
+    const settings = streamTextMock.mock.calls[0][0];
+    expect(settings.prepareStep({ stepNumber: 2 })).toEqual({});
+    expect(settings.prepareStep({ stepNumber: 3 })).toEqual({ toolChoice: "none" });
+  });
+
   it("maps the public maxSteps budget to stopWhen and keeps abortSignal", async () => {
     const { generateCode } = await loadEngineModule();
     const tools = { lookup: { description: "lookup" } };

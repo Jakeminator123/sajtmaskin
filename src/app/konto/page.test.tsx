@@ -100,6 +100,74 @@ describe("KontoPage auth and history", () => {
     vi.unstubAllGlobals();
   });
 
+  it("lists the customer's domains with status and a way back to the site", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        ...payload({ email: "anna@example.com", name: "Anna Exempel" }),
+        domains: [
+          {
+            id: "order_1",
+            domain: "exempel.se",
+            statusLabel: "Aktiv",
+            tone: "ok",
+            detail: "Kopplad till din sajt.",
+            projectId: "proj_1",
+            priceSek: 149,
+            renewalSek: 199,
+            registeredAt: "2026-12-01T10:00:00.000Z",
+          },
+          {
+            id: "order_2",
+            domain: "vantar.se",
+            statusLabel: "Registreras",
+            tone: "pending",
+            detail: "Betalningen är mottagen.",
+            projectId: "proj_2",
+            priceSek: 149,
+            renewalSek: 199,
+            registeredAt: null,
+          },
+        ],
+      }),
+    );
+    act(() => {
+      useAuthStore.getState().setUser(authUser({ id: "user_a", email: "anna@example.com", name: "Anna Exempel" }));
+    });
+    render(<KontoPage />);
+
+    const active = (await screen.findByText("exempel.se")).closest("li")!;
+    expect(active.textContent).toContain("Aktiv");
+    expect(active.textContent).toMatch(/Kopplad till din sajt\. Registrerad .*2026\. Första året 149 kr\. Förnyelse 199 kr per år\./);
+    expect(active.querySelector("a")?.getAttribute("href")).toBe("/projects/proj_1");
+    const pending = screen.getByText("vantar.se").closest("li")!;
+    expect(pending.textContent).toContain("Registreras");
+    expect(pending.textContent).toContain("Betalningen är mottagen. Första året 149 kr.");
+    expect(pending.textContent).not.toContain("Förnyelse");
+    // 44 px touch height on mobile for the row's only control.
+    expect(active.querySelector("button")?.className).toMatch(/(?:^|\s)max-sm:h-11(?:\s|$)/);
+    expect(screen.getByText("AE")).toBeTruthy();
+    expect(screen.queryByText(/Du har inga domäner/)).toBeNull();
+  });
+
+  it("explains how to get a domain when there are none, and says so when the list failed", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(payload({ email: "anna@example.com", name: "Anna" })));
+    act(() => {
+      useAuthStore.getState().setUser(authUser({ id: "user_a", email: "anna@example.com", name: "Anna" }));
+    });
+    const view = render(<KontoPage />);
+    expect(await screen.findByText(/Du har inga domäner via Sajtmaskin än/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Välj sajt/ }).getAttribute("href")).toBe("/projects");
+    view.unmount();
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ ...payload({ email: "anna@example.com", name: "Anna" }), domains: null }),
+    );
+    render(<KontoPage />);
+    expect(await screen.findByText(/Vi kunde inte hämta dina domäner just nu/)).toBeTruthy();
+    expect(screen.queryByText(/Du har inga domäner/)).toBeNull();
+    expect(screen.getByText("anna@example.com")).toBeTruthy();
+  });
+
   it("clears previous account data on logout and refetches after switch", async () => {
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);

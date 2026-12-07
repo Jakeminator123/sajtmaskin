@@ -45,6 +45,21 @@ vi.mock("@/lib/openclaw/resolve-file-context", () => ({
   resolveFileContext: mocks.resolveFileContext,
 }));
 
+vi.mock("@/lib/db/services/transactions", () => {
+  class InsufficientCreditsError extends Error {
+    readonly required: number;
+    readonly available: number;
+    constructor(required: number, available: number) {
+      super(`Insufficient credits: need ${required}, have ${available}`);
+      this.name = "InsufficientCreditsError";
+      this.required = required;
+      this.available = available;
+    }
+  }
+  return { InsufficientCreditsError };
+});
+
+import { InsufficientCreditsError } from "@/lib/db/services/transactions";
 import { POST } from "./route";
 
 afterEach(() => {
@@ -120,6 +135,23 @@ describe("POST /api/openclaw/tips", () => {
     expect(response.status).toBe(200);
     expect(contextMessage).toContain("surface-19");
     expect(contextMessage).not.toContain("surface-20");
+  });
+
+  it("H03: charges the tip without overdraft and answers 402 instead of a negative balance", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ choices: [{ message: { content: "Justera rubriken." } }] }),
+    );
+
+    const charged = await POST(request({}));
+    expect(charged.status).toBe(200);
+    expect(mocks.commit).toHaveBeenCalledWith({ rejectIfNegative: true });
+
+    mocks.commit.mockRejectedValueOnce(new InsufficientCreditsError(2, 1));
+    const raced = await POST(request({}));
+    expect(raced.status).toBe(402);
+    const body = await raced.json();
+    expect(body).toMatchObject({ success: false, insufficientCredits: true, required: 2, current: 1 });
+    expect(body.tip).toBeUndefined();
   });
 
   it("does not expose gateway failure details", async () => {

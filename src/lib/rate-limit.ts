@@ -60,6 +60,10 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   "text:extract": { maxRequests: 20, windowMs: 60 * 1000 },
   "text:analyze": { maxRequests: 20, windowMs: 60 * 1000 },
   "openclaw:chat": { maxRequests: 20, windowMs: 60 * 1000 },
+  // H04 (ägarbeslut 2026-12-06): Alinas dygnstak per gäst-IP och per konto.
+  // Gästernas gemensamma dygnstak ställs i `OPENCLAW.guestDailyTurnCap`.
+  "openclaw:chat:guest-day": { maxRequests: 30, windowMs: 24 * 60 * 60 * 1000 },
+  "openclaw:chat:account-day": { maxRequests: 300, windowMs: 24 * 60 * 60 * 1000 },
   "openclaw:source-page": { maxRequests: 8, windowMs: 60 * 1000 },
   "openclaw:read-task": { maxRequests: 6, windowMs: 60 * 60 * 1000 },
   "openclaw:tips": { maxRequests: 20, windowMs: 60 * 1000 },
@@ -84,6 +88,10 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   "download:create": { maxRequests: 10, windowMs: 60 * 1000 },
   "chat:create": { maxRequests: 15, windowMs: 60 * 1000 },
   "message:send": { maxRequests: 30, windowMs: 60 * 1000 },
+  // Avbryt (H24): ett stopp för en order som servern inte hunnit anta lämnar
+  // en gravsten i kvittotabellen. Bucketen följer message:send, så ett stopp
+  // per skickad order alltid ryms, och räknas per konto.
+  "build:stop": { maxRequests: 30, windowMs: 60 * 1000 },
   "deployment:create": { maxRequests: 8, windowMs: 60 * 1000 },
   // A3: manuell "Publicera om med fix" — driver en riktig LLM-repair-loop, så
   // håll den tight (i linje med engine:repair) för att kapa runaway-kostnad.
@@ -216,6 +224,19 @@ function getLimiter(
 }
 
 /**
+ * The caller's address as the platform reports it, or "unknown". `x-real-ip`
+ * wins; `x-forwarded-for` is read only outside production or with
+ * SAJTMASKIN_TRUST_X_FORWARDED_FOR.
+ */
+export function getClientIp(request: Request): string {
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  const forwardedIp = trustForwardedForHeader()
+    ? request.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
+    : null;
+  return realIp || forwardedIp || "unknown";
+}
+
+/**
  * Rate-limit identity. Only a VERIFIED user id may override the IP key —
  * guest/session identifiers are client-controlled (cookie / x-session-id
  * header) and would let callers rotate themselves into fresh buckets.
@@ -223,14 +244,7 @@ function getLimiter(
 export function getClientId(request: Request, identity?: { userId?: string }): string {
   const userId = identity?.userId?.trim();
   if (userId) return `user:${userId}`;
-
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  const forwardedIp = trustForwardedForHeader()
-    ? request.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
-    : null;
-  const ip = realIp || forwardedIp || "unknown";
-
-  return `ip:${ip}`;
+  return `ip:${getClientIp(request)}`;
 }
 
 export function checkRateLimit(
@@ -299,6 +313,42 @@ export function resetMemoryRateLimitStoreForTests(): void {
 /** @internal Test-only visibility for deterministic memory-store cleanup. */
 export function memoryRateLimitEntryCountForTests(): number {
   return rateLimitStore.size;
+}
+
+export type RateLimitDecision = "allowed" | "limited" | "unavailable";
+
+/**
+ * Consume one request from a named bucket and return the decision, for callers
+ * that word their own refusal (a daily quota, say). Same Upstash buckets and dev
+ * memory fallback as `withRateLimit`.
+ *
+ * With `failClosed`, every case where the shared counter cannot be read answers
+ * "unavailable": Upstash missing, failing or timing out, and the production
+ * memory override too, since a per-instance counter caps nothing on serverless.
+ * Without it, storage trouble admits the request.
+ */
+export async function consumeRateLimit(
+  endpoint: string,
+  clientId: string,
+  options?: { limits?: RateLimitConfig; failClosed?: boolean },
+): Promise<RateLimitDecision> {
+  const limits = options?.limits ?? RATE_LIMITS[endpoint] ?? RATE_LIMITS["default"];
+  const failClosed = options?.failClosed === true;
+  const storageTrouble: RateLimitDecision = failClosed ? "unavailable" : "allowed";
+  try {
+    const limiter = getLimiter(endpoint, limits, failClosed ? 2_000 : undefined);
+    if (limiter.mode === "unconfigured") return storageTrouble;
+    if (limiter.mode === "memory") {
+      if (failClosed && isProductionRuntime()) return "unavailable";
+      return checkRateLimit(clientId, endpoint, limits).allowed ? "allowed" : "limited";
+    }
+    const { success, reason } = await limiter.limiter.limit(clientId);
+    if (reason === "timeout") return storageTrouble;
+    return success ? "allowed" : "limited";
+  } catch (error) {
+    console.error(`[RateLimit] Quota check failed for ${endpoint}:`, error);
+    return storageTrouble;
+  }
 }
 
 function createRateLimitHeaders(result: {

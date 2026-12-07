@@ -6,6 +6,7 @@ import type {
 } from "@/lib/openclaw/debug/armed-continuation";
 import type { OpenClawPreparedFill } from "@/lib/openclaw/prepared-prompt";
 import type { AgentMessageKind } from "@/lib/openclaw/agent-message-kind";
+import { addCarriedSourceImage, type CarriedSourceImage } from "@/lib/openclaw/source-page";
 import { clearMissionAwaitingResult } from "@/lib/openclaw/agent-action-consent";
 import {
   beginCampaignFollowupSession,
@@ -150,6 +151,17 @@ interface OpenClawState {
    * behåller kvoten så handoff-redirecten inte tappar den.
    */
   campaignScript: KostnadsfriCampaignScriptState | null;
+  /**
+   * Bilder som kunden valt från en inläst webbsida och sparat för sajten, men
+   * som inget bygge har fått än. En lästur ändrar ingenting, så bilden väntar
+   * här tills nästa bygge i samma chatt tar emot den som bilaga.
+   */
+  carriedSourceImages: CarriedSourceImage[];
+  carrySourceImage: (image: CarriedSourceImage) => void;
+  /** Släpp bilderna med dessa adresser: ett bygge tog emot dem, eller kunden tog bort dem. */
+  dropCarriedSourceImages: (urls: readonly string[]) => void;
+  /** Kundens kryss «Använd i nästa bygge». Utan kryss följer bilden inte med automatiskt. */
+  chooseCarriedSourceImage: (url: string, chosen: boolean) => void;
 
   toggle: () => void;
   open: () => void;
@@ -244,6 +256,19 @@ export const useOpenClawStore = create<OpenClawState>()((set) => ({
   armedContinuation: null,
   preparedFill: null,
   campaignScript: null,
+  carriedSourceImages: [],
+  carrySourceImage: (image) =>
+    set((state) => ({ carriedSourceImages: addCarriedSourceImage(state.carriedSourceImages, image) })),
+  dropCarriedSourceImages: (urls) =>
+    set((state) => {
+      const remaining = state.carriedSourceImages.filter((image) => !urls.includes(image.url));
+      return remaining.length === state.carriedSourceImages.length ? state : { carriedSourceImages: remaining };
+    }),
+  chooseCarriedSourceImage: (url, chosen) =>
+    set((state) => ({
+      carriedSourceImages: state.carriedSourceImages.map((image) =>
+        image.url === url ? { ...image, chosenForBuild: chosen } : image),
+    })),
 
   toggle: () =>
     set((s) => ({
@@ -270,6 +295,8 @@ export const useOpenClawStore = create<OpenClawState>()((set) => ({
             armedContinuation: null,
             // Same scoping: a prepared fill belongs to one composer context.
             preparedFill: null,
+            // A saved picture waits for the next build of the chat it was chosen in.
+            carriedSourceImages: [],
             // Powers are granted for the context the user was looking at. Moving
             // to another chat/site must not carry the grant along silently — the
             // user re-presses the button where they actually want it.

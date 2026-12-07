@@ -67,14 +67,19 @@ export const MODEL_TIER_OPTIONS: ModelTierOption[] = SELECTABLE_MODEL_IDS.map((v
   ...(MODEL_TIER_HINTS[value] ? { hint: MODEL_TIER_HINTS[value] } : {}),
 }));
 
-/** Default build tier for new chats */
+/**
+ * Default build tier for new chats: Hög (H19). The builder lowers it to the
+ * highest tier the balance can start when Hög is out of reach
+ * (`useNewBuildDefaultTier`); an existing chat keeps its saved tier.
+ */
 export const DEFAULT_MODEL_TIER: ModelTier = DEFAULT_MODEL_ID;
 
 /**
- * Kampanjbygget från en kostnadsfri-länk startar på Mellan: init + en
- * uppföljning ingår i inbjudan oavsett nivå, och det är kundens första intryck.
+ * Kampanjbygget från en kostnadsfri-länk startar på samma förval som andra
+ * nya byggen, Hög (ägarbeslut 2026-12-06, H19): init + en uppföljning ingår i
+ * inbjudan oavsett nivå, och det är kundens första intryck.
  */
-export const KOSTNADSFRI_MODEL_TIER: ModelTier = "max";
+export const KOSTNADSFRI_MODEL_TIER: ModelTier = DEFAULT_MODEL_ID;
 
 /** Default scaffold selection for new chats — off means no scaffold unless user picks one */
 export const DEFAULT_SCAFFOLD_MODE: ScaffoldMode = "auto";

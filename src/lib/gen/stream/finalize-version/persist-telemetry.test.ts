@@ -304,6 +304,39 @@ describe("persistTelemetryRecord — källkvitto", () => {
     expect(arg.meta.sources).toEqual(sources);
   });
 
+  it("persists seen IDs and source outcomes independently of pre-build prompt sources", async () => {
+    const recipeDiscovery = {
+      browsed: [{ group: "contact", offset: 0, status: "items", ids: ["one", "two"] }],
+      sources: [{ id: "two", status: "unavailable", sectionIndex: 0 }],
+    };
+    await persistTelemetryRecord(makeParams({ orchestrationStreamMeta: { recipeDiscovery } }));
+    const saved = createGenerationTelemetryRecord.mock.calls[0][0].meta;
+    expect(saved.recipeDiscovery).toEqual(recipeDiscovery);
+    expect(saved.sources).toBeUndefined();
+  });
+
+  it("H07: writes registry sources the generator read to the receipt with registry, licence and digests", async () => {
+    const prebuilt = { kind: "dossier", id: "contact", origin: "core", reason: "capability-match", authority: "krav", reachedPrompt: true };
+    const fileDigests = { "section.tsx": "a".repeat(64) };
+    const recipeDiscovery = {
+      browsed: [{ group: "contact", offset: 0, sectionIndex: 0, status: "items", ids: ["@klarhimmel/contact-1", "two"] }],
+      sources: [
+        { id: "two", status: "unavailable", sectionIndex: 0 },
+        { id: "@klarhimmel/contact-1", status: "section-files", sectionIndex: 0, registry: "@klarhimmel",
+          license: { id: "MIT", status: "claimed" }, fileDigests },
+        { id: "chart-area-default", status: "complete", sectionIndex: null, registry: "@shadcn", license: null, fileDigests },
+      ],
+    };
+    await persistTelemetryRecord(makeParams({ orchestrationStreamMeta: { sources: [prebuilt], recipeDiscovery } }));
+    expect(createGenerationTelemetryRecord.mock.calls[0][0].meta.sources).toEqual([
+      prebuilt,
+      { kind: "ui-recipe", id: "@klarhimmel/contact-1", origin: "klarhimmel", reason: "read by generator; section-files",
+        authority: "mönster", reachedPrompt: true, license: { id: "MIT", status: "claimed" }, fileDigests },
+      { kind: "ui-recipe", id: "chart-area-default", origin: "shadcn-official", reason: "read by generator; complete",
+        authority: "mönster", reachedPrompt: true, license: null, fileDigests },
+    ]);
+  });
+
   it("skriver variantSelection bredvid det befintliga källkvittot", async () => {
     const variantSelection = {
       source: "hint-fallback", score: null, runnerUpScore: null, margin: null,

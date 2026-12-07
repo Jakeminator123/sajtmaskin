@@ -1,5 +1,6 @@
 import type { KostnadsfriAnalyticsEvent, KostnadsfriQuickStats, QuickMailCorrelation, QuickMailStatus } from "@/lib/kostnadsfri/analytics-paths";
 import type { KostnadsfriQuickBuilderStats } from "@/lib/kostnadsfri/mail-register-contract";
+import type { KostnadsfriStepFunnel } from "@/lib/kostnadsfri/step-funnel-contract";
 
 /**
  * Shared payload types for the admin console.
@@ -22,15 +23,11 @@ export interface AnalyticsStats {
   uniqueVisitors: DbCount;
   totalUsers: DbCount;
   totalProjects: DbCount;
-  totalGenerations: DbCount;
-  totalRefines: DbCount;
   metricScopes: {
     totalPageViews: "period";
     uniqueVisitors: "period";
     totalUsers: "period";
     totalProjects: "period";
-    totalGenerations: "all_time";
-    totalRefines: "all_time";
   };
   recentPageViews: { path: string; count: DbCount }[];
   dailyViews: { date: string; views: DbCount; unique: DbCount }[];
@@ -114,6 +111,8 @@ export interface KostnadsfriAdminPayload {
     ipAddress: string | null;
     userAgent: string | null;
   }[];
+  /** Direct-link step funnel. Optional: an older server without it renders no funnel card. */
+  stepFunnel?: KostnadsfriStepFunnel;
 }
 
 /** `POST /api/admin/kostnadsfri`. */
@@ -374,6 +373,8 @@ export interface GenerationBillingRowPayload {
   usdToSekOre: number;
   sekPerCreditOre: number;
   creditsCharged: number;
+  /** Credits som skrevs av när saldot nådde övertrasseringsgränsen. */
+  writtenOffCredits: number;
   freeGenerationApplied: boolean;
   llmCalls: number;
   inputTokens: number;
@@ -399,6 +400,7 @@ export interface GenerationBillingPayload {
     providerCostOre: number;
     billableOre: number;
     creditsCharged: number;
+    writtenOffCredits: number;
     freeGenerations: number;
     llmCalls: number;
     openAiProviderCostMicroUsd: number;

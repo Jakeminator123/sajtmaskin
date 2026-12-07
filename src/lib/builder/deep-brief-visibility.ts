@@ -160,6 +160,49 @@ export function formatDeepBriefBlueprint(
   return lines.length > 0 ? lines.join("\n") : null;
 }
 
+/**
+ * The brief's own assumption sentences for a short order
+ * (`briefExpansionSchema`), in the customer's language. Empty unless the
+ * expansion was applied. The customer card (H09) and the admin log read the
+ * same lines.
+ */
+export function readBriefAssumptionLines(
+  brief: Record<string, unknown> | null | undefined,
+): string[] {
+  const expansion =
+    brief?.expansion && typeof brief.expansion === "object"
+      ? (brief.expansion as Record<string, unknown>)
+      : null;
+  if (expansion?.applied !== true || !Array.isArray(expansion.assumptions)) return [];
+  return expansion.assumptions
+    .map((item) =>
+      item && typeof item === "object" ? asTrimmedString((item as Record<string, unknown>).text) : null,
+    )
+    .filter((text): text is string => Boolean(text))
+    .slice(0, 8);
+}
+
+/**
+ * What the brief assumed for a short order, in the customer's own language.
+ * Shown ahead of reasoning or ritning in the admin log; customers see the same
+ * lines on the generation card.
+ */
+export function formatBriefAssumptions(
+  brief: Record<string, unknown> | null | undefined,
+): string | null {
+  const lines = readBriefAssumptionLines(brief);
+  if (lines.length === 0) return null;
+  return [
+    "Så tolkade vi din korta beskrivning (säg till om något ska ändras):",
+    ...lines.map((text) => `• ${text}`),
+  ].join("\n");
+}
+
+function withAssumptions(assumptions: string | null, text: string | null): string | null {
+  if (!assumptions) return text;
+  return text ? `${assumptions}\n\n${text}` : assumptions;
+}
+
 export type DeepBriefVisibility = {
   reasoning: string | null;
   blueprint: string | null;
@@ -173,10 +216,21 @@ export function buildDeepBriefVisibility(
   brief: Record<string, unknown> | null | undefined,
 ): DeepBriefVisibility {
   const reasoning = readBriefReasoningSummary(brief);
+  const assumptions = formatBriefAssumptions(brief);
   if (reasoning) {
-    return { reasoning, blueprint: null };
+    return { reasoning: withAssumptions(assumptions, reasoning), blueprint: null };
   }
-  return { reasoning: null, blueprint: formatDeepBriefBlueprint(brief) };
+  return { reasoning: null, blueprint: withAssumptions(assumptions, formatDeepBriefBlueprint(brief)) };
+}
+
+/** Assumption lines on the init stream meta; null when the meta does not carry them. */
+export function readBriefAssumptionLinesFromMeta(meta: Record<string, unknown>): string[] | null {
+  if (!Array.isArray(meta.deepBriefAssumptions)) return null;
+  const lines = meta.deepBriefAssumptions
+    .map(asTrimmedString)
+    .filter((line): line is string => Boolean(line))
+    .slice(0, 8);
+  return lines.length > 0 ? lines : null;
 }
 
 export function readDeepBriefVisibilityFromMeta(meta: Record<string, unknown>): DeepBriefVisibility {

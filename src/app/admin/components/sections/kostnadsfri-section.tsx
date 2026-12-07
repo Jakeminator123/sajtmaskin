@@ -57,6 +57,9 @@ import {
 import { cn } from "@/lib/utils";
 import type { KostnadsfriAdminPayload, KostnadsfriInvitePayload } from "../types";
 import { KostnadsfriMailFeedback } from "./kostnadsfri-mail-feedback";
+import { KostnadsfriStepFunnelCard } from "./kostnadsfri-step-funnel";
+
+const CONSENT_TITLE = "Kräver cookie-samtycke, undre gräns.";
 
 const PERIODS = [
   { value: "30", label: "Senaste 30 dagarna" },
@@ -422,13 +425,15 @@ export function KostnadsfriSection() {
     const sentSlugs = new Set((data?.pages ?? []).filter((page) => page.sentAt).map((page) => page.slug));
     const inviteStats = registeredStats.filter((stat) => sentSlugs.has(stat.slug));
     const quick = { ...EMPTY_QUICK_STATS };
-    const builder = { activated: 0, completedEdits: 0, unknown: 0 };
+    const builder = { activated: 0, completedEdits: 0, firstBuildDone: 0, changedAgain: 0, unknown: 0 };
     for (const page of data?.pages ?? []) {
       if (!page.quickBuilder) {
         builder.unknown++;
       } else if (page.quickBuilder.activated) {
         builder.activated++;
         builder.completedEdits += page.quickBuilder.completedEdits;
+        if (page.quickBuilder.completedEdits >= 1) builder.firstBuildDone++;
+        if (page.quickBuilder.completedEdits >= 2) builder.changedAgain++;
       }
     }
     for (const stat of registeredStats) {
@@ -650,7 +655,7 @@ export function KostnadsfriSection() {
               <StatCard
                 label="Länkar med besök"
                 value={data.analytics.available ? totals.slugs : "—"}
-                hint={`med skickatdatum, ${periodLabel}`}
+                hint={`med skickatdatum, kräver cookie-samtycke, undre gräns, ${periodLabel}`}
                 icon={Link2}
               />
               <StatCard
@@ -674,7 +679,7 @@ export function KostnadsfriSection() {
               <StatCard
                 label="Besök"
                 value={data.analytics.available ? totals.visits : "—"}
-                hint={`med skickatdatum, ${periodLabel}`}
+                hint={`med skickatdatum, kräver cookie-samtycke, undre gräns, ${periodLabel}`}
                 icon={Eye}
               />
               <StatCard
@@ -704,7 +709,7 @@ export function KostnadsfriSection() {
             </div>
             <p className="text-muted-foreground text-sm">
               Genereringarna gäller visat företagsregister, inklusive historik utan mailEvent.
-              {" "}För snabbspåret ingår den förberedda grundversionen från aktiveringen.
+              {" "}För snabbspåret räknar Text och Animerat genererade grundversionen från aktiveringen. Riktiga byggen visas under Snabbspårets byggprojekt.
               {data.mailStats.available
                 ? ` Eventregistret har ${textMailStats?.firstAccepted ?? 0} textföretag och ${animatedMailStats?.firstAccepted ?? 0} animerade företag med accepterat första mejl.`
                 : " Eventregistret är inte tillgängligt."}
@@ -712,7 +717,10 @@ export function KostnadsfriSection() {
             </p>
 
             <KostnadsfriMailFeedback data={data} />
-            <SectionCard title="Snabbspåret" description={`Händelser för registrerade företag, ${periodLabel}. Ett matchat kvitto innebär att mejlservern accepterade mejlet för företaget.`} icon={Eye}>
+            {data.stepFunnel && (
+              <KostnadsfriStepFunnelCard funnel={data.stepFunnel} periodLabel={periodLabel} />
+            )}
+            <SectionCard title="Snabbspåret" description={`Händelser för registrerade företag, ${periodLabel}. Ett matchat kvitto innebär att mejlservern accepterade mejlet för företaget. Visningar från mejlets korta länk räknas på servern utan cookie-samtycke sedan förslagssidan fick Alinas frågor (2026-12-07). Övriga visningar, på den klassiska vägen och från tidigare, räknas först efter samtycke och är en undre gräns.`} icon={Eye}>
               <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Mejlkoppling i snabbspåret">
                 {(["confirmed", "reported", "unattributed"] as const).map((status) => (
                   <FilterChip key={status} active={quickMailStatus === status} onClick={() => setQuickMailStatus(status)}>
@@ -724,10 +732,13 @@ export function KostnadsfriSection() {
             </SectionCard>
 
             <SectionCard title="Snabbspårets byggprojekt" description="Sedan start för företagen med kända bygguppgifter." icon={Rocket}>
-              <dl className="flex gap-6 text-sm">
-                <div><dt>Aktiverade projekt</dt><dd>{builderCountsKnown ? totals.builder.activated : "—"}</dd></div>
+              <dl className="flex flex-wrap gap-6 text-sm">
+                <div><dt>Grundversioner (aktiverade projekt)</dt><dd>{builderCountsKnown ? totals.builder.activated : "—"}</dd></div>
+                <div><dt>Första bygget klart</dt><dd>{builderCountsKnown ? totals.builder.firstBuildDone : "—"}</dd></div>
+                <div><dt>Ändrade igen</dt><dd>{builderCountsKnown ? totals.builder.changedAgain : "—"}</dd></div>
                 <div><dt>Sparade kodändringar</dt><dd>{builderCountsKnown ? totals.builder.completedEdits : "—"}</dd></div>
               </dl>
+              <p className="text-muted-foreground mt-2 text-sm">Det första bygget räknas som en av de tre gratis ändringarna.</p>
               {totals.builder.unknown > 0 && <p className="mt-2 text-sm">Uppgifter saknas för {totals.builder.unknown} företag.</p>}
             </SectionCard>
 
@@ -839,8 +850,8 @@ export function KostnadsfriSection() {
                       <TableHead>Skickat</TableHead>
                       <TableHead>Mejltyp</TableHead>
                       <TableHead>Generering</TableHead>
-                      <TableHead className="text-right">Besök</TableHead>
-                      <TableHead className="text-right">Unika</TableHead>
+                      <TableHead className="text-right" title={CONSENT_TITLE}>Besök</TableHead>
+                      <TableHead className="text-right" title={CONSENT_TITLE}>Unika</TableHead>
                       <TableHead className="text-right">Rätt lösenord</TableHead>
                       <TableHead
                         className="text-right"
@@ -901,14 +912,16 @@ export function KostnadsfriSection() {
                           <StatusBadge
                             tone={
                               row.generation.state === "succeeded"
-                                ? "ok"
+                                ? (row.quickBuilder?.activated && row.quickBuilder.completedEdits < 1 ? "off" : "ok")
                                 : row.generation.state === "failed"
                                   ? "warn"
                                   : "off"
                             }
                           >
                             {row.generation.state === "succeeded"
-                              ? (row.quickBuilder?.activated ? "Grundversion sparad" : "Genererad")
+                              ? (row.quickBuilder?.activated
+                                ? (row.quickBuilder.completedEdits >= 1 ? "Byggd" : "Grundversion sparad")
+                                : "Genererad")
                               : row.generation.state === "in-progress"
                                 ? "Pågår"
                                 : row.generation.state === "failed"

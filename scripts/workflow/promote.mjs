@@ -267,6 +267,40 @@ export function buildPromoteBody({
   ].join("\n");
 }
 
+/** Fly-hosten delas av produktion och staging; en promote släpper appkod mot den. */
+export const FLY_HOST_HEALTH_URL = "https://vm-fly-jakem.fly.dev/health";
+
+/**
+ * Stegen som återstår efter att PR:en öppnats, numrerade för utskrift.
+ * Fly-punkten (H16) följer regeln i H06: hostens `release.sourceSha` ska finnas
+ * i origin/preview eller origin/master och inte sakna senaste hoständringen där.
+ * Hoständringen jämförs på innehåll under preview-host/ (H18): en deploy från
+ * master-squashen har inte previews commit som förfader men samma innehåll.
+ */
+export function buildPromoteRemainingSteps({
+  ownerReviewPaths = /** @type {string[]} */ ([]),
+} = {}) {
+  const steps = [
+    ["Invänta gröna required checks på promote-headen."],
+    ["Kör en bugkoll på diffen mot produktion och triagera fynden."],
+    [
+      `Kontrollera Fly-hosten, som delas av produktion och staging: release.sourceSha i ${FLY_HOST_HEALTH_URL} ska vara förfader till origin/${STAGING_BRANCH} eller origin/${PRODUCTION_BRANCH} och får inte sakna senaste ändringen under preview-host/ där (regeln i H06; deploygrinden i preview-host/README.md). Innehållet under preview-host/ ska vara detsamma som i origin/${STAGING_BRANCH}; då godtas även en deploy från master-squashen. Båda kommandona ska ge exitkod 0.`,
+      `git merge-base --is-ancestor <sourceSha> origin/${STAGING_BRANCH}`,
+      `git diff --quiet <sourceSha> origin/${STAGING_BRANCH} -- preview-host/`,
+      "Avviker den: be ägaren om omdeploy (npm --prefix preview-host run deploy) före merge. Deploya inte hosten själv; varje Fly-deploy når produktion.",
+    ],
+    ["Varna för produktion och invänta extra uttrycklig ägarbekräftelse i samma chatt."],
+    ["Manuell GitHub-merge till master. Se .cursor/rules/pr-merge.mdc."],
+    ...(ownerReviewPaths.length > 0
+      ? [["Kontrollera att nödvändigt ownerbeslut finns registrerat i PR:n."]]
+      : []),
+  ];
+  return steps.flatMap(([first, ...details], index) => [
+    `   ${index + 1}. ${first}`,
+    ...details.map((detail) => `      ${detail}`),
+  ]);
+}
+
 function git(args) {
   return execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8" }).trim();
 }
@@ -437,15 +471,7 @@ function main() {
   console.log("  ⚠ PRODUKTION: den här PR:en går till master / sajtmaskin.se.");
   console.log("");
   console.log("  Kvar innan merge:");
-  console.log("   1. Invänta gröna required checks på promote-headen.");
-  console.log("   2. Kör en bugkoll på diffen mot produktion och triagera fynden.");
-  console.log("   3. Varna för produktion och invänta extra uttrycklig ägarbekräftelse i samma chatt.");
-  console.log("   4. Manuell GitHub-merge till master. Se .cursor/rules/pr-merge.mdc.");
-  if (ownerReviewPaths.length > 0) {
-    console.log(
-      "   5. Kontrollera att nödvändigt ownerbeslut finns registrerat i PR:n.",
-    );
-  }
+  for (const step of buildPromoteRemainingSteps({ ownerReviewPaths })) console.log(step);
   console.log("");
   console.log(
     `  Efter merge: bered en synkbranch från färsk ${STAGING_BRANCH} som tar in ${PRODUCTION_BRANCH}, öppna separat PR mot ${STAGING_BRANCH} och begär en MERGE-commit enligt pr-merge.mdc (inte squash eller auto-merge) innan nästa promote.`,

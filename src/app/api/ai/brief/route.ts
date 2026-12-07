@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
+import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
 import { requireNotBot } from "@/lib/bot-protection";
 import { withRateLimit } from "@/lib/rate-limit";
-import { getRequestUserId } from "@/lib/tenant";
+import { getAppProjectByIdForRequest, getRequestUserId } from "@/lib/tenant";
 import { debugLog, errorLog } from "@/lib/utils/debug";
 import { isProviderOutputSchemaRejected } from "@/lib/providers/own-engine/provider-error-messages";
 import { devLogAppend } from "@/lib/logging/dev-log";
@@ -11,6 +12,7 @@ import { splitStudioPageCopy } from "@/lib/builder/studio-page-outline";
 import {
   buildBriefTrace,
   briefRequestSchema,
+  briefExpansionCacheExtras,
   generateSiteBriefObject,
   validateBriefModelForHttp,
 } from "@/lib/builder/site-brief-generation";
@@ -35,6 +37,9 @@ import { omitBriefReasoningSummary } from "@/lib/builder/deep-brief-visibility";
 import { FEATURES } from "@/lib/config";
 import { incBriefCache } from "@/lib/observability/metrics";
 import { hasRecordedBriefUsageClaim } from "@/lib/db/services/llm-usage";
+import { briefBusinessFactsCacheExtras } from "@/lib/builder/brief-business-facts";
+import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
+import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
 
 export const runtime = "nodejs";
 export const maxDuration = 750;
@@ -81,6 +86,25 @@ function buildBriefHeaders(
   };
 }
 
+/**
+ * H15: Företagsuppgifter for the order's project, read only after the caller
+ * is shown to own it. A missing, unknown or foreign id gives no facts, and a
+ * failed lookup never stops the brief.
+ */
+async function loadOwnedBusinessFacts(
+  req: Request,
+  projectId: string | undefined,
+): Promise<BusinessFactsPersisted | null> {
+  if (!projectId) return null;
+  try {
+    const project = await getAppProjectByIdForRequest(req, projectId);
+    return project ? await loadBusinessFactsForProject(project.id) : null;
+  } catch (error) {
+    console.warn("[API/ai/brief] Could not read business facts for the project", error);
+    return null;
+  }
+}
+
 export async function POST(req: Request) {
   return withRateLimit(req, "ai:brief", async () =>
     runWithLlmUsageContext({}, async () => {
@@ -98,7 +122,7 @@ export async function POST(req: Request) {
           {
             success: false,
             error:
-              "Skapa ett konto eller logga in för att generera. Ditt konto får en kostnadsfri första generering.",
+              `Skapa ett konto eller logga in för att generera. ${FREE_GENERATION_ACCOUNT_PROMISE}`,
             code: "auth_required",
             requiresAuth: true,
           },
@@ -137,8 +161,12 @@ export async function POST(req: Request) {
         complexityHint,
         designThemePreset,
         themeColors,
+        attachedDocument,
       } = parsed.data;
       const prompt = splitStudioPageCopy(submittedPrompt)?.customerPrompt ?? submittedPrompt;
+      // H09: same rule as the server auto-brief. The attached document holds
+      // the content a short order leaves open, so the brief must not fill it in.
+      const expansionInput = attachedDocument ? { allowExpansion: false } : {};
       const normalizedModel = normalizeAssistModel(model);
       const briefSource = source?.trim() || "unspecified_client";
       const buildChoices: BriefBuildChoicesInput = {
@@ -157,10 +185,16 @@ export async function POST(req: Request) {
       const scaffoldMatch = scaffoldId ? getScaffoldById(scaffoldId) : matchScaffold(prompt, buildIntent);
       const scaffold = buildIntent ? scaffoldForExplicitIntent(scaffoldMatch, buildIntent) : scaffoldMatch;
       const { pinned, candidates } = prepareInitDesignChoices(scaffold, prompt, buildChoices);
+      const businessFacts = await loadOwnedBusinessFacts(req, parsed.data.projectId);
       const designVariantOptions = pinned ? [pinned.id] : candidates.map(({ id }) => id);
       const buildChoicesExtras = {
         ...briefBuildChoicesCacheExtras(buildChoices),
+        ...briefExpansionCacheExtras({ prompt, ...expansionInput }),
+        ...(attachedDocument && { attachedDocument: "true" }),
         ...(designVariantOptions.length > 0 && { designVariantOptions: JSON.stringify(designVariantOptions) }),
+        // The cache is keyed by prompt, not by account: facts must be part of
+        // the key so one project's brief is never replayed for another.
+        ...briefBusinessFactsCacheExtras(businessFacts),
       };
       const buildChoicesHints = [
         formatBriefBuildChoicesForPrompt(buildChoices, buildVariantHintsForBrief(scaffold, pinned, prompt)),
@@ -233,9 +267,11 @@ export async function POST(req: Request) {
           imageGenerations,
           temperature,
           maxTokens,
+          businessFacts,
           source: briefSource,
           variantHints: buildChoicesHints,
           extraHashFields: buildChoicesExtras,
+          ...expansionInput,
         });
         if (!result) {
           return NextResponse.json(

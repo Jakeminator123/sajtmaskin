@@ -414,6 +414,8 @@ async function buildDossierOverview(
       missingKeys: lifecycle.missingBuildKeys,
       missingLiveKeys: lifecycle.missingFeatureRuntimeKeys,
       lastVerified: entry.lastVerified,
+      // Omission is never acceptance (H14, dossier-system.md § verificationStatus).
+      verificationStatus: entry.verificationStatus === "accepted" ? "accepted" : "unverified",
     };
   });
 

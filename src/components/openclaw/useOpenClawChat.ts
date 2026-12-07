@@ -19,11 +19,13 @@ import { collectOpenClawClientContext } from "@/lib/openclaw/client-context";
 import {
   consumeGatewayStream,
   logOpenClawChatStreamEnd,
+  OPENCLAW_CHAT_LIMIT,
   OPENCLAW_DISPATCH_HEADER,
   OPENCLAW_FAST_UNAVAILABLE,
   OPENCLAW_DISPATCH_NOT_STARTED,
   OPENCLAW_DISPATCH_STARTED,
   OPENCLAW_EMPTY_REPLY_COPY,
+  OPENCLAW_TRUNCATED_REPLY_COPY,
   type GatewayErrorDescription,
   type OpenClawDispatchOutcome,
 } from "@/lib/openclaw/gateway-response";
@@ -46,7 +48,11 @@ import {
   readBuilderAnchor,
   readBuilderAnchorIndex,
 } from "@/lib/openclaw/builder-target";
-import { normalizeOpenClawClientMessages } from "@/lib/openclaw/message-validation";
+import {
+  normalizeOpenClawClientMessages,
+  OPENCLAW_CHAT_MAX_MESSAGES,
+} from "@/lib/openclaw/message-validation";
+import { compactOpenClawReadHistory } from "@/lib/openclaw/read-files";
 import {
   composerAllowsAgentBuild,
   hasScopedComposerChangeRestriction,
@@ -59,6 +65,7 @@ import { describeRejectedPostBuildAction, rejectPostBuildAction } from "@/lib/op
 import type { PostBuildRepairGrant } from "@/lib/openclaw/post-build-repair";
 import type { AgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { resolveOpenClawReadTask, type OpenClawReadTask } from "@/lib/openclaw/read-task-input";
+import { carriedSourceImageOf, carriedSourceImageRefs } from "@/lib/openclaw/source-page";
 
 function makeId() {
   return `oc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -394,7 +401,9 @@ export function useOpenClawChat() {
       const selectedContext = reference
         ? `\n\n[Valt agentförslag – underlag för den här turen]\n${JSON.stringify(reference)}\nUtgå enbart från denna valda del. Om något är oklart, fråga. Om åtgärden körs direkt eller visas som ett förslag står under [BYGGMEDGIVANDE].`
         : "";
-      const apiMessages = normalizeOpenClawClientMessages(
+      // H23: older read rounds become a short marker, and over the message cap
+      // they give way first, so the conversation itself keeps its places.
+      const apiMessages = normalizeOpenClawClientMessages(compactOpenClawReadHistory(
         nextConversation.map((m) => ({
           role: m.role,
           content: m.content + (m.id === userMsg.id ? selectedContext : "") +
@@ -402,7 +411,8 @@ export function useOpenClawChat() {
               ? `\n\n[Utfall för åtgärd i den här turen] ${describeQuickEditReceipt(m.quickEditReceipt)}`
               : ""),
         })),
-      );
+        { maxMessages: OPENCLAW_CHAT_MAX_MESSAGES },
+      ));
 
       let accumulated = "";
       let streamSucceeded = false;
@@ -419,6 +429,12 @@ export function useOpenClawChat() {
             ...(options?.alinaVoice ? { alinaVoice: true } : {}),
             context: clientContext,
             readTask,
+            // A read turn only reads. Later turns say here which saved pictures
+            // wait for the next build, so the agent orders them instead of
+            // asking the customer to upload them again. Its own field: the
+            // customer's words stay as typed for every rule that reads them.
+            ...(!readTask && live.carriedSourceImages.length > 0
+              ? { carriedSourceImages: carriedSourceImageRefs(live.carriedSourceImages) } : {}),
             ...(options?.fastMode && builderChatId && !options.internal && !readTask ? { fastMode: true } : {}),
             // Which extra powers the user granted for THIS turn. The server ANDs
             // the list with its own OC_EDIT, so it can only narrow the edit
@@ -457,6 +473,10 @@ export function useOpenClawChat() {
             }));
           }
           dispatchAccepted = true;
+          // The read turn changes nothing on the site. Keep the saved picture
+          // for the next build of this chat instead of dropping it here.
+          const carried = carriedSourceImageOf(readTask?.source);
+          if (carried) useOpenClawStore.getState().carrySourceImage(carried);
           options?.onDispatchAccepted?.();
         }
 
@@ -474,6 +494,11 @@ export function useOpenClawChat() {
               const parsed = JSON.parse(errText);
               if (parsed?.code === OPENCLAW_FAST_UNAVAILABLE && typeof parsed.error === "string") {
                 options?.onFastModeUnavailable?.();
+                updateAssistantMessage(placeholderId, parsed.error.slice(0, 280));
+                return;
+              }
+              // Alina's daily caps answer in plain Swedish (H04); no error code.
+              if (parsed?.code === OPENCLAW_CHAT_LIMIT && typeof parsed.error === "string") {
                 updateAssistantMessage(placeholderId, parsed.error.slice(0, 280));
                 return;
               }
@@ -555,6 +580,11 @@ export function useOpenClawChat() {
           // keys on a hunt-only reply; an empty or truncated stream must
           // not look like one and start a wake loop.
           updateAssistantMessage(placeholderId, OPENCLAW_EMPTY_REPLY_COPY);
+        } else if (!streamSummary.sawDoneMarker) {
+          // The connection closed before the gateway's end marker (H04): show
+          // the partial reply as interrupted, not as Alina's complete answer.
+          // The note stays out of `accumulated` for the same reason as above.
+          updateAssistantMessage(placeholderId, `${accumulated}\n\n${OPENCLAW_TRUNCATED_REPLY_COPY}`);
         } else {
           if (isPostBuildDigestTurn(userMsg) && rejectPostBuildAction(
             parseOpenClawMessage(accumulated), buildConsent && Boolean(repairMission),

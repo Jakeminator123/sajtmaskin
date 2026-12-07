@@ -1,9 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
+import { CubeSheet, CubeSheetProvider } from "@/components/builder/cube/cube-sheet";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Relocatable, useRelocationSlot } from "@/components/builder/cube/relocation";
 import type { CubeFaceId } from "@/components/builder/cube/cube-model";
 import { CUBE_LAYOUT_STORAGE_KEY, defaultCubeLayout } from "@/components/builder/cube/cube-layout-storage";
+import { useAuthStore } from "@/lib/auth/auth-store";
+import { FULL_BUILD_LOG_STORAGE_KEY, resetFullBuildLogForTests } from "@/lib/builder/full-build-log";
 import type { ChatMessage } from "@/lib/builder/types";
 import type { OpenClawMessage } from "@/lib/openclaw/openclaw-store";
 import type { BuilderViewModel } from "../useBuilderPageController";
@@ -14,18 +17,32 @@ const agentState = vi.hoisted(() => ({
 vi.mock("@/components/builder/chat/sajtagent/SajtagentProvider", () => ({
   useSajtagent: () => agentState.value,
 }));
-vi.mock("@/components/builder/chat/sajtagent/SajtagentAvatar", () => ({
-  SajtagentAvatar: ({ variant }: { variant?: string }) => (
-    <div data-testid="avatar" data-variant={variant} />
-  ),
+const alinaState = vi.hoisted(() => ({ configured: false, mounts: 0 }));
+vi.mock("@/lib/avatar/use-alina-config", () => ({
+  useAlinaAvatarEnabled: () => alinaState.configured,
 }));
-vi.mock("@/components/builder/cube/faces/CubeBuildLogFace", () => ({
-  CubeBuildLogFace: ({ messages, isStreaming, selectedMessageId }: {
-    messages: unknown[]; isStreaming: boolean; selectedMessageId?: string | null;
-  }) => (
-    <div data-testid="buildlog" data-messages={messages.length} data-streaming={String(isStreaming)} data-selected={selectedMessageId} />
-  ),
-}));
+vi.mock("@/components/builder/chat/sajtagent/SajtagentAvatar", async () => {
+  const { useEffect } = await import("react");
+  return {
+    SajtagentAvatar: ({ variant, composerBelow }: { variant?: string; composerBelow?: boolean }) => {
+      useEffect(() => {
+        alinaState.mounts += 1;
+      }, []);
+      return <div data-testid="avatar" data-variant={variant} data-composer-below={String(Boolean(composerBelow))} />;
+    },
+  };
+});
+vi.mock("@/components/builder/cube/faces/CubeBuildLogFace", async () => {
+  const { useFullBuildLog } = await import("@/lib/builder/full-build-log");
+  return {
+    CubeBuildLogFace: ({ messages, isStreaming, selectedMessageId }: {
+      messages: unknown[]; isStreaming: boolean; selectedMessageId?: string | null;
+    }) => (
+      <div data-testid="buildlog" data-messages={messages.length} data-streaming={String(isStreaming)}
+        data-selected={selectedMessageId} data-full={String(useFullBuildLog())} />
+    ),
+  };
+});
 vi.mock("@/components/builder/cube/faces/CubeToolsFace", () => ({
   CubeToolsFace: (props: { locked: boolean; agentConfigured: boolean; selectedModelTier: string }) => (
     <div
@@ -155,13 +172,292 @@ it("reveals and focuses the log requested by the relocated answers face", async 
   await waitFor(() => expect([face("buildlog"), tab(/^Bygglogg/)]).toContain(document.activeElement));
 });
 
+describe("H29: a cube sheet (the block proposal) over the face in front", () => {
+  function SheetHarness({ onClose }: { onClose: () => void }) {
+    const [open, setOpen] = useState(true);
+    return (
+      <CubeSheetProvider>
+        <Harness />
+        {open ? (
+          <CubeSheet title="Välj block för priser" onClose={() => { onClose(); setOpen(false); }}>
+            <button type="button">Lägg in det här</button>
+          </CubeSheet>
+        ) : null}
+      </CubeSheetProvider>
+    );
+  }
+
+  it("covers the faces, which cannot be reached until it closes, and a tab press closes it", () => {
+    const onClose = vi.fn();
+    render(<SheetHarness onClose={onClose} />);
+    const sheet = screen.getByRole("dialog", { name: "Välj block för priser" });
+    expect(sheet.closest("[data-cube-overlay]")).toBeTruthy();
+    expect(face("chat").hasAttribute("inert")).toBe(true);
+    expect(face("chat").getAttribute("aria-hidden")).toBe("true");
+
+    fireEvent.click(tab(/^Svar/));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(selected(/^Svar/)).toBe(true);
+    expect(face("answers").hasAttribute("inert")).toBe(false);
+  });
+});
+
+describe("H29: the response flow between Chatt and Svar", () => {
+  const twoMore = () =>
+    makeVm({ messages: [message("u1", "user"), message("a1"), message("a2"), message("a3")] });
+
+  it("shows the latest reply on Chatt instead of an empty guide, and leads to Svar", () => {
+    render(<Harness />);
+    const card = within(face("chat")).getByTestId("cube-latest-reply");
+    expect(card.textContent).toContain("Meddelande a1");
+    expect(card.textContent).toContain("Senaste svaret");
+    expect(card.getAttribute("aria-label")).toBe("Läs hela svaret från Sajtmaskin");
+    expect(within(face("chat")).queryByText("Vad vill du göra med sajten?")).toBeNull();
+    fireEvent.click(card);
+    expect(selected(/^Svar/)).toBe(true);
+  });
+
+  it("keeps the guide while there is no reply yet", () => {
+    render(<Harness vm={makeVm({ messages: [message("u1", "user")] })} />);
+    expect(within(face("chat")).getByText("Vad vill du göra med sajten?")).toBeTruthy();
+    expect(screen.queryByTestId("cube-latest-reply")).toBeNull();
+  });
+
+  it("names Alina when her reply is the latest", () => {
+    agentState.value = {
+      available: true,
+      messages: [agentMessage("r1", { content: "Snyggt hero-parti!", anchorBuilderMessageId: "a1" })],
+    };
+    render(<Harness />);
+    const card = screen.getByTestId("cube-latest-reply");
+    expect(card.textContent).toContain("Snyggt hero-parti!");
+    expect(card.getAttribute("aria-label")).toBe("Läs hela svaret från Alina");
+  });
+
+  it("marks a reply that arrives while the user writes, without moving the composer", () => {
+    const { rerender } = render(<Harness />);
+    const composer = screen.getByLabelText("Skriv en uppdatering");
+    composer.focus();
+    rerender(<Harness vm={makeVm({ messages: [message("u1", "user"), message("a1"), message("a2")] })} />);
+    const card = screen.getByTestId("cube-latest-reply");
+    expect(card.textContent).toContain("Meddelande a2");
+    expect(card.textContent).toContain("1 nytt");
+    expect(card.getAttribute("aria-label")).toBe("Läs hela svaret från Sajtmaskin, 1 nytt");
+    expect(selected("Chatt")).toBe(true);
+    expect(document.activeElement).toBe(composer);
+    // Chatt shows the reply itself: no extra button over the face.
+    expect(screen.queryByTestId("cube-new-reply")).toBeNull();
+  });
+
+  it("puts a button over another face when something new arrives in Svar, and it leads there", () => {
+    const { rerender } = render(<Harness />);
+    fireEvent.click(tab("Verktyg"));
+    expect(screen.queryByTestId("cube-new-reply")).toBeNull();
+
+    rerender(<Harness vm={twoMore()} />);
+    expect(selected("Verktyg")).toBe(true);
+    const pill = screen.getByRole("button", { name: "2 nya i Svar" });
+    expect(pill.closest("[data-cube-overlay]")).toBeTruthy();
+    // Announced politely by the status region it appears in.
+    expect(pill.closest('[role="status"]')).toBeTruthy();
+
+    fireEvent.click(pill);
+    expect(selected(/^Svar/)).toBe(true);
+    expect(screen.queryByTestId("cube-new-reply")).toBeNull();
+  });
+
+  it("does not put the button over the proposal side", () => {
+    function WithSheet({ vm, sheet }: { vm?: BuilderViewModel; sheet: boolean }) {
+      return (
+        <CubeSheetProvider>
+          <Harness vm={vm} />
+          {sheet ? (
+            <CubeSheet title="Välj block" onClose={() => {}}>
+              <button type="button">Lägg in det här</button>
+            </CubeSheet>
+          ) : null}
+        </CubeSheetProvider>
+      );
+    }
+    const { rerender } = render(<WithSheet sheet={false} />);
+    fireEvent.click(tab("Verktyg"));
+    rerender(<WithSheet vm={twoMore()} sheet />);
+    expect(screen.getByRole("dialog", { name: "Välj block" })).toBeTruthy();
+    expect(screen.queryByTestId("cube-new-reply")).toBeNull();
+
+    rerender(<WithSheet vm={twoMore()} sheet={false} />);
+    expect(screen.getByTestId("cube-new-reply")).toBeTruthy();
+  });
+
+  it("«Skriv ett nytt meddelande» turns to Chatt and puts the cursor in the composer", async () => {
+    render(<Harness />);
+    fireEvent.click(tab(/^Svar/));
+    const write = within(face("answers")).getByRole("button", { name: "Skriv ett nytt meddelande" });
+    write.focus();
+    fireEvent.click(write);
+    expect(selected("Chatt")).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Skriv en uppdatering")));
+  });
+});
+
+describe("H29: Alina's face with the composer under her", () => {
+  function withAlina() {
+    alinaState.configured = true;
+    agentState.value = { available: true, configured: true, messages: [] };
+  }
+  const textboxes = () => screen.getAllByLabelText("Skriv en uppdatering");
+
+  it("moves the one composer under Alina while she is in front, with the draft kept, and back to Chatt", () => {
+    withAlina();
+    render(<Harness />);
+    const composer = screen.getByLabelText("Skriv en uppdatering") as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Gör rubriken större" } });
+    expect(within(face("avatar")).getByTestId("avatar").dataset.composerBelow).toBe("false");
+
+    fireEvent.click(tab("Alina"));
+    expect(face("avatar").contains(composer)).toBe(true);
+    expect(face("chat").contains(composer)).toBe(false);
+    expect(textboxes()).toHaveLength(1);
+    expect(composer.value).toBe("Gör rubriken större");
+    expect(within(face("avatar")).getByTestId("avatar").dataset.composerBelow).toBe("true");
+
+    fireEvent.click(tab("Chatt"));
+    expect(face("chat").contains(composer)).toBe(true);
+    expect(composer.value).toBe("Gör rubriken större");
+    // The scene stayed where it was in the tree: leaving her face did not restart her.
+    expect(alinaState.mounts).toBe(1);
+  });
+
+  it("folds Alina away without losing the textbox, shows the latest reply instead, and unfolds", () => {
+    withAlina();
+    render(<Harness />);
+    fireEvent.click(tab("Alina"));
+    const composer = screen.getByLabelText("Skriv en uppdatering");
+    const stage = within(face("avatar")).getByTestId("avatar").parentElement as HTMLElement;
+    const fold = within(face("avatar")).getByRole("button", { name: "Fäll ihop Alina" });
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    expect(fold.getAttribute("aria-controls")).toBe(stage.id);
+
+    fireEvent.click(fold);
+    expect(stage.hidden).toBe(true);
+    expect(face("avatar").contains(composer)).toBe(true);
+    expect(within(face("avatar")).getByTestId("cube-latest-reply").textContent).toContain("Meddelande a1");
+    const unfold = within(face("avatar")).getByRole("button", { name: "Fäll ut Alina" });
+    expect(unfold.getAttribute("aria-expanded")).toBe("false");
+    expect(alinaState.mounts).toBe(1);
+
+    fireEvent.click(unfold);
+    expect(stage.hidden).toBe(false);
+    expect(within(face("avatar")).queryByTestId("cube-latest-reply")).toBeNull();
+  });
+
+  it("stays on Alina after a send from her face, and puts no button over the composer", () => {
+    withAlina();
+    const { rerender } = render(<Harness />);
+    fireEvent.click(tab("Alina"));
+    // Her own message is sent and written down; nothing has come back yet.
+    rerender(<Harness vm={makeVm({ messages: [message("u1", "user"), message("a1"), message("u2", "user")] })} composerTurns={1} />);
+    expect(selected("Alina")).toBe(true);
+    expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar");
+    // One reply is one new thing, not two: what the customer wrote is not unread.
+    rerender(<Harness vm={makeVm({ messages: [message("u1", "user"), message("a1"), message("u2", "user"), message("a2")] })} composerTurns={1} />);
+    expect(selected("Alina")).toBe(true);
+    expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar, 1 nya");
+    expect(screen.queryByTestId("cube-new-reply")).toBeNull();
+  });
+
+  it("scrolls her face when the composer grows, and keeps the build status where the customer writes", () => {
+    withAlina();
+    const { rerender } = render(<Harness />);
+    fireEvent.click(tab("Alina"));
+    // The face itself clips (`overflow-hidden`): without its own scroll the send
+    // and order buttons of a tall composer cannot be reached.
+    const surface = within(face("avatar")).getByTestId("cube-alina-face");
+    expect(surface.className).toContain("overflow-y-auto");
+    expect(surface.contains(screen.getByLabelText("Skriv en uppdatering"))).toBe(true);
+    expect(screen.queryByTestId("cube-composer-status")).toBeNull();
+
+    rerender(<Harness statusText="Versionen misslyckades" />);
+    const status = screen.getByTestId("cube-composer-status");
+    expect(face("avatar").contains(status)).toBe(true);
+    expect(status.textContent).toContain("Versionen misslyckades");
+    // Shown once, where the composer is.
+    expect(screen.getAllByTestId("cube-composer-status")).toHaveLength(1);
+    fireEvent.click(within(status).getByRole("button", { name: "Visa bygglogg" }));
+    expect(selected(/^Bygglogg/)).toBe(true);
+  });
+
+  it("leaves the composer on Chatt when Alina's scene is not served here", () => {
+    agentState.value = { available: true, configured: true, messages: [] };
+    render(<Harness />);
+    fireEvent.click(tab("Alina"));
+    const composer = screen.getByLabelText("Skriv en uppdatering");
+    expect(face("chat").contains(composer)).toBe(true);
+    expect(within(face("avatar")).queryByRole("button", { name: /Fäll/ })).toBeNull();
+    expect(within(face("avatar")).getByTestId("avatar").dataset.composerBelow).toBe("false");
+  });
+});
+
+describe("H29: the admin's hidden full-log gesture on the Bygglogg tab", () => {
+  afterEach(() => useAuthStore.setState({ user: null }));
+
+  it("five quick presses switch the full log on and off for an admin, saved in this browser", () => {
+    useAuthStore.setState({ user: { isAdmin: true } as never });
+    render(<Harness />);
+    const log = () => within(face("buildlog")).getByTestId("buildlog");
+    // Admin sees what the customer sees until the gesture is done.
+    expect(log().dataset.full).toBe("false");
+
+    for (let press = 0; press < 4; press += 1) fireEvent.click(tab(/^Bygglogg/));
+    expect(log().dataset.full).toBe("false");
+    fireEvent.click(tab(/^Bygglogg/));
+    expect(log().dataset.full).toBe("true");
+    expect(window.localStorage.getItem(FULL_BUILD_LOG_STORAGE_KEY)).toBe("1");
+
+    for (let press = 0; press < 5; press += 1) fireEvent.click(tab(/^Bygglogg/));
+    expect(log().dataset.full).toBe("false");
+    expect(window.localStorage.getItem(FULL_BUILD_LOG_STORAGE_KEY)).toBeNull();
+  });
+
+  it("does nothing for anyone who is not admin, not even with a saved choice", () => {
+    useAuthStore.setState({ user: { isAdmin: false } as never });
+    // Say an admin used this browser before.
+    window.localStorage.setItem(FULL_BUILD_LOG_STORAGE_KEY, "1");
+    render(<Harness />);
+    expect(within(face("buildlog")).getByTestId("buildlog").dataset.full).toBe("false");
+    for (let press = 0; press < 10; press += 1) fireEvent.click(tab(/^Bygglogg/));
+    expect(within(face("buildlog")).getByTestId("buildlog").dataset.full).toBe("false");
+    // The presses were not even counted: the saved choice is untouched.
+    expect(window.localStorage.getItem(FULL_BUILD_LOG_STORAGE_KEY)).toBe("1");
+  });
+
+  it("needs the presses close together", () => {
+    useAuthStore.setState({ user: { isAdmin: true } as never });
+    const now = vi.spyOn(Date, "now");
+    try {
+      render(<Harness />);
+      for (let press = 0; press < 5; press += 1) {
+        now.mockReturnValue(1_000_000 + press * 900);
+        fireEvent.click(tab(/^Bygglogg/));
+      }
+      expect(within(face("buildlog")).getByTestId("buildlog").dataset.full).toBe("false");
+    } finally {
+      now.mockRestore();
+    }
+  });
+});
+
 const face = (id: CubeFaceId) => document.querySelector(`[data-cube-face="${id}"]`) as HTMLElement;
 const tab = (name: RegExp | string) => screen.getByRole("tab", { name });
 const selected = (name: RegExp | string) => tab(name).getAttribute("aria-selected") === "true";
 
 beforeEach(() => {
   window.localStorage.clear();
+  resetFullBuildLogForTests();
   agentState.value = null;
+  alinaState.configured = false;
+  alinaState.mounts = 0;
   // Reduced motion: the cube lands on a face at once instead of turning over
   // several animation frames, so a face is interactive as soon as it is chosen.
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -257,7 +553,17 @@ describe("BuilderCubeSurface", () => {
     rerender(<Harness vm={makeVm({ messages: [message("u1", "user"), message("a1"), message("u2", "user")] })} />);
     expect(selected("Chatt")).toBe(true);
     expect(document.activeElement).toBe(composer);
+    // The order itself has no bubble of its own; the build it starts is what is new.
+    expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar");
+    rerender(<Harness vm={makeVm({ messages: [message("u1", "user"), message("a1"), message("u2", "user"), { ...message("a2"), isStreaming: true }] })} />);
+    expect(selected("Chatt")).toBe(true);
+    expect(document.activeElement).toBe(composer);
     expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar, 1 nya");
+    // The card still shows the reply that was read: it is not the new thing.
+    const card = screen.getByTestId("cube-latest-reply");
+    expect(card.textContent).toContain("Meddelande a1");
+    expect(card.textContent).not.toContain("nytt");
+    expect(card.getAttribute("aria-label")).toBe("Läs hela svaret från Sajtmaskin");
   });
 
   it("counts answers that arrive behind another face and clears the count once they are shown", () => {
@@ -272,7 +578,7 @@ describe("BuilderCubeSurface", () => {
       />,
     );
     expect(selected("Verktyg")).toBe(true);
-    expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar, 2 nya");
+    expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar, 1 nya");
 
     fireEvent.click(tab(/^Svar/));
     expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar");
@@ -352,8 +658,11 @@ describe("BuilderCubeSurface", () => {
   it("says that a build runs, and marks the build log while F3 waits for the user", () => {
     const { rerender } = render(<Harness vm={makeVm({ isAnyStreaming: true })} statusText="Bygger versionen" />);
     expect(screen.getByTestId("cube-composer-status").textContent).toContain("Bygger …");
+    // H24: the build runs on when the customer leaves, and the status says so.
+    expect(screen.getByTestId("build-continues-note").textContent).toBe("Du kan lämna sidan. Bygget blir klart ändå.");
 
     rerender(<Harness noticesPending />);
+    expect(screen.queryByTestId("build-continues-note")).toBeNull();
     expect(screen.queryByTestId("cube-composer-status")).toBeNull();
     expect(tab(/^Bygglogg/).getAttribute("aria-label")).toBe("Bygglogg, nytt");
   });

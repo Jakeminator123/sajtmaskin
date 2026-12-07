@@ -12,9 +12,18 @@ företagsprofilen, `quickPreview: true` och
 `quickMailTrace: { mailId, variant }`. `mailId` är utskickets 32 gemena
 hextecken och `variant` är `rent` eller `animated`. Samma förberedelse för
 samma inbjudan och mejl återanvänder länkarna. Ett uppföljningsmejl får ett eget id.
+Finns företagsraden redan utan förslag, till exempel från en tidigare vanlig
+inbjudan, förbereder samma `quickPreview`-anrop förslaget för den raden i stället
+för att svara 409, så länge det är samma företag. Ett annat företag på samma slug
+ger fortfarande 409.
 
-- `quickMailUrl` är knappens och textdelens färdiga adress under `/q/`. Bevara
-  dess ägarfragment när det finns. Mottagaren ser förslaget direkt och väljer själv att öppna byggaren.
+- `quickMailUrl` är knappens och textdelens färdiga adress under `/q/`. Sedan
+  2026-12-07 har den inget ägarfragment: länken ensam låter mottagaren öppna
+  förslaget och starta bygget (beslut D1). Äldre länkar med `#demo=` fungerar
+  som förut. Lägg inte till ett fragment själv.
+- En okänd, utgången eller återkallad `/q/`-länk visar en kort svensk sida (404,
+  HTML) som säger att länken inte längre fungerar och att ett svar på mejlet ger
+  en ny länk. `GET /q/` skriver aldrig något.
 - `quickPreviewImageUrl` finns när en faktisk skärmbild är redo. Den har en
   separat nyckel under `/q-image/`. Bildhämtning skapar varken klick, demokonto eller projekt.
 - `quickPreviewImagePending: true` betyder att skärmbilden fortfarande förbereds på servern.
@@ -22,6 +31,23 @@ samma inbjudan och mejl återanvänder länkarna. Ett uppföljningsmejl får ett
   sparas för sändning. Den första giltiga knapplänken fungerar även om bilden uteblir.
 - `quickPreviewUrl` är den längre reservadressen för samma förslag.
   Spara utskickets utfärdade adresser före SMTP så att ett återförsök använder samma innehåll.
+
+Sedan 2026-12-06 förbereds ett förslag för varje inbjudan med igenkänd bransch,
+inte bara för de tre fotomallarna. `industry` är fortfarande registrets etikett
+som fritext; Sajtmaskin sorterar den till ett av tretton branschteman och visar
+etiketten som den är. Sedan 2026-12-07 (beslut D7) får även `Övrigt` och en
+saknad eller okänd etikett ett förslag i mejlvägen (`quickPreview`): ett neutralt
+tema med samma registeruppgifter. `Lagerbolag` får som förut enbart den vanliga
+inbjudan. Svaret har samma fält som tidigare, så avsändaren behöver inte ändras.
+
+Företag som fått den vanliga inbjudan (länk och kod) får samma förslag efter rätt
+kod: `POST /api/kostnadsfri/<slug>/verify` svarar då med `quickPath`. Det gäller
+uppföljningsmejl och äldre utskick, och kräver ingen ny registrering. Den vägen är
+kampanjens mätbas och ändras inte av D7: efter koden skapas ett nytt förslag bara
+vid igenkänd bransch eller styrkt fotomall, annars får företaget guiden. Ett
+förslag som redan är sparat visas som det är. Det gäller också ett neutralt
+förslag som mejlvägen har lagt till när en befintlig inbjudan utan förslag
+registrerades igen med `quickPreview`.
 
 `GET /api/kostnadsfri` returnerar `pages[].quickBuilder` per företag.
 Fältet kan saknas hos en äldre API-version. Värdet `null` betyder att
@@ -36,6 +62,112 @@ bygguppgifterna saknas eller att projektets bindning inte kan verifieras.
 En inbjudan utan aktiverat byggprojekt ger `{ "activated": false, "completedEdits": 0, "mailMessageId": null }`.
 Själva aktiveringen sparar en grundversion och ger noll kodändringar.
 Det äldre textverktygets sparade ändringar redovisas i `quick.edits`.
+
+### Steg i direktlänksflödet
+
+Från 2026-12-07 räknar förslagssidan som öppnats med mejlets korta länk
+(27 tecken) `snabbvisning` och `alina` på sidans första statusanrop per
+sidladdning, utan cookie-samtycke, och inte igen vid ett senare samtycke. Den
+klassiska vägen (lösenord och kod, snabbförslaget med den långa nyckeln som
+koden leder till, och mejlets längre reservadress `quickPreviewUrl`) räknas
+exakt som förut: `snabbvisning` skrivs först när
+besökaren har godkänt cookies, en gång per sidladdning, och aldrig utan samtycke.
+
+Stegen nedan (beslut D6, 2026-12-07) skrivs som rader i `page_views` med
+sökvägen `/kostnadsfri/<slug>/<steg>`. De skrivs bara av servern och
+`/api/analytics` tar aldrig emot dem. `alina`, frågestegen, `bygge` och `byggstart`
+bär bara det mejl-id som servern själv har verifierat ur mejlets korta länk, i
+`page_views.referrer` (`kostnadsfri-klick/<variant>/<mailId>`); ett mejl-id som
+webbläsaren skickar i en header sparas aldrig på dem. Hur stegen läses står
+under [Stegen i registret](#stegen-i-registret-sedan-2026-12-07).
+
+Räkna antalet olika mejl-id per steg, inte antalet rader. En länkskanner i en
+mejltjänst som kör JavaScript kan öppna länken och skriva `snabbvisning` och
+`alina`, och sidan begränsar upprepningar bara i webbläsaren (ett anrop per
+sidladdning), så samma mejl kan ge flera rader.
+
+| Steg | Betydelse och när det skrivs |
+|---|---|
+| `alina` | Alinas frågor visades för en sida som får starta bygget. Skrivs på sidans första statusanrop per sidladdning, bara när sidan öppnades med mejlets korta länk (27 tecken) och inget byggprojekt finns än. Statusanropet har ingen egen handling att dela transaktion med, så raden skrivs direkt efter svaret. |
+| `fraga1-besvarad`, `fraga2-besvarad`, `fraga3-besvarad` | Frågan på plats 1–3 i den lista mottagaren såg besvarades med ett snabbval eller egen text. Skrivs i samma transaktion som `bygge`. |
+| `fraga1-hoppad`, `fraga2-hoppad`, `fraga3-hoppad` | Frågan på plats 1–3 i den lista mottagaren såg hoppades över. Skrivs i samma transaktion som `bygge`. |
+| `bygge` | Mottagaren tryckte på knappen som startar bygget, och den väntande engångsstarten skapades i samma transaktion som projektet, grundversionen och kampanjbindningen (kampanjkontot skapas strax före, i ett eget steg). Svaren tas bara emot från sidan med mejlets korta länk. |
+| `byggstart` | Byggaren hämtade den väntande starten för första gången. Skrivs i samma transaktion som starten förbrukas första gången, med korrelationen som sparades vid `bygge`. Raden betyder inte att bygget skickades eller lyckades: om sändningen inte kommer i gång lämnas starten tillbaka, och en ny förbrukning skriver ingen ny rad. |
+
+Det första byggmeddelandet sätts ihop på servern när starten förbrukas och blir
+kundens eget första meddelande i chatten, på nivån Hög. Det innehåller företagets
+namn, bransch och ort och mottagarens svar (under en egen rubrik, citerade som
+data; överhoppade frågor utelämnas). Registrets verksamhetstext, grundår och
+webbplats används inte, och aldrig org.nr, e-post, telefon, kontaktperson eller
+adress. Källa: `src/lib/kostnadsfri/alina-start-prompt.ts`.
+
+Kostnadsskydd (beslut D5): gäller byggare som öppnats med mejlets egen
+direktlänk. Gratisbyggen stoppas efter tre misslyckade gratisförsök per
+inbjudan och när `KOSTNADSFRI_DAILY_FREE_BUILDS` kundturer har gjorts under det
+svenska dygnet, för alla inbjudningar tillsammans (se [ENV.md](../ENV.md)).
+Misslyckat är en kundtur i byggarens chatt som inte slutade i en sparad
+gratisplats: avbrutna och misslyckade byggen, en version som lämnade tillbaka
+platsen, men också svar på en integrationsfråga och betalda turer. Skyddet kan
+alltså ta slut på gratisändringarna tidigare, men det stoppar aldrig ett betalt
+bygge. En version som väntar på verifiering håller sin plats och räknas inte.
+Gratis gäller bara Låg, Mellan och Hög: väljer kunden Extra hög i en sådan
+byggare lämnar uppföljningsströmmen kampanjen utanför kreditgrinden
+(`kostnadsfriQuickTierLocked` i `chat-message-stream/handler.ts`), så bygget blir
+ett vanligt betalt bygge och tar ingen gratisplats. När taket nås kommer
+mottagaren ändå in i byggaren med sitt utkast, och starten väntar kvar: öppnar
+mottagaren mejlets länk igen senare leder «Fortsätt där ni slutade» till byggaren
+med samma oförbrukade start, som då körs. Om byggarens första
+sändning inte kommer i gång lämnas starten tillbaka och kan köras igen; `byggstart`
+skrivs ändå bara en gång per start. Den klassiska vägen, även snabbförslaget
+efter lösenordet och mejlets längre reservadress `quickPreviewUrl`, räknas inte
+och stoppas inte.
+
+### Stegen i registret (sedan 2026-12-07)
+
+Tillägget är additivt. Befintliga fält behåller namn, form och betydelse, och
+den gamla fixturen nedan är fortfarande giltig. En äldre API-version saknar
+fälten. Ett verifierat mejl-id betyder ett accepterat mejl (`outcome=accepted`)
+i `kostnadsfri_mail_events` för samma slug som raden, och det är det id som
+radens `referrer` pekar på. Raden måste också vara skriven när eller efter att
+mejlservern accepterade mejlet (`smtp_accepted_at`); en äldre rad, till exempel
+när någon provar länken före utskicket, räknas som rad utan mejlkoppling.
+
+`pages[].steps` gäller de senaste 90 dagarna:
+
+| Fält | Betydelse |
+|---|---|
+| `byMail` | En post per verifierat mejl-id för inbjudan (första mejlet eller påminnelse) som nått minst ett steg. Sorterad på `messageId` stigande. Varje post har `messageId`, `variant` (`text`/`animated`), `mailStep` (`first`/`follow`) och `firstAt`. |
+| `byMail[].firstAt` | Första gången inom fönstret (90 dagar) som mejlet nådde steget, som ISO-tid i UTC. Steg som inte nåtts saknas. Upprepade rader för samma mejl och steg räknas en gång. |
+| `unlinked` | Antal stegrader utan verifierat mejl-id, per steg. Nyckeln saknas när antalet är noll. |
+
+Har stegen lästs men inbjudan saknar steg blir värdet
+`{ "byMail": [], "unlinked": {} }`. Kunde stegen inte läsas är värdet `null`.
+
+`pages[].accountSaved` är `true` när inbjudans kampanjkonto har sparats till
+kundens eget konto, `false` annars och `null` när det inte gick att läsa.
+Värdet gäller sedan start, inte de 90 dagarna, och säger inte när kontot sparades.
+
+Kuvertet `steps` på toppnivå har `available`, `complete`, `windowDays` (90) och
+`checkedAt`. `available=false` kräver att varje `pages[].steps` är `null` eller
+saknas, och kan aldrig vara `complete`. `complete=false` betyder att läsningen
+nådde sitt tak och att stegen är en undre gräns. Stegen räknas i SQL per
+sökväg och mejl-id, så registrets tak på 5 000 besöksrader påverkar dem inte,
+och stegraderna tar inte längre plats under det taket.
+
+Adminens tratt för direktlänken använder samma rader. Kohorten är accepterade
+första mejl under perioden vars mejl-id fick en förberedd `/q`-länk via
+`quickMailTrace`. Nämnaren är kohortens storlek per mejlvariant och täljarna är
+distinkta mejl-id i kohorten som nått steget. Verifierade mejl-id utanför
+kohorten och inbjudningar med rader utan mejlkoppling (räknade per inbjudan,
+inte per rad som i `unlinked`) redovisas separat. Första bygget klart och
+Ändrade igen läses från `quickBuilder.completedEdits` (minst 1 respektive 2) för
+den inbjudan vars byggprojekt är kopplat till just det mejlet. Sparade kontot
+räknas med samma koppling och `users.provider = kostnadsfri_claimed`. Saknas
+bygguppgifter för ett mejl är byggstegen och Sparade kontot en undre gräns.
+Byggstegen och Sparade kontot kräver dessutom mejlets `byggstart`-rad, så
+tratten aldrig visar fler byggen än starter; kopplade byggen utan `byggstart`-rad
+(till exempel gjorda innan stegen fanns, eller en start som aldrig kördes) redovisas
+som ett eget tal.
 
 ## Registrera ett accepterat mejl
 

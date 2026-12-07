@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { SourcePagePanel } from "./SourcePagePanel";
+import { SourcePagePanel, type SourcePagePanelHandle } from "./SourcePagePanel";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -33,7 +34,11 @@ it("keeps reading separate from a rights-approved image import and returns the c
     url: "https://example.com/atelier",
     requestedUrl: "https://example.com/atelier",
     passage: "Valt stycke",
-    image: { url: "https://images.example/chair.png", alt: "Stol i ek" },
+    // The saved copy travels with the selection so a later build can embed it.
+    image: {
+      url: "https://images.example/chair.png", alt: "Stol i ek",
+      saved: { url: "https://blob.example/chair.png", filename: "chair.png", mimeType: "image/png" },
+    },
   }, expect.objectContaining({ id: "42", url: "https://blob.example/chair.png" })));
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(JSON.parse(fetchMock.mock.calls[1]?.[1].body)).toMatchObject({
@@ -65,6 +70,21 @@ it("reads an address typed without https:// and remembers the normalized address
     expect.objectContaining({ url: "https://www.aftonbladet.se/", requestedUrl: "https://aftonbladet.se/" }),
     undefined,
   );
+});
+
+it("H29: the composer variant stays hidden until open() and moves focus to the address", async () => {
+  const panel = createRef<SourcePagePanelHandle>();
+  const { container } = render(<SourcePagePanel ref={panel} variant="composer" onUse={vi.fn()} />);
+  const details = container.querySelector("details") as HTMLDetailsElement;
+  expect(details.open).toBe(false);
+  // Stängd panel tar ingen plats i komposern.
+  expect(details.className).toContain("[&:not([open])]:hidden");
+
+  act(() => panel.current?.open());
+  expect(details.open).toBe(true);
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Publik URL")));
+  // Rubriken stänger den igen.
+  expect(screen.getByText("Läs en webbsida").closest("summary")?.textContent).toContain("Stäng");
 });
 
 it.each(["javascript:alert(1)", "ftp://aftonbladet.se", "user:pw@aftonbladet.se"])(

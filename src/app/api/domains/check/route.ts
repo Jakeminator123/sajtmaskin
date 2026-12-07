@@ -100,6 +100,18 @@ async function enrichWithWhois(result: DomainCheckResult): Promise<DomainCheckRe
     if (merged.available === null && summary.registered === true) {
       merged.available = false;
     }
+    /**
+     * DNS-beskedet är bara en ledtråd: ett registrerat namn utan DNS svarar
+     * NXDOMAIN och ser ledigt ut. Säger registret att namnet ÄR registrerat
+     * vinner det, och svaret får inte längre peka kunden till ett ställe att
+     * köpa namnet på. En registrars eget besked rörs inte här.
+     */
+    if (merged.provider === "dns" && merged.available === true && summary.registered === true) {
+      merged.available = false;
+      merged.purchasable = false;
+      merged.purchaseBlockedReason = "not_available";
+      merged.purchaseUrl = null;
+    }
     return merged;
   } catch (err) {
     console.warn(`[domains/check] RDAP enrichment failed for ${result.domain}:`, err);

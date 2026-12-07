@@ -31,6 +31,8 @@ import {
   resolveAgentActionConsent,
 } from "@/lib/openclaw/agent-action-consent";
 import { registryReferenceCustomerOrder } from "@/lib/openclaw/component-proposal";
+import type { ShadcnPlacementPickResult } from "@/lib/builder/shadcn-insert";
+import { publishPreviewPlacementPicker } from "@/components/builder/preview-panel/composer/preview-placement-picker";
 import { registryChoiceCustomerOrder } from "@/lib/openclaw/registry-choice";
 import { OpenClawMessage, resetOpenClawActionLedgersForTests } from "./OpenClawMessage";
 
@@ -420,10 +422,34 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
     render(<OpenClawMessage msg={reply} />);
     await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
     act(() => accept?.());
-    await act(async () => { finish({ status: "aborted", by: "client" }); });
+    await act(async () => { finish({ status: "aborted", by: "client", stoppedByCustomer: true }); });
     expect(await screen.findByText("Bygget avbröts.")).toBeTruthy();
     expect(screen.queryByText(/innan det startade/)).toBeNull();
     expect(screen.getByRole("button", { name: "Försök igen" })).toBeTruthy();
+  });
+
+  // H24: buildern släpper bygget (chattbyte, Hem) utan att stoppa det.
+  it("säger att bygget blir klart ändå när buildern släpper det utan Avbryt", async () => {
+    grantPowers();
+    let accept: (() => void) | undefined;
+    let finish: (outcome: unknown) => void = () => {};
+    const bridge = makeBridge({
+      sendMessage: vi.fn((_text: string, options?: { onTurnAccepted?: () => void }) => {
+        accept = options?.onTurnAccepted;
+        return new Promise((resolve) => { finish = resolve; });
+      }) as never,
+    });
+    registerBuilderBridge(bridge);
+    const reply = startBuildReply("sb-let-go");
+    act(() => {
+      useOpenClawStore.setState({ messages: [userTurn("u1", "Gör hero tydligare"), reply] });
+    });
+    render(<OpenClawMessage msg={reply} />);
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    act(() => accept?.());
+    await act(async () => { finish({ status: "aborted", by: "client" }); });
+    expect(await screen.findByText("Bygget fortsätter och blir klart ändå.")).toBeTruthy();
+    expect(screen.queryByText(/avbröts/)).toBeNull();
   });
 
   // Kortet läser «startat» ur liggaren när det monteras om under bygget
@@ -451,7 +477,7 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
     render(<OpenClawMessage msg={reply} />);
     expect(screen.getByText(/Bygget är startat/)).toBeTruthy();
 
-    await act(async () => { finish({ status: "aborted", by: "client" }); });
+    await act(async () => { finish({ status: "aborted", by: "client", stoppedByCustomer: true }); });
     expect(await screen.findByText("Bygget avbröts.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Försök igen" })).toBeTruthy();
     expect(bridge.sendMessage).toHaveBeenCalledTimes(1);
@@ -511,7 +537,7 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
     view.unmount();
     render(<OpenClawMessage msg={reply} />);
     expect(screen.getByText(/Bygget är startat/)).toBeTruthy();
-    await act(async () => { finish({ status: "aborted", by: "client" }); });
+    await act(async () => { finish({ status: "aborted", by: "client", stoppedByCustomer: true }); });
     expect(await screen.findByText("Bygget avbröts.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Försök igen" })).toBeTruthy();
     expect(bridge.sendMessage).toHaveBeenCalledTimes(1);
@@ -1365,6 +1391,12 @@ describe("komponentförslag från Alina (propose_components)", () => {
     expect(JSON.parse(String(init?.body))).toEqual({
       proposalId: "a-1", versionId: "version_1", customerRequest: question, action,
     });
+    // Alinas förslag namnger sektionen att ersätta. Den exakta installationen
+    // tar inte emot något sektionsnamn, så också det egna blocket är förlaga
+    // tills kunden väljer "i stället för den befintliga sektionen".
+    expect(within(dialog).queryByText("Verifierad installation")).toBeNull();
+    expect(within(dialog).getAllByText("Förlaga som byggs om")).toHaveLength(2);
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Plats" }), { target: { value: "replace" } });
     expect(within(dialog).getByText("Verifierad installation")).toBeTruthy();
     expect(within(dialog).getByText("Förlaga som byggs om")).toBeTruthy();
     expect(within(dialog).getByText("Tre priskort")).toBeTruthy();
@@ -1397,7 +1429,7 @@ describe("komponentförslag från Alina (propose_components)", () => {
     const { bridge } = renderProposal();
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByRole("combobox", { name: "Sida" }), { target: { value: "/priser" } });
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Välj det här" })[0]);
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Lägg in det här" })[0]);
     const registryChoice = {
       itemId: verifiedId, route: "/priser", section: "Priser",
       versionId: "version_1", filesRevision, planRevision, sourceRevision,
@@ -1418,13 +1450,122 @@ describe("komponentförslag från Alina (propose_components)", () => {
     stubProposalFetch();
     const { bridge } = renderProposal();
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Välj det här" })[1]);
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Lägg in det här" })[1]);
     const registryReference = { itemId: referenceId, title: "Tre priskort", section: "Priser", route: "/", placement } as const;
     const prompt = registryReferenceCustomerOrder(registryReference);
     await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
     expect(bridge.sendMessage).toHaveBeenCalledWith(prompt, expect.objectContaining({ buildOrder: {
       originalCustomerPrompt: prompt, agentCustomerTurnId: "u-1", agentActionId: "a-1", registryReference,
     } }));
+  });
+
+  it("skickar kundens anpassning med ordern, och bygger då om även ett eget block som förlaga", async () => {
+    stubProposalFetch(() => Response.json({
+      ok: true, proposal: { ...proposal(), customization: "Tre nivåer" },
+      base: { versionId: "version_1", filesRevision, planRevision, routes: ["/", "/priser"] },
+    }));
+    const { bridge } = renderProposal();
+    const dialog = await screen.findByRole("dialog");
+    const field = within(dialog).getByRole("textbox", { name: "Anpassa blocket" });
+    // Alinas utkast står förifyllt; kunden skriver om det med egna ord.
+    expect((field as HTMLTextAreaElement).value).toBe("Tre nivåer");
+    fireEvent.change(field, { target: { value: '  Tre nivåer i blått,\n gult och "vitt"  ' } });
+    expect(within(dialog).queryByText("Verifierad installation")).toBeNull();
+    expect(within(dialog).getByRole("status").textContent).toContain("byggs också Sajtmaskins egna block om som förlaga");
+
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Lägg in det här" })[0]);
+    const registryReference = {
+      itemId: verifiedId, title: "Prisdel med jämförelsekort", section: "Priser", route: "/", placement,
+      customization: "Tre nivåer i blått, gult och 'vitt'",
+    } as const;
+    const prompt = registryReferenceCustomerOrder(registryReference);
+    expect(prompt).toContain(`Anpassa blocket så här: "Tre nivåer i blått, gult och 'vitt'".`);
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    expect(bridge.sendMessage).toHaveBeenCalledWith(prompt, expect.objectContaining({ buildOrder: {
+      originalCustomerPrompt: prompt, agentCustomerTurnId: "u-1", agentActionId: "a-1", registryReference,
+    } }));
+  });
+
+  it("installerar ett eget block exakt när kunden lämnar Alinas utkast och plats orörda", async () => {
+    stubProposalFetch(() => Response.json({
+      ok: true, proposal: { ...proposal(), placement: { mode: "replace" }, customization: "Tre nivåer" },
+      base: { versionId: "version_1", filesRevision, planRevision, routes: ["/", "/priser"] },
+    }));
+    const { bridge } = renderProposal();
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Verifierad installation")).toBeTruthy();
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Lägg in det här" })[0]);
+    const registryChoice = {
+      itemId: verifiedId, route: "/", section: "Priser",
+      versionId: "version_1", filesRevision, planRevision, sourceRevision,
+    } as const;
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    expect(bridge.sendMessage).toHaveBeenCalledWith(
+      registryChoiceCustomerOrder(registryChoice),
+      expect.objectContaining({ buildOrder: expect.objectContaining({
+        registryChoice, registryAdviceReceipt: receipt, registryCustomerRequest: question,
+      }) }),
+    );
+  });
+
+  it("låter kunden välja plats i listan och skickar den platsen", async () => {
+    stubProposalFetch();
+    const { bridge } = renderProposal();
+    const dialog = await screen.findByRole("dialog");
+    const select = within(dialog).getByRole("combobox", { name: "Plats" }) as HTMLSelectElement;
+    expect(select.value).toBe("replace:Priser");
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      "Där den passar bäst på sidan", "Överst på sidan", "Direkt efter sektionen ”Priser”",
+      "I stället för sektionen ”Priser”", "Längst ner på sidan", "I stället för den befintliga sektionen",
+    ]);
+    fireEvent.change(select, { target: { value: "bottom" } });
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Lägg in det här" })[1]);
+    const registryReference = {
+      itemId: referenceId, title: "Tre priskort", section: "Priser", route: "/", placement: { mode: "bottom" },
+    } as const;
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    expect(bridge.sendMessage).toHaveBeenCalledWith(
+      registryReferenceCustomerOrder(registryReference),
+      expect.objectContaining({ buildOrder: expect.objectContaining({ registryReference }) }),
+    );
+  });
+
+  it("låter kunden peka ut platsen i förhandsvisningen utan att något skickas", async () => {
+    stubProposalFetch();
+    let finishPick: (value: ShadcnPlacementPickResult) => void = () => undefined;
+    const picker = vi.fn(() => new Promise<ShadcnPlacementPickResult>((resolve) => { finishPick = resolve; }));
+    const unpublish = publishPreviewPlacementPicker(picker);
+    try {
+      const { bridge } = renderProposal();
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Peka på sajten" }));
+      // Rutan stängs medan kunden klickar i förhandsvisningen.
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(picker).toHaveBeenCalledWith({ title: "Välj block för priser" });
+
+      await act(async () => finishPick({ placement: "after-hero", placementLabel: "Efter Hero", anchorSectionLabel: "Hero" }));
+      const reopened = await screen.findByRole("dialog");
+      expect((within(reopened).getByRole("combobox", { name: "Plats" }) as HTMLSelectElement).value).toBe("after:Hero");
+      expect(bridge.sendMessage).not.toHaveBeenCalled();
+
+      // Ett avbrutet pekande behåller platsen som stod.
+      fireEvent.click(within(reopened).getByRole("button", { name: "Peka på sajten" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await act(async () => finishPick("aborted"));
+      const again = await screen.findByRole("dialog");
+      expect((within(again).getByRole("combobox", { name: "Plats" }) as HTMLSelectElement).value).toBe("after:Hero");
+      expect(bridge.sendMessage).not.toHaveBeenCalled();
+    } finally {
+      unpublish();
+    }
+  });
+
+  it("visar ingen peka-knapp och ingen rad för andra förslag när ytorna saknas", async () => {
+    stubProposalFetch();
+    renderProposal();
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByRole("button", { name: "Peka på sajten" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Visa andra förslag" })).toBeNull();
   });
 
   it("låter ett förslag för en tidigare kundfråga vara utan att hämta något", () => {
@@ -1464,7 +1605,7 @@ describe("komponentförslag från Alina (propose_components)", () => {
     });
     renderProposal({ bridge });
     const dialog = await screen.findByRole("dialog");
-    const [first, second] = within(dialog).getAllByRole("button", { name: "Välj det här" });
+    const [first, second] = within(dialog).getAllByRole("button", { name: "Lägg in det här" });
     act(() => {
       fireEvent.click(first);
       fireEvent.click(second);

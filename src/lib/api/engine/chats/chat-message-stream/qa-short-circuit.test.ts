@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { canonicalModelIdToOwnModelId, DEFAULT_MODEL_ID } from "@/lib/models/catalog";
+import { canonicalModelIdToOwnModelId, LEGACY_FALLBACK_MODEL_ID } from "@/lib/models/catalog";
 import * as modelManifest from "@/lib/ai-models/load-manifest";
 
 const generateText = vi.hoisted(() => vi.fn());
@@ -12,7 +12,7 @@ vi.mock("@/lib/observability/llm-usage", () => ({ recordLlmUsage }));
 
 import { generateQaShortCircuitText } from "./qa-short-circuit";
 
-const modelId = canonicalModelIdToOwnModelId(DEFAULT_MODEL_ID);
+const modelId = canonicalModelIdToOwnModelId(LEGACY_FALLBACK_MODEL_ID);
 const tokenUsage = {
   inputTokens: 20,
   outputTokens: 5,
@@ -68,6 +68,16 @@ describe("generateQaShortCircuitText", () => {
       providerOptions: { openai: { reasoningEffort: "medium" } },
     });
     expect(recordLlmUsage.mock.calls[0][0].model).toBe("gpt-6.2-sol");
+  });
+
+  it("falls back to Mellan's model, not the new-build default, when the manifest has no QA model (H19)", async () => {
+    vi.spyOn(modelManifest, "getWorkloadDefaultModelFromManifest").mockReturnValue(undefined);
+    generateText.mockResolvedValue({ text: "Kort svar.", usage: tokenUsage });
+
+    await generateQaShortCircuitText({ optimizedMessage: "Hur är färgen?", signal });
+
+    expect(createDirectModel).toHaveBeenCalledWith(canonicalModelIdToOwnModelId("max"));
+    expect(createDirectModel).not.toHaveBeenCalledWith(canonicalModelIdToOwnModelId("premium"));
   });
 
   it("records one failed row with the real usage when the answer is empty", async () => {

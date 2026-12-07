@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessagingParams } from "./types";
 
 const fetchMock = vi.hoisted(() => vi.fn());
-vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn(), message: vi.fn(), warning: vi.fn() }) }));
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn(), message: vi.fn(), warning: vi.fn(), dismiss: vi.fn() }) }));
 vi.mock("@/lib/utils/debug", () => ({ debugLog: vi.fn(), errorLog: vi.fn(), warnLog: vi.fn() }));
 vi.mock("./stream-handlers", () => ({ handleSseStream: vi.fn() }));
 
@@ -77,13 +77,15 @@ describe("submitted build choices across a real module reload", () => {
     fetchMock.mockResolvedValueOnce(new Response("", { headers: { "content-type": "text/event-stream" } }));
     await submit(original, "initial with brief");
     const sent = fetchMock.mock.calls[0];
+    // The broken stream read its receipt (offline here), which keeps the order.
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/engine/chats/created-chat/build-request");
     original.unmount();
     vi.resetModules();
     const reloaded = await page(project, "created-chat");
     expect(reloaded.choices.getCurrentInitBuildChoices()).toEqual(reloaded.choices.DEFAULT_INIT_BUILD_CHOICES);
     await submit(reloaded, "follow-up");
-    expect(fetchMock.mock.calls[1][0]).toBe(sent[0]);
-    expect(fetchMock.mock.calls[1][1]).toMatchObject({ headers: sent[1].headers, body: sent[1].body });
+    expect(fetchMock.mock.calls[2][0]).toBe(sent[0]);
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({ headers: sent[1].headers, body: sent[1].body });
     expect(reloaded.choices.getCurrentInitBuildChoices()).toEqual(chosen);
     expect(reloaded.generateBrief).not.toHaveBeenCalled();
   }, 30_000);

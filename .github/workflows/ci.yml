@@ -11,8 +11,10 @@ on:
     # Draft blocks merge already; changing to draft must not cancel/restart
     # an otherwise valid same-head run. Heavy CI is opt-in on the next head:
     # ready_for_review, the `run-full-ci` label (read on opened/synchronize),
-    # Dependabot, or a PR targeting master. `labeled` is intentionally omitted:
-    # it would cancel in-progress runs and replace required checks on the same SHA.
+    # Dependabot, or a PR targeting master; a non-draft head with a high-risk
+    # diff (opened/synchronize/reopened) always runs heavy. `labeled` is
+    # intentionally omitted: it would cancel in-progress runs and replace
+    # required checks on the same SHA.
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch: {}
   # No nightly full suite. master/preview push already run heavy CI; a second

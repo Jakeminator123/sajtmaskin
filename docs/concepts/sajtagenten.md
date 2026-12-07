@@ -30,6 +30,18 @@ När byggmotorn väntar på ett val kan du besvara det i samma chatt. Du kan ock
 ställa en ny fråga till Alina medan byggfrågan väntar. Om du till exempel
 skriver ett företagsnamn som svar finns **Svara på byggfrågan** i Auto.
 
+### Komposerns knappar
+
+Under textrutan finns en rad: plus (**Lägg till underlag**), Markera element,
+**Verktyg**, lägesväljaren och Skicka. Allt annat ligger bakom plus eller
+Verktyg, så raden får plats på 390 px. På mobil är knapparna 44 px.
+Ägare: [`ChatInterface.tsx`](../../src/components/builder/chat/ChatInterface.tsx).
+
+| Knapp | Innehåll |
+|---|---|
+| Lägg till underlag | **Ladda upp filer**, **Från mediebiblioteket**, **Text eller PDF till bygget**, **Läs en webbsida** och **Figma-länk**. Webbsidan och Figma-fältet öppnas ovanför raden. Text eller PDF är avstängd i Fråga och medan ett bygge pågår, och menyn säger varför. Under ett streck: **Skapa media**, som öppnar video och bild på ett ställe under raden (samma panel som mediebibliotekets **Skapa media**, [`video-generation-panel.tsx`](../../src/components/media/video-generation-panel.tsx)). Video beställs där med priset visat och godkänt före beställningen, som förut, och kräver en startbild så länge `VIDEO_FROM_TEXT_ENABLED` är av. Bild säger att en egen bildgenerator inte finns än och hur bygget skaffar bilder. Utan media finns bara webbsidan och Figma. |
+| Verktyg | **Plan**, **Förbättra texten**, **Block**, röst och modellnivå. I byggkuben har Verktyg-sidan modellnivån, så komposern visar den inte där. |
+
 ## Alinas bild och röst i samma samtal
 
 Alinas scen (`SajtagentAvatar` → `AlinaStage`) läser upp hennes befintliga
@@ -48,7 +60,7 @@ text. D-ID-avataren är borttagen.
 | Builderns läge | Var Alina syns |
 |---|---|
 | Chatten dockad till vänster (`lg`, standard) | Knappen **Alina** överst i komposern, ovanför textrutan. Påslagen visar den scenen som en kompakt 16:9-remsa (9rem hög, kan förstoras till 16rem) mellan knappen och textrutan. |
-| Byggkuben eller utfällda kort | Kubens översta pol, sidan **Alina** (id `avatar`). Scenen fyller sidan; som kort ligger den överst i högra kolumnen. Komposern visar då ingen egen knapp, så två scener aldrig läser upp samma svar. |
+| Byggkuben eller utfällda kort | Kubens översta pol, sidan **Alina** (id `avatar`). I kuben står komposern under scenen när Alina finns, så du skriver eller talar medan du ser henne; Chatt-sidan släpper den så länge. **Fäll ihop Alina** döljer scenen utan att stänga av den och visar det senaste svaret ovanför textrutan; **Fäll ut Alina** tar tillbaka henne. Utkastet följer med. Sidan rullar när komposern växer, och statusraden («Bygger …» eller en blockerande status, med **Visa bygglogg**) står ovanför komposern också här. Som kort ligger scenen överst i högra kolumnen och komposern på Chatt-kortet. Komposern visar ingen egen knapp, så två scener aldrig läser upp samma svar. |
 | Hopfälld chatt (flytande inmatning) | Samma knapp och remsa följer komposern in i den flytande rutan, var den än dras. Kubknappen i rutan öppnar Alina-sidan. |
 | Mobil | Fliken Chatt: knappen ovanför textrutan. Med byggvyer: fliken **Alina**. Fliken Förhandsvisning visar ingen scen. |
 | `/demo`, `/demo/builder` | Ingen Alina, ingen scen och ingen koppling till sajtagenten. Demon har sin egen simulerade samtalsbild. |
@@ -64,11 +76,11 @@ inmatningen.
 
 | Sida | Innehåll |
 |---|---|
-| Chatt | Inmatningen. Det du skickar vrider fram Svar. |
-| Svar | Tidslinjen. Svar som kommer medan en annan sida står fram räknas på fliken. |
-| Bygglogg | F3-ytorna, senaste byggets läge och filer; arbetsloggen bara för admin. |
+| Chatt | Inmatningen och det senaste svaret som ett kort ([`latest-reply.ts`](../../src/components/builder/cube/latest-reply.ts)); ett tryck på kortet visar Svar. Kortet visar samma text som tidslinjen visar kunden: byggmotorns svar utan resonemang, kod och tekniska detaljer, inget medan bygget strömmar, och aldrig byggutfallets rad med versions-id. Det du skickar vrider fram Svar. Ett svar som kommer medan du skriver märks «1 nytt» på kortet, och kuben vrids inte. |
+| Svar | Tidslinjen, och under den en rad som ser ut som inmatningen: **Skriv ett nytt meddelande** vrider fram Chatt med markören i inmatningen. Nytt som kommer medan en annan sida står fram räknas på fliken, och en knapp («1 nytt i Svar») längst ned på den sidan leder hit. Räkningen gäller det som kommit till dig (`countIncomingConversationMessages`), inte det du själv skrev. |
+| Bygglogg | F3-ytorna, senaste byggets läge och filer; arbetsloggen bara med full logg (se nedan). |
 | Verktyg | Modellnivå, resonemang, AI-bilder och kommentar efter bygge. |
-| Alina | Alinas scen som egen yta; knappen vid komposern visas då inte. |
+| Alina | Alinas scen som egen yta, med komposern under när hon finns och en knapp som fäller ihop scenen; knappen vid komposern visas då inte. |
 | Sajtkarta | Versionens sidor som träd; ett klick visar sidan i förhandsvisningen. |
 
 Kuben kan fällas ut till kort som dras, ändrar storlek och fälls ned till ett
@@ -91,8 +103,9 @@ frågar äger chatten innan något versionsbundet läggs till.
 | Kontext | När | Ägare |
 |---|---|---|
 | Builderläge: chatt, aktiv version, previewadress, byggprofil, de åtta senaste meddelandena mellan användaren och byggmotorn (märkta så, utan builderns egna reparations- och F3-promptar), den första briefen när den fallit utanför fönstret, kodutdrag | Alltid i buildern | `context-helpers.ts` → `use-dev-context-effects.ts` → `server-context.ts` |
-| **Filmanifest** (namn, typ, storlek) | Alltid när en ägd chatt är öppen | `chat-context-policy.ts` (`navigate`) |
-| Full kod | På uttrycklig begäran («läs koden», «hela projektet») eller `OC_DEBUG` | `chat-context-policy.ts` |
+| **Filmanifest**: sidor, layout och komponenter som sidorna importerar först med typ och storlek, övriga sökvägar utan storlek; rubriken säger «visar X av N» | När en ägd chatt är öppen och hela koden inte skickas | `chat-context-policy.ts` (`navigate`), `resolve-file-context.ts` |
+| Full kod | Automatiskt i stället för manifestet när en inloggad ägares aktiva version är liten: högst 40 filer och 60 000 tecken (H23). En tur som bara får kodutdraget från den öppna sidan (frågor med «förklara» eller «koden») får varken manifest eller hel kod. Annars på uttrycklig begäran («läs koden», «hela projektet») eller `OC_DEBUG`. Gäster får aldrig koden. | `server-context.ts` (`OPENCLAW_SMALL_SITE_FULL_CODE_*`), `chat-context-policy.ts` |
+| Läsrundor (`[Filinnehåll]`) | Bara rundorna i den pågående frågan skickas i full längd; en registersökning (`[Registerträffar]`) i samma fråga börjar ingen ny. Äldre rundor ersätts i anropet med en kort rad om vad som lästes, och med hela koden i kontexten även den pågående. Över 40 meddelanden släpper klienten de rensade raderna först. Det sparade samtalet ändras inte. | `read-files.ts` (`compactOpenClawReadHistory`), `useOpenClawChat.ts`, chat-routen |
 | Verifierings- och reparationsfynd, tidslinje, live review | Vid gransknings-/felintention | `review-context.ts`, `findings-context.ts` |
 | Preview-VM:ens logg, bug-hunt-fynd, Sajtmaskins egen källkod | Bara `OC_DEBUG` (källkod kräver dessutom operatörstoken) | `preview-log-context.ts`, `repo-context.ts` |
 
@@ -118,12 +131,57 @@ version, filrevision och giltighetstid stämmer.
 `src/lib/openclaw/`. Gatewayns direkta verktygskonfiguration ägs av
 `infra/openclaw/generate-config.mjs`.
 
-Ber kunden om block, till exempel ”Visa två menyblock för en kvällskrog”,
-svarar Alina med `propose_components`. Servern löser behovet till ett
-förslag med ett till fyra registerblock och kunden väljer i förslagsytan.
-Plusknappens Föreslå använder samma förslag och samma yta. Att visa eller avstå
-skapar noll versioner; bara ett val skickar en byggorder.
-[Förslagskatalogen](../../src/lib/openclaw/component-proposal-catalog.server.ts).
+### Ta fram block åt kunden
+
+Kunden beskriver vad den vill ha, till exempel ”en graf med tre staplar i
+blått, gult och vitt” eller ”Visa två menyblock för en kvällskrog”. Alina
+söker då i registren med `search_components` och får de riktiga träffarna
+(register-id, titel, kategori, installationssätt) tillbaka som en intern tur
+`[Registerträffar]`. Därefter svarar hon med `propose_components`: exakta
+kandidater med skäl, sida, plats och kundens detaljönskemål som `customization`.
+Servern löser det till ett förslag med ett till fyra registerblock.
+[Sökningen](../../src/lib/openclaw/component-search.ts) ·
+[Förslagskatalogen](../../src/lib/openclaw/component-proposal-catalog.server.ts)
+
+I förslagsytan kan kunden:
+
+| Kunden vill | Gör så | Vad händer |
+|---|---|---|
+| Modellera om blocket | Skriv i **Anpassa blocket** (Alinas utkast står förifyllt). | Texten följer med ordern för det block som väljs. |
+| Bestämma platsen | Välj **Sida** och **Plats**, eller **Peka på sajten** och klicka i förhandsvisningen. | Rutan stängs medan kunden pekar och öppnas igen med platsen ifylld. Byter kunden sida följer läget med, men inte sektionsnamnet från den förra sidan. |
+| Se något annat | Skriv under **Inte rätt?** och välj **Visa andra förslag**. | Alina får en ny fråga och söker igen. Utan Alina söker servern om i samma sektion. |
+| Avvisa | **Inget av dem** eller stäng rutan. | Inget ändras. |
+| Lägga in | **Lägg in det här** på ett kort. | Valet blir en byggorder och en ny version. |
+
+Sajtmaskins egna block installeras exakt bara när platsen är **I stället för
+den befintliga sektionen** och kunden inte har skrivit om anpassningen. En
+exakt installation byter ut sidans motsvarande sektion på plats och tar inte
+emot något sektionsnamn. Automatisk plats, överst, längst ner, efter en sektion
+eller i stället för en namngiven sektion bygger därför blocket som förlaga,
+också när platsen är Alinas orörda förslag. Kortets märkning visar vägen före
+valet. Alinas orörda utkast till anpassning räknas inte som en ändring: den
+exakta installationen fylls med kundens egen fråga.
+
+Vald sida och plats är bindande hela vägen till den sparade versionen.
+Ordertexten bär dem i klartext, och ordern sparas på kundraden som versionen
+hör till. Motorn slår upp sidans fil i versionen som byggs om, fäster den i
+modellens filkontext och skriver sida och läge som en entydig instruktion i
+stället för registerpromptens standardrad om startsidans slut.
+[Referensinstruktionen](../../src/lib/openclaw/registry-reference.server.ts)
+
+Plusknappens Föreslå använder samma förslag och samma yta. Att
+söka, visa, anpassa, peka eller avstå skapar noll versioner; bara ett val
+skickar en byggorder.
+
+I byggkuben är förslagsytan en egen sida som vrids fram över sidan som står
+fram ([`cube-sheet.tsx`](../../src/components/builder/cube/cube-sheet.tsx)).
+Sidorna under nås inte medan den visas. Escape, **Stäng** eller ett tryck på en
+flik stänger den. **Visa större** öppnar samma innehåll som dialog, och
+**Visa i kuben** tar tillbaka det; det kunden skrivit ligger kvar. I den
+vanliga chatten, i kortläget och i förhandsvisningens Föreslå är ytan en
+dialog som förut.
+
+### Åtgärdsblocken
 
 Agenten svarar med text och högst ett `<openclaw-action>`-block per svar.
 Parsern i [`text-field-actions.ts`](../../src/lib/openclaw/text-field-actions.ts)
@@ -131,7 +189,10 @@ Parsern i [`text-field-actions.ts`](../../src/lib/openclaw/text-field-actions.ts
 
 | Action | Vad händer | Körs direkt när |
 |---|---|---|
-| `read_files` | Klienten hämtar de begärda filerna (ägarverifierat) och skickar tillbaka dem som en intern `[Filinnehåll]`-tur; agenten svarar med koden framför sig. Högst 4 filer per runda, 3 rundor per fråga; hela turen ryms under chat-transportens tak per meddelande (stora filer klipps och markeras). | Alltid — läsning kräver ingen befogenhet. |
+| `read_files` | Klienten hämtar de begärda filerna (ägarverifierat) och skickar tillbaka dem som en intern `[Filinnehåll]`-tur; agenten svarar med koden framför sig. Högst 4 filer per runda, 3 rundor per fråga; hela turen ryms under chat-transportens tak per meddelande. Stora filer klipps på hela rader och huvudet säger «rad a–b av N» och var nästa runda börjar; agenten läser vidare med `{"path","startLine","endLine"}`. Begärda filer som inte rymdes står som «Ej lästa». | Alltid — läsning kräver ingen befogenhet. |
+| `search_code` | Klienten söker i samma ägarverifierade filer som `read_files` (samma filer-API, version och filrevision) och skickar tillbaka högst 20 träffar som `sökväg:rad: utdrag` i en `[Filinnehåll]`-tur. Ren text utan skiftläge; `paths` kan begränsa till filer eller mappar. Delar rundtaket med `read_files`. | Alltid — sökning kräver ingen befogenhet. |
+| `search_components` | Klienten söker i förslagskatalogen (ägarverifierat, utan modellanrop) och skickar tillbaka träffarna som en intern `[Registerträffar]`-tur. Högst 3 sökfraser per runda; rundorna delar taket på 3 per fråga med `read_files` och `search_code`. | Alltid — sökning kräver ingen befogenhet. |
+| `propose_components` | Kortet hämtar det serverlösta förslaget och öppnar förslagsytan. | Alltid — visning ändrar ingenting; bara kundens val blir en order. |
 | `start_build` | Startar en byggtur genom builder-bryggan (samma `sendMessage` som Skicka-knappen). | **Agerar direkt** är beviljad och turen bär handlingsmedgivande. |
 | `request_repair` | Startar den befintliga autofix-vägen på aktiva versionen. Bara på den senaste versionen. | **Agerar direkt** är beviljad och turen bär handlingsmedgivande. |
 | `apply_quick_edit` | Exakta filoperationer genom Fast Edit Lane till en minor-version, bundna till versionen modellen såg. | **Snabbändringar** är beviljad och turen bär handlingsmedgivande. |
@@ -173,13 +234,19 @@ En ny builderchatt utan persisterad grant får alla tre
 (`OPENCLAW_BUILDER_DEFAULT_POWERS`), och befintliga chattar med grant får det
 nya beteendet utan att göra något. Sköldknappen stänger av per chatt och ett
 uttryckligt av-val respekteras: utan den ger agenten bara råd och förslag.
-Läsning (`read_files`, manifest) är inte en befogenhet. Matrisen bor i
+Läsning (`read_files`, `search_code`, manifest) är inte en befogenhet. Matrisen bor i
 [`powers.ts`](../../src/lib/openclaw/powers.ts).
 
 ## Efter ett bygge
 
 När en builder-tur når ett terminalt läge väcks agenten en gång med
-`[Byggresultat]` och svarar kort: vad som ändrades och ett nästa steg. Styrs av
+`[Byggresultat]` och svarar kort. Efter en lyckad version ger hon ett konkret
+beröm för något som blev bra och ställer en eller två korta frågor om det som
+fortfarande ser svagt ut («Ska vi inte också rätta …?»), högst fyra meningar
+och utan att göra något själv. Efter ett misslyckat eller stoppat bygge
+beskriver hon utfallet och erbjuder ett nästa steg. Orden i beskedet undviker
+dem som `chat-context-policy.ts` läser, så turen behåller sin vanliga routning
+och kostnad. Styrs av
 inställningen «Alina kommenterar efter varje bygge». Startade agenten
 själv bygget inom ett uppdrag med steg kvar väcks den oavsett inställningen,
 och får då agera direkt: laga ett misslyckat bygge eller ta nästa uttalade
@@ -192,9 +259,18 @@ Under ett armerat mandat äger continuation-slingan väckningen i stället
 | Innehåll | Visas som |
 |---|---|
 | Din fråga och agentens svar | Vanliga rader med etiketten «Alina» / «Till Alina». |
-| `[Automatisk fortsättning]`, `[Automatisk väckning]`, `[Byggresultat]`, `[Filinnehåll]` | En kort statusrad — aldrig en användarbubbla. |
+| `[Automatisk fortsättning]`, `[Automatisk väckning]`, `[Byggresultat]`, `[Filinnehåll]`, `[Registerträffar]` | En kort statusrad — aldrig en användarbubbla. |
 | Byggen, reparationer och småändringar | En kvittens när de kört direkt («Direktbygg», «Reparation», «Snabbändring»), annars ett kort med en knapp. |
 | Byggmotorns svar, kontroller och filer | Byggkortet som förut; detaljer under «Visa detaljer». |
+| Builderns körordrar: reparationsprompten, integrationsbyggets start och Alinas byggorder | En rad som säger vad som kördes. Ordertexten finns bara i den fulla loggen. Byggunderlag från kundens egna svar och audit går fortfarande att visa för alla. |
+
+**Full logg.** Modellens resonemang, arbetsloggen, råtexten och körordrarnas
+text visas bara för admin, och bara när admin har slagit på full logg med
+fem snabba tryck på byggkubens flik **Bygglogg**, eller på **Visa detaljer**
+i ett byggkort i den vanliga chatten. Samma gest stänger av. Valet sparas per
+webbläsare. För alla andra gör gesten ingenting, och servern skickar samma
+data som förut. Ägare:
+[`full-build-log.ts`](../../src/lib/builder/full-build-log.ts).
 
 Agentens samtal persisteras i `agent_messages` per chatt
 ([`agent-history.ts`](../../src/lib/openclaw/agent-history.ts)); byggmotorns

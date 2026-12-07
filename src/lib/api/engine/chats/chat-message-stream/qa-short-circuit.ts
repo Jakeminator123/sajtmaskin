@@ -13,7 +13,7 @@ import { workloadOpenAIProviderOptions } from "@/lib/ai-models/workload-reasonin
 import {
   aliasRetiredModelId,
   canonicalModelIdToOwnModelId,
-  DEFAULT_MODEL_ID,
+  LEGACY_FALLBACK_MODEL_ID,
 } from "@/lib/models/catalog";
 import { recordLlmUsage } from "@/lib/observability/llm-usage";
 import { formatSSEEvent } from "@/lib/streaming";
@@ -27,7 +27,7 @@ export async function generateQaShortCircuitText(params: {
   const startedAt = Date.now();
   const modelId = aliasRetiredModelId(
     getWorkloadDefaultModelFromManifest(QA_SHORT_CIRCUIT_WORKLOAD) ??
-      canonicalModelIdToOwnModelId(DEFAULT_MODEL_ID),
+      canonicalModelIdToOwnModelId(LEGACY_FALLBACK_MODEL_ID),
   );
   let usageRecorded = false;
   try {

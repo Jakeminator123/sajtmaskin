@@ -54,5 +54,6 @@
   ],
   "promptInstructionMode": "selected-sections",
   "lastVerified": "2026-04-21",
+  "verificationStatus": "unverified",
   "sourceRepoUrl": "https://mailchimp.com/developer/marketing/api/list-members/"
 }

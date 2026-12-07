@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { CREDIT_PACKAGES } from "@/lib/billing/credit-packages";
-import { creditPackageCopy } from "@/lib/billing/credit-package-copy";
+import { creditPackageCopy, creditPackagePriceNote } from "@/lib/billing/credit-package-copy";
 import { PUBLIC_CANONICAL_ORIGIN } from "@/lib/public-canonical-url";
 import PriserPage, { metadata } from "./page";
 
@@ -21,14 +21,19 @@ describe("/priser", () => {
     expect(metadata.alternates).toEqual({
       canonical: `${PUBLIC_CANONICAL_ORIGIN}/priser`,
     });
-    expect(metadata.description).toMatch(/1 kr = 1 credit/i);
+    expect(metadata.description).toMatch(/Större paket ger fler credits per krona/);
+    expect(metadata.description).not.toMatch(/1 kr = 1 credit/i);
 
     render(<PriserPage />);
     expect(screen.getByRole("heading", { level: 1, name: "Priser" })).toBeTruthy();
+    expect(
+      screen.getByText(/I Startpaketet kostar en credit 1 kr, och de större paketen ger fler credits per krona/),
+    ).toBeTruthy();
     for (const pkg of CREDIT_PACKAGES) {
       expect(screen.getByRole("heading", { name: pkg.name })).toBeTruthy();
       expect(screen.getByText(new RegExp(`${pkg.price}\\s*kr`))).toBeTruthy();
       expect(screen.getByText(`${pkg.credits} credits`)).toBeTruthy();
+      expect(screen.getByText(creditPackagePriceNote(pkg))).toBeTruthy();
       // Varje paket har en egen köpväg (inloggning skickar tillbaka hit).
       expect(
         screen.getByRole("link", { name: creditPackageCopy[pkg.id].cta }).getAttribute("href"),

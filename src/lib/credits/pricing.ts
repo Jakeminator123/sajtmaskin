@@ -16,6 +16,7 @@ import {
   type QualityLevel,
   canonicalizeModelId,
   DEFAULT_MODEL_ID,
+  LEGACY_FALLBACK_MODEL_ID,
   QUALITY_TO_MODEL,
   MODEL_LABELS,
 } from "@/lib/models/catalog";
@@ -33,9 +34,10 @@ export type PricingContext = {
 };
 
 // ─── Prompt costs by model tier ───────────────────────────────────
-// Base rate: 1 credit ≈ 3 SEK.
-// Extra hög requires 50 credits to start and 30 to refine by default.
-// Settlement uses measured tokens and the rate for each model in the pricing registry.
+// 1 kr = 1 credit (`credit-packages.ts`). Fast pris för det som dras utan
+// versionsavräkning: mallimport, planläge, motfråga och körning utan version.
+// Ett bygge som ger en version debiteras i stället på uppmätta tokens vid
+// avräkningen och kräver minst `GENERATION_START_CREDITS` i saldo.
 const PROMPT_CREATE_COSTS: Record<ModelTier, number> = {
   premium: 10,
   pro: 7,
@@ -53,6 +55,100 @@ const PROMPT_REFINE_COSTS: Record<ModelTier, number> = {
   anthropic: 6,
   ultra: 30,
 };
+
+/**
+ * Ägarbeslut E3 2026-12-06: ett bygge som redan levererats får dra saldot till
+ * högst så här många credits under noll vid avräkningen. Resten skrivs av och
+ * syns i admin som avskrivet. Ett negativt saldo stoppar nästa bygge i
+ * `prepareCredits` tills kontot fyllts på. Nedladdning spärras aldrig av saldot.
+ */
+export const GENERATION_OVERDRAFT_CREDITS = 10;
+
+/**
+ * Startkrav: minsta saldo för att en generering eller förfining ska få börja
+ * (H03, ägarbeslut E3 2026-12-06). Avräkningen får dra saldot till högst
+ * `GENERATION_OVERDRAFT_CREDITS` (10) under noll, så startkravet ligger högst
+ * 10 credits under det övre värdet i {@link TYPICAL_GENERATION_CREDITS}.
+ * `typical-generation-cost.test.ts` låser det. Startkravet är aldrig lägre än
+ * åtgärdens fasta pris, så ett adminsatt högre pris höjer också startkravet.
+ */
+export const GENERATION_START_CREDITS: {
+  promptCreate: Record<ModelTier, number>;
+  promptRefine: Record<ModelTier, number>;
+} = {
+  promptCreate: { premium: 60, pro: 10, max: 12, codex: 12, anthropic: 45, ultra: 95 },
+  promptRefine: { premium: 30, pro: 6, max: 8, codex: 8, anthropic: 25, ultra: 50 },
+};
+
+export type TypicalCreditRange = { low: number; high: number };
+
+/**
+ * Typisk slutkostnad i credits per nivå vid 1 kr per credit, påslag 2 och
+ * USD/SEK 10,50. Räknad med tarifferna i `config/ai_models/pricing.json` och
+ * tokenprofilerna i `typical-generation-cost.ts` (ett test kräver att talen
+ * stämmer). Det är en uppskattning, inte ett tak: avräkningen följer uppmätta tokens.
+ */
+export const TYPICAL_GENERATION_CREDITS: {
+  promptCreate: Record<ModelTier, TypicalCreditRange>;
+  promptRefine: Record<ModelTier, TypicalCreditRange>;
+} = {
+  promptCreate: {
+    premium: { low: 30, high: 67 },
+    pro: { low: 9, high: 15 },
+    max: { low: 10, high: 21 },
+    codex: { low: 10, high: 21 },
+    anthropic: { low: 25, high: 54 },
+    ultra: { low: 47, high: 103 },
+  },
+  promptRefine: {
+    premium: { low: 18, high: 39 },
+    pro: { low: 6, high: 11 },
+    max: { low: 6, high: 13 },
+    codex: { low: 6, high: 13 },
+    anthropic: { low: 15, high: 32 },
+    ultra: { low: 27, high: 58 },
+  },
+};
+
+/**
+ * Kontots kostnadsfria versioner gäller Låg, Mellan och Hög. Extra hög är
+ * undantagen (H03; Hög lades till av ägarbeslutet 2026-12-06, H19, så att
+ * gratisbygget kan köras på förvalet). `codex` är den dolda
+ * kompatibilitetsprofilen med samma modell och kostnad som Mellan.
+ */
+export const FREE_GENERATION_MODEL_TIERS: readonly ModelTier[] = ["pro", "max", "codex", "premium"];
+
+/**
+ * Antal färdiga versioner ett nytt konto får utan debitering (H25): i
+ * praktiken ett bygge och två ändringar. Bygge och ändring räknas lika; varje
+ * färdig version på en nivå i {@link FREE_GENERATION_MODEL_TIERS} som
+ * avräknas gratis tar en plats. Ägarbeslut 2026-12-07 (H25, registrerat i
+ * `docs/decisions/README.md`).
+ *
+ * Ingen ny kolumn: `settleGenerationBilling` räknar kontots rader med
+ * `generation_billings.free_generation_applied` under användarens radlås och
+ * låter `users.free_generation_available` stå kvar som true tills den sista
+ * platsen är avräknad. Grinden och förvalet läser därför fortfarande bara
+ * flaggan.
+ */
+export const FREE_GENERATION_VERSIONS = 3;
+
+/**
+ * Löftet i inloggnings- och kontobeskeden, samma regel som avräkningen.
+ * `pricing.test.ts` låser att talet följer {@link FREE_GENERATION_VERSIONS}.
+ */
+export const FREE_GENERATION_ACCOUNT_PROMISE =
+  "Ett nytt konto får sina tre första färdiga versioner gratis, till exempel ett bygge och två ändringar, upp till nivån Hög.";
+
+/** Kostnadsfria versioner kvar, ur flaggan och antalet redan gratisavräknade versioner. */
+export function remainingFreeGenerationVersions(input: {
+  available: boolean;
+  used: number;
+}): number {
+  if (!input.available) return 0;
+  const used = Number.isFinite(input.used) ? Math.max(0, Math.trunc(input.used)) : 0;
+  return Math.max(0, FREE_GENERATION_VERSIONS - used);
+}
 
 /** Fullt upplöst prislista — ett tal per debiterbar åtgärd. */
 export type CreditActionPrices = {
@@ -227,7 +323,76 @@ function resolveModelTier(context: PricingContext = {}): ModelTier {
   if (context.quality && QUALITY_TO_MODEL[context.quality]) {
     return QUALITY_TO_MODEL[context.quality];
   }
-  return DEFAULT_MODEL_ID;
+  // Utan tolkbar nivå (t.ex. reparationsvägens `chat.model`, ett konkret
+  // modell-id) prissätts åtgärden som förut på Mellan, aldrig på det nya
+  // förvalet Hög (H19).
+  return LEGACY_FALLBACK_MODEL_ID;
+}
+
+/** Får nivån i `context` använda kontots kostnadsfria versioner? */
+export function isFreeGenerationModelTier(context: PricingContext = {}): boolean {
+  return FREE_GENERATION_MODEL_TIERS.includes(resolveModelTier(context));
+}
+
+/** Nivåerna förvalet sänks till, i ordning, när kunden inte kan starta på Hög. */
+const NEW_BUILD_FALLBACK_TIERS = ["max", "pro"] as const satisfies readonly ModelTier[];
+
+/**
+ * Förvald nivå för ett nytt bygge (ägarbeslut 2026-12-06, H19 D3).
+ *
+ * Hög ({@link DEFAULT_MODEL_ID}) när kunden kan starta på Hög: saldot når Högs
+ * startkrav, kontot har kostnadsfria versioner kvar (H25: upp till
+ * {@link FREE_GENERATION_VERSIONS}, flaggan står kvar tills den sista är
+ * avräknad) och de gäller Hög,
+ * kampanjbygget ingår i inbjudan, kontot är ett testkonto eller saldot är
+ * okänt. Annars den högsta nivå saldot räcker till (Mellan, sedan Låg). Räcker
+ * saldot inte till någon nivå blir det Hög, och den vanliga saldospärren visar
+ * vad som krävs.
+ *
+ * Bara ett förval: ett uttryckligt val och en befintlig chatts sparade nivå
+ * ändras aldrig av regeln, och grinden (`evaluateCredits`) avgör alltid.
+ * `action` är det första debiterbara steget: `prompt.create` för ett nytt
+ * bygge, `prompt.refine` när chatten redan har en version (import, snabbsajt).
+ */
+export function resolveNewBuildDefaultTier(input: {
+  action?: "prompt.create" | "prompt.refine";
+  balance?: number | null;
+  freeGenerationAvailable?: boolean;
+  campaign?: boolean;
+  unlimited?: boolean;
+  overrides?: CreditPriceOverrides | null;
+}): ModelTier {
+  const preferred = DEFAULT_MODEL_ID;
+  if (input.campaign || input.unlimited) return preferred;
+  if (input.freeGenerationAvailable && isFreeGenerationModelTier({ modelId: preferred })) {
+    return preferred;
+  }
+  const balance = input.balance;
+  if (typeof balance !== "number" || !Number.isFinite(balance)) return preferred;
+  const action = input.action ?? "prompt.create";
+  for (const tier of [preferred, ...NEW_BUILD_FALLBACK_TIERS]) {
+    if (balance >= getCreditStartRequirement(action, { modelId: tier }, input.overrides)) {
+      return tier;
+    }
+  }
+  return preferred;
+}
+
+/**
+ * Minsta saldo för att åtgärden ska få börja. För generering och förfining
+ * (`prompt.create`, `prompt.refine`) är det startkravet, aldrig lägre än det
+ * fasta priset. Övriga åtgärder kräver sitt fasta pris.
+ */
+export function getCreditStartRequirement(
+  action: CreditAction,
+  context: PricingContext = {},
+  overrides?: CreditPriceOverrides | null,
+): number {
+  const cost = getCreditCost(action, context, overrides);
+  const tier = resolveModelTier(context);
+  if (action === "prompt.create") return Math.max(cost, GENERATION_START_CREDITS.promptCreate[tier]);
+  if (action === "prompt.refine") return Math.max(cost, GENERATION_START_CREDITS.promptRefine[tier]);
+  return cost;
 }
 
 /**

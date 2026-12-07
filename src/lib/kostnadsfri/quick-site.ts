@@ -1,10 +1,19 @@
 import images from "./quick-site-images.json";
 import { quickSiteStyles } from "./quick-site-styles";
+import {
+  escapeHtml,
+  isThemedQuickSite,
+  prepareThemedQuickSite,
+  renderThemedQuickSiteHtml,
+  type ThemedProfile,
+  type ThemedQuickSite,
+} from "./quick-site-themed";
 
 type SiteTemplate = "cafe" | "barber" | "wilderness";
 type Offering = { title: string; description: string };
 
-export type QuickSite = {
+/** En av de tre fotomallarna. Kräver styrkt undertyp och styrkta tjänster. */
+export type PhotoQuickSite = {
   version: 1;
   template: SiteTemplate;
   companyName: string;
@@ -14,7 +23,9 @@ export type QuickSite = {
   isDemo: boolean;
 };
 
-type Profile = { companyName: string; industry?: string | null; businessDescription?: string | null };
+export type QuickSite = PhotoQuickSite | ThemedQuickSite;
+
+type Profile = ThemedProfile;
 
 const pilotFacts = {
   cafe: { name: "A&M Café AB", facts: "Kaffe, bakverk, lättare måltider och drycker." },
@@ -85,6 +96,10 @@ const supplierRole = /\b(?:grossist\w*|partihandel\w*|aterforsalj\w*|leverantor\
 function descriptionSupports(template: SiteTemplate, description: string): boolean {
   if (/\b(?:inte|ej|utan|ingen|inga|inget)\b/.test(description)) return false;
   if (/\b(?:till|for)\s+(?:[ck]afeer|konditorier|barberare|frisorer|salonger|hotell|vildmarkshotell|skogshotell|naturhotell)\b/.test(description)) return false;
+  // En krog, pub eller bar som också har café är en restaurang: branschtemat mat
+  // visar hela verksamheten, fotomallen bara kaffe och bakverk.
+  // «pub- och barverksamhet» räknas, men inte «kaffebar-» eller «mjölkbar-».
+  if (template === "cafe" && /\b(?:bar|baren|pub|puben|vinbar|cocktailbar|krog|krogen)\b|restaurang|(?<![a-z])(?:pub|bar)(?:-|verksamhet|rorelse)/.test(description)) return false;
   if (chooseTemplate(description) === template) return true;
   if (template === "cafe") {
     return !/\b(?:bar|pub|vinbar|cocktailbar|restaurang)\b/.test(description) && /\b(?:kaffe|bakverk|bakelser)\b/.test(description);
@@ -119,7 +134,28 @@ function confirmedOfferings(template: SiteTemplate, signals: string, isDemo: boo
   return items;
 }
 
+/**
+ * Ett nytt förslag för mejlet och för koden: fotomallen när undertypen är
+ * styrkt, annars branschtemat. Utan igenkänd bransch («Övrigt», saknad eller
+ * okänd etikett) blir det det neutrala temat «original», så varje företag får
+ * en grundsida (beslut D7, 2026-12-07). `null` bara för lagerbolag och
+ * namn som inte går att visa.
+ */
 export function prepareQuickSite(profile: Profile): QuickSite | null {
+  return preparePhotoQuickSite(profile) ?? prepareThemedQuickSite(profile);
+}
+
+/**
+ * Förslaget efter koden i den klassiska inbjudan (länk och kod). Den vägen är
+ * kampanjens mätbas och ändras inte av D7: utan igenkänd bransch eller styrkt
+ * fotomall får företaget guiden, som före 2026-12-07.
+ */
+export function prepareRecognizedQuickSite(profile: Profile): QuickSite | null {
+  const site = prepareQuickSite(profile);
+  return site?.template === "original" ? null : site;
+}
+
+export function preparePhotoQuickSite(profile: Profile): PhotoQuickSite | null {
   const companyName = profile.companyName.trim();
   if (!companyName || companyName.length > 200) return null;
   const companyKey = normalized(companyName);
@@ -129,6 +165,10 @@ export function prepareQuickSite(profile: Profile): QuickSite | null {
   const narrowIndustry = preciseIndustry.test(industry) ? industry : "";
   const template = chooseTemplate([companyKey, description, narrowIndustry].join(" "));
   if (!template) return null;
+  // Pub, krog och restaurang i namnet är aldrig bara ett kafé. «Bar» i namnet
+  // («Espresso Bar») avgörs av verksamhetstexten när den finns.
+  if (template === "cafe" && /\b(?:pub|puben|krog|krogen)\b|restaurang/.test(companyKey)) return null;
+  if (template === "cafe" && !description && /\b(?:bar|baren)\b/.test(companyKey)) return null;
   if (industry && industry !== "ovrigt" && !compatibleIndustry[template].test(industry)) return null;
   if (description && !descriptionSupports(template, description)) return null;
 
@@ -169,8 +209,12 @@ function isText(value: unknown, max: number): value is string {
 }
 
 export function isQuickSite(value: unknown): value is QuickSite {
+  return isPhotoQuickSite(value) || isThemedQuickSite(value);
+}
+
+function isPhotoQuickSite(value: unknown): value is PhotoQuickSite {
   if (!value || typeof value !== "object") return false;
-  const site = value as Partial<QuickSite>;
+  const site = value as Partial<PhotoQuickSite>;
   return site.version === 1 && (site.template === "cafe" || site.template === "barber" || site.template === "wilderness")
     && isText(site.companyName, 200) && isText(site.heading, 500) && isText(site.introduction, 2000)
     && typeof site.isDemo === "boolean" && Array.isArray(site.offerings) && site.offerings.length > 0
@@ -181,11 +225,6 @@ export function isQuickSite(value: unknown): value is QuickSite {
     });
 }
 
-function escapeHtml(text: string): string {
-  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
-}
-
 function imageTag(name: keyof typeof images, alt: string, className: string): string {
   return `<img class="${className}" src="data:image/webp;base64,${images[name]}" alt="${escapeHtml(alt)}">`;
 }
@@ -193,7 +232,8 @@ function imageTag(name: keyof typeof images, alt: string, className: string): st
 // This output also runs directly from file://. Avoid scripts, external resources
 // and simulated contact/booking flows in the portable version.
 export function renderQuickSiteHtml(site: QuickSite): string {
-  if (!isQuickSite(site)) throw new Error("Ogiltigt webbplatsutkast.");
+  if (isThemedQuickSite(site)) return renderThemedQuickSiteHtml(site);
+  if (!isPhotoQuickSite(site)) throw new Error("Ogiltigt webbplatsutkast.");
   const theme = themes[site.template];
   const company = escapeHtml(site.companyName);
   const brand = escapeHtml(site.companyName.replace(/\s+AB$/iu, ""));

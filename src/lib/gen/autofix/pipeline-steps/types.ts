@@ -36,7 +36,11 @@ export interface AutoFixContext {
    * scoped-`@radix-ui/*` → unified-`"radix-ui"` rewrite must not run: the
    * unified package is never declared there and Next fails the build. Callers
    * that know the lane should pass it; when omitted the pass falls back to
-   * inspecting the manifest that travels with the fileset.
+   * inspecting the manifest that travels with the fileset. `true` also skips
+   * the npm-registry dependency validator, so the repo manifest stays verbatim.
+   * The validator has no manifest fallback: without `true` it treats the
+   * manifest as generated, so finalize resolves the lane once
+   * (`resolveImportedRepoMode`) and passes it to every autofix call.
    */
   verbatimRepo?: boolean;
   /**

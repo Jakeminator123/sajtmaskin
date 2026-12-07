@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CREDIT_PACKAGES, PREVIOUS_CREDIT_PACKAGE_SIZES } from "@/lib/billing/credit-packages";
 import { COMPARISON_COPY } from "./comparison-copy";
 import { INDUSTRY_COPY } from "./industry-copy";
 import { SEO_INDUSTRY_SLUGS } from "./registry";
@@ -9,7 +10,12 @@ import {
   TOOL_COMPARISON_ROWS,
 } from "./tool-comparison";
 
-const VOLATILE_PRICE_PATTERNS = [/\d+\s*kr\b/i, /\b(?:49|99|179)\b/];
+// Paketens tal, dagens och tidigare, ägs av `credit-packages.ts` och visas på /priser.
+const PACKAGE_NUMBERS = [...CREDIT_PACKAGES, ...PREVIOUS_CREDIT_PACKAGE_SIZES].flatMap((pkg) => [
+  pkg.price,
+  pkg.credits,
+]);
+const VOLATILE_PRICE_PATTERNS = [/\d+\s*kr\b/i, new RegExp(`\\b(?:${PACKAGE_NUMBERS.join("|")})\\b`)];
 
 function flattenCopy(value: unknown): string {
   return JSON.stringify(value);

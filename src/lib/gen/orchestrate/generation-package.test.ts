@@ -126,6 +126,20 @@ describe("buildGenerationInputPackage — source receipt", () => {
     expect(pkg.buildSpec).not.toHaveProperty("materializeImages");
   });
 
+  it("carries the Företagsuppgifter codegen got on to finalization (H15)", () => {
+    const base = makePkg();
+    const finalized = { ...base, variantTemplateReferenceAttachments: [] };
+    const businessFacts = {
+      hours: { mode: "unspecified" as const, week: null },
+      contact: { phone: "018-12 34 56", email: "info@eriksbygg.se", orgNumber: null, address: null },
+      lastSetAt: "2026-12-06T10:00:00.000Z",
+    };
+    expect(buildGenerationInputPackage(base, { prompt: "prompt", businessFacts }, finalized as never).businessFacts)
+      .toBe(businessFacts);
+    expect(buildGenerationInputPackage(base, { prompt: "prompt", businessFacts: null }, finalized as never))
+      .not.toHaveProperty("businessFacts");
+  });
+
   it("forces imported lineage off despite an explicit image choice", () => {
     const base = makePkg();
     const pkg = buildGenerationInputPackage(base, { prompt: "prompt", importedRepoMode: true, materializeImages: true }, base as never);

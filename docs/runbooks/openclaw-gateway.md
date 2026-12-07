@@ -28,15 +28,23 @@ Gatewayen har tre agentmål för Alina som sajtagent och en avgränsad profil f�
 
 | Spår | Agent-id | Render-modell | Thinking | Användning |
 | --- | --- | --- | --- | --- |
-| Snabb | `sajtagenten-fast` | `openai/gpt-6.2-sol` | `low` | Tips och enkla frågor |
-| Normal | `sajtagenten-balanced` | `openai/gpt-6.2-sol` | `medium` | Begränsad kod-/filkontext |
-| Stark | `sajtagenten` | `openai/gpt-6.2-astra` | `high` | Review, debug, full kontext och aktiva befogenheter |
+| Snabb | `sajtagenten-fast` | `openai/gpt-6.2-sol` | `low` | Tips, hälsningar, enkla frågor och alla gäster |
+| Normal | `sajtagenten-balanced` | `openai/gpt-6.2-sol` | `medium` | Frågor med kod-/filkontext, även en liten sajts hela kod |
+| Stark | `sajtagenten` | `openai/gpt-6.2-astra` | `high` | Bygge, reparation och snabbändring när befogenhet finns, ändringsönskemål utan order («Rubriken ska vara Välkommen») när befogenhet finns, mandatets egna väckningar under armerad autonomi, buggjakt, granskning, debug, «läs koden», inklistrad kod och bilaga (H23) |
 | Alina | `alina-init` | Samma modellpolicy som stark | `high` | Behöriga studiosamtal, råd i förhandsmiljön |
 
 Appen väljer bara agent-id. Provider/modell, fallbackkedjor och thinking ägs av
 Render-konfigurationen. Om ett gammalt gatewaybygge saknar snabb-/normalagenten
 gör appen en enda kompatibilitetsretry mot `sajtagenten`; 401, 429 och generella
 fel retryas inte.
+
+Varje chattur skrivs till `llm_usage` (fas `openclaw`, workload `openclaw_chat`)
+med agent-id som modell, spår, regelns namn (`meta.routeReason`), kodkontext och
+tokens. Kostnaden räknas mot spårets standardmodell i `generate-config.mjs`
+(`OPENCLAW_LANE_PRICE_MODELS`, låst av ett paritetstest). Överstyr Render
+modellen med `OPENCLAW_MODEL_*` är kostnaden en uppskattning. Turer på OpenAI
+Fast (`meta.fastMode`) räknas också med standardpris; deras verkliga kostnad kan
+vara högre.
 
 ### Alinas samtal och råd
 
@@ -157,6 +165,13 @@ OpenClaw 2026.10.34 samplar var 30:e sekund. Render-imagen ber redan vid
 80 % RSS av processens minnesgräns befintliga resursägare frigöra lediga
 arbetstrådar. Upstreams kritiska gräns är 90 %. Modellkatalogens och
 kompetensregistrets långlivade trådar deltar inte i denna frigöring.
+
+Gatewayen kör högst fyra agentturer samtidigt (`agents.defaults.maxConcurrent`
+i [`generate-config.mjs`](../../infra/openclaw/generate-config.mjs)). OpenClaws
+standard är max(8, CPU × 4), och containern ser värdens processorer. Fler turer
+väntar i gatewayens kö. Taket ändras med `OPENCLAW_MAX_CONCURRENT` på Render
+(heltal 1–999; ett ogiltigt värde stoppar uppstarten). Ett för lågt tak ger kö
+och Alinas timeout på 90 sekunder, så höj det bara när minnet tillåter.
 
 Efter godkänd utrullning, jämför Render-tjänstens minne och gatewayens
 `rssBytes` och `workerHeapUsedBytes` före och efter ett normalt chattanrop.

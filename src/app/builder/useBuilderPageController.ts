@@ -10,7 +10,7 @@ import { useInitBrief } from "@/lib/hooks/useInitBrief";
 import { useChatMessaging } from "@/lib/hooks/chat/useChatMessaging";
 import { useVersions } from "@/lib/hooks/useVersions";
 import { useChatReadiness } from "@/lib/hooks/useChatReadiness";
-import { useAuth } from "@/lib/auth/auth-store";
+import { useAuth, useAuthStore } from "@/lib/auth/auth-store";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useRef, useState, useTransition } from "react";
 import type { ChatGenerationSettings, CreatedChatGenerationSettings } from "@/lib/builder/chat-generation-settings";
@@ -30,11 +30,13 @@ import { isShimOrMissingPreviewUrl } from "@/lib/gen/preview/legacy/compatibilit
 import { presentReadinessFailure } from "@/lib/gen/preview/readiness-failure";
 import { useBuilderActiveVersionInfo } from "./page-controller/useBuilderActiveVersionInfo";
 import { useBuilderAutoStartGeneration } from "./page-controller/useBuilderAutoStartGeneration";
+import { useQuickStartFollowup } from "./page-controller/useQuickStartFollowup";
 import { useBuilderDeploymentStatusSync } from "./page-controller/useBuilderDeploymentStatusSync";
 import { useBuilderEntryHydration } from "./page-controller/useBuilderEntryHydration";
 import { useBuilderFeatureFlags } from "./page-controller/useBuilderFeatureFlags";
 import { useBuilderFilesContext } from "./page-controller/useBuilderFilesContext";
 import { useBuilderGenerationPreferences } from "./page-controller/useBuilderGenerationPreferences";
+import { useNewBuildDefaultTier } from "./page-controller/useNewBuildDefaultTier";
 import { useBuilderUserVersionSelection } from "./page-controller/useBuilderUserVersionSelection";
 import { useBuilderInstructionPreferences } from "./page-controller/useBuilderInstructionPreferences";
 import { useBuilderPreviewVersionSync } from "./page-controller/useBuilderPreviewVersionSync";
@@ -65,9 +67,11 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
   // webbläsarens confirm(), och texten säger det som stämmer: den nuvarande
   // chatten finns kvar i historiken.
   const [newChatConfirmOpen, setNewChatConfirmOpen] = useState(false);
-  const { fetchUser, isAuthenticated, isLoading: isAuthLoading, isInitialized } = useAuth();
+  const { user: authUser, fetchUser, isAuthenticated, isLoading: isAuthLoading, isInitialized } = useAuth();
+  // H19: förvalets hämtning av kontot loggar inte ut kunden på ett tillfälligt fel.
+  const refreshAccount = useAuthStore((state) => state.refreshAccount);
   const [authModalReason, setAuthModalReason] = useState<
-    "builder" | "save" | "generation" | "refine" | null
+    "builder" | "save" | "generation" | "refine" | "credits" | null
   >(null);
   const [tipsEnabled, setTipsEnabled] = useState(false);
 
@@ -184,6 +188,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
   const {
     readiness: deployReadiness,
     isLoading: isDeployReadinessLoading,
+    isError: deployReadinessError,
     mutate: mutateDeployReadiness,
   } = useChatReadiness(chatHooksChatId, derived.activeVersionId, {
     isGenerating: isAnyStreamingEarly,
@@ -527,6 +532,17 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     setScaffoldMode: state.setScaffoldMode,
     setScaffoldId: state.setScaffoldId,
   });
+  // H19 D3: ett nytt bygge förväljer Hög när kunden kan starta på Hög.
+  const { setCustomerModelTier, resetNewBuildTier, isNewBuildTierReady } = useNewBuildDefaultTier({
+    chatId,
+    templateId,
+    buildMethod,
+    user: authUser,
+    isAuthInitialized: isInitialized,
+    refreshAccount,
+    selectedModelTier,
+    setSelectedModelTier,
+  });
   const { isCreatingChat, createNewChat, sendMessage: rawSendMessage, cancelActiveGeneration } =
     useChatMessaging({
       chatId: state.chatId,
@@ -582,6 +598,10 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
       isAuthReady: isInitialized,
       isAuthenticated,
       onAuthRequired: (reason) => setAuthModalReason(reason),
+      // H25 D3: kreditgrindens 402 öppnar köpvägen; texten i rutan ligger kvar.
+      onCreditsRequired: () => setAuthModalReason("credits"),
+      // H24: a build left running on the server is followed when its chat opens.
+      resumeBuildOnOpen: true,
     });
 
   const sendMessage = rawSendMessage;
@@ -610,6 +630,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     buildIntent: state.resolvedBuildIntent,
     themeColors: state.themeColors,
     designThemePreset: state.designTheme,
+    appProjectId: state.appProjectId,
   });
 
   // ── Prompt actions ───────────────────────────────────────────────────
@@ -705,6 +726,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     isCreatingChat,
     isAnyStreaming: derived.isAnyStreaming,
     selectedModelTier: state.selectedModelTier,
+    isModelTierReady: isNewBuildTierReady,
     enableImageGenerations: effectiveImageGenerations,
     onChatCreated: rememberCreatedChatSettings,
     appProjectId: state.appProjectId,
@@ -893,8 +915,24 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     promptParam,
     guidedProjectId: entry.source === GUIDED_BUILD_SOURCE ? projectParam : null,
     hydratedPromptId: state.promptHandoffId,
+    isModelTierReady: isNewBuildTierReady,
     setSelectedModelTier,
     promptActions,
+  });
+
+  // Alina start (2026-12-07): the quick proposal's first follow-up on Hög.
+  useQuickStartFollowup({
+    isAuthenticated,
+    chatId: state.chatId,
+    appProjectId: state.appProjectId,
+    latestVersionId: derived.latestVersionId,
+    isStreaming: isAnyStreamingEarly,
+    templateId,
+    promptParam,
+    isModelTierReady,
+    selectedModelTier: state.selectedModelTier,
+    setSelectedModelTier,
+    sendMessage,
   });
 
   // =====================================================================
@@ -962,6 +1000,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     hydratedVercelProjectName,
     deployReadiness,
     isDeployReadinessLoading,
+    isDeployReadinessError: Boolean(deployReadinessError),
     externalProjectId: state.externalProjectId,
     currentPreviewUrl: state.currentPreviewUrl,
     previewBuildError,
@@ -989,8 +1028,9 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     setAppProjectName: state.setAppProjectName,
     mediaProjectId: hydratedChatProjectId ?? state.appProjectId,
 
-    // Setters the shell needs for onChange handlers
-    setSelectedModelTier: state.setSelectedModelTier,
+    // Setters the shell needs for onChange handlers. The tier slider is the
+    // customer's own choice, which the new-build default never overrides (H19).
+    setSelectedModelTier: setCustomerModelTier,
     setPromptAssistDeep: state.setPromptAssistDeep,
     setCustomInstructions: state.setCustomInstructions,
     setApplyInstructionsOnce: state.setApplyInstructionsOnce,
@@ -1051,14 +1091,16 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
       }
       autoProjectInitRef.current = false;
       projectActions.resetToNewChat();
-    }, [projectActions, autoProjectInitRef, state.chatId, state.messages.length]),
+      resetNewBuildTier();
+    }, [projectActions, autoProjectInitRef, state.chatId, state.messages.length, resetNewBuildTier]),
     newChatConfirmOpen,
     cancelNewChat: useCallback(() => setNewChatConfirmOpen(false), []),
     confirmNewChat: useCallback(() => {
       setNewChatConfirmOpen(false);
       autoProjectInitRef.current = false;
       projectActions.resetToNewChat();
-    }, [projectActions, autoProjectInitRef]),
+      resetNewBuildTier();
+    }, [projectActions, autoProjectInitRef, resetNewBuildTier]),
 
     // Deploy actions
     handleOpenDeployDialog: deployActions.handleOpenDeployDialog,

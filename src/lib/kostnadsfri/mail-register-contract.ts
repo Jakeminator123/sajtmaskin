@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { KOSTNADSFRI_STEP_EVENTS } from "./analytics-paths";
 
 export const KOSTNADSFRI_MAIL_SOURCE_TEXT = "render-mail-flow:text";
 export const KOSTNADSFRI_MAIL_SOURCE_ANIMATED = "render-mail-flow:animated";
@@ -85,6 +86,28 @@ const quickBuilderStatsSchema = z.object({
 
 export type KostnadsfriQuickBuilderStats = z.infer<typeof quickBuilderStatsSchema>;
 
+const isoDateTime = z.string().datetime({ offset: true });
+
+const stepEventSchema = z.enum(KOSTNADSFRI_STEP_EVENTS);
+
+/**
+ * Direct-link steps per invitation (additive, 2026-12-07). `byMail` has one
+ * entry per verified mail id (an accepted mail event for the same slug) with
+ * the first time each step was reached; `unlinked` counts step rows without a
+ * verified mail id and omits zero keys.
+ */
+const registerStepsSchema = z.object({
+  byMail: z.array(z.object({
+    messageId: z.string().regex(/^[a-f0-9]{32}$/),
+    variant: z.enum(["text", "animated"]),
+    mailStep: z.enum(["first", "follow"]),
+    firstAt: z.partialRecord(stepEventSchema, isoDateTime),
+  })),
+  unlinked: z.partialRecord(stepEventSchema, z.number().int().positive()),
+});
+
+export type KostnadsfriRegisterSteps = z.infer<typeof registerStepsSchema>;
+
 const registerPageSchema = z.object({
   slug: z.string(),
   companyName: z.string(),
@@ -109,9 +132,9 @@ const registerPageSchema = z.object({
   }).nullable().optional(),
   quickBuilder: quickBuilderStatsSchema.nullable().optional(),
   generation: z.unknown().optional(),
+  steps: registerStepsSchema.nullable().optional(),
+  accountSaved: z.boolean().nullable().optional(),
 });
-
-const isoDateTime = z.string().datetime({ offset: true });
 
 /**
  * Pagination envelope. A consumer must be able to tell a capped partial read
@@ -148,6 +171,18 @@ const generationEnvelopeSchema = z.object({
   checkedAt: isoDateTime,
 });
 
+/** Step read availability (additive). Unavailable steps can never claim completeness. */
+const stepsEnvelopeSchema = z
+  .object({
+    available: z.boolean(),
+    windowDays: z.number().int().positive(),
+    checkedAt: isoDateTime,
+    complete: z.boolean(),
+  })
+  .refine((value) => value.available || !value.complete, {
+    message: "unavailable steps cannot be complete",
+  });
+
 const registerResponseSchema = z
   .object({
     success: z.literal(true),
@@ -155,9 +190,17 @@ const registerResponseSchema = z
     registry: registryEnvelopeSchema,
     analytics: analyticsEnvelopeSchema,
     generation: generationEnvelopeSchema,
+    steps: stepsEnvelopeSchema.optional(),
   })
   .superRefine((response, ctx) => {
     response.pages.forEach((page, index) => {
+      if (response.steps && !response.steps.available && page.steps != null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["pages", index, "steps"],
+          message: "unavailable steps require null page steps",
+        });
+      }
       if (!response.analytics.available) {
         if (page.quick != null) {
           ctx.addIssue({
@@ -191,13 +234,13 @@ const registerResponseSchema = z
 
 export type KostnadsfriRegisterEnvelopes = Pick<
   z.infer<typeof registerResponseSchema>,
-  "registry" | "analytics" | "generation"
+  "registry" | "analytics" | "generation" | "steps"
 >;
 
 /** Validates the whole advertised GET contract, including its metadata envelopes. */
 export function parseKostnadsfriRegisterEnvelopes(value: unknown): KostnadsfriRegisterEnvelopes {
-  const { registry, analytics, generation } = registerResponseSchema.parse(value);
-  return { registry, analytics, generation };
+  const { registry, analytics, generation, steps } = registerResponseSchema.parse(value);
+  return { registry, analytics, generation, ...(steps !== undefined && { steps }) };
 }
 
 export type ParsedKostnadsfriRegisterPage = Omit<

@@ -1,3 +1,4 @@
+import { parseEnvFlag } from "@/lib/env-affirmative";
 import type {
   OpenClawCodeContextMode,
   OpenClawRoutingIntent,
@@ -5,6 +6,14 @@ import type {
 
 export type OpenClawModelLane = "fast" | "balanced" | "strong";
 export type OpenClawSurface = "chat" | "did" | "tips";
+
+/**
+ * H23: what the customer's turn asks of Alina (`decideOpenClawTurnNeed`).
+ * `change` is a build, repair or quick-edit order; `review` an explicit review
+ * or a bug hunt; `code` pasted code to analyze; `attachment` a turn with
+ * pictures that ride along to the next build; `simple` everything else.
+ */
+export type OpenClawTurnNeed = "change" | "repair" | "review" | "code" | "attachment" | "simple";
 
 export interface OpenClawModelRoute {
   lane: OpenClawModelLane;
@@ -25,6 +34,18 @@ export const OPENCLAW_STRONG_ROUTE: OpenClawModelRoute = {
   agentId: "sajtagenten",
   model: "openclaw:sajtagenten",
   reason: "strong_default",
+};
+
+/**
+ * H23: the provider model behind each lane by default
+ * (`infra/openclaw/generate-config.mjs`, locked by a parity test). The app
+ * cannot see Render's `OPENCLAW_MODEL_*` overrides, so an Alina turn's cost in
+ * `llm_usage` is priced against these and is an estimate when Render differs.
+ */
+export const OPENCLAW_LANE_PRICE_MODELS: Readonly<Record<OpenClawModelLane, string>> = {
+  strong: "gpt-6.2-astra",
+  balanced: "gpt-6.2-sol",
+  fast: "gpt-6.2-sol",
 };
 
 const ROUTES: Record<OpenClawModelLane, Omit<OpenClawModelRoute, "reason">> = {
@@ -50,8 +71,50 @@ function route(lane: OpenClawModelLane, reason: string): OpenClawModelRoute {
 }
 
 /**
+ * Signed-out visitors always get the light lane (H04, owner decision
+ * 2026-12-06), whatever the question and whether routing is on. Review, debug
+ * and the stronger lanes need a signed-in account.
+ */
+export const OPENCLAW_GUEST_ROUTE: OpenClawModelRoute = route("fast", "guest");
+
+let warnedUnknownRoutingFlag = false;
+
+/**
+ * H23: `OPENCLAW_MODEL_ROUTING_ENABLED`. Only an on-value (1, true, yes, on;
+ * any case) turns routing on. Missing or off keeps routing off, which sends
+ * every signed-in turn to the strong lane, as before. A value that is neither
+ * also counts as off, and the server says so once per process, without the
+ * value.
+ */
+export function resolveOpenClawModelRoutingFlag(
+  raw: string | undefined,
+  warn: (message: string) => void = console.warn,
+): boolean {
+  const flag = parseEnvFlag(raw);
+  if (flag === "unknown" && !warnedUnknownRoutingFlag) {
+    warnedUnknownRoutingFlag = true;
+    warn(
+      "[openclaw/model-routing] OPENCLAW_MODEL_ROUTING_ENABLED har ett okänt värde och räknas som av: " +
+        "alla inloggade Alina-turer går till den starka modellen. Använd true eller false.",
+    );
+  }
+  return flag === "on";
+}
+
+/** Only for tests: the next unknown value warns again. */
+export function resetOpenClawModelRoutingFlagWarning(): void {
+  warnedUnknownRoutingFlag = false;
+}
+
+/**
  * Server-owned routing. Clients can describe their request/context but never
  * choose a provider model or OpenClaw agent directly.
+ *
+ * H23 (owner decision 2026-12-07): the strong lane is for turns that will
+ * probably change the site or need a deep look (build, repair, quick edit,
+ * bug hunt, explicit review, an attachment or code to analyze). Powers that
+ * are on do not by themselves pick it: a simple question from an owner goes
+ * to a lighter lane.
  */
 export function resolveOpenClawModelRoute(input: {
   enabled: boolean;
@@ -59,14 +122,20 @@ export function resolveOpenClawModelRoute(input: {
   routingIntent: OpenClawRoutingIntent;
   codeContextMode?: OpenClawCodeContextMode;
   debug?: boolean;
-  hasActivePowers?: boolean;
+  /** H23: what the customer's turn asks for. */
+  turnNeed?: OpenClawTurnNeed;
+  /** H23: an edit power is on, so a change order can be carried out this turn. */
+  canAct?: boolean;
 }): OpenClawModelRoute {
   if (!input.enabled) return route("strong", "routing_disabled");
   if (input.routingIntent === "greeting") return route("fast", "greeting");
   if (input.routingIntent === "complex_build") return route("strong", "complex_build");
   if (input.debug) return route("strong", "debug");
-  if (input.hasActivePowers && input.routingIntent !== "explanation") return route("strong", "active_powers");
-  if (input.routingIntent === "review") return route("strong", "review");
+  if (input.routingIntent === "review" || input.turnNeed === "review") return route("strong", "review");
+  if (input.turnNeed === "repair") return route("strong", "repair");
+  if (input.turnNeed === "change" && input.canAct) return route("strong", "change_request");
+  if (input.turnNeed === "code") return route("strong", "code_to_analyze");
+  if (input.turnNeed === "attachment") return route("strong", "attachment");
   if (input.codeContextMode === "full") return route("strong", "full_context");
   if (input.surface === "tips") return route("fast", "tips");
   if (input.codeContextMode === "manifest" || input.codeContextMode === "light") {

@@ -24,6 +24,9 @@ import {
 import { BriefUsageReceiptError, isBuilderAuthRequiredError } from "@/lib/hooks/chat/helpers-errors";
 import { debugLog } from "@/lib/utils/debug";
 import { pendingInitialBuild } from "@/lib/hooks/chat/build-request";
+import { isImageRequestAttachment, isVideoRequestAttachment } from "@/lib/gen/request-metadata";
+import { BUILD_CONTINUES_AFTER_LEAVING } from "@/lib/builder/chat-collapse-status";
+import { revokeOpenClawBuildConsent } from "@/lib/openclaw/openclaw-store";
 
 export type TemplateSwitchDialogState =
   | null
@@ -73,7 +76,8 @@ type Args = {
     options?: InitBriefOptions,
   ) => Promise<Record<string, unknown> | null>;
   createNewChat: (message: string, options?: CreateChatOptions, systemOverride?: string) => Promise<boolean>;
-  cancelActiveGeneration: () => void;
+  /** `stoppedByCustomer`: the customer stopped the build (H24), and the server stops it too. */
+  cancelActiveGeneration: (options?: { stoppedByCustomer?: boolean }) => void;
   resetBeforeCreateChat: () => void;
   applyAppProjectId: (nextProjectId: string | null, options?: { chatId?: string | null }) => void;
   isAuthReady?: boolean;
@@ -166,7 +170,11 @@ export function useBuilderPromptActions({
   const confirmTemplateSwitchDialog = useCallback(() => {
     if (!templateSwitchDialog) return;
     if (templateSwitchDialog.kind === "abort-gen") {
-      cancelActiveGeneration();
+      // The customer confirmed «Avbryta pågående generering?»: a stop exactly
+      // like Avbryt (shell-content `handleCancelGeneration`). The server stops
+      // the build and frees its locks at once, so the template's chat can build.
+      revokeOpenClawBuildConsent();
+      cancelActiveGeneration({ stoppedByCustomer: true });
       const tid = templateSwitchDialog.templateId;
       if (chatId) {
         setTemplateSwitchDialog({ kind: "new-chat", templateId: tid });
@@ -188,7 +196,7 @@ export function useBuilderPromptActions({
   }, [customInstructions, applyInstructionsOnce, pendingInstructionsRef, pendingInstructionsOnceRef]);
 
   const applyDynamicInstructionsForNewChat = useCallback(
-    async (message: string): Promise<string | null> => {
+    async (message: string, attachments?: CreateChatOptions["attachments"]): Promise<string | null> => {
       if (chatId) return null;
       const trimmed = message.trim();
       if (!trimmed) return null;
@@ -204,9 +212,15 @@ export function useBuilderPromptActions({
         return combined || null;
       }
       setIsPreparingPrompt(true);
+      // H09: an attached document (not a mood image or video) holds the content,
+      // so the brief must not expand a short order. Same rule as the server brief.
+      const attachedDocument = (attachments ?? []).some(
+        (attachment) => !isImageRequestAttachment(attachment) && !isVideoRequestAttachment(attachment),
+      );
       try {
         pendingBriefRef.current = await generateDynamicInstructions(trimmed, {
           forceDeepBrief: true,
+          ...(attachedDocument ? { attachedDocument: true } : {}),
         });
 
         const baseInstructions = customInstructions.trim();
@@ -324,7 +338,7 @@ export function useBuilderPromptActions({
         }, { projectId: appProjectId, scaffoldSelectionChanged: scaffoldSelectionChangedRef?.current }) : null;
         // A dropped build already has its immutable brief/body in storage. Reopen
         // it before calling /api/ai/brief again, including after a page reload.
-        const userInstructions = pending ? null : await applyDynamicInstructionsForNewChat(message);
+        const userInstructions = pending ? null : await applyDynamicInstructionsForNewChat(message, options?.attachments);
         // Dynamic path sets pendingInstructionsRef synchronously to `combined`; captureInstructionSnapshot
         // would overwrite it with stale `customInstructions` from the previous render (setState is async).
         if (userInstructions == null) {
@@ -422,10 +436,11 @@ export function useBuilderPromptActions({
   );
 
   const handleGoHome = useCallback(() => {
-    const hasActiveGeneration = isCreatingChat || isAnyStreaming || isTemplateLoading || isPreparingPrompt;
-    if (hasActiveGeneration) {
+    const buildRunning = isCreatingChat || isAnyStreaming;
+    if (buildRunning || isTemplateLoading || isPreparingPrompt) {
+      // Leaving is not a stop (H24): this tab lets go, and the build finishes on the server.
       cancelActiveGeneration();
-      toast("Generering avbruten. Går till startsidan.");
+      if (buildRunning) toast(BUILD_CONTINUES_AFTER_LEAVING);
     }
     router.push("/");
   }, [

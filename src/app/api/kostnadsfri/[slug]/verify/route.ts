@@ -49,6 +49,11 @@ import {
   isKostnadsfriLookupConfigured,
   lookupKostnadsfriProfile,
 } from "@/lib/kostnadsfri/profile-lookup";
+import { ensureQuickDemo } from "@/lib/db/services/kostnadsfri-quick";
+import type { KostnadsfriPage } from "@/lib/db/services/shared";
+import { quickEnabled, quickInviteUrl } from "@/lib/kostnadsfri/quick-access";
+import { hasQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
+import { prepareRecognizedQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { withRateLimit } from "@/lib/rate-limit";
 
 const MAX_VERIFY_BODY_BYTES = 4_096;
@@ -70,6 +75,11 @@ const MAX_VERIFY_BODY_BYTES = 4_096;
  * A successful verification is recorded as a `page_views` row at
  * `/kostnadsfri/<slug>/verifierad` so the admin console can see which invited
  * companies actually got past the gate (see lib/kostnadsfri/analytics-paths).
+ *
+ * Snabbförslag (ägaruppdrag 2026-12-06): med `QUICK_KOSTNADSFRI=1` får en
+ * verifierad kampanjbesökare `quickPath` till sitt branschtemade förslag, så
+ * sidan visas direkt i stället för guiden. Ett påbörjat vanligt kampanjbygge
+ * behåller guiden, och besökare med eget konto likaså.
  *
  * Profilfallback: saknas den *normaliserade* profilen efter ett korrekt
  * lösenord hämtas den från utskicksverktyget (`lib/kostnadsfri/profile-lookup`),
@@ -157,6 +167,38 @@ function recordVerified(request: NextRequest, slug: string, sessionId: string) {
   });
 }
 
+/**
+ * Relativ adress till inbjudans snabbförslag, eller `null` när guiden gäller.
+ * Lösenordet är redan verifierat, så nycklarna i adressen ger inget mer än
+ * mejlets egen direktlänk gör.
+ */
+async function quickPathForVerified(
+  page: KostnadsfriPage,
+  companyData: KostnadsfriCompanyData,
+  options: { hasBoundProject: boolean; mailId?: string; variant?: string },
+): Promise<string | null> {
+  if (!quickEnabled()) return null;
+  // Ett bygge som startade i guiden fortsätter där.
+  if (options.hasBoundProject && !hasQuickBuilderCampaignMarker(page.extra_data)) return null;
+  // Den klassiska vägen ändras inte av D7: utan igenkänd bransch eller styrkt fotomall gäller guiden.
+  const quick = await ensureQuickDemo(page.slug, (row) =>
+    prepareRecognizedQuickSite({
+      companyName: row.company_name,
+      industry: row.industry,
+      businessDescription: companyData.profile?.businessDescription,
+      registeredOffice: companyData.profile?.registeredOffice,
+      city: companyData.profile?.city,
+      orgNumber: companyData.profile?.orgNumber,
+      registeredAt: companyData.profile?.registeredAt,
+    }),
+  );
+  if (!quick) return null;
+  const url = new URL(quickInviteUrl(quick.page, quick.draft));
+  if (options.mailId) url.searchParams.set("mail_id", options.mailId);
+  if (options.variant) url.searchParams.set("variant", options.variant);
+  return url.pathname + url.search + url.hash;
+}
+
 const verifySchema = z.object({
   password: z.string().min(1, "Password is required").max(256, "Password is too long"),
   mailId: z.string().regex(/^[a-f0-9]{32}$/).optional(),
@@ -236,6 +278,8 @@ async function verifyInvitation(
     const verifiedResponse = async (
       companyData: ReturnType<typeof companyDataFromSlug>,
       mailId?: string,
+      page?: KostnadsfriPage,
+      variant?: string,
     ) => {
       // Query input is correlation only. It is signed into the receipt solely
       // when it names an accepted event for this exact slug; changing mail_id
@@ -248,11 +292,24 @@ async function verifyInvitation(
       const boundProjectId = userId
         ? await getKostnadsfriBoundProjectIdForOwner(slug, userId).catch(() => null)
         : null;
+      const quickPath =
+        page && account === "campaign"
+          ? await quickPathForVerified(page, companyData, {
+              hasBoundProject: Boolean(boundProjectId),
+              mailId,
+              variant,
+            }).catch((error) => {
+              const kind = error instanceof Error ? error.name : typeof error;
+              console.error(`[API/kostnadsfri/verify] Quick proposal unavailable (${kind})`);
+              return null;
+            })
+          : null;
       const response = NextResponse.json({
         success: true,
         companyData,
         account,
         ...(boundProjectId ? { boundProjectId } : {}),
+        ...(quickPath ? { quickPath } : {}),
       });
       const secure = new URL(request.url).protocol === "https:";
       const claimCookie = campaignClaimCookieName(secure);
@@ -305,7 +362,7 @@ async function verifyInvitation(
       return NextResponse.json({ success: false, error: "Lösenord krävs." }, { status: 400 });
     }
 
-    const { password, mailId } = validation.data;
+    const { password, mailId, variant } = validation.data;
 
     // Try DB first (pre-created pages with enriched data)
     let page;
@@ -332,6 +389,8 @@ async function verifyInvitation(
           extraData: page.extra_data,
         }),
         mailId,
+        page,
+        variant,
       );
     }
 

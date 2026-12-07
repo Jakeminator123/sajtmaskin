@@ -17,7 +17,10 @@ import { and, eq, inArray, gt, isNull, isNotNull, lt, or, sql } from "drizzle-or
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { appProjects, domainOrders } from "@/lib/db/schema";
-import type { DomainOrderStatus as DomainOrderStatusType } from "@/lib/domains/order-status";
+import {
+  LIVE_DOMAIN_ORDER_STATUSES,
+  type DomainOrderStatus as DomainOrderStatusType,
+} from "@/lib/domains/order-status";
 import { assertDbConfigured } from "./shared";
 import { hasPostgresErrorCode } from "../postgres-errors";
 
@@ -87,38 +90,118 @@ export async function createPendingDomainOrder(
 ): Promise<DomainOrder> {
   assertDbConfigured();
   await releaseExpiredPendingOrders(input.domain);
-
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + PENDING_ORDER_TTL_MS);
   try {
-    const rows = await db
-      .insert(domainOrders)
-      .values({
-        id: nanoid(),
-        user_id: input.userId,
-        chat_id: input.chatId,
-        project_id: input.projectId,
-        vercel_project_id: input.vercelProjectId,
-        domain: input.domain.toLowerCase(),
-        registrar: input.registrar,
-        status: "pending_payment",
-        price_ore: input.priceOre,
-        wholesale_ore: input.wholesaleOre,
-        currency: input.currency,
-        registrant_encrypted: input.holder?.encrypted,
-        terms_accepted_at: input.holder ? now : null,
-        renewal_price_ore: input.holder?.renewalOre,
-        expires_at: expiresAt,
-        reconcile_after: input.holder ? expiresAt : null,
-        created_at: now,
-        updated_at: now,
-      })
-      .returning();
+    const rows = await db.insert(domainOrders).values(pendingOrderValues(input)).returning();
     return rows[0];
   } catch (error) {
     if (isUniqueViolation(error)) throw new DomainAlreadyOrderedError(input.domain);
     throw error;
   }
+}
+
+function pendingOrderValues(input: CreatePendingDomainOrderInput) {
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + PENDING_ORDER_TTL_MS);
+  return {
+    id: nanoid(),
+    user_id: input.userId,
+    chat_id: input.chatId,
+    project_id: input.projectId,
+    vercel_project_id: input.vercelProjectId,
+    domain: input.domain.toLowerCase(),
+    registrar: input.registrar,
+    status: "pending_payment",
+    price_ore: input.priceOre,
+    wholesale_ore: input.wholesaleOre,
+    currency: input.currency,
+    registrant_encrypted: input.holder?.encrypted,
+    terms_accepted_at: input.holder ? now : null,
+    renewal_price_ore: input.holder?.renewalOre,
+    expires_at: expiresAt,
+    reconcile_after: input.holder ? expiresAt : null,
+    created_at: now,
+    updated_at: now,
+  };
+}
+
+/**
+ * The order that holds a name, read only for the customer who placed it.
+ *
+ * The `user_id` predicate is the whole point: when the name is held by
+ * someone else this returns nothing, so the purchase route cannot leak
+ * another customer's session, holder or order id.
+ */
+export async function getLiveDomainOrderForUser(
+  domain: string,
+  userId: string,
+): Promise<DomainOrder | null> {
+  assertDbConfigured();
+  const rows = await db
+    .select()
+    .from(domainOrders)
+    .where(and(
+      sql`lower(${domainOrders.domain}) = ${domain.toLowerCase()}`,
+      inArray(domainOrders.status, [...LIVE_DOMAIN_ORDER_STATUSES]),
+      eq(domainOrders.user_id, userId),
+    ))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/**
+ * Replace a customer's unpaid order with a new one, after Stripe has
+ * confirmed that the old Checkout is closed and unpaid. Call it only then:
+ * this function does not ask Stripe.
+ *
+ * One transaction: the old row leaves the live-domain index and the new row
+ * enters it, so the transaction itself leaves no gap. A concurrent replacement
+ * waits on the old row's lock, matches nothing once this one commits, and then
+ * loses at the unique index, so only one new order (and one new Checkout) can
+ * come out of it. The name can still be free for a moment before the
+ * transaction: closing the session makes Stripe send
+ * `checkout.session.expired`, and if the webhook gets there first it releases
+ * the old row. The update then matches nothing and the insert decides; if
+ * someone else took the name in that moment, this caller gets
+ * DomainAlreadyOrderedError. A rollback leaves the old row as it was.
+ */
+export async function replaceClosedPendingDomainOrder(
+  previous: { orderId: string; userId: string; sessionId: string },
+  input: CreatePendingDomainOrderInput,
+): Promise<DomainOrder> {
+  assertDbConfigured();
+  try {
+    return await db.transaction(async (tx) => {
+      await tx.update(domainOrders)
+        .set({ status: "canceled", registrant_encrypted: null, reconcile_after: null,
+          failure_reason: "checkout_replaced", updated_at: new Date() })
+        .where(and(eq(domainOrders.id, previous.orderId), eq(domainOrders.user_id, previous.userId),
+          eq(domainOrders.status, "pending_payment"), eq(domainOrders.stripe_session_id, previous.sessionId)));
+      const rows = await tx.insert(domainOrders).values(pendingOrderValues(input)).returning();
+      return rows[0];
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) throw new DomainAlreadyOrderedError(input.domain);
+    throw error;
+  }
+}
+
+/**
+ * Release an order whose payment page could not be created in the request
+ * that reserved it. One conditional statement: only the caller's order, only
+ * while it is unpaid and has no session. A request that did attach a session
+ * therefore never loses its order, and since the route hands out a payment URL
+ * only after the attach, a released order has no payment address in anyone's
+ * hands. Like a replaced order it loses its holder, so a payment Stripe still
+ * reports for it can only be refunded, never registered.
+ */
+export async function releaseUnissuedDomainOrder(orderId: string, userId: string): Promise<boolean> {
+  assertDbConfigured();
+  const result = await db.update(domainOrders)
+    .set({ status: "canceled", registrant_encrypted: null, reconcile_after: null,
+      failure_reason: "checkout_failed", updated_at: new Date() })
+    .where(and(eq(domainOrders.id, orderId), eq(domainOrders.user_id, userId),
+      eq(domainOrders.status, "pending_payment"), isNull(domainOrders.stripe_session_id)));
+  return result.rowCount === 1;
 }
 
 export async function attachStripeSession(
@@ -277,6 +360,44 @@ export async function getDomainOrderSummary(userId: string, chatId: string, doma
     .orderBy(sql`created_at DESC`).limit(1);
   return order ?? null;
 }
+
+/**
+ * The account page's view of one customer's domains. Tenant scoping is the
+ * `user_id` predicate, and the projection leaves out holder details, payment
+ * ids and registrar references: the account page has no use for them. The
+ * owner-scoped project join gives the project's current domain, which says
+ * whether the domain is still connected after a disconnect.
+ */
+export async function listDomainOrdersForUser(userId: string, limit = 20) {
+  assertDbConfigured();
+  return db
+    .select({
+      id: domainOrders.id,
+      domain: domainOrders.domain,
+      status: domainOrders.status,
+      project_id: domainOrders.project_id,
+      price_ore: domainOrders.price_ore,
+      renewal_price_ore: domainOrders.renewal_price_ore,
+      domain_added_to_project: domainOrders.domain_added_to_project,
+      registered_at: domainOrders.registered_at,
+      failure_reason: domainOrders.failure_reason,
+      created_at: domainOrders.created_at,
+      project_custom_domain: appProjects.custom_domain,
+      project_custom_domain_verified_at: appProjects.custom_domain_verified_at,
+    })
+    .from(domainOrders)
+    .leftJoin(appProjects, and(eq(appProjects.id, domainOrders.project_id), eq(appProjects.user_id, userId)))
+    .where(
+      and(
+        eq(domainOrders.user_id, userId),
+        inArray(domainOrders.status, ["paid", "registering", "registered", "registration_failed", "refunded"]),
+      ),
+    )
+    .orderBy(sql`${domainOrders.created_at} DESC`)
+    .limit(limit);
+}
+
+export type DomainOrderListRow = Awaited<ReturnType<typeof listDomainOrdersForUser>>[number];
 
 export async function getRegisteredLoopiaOrder(userId: string, projectId: string, domain: string) {
   const [row] = await db.select({ customer: domainOrders.loopia_customer_number }).from(domainOrders)

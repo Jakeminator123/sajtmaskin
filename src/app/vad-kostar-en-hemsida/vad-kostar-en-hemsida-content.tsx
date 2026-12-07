@@ -86,7 +86,7 @@ export const FAQS = [
   },
   {
     q: "Vad kostar Sajtmaskin just nu?",
-    a: "Inte ett belopp i den här texten. Credits köps som engångspaket, utan prenumeration. Ett konto får en första slutförd generering gratis. Titta på prissidan för aktuella paket.",
+    a: "Inte ett belopp i den här texten. Credits köps som engångspaket, utan prenumeration. Ett konto får sina tre första färdiga versioner gratis, till exempel ett bygge och två ändringar, upp till nivån Hög. Titta på prissidan för aktuella paket.",
   },
 ] as const;
 

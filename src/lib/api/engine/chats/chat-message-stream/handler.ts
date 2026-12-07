@@ -10,12 +10,12 @@ import {
  * folder hold the extracted steps. Account admission precedes paid intent,
  * brief, and generation work.
  */
-import { runWithGenerationWork } from "@/lib/gen/stream/generation-work";
+import { detachGenerationFromClient, followClientAfterAll, generationAbortSignal, keepGenerationCleanupAlive, runWithGenerationWork, watchGenerationStop } from "@/lib/gen/stream/generation-work";
 import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { registryReferenceCustomerOrder } from "@/lib/openclaw/component-proposal";
 import { registryChoiceCustomerOrder } from "@/lib/openclaw/registry-choice";
 import { hasVerifiedRegistryChoice, readRegistryChoiceBase, readRegistryChoicePreviousSourceParts, registryBlockInstructions, resolveAcceptedRegistryBlock, wasRegistryChoiceSubmitted } from "@/lib/openclaw/registry-choice.server";
-import { readRegistryReferenceInstructions } from "@/lib/openclaw/registry-reference.server";
+import { buildRegistryReferenceInstructions, readRegistryReferenceSource } from "@/lib/openclaw/registry-reference.server";
 import { OPENCLAW } from "@/lib/config";
 import { NextResponse } from "next/server";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
@@ -27,9 +27,11 @@ import { mergeDossierIdCapabilities } from "@/lib/builder/dossier-id-request";
 import { MAX_PROMPT_HANDOFF_CHARS } from "@/lib/builder/prompt-limits";
 import { orchestratePromptMessage } from "@/lib/builder/prompt-orchestration";
 import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
-import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, failBuildRequest, identifyBuildRequest, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
+import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
+import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, failBuildRequest, identifyBuildRequest, readBuildStopRequested, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { getGuidedChoicesForFirstChat } from "@/lib/db/services/guided-chat-order";
+import { kostnadsfriQuickTierLocked } from "@/lib/db/services/kostnadsfri-campaign";
 import { getConfirmedHeroSource } from "@/lib/db/services/version-hero-orders";
 import type { ConfirmedHeroOrder } from "@/lib/builder/init-build-choices";
 import { restoreGuidedInit } from "../restore-guided-init";
@@ -53,7 +55,7 @@ import {
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { PROMPT_SOURCE_UI_PART_TYPE } from "@/lib/builder/types";
 import { readRunStatusForChat } from "@/lib/logging/run-status-reader";
-import { DEFAULT_MODEL_ID, getBuildProfileId, resolveChatModelTier } from "@/lib/models/catalog";
+import { getBuildProfileId, LEGACY_FALLBACK_MODEL_ID, resolveChatModelTier } from "@/lib/models/catalog";
 import { resolveModelSelection } from "@/lib/models/selection";
 import {
   acquireChatGenerationLock,
@@ -172,12 +174,14 @@ export async function handleMessageStreamRequest(
             NextResponse.json({ error: "Chat not found" }, { status: 404 }),
           );
         }
+        // A follow-up in an existing chat: an unreadable or missing tier falls
+        // back to Mellan, never to the newer default for new builds (H19).
         const modelSelection = resolveModelSelection({
           requestedModelId: modelId,
           requestedModelTier: parsedMeta.modelTier,
           fallbackTier: modelId || parsedMeta.modelTier
-            ? DEFAULT_MODEL_ID
-            : resolveChatModelTier(engineChat) ?? DEFAULT_MODEL_ID,
+            ? LEGACY_FALLBACK_MODEL_ID
+            : resolveChatModelTier(engineChat) ?? LEGACY_FALLBACK_MODEL_ID,
         });
         // Ägaren måste sättas HÄR, inte efter kreditkollen: intent-klassificeraren
         // och brief-deltat kör innan dess och skulle annars bli oattribuerade.
@@ -191,7 +195,7 @@ export async function handleMessageStreamRequest(
               {
                 success: false,
                 error:
-                  "Skapa ett konto eller logga in för att fortsätta bygga. Kontot får en kostnadsfri första generering.",
+                  `Skapa ett konto eller logga in för att fortsätta bygga. ${FREE_GENERATION_ACCOUNT_PROMISE}`,
                 requiresAuth: true,
               },
               { status: 401 },
@@ -211,6 +215,7 @@ export async function handleMessageStreamRequest(
         const buildRequestProjectId = ownedBuildTarget?.id ?? engineChat.project_id;
         const buildRequest = buildRequestProjectId
           ? identifyBuildRequest(req, usageOwnerId, buildRequestProjectId, validationResult.data) : null;
+        if (!buildRequest) followClientAfterAll();
         const replay = await replayBuildRequest(buildRequest);
         if (replay) return attachSessionCookie(replay);
         const generationLockResult = await acquireChatGenerationLock(engineChat.id);
@@ -353,10 +358,10 @@ export async function handleMessageStreamRequest(
             error: "invalid_registry_reference", message: "Blockvalet kunde inte bindas till byggordern.",
           }, { status: 409 }));
         }
-        const registryReferenceInstructions = acceptedRegistryReference
-          ? await readRegistryReferenceInstructions(acceptedRegistryReference, { signal: req.signal })
+        const registryReferenceSource = acceptedRegistryReference
+          ? await readRegistryReferenceSource(acceptedRegistryReference, { signal: generationAbortSignal(req) })
           : null;
-        if (acceptedRegistryReference && !registryReferenceInstructions) {
+        if (acceptedRegistryReference && !registryReferenceSource) {
           return attachSessionCookie(NextResponse.json({
             error: "registry_reference_unavailable",
             message: "Blockets källa gick inte att läsa från registret just nu. Välj ett annat alternativ eller försök igen om en stund.",
@@ -440,6 +445,12 @@ export async function handleMessageStreamRequest(
 
         const previousBase = await resolveFollowUpPreviousBase(chatId, metaEngineBaseVersionId);
         const previousFiles = previousBase.files;
+        // Kundens sida och placering binds mot den sparade versionens filer:
+        // instruktionen namnger sidfilen och filkontexten fäster den nedan.
+        const registryReferenceBuild = acceptedRegistryReference && registryReferenceSource
+          ? buildRegistryReferenceInstructions(acceptedRegistryReference, registryReferenceSource, previousFiles)
+          : null;
+        const registryReferenceInstructions = registryReferenceBuild?.instructions ?? null;
         // Refresh under the generation lock. The initial authorization read
         // can predate a competing send whose stream has since released it.
         const registryChat = acceptedRegistryChoice && versionsQuerySucceeded &&
@@ -647,12 +658,25 @@ export async function handleMessageStreamRequest(
           imageGenerations: resolvedImageGenerations,
           attachmentsCount: requestAttachments.length,
         };
+        // D5 (2026-12-07): a direct-link quick builder is free only on Låg,
+        // Mellan and Hög. Above that the campaign stays out of the gate, so the
+        // run is an ordinary paid run and never takes a free quick slot.
+        const campaignTierLocked = !metaPlanMode && await kostnadsfriQuickTierLocked({
+          projectId: engineChat.project_id,
+          chatId,
+          modelTier: resolvedModelId,
+        });
         const creditCheck = await prepareGenerationCredits(req, "prompt.refine", creditContext, {
           sessionId,
           allowFreeGeneration: !metaPlanMode,
-          campaignProjectId: !metaPlanMode ? engineChat.project_id : null,
+          fixedPriceOnly: Boolean(metaPlanMode),
+          campaignProjectId: !metaPlanMode && !campaignTierLocked ? engineChat.project_id : null,
           campaignPhase: "continuation",
           campaignChatId: chatId,
+          // Planläget och en direktlänksbyggare över Hög räknas inte mot
+          // kampanjen, men ett kreditavslag i ett kampanjprojekt ska visas som
+          // före H25: kampanjkontot kan inte köpa. Bara för fältet i 402-svaret.
+          campaignRefusalProjectId: metaPlanMode || campaignTierLocked ? engineChat.project_id : null,
         });
         if (!creditCheck.ok) {
           // Grinden ligger före prompt-loggen och före user-raden, så ett avslag
@@ -673,9 +697,13 @@ export async function handleMessageStreamRequest(
           return attachSessionCookie(creditCheck.response);
         }
         acquiredUserGenerationLock = creditCheck.generationLock;
-        const accepted = await acceptBuildRequest(buildRequest, engineChat.id);
+        const accepted = await acceptBuildRequest(buildRequest, engineChat.id, {
+          userLock: acquiredUserGenerationLock, chatLock: acquiredGenerationLock, message: requestedMessage,
+        });
         if (accepted) return attachSessionCookie(accepted);
         acceptedBuildRequest = buildRequest;
+        // H24: the build runs on when the customer leaves; Avbryt reaches it through the receipt.
+        if (buildRequest) watchGenerationStop(buildRequest.id, () => readBuildStopRequested(buildRequest));
         const { fileDerivedTier3BuildSpec, f3ResolvedBaseVersionId } = f3GateResult;
         // OMTAG Fas 2·A / E2: unified follow-up predicate. `isOrchestrationFollowUp`
         // drives routing + orchestration decisions in this function;
@@ -806,6 +834,7 @@ export async function handleMessageStreamRequest(
           const followUpFileContext = buildFollowUpFileContextDecision({
             message: followUpIntentMessage,
             submittedOrder: parsedMeta.buildOrder ? message : undefined,
+            orderPagePath: acceptedRegistryBlock?.pagePath ?? registryReferenceBuild?.pagePath ?? undefined,
             previousFiles,
             followUpIntent,
             skipIntentClassification,
@@ -886,7 +915,7 @@ export async function handleMessageStreamRequest(
         optimizedMessage = await appendHydratedTextAttachmentExcerpts(
           optimizedMessage,
           requestAttachments,
-          { signal: req.signal },
+          { signal: generationAbortSignal(req) },
         );
 
         // The host enforces this opaque subject lease before it creates a
@@ -917,6 +946,8 @@ export async function handleMessageStreamRequest(
         });
         const commitCreditsOnce = createCommitCreditsOnce(creditCheck, {
           rejectIfNegativeFixedCommit: Boolean(metaPlanMode),
+          // A charge without a version is found again by its order (H20).
+          ...(buildRequest && { fixedChargeKey: buildRequest.id }),
         });
 
         const persistedScaffoldId = engineChat.scaffold_id;
@@ -942,7 +973,7 @@ export async function handleMessageStreamRequest(
               originalCustomerPrompt,
               modelTier: resolvedModelTier,
               assistModelHint: metaPromptAssistModel,
-              signal: req.signal,
+              signal: generationAbortSignal(req),
             });
 
         if (metaPlanMode) {
@@ -1036,6 +1067,7 @@ export async function handleMessageStreamRequest(
           onConfirmedNoArtifact: () => failBuildRequest(acceptedBuildRequest),
           onCompleted: (versionId) => completeBuildRequest(acceptedBuildRequest, versionId),
           acceptedRegistryBlock,
+          registryReferenceOrder: Boolean(registryReferenceInstructions),
           confirmedHeroOrder,
           req,
           chatId,
@@ -1045,7 +1077,7 @@ export async function handleMessageStreamRequest(
           message,
           system,
           optimizedMessage: acceptedRegistryBlock
-            ? [optimizedMessage, registryBlockInstructions(acceptedRegistryBlock)].join("\n\n")
+            ? [optimizedMessage, registryBlockInstructions(acceptedRegistryBlock, registryOrder?.registryImageRedactions)].join("\n\n")
             : registryReferenceInstructions
               ? [optimizedMessage, registryReferenceInstructions].join("\n\n")
               : appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null),
@@ -1112,16 +1144,18 @@ export async function handleMessageStreamRequest(
       if (!response.ok && !generationStarted) await failBuildRequest(acceptedBuildRequest).catch(() => {});
       if (acceptedBuildRequest) {
         const work = generationComplete();
-        if (work) void work.then(() => settleBuildRequest(acceptedBuildRequest)).catch(() => {});
+        // Settle after the build's own cleanup, even when the client has left.
+        if (work) keepGenerationCleanupAlive(work.then(() => settleBuildRequest(acceptedBuildRequest)));
         // A successful HTTP response alone is not proof of a persisted result.
         else await settleBuildRequest(acceptedBuildRequest).catch(() => {});
       }
-      return bindUserGenerationLockToResponse(
+      // Outermost: a closed tab stops the writes, never the build or the lock bindings below.
+      return detachGenerationFromClient(bindUserGenerationLockToResponse(
         bindChatGenerationLockToResponse(response, acquiredGenerationLock),
         acquiredUserGenerationLock,
-        req.signal,
+        generationAbortSignal(req),
         generationComplete(),
-      );
+      ));
     } catch (err) {
       if (acquiredGenerationLock) {
         await releaseChatGenerationLock(acquiredGenerationLock).catch(() => {});
@@ -1130,14 +1164,14 @@ export async function handleMessageStreamRequest(
         const lock = acquiredUserGenerationLock;
         const completion = generationComplete();
         if (completion) {
-          void completion.then(() => releaseChatGenerationLock(lock));
+          keepGenerationCleanupAlive(completion.then(() => releaseChatGenerationLock(lock)));
         } else {
           await releaseChatGenerationLock(lock);
         }
       }
       throw err;
     }
-  });
+  }, { clientSignal: req.signal, outlivesClient: Boolean(req.headers.get("x-build-request-id")) });
 
   return options.skipRateLimit ? runHandler() : withRateLimit(req, "message:send", runHandler);
 }

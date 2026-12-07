@@ -16,13 +16,33 @@ const tariffSchema = z.object({
   renewalOre: z.number().int().positive().max(10_000_000),
 });
 
-function contractTariff() {
+export type LoopiaTariffStatus =
+  | { state: "missing" }
+  | { state: "invalid" }
+  | {
+      state: "valid" | "expired";
+      agreement: string;
+      validThrough: string;
+      registrationOre: number;
+      renewalOre: number;
+    };
+
+/** Why the agreed tariff does or does not price a purchase right now. */
+export function loopiaTariffStatus(): LoopiaTariffStatus {
+  const raw = process.env.LOOPIA_SE_RESELLER_TARIFF?.trim();
+  if (!raw) return { state: "missing" };
   try {
-    const tariff = tariffSchema.parse(JSON.parse(process.env.LOOPIA_SE_RESELLER_TARIFF || "null"));
-    return Date.now() <= Date.parse(tariff.validThrough + "T23:59:59.999Z") ? tariff : null;
+    const tariff = tariffSchema.parse(JSON.parse(raw));
+    const state = Date.now() <= Date.parse(tariff.validThrough + "T23:59:59.999Z") ? "valid" : "expired";
+    return { state, ...tariff };
   } catch {
-    return null;
+    return { state: "invalid" };
   }
+}
+
+function contractTariff() {
+  const tariff = loopiaTariffStatus();
+  return tariff.state === "valid" ? tariff : null;
 }
 
 export const loopiaRegistrar: RegistrarProvider = {

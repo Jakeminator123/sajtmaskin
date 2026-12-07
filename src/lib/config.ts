@@ -8,6 +8,7 @@ import { pickVercelAccessTokenFromEnv } from "@/lib/vercel";
 import { getAppBaseUrl } from "./app-url";
 import { getServerEnv } from "./env";
 import { isAffirmativeEnvValue, sanitizeEnvString } from "./env-affirmative";
+import { resolveOpenClawModelRoutingFlag } from "./openclaw/model-routing";
 
 const env = getServerEnv();
 
@@ -339,7 +340,17 @@ export const OPENCLAW = {
     return this.enabled && this.tokenConfigured && this.implementationFlagEnabled;
   },
   get modelRoutingEnabled(): boolean {
-    return isAffirmativeEnvValue(env.OPENCLAW_MODEL_ROUTING_ENABLED);
+    // H23: same on-values as before; an unknown value also warns once.
+    return resolveOpenClawModelRoutingFlag(env.OPENCLAW_MODEL_ROUTING_ENABLED);
+  },
+  /**
+   * Alina turns per day for all signed-out visitors together (H04, owner
+   * decision 2026-12-06). Default 1500; 0 closes guest chat. Anything that is
+   * not a whole number keeps the default rather than lifting the cap.
+   */
+  get guestDailyTurnCap(): number {
+    const raw = env.OPENCLAW_GUEST_DAILY_TURN_CAP?.trim();
+    return raw && /^\d+$/.test(raw) ? Number(raw) : 1500;
   },
   /**
    * Debug-mode gate — READ side only. When affirmative (OC_DEBUG or OC_DEBUGG),

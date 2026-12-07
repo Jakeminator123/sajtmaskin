@@ -1,0 +1,181 @@
+import { recordLlmUsage } from "@/lib/observability/llm-usage";
+import { OPENCLAW_LANE_PRICE_MODELS, type OpenClawModelRoute } from "./model-routing";
+
+/**
+ * Alina's turns in `llm_usage` (H04). The gateway sends a trailing usage chunk
+ * (`choices: []`) before `[DONE]` when the request asks for
+ * `stream_options.include_usage`; OpenClaw 2026.10.34 does this in
+ * `dist/openai-http-*.mjs`. A turn without that chunk (stopped, failed or cut
+ * off) is still written, with lane and outcome, so turns per lane can be
+ * counted even where tokens are missing.
+ */
+
+export type OpenClawStreamEnd = "done" | "closed" | "cancelled" | "error";
+
+export interface OpenClawStreamObservation {
+  usage: Record<string, unknown> | null;
+  sawDone: boolean;
+  sawError: boolean;
+  end: OpenClawStreamEnd;
+}
+
+const MAX_PENDING_LINE_CHARS = 1_000_000;
+
+/**
+ * Pass the gateway's SSE bytes through unchanged while reading its usage chunk
+ * and end marker. `onSettled` runs once: when the stream ends or fails, the
+ * reader cancels it, or `signal` aborts (a disconnected client may stop pulling
+ * without cancelling this stream).
+ */
+export function observeOpenClawGatewayStream(
+  body: ReadableStream<Uint8Array>,
+  onSettled: (observation: OpenClawStreamObservation) => void,
+  signal?: AbortSignal,
+): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  let usage: Record<string, unknown> | null = null;
+  let sawDone = false;
+  let sawError = false;
+  let settled = false;
+
+  const readLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("data:")) return;
+    const payload = trimmed.slice(5).trim();
+    if (payload === "[DONE]") {
+      sawDone = true;
+      return;
+    }
+    if (!payload.includes('"usage"') && !payload.includes('"error"')) return;
+    try {
+      const json = JSON.parse(payload) as { usage?: unknown; error?: unknown };
+      if (json.usage && typeof json.usage === "object") {
+        usage = json.usage as Record<string, unknown>;
+      }
+      if (json.error) sawError = true;
+    } catch {
+      // Not every data line is JSON; the client parser skips those too.
+    }
+  };
+  const scan = (text: string) => {
+    pending += text;
+    const lines = pending.split("\n");
+    pending = lines.pop() ?? "";
+    for (const line of lines) readLine(line);
+    if (pending.length > MAX_PENDING_LINE_CHARS) pending = "";
+  };
+  const onAbort = () => settle("cancelled");
+  const settle = (end: OpenClawStreamEnd) => {
+    if (settled) return;
+    settled = true;
+    signal?.removeEventListener("abort", onAbort);
+    onSettled({ usage, sawDone, sawError, end });
+  };
+  if (signal?.aborted) onAbort();
+  else signal?.addEventListener("abort", onAbort, { once: true });
+
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { value, done } = await reader.read();
+        if (done) {
+          scan(decoder.decode());
+          if (pending) readLine(pending);
+          settle(sawDone ? "done" : "closed");
+          controller.close();
+          return;
+        }
+        scan(decoder.decode(value, { stream: true }));
+        controller.enqueue(value);
+      } catch (error) {
+        settle("error");
+        controller.error(error);
+      }
+    },
+    async cancel(reason) {
+      settle("cancelled");
+      await reader.cancel(reason);
+    },
+  });
+}
+
+export interface OpenClawChatTurn {
+  route: OpenClawModelRoute;
+  userId: string | null;
+  guest: boolean;
+  fastMode: boolean;
+  startedAt: number;
+  /** H23: how much of the site's code the turn carried (`small_site_full` = the whole code, automatically; otherwise the code context mode). */
+  codeContext?: string;
+  /** Set by the first record; later calls for the same turn are no-ops. */
+  recorded?: boolean;
+}
+
+/**
+ * One `llm_usage` row per Alina turn; the first outcome recorded wins.
+ * `model` is the gateway agent the app chose (`openclaw:<agent>`); the provider
+ * model behind each lane is set on the Render service. H23: the tokens are
+ * priced as the lane's default model (`OPENCLAW_LANE_PRICE_MODELS`), so the
+ * row carries a cost, and `meta.routeReason` names the rule that chose the
+ * lane. Recording never throws into the turn: a failure is logged and the
+ * answer streams on.
+ */
+export function recordOpenClawChatTurn(
+  turn: OpenClawChatTurn,
+  result: {
+    ok: boolean;
+    errorCode?: string | null;
+    observation?: OpenClawStreamObservation;
+  },
+): void {
+  if (turn.recorded) return;
+  turn.recorded = true;
+  try {
+    const observation = result.observation;
+    const priceModel = OPENCLAW_LANE_PRICE_MODELS[turn.route.lane];
+    recordLlmUsage({
+      phase: "openclaw",
+      workload: "openclaw_chat",
+      model: turn.route.model,
+      priceModel,
+      usage: observation?.usage ?? undefined,
+      retainWithoutTokens: true,
+      userId: turn.userId,
+      durationMs: Date.now() - turn.startedAt,
+      ok: result.ok,
+      errorCode: result.errorCode ?? null,
+      meta: {
+        lane: turn.route.lane,
+        agentId: turn.route.agentId,
+        routeReason: turn.route.reason,
+        priceModel,
+        guest: turn.guest,
+        fastMode: turn.fastMode,
+        usageReported: Boolean(observation?.usage),
+        ...(turn.codeContext && { codeContext: turn.codeContext }),
+        ...(observation && { streamEnd: observation.end }),
+      },
+    });
+  } catch (error) {
+    console.warn(
+      "[openclaw/usage] Kunde inte logga Alinas tur:",
+      error instanceof Error ? error.message : error,
+    );
+  }
+}
+
+/** Record a streamed turn once its observation settles. */
+export function recordObservedOpenClawChatTurn(
+  turn: OpenClawChatTurn,
+  observation: OpenClawStreamObservation,
+  aborted: boolean,
+): void {
+  const failed = observation.sawError || (observation.end === "error" && !aborted);
+  recordOpenClawChatTurn(turn, {
+    ok: !failed,
+    errorCode: observation.sawError ? "gateway_error" : failed ? "stream_error" : null,
+    observation,
+  });
+}

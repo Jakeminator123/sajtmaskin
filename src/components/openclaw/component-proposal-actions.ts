@@ -11,13 +11,22 @@ import type { OpenClawBuilderTarget } from "@/lib/openclaw/builder-target";
 import {
   acceptedRegistryReferenceSchema,
   componentRouteSchema,
+  effectiveInstallMode,
+  normalizeComponentCustomization,
   parseComponentProposal,
   registryReferenceCustomerOrder,
   type ComponentProposal,
+  type ComponentProposalAdjustments,
   type ComponentProposalItem,
   type OpenClawProposeComponentsAction,
 } from "@/lib/openclaw/component-proposal";
+import {
+  buildComponentSearchTurn,
+  buildComponentSearchUnavailableTurn,
+  parseComponentSearchResults,
+} from "@/lib/openclaw/component-search";
 import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "@/lib/openclaw/message-validation";
+import { REFINE_PROPOSAL_PREFIX } from "@/lib/openclaw/registry-advice";
 import {
   acceptedRegistryChoiceSchema,
   registryChoiceBaseSchema,
@@ -87,6 +96,43 @@ export async function requestComponentProposal(input: {
 }
 
 /**
+ * Sajtagentens `search_components`: hämta registerträffarna och formatera den
+ * interna turen agenten får tillbaka. Kastar aldrig; ett avbrott ger beskedet
+ * att agenten ska föreslå med sökfraser i stället.
+ */
+export async function requestComponentSearchTurn(
+  chatId: string,
+  queries: readonly string[],
+  signal?: AbortSignal,
+): Promise<string> {
+  try {
+    const response = await fetch(`${engineChatBaseUrl(chatId)}/component-search`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify({ queries }),
+    });
+    const data = (await response.json().catch(() => null)) as { ok?: unknown; results?: unknown } | null;
+    const results = response.ok && data?.ok === true ? parseComponentSearchResults(data.results) : null;
+    return results ? buildComponentSearchTurn(results) : buildComponentSearchUnavailableTurn();
+  } catch {
+    return buildComponentSearchUnavailableTurn();
+  }
+}
+
+/**
+ * Kundens begäran om andra förslag, som en fråga till Sajtagenten. Prefixet
+ * läses som en jämförelse av `registryAdviceKind` oavsett kundens ord efter det,
+ * så turen aldrig bär byggmedgivande.
+ */
+export const REFINE_AGENT_BUSY_MESSAGE =
+  "Alina svarar på något annat just nu. Försök igen när hon är klar.";
+
+export function refineComponentProposalMessage(description: string): string {
+  return `${REFINE_PROPOSAL_PREFIX} ${description.replace(/\s+/g, " ").trim()}`;
+}
+
+/**
  * Sidor som går att välja. En verifierad installation kräver en sida ur den
  * sparade designplanen; därför går planens sidor före agentens gissning.
  */
@@ -104,6 +150,8 @@ export async function acceptComponentProposalItem(input: {
   proposal: ComponentProposal;
   item: ComponentProposalItem;
   route: string;
+  /** Utelämnat = förslagets egen placering och ingen anpassning. */
+  adjustments?: ComponentProposalAdjustments;
   base: ComponentProposalBase | null;
   target: OpenClawBuilderTarget;
   /** Agentens order för kundturen. Plusknappen saknar en och låter förslaget stå för identiteten. */
@@ -117,9 +165,12 @@ export async function acceptComponentProposalItem(input: {
     agentActionId: proposal.proposalId,
   };
 
+  const placement = input.adjustments ? input.adjustments.placement : proposal.placement;
+  const customization = normalizeComponentCustomization(input.adjustments?.customization);
+
   let prompt: string;
   let buildOrder: AgentBuildOrder;
-  if (item.installMode === "verified") {
+  if (effectiveInstallMode(item, proposal, input.adjustments) === "verified") {
     const choice = acceptedRegistryChoiceSchema.safeParse({
       versionId: base?.versionId,
       filesRevision: base?.filesRevision,
@@ -146,7 +197,8 @@ export async function acceptComponentProposalItem(input: {
       title: item.title,
       section: proposal.section,
       route,
-      ...(proposal.placement && { placement: proposal.placement }),
+      ...(placement && { placement }),
+      ...(customization && { customization }),
     });
     if (!reference.success) return { ok: false, error: "Blockvalet kunde inte läsas. Be om ett nytt förslag." };
     prompt = registryReferenceCustomerOrder(reference.data);
@@ -157,6 +209,7 @@ export async function acceptComponentProposalItem(input: {
     expectedTarget: target,
     buildOrder,
     isCancelled: input.isCancelled,
+    carrySourceImages: false,
   });
   const rejection = result.ok ? describeRejectedOutcome(result.outcome) : result.error;
   return rejection ? { ok: false, error: rejection } : { ok: true };

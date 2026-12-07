@@ -68,7 +68,7 @@ export default function KostnadsfriInformationPage() {
             <aside className="text-muted-foreground text-sm leading-relaxed">
               <p className="text-foreground font-medium">Pretty Good B.V.</p>
               <p>Nederländerna</p>
-              <p className="mt-4">Information uppdaterad 16 september 2026.</p>
+              <p className="mt-4">Information uppdaterad 7 december 2026.</p>
               <a
                 href="mailto:support@sajtmaskin.se"
                 className="text-primary mt-5 inline-flex items-center gap-2 hover:underline"
@@ -111,7 +111,7 @@ export default function KostnadsfriInformationPage() {
                   Erbjudandet omfattar en första generering (init) och en uppföljande generering
                   (follow-up) av samma hemsida per inbjudet företag, på ett vanligt Sajtmaskin-konto.
                   Det gäller även om ni redan har ett konto. Att öppna länken igen ger inga nya
-                  gratisgenereringar.
+                  gratisgenereringar. Hemsidan byggs som standard på nivån Hög.
                 </p>
               </Section>
 

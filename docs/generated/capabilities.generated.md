@@ -6,13 +6,13 @@
 > Source: `src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities`
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
-<!-- source-fingerprint: validated dossier registry sha256:5be8f45b9357b3cb -->
+<!-- source-fingerprint: validated dossier registry sha256:402137b39462212d -->
 <!-- source-fingerprint: src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities sha256:4c270839b579be81 -->
-<!-- source-fingerprint: src/lib/builder/dossier-groups.ts#resolveDossierGroup sha256:77fa4dcb2f04a3a7 -->
+<!-- source-fingerprint: src/lib/builder/dossier-groups.ts#resolveDossierGroup sha256:61aafab60ace49cd -->
 
 # Capabilities
 
-This index contains 37 capabilities derived from 41 validated dossier manifests.
+This index contains 36 capabilities derived from 40 validated dossier manifests.
 Capability is the selection key. Dossier groups are presentation only. Designläge disposition and the integrationsbygge/build-server contract are independent: Analytics is currently planned in designläge while having no build/server requirement.
 Canonical owners: dossier manifest `capability`; `resolveDossierGroup()` for presentation groups; `getF2MutedIntegrationCapabilities()` for designläge disposition; `dossierRequiresF3()` for the build/server contract.
 
@@ -44,7 +44,6 @@ Canonical owners: dossier manifest `capability`; `resolveDossierGroup()` for pre
 | `commerce` (Betalning & handel)  | `payments`              | Planned (deferred) | `stripe-checkout`                                                 | `stripe-checkout`           | `hard`  | `stripe-checkout`              |
 | `interactive` (Interaktivt & 3D) | `physics-2d`            | Available          | `matter-physics-2d`                                               | `matter-physics-2d`         | `soft`  | —                              |
 | `interactive` (Interaktivt & 3D) | `physics-3d`            | Available          | `three-fiber-physics`                                             | `three-fiber-physics`       | `soft`  | —                              |
-| `interactive` (Interaktivt & 3D) | `playable-piano`        | Available          | `playable-piano`                                                  | `playable-piano`            | `soft`  | —                              |
 | `commerce` (Betalning & handel)  | `product-comparison`    | Available          | `product-comparison`                                              | `product-comparison`        | `soft`  | —                              |
 | `contact` (Kontakt & utskick)    | `qr-code`               | Available          | `qr-code`                                                         | `qr-code`                   | `soft`  | —                              |
 | `data-content` (Data & innehåll) | `reading-progress`      | Available          | `reading-progress`                                                | `reading-progress`          | `soft`  | —                              |

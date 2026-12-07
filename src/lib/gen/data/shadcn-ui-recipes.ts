@@ -1,36 +1,9 @@
-/**
- * UI Recipe resolver — one catalog, one ranker
- * ============================================
- *
- * Every generation that asks for recipes (init with a design composition,
- * "lägg till"-follow-ups without one) runs the same path:
- *
- * 1. Section needs: the composition's `sectionNeeds`, or needs derived from
- *    capability signals + prompt keywords (`deriveFeatureRecipeNeeds`).
- * 2. Catalog: local shadcn toolkit + official registry index + every
- *    descriptor registry with the `resolver` surface (`registry-catalog.ts`:
- *    full shadcnblocks index, Tailark seed, `@sajtmaskin` in-process).
- * 3. Ranker: `shortlistCompositionRecipes`, capped per registry by the
- *    descriptor's `maxPerGeneration`.
- *
- * The result is a description-only shortlist. The build model may read source
- * for up to two of them with ONE `readUiRecipeSource` call
- * (`shadcn-composition-recipe-tools.ts`). If the official or community index
- * cannot be read, the same ranker runs over the local catalog (toolkit,
- * `@sajtmaskin`, seeds) — deterministic, and logged with its origins.
- *
- * Tests: the default catalog sources under `NODE_ENV=test` are the committed
- * fixture indexes (`__fixtures__/`), so the default suite runs this path
- * without network. `_setRecipeCatalogSourcesForTests` injects others.
- */
-
-import type { InferredCapabilities } from "../capability-inference";
+/** Shared catalog and access-controlled source reader for the build model. */
 import { getRegistryIndexItems, type CommunityIndexItem } from "@/lib/shadcn/community-registry-index";
 import { readRegistryItemSource } from "@/lib/shadcn/community-registry-fetch";
 import { loadRegistryCatalog, type RegistryCatalog } from "@/lib/shadcn/registry-catalog";
 import {
   getAvailableRegistryDescriptor,
-  registryDescriptorsFor,
   seededItemNames,
 } from "@/lib/shadcn/registry-descriptors";
 import { buildAvailablePreviewImageUrl, type RegistryIndexItem } from "@/lib/shadcn/registry-service";
@@ -39,21 +12,16 @@ import {
   getRegistryBaseUrl,
   getStyleFallbackChain,
 } from "@/lib/shadcn/registry-url";
-import { debugLog } from "@/lib/utils/debug";
 import { fetchOfficialIndexForResolver } from "./shadcn-recipe-search";
 import {
-  deriveFeatureRecipeNeeds,
   descriptionRespectsRecipeExclusions,
-  shortlistCompositionRecipes,
   type CompositionRecipeItem,
   type RecipeMaterial,
-  type RecipeSectionRequest,
   type RecipeSelection,
 } from "./shadcn-composition-recipes";
 import { filterRecipesForCustomerExclusions } from "../orchestrate/customer-intent";
 import { buildToolkitRecipeCatalog, SHADCN_TASK_PRIMITIVES } from "./shadcn-task-primitives";
 import { readLocalUiSubpaths } from "./shadcn-toolkit-summary";
-import { MAX_UI_RECIPES_PER_GENERATION } from "./shadcn-ui-recipe-limits";
 
 const FETCH_TIMEOUT_MS = 2_000;
 const COMMUNITY_INDEX_TIMEOUT_MS = 3_000;
@@ -188,45 +156,6 @@ export async function loadRecipeCatalog(): Promise<RecipeCatalog> {
   };
 }
 
-function maxPerRegistry(): Record<string, number> {
-  return Object.fromEntries(registryDescriptorsFor("resolver").map(({ namespace, maxPerGeneration }) =>
-    [namespace, maxPerGeneration]));
-}
-
-/**
- * Resolve the UI Recipe shortlist for one generation. Same catalog and ranker
- * for init (composition needs) and follow-ups (capability/keyword needs).
- */
-export async function resolveShadcnUiRecipes(params: {
-  capabilities: InferredCapabilities;
-  prompt: string;
-  maxRecipes?: number;
-  composition?: RecipeSectionRequest;
-}): Promise<ShadcnUiRecipe[]> {
-  const maxRecipes = params.maxRecipes ?? MAX_UI_RECIPES_PER_GENERATION;
-  if (maxRecipes <= 0) return [];
-  const request: RecipeSectionRequest = params.composition?.sectionNeeds.length
-    ? params.composition
-    : {
-        sectionNeeds: deriveFeatureRecipeNeeds(params.capabilities, params.prompt),
-        hasImages: true,
-        excluded: params.composition?.excluded ?? new Set(),
-      };
-  if (request.sectionNeeds.length === 0) return [];
-
-  const catalog = await loadRecipeCatalog();
-  const recipes = shortlistCompositionRecipes(catalog.items, request, params.prompt, maxRecipes, {
-    maxPerRegistry: maxPerRegistry(),
-  });
-  debugLog("shadcn-recipes", "recipe catalog ranked", {
-    origins: catalog.origins,
-    catalogSize: catalog.items.length,
-    needs: request.sectionNeeds.length,
-    selected: recipes.map(({ name }) => name),
-  });
-  return recipes;
-}
-
 async function readOfficialRecipe<T>(
   name: string,
   read: (data: RegistryItemResponse, style: string) => T | null,
@@ -254,6 +183,7 @@ async function readOfficialRecipe<T>(
 
 const MAX_RECIPE_SOURCE_CHARS = 12_000;
 const RELATIVE_SOURCE_PATH = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[a-z0-9._-]+(?:\/[a-z0-9._-]+)*$/iu;
+const FORM_MARKUP = /<(?:form|Form|FormProvider|FormField)\b/u;
 const SOURCE_EXTENSION = /\.(?:tsx?|jsx?|css|json)$/iu;
 const IMAGE_MARKUP = /<(?:Image|AvatarImage|img|picture)\b|\bbackgroundImage\s*:|url\([^)]*\.(?:jpe?g|png|webp|avif)/iu;
 
@@ -302,14 +232,15 @@ async function fetchCompositionRecipeSource(
   return readRegistryItemSource(namespace, itemName, init);
 }
 
-/** Called only for a candidate id from the current generation's prompted shortlist. */
+/** Read an item exposed to this build, subject to the site's and section's constraints. */
 export async function readCompositionRecipeSource(
   candidate: ShadcnUiRecipe,
   excluded: ReadonlySet<string>,
   abortSignal?: AbortSignal,
 ) {
   const unavailable = { id: candidate.name, status: "unavailable" as const };
-  if (!candidate.selection) return unavailable;
+  const selection = candidate.selection;
+  if (!selection) return unavailable;
   const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
   try {
     const source = await fetchCompositionRecipeSource(candidate, abortSignal
@@ -324,11 +255,15 @@ export async function readCompositionRecipeSource(
       typeof content === "string" && content.length > 0 && typeof path === "string" &&
       RELATIVE_SOURCE_PATH.test(path) && SOURCE_EXTENSION.test(path) &&
       (!target || RELATIVE_SOURCE_PATH.test(target)));
+    // A surviving helper cannot stand in for the component that violated the section brief.
+    if (sourceFiles.some(({ content }) => content && (
+      (selection.avoidImages && IMAGE_MARKUP.test(content)) ||
+      (excluded.has("contact-form") && FORM_MARKUP.test(content))
+    ))) return unavailable;
     const files: ShadcnUiRecipeFile[] = [];
     let remainingChars = MAX_RECIPE_SOURCE_CHARS;
     for (const { path, target, type, content } of sourceFiles) {
-      if (!content || content.length > remainingChars ||
-          (candidate.selection.avoidImages && IMAGE_MARKUP.test(content))) continue;
+      if (!content || content.length > remainingChars) continue;
       files.push({ path, target, type, content });
       remainingChars -= content.length;
     }

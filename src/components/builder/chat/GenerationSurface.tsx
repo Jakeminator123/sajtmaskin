@@ -20,6 +20,7 @@ import {
   hasQueuedAutoFix,
   hasRepairAwaitingAccept,
   readAutoRepairCause,
+  readBriefAssumptions,
   type GenerationTurnKind,
 } from "./generation-surface-state";
 import { STREAMDOWN_PLAIN_COMPONENTS } from "./message-markdown";
@@ -42,11 +43,14 @@ interface GenerationSurfaceProps {
   /** Set by MessageList: first code turn, later user edit, or auto-repair. */
   turnKind?: GenerationTurnKind;
   /**
-   * Admins see model reasoning, the work log and raw text in "Visa detaljer".
-   * Everyone else gets a short Swedish summary, checks and file list.
+   * With the full log (an admin who switched it on) "Visa detaljer" shows model
+   * reasoning, the work log and raw text. Everyone else gets a short Swedish
+   * summary, checks and file list.
    */
   showInternalDetails?: boolean;
   onOpenBuildLog?: () => void;
+  /** Every press on "Visa detaljer"; the admin's hidden full-log gesture counts them. */
+  onDetailsPress?: () => void;
 }
 
 /** One stable surface from the first event through the final post-check. */
@@ -64,6 +68,7 @@ export const GenerationSurface = memo(function GenerationSurface({
   turnKind = "followup",
   showInternalDetails = false,
   onOpenBuildLog,
+  onDetailsPress,
 }: GenerationSurfaceProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
@@ -82,6 +87,7 @@ export const GenerationSurface = memo(function GenerationSurface({
   const verifying = hasPendingVerification(toolParts);
   const repairAwaitingAccept = hasRepairAwaitingAccept(toolParts);
   const repairCause = turnKind === "repair" ? readAutoRepairCause(toolParts) : null;
+  const briefAssumptions = useMemo(() => readBriefAssumptions(toolParts), [toolParts]);
   const latestFailure = [...items].reverse().find((item) => item.failed);
   // Attention is this assistant row's own toolParts/items only. A later repair
   // turn never inherits the init card's queued-fix flag, and a remaining
@@ -197,6 +203,29 @@ export const GenerationSurface = memo(function GenerationSurface({
       )}
       {actions && <div className="px-4 pb-3 empty:hidden">{actions}</div>}
 
+      {/* H09: what the brief filled in for a short order. Outside the drawer and
+          the admin gate so the customer can correct it in the next message. */}
+      {briefAssumptions.length > 0 && (
+        <section
+          aria-label="Så tolkade vi din beskrivning"
+          className="border-border/60 bg-muted/20 mx-4 mb-3 rounded-md border px-3 py-2 text-xs"
+          data-testid="generation-brief-assumptions"
+        >
+          <p className="text-foreground font-semibold">Så tolkade vi din korta beskrivning</p>
+          <ul className="text-muted-foreground mt-1 list-disc space-y-0.5 pl-4">
+            {briefAssumptions.map((line, index) => (
+              <li key={`${index}:${line}`} className="wrap-break-word">
+                {line}
+              </li>
+            ))}
+          </ul>
+          <p className="text-muted-foreground mt-1.5">
+            Stämmer något inte? Skriv det i chatten så ändrar vi. Skriv också telefon, adress,
+            öppettider och priser i chatten om de ska synas på sajten.
+          </p>
+        </section>
+      )}
+
       {/* Outside the drawer on purpose: the fix is finished and one click away
           in the version panel, so it must not depend on opening details. */}
       {repairAwaitingAccept && (
@@ -231,6 +260,7 @@ export const GenerationSurface = memo(function GenerationSurface({
         </span>
         <CollapsibleTrigger
           disabled={!hasDetails}
+          onClick={onDetailsPress}
           className="text-muted-foreground hover:text-foreground focus-visible:ring-ring -mr-2 inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-40"
         >
           {attention && <AlertTriangle className="size-3.5 text-amber-500" aria-hidden />}

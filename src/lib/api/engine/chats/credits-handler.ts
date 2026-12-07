@@ -1,5 +1,5 @@
 import type { prepareCredits } from "@/lib/credits/server";
-import { InsufficientCreditsError } from "@/lib/db/services/transactions";
+import type { SettlementResult } from "@/lib/db/services/generation-billing";
 import { isQuickBuilderCampaignPhase } from "@/lib/kostnadsfri/quick-builder-campaign";
 
 type CreditCheck = Awaited<ReturnType<typeof prepareCredits>> & { ok: true };
@@ -10,6 +10,40 @@ export type GenerationChargeTarget = {
   campaignGenerationEligible?: boolean;
 };
 
+/**
+ * Besked till kunden när ett levererat bygge gick klart under noll (E3
+ * 2026-12-06). Skickas i `done` som `creditNotice`; klienten visar `message`.
+ */
+export type CreditSettlementNotice = {
+  /** Saldot efter avräkningen, alltid negativt här. */
+  balance: number;
+  /** Credits som skrevs av eftersom saldot nådde övertrasseringsgränsen. */
+  writtenOffCredits: number;
+  message: string;
+};
+
+export type GenerationChargeHooks = {
+  /**
+   * Får avräkningens besked när saldot blivit negativt. Anropas högst en gång,
+   * före `done`; ett fel i mottagaren fäller aldrig bygget.
+   */
+  onSettlementNotice?: (notice: CreditSettlementNotice) => void;
+};
+
+/** Beskedet som kunden ser i strömmen, eller null när saldot inte gått under noll. */
+export function buildCreditSettlementNotice(
+  result: Pick<SettlementResult, "balanceAfter" | "creditsAddedThisRun" | "creditsWrittenOff">,
+): CreditSettlementNotice | null {
+  const balance = result.balanceAfter;
+  if (balance === null || balance >= 0) return null;
+  const writtenOffCredits = Math.max(0, result.creditsWrittenOff);
+  const message =
+    writtenOffCredits > 0
+      ? `Bygget kostade mer än saldot räckte till. Saldot är nu ${balance} credits och ${writtenOffCredits} credits har skrivits av. Fyll på innan nästa bygge.`
+      : `Bygget kostade ${result.creditsAddedThisRun} credits. Saldot är nu ${balance} credits. Fyll på innan nästa bygge.`;
+  return { balance, writtenOffCredits, message };
+}
+
 export type CommitCreditsOnceOptions = {
   /** Exact receipt from the separate client brief request, not a session/time heuristic. */
   briefUsageClaimKey?: string | null;
@@ -19,6 +53,14 @@ export type CommitCreditsOnceOptions = {
    * before the stream emits `done`.
    */
   rejectIfNegativeFixedCommit?: boolean;
+  /**
+   * The build order's receipt id (H20). A build that ends without a version
+   * charges the fixed price, and that row has no version to be found by. With
+   * the order's id as its idempotency key, a receipt whose invocation died
+   * after the charge is seen as charged (build-request.ts) and is not built
+   * again, and the same order can never be charged the fixed price twice.
+   */
+  fixedChargeKey?: string | null;
 };
 
 /**
@@ -30,7 +72,7 @@ export function createCommitCreditsOnce(
   options: CommitCreditsOnceOptions = {},
 ) {
   let charged = false;
-  return async (target?: GenerationChargeTarget) => {
+  return async (target?: GenerationChargeTarget, hooks: GenerationChargeHooks = {}) => {
     if (target && isQuickBuilderCampaignPhase(creditCheck.campaignBenefit?.phase) && !target.campaignGenerationEligible) {
       throw new Error("Versionen blev inte klar för förhandsvisning. Ingen gratistur har förbrukats.");
     }
@@ -63,7 +105,11 @@ export function createCommitCreditsOnce(
                   campaignPhase: creditCheck.campaignBenefit.phase,
                 }
               : {}),
-            ...(creditCheck.campaignProject ? { freeGenerationEligible: false } : {}),
+            // Extra hög får aldrig någon av kontots gratisversioner (H03, H19,
+            // H25), även om avräkningen annars hade gett versionen en ledig plats.
+            ...(creditCheck.campaignProject || creditCheck.freeGenerationTierAllowed === false
+              ? { freeGenerationEligible: false }
+              : {}),
           });
           markerError = null;
           break;
@@ -93,9 +139,10 @@ export function createCommitCreditsOnce(
       }
 
       let settlementError: unknown = null;
+      let settlement: SettlementResult | null = null;
       for (let attempt = 1; attempt <= 3; attempt += 1) {
         try {
-          await settleGenerationBilling({
+          settlement = await settleGenerationBilling({
             chatId: target.chatId,
             versionId: target.versionId,
             userId: creditCheck.user.id,
@@ -104,10 +151,10 @@ export function createCommitCreditsOnce(
           settlementError = null;
           break;
         } catch (error) {
-          // This is a definitive business rejection, not a transient
-          // reconciliation failure. Propagate it before the stream emits
-          // `done`; the pending marker remains for audit without overdrafting.
-          if (error instanceof InsufficientCreditsError) throw error;
+          // Otillräckligt saldo är inget fel här längre: avräkningen drar
+          // saldot till högst 10 credits under noll och skriver av resten
+          // (ägarbeslut E3 2026-12-06). Kvar är tillfälliga fel som admin kan
+          // stämma av i efterhand.
           settlementError = error;
         }
       }
@@ -117,14 +164,28 @@ export function createCommitCreditsOnce(
           settlementError,
         );
       }
+      // Beskedet är information, inte en del av debiteringen: inget här får
+      // fälla eller fördröja ett bygge som redan är sparat och avräknat.
+      if (settlement && hooks.onSettlementNotice) {
+        try {
+          const notice = buildCreditSettlementNotice(settlement);
+          if (notice) hooks.onSettlementNotice(notice);
+        } catch (noticeError) {
+          console.error("[generation-billing] Kunde inte skicka saldobeskedet:", noticeError);
+        }
+      }
       return;
     }
 
+    // Fasta drag får aldrig ge minussaldo (H03). Planläget nekas före `done`;
+    // annat redan levererat arbete loggas i stället för att övertrassera.
+    const fixedChargeKey = options.fixedChargeKey?.trim();
+    const fixedCharge = { rejectIfNegative: true, ...(fixedChargeKey && { idempotencyKey: fixedChargeKey }) };
     if (options.rejectIfNegativeFixedCommit) {
-      await creditCheck.commit({ rejectIfNegative: true });
+      await creditCheck.commit(fixedCharge);
     } else {
       try {
-        await creditCheck.commit();
+        await creditCheck.commit(fixedCharge);
       } catch (error) {
         console.error("[credits] Failed to charge:", error);
       }

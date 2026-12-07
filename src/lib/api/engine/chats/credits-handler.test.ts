@@ -192,14 +192,32 @@ describe("createCommitCreditsOnce", () => {
     expect(establishGenerationBilling).not.toHaveBeenCalled();
   });
 
-  it("keeps the historical targetless charge-after path tolerant", async () => {
+  it.each([
+    ["a build that ended without a version", {}],
+    ["a plan turn", { rejectIfNegativeFixedCommit: true }],
+  ] as const)("H20: ties the fixed charge of %s to its build order", async (_label, options) => {
+    const check = creditCheck();
+    const commit = createCommitCreditsOnce(check as never, { ...options, fixedChargeKey: " build_request:order-1 " });
+    await commit();
+    expect(check.commit).toHaveBeenCalledOnce();
+    expect(check.commit).toHaveBeenCalledWith({ rejectIfNegative: true, idempotencyKey: "build_request:order-1" });
+  });
+
+  it("H20: a version settles through its own ledger and never spends the order's fixed-charge key", async () => {
+    const check = creditCheck();
+    await createCommitCreditsOnce(check as never, { fixedChargeKey: "build_request:order-1" })({ chatId: "chat_1", versionId: "version_1" });
+    expect(check.commit).not.toHaveBeenCalled();
+    expect(settleGenerationBilling).toHaveBeenCalledOnce();
+  });
+
+  it("H03: keeps the targetless charge-after path tolerant but never overdraws it", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const error = new Error("fixed debit unavailable");
     const check = creditCheck({ commit: vi.fn().mockRejectedValue(error) });
     const commit = createCommitCreditsOnce(check as never);
 
     await expect(commit()).resolves.toBeUndefined();
-    expect(check.commit).toHaveBeenCalledWith();
+    expect(check.commit).toHaveBeenCalledWith({ rejectIfNegative: true });
     expect(errorSpy).toHaveBeenCalledWith("[credits] Failed to charge:", error);
   });
 
@@ -268,16 +286,126 @@ describe("createCommitCreditsOnce", () => {
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
-  it("propagates insufficient credits immediately instead of retrying or overdrafting", async () => {
+  it("H03: never fails a delivered version on settlement; the pending marker stays for reconciliation", async () => {
+    // Avräkningen skriver av det som inte ryms i övertrasseringen (E3) och
+    // kastar inte längre för otillräckligt saldo. Ett fel som ändå kommer är
+    // tillfälligt och får inte göra en sparad version till ett fel i strömmen.
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { InsufficientCreditsError } = await import("@/lib/db/services/transactions");
-    const error = new InsufficientCreditsError(2, 0);
-    settleGenerationBilling.mockRejectedValue(error);
+    settleGenerationBilling.mockRejectedValue(new InsufficientCreditsError(2, 0));
     const check = creditCheck();
     const commit = createCommitCreditsOnce(check as never);
 
-    await expect(commit({ chatId: "chat_1", versionId: "version_1" })).rejects.toBe(error);
-    expect(settleGenerationBilling).toHaveBeenCalledOnce();
+    await expect(commit({ chatId: "chat_1", versionId: "version_1" })).resolves.toBeUndefined();
+    expect(settleGenerationBilling).toHaveBeenCalledTimes(3);
     expect(check.commit).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[generation-billing] Kunde inte debitera completion-markören:",
+      expect.any(Error),
+    );
+  });
+
+  it("H03: a build on a tier without free generation never claims the account's free generation", async () => {
+    const check = creditCheck({ freeGenerationTierAllowed: false });
+    await createCommitCreditsOnce(check as never)({ chatId: "chat_1", versionId: "version_1" });
+
+    expect(establishGenerationBilling).toHaveBeenCalledWith(
+      expect.objectContaining({ versionId: "version_1", freeGenerationEligible: false }),
+    );
+  });
+
+  it("H03: tells the customer in the stream when the build went below zero and part was written off", async () => {
+    settleGenerationBilling.mockResolvedValue({
+      status: "written_off",
+      creditsCharged: 22,
+      creditsAddedThisRun: 22,
+      creditsRefundedThisRun: 0,
+      creditsWrittenOff: 8,
+      balanceAfter: -10,
+    });
+    const onSettlementNotice = vi.fn();
+
+    await createCommitCreditsOnce(creditCheck() as never)(
+      { chatId: "chat_1", versionId: "version_1" },
+      { onSettlementNotice },
+    );
+
+    expect(onSettlementNotice).toHaveBeenCalledExactlyOnceWith({
+      balance: -10,
+      writtenOffCredits: 8,
+      message: expect.stringContaining("Saldot är nu -10 credits och 8 credits har skrivits av"),
+    });
+  });
+
+  it("H03: tells the customer when the build went below zero without a write-off", async () => {
+    settleGenerationBilling.mockResolvedValue({
+      status: "charged",
+      creditsCharged: 14,
+      creditsAddedThisRun: 14,
+      creditsRefundedThisRun: 0,
+      creditsWrittenOff: 0,
+      balanceAfter: -2,
+    });
+    const onSettlementNotice = vi.fn();
+
+    await createCommitCreditsOnce(creditCheck() as never)(
+      { chatId: "chat_1", versionId: "version_1" },
+      { onSettlementNotice },
+    );
+
+    expect(onSettlementNotice).toHaveBeenCalledExactlyOnceWith({
+      balance: -2,
+      writtenOffCredits: 0,
+      message: "Bygget kostade 14 credits. Saldot är nu -2 credits. Fyll på innan nästa bygge.",
+    });
+  });
+
+  it.each([
+    ["the balance stays at or above zero", 0],
+    ["no user is charged (test account)", null],
+  ])("H03: sends no notice when %s", async (_label, balanceAfter) => {
+    settleGenerationBilling.mockResolvedValue({
+      status: "charged",
+      creditsCharged: 12,
+      creditsAddedThisRun: 12,
+      creditsRefundedThisRun: 0,
+      creditsWrittenOff: 0,
+      balanceAfter,
+    });
+    const onSettlementNotice = vi.fn();
+    await createCommitCreditsOnce(creditCheck() as never)(
+      { chatId: "chat_1", versionId: "version_1" },
+      { onSettlementNotice },
+    );
+    expect(onSettlementNotice).not.toHaveBeenCalled();
+  });
+
+  it("H03: a failing notice receiver never fails the delivered build", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    settleGenerationBilling.mockResolvedValue({
+      status: "written_off",
+      creditsCharged: 22,
+      creditsAddedThisRun: 22,
+      creditsRefundedThisRun: 0,
+      creditsWrittenOff: 8,
+      balanceAfter: -10,
+    });
+
+    await expect(
+      createCommitCreditsOnce(creditCheck() as never)(
+        { chatId: "chat_1", versionId: "version_1" },
+        {
+          onSettlementNotice: () => {
+            throw new Error("stream closed");
+          },
+        },
+      ),
+    ).resolves.toBeUndefined();
+    expect(settleGenerationBilling).toHaveBeenCalledOnce();
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[generation-billing] Kunde inte skicka saldobeskedet:",
+      expect.any(Error),
+    );
   });
 
   it("keeps a persistent failure out of the standalone credit ledger", async () => {

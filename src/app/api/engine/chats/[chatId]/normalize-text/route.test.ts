@@ -9,7 +9,7 @@ vi.mock("@/lib/utils/css-validator", () => ({
   formatIssuesForDisplay: vi.fn(),
   fixCssIssues: vi.fn(),
 }));
-vi.mock("@/lib/gen/version-manager", () => ({ getVersionFiles: vi.fn() }));
+vi.mock("@/lib/gen/version-manager", () => ({ getVersionFilesSnapshot: vi.fn() }));
 vi.mock("@/lib/db/chat-repository-pg", () => ({ updateVersionFiles: vi.fn() }));
 vi.mock("@/lib/api/version-busy-response", () => ({
   versionBusyResponseIfLeaseHeld: () => null,

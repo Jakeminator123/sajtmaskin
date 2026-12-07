@@ -1,16 +1,107 @@
 import { describe, expect, it, vi } from "vitest";
+import { CREDIT_PACKAGE_VAT_PERCENT } from "@/lib/billing/credit-packages";
 import { calculateModelCost } from "@/lib/billing/model-cost";
+import { FREE_GENERATION_VERSIONS } from "@/lib/credits/pricing";
 
 vi.mock("@/lib/db/client", () => ({ db: {}, dbConfigured: true }));
 
 const {
+  ADMIN_REVENUE_GROSS_PERCENT,
   billedOreTowardAdminRevenue,
   buildGenerationQuote,
   isGenerationBillingMarkerFreeForRepair,
   mapGenerationBillingUserSummary,
+  readWrittenOffCredits,
   resolveGenerationChargeDecision,
+  resolveSettlementBalanceChange,
   summarizeGenerationBillingRows,
+  updateGenerationBillingSettings,
 } = await import("./generation-billing");
+
+describe("H03: avräkning över saldot (ägarbeslut E3)", () => {
+  it("charges in full when the balance covers the usage", () => {
+    expect(
+      resolveSettlementBalanceChange({ desiredCredits: 21, chargedCredits: 0, writtenOffCredits: 0, balance: 30 }),
+    ).toEqual({ creditsToAdd: 21, creditsToRefund: 0, writtenOffCredits: 0, writtenOffThisRun: 0 });
+  });
+
+  it("draws the balance down to at most -10 and writes off the rest", () => {
+    // Saldo 12, bygget kostar 30: 22 dras (saldo -10) och 8 skrivs av.
+    expect(
+      resolveSettlementBalanceChange({ desiredCredits: 30, chargedCredits: 0, writtenOffCredits: 0, balance: 12 }),
+    ).toEqual({ creditsToAdd: 22, creditsToRefund: 0, writtenOffCredits: 8, writtenOffThisRun: 8 });
+  });
+
+  it("writes off everything when the balance is already at the overdraft limit", () => {
+    expect(
+      resolveSettlementBalanceChange({ desiredCredits: 5, chargedCredits: 0, writtenOffCredits: 0, balance: -10 }),
+    ).toEqual({ creditsToAdd: 0, creditsToRefund: 0, writtenOffCredits: 5, writtenOffThisRun: 5 });
+  });
+
+  it("never collects a written-off amount on a later re-settlement, even after a top-up", () => {
+    expect(
+      resolveSettlementBalanceChange({ desiredCredits: 30, chargedCredits: 22, writtenOffCredits: 8, balance: 500 }),
+    ).toEqual({ creditsToAdd: 0, creditsToRefund: 0, writtenOffCredits: 8, writtenOffThisRun: 0 });
+    // Sen usage höjer kostnaden: bara den nya delen debiteras.
+    expect(
+      resolveSettlementBalanceChange({ desiredCredits: 33, chargedCredits: 22, writtenOffCredits: 8, balance: 500 }),
+    ).toEqual({ creditsToAdd: 3, creditsToRefund: 0, writtenOffCredits: 8, writtenOffThisRun: 0 });
+  });
+
+  it("releases the write-off before refunding when the version later becomes cheaper or free", () => {
+    expect(
+      resolveSettlementBalanceChange({ desiredCredits: 25, chargedCredits: 22, writtenOffCredits: 8, balance: -10 }),
+    ).toEqual({ creditsToAdd: 0, creditsToRefund: 0, writtenOffCredits: 3, writtenOffThisRun: 0 });
+    expect(
+      resolveSettlementBalanceChange({ desiredCredits: 0, chargedCredits: 22, writtenOffCredits: 8, balance: -10 }),
+    ).toEqual({ creditsToAdd: 0, creditsToRefund: 22, writtenOffCredits: 0, writtenOffThisRun: 0 });
+  });
+
+  it("counts written-off credits as already settled so incomplete usage neither re-charges nor frees the version", () => {
+    const decision = resolveGenerationChargeDecision({
+      hasOwner: true,
+      ownerIsTest: false,
+      hasCompletePrice: false,
+      hasEstimatedPrice: false,
+      llmCalls: 2,
+      hasIncompleteUsage: true,
+      calculatedCredits: 0,
+      lockedCredits: 22 + 8,
+      existingFreeGenerationApplied: false,
+      freeGenerationEligible: true,
+      freeGenerationAvailable: true,
+      freeGenerationsUsed: 0,
+    });
+    expect(decision).toMatchObject({ desiredCredits: 30, status: "needs_reconciliation", freeGenerationApplied: false });
+    expect(
+      resolveSettlementBalanceChange({
+        desiredCredits: decision.desiredCredits,
+        chargedCredits: 22,
+        writtenOffCredits: 8,
+        balance: 500,
+      }),
+    ).toEqual({ creditsToAdd: 0, creditsToRefund: 0, writtenOffCredits: 8, writtenOffThisRun: 0 });
+  });
+
+  it("reads only a positive integer write-off from the stored price breakdown", () => {
+    expect(readWrittenOffCredits({ writtenOffCredits: 8, calls: [] })).toBe(8);
+    expect(readWrittenOffCredits({ writtenOffCredits: "8" })).toBe(0);
+    expect(readWrittenOffCredits({ writtenOffCredits: -1 })).toBe(0);
+    expect(readWrittenOffCredits(null)).toBe(0);
+    expect(readWrittenOffCredits([])).toBe(0);
+  });
+});
+
+describe("H03: avräkningens kreditvärde kan inte sättas över listpriset", () => {
+  it("rejects a credit value above the list price per credit before touching the database", async () => {
+    await expect(
+      updateGenerationBillingSettings({ markupMultiplier: 2, usdToSek: 10.5, sekPerCredit: 3, updatedBy: "admin_1" }),
+    ).rejects.toThrow(/mellan 0,01 och 1,00 kr, som är listpriset för en credit/);
+    await expect(
+      updateGenerationBillingSettings({ markupMultiplier: 2, usdToSek: 10.5, sekPerCredit: 1.01, updatedBy: "admin_1" }),
+    ).rejects.toBeInstanceOf(RangeError);
+  });
+});
 
 function usageRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -117,6 +208,7 @@ function decisionFromQuote(
       existingFreeGenerationApplied: false,
       freeGenerationEligible: true,
       freeGenerationAvailable: false,
+      freeGenerationsUsed: 0,
       ...overrides,
     }),
   };
@@ -237,9 +329,10 @@ describe("resolveGenerationChargeDecision", () => {
     existingFreeGenerationApplied: false,
     freeGenerationEligible: true,
     freeGenerationAvailable: true,
+    freeGenerationsUsed: 0,
   };
 
-  it("claims exactly one account-bound generation without debiting credits", () => {
+  it("claims an account-bound version without debiting credits", () => {
     expect(resolveGenerationChargeDecision(complete)).toMatchObject({
       desiredCredits: 0,
       status: "free_generation",
@@ -247,6 +340,70 @@ describe("resolveGenerationChargeDecision", () => {
       shouldClaimFreeGeneration: true,
     });
   });
+
+  // H25: kontots tre första färdiga versioner är gratis. Flaggan stängs först
+  // när den tredje avräknas, och den fjärde debiteras.
+  it.each([
+    { used: 0, version: "first", exhausted: false },
+    { used: 1, version: "second", exhausted: false },
+    { used: 2, version: "third", exhausted: true },
+  ])("gives the $version version free and closes the flag only on the third", ({ used, exhausted }) => {
+    expect(
+      resolveGenerationChargeDecision({ ...complete, freeGenerationsUsed: used }),
+    ).toMatchObject({
+      desiredCredits: 0,
+      status: "free_generation",
+      freeGenerationApplied: true,
+      shouldClaimFreeGeneration: true,
+      freeGenerationExhausted: exhausted,
+    });
+  });
+
+  it("debits the fourth version even when the flag is still open", () => {
+    expect(
+      resolveGenerationChargeDecision({ ...complete, freeGenerationsUsed: FREE_GENERATION_VERSIONS }),
+    ).toMatchObject({
+      desiredCredits: 7,
+      status: "charged",
+      freeGenerationApplied: false,
+      shouldClaimFreeGeneration: false,
+      freeGenerationExhausted: false,
+    });
+  });
+
+  it("gives no new free version to an account whose flag is already closed", () => {
+    expect(
+      resolveGenerationChargeDecision({
+        ...complete,
+        freeGenerationAvailable: false,
+        freeGenerationsUsed: 1,
+      }),
+    ).toMatchObject({
+      desiredCredits: 7,
+      status: "charged",
+      freeGenerationApplied: false,
+      shouldClaimFreeGeneration: false,
+    });
+  });
+
+  it.each([1, 2])(
+    "never gives an ineligible marker (Extra hög, campaign, repair) a free slot after %i used",
+    (used) => {
+      expect(
+        resolveGenerationChargeDecision({
+          ...complete,
+          freeGenerationEligible: false,
+          freeGenerationsUsed: used,
+        }),
+      ).toMatchObject({
+        desiredCredits: 7,
+        status: "charged",
+        freeGenerationApplied: false,
+        shouldClaimFreeGeneration: false,
+        freeGenerationExhausted: false,
+      });
+    },
+  );
 
   it("uses the campaign slot before the account's general first generation", () => {
     expect(
@@ -437,13 +594,15 @@ describe("summarizeGenerationBillingRows", () => {
     });
   });
 
-  it("uses credit value after rounding, not list price", () => {
+  it("uses the row's credit value after rounding, at most the list price, net of VAT", () => {
+    // 2 credits från en äldre rad på 3 kr räknas till listpriset 1 kr (PENG-1):
+    // 2 kr brutto = 1,60 kr exkl. 25 % moms.
     expect(
       billedOreTowardAdminRevenue({
         creditsCharged: 2,
         sekPerCreditOre: 300,
       }),
-    ).toBe(600);
+    ).toBe(160);
     expect(
       summarizeGenerationBillingRows([
         {
@@ -454,17 +613,47 @@ describe("summarizeGenerationBillingRows", () => {
       ]),
     ).toEqual({
       providerCostOre: 180,
-      billableOre: 600,
-      marginOre: 420,
+      billableOre: 160,
+      marginOre: -20,
     });
   });
 
-  it("subtracts both costs from the paid generation's credit value", () => {
+  it("subtracts both costs from the paid generation's net credit value", () => {
     expect(summarizeGenerationBillingRows([paid, free])).toEqual({
       providerCostOre: 500,
-      billableOre: 600,
-      marginOre: 100,
+      billableOre: 160,
+      marginOre: -340,
     });
+  });
+
+  it("H03 åtgärd 9: shows Debiterat and Marginal net of VAT at 1 kr per credit", () => {
+    expect(CREDIT_PACKAGE_VAT_PERCENT).toBe(25);
+    expect(ADMIN_REVENUE_GROSS_PERCENT).toBe(100 + CREDIT_PACKAGE_VAT_PERCENT);
+    // Bygget kostar 10,50 kr; med X2 debiteras 21 credits = 21 kr brutto.
+    // Netto är 16,80 kr, alltså marginal +6,30 kr (0,6 gånger kostnaden),
+    // inte +10,50 kr som bruttot hade visat.
+    expect(
+      summarizeGenerationBillingRows([
+        { creditsCharged: 21, sekPerCreditOre: 100, providerCostOre: 1_050 },
+      ]),
+    ).toEqual({ providerCostOre: 1_050, billableOre: 1_680, marginOre: 630 });
+  });
+
+  it("H03 åtgärd 9: never counts written-off credits as revenue", () => {
+    // Saldo 12, bygget kostar 30: 22 dras och 8 skrivs av. Bara de 22
+    // debiterade är intäkt; avskrivningen syns enbart i kortet «Avskrivet».
+    const { creditsToAdd, writtenOffCredits } = resolveSettlementBalanceChange({
+      desiredCredits: 30,
+      chargedCredits: 0,
+      writtenOffCredits: 0,
+      balance: 12,
+    });
+    expect(writtenOffCredits).toBe(8);
+    expect(
+      summarizeGenerationBillingRows([
+        { creditsCharged: creditsToAdd, sekPerCreditOre: 100, providerCostOre: 1_500 },
+      ]),
+    ).toEqual({ providerCostOre: 1_500, billableOre: 1_760, marginOre: 260 });
   });
 
   it("does not count a test row as revenue", () => {

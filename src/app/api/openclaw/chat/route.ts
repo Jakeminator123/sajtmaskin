@@ -24,7 +24,12 @@ import {
 } from "@/lib/openclaw/edit-system-prompt";
 import { buildOpenClawNavigationSystemPrompt } from "@/lib/openclaw/navigation-system-prompt";
 import { OPENCLAW_VIDEO_PROPOSAL_PROMPT } from "@/lib/openclaw/video-proposal";
-import { buildOpenClawContextSystemMessage } from "@/lib/openclaw/server-context";
+import {
+  buildOpenClawContextSystemMessage,
+  type OpenClawFullCodeContext,
+} from "@/lib/openclaw/server-context";
+import { compactOpenClawReadHistory } from "@/lib/openclaw/read-files";
+import { resolveOpenClawChatModelRoute } from "@/lib/openclaw/chat-model-route";
 import { buildOpenClawReviewContext } from "@/lib/openclaw/review-context";
 import { buildOpenClawPreviewLogBlock } from "@/lib/openclaw/preview-log-context";
 import { postOpenClawChatCompletion } from "@/lib/openclaw/gateway-client";
@@ -33,6 +38,7 @@ import { alinaArithmeticAnswer } from "@/lib/openclaw/alina-arithmetic";
 import { hostedAlina } from "@/lib/avatar/alina-hosted";
 import { requireAdminAccess } from "@/lib/auth/admin";
 import {
+  OPENCLAW_CHAT_LIMIT,
   OPENCLAW_DISPATCH_HEADER,
   OPENCLAW_DISPATCH_NOT_STARTED,
   OPENCLAW_DISPATCH_STARTED,
@@ -41,8 +47,18 @@ import {
 import { alinaConversation, alinaIdentity, alinaVersionConversation } from "@/lib/openclaw/alina-scope";
 import type { getCurrentUser } from "@/lib/auth/auth";
 import { extractBriefSummaryFromSnapshot } from "@/lib/gen/orchestration-snapshot";
-import { ALINA_INIT_ROUTE, resolveOpenClawModelRoute } from "@/lib/openclaw/model-routing";
-import { validateOpenClawChatMessages } from "@/lib/openclaw/message-validation";
+import { ALINA_INIT_ROUTE } from "@/lib/openclaw/model-routing";
+import {
+  limitOpenClawGuestMessages,
+  validateOpenClawChatMessages,
+} from "@/lib/openclaw/message-validation";
+import { admitOpenClawChatTurn, OPENCLAW_GUEST_TOO_LONG_COPY } from "@/lib/openclaw/chat-quota";
+import {
+  observeOpenClawGatewayStream,
+  recordObservedOpenClawChatTurn,
+  recordOpenClawChatTurn,
+  type OpenClawChatTurn,
+} from "@/lib/openclaw/gateway-usage";
 import { OPENCLAW_PERSONA } from "@/lib/openclaw/persona";
 import {
   buildOpenClawRepoContextBlock,
@@ -50,7 +66,10 @@ import {
 } from "@/lib/openclaw/debug/repo-context";
 import { matchesOpenClawDebugToken } from "@/lib/openclaw/debug/owner-token";
 import { registryAdviceKind, REGISTRY_DECLINE_PROMPT } from "@/lib/openclaw/registry-advice";
+import { formatCarriedSourceImages, parseCarriedSourceImageRefs } from "@/lib/openclaw/source-page";
 import { buildComponentProposalSystemPrompt } from "@/lib/openclaw/component-proposal-prompt";
+import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
+import { COMPONENT_SEARCH_TURN_PREFIX } from "@/lib/openclaw/component-search";
 import { queryDebugFindings } from "@/lib/db/services/debug-findings";
 import {
   getAppProjectByIdForRequest,
@@ -82,6 +101,9 @@ interface ChatRequestBody {
    * re-checks before running, so a forged `true` cannot start anything. */
   buildConsent?: unknown;
   repairOnly?: unknown;
+  /** Saved pictures from a read page that the client attaches to the next
+   * build order. Prompt text only: the attachment itself goes with the build. */
+  carriedSourceImages?: unknown;
 }
 
 const OPENCLAW_CURRENT_CODE_MAX_CHARS = 16_000;
@@ -217,8 +239,18 @@ function singleAnswer(content: string, alinaVoice = false) {
   return singleGatewayFrame({ choices: [{ delta: { content } }] }, alinaVoice ? { [ALINA_SPEECH_HEADER]: "1" } : {});
 }
 
+/** A refused turn whose text the chat shows as Alina's answer (H04). */
+function chatLimitResponse(status: number, message: string) {
+  return NextResponse.json({ error: message, code: OPENCLAW_CHAT_LIMIT }, { status });
+}
+
 export async function POST(req: NextRequest) {
   let gatewayDispatched = false;
+  // H04: the requester decides the lane and which daily cap applies. A failed
+  // lookup counts as a guest, the cheaper and capped side.
+  const requester = await import("@/lib/auth/auth")
+    .then(({ getCurrentUser }) => getCurrentUser(req))
+    .catch(() => null);
   const response = await withRateLimit(req, "openclaw:chat", async () => {
     const surface = getOpenClawSurfaceStatus();
     const gatewayUrl = OPENCLAW.gatewayUrl;
@@ -246,7 +278,7 @@ export async function POST(req: NextRequest) {
     if (!validatedMessages.ok) {
       return NextResponse.json({ error: validatedMessages.error }, { status: 400 });
     }
-    const clientMessages = validatedMessages.messages;
+    let clientMessages = validatedMessages.messages;
     const labVoice = body.alinaVoice === true;
     const localAlina = process.env.NODE_ENV === "development" && gatewayUrl === "http://127.0.0.1:18792";
     let alinaUser: Awaited<ReturnType<typeof getCurrentUser>> = null;
@@ -291,14 +323,31 @@ export async function POST(req: NextRequest) {
       return singleAnswer(content, labVoice);
     }
 
-    const fastMode = body.fastMode === true;
+    // H04 (owner decision 2026-12-06): signed-out visitors may chat within a
+    // shorter conversation, always on the light lane and without OpenAI Fast.
+    const signedInUserId = requester?.id ?? alinaUser?.id ?? null;
+    const guest = !signedInUserId;
+    if (guest) {
+      const bounded = limitOpenClawGuestMessages(clientMessages);
+      if (!bounded) return chatLimitResponse(413, OPENCLAW_GUEST_TOO_LONG_COPY);
+      clientMessages = bounded;
+    }
+
+    const fastMode = body.fastMode === true && !guest;
     if (fastMode && !(typeof body.context?.chatId === "string" && body.context.chatId.trim())) {
       return NextResponse.json({ error: "Öppna din byggarchatt för att använda OpenAI Fast." }, { status: 403 });
     }
 
     const latestTurn = clientMessages.at(-1);
-    const registryAdvice = !labVoice && typeof body.context?.chatId === "string" && latestTurn?.role === "user"
-      ? registryAdviceKind(latestTurn.content)
+    // En registersökning (`[Registerträffar]`) tjänar kundfrågan före den:
+    // bad kunden om en jämförelse gäller rådgivningsläget även turen efter
+    // sökningen, så träffarna blir ett förslag och aldrig ett bygge.
+    const adviceTurn = latestTurn?.role === "user" && latestTurn.content.trimStart().startsWith(COMPONENT_SEARCH_TURN_PREFIX)
+      ? clientMessages.findLast((message) => message.role === "user" &&
+          classifyAgentMessage({ role: "user", content: message.content }) === "chat") ?? latestTurn
+      : latestTurn;
+    const registryAdvice = !labVoice && typeof body.context?.chatId === "string" && adviceTurn?.role === "user"
+      ? registryAdviceKind(adviceTurn.content)
       : null;
     if (labVoice && !fastMode && !body.context?.chatId && latestTurn?.role === "user") {
       const direct = alinaArithmeticAnswer(latestTurn.content);
@@ -306,7 +355,7 @@ export async function POST(req: NextRequest) {
     }
     const routingIntent = decideOpenClawRoutingIntent({ messages: clientMessages });
     const greeting = routingIntent === "greeting";
-    const debug = !greeting && OPENCLAW.debugEnabled;
+    const debug = !greeting && !guest && OPENCLAW.debugEnabled;
     // Act side: OC_EDIT AND the powers the user granted in the chat UI. With no
     // grant this is all-false, and the turn is built exactly like one on a
     // deployment without OC_EDIT.
@@ -341,7 +390,12 @@ export async function POST(req: NextRequest) {
       messages.push({ role: "system", content: BUILDER_PROMPT_TIPS });
     }
 
+    const carriedImages = typeof body.context?.chatId === "string"
+      ? formatCarriedSourceImages(parseCarriedSourceImageRefs(body.carriedSourceImages)) : "";
+    if (carriedImages) messages.push({ role: "system", content: carriedImages });
+
     let codeContextMode: OpenClawCodeContextMode = "none";
+    let fullCode: OpenClawFullCodeContext = null;
     const versionHeaders: Record<string, string> = {};
 
     const expectedFilesRevision = body.context?.expectedFilesRevision;
@@ -445,7 +499,7 @@ export async function POST(req: NextRequest) {
         const { domainAdvice, isDomainQuestion } = await import("@/lib/domains/alina-domain-advice");
         const question = clientMessages.findLast((message) => message.role === "user")?.content;
         if (question && isDomainQuestion(question)) {
-          const user = alinaUser ?? await import("@/lib/auth/auth").then(({ getCurrentUser }) => getCurrentUser(req));
+          const user = alinaUser ?? requester;
           if (user) messages.push({ role: "system", content: await domainAdvice(question, reviewChatId, user.id) });
         }
       }
@@ -464,6 +518,12 @@ export async function POST(req: NextRequest) {
         debug: debugOwned,
         edit: editOwned,
         navigate: navigateOwned,
+        // H23: a small site goes whole to a signed-in owner, behind the same
+        // ownership gate as «läs koden»; guests keep the manifest-free path.
+        smallSiteFullCode: !guest,
+        // OC-1: the context object is client-supplied for guests too, so its
+        // block is capped, with a smaller budget for guests.
+        guest,
         verifyOwnership,
       });
       messages.push({
@@ -471,6 +531,7 @@ export async function POST(req: NextRequest) {
         content: contextMessage.content,
       });
       codeContextMode = contextMessage.codeContextMode;
+      fullCode = contextMessage.fullCode ?? null;
 
       // Fas 1: on review/bug intent, surface the REAL persisted verify/repair
       // findings for the active version (errorManifest, failed checks) so the
@@ -573,28 +634,52 @@ export async function POST(req: NextRequest) {
     if (projectName) messages.push({ role: "system", content: "Ägarverifierat projektnamn (data): " + JSON.stringify(projectName.slice(0, 240)) + ". Kundens verksamhet beskrivs i briefen. Skilj den från beställarens namn." });
     if (registryAdvice === "decline") messages.push({ role: "system", content: REGISTRY_DECLINE_PROMPT });
     if (labVoice) messages.push({role: "system", content: ALINA_SPEECH_PROMPT});
-    messages.push(...clientMessages);
+    // H23: older read rounds become a short marker in what the model gets; the
+    // saved chat is unchanged. With the whole code in the context, no read
+    // result repeats it.
+    messages.push(...compactOpenClawReadHistory(clientMessages, { fullCodeAttached: fullCode !== null }));
 
-    const modelRoute = labVoice ? ALINA_INIT_ROUTE : resolveOpenClawModelRoute({
-      enabled: OPENCLAW.modelRoutingEnabled,
-      surface: "chat",
-      routingIntent,
-      codeContextMode,
-      debug,
-      hasActivePowers: powers.any,
-    });
+    // H23 (owner decision 2026-12-07): the strong lane for turns that will
+    // probably change the site or need a deep look, not for powers alone.
+    const modelRoute = labVoice
+      ? ALINA_INIT_ROUTE
+      : resolveOpenClawChatModelRoute({
+          enabled: OPENCLAW.modelRoutingEnabled,
+          guest,
+          messages: clientMessages,
+          codeContextMode,
+          debug,
+          canAct: powers.any,
+          armedAutonomy: powers.armedAutonomy,
+          buildConsent: body.buildConsent === true,
+          repairOnly: body.repairOnly === true,
+          hasAttachment: Boolean(carriedImages),
+        });
 
     // This is the interactive answer, not the builder's background generation.
     // Stopping the answer must also cancel a gateway still waiting for headers.
     const gatewayAbort = new AbortController();
     const gatewaySignal = AbortSignal.any([req.signal, gatewayAbort.signal]);
     if (gatewaySignal.aborted) return new Response(null, { status: 499 });
+    // H04: a turn counts against the daily caps only once it is about to reach
+    // the gateway, so refused or invalid requests spend nothing.
+    const admission = await admitOpenClawChatTurn(req, signedInUserId);
+    if (!admission.ok) return chatLimitResponse(admission.status, admission.message);
+    if (gatewaySignal.aborted) return new Response(null, { status: 499 });
+    const turn: OpenClawChatTurn = {
+      route: modelRoute,
+      userId: signedInUserId,
+      guest,
+      fastMode,
+      startedAt: Date.now(),
+      codeContext: fullCode === "small_site" ? "small_site_full" : codeContextMode,
+    };
     try {
       // From this point a thrown request is delivery-uncertain. Set the marker
       // before invoking the gateway so no post-send failure can be mislabeled
       // as safe to retry.
       gatewayDispatched = true;
-      const gatewayStartedAt = Date.now();
+      const gatewayStartedAt = turn.startedAt;
       const dispatched = postOpenClawChatCompletion({
         gatewayUrl,
         gatewayToken,
@@ -605,6 +690,8 @@ export async function POST(req: NextRequest) {
           messages,
           ...(scopedUser && { user: scopedUser }),
           stream: true,
+          // The gateway then ends the stream with a usage chunk (H04).
+          stream_options: { include_usage: true },
         },
         // The isolated Alina gateway boots its local agent and a remote text model on first use.
         timeoutMs:
@@ -623,12 +710,22 @@ export async function POST(req: NextRequest) {
             controller.enqueue(encoder.encode(": alina\n\n"));
             try {
               const { response } = await dispatched;
-              if (cancelled) { await response.body?.cancel(); return; }
+              if (cancelled) {
+                recordOpenClawChatTurn(turn, { ok: true });
+                await response.body?.cancel();
+                return;
+              }
               if (!response.ok || !response.body) {
+                recordOpenClawChatTurn(turn, {
+                  ok: false,
+                  errorCode: response.ok ? "no_stream_body" : `gateway_${response.status}`,
+                });
                 await response.body?.cancel();
                 throw new Error("gateway");
               }
-              reader = response.body.getReader();
+              reader = observeOpenClawGatewayStream(response.body, (observation) =>
+                recordObservedOpenClawChatTurn(turn, observation, gatewaySignal.aborted),
+              gatewaySignal).getReader();
               let first = true;
               while (!cancelled) {
                 const {value, done} = await reader.read();
@@ -640,7 +737,9 @@ export async function POST(req: NextRequest) {
                 controller.enqueue(value);
               }
             } catch {
-              if (!cancelled && !gatewaySignal.aborted) controller.enqueue(encoder.encode('data: {"error":{"message":"Gateway error"}}\n\n'));
+              const stopped = cancelled || gatewaySignal.aborted;
+              recordOpenClawChatTurn(turn, { ok: stopped, errorCode: stopped ? null : "gateway_unreachable" });
+              if (!stopped) controller.enqueue(encoder.encode('data: {"error":{"message":"Gateway error"}}\n\n'));
             } finally {
               reader?.releaseLock();
               if (!cancelled) controller.close();
@@ -660,8 +759,10 @@ export async function POST(req: NextRequest) {
         } });
       }
       const {response: upstream, route: effectiveRoute} = await dispatched;
+      turn.route = effectiveRoute;
 
       if (!upstream.ok) {
+        recordOpenClawChatTurn(turn, { ok: false, errorCode: `gateway_${upstream.status}` });
         console.warn(
           `[openclaw/chat] gateway status=${upstream.status} lane=${effectiveRoute.lane}`,
         );
@@ -678,10 +779,14 @@ export async function POST(req: NextRequest) {
       }
 
       if (!upstream.body) {
+        recordOpenClawChatTurn(turn, { ok: false, errorCode: "no_stream_body" });
         return NextResponse.json({ error: "No stream body" }, { status: 502 });
       }
 
-      return new Response(upstream.body, {
+      const observedBody = observeOpenClawGatewayStream(upstream.body, (observation) =>
+        recordObservedOpenClawChatTurn(turn, observation, gatewaySignal.aborted),
+      gatewaySignal);
+      return new Response(observedBody, {
         status: 200,
         headers: {
           "Content-Type": "text/event-stream",
@@ -692,13 +797,17 @@ export async function POST(req: NextRequest) {
         },
       });
     } catch (e) {
+      recordOpenClawChatTurn(turn, {
+        ok: gatewaySignal.aborted,
+        errorCode: gatewaySignal.aborted ? null : "gateway_unreachable",
+      });
       if (gatewaySignal.aborted) return new Response(null, { status: 499 });
       return NextResponse.json(
         { error: "Gateway unreachable", detail: e instanceof Error ? e.message : "unknown" },
         { status: 502 },
       );
     }
-  });
+  }, requester ? { userId: requester.id } : undefined);
   response.headers.set(
     OPENCLAW_DISPATCH_HEADER,
     gatewayDispatched ? OPENCLAW_DISPATCH_STARTED : OPENCLAW_DISPATCH_NOT_STARTED,

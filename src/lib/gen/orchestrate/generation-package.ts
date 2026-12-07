@@ -20,6 +20,7 @@ interface OrchestrationInputLike {
   designReferences?: unknown;
   importedRepoMode?: boolean;
   importedRepoContractContext?: ImportedRepoContractContext;
+  businessFacts?: GenerationInputPackage["businessFacts"];
 }
 
 interface FinalizedOrchestrationContextLike {
@@ -60,6 +61,7 @@ export function buildGenerationInputPackage(
     variantId: finalized.variantId,
     lookFontPair: finalized.lookFontPair,
     variantTemplateId: finalized.variantTemplateId,
+    uiRecipeDiscovery: base.uiRecipeDiscovery,
     uiRecipeCandidates: uiRecipeCandidates?.length ? uiRecipeCandidates : undefined,
     importedRepoMode: input.importedRepoMode === true,
     importedRepoBaselineHash:
@@ -95,6 +97,7 @@ export function buildGenerationInputPackage(
     variantTemplateId: finalized.variantTemplateId,
     variantTemplateReferenceAttachments: finalized.variantTemplateReferenceAttachments,
     sources: finalized.sources ?? [],
+    ...(input.businessFacts && { businessFacts: input.businessFacts }),
     importedRepoMode: input.importedRepoMode === true,
     importedRepoContractHashes: input.importedRepoContractContext
       ? {

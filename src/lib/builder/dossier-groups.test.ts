@@ -76,7 +76,6 @@ describe("resolveDossierGroup", () => {
       "ai-chat": "ai",
       "reading-progress": "data-content",
       "content-comparison": "data-content",
-      "playable-piano": "interactive",
       "site-search": "search-maps",
       "map-display": "search-maps",
       "command-palette": "search-maps",

@@ -25,9 +25,14 @@ import {
 } from "@/lib/kostnadsfri/company-profile";
 import { generateSlug } from "@/lib/kostnadsfri/index";
 import { newQuickDemo, quickEnabled, quickInviteUrl, readQuickDemo, sameQuickCompany } from "@/lib/kostnadsfri/quick-access";
-import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
+import { isQuickSite, prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { registerQuickMailLink } from "@/lib/db/services/kostnadsfri-quick-mail-link";
+import { ensureQuickDemo } from "@/lib/db/services/kostnadsfri-quick";
 import { getKostnadsfriQuickBuilderBySlug } from "@/lib/db/services/kostnadsfri-quick-builder-stats";
+import {
+  getKostnadsfriAccountSavedBySlug,
+  getKostnadsfriRegisterSteps,
+} from "@/lib/db/services/kostnadsfri-step-stats";
 import { prepareQuickEmailImage } from "@/lib/kostnadsfri/quick-email-image";
 import type { QuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { buildKostnadsfriInvite, KostnadsfriInviteError } from "@/lib/kostnadsfri/invite";
@@ -38,7 +43,12 @@ import {
   UNKNOWN_KOSTNADSFRI_GENERATION,
   type KostnadsfriGeneration,
   type KostnadsfriQuickBuilderStats,
+  type KostnadsfriRegisterSteps,
 } from "@/lib/kostnadsfri/mail-register-contract";
+
+/** Window for the register's step read; the same as the visit analytics. */
+const REGISTER_WINDOW_DAYS = 90;
+const NO_REGISTER_STEPS: KostnadsfriRegisterSteps = { byMail: [], unlinked: {} };
 
 /**
  * Machine entry for the kostnadsfri mail-link flow. Requires
@@ -161,6 +171,8 @@ function serializePage(
     analyticsAvailable?: boolean;
     generation?: KostnadsfriGeneration;
     quickBuilder?: KostnadsfriQuickBuilderStats | null;
+    steps?: KostnadsfriRegisterSteps | null;
+    accountSaved?: boolean | null;
   } = {},
 ) {
   const analyticsAvailable = options.analyticsAvailable !== false;
@@ -183,6 +195,8 @@ function serializePage(
     }),
     generation: options.generation ?? { ...UNKNOWN_KOSTNADSFRI_GENERATION },
     ...(options.quickBuilder !== undefined && { quickBuilder: options.quickBuilder }),
+    ...(options.steps !== undefined && { steps: options.steps }),
+    ...(options.accountSaved !== undefined && { accountSaved: options.accountSaved }),
   };
 }
 
@@ -301,8 +315,8 @@ export async function POST(request: NextRequest) {
       }, quickMailTrace);
       if (!linked) return null;
       const fallback = new URL(quickInviteUrl(linked.page, linked.draft));
+      // D1 (2026-12-07): the short link alone may open and start; new mail links carry no fragment.
       const mailUrl = new URL(`/q/${linked.view}`, fallback.origin);
-      mailUrl.hash = fallback.hash;
       const imageStatus = await prepareQuickEmailImage(linked.image, linked.draft.site).catch(() => "unavailable");
       return {
         quickPreviewUrl: fallback.href, quickMailUrl: mailUrl.href,
@@ -310,18 +324,42 @@ export async function POST(request: NextRequest) {
         ...(imageStatus === "pending" && { quickPreviewImagePending: true }),
       };
     };
-    const quickRetry = async (row: KostnadsfriPage) => {
-      const draft = readQuickDemo(row);
-      if (!draft || !sameQuickCompany(row, companyName, companyProfile?.orgNumber, contactEmail)) return null;
+    const quickLinkResponse = async (row: KostnadsfriPage, draft: QuickDemo) => {
       const links = await quickLinks(row, draft);
       if (!links) return null;
       return NextResponse.json({ success: true, updated: true, ...links,
         page: { id: row.id, ...serializePage(row), url: getAppBaseUrl() + kostnadsfriVisitPath(slug) } },
         { headers: { "Cache-Control": "private, no-store" } });
     };
+    const quickRetry = async (row: KostnadsfriPage) => {
+      const draft = readQuickDemo(row);
+      if (!draft || !sameQuickCompany(row, companyName, companyProfile?.orgNumber, contactEmail)) return null;
+      return quickLinkResponse(row, draft);
+    };
+    // An invitation row that exists without a proposal gets one through the same
+    // call, with the row's own facts first (same mapping as the verify route).
+    const quickPrepare = async (row: KostnadsfriPage) => {
+      if (readQuickDemo(row) || !sameQuickCompany(row, companyName, companyProfile?.orgNumber, contactEmail)) return null;
+      const prepared = await ensureQuickDemo(slug, (locked) => {
+        const stored = normalizeKostnadsfriCompanyProfile(
+          (locked.extra_data as { profile?: unknown } | null)?.profile,
+        ) ?? companyProfile;
+        return prepareQuickSite({
+          companyName: locked.company_name,
+          industry: locked.industry ?? industry,
+          businessDescription: stored?.businessDescription,
+          registeredOffice: stored?.registeredOffice,
+          city: stored?.city,
+          orgNumber: stored?.orgNumber,
+          registeredAt: stored?.registeredAt,
+        });
+      });
+      if (!prepared || !sameQuickCompany(prepared.page, companyName, companyProfile?.orgNumber, contactEmail)) return null;
+      return quickLinkResponse(prepared.page, prepared.draft);
+    };
     if (existing) {
       if (preparingQuick) {
-        const retry = await quickRetry(existing);
+        const retry = (await quickRetry(existing)) ?? (await quickPrepare(existing));
         if (retry) return retry;
       }
       // Without `sentAt` this route stays create-only, so a known slug is a
@@ -473,9 +511,14 @@ export async function POST(request: NextRequest) {
     const extraData: Record<string, unknown> = {};
     if (openclawConfig) extraData.openclaw = openclawConfig;
     if (companyProfile) extraData.profile = companyProfile;
-    const quickSite = preparingQuick ? prepareQuickSite({
+    const preparedSite = preparingQuick ? prepareQuickSite({
       companyName, industry, businessDescription: companyProfile?.businessDescription,
+      registeredOffice: companyProfile?.registeredOffice, city: companyProfile?.city,
+      orgNumber: companyProfile?.orgNumber, registeredAt: companyProfile?.registeredAt,
     }) : null;
+    // Validate with the stored-site validator before saving: a draft that
+    // readQuickDemo would reject later must not be stored at all.
+    const quickSite = preparedSite && isQuickSite(preparedSite) ? preparedSite : null;
     const quick = quickSite ? newQuickDemo(quickSite, expiresAt) : null;
     if (quick) extraData.quickDemo = quick;
 
@@ -590,9 +633,12 @@ export async function GET(request: NextRequest) {
     const hasMore = rowBatch.length > pageLimit;
     const rows = rowBatch.slice(0, pageLimit);
     // Only the entitlements for the rows on this page, not the whole table.
-    const [generations, quickBuilders] = await Promise.all([
-      getKostnadsfriGenerationBySlug(rows.map((row) => row.slug)).catch(() => null),
+    const slugs = rows.map((row) => row.slug);
+    const [generations, quickBuilders, stepsResult, accountSaved] = await Promise.all([
+      getKostnadsfriGenerationBySlug(slugs).catch(() => null),
       getKostnadsfriQuickBuilderBySlug(rows),
+      getKostnadsfriRegisterSteps({ days: REGISTER_WINDOW_DAYS, slugs }).catch(() => null),
+      getKostnadsfriAccountSavedBySlug(slugs).catch(() => null),
     ]);
     const visitsBySlug = new Map((visitStats?.perSlug ?? []).map((stat) => [stat.slug, stat]));
     return NextResponse.json({
@@ -604,6 +650,8 @@ export async function GET(request: NextRequest) {
           generation:
             generations?.get(row.slug) ??
             (generations ? { state: "not-started", completedAt: null, siteId: null } : undefined),
+          steps: stepsResult ? (stepsResult.bySlug.get(row.slug) ?? NO_REGISTER_STEPS) : null,
+          accountSaved: accountSaved ? (accountSaved.get(row.slug) ?? false) : null,
         }),
       ),
       registry: {
@@ -625,6 +673,12 @@ export async function GET(request: NextRequest) {
       generation: {
         available: generations !== null,
         checkedAt,
+      },
+      steps: {
+        available: stepsResult !== null,
+        windowDays: REGISTER_WINDOW_DAYS,
+        checkedAt,
+        complete: stepsResult?.complete === true,
       },
     });
   } catch (error: unknown) {

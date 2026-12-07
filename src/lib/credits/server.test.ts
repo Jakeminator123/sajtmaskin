@@ -8,6 +8,7 @@ const resolvePricingSettings = vi.hoisted(() =>
   vi.fn(async () => ({ creditActionPrices: {} as Record<string, unknown> })),
 );
 const getKostnadsfriCampaignPolicy = vi.hoisted(() => vi.fn());
+const isKostnadsfriCampaignProject = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser }));
 vi.mock("@/lib/db/services/transactions", () => ({
@@ -19,8 +20,12 @@ vi.mock("@/lib/db/services/pricing-settings", () => ({ resolvePricingSettings })
 vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({
   getKostnadsfriCampaignPolicy,
 }));
+vi.mock("@/lib/db/services/kostnadsfri-campaign-project", () => ({
+  isKostnadsfriCampaignProject,
+}));
 
 const { prepareCredits, remainingCreditsAfterCharge } = await import("./server");
+const { FREE_GENERATION_ACCOUNT_PROMISE } = await import("./pricing");
 
 function account(overrides: Record<string, unknown> = {}) {
   return {
@@ -38,6 +43,7 @@ beforeEach(() => {
   getTransactionByIdempotency.mockResolvedValue(null);
   resolvePricingSettings.mockResolvedValue({ creditActionPrices: {} });
   getKostnadsfriCampaignPolicy.mockResolvedValue(null);
+  isKostnadsfriCampaignProject.mockResolvedValue(false);
 });
 
 describe("prepareCredits kostnadsfri campaign", () => {
@@ -129,10 +135,170 @@ describe("prepareCredits kostnadsfri campaign", () => {
     );
 
     expect(prepared.ok).toBe(false);
-    if (!prepared.ok) expect(prepared.response.status).toBe(402);
+    if (!prepared.ok) {
+      expect(prepared.response.status).toBe(402);
+      // H25: byggaren öppnar köpvägen på ett kreditavslag, men inte i ett
+      // kampanjprojekt. Svaret säger därför att avslaget gäller ett sådant.
+      await expect(prepared.response.json()).resolves.toMatchObject({
+        insufficientCredits: true,
+        campaignProject: true,
+      });
+    }
     expect(user.free_generation_available).toBe(true);
     expect(createTransaction).not.toHaveBeenCalled();
   });
+
+  it("does not mark an ordinary project's credit refusal as a campaign project", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 0, free_generation_available: false }));
+    getKostnadsfriCampaignPolicy.mockResolvedValue(null);
+
+    const prepared = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.refine",
+      {},
+      {
+        sessionId: "sess_1",
+        allowFreeGeneration: true,
+        campaignProjectId: "project_1",
+        campaignPhase: "continuation",
+        campaignChatId: "chat_1",
+      },
+    );
+
+    expect(prepared.ok).toBe(false);
+    if (!prepared.ok) {
+      expect(prepared.response.status).toBe(402);
+      const body = await prepared.response.json();
+      expect(body).toMatchObject({ insufficientCredits: true });
+      expect(body).not.toHaveProperty("campaignProject");
+    }
+    expect(isKostnadsfriCampaignProject).not.toHaveBeenCalled();
+  });
+
+  // Planläget räknas inte mot kampanjen (inget `campaignProjectId` i
+  // prövningen), men kunden i ett kampanjprojekt ska se avslaget som före H25.
+  const planModeInCampaignProject = {
+    sessionId: "sess_1",
+    allowFreeGeneration: false,
+    fixedPriceOnly: true,
+    campaignProjectId: null,
+    campaignPhase: "continuation" as const,
+    campaignChatId: "chat_1",
+    campaignRefusalProjectId: "project_1",
+  };
+
+  it("marks a plan-mode credit refusal in a campaign project without evaluating the campaign", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 0, free_generation_available: false }));
+    isKostnadsfriCampaignProject.mockResolvedValue(true);
+
+    const prepared = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.refine",
+      { modelId: "ultra" },
+      planModeInCampaignProject,
+    );
+
+    expect(prepared.ok).toBe(false);
+    if (!prepared.ok) {
+      expect(prepared.response.status).toBe(402);
+      await expect(prepared.response.json()).resolves.toMatchObject({
+        insufficientCredits: true,
+        campaignProject: true,
+      });
+    }
+    expect(isKostnadsfriCampaignProject).toHaveBeenCalledWith("project_1", "user_1");
+    expect(getKostnadsfriCampaignPolicy).not.toHaveBeenCalled();
+  });
+
+  it("leaves a plan-mode credit refusal unmarked in an ordinary project, or when the lookup fails", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 0, free_generation_available: false }));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    isKostnadsfriCampaignProject
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error("db down"));
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const prepared = await prepareCredits(
+        new Request("https://example.test"),
+        "prompt.refine",
+        { modelId: "ultra" },
+        planModeInCampaignProject,
+      );
+      expect(prepared.ok).toBe(false);
+      if (!prepared.ok) {
+        expect(prepared.response.status).toBe(402);
+        const body = await prepared.response.json();
+        expect(body).toMatchObject({ insufficientCredits: true });
+        expect(body).not.toHaveProperty("campaignProject");
+      }
+    }
+    expect(isKostnadsfriCampaignProject).toHaveBeenCalledTimes(2);
+    errorSpy.mockRestore();
+  });
+
+  it.each([
+    ["prompt.create", "premium", 10],
+    ["prompt.refine", "ultra", 30],
+  ] as const)(
+    "still gates and charges a plan-mode %s in a campaign project on the fixed price alone",
+    async (action, modelId, fixedPrice) => {
+      isKostnadsfriCampaignProject.mockResolvedValue(true);
+      const plainPlanMode = { sessionId: "sess_1", allowFreeGeneration: false, fixedPriceOnly: true };
+
+      // Med saldo: inget kampanjsteg, ingen gratisversion, det fasta priset dras.
+      getCurrentUser.mockResolvedValue(account({ diamonds: 40, free_generation_available: true }));
+      const plan = await prepareCredits(
+        new Request("https://example.test"),
+        action,
+        { modelId },
+        planModeInCampaignProject,
+      );
+      expect(plan).toMatchObject({
+        ok: true,
+        cost: fixedPrice,
+        usingFreeGeneration: false,
+        campaignBenefit: null,
+        campaignProject: false,
+      });
+      if (!plan.ok) return;
+      await plan.commit({ rejectIfNegative: true });
+      expect(createTransaction).toHaveBeenCalledOnce();
+      expect(createTransaction.mock.calls[0]?.[0]).toBe("user_1");
+      expect(createTransaction.mock.calls[0]?.[2]).toBe(-fixedPrice);
+      // Uppslagningen görs bara för ett avslag, aldrig för en godkänd körning.
+      expect(isKostnadsfriCampaignProject).not.toHaveBeenCalled();
+
+      // Utan saldo: samma krav och samma besked som i ett vanligt projekt.
+      getCurrentUser.mockResolvedValue(
+        account({ diamonds: fixedPrice - 1, free_generation_available: true }),
+      );
+      const short = await prepareCredits(
+        new Request("https://example.test"),
+        action,
+        { modelId },
+        planModeInCampaignProject,
+      );
+      const ordinary = await prepareCredits(
+        new Request("https://example.test"),
+        action,
+        { modelId },
+        plainPlanMode,
+      );
+      expect(short.ok).toBe(false);
+      expect(ordinary.ok).toBe(false);
+      if (!short.ok && !ordinary.ok) {
+        const shortBody = await short.response.json();
+        const ordinaryBody = await ordinary.response.json();
+        expect(shortBody).toMatchObject({ required: fixedPrice, current: fixedPrice - 1 });
+        expect({ ...shortBody, campaignProject: undefined }).toEqual({
+          ...ordinaryBody,
+          campaignProject: undefined,
+        });
+        expect(short.response.status).toBe(ordinary.response.status);
+      }
+      expect(getKostnadsfriCampaignPolicy).not.toHaveBeenCalled();
+    },
+  );
 
   it("treats a reserved last slot as verifying instead of exhausted or paid", async () => {
     getCurrentUser.mockResolvedValue(account());
@@ -220,6 +386,299 @@ describe("prepareCredits account-bound free generation", () => {
     expect(prepared.ok).toBe(false);
     if (!prepared.ok) expect(prepared.response.status).toBe(402);
   });
+
+  // H25: flaggan står kvar efter gratisbygget, så ändringen direkt efter går
+  // igenom på nollsaldo på Hög men aldrig på Extra hög.
+  it("lets a change right after the free build through on a zero balance", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 0 }));
+    const change = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.refine",
+      { modelId: "premium" },
+      { allowFreeGeneration: true },
+    );
+    expect(change).toMatchObject({ ok: true, usingFreeGeneration: true });
+
+    const ultra = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.refine",
+      { modelId: "ultra" },
+      { allowFreeGeneration: true },
+    );
+    expect(ultra.ok).toBe(false);
+    if (!ultra.ok) expect(ultra.response.status).toBe(402);
+  });
+
+  // H25: flaggan står nu kvar efter gratisbygget. Samma anrop som
+  // anropsställena gör får ändå aldrig gå gratis.
+  it.each([
+    [
+      "planläge",
+      "prompt.refine",
+      { modelId: "premium" },
+      {
+        allowFreeGeneration: false,
+        fixedPriceOnly: true,
+        campaignProjectId: null,
+        campaignPhase: "continuation",
+        campaignChatId: "chat_1",
+      },
+    ],
+    ["manuell reparation", "prompt.refine", { modelId: "premium" }, { allowFreeGeneration: false }],
+    ["mallimport", "prompt.template", { quality: "premium" }, { sessionId: "sess_1", idempotencyKey: "op_1" }],
+    ["ZIP- eller GitHub-import", "prompt.create", { modelId: "pro" }, { sessionId: "sess_1", fixedPriceOnly: true }],
+    [
+      "kampanjprojekt",
+      "prompt.refine",
+      { modelId: "premium" },
+      {
+        allowFreeGeneration: true,
+        campaignProjectId: "project_1",
+        campaignPhase: "continuation",
+        campaignChatId: "chat_1",
+      },
+    ],
+    ["Extra hög", "prompt.create", { modelId: "ultra" }, { allowFreeGeneration: true }],
+  ] as const)(
+    "keeps %s paid while the account still has free versions left",
+    async (_path, action, context, options) => {
+      getKostnadsfriCampaignPolicy.mockResolvedValue(
+        "campaignProjectId" in options && options.campaignProjectId
+          ? { entitlementId: "campaign_1", benefit: null }
+          : null,
+      );
+      getCurrentUser.mockResolvedValue(account({ diamonds: 0, free_generation_available: true }));
+      const broke = await prepareCredits(new Request("https://example.test"), action, context, options);
+      expect(broke.ok).toBe(false);
+      if (!broke.ok) expect(broke.response.status).toBe(402);
+
+      getCurrentUser.mockResolvedValue(account({ diamonds: 500, free_generation_available: true }));
+      const paying = await prepareCredits(new Request("https://example.test"), action, context, options);
+      expect(paying).toMatchObject({ ok: true, usingFreeGeneration: false });
+    },
+  );
+
+  it.each(["prompt.create", "prompt.refine"] as const)(
+    "tells a guest about the three free versions on %s",
+    async (action) => {
+      getCurrentUser.mockResolvedValue(null);
+      const prepared = await prepareCredits(new Request("https://example.test"), action);
+      expect(prepared.ok).toBe(false);
+      if (!prepared.ok) {
+        expect(prepared.response.status).toBe(401);
+        await expect(prepared.response.json()).resolves.toMatchObject({
+          error: expect.stringContaining(FREE_GENERATION_ACCOUNT_PROMISE),
+        });
+      }
+    },
+  );
+});
+
+describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
+  it("gates a build on the start requirement while the fixed charge stays the action price", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 59, free_generation_available: false }));
+    const short = await prepareCredits(new Request("https://example.test"), "prompt.create", {
+      modelId: "premium",
+    });
+    expect(short.ok).toBe(false);
+    if (!short.ok) {
+      expect(short.response.status).toBe(402);
+      await expect(short.response.json()).resolves.toMatchObject({
+        insufficientCredits: true,
+        required: 60,
+        current: 59,
+        error: expect.stringContaining("minst 60 credits"),
+      });
+    }
+
+    getCurrentUser.mockResolvedValue(account({ diamonds: 60, free_generation_available: false }));
+    const enough = await prepareCredits(new Request("https://example.test"), "prompt.create", {
+      modelId: "premium",
+    });
+    expect(enough.ok).toBe(true);
+    if (!enough.ok) return;
+    expect(enough.cost).toBe(10);
+    await enough.commit();
+    expect(createTransaction).toHaveBeenCalledWith(
+      "user_1",
+      "prompt_create",
+      -10,
+      expect.any(String),
+      undefined,
+      undefined,
+      { idempotencyKey: undefined },
+    );
+  });
+
+  it("H20: charges under a key given at commit, without that key ever passing the gate", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 60, free_generation_available: false }));
+    const check = await prepareCredits(new Request("https://example.test"), "prompt.refine", { modelId: "premium" });
+    expect(check.ok).toBe(true);
+    if (!check.ok) return;
+    // The build order is accepted after the gate, so the gate never looked the key up.
+    expect(getTransactionByIdempotency).not.toHaveBeenCalled();
+    expect(check.usingExistingEntitlement).toBe(false);
+    await check.commit({ rejectIfNegative: true, idempotencyKey: "build_request:order-1" });
+    expect(createTransaction).toHaveBeenCalledWith(
+      "user_1",
+      "prompt_refine",
+      -check.cost,
+      expect.any(String),
+      undefined,
+      undefined,
+      { rejectIfNegative: true, idempotencyKey: "build_request:order-1" },
+    );
+  });
+
+  it("H20 meets H25: a run on one of the free versions charges nothing, also under the order's key", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 0, free_generation_available: true }));
+    const check = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.refine",
+      { modelId: "premium" },
+      { allowFreeGeneration: true },
+    );
+    expect(check).toMatchObject({ ok: true, usingFreeGeneration: true });
+    if (!check.ok) return;
+    // A free run that ends without a version (a question, an empty answer)
+    // reaches the fixed charge with the order's key. It must stay free.
+    await check.commit({ rejectIfNegative: true, idempotencyKey: "build_request:order-1" });
+    expect(createTransaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["prompt.create", "premium", 10],
+    ["prompt.refine", "ultra", 30],
+  ] as const)(
+    "gates a plan-mode %s on %s on the fixed price it draws, not the build start requirement",
+    async (action, modelId, fixedPrice) => {
+      getCurrentUser.mockResolvedValue(account({ diamonds: 40, free_generation_available: false }));
+      const plan = await prepareCredits(
+        new Request("https://example.test"),
+        action,
+        { modelId },
+        { allowFreeGeneration: false, fixedPriceOnly: true },
+      );
+      expect(plan).toMatchObject({ ok: true, cost: fixedPrice });
+
+      getCurrentUser.mockResolvedValue(
+        account({ diamonds: fixedPrice - 1, free_generation_available: false }),
+      );
+      const short = await prepareCredits(
+        new Request("https://example.test"),
+        action,
+        { modelId },
+        { allowFreeGeneration: false, fixedPriceOnly: true },
+      );
+      expect(short.ok).toBe(false);
+      if (!short.ok) {
+        await expect(short.response.json()).resolves.toMatchObject({ required: fixedPrice });
+      }
+
+      // En vanlig byggkörning med samma saldo kräver fortfarande startkravet.
+      getCurrentUser.mockResolvedValue(account({ diamonds: 40, free_generation_available: false }));
+      const build = await prepareCredits(new Request("https://example.test"), action, { modelId });
+      expect(build.ok).toBe(false);
+    },
+  );
+
+  it("still blocks a plan-mode run while the balance is negative", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: -4, free_generation_available: false }));
+    const plan = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.create",
+      { modelId: "pro" },
+      { fixedPriceOnly: true },
+    );
+    expect(plan.ok).toBe(false);
+  });
+
+  it("blocks every new build while the balance is negative, even the free or campaign one", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: -4, free_generation_available: true }));
+    const free = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.create",
+      {},
+      { allowFreeGeneration: true },
+    );
+    expect(free.ok).toBe(false);
+    if (!free.ok) {
+      expect(free.response.status).toBe(402);
+      await expect(free.response.json()).resolves.toMatchObject({
+        insufficientCredits: true,
+        current: -4,
+        error: expect.stringContaining("Fyll på"),
+      });
+    }
+
+    getKostnadsfriCampaignPolicy.mockResolvedValue({
+      entitlementId: "campaign_1",
+      benefit: { entitlementId: "campaign_1", phase: "followup" },
+    });
+    const campaign = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.refine",
+      {},
+      { allowFreeGeneration: true, campaignProjectId: "project_1", campaignPhase: "continuation" },
+    );
+    expect(campaign.ok).toBe(false);
+    expect(createTransaction).not.toHaveBeenCalled();
+  });
+
+  it("still lets a test account and an already-paid retry through on a negative balance", async () => {
+    isTestUser.mockReturnValue(true);
+    getCurrentUser.mockResolvedValue(account({ diamonds: -4 }));
+    expect((await prepareCredits(new Request("https://example.test"), "prompt.create")).ok).toBe(
+      true,
+    );
+
+    isTestUser.mockReturnValue(false);
+    getTransactionByIdempotency.mockResolvedValue({ id: "tx_1" });
+    const retry = await prepareCredits(
+      new Request("https://example.test"),
+      "wizard.enrich",
+      {},
+      { idempotencyKey: "11111111-1111-4111-8111-111111111111" },
+    );
+    expect(retry.ok).toBe(true);
+  });
+
+  // H19: Hög är förvalet och får den kostnadsfria första genereringen.
+  it.each(["pro", "max", "premium"])("keeps the free first generation on %s", async (modelId) => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 0 }));
+    const prepared = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.create",
+      { modelId },
+      { allowFreeGeneration: true },
+    );
+    expect(prepared).toMatchObject({ ok: true, usingFreeGeneration: true, freeGenerationTierAllowed: true });
+  });
+
+  it.each(["ultra"])("does not spend the free first generation on %s", async (modelId) => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 0 }));
+    const blocked = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.create",
+      { modelId },
+      { allowFreeGeneration: true },
+    );
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) {
+      await expect(blocked.response.json()).resolves.toMatchObject({
+        error: expect.stringContaining("gäller nivåerna Låg, Mellan och Hög"),
+      });
+    }
+
+    getCurrentUser.mockResolvedValue(account({ diamonds: 500 }));
+    const paid = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.create",
+      { modelId },
+      { allowFreeGeneration: true },
+    );
+    expect(paid).toMatchObject({ ok: true, usingFreeGeneration: false, freeGenerationTierAllowed: false });
+  });
 });
 
 describe("prepareCredits durable entitlement helper (B1 ledger)", () => {
@@ -277,6 +736,9 @@ describe("prepareCredits reads the operator-set price", () => {
     expect(prepared.cost).toBe(19);
     expect(prepared.ok).toBe(true);
     if (!prepared.ok) return;
+    // Anroparen får samma prislista, så importens förval inte läser den igen (H19).
+    expect(prepared.creditActionPrices).toEqual({ wizard: 19 });
+    expect(resolvePricingSettings).toHaveBeenCalledTimes(1);
     await prepared.commit();
     expect(createTransaction).toHaveBeenCalledWith(
       "user_1",

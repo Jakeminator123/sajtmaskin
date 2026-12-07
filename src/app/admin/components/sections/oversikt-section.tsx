@@ -15,6 +15,11 @@ import {
 } from "../ui-bits";
 import { ADMIN_SECTIONS, ADMIN_SECTION_KIND_LABEL } from "../../admin-nav";
 import type { AnalyticsStats, DatabaseStats, EnvStatusPayload } from "../types";
+import type { AdminGrowthStats } from "@/lib/db/services/admin-growth-stats";
+import type { AdminPurchaseStats } from "@/lib/db/services/admin-purchases";
+import { GrowthFunnelCard } from "./growth-funnel-card";
+import { GrowthStatsCard } from "./growth-stats-card";
+import { PurchasesCard } from "./purchases-card";
 
 /**
  * Landing surface for `/admin`: is anything wrong right now, a few key numbers,
@@ -33,6 +38,20 @@ export function OversiktSection() {
     select: (json) => json.stats,
     errorMessage: "Kunde inte hämta statistiken",
   });
+  const growth = useAdminResource<AdminGrowthStats, { stats: AdminGrowthStats }>(
+    "/api/admin/growth-stats",
+    {
+      select: (json) => json.stats,
+      errorMessage: "Kunde inte hämta konton och nedladdningar",
+    },
+  );
+  const purchases = useAdminResource<AdminPurchaseStats, { stats: AdminPurchaseStats }>(
+    "/api/admin/purchases",
+    {
+      select: (json) => json.stats,
+      errorMessage: "Kunde inte hämta creditköpen",
+    },
+  );
 
   const missingRequired = (env.data?.keys ?? []).filter((key) => key.required && !key.present);
   const redisConnected = Boolean(db.data?.redis?.connected);
@@ -90,8 +109,12 @@ export function OversiktSection() {
             void db.reload();
             void env.reload();
             void week.reload();
+            void growth.reload();
+            void purchases.reload();
           }}
-          loading={db.loading || env.loading || week.loading}
+          loading={
+            db.loading || env.loading || week.loading || growth.loading || purchases.loading
+          }
         />
       </div>
 
@@ -138,6 +161,27 @@ export function OversiktSection() {
           )}
         </DataState>
       </SectionCard>
+
+      <GrowthStatsCard
+        stats={growth.data}
+        loading={growth.loading}
+        error={growth.error}
+        onRetry={() => void growth.reload()}
+      />
+
+      <GrowthFunnelCard
+        stats={growth.data}
+        loading={growth.loading}
+        error={growth.error}
+        onRetry={() => void growth.reload()}
+      />
+
+      <PurchasesCard
+        stats={purchases.data}
+        loading={purchases.loading}
+        error={purchases.error}
+        onRetry={() => void purchases.reload()}
+      />
 
       <SectionCard
         title="Vad finns var"

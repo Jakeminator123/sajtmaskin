@@ -434,6 +434,160 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     expect(chatCalls).toHaveLength(1);
   });
 
+  it("H11: search_code söker i samma ägarverifierade filer som read_files och svarar med sökväg:rad", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    const fileUrls: string[] = [];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/openclaw/health")) {
+        return new Response(
+          JSON.stringify({ status: "ok", readiness: "ready", surfaceEnabled: true, editEnabled: false, debugEnabled: false }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/agent-messages")) {
+        return new Response(JSON.stringify({ messages: [] }), { status: 200 });
+      }
+      if (url.includes("/files")) {
+        fileUrls.push(url);
+        return new Response(
+          JSON.stringify({
+            versionId: "v1",
+            filesRevision: "rev-v1",
+            files: [
+              { name: "app/page.tsx", content: "export default function Page() {}" },
+              { name: "components/contact.tsx", content: "<section>\n  <h2>Öppettider</h2>\n</section>" },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/openclaw/chat") {
+        chatCalls.push(String(init?.body ?? ""));
+        return new Response("", { status: 503 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const { seen } = renderProvider();
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+
+    act(() => {
+      useOpenClawStore.getState().addMessage({
+        id: "u1",
+        role: "user",
+        content: "Var står öppettiderna?",
+        timestamp: Date.now(),
+        kind: "chat",
+      });
+      useOpenClawStore.getState().addMessage({
+        id: "a1",
+        role: "assistant",
+        timestamp: Date.now(),
+        kind: "chat",
+        content: [
+          "Jag söker i koden.",
+          "<openclaw-action>",
+          JSON.stringify({ type: "search_code", query: "öppettider" }),
+          "</openclaw-action>",
+        ].join("\n"),
+      });
+    });
+
+    await waitFor(() => {
+      const turn = useOpenClawStore
+        .getState()
+        .messages.find((message) => message.content.startsWith("[Filinnehåll] Kodsökning"));
+      expect(turn?.kind).toBe("internal");
+      expect(turn?.content).toContain("components/contact.tsx:2: <h2>Öppettider</h2>");
+    });
+    // Samma filer-API, samma version och revision som read_files; ingen annan källa.
+    expect(fileUrls).toHaveLength(1);
+    expect(fileUrls[0]).toContain("versionId=v1");
+    await waitFor(() => expect(chatCalls.length).toBe(1));
+    expect(JSON.parse(chatCalls[0]).context).toMatchObject({ activeVersionId: "v1", expectedFilesRevision: "rev-v1" });
+  });
+
+  it("söker i registren åt agenten och svarar med en intern tur med träffarna", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    const searchBodies: string[] = [];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/openclaw/health")) {
+        return new Response(
+          JSON.stringify({ status: "ok", readiness: "ready", surfaceEnabled: true, editEnabled: false, debugEnabled: false }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/agent-messages")) {
+        return new Response(JSON.stringify({ messages: [] }), { status: 200 });
+      }
+      if (url.endsWith("/component-search")) {
+        searchBodies.push(String(init?.body ?? ""));
+        return new Response(JSON.stringify({
+          ok: true,
+          results: [{
+            query: "bar chart",
+            hits: [{ id: "@shadcn/chart-bar-default", title: "Chart Bar Default", category: "charts", installMode: "reference" }],
+          }],
+        }), { status: 200 });
+      }
+      if (url === "/api/openclaw/chat") {
+        chatCalls.push(String(init?.body ?? ""));
+        return new Response("", { status: 503 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const { seen } = renderProvider();
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+
+    act(() => {
+      useOpenClawStore.getState().addMessage({
+        id: "u1",
+        role: "user",
+        content: "Jag vill ha en graf med tre staplar i blått, gult och vitt",
+        timestamp: Date.now(),
+        kind: "chat",
+      });
+      useOpenClawStore.getState().addMessage({
+        id: "a1",
+        role: "assistant",
+        timestamp: Date.now(),
+        kind: "chat",
+        content: [
+          "Jag letar efter stapeldiagram i registren.",
+          "<openclaw-action>",
+          JSON.stringify({ type: "search_components", queries: ["bar chart"] }),
+          "</openclaw-action>",
+        ].join("\n"),
+      });
+    });
+
+    await waitFor(() => {
+      const turn = useOpenClawStore
+        .getState()
+        .messages.find((message) => message.content.startsWith("[Registerträffar]"));
+      expect(turn?.kind).toBe("internal");
+      expect(turn?.content).toContain("- @shadcn/chart-bar-default | Chart Bar Default | charts | förlaga som byggs om");
+    });
+    expect(searchBodies).toEqual([JSON.stringify({ queries: ["bar chart"] })]);
+    await waitFor(() => expect(chatCalls.length).toBe(1));
+    // Träffturen hör till kundens fråga, så ett senare förslag binds till den.
+    expect(useOpenClawStore.getState().messages.at(-1)?.originatingTurnId).toBe("u1");
+    // Ingen filläsning: sökningen går bara mot katalogen.
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/files"))).toBe(false);
+
+    // Samma svar igen (omrendering) → ingen ny sökning, ingen ny tur.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(searchBodies).toHaveLength(1);
+    expect(chatCalls).toHaveLength(1);
+  });
+
   it("väcker en digest bara efter ett sparat byggresultat", async () => {
     document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
     const chatCalls: string[] = [];

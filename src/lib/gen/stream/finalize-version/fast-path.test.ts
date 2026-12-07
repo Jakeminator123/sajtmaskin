@@ -1220,6 +1220,110 @@ describe("complete candidate before semantic verification", () => {
     expect(runLlmRepairGate).not.toHaveBeenCalled();
   });
 
+  describe("H09 contact scan", () => {
+    const footer = (contact: string) => file("components/site-footer.tsx",
+      `export function SiteFooter(){ return <footer><a href="mailto:${contact}">${contact}</a></footer>; }`);
+    // The real pass without model keys: only its deterministic checks run.
+    const runScanOnly = async (run: () => ReturnType<typeof runFinalizeFastPath>) => {
+      const actual = await vi.importActual<typeof import("@/lib/gen/verify/verifier-pass")>("@/lib/gen/verify/verifier-pass");
+      runVerifierPass.mockImplementation(actual.runVerifierPass);
+      vi.stubEnv("OPENAI_API_KEY", "");
+      vi.stubEnv("ANTHROPIC_API_KEY", "");
+      try {
+        return await run();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    };
+    const verifiedBuild = (generationMode: "init" | "followUp", originalPrompt: string) => ({
+      originalPrompt,
+      buildSpec: deriveBuildSpec({
+        prompt: originalPrompt,
+        generationMode,
+        buildIntent: "website",
+        resolvedScaffold: null,
+        routePlan: {
+          provenance: { primarySource: "prompt", sources: ["prompt"] },
+          siteType: "one-page", reason: "fixture",
+          routes: [{ path: "/", name: "Home", intent: "Landing page", required: true }],
+        },
+        preGenerationContracts: {
+          contracts: { dataMode: "none", integrations: [], envVars: [] },
+          unresolvedDecisions: [],
+        },
+      }),
+      // Always verified, so the scan cannot pass by being skipped.
+      finalizePath: { runDeepPath: true, reason: "high_quality_profile" } as const,
+    });
+
+    it("reports an invented contact detail in the first build", async () => {
+      const outcome = await runScanOnly(() => runFinalizeFastPath({
+        ...params("init"),
+        ...verifiedBuild("init", "Bygg en sajt för Eriks Bygg, snickare i Uppsala."),
+        contentForVersion: serializeCodeProject([page, footer("info@eriksbygg.se")]),
+      }));
+      expect(runVerifierPass.mock.calls[0]?.[1]).toHaveProperty("confirmedContactSources");
+      expect(outcome.stepTelemetry.verifier).toMatchObject({
+        contactFactFindings: [expect.objectContaining({ detail: expect.stringContaining('"info@eriksbygg.se"') })],
+      });
+    });
+
+    describe("with Företagsuppgifter from the wizard (H15)", () => {
+      // Saved before the build and never written into the order, so the
+      // order alone does not confirm them.
+      const businessFacts = {
+        hours: { mode: "unspecified" as const, week: null },
+        contact: {
+          phone: "018-12 34 56", email: "info@eriksbygg.se", orgNumber: null,
+          address: { street: "Storgatan 1", postalCode: "753 20", city: "Uppsala" },
+        },
+        lastSetAt: "2026-12-06T10:00:00.000Z",
+      };
+      const contactFooter = (extra = "") => file("components/site-footer.tsx",
+        `export function SiteFooter(){ return <footer><a href="tel:018123456">018-12 34 56</a> <a href="mailto:info@eriksbygg.se">info@eriksbygg.se</a>${extra}</footer>; }`);
+      const order = "Bygg en sajt för Eriks Bygg, snickare i Uppsala.";
+
+      it("counts the customer's phone and e-mail as confirmed in the first build", async () => {
+        const outcome = await runScanOnly(() => runFinalizeFastPath({
+          ...params("init"),
+          ...verifiedBuild("init", order),
+          businessFacts,
+          // No lib/business-facts.ts: the facts must count without the module.
+          contentForVersion: serializeCodeProject([page, contactFooter()]),
+        }));
+        expect(runVerifierPass.mock.calls[0]?.[1]).toHaveProperty("confirmedContactSources");
+        expect(outcome.stepTelemetry.verifier).not.toHaveProperty("contactFactFindings");
+      });
+
+      it("still reports a number that neither the order nor the Företagsuppgifter supplied", async () => {
+        const outcome = await runScanOnly(() => runFinalizeFastPath({
+          ...params("init"),
+          ...verifiedBuild("init", order),
+          businessFacts,
+          contentForVersion: serializeCodeProject([page, contactFooter(' <a href="tel:0855512345">08-555 123 45</a>')]),
+        }));
+        const findings = (outcome.stepTelemetry.verifier?.contactFactFindings ?? []) as Array<{ detail: string }>;
+        expect(findings).toHaveLength(1);
+        // The scan names the first spelling in the file: the tel: target.
+        expect(findings[0]?.detail).toContain('"0855512345"');
+        expect(findings[0]?.detail).not.toContain("018123456");
+        expect(findings[0]?.detail).not.toContain("info@eriksbygg.se");
+      });
+    });
+
+    it("does not report the customer's details from an earlier turn in a follow-up", async () => {
+      const followUp = params("followup");
+      const outcome = await runScanOnly(() => runFinalizeFastPath({
+        ...followUp,
+        ...verifiedBuild("followUp", "Gör rubriken större på startsidan."),
+        previousFiles: [...followUp.previousFiles!, footer("info@eriksbygg.se")],
+      }));
+      expect(runVerifierPass).toHaveBeenCalled();
+      expect(runVerifierPass.mock.calls[0]?.[1]).not.toHaveProperty("confirmedContactSources");
+      expect(outcome.stepTelemetry.verifier).not.toHaveProperty("contactFactFindings");
+    });
+  });
+
   it("reprepares an LLM repair and persists exactly its confirmed candidate without exposing env values", async () => {
     importedRepo.mockResolvedValue(true);
     runVerifierPass.mockResolvedValueOnce({

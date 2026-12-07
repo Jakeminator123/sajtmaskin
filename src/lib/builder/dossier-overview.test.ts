@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DOSSIER_CUSTOMER_LEVEL,
   describeDossierStatus,
+  describeDossierVerification,
   describeEnvKeyValueState,
   labelForDossierOverviewStatus,
   selectedDossiersFromOverview,
@@ -237,5 +238,24 @@ describe("selectedDossiersFromOverview", () => {
     );
     const stripe = detected.find((d) => d.key === "stripe" || d.provider === "stripe");
     expect(stripe?.envEnforcement?.STRIPE_SECRET_KEY).toBe("warn-only");
+  });
+});
+
+// H13 (helhetsgranskningen 2026-12-06): an unverified catalog dossier gets an
+// extra "Obekräftad koppling" badge in Byggblock. Display only.
+describe("describeDossierVerification", () => {
+  it("H13: labels an unverified dossier 'Obekräftad koppling'", () => {
+    const hard = describeDossierVerification({ class: "hard", verificationStatus: "unverified" });
+    expect(hard).toMatchObject({ label: "Obekräftad koppling", tone: "warning" });
+    expect(hard?.hint).toContain("inte provad hela vägen");
+
+    const soft = describeDossierVerification({ class: "soft", verificationStatus: "unverified" });
+    expect(soft?.label).toBe("Obekräftad koppling");
+    expect(soft?.hint).toContain("inte slutprovat");
+  });
+
+  it("H13: shows nothing for an accepted dossier or an older payload without the field", () => {
+    expect(describeDossierVerification({ class: "hard", verificationStatus: "accepted" })).toBeNull();
+    expect(describeDossierVerification({ class: "soft" })).toBeNull();
   });
 });

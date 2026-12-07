@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, like, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, like, notInArray, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   engineChats,
@@ -14,6 +14,7 @@ import {
 import {
   EMPTY_QUICK_STATS,
   KOSTNADSFRI_PATH_PREFIX,
+  KOSTNADSFRI_STEP_EVENTS,
   QUICK_EVENT_METRIC,
   isQuickEvent,
   parseKostnadsfriAnalyticsPath,
@@ -1036,7 +1037,12 @@ export async function getKostnadsfriVisitStats(
       eq(kostnadsfriMailEvents.outcome, "accepted"),
     ))
     .where(
-      and(like(pageViews.path, `${KOSTNADSFRI_PATH_PREFIX}%`), gt(pageViews.created_at, startDate)),
+      and(
+        like(pageViews.path, `${KOSTNADSFRI_PATH_PREFIX}%`),
+        gt(pageViews.created_at, startDate),
+        // Direct-link step rows are read by kostnadsfri-step-stats; they must not use up this cap.
+        notInArray(sql`split_part(${pageViews.path}, '/', 4)`, [...KOSTNADSFRI_STEP_EVENTS]),
+      ),
     )
     .orderBy(desc(pageViews.created_at))
     .limit(VISIT_ROW_LIMIT);

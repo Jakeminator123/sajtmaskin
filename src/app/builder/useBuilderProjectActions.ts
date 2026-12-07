@@ -64,7 +64,7 @@ type Args = {
   setDeployNameDialogOpen: Dispatch<SetStateAction<boolean>>;
   setExternalProjectId: Dispatch<SetStateAction<string | null>>;
   setIsIntentionalReset: Dispatch<SetStateAction<boolean>>;
-  setAuthModalReason: Dispatch<SetStateAction<"builder" | "save" | "generation" | "refine" | null>>;
+  setAuthModalReason: Dispatch<SetStateAction<"builder" | "save" | "generation" | "refine" | "credits" | null>>;
 };
 
 export function useBuilderProjectActions({
@@ -263,6 +263,7 @@ export function useBuilderProjectActions({
       setPreviewRefreshToken(0);
       setMessages([]);
       setIsImportModalOpen(false);
+      // Platshållare: useNewBuildDefaultTier sätter förvalet från det nyhämtade kontot (H19).
       setSelectedModelTier(DEFAULT_MODEL_TIER);
       setPromptAssistModel(DEFAULT_PROMPT_ASSIST.model);
       setPromptAssistDeep(DEFAULT_PROMPT_ASSIST.deep);

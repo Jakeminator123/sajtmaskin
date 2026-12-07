@@ -70,8 +70,15 @@ const fixtures = vi.hoisted(() => {
     completeWith: "f1" as "f1" | "preview",
     account: "unavailable" as CampaignAccountStatus,
     boundProjectId: null as string | null,
+    quickPath: null as string | null,
   };
 });
+
+const openQuickProposal = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/kostnadsfri/quick-proposal", async (original) => ({
+  ...(await original<typeof import("@/lib/kostnadsfri/quick-proposal")>()),
+  openQuickProposal,
+}));
 
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 const auth = vi.hoisted(() => ({
@@ -118,11 +125,14 @@ vi.mock("./password-gate", () => ({
       data: KostnadsfriCompanyData,
       account: CampaignAccountStatus,
       boundProjectId: string | null,
+      quickPath: string | null,
     ) => void;
   }) => (
     <button
       type="button"
-      onClick={() => onSuccess(fixtures.companyData, fixtures.account, fixtures.boundProjectId)}
+      onClick={() =>
+        onSuccess(fixtures.companyData, fixtures.account, fixtures.boundProjectId, fixtures.quickPath)
+      }
     >
       Öppna wizard
     </button>
@@ -164,6 +174,8 @@ describe("KostnadsfriPage — F1 wait then one build", () => {
     fixtures.completeWith = "f1";
     fixtures.account = "unavailable";
     fixtures.boundProjectId = null;
+    fixtures.quickPath = null;
+    openQuickProposal.mockClear();
     auth.isAuthenticated = true;
     auth.isInitialized = true;
     auth.fetchUser.mockReset();
@@ -200,6 +212,31 @@ describe("KostnadsfriPage — F1 wait then one build", () => {
     clearPendingInitBuildStorageForTests();
     delete window.__SITEMASKIN_CONTEXT;
     writeCampaignClaimPending(null);
+  });
+
+  it("öppnar det färdiga snabbförslaget direkt i stället för guiden", async () => {
+    fixtures.account = "campaign";
+    fixtures.quickPath = "/kostnadsfri/zax-2-0-ab?visa=nyckel#demo=agare";
+    render(<KostnadsfriPage slug="zax-2-0-ab" companyName="Zax 2.0 AB" />);
+    fireEvent.click(screen.getByRole("button", { name: "Öppna wizard" }));
+    await waitFor(() => expect(openQuickProposal).toHaveBeenCalledWith(fixtures.quickPath));
+    expect(screen.queryByRole("button", { name: "Klara wizarden" })).toBeNull();
+  });
+
+  it("följer inte en adress till en annan inbjudan och behåller påbörjade guidesvar", async () => {
+    fixtures.account = "campaign";
+    fixtures.quickPath = "/kostnadsfri/annat-bolag?visa=nyckel";
+    const first = render(<KostnadsfriPage slug="zax-2-0-ab" companyName="Zax 2.0 AB" />);
+    fireEvent.click(screen.getByRole("button", { name: "Öppna wizard" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Klara wizarden" })).toBeTruthy());
+    first.unmount();
+
+    fixtures.quickPath = "/kostnadsfri/zax-2-0-ab?visa=nyckel";
+    persistPendingInitBuild({ slug: "zax-2-0-ab", wizardData: fixtures.f1Wizard, ready: false });
+    render(<KostnadsfriPage slug="zax-2-0-ab" companyName="Zax 2.0 AB" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Öppna wizard" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Öppna wizard" })).toBeNull());
+    expect(openQuickProposal).not.toHaveBeenCalled();
   });
 
   it("raderar sparflaggan när lösenordet gäller en annan inbjudan", () => {

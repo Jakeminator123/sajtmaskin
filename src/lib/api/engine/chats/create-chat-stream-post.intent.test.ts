@@ -22,6 +22,10 @@ vi.mock("@/lib/projects/business-facts-loader", () => ({
 vi.mock("@/lib/gen/stream/generation-work", () => ({
   runWithGenerationWork: (run: (done: () => Promise<void>) => unknown) =>
     run(() => Promise.resolve()),
+  keepGenerationCleanupAlive: (pending: Promise<unknown>) => { void pending.catch(() => {}); },
+  generationAbortSignal: (req: Request) => req.signal,
+  detachGenerationFromClient: (response: Response) => response,
+  watchGenerationStop: () => {},
 }));
 vi.mock("@/lib/observability/llm-usage", () => ({
   runWithLlmUsageContext: (_context: unknown, run: () => unknown) => run(),
@@ -148,6 +152,7 @@ import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation"
 import { buildVariantHintsForBrief } from "@/lib/gen/scaffold-variants/variant-hints";
 import { getVariantById } from "@/lib/gen/scaffold-variants/registry";
 import { handleCreateChatStreamPost } from "./create-chat-stream-post";
+import { createCommitCreditsOnce } from "./credits-handler";
 import { resolveAppProjectIdForRequest } from "@/lib/tenant";
 import { resolveConfiguredEnvKeys } from "./configured-env-keys";
 import { resolveOrchestrationBase, finalizeOrchestrationPrompts, buildGenerationInputPackage } from "@/lib/gen/orchestrate";
@@ -160,6 +165,7 @@ import { sketchOrder } from "@/app/demo/_lib/studio-order";
 import { buildInitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
 import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
 import { buildRoutePlan } from "@/lib/gen/route-plan";
+import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
 
 const landingPrompt = "Bygg en landing page med hero och call to action för ett lokalt företag";
 const dashboardPrompt = "Bygg en dashboard med analytics, charts, metrics, kpi och reports";
@@ -196,6 +202,13 @@ describe("ordinary initial full-build receipt placement", () => {
     await handleCreateChatStreamPost(request()); // Existing fixture fails at the initial brief boundary.
     expect(buildOrders.accept).toHaveBeenCalledOnce();
     expect(buildOrders.fail).toHaveBeenCalledOnce();
+  });
+  it("H20: ties a charge without a version (a plan, a question) to the accepted order", async () => {
+    vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(null as never); // Past the brief boundary.
+    await handleCreateChatStreamPost(request());
+    const accepted = buildOrders.accept.mock.calls[0][0] as { id: string };
+    expect(accepted.id).toMatch(/^build_request:[0-9a-f]{64}$/);
+    expect(createCommitCreditsOnce).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ fixedChargeKey: accepted.id }));
   });
 });
 
@@ -299,6 +312,19 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
     expect(pinned?.id).toBe(expectedVariant);
     expect(hints).toContain(pinned?.signatureMotif);
     expect(hints).not.toContain("Compare these design directions");
+  });
+
+  it.each([
+    ["a text document", { url: "https://blob.example/tjanster.txt", filename: "tjanster.txt", mimeType: "text/plain" }, false],
+    ["a PDF", { url: "https://blob.example/meny.pdf", filename: "meny.pdf", mimeType: "application/pdf" }, false],
+    ["only a mood image", { url: "https://blob.example/stamning.jpg", filename: "stamning.jpg", mimeType: "image/jpeg" }, undefined],
+  ] as const)("H09: keeps a short order with %s from brief expansion only when a document is attached", async (_label, attachment, allowExpansion) => {
+    await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "Bygg sajten utifrån bifogad fil", attachments: [attachment] }),
+    }));
+    expect(tryGenerateServerAutoBrief).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].allowExpansion).toBe(allowExpansion);
   });
 
   it("uses the customer's own order for matching and brief while preserving the agent's engineering plan", async () => {
@@ -449,5 +475,47 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
     for (const id of offeredIds) {
       expect(getVariantById(scaffold?.id, id)?.scaffoldId).toBe(expectedScaffold);
     }
+  });
+});
+
+describe("create handler — Företagsuppgifter before the first build (H15)", () => {
+  it("gives the server Deep Brief the facts of the owner-checked project", async () => {
+    const facts = {
+      hours: { mode: "always_open" as const, week: null },
+      contact: { phone: "070-123 45 67", email: null, orgNumber: null, address: null },
+      lastSetAt: "2026-12-06T10:00:00.000Z",
+    };
+    vi.mocked(loadBusinessFactsForProject).mockResolvedValueOnce(facts);
+    await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: landingPrompt }),
+    })); // The default fixture stops at the brief boundary.
+    expect(loadBusinessFactsForProject).toHaveBeenCalledWith("fixture-project");
+    expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].businessFacts).toEqual(facts);
+  });
+
+  it("hands the same facts to the generation package, which finalize's contact scan reads", async () => {
+    const facts = {
+      hours: { mode: "unspecified" as const, week: null },
+      contact: { phone: "018-12 34 56", email: "info@eriksbygg.se", orgNumber: null, address: null },
+      lastSetAt: "2026-12-06T10:00:00.000Z",
+    };
+    vi.mocked(loadBusinessFactsForProject).mockImplementation(async () => facts);
+    vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(null as never);
+    vi.mocked(resolveConfiguredEnvKeys).mockResolvedValueOnce(new Set());
+    vi.mocked(resolveOrchestrationBase).mockResolvedValueOnce({ resolvedScaffold: null, routePlan: { routes: [] },
+      buildSpec: { qualityTarget: "standard", contextPolicy: "normal" } } as never);
+    vi.mocked(finalizeOrchestrationPrompts).mockResolvedValueOnce({ engineSystemPrompt: "fixed prompt", variantId: null } as never);
+    vi.mocked(buildGenerationInputPackage).mockImplementationOnce(() => { throw new Error("package boundary"); });
+    try {
+      await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: landingPrompt, thinking: false }),
+      }));
+    } finally {
+      vi.mocked(loadBusinessFactsForProject).mockImplementation(async () => null);
+    }
+    expect(buildGenerationInputPackage).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(buildGenerationInputPackage).mock.calls[0][1]).toMatchObject({ businessFacts: facts });
   });
 });

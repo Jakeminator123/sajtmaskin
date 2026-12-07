@@ -1,12 +1,201 @@
 "use client";
 
-import type { Dispatch, SetStateAction } from "react";
-import { Building2, Check, ExternalLink, Globe, Loader2, Zap } from "lucide-react";
+import { useState, type Dispatch, type InputHTMLAttributes, type SetStateAction } from "react";
+import { Building2, Check, ExternalLink, Globe, Loader2, Phone, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { VoiceRecorder } from "@/components/forms/voice-recorder";
 import { LocationPicker } from "@/components/modals/location-picker";
+import { DayRow, MODE_HELP, type BusinessFactsForm } from "@/components/projects/BusinessFactsSection";
 import { INDUSTRY_OPTIONS, INPUT_CLASS } from "@/components/modals/prompt-wizard/constants";
 import type { ScrapedData } from "@/components/modals/prompt-wizard/types";
+import {
+  WIZARD_ADDRESS_FIELDS,
+  type WizardBusinessFactsErrors,
+  type WizardBusinessFactsField,
+} from "@/components/modals/prompt-wizard/wizard-business-facts";
+import {
+  BUSINESS_WEEKDAYS,
+  OPENING_HOURS_MODES,
+  OPENING_HOURS_MODE_LABELS_SV,
+  type OpeningHoursMode,
+} from "@/lib/projects/business-facts-schema";
+
+function FactInput({
+  id,
+  label,
+  error,
+  ...inputProps
+}: { id: string; label: string; error?: string } & InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <div className="space-y-1">
+      <label htmlFor={id} className="text-xs font-medium text-muted-foreground">
+        {label}
+      </label>
+      <input
+        id={id}
+        {...inputProps}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${id}-error` : undefined}
+        className={INPUT_CLASS}
+      />
+      {error && (
+        <p id={`${id}-error`} className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * H15: optional Företagsuppgifter before the first build. Saved to the same
+ * place as the project portal's Företagsuppgifter, so the first brief can use
+ * them. A field's error shows once the customer has left it (address fields
+ * as a group), so typing is not interrupted.
+ */
+function BusinessFactsFields({
+  form,
+  setForm,
+  errors,
+}: {
+  form: BusinessFactsForm;
+  setForm: Dispatch<SetStateAction<BusinessFactsForm>>;
+  errors: WizardBusinessFactsErrors;
+}) {
+  const [touched, setTouched] = useState<ReadonlySet<WizardBusinessFactsField>>(() => new Set());
+  const [showMore, setShowMore] = useState(
+    () => Boolean(form.contact.street || form.contact.postalCode || form.contact.city) ||
+      form.mode !== "unspecified",
+  );
+  const addressTouched = WIZARD_ADDRESS_FIELDS.some((field) => touched.has(field));
+  const visibleError = (field: WizardBusinessFactsField) => {
+    const shown =
+      touched.has(field) ||
+      ((WIZARD_ADDRESS_FIELDS as readonly WizardBusinessFactsField[]).includes(field) && addressTouched);
+    return shown ? errors[field] : undefined;
+  };
+  const touch = (field: WizardBusinessFactsField) =>
+    setTouched((current) => (current.has(field) ? current : new Set(current).add(field)));
+  const contactInput = (field: Exclude<WizardBusinessFactsField, "hours">) => ({
+    value: form.contact[field],
+    onChange: (event: { target: { value: string } }) =>
+      setForm((current) => ({
+        ...current,
+        contact: { ...current.contact, [field]: event.target.value },
+      })),
+    onBlur: () => touch(field),
+    error: visibleError(field),
+  });
+
+  return (
+    <fieldset className="space-y-3 rounded-xl border border-border/30 bg-card/30 p-4">
+      <legend className="flex items-center gap-2 px-1 text-sm font-medium text-foreground">
+        <Phone className="h-4 w-4 text-primary" />
+        Kontaktuppgifter på sajten{" "}
+        <span className="font-normal text-muted-foreground">(valfritt)</span>
+      </legend>
+      <p className="text-xs text-muted-foreground">
+        Det du fyller i visas på sajten precis som du skriver det. Det du lämnar tomt hittar vi
+        inte på. Du kan ändra uppgifterna senare under Företagsuppgifter i projektet.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <FactInput
+          id="wizard-business-phone"
+          label="Telefon"
+          inputMode="tel"
+          autoComplete="tel"
+          placeholder="08-123 45 67"
+          {...contactInput("phone")}
+        />
+        <FactInput
+          id="wizard-business-email"
+          label="E-post"
+          type="email"
+          autoComplete="email"
+          placeholder="info@foretaget.se"
+          {...contactInput("email")}
+        />
+      </div>
+
+      {showMore ? (
+        <>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <FactInput
+              id="wizard-business-street"
+              label="Gatuadress"
+              autoComplete="street-address"
+              placeholder="Storgatan 1"
+              {...contactInput("street")}
+            />
+            <FactInput
+              id="wizard-business-postal"
+              label="Postnummer"
+              inputMode="numeric"
+              autoComplete="postal-code"
+              placeholder="123 45"
+              {...contactInput("postalCode")}
+            />
+            <FactInput
+              id="wizard-business-city"
+              label="Ort"
+              autoComplete="address-level2"
+              placeholder="Staden"
+              {...contactInput("city")}
+            />
+          </div>
+          <div className="space-y-2">
+            <label
+              htmlFor="wizard-business-hours-mode"
+              className="text-xs font-medium text-muted-foreground"
+            >
+              Öppettider
+            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <NativeSelect
+                id="wizard-business-hours-mode"
+                value={form.mode}
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, mode: event.target.value as OpeningHoursMode }))
+                }
+              >
+                {OPENING_HOURS_MODES.map((mode) => (
+                  <NativeSelectOption key={mode} value={mode}>
+                    {OPENING_HOURS_MODE_LABELS_SV[mode]}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+              <p className="text-xs text-muted-foreground">{MODE_HELP[form.mode]}</p>
+            </div>
+            {form.mode === "regular" && (
+              <div className="space-y-2 rounded-xl border border-border/30 p-3">
+                {BUSINESS_WEEKDAYS.map((day) => (
+                  <DayRow
+                    key={day}
+                    day={day}
+                    value={form.week[day]}
+                    onChange={(next) =>
+                      setForm((current) => ({ ...current, week: { ...current.week, [day]: next } }))
+                    }
+                  />
+                ))}
+              </div>
+            )}
+            {errors.hours && <p className="text-xs text-destructive">{errors.hours}</p>}
+          </div>
+        </>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setShowMore(true)}
+          className="text-xs font-medium text-primary hover:underline"
+        >
+          Lägg till adress och öppettider
+        </button>
+      )}
+    </fieldset>
+  );
+}
 
 /** STEP 1: About You (moved verbatim from the prompt-wizard-modal-v2 monolith). */
 export function StepAbout({
@@ -25,6 +214,9 @@ export function StepAbout({
   handleScrapeWebsite,
   isScraping,
   scrapedData,
+  businessFacts,
+  setBusinessFacts,
+  businessFactsErrors,
 }: {
   companyName: string;
   setCompanyName: Dispatch<SetStateAction<string>>;
@@ -41,6 +233,9 @@ export function StepAbout({
   handleScrapeWebsite: (url: string) => void;
   isScraping: boolean;
   scrapedData: ScrapedData | null;
+  businessFacts: BusinessFactsForm;
+  setBusinessFacts: Dispatch<SetStateAction<BusinessFactsForm>>;
+  businessFactsErrors: WizardBusinessFactsErrors;
 }) {
   return (
     <div className="space-y-6">
@@ -101,6 +296,12 @@ export function StepAbout({
           inputClassName={INPUT_CLASS}
         />
       </div>
+
+      <BusinessFactsFields
+        form={businessFacts}
+        setForm={setBusinessFacts}
+        errors={businessFactsErrors}
+      />
 
       {/* Existing Website with Scraper */}
       <div className="space-y-2">
