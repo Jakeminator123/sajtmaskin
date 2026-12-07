@@ -61,6 +61,8 @@ async function advance(ms: number) {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  // clearAllMocks keeps queued one-shot streams; a failing test must not leak them.
+  handleSseStream.mockReset();
   sessionStorage.clear();
   buildState = { state: "pending" };
   snapshot = [];

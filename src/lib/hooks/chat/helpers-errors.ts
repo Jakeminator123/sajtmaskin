@@ -209,6 +209,14 @@ export function isStreamStalled(signal: AbortSignal | null | undefined): boolean
   return Boolean(signal?.aborted && signal.reason instanceof StreamStalledError);
 }
 
+/**
+ * A 409 from the build lock. The lock may belong to a build that is still
+ * ending (its cleanup releases it), so say that nothing started and when to
+ * try again instead of only "wait".
+ */
+export const GENERATION_IN_PROGRESS_MESSAGE =
+  "Ett annat bygge pågår eller håller på att avslutas, så det här startade inte. Försök igen om en stund.";
+
 /** User-facing copy when a codegen SSE connection drops (new chat or follow-up). Do not retry via a non-streaming POST. */
 export const CREATE_CHAT_CONNECTION_BROKEN_MESSAGE =
   "Anslutningen bröts. Beställningen kan redan vara sparad. Försök igen för att återansluta.";

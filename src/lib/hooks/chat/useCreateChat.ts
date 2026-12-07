@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { announceStalledBuild, bindPendingBuildChat, buildRequestIntent, ConfirmedBuildFailure, finishBuildRequest, isBuildRequestPending, isDefiniteBuildRejection, pendingBuildRequest, followReplayedBuildRequest, resolveStalledBuildRequest, restorePendingBuildChoices, STALLED_BUILD_MESSAGES } from "./build-request";
+import { announceBuildBusy, announceStalledBuild, bindPendingBuildChat, buildRequestIntent, ConfirmedBuildFailure, finishBuildRequest, isBuildRequestPending, isDefiniteBuildRejection, pendingBuildRequest, followReplayedBuildRequest, resolveStalledBuildRequest, restorePendingBuildChoices, STALLED_BUILD_MESSAGES } from "./build-request";
 import { toast } from "sonner";
 import {
   buildInitBuildChoicesInstructions,
@@ -716,10 +716,15 @@ export function useCreateChat(
             }
           }
           const lockReason = errorData?.reason;
-          if (
-            lockReason === "generation_lock_unavailable" ||
-            lockReason === "generation_in_progress"
-          ) {
+          if (lockReason === "generation_in_progress") {
+            // A recovered chat opens and its caller lets go of the text, so the
+            // retry must stay on screen; otherwise the caller keeps the text.
+            announceBuildBusy(recoveredChatId
+              ? () => { void retrySendRef?.current?.(initialMessage, options); }
+              : undefined);
+            return Boolean(recoveredChatId);
+          }
+          if (lockReason === "generation_lock_unavailable") {
             toast.error(
               typeof errorData?.message === "string" && errorData.message.trim()
                 ? errorData.message

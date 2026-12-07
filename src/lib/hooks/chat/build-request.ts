@@ -5,6 +5,7 @@ import { pollBackoffDelayMs } from "@/lib/hooks/poll-backoff";
 import { getCurrentInitBuildChoices, restoreSubmittedInitBuildChoices, storedInitBuildChoicesSchema } from "@/lib/builder/init-build-choices";
 import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-presets";
 import { DEFAULT_SCAFFOLD_ID, DEFAULT_SCAFFOLD_MODE } from "@/lib/builder/defaults";
+import { GENERATION_IN_PROGRESS_MESSAGE } from "./helpers-errors";
 
 export type UserVersionSelection = { id: string; versionId: string };
 export type BuildControlRecoveryContext = {
@@ -271,6 +272,17 @@ export function announceStalledBuild(state: Exclude<StalledBuildOutcome["state"]
   if (state === "unknown") toast.message(message);
   else toast.message(message, { duration: Infinity, closeButton: true, action: { label: "Försök igen", onClick: retry } });
   return message;
+}
+
+/**
+ * A 409 from the build lock. A sender that keeps the customer's text (the
+ * composer) needs the line alone; any other sender (Laga, repairs) gets the
+ * retry on screen, since the customer has nothing else to press.
+ */
+export function announceBuildBusy(retry?: () => void): string {
+  if (!retry) toast.error(GENERATION_IN_PROGRESS_MESSAGE);
+  else toast.error(GENERATION_IN_PROGRESS_MESSAGE, { duration: Infinity, closeButton: true, action: { label: "Försök igen", onClick: retry } });
+  return GENERATION_IN_PROGRESS_MESSAGE;
 }
 
 export type StalledBuildOutcome =

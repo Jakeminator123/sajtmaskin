@@ -40,6 +40,7 @@ export {
 export {
   buildApiErrorMessage,
   CREATE_CHAT_CONNECTION_BROKEN_MESSAGE,
+  GENERATION_IN_PROGRESS_MESSAGE,
   isNetworkError,
   isAbortLikeError,
   isClientInitiatedAbort,

@@ -7,6 +7,7 @@ import {
   isDefiniteBuildRejection,
   pendingBuildRequest,
   followReplayedBuildRequest,
+  announceBuildBusy,
   announceStalledBuild,
   resolveStalledBuildRequest,
   restorePendingBuildChoices,
@@ -217,8 +218,11 @@ export function useSendMessage(
         errorData: Record<string, unknown> | null,
       ): boolean => {
         if (status !== 409 || errorData?.reason !== "generation_in_progress") return false;
-        toast.error("En generation pågår redan. Vänta tills den är klar.");
-        settleRejectedTurn("En generation pågår redan — vänta tills den är klar.");
+        // The composer keeps its draft for this outcome (`turnRecorded: false`),
+        // so its Skicka is the retry. Laga and repairs have no draft to resend.
+        settleRejectedTurn(announceBuildBusy(options.onTurnAccepted
+          ? undefined
+          : () => { void retrySendRef?.current?.(messageText, options); }));
         return true;
       };
       const handleGenerationLockUnavailable = (

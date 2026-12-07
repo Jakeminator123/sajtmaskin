@@ -4,7 +4,7 @@ import type { MutableRefObject } from "react";
 import { PROMPT_SOURCE_UI_PART_TYPE, type ChatMessage } from "@/lib/builder/types";
 import { DEFAULT_MODEL_TIER } from "@/lib/builder/defaults";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
-import { CREATE_CHAT_CONNECTION_BROKEN_MESSAGE } from "./helpers-errors";
+import { CREATE_CHAT_CONNECTION_BROKEN_MESSAGE, GENERATION_IN_PROGRESS_MESSAGE } from "./helpers-errors";
 import type {
   ChatMessagingParams,
   MessageOptions,
@@ -1164,7 +1164,7 @@ describe("useSendMessage outcome contract", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(handleSseStream).not.toHaveBeenCalled();
     expect(mutateVersions).not.toHaveBeenCalled();
-    expect(String(toast.error.mock.calls[0]?.[0])).toMatch(/generation pågår/i);
+    expect(toast.error.mock.calls[0]?.[0]).toBe(GENERATION_IN_PROGRESS_MESSAGE);
   });
 
   it("reports rejected/generation_lock_unavailable on a 503 from the lock", async () => {
