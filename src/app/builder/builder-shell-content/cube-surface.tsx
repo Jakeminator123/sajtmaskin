@@ -40,6 +40,7 @@ import type { CubeFaceId } from "@/components/builder/cube/cube-model";
 import { CubeBuildLogFace, type BuildLogPreview } from "@/components/builder/cube/faces/CubeBuildLogFace";
 import { CubeSitemapFace } from "@/components/builder/cube/faces/CubeSitemapFace";
 import { CubeToolsFace } from "@/components/builder/cube/faces/CubeToolsFace";
+import { CubeSheetOutlet, useCubeSheetState } from "@/components/builder/cube/cube-sheet";
 import { RelocationOutlet, type RelocationSlot } from "@/components/builder/cube/relocation";
 import { SajtagentAvatar } from "@/components/builder/chat/sajtagent/SajtagentAvatar";
 import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvider";
@@ -233,6 +234,13 @@ export function BuilderCubeSurface({
   const showBuildLog = useCallback(() => openBuildLog(null), [openBuildLog]);
   useImperativeHandle(openBuildLogRef, () => openBuildLog, [openBuildLog]);
   const fullLogGesture = useFullBuildLogGesture();
+  // En egen sida (förslagsytan) ligger över sidan som står fram. Ett byte av
+  // sida stänger den, så en flik alltid visar det den heter.
+  const { active: sheetActive, dismiss: dismissSheet } = useCubeSheetState();
+  const changeFace = useCallback((face: CubeFaceId) => {
+    if (sheetActive) dismissSheet();
+    setActiveFace(face);
+  }, [sheetActive, dismissSheet]);
 
   const isStreaming = vm.isAnyStreaming;
   const composerStatus = isStreaming ? "Bygger …" : statusText;
@@ -422,7 +430,9 @@ export function BuilderCubeSurface({
       label="Byggkuben"
       faces={faces}
       activeFace={activeFace}
-      onActiveFaceChange={setActiveFace}
+      onActiveFaceChange={changeFace}
+      overlay={<CubeSheetOutlet />}
+      overlayActive={sheetActive}
       position={{ x: layout.cube.x, y: layout.cube.y }}
       onPositionChange={(position) => setLayout((l) => ({ ...l, cube: { ...l.cube, ...position } }))}
       size={{ width: layout.cube.width, height: layout.cube.height }}

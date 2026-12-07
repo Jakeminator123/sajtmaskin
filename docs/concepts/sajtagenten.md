@@ -172,6 +172,14 @@ Plusknappens Föreslå använder samma förslag och samma yta. Att
 söka, visa, anpassa, peka eller avstå skapar noll versioner; bara ett val
 skickar en byggorder.
 
+I byggkuben är förslagsytan en egen sida som vrids fram över sidan som står
+fram ([`cube-sheet.tsx`](../../src/components/builder/cube/cube-sheet.tsx)).
+Sidorna under nås inte medan den visas. Escape, **Stäng** eller ett tryck på en
+flik stänger den. **Visa större** öppnar samma innehåll som dialog, och
+**Visa i kuben** tar tillbaka det; det kunden skrivit ligger kvar. I den
+vanliga chatten, i kortläget och i förhandsvisningens Föreslå är ytan en
+dialog som förut.
+
 ### Åtgärdsblocken
 
 Agenten svarar med text och högst ett `<openclaw-action>`-block per svar.

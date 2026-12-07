@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
+import { CubeSheet, CubeSheetProvider } from "@/components/builder/cube/cube-sheet";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Relocatable, useRelocationSlot } from "@/components/builder/cube/relocation";
 import type { CubeFaceId } from "@/components/builder/cube/cube-model";
@@ -159,6 +160,37 @@ it("reveals and focuses the log requested by the relocated answers face", async 
   expect(selected(/^Bygglogg/)).toBe(true);
   expect(within(face("buildlog")).getByTestId("buildlog").dataset.selected).toBe("old");
   await waitFor(() => expect([face("buildlog"), tab(/^Bygglogg/)]).toContain(document.activeElement));
+});
+
+describe("H29: a cube sheet (the block proposal) over the face in front", () => {
+  function SheetHarness({ onClose }: { onClose: () => void }) {
+    const [open, setOpen] = useState(true);
+    return (
+      <CubeSheetProvider>
+        <Harness />
+        {open ? (
+          <CubeSheet title="Välj block för priser" onClose={() => { onClose(); setOpen(false); }}>
+            <button type="button">Lägg in det här</button>
+          </CubeSheet>
+        ) : null}
+      </CubeSheetProvider>
+    );
+  }
+
+  it("covers the faces, which cannot be reached until it closes, and a tab press closes it", () => {
+    const onClose = vi.fn();
+    render(<SheetHarness onClose={onClose} />);
+    const sheet = screen.getByRole("dialog", { name: "Välj block för priser" });
+    expect(sheet.closest("[data-cube-overlay]")).toBeTruthy();
+    expect(face("chat").hasAttribute("inert")).toBe(true);
+    expect(face("chat").getAttribute("aria-hidden")).toBe("true");
+
+    fireEvent.click(tab(/^Svar/));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(selected(/^Svar/)).toBe(true);
+    expect(face("answers").hasAttribute("inert")).toBe(false);
+  });
 });
 
 describe("H29: the admin's hidden full-log gesture on the Bygglogg tab", () => {
