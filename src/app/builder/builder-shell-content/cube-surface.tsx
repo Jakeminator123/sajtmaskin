@@ -10,7 +10,7 @@
  * | Svar | Den gemensamma tidslinjen | `MessageList` (utlopp) |
  * | Bygglogg | F3-ytorna, senaste byggets läge, filer och (full logg) arbetslogg | F3-ytorna (utlopp), `CubeBuildLogFace` |
  * | Verktyg | Befogenheter, modellnivå och byggval | `CubeToolsFace` |
- * | Alina | Alina med röst och bild (id `avatar`) | `SajtagentAvatar` (scen) |
+ * | Alina | Alina med röst och bild (id `avatar`); komposern under scenen när hon finns, och scenen går att fälla ihop | `SajtagentAvatar` (scen), `ChatInterface` (utlopp) |
  * | Sajtkarta | Sajtens sidor; ett klick visar sidan | `CubeSitemapFace` |
  *
  * Komposern, tidslinjen och F3-ytorna är samma instanser som i chattpanelen:
@@ -26,6 +26,8 @@ import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, us
 import {
   ArrowRight,
   Bot,
+  ChevronDown,
+  ChevronUp,
   FolderTree,
   Loader2,
   MessageSquare,
@@ -42,11 +44,12 @@ import { CubeBuildLogFace, type BuildLogPreview } from "@/components/builder/cub
 import { CubeSitemapFace } from "@/components/builder/cube/faces/CubeSitemapFace";
 import { CubeToolsFace } from "@/components/builder/cube/faces/CubeToolsFace";
 import { CubeSheetOutlet, useCubeSheetState } from "@/components/builder/cube/cube-sheet";
-import { latestConversationReply } from "@/components/builder/cube/latest-reply";
+import { latestConversationReply, type LatestReply } from "@/components/builder/cube/latest-reply";
 import { RelocationOutlet, type RelocationSlot } from "@/components/builder/cube/relocation";
 import { SajtagentAvatar } from "@/components/builder/chat/sajtagent/SajtagentAvatar";
 import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvider";
 import { countVisibleConversationMessages } from "@/components/builder/chat/conversation-count";
+import { useAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
 import { useFullBuildLogGesture } from "@/lib/builder/full-build-log";
 import type { BuilderViewModel } from "../useBuilderPageController";
 
@@ -120,6 +123,49 @@ export function focusAfterLayoutSwitch(root: ParentNode): void {
 
 /** Hur länge «Skriv ett nytt meddelande» väntar på att Chatt-sidan vridits fram. */
 const COMPOSER_FOCUS_WAIT_MS = 1500;
+
+/**
+ * Det senaste svaret som ett kort ovanför komposern (Chatt-sidan, och Alinas
+ * sida när scenen är ihopfälld). Ett tryck visar Svar.
+ */
+function LatestReplyCard({ reply, unread, onOpen }: { reply: LatestReply; unread: number; onOpen: () => void }) {
+  const previewId = useId();
+  const from = reply.from === "agent" ? "Alina" : "Sajtmaskin";
+  return (
+    <div className="flex flex-1 flex-col justify-end px-4 pt-4 pb-2">
+      <button
+        type="button"
+        onClick={onOpen}
+        data-testid="cube-latest-reply"
+        data-unread={unread > 0 ? "" : undefined}
+        aria-label={`Läs hela svaret från ${from}${unread > 0 ? `, ${unreadLabel(unread)}` : ""}`}
+        aria-describedby={previewId}
+        className="group border-border/70 bg-muted/25 hover:bg-muted/50 hover:border-border focus-visible:ring-ring data-unread:border-primary/40 data-unread:bg-primary/5 w-full rounded-xl border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
+      >
+        <span className="flex items-center gap-2 text-xs">
+          <span className="bg-primary/10 text-primary flex size-6 shrink-0 items-center justify-center rounded-full">
+            <Bot className="size-3.5" aria-hidden="true" />
+          </span>
+          <span className="text-foreground font-medium">{from}</span>
+          {unread > 0 ? (
+            <span className="bg-primary text-primary-foreground rounded-full px-1.5 py-0.5 text-[10px] leading-none font-semibold">
+              {unreadLabel(unread)}
+            </span>
+          ) : (
+            <span className="text-muted-foreground">Senaste svaret</span>
+          )}
+        </span>
+        <span id={previewId} className="text-foreground/85 mt-2 line-clamp-4 block text-[13px] leading-5 wrap-break-word">
+          {reply.text}
+        </span>
+        <span className="text-primary mt-2 inline-flex items-center gap-1 text-xs font-medium">
+          Läs hela svaret
+          <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
+        </span>
+      </button>
+    </div>
+  );
+}
 
 /**
  * Olästa rader, som flikens märke räknar dem: svar och Alinas egna utskick.
@@ -200,6 +246,16 @@ export function BuilderCubeSurface({
   const inlineConversation = conversationTogether && !cardsMode;
   const timelineInChat = inlineConversation && activeFace !== "answers";
   const composerInHistory = inlineConversation && activeFace === "answers";
+  // Alinas sida får komposern under scenen när hon finns här, så kunden ser
+  // henne medan hen skriver. Komposern har bara ett utlopp åt gången: Chatt
+  // släpper den så länge Alina står fram. Scenen är kvar på samma plats i
+  // trädet, så att byta sida startar inte om henne, och komposern visar ingen
+  // egen scen i kuben (`avatarElsewhere`): två scener läser aldrig samma svar.
+  const alinaConfigured = useAlinaAvatarEnabled();
+  const composerOnAlina =
+    !cardsMode && activeFace === "avatar" && alinaConfigured && Boolean(agent?.available);
+  const [alinaFolded, setAlinaFolded] = useState(false);
+  const alinaStageId = useId();
   const answersVisible = visible &&
     (cardsMode ? !layout.folded.includes("answers") : activeFace === "answers" || (inlineConversation && activeFace === "chat"));
   if (answersVisible && seenCount !== messageCount) setSeenCount(messageCount);
@@ -261,7 +317,6 @@ export function BuilderCubeSurface({
 
   // «Skriv ett nytt meddelande» på Svar-sidan vrider fram Chatt och lägger
   // markören i komposern när sidan går att nå (efter vridningen).
-  const previewId = useId();
   const chatFaceRef = useRef<HTMLDivElement>(null);
   const composerFocusFrame = useRef<number | null>(null);
   useEffect(() => () => {
@@ -289,9 +344,11 @@ export function BuilderCubeSurface({
   }, [changeFace]);
 
   // Ett svar som kommer medan en annan sida än Chatt och Svar står fram får
-  // en knapp över sidan. Chatt-sidan visar själv det senaste svaret.
+  // en knapp över sidan. Chatt-sidan visar själv det senaste svaret, och på
+  // Alinas sida med komposern läser hon upp det (ihopfälld: kortet visar det).
   const newReplyPill =
-    unread > 0 && !cardsMode && !sheetActive && activeFace !== "chat" && activeFace !== "answers";
+    unread > 0 && !cardsMode && !sheetActive && activeFace !== "chat" && activeFace !== "answers" &&
+    !composerOnAlina;
   const answersLabel = inlineConversation ? "Historik" : "Svar";
 
   const isStreaming = vm.isAnyStreaming;
@@ -312,43 +369,7 @@ export function BuilderCubeSurface({
             {timelineInChat ? (
               <RelocationOutlet slot={slots.timeline} className="relative min-h-0 flex-1 overflow-hidden" />
             ) : !cardsMode && !inlineConversation && latestReply ? (
-              <div className="flex flex-1 flex-col justify-end px-4 pt-4 pb-2">
-                <button
-                  type="button"
-                  onClick={showAnswers}
-                  data-testid="cube-latest-reply"
-                  data-unread={unread > 0 ? "" : undefined}
-                  aria-label={`Läs hela svaret från ${latestReply.from === "agent" ? "Alina" : "Sajtmaskin"}${unread > 0 ? `, ${unreadLabel(unread)}` : ""}`}
-                  aria-describedby={previewId}
-                  className="group border-border/70 bg-muted/25 hover:bg-muted/50 hover:border-border focus-visible:ring-ring data-unread:border-primary/40 data-unread:bg-primary/5 w-full rounded-xl border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
-                >
-                  <span className="flex items-center gap-2 text-xs">
-                    <span className="bg-primary/10 text-primary flex size-6 shrink-0 items-center justify-center rounded-full">
-                      <Bot className="size-3.5" aria-hidden="true" />
-                    </span>
-                    <span className="text-foreground font-medium">
-                      {latestReply.from === "agent" ? "Alina" : "Sajtmaskin"}
-                    </span>
-                    {unread > 0 ? (
-                      <span className="bg-primary text-primary-foreground rounded-full px-1.5 py-0.5 text-[10px] leading-none font-semibold">
-                        {unreadLabel(unread)}
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground">Senaste svaret</span>
-                    )}
-                  </span>
-                  <span
-                    id={previewId}
-                    className="text-foreground/85 mt-2 line-clamp-4 block text-[13px] leading-5 wrap-break-word"
-                  >
-                    {latestReply.text}
-                  </span>
-                  <span className="text-primary mt-2 inline-flex items-center gap-1 text-xs font-medium">
-                    Läs hela svaret
-                    <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
-                  </span>
-                </button>
-              </div>
+              <LatestReplyCard reply={latestReply} unread={unread} onOpen={showAnswers} />
             ) : !cardsMode && !inlineConversation ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-4 text-center">
                 <span className="bg-primary/10 text-primary flex size-10 items-center justify-center rounded-full">
@@ -385,7 +406,7 @@ export function BuilderCubeSurface({
                   </button>
                 </div>
               ) : null}
-              {!composerInHistory && <RelocationOutlet slot={slots.composer} />}
+              {!composerInHistory && !composerOnAlina && <RelocationOutlet slot={slots.composer} />}
             </div>
           </div>
         ),
@@ -465,7 +486,44 @@ export function BuilderCubeSurface({
       avatar: {
         label: "Alina",
         icon: <Video />,
-        content: <SajtagentAvatar variant="stage" />,
+        content: (
+          <div className="flex h-full min-h-0 flex-col">
+            {/* Alltid första barnet: scenen monteras aldrig om när komposern
+                kommer eller går, och ihopfälld är den dold men igång. */}
+            <div id={alinaStageId} hidden={composerOnAlina && alinaFolded} className="min-h-0 flex-1">
+              <SajtagentAvatar variant="stage" composerBelow={composerOnAlina} />
+            </div>
+            {composerOnAlina ? (
+              <>
+                {alinaFolded ? (
+                  latestReply ? (
+                    <LatestReplyCard reply={latestReply} unread={unread} onOpen={showAnswers} />
+                  ) : (
+                    <div className="flex-1" />
+                  )
+                ) : null}
+                <div className="border-border/60 flex shrink-0 justify-center border-t px-3 pt-1">
+                  <button
+                    type="button"
+                    aria-expanded={!alinaFolded}
+                    aria-controls={alinaStageId}
+                    onClick={() => setAlinaFolded((folded) => !folded)}
+                    data-testid="cube-alina-fold"
+                    className="text-muted-foreground hover:text-foreground hover:bg-muted focus-visible:ring-ring inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none max-sm:h-11 max-sm:px-3"
+                  >
+                    {alinaFolded ? (
+                      <ChevronDown className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <ChevronUp className="size-3.5" aria-hidden="true" />
+                    )}
+                    {alinaFolded ? "Fäll ut Alina" : "Fäll ihop Alina"}
+                  </button>
+                </div>
+                <RelocationOutlet slot={slots.composer} />
+              </>
+            ) : null}
+          </div>
+        ),
       },
       sitemap: {
         label: "Sajtkarta",
@@ -501,8 +559,10 @@ export function BuilderCubeSurface({
       showAnswers,
       writeNewMessage,
       latestReply,
-      previewId,
       answersLabel,
+      composerOnAlina,
+      alinaFolded,
+      alinaStageId,
       sitemapVisible,
       slots.composer,
       slots.notices,

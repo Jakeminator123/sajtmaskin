@@ -60,7 +60,7 @@ text. D-ID-avataren är borttagen.
 | Builderns läge | Var Alina syns |
 |---|---|
 | Chatten dockad till vänster (`lg`, standard) | Knappen **Alina** överst i komposern, ovanför textrutan. Påslagen visar den scenen som en kompakt 16:9-remsa (9rem hög, kan förstoras till 16rem) mellan knappen och textrutan. |
-| Byggkuben eller utfällda kort | Kubens översta pol, sidan **Alina** (id `avatar`). Scenen fyller sidan; som kort ligger den överst i högra kolumnen. Komposern visar då ingen egen knapp, så två scener aldrig läser upp samma svar. |
+| Byggkuben eller utfällda kort | Kubens översta pol, sidan **Alina** (id `avatar`). I kuben står komposern under scenen när Alina finns, så du skriver eller talar medan du ser henne; Chatt-sidan släpper den så länge. **Fäll ihop Alina** döljer scenen utan att stänga av den och visar det senaste svaret ovanför textrutan; **Fäll ut Alina** tar tillbaka henne. Utkastet följer med. Som kort ligger scenen överst i högra kolumnen och komposern på Chatt-kortet. Komposern visar ingen egen knapp, så två scener aldrig läser upp samma svar. |
 | Hopfälld chatt (flytande inmatning) | Samma knapp och remsa följer komposern in i den flytande rutan, var den än dras. Kubknappen i rutan öppnar Alina-sidan. |
 | Mobil | Fliken Chatt: knappen ovanför textrutan. Med byggvyer: fliken **Alina**. Fliken Förhandsvisning visar ingen scen. |
 | `/demo`, `/demo/builder` | Ingen Alina, ingen scen och ingen koppling till sajtagenten. Demon har sin egen simulerade samtalsbild. |
@@ -80,7 +80,7 @@ inmatningen.
 | Svar | Tidslinjen, och under den en rad som ser ut som inmatningen: **Skriv ett nytt meddelande** vrider fram Chatt med markören i inmatningen. Nytt som kommer medan en annan sida står fram räknas på fliken, och en knapp («1 nytt i Svar») längst ned på den sidan leder hit. |
 | Bygglogg | F3-ytorna, senaste byggets läge och filer; arbetsloggen bara med full logg (se nedan). |
 | Verktyg | Modellnivå, resonemang, AI-bilder och kommentar efter bygge. |
-| Alina | Alinas scen som egen yta; knappen vid komposern visas då inte. |
+| Alina | Alinas scen som egen yta, med komposern under när hon finns och en knapp som fäller ihop scenen; knappen vid komposern visas då inte. |
 | Sajtkarta | Versionens sidor som träd; ett klick visar sidan i förhandsvisningen. |
 
 Kuben kan fällas ut till kort som dras, ändrar storlek och fälls ned till ett

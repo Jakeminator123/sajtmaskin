@@ -17,11 +17,21 @@ const agentState = vi.hoisted(() => ({
 vi.mock("@/components/builder/chat/sajtagent/SajtagentProvider", () => ({
   useSajtagent: () => agentState.value,
 }));
-vi.mock("@/components/builder/chat/sajtagent/SajtagentAvatar", () => ({
-  SajtagentAvatar: ({ variant }: { variant?: string }) => (
-    <div data-testid="avatar" data-variant={variant} />
-  ),
+const alinaState = vi.hoisted(() => ({ configured: false, mounts: 0 }));
+vi.mock("@/lib/avatar/use-alina-config", () => ({
+  useAlinaAvatarEnabled: () => alinaState.configured,
 }));
+vi.mock("@/components/builder/chat/sajtagent/SajtagentAvatar", async () => {
+  const { useEffect } = await import("react");
+  return {
+    SajtagentAvatar: ({ variant, composerBelow }: { variant?: string; composerBelow?: boolean }) => {
+      useEffect(() => {
+        alinaState.mounts += 1;
+      }, []);
+      return <div data-testid="avatar" data-variant={variant} data-composer-below={String(Boolean(composerBelow))} />;
+    },
+  };
+});
 vi.mock("@/components/builder/cube/faces/CubeBuildLogFace", async () => {
   const { useFullBuildLog } = await import("@/lib/builder/full-build-log");
   return {
@@ -291,6 +301,78 @@ describe("H29: the response flow between Chatt and Svar", () => {
   });
 });
 
+describe("H29: Alina's face with the composer under her", () => {
+  function withAlina() {
+    alinaState.configured = true;
+    agentState.value = { available: true, configured: true, messages: [] };
+  }
+  const textboxes = () => screen.getAllByLabelText("Skriv en uppdatering");
+
+  it("moves the one composer under Alina while she is in front, with the draft kept, and back to Chatt", () => {
+    withAlina();
+    render(<Harness />);
+    const composer = screen.getByLabelText("Skriv en uppdatering") as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Gör rubriken större" } });
+    expect(within(face("avatar")).getByTestId("avatar").dataset.composerBelow).toBe("false");
+
+    fireEvent.click(tab("Alina"));
+    expect(face("avatar").contains(composer)).toBe(true);
+    expect(face("chat").contains(composer)).toBe(false);
+    expect(textboxes()).toHaveLength(1);
+    expect(composer.value).toBe("Gör rubriken större");
+    expect(within(face("avatar")).getByTestId("avatar").dataset.composerBelow).toBe("true");
+
+    fireEvent.click(tab("Chatt"));
+    expect(face("chat").contains(composer)).toBe(true);
+    expect(composer.value).toBe("Gör rubriken större");
+    // The scene stayed where it was in the tree: leaving her face did not restart her.
+    expect(alinaState.mounts).toBe(1);
+  });
+
+  it("folds Alina away without losing the textbox, shows the latest reply instead, and unfolds", () => {
+    withAlina();
+    render(<Harness />);
+    fireEvent.click(tab("Alina"));
+    const composer = screen.getByLabelText("Skriv en uppdatering");
+    const stage = within(face("avatar")).getByTestId("avatar").parentElement as HTMLElement;
+    const fold = within(face("avatar")).getByRole("button", { name: "Fäll ihop Alina" });
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    expect(fold.getAttribute("aria-controls")).toBe(stage.id);
+
+    fireEvent.click(fold);
+    expect(stage.hidden).toBe(true);
+    expect(face("avatar").contains(composer)).toBe(true);
+    expect(within(face("avatar")).getByTestId("cube-latest-reply").textContent).toContain("Meddelande a1");
+    const unfold = within(face("avatar")).getByRole("button", { name: "Fäll ut Alina" });
+    expect(unfold.getAttribute("aria-expanded")).toBe("false");
+    expect(alinaState.mounts).toBe(1);
+
+    fireEvent.click(unfold);
+    expect(stage.hidden).toBe(false);
+    expect(within(face("avatar")).queryByTestId("cube-latest-reply")).toBeNull();
+  });
+
+  it("stays on Alina after a send from her face, and puts no button over the composer", () => {
+    withAlina();
+    const { rerender } = render(<Harness />);
+    fireEvent.click(tab("Alina"));
+    rerender(<Harness vm={makeVm({ messages: [message("u1", "user"), message("a1"), message("u2", "user"), message("a2")] })} composerTurns={1} />);
+    expect(selected("Alina")).toBe(true);
+    expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar, 2 nya");
+    expect(screen.queryByTestId("cube-new-reply")).toBeNull();
+  });
+
+  it("leaves the composer on Chatt when Alina's scene is not served here", () => {
+    agentState.value = { available: true, configured: true, messages: [] };
+    render(<Harness />);
+    fireEvent.click(tab("Alina"));
+    const composer = screen.getByLabelText("Skriv en uppdatering");
+    expect(face("chat").contains(composer)).toBe(true);
+    expect(within(face("avatar")).queryByRole("button", { name: /Fäll/ })).toBeNull();
+    expect(within(face("avatar")).getByTestId("avatar").dataset.composerBelow).toBe("false");
+  });
+});
+
 describe("H29: the admin's hidden full-log gesture on the Bygglogg tab", () => {
   afterEach(() => useAuthStore.setState({ user: null }));
 
@@ -348,6 +430,8 @@ beforeEach(() => {
   window.localStorage.clear();
   resetFullBuildLogForTests();
   agentState.value = null;
+  alinaState.configured = false;
+  alinaState.mounts = 0;
   // Reduced motion: the cube lands on a face at once instead of turning over
   // several animation frames, so a face is interactive as soon as it is chosen.
   vi.stubGlobal("matchMedia", (query: string) => ({
