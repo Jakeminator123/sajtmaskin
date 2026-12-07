@@ -201,22 +201,106 @@ describe("KostnadsfriSection data-quality regressions", () => {
 
   it("distinguishes completed builder versions from text edits, earlier companies and unknown data", () => {
     data.pages.push({ ...data.pages[0], slug: "okant-ab", companyName: "Okänt AB", quickBuilder: null });
+    data.pages.push({
+      ...data.pages[0],
+      slug: "grund-ab",
+      companyName: "Grund AB",
+      quickBuilder: { activated: true, completedEdits: 0, mailMessageId: null },
+    });
     render(<KostnadsfriSection />);
     const table = within(screen.getAllByRole("table")[0]);
     const current = within(table.getByRole("row", { name: /Nytt AB/ }));
     expect(current.getByText("Aktiverat · 2 kodändringar")).toBeTruthy();
-    expect(current.getByText("Grundversion sparad")).toBeTruthy();
+    expect(current.getByText("Byggd")).toBeTruthy();
     expect(current.getByText(`Mejlkvitto ${"a".repeat(32)}`)).toBeTruthy();
-    expect(within(table.getByRole("row", { name: /Historik AB/ })).getByText("Ej aktiverat")).toBeTruthy();
+    expect(within(table.getByRole("row", { name: /Grund AB/ })).getByText("Grundversion sparad")).toBeTruthy();
+    const history = within(table.getByRole("row", { name: /Historik AB/ }));
+    expect(history.getByText("Ej aktiverat")).toBeTruthy();
+    expect(history.getByText("Genererad")).toBeTruthy();
     expect(within(table.getByRole("row", { name: /Okänt AB/ })).getByText("Uppgift saknas")).toBeTruthy();
     expect(screen.getByText(/Uppgifter saknas för 1 företag/)).toBeTruthy();
+  });
+
+  it("splits the quick path into base versions, first real build and changed again", () => {
+    data.pages.push({
+      ...data.pages[0],
+      slug: "grund-ab",
+      companyName: "Grund AB",
+      quickBuilder: { activated: true, completedEdits: 0, mailMessageId: null },
+    });
+    data.pages.push({
+      ...data.pages[0],
+      slug: "en-andring-ab",
+      companyName: "En Ändring AB",
+      quickBuilder: { activated: true, completedEdits: 1, mailMessageId: null },
+    });
+    render(<KostnadsfriSection />);
+    const value = (label: string) => screen.getByText(label).nextElementSibling?.textContent;
+    expect(value("Grundversioner (aktiverade projekt)")).toBe("3");
+    expect(value("Första bygget klart")).toBe("2");
+    expect(value("Ändrade igen")).toBe("1");
+    expect(value("Sparade kodändringar")).toBe("3");
+    expect(screen.getByText("Det första bygget räknas som en av de tre gratis ändringarna.")).toBeTruthy();
+    expect(screen.getByText(/räknar Text och Animerat genererade grundversionen från aktiveringen/)).toBeTruthy();
   });
 
   it("marks lifetime totals as unknown when every builder binding is unreadable", () => {
     for (const page of data.pages) page.quickBuilder = null;
     render(<KostnadsfriSection />);
     expect(screen.getByText("Sparade kodändringar").nextElementSibling?.textContent).toBe("—");
-    expect(screen.getByText("Aktiverade projekt").nextElementSibling?.textContent).toBe("—");
+    expect(screen.getByText("Grundversioner (aktiverade projekt)").nextElementSibling?.textContent).toBe("—");
+    expect(screen.getByText("Första bygget klart").nextElementSibling?.textContent).toBe("—");
+    expect(screen.getByText("Ändrade igen").nextElementSibling?.textContent).toBe("—");
+  });
+
+  it("says which classic numbers need cookie consent", () => {
+    render(<KostnadsfriSection />);
+    const hint = (label: string) =>
+      screen.getAllByText(label).find((el) => el.tagName === "P")?.closest("[data-slot='card']")?.textContent;
+    expect(hint("Besök")).toContain("kräver cookie-samtycke, undre gräns");
+    expect(hint("Länkar med besök")).toContain("kräver cookie-samtycke, undre gräns");
+    const table = within(screen.getAllByRole("table")[0]);
+    expect(table.getByRole("columnheader", { name: "Besök" }).getAttribute("title")).toBe(
+      "Kräver cookie-samtycke, undre gräns.",
+    );
+    expect(table.getByRole("columnheader", { name: "Unika" }).getAttribute("title")).toBe(
+      "Kräver cookie-samtycke, undre gräns.",
+    );
+    expect(screen.getByText(/utan cookie-samtycke sedan förslagssidan fick Alinas frågor \(2026-12-07\)\. Äldre visningar krävde samtycke och är en undre gräns/)).toBeTruthy();
+  });
+
+  it("renders the direct-link funnel only when the server sends it", () => {
+    const view = render(<KostnadsfriSection />);
+    expect(screen.queryByText("Direktlänken från mejlet")).toBeNull();
+    const zeros = { accepted: 4, opened: 2, answered: 1, pressedBuild: 1, buildStarted: 1, firstBuildDone: 0, changedAgain: 0, accountSaved: null };
+    const questions = [1, 2, 3].map((position) => ({ position, answered: 0, skipped: 0 })) as NonNullable<
+      KostnadsfriAdminPayload["stepFunnel"]
+    >["groups"][number]["questions"];
+    data = {
+      ...data,
+      stepFunnel: {
+        available: true,
+        complete: true,
+        windowDays: 90,
+        checkedAt,
+        groups: (["all", "text", "animated"] as const).map((variant) => ({
+          variant,
+          counts: { ...zeros },
+          buildFactsUnknown: 0,
+          builtWithoutSteps: 0,
+          questions,
+        })),
+        outsideCohort: null,
+        unlinked: null,
+      },
+    };
+    view.rerender(<KostnadsfriSection />);
+    const card = within(screen.getByText("Direktlänken från mejlet").closest("[data-slot='card']") as HTMLElement);
+    const steps = within(card.getByRole("table", { name: "Direktlänkens steg" }));
+    expect(steps.getByText("Öppnade förslaget").closest("tr")?.textContent).toContain("2 (50 %)");
+    expect(steps.getByText("Sparade kontot").closest("tr")?.textContent).toContain("—");
+    // The register table stays the first table outside the funnel card.
+    expect(screen.getByRole("columnheader", { name: "Bransch" })).toBeTruthy();
   });
 
   it("shows queued activity separately from registered sends and reconciled SMTP events", () => {
