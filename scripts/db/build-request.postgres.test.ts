@@ -121,32 +121,72 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
     expect(replay?.status).toBe(409);
     expect(await replay!.json()).toMatchObject({ reason: "build_request_failed" });
   }, 30_000);
-  it("reads a receipt that outlived any build as expired and rebuilds the same order id exactly once", async () => {
-    const key = randomUUID();
-    const request = order(key, `/api/engine/chats/${chatId}/stream`);
-    expect(await service.acceptBuildRequest(request, chatId)).toBeNull();
-    expect((await service.replayBuildRequest(request))?.status).toBe(200);
-    expect(await service.readBuildRequestState(userId, projectId, key, chatId)).toBe("pending");
-    const outlive = (id: string) => pool.query(
-      "update prompt_handoffs set created_at = now() - ($2::int + 1) * interval '1 second' where id = $1",
-      [id, service.BUILD_REQUEST_DEAD_AFTER_SECONDS],
-    );
-    await outlive(request.id);
-    expect(await service.readBuildRequestState(userId, projectId, key, chatId)).toBe("expired");
-    expect(await service.replayBuildRequest(request)).toBeNull();
-    const retries = await Promise.all([service.acceptBuildRequest(request, chatId), service.acceptBuildRequest(request, chatId)]);
-    expect(retries.filter((result) => result === null)).toHaveLength(1);
-    expect(retries.filter((result) => result?.status === 200)).toHaveLength(1);
-    expect(await service.readBuildRequestState(userId, projectId, key, chatId)).toBe("pending");
+  describe("a receipt that outlived any build", () => {
+    // Its own chat: the version rows these cases add must not meet the other tests' receipts.
+    const deadChat = randomUUID();
+    const path = `/api/engine/chats/${deadChat}/stream`;
+    const ceiling = () => service.BUILD_REQUEST_DEAD_AFTER_SECONDS + 1;
+    beforeAll(async () => {
+      await pool.query("insert into engine_chats (id, project_id) values ($1, $2)", [deadChat, projectId]);
+      // The previous turn's version, saved long before any order below.
+      await pool.query("insert into engine_versions (id, chat_id, version_number, files_json, created_at) values ($1, $2, 1, '[]', now() - interval '2 hours')", [randomUUID(), deadChat]);
+    });
+    afterAll(async () => {
+      await pool?.query("delete from generation_billings where chat_id = $1", [deadChat]);
+    });
 
-    // A receipt whose execution ended keeps its existing meaning, however old.
-    const settledKey = randomUUID();
-    const settled = order(settledKey, `/api/engine/chats/${chatId}/stream`);
-    await service.acceptBuildRequest(settled, chatId);
-    await service.settleBuildRequest(settled);
-    await outlive(settled.id);
-    expect(await service.readBuildRequestState(userId, projectId, settledKey, chatId)).toBe("unknown");
-    expect((await service.acceptBuildRequest(settled, chatId))?.status).toBe(200);
+    it("reads as failed only when its chat got nothing since, and rebuilds the same order id exactly once", async () => {
+      const key = randomUUID();
+      const request = order(key, path);
+      expect(await service.acceptBuildRequest(request, deadChat)).toBeNull();
+      expect((await service.replayBuildRequest(request))?.status).toBe(200);
+      expect(await service.readBuildRequestState(userId, projectId, key, deadChat)).toBe("pending");
+      await pool.query("update prompt_handoffs set created_at = now() - $2::int * interval '1 second' where id = $1", [request.id, ceiling()]);
+      expect(await service.readBuildRequestState(userId, projectId, key, deadChat)).toBe("failed");
+      expect(await service.replayBuildRequest(request)).toBeNull();
+      const retries = await Promise.all([service.acceptBuildRequest(request, deadChat), service.acceptBuildRequest(request, deadChat)]);
+      expect(retries.filter((result) => result === null)).toHaveLength(1);
+      expect(retries.filter((result) => result?.status === 200)).toHaveLength(1);
+      expect(await service.readBuildRequestState(userId, projectId, key, deadChat)).toBe("pending");
+
+      // A receipt whose execution ended keeps its existing meaning, however old.
+      const settledKey = randomUUID();
+      const settled = order(settledKey, path);
+      await service.acceptBuildRequest(settled, deadChat);
+      await service.settleBuildRequest(settled);
+      await pool.query("update prompt_handoffs set created_at = now() - $2::int * interval '1 second' where id = $1", [settled.id, ceiling()]);
+      expect(await service.readBuildRequestState(userId, projectId, settledKey, deadChat)).toBe("unknown");
+      expect((await service.acceptBuildRequest(settled, deadChat))?.status).toBe(200);
+    });
+
+    it("is never read as failed or rebuilt when its build saved and charged a version before it died (F2)", async () => {
+      const key = randomUUID();
+      const request = order(key, path);
+      expect(await service.acceptBuildRequest(request, deadChat)).toBeNull();
+      // The invocation saves its version, writes the billing marker, and dies
+      // before completeBuildRequest marks the receipt.
+      const versionId = randomUUID();
+      await pool.query("insert into engine_versions (id, chat_id, version_number, files_json) values ($1, $2, (select coalesce(max(version_number), 0) + 1 from engine_versions where chat_id = $2), '[]')", [versionId, deadChat]);
+      await pool.query(`insert into generation_billings (id, version_id, chat_id, user_id, status, credits_charged, markup_basis_points, usd_to_sek_ore, sek_per_credit_ore, pricing_version)
+        values ($1, $2, $3, $4, 'charged', 7, 30000, 1050, 75, 'test')`, [randomUUID(), versionId, deadChat, userId]);
+      // Then the route ceiling passes: the whole timeline moves back together.
+      await pool.query("update prompt_handoffs set created_at = created_at - $2::int * interval '1 second' where id = $1", [request.id, ceiling()]);
+      await pool.query("update engine_versions set created_at = created_at - $2::int * interval '1 second' where id = $1", [versionId, ceiling()]);
+      await pool.query("update generation_billings set created_at = created_at - $2::int * interval '1 second' where version_id = $1", [versionId, ceiling()]);
+      const before = (await pool.query("select payload, created_at from prompt_handoffs where id = $1", [request.id])).rows[0];
+
+      expect(await service.readBuildRequestState(userId, projectId, key, deadChat)).toBe("unknown");
+      expect(await (await service.replayBuildRequest(request))!.json()).toEqual({ id: deadChat, reusedBuildRequest: true });
+      const retries = await Promise.all([service.acceptBuildRequest(request, deadChat), service.acceptBuildRequest(request, deadChat)]);
+      expect(retries.map((result) => result?.status)).toEqual([200, 200]);
+      // Not re-armed: the receipt is exactly as the dead invocation left it.
+      expect((await pool.query("select payload, created_at from prompt_handoffs where id = $1", [request.id])).rows[0]).toEqual(before);
+
+      // The charge alone is enough: without the version row it still never reads as failed.
+      await pool.query("delete from engine_versions where id = $1", [versionId]);
+      expect(await service.readBuildRequestState(userId, projectId, key, deadChat)).toBe("unknown");
+      expect((await service.acceptBuildRequest(request, deadChat))?.status).toBe(200);
+    });
   });
   it("observes only the matching owner/project/chat, preserving legacy and uncertain outcomes", async () => {
     const key = randomUUID();

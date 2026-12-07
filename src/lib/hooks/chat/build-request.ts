@@ -21,13 +21,6 @@ const memoryOnly = new Set<string>();
 const prefix = "sajtmaskin:pending-build:";
 /** A server `done` frame confirmed failure; unlike a transport error, this attempt has ended. */
 export class ConfirmedBuildFailure extends Error {}
-/**
- * The receipt outlived any possible build without a terminal marker. The
- * attempt has ended, so its order is finished like a failure and a new attempt
- * orders anew, but nothing confirms that it saved nothing: never tell the
- * customer it did.
- */
-export class ExpiredBuildRequest extends ConfirmedBuildFailure {}
 /** The build ended, but whether it saved anything is unknown: never a reason to rebuild. */
 export class UnknownBuildOutcome extends Error {}
 
@@ -261,15 +254,17 @@ export async function readReplayedBuildChat(chatId: string, signal: AbortSignal)
     (message.role === "user" || message.role === "assistant") && typeof message.content === "string");
 }
 
-/** Lines the customer sees after the connection to a build was lost. */
+/**
+ * Lines the customer sees after the connection to a build was lost. `failed`
+ * is said only when the server knows nothing was saved; when it cannot know,
+ * the line is `unknown`, which offers no new build.
+ */
 export const STALLED_BUILD_MESSAGES = {
   checking: "Vi tappade kontakten med bygget. Vi kollar om det hann bli klart …",
   failed: "Bygget avbröts innan något sparades. Tryck på Försök igen för att bygga på nytt.",
-  expired: "Bygget hann inte bli klart, och vi kan inte se om något sparades. Titta i versionslistan, eller tryck på Försök igen för att bygga på nytt.",
-  unknown: "Bygget stannade och vi kan inte se om något hann sparas. Titta i versionslistan innan du bygger igen.",
+  unknown: "Bygget stannade och vi kan inte se om något hann sparas. Titta i versionslistan, eller ladda om sidan, innan du bygger igen.",
   unresolved: "Vi kunde inte nå bygget just nu. Tryck på Försök igen för att kolla igen.",
 } as const;
-const EXPIRED_BUILD_ERROR = "Bygget hann inte bli klart, och vi kan inte se om något sparades. Titta i versionslistan innan du bygger igen.";
 
 /** A «Försök igen» belongs to the chat its failure happened in (`null`: a new site before its chat existed). */
 export type BuildRetry = { chatId: string | null; run: () => void };
@@ -337,19 +332,18 @@ export function isBuildCheck(controller: AbortController | null | undefined): bo
 export type StalledBuildOutcome =
   | { state: "completed"; versionId?: string }
   | { state: "failed" }
-  | { state: "expired" }
   | { state: "unknown" }
   | { state: "unresolved" };
 
 /**
  * The connection to a build was lost: read what its order became instead of
  * showing an error. The server stops a build whose client left and marks the
- * receipt, and a receipt that outlived any build reads as expired, so
- * following it ends. A failed or expired order is finished here so that a new
- * attempt gets a new order id; only a confirmed failure is told as "nothing
- * was saved". An unknown outcome may have saved a paid version, so its order
- * is kept and no retry is offered; an unresolved read is kept so a retry
- * reconnects to it. Never resubmits.
+ * receipt, and a receipt that outlived any build ends too (failed when its
+ * chat got nothing since, otherwise unknown), so following it ends. A failed
+ * order is finished here so that a new attempt gets a new order id. An
+ * unknown outcome may have saved a paid version, so its order is kept and no
+ * retry is offered; an unresolved read is kept so a retry reconnects to it.
+ * Never resubmits.
  */
 export async function resolveStalledBuildRequest(
   chatId: string,
@@ -365,7 +359,7 @@ export async function resolveStalledBuildRequest(
     signal.throwIfAborted();
     if (error instanceof ConfirmedBuildFailure) {
       finishBuildRequest(order.scope, order.id);
-      return { state: error instanceof ExpiredBuildRequest ? "expired" : "failed" };
+      return { state: "failed" };
     }
     return { state: error instanceof UnknownBuildOutcome ? "unknown" : "unresolved" };
   }
@@ -384,7 +378,6 @@ export async function followReplayedBuildRequest(chatId: string, id: string, sig
     const { state, versionId } = await response.json();
     signal.throwIfAborted();
     if (state === "failed") throw new ConfirmedBuildFailure("Det tidigare byggförsöket avslutades utan en ny artefakt. Försök igen.");
-    if (state === "expired") throw new ExpiredBuildRequest(EXPIRED_BUILD_ERROR);
     // Read AFTER the terminal marker. A snapshot from before completion may
     // contain the previous turn's version/question and must not end this order.
     if (state === "completed") {

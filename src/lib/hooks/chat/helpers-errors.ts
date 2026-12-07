@@ -210,9 +210,10 @@ export function isStreamStalled(signal: AbortSignal | null | undefined): boolean
 }
 
 /**
- * Abort reason when the customer stops the build (Avbryt, another chat). The
- * server stops it too, so its order is finished: the same text sent again
- * (Laga always is) orders anew instead of following the stopped build.
+ * Abort reason when the customer presses Avbryt. The server stops the build
+ * too, so its order is finished: the same text sent again (Laga always is)
+ * orders anew instead of following the stopped build. Leaving the chat aborts
+ * without this reason and keeps the order, so coming back reconnects.
  */
 export class BuildCancelledError extends Error {
   override name = "AbortError";
@@ -226,12 +227,14 @@ export function isBuildCancelled(signal: AbortSignal | null | undefined): boolea
 }
 
 /**
- * The response stream broke on the way: browsers report a lost connection as
- * a TypeError (iOS "Load failed" after the page was in the background, Chrome
- * offline or a network change). The build's own receipt says what it became.
+ * The response stream broke on the way, not by our own abort: every error the
+ * sender used to report as "Anslutningen bröts" ({@link isNetworkError}).
+ * Browsers report a lost connection as a TypeError (iOS "Load failed" after
+ * the page was in the background, Chrome offline or a network change). Once
+ * the server accepted the order, its receipt says what the build became.
  */
 export function isBrokenStream(error: unknown, signal: AbortSignal | null | undefined): boolean {
-  return !signal?.aborted && error instanceof TypeError;
+  return !signal?.aborted && isNetworkError(error);
 }
 
 /**

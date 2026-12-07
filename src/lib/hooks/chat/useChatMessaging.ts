@@ -254,6 +254,8 @@ export function useChatMessaging(params: ChatMessagingParams): ChatMessagingRetu
       streamAbortRef.current?.abort();
       streamAbortRef.current = null;
       clearStreamSafetyTimer();
+      // Leaving the builder: no sender is left for a «Försök igen» on screen.
+      dismissBuildRetry();
     };
   }, [clearStreamSafetyTimer]);
 

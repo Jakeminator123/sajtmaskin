@@ -344,7 +344,7 @@ export function useSendMessage(
             return completeFollowedOrder(order, outcome.versionId ? { versionId: outcome.versionId } : {});
           }
           mutateVersions();
-          // A failed or expired order is finished, so a retry builds anew; an unresolved one reconnects.
+          // A failed order is finished, so a retry builds anew; an unresolved one reconnects.
           const message = announceStalledBuild(outcome.state, {
             chatId, run: () => retryBuildRef?.current?.({ chatId, message: messageText, options }),
           });

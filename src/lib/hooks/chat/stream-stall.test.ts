@@ -254,7 +254,7 @@ describe("a new site whose stream falls silent", () => {
   });
 });
 
-describe("a connection that breaks or a build that outlived its receipt", () => {
+describe("a follow-up whose connection breaks", () => {
   it("shows the finished version after a broken follow-up stream (iOS Load failed)", async () => {
     buildState = { state: "completed", versionId: "v2" };
     snapshot = [{ id: "u", role: "user", content: "Byt färg på knappen" }, { id: "a", role: "assistant", content: "Klart" }];
@@ -268,16 +268,19 @@ describe("a connection that breaks or a build that outlived its receipt", () => 
     expect(toast.error).not.toHaveBeenCalled();
   });
 
-  it("never says that nothing was saved when the receipt only expired, and lets a retry order anew", async () => {
-    buildState = { state: "expired" };
+  it("offers a retry that orders anew when the receipt says the build failed (Chrome network change)", async () => {
+    buildState = { state: "failed" };
+    handleSseStream.mockImplementationOnce((_response: Response, context: StreamContext) => {
+      context.touchStreamSafetyTimer();
+      return Promise.reject(new TypeError("network error"));
+    });
     const { result, assistant } = harness();
-    let sent!: Promise<SendMessageOutcome>;
-    await act(async () => { sent = result.current.sendMessage("Byt färg på knappen"); });
-    await advance(STREAM_SILENCE_TIMEOUT_MS);
-    expect(await sent).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.expired });
-    expect(assistant()?.content).toContain(STALLED_BUILD_MESSAGES.expired);
-    expect(assistant()?.content).not.toContain(STALLED_BUILD_MESSAGES.failed);
-    expect(isBuildRequestPending("project_1:chat_1", orderIdOf(posts()[0]))).toBe(false);
+    let outcome!: SendMessageOutcome;
+    await act(async () => { outcome = await result.current.sendMessage("Byt färg på knappen"); });
+    expect(outcome).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.failed });
+    expect(receiptReads()).toHaveLength(1);
+    expect(assistant()?.content).toContain(STALLED_BUILD_MESSAGES.failed);
+    expect(toast.error).not.toHaveBeenCalled();
     handleSseStream.mockResolvedValueOnce({});
     await act(async () => { retryAction().onClick(); await vi.advanceTimersByTimeAsync(0); });
     expect(posts()).toHaveLength(2);
@@ -297,6 +300,20 @@ describe("a retry and a background check belong to the chat they started in", ()
     await openChat(opened);
     expect(toast.dismiss).toHaveBeenCalled();
     await act(async () => { retry.onClick(); await vi.advanceTimersByTimeAsync(0); });
+    // Neither chat_2's stream nor a new site (chat null) gets chatt 1's text.
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("ignores a late Laga retry after a busy lock once the customer opened another chat", async () => {
+    fetchMock.mockImplementationOnce(async () => Response.json({ reason: "generation_in_progress" }, { status: 409 }));
+    const { result, openChat } = harness();
+    await act(async () => { await result.current.sendMessage("Preview verkar vara fel eller laddar inte. Fixa versionen.", {
+      promptSourceMeta: { sourceKind: "autofix", isTechnical: true, preservePayload: true },
+    }); });
+    const [, toastOptions] = toast.error.mock.calls.at(-1)!;
+    expect(toastOptions.action.label).toBe("Försök igen");
+    await openChat("chat_2");
+    await act(async () => { toastOptions.action.onClick(); await vi.advanceTimersByTimeAsync(0); });
     expect(posts()).toHaveLength(1);
   });
 
