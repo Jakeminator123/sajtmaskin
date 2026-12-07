@@ -44,6 +44,10 @@ export function sanitizeBuilderReturnTo(raw: unknown): string | null {
   if (url.origin !== PARSE_ORIGIN || !isBuilderPath(url.pathname)) return null;
   const path = `${url.pathname}${url.search}${url.hash}`;
   if (path.includes("//") || path.includes("\\")) return null;
+  // Parsningen procentkodar tecken utanför ASCII, så sökvägen kan bli längre än
+  // det som kom in. Samma gräns gäller det som lämnas ut: då godtas värdet
+  // igen nästa gång det läses, och Stripes adresser håller sig korta.
+  if (path.length > MAX_RETURN_TO_LENGTH) return null;
   return path;
 }
 

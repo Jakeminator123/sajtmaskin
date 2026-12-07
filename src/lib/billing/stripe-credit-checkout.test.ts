@@ -77,6 +77,9 @@ describe("stripePriceMatchesCreditPackage", () => {
     expect(stripePriceMatchesCreditPackage(MATCHING_PRICE, PACKAGE)).toBe(true);
     // Den gamla katalogposten: 99 kr för Mellanpaketet.
     expect(stripePriceMatchesCreditPackage({ ...MATCHING_PRICE, unit_amount: 9900 }, PACKAGE)).toBe(false);
+    // Beloppet ska stämma på öret: varken ett öre under eller ett öre över duger.
+    expect(stripePriceMatchesCreditPackage({ ...MATCHING_PRICE, unit_amount: 35999 }, PACKAGE)).toBe(false);
+    expect(stripePriceMatchesCreditPackage({ ...MATCHING_PRICE, unit_amount: 36001 }, PACKAGE)).toBe(false);
     expect(stripePriceMatchesCreditPackage({ ...MATCHING_PRICE, currency: "eur" }, PACKAGE)).toBe(false);
     expect(stripePriceMatchesCreditPackage({ ...MATCHING_PRICE, unit_amount: null }, PACKAGE)).toBe(false);
     expect(stripePriceMatchesCreditPackage({ ...MATCHING_PRICE, type: "recurring" }, PACKAGE)).toBe(false);
