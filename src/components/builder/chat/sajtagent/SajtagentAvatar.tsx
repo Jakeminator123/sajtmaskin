@@ -25,7 +25,17 @@ export type SajtagentAvatarVariant = "inline" | "stage";
  * text. `/api/alina/config` avgör om scenen finns; annars syns ingen knapp och
  * kubens Alina-sida säger att hon svarar i text.
  */
-export function SajtagentAvatar({ variant = "inline" }: { variant?: SajtagentAvatarVariant }) {
+export function SajtagentAvatar({
+  variant = "inline",
+  composerBelow = false,
+}: {
+  variant?: SajtagentAvatarVariant;
+  /**
+   * Bara `stage`: komposern står direkt under scenen (byggkubens Alina-sida),
+   * så texten pekar dit i stället för till chattsidan.
+   */
+  composerBelow?: boolean;
+}) {
   const agent = useSajtagent();
   const alinaEnabled = useAlinaAvatarEnabled();
   const [enabled, setEnabled] = useState(false);
@@ -43,7 +53,7 @@ export function SajtagentAvatar({ variant = "inline" }: { variant?: SajtagentAva
             Alinas bild och röst är inte tillgängliga här. Hon svarar som vanligt i text.
           </p>
         ) : enabled ? (
-          <ActiveAlina variant="stage" onTextOnly={() => setEnabled(false)} />
+          <ActiveAlina variant="stage" composerBelow={composerBelow} onTextOnly={() => setEnabled(false)} />
         ) : (
           <>
             <span className="bg-primary/10 text-primary flex size-14 items-center justify-center rounded-full">
@@ -52,8 +62,10 @@ export function SajtagentAvatar({ variant = "inline" }: { variant?: SajtagentAva
             <div className="max-w-xs space-y-1 text-center">
               <p className="text-foreground text-sm font-medium">Prata med Alina</p>
               <p className="text-muted-foreground text-xs leading-5">
-                Alina läser upp sina svar med röst och bild. Du skriver eller talar i samma chatt
-                som vanligt.
+                Alina läser upp sina svar med röst och bild.{" "}
+                {composerBelow
+                  ? "Du skriver eller talar i textrutan nedanför."
+                  : "Du skriver eller talar i samma chatt som vanligt."}
               </p>
             </div>
             <Button type="button" size="sm" onClick={() => setEnabled(true)}>
@@ -98,9 +110,11 @@ export function SajtagentAvatar({ variant = "inline" }: { variant?: SajtagentAva
 
 function ActiveAlina({
   variant,
+  composerBelow = false,
   onTextOnly,
 }: {
   variant: SajtagentAvatarVariant;
+  composerBelow?: boolean;
   /** Bara scenvarianten: där finns ingen knapp utanför scenen som stänger av. */
   onTextOnly?: () => void;
 }) {
@@ -147,7 +161,9 @@ function ActiveAlina({
         </div>
         <div className="space-y-1 text-center">
           <p className="text-muted-foreground text-[11px]">
-            Skriv eller använd mikrofonen i textrutan på chattsidan.
+            {composerBelow
+              ? "Skriv eller använd mikrofonen i textrutan nedanför."
+              : "Skriv eller använd mikrofonen i textrutan på chattsidan."}
           </p>
           {onTextOnly ? (
             <Button

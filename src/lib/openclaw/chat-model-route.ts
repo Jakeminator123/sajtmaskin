@@ -6,7 +6,9 @@
  * granskning, bilaga eller kod att analysera. Dit hör också mandatets egna
  * väckningar under armerad autonomi: svaret på dem skickas av sig självt. Och
  * ett ändringsönskemål som inte är en order: svaret är ett förslag som kunden
- * kör med kortets knapp som det skrevs (`isOpenClawSiteChangeWish`). Att
+ * kör med kortets knapp som det skrevs (`isOpenClawSiteChangeWish`). Samma
+ * sak gäller ett ja på frågan Alina själv ställde efter ett bygge
+ * (`acceptsPostBuildSuggestion`, H29). Att
  * befogenheter är påslagna räcker inte längre; en enkel fråga eller småprat
  * från en ägare går till en lättare modell. Gäster får alltid den lätta
  * modellen (H04).
@@ -22,7 +24,12 @@ import {
   opensWithQuestionWord,
 } from "@/lib/builder/composer-route";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
-import { classifyAgentMessage, isAgentLookupTurn, isArmedWakeTurn } from "./agent-message-kind";
+import {
+  classifyAgentMessage,
+  isAgentLookupTurn,
+  isArmedWakeTurn,
+  POST_BUILD_DIGEST_PREFIX,
+} from "./agent-message-kind";
 import {
   decideOpenClawRoutingIntent,
   type OpenClawChatMessageLike,
@@ -131,6 +138,42 @@ export function latestOpenClawCustomerTurn(
   return "";
 }
 
+const AFFIRMATIVE_OPENING =
+  /^[\s"'«»“”(]*(?:ja|japp|jajamän|jadå|yes|yep|yeah|ok(?:ej|ay)?|absolut|gärna|visst|kör)(?![\p{L}\p{N}_])/iu;
+
+/**
+ * H29: efter ett bygge kommenterar Alina resultatet och får fråga om en
+ * ändring till («Ska vi inte också rätta rubriken?»). Ett ja på den frågan
+ * namnger ingen ändring, så inget annat i regeln känner igen turen, men svaret
+ * är förslaget kunden kör som det skrevs. Sant bara när kundens senaste tur
+ * öppnar jakande, Alinas svar närmast före innehåller en fråga, och det svaret
+ * var hennes kommentar till ett byggresultat. Väljer bara modell, aldrig en
+ * befogenhet.
+ */
+export function acceptsPostBuildSuggestion(messages: readonly OpenClawChatMessageLike[]): boolean {
+  let index = messages.length - 1;
+  const isCustomerTurn = (message: OpenClawChatMessageLike | undefined) =>
+    message?.role === "user" && typeof message.content === "string" &&
+    Boolean(message.content.trim()) && !isAgentLookupTurn(message.content);
+  while (index >= 0 && !isCustomerTurn(messages[index])) index -= 1;
+  if (index < 0 || !AFFIRMATIVE_OPENING.test(messages[index]?.content ?? "")) return false;
+  let asked = false;
+  for (index -= 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    const content = typeof message?.content === "string" ? message.content : "";
+    if (!content.trim()) continue;
+    if (message?.role === "assistant") {
+      // Alinas svar närmast före avgör; äldre svar i samma tur är hennes läsrundor.
+      if (!asked && !/[?？]/u.test(content)) return false;
+      asked = true;
+      continue;
+    }
+    if (message?.role !== "user" || isAgentLookupTurn(content)) continue;
+    return asked && content.trimStart().startsWith(POST_BUILD_DIGEST_PREFIX);
+  }
+  return false;
+}
+
 export function decideOpenClawTurnNeed(input: {
   messages: readonly OpenClawChatMessageLike[];
   /** The client's per-turn consent (`resolveAgentActionConsent`): an order or a confirmed proposal. */
@@ -157,6 +200,8 @@ export function decideOpenClawTurnNeed(input: {
   if (input.buildConsent || (text && composerAllowsAgentBuild({ mode: "auto", text }))) return "change";
   // The answer to a wish is a proposal the customer runs as written.
   if (text && isOpenClawSiteChangeWish(text)) return "change";
+  // So is the answer to a yes on the change Alina asked about after a build.
+  if (acceptsPostBuildSuggestion(input.messages)) return "change";
   if (input.hasAttachment) return "attachment";
   return "simple";
 }

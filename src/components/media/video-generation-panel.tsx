@@ -6,6 +6,7 @@ import type { VideoGenerationIntent } from "@/lib/media/video-generation-intent"
 import { prepareGeneratedVideoInBuilder, type VideoBuilderHandoff } from "@/lib/media/video-builder-action";
 import { getBuilderBridge } from "@/lib/openclaw/builder-bridge";
 import {
+  VIDEO_FROM_TEXT_ENABLED,
   VIDEO_GENERATION_PROMPT_MAX_LENGTH,
   VIDEO_GENERATION_SOURCE_MIME_TYPES,
   parseVideoGenerationMediaId,
@@ -18,6 +19,9 @@ import {
 type SourceImage = { id: string; filename: string; mimeType: string; fileType: string; projectId: string | null };
 type MediaLibraryImage = Omit<SourceImage, "id"> & { id: unknown };
 type Context = VideoGenerationsResponse & { projectId: string; images: SourceImage[] };
+/** En beställning utan startbild finns bara när video från text är påslagen. */
+type PanelOrder = Omit<VideoGenerationOrder, "sourceMediaId"> & { sourceMediaId?: string };
+type MediaKind = "video" | "image";
 type Props = {
   projectId?: string;
   chatId?: string | null;
@@ -26,6 +30,11 @@ type Props = {
   onClose: () => void;
   onSaved?: (job: VideoGenerationJob) => void;
   allowBuilderHandoff?: boolean;
+  /**
+   * Startbilden är valfri och videon kan skapas från bara beskrivningen.
+   * Följer `VIDEO_FROM_TEXT_ENABLED`; prop:en finns för tester.
+   */
+  allowTextOnly?: boolean;
 };
 
 const ENDPOINT = "/api/media/video-generations";
@@ -53,7 +62,16 @@ function isActive(job: VideoGenerationJob | undefined) {
   return job?.status === "pending" || job?.status === "processing";
 }
 
-export function VideoGenerationPanel({ projectId, chatId, intent, onClose, onSaved, requestId, allowBuilderHandoff = false }: Props) {
+/**
+ * «Skapa media»: video och bild på ett ställe (H29 B). Video beställs här med
+ * pris som visas och godkänns före beställningen. En egen bildgenerator finns
+ * inte; fliken Bild säger hur bygget skaffar bilder i stället.
+ */
+export function VideoGenerationPanel({
+  projectId, chatId, intent, onClose, onSaved, requestId, allowBuilderHandoff = false,
+  allowTextOnly = VIDEO_FROM_TEXT_ENABLED,
+}: Props) {
+  const [kind, setKind] = useState<MediaKind>("video");
   const [context, setContext] = useState<Context>();
   const [prompt, setPrompt] = useState(intent?.prompt ?? "");
   const [sourceId, setSourceId] = useState(intent?.sourceMediaId ?? "");
@@ -63,7 +81,7 @@ export function VideoGenerationPanel({ projectId, chatId, intent, onClose, onSav
   const [prepared, setPrepared] = useState(false);
   const [handoff, setHandoff] = useState<VideoBuilderHandoff>();
   const scope = useRef<AbortController>(null);
-  const order = useRef<VideoGenerationOrder>(null);
+  const order = useRef<PanelOrder>(null);
   const orderedAgainstVersion = useRef<string | undefined>(undefined);
   const posting = useRef(false);
   const paidJobId = useRef<string | null>(null);
@@ -107,7 +125,7 @@ export function VideoGenerationPanel({ projectId, chatId, intent, onClose, onSav
         setContext({ ...config, images, projectId: verifiedProjectId });
       }
     })().catch((reason: unknown) => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Kunde inte öppna Skapa video.");
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Kunde inte öppna Skapa media.");
     });
     return () => controller.abort();
   }, [chatId, projectId]);
@@ -116,11 +134,11 @@ export function VideoGenerationPanel({ projectId, chatId, intent, onClose, onSav
     const signal = scope.current?.signal;
     if (!signal || signal.aborted || !context?.enabled || posting.current || paidJobId.current) return;
     const source = context.images.find((image) => image.id === sourceId);
-    if (!source || !prompt.trim() || prompt.trim().length > VIDEO_GENERATION_PROMPT_MAX_LENGTH || context.quote.credits > maxCredits) return;
+    if ((!source && !allowTextOnly) || !prompt.trim() || prompt.trim().length > VIDEO_GENERATION_PROMPT_MAX_LENGTH || context.quote.credits > maxCredits) return;
     // After an ambiguous network failure, repeat precisely the same order ID.
-    const next = order.current ?? {
+    const next: PanelOrder = order.current ?? {
       projectId: context.projectId,
-      sourceMediaId: source.id,
+      ...(source ? { sourceMediaId: source.id } : {}),
       prompt: prompt.trim(),
       requestId: requestId ?? crypto.randomUUID(),
       maxCredits,
@@ -157,11 +175,12 @@ export function VideoGenerationPanel({ projectId, chatId, intent, onClose, onSav
       posting.current = false;
       if (!signal.aborted) setBusy(false);
     }
-  }, [chatId, context, prompt, requestId, retryOrder, sourceId]);
+  }, [allowTextOnly, chatId, context, prompt, requestId, retryOrder, sourceId]);
 
   const approvedCredits = intent?.approvedCredits;
   useEffect(() => {
-    if (autoTried.current || approvedCredits === undefined || !context?.enabled ||
+    // Only while the Video tab, with its price line, is what the customer sees.
+    if (kind !== "video" || autoTried.current || approvedCredits === undefined || !context?.enabled ||
         context.quote.credits > approvedCredits || !intent?.sourceMediaId ||
         sourceId !== intent.sourceMediaId || prompt !== intent.prompt || !prompt.trim()) return;
     // The budget is explicit in the user’s command. The price is shown before
@@ -171,7 +190,7 @@ export function VideoGenerationPanel({ projectId, chatId, intent, onClose, onSav
       void submit(context.quote.credits);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [approvedCredits, context, intent?.prompt, intent?.sourceMediaId, prompt, sourceId, submit]);
+  }, [approvedCredits, context, intent?.prompt, intent?.sourceMediaId, kind, prompt, sourceId, submit]);
 
   useEffect(() => {
     if (!job || !isActive(job) || !context || job.projectId !== context.projectId) return;
@@ -227,11 +246,35 @@ export function VideoGenerationPanel({ projectId, chatId, intent, onClose, onSav
     onSaved?.(job);
   }, [job, onSaved]);
   return (
-    <section aria-label="Skapa video" className="space-y-3 rounded-xl border border-current/20 p-3 text-sm">
+    <section aria-label="Skapa media" className="space-y-3 rounded-xl border border-current/20 p-3 text-sm">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="font-semibold">Skapa video</h3>
-        <Button type="button" size="sm" variant="ghost" onClick={onClose}>Stäng videoskaparen</Button>
+        <h3 className="font-semibold">Skapa media</h3>
+        <Button type="button" size="sm" variant="ghost" onClick={onClose} className="max-sm:h-11">Stäng</Button>
       </div>
+      <div role="group" aria-label="Vad vill du skapa?" className="bg-muted/40 inline-flex rounded-lg p-0.5">
+        {([["video", "Video"], ["image", "Bild"]] as const).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={kind === value}
+            onClick={() => setKind(value)}
+            className={`focus-visible:ring-ring h-8 rounded-md px-3 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none max-sm:h-11 max-sm:px-4 ${
+              // Samma markering som lägesväljaren i komposern: `bg-background`
+              // mot panelens egen bakgrund syntes inte.
+              kind === value ? "bg-primary/15 text-foreground ring-primary/40 ring-1" : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {kind === "image" ? (
+        <p role="status" className="text-muted-foreground text-xs leading-5">
+          En egen bildgenerator finns inte än. Med AI-bilder påslaget under Verktyg lägger bygget själv in bilder
+          som passar sajten. Beskriv i chatten vilken bild du vill ha, eller ladda upp en egen med plusknappen.
+        </p>
+      ) : (
+      <>
       {error && <p role="alert">{error}</p>}
       {!context && !error && <p role="status">Hämtar pris och startbilder…</p>}
       {context && !context.enabled && <p role="status">Videogenerering är inte aktiverad i den här miljön.</p>}
@@ -251,20 +294,20 @@ export function VideoGenerationPanel({ projectId, chatId, intent, onClose, onSav
             {intent.placement ? ` Placering: ${intent.placement}` : ""}
           </p>}
           <label className="block">
-            Startbild från mediebanken
-            <select className="block w-full rounded border bg-background p-2 text-foreground" required value={sourceId}
+            {allowTextOnly ? "Startbild (valfri)" : "Startbild från mediebanken"}
+            <select className="block w-full rounded border bg-background p-2 text-foreground" required={!allowTextOnly} value={sourceId}
               disabled={busy || retryOrder} onChange={(event) => setSourceId(event.currentTarget.value)}>
-              <option value="">Välj en startbild</option>
+              <option value="">{allowTextOnly ? "Ingen startbild, bara beskrivningen" : "Välj en startbild"}</option>
               {context.images.map((image) => <option key={image.id} value={image.id}>{image.filename}</option>)}
             </select>
           </label>
-          {!context.images.length && <p>Ladda upp en PNG-, JPEG- eller WebP-bild i mediebanken för att börja.</p>}
+          {!context.images.length && !allowTextOnly && <p>Ladda upp en PNG-, JPEG- eller WebP-bild i mediebanken för att börja.</p>}
           <label className="block">
             Beskriv hur videon ska röra sig
             <textarea className="block w-full rounded border bg-background p-2 text-foreground" required rows={2} maxLength={VIDEO_GENERATION_PROMPT_MAX_LENGTH}
               value={prompt} disabled={busy || retryOrder} onChange={(event) => setPrompt(event.currentTarget.value)} />
           </label>
-          <Button type="submit" size="sm" disabled={busy || !sourceId || !prompt.trim() || prompt.trim().length > VIDEO_GENERATION_PROMPT_MAX_LENGTH}>
+          <Button type="submit" size="sm" className="max-sm:h-11" disabled={busy || (!sourceId && !allowTextOnly) || !prompt.trim() || prompt.trim().length > VIDEO_GENERATION_PROMPT_MAX_LENGTH}>
             {busy ? "Beställer…" : retryOrder ? "Kontrollera samma beställning" : `Beställ video för ${context.quote.credits} krediter`}
           </Button>
         </form>
@@ -304,6 +347,8 @@ export function VideoGenerationPanel({ projectId, chatId, intent, onClose, onSav
               onClick={() => setJob(existing)}>Följ video {existing.id.slice(0, 8)}</Button>
           ))}
         </div>
+      )}
+      </>
       )}
     </section>
   );

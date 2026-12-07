@@ -6,6 +6,8 @@ import { CUBE_FACE_IDS, type CubeFaceId } from "./cube-model";
 import type { CubeMode } from "./cube-layout-storage";
 import { cubeFrame, type Size } from "./card-layout";
 
+const buildlogTabPress = vi.fn();
+
 function faces(): Record<CubeFaceId, CubeFaceSpec> {
   const out = {} as Record<CubeFaceId, CubeFaceSpec>;
   for (const id of CUBE_FACE_IDS) {
@@ -19,6 +21,7 @@ function faces(): Record<CubeFaceId, CubeFaceSpec> {
           <div data-testid={`content-${id}`}>{id}</div>
         ),
       badge: id === "answers" ? 3 : undefined,
+      onTabPress: id === "buildlog" ? buildlogTabPress : undefined,
     };
   }
   return out;
@@ -180,6 +183,23 @@ describe("BuilderCube", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("H29: reports every press on a face's tab and card-bar button through onTabPress", () => {
+    buildlogTabPress.mockClear();
+    const view = render(<Harness />);
+    fireEvent.click(screen.getByRole("tab", { name: "buildlog" }));
+    fireEvent.click(screen.getByRole("tab", { name: "buildlog" }));
+    expect(buildlogTabPress).toHaveBeenCalledTimes(2);
+    // Other faces have none, and nothing else calls it.
+    fireEvent.click(screen.getByRole("tab", { name: "tools" }));
+    expect(buildlogTabPress).toHaveBeenCalledTimes(2);
+    view.unmount();
+
+    render(<Harness initialMode="cards" />);
+    const bar = screen.getByRole("toolbar", { name: "Kort" });
+    fireEvent.click(bar.querySelector(`[aria-controls="${face("buildlog").id}"]`) as HTMLButtonElement);
+    expect(buildlogTabPress).toHaveBeenCalledTimes(3);
   });
 
   it("folds a card into the bar (still mounted) and reopens it on top", () => {
