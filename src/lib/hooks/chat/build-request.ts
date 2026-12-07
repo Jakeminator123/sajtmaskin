@@ -21,6 +21,13 @@ const memoryOnly = new Set<string>();
 const prefix = "sajtmaskin:pending-build:";
 /** A server `done` frame confirmed failure; unlike a transport error, this attempt has ended. */
 export class ConfirmedBuildFailure extends Error {}
+/**
+ * The receipt outlived any possible build without a terminal marker. The
+ * attempt has ended, so its order is finished like a failure and a new attempt
+ * orders anew, but nothing confirms that it saved nothing: never tell the
+ * customer it did.
+ */
+export class ExpiredBuildRequest extends ConfirmedBuildFailure {}
 /** The build ended, but whether it saved anything is unknown: never a reason to rebuild. */
 export class UnknownBuildOutcome extends Error {}
 
@@ -254,23 +261,50 @@ export async function readReplayedBuildChat(chatId: string, signal: AbortSignal)
     (message.role === "user" || message.role === "assistant") && typeof message.content === "string");
 }
 
-/** Lines the customer sees after a silent build stream was given up. */
+/** Lines the customer sees after the connection to a build was lost. */
 export const STALLED_BUILD_MESSAGES = {
-  checking: "Anslutningen till bygget tystnade. Vi kollar om det hann bli klart …",
+  checking: "Vi tappade kontakten med bygget. Vi kollar om det hann bli klart …",
   failed: "Bygget avbröts innan något sparades. Tryck på Försök igen för att bygga på nytt.",
+  expired: "Bygget hann inte bli klart, och vi kan inte se om något sparades. Titta i versionslistan, eller tryck på Försök igen för att bygga på nytt.",
   unknown: "Bygget stannade och vi kan inte se om något hann sparas. Titta i versionslistan innan du bygger igen.",
   unresolved: "Vi kunde inte nå bygget just nu. Tryck på Försök igen för att kolla igen.",
 } as const;
+const EXPIRED_BUILD_ERROR = "Bygget hann inte bli klart, och vi kan inte se om något sparades. Titta i versionslistan innan du bygger igen.";
+
+/** A «Försök igen» belongs to the chat its failure happened in (`null`: a new site before its chat existed). */
+export type BuildRetry = { chatId: string | null; run: () => void };
+const BUILD_RETRY_TOAST_ID = "sajtmaskin-build-retry";
+let retryOfferedInChat: string | null | undefined;
+function retryToast(retry: BuildRetry) {
+  retryOfferedInChat = retry.chatId;
+  return {
+    id: BUILD_RETRY_TOAST_ID, duration: Infinity, closeButton: true,
+    action: { label: "Försök igen", onClick: () => { retryOfferedInChat = undefined; retry.run(); } },
+  };
+}
+
+/**
+ * At most one retry is on screen, and only while it still applies: a new send
+ * removes it, and so does leaving the chat it was offered in (pass the chat
+ * now open). Otherwise a late click would resend into another chat, or order
+ * a build that already ran again.
+ */
+export function dismissBuildRetry(openChatId?: string | null) {
+  if (retryOfferedInChat === undefined) return;
+  if (openChatId !== undefined && openChatId === retryOfferedInChat) return;
+  retryOfferedInChat = undefined;
+  toast.dismiss(BUILD_RETRY_TOAST_ID);
+}
 
 /**
  * Tell the customer what a given-up build became and return the chat line.
- * The retry stays on screen until it is used or closed, so nobody has to
- * reload to build again. An unknown outcome gets no retry.
+ * The retry stays on screen until it is used, closed or no longer applies,
+ * so nobody has to reload to build again. An unknown outcome gets no retry.
  */
-export function announceStalledBuild(state: Exclude<StalledBuildOutcome["state"], "completed">, retry: () => void): string {
+export function announceStalledBuild(state: Exclude<StalledBuildOutcome["state"], "completed">, retry: BuildRetry): string {
   const message = STALLED_BUILD_MESSAGES[state];
   if (state === "unknown") toast.message(message);
-  else toast.message(message, { duration: Infinity, closeButton: true, action: { label: "Försök igen", onClick: retry } });
+  else toast.message(message, retryToast(retry));
   return message;
 }
 
@@ -279,26 +313,43 @@ export function announceStalledBuild(state: Exclude<StalledBuildOutcome["state"]
  * composer) needs the line alone; any other sender (Laga, repairs) gets the
  * retry on screen, since the customer has nothing else to press.
  */
-export function announceBuildBusy(retry?: () => void): string {
+export function announceBuildBusy(retry?: BuildRetry): string {
   if (!retry) toast.error(GENERATION_IN_PROGRESS_MESSAGE);
-  else toast.error(GENERATION_IN_PROGRESS_MESSAGE, { duration: Infinity, closeButton: true, action: { label: "Försök igen", onClick: retry } });
+  else toast.error(GENERATION_IN_PROGRESS_MESSAGE, retryToast(retry));
   return GENERATION_IN_PROGRESS_MESSAGE;
+}
+
+/**
+ * The background check that follows a given-up build belongs to the chat it
+ * was started in. Marked so that leaving that chat can stop it before it
+ * writes the old chat's messages over the new one.
+ */
+const buildChecks = new WeakSet<AbortController>();
+export function startBuildCheck(): AbortController {
+  const check = new AbortController();
+  buildChecks.add(check);
+  return check;
+}
+export function isBuildCheck(controller: AbortController | null | undefined): boolean {
+  return Boolean(controller && buildChecks.has(controller));
 }
 
 export type StalledBuildOutcome =
   | { state: "completed"; versionId?: string }
   | { state: "failed" }
+  | { state: "expired" }
   | { state: "unknown" }
   | { state: "unresolved" };
 
 /**
- * A silent stream was given up: read what its order became instead of showing
- * an error. The server stops a build whose client left and marks the receipt,
- * and a receipt that outlived any build reads as failed, so following it ends.
- * A failed order is finished here so that a new attempt gets a new order id.
- * An unknown outcome may have saved a paid version, so its order is kept and
- * no retry is offered; an unresolved read is kept so a retry reconnects to it.
- * Never resubmits.
+ * The connection to a build was lost: read what its order became instead of
+ * showing an error. The server stops a build whose client left and marks the
+ * receipt, and a receipt that outlived any build reads as expired, so
+ * following it ends. A failed or expired order is finished here so that a new
+ * attempt gets a new order id; only a confirmed failure is told as "nothing
+ * was saved". An unknown outcome may have saved a paid version, so its order
+ * is kept and no retry is offered; an unresolved read is kept so a retry
+ * reconnects to it. Never resubmits.
  */
 export async function resolveStalledBuildRequest(
   chatId: string,
@@ -314,7 +365,7 @@ export async function resolveStalledBuildRequest(
     signal.throwIfAborted();
     if (error instanceof ConfirmedBuildFailure) {
       finishBuildRequest(order.scope, order.id);
-      return { state: "failed" };
+      return { state: error instanceof ExpiredBuildRequest ? "expired" : "failed" };
     }
     return { state: error instanceof UnknownBuildOutcome ? "unknown" : "unresolved" };
   }
@@ -333,6 +384,7 @@ export async function followReplayedBuildRequest(chatId: string, id: string, sig
     const { state, versionId } = await response.json();
     signal.throwIfAborted();
     if (state === "failed") throw new ConfirmedBuildFailure("Det tidigare byggförsöket avslutades utan en ny artefakt. Försök igen.");
+    if (state === "expired") throw new ExpiredBuildRequest(EXPIRED_BUILD_ERROR);
     // Read AFTER the terminal marker. A snapshot from before completion may
     // contain the previous turn's version/question and must not end this order.
     if (state === "completed") {

@@ -9,9 +9,11 @@ import {
   followReplayedBuildRequest,
   announceBuildBusy,
   announceStalledBuild,
+  dismissBuildRetry,
   resolveStalledBuildRequest,
   restorePendingBuildChoices,
   STALLED_BUILD_MESSAGES,
+  startBuildCheck,
 } from "./build-request";
 import { toast } from "sonner";
 import { MODEL_LABELS, canonicalizeModelId, canonicalModelIdToOwnModelId, getBuildProfileId } from "@/lib/models/catalog";
@@ -20,6 +22,7 @@ import { PROMPT_SOURCE_UI_PART_TYPE } from "@/lib/builder/types";
 import type {
   MessageOptions,
   ChatMessagingParams,
+  RetryBuildRef,
   SendMessageOutcome,
 } from "./types";
 import {
@@ -28,6 +31,8 @@ import {
   CREATE_CHAT_CONNECTION_BROKEN_MESSAGE,
   isSajtmaskinAuthRequired,
   isAbortLikeError,
+  isBrokenStream,
+  isBuildCancelled,
   isClientInitiatedAbort,
   isNetworkError,
   isStreamStalled,
@@ -70,9 +75,7 @@ export function useSendMessage(
     touchStreamSafetyTimer: () => void;
     clearStreamSafetyTimer: () => void;
     /** The public send (with its autofix bookkeeping) for a toast's «Försök igen». */
-    retrySendRef?: React.MutableRefObject<
-      ((message: string, options?: MessageOptions) => Promise<SendMessageOutcome>) | null
-    >;
+    retryBuildRef?: RetryBuildRef;
   },
 ) {
   const {
@@ -124,7 +127,7 @@ export function useSendMessage(
     startStreamSafetyTimer,
     touchStreamSafetyTimer,
     clearStreamSafetyTimer,
-    retrySendRef,
+    retryBuildRef,
   } = deps;
 
   const sendMessage = useCallback(
@@ -135,6 +138,8 @@ export function useSendMessage(
       if (!messageText?.trim()) {
         return { status: "rejected", reason: "empty_message", turnRecorded: false };
       }
+      // A new send makes an older failure's «Försök igen» stale.
+      dismissBuildRetry();
 
       if (isAuthReady && isAuthenticated === false) {
         savePendingBuilderDraft({
@@ -222,7 +227,7 @@ export function useSendMessage(
         // so its Skicka is the retry. Laga and repairs have no draft to resend.
         settleRejectedTurn(announceBuildBusy(options.onTurnAccepted
           ? undefined
-          : () => { void retrySendRef?.current?.(messageText, options); }));
+          : { chatId, run: () => retryBuildRef?.current?.({ chatId, message: messageText, options }) }));
         return true;
       };
       const handleGenerationLockUnavailable = (
@@ -293,6 +298,9 @@ export function useSendMessage(
       // aborts (we cancelled this controller) vs server/provider-initiated
       // aborts (controller still un-aborted but `fetch` rejected).
       let streamController: AbortController | null = null;
+      // The server accepted the order and its stream began: from here a broken
+      // connection is read from the receipt instead of reported as an error.
+      let streamOpened = false;
       let sentBaseVersionId: string | undefined;
       const isFirstBuildAfterGate = !activeVersionId;
 
@@ -316,14 +324,15 @@ export function useSendMessage(
       };
 
       /**
-       * The stream went silent and was given up. Release "Bygger …" at once
-       * and read what the order became, instead of an error or a spinner that
-       * never ends. A new send or Avbryt ends the check.
+       * The stream went silent and was given up, or the connection broke.
+       * Release "Bygger …" at once and read what the order became, instead of
+       * an error or a spinner that never ends. A new send, Avbryt or leaving
+       * the chat ends the check.
        */
       const recoverStalledStream = async (
         order: { scope: string; id: string },
       ): Promise<SendMessageOutcome> => {
-        const recovery = new AbortController();
+        const recovery = startBuildCheck();
         streamAbortRef.current = recovery;
         const showLine = (line: string) => setMessages((prev) => prev.map((m) => m.id === assistantMessageId
           ? { ...m, content: appendStreamWarning(splitTrailingStreamWarning(m.content ?? "").body, line), isStreaming: false }
@@ -335,8 +344,10 @@ export function useSendMessage(
             return completeFollowedOrder(order, outcome.versionId ? { versionId: outcome.versionId } : {});
           }
           mutateVersions();
-          // A failed order is finished, so a retry builds anew; an unresolved one reconnects.
-          const message = announceStalledBuild(outcome.state, () => { void retrySendRef?.current?.(messageText, options); });
+          // A failed or expired order is finished, so a retry builds anew; an unresolved one reconnects.
+          const message = announceStalledBuild(outcome.state, {
+            chatId, run: () => retryBuildRef?.current?.({ chatId, message: messageText, options }),
+          });
           showLine(message);
           return { status: "failed", message };
         } catch {
@@ -806,6 +817,7 @@ export function useSendMessage(
         // Servern har tagit emot turen: prompten bor i tråden från och med nu.
         // Bygget tar minuter, så den som håller ett utkast får veta det direkt.
         options.onTurnAccepted?.();
+        streamOpened = true;
         const streamResult = await handleSseStream(
           response,
           {
@@ -847,10 +859,15 @@ export function useSendMessage(
         return { status: "started", via: "stream", ...(versionId && { versionId }) };
       } catch (error) {
         if (error instanceof ConfirmedBuildFailure && pendingOrder) finishBuildRequest(pendingOrder.scope, pendingOrder.id);
+        // Avbryt stops the build on the server too: the same text sent again
+        // (Laga always is) must order anew, not follow the stopped build.
+        if (pendingOrder && isBuildCancelled(streamController?.signal)) finishBuildRequest(pendingOrder.scope, pendingOrder.id);
         if (pendingOrder && isBuildRequestPending(pendingOrder.scope, pendingOrder.id)) {
           const pendingBuildRequestId = pendingOrder.id;
           setMessages((prev) => prev.map((m) => m.id === userMessageId ? { ...m, pendingBuildRequestId } : m));
-          if (isStreamStalled(streamController?.signal)) return await recoverStalledStream(pendingOrder);
+          if (isStreamStalled(streamController?.signal) || (streamOpened && isBrokenStream(error, streamController?.signal))) {
+            return await recoverStalledStream(pendingOrder);
+          }
         }
         if (isClientInitiatedAbort(error, streamController)) {
           debugLog("AI", "Streaming send aborted by client");
@@ -939,7 +956,7 @@ export function useSendMessage(
       startStreamSafetyTimer,
       touchStreamSafetyTimer,
       clearStreamSafetyTimer,
-      retrySendRef,
+      retryBuildRef,
       streamAbortRef,
       lastSentSystemPromptRef,
       setPreviewPending,

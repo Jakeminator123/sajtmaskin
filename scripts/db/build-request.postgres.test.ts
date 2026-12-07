@@ -121,7 +121,7 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
     expect(replay?.status).toBe(409);
     expect(await replay!.json()).toMatchObject({ reason: "build_request_failed" });
   }, 30_000);
-  it("reads a receipt that outlived any build as failed and rebuilds the same order id exactly once", async () => {
+  it("reads a receipt that outlived any build as expired and rebuilds the same order id exactly once", async () => {
     const key = randomUUID();
     const request = order(key, `/api/engine/chats/${chatId}/stream`);
     expect(await service.acceptBuildRequest(request, chatId)).toBeNull();
@@ -132,7 +132,7 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
       [id, service.BUILD_REQUEST_DEAD_AFTER_SECONDS],
     );
     await outlive(request.id);
-    expect(await service.readBuildRequestState(userId, projectId, key, chatId)).toBe("failed");
+    expect(await service.readBuildRequestState(userId, projectId, key, chatId)).toBe("expired");
     expect(await service.replayBuildRequest(request)).toBeNull();
     const retries = await Promise.all([service.acceptBuildRequest(request, chatId), service.acceptBuildRequest(request, chatId)]);
     expect(retries.filter((result) => result === null)).toHaveLength(1);

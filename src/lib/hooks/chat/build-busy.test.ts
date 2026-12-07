@@ -6,7 +6,7 @@ import type { ChatMessagingParams, MessageOptions, SendMessageOutcome } from "./
 
 const handleSseStream = vi.hoisted(() => vi.fn());
 const toast = vi.hoisted(() => Object.assign(vi.fn(), {
-  success: vi.fn(), warning: vi.fn(), error: vi.fn(), message: vi.fn(),
+  success: vi.fn(), warning: vi.fn(), error: vi.fn(), message: vi.fn(), dismiss: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({ toast }));
@@ -15,7 +15,7 @@ vi.mock("./useAutoFix", () => ({ useAutoFix: () => ({ cancelPendingAutoFix: () =
 vi.mock("@/lib/utils/debug", () => ({ debugLog: vi.fn(), errorLog: vi.fn(), warnLog: vi.fn() }));
 
 import { useChatMessaging } from "./useChatMessaging";
-import { STALLED_BUILD_MESSAGES } from "./build-request";
+import { dismissBuildRetry, STALLED_BUILD_MESSAGES } from "./build-request";
 import { STREAM_SILENCE_TIMEOUT_MS } from "./constants";
 import { GENERATION_IN_PROGRESS_MESSAGE } from "./helpers-errors";
 
@@ -52,6 +52,7 @@ async function send(result: { current: ReturnType<typeof useChatMessaging> }, te
 }
 
 beforeEach(() => {
+  dismissBuildRetry(); // a retry offered by an earlier test is not this test's
   vi.clearAllMocks();
   // clearAllMocks keeps queued one-shot streams; a failing test must not leak them.
   handleSseStream.mockReset();
@@ -122,6 +123,25 @@ describe("the Laga button after a build that died", () => {
     await act(async () => { first = result.current.sendMessage(LAGA_PROMPT, LAGA_OPTIONS); });
     await act(async () => { await vi.advanceTimersByTimeAsync(STREAM_SILENCE_TIMEOUT_MS); });
     expect(await first).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.failed });
+
+    handleSseStream.mockResolvedValueOnce({});
+    expect(await send(result, LAGA_PROMPT, LAGA_OPTIONS)).toEqual({ status: "started", via: "stream" });
+    expect(orderIdOf(posts()[1])).not.toBe(orderIdOf(posts()[0]));
+  });
+
+  it("orders a new repair after Avbryt instead of following the build the customer stopped", async () => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return stream();
+      throw new Error("a stopped build is not followed");
+    });
+    handleSseStream.mockImplementationOnce((_response: Response, _context: unknown, signal: AbortSignal) =>
+      new Promise((_resolve, reject) => { signal.addEventListener("abort", () => reject(signal.reason), { once: true }); }));
+    const { result } = harness();
+    let first!: Promise<SendMessageOutcome>;
+    await act(async () => { first = result.current.sendMessage(LAGA_PROMPT, LAGA_OPTIONS); });
+    await vi.waitFor(() => expect(handleSseStream).toHaveBeenCalledOnce());
+    act(() => result.current.cancelActiveGeneration({ stoppedByCustomer: true }));
+    expect(await first).toEqual({ status: "aborted", by: "client" });
 
     handleSseStream.mockResolvedValueOnce({});
     expect(await send(result, LAGA_PROMPT, LAGA_OPTIONS)).toEqual({ status: "started", via: "stream" });

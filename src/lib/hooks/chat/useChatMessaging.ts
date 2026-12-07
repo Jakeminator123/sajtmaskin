@@ -8,12 +8,14 @@ import {
   STREAM_TIMER_LATE_MS,
 } from "./constants";
 import type {
+  BuildRetryRequest,
   ChatMessagingParams,
   ChatMessagingReturn,
   MessageOptions,
   SendMessageOutcome,
 } from "./types";
-import { clearCreateChatLock, StreamStalledError } from "./helpers";
+import { dismissBuildRetry, isBuildCheck } from "./build-request";
+import { BuildCancelledError, clearCreateChatLock, StreamStalledError } from "./helpers";
 import { useCreateChat } from "./useCreateChat";
 import { useSendMessage } from "./useSendMessage";
 import { useAutoFix } from "./useAutoFix";
@@ -113,6 +115,23 @@ export function useChatMessaging(params: ChatMessagingParams): ChatMessagingRetu
     }
   }, [chatId]);
 
+  // Leaving a chat ("Ny chatt", another chat) ends what still belongs to it:
+  // its «Försök igen», and the background check of a build that was given up,
+  // which would otherwise write that chat's messages into the one now open.
+  // A new site getting its first chat id (null → id) is the same chat.
+  const previousChatIdRef = useRef(chatId ?? null);
+  useEffect(() => {
+    const previous = previousChatIdRef.current;
+    previousChatIdRef.current = chatId ?? null;
+    if (previous === (chatId ?? null)) return;
+    dismissBuildRetry(chatId ?? null);
+    const check = streamAbortRef.current;
+    if (previous !== null && isBuildCheck(check)) {
+      check!.abort();
+      streamAbortRef.current = null;
+    }
+  }, [chatId]);
+
   const buildBuilderParams = useCallback(
     (entries: Record<string, string | null | undefined>) => {
       const p = new URLSearchParams();
@@ -135,14 +154,14 @@ export function useChatMessaging(params: ChatMessagingParams): ChatMessagingRetu
 
   // A toast's «Försök igen» must go through the public send below, so a retry
   // keeps the autofix bookkeeping of a normal send.
-  const retrySendRef = useRef<((message: string, options?: MessageOptions) => Promise<SendMessageOutcome>) | null>(null);
+  const retryBuildRef = useRef<((request: BuildRetryRequest) => void) | null>(null);
   const sharedDeps = {
     streamAbortRef,
     lastSentSystemPromptRef,
     startStreamSafetyTimer,
     touchStreamSafetyTimer: touchStreamSafetyTimer as () => void,
     clearStreamSafetyTimer,
-    retrySendRef,
+    retryBuildRef,
   };
 
   const {
@@ -186,8 +205,12 @@ export function useChatMessaging(params: ChatMessagingParams): ChatMessagingRetu
     [sendMessageRaw],
   );
   useEffect(() => {
-    retrySendRef.current = sendMessage;
-  }, [sendMessage]);
+    retryBuildRef.current = ({ chatId: failedInChat, message, options, newSite }) => {
+      // The retry belongs to the chat its build failed in; never resend into another.
+      if ((activeChatIdRef.current ?? null) !== failedInChat) return;
+      void (newSite ? createNewChat(message, options) : sendMessage(message, options));
+    };
+  }, [sendMessage, createNewChat]);
 
   const isGenerationActive = useCallback(() => generationActiveRef.current, []);
 
@@ -200,8 +223,9 @@ export function useChatMessaging(params: ChatMessagingParams): ChatMessagingRetu
     cancelPendingAutoFixRef.current = cancelPendingAutoFix;
   }, [cancelPendingAutoFix]);
 
-  const cancelActiveGeneration = useCallback(() => {
-    streamAbortRef.current?.abort();
+  const cancelActiveGeneration = useCallback((options?: { stoppedByCustomer?: boolean }) => {
+    // Avbryt: the sender finishes its order (BuildCancelledError). Leaving the chat keeps it.
+    streamAbortRef.current?.abort(options?.stoppedByCustomer ? new BuildCancelledError() : undefined);
     streamAbortRef.current = null;
     generationActiveRef.current = false;
     // The user explicitly stopped — a queued autofix for the stopped/previous

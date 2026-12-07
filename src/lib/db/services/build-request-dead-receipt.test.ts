@@ -66,9 +66,10 @@ describe("a receipt that outlived its build", () => {
     expect(isDeadPendingReceipt(null, true)).toBe(false);
   });
 
-  it("reads as failed to the client that follows it, and as pending while the build can still live", async () => {
+  it("reads as expired (not as a confirmed failure) to the client that follows it, and as pending while the build can still live", async () => {
     queued.select.push([{ payload: pending, outlived: true }]);
-    expect(await readBuildRequestOutcome("user-1", "project-1", key, "chat-1")).toEqual({ state: "failed" });
+    // Nothing confirms that a dead build saved nothing: never "failed".
+    expect(await readBuildRequestOutcome("user-1", "project-1", key, "chat-1")).toEqual({ state: "expired" });
     queued.select.push([{ payload: pending, outlived: false }]);
     expect(await readBuildRequestOutcome("user-1", "project-1", key, "chat-1")).toEqual({ state: "pending" });
   });

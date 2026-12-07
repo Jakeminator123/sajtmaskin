@@ -210,6 +210,31 @@ export function isStreamStalled(signal: AbortSignal | null | undefined): boolean
 }
 
 /**
+ * Abort reason when the customer stops the build (Avbryt, another chat). The
+ * server stops it too, so its order is finished: the same text sent again
+ * (Laga always is) orders anew instead of following the stopped build.
+ */
+export class BuildCancelledError extends Error {
+  override name = "AbortError";
+  constructor() {
+    super("Bygget avbröts");
+  }
+}
+
+export function isBuildCancelled(signal: AbortSignal | null | undefined): boolean {
+  return Boolean(signal?.aborted && signal.reason instanceof BuildCancelledError);
+}
+
+/**
+ * The response stream broke on the way: browsers report a lost connection as
+ * a TypeError (iOS "Load failed" after the page was in the background, Chrome
+ * offline or a network change). The build's own receipt says what it became.
+ */
+export function isBrokenStream(error: unknown, signal: AbortSignal | null | undefined): boolean {
+  return !signal?.aborted && error instanceof TypeError;
+}
+
+/**
  * A 409 from the build lock. The lock may belong to a build that is still
  * ending (its cleanup releases it), so say that nothing started and when to
  * try again instead of only "wait".

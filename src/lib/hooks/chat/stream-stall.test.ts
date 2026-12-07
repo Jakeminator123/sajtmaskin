@@ -7,7 +7,7 @@ import type { ChatMessagingParams, SendMessageOutcome } from "./types";
 
 const handleSseStream = vi.hoisted(() => vi.fn());
 const toast = vi.hoisted(() => Object.assign(vi.fn(), {
-  success: vi.fn(), warning: vi.fn(), error: vi.fn(), message: vi.fn(),
+  success: vi.fn(), warning: vi.fn(), error: vi.fn(), message: vi.fn(), dismiss: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({ toast }));
@@ -16,7 +16,7 @@ vi.mock("./useAutoFix", () => ({ useAutoFix: () => ({ cancelPendingAutoFix: () =
 vi.mock("@/lib/utils/debug", () => ({ debugLog: vi.fn(), errorLog: vi.fn(), warnLog: vi.fn() }));
 
 import { useChatMessaging } from "./useChatMessaging";
-import { isBuildRequestPending, STALLED_BUILD_MESSAGES } from "./build-request";
+import { dismissBuildRetry, isBuildRequestPending, STALLED_BUILD_MESSAGES } from "./build-request";
 import { STREAM_RESUME_GRACE_MS, STREAM_SILENCE_TIMEOUT_MS } from "./constants";
 
 type StreamContext = { touchStreamSafetyTimer: () => void; setChatId?: (id: string) => void };
@@ -38,20 +38,42 @@ function orderIdOf(call: unknown[]) {
 const posts = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
 const receiptReads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/build-request"));
 
+/** Like the builder: the chat id the hook reports (a new site's first id, "Ny chatt", another chat) is the one it renders with. */
 function harness(overrides: Partial<ChatMessagingParams> = {}) {
   const box = { messages: [] as ChatMessage[] };
   const setMessages = vi.fn((next: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])) => {
     box.messages = typeof next === "function" ? next(box.messages) : next;
   });
+  let current: ChatMessagingParams;
+  const setChatId = vi.fn((id: string | null) => {
+    current = { ...current, chatId: id };
+    hook.rerender(current);
+  });
   const params: ChatMessagingParams = {
-    chatId: "chat_1", setChatId: vi.fn(), chatIdParam: null, router: { replace: vi.fn() },
+    chatId: "chat_1", setChatId, chatIdParam: null, router: { replace: vi.fn() },
     appProjectId: "project_1", selectedModelTier: DEFAULT_MODEL_TIER, enableImageGenerations: false,
     enableThinking: false, mutateVersions: vi.fn(), setCurrentPreviewUrl: vi.fn(),
     onGenerationComplete: vi.fn(), setMessages, resetBeforeCreateChat: vi.fn(), ...overrides,
   };
-  const hook = renderHook(() => useChatMessaging(params));
+  current = params;
+  const hook = renderHook((props: ChatMessagingParams) => useChatMessaging(props), { initialProps: params });
   const assistant = () => box.messages.find((m) => m.role === "assistant");
-  return { ...hook, box, params, assistant };
+  const openChat = async (id: string | null) => { await act(async () => { setChatId(id); }); };
+  return { ...hook, box, params, assistant, openChat };
+}
+
+/** A stream that delivered its first events and then broke the way iOS reports it after the background. */
+function breakStreamOnce() {
+  handleSseStream.mockImplementationOnce((_response: Response, context: StreamContext) => {
+    context.setChatId?.("chat_new");
+    context.touchStreamSafetyTimer();
+    return Promise.reject(new TypeError("Load failed"));
+  });
+}
+
+function retryAction() {
+  const [, toastOptions] = toast.message.mock.calls.at(-1)!;
+  return toastOptions.action as { label: string; onClick: () => void };
 }
 
 async function advance(ms: number) {
@@ -60,6 +82,7 @@ async function advance(ms: number) {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  dismissBuildRetry(); // a retry offered by an earlier test is not this test's
   vi.clearAllMocks();
   // clearAllMocks keeps queued one-shot streams; a failing test must not leak them.
   handleSseStream.mockReset();
@@ -203,17 +226,111 @@ describe("a new site whose stream falls silent", () => {
     expect(params.onGenerationComplete).toHaveBeenCalledWith({ chatId: "chat_new", versionId: "v1" });
   });
 
-  it("offers a retry that orders anew when the build failed", async () => {
+  it("offers a retry that orders a new site anew when the build failed, not a follow-up in the versionless chat", async () => {
     buildState = { state: "failed" };
-    const { result, assistant } = harness({ chatId: null });
+    const { result, assistant, params } = harness({ chatId: null });
     await act(async () => { void result.current.createNewChat("Bygg en kaffesajt"); });
     await advance(STREAM_SILENCE_TIMEOUT_MS);
+    // The builder opened the chat the server made, as it does in the app.
+    expect(params.setChatId).toHaveBeenCalledWith("chat_new");
     expect(assistant()?.isStreaming).toBe(false);
     expect(assistant()?.content).toContain(STALLED_BUILD_MESSAGES.failed);
-    const [, toastOptions] = toast.message.mock.calls.at(-1)!;
     handleSseStream.mockResolvedValueOnce({});
-    await act(async () => { toastOptions.action.onClick(); await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { retryAction().onClick(); await vi.advanceTimersByTimeAsync(0); });
+    expect(posts()).toHaveLength(2);
+    expect(posts()[1][0]).toBe(`${ENGINE_CHATS_API_PREFIX}/stream`);
+    expect(orderIdOf(posts()[1])).not.toBe(orderIdOf(posts()[0]));
+  });
+
+  it("reads the receipt when the connection breaks instead of reporting a broken connection", async () => {
+    buildState = { state: "failed" };
+    breakStreamOnce();
+    const { result, assistant } = harness({ chatId: null });
+    await act(async () => { await result.current.createNewChat("Bygg en kaffesajt"); await vi.advanceTimersByTimeAsync(0); });
+    expect(String(receiptReads()[0][0])).toBe(`${engineChatBaseUrl("chat_new")}/build-request`);
+    expect(assistant()?.content).toContain(STALLED_BUILD_MESSAGES.failed);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(retryAction().label).toBe("Försök igen");
+  });
+});
+
+describe("a connection that breaks or a build that outlived its receipt", () => {
+  it("shows the finished version after a broken follow-up stream (iOS Load failed)", async () => {
+    buildState = { state: "completed", versionId: "v2" };
+    snapshot = [{ id: "u", role: "user", content: "Byt färg på knappen" }, { id: "a", role: "assistant", content: "Klart" }];
+    breakStreamOnce();
+    const { result, box, params } = harness();
+    let outcome!: SendMessageOutcome;
+    await act(async () => { outcome = await result.current.sendMessage("Byt färg på knappen"); });
+    expect(outcome).toEqual({ status: "started", via: "stream", versionId: "v2" });
+    expect(box.messages).toEqual(snapshot);
+    expect(params.onGenerationComplete).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "v2" });
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("never says that nothing was saved when the receipt only expired, and lets a retry order anew", async () => {
+    buildState = { state: "expired" };
+    const { result, assistant } = harness();
+    let sent!: Promise<SendMessageOutcome>;
+    await act(async () => { sent = result.current.sendMessage("Byt färg på knappen"); });
+    await advance(STREAM_SILENCE_TIMEOUT_MS);
+    expect(await sent).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.expired });
+    expect(assistant()?.content).toContain(STALLED_BUILD_MESSAGES.expired);
+    expect(assistant()?.content).not.toContain(STALLED_BUILD_MESSAGES.failed);
+    expect(isBuildRequestPending("project_1:chat_1", orderIdOf(posts()[0]))).toBe(false);
+    handleSseStream.mockResolvedValueOnce({});
+    await act(async () => { retryAction().onClick(); await vi.advanceTimersByTimeAsync(0); });
     expect(posts()).toHaveLength(2);
     expect(orderIdOf(posts()[1])).not.toBe(orderIdOf(posts()[0]));
+  });
+});
+
+describe("a retry and a background check belong to the chat they started in", () => {
+  it.each(["chat_2", null] as const)("removes the retry and ignores a late click once the customer opened %s", async (opened) => {
+    buildState = { state: "failed" };
+    const { result, openChat } = harness();
+    let sent!: Promise<SendMessageOutcome>;
+    await act(async () => { sent = result.current.sendMessage("Byt färg på knappen i chatt 1"); });
+    await advance(STREAM_SILENCE_TIMEOUT_MS);
+    await sent;
+    const retry = retryAction();
+    await openChat(opened);
+    expect(toast.dismiss).toHaveBeenCalled();
+    await act(async () => { retry.onClick(); await vi.advanceTimersByTimeAsync(0); });
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("removes an older retry when the customer sends something new", async () => {
+    buildState = { state: "failed" };
+    const { result } = harness();
+    let sent!: Promise<SendMessageOutcome>;
+    await act(async () => { sent = result.current.sendMessage("Byt färg på knappen"); });
+    await advance(STREAM_SILENCE_TIMEOUT_MS);
+    await sent;
+    expect(toast.dismiss).not.toHaveBeenCalled();
+    handleSseStream.mockResolvedValueOnce({});
+    await act(async () => { await result.current.sendMessage("Gör rubriken större"); });
+    expect(toast.dismiss).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a new site", null, "chat_new", null],
+    ["a follow-up", "chat_1", "chat_1", "chat_2"],
+  ] as const)("stops following %s's build when the customer leaves its chat", async (_label, start, stalledIn, leaveTo) => {
+    const { result, box, params, openChat } = harness({ chatId: start });
+    await act(async () => {
+      if (start) void result.current.sendMessage("Byt färg på knappen");
+      else void result.current.createNewChat("Bygg en kaffesajt");
+    });
+    await advance(STREAM_SILENCE_TIMEOUT_MS);
+    expect(String(receiptReads()[0][0])).toBe(`${engineChatBaseUrl(stalledIn)}/build-request`);
+    await openChat(leaveTo);
+    const readsWhenLeft = receiptReads().length;
+    buildState = { state: "completed", versionId: "v_old" };
+    snapshot = [{ id: "old", role: "assistant", content: "Den gamla chattens svar" }];
+    await advance(60_000);
+    expect(receiptReads()).toHaveLength(readsWhenLeft);
+    expect(box.messages).not.toEqual(snapshot);
+    expect(params.onGenerationComplete).not.toHaveBeenCalled();
   });
 });

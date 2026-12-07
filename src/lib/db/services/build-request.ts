@@ -19,12 +19,18 @@ export const BUILD_REQUEST_DEAD_AFTER_SECONDS = ENGINE_ROUTE_BUDGET_SECONDS + 60
 const receiptOutlivedItsBuild = sql<boolean>`${promptHandoffs.created_at} < now() - ${BUILD_REQUEST_DEAD_AFTER_SECONDS} * interval '1 second'`;
 
 type ReceiptPayload = Record<string, unknown> | null | undefined;
-/** Pending without a terminal marker after the ceiling: read it as failed, rebuild on a new attempt. */
+/** Pending without a terminal marker after the ceiling: read it as expired, rebuild on a new attempt. */
 export function isDeadPendingReceipt(payload: ReceiptPayload, outlivedItsBuild: boolean): boolean {
   return outlivedItsBuild && payload?.pending === true && payload.settled !== true && payload.failed !== true;
 }
 export type BuildRequest = { id: string; userId: string; projectId: string; digest: string };
-export type BuildRequestOutcome = { state: "pending" | "completed" | "failed" | "unknown"; versionId?: string };
+/**
+ * `expired`: the build can no longer run, but it died without a terminal
+ * marker, so nothing confirms that it saved nothing (the invocation may have
+ * died between saving a version and marking the receipt). Unlike `failed`, it
+ * must never be told to the customer as "nothing was saved".
+ */
+export type BuildRequestOutcome = { state: "pending" | "completed" | "failed" | "expired" | "unknown"; versionId?: string };
 export const validBuildRequestId = (id: string | null) => id === null || /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
 
 function canonical(value: unknown): unknown {
@@ -67,7 +73,7 @@ export async function readBuildRequestOutcome(userId: string, projectId: string,
   if (row.payload.failed === true) return { state: "failed" };
   if (row.payload.pending === false) return { state: "completed",
     ...(typeof row.payload.versionId === "string" && row.payload.versionId && { versionId: row.payload.versionId }) };
-  if (isDeadPendingReceipt(row.payload, row.outlived)) return { state: "failed" };
+  if (isDeadPendingReceipt(row.payload, row.outlived)) return { state: "expired" };
   if (row.payload.pending === true && row.payload.settled !== true) return { state: "pending" };
   // Old receipts cannot tie a later message/version to this exact execution.
   return { state: "unknown" };
