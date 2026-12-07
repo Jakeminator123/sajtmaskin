@@ -42,27 +42,58 @@ export function buildCreditPackagePriceDataLineItem(
 }
 
 /**
- * Sant när Stripes pris tar exakt paketets belopp i öre, i svenska kronor, som
- * ett aktivt engångspris.
+ * Fälten kontrollen läser. `currency_options` följer bara med när uppslaget
+ * begär det (`expand`).
+ */
+export type StripePriceForCreditPackage = Pick<
+  Stripe.Price,
+  | "active"
+  | "currency"
+  | "currency_options"
+  | "custom_unit_amount"
+  | "transform_quantity"
+  | "type"
+  | "unit_amount"
+>;
+
+/**
+ * Sant när priset bara kan betalas i svenska kronor. Ett pris med fler valutor
+ * (`currency_options`) visas av Checkout i kundens lokala valuta och tar då den
+ * valutans belopp, så beloppet i sek säger inget om vad kunden betalar. Saknas
+ * fältet har det inte hämtats, och då går frågan inte att avgöra.
+ */
+function isSekOnlyStripePrice(price: StripePriceForCreditPackage): boolean {
+  const options: Record<string, unknown> | null | undefined = price.currency_options;
+  if (options === undefined) return false;
+  return Object.keys(options ?? {}).every((currency) => currency === "sek");
+}
+
+/**
+ * Sant när Stripes pris tar exakt paketets belopp i öre, bara i svenska kronor,
+ * som ett aktivt engångspris med fast styckpris.
  */
 export function stripePriceMatchesCreditPackage(
-  price: Pick<Stripe.Price, "active" | "currency" | "type" | "unit_amount">,
+  price: StripePriceForCreditPackage,
   packageData: CreditPackageForCheckout,
 ): boolean {
   return (
     price.active === true &&
     price.type === "one_time" &&
     price.currency === "sek" &&
+    isSekOnlyStripePrice(price) &&
+    price.custom_unit_amount == null &&
+    price.transform_quantity == null &&
     price.unit_amount === packageData.price * 100
   );
 }
 
 /**
  * Ett konfigurerat `STRIPE_PRICE_*` används bara när Stripes pris har paketets
- * belopp och valutan sek. Annars kunde en gammal katalogpost ta det gamla
- * beloppet för paketets nya credits. Ett pris i Stripe kan inte byta belopp
- * eller valuta efter att det skapats, så kontrollen gäller även när sessionen
- * skapas strax efter. Allt annat, även ett fel vid uppslaget, loggas och ger
+ * belopp och bara finns i sek. Annars kunde en gammal katalogpost ta det gamla
+ * beloppet för paketets nya credits, eller ett pris med fler valutor ta ett
+ * annat belopp av en kund utomlands. Ett pris i Stripe kan inte byta belopp
+ * efter att det skapats, men valutor kan läggas till: därför läses priset vid
+ * varje köp. Allt annat, även ett fel vid uppslaget, loggas och ger
  * `price_data` från paketlistan.
  */
 export async function resolveVerifiedConfiguredPriceId(
@@ -72,7 +103,7 @@ export async function resolveVerifiedConfiguredPriceId(
   const priceId = packageData.priceId;
   if (!priceId) return undefined;
   try {
-    const price = await stripe.prices.retrieve(priceId);
+    const price = await stripe.prices.retrieve(priceId, { expand: ["currency_options"] });
     if (stripePriceMatchesCreditPackage(price, packageData)) return priceId;
     console.warn(
       "[Stripe/checkout] Konfigurerat price-id har inte paketets belopp — använder price_data",
@@ -82,6 +113,9 @@ export async function resolveVerifiedConfiguredPriceId(
         expectedUnitAmount: packageData.price * 100,
         priceUnitAmount: price.unit_amount,
         priceCurrency: price.currency,
+        priceCurrencyOptions: price.currency_options
+          ? Object.keys(price.currency_options)
+          : "inte hämtade",
         priceType: price.type,
         priceActive: price.active,
       },

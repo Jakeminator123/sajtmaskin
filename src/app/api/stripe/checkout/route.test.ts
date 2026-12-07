@@ -51,6 +51,17 @@ const PACKAGE = {
   popular: true,
 };
 
+// Stripes svar för ett engångspris på 360 kr som bara finns i kronor.
+const SEK_PRICE = {
+  active: true,
+  type: "one_time",
+  currency: "sek",
+  unit_amount: 36000,
+  custom_unit_amount: null,
+  transform_quantity: null,
+  currency_options: { sek: { unit_amount: 36000 } },
+};
+
 function postCheckout(body: unknown = { packageId: "popular" }): NextRequest {
   return new NextRequest("http://localhost/api/stripe/checkout", {
     method: "POST",
@@ -74,12 +85,7 @@ describe("POST /api/stripe/checkout", () => {
     vi.clearAllMocks();
     getCurrentUser.mockResolvedValue({ id: "user-1", email: "buyer@example.com" });
     getPackageById.mockReturnValue(PACKAGE);
-    retrievePrice.mockResolvedValue({
-      active: true,
-      type: "one_time",
-      currency: "sek",
-      unit_amount: 36000,
-    });
+    retrievePrice.mockResolvedValue(SEK_PRICE);
     createSession.mockResolvedValue({
       id: "cs_ok",
       url: "https://checkout.stripe.test/cs_ok",
@@ -117,12 +123,33 @@ describe("POST /api/stripe/checkout", () => {
   });
 
   it("använder price_data när ett konfigurerat price-id har det gamla beloppet", async () => {
-    retrievePrice.mockResolvedValueOnce({ active: true, type: "one_time", currency: "sek", unit_amount: 9900 });
+    retrievePrice.mockResolvedValueOnce({ ...SEK_PRICE, unit_amount: 9900 });
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const response = await POST(postCheckout());
 
     expect(response.status).toBe(200);
+    expect(createSession).toHaveBeenCalledTimes(1);
+    expect(createSession.mock.calls[0]?.[0]).toMatchObject({
+      metadata: { diamonds: "400" },
+      line_items: [{ price_data: { currency: "sek", unit_amount: 36000 } }],
+    });
+    warnSpy.mockRestore();
+  });
+
+  // Ett pris med fler valutor tas i kundens lokala valuta. Beloppet i kronor
+  // stämmer, men en kund utomlands skulle betala eurobeloppet för samma credits.
+  it("använder price_data när ett konfigurerat price-id också säljs i en annan valuta", async () => {
+    retrievePrice.mockResolvedValueOnce({
+      ...SEK_PRICE,
+      currency_options: { ...SEK_PRICE.currency_options, eur: { unit_amount: 900 } },
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const response = await POST(postCheckout());
+
+    expect(response.status).toBe(200);
+    expect(retrievePrice).toHaveBeenCalledWith("price_live_only", { expand: ["currency_options"] });
     expect(createSession).toHaveBeenCalledTimes(1);
     expect(createSession.mock.calls[0]?.[0]).toMatchObject({
       metadata: { diamonds: "400" },
