@@ -117,6 +117,103 @@ describe("DomainManager error/status surfacing", () => {
     }
   });
 
+  describe("after the customer left Stripe without paying", () => {
+    const started = { id: "o", domain: "exempel.se", status: "pending_payment", priceSek: 200, renewalSek: 300, currency: "SEK" };
+    let originalUrl = "";
+    const checkout = vi.fn<(body: Record<string, unknown>) => void>();
+
+    function returnCanceled(answer: (body: Record<string, unknown>) => Response) {
+      checkout.mockClear();
+      mockFetch((url, init) => {
+        if (url.startsWith("/api/domains/purchase?orderId=")) return json({ order: started });
+        if (url === "/api/domains/purchase") {
+          const body = JSON.parse(String(init?.body));
+          checkout(body);
+          return answer(body);
+        }
+        if (url.includes("/api/domains/check")) {
+          return json({ results: [{ ...AVAILABLE_RESULT, domain: "exempel.se", price: 200, purchasable: true, renewalSek: 300 }] });
+        }
+        return json({}, 404);
+      });
+      window.history.replaceState({}, "", "/builder?domainOrder=o&domainPurchase=canceled");
+    }
+
+    beforeEach(() => { originalUrl = window.location.href; });
+    afterEach(() => { window.history.replaceState({}, "", originalUrl); });
+
+    it("shows the started purchase and continues to the same payment page", async () => {
+      returnCanceled(() => json({ success: true, resumed: true,
+        url: `${window.location.origin}/builder?domainOrder=o&domainPurchase=canceled#betalning-cs_0` }));
+      await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+      expect(screen.getByText("Köpet av exempel.se är påbörjat")).toBeTruthy();
+      const resume = screen.getByRole("button", { name: "Fortsätt till betalningen" });
+      const change = screen.getByRole("button", { name: "Ändra uppgifter" });
+      for (const button of [resume, change]) expect(button.className).toMatch(/(?:^|\s)max-sm:h-11(?:\s|$)/);
+      fireEvent.click(resume);
+      await waitFor(() => expect(window.location.hash).toBe("#betalning-cs_0"));
+      // Only the order id travels: the holder details stay on the server.
+      expect(checkout).toHaveBeenCalledWith({ resumeOrderId: "o" });
+    });
+
+    it("lets the customer change the details and start over with the new holder", async () => {
+      returnCanceled(() => json({ error: "Testkvittot" }, 409));
+      await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+      fireEvent.click(screen.getByRole("button", { name: "Ändra uppgifter" }));
+      expect(screen.getByText(/Du har redan ett påbörjat köp av exempel\.se/)).toBeTruthy();
+      const form = screen.getByRole("button", { name: /Till betalning · 200 kr/ }).closest("form")!;
+      fireEvent.click(screen.getByRole("radio", { name: "Privatperson" }));
+      const fields = { firstname: "Ny", lastname: "Innehavare", orgno: "800101-0000", street: "Nyvägen 2", zip: "123 45", city: "Teststad", phone: "070-0000000", email: "ny@example.test" };
+      for (const [name, value] of Object.entries(fields)) fireEvent.change(form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!, { target: { value } });
+      fireEvent.click(screen.getByRole("checkbox"));
+      fireEvent.submit(form);
+      await screen.findByText("Testkvittot");
+      expect(checkout).toHaveBeenCalledWith(expect.objectContaining({
+        domain: "exempel.se", chatId: "chat_1", priceSek: 200, renewalSek: 300,
+        registrant: expect.objectContaining({ street: "Nyvägen 2" }),
+      }));
+    });
+
+    it("shows the started purchase again when the customer searches the same name", async () => {
+      returnCanceled(() => json({}, 404));
+      await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+      fireEvent.click(screen.getByRole("button", { name: /Tillbaka till domänsök/ }));
+      fireEvent.change(screen.getByPlaceholderText(/mittforetag\.se/i), { target: { value: "exempel.se" } });
+      fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
+      const notice = await screen.findByText("Du har ett påbörjat köp av exempel.se");
+      const box = notice.closest("[role=status]") as HTMLElement;
+      expect(within(box).getByRole("button", { name: "Fortsätt till betalningen" })).toBeTruthy();
+      expect(within(box).getByRole("button", { name: "Ändra uppgifter" })).toBeTruthy();
+    });
+
+    it("keeps the reason the payment page could not be opened while the order is still followed", async () => {
+      const reason = "Vi når inte betalningen just nu. Ditt påbörjade köp finns kvar, försök igen om en stund.";
+      returnCanceled(() => json({ error: reason, reason: "checkout_unavailable" }, 503));
+      vi.useFakeTimers();
+      try {
+        await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+        fireEvent.click(screen.getByRole("button", { name: "Fortsätt till betalningen" }));
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        expect(screen.getByRole("alert").textContent).toBe(reason);
+        // The next successful read of the order must not wipe an answer it did not give.
+        await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+        expect(screen.getByRole("alert").textContent).toBe(reason);
+        expect((screen.getByRole("button", { name: "Fortsätt till betalningen" }) as HTMLButtonElement).disabled).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("follows a payment that already went through instead of asking for another", async () => {
+      returnCanceled(() => json({ success: true, outcome: "already_paid", orderId: "o", domain: "exempel.se" }));
+      await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+      fireEvent.click(screen.getByRole("button", { name: "Fortsätt till betalningen" }));
+      expect(await screen.findByText("Köpet är redan betalt. Du behöver inte betala igen.")).toBeTruthy();
+      expect(screen.getByText("Betalningen är mottagen")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Fortsätt till betalningen" })).toBeNull();
+    });
+  });
+
   it("gives every control in the search and holder form a 44 px touch height on mobile", async () => {
     mockFetch((url) => {
       if (url.includes("/api/domains/check")) {
