@@ -97,7 +97,8 @@ describe("a receipt that outlived its build", () => {
     queued.insert.push([]); // the primary key already exists
     queued.update.push([{ id: order.id }]); // the conditional re-arm won
     expect(await acceptBuildRequest(order, "chat-1")).toBeNull();
-    expect(queued.updates).toEqual([expect.objectContaining({ payload: pending })]);
+    // The re-armed receipt keeps the order id, so a customer who comes back can follow it (H24).
+    expect(queued.updates).toEqual([expect.objectContaining({ payload: { ...pending, requestKey: key } })]);
   });
 
   it("is replayed like an ended order when its chat got a version or a charge, so nothing builds again", async () => {
