@@ -1511,7 +1511,7 @@ describe("useSendMessage outcome contract", () => {
     expect(posts()).toHaveLength(1);
     expect(fetchMock.mock.calls.some(([url]) => isMessagesUrl(url))).toBe(false);
     expect(handleSseStream).toHaveBeenCalledTimes(1);
-    expect(outcome).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.failed });
+    expect(outcome).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.failed, stalledBuild: "failed" });
     expect(toast.error).not.toHaveBeenCalled();
     const assistant = messagesBox.current.find((m) => m.role === "assistant");
     expect(assistant?.content).toContain(STALLED_BUILD_MESSAGES.failed);

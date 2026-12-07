@@ -352,7 +352,7 @@ export function useSendMessage(
             chatId, run: () => retryBuildRef?.current?.({ chatId, message: messageText, options }),
           });
           showLine(message);
-          return { status: "failed", message };
+          return { status: "failed", message, stalledBuild: outcome.state };
         } catch {
           return { status: "aborted", by: "client" };
         } finally {
@@ -896,7 +896,10 @@ export function useSendMessage(
         }
         if (isClientInitiatedAbort(error, streamController)) {
           debugLog("AI", "Streaming send aborted by client");
-          return { status: "aborted", by: "client" };
+          // Only Avbryt stops the build on the server; another client abort can leave it running.
+          return isBuildCancelled(streamController?.signal)
+            ? { status: "aborted", by: "client", stoppedByCustomer: true }
+            : { status: "aborted", by: "client" };
         }
         if (isAbortLikeError(error)) {
           // Abort-shaped error that did NOT originate from our controller →
