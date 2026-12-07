@@ -54,6 +54,7 @@ inte se det.
 | D2. Självtest i bilden | `guest/scripts/selftest.cjs` (kopieras in med `scripts/`): preflight, minimal Next-sajt med exakt baslinje-`package.json`, seed (godkänt bara `in-place` inom 20 s), `next dev`, startsidan genom agentens proxy, ett paket ur cachelistan med hostens `npm install`, sidan igen, andra arbetsytan nekas, städning. JSON med tid per steg, exit 0/1/2; `--detach --out <fil>` för `fly machine exec`. Tokenen läses ur miljön eller agentprocessens `/proc` och skrivs aldrig ut. Deploykommandots rökprov (`scripts/lib/guest-deploy.cjs`) startar det i engångsmaskinen efter `/health`, läser resultatfilen var 5:e sekund (högst 72 gånger), godkänner bara en rapport där varje steg gick igenom och seedet var på plats inom 20 s, och skriver `Smoke test passed: seed in-place … s, first page … s, … added in … s`. Fallerar det stagas ingenting. | `test:guest-agent` 7 (hela körningen mot en agentprocess med fejkad `next` och installerare, `--detach`, andra körningen faller på förbrukat baslager, ingen token i utdata, rökprovets omdöme om den riktiga rapporten); `test:guest-release` (rökprovet: lyckat, väntan, fel i självtestet, seed som inte är på plats, steg som saknas, start som fallerar och inte görs om, aldrig klart, oläsbar fil, Ctrl-C under väntan, token maskerad, `--plan`) |
 | D3. Tester | Symboliska länkar: Linux har dem alltid och testet fäller där om de saknas; på Windows blir länken en junction, och går inte heller den skriver testet `SKIP` med skäl. CI-jobbet `preview-host-guards` (Linux, `npm run check && npm run test:guards`, som kör `test:guest-agent`, `test:guest-release` och `test:isolation`) kör alla delar. `test:isolation` startar gäster utan baslager och påverkas inte. | `npm --prefix preview-host run check`, `npm --prefix preview-host run test:guards` |
 | D4. Dokumentation | `guest/README.md` (§ Drift, § Självtest i bilden, gäststegets rökprov och listan för första körningen), kommentarerna i `guest/Dockerfile` och `preview-host/README.md` beskriver vägen och mätningarna; texten om hårdlänkning är ersatt. | `docs:check`, `docs:links` |
+| D5. Fynd från H22:s granskning | P2: en hostdeploy utan gäststeg läser `fly secrets list -a <host> --json` och stannar på `Staged`/`Partial` vid `PREVIEW_GUEST_IMAGE` med två vägar (behåll bilden i drift eller byt med flit); den nya flaggan `--apply-staged-guest-image` (bara med `--host-only`) släpper igenom med flit och används i återställningen. Oläsbar lista eller saknad status ger en varning med återställningen, aldrig "inget stagat". P3: Ctrl-C/`kill` under stagningen och hostdeployen säger vad som är stagat och hur det återställs. P3: `--first-guest-image` nekas när `/health` inte svarar. P3: test att städningen bara rör den här körningens rökprovsmaskin. P3: arbetslistans manuella steg är ersatta med kommandot. H22:s aktivitetsfil är rättad. | `test:guest-release` (stagad, `Partial`, avsiktligt, inget stagat, inte satt, fem oläsbara svar, `--plan`, avbrott under stagning och hostdeploy, `--first-guest-image` utan svar, städning efter misslyckad körning och Ctrl-C med andra rökprovsmaskiner i listan) |
 
 ## Vilka arbetsytor en maskin får
 
@@ -95,6 +96,10 @@ Agentens namnregel tillåter bara `live` och `verify-*`.
 - Kunden kan med egen kod (`exec`) skriva i baslagret, som förut i sin
   arbetsyta: det ligger i kundens egen maskin och delas inte med någon annan
   chatt.
+- Stoppet på en stagad `PREVIEW_GUEST_IMAGE` bygger på JSON-formatet i
+  flyctls källkod (`internal/command/secrets/list.go`), inte på en körning mot
+  Fly. Ett annat format ger en varning med återställningen, aldrig ett
+  felaktigt "inget stagat".
 
 ## Inte kört
 

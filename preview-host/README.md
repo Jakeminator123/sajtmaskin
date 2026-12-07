@@ -150,17 +150,25 @@ av de stegen rörs hosten inte.
 **Okänd bild i drift stoppar.** Saknar bilden i drift fingeravtryck (host från
 före H22, bild byggd för hand, ingen bild) eller svarar `/health` inte, stannar
 kommandot innan något byggs eller ändras: det första bytet av gästbild kräver
-`--first-guest-image`, och en hostfix körs med `--host-only`. Läs
+`--first-guest-image` (nekas så länge `/health` inte svarar), och en hostfix
+körs med `--host-only`. Läs
 [Första gästbilden](guest/README.md#första-gästbilden) före det första bytet.
 Flöde, återställning och larm:
+[guest/README.md](guest/README.md#ny-gästavbild-ett-kommando).
+
+**Stagad gästbild stoppar.** En stagad `PREVIEW_GUEST_IMAGE` följer med varje
+hostdeploy. Körs inget gäststeg läser kommandot `fly secrets list --json` för
+hosten och stannar före deployen om hemligheten är stagad, med två vägar ut
+(behåll bilden i drift eller byt med flit); se
 [guest/README.md](guest/README.md#ny-gästavbild-ett-kommando).
 
 | Flagga | Gör |
 |---|---|
 | `--plan` | Läser hostens `/health`, visar fingeravtryck, taggar och stegen som skulle köras, eller varför kommandot skulle stanna. Inga Fly-anrop. |
 | `--dry-run` | Kontrollerar snapshot och grind utan Fly-anrop och utan att läsa `/health`. |
-| `--host-only` | Hoppar över gäststeget (återställning eller akut hostfix). Kontrollen efteråt varnar i stället för att kräva `guest.current`. |
-| `--first-guest-image` | Tillåter gäststeget när bilden i drift saknar känt fingeravtryck. Nekas när bilden i drift har ett. |
+| `--host-only` | Hoppar över gäststeget (återställning eller akut hostfix). Kontrollen efteråt varnar i stället för att kräva `guest.current`. Stannar om `PREVIEW_GUEST_IMAGE` är stagad. |
+| `--apply-staged-guest-image` | Bara med `--host-only`: den stagade `PREVIEW_GUEST_IMAGE` ska i drift med hostdeployen (återställning eller medvetet byte). |
+| `--first-guest-image` | Tillåter gäststeget när bilden i drift saknar känt fingeravtryck. Nekas när bilden i drift har ett och när `/health` inte svarar. |
 | `--guest-no-cache` | Bygger gästbilden utan Flys byggcache (när rökprovet visar `warm.cache.failed` över 0). |
 | `--allow-unmerged` | Nödflagga för grinden nedan. |
 

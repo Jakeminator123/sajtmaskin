@@ -45,7 +45,7 @@ hostens `/health` visar (`guest.fingerprint`):
 |---|---|
 | Samma fingeravtryck | Deployar bara hosten. |
 | Annat fingeravtryck (en bild som kommandot byggt tidigare) | Kör gäststeget nedan och sedan hosten, utan flagga. |
-| Okänt fingeravtryck: host från före H22, bild byggd för hand, ingen bild, eller `/health` svarar inte | Stannar innan något byggs eller ändras och säger varför. Se [Första gästbilden](#första-gästbilden). |
+| Okänt fingeravtryck: host från före H22, bild byggd för hand, ingen bild, eller `/health` svarar inte | Stannar innan något byggs eller ändras och säger varför. Se [Första gästbilden](#första-gästbilden). Svarar `/health` inte nekas också `--first-guest-image`: bilden i drift kan ha ett fingeravtryck. |
 
 Gäststeget:
 
@@ -72,7 +72,24 @@ Gäststeget:
 
 Fallerar 1–3 avbryts allt innan hosten rörs. Därefter kommer hostens
 vanliga deploy (med grinden mot `preview`/`master`) och kontrollen att
-`/health` visar rätt `release.sourceSha` och `guest.current: true`.
+`/health` visar rätt `release.sourceSha` och `guest.current: true`. Avbryts
+kommandot (Ctrl-C, `kill`, stängt fönster) medan bilden stageas eller hosten
+deployas, säger det att `PREVIEW_GUEST_IMAGE` kan vara stagad och skriver ut
+återställningen.
+
+**En stagad `PREVIEW_GUEST_IMAGE`.** En stagad hemlighet följer med nästa
+hostdeploy, också med `--host-only`. När gäststeget inte körs (`--host-only`,
+eller bilden i drift har redan rätt fingeravtryck) läser kommandot därför
+`fly secrets list -a vm-fly-jakem --json` före hostens deploy. Visar den
+`Staged` eller `Partial` vid hemligheten stannar det innan något deployas och
+visar två vägar: behåll bilden i drift (stagea den igen och kör
+`--host-only --apply-staged-guest-image`) eller byt med flit (samma flagga
+för den stagade bilden, eller en deploy som bygger, röktestar och stagear
+bilden källan väntar sig). `--apply-staged-guest-image` går bara med
+`--host-only` och säger att den stagade bilden ska i drift; återställningen
+använder den. Går listan inte att läsa, eller saknar den status, varnar
+kommandot med återställningen och fortsätter: det påstår aldrig att inget är
+stagat.
 
 **Rökprovets maskin.** Den heter `smoke-<sha9>-<slump>`, har metadata
 `sajtmaskin_role=smoke-test` (hostens städning rör bara `preview-guest`) och
@@ -138,10 +155,13 @@ provat mot simulerade `fly`-anrop):
   `warm-seed` eller `base-seed` för nya chattar, och tiderna är inte sämre än före bytet
   (en kall installation från cachen mättes till 46–48 s). Hostens
   `/status.installMetrics` för en sådan chatt visar `seedMethod: "in-place"`.
-- Ingen `PREVIEW_GUEST_IMAGE` är redan stagad på hosten från ett avbrutet
-  försök: `fly secrets list -a vm-fly-jakem` visar `Staged` vid hemligheten
-  (värdet visas aldrig). En stagad hemlighet följer med nästa hostdeploy,
-  också med `--host-only`; kommandot kontrollerar inte det själv.
+- Första hostdeployen utan gäststeg (till exempel `--host-only`) läser
+  `fly secrets list -a vm-fly-jakem --json` och stannar om
+  `PREVIEW_GUEST_IMAGE` är stagad (värdet visas aldrig). Formatet är taget ur
+  flyctls källkod (`internal/command/secrets/list.go`), inte provat mot Fly:
+  skriver kommandot `could not tell whether PREVIEW_GUEST_IMAGE is staged`,
+  kontrollera för hand att `fly secrets list -a vm-fly-jakem` inte visar
+  `Staged` vid hemligheten.
 - Efter en återställning: `/health` visar den gamla taggen i `guest.imageTag`.
 
 När en bild med fingeravtryck väl är i drift nekas `--first-guest-image`, och
@@ -151,11 +171,13 @@ bytet sker utan flagga varje gång gästens filer ändrats.
 
 ```powershell
 fly secrets set --stage -a vm-fly-jakem PREVIEW_GUEST_IMAGE=registry.fly.io/sajtmaskin-preview-guests:<gammal tagg>
-npm --prefix preview-host run deploy -- --host-only
+npm --prefix preview-host run deploy -- --host-only --apply-staged-guest-image
 ```
 
 `--host-only` hoppar över gäststeget och kräver inte `guest.current`; det
-varnar i stället. Kan hosten inte visa den gamla taggen (en host från före
+varnar i stället. `--apply-staged-guest-image` säger att den stagade gamla
+bilden ska i drift (utan flaggan stannar kommandot på den stagade
+hemligheten). Kan hosten inte visa den gamla taggen (en host från före
 H22) säger kommandot det, och då måste den förra referensen tas ur förra
 deployens utskrift eller, för bilden från före H22, ur avsnittet ovan: Fly
 visar inte hemliga värden.
