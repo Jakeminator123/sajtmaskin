@@ -88,9 +88,9 @@ export type AdminGrowthStats = {
   };
 };
 
-const PERIOD_KEYS = Object.keys(GROWTH_PERIODS) as GrowthPeriod[];
+export const PERIOD_KEYS = Object.keys(GROWTH_PERIODS) as GrowthPeriod[];
 
-function periodStart(now: Date, period: GrowthPeriod): Date {
+export function periodStart(now: Date, period: GrowthPeriod): Date {
   return new Date(now.getTime() - GROWTH_PERIODS[period] * 24 * 60 * 60 * 1000);
 }
 
@@ -99,7 +99,7 @@ function emptyAccountCounts(): AccountCounts {
 }
 
 /** `count(*)` och `::int` kan ändå komma som sträng beroende på drivrutin. */
-function toCount(value: unknown): number {
+export function toCount(value: unknown): number {
   const numeric = typeof value === "number" ? value : Number(value ?? 0);
   return Number.isFinite(numeric) ? numeric : 0;
 }
