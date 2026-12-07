@@ -557,7 +557,8 @@ export function useCreateChat(
         const recovery = startBuildCheck();
         streamAbortRef.current = recovery;
         showLine(STALLED_BUILD_MESSAGES.checking);
-        void resolveStalledBuildRequest(stalledChatId, order, recovery.signal, setMessages)
+        void resolveStalledBuildRequest(stalledChatId, order, recovery.signal, setMessages,
+          () => showLine(STALLED_BUILD_MESSAGES.running))
           .then((outcome) => {
             mutateVersions();
             if (outcome.state !== "completed") {
