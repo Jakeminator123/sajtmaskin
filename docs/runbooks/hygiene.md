@@ -20,7 +20,8 @@ Du behöver inte välja checklista ur minnet. `verify:pr` läser
 [`config/agent-workflow.json`](../../config/agent-workflow.json), control-plane-
 registren och Backoffice-kartan. Vanliga PR-headar får light-profil i GitHub
 Actions; full profil körs vid push till `preview`/`master`, promote,
-`ready_for_review`, `run-full-ci` och Dependabot. Lokalt väljer du relevanta
+`ready_for_review`, `run-full-ci`, Dependabot och ny head på en klar PR med
+högriskdiff. Lokalt väljer du relevanta
 kommandon från planen. Bare `npm run verify:pr` är till för
 felsökning/reproduktion, inte en generell push-grind. Ändringar i
 verifieringsmotorn kontrolleras lokalt med `npm run test:workflow` (Node, fyra
@@ -168,7 +169,8 @@ CI (`.github/workflows/ci.yml`) publicerar required checks vid varje PR och merg
 
 - **Tung profil:** `quality` aggregerar kärntester, dokumentkontrakt,
   `preview-host-guards` och `dead-code`-jobbets orphan-filgrind.
-- **Light-profil:** kontrakt plus typecheck/lint på vanliga PR-headar, och
+- **Light-profil:** kontrakt plus typecheck/lint på vanliga PR-headar (drafts
+  och klara PR:er utan högriskdiff), och
   explicita gröna kvitton från de required jobb vars tunga arbete väntar på
   `ready_for_review`, etiketten `run-full-ci`, Dependabot, promote eller
   push till `preview`/`master`. Safe docs hoppar även över typecheck/lint.

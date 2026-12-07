@@ -9,6 +9,12 @@ import {
   OPENCLAW_TRUNCATED_REPLY_COPY,
 } from "@/lib/openclaw/gateway-response";
 import { resetArmedHandshakeWakesForTests } from "@/lib/openclaw/debug/armed-continuation";
+import { OPENCLAW_CHAT_MAX_MESSAGES } from "@/lib/openclaw/message-validation";
+import {
+  buildReadFilesTurn,
+  READ_FILES_TURN_PREFIX,
+  selectRequestedFiles,
+} from "@/lib/openclaw/read-files";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import { emptyCampaignScript } from "@/lib/kostnadsfri/agent-campaign-script";
 import { OpenClawMessage } from "./OpenClawMessage";
@@ -406,5 +412,73 @@ describe("useOpenClawChat — Alinas kostnadsskydd (H04)", () => {
     const { result } = renderHook(() => useOpenClawChat());
     await act(async () => { await result.current.send("hej"); });
     expect(lastAssistantContent()).toBe(error);
+  });
+});
+
+describe("useOpenClawChat — H23: läsrundor i anropet", () => {
+  const bigFile = {
+    name: "app/page.tsx",
+    content: Array.from({ length: 400 }, (_, index) => `rad ${index} ${"x".repeat(30)}`).join("\n"),
+  };
+  const readTurn = () => buildReadFilesTurn(selectRequestedFiles([bigFile], ["app/page.tsx"]));
+
+  function sentMessages(fetchMock: { mock: { calls: unknown[][] } }): Array<{ role: string; content: string }> {
+    return JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body)).messages;
+  }
+
+  function seedRounds(count: number) {
+    let stamp = 0;
+    const message = (role: "user" | "assistant", content: string, kind: "chat" | "internal" = "chat") => {
+      stamp += 1;
+      return { id: `h23-${stamp}`, role, content, timestamp: stamp, kind };
+    };
+    const stored = Array.from({ length: count }, (_, round) => [
+      message("user", `Fråga ${round}`),
+      message("assistant", `Jag läser ${round}.`),
+      message("user", readTurn(), "internal"),
+      message("assistant", `Jag läser mer ${round}.`),
+      message("user", readTurn(), "internal"),
+      message("assistant", `Svar ${round}.`),
+    ]).flat();
+    act(() => { useOpenClawStore.setState({ messages: stored }); });
+    return stored;
+  }
+
+  it("skickar äldre läsrundor som en kort rad och låter dem ge plats över taket på 40 meddelanden", async () => {
+    const stored = seedRounds(8);
+    expect(stored).toHaveLength(48);
+    expect(stored[2].content.length).toBeGreaterThan(6_000);
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => emptySseResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useOpenClawChat());
+    await act(async () => { await result.current.send("Och sidfoten?"); });
+
+    const sent = sentMessages(fetchMock);
+    expect(sent).toHaveLength(OPENCLAW_CHAT_MAX_MESSAGES);
+    // Kundens och Alinas egna meddelanden från alla åtta frågor kommer fram, och den nya frågan sist.
+    const own = stored.filter((message) => !message.content.startsWith(READ_FILES_TURN_PREFIX))
+      .map(({ role, content }) => ({ role, content }));
+    expect(sent.filter((message) => !message.content.startsWith(READ_FILES_TURN_PREFIX)))
+      .toEqual([...own, { role: "user", content: "Och sidfoten?" }]);
+    // Läsrundorna som fick plats är korta rader, inte filinnehåll.
+    const reads = sent.filter((message) => message.content.startsWith(READ_FILES_TURN_PREFIX));
+    expect(reads).toHaveLength(OPENCLAW_CHAT_MAX_MESSAGES - own.length - 1);
+    for (const read of reads) {
+      expect(read.content).toMatch(/^\[Filinnehåll\] Läsrunda rensad ur samtalet för att spara plats\. Du läste: app\/page\.tsx/);
+      expect(read.content.length).toBeLessThan(400);
+    }
+    // Det sparade samtalet är oförändrat.
+    expect(useOpenClawStore.getState().messages.slice(0, 48)).toEqual(stored);
+  });
+
+  it("skickar den pågående frågans läsrunda i full längd", async () => {
+    const stored = seedRounds(1).slice(0, 2);
+    act(() => { useOpenClawStore.setState({ messages: stored }); });
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => emptySseResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useOpenClawChat());
+    const current = readTurn();
+    await act(async () => { await result.current.send(current, { internal: true, allowArming: false }); });
+    expect(sentMessages(fetchMock).at(-1)).toEqual({ role: "user", content: current });
   });
 });

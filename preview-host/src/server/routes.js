@@ -4,6 +4,8 @@ const { URL } = require("node:url");
 const { randomUUID } = require("node:crypto");
 const { readReleaseIdentity } = require("../release.js");
 const releaseIdentity = readReleaseIdentity();
+const { describeGuestImage, readExpectedGuestFingerprint } = require("../guest-image.js");
+const expectedGuestFingerprint = readExpectedGuestFingerprint();
 const {
   readStoreSync,
   withStoreLock,
@@ -72,7 +74,7 @@ const {
   maybeRunOpportunisticCleanup,
   describeStorageState,
 } = require("./storage.js");
-const { describeIsolation } = require("../machines/isolation-config.js");
+const { describeIsolation, machineIsolationConfig } = require("../machines/isolation-config.js");
 const { listProjectMachineRecords } = require("../machines/project-machines.js");
 const { collectSample, getMetricsHistory } = require("../metrics-history.js");
 
@@ -145,6 +147,10 @@ async function routeRequest(req, res) {
       origin: (({ mode, configured, domain }) => ({ mode, configured, domain }))(
         describePreviewOrigin(),
       ),
+      // H22: the guest image tag in use and whether it is the one this host's
+      // source expects (`current`). The deploy command and the daily
+      // `preview-host:guest-status` job read this.
+      guest: describeGuestImage(machineIsolationConfig().image, expectedGuestFingerprint),
     });
   }
 

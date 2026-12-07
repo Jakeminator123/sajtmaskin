@@ -63,6 +63,7 @@ de sex PR:erna på preview, sedan agent, dossiers och kundunderlag.
 | 3 | [H16 Drift och CI](aktiviteter/H16-drift-och-ci-luckor.md) | S | 3 | Mergad (åtgärd 3 och checkpunkten i 6). Åtgärd 1, 2, 4 och 5 återstår och väntar på ägaren. | #1962 |
 | 3 | [H16b Commit-skyddet](aktiviteter/H16-drift-och-ci-luckor.md) | S | – | Mergad (`c6a07ba62`). Ägarbeslutet är registrerat som PR-kommentar. | #1963 |
 | 3 | [H19 Hög som förval och importens grind](aktiviteter/H19-hog-som-forval-och-importgrind.md) | M | 4 | Ägarbeslut 2026-12-06: nya byggen förväljer Hög när kunden kan starta där, annars högsta nivå saldot räcker till; gratisgenereringen gäller även Hög (D1-D3). Importen kräver bara sitt fasta pris (D4). Befintliga chattar behåller Mellan. | #1969 |
+| 4 | [H20 Ett avstannat bygge släpper spärren](aktiviteter/H20-avstannat-bygge-slapper-sparren.md) | M | 4 | Byggd i fyra delar med test (D1-D4): städningen körs klart, ett dött kvitto läses som misslyckat och byggs om bara när inget sparats eller debiterats sedan det skrevs (annars okänt, inget nytt bygge), en tyst ström ges upp efter 50 s och 409 förklaras. Fyra uppföljningar och tre ägarfrågor står i aktivitetsfilen. Väntar på granskning. | #1970 |
 
 Insats: S = högst en halv dags agentarbete, M = 1-3 dagar, L = mer. Planen
 själv (H00) är PR #1950. "Mergad" betyder mergad till `preview`; inget är
@@ -99,9 +100,10 @@ promotat. GitHub äger PR:ens läge.
   mandatet i `pr-merge.mdc` punkt 4. Betalning, säkerhet, databas (ny migration
   eller schemaändring), CI-behörigheter och grindar väntar på riktad review och
   registrerat ägarbeslut på PR:en (`pr-merge.mdc` punkt 3).
-- Full CI-profil körs bara vid `ready_for_review` eller med etiketten
-  `run-full-ci` (`scripts/workflow/ci-scope.mjs:113-117`). En push till en PR
-  som redan är klar kör lätt profil. Kön gör därför så här: Update branch medan
+- Full CI-profil körs vid `ready_for_review`, med etiketten `run-full-ci` och
+  (F4) vid varje ny head på en klar PR vars diff är högrisk (`decideCiScope` i
+  `scripts/workflow/ci-scope.mjs`). En push till en klar PR utan högriskdiff
+  kör fortfarande lätt profil. Kön gör därför så här: Update branch medan
   PR:n är draft, sedan `gh pr ready`, sedan vänta på den fulla körningen.
 - Pre-push-hooken nekar detached HEAD (`scripts/workflow/verify-pr.mjs:178-179`).
   En köworktree behöver därför en lokal hjälpgren.

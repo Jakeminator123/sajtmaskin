@@ -261,7 +261,8 @@ export function BuilderShellContent(vm: BuilderViewModel) {
   // på en tur användaren just avbröt.
   const handleCancelGeneration = useCallback(() => {
     revokeOpenClawBuildConsent();
-    vm.cancelActiveGeneration();
+    // The same text sent again (Laga always is) orders anew, never follows the stopped build.
+    vm.cancelActiveGeneration({ stoppedByCustomer: true });
   }, [vm]);
 
   // Publiceringsspärrar (postcheck-overlay, fake_form, …) visas inte i chatten

@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { bindPendingBuildChat, buildRequestIntent, ConfirmedBuildFailure, finishBuildRequest, isBuildRequestPending, isDefiniteBuildRejection, pendingBuildRequest, followReplayedBuildRequest, restorePendingBuildChoices } from "./build-request";
+import { announceBuildBusy, announceStalledBuild, bindPendingBuildChat, buildRequestIntent, ConfirmedBuildFailure, dismissBuildRetry, finishBuildRequest, isBuildRequestPending, isDefiniteBuildRejection, pendingBuildRequest, followReplayedBuildRequest, resolveStalledBuildRequest, restorePendingBuildChoices, STALLED_BUILD_MESSAGES, startBuildCheck } from "./build-request";
 import { toast } from "sonner";
 import {
   buildInitBuildChoicesInstructions,
@@ -10,13 +10,12 @@ import {
 } from "@/lib/builder/init-build-choices";
 import { applyBriefColorPalette } from "@/lib/builder/brief-build-choices";
 import { getThemeColors, normalizeDesignTheme, resolveThemePalette } from "@/lib/builder/theme-presets";
-import { appendStreamWarning } from "@/lib/builder/stream-warning";
+import { appendStreamWarning, splitTrailingStreamWarning } from "@/lib/builder/stream-warning";
 import { normalizePlanArtifact } from "@/lib/gen/plan/schema";
 import { isCompatibilityShimPreviewUrl } from "@/lib/gen/preview/legacy/compatibility-shim";
 import { MODEL_LABELS, canonicalizeModelId, canonicalModelIdToOwnModelId, getBuildProfileId } from "@/lib/models/catalog";
 import { debugLog } from "@/lib/utils/debug";
-import { STREAM_SAFETY_TIMEOUT_DEFAULT_MS } from "./constants";
-import type { MessageOptions, ChatMessagingParams } from "./types";
+import type { MessageOptions, ChatMessagingParams, RetryBuildRef } from "./types";
 import { dispatchBuilderVersionSaved } from "@/lib/builder/builder-version-saved-event";
 import {
   appendAttachmentPrompt,
@@ -31,8 +30,10 @@ import {
   CREATE_CHAT_CONNECTION_BROKEN_MESSAGE,
   getActiveCreateChatLock,
   isAbortLikeError,
+  isBrokenStream,
   isClientInitiatedAbort,
   isNetworkError,
+  isStreamStalled,
   updateCreateChatLockChatId,
   writeCreateChatLock,
 } from "./helpers";
@@ -52,9 +53,11 @@ export function useCreateChat(
     buildBuilderParams: (entries: Record<string, string | null | undefined>) => URLSearchParams;
     streamAbortRef: React.MutableRefObject<AbortController | null>;
     lastSentSystemPromptRef: React.MutableRefObject<string | null>;
-    startStreamSafetyTimer: (timeoutMs?: number) => void;
+    startStreamSafetyTimer: () => void;
     touchStreamSafetyTimer: () => void;
     clearStreamSafetyTimer: () => void;
+    /** The public send or create, for a toast's «Försök igen» after a given-up build. */
+    retryBuildRef?: RetryBuildRef;
   },
 ) {
   const {
@@ -111,6 +114,7 @@ export function useCreateChat(
     startStreamSafetyTimer,
     touchStreamSafetyTimer,
     clearStreamSafetyTimer,
+    retryBuildRef,
   } = deps;
 
   const [isCreatingChat, setIsCreatingChat] = useState(false);
@@ -125,6 +129,8 @@ export function useCreateChat(
         toast.error("Please enter a message to start a new chat");
         return false;
       }
+      // A new send makes an older failure's «Försök igen» stale.
+      dismissBuildRetry();
       if (isAuthReady && isAuthenticated === false) {
         savePendingBuilderDraft({
           text: initialMessage,
@@ -509,6 +515,69 @@ export function useCreateChat(
       // aborts (we cancelled this controller) vs server/provider-initiated
       // aborts (controller still un-aborted but `fetch` rejected).
       let streamController: AbortController | null = null;
+      // The server accepted the order and its stream began: from here a broken
+      // connection is read from the receipt instead of reported as an error.
+      let streamOpened = false;
+      const releaseCreateState = () => {
+        clearStreamSafetyTimer();
+        pendingCreateKeyRef.current = null;
+        clearCreateChatLock();
+        createChatInFlightRef.current = false;
+        setIsCreatingChat(false);
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantMessageId ? { ...m, isStreaming: false } : m)),
+        );
+      };
+
+      /**
+       * The new chat's stream went silent and was given up, or its connection
+       * broke. Release the create state at once and read, in the background,
+       * what the order became in the chat the server already made. A new send,
+       * Avbryt or leaving the chat ends the check.
+       */
+      const recoverStalledCreate = (order: { scope: string; id: string }) => {
+        const showLine = (line: string) => setMessages((prev) => prev.map((m) => m.id === assistantMessageId
+          ? { ...m, content: appendStreamWarning(splitTrailingStreamWarning(m.content ?? "").body, line), isStreaming: false }
+          : m));
+        releaseCreateState();
+        const stalledChatId = createdChatId;
+        // A new site is retried as a new site: a follow-up in the versionless
+        // chat its failed build left behind would skip the brief and Byggval.
+        const retry = { chatId: stalledChatId, run: () => retryBuildRef?.current?.({
+          chatId: stalledChatId, message: initialMessage, options, newSite: true,
+        }) };
+        if (!stalledChatId) {
+          // Nothing to read before the server named the chat; the kept order reconnects.
+          showLine(announceStalledBuild("unresolved", retry));
+          return;
+        }
+        const recovery = startBuildCheck();
+        streamAbortRef.current = recovery;
+        showLine(STALLED_BUILD_MESSAGES.checking);
+        void resolveStalledBuildRequest(stalledChatId, order, recovery.signal, setMessages)
+          .then((outcome) => {
+            mutateVersions();
+            if (outcome.state !== "completed") {
+              showLine(announceStalledBuild(outcome.state, retry));
+              return;
+            }
+            clearPendingBuilderDraft();
+            if (pendingBriefRef?.current) pendingBriefRef.current = null;
+            const versionId = outcome.versionId;
+            onGenerationComplete?.({ chatId: stalledChatId, ...(versionId && { versionId }) });
+            if (!versionId) return;
+            resetInitBuildChoices();
+            onVersionSaved?.(versionId);
+            dispatchBuilderVersionSaved({
+              chatId: stalledChatId, versionId,
+              actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
+              turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
+            });
+          }, () => { /* A new send or Avbryt ended the check. */ })
+          .finally(() => {
+            if (streamAbortRef.current === recovery) streamAbortRef.current = null;
+          });
+      };
 
       try {
         // Deep Brief carries semantic expansion through meta.brief →
@@ -615,7 +684,7 @@ export function useCreateChat(
         streamAbortRef.current?.abort();
         streamController = new AbortController();
         streamAbortRef.current = streamController;
-        startStreamSafetyTimer(STREAM_SAFETY_TIMEOUT_DEFAULT_MS);
+        startStreamSafetyTimer();
 
         const recoveredIntent = recovery && buildRequestIntent(initialMessage, { options, ...recovery.controls, buildIntent: effectiveBuildIntent });
         const intent = recovery && recoveredIntent === recovery.order.intent && isBuildRequestPending(recovery.order.scope, recovery.order.id)
@@ -656,10 +725,15 @@ export function useCreateChat(
             }
           }
           const lockReason = errorData?.reason;
-          if (
-            lockReason === "generation_lock_unavailable" ||
-            lockReason === "generation_in_progress"
-          ) {
+          if (lockReason === "generation_in_progress") {
+            // A recovered chat opens and its caller lets go of the text, so the
+            // retry must stay on screen; otherwise the caller keeps the text.
+            announceBuildBusy(recoveredChatId
+              ? { chatId: recoveredChatId, run: () => retryBuildRef?.current?.({ chatId: recoveredChatId, message: initialMessage, options }) }
+              : undefined);
+            return Boolean(recoveredChatId);
+          }
+          if (lockReason === "generation_lock_unavailable") {
             toast.error(
               typeof errorData?.message === "string" && errorData.message.trim()
                 ? errorData.message
@@ -687,6 +761,7 @@ export function useCreateChat(
         let createdVersionId: string | null = null;
         let savedVersionId: string | undefined;
         if (contentType.includes("text/event-stream")) {
+          streamOpened = true;
           const streamResult = await handleSseStream(
             response,
             {
@@ -785,6 +860,11 @@ export function useCreateChat(
         clearPendingBuilderDraft();
       } catch (error) {
         if (error instanceof ConfirmedBuildFailure && pendingOrder) finishBuildRequest(pendingOrder.scope, pendingOrder.id);
+        if (pendingOrder && isBuildRequestPending(pendingOrder.scope, pendingOrder.id) &&
+            (isStreamStalled(streamController?.signal) || (streamOpened && isBrokenStream(error, streamController?.signal)))) {
+          recoverStalledCreate(pendingOrder);
+          return true;
+        }
         if (isClientInitiatedAbort(error, streamController)) {
           debugLog("AI", "Create chat stream aborted by client");
           return true;
@@ -822,16 +902,7 @@ export function useCreateChat(
       } finally {
         // Cancellation cleans its own flags synchronously. An older request
         // settling afterwards must not clear a newer request's lock or timer.
-        if (!streamController || streamAbortRef.current === streamController) {
-          clearStreamSafetyTimer();
-          pendingCreateKeyRef.current = null;
-          clearCreateChatLock();
-          createChatInFlightRef.current = false;
-          setIsCreatingChat(false);
-          setMessages((prev) =>
-            prev.map((m) => (m.id === assistantMessageId ? { ...m, isStreaming: false } : m)),
-          );
-        }
+        if (!streamController || streamAbortRef.current === streamController) releaseCreateState();
       }
       return true;
     },
@@ -880,6 +951,7 @@ export function useCreateChat(
       startStreamSafetyTimer,
       touchStreamSafetyTimer,
       clearStreamSafetyTimer,
+      retryBuildRef,
       streamAbortRef,
       lastSentSystemPromptRef,
       setPreviewPending,

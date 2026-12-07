@@ -770,6 +770,37 @@ describe("Alinas kostnadsskydd (H04, ägarbeslut 2026-12-06)", () => {
     }));
   });
 
+  it("H23: offers the whole small site only to a signed-in owner", async () => {
+    await POST(ownedRequest("Vad står det i sidfoten?"));
+    expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ smallSiteFullCode: true }));
+    vi.mocked(getCurrentUser).mockResolvedValueOnce(null);
+    mocks.validateMessages.mockReturnValueOnce({ ok: true, messages: [{ role: "user", content: "Vad står det i sidfoten?" }] });
+    await POST(request(JSON.stringify({
+      messages: [{ role: "user", content: "Vad står det i sidfoten?" }],
+      context: { chatId: "my-chat", page: "builder" },
+    })));
+    expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ smallSiteFullCode: false }));
+  });
+
+  it("H23: sends no read result next to the whole code and logs the turn's code context", async () => {
+    mocks.buildContext.mockResolvedValueOnce({
+      content: "[GENERERADE FILER — hela koden]", codeContextMode: "manifest", fullCode: "small_site",
+    });
+    const readTurn = `[Filinnehåll] Här är innehållet.\n\n--- app/page.tsx ---\n${"x".repeat(2_000)}`;
+    const history = [
+      { role: "user", content: "Vad står det i sidfoten?" },
+      { role: "assistant", content: "Jag tittar i app/page.tsx." },
+    ];
+    const response = await POST(ownedRequest(readTurn, {}, history));
+    await response.text();
+    const sent = mocks.gateway.mock.calls[0][0].body.messages.filter((message: { role: string }) => message.role !== "system");
+    expect(sent.slice(0, 2)).toEqual(history);
+    expect(sent[2].content).toMatch(/^\[Filinnehåll\] Läsrunda rensad .* Du läste: app\/page\.tsx\. Hela koden finns under \[GENERERADE FILER\]/);
+    expect(recordLlmUsage).toHaveBeenCalledWith(expect.objectContaining({
+      meta: expect.objectContaining({ codeContext: "small_site_full" }),
+    }));
+  });
+
   it("H04: still counts a turn per lane when the gateway sends no usage", async () => {
     mocks.gateway.mockResolvedValueOnce({
       response: new Response('data: {"choices":[{"delta":{"content":"Hej"}}]}\n\n'),

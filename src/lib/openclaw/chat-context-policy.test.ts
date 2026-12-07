@@ -21,6 +21,44 @@ describe("chat-context-policy", () => {
     expect(decideOpenClawRoutingIntent({ messages: [{ role: "user", content }] })).toBe(expected);
   });
 
+  it.each([
+    ["Advokatbyrån heter Rosenfeld, vad ska stå om oss?", "general"],
+    ["Vår metod är inte ofelbar, hur säger vi det snyggt?", "general"],
+    ["Vi har ett våffelcafé och en gaffel i loggan", "general"],
+    ["Det är ett stavfel i rubriken", "review"],
+    ["Felet syns på mobilen", "review"],
+    ["Jag får ett felmeddelande", "review"],
+    ["Felix heter min kollega, vad ska vi skriva om honom?", "general"],
+    ["Ofelia vill ha en bokningsknapp", "general"],
+    ["Felicia och Felipe står i receptionen", "general"],
+    ["Vi säljer gafflar, tofflor och Eiffeltornet i miniatyr", "general"],
+    ["Fel!", "review"],
+    ["Det blir 404-fel på kontaktsidan", "review"],
+    ["Öppettiderna är felaktiga", "review"],
+    ["Rätta skrivfelen i om oss-texten", "review"],
+    ["Det står fel telefonnummer", "review"],
+  ])("H23: reads «fel» only as an error, not inside våffel, ofelbar or a name: %s", (content, expected) => {
+    expect(decideOpenClawRoutingIntent({ messages: [{ role: "user", content }] })).toBe(expected);
+  });
+
+  it.each([
+    ["Har ni en rabattkod-ruta?", "manifest"],
+    ["Vilken postkod står i sidfoten?", "manifest"],
+    ["Kan kunden skanna en barcode i kassan?", "manifest"],
+    ["Vi har ett våffelcafé, vad tycker du om namnet?", "manifest"],
+    ["Kan du förklara den här koden?", "light"],
+    ["Vad gör koden i sidhuvudet?", "light"],
+    ["Visa källkoden för menyn", "light"],
+    ["Vilken kodrad sätter marginalen?", "light"],
+    ["Is this code right?", "light"],
+    ["Hur ser html-koden ut?", "light"],
+  ])("H23: reads «kod» and «fel» as whole words, so the page excerpt does not replace the manifest: %s", (content, expected) => {
+    expect(decideOpenClawCodeContextMode({
+      messages: [{ role: "user", content }],
+      page: "builder", chatId: "chat_123", currentCode: "export default function Page() {}", navigate: true, edit: true,
+    })).toBe(expected);
+  });
+
   it("finds the latest user message", () => {
     expect(
       getLatestOpenClawUserText([
