@@ -130,9 +130,43 @@ describe("prepareCredits kostnadsfri campaign", () => {
     );
 
     expect(prepared.ok).toBe(false);
-    if (!prepared.ok) expect(prepared.response.status).toBe(402);
+    if (!prepared.ok) {
+      expect(prepared.response.status).toBe(402);
+      // H25: byggaren öppnar köpvägen på ett kreditavslag, men inte i ett
+      // kampanjprojekt. Svaret säger därför att avslaget gäller ett sådant.
+      await expect(prepared.response.json()).resolves.toMatchObject({
+        insufficientCredits: true,
+        campaignProject: true,
+      });
+    }
     expect(user.free_generation_available).toBe(true);
     expect(createTransaction).not.toHaveBeenCalled();
+  });
+
+  it("does not mark an ordinary project's credit refusal as a campaign project", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 0, free_generation_available: false }));
+    getKostnadsfriCampaignPolicy.mockResolvedValue(null);
+
+    const prepared = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.refine",
+      {},
+      {
+        sessionId: "sess_1",
+        allowFreeGeneration: true,
+        campaignProjectId: "project_1",
+        campaignPhase: "continuation",
+        campaignChatId: "chat_1",
+      },
+    );
+
+    expect(prepared.ok).toBe(false);
+    if (!prepared.ok) {
+      expect(prepared.response.status).toBe(402);
+      const body = await prepared.response.json();
+      expect(body).toMatchObject({ insufficientCredits: true });
+      expect(body).not.toHaveProperty("campaignProject");
+    }
   });
 
   it("treats a reserved last slot as verifying instead of exhausted or paid", async () => {

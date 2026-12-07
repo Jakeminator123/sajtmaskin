@@ -287,6 +287,13 @@ export async function prepareCredits(
         insufficientCredits: evaluation.failureType === "insufficient",
         required: evaluation.failureType === "insufficient" ? evaluation.required : undefined,
         current: evaluation.currentBalance,
+        // H25: byggaren öppnar köpvägen på ett kreditavslag. I ett
+        // kampanjprojekt ska avslaget visas som före H25 (bara beskedet), så
+        // svaret säger att det gäller ett sådant. Fältet saknas annars.
+        campaignProject:
+          evaluation.failureType === "insufficient" && evaluation.campaignProject
+            ? true
+            : undefined,
       },
       { status },
     );

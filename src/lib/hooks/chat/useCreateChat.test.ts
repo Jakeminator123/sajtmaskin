@@ -551,6 +551,37 @@ describe("useCreateChat auth gate", () => {
     expect(readPendingBuilderDraft()?.text).toBe("Bygg en kaffesajt");
   });
 
+  // H25: i ett kampanjprojekt (Kostnadsfri) ska avslaget se ut som före H25.
+  // Kampanjen är jämförelsegrupp i en mätning, och ett osparat kampanjkonto
+  // kan inte köpa credits: bara felbeskedet, ingen köpväg, ingen sparad text.
+  it("keeps the pre-H25 error for the credit gate's 402 in a campaign project", async () => {
+    const onCreditsRequired = vi.fn();
+    const serverMessage = "Du behöver minst 67 credits för Skapa. Du har 0 credits.";
+    fetchMock.mockResolvedValue(
+      jsonResponse(402, {
+        success: false,
+        error: serverMessage,
+        requiresAuth: false,
+        insufficientCredits: true,
+        required: 67,
+        current: 0,
+        campaignProject: true,
+      }),
+    );
+    const { result } = createHarness({
+      isAuthReady: true,
+      isAuthenticated: true,
+      onCreditsRequired,
+    });
+
+    const kept = await create(result);
+
+    expect(onCreditsRequired).not.toHaveBeenCalled();
+    expect(readPendingBuilderDraft()).toBeNull();
+    expect(kept).toBe(true);
+    expect(toast.error.mock.calls.map((call) => String(call[0]))).toEqual([serverMessage]);
+  });
+
   it("keeps the old error path for a 402 that is not the credit gate", async () => {
     const onCreditsRequired = vi.fn();
     fetchMock.mockResolvedValue(jsonResponse(402, { error: "Kvoten är slut." }));

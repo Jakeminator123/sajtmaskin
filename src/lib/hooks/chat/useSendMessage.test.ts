@@ -1161,6 +1161,38 @@ describe("useSendMessage outcome contract", () => {
     clearPendingBuilderDraft();
   });
 
+  // H25: i ett kampanjprojekt (Kostnadsfri) ska avslaget se ut som före H25.
+  // Kampanjen är jämförelsegrupp i en mätning, och ett osparat kampanjkonto
+  // kan inte köpa credits: bara felbeskedet, ingen köpväg, ingen sparad text.
+  it("keeps the pre-H25 error for the credit gate's 402 in a campaign project", async () => {
+    clearPendingBuilderDraft();
+    const onCreditsRequired = vi.fn();
+    const serverMessage = "Du behöver minst 39 credits för Förfina. Du har 0 credits.";
+    fetchMock.mockResolvedValue(
+      jsonResponse(402, {
+        success: false,
+        error: serverMessage,
+        requiresAuth: false,
+        insufficientCredits: true,
+        required: 39,
+        current: 0,
+        campaignProject: true,
+      }),
+    );
+    const { result } = createHarness({
+      isAuthReady: true,
+      isAuthenticated: true,
+      onCreditsRequired,
+    });
+
+    const outcome = await send(result, "Byt rubriken på startsidan");
+
+    expect(onCreditsRequired).not.toHaveBeenCalled();
+    expect(readPendingBuilderDraft()).toBeNull();
+    expect(outcome).toEqual({ status: "failed", message: serverMessage });
+    expect(toast.error.mock.calls.map((call) => String(call[0]))).toEqual([serverMessage]);
+  });
+
   it("does not open the buy-credits path for a 402 that is not the credit gate", async () => {
     const onCreditsRequired = vi.fn();
     fetchMock.mockResolvedValue(jsonResponse(402, { code: "quota_exceeded" }));
