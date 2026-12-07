@@ -145,6 +145,9 @@ const linksWork = (() => {
 })();
 const skipLinks = (section) =>
   console.log(`  SKIP  ${section}: directory links are not permitted here; Linux CI (preview-host-guards) runs it`);
+// Only Windows may skip: on Linux (CI and the image) a missing link is a broken
+// environment, and a silent skip there would leave the in-place path untested.
+if (process.platform !== "win32") check("directory links work outside Windows (the in-place sections must run here)", linksWork);
 
 function makeWarm(name, { packageJson = WARM_BASELINE, escapeLink = false, fakeNext = false, cachePackages = null } = {}) {
   const warmDir = join(tmp, name);
