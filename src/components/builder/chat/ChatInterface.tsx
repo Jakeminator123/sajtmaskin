@@ -12,27 +12,43 @@ import {
   FileUploadZone,
   filesToAttachments,
   filesToPromptText,
+  MAX_UPLOAD_FILES,
+  type FileUploadZoneHandle,
   type UploadedFile,
   type V0UserFileAttachment,
 } from "@/components/media/file-upload-zone";
 import { MediaDrawer } from "@/components/media/media-drawer";
 import { VideoGenerationPanel } from "@/components/media/video-generation-panel";
 import { resolveVideoGenerationIntent, type VideoGenerationIntent } from "@/lib/media/video-generation-intent";
+import { VIDEO_FROM_TEXT_ENABLED } from "@/lib/media/video-generation-contract";
 import { BUILDER_VIDEO_DRAFT_EVENT, resumeVideoInsertion, type BuilderVideoDraft } from "@/lib/media/video-builder-action";
 import { TextUploader } from "@/components/media/text-uploader";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import {
   AlertCircle,
   ArrowUp,
   Bot,
+  Clapperboard,
+  Figma,
   FileText,
   Globe,
   Hammer,
   ImageIcon,
+  Images,
   Layers,
+  LayoutTemplate,
   Loader2,
   MousePointerClick,
+  Paperclip,
   Plus,
   SearchX,
   SlidersHorizontal,
@@ -73,7 +89,6 @@ import { appendAttachmentPrompt } from "@/lib/hooks/chat/helpers-attachments";
 import { SajtagentAvatar } from "./sajtagent/SajtagentAvatar";
 import { ComposerModeSwitch } from "./sajtagent/ComposerModeSwitch";
 import type { AuditComposerToken } from "@/lib/builder/audit-handoff";
-import { builderModeToggleClassName } from "@/lib/builder/icon-language";
 import { VoiceRecorder } from "@/components/forms/voice-recorder";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type PromptSourceMeta } from "@/lib/builder/prompt-builder";
@@ -248,6 +263,12 @@ interface ChatInterfaceProps {
    */
   avatarElsewhere?: boolean;
   /**
+   * Modellnivån har ett eget reglage (byggkubens Verktyg-sida). Komposerns
+   * verktygsrad visar det då inte: samma val på två ställen bredvid varandra
+   * är ett reglage för mycket.
+   */
+  modelTierElsewhere?: boolean;
+  /**
    * Ett utskick från komposern har gått iväg: byggmotorn har fått turen, eller
    * Sajtagenten har tagit emot frågan. Byggkuben vrider då fram Svar.
    * Sajtagentens egna utskick till byggmotorn (bryggan) går inte hit.
@@ -303,12 +324,14 @@ function isFigmaUrl(url: string): boolean {
   }
 }
 
-/** Sekundära verktyg i raden som «Verktyg» fäller ut. */
+/** Sekundära verktyg i raden som «Verktyg» fäller ut. 44 px höga på mobil. */
 const COMPOSER_TOOL_BUTTON =
-  "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40";
-/** Runda ikonknappar i komposerns huvudrad. */
+  "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40 max-sm:h-11 max-sm:px-3";
+/** Runda ikonknappar i komposerns huvudrad. 44 px på mobil. */
 const COMPOSER_ICON_BUTTON =
-  "border-border/70 bg-background/70 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex size-8 shrink-0 items-center justify-center rounded-full border transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40";
+  "border-border/70 bg-background/70 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex size-8 shrink-0 items-center justify-center rounded-full border transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40 max-sm:size-11";
+/** Rader i «Lägg till»-menyn: ikon, namn och en kort förklaring. */
+const ATTACH_MENU_ITEM = "items-start gap-2.5 py-2 max-sm:min-h-11 [&_svg]:mt-0.5";
 
 const ROUTE_TONE_STYLE: Record<ComposerRouteTone, { icon: LucideIcon; text: string; iconClass: string }> = {
   neutral: { icon: Sparkles, text: "text-muted-foreground", iconClass: "text-muted-foreground" },
@@ -341,6 +364,7 @@ export function ChatInterface({
   selectedModelTier,
   onSelectedModelTierChange,
   avatarElsewhere = false,
+  modelTierElsewhere = false,
   onTurnSent,
   onTurnKept,
 }: ChatInterfaceProps) {
@@ -353,6 +377,11 @@ export function ChatInterface({
   const [selectedSource, setSelectedSource] = useState<{ chatId: typeof chatId; source: SelectedSourcePage; imageId?: string }>();
   const sourceSelection = selectedSource?.chatId === chatId ? selectedSource : undefined;
   const sourcePagePanel = useRef<SourcePagePanelHandle>(null);
+  const fileUploadZone = useRef<FileUploadZoneHandle>(null);
+  const figmaInputId = useId();
+  // Menyn lämnar annars tillbaka fokus till sin knapp när den stängs. Ett val
+  // som öppnar ett fält (webbsidan, Figma-länken) ska få fokus i stället.
+  const attachMenuFocus = useRef<"source" | "figma" | null>(null);
   // Sparade bilder från en inläst sida som väntar på nästa bygge i den här chatten.
   const carriedSourceImages = useOpenClawStore((state) =>
     chatId && state.scopeKey.endsWith(`::${chatId}`) ? state.carriedSourceImages : NO_CARRIED_SOURCE_IMAGES);
@@ -464,10 +493,12 @@ export function ChatInterface({
   const agentCanBuild = agentPowers.armedAutonomy;
   const routeLabelId = useId();
   const toolsRowId = useId();
-  // Sekundära verktyg (Plan, Förbättra texten, block, inspektion, media,
-  // röst, modell) ligger i EN rad bakom «Verktyg» (UX-granskningen
-  // 2026-11-11, C2). Raden döljs men avmonteras inte, så en pågående
-  // röstinspelning eller ett modellval överlever att den fälls ihop.
+  // Sekundära verktyg (Plan, Förbättra texten, block, röst, modell) ligger i
+  // EN rad bakom «Verktyg» (UX-granskningen 2026-11-11, C2). Raden döljs men
+  // avmonteras inte, så en pågående röstinspelning eller ett modellval
+  // överlever att den fälls ihop. Allt som lägger till underlag (filer,
+  // mediebiblioteket, text eller PDF, en webbsida, Figma) bor bakom plusknappen
+  // (H29).
   const [toolsOpen, setToolsOpen] = useState(false);
   const previewModeActive = Boolean(previewModes?.composerOpen);
   // En röstinspelning i den hopfällda raden får inte pågå osynligt
@@ -1179,8 +1210,7 @@ export function ChatInterface({
     const directSource = unselectedSourcePageUrl(trimmed, sourceSelection?.source);
     if (directSource) {
       revokeOpenClawBuildConsent();
-      // Läsaren bor i verktygsraden: fäll ut den så valet av text/bild syns.
-      setToolsOpen(true);
+      // Läsaren öppnas ovanför verktygen så valet av text/bild syns.
       sourcePagePanel.current?.read(directSource);
       return;
     }
@@ -1335,7 +1365,13 @@ export function ChatInterface({
 
   const currentDecision = resolveDecisionFor(input.trim());
   const routeDescription = resolveVideoGenerationIntent(input, files)
-    ? { tone: "agent" as const, label: "Skapa video", hint: "Välj startbild och godkänn priset för videon." }
+    ? {
+        tone: "agent" as const,
+        label: "Skapa video",
+        hint: VIDEO_FROM_TEXT_ENABLED
+          ? "Godkänn priset för videon. En startbild är valfri."
+          : "Välj startbild och godkänn priset för videon.",
+      }
     : unselectedSourcePageUrl(input, sourceSelection?.source)
     ? { tone: "agent" as const, label: "Läser en webbsida", hint: "Välj det textstycke eller den bild du vill använda." }
     : describeDecision(currentDecision, !input.trim() && !hasComposerAttachments, input.trim());
@@ -1421,6 +1457,8 @@ export function ChatInterface({
           <div className="space-y-2 px-3 pb-2">
             <div className="flex items-center gap-2">
               <Input
+                id={figmaInputId}
+                aria-label="Figma-länk"
                 value={figmaUrl}
                 onChange={(event) => setFigmaUrl(event.target.value)}
                 placeholder="Figma-länk (delningslänk)"
@@ -1621,6 +1659,29 @@ export function ChatInterface({
               {initBriefStatus ?? "Förbereder prompt..."}
             </div>
           )}
+          {/* Underlag som håller på att väljas: en webbsida att läsa. Syns bara
+              medan den är öppen; plusknappens meny öppnar den. */}
+          <SourcePagePanel
+            ref={sourcePagePanel}
+            // Egen nyckel: röstinspelaren byter också nyckel per chatt.
+            key={`source:${chatId ?? "new-chat"}`}
+            variant="composer"
+            chatId={chatId}
+            projectId={projectId}
+            disabled={inputDisabled || hasUploading}
+            importImage={mediaEnabled}
+            onUse={(source, image) => {
+              if (sourceSelection?.imageId) setFiles((current) => current.filter((file) => file.id !== sourceSelection.imageId));
+              // En ny kopia av samma bild ersätter den som väntar, så bygget inte får bilden två gånger.
+              if (source.image?.saved) {
+                useOpenClawStore.getState().dropCarriedSourceImages(
+                  carriedSourceImages.filter((carried) => carried.originalUrl === source.image?.url).map((carried) => carried.url),
+                );
+              }
+              setSelectedSource({ chatId, source, imageId: image?.id });
+              if (image) handleMediaSelect(image);
+            }}
+          />
           <div
             id={toolsRowId}
             role="group"
@@ -1634,7 +1695,8 @@ export function ChatInterface({
           >
             {/* "Avancerat"-popovern togs bort 2026-07-31; sedan 2026-11-11
                 ligger Plan och de andra sekundära verktygen i den här raden,
-                som «Verktyg» fäller ut. */}
+                som «Verktyg» fäller ut. Underlag (filer, media, text/PDF,
+                webbsida, Figma) ligger sedan H29 bakom plusknappen. */}
             <button
               type="button"
               onClick={() => void handlePlanRequest()}
@@ -1660,51 +1722,29 @@ export function ChatInterface({
               Förbättra texten
             </button>
             {previewModes ? (
-              <>
-                <button
-                  type="button"
-                  onClick={previewModes.onToggleComposer}
-                  disabled={previewModes.composerDisabled}
-                  aria-pressed={previewModes.composerOpen}
-                  aria-label={previewModes.composerOpen ? "Stäng block" : "Lägg till block"}
-                  title="Lägg till färdiga block och innehåll i previewen"
-                  className={builderModeToggleClassName(previewModes.composerOpen, "violet")}
-                >
-                  {/* Ikon-only (Del D): av/på bärs av färg + aria-pressed. Öppet
-                      läge byter dessutom ikon (Plus → X) så läget syns på en
-                      skärmdump utan text. */}
-                  {previewModes.composerOpen ? (
-                    <X className="size-3" />
-                  ) : (
-                    <Plus className="size-3" />
-                  )}
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={previewModes.onToggleComposer}
+                disabled={previewModes.composerDisabled}
+                aria-pressed={previewModes.composerOpen}
+                aria-label={previewModes.composerOpen ? "Stäng block" : "Lägg till block"}
+                title="Lägg till färdiga block och innehåll i previewen"
+                className={cn(
+                  COMPOSER_TOOL_BUTTON,
+                  // Av/på bärs av färg och aria-pressed; öppet läge byter också
+                  // ikon så läget syns på en skärmdump.
+                  previewModes.composerOpen &&
+                    "border-violet-500/60 bg-violet-500/15 text-violet-950 hover:bg-violet-500/20 dark:bg-violet-900/50 dark:text-violet-100",
+                )}
+              >
+                {previewModes.composerOpen ? (
+                  <X className="size-3" aria-hidden="true" />
+                ) : (
+                  <LayoutTemplate className="size-3" aria-hidden="true" />
+                )}
+                Block
+              </button>
             ) : null}
-            {mediaEnabled && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setIsMediaDrawerOpen(true)}
-                  disabled={inputDisabled}
-                  className={COMPOSER_TOOL_BUTTON}
-                  title="Öppna mediabibliotek"
-                >
-                  <ImageIcon className="size-3" />
-                  Media
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsTextUploaderOpen(true)}
-                  disabled={inputDisabled || builderLocked || composerMode === "agent"}
-                  className={COMPOSER_TOOL_BUTTON}
-                  title="Använd text eller PDF i ett bygge"
-                >
-                  <FileText className="size-3" />
-                  Text/PDF
-                </button>
-              </>
-            )}
             <VoiceRecorder
               key={chatId ?? "new-chat"}
               compact
@@ -1712,41 +1752,21 @@ export function ChatInterface({
               onRecordingChange={handleRecordingChange}
               onTranscript={(text) => setInput((prev) => (prev ? `${prev} ${text}` : text))}
             />
-            {selectedModelTier && onSelectedModelTierChange ? (
+            {selectedModelTier && onSelectedModelTierChange && !modelTierElsewhere ? (
               <ModelTierSlider
                 value={selectedModelTier}
                 onChange={onSelectedModelTierChange}
                 disabled={inputDisabled}
               />
             ) : null}
-            <SourcePagePanel
-              ref={sourcePagePanel}
-              // Egen nyckel: röstinspelaren intill byter också nyckel per chatt.
-              key={`source:${chatId ?? "new-chat"}`}
-              variant="composer"
-              chatId={chatId}
-              projectId={projectId}
-              disabled={inputDisabled || hasUploading}
-              importImage={mediaEnabled}
-              onUse={(source, image) => {
-                if (sourceSelection?.imageId) setFiles((current) => current.filter((file) => file.id !== sourceSelection.imageId));
-                // En ny kopia av samma bild ersätter den som väntar, så bygget inte får bilden två gånger.
-                if (source.image?.saved) {
-                  useOpenClawStore.getState().dropCarriedSourceImages(
-                    carriedSourceImages.filter((carried) => carried.originalUrl === source.image?.url).map((carried) => carried.url),
-                  );
-                }
-                setSelectedSource({ chatId, source, imageId: image?.id });
-                if (image) handleMediaSelect(image);
-              }}
-            />
           </div>
-          {/* En rad: bilaga, markera, verktyg, läge och Skicka. Allt sekundärt
-              ligger bakom «Verktyg», så raden håller på 390 px. */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <PromptInputTools className="flex-wrap items-center gap-1.5">
+          {/* En rad: lägg till, markera, verktyg, läge och Skicka. Allt sekundärt
+              ligger bakom plusknappen och «Verktyg», så raden håller på 390 px. */}
+          <div className="flex flex-wrap items-center gap-1.5 max-sm:gap-1">
+            <PromptInputTools className="flex-wrap items-center gap-1.5 max-sm:gap-1">
               {mediaEnabled && (
                 <FileUploadZone
+                  ref={fileUploadZone}
                   projectId={projectId ?? null}
                   files={files}
                   onFilesChange={(nextFiles) => {
@@ -1755,8 +1775,132 @@ export function ChatInterface({
                   disabled={inputDisabled}
                   compact
                   iconOnly
+                  hideAddButton
                 />
               )}
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    disabled={inputDisabled}
+                    aria-label="Lägg till underlag"
+                    title={mediaEnabled
+                      ? "Lägg till filer, något ur mediebiblioteket, text eller PDF, en webbsida eller en Figma-länk, eller skapa media"
+                      : "Lägg till en webbsida eller en Figma-länk"}
+                    className={cn(COMPOSER_ICON_BUTTON, "data-[state=open]:border-primary/50 data-[state=open]:bg-primary/10 data-[state=open]:text-foreground")}
+                  >
+                    <Plus className="size-4" aria-hidden="true" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  side="top"
+                  align="start"
+                  className="w-72 max-w-[calc(100vw-2rem)]"
+                  onCloseAutoFocus={(event) => {
+                    const target = attachMenuFocus.current;
+                    attachMenuFocus.current = null;
+                    if (!target) return;
+                    event.preventDefault();
+                    if (target === "figma") requestAnimationFrame(() => document.getElementById(figmaInputId)?.focus());
+                  }}
+                >
+                  <DropdownMenuLabel className="text-muted-foreground text-[11px] font-medium">
+                    Lägg till underlag
+                  </DropdownMenuLabel>
+                  {mediaEnabled ? (
+                    <>
+                      <DropdownMenuItem
+                        className={ATTACH_MENU_ITEM}
+                        disabled={files.length >= MAX_UPLOAD_FILES}
+                        onSelect={() => fileUploadZone.current?.openPicker()}
+                      >
+                        <Paperclip aria-hidden="true" />
+                        <span className="grid">
+                          Ladda upp filer
+                          <span className="text-muted-foreground text-[11px]">
+                            {files.length >= MAX_UPLOAD_FILES
+                              ? `Högst ${MAX_UPLOAD_FILES} bilagor åt gången`
+                              : "Bild, video, PDF eller text, högst 4 MB"}
+                          </span>
+                        </span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem className={ATTACH_MENU_ITEM} onSelect={() => setIsMediaDrawerOpen(true)}>
+                        <Images aria-hidden="true" />
+                        <span className="grid">
+                          Från mediebiblioteket
+                          <span className="text-muted-foreground text-[11px]">Bilder och videor du redan har laddat upp</span>
+                        </span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        className={ATTACH_MENU_ITEM}
+                        disabled={builderLocked || composerMode === "agent"}
+                        onSelect={() => setIsTextUploaderOpen(true)}
+                      >
+                        <FileText aria-hidden="true" />
+                        <span className="grid">
+                          Text eller PDF till bygget
+                          <span className="text-muted-foreground text-[11px]">
+                            {composerMode === "agent"
+                              ? "Byt till Auto eller Bygg för att bygga med texten"
+                              : builderLocked
+                                ? "Går när bygget som pågår är klart"
+                                : "Texten blir underlag för ett nytt bygge"}
+                          </span>
+                        </span>
+                      </DropdownMenuItem>
+                    </>
+                  ) : null}
+                  <DropdownMenuItem
+                    className={ATTACH_MENU_ITEM}
+                    disabled={hasUploading}
+                    onSelect={() => {
+                      attachMenuFocus.current = "source";
+                      sourcePagePanel.current?.open();
+                    }}
+                  >
+                    <Globe aria-hidden="true" />
+                    <span className="grid">
+                      Läs en webbsida
+                      <span className="text-muted-foreground text-[11px]">Hämta ett textstycke eller en bild från en adress</span>
+                    </span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className={ATTACH_MENU_ITEM}
+                    onSelect={() => {
+                      attachMenuFocus.current = "figma";
+                      setFigmaInputOpen(true);
+                    }}
+                  >
+                    <Figma aria-hidden="true" />
+                    <span className="grid">
+                      Figma-länk
+                      <span className="text-muted-foreground text-[11px]">En design att bygga efter</span>
+                    </span>
+                  </DropdownMenuItem>
+                  {/* H29 B: video och bild på ett ställe. Priset visas och
+                      godkänns i panelen före beställningen, som förut. */}
+                  {mediaEnabled && (projectId || chatId) ? (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className={ATTACH_MENU_ITEM}
+                        disabled={Boolean(activeVideoDraft)}
+                        onSelect={() =>
+                          setVideoDraft({ scope: videoScope, id: crypto.randomUUID(), intent: { prompt: "", insert: false } })
+                        }
+                      >
+                        <Clapperboard aria-hidden="true" />
+                        <span className="grid">
+                          Skapa media
+                          <span className="text-muted-foreground text-[11px]">
+                            {activeVideoDraft ? "Skapa media är redan öppen nedanför" : "Video eller bild till sajten, med pris före beställning"}
+                          </span>
+                        </span>
+                      </DropdownMenuItem>
+                    </>
+                  ) : null}
+                </DropdownMenuContent>
+              </DropdownMenu>
               {previewModes?.inspectAvailable ? (
                 <button
                   type="button"
@@ -1790,7 +1934,9 @@ export function ChatInterface({
                     ? "Röstinspelning pågår"
                     : previewModeActive && !toolsOpen
                       ? "Ett verktyg är på i förhandsvisningen"
-                      : "Verktyg: plan, förbättra texten, block, media, röst, modell och läs en webbsida"
+                      : modelTierElsewhere || !selectedModelTier
+                        ? "Verktyg: plan, förbättra texten, block och röst"
+                        : "Verktyg: plan, förbättra texten, block, röst och modell"
                 }
                 className={cn(
                   COMPOSER_ICON_BUTTON,
@@ -1829,7 +1975,7 @@ export function ChatInterface({
             {/* Ett blockerat utskick ska se avstängt ut. Enter i textrutan
                 ger fortfarande beskedet om vad man kan göra. */}
             <PromptInputSubmit
-              className="focus-visible:ring-brand-blue/50 focus-visible:ring-offset-background ml-auto inline-flex size-9 shrink-0 items-center justify-center rounded-full p-0 shadow-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
+              className="focus-visible:ring-brand-blue/50 focus-visible:ring-offset-background ml-auto inline-flex size-9 shrink-0 items-center justify-center rounded-full p-0 shadow-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none max-sm:size-11"
               data-openclaw-send-target="builder.chat.primary"
               aria-label="Skicka"
               aria-describedby={routeLabelId}

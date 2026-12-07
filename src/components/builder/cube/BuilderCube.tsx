@@ -96,6 +96,11 @@ export interface CubeFaceSpec {
   icon: ReactNode;
   content: ReactNode;
   badge?: number | "dot";
+  /**
+   * Körs vid varje tryck på sidans flik eller kortfältsknapp, utöver att
+   * sidan visas. Bygglogg-fliken räknar trycken för adminens dolda gest.
+   */
+  onTabPress?: () => void;
 }
 
 export interface CubeCardsState {
@@ -138,6 +143,13 @@ export interface BuilderCubeProps {
   className?: string;
   /** Tillgänglig rubrik för hela panelen. */
   label?: string;
+  /**
+   * Läggs över sidan som står fram, i kub- och flikläget (inte som kort).
+   * Skalet lägger här utloppet för kubens egna sidor (`cube-sheet.tsx`).
+   */
+  overlay?: ReactNode;
+  /** Något visas i `overlay`: sidorna under blir `inert`. */
+  overlayActive?: boolean;
 }
 
 /** Accentfärg per sida: kortkant, ikon och fasens ton. Fulla klassnamn för Tailwind. */
@@ -248,6 +260,8 @@ export function BuilderCube({
   reducedMotion: reducedProp,
   className,
   label = "Byggpanel",
+  overlay,
+  overlayActive = false,
 }: BuilderCubeProps) {
   const uid = useId();
   const tabId = (f: CubeFaceId) => `${uid}-tab-${f}`;
@@ -263,6 +277,7 @@ export function BuilderCube({
   const rootRef = useRef<HTMLDivElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
   const chromeRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
   const faceEls = useRef<Partial<Record<CubeFaceId, HTMLDivElement | null>>>({});
   const shadeEls = useRef<Partial<Record<CubeFaceId, HTMLDivElement | null>>>({});
   const barButtons = useRef<Partial<Record<CubeFaceId, HTMLButtonElement | null>>>({});
@@ -698,6 +713,7 @@ export function BuilderCube({
     live.current = { ...live.current, body: nextFrame.body };
     writeRect(chromeRef.current, nextFrame.outer);
     for (const face of CUBE_FACE_IDS) writeRect(faceEls.current[face], nextFrame.body);
+    writeRect(overlayRef.current, nextFrame.body);
   }, []);
   const cubeDrag = usePointerDrag({
     onStart: () => {
@@ -1062,6 +1078,7 @@ export function BuilderCube({
   }, [settled]);
 
   const outer = frame.outer;
+  const showOverlay = Boolean(overlay) && layoutMode !== "cards";
   const focusAfterReset = useRef(false);
   const resetLayout = () => {
     focusAfterReset.current = true;
@@ -1096,7 +1113,10 @@ export function BuilderCube({
             aria-controls={panelId(face)}
             aria-label={`${spec.label}${badgeText(spec.badge)}`}
             tabIndex={selected ? 0 : -1}
-            onClick={() => onActiveFaceChange(face)}
+            onClick={() => {
+              onActiveFaceChange(face);
+              spec.onTabPress?.();
+            }}
             onKeyDown={(e) => onTabKeyDown(e, face)}
             className={cn(
               "focus-visible:ring-ring relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[10px] font-medium transition-colors outline-none focus-visible:ring-2",
@@ -1338,6 +1358,8 @@ export function BuilderCube({
           const rect = rectFor(face);
           const asCard = layoutMode === "cards";
           const accent = FACE_ACCENTS[face];
+          // En sida i överlägget täcker sidorna: de nås inte förrän den stängs.
+          const covered = showOverlay && overlayActive;
           return (
             <div
               key={face}
@@ -1349,8 +1371,8 @@ export function BuilderCube({
               data-state={interactive ? "active" : open ? "moving" : "hidden"}
               role={asCard ? "region" : "tabpanel"}
               aria-labelledby={asCard ? titleId(face) : tabId(face)}
-              aria-hidden={interactive ? undefined : true}
-              inert={!interactive}
+              aria-hidden={interactive && !covered ? undefined : true}
+              inert={!interactive || covered}
               tabIndex={-1}
               style={{ ...rectStyle(rect), zIndex: zFor(face) }}
               className={cn(
@@ -1433,6 +1455,18 @@ export function BuilderCube({
         })}
       </div>
 
+      {/* Överlägget: kubens egna sidor (förslagsytan) över sidan som står fram. */}
+      {showOverlay ? (
+        <div
+          ref={overlayRef}
+          data-cube-overlay=""
+          className="pointer-events-none absolute z-[5]"
+          style={rectStyle(frame.body)}
+        >
+          {overlay}
+        </div>
+      ) : null}
+
       {/* Kortfältet: utfällda/nedfällda kort och vägen tillbaka till kuben. */}
       {layoutMode === "cards" ? (
         <div
@@ -1454,7 +1488,10 @@ export function BuilderCube({
                 aria-controls={panelId(face)}
                 aria-label={`${spec.label}${badgeText(spec.badge)}`}
                 title={expanded ? `Fäll ned ${spec.label}` : `Öppna ${spec.label}`}
-                onClick={() => toggleCard(face)}
+                onClick={() => {
+                  toggleCard(face);
+                  spec.onTabPress?.();
+                }}
                 className={cn(
                   "focus-visible:ring-ring relative flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs outline-none focus-visible:ring-2",
                   expanded

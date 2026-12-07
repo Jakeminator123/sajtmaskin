@@ -43,11 +43,14 @@ interface GenerationSurfaceProps {
   /** Set by MessageList: first code turn, later user edit, or auto-repair. */
   turnKind?: GenerationTurnKind;
   /**
-   * Admins see model reasoning, the work log and raw text in "Visa detaljer".
-   * Everyone else gets a short Swedish summary, checks and file list.
+   * With the full log (an admin who switched it on) "Visa detaljer" shows model
+   * reasoning, the work log and raw text. Everyone else gets a short Swedish
+   * summary, checks and file list.
    */
   showInternalDetails?: boolean;
   onOpenBuildLog?: () => void;
+  /** Every press on "Visa detaljer"; the admin's hidden full-log gesture counts them. */
+  onDetailsPress?: () => void;
 }
 
 /** One stable surface from the first event through the final post-check. */
@@ -65,6 +68,7 @@ export const GenerationSurface = memo(function GenerationSurface({
   turnKind = "followup",
   showInternalDetails = false,
   onOpenBuildLog,
+  onDetailsPress,
 }: GenerationSurfaceProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
@@ -256,6 +260,7 @@ export const GenerationSurface = memo(function GenerationSurface({
         </span>
         <CollapsibleTrigger
           disabled={!hasDetails}
+          onClick={onDetailsPress}
           className="text-muted-foreground hover:text-foreground focus-visible:ring-ring -mr-2 inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-40"
         >
           {attention && <AlertTriangle className="size-3.5 text-amber-500" aria-hidden />}

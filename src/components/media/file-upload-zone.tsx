@@ -23,7 +23,7 @@
  * 4. URLs can be included in prompts - the live preview can access them!
  */
 
-import { useState, useRef, useCallback, useId } from "react";
+import { useState, useRef, useCallback, useId, useImperativeHandle, type Ref } from "react";
 import { MAX_MEDIA_FILE_BYTES } from "@/lib/media/upload-limits";
 import { appendProjectMediaLibraryScope } from "@/lib/media/project-media-library";
 import {
@@ -62,6 +62,13 @@ const ACCEPTED_TYPES = [
 // The server enforces a 4MB Blob-safe cap for preview reliability; match it.
 const MAX_FILE_SIZE = MAX_MEDIA_FILE_BYTES;
 const MAX_FILES = 5;
+/** Flest bilagor en komposer tar emot; menyn som öppnar väljaren läser samma tak. */
+export const MAX_UPLOAD_FILES = MAX_FILES;
+
+/** Öppnar filväljaren utifrån, till exempel från komposerns «Lägg till»-meny. */
+export interface FileUploadZoneHandle {
+  openPicker: () => void;
+}
 
 export interface UploadedFile {
   id: string;
@@ -96,6 +103,13 @@ interface FileUploadZoneProps {
    * take a full row above it in the parent's flex row (builder composer).
    */
   iconOnly?: boolean;
+  /**
+   * Compact only: no add button of its own. The owner opens the picker through
+   * `ref.openPicker()` (the builder composer's «Lägg till» menu); the file
+   * chips still render here.
+   */
+  hideAddButton?: boolean;
+  ref?: Ref<FileUploadZoneHandle>;
 }
 
 export function FileUploadZone({
@@ -106,9 +120,16 @@ export function FileUploadZone({
   disabled = false,
   compact = false,
   iconOnly = false,
+  hideAddButton = false,
+  ref,
 }: FileUploadZoneProps) {
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  useImperativeHandle(ref, () => ({
+    openPicker() {
+      if (!disabled && files.length < MAX_FILES) fileInputRef.current?.click();
+    },
+  }), [disabled, files.length]);
   const uploadInputId = useId();
   const resolvedUploadInputId = `file-upload-${uploadInputId}`;
 
@@ -343,7 +364,7 @@ export function FileUploadZone({
         )}
 
         {/* Add button */}
-        {canAddMore && (
+        {canAddMore && !hideAddButton && (
           // En vanlig knapp med samma klasser som komposerns övriga
           // verktygsknappar. `Button variant="outline"` bär egna `dark:`-klasser
           // och skugga som inte går att skriva över med en className.

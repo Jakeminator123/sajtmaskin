@@ -93,7 +93,7 @@ describe("native video dossier", () => {
     expect(base.dossierSelection?.byCapability["video-embed"]).toEqual(["native-video-embed"]);
 
     const dossierBlocks = renderDossierBlocks(base.dossierSelection).join("\n");
-    for (const rule of ["preload=\"metadata\"", "prefers-reduced-motion", "Skapa video", "credit charges"]) {
+    for (const rule of ["preload=\"metadata\"", "prefers-reduced-motion", "Skapa media", "credit charges"]) {
       expect(dossierBlocks).toContain(rule);
     }
     expect(buildUserPromptContent(prompt, [savedVideo])).toContain(savedVideo.url);

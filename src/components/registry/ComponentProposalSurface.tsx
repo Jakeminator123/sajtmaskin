@@ -13,10 +13,14 @@
  *
  * Ytan hämtar inget och skickar inget själv. Att öppna, anpassa, peka eller
  * avstå ändrar ingenting i projektet.
+ *
+ * I byggkuben är ytan en egen sida över sidan som står fram (`cube-sheet.tsx`,
+ * H29), med «Visa större» till dialogen. Annars är den en dialog.
  */
 import { useState } from "react";
 import { flushSync } from "react-dom";
-import { BadgeCheck, Layers, MousePointerClick } from "lucide-react";
+import { BadgeCheck, Layers, LayoutTemplate, Minimize2, MousePointerClick } from "lucide-react";
+import { CubeSheet, useCubeSheetHost } from "@/components/builder/cube/cube-sheet";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -141,6 +145,8 @@ function ProposalSurface({
 }: ComponentProposalSurfaceProps) {
   const picker = usePreviewPlacementPicker();
   const navigator = usePreviewPageNavigator();
+  const sheetHost = useCubeSheetHost();
+  const [expanded, setExpanded] = useState(false);
   const [customization, setCustomization] = useState(proposal.customization ?? "");
   const [placement, setPlacement] = useState<ComponentPlacement | undefined>(proposal.placement);
   const [picking, setPicking] = useState(false);
@@ -192,17 +198,15 @@ function ProposalSurface({
     onRefine(description.slice(0, REFINE_MAX_CHARS));
   };
 
-  return (
-    <Dialog open={open && !picking} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[92dvh] w-[min(96vw,72rem)] max-w-none flex-col gap-4 overflow-hidden sm:max-w-none">
-        <DialogHeader className="shrink-0 text-left">
-          <DialogTitle>{proposalHeading(proposal)}</DialogTitle>
-          <DialogDescription>
-            {proposal.need} Inget ändras förrän du väljer.
-          </DialogDescription>
-        </DialogHeader>
+  const visible = open && !picking;
+  const heading = proposalHeading(proposal);
+  const intro = `${proposal.need} Inget ändras förrän du väljer.`;
 
-        <div className="grid shrink-0 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+  // Kolumnerna följer ytans egen bredd (`@container`), inte skärmens: samma
+  // innehåll står i en smal kubsida och i en bred dialog.
+  const controls = (
+    <>
+        <div className="grid shrink-0 gap-3 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <div className="flex min-w-0 flex-col gap-1.5">
             <label htmlFor="proposal-customization" className="text-sm font-medium">Anpassa blocket</label>
             <Textarea
@@ -258,7 +262,7 @@ function ProposalSurface({
                 </select>
               </label>
               {picker ? (
-                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void pickInPreview()}>
+                <Button type="button" size="sm" variant="outline" className="max-sm:h-11" disabled={busy} onClick={() => void pickInPreview()}>
                   <MousePointerClick className="size-3.5" aria-hidden />
                   Peka på sajten
                 </Button>
@@ -278,12 +282,7 @@ function ProposalSurface({
           </p>
         ) : null}
 
-        <ul
-          className={cn(
-            "grid min-h-0 flex-1 list-none gap-4 overflow-y-auto p-0 pr-1",
-            many ? "md:grid-cols-2" : "md:grid-cols-1",
-          )}
-        >
+        <ul className={cn("grid list-none gap-4 p-0", many && "@2xl:grid-cols-2")}>
           {proposal.items.map((item) => {
             const mode = effectiveInstallMode(item, proposal, adjustments);
             const verified = mode === "verified";
@@ -315,7 +314,7 @@ function ProposalSurface({
                   <p className="text-muted-foreground text-xs">{INSTALL_MODE_HINTS[mode]}</p>
                   <div className="mt-auto flex items-center justify-between gap-2 pt-2">
                     <span className="text-muted-foreground truncate text-xs">{registryLabel(item.id)}</span>
-                    <Button type="button" size="sm" disabled={busy} onClick={() => onAccept(item, adjustments)}>
+                    <Button type="button" size="sm" className="max-sm:h-11" disabled={busy} onClick={() => onAccept(item, adjustments)}>
                       {pendingItemId === item.id ? "Skickar…" : "Lägg in det här"}
                     </Button>
                   </div>
@@ -326,8 +325,11 @@ function ProposalSurface({
         </ul>
 
         {error ? <p role="alert" className="text-destructive shrink-0 text-sm">{error}</p> : null}
+    </>
+  );
 
-        <DialogFooter className="shrink-0 flex-col items-stretch gap-3 sm:flex-col sm:justify-start">
+  const footer = (
+    <>
           {onRefine ? (
             <form
               className="flex flex-wrap items-center gap-2"
@@ -344,9 +346,9 @@ function ProposalSurface({
                 maxLength={REFINE_MAX_CHARS}
                 disabled={busy}
                 placeholder="Beskriv vad som ska vara annorlunda"
-                className="h-8 min-w-40 flex-1"
+                className="h-8 min-w-40 flex-1 max-sm:h-11"
               />
-              <Button type="submit" size="sm" variant="outline" disabled={busy || refine.trim().length < 3}>
+              <Button type="submit" size="sm" variant="outline" className="max-sm:h-11" disabled={busy || refine.trim().length < 3}>
                 Visa andra förslag
               </Button>
             </form>
@@ -355,10 +357,58 @@ function ProposalSurface({
             <p className="text-muted-foreground text-xs">
               Ett val skickas som en beställning till byggmotorn och ger en ny version som går att ångra.
             </p>
-            <Button type="button" variant="outline" disabled={busy} onClick={onDecline}>
+            <Button type="button" variant="outline" className="max-sm:h-11" disabled={busy} onClick={onDecline}>
               {many ? "Inget av dem" : "Avstå"}
             </Button>
           </div>
+    </>
+  );
+
+  // I byggkuben är ytan en egen sida som vrids fram (H29). «Visa större»
+  // öppnar samma innehåll som dialog; att stänga dialogen börjar om i kuben.
+  if (sheetHost && !expanded) {
+    return visible ? (
+      <CubeSheet
+        title={heading}
+        subtitle={intro}
+        icon={<LayoutTemplate />}
+        onClose={() => onOpenChange(false)}
+        onExpand={() => setExpanded(true)}
+      >
+        <div className="flex flex-col gap-4 p-3">
+          {controls}
+          <div className="border-border/60 flex flex-col gap-3 border-t pt-3">{footer}</div>
+        </div>
+      </CubeSheet>
+    ) : null;
+  }
+
+  return (
+    <Dialog
+      open={visible}
+      onOpenChange={(next) => {
+        if (!next) setExpanded(false);
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent className="@container flex max-h-[92dvh] w-[min(96vw,72rem)] max-w-none flex-col gap-4 overflow-hidden sm:max-w-none">
+        <DialogHeader className="shrink-0 text-left">
+          <DialogTitle>{heading}</DialogTitle>
+          <DialogDescription>{intro}</DialogDescription>
+          {sheetHost ? (
+            <Button type="button" size="sm" variant="ghost" className="-ml-2 w-fit max-sm:h-11" onClick={() => setExpanded(false)}>
+              <Minimize2 className="size-3.5" aria-hidden />
+              Visa i kuben
+            </Button>
+          ) : null}
+        </DialogHeader>
+
+        {/* En rullning för allt mellan rubrik och fot: på mobil fick korten
+            annars bara den höjd som blev över. */}
+        <div className="-mr-2 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-2">{controls}</div>
+
+        <DialogFooter className="shrink-0 flex-col items-stretch gap-3 sm:flex-col sm:justify-start">
+          {footer}
         </DialogFooter>
       </DialogContent>
     </Dialog>
