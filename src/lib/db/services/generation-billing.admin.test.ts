@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
+import { CREDIT_PACKAGE_SEK_PER_CREDIT_ORE } from "@/lib/billing/credit-packages";
 
 const execute = vi.hoisted(() => vi.fn());
 
@@ -56,14 +57,16 @@ function billedQueries() {
   };
 }
 
-/** Nämnaren som SQL-vägen delar kreditvärdet med, läst ur den renderade frågan. */
-function netDivisorParams(): unknown[] {
+/** Taket och nämnaren som SQL-vägen räknar kreditvärdet med, lästa ur den renderade frågan. */
+function creditValueParams(): Array<{ cap: unknown; divisor: unknown }> {
   return execute.mock.calls
     .map((call) => renderQuery(call[0]))
     .filter(({ sql }) => sql.includes("as \"billableore\"") && sql.includes("sum(round("))
     .map(({ sql, params }) => {
-      const match = /sek_per_credit_ore \* 100\.0 \/ \$(\d+)::numeric/.exec(sql);
-      return match ? params[Number(match[1]) - 1] : undefined;
+      const match = /least\((?:gb\.)?sek_per_credit_ore, \$(\d+)::integer\) \* 100\.0 \/ \$(\d+)::numeric/.exec(sql);
+      return match
+        ? { cap: params[Number(match[1]) - 1], divisor: params[Number(match[2]) - 1] }
+        : { cap: undefined, divisor: undefined };
     });
 }
 
@@ -116,7 +119,7 @@ describe("getGenerationBillingAdminData user totals", () => {
     expect(summary).toBeDefined();
     expect(users).toBeDefined();
     for (const sql of [summary, users]) {
-      expect(sql).toMatch(/credits_charged\s*\*\s*(?:gb\.)?sek_per_credit_ore/);
+      expect(sql).toMatch(/credits_charged\s*\*\s*least\(\s*(?:gb\.)?sek_per_credit_ore\s*,/);
       expect(sql).not.toMatch(/status\s+in\s*\(/);
       expect(sql).not.toMatch(/filter\s*\(\s*where\s+not/i);
       expect(sql).not.toMatch(/sum\([^)]*provider_cost_ore[^)]*\)\s+filter/i);
@@ -132,16 +135,46 @@ describe("getGenerationBillingAdminData user totals", () => {
     // som billedOreTowardAdminRevenue.
     for (const sql of [summary, users]) {
       expect(sql).toMatch(
-        /coalesce\(sum\(round\((?:gb\.)?credits_charged \* (?:gb\.)?sek_per_credit_ore \* 100\.0 \/ \$\d+::numeric\)\), 0\)::integer as "billableore"/,
+        /coalesce\(sum\(round\((?:gb\.)?credits_charged \* least\((?:gb\.)?sek_per_credit_ore, \$\d+::integer\) \* 100\.0 \/ \$\d+::numeric\)\), 0\)::integer as "billableore"/,
       );
     }
-    expect(netDivisorParams()).toEqual([ADMIN_REVENUE_GROSS_PERCENT, ADMIN_REVENUE_GROSS_PERCENT]);
+    expect(creditValueParams().map(({ divisor }) => divisor)).toEqual([
+      ADMIN_REVENUE_GROSS_PERCENT,
+      ADMIN_REVENUE_GROSS_PERCENT,
+    ]);
     expect(ADMIN_REVENUE_GROSS_PERCENT).toBe(125);
     // Samma rad i TS-vägen: 21 credits à 1 kr = 16,80 kr exkl. moms.
     expect(billedOreTowardAdminRevenue({ creditsCharged: 21, sekPerCreditOre: 100 })).toBe(
       Math.round((21 * 100 * 100) / ADMIN_REVENUE_GROSS_PERCENT),
     );
     expect(billedOreTowardAdminRevenue({ creditsCharged: 21, sekPerCreditOre: 100 })).toBe(1_680);
+  });
+
+  it("PENG-1: räknar en äldre rad på 300 öre till listpriset, lika i TS- och SQL-vägen", async () => {
+    // En äldre rad drog 8 credits med snapshotet 300 öre. Den räknas till
+    // listpriset 1 kr: 8 kr brutto, alltså 6,40 kr netto, inte 19,20 kr.
+    const older = { creditsCharged: 8, sekPerCreditOre: 300 };
+    expect(billedOreTowardAdminRevenue(older)).toBe(640);
+    // Ett sparat värde under listpriset räknas som det är.
+    const lower = { creditsCharged: 8, sekPerCreditOre: 50 };
+    expect(billedOreTowardAdminRevenue(lower)).toBe(320);
+
+    await getGenerationBillingAdminData(30, 50, new Date("2026-09-11T00:00:00.000Z"));
+    // Sammanfattningen och användartotalerna tar samma tak och nämnare.
+    const params = creditValueParams();
+    expect(params).toEqual([
+      { cap: CREDIT_PACKAGE_SEK_PER_CREDIT_ORE, divisor: ADMIN_REVENUE_GROSS_PERCENT },
+      { cap: CREDIT_PACKAGE_SEK_PER_CREDIT_ORE, divisor: ADMIN_REVENUE_GROSS_PERCENT },
+    ]);
+    expect(CREDIT_PACKAGE_SEK_PER_CREDIT_ORE).toBe(100);
+    // SQL-vägens rad: ROUND(credits * LEAST(öre, tak) * 100.0 / nämnare).
+    const sqlRow = (row: { creditsCharged: number; sekPerCreditOre: number }) =>
+      Math.round(
+        (row.creditsCharged * Math.min(row.sekPerCreditOre, Number(params[0].cap)) * 100) /
+          Number(params[0].divisor),
+      );
+    expect(sqlRow(older)).toBe(640);
+    expect(sqlRow(lower)).toBe(320);
   });
 
   it("maps a free generation's credit-value totals to negative margin", async () => {

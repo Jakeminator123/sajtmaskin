@@ -349,7 +349,8 @@ kontot fyllts på; nedladdning spärras aldrig. Fasta drag (mall, import,
 planläge, frågeguide, analys, tips, publicering) får aldrig ge minussaldo.
 Går bygget under noll får kunden nytt saldo och avskrivning i `done`
 (`creditNotice`). Admin redovisar Debiterat och Marginal netto, exklusive moms
-(`CREDIT_PACKAGE_VAT_PERCENT`); avskrivna credits räknas inte som intäkt.
+(`CREDIT_PACKAGE_VAT_PERCENT`), och räknar en äldre rads kreditvärde högst till
+listpriset; avskrivna credits räknas inte som intäkt.
 Sena repair-/verifier-anrop avstäms idempotent först när finalize-markören finns.
 Usage ensam får aldrig claima en slutförd version eller gratisrättigheten.
 
