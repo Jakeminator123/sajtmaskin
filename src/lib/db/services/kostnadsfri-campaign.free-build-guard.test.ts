@@ -217,12 +217,24 @@ describe("quick campaign policy with cost guards", () => {
 describe("quick builder reached through the classic password", () => {
   beforeEach(() => useFixture(verifiedQuickPage, quickEntitlement));
 
-  it("is never blocked by the cap, the failures or the tier", async () => {
+  it("is never blocked by the cap or the failures", async () => {
     vi.stubEnv("KOSTNADSFRI_DAILY_FREE_BUILDS", "0");
     for (let i = 0; i < 5; i += 1) turn(`2026-12-07T0${i}:00:00.000Z`);
-    await expect(quickPolicy("ultra")).resolves.toEqual({
+    await expect(quickPolicy("premium")).resolves.toEqual({
       entitlementId: "ent", quickRemaining: 3, quickVerifying: 0,
       benefit: { entitlementId: "ent", phase: "quick_followup_1" },
+    });
+  });
+
+  // Ägarbeslut 2026-12-07: the tier rule holds on every path, not only D5's mail link.
+  it("gives a free change only at Låg, Mellan or Hög, never at Extra hög", async () => {
+    vi.stubEnv("KOSTNADSFRI_DAILY_FREE_BUILDS", "0");
+    for (let i = 0; i < 5; i += 1) turn(`2026-12-07T0${i}:00:00.000Z`);
+    for (const tier of ["pro", "max", "premium"]) {
+      expect((await quickPolicy(tier))?.benefit?.phase).toBe("quick_followup_1");
+    }
+    await expect(quickPolicy("ultra")).resolves.toEqual({
+      entitlementId: "ent", quickRemaining: 3, quickVerifying: 0, benefit: null, quickBlocked: "tier",
     });
   });
 });
@@ -246,6 +258,21 @@ describe("classic campaign policy under the cap", () => {
     vi.stubEnv("KOSTNADSFRI_DAILY_FREE_BUILDS", "0");
     await expect(classicPolicy()).resolves.toEqual({
       entitlementId: "classic-ent", benefit: { entitlementId: "classic-ent", phase: "initial" },
+    });
+  });
+
+  it("gives the guide's first build and its follow-up free only up to Hög", async () => {
+    const guidePolicy = (phase: "initial" | "continuation", modelTier: string, chatId: string | null) =>
+      getKostnadsfriCampaignPolicy({ projectId: "project", userId: "user", phase, chatId, modelTier });
+    await expect(guidePolicy("initial", "ultra", null)).resolves.toEqual({ entitlementId: "classic-ent", benefit: null });
+    for (const tier of ["pro", "max", "premium"]) {
+      expect((await guidePolicy("initial", tier, null))?.benefit?.phase).toBe("initial");
+    }
+
+    useFixture(classicPage, { ...classicEntitlement, initial_chat_id: "guide-chat", initial_version_id: "v1" });
+    expect((await guidePolicy("continuation", "premium", "guide-chat"))?.benefit?.phase).toBe("followup");
+    await expect(guidePolicy("continuation", "ultra", "guide-chat")).resolves.toEqual({
+      entitlementId: "classic-ent", benefit: null,
     });
   });
 });

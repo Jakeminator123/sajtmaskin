@@ -27,6 +27,7 @@ import {
   QUICK_ATTEMPT_LIMIT,
   QUICK_EDIT_LEASE_MS,
   readQuickDemo,
+  readQuickDemoForReentry,
 } from "@/lib/kostnadsfri/quick-access";
 import {
   hasQuickBuilderCampaignMarker,
@@ -88,7 +89,11 @@ export async function openQuickBuilder(input: Input) {
       .from(kostnadsfriPages)
       .where(eq(kostnadsfriPages.slug, input.slug))
       .for("update");
-    const draft = page && readQuickDemo(page);
+    // Återinträde (2026-12-07): past the proposal's time limit only the builder it
+    // already opened is reachable. That draft carries the marker, so the branch
+    // below only ever hands back the existing project.
+    const live = page && readQuickDemo(page);
+    const draft = live || (page && readQuickDemoForReentry(page));
     if (!draft || !acceptsQuickKey(page, draft, input.viewKey, "view")) {
       throw new QuickBuilderUnavailable(403, "Sajtförslaget är inte tillgängligt.");
     }
@@ -143,8 +148,10 @@ export async function openQuickBuilder(input: Input) {
             ),
           );
         if (owned) {
-          // A later call never overwrites a pending start; it only hands back the open one.
-          return { marker, draft, created: false as const, quickStartId: openQuickStartId(page.extra_data, marker.chatId) };
+          // A later call never overwrites a pending start; it only hands back the open one,
+          // and only while the proposal lasts (its free first build ends with it).
+          return { marker, draft, created: false as const,
+            quickStartId: live ? openQuickStartId(page.extra_data, marker.chatId) : null };
         }
       }
       throw new QuickBuilderUnavailable(

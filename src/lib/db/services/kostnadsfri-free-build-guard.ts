@@ -11,9 +11,11 @@ import { QUICK_BUILDER_CAMPAIGN_PHASES } from "@/lib/kostnadsfri/quick-builder-c
  * use: every recipient keeps the first build plus the other free changes as
  * long as the day's total stays under the cap.
  *
- * - Only Låg, Mellan and Hög are free (`isFreeGenerationModelTier`). The tier
- *   reaches the policy through `kostnadsfriQuickTierLocked`, called by the
- *   follow-up stream before the credit gate.
+ * - Only Låg, Mellan and Hög are free (`isFreeGenerationModelTier`). Since
+ *   2026-12-07 that rule holds for every campaign-free build, on every path:
+ *   the credit gate passes the run's tier to the policy, and the follow-up
+ *   stream's `kostnadsfriQuickTierLocked` keeps a direct-link builder out of
+ *   the gate above Hög.
  * - `KOSTNADSFRI_DAILY_FREE_BUILDS` caps those builds per Stockholm day across
  *   all invitations (default 150, `0` = free direct-link builds off, anything
  *   else invalid = default).
@@ -26,7 +28,8 @@ import { QUICK_BUILDER_CAMPAIGN_PHASES } from "@/lib/kostnadsfri/quick-builder-c
  * integration question write their row before the gate and count too.
  *
  * The classic campaign path (password, guide, login, and the quick proposal the
- * password leads to) carries no origin and is never counted or blocked.
+ * password leads to) carries no origin and is never counted or capped; only the
+ * tier rule applies there.
  */
 
 export type QuickFreeBuildBlock = "disabled" | "tier" | "failed_attempts" | "daily_cap";

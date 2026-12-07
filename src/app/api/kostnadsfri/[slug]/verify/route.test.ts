@@ -29,8 +29,12 @@ vi.mock("@/lib/db/services/kostnadsfri-account", () => ({
 const getKostnadsfriBoundProjectIdForOwner = vi.hoisted(() =>
   vi.fn(async (): Promise<string | null> => null),
 );
+const getKostnadsfriReentryProject = vi.hoisted(() =>
+  vi.fn(async (): Promise<{ projectId: string; chatId: string; userId: string } | null> => null),
+);
 vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({
   getKostnadsfriBoundProjectIdForOwner,
+  getKostnadsfriReentryProject,
 }));
 
 const ensureQuickDemo = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
@@ -91,6 +95,7 @@ afterEach(() => {
   getCurrentUser.mockResolvedValue(null);
   findOrCreateKostnadsfriCampaignUser.mockResolvedValue(CAMPAIGN_USER);
   getKostnadsfriBoundProjectIdForOwner.mockResolvedValue(null);
+  getKostnadsfriReentryProject.mockResolvedValue(null);
   delete process.env.KOSTNADSFRI_PASSWORD_SEED;
   delete process.env.KOSTNADSFRI_API_KEY;
   delete process.env.QUICK_KOSTNADSFRI;
@@ -754,6 +759,82 @@ describe("kostnadsfri verify route: snabbförslag efter rätt kod", () => {
     expect(res.status).toBe(200);
     expect(body.success).toBe(true);
     expect(body.quickPath).toBeUndefined();
+  });
+});
+
+// Återinträde (ägarbeslut 2026-12-07): en sajt som redan byggts på inbjudans
+// osparade kampanjkonto öppnas i byggaren med länk och kod, även efter
+// förslagets tidsgräns och inbjudans slutdatum. Inget nytt gratisbygge.
+describe("kostnadsfri verify route: återinträde till en byggd sajt", () => {
+  const params = { params: Promise.resolve({ slug: "zax-2-0-ab" }) };
+  const built = { projectId: "project_built", chatId: "chat_built", userId: CAMPAIGN_USER.id };
+  const ended = { expires_at: new Date("2026-11-01T00:00:00Z") };
+
+  async function verify(row: ReturnType<typeof pageRow>, password = "rätt") {
+    getKostnadsfriPageBySlug.mockResolvedValue(row);
+    const res = await POST(verifyRequest("zax-2-0-ab", password), params);
+    return { res, body: await res.json() };
+  }
+
+  it("leder kampanjkontot till byggaren med den byggda sajten i stället för guiden", async () => {
+    verifyPassword.mockReturnValue(true);
+    getKostnadsfriBoundProjectIdForOwner.mockResolvedValue("project_built");
+    getKostnadsfriReentryProject.mockResolvedValue(built);
+    const { res, body } = await verify(pageRow());
+    expect(res.status).toBe(200);
+    expect(body).toMatchObject({ success: true, account: "campaign" });
+    expect(body.reentryPath).toBe("/builder?project=project_built&chatId=chat_built");
+    expect(body.quickPath).toBeUndefined();
+  });
+
+  it("ger ingen återinträdesadress när inget har byggts, så guiden fungerar som förut", async () => {
+    verifyPassword.mockReturnValue(true);
+    getKostnadsfriBoundProjectIdForOwner.mockResolvedValue("project_bound");
+    const { res, body } = await verify(pageRow());
+    expect(res.status).toBe(200);
+    expect(body.boundProjectId).toBe("project_bound");
+    expect(body).not.toHaveProperty("reentryPath");
+  });
+
+  it("öppnar den byggda sajten efter inbjudans slutdatum, men bara med rätt kod", async () => {
+    getKostnadsfriReentryProject.mockResolvedValue(built);
+    const wrong = await verify(pageRow(ended), "fel");
+    expect(wrong.res.status).toBe(401);
+    expect(setAuthCookie).not.toHaveBeenCalled();
+
+    verifyPassword.mockReturnValue(true);
+    const { res, body } = await verify(pageRow(ended));
+    expect(res.status).toBe(200);
+    expect(body.reentryPath).toBe("/builder?project=project_built&chatId=chat_built");
+    expect(setAuthCookie).toHaveBeenCalled();
+  });
+
+  it("säger att länken gått ut efter slutdatum när inget har byggts", async () => {
+    verifyPassword.mockReturnValue(true);
+    const { res, body } = await verify(pageRow(ended));
+    expect(res.status).toBe(403);
+    expect(body.error).toBe("Denna länk har gått ut.");
+    expect(verifyPassword).not.toHaveBeenCalled();
+    expect(findOrCreateKostnadsfriCampaignUser).not.toHaveBeenCalled();
+  });
+
+  it("öppnar inget efter slutdatum för en besökare som är inloggad med ett eget konto", async () => {
+    verifyPassword.mockReturnValue(true);
+    getKostnadsfriReentryProject.mockResolvedValue(built);
+    getCurrentUser.mockResolvedValue({ id: "user_own", email: "eget@example.com", provider: "email" });
+    const { res, body } = await verify(pageRow(ended));
+    expect(res.status).toBe(403);
+    expect(body.error).toBe("Denna länk har gått ut.");
+    expect(setAuthCookie).not.toHaveBeenCalled();
+  });
+
+  it("ändrar inget för ett sparat konto: verify svarar claimed utan återinträde", async () => {
+    verifyPassword.mockReturnValue(true);
+    findOrCreateKostnadsfriCampaignUser.mockResolvedValue({ ...CAMPAIGN_USER, provider: "kostnadsfri_claimed" });
+    const { body } = await verify(pageRow());
+    expect(body.account).toBe("claimed");
+    expect(body).not.toHaveProperty("reentryPath");
+    expect(getKostnadsfriReentryProject).not.toHaveBeenCalled();
   });
 });
 

@@ -19,7 +19,7 @@ import { alinaStartInputSchema, normalizeAlinaAnswers } from "@/lib/kostnadsfri/
 import { QUICK_START_PARAM } from "@/lib/kostnadsfri/quick-start";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
-import { acceptsQuickKey, isQuickMailViewToken, QUICK_EDIT_LIMIT, quickEditingPaused, quickEnabled, quickSessionKey, readQuickDemo, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { acceptsQuickKey, isQuickMailViewToken, QUICK_EDIT_LIMIT, quickEditingPaused, quickEnabled, quickSessionKey, readQuickDemo, readQuickDemoForReentry, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { reserveQuickEdit, rewriteQuickSite, settleQuickEdit } from "@/lib/kostnadsfri/quick-edit";
 import { renderQuickSiteHtml, type QuickSite } from "@/lib/kostnadsfri/quick-site";
 import { withRateLimit } from "@/lib/rate-limit";
@@ -56,9 +56,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!parsed.success) return reply({ error: "Ogiltig demoåtgärd." }, 400);
     const command = parsed.data;
     const page = await getKostnadsfriPageBySlug(slug);
-    const draft = page && readQuickDemo(page);
+    const live = page && readQuickDemo(page);
+    // Återinträde (2026-12-07): past the proposal's time limit or the invitation's
+    // end date, a proposal that opened the builder only shows its state and opens it.
+    const draft = live || (page && readQuickDemoForReentry(page));
     const viewKey = request.headers.get("x-quick-view");
     if (!page || !draft || !acceptsQuickKey(page, draft, viewKey, "view")) return denied();
+    if (!live && command.kind !== "view" && command.kind !== "state" && command.kind !== "builder") return denied();
     const session = ensureSessionIdFromRequest(request);
     const cookie = request.cookies.get(cookieName)?.value;
     const hasSessionKey = acceptsQuickKey(page, draft, cookie, "session", session.sessionId);

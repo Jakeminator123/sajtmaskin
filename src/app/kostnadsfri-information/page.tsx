@@ -112,16 +112,20 @@ export default function KostnadsfriInformationPage() {
                     ni redan inloggade med ett eget konto används det, och då får ni guiden.
                   </li>
                   <li>
-                    Spara inbjudans konto med er e-post eller Google för att behålla hemsidan och
-                    kunna publicera den. Hemsidan flyttas då till ert eget konto.
+                    Utan sparat konto kommer ni tillbaka till hemsidan i byggaren med samma länk och
+                    kod, även när tiden för gratisändringarna har gått ut.
+                  </li>
+                  <li>
+                    Spara inbjudans konto med er e-post eller Google för att logga in själva och
+                    kunna publicera hemsidan. Hemsidan flyttas då till ert eget konto.
                   </li>
                 </ol>
                 <p>
                   Det här ingår utan kostnad per inbjudet företag. Får ni ett färdigt förslag ingår
                   förslaget och tre ändringar i byggaren, i upp till 30 dagar från att ni först ser
                   förslaget. Får ni guiden ingår ett första bygge och en ändring av samma hemsida.
-                  Att öppna länken igen ger inga nya gratisändringar. Hemsidan byggs som standard på
-                  nivån Hög, och koden kan ni ladda ner.
+                  Gratisbyggena gäller upp till nivån Hög, som är förvald. Extra hög ingår inte.
+                  Att öppna länken igen ger inga nya gratisändringar. Koden kan ni ladda ner.
                 </p>
               </Section>
 
