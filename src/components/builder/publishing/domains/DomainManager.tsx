@@ -292,6 +292,10 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
   const verifyIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const orderIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const orderRequestRef = useRef<AbortController | null>(null);
+  // True while the error on screen came from reading the order. Only that
+  // error is cleared by the next successful read: a reason from the purchase
+  // route (the payment page could not be opened) stays until the customer acts.
+  const orderReadFailedRef = useRef(false);
   const stopOrderPolling = useCallback(() => {
     orderRequestRef.current?.abort();
     orderRequestRef.current = null;
@@ -448,11 +452,15 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
         const data = await res.json().catch(() => null);
         if (request.signal.aborted) return;
         if (!res.ok || !data?.order) {
+          orderReadFailedRef.current = true;
           setPurchaseError(data?.error ?? "Kunde inte läsa ordern just nu.");
           if ([401, 404].includes(res.status)) stopOrderPolling();
           return;
         }
-        setPurchaseError(null);
+        if (orderReadFailedRef.current) {
+          orderReadFailedRef.current = false;
+          setPurchaseError(null);
+        }
         setOrderStatus(data.order as DomainOrderStatus);
         const pending = IN_FLIGHT_ORDER_STATUSES.has(data.order.status) || data.order.refundPending || data.order.connectionPending;
         if (!pending || data.order.needsReview) stopOrderPolling();
@@ -534,6 +542,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
   const handleResumeCheckout = useCallback(
     async (orderId: string) => {
       setIsPurchasing(true);
+      orderReadFailedRef.current = false;
       setPurchaseError(null);
       try {
         const res = await fetch("/api/domains/purchase", {
@@ -895,6 +904,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
               <Button variant={startedOrder ? "ghost" : "outline"} className={"w-full " + TAP} onClick={() => {
                 stopOrderPolling();
                 setPurchaseNotice(null);
+                setPurchaseError(null);
                 const url = new URL(window.location.href);
                 url.searchParams.delete("domainOrder");
                 url.searchParams.delete("domainPurchase");

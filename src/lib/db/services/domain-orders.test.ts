@@ -94,6 +94,9 @@ describe("domain order PostgreSQL conflict handling through the installed Drizzl
     expect(statements[0]).toBe("begin");
     expect(statements[1]).toMatch(/^update "domain_orders" set .* where \("domain_orders"\."id" = \$\d+ and "domain_orders"\."user_id" = \$\d+ and "domain_orders"\."status" = \$\d+ and "domain_orders"\."stripe_session_id" = \$\d+\)$/);
     expect(query.mock.calls[1][1]).toEqual(expect.arrayContaining(["canceled", "checkout_replaced", "old", "u", "pending_payment", "cs_old"]));
+    // The replaced order loses its holder, so a late payment on it can only be refunded, never registered.
+    const holderParam = Number(/"registrant_encrypted" = \$(\d+)/.exec(statements[1])?.[1]);
+    expect(query.mock.calls[1][1][holderParam - 1]).toBeNull();
     expect(statements[2]).toMatch(/^insert into "domain_orders"/);
     expect(statements[3]).toBe("commit");
   });

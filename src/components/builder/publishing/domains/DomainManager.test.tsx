@@ -186,6 +186,24 @@ describe("DomainManager error/status surfacing", () => {
       expect(within(box).getByRole("button", { name: "Ändra uppgifter" })).toBeTruthy();
     });
 
+    it("keeps the reason the payment page could not be opened while the order is still followed", async () => {
+      const reason = "Vi når inte betalningen just nu. Ditt påbörjade köp finns kvar, försök igen om en stund.";
+      returnCanceled(() => json({ error: reason, reason: "checkout_unavailable" }, 503));
+      vi.useFakeTimers();
+      try {
+        await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+        fireEvent.click(screen.getByRole("button", { name: "Fortsätt till betalningen" }));
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        expect(screen.getByRole("alert").textContent).toBe(reason);
+        // The next successful read of the order must not wipe an answer it did not give.
+        await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+        expect(screen.getByRole("alert").textContent).toBe(reason);
+        expect((screen.getByRole("button", { name: "Fortsätt till betalningen" }) as HTMLButtonElement).disabled).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("follows a payment that already went through instead of asking for another", async () => {
       returnCanceled(() => json({ success: true, outcome: "already_paid", orderId: "o", domain: "exempel.se" }));
       await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
