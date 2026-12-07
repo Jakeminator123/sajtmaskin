@@ -64,7 +64,7 @@ export type FunnelCounts = {
   built: number;
   /** Minst två färdiga versioner: en ändring eller ett andra bygge. */
   builtTwice: number;
-  /** Fått en version gratis: kontots gratisbygge eller kampanjens. */
+  /** Fått minst en version gratis: en av kontots gratisversioner (H25) eller kampanjens. */
   usedFreeBuild: number;
   /** Minst ett creditköp (`transactions.type = 'purchase'`). */
   purchased: number;

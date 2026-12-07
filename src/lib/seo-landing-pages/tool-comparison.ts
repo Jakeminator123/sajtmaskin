@@ -23,7 +23,7 @@ export const TOOL_COMPARISON_LEAD =
   "Samma behov, olika arbetssätt. Sajtmaskin-raderna är stämda mot produkten här. Övriga rader är offentliga modeller — inte en ranking och inte deras aktuella prislappar.";
 
 export const TOOL_COMPARISON_FOOTNOTE_BEFORE_PRICE =
-  "Sajtmaskin är i beta. Credits är engångsköp och går inte ut; första slutförda genereringen kan ske utan kort. Aktuella paket finns på";
+  "Sajtmaskin är i beta. Credits är engångsköp och går inte ut; de tre första färdiga versionerna, till exempel ett bygge och två ändringar upp till nivån Hög, kan ske utan kort. Aktuella paket finns på";
 
 export const TOOL_COMPARISON_FOOTNOTE_AFTER_PRICE =
   "WordPress-, Wix- och Squarespace-belopp publiceras inte här.";
@@ -51,7 +51,7 @@ export const TOOL_COMPARISON_ROWS: readonly ToolComparisonRow[] = [
   {
     criterion: "Start",
     cells: {
-      Sajtmaskin: "Svenskt gränssnitt. Ett konto får en första slutförd generering utan kort.",
+      Sajtmaskin: "Svenskt gränssnitt. Ett konto får sina tre första färdiga versioner utan kort, till exempel ett bygge och två ändringar upp till nivån Hög.",
       WordPress: "Installation hos en host, eller konto på WordPress.com.",
       Wix: "Konto. Gratis att skapa; egen domän och att ta bort deras märkning hör till betalda planer.",
       Squarespace: "Konto och mall. Egen domän hör typiskt till betalda planer.",

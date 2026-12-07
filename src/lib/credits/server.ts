@@ -19,6 +19,7 @@ import {
   getCreditDescription,
   getCreditStartRequirement,
   getCreditTransactionType,
+  FREE_GENERATION_ACCOUNT_PROMISE,
   isFreeGenerationModelTier,
   type CreditAction,
   type CreditPriceOverrides,
@@ -37,10 +38,8 @@ const CAMPAIGN_ACCOUNT_BLOCKED_ACTIONS = new Set<CreditAction>([
 ]);
 
 const AUTH_REQUIRED_MESSAGES: Partial<Record<CreditAction, string>> = {
-  "prompt.create":
-    "Skapa ett konto eller logga in för att generera. Ditt konto får en kostnadsfri första generering.",
-  "prompt.refine":
-    "Logga in för att fortsätta bygga. Ditt konto får en kostnadsfri första generering.",
+  "prompt.create": `Skapa ett konto eller logga in för att generera. ${FREE_GENERATION_ACCOUNT_PROMISE}`,
+  "prompt.refine": `Logga in för att fortsätta bygga. ${FREE_GENERATION_ACCOUNT_PROMISE}`,
   "prompt.template": "Skapa ett konto eller logga in för att använda templaten.",
   "prompt.registry": "Skapa ett konto eller logga in för att generera från komponenten.",
   "prompt.vercelTemplate": "Skapa ett konto eller logga in för att använda templaten.",
@@ -75,7 +74,7 @@ export type CreditsEvaluation = {
   user: User | null;
   isTest: boolean;
   usingFreeGeneration: boolean;
-  /** Nivån tillåter kontots kostnadsfria generering (Låg, Mellan och Hög; H03, H19). */
+  /** Nivån tillåter kontots kostnadsfria versioner (Låg, Mellan och Hög; H03, H19, H25). */
   freeGenerationTierAllowed: boolean;
   campaignBenefit: KostnadsfriCampaignBenefit | null;
   campaignProject: boolean;
@@ -141,9 +140,12 @@ export async function evaluateCredits(
       : false;
     // This is a preliminary request gate, not the authoritative entitlement
     // claim. Version settlement locks the user row and grants the entitlement
-    // to at most one completed version. A paid version whose usage exceeds the
-    // locked balance is charged down to -GENERATION_OVERDRAFT_CREDITS and the
-    // rest is written off (ägarbeslut E3 2026-12-06).
+    // to at most FREE_GENERATION_VERSIONS completed versions (H25); the flag
+    // stays true until the last of them is settled, so a change right after
+    // the free build still passes here on a zero balance. A paid version whose
+    // usage exceeds the locked balance is charged down to
+    // -GENERATION_OVERDRAFT_CREDITS and the rest is written off (ägarbeslut E3
+    // 2026-12-06).
     const freeGenerationTierAllowed = isFreeGenerationModelTier(context);
     const usingFreeGeneration =
       !isTest &&
@@ -174,7 +176,7 @@ export async function evaluateCredits(
       !campaignPolicy &&
       !freeGenerationTierAllowed &&
       user.free_generation_available
-        ? " Den kostnadsfria första genereringen gäller nivåerna Låg, Mellan och Hög."
+        ? " Kontots kostnadsfria versioner gäller nivåerna Låg, Mellan och Hög."
         : "";
     return {
       allowed: canProceed,
@@ -217,6 +219,27 @@ export async function evaluateCredits(
   };
 }
 
+/**
+ * Om ett kreditavslag gäller ett kampanjprojekt, för en körning som inte
+ * prövades mot kampanjen. En ren läsning som bara styr fältet i 402-svaret:
+ * går den inte att göra står avslaget kvar utan fältet.
+ */
+async function isRefusalInCampaignProject(
+  projectId: string | null | undefined,
+  user: User | null,
+): Promise<boolean> {
+  if (!projectId || !user) return false;
+  try {
+    const { isKostnadsfriCampaignProject } = await import(
+      "@/lib/db/services/kostnadsfri-campaign-project"
+    );
+    return await isKostnadsfriCampaignProject(projectId, user.id);
+  } catch (error) {
+    console.error("[credits] Kunde inte läsa om avslaget gäller ett kampanjprojekt:", error);
+    return false;
+  }
+}
+
 export type PreparedCredits =
   | {
       ok: true;
@@ -226,7 +249,7 @@ export type PreparedCredits =
       user: User;
       isTest: boolean;
       usingFreeGeneration: boolean;
-      /** False på Extra hög: versionen får inte ta kontots gratisgenerering. */
+      /** False på Extra hög: versionen får inte ta någon av kontots gratisversioner. */
       freeGenerationTierAllowed: boolean;
       campaignBenefit: KostnadsfriCampaignBenefit | null;
       campaignProject: boolean;
@@ -263,6 +286,13 @@ export async function prepareCredits(
     campaignPhase?: KostnadsfriCampaignRequestedPhase;
     campaignChatId?: string | null;
     fixedPriceOnly?: boolean;
+    /**
+     * Projektet för en körning som medvetet inte prövas mot kampanjen
+     * (planläget skickar inget `campaignProjectId`). Används bara för att
+     * märka ett kreditavslag med `campaignProject`; det påverkar aldrig om
+     * körningen får börja eller vad den kostar.
+     */
+    campaignRefusalProjectId?: string | null;
   } = {},
 ): Promise<PreparedCredits> {
   const evaluation = await evaluateCredits(req, action, context, options);
@@ -281,6 +311,10 @@ export async function prepareCredits(
 
   if (!evaluation.allowed) {
     const status = evaluation.failureType === "auth" ? 401 : evaluation.failureType === "campaign_verifying" ? 409 : 402;
+    const refusedInCampaignProject =
+      evaluation.failureType === "insufficient" &&
+      (evaluation.campaignProject ||
+        (await isRefusalInCampaignProject(options.campaignRefusalProjectId, evaluation.user)));
     const response = NextResponse.json(
       {
         success: false,
@@ -289,6 +323,10 @@ export async function prepareCredits(
         insufficientCredits: evaluation.failureType === "insufficient",
         required: evaluation.failureType === "insufficient" ? evaluation.required : undefined,
         current: evaluation.currentBalance,
+        // H25: byggaren öppnar köpvägen på ett kreditavslag. I ett
+        // kampanjprojekt ska avslaget visas som före H25 (bara beskedet), så
+        // svaret säger att det gäller ett sådant. Fältet saknas annars.
+        campaignProject: refusedInCampaignProject ? true : undefined,
       },
       { status },
     );

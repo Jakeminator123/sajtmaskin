@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { CREDIT_PACKAGE_VAT_PERCENT } from "@/lib/billing/credit-packages";
 import { calculateModelCost } from "@/lib/billing/model-cost";
+import { FREE_GENERATION_VERSIONS } from "@/lib/credits/pricing";
 
 vi.mock("@/lib/db/client", () => ({ db: {}, dbConfigured: true }));
 
@@ -69,6 +70,7 @@ describe("H03: avräkning över saldot (ägarbeslut E3)", () => {
       existingFreeGenerationApplied: false,
       freeGenerationEligible: true,
       freeGenerationAvailable: true,
+      freeGenerationsUsed: 0,
     });
     expect(decision).toMatchObject({ desiredCredits: 30, status: "needs_reconciliation", freeGenerationApplied: false });
     expect(
@@ -206,6 +208,7 @@ function decisionFromQuote(
       existingFreeGenerationApplied: false,
       freeGenerationEligible: true,
       freeGenerationAvailable: false,
+      freeGenerationsUsed: 0,
       ...overrides,
     }),
   };
@@ -326,9 +329,10 @@ describe("resolveGenerationChargeDecision", () => {
     existingFreeGenerationApplied: false,
     freeGenerationEligible: true,
     freeGenerationAvailable: true,
+    freeGenerationsUsed: 0,
   };
 
-  it("claims exactly one account-bound generation without debiting credits", () => {
+  it("claims an account-bound version without debiting credits", () => {
     expect(resolveGenerationChargeDecision(complete)).toMatchObject({
       desiredCredits: 0,
       status: "free_generation",
@@ -336,6 +340,70 @@ describe("resolveGenerationChargeDecision", () => {
       shouldClaimFreeGeneration: true,
     });
   });
+
+  // H25: kontots tre första färdiga versioner är gratis. Flaggan stängs först
+  // när den tredje avräknas, och den fjärde debiteras.
+  it.each([
+    { used: 0, version: "first", exhausted: false },
+    { used: 1, version: "second", exhausted: false },
+    { used: 2, version: "third", exhausted: true },
+  ])("gives the $version version free and closes the flag only on the third", ({ used, exhausted }) => {
+    expect(
+      resolveGenerationChargeDecision({ ...complete, freeGenerationsUsed: used }),
+    ).toMatchObject({
+      desiredCredits: 0,
+      status: "free_generation",
+      freeGenerationApplied: true,
+      shouldClaimFreeGeneration: true,
+      freeGenerationExhausted: exhausted,
+    });
+  });
+
+  it("debits the fourth version even when the flag is still open", () => {
+    expect(
+      resolveGenerationChargeDecision({ ...complete, freeGenerationsUsed: FREE_GENERATION_VERSIONS }),
+    ).toMatchObject({
+      desiredCredits: 7,
+      status: "charged",
+      freeGenerationApplied: false,
+      shouldClaimFreeGeneration: false,
+      freeGenerationExhausted: false,
+    });
+  });
+
+  it("gives no new free version to an account whose flag is already closed", () => {
+    expect(
+      resolveGenerationChargeDecision({
+        ...complete,
+        freeGenerationAvailable: false,
+        freeGenerationsUsed: 1,
+      }),
+    ).toMatchObject({
+      desiredCredits: 7,
+      status: "charged",
+      freeGenerationApplied: false,
+      shouldClaimFreeGeneration: false,
+    });
+  });
+
+  it.each([1, 2])(
+    "never gives an ineligible marker (Extra hög, campaign, repair) a free slot after %i used",
+    (used) => {
+      expect(
+        resolveGenerationChargeDecision({
+          ...complete,
+          freeGenerationEligible: false,
+          freeGenerationsUsed: used,
+        }),
+      ).toMatchObject({
+        desiredCredits: 7,
+        status: "charged",
+        freeGenerationApplied: false,
+        shouldClaimFreeGeneration: false,
+        freeGenerationExhausted: false,
+      });
+    },
+  );
 
   it("uses the campaign slot before the account's general first generation", () => {
     expect(

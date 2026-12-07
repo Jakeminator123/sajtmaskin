@@ -64,6 +64,20 @@ describe("the dead receipt rule as SQL", () => {
     }
   });
 
+  // H25: one of the account's free versions has a billing marker with
+  // `free_generation_applied` and no row in `transactions`. The version and
+  // the marker alone must make the receipt count as saved.
+  it("counts a free version: neither the version nor its billing marker asks for a charge", async () => {
+    const queries = await receiptQueries();
+    for (const [name, text] of Object.entries(queries)) {
+      const versionSince = `exists (select 1 from "engine_versions" where "engine_versions"."chat_id" = "prompt_handoffs"."payload"->>'chatId' and "engine_versions"."created_at" >= "prompt_handoffs"."created_at")`;
+      const markerSince = `exists (select 1 from "generation_billings" where "generation_billings"."chat_id" = "prompt_handoffs"."payload"->>'chatId' and "generation_billings"."created_at" >= "prompt_handoffs"."created_at")`;
+      const normalized = text.replace(/\s+/g, " ");
+      expect(normalized, name).toContain(`${versionSince} or ${markerSince} or exists (`);
+      expect(text, name).not.toMatch(/free_generation|credits_charged|"status"/);
+    }
+  });
+
   it("counts a plan, answer or question saved since the receipt, but not the notice written before a build starts", async () => {
     const queries = await receiptQueries();
     for (const [name, text] of Object.entries(queries)) {

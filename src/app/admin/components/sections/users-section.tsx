@@ -28,6 +28,12 @@ import { DataState, RefreshButton, SectionCard } from "../ui-bits";
 
 type ListedUser = AdminUsersPayload["users"][number];
 
+/** Kontots kostnadsfria versioner kvar (H25), tomt när inga finns kvar. */
+function freeVersionsLabel(remaining: number | undefined): string {
+  if (!remaining || remaining <= 0) return "";
+  return remaining === 1 ? " · En gratisversion kvar" : ` · ${remaining} gratisversioner kvar`;
+}
+
 async function mutate(method: string, body: unknown) {
   const response = await fetch("/api/admin/users", {
     method,
@@ -157,7 +163,7 @@ export function UsersSection() {
                       <p className="text-muted-foreground text-xs">{user.email}</p>
                       <p className="text-muted-foreground text-xs">
                         {user.emailVerified ? "Verifierad" : "Ej verifierad"}
-                        {user.freeGenerationAvailable ? " · En gratisgenerering kvar" : ""}
+                        {freeVersionsLabel(user.freeGenerationsRemaining)}
                       </p>
                     </TableCell>
                     <TableCell className="tabular-nums">{user.credits}</TableCell>
@@ -313,7 +319,7 @@ export function UsersSection() {
               />
               <p className="text-muted-foreground mt-1 text-xs">
                 100 krediter är ett testsaldo. Antalet genereringar beror på modell och förbrukning.
-                {!grant && " Ingen extra gratisgenerering läggs till."}
+                {!grant && " Kontot får inga gratisversioner."}
               </p>
             </div>
             {formError && (

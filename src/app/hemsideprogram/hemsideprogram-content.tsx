@@ -127,7 +127,7 @@ export const FAQS = [
   },
   {
     q: "Finns det hemsideprogram utan prenumeration?",
-    a: "Ja. I Sajtmaskin betalar du credits som engångsköp, utan prenumeration. Credits går inte ut. Ett konto får en första slutförd generering utan kort. Wix och Squarespace är typiskt månads- eller årsplaner. Aktuella Sajtmaskin-paket finns på prissidan.",
+    a: "Ja. I Sajtmaskin betalar du credits som engångsköp, utan prenumeration. Credits går inte ut. Ett konto får sina tre första färdiga versioner utan kort, till exempel ett bygge och två ändringar upp till nivån Hög. Wix och Squarespace är typiskt månads- eller årsplaner. Aktuella Sajtmaskin-paket finns på prissidan.",
   },
   {
     q: "Är Sajtmaskin ett alternativ till WordPress, Wix och Squarespace?",
