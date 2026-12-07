@@ -286,6 +286,34 @@ describe("a follow-up whose connection breaks", () => {
     expect(posts()).toHaveLength(2);
     expect(orderIdOf(posts()[1])).not.toBe(orderIdOf(posts()[0]));
   });
+
+  it("reads the receipt when the response ends without a done event, the way a stopped function leaves it", async () => {
+    // The real stream reader: the default response delivers one event and then just ends.
+    const real = await vi.importActual<typeof import("./stream-handlers")>("./stream-handlers");
+    handleSseStream.mockImplementationOnce(real.handleSseStream);
+    buildState = { state: "failed" };
+    const { result, assistant } = harness();
+    let outcome!: SendMessageOutcome;
+    await act(async () => { outcome = await result.current.sendMessage("Byt färg på knappen"); });
+    expect(outcome).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.failed });
+    expect(receiptReads()).toHaveLength(1);
+    expect(assistant()?.content).toContain(STALLED_BUILD_MESSAGES.failed);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(retryAction().label).toBe("Försök igen");
+  });
+
+  it("still shows the server's own error when one arrived before the response ended", async () => {
+    const real = await vi.importActual<typeof import("./stream-handlers")>("./stream-handlers");
+    handleSseStream.mockImplementationOnce(real.handleSseStream);
+    fetchMock.mockImplementationOnce(async () => new Response(
+      'event: error\ndata: {"message":"Modellen svarade inte."}\n\n', { headers: { "Content-Type": "text/event-stream" } }));
+    const { result } = harness();
+    let outcome!: SendMessageOutcome;
+    await act(async () => { outcome = await result.current.sendMessage("Byt färg på knappen"); });
+    expect(outcome).toMatchObject({ status: "failed", message: "Modellen svarade inte." });
+    expect(receiptReads()).toHaveLength(0);
+    expect(toast.message).not.toHaveBeenCalled();
+  });
 });
 
 describe("a retry and a background check belong to the chat they started in", () => {

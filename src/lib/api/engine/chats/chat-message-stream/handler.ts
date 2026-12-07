@@ -927,6 +927,8 @@ export async function handleMessageStreamRequest(
         });
         const commitCreditsOnce = createCommitCreditsOnce(creditCheck, {
           rejectIfNegativeFixedCommit: Boolean(metaPlanMode),
+          // A charge without a version is found again by its order (H20).
+          ...(buildRequest && { fixedChargeKey: buildRequest.id }),
         });
 
         const persistedScaffoldId = engineChat.scaffold_id;

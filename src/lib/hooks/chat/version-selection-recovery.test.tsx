@@ -99,6 +99,27 @@ describe("manual base-version intent versus automatic version synchronization", 
     expect(view.result.current.userVersionSelection).toBeUndefined();
   });
 
+  it("H20: builds the same instruction on a just-restored version instead of reusing the order a lost connection left behind", async () => {
+    const props = { projectId: crypto.randomUUID(), chatId: "version-chat", versions: initialVersions };
+    const view = renderHook(useVersionFlow, { initialProps: props });
+    await act(async () => { await view.result.current.sendMessage("Ändra rubriken till Sommar"); });
+    const first = posts()[0][1] as RequestInit;
+    expect(JSON.parse(String(first.body)).meta.engineBaseVersionId).toBe("ver_3");
+
+    // Återställ answers with the id of the draft it just created, and the
+    // version history selects it before the version list has been refetched.
+    act(() => view.result.current.handleVersionSelect("ver_5"));
+    view.rerender({ ...props, versions: [version(5), ...initialVersions] });
+    expect(view.result.current.activeVersionId).toBe("ver_5");
+
+    await act(async () => { await view.result.current.sendMessage("Ändra rubriken till Sommar"); });
+    expect(posts()).toHaveLength(2);
+    const next = posts()[1][1] as RequestInit;
+    expect(next.headers).not.toEqual(first.headers);
+    expect(JSON.parse(String(next.body)).meta.engineBaseVersionId).toBe("ver_5");
+    view.unmount();
+  });
+
   it.each(["manual-other", "automatic", "manual-same"] as const)("keeps the correct order after a disconnected send: %s", async (change) => {
     const projectId = crypto.randomUUID();
     const props = { projectId, chatId: "version-chat", versions: initialVersions };

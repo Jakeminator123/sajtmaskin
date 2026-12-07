@@ -597,6 +597,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           briefUsageClaimKey: typeof clientBriefFromMeta?.usageClaimKey === "string"
             ? clientBriefFromMeta.usageClaimKey
             : null,
+          // A charge without a version is found again by its order (H20).
+          ...(buildRequest && { fixedChargeKey: buildRequest.id }),
         });
 
         let createChatPromptLogId: string | null = null;

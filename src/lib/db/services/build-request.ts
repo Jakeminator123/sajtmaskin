@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
-import { engineChats, engineVersions, generationBillings, promptHandoffs } from "@/lib/db/schema";
+import { and, eq, getTableName, sql, type SQL } from "drizzle-orm";
+import type { PgColumn } from "drizzle-orm/pg-core";
+import { engineChats, engineMessages, engineVersions, generationBillings, promptHandoffs, transactions } from "@/lib/db/schema";
 import { ENGINE_ROUTE_BUDGET_SECONDS } from "@/lib/gen/defaults";
+import { F3_CONTINUATION_DESIGN_ROUND_NOTICE } from "@/lib/gen/stream/f3-continuation";
 
 /** Private durable orders share the existing handoff store, never its public consume API. */
 export const BUILD_REQUEST_PREFIX = "build_request:";
@@ -16,24 +18,44 @@ const SOURCE = "engine-build-request";
  * database clock, the same clock that stamped `created_at`.
  */
 export const BUILD_REQUEST_DEAD_AFTER_SECONDS = ENGINE_ROUTE_BUDGET_SECONDS + 60;
+/**
+ * A column with its table spelled out. As a field of a single-table SELECT,
+ * drizzle prints a column that sits directly in the expression without its
+ * table, and inside the subqueries below a bare `created_at` is the
+ * subquery's own column: the comparison with the receipt then always holds.
+ */
+const col = (column: PgColumn): SQL => sql`${sql.identifier(getTableName(column.table))}.${sql.identifier(column.name)}`;
 // Built per query, so importing this module never reads the schema (route tests mock it).
-const receiptOutlivedItsBuild = () => sql<boolean>`${promptHandoffs.created_at} < now() - ${BUILD_REQUEST_DEAD_AFTER_SECONDS} * interval '1 second'`;
+const receiptOutlivedItsBuild = () => sql<boolean>`${col(promptHandoffs.created_at)} < now() - ${BUILD_REQUEST_DEAD_AFTER_SECONDS} * interval '1 second'`;
 /**
  * The age of a receipt only says that its invocation is gone, not that it
  * saved nothing: a build saves its version, then charges it (`commitCredits`),
  * and only then marks the receipt (generation-stream-post-finalize.ts). An
  * invocation that died in between leaves a pending receipt behind a saved,
  * charged version. So a dead receipt counts as "nothing saved" only when its
- * chat has neither a version nor a billing marker stamped at or after the
- * receipt. All three timestamps come from the database clock (`NOW()`). A
- * later run in the same chat can also match; that reads as unknown, never as
- * permission to build again.
+ * chat has no version, billing marker or answer stamped at or after the
+ * receipt, and the order has no fixed charge. The timestamps come from the
+ * database clock (`NOW()`). A later run in the same chat can also match;
+ * that reads as unknown, never as permission to build again.
+ *
+ * An order can also end without a version: a plan, an answer or a question
+ * is saved as an assistant message, and only then is the fixed price charged
+ * and the receipt marked (plan-mode-persist.ts, `finishWithoutVersion`). The
+ * message is found by time like a version. The charge carries the order's id
+ * as its idempotency key (`fixedChargeKey` in credits-handler.ts), so it is
+ * found by the order itself even when no message was saved. One assistant
+ * line is no result: the F3 notice is written before its build starts.
  */
 const artifactSinceReceipt = () => sql<boolean>`case when ${receiptOutlivedItsBuild()} then (
-  exists (select 1 from ${engineVersions} where ${engineVersions.chatId} = ${promptHandoffs.payload}->>'chatId'
-    and ${engineVersions.createdAt} >= ${promptHandoffs.created_at})
-  or exists (select 1 from ${generationBillings} where ${generationBillings.chat_id} = ${promptHandoffs.payload}->>'chatId'
-    and ${generationBillings.created_at} >= ${promptHandoffs.created_at})
+  exists (select 1 from ${engineVersions} where ${col(engineVersions.chatId)} = ${col(promptHandoffs.payload)}->>'chatId'
+    and ${col(engineVersions.createdAt)} >= ${col(promptHandoffs.created_at)})
+  or exists (select 1 from ${generationBillings} where ${col(generationBillings.chat_id)} = ${col(promptHandoffs.payload)}->>'chatId'
+    and ${col(generationBillings.created_at)} >= ${col(promptHandoffs.created_at)})
+  or exists (select 1 from ${engineMessages} where ${col(engineMessages.chatId)} = ${col(promptHandoffs.payload)}->>'chatId'
+    and ${col(engineMessages.role)} = 'assistant' and ${col(engineMessages.content)} <> ${F3_CONTINUATION_DESIGN_ROUND_NOTICE}
+    and ${col(engineMessages.createdAt)} >= ${col(promptHandoffs.created_at)})
+  or exists (select 1 from ${transactions} where ${col(transactions.user_id)} = ${col(promptHandoffs.user_id)}
+    and ${col(transactions.idempotency_key)} = ${col(promptHandoffs.id)})
 ) else false end`;
 
 type ReceiptPayload = Record<string, unknown> | null | undefined;
@@ -42,8 +64,9 @@ export function isDeadPendingReceipt(payload: ReceiptPayload, outlivedItsBuild: 
   return outlivedItsBuild && payload?.pending === true && payload.settled !== true && payload.failed !== true;
 }
 /**
- * A dead receipt whose chat got nothing since it was written: the order saved
- * and charged nothing, so it reads as failed and the same order may build again.
+ * A dead receipt whose chat got no version, charge or answer since it was
+ * written and whose order was never charged: it reads as failed and the same
+ * order may build again.
  */
 function isAbandonedReceipt(row: { payload: ReceiptPayload; outlived: boolean; artifactSince: boolean }): boolean {
   return isDeadPendingReceipt(row.payload, row.outlived) && row.artifactSince !== true;

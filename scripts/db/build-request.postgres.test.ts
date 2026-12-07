@@ -4,6 +4,7 @@ import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as schema from "../../src/lib/db/schema";
+import { F3_CONTINUATION_DESIGN_ROUND_NOTICE } from "../../src/lib/gen/stream/f3-continuation";
 import { checkDbEnvTarget, loadDbTargets } from "./check-db-env-target.mjs";
 import { resolveSslConfig } from "./db-ssl.mjs";
 
@@ -186,6 +187,81 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
       await pool.query("delete from engine_versions where id = $1", [versionId]);
       expect(await service.readBuildRequestState(userId, projectId, key, deadChat)).toBe("unknown");
       expect((await service.acceptBuildRequest(request, deadChat))?.status).toBe(200);
+    });
+
+    describe("when its order ends without a version (a plan, an answer, a question)", () => {
+      // Its own chat: what these orders save is told from the receipt by time.
+      const planChat = randomUUID();
+      const planPath = `/api/engine/chats/${planChat}/stream`;
+      const message = (id: string, role: string, content: string) =>
+        pool.query("insert into engine_messages (id, chat_id, role, content) values ($1, $2, $3, $4)", [id, planChat, role, content]);
+      /** The fixed price as credits/server.ts writes it: the order's receipt id is the idempotency key. */
+      const fixedCharge = (id: string, orderId: string) =>
+        pool.query("insert into transactions (id, user_id, type, amount, balance_after, description, idempotency_key) values ($1, $2, 'prompt_refine', -5, 0, 'Plan', $3)", [id, userId, orderId]);
+      /** The route ceiling passes: a row moves back in time by the same amount as its receipt. */
+      const age = (table: "prompt_handoffs" | "engine_messages", id: string) =>
+        pool.query(`update ${table} set created_at = created_at - $2::int * interval '1 second' where id = $1`, [id, ceiling()]);
+      beforeAll(async () => {
+        await pool.query("insert into engine_chats (id, project_id) values ($1, $2)", [planChat, projectId]);
+        await pool.query("insert into users (id, email, name, provider, email_verified) values ($1, $2, 'Kvittotest', 'email', true)", [userId, `${userId}@receipt.test`]);
+      });
+      afterAll(async () => {
+        await pool?.query("delete from users where id = $1", [userId]); // its transactions go with it
+      });
+
+      it("is never read as failed or rebuilt when the plan was saved and charged before the invocation died", async () => {
+        const key = randomUUID();
+        const request = order(key, planPath);
+        expect(await service.acceptBuildRequest(request, planChat)).toBeNull();
+        // The invocation saves the plan as an assistant message, charges the
+        // fixed price, and dies before completeBuildRequest marks the receipt.
+        const [questionId, planId, chargeId] = [randomUUID(), randomUUID(), randomUUID()];
+        await message(questionId, "user", "Planera en bokningssida");
+        await message(planId, "assistant", "Plan: tre steg");
+        await fixedCharge(chargeId, request.id);
+        for (const id of [questionId, planId]) await age("engine_messages", id);
+        await age("prompt_handoffs", request.id);
+        const before = (await pool.query("select payload, created_at from prompt_handoffs where id = $1", [request.id])).rows[0];
+
+        expect(await service.readBuildRequestState(userId, projectId, key, planChat)).toBe("unknown");
+        expect(await (await service.replayBuildRequest(request))!.json()).toEqual({ id: planChat, reusedBuildRequest: true });
+        const retries = await Promise.all([service.acceptBuildRequest(request, planChat), service.acceptBuildRequest(request, planChat)]);
+        expect(retries.map((result) => result?.status)).toEqual([200, 200]);
+        expect((await pool.query("select payload, created_at from prompt_handoffs where id = $1", [request.id])).rows[0]).toEqual(before);
+
+        // The saved plan alone is enough: a free plan, or a death between the save and the charge, leaves no charge.
+        await pool.query("delete from transactions where id = $1", [chargeId]);
+        expect(await service.readBuildRequestState(userId, projectId, key, planChat)).toBe("unknown");
+        expect((await service.acceptBuildRequest(request, planChat))?.status).toBe(200);
+        // The charge alone is enough too: the message write can fail and the charge still be made.
+        await pool.query("delete from engine_messages where id = $1", [planId]);
+        await fixedCharge(randomUUID(), request.id);
+        expect(await service.readBuildRequestState(userId, projectId, key, planChat)).toBe("unknown");
+        expect((await service.acceptBuildRequest(request, planChat))?.status).toBe(200);
+        expect((await pool.query("select payload, created_at from prompt_handoffs where id = $1", [request.id])).rows[0]).toEqual(before);
+      });
+
+      it("reads as failed and is rebuilt once when no plan was saved and the order was never charged", async () => {
+        const key = randomUUID();
+        const request = order(key, planPath);
+        expect(await service.acceptBuildRequest(request, planChat)).toBeNull();
+        // What the dead invocation did leave is no result: the customer's own
+        // message, the notice written before a build starts, and a fixed
+        // charge that belongs to another order of the same customer.
+        const [questionId, noticeId] = [randomUUID(), randomUUID()];
+        await message(questionId, "user", "Planera en bokningssida");
+        await message(noticeId, "assistant", F3_CONTINUATION_DESIGN_ROUND_NOTICE);
+        await fixedCharge(randomUUID(), order(randomUUID(), planPath).id);
+        for (const id of [questionId, noticeId]) await age("engine_messages", id);
+        await age("prompt_handoffs", request.id);
+
+        expect(await service.readBuildRequestState(userId, projectId, key, planChat)).toBe("failed");
+        expect(await service.replayBuildRequest(request)).toBeNull();
+        const retries = await Promise.all([service.acceptBuildRequest(request, planChat), service.acceptBuildRequest(request, planChat)]);
+        expect(retries.filter((result) => result === null)).toHaveLength(1);
+        expect(retries.filter((result) => result?.status === 200)).toHaveLength(1);
+        expect(await service.readBuildRequestState(userId, projectId, key, planChat)).toBe("pending");
+      });
     });
   });
   it("observes only the matching owner/project/chat, preserving legacy and uncertain outcomes", async () => {
