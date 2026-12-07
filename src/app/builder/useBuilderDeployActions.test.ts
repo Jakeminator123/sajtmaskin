@@ -11,6 +11,12 @@ vi.mock("sonner", () => ({
   }),
 }));
 
+const persistVersionErrorLogsShared = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/lib/hooks/chat/post-checks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/hooks/chat/post-checks")>()),
+  persistVersionErrorLogs: persistVersionErrorLogsShared,
+}));
+
 function makeArgs(
   overrides: Partial<Parameters<typeof useBuilderDeployActions>[0]> = {},
 ): Parameters<typeof useBuilderDeployActions>[0] {
@@ -292,6 +298,66 @@ describe("useBuilderDeployActions — handleGenerationComplete fresh-version gra
 
     expect(setSelectedVersionId).not.toHaveBeenCalled();
     expect(pendingCreatedVersionRef.current).toBeNull();
+  });
+});
+
+// Reviewer P3: a pending repair offer keeps the escapes (`verdictKept`, nothing
+// written), so the diagnostics must not claim they were normalized.
+describe("useBuilderDeployActions — handleGenerationComplete normalize-text log", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    persistVersionErrorLogsShared.mockClear();
+  });
+
+  async function completeWithNormalizeAnswer(payload: Record<string, unknown>) {
+    const fetchMock = vi.fn(async (url: string) =>
+      new Response(JSON.stringify(url.includes("/normalize-text") ? payload : {}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useBuilderDeployActions(makeArgs()));
+    await act(async () => {
+      await result.current.handleGenerationComplete({ chatId: "chat_1", versionId: "ver_3" });
+    });
+    await vi.waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/normalize-text"))).toBe(
+        true,
+      ),
+    );
+    // Let the response handler run.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  function loggedMessages(): string[] {
+    return persistVersionErrorLogsShared.mock.calls.flatMap((call) =>
+      ((call as unknown[])[0] as { logs: Array<{ message: string }> }).logs.map((l) => l.message),
+    );
+  }
+
+  it("does not log 'Unicode escapes normalized.' when nothing was written (verdictKept)", async () => {
+    await completeWithNormalizeAnswer({
+      normalized: true,
+      changed: true,
+      changedFiles: 1,
+      replacements: 1,
+      verdictKept: true,
+    });
+    expect(loggedMessages()).not.toContain("Unicode escapes normalized.");
+  });
+
+  it("logs 'Unicode escapes normalized.' when the clean-up was written", async () => {
+    await completeWithNormalizeAnswer({
+      normalized: true,
+      changed: true,
+      changedFiles: 1,
+      replacements: 1,
+      fixed: true,
+    });
+    expect(loggedMessages()).toContain("Unicode escapes normalized.");
   });
 });
 
