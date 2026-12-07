@@ -32,6 +32,9 @@ vi.mock("@/lib/db/services/kostnadsfri", () => ({
   markKostnadsfriProfileLookupSettled: vi.fn(async () => true),
   getAcceptedKostnadsfriMailEvent: vi.fn(async () => null),
 }));
+vi.mock("@/lib/db/services/kostnadsfri-quick", () => ({
+  ensureQuickDemo: vi.fn(async () => null),
+}));
 vi.mock("@/lib/kostnadsfri/profile-lookup", () => ({
   isKostnadsfriLookupConfigured: () => false,
   lookupKostnadsfriProfile: vi.fn(),
