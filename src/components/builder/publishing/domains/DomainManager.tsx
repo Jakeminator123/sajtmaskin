@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useCallback, useEffect, useRef } from "react";
+import { useAuthStore } from "@/lib/auth/auth-store";
+import { getProjectBusinessFacts } from "@/lib/projects/project-client";
 import {
   Dialog,
   DialogContent,
@@ -28,7 +30,11 @@ import {
 import type { DomainSearchResult } from "@/lib/builder/domain-types";
 import { DomainPriceLabel } from "./domain-price-label";
 import { RegistrantForm } from "./RegistrantForm";
-import type { Registrant } from "@/lib/domains/registrant";
+import {
+  normalizeSwedishPhone,
+  type Registrant,
+  type RegistrantDraft,
+} from "@/lib/domains/registrant";
 
 type DnsRecord = {
   type: string;
@@ -60,7 +66,7 @@ type VerifyResult = {
   }>;
 };
 
-type DomainManagerStep = "search" | "own" | "connect" | "verify" | "purchase";
+type DomainManagerStep = "search" | "own" | "buy" | "connect" | "verify" | "purchase";
 
 type DomainOrderStatus = {
   id: string;
@@ -138,12 +144,75 @@ function describeOrderStatus(order: DomainOrderStatus): {
   }
 }
 
+type ProgressState = "done" | "active" | "waiting";
+
+/**
+ * The three things that happen after the customer pays, in order. A stopped
+ * order (refund, expiry, manual review) has no timeline: its message says
+ * everything and a half-filled progress list would promise a next step.
+ */
+function orderProgress(order: DomainOrderStatus): Array<{ label: string; state: ProgressState }> | null {
+  if (order.refundPending || order.needsReview) return null;
+  if (!["pending_payment", "paid", "registering", "registered"].includes(order.status)) return null;
+  const paid = order.status !== "pending_payment";
+  const registered = order.status === "registered";
+  return [
+    { label: "Betalning", state: paid ? "done" : "active" },
+    { label: "Registrering hos Loopia", state: registered ? "done" : paid ? "active" : "waiting" },
+    {
+      label: "Koppling till din sajt",
+      state: order.linkedToProject ? "done" : registered && order.connectionPending ? "active" : "waiting",
+    },
+  ];
+}
+
+const BUY_STEPS = ["Välj domän", "Dina uppgifter", "Betalning", "Klart"] as const;
+
+function BuyStepper({ current }: { current: number }) {
+  return (
+    <ol className="flex items-center gap-1.5 text-xs" aria-label="Steg i domänköpet">
+      {BUY_STEPS.map((label, index) => (
+        <li
+          key={label}
+          aria-current={index === current ? "step" : undefined}
+          className={`flex items-center gap-1.5 ${
+            index === current ? "text-foreground font-semibold" : "text-muted-foreground"
+          }`}
+        >
+          <span
+            className={`flex h-5 w-5 items-center justify-center rounded-full border text-[10px] ${
+              index < current
+                ? "border-brand-teal bg-brand-teal text-white"
+                : index === current
+                  ? "border-brand-teal text-brand-teal"
+                  : "border-border"
+            }`}
+          >
+            {index < current ? <CheckCircle2 className="h-3 w-3" aria-hidden /> : index + 1}
+          </span>
+          <span className={index === current ? "" : "hidden sm:inline"}>{label}</span>
+          {index < BUY_STEPS.length - 1 && <span className="bg-border h-px w-3" aria-hidden />}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** Split "Anna Maria Exempel" into the two name fields the registry asks for. */
+function splitName(name: string | null | undefined): { firstname: string; lastname: string } {
+  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length < 2) return { firstname: parts[0] ?? "", lastname: "" };
+  return { firstname: parts.slice(0, -1).join(" "), lastname: parts[parts.length - 1] };
+}
+
 type DomainManagerProps = {
   open: boolean;
   onClose: () => void;
   /** Engine chat id. The server resolves the correct hosting project from it. */
   chatId: string | null;
   deploymentId?: string | null;
+  /** App project id. Lets the holder form start from the site's saved company details. */
+  projectId?: string | null;
 };
 
 function ProviderBadge({ provider }: { provider: DomainSearchResult["provider"] }) {
@@ -171,7 +240,10 @@ function ProviderBadge({ provider }: { provider: DomainSearchResult["provider"] 
   );
 }
 
-export function DomainManager({ open, onClose, chatId, deploymentId }: DomainManagerProps) {
+export function DomainManager({ open, onClose, chatId, deploymentId, projectId }: DomainManagerProps) {
+  const accountName = useAuthStore((state) => state.user?.name ?? null);
+  const accountEmail = useAuthStore((state) => state.user?.email ?? null);
+  const [holderPrefill, setHolderPrefill] = useState<Partial<RegistrantDraft> | undefined>(undefined);
   const [step, setStep] = useState<DomainManagerStep>("search");
   const [query, setQuery] = useState("");
   const [ownQuery, setOwnQuery] = useState("");
@@ -234,6 +306,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
       setIsPurchasing(false);
       setPurchaseError(null);
       setOrderStatus(null);
+      setHolderPrefill(undefined);
       if (verifyIntervalRef.current) {
         clearInterval(verifyIntervalRef.current);
         verifyIntervalRef.current = null;
@@ -282,6 +355,44 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
     setLinkError(null);
     setStep("connect");
   }, []);
+
+  const handleBuyDomain = useCallback((domain: DomainSearchResult) => {
+    setSelectedDomain(domain);
+    setPurchaseError(null);
+    setLinkError(null);
+    // The holder form shows both prices. Without them there is nothing to
+    // approve, so the customer gets the registrar guide instead.
+    setStep(domain.price != null && domain.renewalSek != null ? "buy" : "connect");
+  }, []);
+
+  // The holder form starts from what the account and the site already say.
+  // Reading the site's company details is best effort: a miss leaves the
+  // fields empty and never blocks the purchase.
+  useEffect(() => {
+    if (step !== "buy") return;
+    const account: Partial<RegistrantDraft> = { ...splitName(accountName), email: accountEmail ?? "" };
+    setHolderPrefill((current) => current ?? account);
+    if (!projectId) return;
+    let cancelled = false;
+    getProjectBusinessFacts(projectId)
+      .then((facts) => {
+        if (cancelled || !facts) return;
+        const { phone, email, orgNumber, address } = facts.contact;
+        setHolderPrefill({
+          ...account,
+          email: email ?? account.email,
+          phone: phone ? normalizeSwedishPhone(phone) : "",
+          orgno: orgNumber ?? "",
+          street: address?.street ?? "",
+          zip: address?.postalCode ?? "",
+          city: address?.city ?? "",
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [step, projectId, accountName, accountEmail]);
 
   /**
    * Poll one order until it reaches a terminal state.
@@ -549,18 +660,33 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
             <Globe className="h-5 w-5" />
             {step === "search" && "Hitta eller koppla domän"}
             {step === "own" && "Jag har redan en domän"}
+            {step === "buy" && "Köp domän"}
             {step === "connect" && "Koppla domän"}
             {step === "verify" && "Verifiera domän"}
             {step === "purchase" && "Domänköp"}
           </DialogTitle>
           <DialogDescription>
-            {step === "search" && "Sök efter en domän att koppla till din sajt."}
+            {step === "search" && "Sök ett namn så ser du vilka adresser som är lediga."}
+            {step === "buy" && `Registrera ${selectedDomain?.domain} i ditt eller företagets namn.`}
             {step === "own" && "Koppla en domän du redan äger. Ingen tillgänglighetskontroll eller köp."}
             {step === "connect" && `Koppla ${selectedDomain?.domain} till ditt projekt.`}
             {step === "verify" && "Verifiera att DNS-inställningarna är korrekta."}
             {step === "purchase" && "Status för ditt domänköp."}
           </DialogDescription>
         </DialogHeader>
+
+        {step === "buy" && <BuyStepper current={1} />}
+        {step === "purchase" && (
+          <BuyStepper
+            current={
+              !orderStatus || ["pending_payment", "expired", "canceled"].includes(orderStatus.status)
+                ? 2
+                : orderStatus.status === "registered"
+                  ? 4
+                  : 3
+            }
+          />
+        )}
 
         <div className="space-y-4">
           {/* Purchase status (returning from Stripe) */}
@@ -589,6 +715,27 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
                           </p>
                         </div>
                       </div>
+                      {orderProgress(orderStatus) && (
+                        <ol className="mt-4 space-y-2" aria-label="Så långt har köpet kommit">
+                          {orderProgress(orderStatus)!.map((stage) => (
+                            <li key={stage.label} className="flex items-center gap-2 text-sm">
+                              {stage.state === "done" ? (
+                                <CheckCircle2 className="text-brand-teal h-4 w-4 shrink-0" aria-hidden />
+                              ) : stage.state === "active" ? (
+                                <Loader2 className="text-muted-foreground h-4 w-4 shrink-0 animate-spin" aria-hidden />
+                              ) : (
+                                <span className="border-border inline-block h-4 w-4 shrink-0 rounded-full border" aria-hidden />
+                              )}
+                              <span className={stage.state === "waiting" ? "text-muted-foreground" : ""}>
+                                {stage.label}
+                                <span className="sr-only">
+                                  {stage.state === "done" ? " klar" : stage.state === "active" ? " pågår" : " väntar"}
+                                </span>
+                              </span>
+                            </li>
+                          ))}
+                        </ol>
+                      )}
                       {orderStatus.priceSek != null && (
                         <p className="text-muted-foreground mt-3 text-xs">
                           {orderStatus.domain} · {orderStatus.priceSek}{" "}
@@ -606,6 +753,14 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
                 </div>
               )}
               <Separator className="my-3" />
+              {orderStatus?.status === "registered" && orderStatus.linkedToProject && (
+                <Button
+                  className="mb-2 w-full"
+                  onClick={() => window.open(`https://${orderStatus.domain}`, "_blank", "noopener,noreferrer")}
+                >
+                  Besök {orderStatus.domain} <ExternalLink className="ml-1 h-3.5 w-3.5" />
+                </Button>
+              )}
               <Button variant="outline" className="w-full" onClick={() => {
                 stopOrderPolling();
                 const url = new URL(window.location.href);
@@ -677,10 +832,10 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
                         {r.available === true && (
                           <>
                             <DomainPriceLabel result={r} />
-                            {r.purchasable && (
+                            {r.purchasable ? (
                               <Button
                                 size="sm"
-                                onClick={() => handleSelectDomain(r)}
+                                onClick={() => handleBuyDomain(r)}
                                 disabled={isPurchasing || !chatId}
                                 className="h-7 text-xs"
                               >
@@ -691,28 +846,48 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
                                 )}
                                 Köp
                               </Button>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleSelectDomain(r)}
+                                className="h-7 text-xs"
+                              >
+                                Välj
+                              </Button>
                             )}
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => handleSelectDomain(r)}
-                              className="h-7 text-xs"
-                            >
-                              <Link2 className="mr-1 h-3 w-3" />
-                              Koppla
-                            </Button>
                           </>
                         )}
-                        {r.available === false && (
-                          <span className="text-xs text-red-400">Upptagen</span>
-                        )}
-                        {r.available === null && (
-                          <span className="text-xs text-amber-500">Okänt</span>
+                        {r.available !== true && (
+                          <>
+                            <span className={`text-xs ${r.available === false ? "text-red-400" : "text-amber-500"}`}>
+                              {r.available === false ? "Upptagen" : "Okänt"}
+                            </span>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-xs"
+                              onClick={() => {
+                                setOwnQuery(r.domain);
+                                setLinkError(null);
+                                setStep("own");
+                              }}
+                            >
+                              Den är min
+                            </Button>
+                          </>
                         )}
                       </div>
                     </div>
                   ))}
                 </div>
+              )}
+
+              {results?.some((r) => r.available === true) && !results.some((r) => r.purchasable) && (
+                <p className="text-muted-foreground rounded-md border border-dashed p-2.5 text-xs">
+                  Köp direkt här är inte öppet ännu. Välj en ledig domän så visar vi hur du köper den hos
+                  en registrar och kopplar den till din sajt.
+                </p>
               )}
 
               {purchaseError && (
@@ -738,6 +913,35 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
               >
                 Jag har redan en domän
               </Button>
+            </>
+          )}
+
+          {step === "buy" && selectedDomain && selectedDomain.price != null && selectedDomain.renewalSek != null && (
+            <>
+              <Button variant="ghost" size="sm" onClick={() => setStep("search")}>
+                <ArrowLeft className="mr-1 h-3.5 w-3.5" />
+                Tillbaka
+              </Button>
+              <div className="border-border flex items-center justify-between rounded-lg border p-3">
+                <p className="font-semibold">{selectedDomain.domain}</p>
+                <Badge variant="outline" className="text-brand-teal border-brand-teal/30">
+                  Ledig
+                </Badge>
+              </div>
+              <RegistrantForm
+                key={selectedDomain.domain}
+                domain={selectedDomain.domain}
+                price={selectedDomain.price}
+                renewal={selectedDomain.renewalSek}
+                busy={isPurchasing || !chatId}
+                initial={holderPrefill}
+                submit={(holder) => void handlePurchase(selectedDomain, holder)}
+              />
+              {purchaseError && (
+                <div role="alert" className="rounded-md border border-red-200 bg-red-50 p-2.5 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-400">
+                  {purchaseError}
+                </div>
+              )}
             </>
           )}
 
@@ -821,47 +1025,42 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
                   )}
                 </div>
 
-                {selectedDomain.available === true && selectedDomain.purchasable && selectedDomain.price != null && selectedDomain.renewalSek != null && (
+                {selectedDomain.available === true ? (
                   <>
                     <Separator className="my-3" />
-                    <RegistrantForm key={selectedDomain.domain} domain={selectedDomain.domain} price={selectedDomain.price}
-                      renewal={selectedDomain.renewalSek} busy={isPurchasing || !chatId}
-                      submit={(holder) => void handlePurchase(selectedDomain, holder)} />
-                    {purchaseError && (
-                      <div className="mt-2 rounded-md border border-red-200 bg-red-50 p-2.5 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-400">
-                        {purchaseError}
-                      </div>
-                    )}
+                    <ol className="space-y-3 text-sm">
+                      <li className="flex gap-2">
+                        <span className="border-border flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px]">1</span>
+                        <span>
+                          Köp domänen hos en registrar. Den går inte att köpa via Sajtmaskin ännu
+                          {selectedDomain.priceEstimated ? " och priset ovan är en uppskattning." : "."}
+                          {selectedDomain.purchaseUrl && (
+                            <a
+                              href={selectedDomain.purchaseUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-brand-teal hover:text-brand-teal/80 mt-1 flex items-center gap-1 font-medium"
+                            >
+                              Köp {selectedDomain.domain} hos registrar <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          )}
+                        </span>
+                      </li>
+                      <li className="flex gap-2">
+                        <span className="border-border flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px]">2</span>
+                        <span>Kom tillbaka hit och koppla den. Då visar vi de DNS-poster din sajt behöver.</span>
+                      </li>
+                    </ol>
+                    <Separator className="my-3" />
                   </>
-                )}
-
-                {selectedDomain.available === true && !selectedDomain.purchasable && (
+                ) : (
                   <>
                     <Separator className="my-3" />
-                    <p className="text-muted-foreground text-xs">
-                      {selectedDomain.purchaseBlockedReason === "no_binding_price"
-                        ? "Vi har inget bindande pris för den här domänen, så den går inte att köpa här. Priset ovan är en uppskattning."
-                        : "Den här domänen går inte att köpa via Sajtmaskin ännu."}
-                      {" Köp den hos en registrar och koppla den sedan här."}
+                    <p className="text-muted-foreground mb-3 text-sm">
+                      För en domän du redan äger visar vi de DNS-poster din publicerade sajt behöver.
                     </p>
-                    {selectedDomain.purchaseUrl && (
-                      <a
-                        href={selectedDomain.purchaseUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-brand-teal hover:text-brand-teal/80 mt-2 inline-flex items-center gap-1 text-sm font-medium"
-                      >
-                        Köp hos registrar <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
-                    )}
                   </>
                 )}
-
-                <Separator className="my-3" />
-
-                <p className="text-muted-foreground mb-3 text-sm">
-                  För en domän du redan äger visar vi de DNS-poster din publicerade sajt behöver.
-                </p>
 
                 {linkError && (
                   <div className="mb-3 rounded-md border border-red-200 bg-red-50 p-2.5 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-400">

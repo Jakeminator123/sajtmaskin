@@ -28,6 +28,7 @@ import {
   StatusBadge,
 } from "../ui-bits";
 import type { GenerationBillingPayload, PricingSettingsAdminPayload } from "../types";
+import { DomainReadinessCard } from "./domain-readiness-card";
 
 /** Avräkningens högsta tillåtna kreditvärde: paketpriset per credit (H03, E1). */
 const PACKAGE_SEK_PER_CREDIT = CREDIT_PACKAGE_SEK_PER_CREDIT_ORE / 100;
@@ -493,6 +494,8 @@ export function PriserSection() {
           )}
         </DataState>
       </SectionCard>
+
+      <DomainReadinessCard />
 
       <SectionCard
         title="Creditpriser"

@@ -3,8 +3,26 @@ import type { Registrant } from "@/lib/domains/registrant";
 
 const ENDPOINT = "https://api.loopia.se/RPCSERV";
 
+/**
+ * `LOOPIA_API_USER` and `LOOPIA_API_PASSWORD` are the documented names.
+ * `LOOPIA_USER` and `LOOPIA_API` are the names older local env files carry
+ * for the same two values. A complete documented pair always wins, and the two
+ * spellings are never mixed into one login.
+ */
+export function loopiaCredentials(): { user: string; password: string } | null {
+  for (const [userKey, passwordKey] of [
+    ["LOOPIA_API_USER", "LOOPIA_API_PASSWORD"],
+    ["LOOPIA_USER", "LOOPIA_API"],
+  ] as const) {
+    const user = process.env[userKey]?.trim();
+    const password = process.env[passwordKey]?.trim();
+    if (user && password) return { user, password };
+  }
+  return null;
+}
+
 export function isLoopiaConfigured(): boolean {
-  return Boolean(process.env.LOOPIA_API_USER?.trim() && process.env.LOOPIA_API_PASSWORD?.trim());
+  return loopiaCredentials() !== null;
 }
 
 type RpcValue = string | number | boolean | RpcValue[] | { [key: string]: RpcValue };
@@ -71,10 +89,9 @@ const rejectedFaults: Readonly<Record<string, string>> = {
 };
 
 export async function loopiaRpc(method: string, ...params: RpcValue[]): Promise<RpcValue> {
-  const user = process.env.LOOPIA_API_USER?.trim();
-  const password = process.env.LOOPIA_API_PASSWORD?.trim();
-  if (!user || !password) throw new Error("Loopia credentials missing");
-  const encoded = [user, password, ...params].map(
+  const credentials = loopiaCredentials();
+  if (!credentials) throw new Error("Loopia credentials missing");
+  const encoded = [credentials.user, credentials.password, ...params].map(
     (param) => "<param><value>" + xml(param) + "</value></param>",
   );
   const response = await fetch(ENDPOINT, {
