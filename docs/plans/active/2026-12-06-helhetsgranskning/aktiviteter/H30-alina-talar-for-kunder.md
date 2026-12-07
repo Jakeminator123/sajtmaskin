@@ -60,7 +60,7 @@ Två delar gäller oavsett: B10 (den neutrala välkomsten, som gäller redan med
 | B6. Talrutten | Passet får bara säga en exakt del av sidans manus (scenens uppdelning speglad i `alina-speech-parts.ts`, låst mot `studio.js`), med munbilder och talserverägaren `campaign-<slug>`, och bara medan förslaget är live och buildern inte har öppnats. Manuset läses från passets egen sida. Fält som röst, tempo och testnamn nekas. Konfigurationen, jobben och medierna följer samma pass. | `route.test.ts` ("H30 PR B"), `alina-scene.test.ts` |
 | B7. Tak per kampanjsida | `ALINA_CAMPAIGN_PAGE_DAILY_USD` (standard 1) räknas före det gemensamma taket i samma atomiska skript. Det gemensamma taket (`ALINA_GLOBAL_DAILY_USD`) delas av konton och kampanjsidor. Nått tak ger text (`campaign_cap`). Raden i `llm_usage` har inget konto och bär `meta.campaign`. `/admin/alina` visar konton och kampanjsidor som nått taket och publiken. | `alina-speech-budget.test.ts` |
 | B8. Scenens filer | `src/proxy.ts` öppnar `/video/alina/presenter-v2/` för ett giltigt pass när `campaign` är med. | `proxy.test.ts` |
-| B9. Sidan | Scenen tar `greet=0` och hoppar då över sin egen välkomst. `AlinaStage` får `skipWelcome` och `speakInitialReply`. Startpanelen visar scenen mellan rubriken och loggen (högst `min(9rem, 14dvh)`) och tystnar vid återbesök. Med scenen är arket högre på mobil (`max-h-[84dvh]`), så att frågan och svarsknapparna ryms under den. «Stäng av rösten» i arkets huvud tar bort scenen tills sidan laddas om. `QuickDemoPage` frågar `/api/alina/config` efter statusanropet och går tillbaka till text vid tak, fel eller avstängd talserver, utan felruta. | `alina-stage.test.tsx`, `quick-demo-page.test.tsx`, `alina-scene.test.ts` |
+| B9. Sidan | Scenen tar `greet=0` och hoppar då över sin egen välkomst. `AlinaStage` får `skipWelcome` och `speakInitialReply`. Startpanelen visar scenen mellan rubriken och loggen (högst `min(9rem, 14dvh)`) och tystnar vid återbesök. Med scenen är arket högre på mobil (84dvh, men aldrig högre än ytan under rubrikraden och cookie-remsan), så att frågan och svarsknapparna ryms under den. Scenen visas bara när den ytan är minst 540 px hög (`ALINA_SCENE_MIN_AREA_PX`) och mobilens cookie-remsa inte är på väg; annars är sidan i text som utan röst. På en telefon vid första besöket kommer scenen därför först när besökaren har valt cookies, och säger då den rad som gäller. «Stäng av rösten» i arkets huvud tar bort scenen tills sidan laddas om och flyttar fokus till den aktuella frågan. `QuickDemoPage` frågar `/api/alina/config` efter statusanropet och går tillbaka till text vid tak, fel eller avstängd talserver, utan felruta. | `alina-stage.test.tsx`, `quick-demo-page.test.tsx`, `alina-scene.test.ts` |
 | B10. Osparat konto | Kampanjens osparade konto får den neutrala välkomsten, inte företagsnamnet. | `alina-local.test.ts` |
 | B11. Miljö och docs | `src/lib/env.ts`, `config/env-policy.json`, `docs/ENV.md`, `infra/alina/README.md`, registret och [mejlregistrets kontrakt](../../../../contracts/kostnadsfri-mail-register.md). | `registry.test.ts`, `docs:check` |
 
@@ -90,12 +90,22 @@ Två delar gäller oavsett: B10 (den neutrala välkomsten, som gäller redan med
   slutar vara live under passets två timmar fångas först i talrutten, som då
   svarar med text.
 - PR B: sidan är provad i en riktig webbläsare (Edge, 1280×800, 390×664,
-  360×640 och 360×560) mot en stubbad talserver. Webbappens `/api/alina`-rutt
+  360×640 och 360×560, med och utan cookie-remsan) mot en stubbad talserver.
+  Med remsan (ytan 443 respektive 484 px) visas ingen scen och inget tal
+  begärs. Utan remsan syns frågan och alla svarsknappar under scenen. På
+  360×560 (ytan 467 px) visas ingen scen. Webbappens `/api/alina`-rutt
   gick inte att köra lokalt utan databas och är bara täckt av enhetstester. En
   riktig talserver och ElevenLabs är inte provade.
 - PR B: webbläsaren spelar inget ljud före besökarens första tryck. Scenen
   visar då «Spela med ljud». Svarar besökaren på första frågan utan att trycka
-  där hörs inte hälsningen, bara de senare raderna. Texten visas alltid.
+  där hörs inte hälsningen, bara de senare raderna. Texten visas alltid. På
+  en telefon vid första besöket är cookie-valet det första trycket, så
+  hälsningen spelas direkt när scenen kommer.
+- PR B: på en telefon som inte väljer cookies visas aldrig scenen (ytan är
+  för låg med remsan). En mindre scen i arkets huvud skulle rymmas där; det
+  är inte byggt.
+- Sett vid provet, fanns före PR B: på 360×560 syns inte frågan ovanför
+  svarsknapparna i startpanelen, med eller utan cookie-remsa.
 - PR B: en full genomgång av en sida kostar cirka 32 cent mot det gemensamma
   taket. Med standardvärdet 10 USD räcker det till cirka 31 kampanjbesök per
   dygn; därefter får även inloggade konton text till nästa UTC-dygn.

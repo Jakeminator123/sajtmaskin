@@ -6,6 +6,7 @@ import {
   hasAcceptedCookieConsent,
   subscribeCookieConsent,
 } from "@/lib/ads/fire-google-ads-conversion";
+import { cookieStripPending } from "@/components/layout/cookie-banner";
 import { APP_VIEWPORT_HEIGHT_CLASS } from "@/lib/app-viewport";
 import { forgetAlinaAvatarConfig, readAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
 import type { AlinaStart } from "@/lib/kostnadsfri/alina-questions";
@@ -48,6 +49,14 @@ const GREY_STEPS = [
   "grayscale-[33%] opacity-80",
   "grayscale-0 opacity-100",
 ] as const;
+
+/**
+ * Alina's scene is shown only when the area her sheet stands in is at least this
+ * tall. Measured in a real browser (2026-12-07): at 547 px the question and every
+ * answer button are visible below the scene; at 443 px (a 360×640 phone with the
+ * cookie strip) the question is hidden.
+ */
+export const ALINA_SCENE_MIN_AREA_PX = 540;
 
 function greyStep(answered: number, total: number): string {
   const level = total > 0 ? Math.round((Math.min(answered, total) / total) * 3) : 3;
@@ -101,6 +110,14 @@ export function QuickDemoPage({
    * until the page is loaded again, also after the back button's new state call.
    */
   const voiceDropped = useRef(false);
+  /**
+   * The area Alina's sheet stands in (the window minus the header and the phone
+   * cookie strip) is tall enough for her scene above the question and the
+   * answers. On a small phone that is first true once the cookie strip is gone;
+   * until then the page is in text, as without voice.
+   */
+  const areaRef = useRef<HTMLDivElement>(null);
+  const [sceneFits, setSceneFits] = useState(true);
   const withAlina = Boolean(alina);
   const viewed = useRef(false);
   const initialized = useRef(false);
@@ -218,6 +235,20 @@ export function QuickDemoPage({
       active = false;
     };
   }, [alina, voiceOffered, slug]);
+
+  useEffect(() => {
+    const area = areaRef.current;
+    if (!area || !withAlina || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const height = entries.at(-1)?.contentRect.height;
+      // The phone cookie strip comes a moment after the page and takes its
+      // height from the area: no scene before it is there, or it would come,
+      // say the greeting and go away again.
+      if (typeof height === "number") setSceneFits(height >= ALINA_SCENE_MIN_AREA_PX && !cookieStripPending());
+    });
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [withAlina]);
 
   // The scene cannot speak (cap, talserver error), or the visitor chose «Stäng av
   // rösten»: text for the rest of the visit.
@@ -390,7 +421,7 @@ export function QuickDemoPage({
           </button>
         </div>
       )}
-      <div className={`relative flex min-h-0 flex-1 justify-center bg-zinc-900${alina ? " overflow-hidden" : ""}`}>
+      <div ref={areaRef} className={`relative flex min-h-0 flex-1 justify-center bg-zinc-900${alina ? " overflow-hidden" : ""}`}>
         {/* Alina comes before the base page in the source, so Tab reaches her
             choices first; she is positioned on top, so the layout is the same. */}
         {alina && alinaPending && <AlinaWaiting />}
@@ -405,7 +436,7 @@ export function QuickDemoPage({
             onBuild={() => openBuilder(false, { answers: answers.map(alinaAnswerPayload) })}
             onPeek={() => setPeek(true)}
             returning={returning}
-            voice={voiceOffered && voiceOn}
+            voice={voiceOffered && voiceOn && sceneFits}
             onVoiceUnavailable={dropVoice}
           />
         )}

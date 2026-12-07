@@ -82,7 +82,11 @@ function AlinaSheet({
   compact?: boolean;
   /** Samtalet rullar för sig och svarsknapparna står kvar längst ned i arket. */
   split?: boolean;
-  /** Med Alinas scen (H30 PR B): högre ark på mobil, så att frågan och svaren ryms under den. */
+  /**
+   * Med Alinas scen (H30 PR B): högre ark på mobil, så att frågan och svaren ryms
+   * under den. Aldrig högre än ytan arket står i, så att arkets huvud inte klipps
+   * när cookie-remsan och rubrikraden tar plats.
+   */
   tall?: boolean;
   /** Sist i arkets huvud, till exempel knappen som stänger av rösten. */
   action?: ReactNode;
@@ -91,7 +95,7 @@ function AlinaSheet({
     <aside
       aria-label={ALINA_PANEL_LABEL}
       data-testid="alina-start-panel"
-      className={`absolute inset-x-0 bottom-0 z-10 flex flex-col gap-3 ${split ? "overflow-hidden" : "overflow-y-auto overscroll-contain"} rounded-t-2xl border border-zinc-700 bg-zinc-950 p-4 text-zinc-100 shadow-2xl sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[24rem] sm:rounded-2xl ${compact ? "max-h-[40dvh]" : tall ? "max-h-[84dvh]" : "max-h-[60dvh]"} sm:max-h-[calc(100%-2rem)]`}
+      className={`absolute inset-x-0 bottom-0 z-10 flex flex-col gap-3 ${split ? "overflow-hidden" : "overflow-y-auto overscroll-contain"} rounded-t-2xl border border-zinc-700 bg-zinc-950 p-4 text-zinc-100 shadow-2xl sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[24rem] sm:rounded-2xl ${compact ? "max-h-[40dvh]" : tall ? "max-h-[min(84dvh,100%)]" : "max-h-[60dvh]"} sm:max-h-[calc(100%-2rem)]`}
     >
       <div className="flex items-center gap-2">
         <AlinaMark />
@@ -270,6 +274,18 @@ export function AlinaStartPanel({
     if (log) log.scrollTop = log.scrollHeight;
   }, [answers.length, building, error, announced]);
 
+  // Loggens höjd ändras när scenen kommer eller går och när cookie-remsan
+  // försvinner. Den senaste repliken ska synas då också.
+  useEffect(() => {
+    const log = logRef.current;
+    if (!log || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      log.scrollTop = log.scrollHeight;
+    });
+    observer.observe(log);
+    return () => observer.disconnect();
+  }, []);
+
   // Fokus följer samtalet efter varje svar, men tas aldrig vid första visningen.
   // Back from a look at the draft (`returning`, count starts at -1) focus returns
   // at once to where the conversation stands.
@@ -291,7 +307,11 @@ export function AlinaStartPanel({
         voice ? (
           <button
             type="button"
-            onClick={onVoiceUnavailable}
+            // Knappen försvinner med scenen, så fokus går till det som gäller nu.
+            onClick={() => {
+              onVoiceUnavailable?.();
+              (done ? buildRef.current : headingRef.current)?.focus();
+            }}
             className={`rounded-full px-3 py-1 text-xs font-medium text-zinc-300 underline-offset-4 hover:text-white hover:underline ${tap} ${focus}`}
           >
             Stäng av rösten

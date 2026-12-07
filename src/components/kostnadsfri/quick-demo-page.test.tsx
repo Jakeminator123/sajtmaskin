@@ -6,7 +6,8 @@ import { resetAlinaAvatarConfigForTests } from "@/lib/avatar/use-alina-config";
 import { ALINA_CLOSING_LINES, buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { alinaOpeningLine } from "@/lib/kostnadsfri/alina-voice-lines";
 import type { ThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
-import { QuickDemoPage } from "./quick-demo-page";
+import { LANYARD_CONSENT_KEY } from "@/components/landing-v2/lanyard-consent";
+import { ALINA_SCENE_MIN_AREA_PX, QuickDemoPage } from "./quick-demo-page";
 
 const consent = vi.hoisted(() => ({ accepted: false, listeners: [] as Array<() => void> }));
 vi.mock("@/lib/ads/fire-google-ads-conversion", () => ({
@@ -645,7 +646,8 @@ describe("QuickDemoPage med Alinas röst", () => {
     expect(frame.compareDocumentPosition(within(panel).getByRole("log")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(frame.parentElement!.className).toMatch(/(?:^|\s)shrink-0(?:\s|$)/);
     // With the scene the sheet is taller on a phone, so the question and the answers fit below it.
-    expect(panel.className).toContain("max-h-[84dvh]");
+    // Never taller than the area it stands in, so its head is not cut by the cookie strip.
+    expect(panel.className).toContain("max-h-[min(84dvh,100%)]");
     expect(panel.className).not.toContain("max-h-[60dvh]");
     expect(within(panel).getByRole("button", { name: "Stäng av rösten" })).toBeTruthy();
     expect(configCalls(fetchMock)).toBe(1);
@@ -677,6 +679,8 @@ describe("QuickDemoPage med Alinas röst", () => {
     answerVoice({ remaining: 3, canStart: true, inBuilder: false, voice: true });
     render(<QuickDemoPage {...voiceProps} />);
     await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    // The scene comes after the config's answer, later than the heading.
+    await screen.findByTitle("Alina i studion");
     const { target } = readyScene();
     act(() => {
       fireEvent(window, new MessageEvent("message", { origin: location.origin, source: target, data: { type: "alina:unavailable" } }));
@@ -700,7 +704,9 @@ describe("QuickDemoPage med Alinas röst", () => {
     // Without the scene: the usual sheet height, no button, and the conversation goes on in text.
     expect(within(panel).queryByRole("button", { name: "Stäng av rösten" })).toBeNull();
     expect(panel.className).toContain("max-h-[60dvh]");
-    expect(panel.className).not.toContain("max-h-[84dvh]");
+    expect(panel.className).not.toContain("84dvh");
+    // The button went away with the scene: focus is on the current question.
+    expect(document.activeElement).toBe(within(panel).getByRole("heading", { name: personal.questions[0].prompt }));
     expect(within(panel).queryByRole("alert")).toBeNull();
     fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
     expect(await within(panel).findByRole("heading", { name: personal.questions[1].prompt })).toBeTruthy();
@@ -713,10 +719,62 @@ describe("QuickDemoPage med Alinas röst", () => {
     expect(configCalls(fetchMock)).toBe(1);
   });
 
+  it("visar scenen först när ytan under rubrikraden och cookie-remsan är hög nog", async () => {
+    // The real observer reports the area's height; here the test does.
+    const observers: Array<(height: number) => void> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        // Only the area the sheet stands in, not the panel's log.
+        if (target.className.includes("bg-zinc-900"))
+          observers.push((height) => this.callback([{ contentRect: { height } } as ResizeObserverEntry], this as unknown as ResizeObserver));
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    const resize = (height: number) => act(() => observers.forEach((report) => report(height)));
+    // A phone on its first visit: no stored cookie choice, so the strip is on its way.
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(max-width: 767px)", media: query,
+      addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+    localStorage.removeItem(LANYARD_CONSENT_KEY);
+    const fetchMock = answerVoice({ remaining: 3, canStart: true, inBuilder: false, voice: true });
+    render(<QuickDemoPage {...voiceProps} />);
+    // Before the strip is there the area looks tall enough, but will not stay so.
+    resize(ALINA_SCENE_MIN_AREA_PX + 7);
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    await waitFor(() => expect(configCalls(fetchMock)).toBe(1));
+    await settled(fetchMock);
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    // The strip is there. A 360×640 phone has 443 px left: the scene would hide the question.
+    document.documentElement.style.setProperty("--cookie-banner-h", "104px");
+    resize(ALINA_SCENE_MIN_AREA_PX - 97);
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    await waitFor(() => expect(configCalls(fetchMock)).toBe(1));
+    await settled(fetchMock);
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    expect(within(panel).queryByRole("button", { name: "Stäng av rösten" })).toBeNull();
+    expect(panel.className).toContain("max-h-[60dvh]");
+    // The visitor chose: the strip is gone, and the scene comes and says the line that applies now.
+    localStorage.setItem(LANYARD_CONSENT_KEY, "declined");
+    document.documentElement.style.removeProperty("--cookie-banner-h");
+    resize(ALINA_SCENE_MIN_AREA_PX);
+    await within(panel).findByTitle("Alina i studion");
+    const { post } = readyScene();
+    expect(replies(post)).toEqual([alinaOpeningLine(personal, true)]);
+    // Too little room again (the window was made smaller): back to text.
+    resize(ALINA_SCENE_MIN_AREA_PX - 1);
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    expect(within(panel).getByRole("heading", { name: personal.questions[0].prompt })).toBeTruthy();
+    localStorage.removeItem(LANYARD_CONSENT_KEY);
+  });
+
   it("är tyst efter «Titta på utkastet först» tills nästa rad kommer", async () => {
     answerVoice({ remaining: 3, canStart: true, inBuilder: false, voice: true });
     render(<QuickDemoPage {...voiceProps} />);
     await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    // The scene comes after the config's answer, later than the heading.
+    await screen.findByTitle("Alina i studion");
     readyScene();
     fireEvent.click(screen.getByRole("button", { name: "Titta på utkastet först" }));
     expect(screen.queryByTitle("Alina i studion")).toBeNull();

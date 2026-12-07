@@ -397,14 +397,18 @@ const FIRST_NAME = /^\p{L}+(?:[-’']\p{L}+)*$/u;
  * greeting, not a person's first name. Small letters, compared per `sv-SE`.
  */
 const NOT_A_FIRST_NAME = new Set([
-  "admin", "administration", "advokat", "ansvarig", "att", "attn", "bokning", "bokningar", "butik", "butiken",
-  "butikschef", "ceo", "cfo", "chef", "chefen", "cto", "doktor", "dr", "ej", "ekonomi", "ekonomiavdelningen",
-  "familj", "familjen", "firma", "firman", "fru", "fröken", "försäljning", "hallå", "hej", "hejsan", "herr", "hr",
-  "info", "information", "ing", "ingenjör", "kontakt", "kontakta", "kontaktperson", "kontor", "kontoret",
-  "kundservice", "kundtjänst", "ledning", "ledningen", "mr", "mrs", "ms", "mvh", "namn", "okänd", "order",
-  "ordförande", "personal", "platschef", "prof", "professor", "reception", "receptionen", "saknas", "service",
-  "sir", "styrelse", "styrelsen", "support", "sälj", "team", "teamet", "test", "the", "vd", "verkstad",
-  "verkstaden", "vice", "ägare", "ägaren",
+  "admin", "administration", "administratör", "advokat", "ansvarig", "att", "attn", "bokning", "bokningar",
+  "butik", "butiken", "butikschef", "ceo", "cfo", "chef", "chefen", "cto", "delägare", "disponent", "doktor", "dr",
+  "driftchef", "ej", "ekonomi", "ekonomiansvarig", "ekonomiavdelningen", "ekonomichef", "familj", "familjen",
+  "firma", "firman", "firmatecknare", "fru", "fröken", "föreståndare", "försäljning", "förvaltare", "grundare",
+  "hallå", "hej", "hejsan", "herr", "hr", "info", "information", "ing", "ingenjör", "innehavare", "kansli",
+  "kansliet", "kassör", "kontakt", "kontakta", "kontaktperson", "kontor", "kontoret", "kundservice", "kundsupport",
+  "kundtjänst", "ledamot", "ledning", "ledningen", "marknad", "marknadschef", "mr", "mrs", "ms", "mvh", "namn",
+  "okänd", "order", "ordförande", "partner", "personal", "platschef", "prof", "professor", "reception",
+  "receptionen", "receptionist", "rektor", "revisor", "saknas", "sekreterare", "service", "sir", "styrelse",
+  "styrelseledamot", "styrelsen", "styrelseordförande", "support", "suppleant", "sälj", "säljare", "säljchef",
+  "team", "teamet", "test", "the", "vd", "verkstad", "verkstaden", "verksamhetschef", "vice", "växel", "växeln",
+  "ägare", "ägaren",
 ]);
 
 function wordKey(value: string): string {
