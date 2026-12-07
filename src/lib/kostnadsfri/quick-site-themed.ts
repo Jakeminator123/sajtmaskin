@@ -1,4 +1,4 @@
-import { joinList, quickOfferings, sentenceCase } from "./quick-site-activities";
+import { joinList, quickAffirmedText, quickOfferings, sentenceCase } from "./quick-site-activities";
 import { themedSiteStyles } from "./quick-site-themed-styles";
 import {
   QUICK_THEMES,
@@ -136,7 +136,9 @@ export function prepareThemedQuickSite(profile: ThemedProfile): ThemedQuickSite 
   const template = known ?? "original";
   const theme = QUICK_THEMES[template];
   const parsed = quickOfferings(description, template === "fastighet");
-  const signal = `${profile.industry ?? ""}\n${description}`.toLocaleLowerCase("sv-SE");
+  // Varianten väljs ur det bolaget säger sig göra: «ska inte bedriva taxitrafik»
+  // får inte ge taxivarianten.
+  const signal = `${profile.industry ?? ""}\n${quickAffirmedText(description)}`.toLocaleLowerCase("sv-SE");
   const variant = theme.variants?.find((candidate) => candidate.match.test(signal));
 
   const brandName = quickBrandName(companyName);

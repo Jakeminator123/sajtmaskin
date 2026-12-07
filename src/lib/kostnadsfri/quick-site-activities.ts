@@ -205,13 +205,15 @@ function normalizeText(text: string): string {
 }
 
 // Bolagsordningens undantag («ska inte bedriva verksamhet som avses i lagen om
-// bank- och finansieringsrörelse», «dock ej …», «med undantag för …») får aldrig
-// bli en tjänst: sidan skulle då påstå motsatsen till registret. «icke-kommersiell»
-// med bindestreck är en egenskap och behålls.
-const EXCLUSION = /(?<![\p{L}-])(?:ej|inte|icke|undantag|undantaget|undantagen)(?![\p{L}-])/iu;
-const EXCLUSION_LINK = /[\s,;]*(?:(?:dock|men|och|samt|som|med)(?![\p{L}])\s*)*$/iu;
-// «ska inte», «skall dock ej», «bedriver inte»: hela satsen är nekad, inte bara slutet.
-const NEGATED_PREDICATE = /(?<![\p{L}])(?:ska|skall|skal|skatt|får|kan|kommer att|kommer|bedriver|driver|avser|utför|omfattar|är)\s+(?:dock\s+)?$/iu;
+// bank- och finansieringsrörelse», «dock ej …», «med undantag för …», «exklusive …»)
+// får aldrig bli en tjänst: sidan skulle då påstå motsatsen till registret.
+// «icke-kommersiell» med bindestreck är en egenskap, «inte minst» och «inte bara»
+// är förstärkningar, och «inom och utom Sverige» är ingen avgränsning: de behålls.
+const EXCLUSION = /(?<![\p{L}-])(?:ej|inte(?!\s+(?:minst|bara|endast|enbart)(?![\p{L}]))|icke|ingen|inga|inget|aldrig|undantag|undantaget|undantagen|förutom|exklusive|exkl\.?|utan att|(?<!(?:och|eller|som)\s)utom)(?![\p{L}-])/iu;
+const EXCLUSION_LINK = /[\s,;:"'«»“”(]*(?:(?:dock|men|och|samt|som|med|såvida|förutsatt att|om|heller)(?![\p{L}])[\s,;:"'«»“”(]*)*$/iu;
+// «ska inte», «skall dock ej», «bedriver inte», «bedrivs inte», «omfattas ej»:
+// hela satsen är nekad, inte bara slutet.
+const NEGATED_PREDICATE = /(?<![\p{L}])(?:ska|skall|skal|skatt|får|kan|kommer att|kommer|bedriver|driver|avser|utför|omfattar|är|\p{L}{3,}s)\s+(?:(?:dock|heller)\s+)?$/iu;
 
 const AFFIRMED_PREDICATE = /(?<![\p{L}])(?:ska|skall|skal|skatt|kommer|bedriv\p{L}*|driv\p{L}*|erbjud\p{L}*|tillhandahåll\p{L}*|utför\p{L}*|omfattar|är)(?![\p{L}])/iu;
 
@@ -222,15 +224,28 @@ function affirmedPart(sentence: string): string {
   const exclusion = EXCLUSION.exec(text);
   if (!exclusion) return text;
   let kept = text.slice(0, exclusion.index);
-  if (NEGATED_PREDICATE.test(kept)) {
+  // «Bankrörelse bedrivs inte.»: undantaget står sist och nekar det som står före.
+  const closesClause = /^[\s,;:"'«»“”)]*$/u.test(text.slice(exclusion.index + exclusion[0].length));
+  if (closesClause || NEGATED_PREDICATE.test(kept)) {
     // «… X, men ska inte bedriva Y» och «… X och ska inte bedriva Y»: behåll det
     // som stod före den nekade satsen, men bara om det är en egen sats med verb.
     // «Rör, Värme och Sanitet AB ska inte …» har bara namnet före och stryks helt.
-    const boundary = Math.max(kept.lastIndexOf(","), kept.lastIndexOf(";"), kept.lastIndexOf(" men "), kept.lastIndexOf(" och "), kept.lastIndexOf(" samt "));
+    const boundary = Math.max(kept.lastIndexOf(","), kept.lastIndexOf(";"), kept.lastIndexOf(" men "), kept.lastIndexOf(" och "), kept.lastIndexOf(" samt "), kept.lastIndexOf(" eller "));
     kept = boundary > 0 ? kept.slice(0, boundary) : "";
     if (!AFFIRMED_PREDICATE.test(kept)) return "";
   }
   return kept.replace(EXCLUSION_LINK, "").trim();
+}
+
+/**
+ * Verksamhetstexten utan det bolaget säger sig inte göra. Underlag för allt som
+ * väljs ur texten utan att gå genom `quickOfferings`, till exempel temats variant:
+ * «ska inte bedriva taxitrafik» får inte ge taxivarianten.
+ */
+export function quickAffirmedText(description: string | null | undefined): string {
+  const text = normalizeText(description ?? "");
+  if (!text || text.length > 2000) return "";
+  return sentences(text).map((sentence) => affirmedPart(sentence.replace(/[.!?]+$/u, ""))).filter(Boolean).join(". ");
 }
 
 function sentences(text: string): string[] {

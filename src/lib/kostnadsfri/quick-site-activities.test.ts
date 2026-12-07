@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { quickActivities, quickOfferings, sentenceCase } from "./quick-site-activities";
+import { quickActivities, quickAffirmedText, quickOfferings, sentenceCase } from "./quick-site-activities";
 
 // Registertexter i den form de kommer från Bolagsverket, med stavfel och dubbleringar.
 describe("verksamhetsbeskrivningen blir korta, ärliga rubriker", () => {
@@ -104,5 +104,40 @@ describe("undantag i bolagsordningen blir aldrig en tjänst", () => {
         expect(`${offering.title} ${offering.description}`).not.toMatch(/(?<![\p{L}-])(?:ej|inte|icke|dock|bank|finansiering)/iu);
       }
     }
+  });
+});
+
+describe("undantag som står sist, andra nekande ord och förstärkningar", () => {
+  it.each([
+    // Undantaget står sist: det som står före är det nekade, inte en tjänst.
+    ["Bolaget ska bedriva bokföring. Bankrörelse bedrivs inte.", ["Bokföring"]],
+    ["Bolaget ska bedriva bokföring. Bankverksamhet omfattas ej.", ["Bokföring"]],
+    ["Bolaget ska bedriva bokföring. Verksamhet enligt lagen om bank- och finansieringsrörelse bedrivs inte.", ["Bokföring"]],
+    ["Bolaget ska bedriva bokföring och bankrörelse bedrivs inte.", ["Bokföring"]],
+    // Andra sätt att neka.
+    ["Bolaget ska bedriva konsultverksamhet. Bolaget ska aldrig bedriva bankrörelse.", ["Konsultverksamhet"]],
+    ["Bolaget ska bedriva konsultverksamhet, exklusive finansiell rådgivning.", ["Konsultverksamhet"]],
+    ["Bolaget ska bedriva konsultverksamhet förutom finansiell rådgivning.", ["Konsultverksamhet"]],
+    ["Bolaget ska bedriva konsultverksamhet utan att bedriva tillståndspliktig verksamhet.", ["Konsultverksamhet"]],
+    ["Bolaget ska bedriva konsultverksamhet. Inga finansiella tjänster erbjuds.", ["Konsultverksamhet"]],
+    // Inga halva rader blir kvar.
+    ["Bolaget ska bedriva försäljning såvida inte tillstånd krävs.", ["Försäljning"]],
+    ["Bolaget ska bedriva redovisning \"ej bankrörelse\".", ["Redovisning"]],
+  ])("%s", (description, titles) => {
+    expect(quickActivities(description, false)).toEqual(titles);
+  });
+
+  it("behåller förstärkningar och «inom och utom»", () => {
+    expect(quickActivities("Bolaget ska bedriva redovisning och inte minst skatterådgivning.", false).join(" ")).toMatch(/skatterådgivning/iu);
+    const abroad = quickActivities("Bolaget ska bedriva handel med maskiner inom och utom Sverige.", false).join(" ");
+    expect(abroad).toMatch(/Handel med maskiner/u);
+  });
+
+  it("ger texten utan det nekade som underlag för val ur texten", () => {
+    const affirmed = quickAffirmedText("Bolaget ska bedriva godstransporter och åkeri. Bolaget ska inte bedriva taxitrafik eller färdtjänst.");
+    expect(affirmed).toMatch(/godstransporter och åkeri/u);
+    expect(affirmed).not.toMatch(/taxi|färdtjänst/iu);
+    expect(quickAffirmedText("Bolaget ska bedriva juridisk rådgivning.")).toMatch(/juridisk rådgivning/u);
+    expect(quickAffirmedText(null)).toBe("");
   });
 });

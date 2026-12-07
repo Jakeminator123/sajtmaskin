@@ -419,3 +419,23 @@ describe("bolagsordningens undantag syns aldrig på sidan", () => {
     expect(site.offerings.length).toBeGreaterThan(0);
   });
 });
+
+describe("temats variant väljs inte ur det bolaget säger sig inte göra", () => {
+  it("godstransport som utesluter taxi får inte taxivarianten", () => {
+    const freight = prepareQuickSite({
+      companyName: "Norrfrakt AB",
+      industry: "Fordon – Transport",
+      businessDescription: "Bolaget ska bedriva godstransporter och åkeri. Bolaget ska inte bedriva taxitrafik eller färdtjänst.",
+    }) as ThemedQuickSite;
+    expect(freight.template).toBe("transport");
+    expect(freight.variant).not.toBe("taxi");
+    expect(renderQuickSiteHtml(freight)).not.toMatch(/Resenärer|Bli hämtad/u);
+
+    const taxi = prepareQuickSite({
+      companyName: "Stadstaxi AB",
+      industry: "Fordon – Transport",
+      businessDescription: "Bolaget ska bedriva taxitrafik och färdtjänst.",
+    }) as ThemedQuickSite;
+    expect(taxi.variant).toBe("taxi");
+  });
+});
