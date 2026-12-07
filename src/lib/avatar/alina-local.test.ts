@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { alinaAudienceAdmits, parseAlinaAudience } from "./alina-audience";
-import { alinaVisitor, forwardAlina } from "./alina-local";
+import { alinaVisitor, alinaVisitorOwner, forwardAlina } from "./alina-local";
 
 const mocks = vi.hoisted(() => ({ admin: vi.fn(), config: vi.fn(), health: vi.fn(), user: vi.fn() }));
 vi.mock("@/lib/auth/admin", () => ({ requireAdminAccess: mocks.admin }));
@@ -146,15 +146,35 @@ describe("the audience in ALINA_AVATAR_AUDIENCE (H30)", () => {
   });
 
   it.each([
-    [undefined, false],
-    ["admin, Accounts", true],
-    ["accounts,campaign", true],
+    [undefined, false, false],
+    ["admin, Accounts", true, false],
+    ["accounts,campaign", true, true],
+    [" Campaign ", false, true],
     // A typo or a wildcard keeps the avatar closed rather than open.
-    ["acounts", false],
-    ["*", false],
-  ])("parses %j as accounts=%s", (raw, accounts) => {
-    expect(parseAlinaAudience(raw)).toEqual({ accounts });
+    ["acounts", false, false],
+    ["campain", false, false],
+    ["*", false, false],
+  ])("parses %j as accounts=%s, campaign=%s", (raw, accounts, campaign) => {
+    expect(parseAlinaAudience(raw)).toEqual({ accounts, campaign });
     expect(alinaAudienceAdmits(parseAlinaAudience(raw), { signedIn: false, admin: false })).toBe(false);
+  });
+
+  it("never admits an account on `campaign` alone (H30 PR B)", () => {
+    expect(alinaAudienceAdmits(parseAlinaAudience("campaign"), { signedIn: true, admin: false })).toBe(false);
+    expect(alinaAudienceAdmits(parseAlinaAudience("campaign"), { signedIn: true, admin: true })).toBe(true);
+  });
+
+  it("gives the campaign's unsaved account the neutral welcome, not the company's name (H30 PR B)", async () => {
+    vi.stubEnv("ALINA_AVATAR_AUDIENCE", "accounts");
+    const visitorFor = async (user: object) => {
+      mocks.user.mockResolvedValueOnce(user);
+      const access = await alinaVisitor(new NextRequest("https://site.example/api/alina/config"));
+      return access.ok ? access.visitor : null;
+    };
+    expect(await visitorFor({ id: "c1", name: "Fika AB", email: "fika-ab@kampanj.sajtmaskin.invalid", provider: "kostnadsfri" }))
+      .toEqual({ kind: "account", userId: "c1", name: "", admin: false });
+    expect(await visitorFor({ id: "123", name: "Anna Lind", email: "anna@example.test", provider: "google" }))
+      .toEqual({ kind: "account", userId: "123", name: "Anna Lind", admin: false });
   });
 
   it("answers 503 when the session cannot be read", async () => {
@@ -164,7 +184,7 @@ describe("the audience in ALINA_AVATAR_AUDIENCE (H30)", () => {
 });
 
 describe("a customer never sees the talserver's own errors (H30)", () => {
-  const customer = { userId: "123", name: "Anna", admin: false };
+  const customer = { kind: "account" as const, userId: "123", name: "Anna", admin: false };
   const post = (route: string) => new NextRequest("https://site.example" + route, {
     method: "POST", headers: { origin: "https://site.example" },
   });
@@ -200,5 +220,29 @@ describe("a customer never sees the talserver's own errors (H30)", () => {
     const forDirector = await forwardAlina(post("/api/alina/speech"), "/api/alina/speech", { kind: "welcome" }, undefined,
       { ...customer, admin: true });
     expect((await forDirector.json()).error).toContain("RunPod");
+  });
+
+  it("speaks for the campaign page's pass as campaign-<slug>, never as an account, with the neutral text (H30 PR B)", async () => {
+    const campaign = { kind: "campaign" as const, slug: "fika-ab" };
+    upstream.mockResolvedValueOnce(Response.json({ id: "a".repeat(32), status: "pending" }));
+    const speech = await forwardAlina(post("/api/alina/speech"), "/api/alina/speech", { kind: "reply", text: "Hej." },
+      "account-foreign", campaign);
+    expect(speech.status).toBe(200);
+    expect(upstream.mock.calls[0][1].headers.get("x-alina-owner")).toBe("campaign-fika-ab");
+    expect(mocks.admin).not.toHaveBeenCalled();
+    const route = "/api/alina/jobs/" + "a".repeat(32) + "?wait=1";
+    upstream.mockResolvedValueOnce(Response.json({ status: "failed", error: "Kontrollera RunPod." }));
+    const failed = await forwardAlina(new NextRequest("https://site.example" + route), route, undefined, undefined, campaign);
+    expect(await failed.json()).toEqual({ status: "failed", error: "Alinas röst är inte tillgänglig just nu. Hon svarar som vanligt i text." });
+    expect(upstream.mock.calls[1][1].headers.get("x-alina-owner")).toBe("campaign-fika-ab");
+    upstream.mockRejectedValueOnce(new TypeError("fetch failed"));
+    const down = await forwardAlina(post("/api/alina/speech"), "/api/alina/speech", { kind: "reply", text: "Hej." }, undefined, campaign);
+    expect(down.status).toBe(503);
+    expect(JSON.stringify(await down.json())).not.toMatch(/RunPod|Betalstatus/);
+  });
+
+  it("names the owner from the visitor's kind", () => {
+    expect(alinaVisitorOwner({ kind: "account", userId: "123", name: "", admin: false })).toBe("account-123");
+    expect(alinaVisitorOwner({ kind: "campaign", slug: "fika-ab" })).toBe("campaign-fika-ab");
   });
 });

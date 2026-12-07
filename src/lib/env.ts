@@ -140,13 +140,15 @@ export const serverSchema = z.object({
   OPENCLAW_GATEWAY_URL: z.string().optional(),
   ALINA_STUDIO_URL: z.string().optional(),
   ALINA_BRIDGE_TOKEN: z.string().optional(),
-  /** H30: who gets Alina's hosted avatar (`admin` default, `accounts`; `campaign`
-   * reserved). Read in alina-audience.ts, also by src/proxy.ts. */
+  /** H30: who gets Alina's hosted avatar (`admin` default, `accounts`, `campaign`
+   * for the campaign mail link's greeting). Read in alina-audience.ts, also by src/proxy.ts. */
   ALINA_AVATAR_AUDIENCE: z.string().optional(),
   /** H30: daily USD cap for one account's spoken replies (default 5, 0 = off). */
   ALINA_USER_DAILY_USD: z.string().optional(),
-  /** H30: daily USD cap for all accounts' spoken replies (default 10, 0 = off). */
+  /** H30: daily USD cap for all accounts' and campaign pages' spoken replies together (default 10, 0 = off). */
   ALINA_GLOBAL_DAILY_USD: z.string().optional(),
+  /** H30 PR B: daily USD cap for one campaign mail page's spoken script (default 1, 0 = off). */
+  ALINA_CAMPAIGN_PAGE_DAILY_USD: z.string().optional(),
   OPENCLAW_GATEWAY_TOKEN: z.string().optional(),
   /** Server-owned fast/balanced/strong agent routing. Defaults off so Vercel
    * can be deployed before the Render gateway exposes all three agent ids. */

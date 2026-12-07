@@ -1,13 +1,17 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Bot } from "lucide-react";
+import { AlinaStage } from "@/components/avatar/alina-stage";
 import {
   ALINA_FREE_TEXT_MAX,
+  alinaClosingLine,
+  alinaQuestionCountText,
   type AlinaQuestion,
   type AlinaQuestionId,
   type AlinaStart,
 } from "@/lib/kostnadsfri/alina-questions";
+import { alinaCurrentVoiceLine } from "@/lib/kostnadsfri/alina-voice-lines";
 
 /**
  * Alinas steg på förslagssidan i direktlänksflödet: en kort, manusstyrd chatt
@@ -71,17 +75,27 @@ function AlinaSheet({
   children,
   compact = false,
   split = false,
+  tall = false,
+  action,
 }: {
   children: ReactNode;
   compact?: boolean;
   /** Samtalet rullar för sig och svarsknapparna står kvar längst ned i arket. */
   split?: boolean;
+  /**
+   * Med Alinas scen (H30 PR B): högre ark på mobil, så att frågan och svaren ryms
+   * under den. Aldrig högre än ytan arket står i, så att arkets huvud inte klipps
+   * när cookie-remsan och rubrikraden tar plats.
+   */
+  tall?: boolean;
+  /** Sist i arkets huvud, till exempel knappen som stänger av rösten. */
+  action?: ReactNode;
 }) {
   return (
     <aside
       aria-label={ALINA_PANEL_LABEL}
       data-testid="alina-start-panel"
-      className={`absolute inset-x-0 bottom-0 z-10 flex flex-col gap-3 ${split ? "overflow-hidden" : "overflow-y-auto overscroll-contain"} rounded-t-2xl border border-zinc-700 bg-zinc-950 p-4 text-zinc-100 shadow-2xl sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[24rem] sm:rounded-2xl ${compact ? "max-h-[40dvh]" : "max-h-[60dvh]"} sm:max-h-[calc(100%-2rem)]`}
+      className={`absolute inset-x-0 bottom-0 z-10 flex flex-col gap-3 ${split ? "overflow-hidden" : "overflow-y-auto overscroll-contain"} rounded-t-2xl border border-zinc-700 bg-zinc-950 p-4 text-zinc-100 shadow-2xl sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[24rem] sm:rounded-2xl ${compact ? "max-h-[40dvh]" : tall ? "max-h-[min(84dvh,100%)]" : "max-h-[60dvh]"} sm:max-h-[calc(100%-2rem)]`}
     >
       <div className="flex items-center gap-2">
         <AlinaMark />
@@ -89,6 +103,7 @@ function AlinaSheet({
           <p className="text-sm font-semibold">Alina</p>
           <p className="text-xs text-zinc-400">Sajtmaskins sajtagent</p>
         </div>
+        {action ? <div className="ml-auto shrink-0">{action}</div> : null}
       </div>
       {children}
     </aside>
@@ -140,18 +155,6 @@ export function AlinaReturning({
       </div>
     </AlinaSheet>
   );
-}
-
-/**
- * What happens next, and that it is free while a free change is left (the first
- * build uses the invitation's first free change, `quick_followup_1`).
- */
-function questionCountText(count: number, free: boolean): string {
-  const word = count === 1 ? "en kort fråga" : `${count === 2 ? "två" : "tre"} korta frågor`;
-  const skip = count === 1 ? "frågan" : "det som inte passar";
-  // No free change left: the build does not start by itself, so no build promise.
-  if (!free) return `Jag har ${word} om vad sajten ska lyfta fram. Ni kan hoppa över ${skip}.`;
-  return `Jag har ${word}, sedan bygger jag en riktig första version. Bygget kostar inget, och ni kan hoppa över ${skip}.`;
 }
 
 /**
@@ -223,6 +226,8 @@ export function AlinaStartPanel({
   onBuild,
   onPeek,
   returning = false,
+  voice = false,
+  onVoiceUnavailable,
 }: {
   start: AlinaStart;
   answers: AlinaAnswerDraft[];
@@ -235,6 +240,13 @@ export function AlinaStartPanel({
   onPeek: () => void;
   /** Shown again after «Titta på utkastet först»: take focus, do not re-announce the log. */
   returning?: boolean;
+  /**
+   * Alina's scene says her lines aloud (H30 PR B): the page's state offered
+   * voice and `/api/alina/config` answered on. A complement to the text log.
+   */
+  voice?: boolean;
+  /** The scene cannot speak (cap, talserver error): the page goes on in text. */
+  onVoiceUnavailable?: () => void;
 }) {
   const { intro, questions } = start;
   const current: AlinaQuestion | undefined = questions[answers.length];
@@ -262,6 +274,18 @@ export function AlinaStartPanel({
     if (log) log.scrollTop = log.scrollHeight;
   }, [answers.length, building, error, announced]);
 
+  // Loggens höjd ändras när scenen kommer eller går och när cookie-remsan
+  // försvinner. Den senaste repliken ska synas då också.
+  useEffect(() => {
+    const log = logRef.current;
+    if (!log || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      log.scrollTop = log.scrollHeight;
+    });
+    observer.observe(log);
+    return () => observer.disconnect();
+  }, []);
+
   // Fokus följer samtalet efter varje svar, men tas aldrig vid första visningen.
   // Back from a look at the draft (`returning`, count starts at -1) focus returns
   // at once to where the conversation stands.
@@ -271,10 +295,43 @@ export function AlinaStartPanel({
     (done ? buildRef.current : headingRef.current)?.focus();
   }, [answers.length, done]);
 
-  const allSkipped = answers.length > 0 && answers.every((answer) => answer.skipped);
+  const free = remaining >= 1;
+  const spoken = alinaCurrentVoiceLine(start, answers, free);
+  const reply = useMemo(() => ({ id: spoken.id, text: spoken.text, summary: false }), [spoken.id, spoken.text]);
 
   return (
-    <AlinaSheet split>
+    <AlinaSheet
+      split
+      tall={voice}
+      action={
+        voice ? (
+          <button
+            type="button"
+            // Knappen försvinner med scenen, så fokus går till det som gäller nu.
+            onClick={() => {
+              onVoiceUnavailable?.();
+              (done ? buildRef.current : headingRef.current)?.focus();
+            }}
+            className={`rounded-full px-3 py-1 text-xs font-medium text-zinc-300 underline-offset-4 hover:text-white hover:underline ${tap} ${focus}`}
+          >
+            Stäng av rösten
+          </button>
+        ) : undefined
+      }
+    >
+      {voice ? (
+        // Between the sheet's head and the log, small enough that the answers stay
+        // visible on a small phone. Back from the draft the current line is silent.
+        <AlinaStage
+          reply={reply}
+          draft=""
+          userTurn={spoken.id}
+          maxHeight="min(9rem, 14dvh)"
+          onUnavailable={onVoiceUnavailable}
+          skipWelcome
+          speakInitialReply={!returning}
+        />
+      ) : null}
       <div
         ref={logRef}
         role="log"
@@ -289,7 +346,7 @@ export function AlinaStartPanel({
               {intro.lines.map((line) => (
                 <p key={line}>{line}</p>
               ))}
-              {questions.length > 0 ? <p>{questionCountText(questions.length, remaining >= 1)}</p> : null}
+              {questions.length > 0 ? <p>{alinaQuestionCountText(questions.length, free, start.personal)}</p> : null}
             </div>
             {answers.map((answer, index) => {
               const question = questions[index];
@@ -311,13 +368,7 @@ export function AlinaStartPanel({
                 {current.prompt}
               </h2>
             ) : (
-              <p className={alinaBubble}>
-                {remaining < 1
-                  ? "Tack. Utkastet öppnas i byggaren, där ni kan fortsätta."
-                  : allSkipped || answers.length === 0
-                    ? "Då bygger jag vidare på utkastet som det är och gör en första riktig version åt er."
-                    : "Tack, nu vet jag vad jag ska bygga vidare på. Jag gör en första riktig version av sajten åt er."}
-              </p>
+              <p className={alinaBubble}>{alinaClosingLine(free, answers.some((answer) => !answer.skipped))}</p>
             )}
             {building ? (
               <p className={`${alinaBubble} fx-shimmer-text`}>

@@ -106,6 +106,7 @@
   "extraKnownKeys": [
     "ALINA_AVATAR_AUDIENCE",
     "ALINA_BRIDGE_TOKEN",
+    "ALINA_CAMPAIGN_PAGE_DAILY_USD",
     "ALINA_GLOBAL_DAILY_USD",
     "ALINA_STUDIO_URL",
     "ALINA_USER_DAILY_USD",
@@ -866,7 +867,7 @@
       "key": "ALINA_AVATAR_AUDIENCE",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["preview", "production"],
-      "notes": "Who gets Alina's hosted face and voice (H30, owner decision 2026-12-07). Comma list: admin (default, administrators only), accounts (every signed-in account, including the campaign's unsaved account), campaign (reserved for the campaign link's greeting, admits nobody yet). Administrators are always included; an unknown value is ignored. Read in src/lib/avatar/alina-audience.ts, also by src/proxy.ts for the scene's files."
+      "notes": "Who gets Alina's hosted face and voice (H30, owner decision 2026-12-07). Comma list: admin (default, administrators only), accounts (every signed-in account, including the campaign's unsaved account), campaign (H30 PR B: the anonymous visitor on the campaign mail's link gets a signed two-hour pass from the page's state call and hears Alina say the page's own greeting and questions, within ALINA_CAMPAIGN_PAGE_DAILY_USD; it admits no account). Administrators are always included; an unknown value is ignored. Read in src/lib/avatar/alina-audience.ts, also by src/proxy.ts for the scene's files."
     },
     {
       "key": "ALINA_USER_DAILY_USD",
@@ -878,7 +879,13 @@
       "key": "ALINA_GLOBAL_DAILY_USD",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["preview", "production"],
-      "notes": "Daily cap in USD for all accounts' spoken Alina replies together, per UTC day (H30). Unset keeps the default 10; 0 closes speech for everyone except administrators; a value that is not a plain amount keeps the default."
+      "notes": "Daily cap in USD for all accounts' and all campaign mail pages' spoken Alina replies together, per UTC day (H30, shared with H30 PR B: campaign visits can use it up, and accounts then get text until the next UTC day). Unset keeps the default 10; 0 closes speech for everyone except administrators; a value that is not a plain amount keeps the default."
+    },
+    {
+      "key": "ALINA_CAMPAIGN_PAGE_DAILY_USD",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Daily cap in USD for one campaign mail page's spoken Alina script, per UTC day, at the talserver's reservation formula (H30 PR B). Charged before ALINA_GLOBAL_DAILY_USD in the same atomic script. Unset keeps the default 1; 0 closes the campaign pages' speech; a value that is not a plain amount keeps the default."
     },
     {
       "key": "ALINA_BRIDGE_TOKEN",

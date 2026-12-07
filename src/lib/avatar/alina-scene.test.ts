@@ -124,3 +124,43 @@ it("leaves the blue ledge clear in a conversation and preserves the director tra
   show("Det blir 4.");
   expect(line.textContent).toBe("Det blir 4.");
 });
+
+it("mirrors the shipped speechParts exactly in alinaSpeechParts, so the campaign route sees what the scene sends (H30 PR B)", async () => {
+  const { alinaSpeechParts } = await import("./alina-speech-parts");
+  const shipped = runInNewContext(sceneFunctions("speechParts") + "\nspeechParts;") as (text: string) => string[];
+  const sentence = "Jag vill gärna börja med menyn och sedan lägga till en bokningsknapp. ";
+  for (const text of [
+    "Hej Jakob, jag är Alina. Först har jag bara tre korta frågor, så att anpassningen blir så bra som möjligt. Vad ska besökarna se först?",
+    "# Rubrik med *fetstil*, _kursiv_ och `kod`",
+    "Café #1 AB  har   dubbla\tblanksteg\n och radbrytningar ",
+    "Läs [vår meny](https://example.test/meny) först.",
+    sentence.repeat(15).trim(),
+    "x".repeat(451),
+    ("ord ".repeat(130)).trim(),
+    "   ",
+    "",
+  ]) {
+    expect(alinaSpeechParts(text)).toEqual(shipped(text));
+  }
+});
+
+it("skips its own welcome and entrance with greet=0 and goes straight to idle (H30 PR B)", () => {
+  const run = (search: string, state: {connected: boolean; enabled: boolean; editing?: boolean}) => {
+    const scene = {
+      params: new URLSearchParams(search), connected: state.connected, config: {enabled: state.enabled},
+      editing: state.editing ?? false, greet: vi.fn(), startSleep: vi.fn(), playIdle: vi.fn(), scheduleSleep: vi.fn(),
+    };
+    (runInNewContext(sceneFunctions("startScene") + "\nstartScene;", scene) as () => void)();
+    return scene;
+  };
+  const welcomed = run("?embed=1", {connected: true, enabled: true});
+  expect(welcomed.greet).toHaveBeenCalledOnce();
+  expect(welcomed.playIdle).not.toHaveBeenCalled();
+  const quiet = run("?embed=1&greet=0", {connected: true, enabled: true});
+  expect(quiet.greet).not.toHaveBeenCalled();
+  expect(quiet.playIdle).toHaveBeenCalledOnce();
+  expect(quiet.scheduleSleep).toHaveBeenCalledOnce();
+  // Unchanged: a scene that cannot speak idles, and the director's sleeping pose still works.
+  expect(run("?embed=1", {connected: false, enabled: true}).playIdle).toHaveBeenCalledOnce();
+  expect(run("?edit=1&pose=sova", {connected: true, enabled: true, editing: true}).startSleep).toHaveBeenCalledOnce();
+});

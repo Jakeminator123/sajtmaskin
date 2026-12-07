@@ -14,17 +14,23 @@ type Props = {
   maxHeight?: string;
   /** The scene cannot speak (cap, talserver error): the parent goes back to text (H30). */
   onUnavailable?: () => void;
+  /** The scene skips its own welcome and entrance (`greet=0`): the parent says the first line (H30 PR B). */
+  skipWelcome?: boolean;
+  /** Say the reply that is there at mount. By default it stays silent, as in the builder and chat panel. */
+  speakInitialReply?: boolean;
 };
 
 export function AlinaStage({
   reply, draft, userTurn, expression, interrupted, waitingForModel, maxHeight = "40dvh", onUnavailable,
+  skipWelcome = false, speakInitialReply = false,
 }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
   const [ratio, setRatio] = useState(16 / 9);
-  const lastSent = useRef(reply?.id ?? "");
-  const initialTurn = useRef(userTurn);
-  const lastTurn = useRef(reply ? userTurn : undefined);
+  const silentAtMount = reply && !speakInitialReply;
+  const lastSent = useRef(silentAtMount ? reply.id : "");
+  const initialTurn = useRef(speakInitialReply ? undefined : userTurn);
+  const lastTurn = useRef(silentAtMount ? userTurn : undefined);
   const lastDraft = useRef(draft);
   useEffect(() => {
     function receive(event: MessageEvent) {
@@ -75,7 +81,7 @@ export function AlinaStage({
       <iframe
         ref={frame}
         title="Alina i studion"
-        src="/video/alina/presenter-v2/SCEN/index.html?embed=1"
+        src={"/video/alina/presenter-v2/SCEN/index.html?embed=1" + (skipWelcome ? "&greet=0" : "")}
         allow="autoplay"
         style={{
           colorScheme: "dark",

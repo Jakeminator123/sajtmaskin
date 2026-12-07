@@ -806,6 +806,15 @@ window.addEventListener("message", (event) => {
     void queueSpeech({ kind: "reply", text: event.data.text }, {readyAt: event.data.readyAt ?? Date.now()});
   }
 });
+function startScene() {
+  // `greet=0`: the embedding page says its own first line, so no welcome or entrance (H30 PR B).
+  if (connected && config.enabled && !editing && params.get("greet") !== "0") greet();
+  else if (editing && params.get("pose") === "sova") startSleep();
+  else {
+    playIdle();
+    scheduleSleep();
+  }
+}
 (async () => {
   try {
     config = { ...config, ...(await api("/api/alina/config")) };
@@ -816,10 +825,5 @@ window.addEventListener("message", (event) => {
   hydrate();
   if (parent !== window) parent.postMessage({ type: "alina:ready" }, location.origin);
   if (!connected || !config.enabled) unavailable();
-  if (connected && config.enabled && !editing) greet();
-  else if (editing && params.get("pose") === "sova") startSleep();
-  else {
-    playIdle();
-    scheduleSleep();
-  }
+  startScene();
 })();

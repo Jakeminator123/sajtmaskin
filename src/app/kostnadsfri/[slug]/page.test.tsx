@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KostnadsfriPage as KostnadsfriPageRow } from "@/lib/db/services/shared";
 import { KostnadsfriPage } from "@/components/kostnadsfri/kostnadsfri-page";
 import { QuickDemoPage } from "@/components/kostnadsfri/quick-demo-page";
+import { buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import { prepareQuickMailTokens } from "@/lib/kostnadsfri/quick-mail-link";
 import { newQuickDemo, quickInviteUrl, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import KostnadsfriSlugPage from "./page";
@@ -93,5 +95,49 @@ describe("/kostnadsfri/[slug] efter slutdatum och tidsgräns", () => {
     row.expires_at = null;
     row.extra_data = { quickDemo: draft };
     expect((await open(key)).type).toBe(KostnadsfriPage);
+  });
+});
+
+// H30 PR B: on the mail link's page Alina greets the contact person by first
+// name, only when ALINA_AVATAR_AUDIENCE includes `campaign`.
+describe("/kostnadsfri/[slug] med mejlets korta länk och Alinas hälsning", () => {
+  async function mailPage() {
+    const prepared = prepareQuickMailTokens(row, draft, { mailId: "c".repeat(32), variant: "rent" });
+    draft = prepared.next!;
+    row.extra_data = { quickDemo: draft };
+    return (await open(prepared.view)).props.alina as ReturnType<typeof buildAlinaStart>;
+  }
+  beforeEach(() => {
+    (row as { contact_name?: string | null }).contact_name = "JAKOB Eberg";
+  });
+
+  it.each([undefined, "accounts", "admin"])("visar dagens hälsning utan campaign (%s)", async (audience) => {
+    if (audience) vi.stubEnv("ALINA_AVATAR_AUDIENCE", audience);
+    const alina = await mailPage();
+    expect(alina).toEqual(buildAlinaStart(draft.site));
+    expect(alina.intro.lines[0]).toBe("Hej Fika, jag är Alina.");
+    expect(JSON.stringify(alina)).not.toContain("Jakob");
+  });
+
+  it("hälsar kontaktpersonen med förnamn med campaign", async () => {
+    vi.stubEnv("ALINA_AVATAR_AUDIENCE", "accounts,campaign");
+    const alina = await mailPage();
+    expect(alina.personal).toBe(true);
+    expect(alina.intro.lines[0]).toBe("Hej Jakob, jag är Alina.");
+    expect(alina.intro.lines[1]).toContain("första utkast till sajten för Fika");
+  });
+
+  it("hälsar som i dag när kontaktnamnet är företagets", async () => {
+    vi.stubEnv("ALINA_AVATAR_AUDIENCE", "campaign");
+    (row as { contact_name?: string | null }).contact_name = "Fika AB";
+    const alina = await mailPage();
+    expect(alina.intro.lines[0]).toBe("Hej Fika, jag är Alina.");
+  });
+
+  it("ger den långa nyckeln inga frågor, med eller utan campaign", async () => {
+    vi.stubEnv("ALINA_AVATAR_AUDIENCE", "campaign");
+    row.extra_data = { quickDemo: draft };
+    const key = new URL(quickInviteUrl(row, draft)).searchParams.get("visa")!;
+    expect((await open(key)).props.alina).toBeUndefined();
   });
 });
