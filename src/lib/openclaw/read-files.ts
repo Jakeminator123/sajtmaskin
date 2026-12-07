@@ -25,6 +25,7 @@
  * filhuvuden och innehåll — under taket, och det låses av ett test.
  */
 
+import { isAgentLookupTurn } from "./agent-message-kind";
 import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "./message-validation";
 
 export const READ_FILES_MAX_PATHS = 4;
@@ -485,4 +486,107 @@ export function buildCodeSearchTurn(result: CodeSearchResult): string {
 export function buildCodeSearchUnavailableTurn(): string {
   return `${READ_FILES_TURN_PREFIX} Filerna gick inte att hämta just nu, så kodsökningen kunde inte köras.` +
     " Svara utifrån manifestet och säg att du inte kunde söka i koden.";
+}
+
+// ---------------------------------------------------------------------------
+// H23: äldre läsrundor rensas ur det som skickas till modellen
+//
+// En `[Filinnehåll]`-tur kan vara nästan 8 000 tecken. Sparade läsrundor från
+// tidigare frågor följde med i varje anrop och tog plats från själva samtalet.
+// När historiken byggs för ett anrop ersätts de med en kort markering som
+// säger vad som lästes; bara läsrundorna efter kundens senaste tur skickas i
+// full längd. Kundens senaste tur är samma tur som modellvalet läser
+// (`latestOpenClawCustomerTurn`): Alinas egna uppslag, `[Filinnehåll]` och
+// `[Registerträffar]`, börjar ingen ny runda. Kundens och Alinas egna
+// meddelanden rörs aldrig, och det som sparas i chatten är oförändrat.
+// ---------------------------------------------------------------------------
+
+/** Kortare läsresultat (gränsbesked, «ingen fil hittades») är redan korta och behålls. */
+const READ_TURN_COMPACT_MIN_CHARS = 600;
+const MAX_LISTED_READ_FILES = 8;
+const FILE_HEADER_LINE = /^--- (.+?) ---$/gm;
+
+function isReadFilesTurn(message: { role: string; content: string }): boolean {
+  return message.role === "user" && message.content.trimStart().startsWith(READ_FILES_TURN_PREFIX);
+}
+
+/** Vad en läsrunda innehöll, i en rad: filerna med radintervall, eller sökfrasen. */
+function describeReadTurn(content: string): string {
+  const search = /^\[Filinnehåll\] (Kodsökning efter "[^"\n]*"[^:\n]*)/.exec(content.trimStart());
+  if (search) return search[1].trim();
+  const files: string[] = [];
+  for (const match of content.matchAll(FILE_HEADER_LINE)) {
+    const header = match[1];
+    const range = /^(.+?) \((rad \d+–\d+ av \d+)/.exec(header);
+    const name = range ? `${range[1]} (${range[2]})` : header.replace(/ \(.*\)$/, "");
+    if (!files.includes(name)) files.push(name);
+  }
+  if (files.length === 0) return "filinnehåll";
+  const listed = files.slice(0, MAX_LISTED_READ_FILES).join(", ");
+  return files.length > MAX_LISTED_READ_FILES
+    ? `${listed} och ${files.length - MAX_LISTED_READ_FILES} filer till`
+    : listed;
+}
+
+const COMPACTED_READ_TURN_HEAD = `${READ_FILES_TURN_PREFIX} Läsrunda rensad ur samtalet för att spara plats.`;
+const COMPACTED_WHERE_FULL_CODE = "Hela koden finns under [GENERERADE FILER] i byggkontexten.";
+const COMPACTED_WHERE_READ_AGAIN = "Innehållet kan ha ändrats; läs filen igen med read_files om du behöver det.";
+
+function compactedReadTurn(content: string, fullCodeAttached: boolean): string {
+  const where = fullCodeAttached ? COMPACTED_WHERE_FULL_CODE : COMPACTED_WHERE_READ_AGAIN;
+  return `${COMPACTED_READ_TURN_HEAD} Du läste: ${describeReadTurn(content)}. ${where}`;
+}
+
+/**
+ * Historiken som skickas till modellen. Läsrundor före kundens senaste tur
+ * blir en kort markering. En registersökning (`[Registerträffar]`) hör till
+ * samma fråga som läsrundan före den, så filerna Alina läste för frågan finns
+ * kvar när hon svarar. Med `fullCodeAttached` (hela koden i byggkontexten)
+ * gäller det även den pågående rundan, så samma kod inte skickas två gånger.
+ * Klienten rensar först och servern sedan: en markering som redan är rensad
+ * känns igen och behåller sin fillista, också när långa sökvägar gör den
+ * längre än gränsen för rensning. Bara slutmeningen byts när hela koden
+ * följer med.
+ * Med `maxMessages` släpps de rensade markeringarna, äldst först, innan
+ * klienten klipper till de senaste meddelandena, så att kundens och Alinas
+ * meddelanden får platserna.
+ */
+export function compactOpenClawReadHistory<T extends { role: string; content: string }>(
+  messages: readonly T[],
+  options: { fullCodeAttached?: boolean; maxMessages?: number } = {},
+): T[] {
+  let currentRoundStart = messages.length;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role === "user" && message.content.trim() && !isAgentLookupTurn(message.content)) {
+      currentRoundStart = index + 1;
+      break;
+    }
+  }
+  const stale = new Set<number>();
+  const compacted = messages.map((message, index) => {
+    if (!isReadFilesTurn(message)) return message;
+    const isStale = index < currentRoundStart || options.fullCodeAttached === true;
+    if (!isStale) return message;
+    if (index < currentRoundStart) stale.add(index);
+    const fullCodeAttached = options.fullCodeAttached === true;
+    if (message.content.trimStart().startsWith(COMPACTED_READ_TURN_HEAD)) {
+      if (!fullCodeAttached || !message.content.includes(COMPACTED_WHERE_READ_AGAIN)) return message;
+      return { ...message, content: message.content.replace(COMPACTED_WHERE_READ_AGAIN, COMPACTED_WHERE_FULL_CODE) };
+    }
+    if (message.content.length < READ_TURN_COMPACT_MIN_CHARS) return message;
+    return { ...message, content: compactedReadTurn(message.content, fullCodeAttached) };
+  });
+
+  const maxMessages = options.maxMessages;
+  if (maxMessages === undefined) return compacted;
+  let overflow = compacted.filter((message) => message.content.trim()).length - maxMessages;
+  if (overflow <= 0) return compacted;
+  return compacted.filter((message, index) => {
+    if (overflow > 0 && stale.has(index)) {
+      overflow -= 1;
+      return false;
+    }
+    return true;
+  });
 }

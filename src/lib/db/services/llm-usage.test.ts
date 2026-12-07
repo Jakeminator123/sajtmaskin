@@ -3,10 +3,17 @@ import { PgDialect } from "drizzle-orm/pg-core";
 
 const updateWhere = vi.hoisted(() => ({ value: undefined as unknown }));
 const returningRows = vi.hoisted(() => ({ value: [] as Array<{ id: string }> }));
+const insertedValues = vi.hoisted(() => ({ value: undefined as Record<string, unknown> | undefined }));
 
 vi.mock("@/lib/db/client", () => ({
   dbConfigured: true,
   db: {
+    insert: () => ({
+      values: (values: Record<string, unknown>) => {
+        insertedValues.value = values;
+        return { returning: () => Promise.resolve([values]) };
+      },
+    }),
     select: () => ({ from: () => ({ where: (where: unknown) => {
       updateWhere.value = where;
       return { limit: () => Promise.resolve(returningRows.value) };
@@ -26,7 +33,31 @@ vi.mock("@/lib/db/client", () => ({
 
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
 
-import { attachVersionToUnassignedLlmUsage, hasRecordedBriefUsageClaim } from "./llm-usage";
+import {
+  attachVersionToUnassignedLlmUsage,
+  createLlmUsageRecord,
+  hasRecordedBriefUsageClaim,
+} from "./llm-usage";
+
+describe("createLlmUsageRecord (H23)", () => {
+  const usage = { inputTokens: 10_000, outputTokens: 1_000 };
+
+  it("prices an OpenClaw agent alias as its price model and keeps the alias as the model", async () => {
+    await createLlmUsageRecord({ phase: "openclaw", model: "openclaw:sajtagenten", priceModel: "gpt-6.2-astra", ...usage });
+    // gpt-6.2-astra: $8 in and $40 out per million tokens (config/ai_models/pricing.json).
+    expect(insertedValues.value).toMatchObject({
+      model: "openclaw:sajtagenten",
+      cost_microusd: 120_000,
+      cost_breakdown: expect.objectContaining({ priceModel: "gpt-6.2-astra" }),
+    });
+    expect(insertedValues.value).not.toHaveProperty("priceModel");
+  });
+
+  it("leaves an unpriced alias without cost when no price model is given", async () => {
+    await createLlmUsageRecord({ phase: "openclaw", model: "openclaw:sajtagenten", ...usage });
+    expect(insertedValues.value).toMatchObject({ cost_microusd: null, cost_breakdown: null });
+  });
+});
 
 function renderWhere(): { sql: string; params: unknown[] } {
   const query = new PgDialect().sqlToQuery(updateWhere.value as never);
