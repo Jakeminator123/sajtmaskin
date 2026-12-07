@@ -100,6 +100,9 @@ namn, bransch och ort och mottagarens svar (under en egen rubrik, citerade som
 data; överhoppade frågor utelämnas). Registrets verksamhetstext, grundår och
 webbplats används inte, och aldrig org.nr, e-post, telefon, kontaktperson eller
 adress. Källa: `src/lib/kostnadsfri/alina-start-prompt.ts`.
+Kontaktpersonens förnamn används bara i Alinas hälsning på mejllänkens sida när
+`ALINA_AVATAR_AUDIENCE` innehåller `campaign` (H30 PR B), aldrig i byggprompten.
+Källa: `alinaContactFirstName` i `src/lib/kostnadsfri/alina-questions.ts`.
 
 Kostnadsskydd (beslut D5): gäller byggare som öppnats med mejlets egen
 direktlänk. Gratisbyggen stoppas efter tre misslyckade gratisförsök per
