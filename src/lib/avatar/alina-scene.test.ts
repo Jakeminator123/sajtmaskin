@@ -73,6 +73,36 @@ it("retries a temporary job-read 503 without submitting or paying for a new spee
   expect(speakReady).toHaveBeenCalledTimes(1);
 });
 
+it("hands a refused or failed reply back to the chat as text, never for a director's audition (H30)", async () => {
+  const functions = sceneFunctions("api", "queueSpeech");
+  const line = {textContent: ""};
+  const unavailable = vi.fn();
+  const fetch = vi.fn(async () => Response.json({error: "Alinas röst är inte tillgänglig just nu."}, {status: 429}));
+  const queueSpeech = runInNewContext(functions + "\nqueueSpeech;", {
+    fetch, config: {enabled: true, method: "visemes"}, connected: true, epoch: 0, readySpeech: [],
+    speechParts: (text: string) => [text], el: () => line, unavailable,
+  }) as (body: {kind: string; text: string}, options?: {audition: boolean}) => Promise<boolean>;
+  expect(await queueSpeech({kind: "reply", text: "Hej!"})).toBe(false);
+  expect(line.textContent).toBe("Alinas röst är inte tillgänglig just nu.");
+  expect(unavailable).toHaveBeenCalledOnce();
+  expect(await queueSpeech({kind: "reply", text: "Hej!"}, {audition: true})).toBe(false);
+  expect(unavailable).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [true, false, 1],
+  [false, false, 0],
+  [true, true, 0],
+])("tells only an embedding chat that the scene is text-only (embedded=%s, editing=%s)", (embedded, editing, posts) => {
+  const parent = {postMessage: vi.fn()};
+  const unavailable = runInNewContext(sceneFunctions("unavailable") + "\nunavailable;", {
+    embedded, editing, parent, window: {}, location: {origin: "https://site.example"},
+  }) as () => void;
+  unavailable();
+  expect(parent.postMessage).toHaveBeenCalledTimes(posts);
+  if (posts) expect(parent.postMessage).toHaveBeenCalledWith({type: "alina:unavailable"}, "https://site.example");
+});
+
 it("sends a fitting spoken answer in a single clip and keeps every job within the speech API limit", () => {
   const split = runInNewContext(sceneFunctions("speechParts") + "\nspeechParts;") as (text: string) => string[];
   const sentence = "Jag vill gärna börja med menyn och sedan lägga till en bokningsknapp. ";

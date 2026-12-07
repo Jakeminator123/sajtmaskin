@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { createHmac } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 import { config, proxy } from "./proxy";
@@ -84,6 +85,37 @@ describe("proxy auth gate — customer portal routes", () => {
       expect(response.headers.get("cache-control")).toBe("private, no-store");
     },
   );
+  describe("the scene follows ALINA_AVATAR_AUDIENCE (H30)", () => {
+    function bearer(email: string) {
+      const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+      const now = Math.floor(Date.now() / 1000);
+      const unsigned = `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ userId: "u1", email, iat: now, exp: now + 600 })}`;
+      return `Bearer ${unsigned}.${createHmac("sha256", "proxy-test-secret").update(unsigned).digest("base64url")}`;
+    }
+    const scene = (email?: string) => proxy(new NextRequest(
+      "https://sajtmaskin.example/video/alina/presenter-v2/SCEN/index.html",
+      email ? { headers: { authorization: bearer(email) } } : undefined,
+    ));
+
+    beforeEach(() => {
+      vi.stubEnv("JWT_SECRET", "proxy-test-secret");
+      vi.stubEnv("ADMIN_EMAILS", "boss@example.test");
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it.each([
+      [undefined, { admin: 200, account: 404, anonymous: 404 }],
+      ["campaign", { admin: 200, account: 404, anonymous: 404 }],
+      ["accounts", { admin: 200, account: 200, anonymous: 404 }],
+    ])("ALINA_AVATAR_AUDIENCE=%s", async (audience, expected) => {
+      if (audience) vi.stubEnv("ALINA_AVATAR_AUDIENCE", audience);
+      const admin = await scene("boss@example.test");
+      const account = await scene("anna@example.test");
+      const anonymous = await scene();
+      expect({ admin: admin.status, account: account.status, anonymous: anonymous.status }).toEqual(expected);
+      expect(account.headers.get("cache-control")).toBe("private, no-store");
+    });
+  });
   it("runs the private gate for Alina's media, including the image files the general matcher skips", () => {
     expect(config.matcher).toContain("/video/alina/presenter-v2/:path*");
     expect(config.matcher.some((pattern) => pattern.includes("/video/aida/"))).toBe(false);

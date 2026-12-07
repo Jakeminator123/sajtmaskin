@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { verifyTokenEdge, getTokenFromRequestEdge, isAdminEmailEdge } from "@/lib/auth/edge-auth";
+import { alinaAudience } from "@/lib/avatar/alina-audience";
 import { buildLoginRequiredUrl } from "@/lib/auth/login-required";
 import { getPreviewOriginCspSource } from "@/lib/gen/preview/preview-origin";
 import {
@@ -357,7 +358,8 @@ export async function proxy(request: NextRequest) {
     }
     const payload = token && jwtSecret ? await verifyTokenEdge(token, jwtSecret) : null;
 
-    if (privateAlinaAsset && (!payload || !isAdminEmailEdge(payload.email))) {
+    // The scene follows ALINA_AVATAR_AUDIENCE, like its speech routes (H30).
+    if (privateAlinaAsset && (!payload || !(isAdminEmailEdge(payload.email) || alinaAudience().accounts))) {
       return new NextResponse(null, { status: 404, headers: { "Cache-Control": "private, no-store" } });
     }
     if (needsAdminAuth(pathname)) {

@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { forwardAlina } from "./alina-local";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { alinaAudienceAdmits, parseAlinaAudience } from "./alina-audience";
+import { alinaVisitor, forwardAlina } from "./alina-local";
 
-const mocks = vi.hoisted(() => ({ admin: vi.fn(), config: vi.fn(), health: vi.fn() }));
+const mocks = vi.hoisted(() => ({ admin: vi.fn(), config: vi.fn(), health: vi.fn(), user: vi.fn() }));
 vi.mock("@/lib/auth/admin", () => ({ requireAdminAccess: mocks.admin }));
-vi.mock("@/lib/auth/auth", () => ({ getCurrentUser: vi.fn() }));
+vi.mock("@/lib/auth/auth", () => ({ getCurrentUser: mocks.user }));
 vi.mock("./alina-hosted", () => ({ hostedAlina: mocks.config }));
 vi.mock("@/lib/openclaw/status", () => ({ checkOpenClawGatewayHealth: mocks.health }));
 vi.mock("@/lib/config", () => ({ OPENCLAW: {
@@ -20,6 +21,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 it.each([401, 403, 503])("keeps hosted jobs and runtime behind the admin gate (%i)", async status => {
@@ -112,4 +114,91 @@ it.each([
   await forwardAlina(new NextRequest("https://site.example" + route), route);
   expect(timeout).toHaveBeenCalledWith(timeoutMs);
   expect(upstream).toHaveBeenCalledTimes(1);
+});
+
+describe("the audience in ALINA_AVATAR_AUDIENCE (H30)", () => {
+  const people = {
+    admin: { id: "7", name: "Jakob", email: "boss@example.test" },
+    account: { id: "123", name: "Anna", email: "anna@example.test" },
+    campaign: { id: "c1", name: "", email: "kostnadsfri+zax@kampanj.sajtmaskin.invalid" },
+  };
+  const admitted = async () => {
+    const result: Record<string, unknown> = {};
+    for (const [name, user] of Object.entries(people)) {
+      mocks.user.mockResolvedValueOnce(user);
+      const access = await alinaVisitor(new NextRequest("https://site.example/api/alina/config"));
+      result[name] = access.ok ? access.visitor.admin : access.status;
+    }
+    mocks.user.mockResolvedValueOnce(null);
+    result.anonymous = (await alinaVisitor(new NextRequest("https://site.example/api/alina/config")) as { status?: number }).status;
+    return result;
+  };
+
+  beforeEach(() => vi.stubEnv("ADMIN_EMAILS", "boss@example.test"));
+
+  it.each([
+    ["admin", { admin: true, account: 403, campaign: 403, anonymous: 401 }],
+    ["campaign", { admin: true, account: 403, campaign: 403, anonymous: 401 }],
+    ["accounts", { admin: true, account: false, campaign: false, anonymous: 401 }],
+  ])("%s admits the expected visitors", async (audience, expected) => {
+    vi.stubEnv("ALINA_AVATAR_AUDIENCE", audience);
+    expect(await admitted()).toEqual(expected);
+  });
+
+  it.each([
+    [undefined, false],
+    ["admin, Accounts", true],
+    ["accounts,campaign", true],
+    // A typo or a wildcard keeps the avatar closed rather than open.
+    ["acounts", false],
+    ["*", false],
+  ])("parses %j as accounts=%s", (raw, accounts) => {
+    expect(parseAlinaAudience(raw)).toEqual({ accounts });
+    expect(alinaAudienceAdmits(parseAlinaAudience(raw), { signedIn: false, admin: false })).toBe(false);
+  });
+
+  it("answers 503 when the session cannot be read", async () => {
+    mocks.user.mockRejectedValueOnce(new Error("db down"));
+    expect(await alinaVisitor(new NextRequest("https://site.example/api/alina/config"))).toEqual({ ok: false, status: 503 });
+  });
+});
+
+describe("a customer never sees the talserver's own errors (H30)", () => {
+  const customer = { userId: "123", name: "Anna", admin: false };
+  const post = (route: string) => new NextRequest("https://site.example" + route, {
+    method: "POST", headers: { origin: "https://site.example" },
+  });
+
+  it.each([
+    [Response.json({ error: "Alinas nödbroms stoppade en ny reservation. RunPod kräver 0.2 USD." }, { status: 400 }), 400],
+    [Response.json({ error: "Alinas chattuppläsning är avstängd." }, { status: 409 }), 409],
+    [new Response("Bad gateway", { status: 502 }), 503],
+  ])("replaces a refused speech job with the neutral text (%#)", async (upstreamResponse, status) => {
+    upstream.mockResolvedValue(upstreamResponse);
+    const response = await forwardAlina(post("/api/alina/speech"), "/api/alina/speech", { kind: "reply", text: "Hej." }, undefined, customer);
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error: "Alinas röst är inte tillgänglig just nu. Hon svarar som vanligt i text." });
+    expect(mocks.admin).not.toHaveBeenCalled();
+    expect(upstream.mock.calls[0][1].headers.get("x-alina-owner")).toBe("account-123");
+  });
+
+  it("replaces a failed job's reason and keeps a ready job", async () => {
+    const route = "/api/alina/jobs/" + "a".repeat(32) + "?wait=1";
+    upstream.mockResolvedValueOnce(Response.json({ status: "failed", error: "Kontrollera RunPod. Betalstatus är okänd." }));
+    const failed = await forwardAlina(new NextRequest("https://site.example" + route), route, undefined, undefined, customer);
+    expect(await failed.json()).toEqual({ status: "failed", error: "Alinas röst är inte tillgänglig just nu. Hon svarar som vanligt i text." });
+    upstream.mockResolvedValueOnce(Response.json({ status: "ready", timings: { method: "visemes" } }));
+    const ready = await forwardAlina(new NextRequest("https://site.example" + route), route, undefined, undefined, customer);
+    expect(await ready.json()).toEqual({ status: "ready", timings: { method: "visemes" } });
+  });
+
+  it("gives a customer the neutral text when the talserver cannot be reached, and the director the details", async () => {
+    upstream.mockRejectedValue(new TypeError("fetch failed"));
+    const forCustomer = await forwardAlina(post("/api/alina/speech"), "/api/alina/speech", { kind: "welcome" }, undefined, customer);
+    expect(forCustomer.status).toBe(503);
+    expect(JSON.stringify(await forCustomer.json())).not.toMatch(/RunPod|Betalstatus/);
+    const forDirector = await forwardAlina(post("/api/alina/speech"), "/api/alina/speech", { kind: "welcome" }, undefined,
+      { ...customer, admin: true });
+    expect((await forDirector.json()).error).toContain("RunPod");
+  });
 });

@@ -256,6 +256,8 @@ export type RecordLlmUsageInput = {
   usage?: unknown;
   /** Persist a successful call whose measurement matters even without token counts. */
   retainWithoutTokens?: boolean;
+  /** A cost the caller already knows (an estimate for a call without tokens, H30). */
+  costMicroUsd?: number | null;
   workload?: string | null;
   durationMs?: number | null;
   ok?: boolean;
@@ -305,6 +307,7 @@ export function buildLlmUsageRecord(input: RecordLlmUsageInput): CreateLlmUsageR
     model,
     provider,
     ...(input.priceModel ? { priceModel: input.priceModel } : {}),
+    ...(input.costMicroUsd != null ? { costMicroUsd: input.costMicroUsd } : {}),
     workload: input.workload ?? null,
     runId: input.runId ?? context.runId ?? context.claimKey ?? null,
     chatId: input.chatId ?? context.chatId ?? null,

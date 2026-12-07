@@ -5,7 +5,7 @@ import { Maximize2, Minimize2, Video, VideoOff } from "lucide-react";
 import { AlinaStage } from "@/components/avatar/alina-stage";
 import { Button } from "@/components/ui/button";
 import { requestedAlinaExpression } from "@/lib/avatar/alina-expression";
-import { useAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
+import { forgetAlinaAvatarConfig, useAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
 import { alinaSpeechVersion } from "@/lib/openclaw/alina-speech";
 import { parseOpenClawMessage } from "@/lib/openclaw/text-field-actions";
 import { cn } from "@/lib/utils";
@@ -39,7 +39,14 @@ export function SajtagentAvatar({
   const agent = useSajtagent();
   const alinaEnabled = useAlinaAvatarEnabled();
   const [enabled, setEnabled] = useState(false);
-  const available = alinaEnabled && Boolean(agent?.available);
+  // H30: a scene that cannot speak (daily cap, talserver error) goes back to
+  // text for this visit, and the next mount asks `/api/alina/config` again.
+  const [stopped, setStopped] = useState(false);
+  const available = alinaEnabled && Boolean(agent?.available) && !stopped;
+  const stop = () => {
+    forgetAlinaAvatarConfig();
+    setStopped(true);
+  };
 
   if (variant === "stage") {
     return (
@@ -53,7 +60,12 @@ export function SajtagentAvatar({
             Alinas bild och röst är inte tillgängliga här. Hon svarar som vanligt i text.
           </p>
         ) : enabled ? (
-          <ActiveAlina variant="stage" composerBelow={composerBelow} onTextOnly={() => setEnabled(false)} />
+          <ActiveAlina
+            variant="stage"
+            composerBelow={composerBelow}
+            onTextOnly={() => setEnabled(false)}
+            onUnavailable={stop}
+          />
         ) : (
           <>
             <span className="bg-primary/10 text-primary flex size-14 items-center justify-center rounded-full">
@@ -103,7 +115,7 @@ export function SajtagentAvatar({
         )}
         {enabled ? "Endast text" : "Alina"}
       </button>
-      {enabled ? <ActiveAlina variant="inline" /> : null}
+      {enabled ? <ActiveAlina variant="inline" onUnavailable={stop} /> : null}
     </div>
   );
 }
@@ -112,11 +124,13 @@ function ActiveAlina({
   variant,
   composerBelow = false,
   onTextOnly,
+  onUnavailable,
 }: {
   variant: SajtagentAvatarVariant;
   composerBelow?: boolean;
   /** Bara scenvarianten: där finns ingen knapp utanför scenen som stänger av. */
   onTextOnly?: () => void;
+  onUnavailable: () => void;
 }) {
   const agent = useSajtagent()!;
   const [expanded, setExpanded] = useState(false);
@@ -147,6 +161,7 @@ function ActiveAlina({
       // Kubsidan ger scenen hela sin höjd; vid komposern är den en kompakt
       // remsa som kan förstoras.
       maxHeight={isStage ? "100cqh" : expanded ? "16rem" : "9rem"}
+      onUnavailable={onUnavailable}
     />
   );
 
