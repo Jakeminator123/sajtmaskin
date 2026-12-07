@@ -184,7 +184,7 @@ function planSteps({ guestStep, guest, hostApp, healthUrl, sourceSha, hostOnly, 
   if (guestStep) {
     steps.push("npm run preview-warm:check (repo root)");
     steps.push(`fly ${guestDeploy.guestBuildArgs(guest, { noCache: guestNoCache }).join(" ")} (guest files at ${sourceSha})`);
-    steps.push(`smoke test: one throwaway machine from ${guest.imageRef} in ${guest.app}; its /health must report release.fingerprint ${guest.shortFingerprint}…, a warm fingerprint and warm.cache.failed 0; destroyed afterwards, also when the test fails or the command is interrupted`);
+    steps.push(`smoke test: one throwaway machine from ${guest.imageRef} in ${guest.app}; its /health must report release.fingerprint ${guest.shortFingerprint}…, a warm fingerprint and warm.cache.failed 0, and the image self-test must pass (seed in place within 20 s, next dev, the first page, a package from the cache); destroyed afterwards, also when the test fails or the command is interrupted`);
     steps.push("print the guest image in use and the rollback command");
     steps.push(`fly ${guestDeploy.stageGuestImageArgs(hostApp, guest.imageRef).join(" ")}`);
   }

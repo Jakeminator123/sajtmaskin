@@ -952,6 +952,12 @@ try {
       const seedStep = result?.steps?.find((entry) => entry.step === "seed");
       check("the self-test seed step was in place and within the limit", seedStep?.detail?.method === "in-place" && seedStep.ms <= result.limits.maxSeedMs);
       check("the self-test added three from the cache list", result?.package === "three");
+      // The deploy's smoke test reads this same report (H27 D2): its verdict must accept a real passing run.
+      const smokeVerdict = require("./lib/guest-deploy.cjs").checkSelftestReport(result);
+      check(
+        `the deploy smoke test accepts the real report (${smokeVerdict.problems.join("; ") || smokeVerdict.summary})`,
+        smokeVerdict.problems.length === 0 && /^seed in-place \d+\.\d s \(limit 20\.0 s\), first page/.test(smokeVerdict.summary),
+      );
       check(
         "the self-test saw the second workspace refused",
         result?.steps?.find((entry) => entry.step === "second-workspace")?.detail?.liveReason === "live_uses_warm_in_place",

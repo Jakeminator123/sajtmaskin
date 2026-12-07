@@ -5,7 +5,8 @@
 // Every Fly call goes through the caller's injected `runFly`, so the whole
 // flow is tested without Fly (scripts/test-guest-release.mjs). The smoke
 // test's guest token is random, lives only in the throwaway machine and the
-// two Fly commands that need it, and is redacted from anything printed.
+// Fly commands that need it (machine run, the /health read and the self-test
+// start), and is redacted from anything printed.
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -19,6 +20,16 @@ const AGENT_PORT = 7070;
 const SMOKE_VM = ["--vm-cpu-kind", "shared", "--vm-cpus", "2", "--vm-memory", "2048"];
 const HEALTH_ATTEMPTS = 10;
 const HEALTH_DELAY_MS = 3_000;
+// H27: the image self-test (guest/scripts/selftest.cjs) runs in the smoke
+// machine after /health: the same steps the host takes for a new chat. `fly
+// machine exec` gives up after about a minute, so it starts detached and the
+// result file is read until it is finished. Absolute paths: the exec does not
+// promise the image's PATH. The seed limit is the self-test's own default.
+const SELFTEST_SCRIPT = "/opt/sajtmaskin-guest/scripts/selftest.cjs";
+const SELFTEST_MAX_SEED_MS = 20_000;
+const SELFTEST_POLLS = 72;
+const SELFTEST_POLL_DELAY_MS = 5_000;
+const SELFTEST_STEPS = ["preflight", "write", "seed", "dev-start", "first-page", "add-package", "page-after-add", "second-workspace", "cleanup"];
 // The host only manages machines whose `sajtmaskin_role` is "preview-guest"
 // (src/machines/project-machines.js), so it never adopts or sweeps this one.
 const SMOKE_ROLE_KEY = "sajtmaskin_role";
@@ -171,6 +182,42 @@ function checkGuestHealth(health, expected) {
   return problems;
 }
 
+/** The `fly machine exec` command that starts the image self-test detached. */
+function selftestLaunchCommand(token, outFile) {
+  return `/usr/bin/env SAJTMASKIN_GUEST_TOKEN=${token} /usr/local/bin/node ${SELFTEST_SCRIPT} --detach --out ${outFile} --max-seed-ms ${SELFTEST_MAX_SEED_MS}`;
+}
+
+const seconds = (ms) => (Number.isFinite(ms) ? `${(ms / 1000).toFixed(1)} s` : "unknown");
+
+/**
+ * Problems with a finished self-test report, empty when it passed, and a one
+ * line summary with the time per step. The seed is checked here as well, so a
+ * report that does not show an in-place seed within the limit never passes.
+ */
+function checkSelftestReport(report) {
+  const steps = Array.isArray(report?.steps) ? report.steps : [];
+  const byName = new Map(steps.map((entry) => [entry?.step, entry]));
+  const problems = [];
+  if (report?.ok !== true) {
+    const failed = steps.find((entry) => entry?.ok === false);
+    problems.push(`the self-test failed${failed ? ` at ${failed.step}` : ""}: ${typeof report?.error === "string" ? report.error.slice(0, 600) : "no error reported"}`);
+  } else {
+    const missing = SELFTEST_STEPS.filter((name) => byName.get(name)?.ok !== true);
+    if (missing.length > 0) problems.push(`the self-test reports ok without passing ${missing.join(", ")}`);
+  }
+  const seed = byName.get("seed");
+  const limit = Number.isFinite(report?.limits?.maxSeedMs) ? Math.min(report.limits.maxSeedMs, SELFTEST_MAX_SEED_MS) : SELFTEST_MAX_SEED_MS;
+  if (seed?.ok === true && (seed.detail?.method !== "in-place" || !Number.isFinite(seed.ms) || seed.ms > limit)) {
+    problems.push(`the seed was ${seed.detail?.method ?? "of unknown method"} in ${seconds(seed.ms)}, expected in-place within ${seconds(limit)}`);
+  }
+  const parts = [];
+  if (seed) parts.push(`seed ${seed.detail?.method ?? "?"} ${seconds(seed.ms)} (limit ${seconds(limit)})`);
+  if (byName.get("first-page")) parts.push(`first page ${seconds(byName.get("first-page").ms)}`);
+  if (byName.get("add-package")) parts.push(`${typeof report?.package === "string" ? report.package : "a cached package"} added in ${seconds(byName.get("add-package").ms)}`);
+  parts.push(`total ${seconds(report?.totalMs)}`);
+  return { problems, summary: parts.join(", ") };
+}
+
 function parseJsonObject(text) {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -216,10 +263,13 @@ function destroyCommand(machineId, app) {
 
 /**
  * Starts ONE throwaway machine from the pushed image in the guest app, checks
- * the agent's /health from inside it and destroys it: also when the check
- * fails and when the command is interrupted (Ctrl-C, kill, closed terminal).
- * Throws when the image is not the expected one, when it was interrupted and
- * when the machine could not be removed; the host has not been touched then.
+ * the agent's /health from inside it, runs the image self-test there (H27:
+ * the seed must be in place within 20 s, then next dev, the first page and a
+ * cached package) and destroys it: also when a check fails and when the
+ * command is interrupted (Ctrl-C, kill, closed terminal). Throws when the
+ * image is not the expected one, when the self-test fails, when it was
+ * interrupted and when the machine could not be removed; the host has not
+ * been touched then.
  */
 async function smokeTestGuestImage({
   build,
@@ -228,6 +278,7 @@ async function smokeTestGuestImage({
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   randomToken = () => crypto.randomBytes(24).toString("hex"),
   machineName = `${SMOKE_NAME_PREFIX}${build.sourceSha.slice(0, 9)}-${crypto.randomBytes(3).toString("hex")}`,
+  selftestOut = `/tmp/sajtmaskin-selftest-${crypto.randomBytes(4).toString("hex")}.json`,
   signals = process,
   log = console.log,
   warn = console.warn,
@@ -312,7 +363,35 @@ async function smokeTestGuestImage({
       chatId: machineName, sourceSha: build.sourceSha, fingerprint: build.fingerprint,
     });
     if (problems.length > 0) throw new Error(problems.join("; "));
-    log(`Smoke test passed: agent release ${build.sourceSha.slice(0, 9)}/${build.shortFingerprint}, warm layer present, warm.cache.failed 0.`);
+    log(`Smoke test: agent release ${build.sourceSha.slice(0, 9)}/${build.shortFingerprint}, warm layer present, warm.cache.failed 0.`);
+
+    // H27: what a new chat does, inside the machine: seed in place, next dev,
+    // the first page, one package from the npm cache. Started once (a second
+    // start would find the baseline used up); the result file is then read.
+    log(`Smoke test: image self-test in ${machineId} (the seed must be in place within ${seconds(SELFTEST_MAX_SEED_MS)}).`);
+    const launched = await step([
+      "machine", "exec", machineId, "-a", build.app, "--timeout", "30", selftestLaunchCommand(token, selftestOut),
+    ], 60_000);
+    const launchAnswer = launched.ok ? parseJsonObject(launched.stdout) : null;
+    if (launchAnswer?.detached !== true) {
+      throw new Error(`the image self-test did not start (${launched.ok ? `the answer was not the detached launch: ${launched.detail}` : launched.detail})`);
+    }
+    let report = null;
+    let lastRead = "no result yet";
+    for (let poll = 1; poll <= SELFTEST_POLLS && !report; poll += 1) {
+      await sleep(SELFTEST_POLL_DELAY_MS);
+      await stopIfInterrupted();
+      const read = await step(["machine", "exec", machineId, "-a", build.app, "--timeout", "30", `cat ${selftestOut}`], 60_000);
+      const parsed = read.ok ? parseJsonObject(read.stdout) : null;
+      if (parsed?.running === false) report = parsed;
+      else lastRead = parsed?.running === true ? "still running" : read.detail;
+    }
+    if (!report) {
+      throw new Error(`the image self-test did not finish within ${SELFTEST_POLLS} reads ${seconds(SELFTEST_POLL_DELAY_MS)} apart (last: ${lastRead})`);
+    }
+    const selftest = checkSelftestReport(report);
+    if (selftest.problems.length > 0) throw new Error(`${selftest.problems.join("; ")} (${selftest.summary})`);
+    log(`Smoke test passed: ${selftest.summary}.`);
   } catch (error) {
     failure = error;
   }
@@ -374,7 +453,9 @@ async function smokeTestGuestImage({
 module.exports = {
   FIRST_GUEST_IMAGE,
   GUEST_NO_CACHE,
+  SELFTEST_POLLS,
   checkGuestHealth,
+  checkSelftestReport,
   decideGuestStep,
   describeLiveGuest,
   firstGuestImageRefusal,
@@ -382,6 +463,7 @@ module.exports = {
   materializeGuestBuild,
   readGuestBuild,
   rollbackCommands,
+  selftestLaunchCommand,
   smokeTestGuestImage,
   stageGuestImageArgs,
 };

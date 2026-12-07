@@ -31,7 +31,7 @@ const require = createRequire(import.meta.url);
 const {
   compileDockerignore, dirtyGuestInputs, fingerprintFromEntries, gitReader, isExcluded, readGuestTree,
 } = require("./lib/guest-fingerprint.cjs");
-const { checkGuestHealth } = require("./lib/guest-deploy.cjs");
+const { SELFTEST_POLLS, checkGuestHealth, checkSelftestReport } = require("./lib/guest-deploy.cjs");
 const { main } = require("./deploy.cjs");
 const { formatOutcome, guestStatus } = require("./guest-status.cjs");
 const {
@@ -270,12 +270,21 @@ try {
   const otherTag = `g${"e".repeat(12)}-${"1".repeat(9)}`;
   const otherGuest = { imageTag: otherTag, fingerprint: "e".repeat(12), expectedFingerprint: "e".repeat(12), current: true };
   const FIRST = ["--first-guest-image"];
-  const smokeCalls = ["machine run", "machines list", "machine wait", "machine exec", "machine destroy", "machines list"];
+  // H27: /health, then the image self-test is started and its result file read (once when it is already done).
+  const smokeCalls = ["machine run", "machines list", "machine wait", "machine exec", "machine exec", "machine exec", "machine destroy", "machines list"];
+  const selftestSteps = ["preflight", "write", "seed", "dev-start", "first-page", "add-package", "page-after-add", "second-workspace", "cleanup"];
+  const stepMs = { seed: 12, "first-page": 17_000, "add-package": 9_000 };
+  const passingSelftest = () => ({
+    selftest: "sajtmaskin-preview-guest-selftest", ok: true, running: false, exitCode: 0, error: null,
+    limits: { maxSeedMs: 20_000 }, package: "three", totalMs: 61_234,
+    steps: selftestSteps.map((step) => ({ step, ok: true, ms: stepMs[step] ?? 100, ...(step === "seed" ? { detail: { method: "in-place", mode: "exact" } } : {}) })),
+  });
 
-  function makeFly({ live = { release: { sourceSha: sha4 }, guest: oldGuest }, after, fail = {}, during = {}, execHealth, npmStatus = 0, otherMachines = [] } = {}) {
+  function makeFly({ live = { release: { sourceSha: sha4 }, guest: oldGuest }, after, fail = {}, during = {}, execHealth, selftestLaunch, selftestReport, npmStatus = 0, otherMachines = [] } = {}) {
     const state = {
       calls: [], events: [], logs: [], warnings: [], npm: [], sleeps: 0, token: null, name: null, deployed: false, build: null,
       destroyed: [], smokeCwds: new Set(), signals: new EventEmitter(), listenersDuringRun: null,
+      selftestLaunches: [], selftestOut: null, selftestReads: 0,
     };
     const afterHealth = after ?? { release: { sourceSha: sha5 }, guest: currentAfterDeploy };
     const keyOf = (args) => (args[0] === "deploy" ? (args.includes("--build-only") ? "build" : "host") : `${args[0]} ${args[1]}`);
@@ -319,11 +328,27 @@ try {
           return { status: 0, stdout: "" };
         case "machine exec": {
           assert.equal(args[2], "smoke1");
-          assert.ok(args.at(-1).includes(`x-sajtmaskin-guest-token:${state.token}`), "D4: the exec sends the smoke token header");
-          const health = execHealth
-            ? execHealth(state)
-            : { ok: true, chatId: state.name, release: { sourceSha: sha5, fingerprint: fingerprint5 }, warm: { fingerprint: "w".repeat(64), cache: { failed: 0 } } };
-          return { status: 0, stdout: `${JSON.stringify(health)}\n` };
+          const command = args.at(-1);
+          if (command.includes("/health")) {
+            assert.ok(command.includes(`x-sajtmaskin-guest-token:${state.token}`), "D4: the exec sends the smoke token header");
+            const health = execHealth
+              ? execHealth(state)
+              : { ok: true, chatId: state.name, release: { sourceSha: sha5, fingerprint: fingerprint5 }, warm: { fingerprint: "w".repeat(64), cache: { failed: 0 } } };
+            return { status: 0, stdout: `${JSON.stringify(health)}\n` };
+          }
+          if (command.includes("selftest.cjs")) {
+            state.selftestLaunches.push(command);
+            state.selftestOut = command.match(/--out (\S+)/)?.[1] ?? null;
+            if (selftestLaunch) return selftestLaunch(state);
+            return { status: 0, stdout: `${JSON.stringify({ selftest: "sajtmaskin-preview-guest-selftest", detached: true, pid: 42, out: state.selftestOut })}\n` };
+          }
+          if (command.startsWith("cat ")) {
+            assert.equal(command, `cat ${state.selftestOut}`, "H27 D2: the result file the self-test was started with is read");
+            state.selftestReads += 1;
+            const report = selftestReport ? selftestReport(state) : passingSelftest();
+            return { status: 0, stdout: `${JSON.stringify(report, null, 2)}\n` };
+          }
+          throw new Error(`unexpected exec ${command}`);
         }
         case "machine destroy":
           state.destroyed.push(args[2]);
@@ -455,6 +480,62 @@ try {
   assert.ok(rollbackLine < fly.events.indexOf("fly:secrets set"), "D4: before the host is pointed at the new image");
   assert.ok(fly.logs.includes(`Verified: guest.current is true (${tag5}).`), "D4(f)");
   assert.ok(!fly.printed().includes(fly.token), "D4: the smoke token is never printed");
+  // H27 D2: the image self-test runs in the smoke machine, once, and the smoke test says how long the seed took.
+  assert.equal(fly.selftestLaunches.length, 1, "H27 D2: the self-test is started once");
+  assert.equal(
+    fly.selftestLaunches[0],
+    `/usr/bin/env SAJTMASKIN_GUEST_TOKEN=${fly.token} /usr/local/bin/node /opt/sajtmaskin-guest/scripts/selftest.cjs --detach --out ${fly.selftestOut} --max-seed-ms 20000`,
+    "H27 D2: started detached with the smoke token, a result file and the 20 s seed limit",
+  );
+  assert.match(fly.selftestOut, /^\/tmp\/sajtmaskin-selftest-[a-f0-9]{8}\.json$/);
+  assert.ok(fly.logs.includes("Smoke test passed: seed in-place 0.0 s (limit 20.0 s), first page 17.0 s, three added in 9.0 s, total 61.2 s."),
+    `H27 D2: the smoke test reports the seed time (${fly.logs.filter((line) => line.startsWith("Smoke test")).join(" | ")})`);
+  assert.ok(fly.events.indexOf("log:Smoke test passed: seed in-place 0.0 s (limit 20.0 s), first page 17.0 s, three added in 9.0 s, total 61.2 s.") < fly.events.indexOf("fly:machine destroy"));
+
+  // H27 D2: a self-test that is still running is read again, 5 s apart.
+  fly = makeFly({ selftestReport: (state) => (state.selftestReads < 3 ? { selftest: "x", ok: null, running: true } : passingSelftest()) });
+  await main(FIRST, fly.deps());
+  assert.deepEqual([fly.selftestReads, fly.sleeps, fly.calls.at(-1)], [3, 3, "host"], "H27 D2: polled until finished, then the host");
+  // ... a failed self-test stops the deploy before anything is staged, with the step and its error, token redacted.
+  const failingSelftest = (state) => ({
+    ...passingSelftest(), ok: false, exitCode: 1, totalMs: 170_400,
+    error: `seed: seed took 169000 ms, limit 20000 ms (token ${state.token})`,
+    steps: [{ step: "preflight", ok: true, ms: 40 }, { step: "write", ok: true, ms: 30 }, { step: "seed", ok: false, ms: 169_000, error: "seed took 169000 ms, limit 20000 ms" }],
+  });
+  fly = makeFly({ selftestReport: failingSelftest });
+  const selftestFailure = await failed(main(FIRST, fly.deps()));
+  assert.match(selftestFailure.message, /^Guest smoke test failed for .*: the self-test failed at seed: seed: seed took 169000 ms, limit 20000 ms \(token <redacted>\) \(seed \? 169\.0 s \(limit 20\.0 s\), total 170\.4 s\)\. Nothing was staged and the host is unchanged\.$/);
+  assert.ok(!fly.printed().includes(fly.token) && !selftestFailure.message.includes(fly.token));
+  assert.deepEqual([fly.destroyed, fly.untouched()], [["smoke1"], true], "H27 D2: destroyed, host untouched after a failed self-test");
+  // ... a report that says ok without an in-place seed within the limit does not pass either.
+  fly = makeFly({ selftestReport: () => {
+    const report = passingSelftest();
+    report.steps.find((entry) => entry.step === "seed").detail.method = "hardlink";
+    return report;
+  } });
+  assert.match((await failed(main(FIRST, fly.deps()))).message, /the seed was hardlink in 0\.0 s, expected in-place within 20\.0 s/);
+  assert.ok(fly.untouched());
+  fly = makeFly({ selftestReport: () => ({ ...passingSelftest(), steps: passingSelftest().steps.filter((entry) => entry.step !== "first-page") }) });
+  assert.match((await failed(main(FIRST, fly.deps()))).message, /the self-test reports ok without passing first-page/);
+  // ... a start that fails is not retried (a second start would find the baseline used up).
+  fly = makeFly({ selftestLaunch: () => ({ status: 1, stderr: "Error: 408 timeout\n" }) });
+  assert.match((await failed(main(FIRST, fly.deps()))).message, /the image self-test did not start \(Error: 408 timeout\)/);
+  assert.deepEqual([fly.selftestLaunches.length, fly.selftestReads, fly.destroyed, fly.untouched()], [1, 0, ["smoke1"], true]);
+  fly = makeFly({ selftestLaunch: () => ({ status: 0, stdout: "Exit code: 127\n", stderr: "env: can't execute 'node': No such file or directory\n" }) });
+  assert.match((await failed(main(FIRST, fly.deps()))).message, /the image self-test did not start \(the answer was not the detached launch: env: can't execute 'node'/);
+  // ... one that never finishes fails after the last read.
+  fly = makeFly({ selftestReport: () => ({ selftest: "x", ok: null, running: true }) });
+  assert.match((await failed(main(FIRST, fly.deps()))).message, new RegExp(`the image self-test did not finish within ${SELFTEST_POLLS} reads 5\\.0 s apart \\(last: still running\\)`));
+  assert.deepEqual([fly.selftestReads, fly.destroyed, fly.untouched()], [SELFTEST_POLLS, ["smoke1"], true]);
+  // ... an unreadable result file is read again until the last read, and says what Fly printed.
+  fly = makeFly({ selftestReport: () => "cat: can't open" });
+  assert.match((await failed(main(FIRST, fly.deps()))).message, /did not finish within \d+ reads .*\(last: .*cat: can't open/);
+  // ... and Ctrl-C while waiting for it destroys the machine.
+  fly = makeFly();
+  const selftestInterrupt = await failed(main(FIRST, fly.deps({ sleep: async () => { fly.signals.emit("SIGINT"); } })));
+  assert.equal(selftestInterrupt.message, "Guest smoke test interrupted by SIGINT. No smoke machine is left. Nothing was staged and the host is unchanged.");
+  assert.deepEqual(fly.calls, ["build", "machine run", "machines list", "machine wait", "machine exec", "machine exec", "machine destroy", "machines list"],
+    "H27 D2: no read after the interrupt, only the cleanup");
 
   // Once the image in use carries a fingerprint, a different one is replaced without any flag.
   fly = makeFly({ live: { release: { sourceSha: sha4 }, guest: otherGuest } });
@@ -699,6 +780,7 @@ try {
   planText = fly.logs.join("\n");
   assert.match(planText, /Guest step: needed \(--first-guest-image: the image in use is unknown: the tag sha-e66108eeb carries no fingerprint/);
   assert.match(planText, new RegExp(`--no-cache --image-label ${tag5}`));
+  assert.match(planText, /the image self-test must pass \(seed in place within 20 s, next dev, the first page, a package from the cache\)/, "H27 D2: the plan names the self-test");
   assert.match(planText, new RegExp(`fly secrets set --stage -a local-test-app PREVIEW_GUEST_IMAGE=${imageRef5.replace(/[.]/g, "\\.")}`));
   assert.match(planText, /verify https:\/\/local-test-app\.fly\.dev\/health: release\.sourceSha [a-f0-9]{40} and guest\.current true/);
   assert.ok(fly.logs.at(-1).startsWith("--plan: nothing was built"));
@@ -719,6 +801,13 @@ try {
   // Pure smoke check helper: every field is required.
   assert.deepEqual(checkGuestHealth({ ok: true, chatId: "n", release: { sourceSha: sha5, fingerprint: fingerprint5 }, warm: { fingerprint: "w", cache: { failed: 0 } } },
     { chatId: "n", sourceSha: sha5, fingerprint: fingerprint5 }), []);
+  // H27 D2: the self-test verdict. A looser limit in the report never raises the 20 s one.
+  assert.deepEqual(checkSelftestReport(passingSelftest()).problems, []);
+  const slowSeed = passingSelftest();
+  slowSeed.limits.maxSeedMs = 600_000;
+  slowSeed.steps.find((entry) => entry.step === "seed").ms = 46_000;
+  assert.match(checkSelftestReport(slowSeed).problems.join(";"), /the seed was in-place in 46\.0 s, expected in-place within 20\.0 s/);
+  assert.match(checkSelftestReport(null).problems.join(";"), /the self-test failed: no error reported/);
 
   console.log("OK guest release (H22): Git fingerprint, baked identity in agent /health, guest-status outcomes, first guest image only on request, deploy guest step with smoke test, cleanup on failure and interrupt, rollback and token redaction");
 } finally {

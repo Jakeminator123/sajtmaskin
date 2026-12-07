@@ -1,7 +1,9 @@
 "use strict";
 
 // Self-test of a guest image, run INSIDE one throwaway machine before the
-// host is pointed at the image (H27). It talks only to this machine's own
+// host is pointed at the image (H27): the deploy's smoke test
+// (preview-host/scripts/lib/guest-deploy.cjs) starts it detached and accepts
+// the image only when every step passed. It talks only to this machine's own
 // agent on loopback and takes the same steps the control plane takes for a
 // new chat:
 //
