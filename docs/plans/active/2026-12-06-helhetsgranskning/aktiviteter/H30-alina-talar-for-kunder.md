@@ -23,8 +23,8 @@ aktivering ändras ingenting.
 
 ## Ägarbeslut 2026-12-07
 
-Ägarens ord: «Alina ska visst vara på men kanske med motsvarande typ 5 USD som
-kostnadstak eller liknande för respektive användare och dag.» Ägaren vill på
+Ägarens ord, ordagrant: «Alena ska visst vara på men kanskemed motsvarande typ
+5 usd som kostnadstak llr likannde för espektive användare och dag.» Ägaren vill på
 sikt att den talande avataren även hälsar kunder som kommer via kampanjmejlets
 länk («Hej Jakob, först har jag bara ett par frågor …»). Det är PR B.
 Ägarens standardsvar på följdfrågor är «ja», så orkestratorns rekommenderade
@@ -56,7 +56,7 @@ val nedan gäller.
 |---|---|
 | Ska CPU-podden på RunPod gå dygnet runt, och vad kostar den per timme? | Talet för kunder kräver att podden är igång. Poddens timpris ligger utanför taken ovan och bokförs separat. |
 | Höjs `ALINA_MONTHLY_STOP_USD` på podden till cirka 300 USD? | Det gemensamma taket på 10 USD per dygn kan ge cirka 300 USD i månaden. Med nuvarande 200 USD stoppar nödbromsen talet för alla, även admin, före månadens slut. |
-| När sätts `ALINA_AVATAR_AUDIENCE=accounts` i Vercel, först i preview? | Standardvärdet `admin` gör mergen ofarlig. Aktiveringen är ägarens steg och kräver ingen ny deploy av koden. |
+| När sätts `ALINA_AVATAR_AUDIENCE=accounts` i Vercel, först i preview? | Standardvärdet `admin` gör mergen ofarlig. Aktiveringen är ägarens steg: variabeln ändras i Vercel och gäller från nästa deploy (en omdeploy räcker). Ingen kodändring behövs. |
 
 ## Uppföljningar (inte i PR A)
 
