@@ -67,3 +67,42 @@ describe("verksamhetsbeskrivningen blir korta, ärliga rubriker", () => {
     expect(sentenceCase("VVS-installationer")).toBe("VVS-installationer");
   });
 });
+
+// Standardklausuler i bolagsordningar. Sidan får aldrig påstå att företaget gör
+// det registret säger att det inte gör.
+describe("undantag i bolagsordningen blir aldrig en tjänst", () => {
+  it.each([
+    ["Bolaget ska bedriva konsultverksamhet inom management. Bolaget ska inte bedriva verksamhet som avses i lagen (2004:297) om bank- och finansieringsrörelse.", ["Konsultverksamhet inom management"]],
+    ["Bolaget ska bedriva redovisningstjänster, dock ej verksamhet som avses i lagen om bank- och finansieringsrörelse.", ["Redovisningstjänster"]],
+    ["Bolaget ska bedriva handel med kläder. Bolaget ska ej driva verksamhet som omfattas av lagen om värdepappersmarknaden.", ["Handel med kläder"]],
+    ["Bolaget skall bedriva städtjänster. Bolaget skall icke bedriva verksamhet enligt bankrörelselagen.", ["Städtjänster"]],
+    ["Bolaget ska bedriva snickeri, men ska inte bedriva byggverksamhet.", ["Snickeri"]],
+    ["Bolaget ska bedriva konsultverksamhet inom IT och ska inte bedriva finansieringsrörelse.", ["Konsultverksamhet inom IT"]],
+    ["Bolaget ska bedriva transporter med undantag för farligt gods.", ["Transporter"]],
+    ["Bolaget ska bedriva försäljning av livsmedel (ej alkohol) och catering.", ["Försäljning av livsmedel och catering"]],
+    ["Bolaget ska bedriva odling av grönsaker. Verksamheten är inte tillståndspliktig.", ["Odling av grönsaker"]],
+    ["Dock ej sådan verksamhet som kräver tillstånd.", []],
+    ["Holding i Umeå AB ska inte bedriva verksamhet som avses i lagen om bank- och finansieringsrörelse.", []],
+    ["Rör, Värme och Sanitet AB ska inte bedriva verksamhet som avses i lagen om bank- och finansieringsrörelse.", []],
+    ["Bygg och Montage AB ska inte bedriva finansieringsrörelse.", []],
+  ])("%s", (description, titles) => {
+    expect(quickActivities(description, false)).toEqual(titles);
+  });
+
+  it("behåller en egenskap med bindestreck", () => {
+    expect(quickActivities("Bolaget ska bedriva ideell, icke-kommersiell kulturverksamhet.", false).join(" ")).toContain("Icke-kommersiell kulturverksamhet");
+  });
+
+  it("låter inget undantag nå rubrik, ingress eller kort", () => {
+    const texts = [
+      "Bolaget ska bedriva konsultverksamhet inom management. Bolaget ska inte bedriva verksamhet som avses i lagen (2004:297) om bank- och finansieringsrörelse.",
+      "Bolaget ska bedriva redovisningstjänster, dock ej verksamhet som avses i lagen om bank- och finansieringsrörelse.",
+      "Bolaget skall icke bedriva verksamhet enligt bankrörelselagen. Bolaget ska ej driva tillståndspliktig verksamhet.",
+    ];
+    for (const text of texts) {
+      for (const offering of quickOfferings(text, false)) {
+        expect(`${offering.title} ${offering.description}`).not.toMatch(/(?<![\p{L}-])(?:ej|inte|icke|dock|bank|finansiering)/iu);
+      }
+    }
+  });
+});

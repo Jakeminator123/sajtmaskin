@@ -401,3 +401,21 @@ describe("branschtemade snabbförslag", () => {
     }
   });
 });
+
+describe("bolagsordningens undantag syns aldrig på sidan", () => {
+  it.each([
+    ["Konsult – Management", "Bolaget ska bedriva konsultverksamhet inom management. Bolaget ska inte bedriva verksamhet som avses i lagen (2004:297) om bank- och finansieringsrörelse."],
+    ["Ekonomi/Redovisning/Revision", "Bolaget ska bedriva redovisningstjänster, dock ej verksamhet som avses i lagen om bank- och finansieringsrörelse."],
+    ["Övrigt", "Bolaget ska bedriva uthyrning av maskiner. Dock ej sådan verksamhet som kräver tillstånd."],
+  ])("%s", (industry, businessDescription) => {
+    const site = prepareQuickSite({ companyName: "Holding i Umeå AB", industry, businessDescription, registeredOffice: "Umeå" })!;
+    expect(site).not.toBeNull();
+    // Allt som härleds ur registret sparas i förslaget: rubrik, ingress, Om oss och kort.
+    // Temats egna hjälptexter («Allt behöver inte vara klart.») hör inte hit.
+    const derived = JSON.stringify(site);
+    expect(derived).not.toMatch(/(?<![\p{L}-])(?:ej|inte|icke|dock)(?![\p{L}-])/iu);
+    expect(derived).not.toMatch(/bank|finansieringsrörelse|tillstånd/iu);
+    expect(renderQuickSiteHtml(site)).not.toMatch(/bank|finansieringsrörelse|tillståndspliktig/iu);
+    expect(site.offerings.length).toBeGreaterThan(0);
+  });
+});

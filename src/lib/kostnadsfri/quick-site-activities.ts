@@ -204,6 +204,35 @@ function normalizeText(text: string): string {
     .trim();
 }
 
+// Bolagsordningens undantag («ska inte bedriva verksamhet som avses i lagen om
+// bank- och finansieringsrörelse», «dock ej …», «med undantag för …») får aldrig
+// bli en tjänst: sidan skulle då påstå motsatsen till registret. «icke-kommersiell»
+// med bindestreck är en egenskap och behålls.
+const EXCLUSION = /(?<![\p{L}-])(?:ej|inte|icke|undantag|undantaget|undantagen)(?![\p{L}-])/iu;
+const EXCLUSION_LINK = /[\s,;]*(?:(?:dock|men|och|samt|som|med)(?![\p{L}])\s*)*$/iu;
+// «ska inte», «skall dock ej», «bedriver inte»: hela satsen är nekad, inte bara slutet.
+const NEGATED_PREDICATE = /(?<![\p{L}])(?:ska|skall|skal|skatt|får|kan|kommer att|kommer|bedriver|driver|avser|utför|omfattar|är)\s+(?:dock\s+)?$/iu;
+
+const AFFIRMED_PREDICATE = /(?<![\p{L}])(?:ska|skall|skal|skatt|kommer|bedriv\p{L}*|driv\p{L}*|erbjud\p{L}*|tillhandahåll\p{L}*|utför\p{L}*|omfattar|är)(?![\p{L}])/iu;
+
+/** Meningen fram till första undantaget; allt därefter räknar upp det bolaget inte gör. */
+function affirmedPart(sentence: string): string {
+  // «försäljning av livsmedel (ej alkohol)» behåller ledet utan parentesen.
+  const text = sentence.replace(/\s*\([^()]*\)/gu, (group) => (EXCLUSION.test(group) ? "" : group));
+  const exclusion = EXCLUSION.exec(text);
+  if (!exclusion) return text;
+  let kept = text.slice(0, exclusion.index);
+  if (NEGATED_PREDICATE.test(kept)) {
+    // «… X, men ska inte bedriva Y» och «… X och ska inte bedriva Y»: behåll det
+    // som stod före den nekade satsen, men bara om det är en egen sats med verb.
+    // «Rör, Värme och Sanitet AB ska inte …» har bara namnet före och stryks helt.
+    const boundary = Math.max(kept.lastIndexOf(","), kept.lastIndexOf(";"), kept.lastIndexOf(" men "), kept.lastIndexOf(" och "), kept.lastIndexOf(" samt "));
+    kept = boundary > 0 ? kept.slice(0, boundary) : "";
+    if (!AFFIRMED_PREDICATE.test(kept)) return "";
+  }
+  return kept.replace(EXCLUSION_LINK, "").trim();
+}
+
 function sentences(text: string): string[] {
   return text.split(/(?<![\s.](?:t\.ex|bl\.a)\.)(?<=[.!?])\s+(?=\p{Lu})/u);
 }
@@ -323,7 +352,8 @@ export function quickOfferings(description: string | null | undefined, keepHoldi
 
   for (const sentence of sentences(text)) {
     if (drafts.length >= MAX_OFFERINGS) break;
-    let core = stripLead(sentence.replace(/[.!?]+$/u, ""));
+    let core = stripLead(affirmedPart(sentence.replace(/[.!?]+$/u, "")));
+    if (!core) continue;
     // Syftesprosa («Genom rådgivning … hjälpa kunder att …») och bolagsstruktur.
     if (/^genom\s/iu.test(core) || /verksamhetsställen|dotterbolag|lagerbolag/iu.test(core)) continue;
     core = FILLER.reduce((value, pattern) => value.replace(pattern, ""), stripTail(core));
