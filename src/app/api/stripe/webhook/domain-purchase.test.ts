@@ -507,4 +507,33 @@ describe("stripe webhook — domain purchase", () => {
     expect(calls.createTransaction).toHaveBeenCalledTimes(1);
     expect(calls.fulfil).not.toHaveBeenCalled();
   });
+
+  // En checkout som skapades före en prisändring betalades med det gamla
+  // beloppet. Webhooken ger då de credits som stod i sessionen, aldrig
+  // dagens paketstorlek för samma id.
+  it("grants the credits frozen in the session, not today's package size", async () => {
+    constructedEvent = {
+      id: "evt_3",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_before_price_change",
+          mode: "payment",
+          payment_intent: "pi_3",
+          metadata: { userId: "usr_1", packageId: "popular", diamonds: "99" },
+        },
+      },
+    };
+
+    const res = await POST(webhookRequest() as never);
+    expect(res.status).toBe(200);
+    expect(calls.createTransaction).toHaveBeenCalledExactlyOnceWith(
+      "usr_1",
+      "purchase",
+      99,
+      "Köp: popular",
+      "pi_3",
+      "cs_before_price_change",
+    );
+  });
 });

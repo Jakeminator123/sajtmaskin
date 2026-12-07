@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CREDIT_PACKAGES } from "@/lib/billing/credit-packages";
+import { CREDIT_PACKAGES, PREVIOUS_CREDIT_PACKAGE_SIZES } from "@/lib/billing/credit-packages";
 import {
   categories,
   creditPackageCopy,
@@ -10,13 +10,21 @@ import {
   homepageTrustPoints,
 } from "./landing-chat-data";
 
+// Pris och storlek ägs av `credit-packages.ts`; marknadstexten får inte
+// upprepa dagens eller tidigare tal.
+const PACKAGE_NUMBERS = new RegExp(
+  `\\b(${[...CREDIT_PACKAGES, ...PREVIOUS_CREDIT_PACKAGE_SIZES]
+    .flatMap((pkg) => [pkg.price, pkg.credits])
+    .join("|")})\\b`,
+);
+
 describe("creditPackageCopy", () => {
   it("covers every canonical credit package without listing prices", () => {
     for (const pkg of CREDIT_PACKAGES) {
       const copy = creditPackageCopy[pkg.id];
       expect(copy.description.length).toBeGreaterThan(0);
       expect(copy.cta).toContain(pkg.name);
-      expect(JSON.stringify(copy)).not.toMatch(/\b(49|99|179)\b/);
+      expect(JSON.stringify(copy)).not.toMatch(PACKAGE_NUMBERS);
       expect(copy.features.join(" ")).toMatch(/beror på vad du gör/i);
     }
   });
@@ -38,7 +46,9 @@ describe("homepage copy contracts", () => {
 
   it("explains credits without inventing a per-credit page or prompt count", () => {
     const faq = JSON.stringify(homepageCreditFaq);
-    expect(faq).toContain("1 kr = 1 credit");
+    // Listpriset står som Startpaketets pris, inte som ett löfte om alla paket.
+    expect(faq).toContain("En credit kostar 1 kr i Startpaketet, och större paket ger fler credits per krona.");
+    expect(faq).not.toContain("1 kr = 1 credit");
     expect(faq).toMatch(/kreditkort/i);
     expect(faq).toMatch(/tar slut/i);
     expect(faq).toMatch(/beror på vad du gör/i);

@@ -1313,19 +1313,19 @@
       "key": "STRIPE_PRICE_STARTER",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Optional Stripe price id for the Starter pack (49 kr / 49 credits). Keep unset so checkout uses price_data from credit-packages.ts. If set it must be a price_ id whose amount matches 49 SEK. Non-sensitive catalog id; do not use the retired STRIPE_PRICE_10_CREDITS name."
+      "notes": "Optional Stripe price id for the Starter pack (180 kr / 180 credits). Keep unset so checkout uses price_data from credit-packages.ts. Checkout uses a set price_ id only when Stripe reports an active one-time price of 18000 öre in sek; otherwise it logs and falls back to price_data. Non-sensitive catalog id; do not use the retired STRIPE_PRICE_10_CREDITS name."
     },
     {
       "key": "STRIPE_PRICE_POPULAR",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Optional Stripe price id for the Popular pack (99 kr / 99 credits). Keep unset so checkout uses price_data from credit-packages.ts. If set it must be a price_ id whose amount matches 99 SEK. Non-sensitive catalog id; do not use the retired STRIPE_PRICE_25_CREDITS name."
+      "notes": "Optional Stripe price id for the Popular pack (360 kr / 400 credits). Keep unset so checkout uses price_data from credit-packages.ts. Checkout uses a set price_ id only when Stripe reports an active one-time price of 36000 öre in sek; otherwise it logs and falls back to price_data. Non-sensitive catalog id; do not use the retired STRIPE_PRICE_25_CREDITS name."
     },
     {
       "key": "STRIPE_PRICE_PRO",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Optional Stripe price id for the Pro pack (179 kr / 179 credits). Keep unset so checkout uses price_data from credit-packages.ts. If set it must be a price_ id whose amount matches 179 SEK. Non-sensitive catalog id; do not use the retired STRIPE_PRICE_50_CREDITS name."
+      "notes": "Optional Stripe price id for the Pro pack (720 kr / 850 credits). Keep unset so checkout uses price_data from credit-packages.ts. Checkout uses a set price_ id only when Stripe reports an active one-time price of 72000 öre in sek; otherwise it logs and falls back to price_data. Non-sensitive catalog id; do not use the retired STRIPE_PRICE_50_CREDITS name."
     },
     {
       "key": "STRIPE_SECRET_KEY",

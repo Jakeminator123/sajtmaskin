@@ -1,42 +1,66 @@
 import { describe, expect, it } from "vitest";
 import {
   CREDIT_PACKAGE_SEK_PER_CREDIT_ORE,
+  CREDIT_PACKAGE_VAT_PERCENT,
   CREDIT_PACKAGES,
+  PREVIOUS_CREDIT_PACKAGE_SIZES,
   creditPackageIdFromPurchaseDescription,
   creditPackageMeasurement,
   getCreditPackageById,
+  resolvePurchasedCreditPackage,
 } from "./credit-packages";
-import { DEFAULT_SEK_PER_CREDIT_ORE } from "./model-cost";
+import { DEFAULT_MARKUP_BASIS_POINTS, DEFAULT_SEK_PER_CREDIT_ORE } from "./model-cost";
 
-describe("H03: avräkningens kreditvärde följer paketpriset", () => {
-  it("never values a settled credit above what the customer pays for one", () => {
+function orePerCredit(pkg: { price: number; credits: number }): number {
+  return (pkg.price * 100) / pkg.credits;
+}
+
+describe("avräkningens kreditvärde är listpriset", () => {
+  it("is the Startpaket's price per credit, 1 kr = 1 credit, and the settlement default", () => {
+    const starter = getCreditPackageById("starter")!;
+    expect(CREDIT_PACKAGE_SEK_PER_CREDIT_ORE).toBe(orePerCredit(starter));
+    expect(CREDIT_PACKAGE_SEK_PER_CREDIT_ORE).toBe(100);
+    expect(DEFAULT_SEK_PER_CREDIT_ORE).toBe(CREDIT_PACKAGE_SEK_PER_CREDIT_ORE);
+  });
+
+  it("never prices a package above the list price, so a discount never makes a build cost more credits", () => {
     for (const pkg of CREDIT_PACKAGES) {
-      const paidOrePerCredit = (pkg.price * 100) / pkg.credits;
-      expect(DEFAULT_SEK_PER_CREDIT_ORE).toBeLessThanOrEqual(paidOrePerCredit);
-      expect(CREDIT_PACKAGE_SEK_PER_CREDIT_ORE).toBeLessThanOrEqual(paidOrePerCredit);
+      expect(orePerCredit(pkg)).toBeLessThanOrEqual(CREDIT_PACKAGE_SEK_PER_CREDIT_ORE);
     }
   });
 
-  it("derives the settlement default from the packages: 1 kr = 1 credit", () => {
-    expect(DEFAULT_SEK_PER_CREDIT_ORE).toBe(CREDIT_PACKAGE_SEK_PER_CREDIT_ORE);
-    expect(DEFAULT_SEK_PER_CREDIT_ORE).toBe(100);
+  // Rabatten i de större paketen tas ur marginalen. Den får aldrig ta oss
+  // under modellkostnaden: netto efter moms ska varje såld credit ge mer än
+  // vad en avräknad credit kostar i modellanrop vid standardpåslaget.
+  it("sells no package below model cost at the default markup", () => {
+    const modelCostOrePerCredit =
+      (DEFAULT_SEK_PER_CREDIT_ORE * 10_000) / DEFAULT_MARKUP_BASIS_POINTS;
+    for (const pkg of CREDIT_PACKAGES) {
+      const netRevenueOrePerCredit =
+        (orePerCredit(pkg) * 100) / (100 + CREDIT_PACKAGE_VAT_PERCENT);
+      expect(netRevenueOrePerCredit, pkg.id).toBeGreaterThan(modelCostOrePerCredit);
+    }
   });
 });
 
 describe("CREDIT_PACKAGES", () => {
-  it("owns the three one-time packages at 1 kr = 1 credit", () => {
-    expect(CREDIT_PACKAGES.map((pkg) => [pkg.id, pkg.credits, pkg.price])).toEqual([
-      ["starter", 49, 49],
-      ["popular", 99, 99],
-      ["pro", 179, 179],
+  it("owns the three one-time packages with a falling price per credit", () => {
+    expect(
+      CREDIT_PACKAGES.map((pkg) => [pkg.id, pkg.name, pkg.price, pkg.credits, pkg.savings]),
+    ).toEqual([
+      ["starter", "Startpaket", 180, 180, 0],
+      ["popular", "Mellanpaket", 360, 400, 10],
+      ["pro", "Storpaket", 720, 850, 15],
     ]);
-    expect(CREDIT_PACKAGES[1]?.popular).toBe(true);
+    expect(CREDIT_PACKAGES.filter((pkg) => pkg.popular).map((pkg) => pkg.id)).toEqual(["popular"]);
+    const perCredit = CREDIT_PACKAGES.map(orePerCredit);
+    expect([...perCredit].sort((a, b) => b - a)).toEqual(perCredit);
   });
 
-  it("keeps credits identical to the kronor price", () => {
+  it("shows a saving that matches the price per credit against the list price", () => {
     for (const pkg of CREDIT_PACKAGES) {
-      expect(pkg.credits).toBe(pkg.price);
-      expect(pkg.savings).toBe(0);
+      const discount = 100 - (orePerCredit(pkg) * 100) / CREDIT_PACKAGE_SEK_PER_CREDIT_ORE;
+      expect(pkg.savings, pkg.id).toBe(Math.round(discount));
     }
   });
 
@@ -45,38 +69,61 @@ describe("CREDIT_PACKAGES", () => {
     expect(getCreditPackageById("missing")).toBeUndefined();
   });
 
-  it("aliases retired package ids to the 1 kr = 1 credit packs", () => {
-    expect(getCreditPackageById("10_credits")).toMatchObject({
-      id: "starter",
-      credits: 49,
-      price: 49,
-    });
-    expect(getCreditPackageById("25_credits")).toMatchObject({
-      id: "popular",
-      credits: 99,
-      price: 99,
-    });
-    expect(getCreditPackageById("50_credits")).toMatchObject({
-      id: "pro",
-      credits: 179,
-      price: 179,
-    });
+  it("aliases retired package ids to today's packages", () => {
+    expect(getCreditPackageById("10_credits")?.id).toBe("starter");
+    expect(getCreditPackageById("25_credits")?.id).toBe("popular");
+    expect(getCreditPackageById("50_credits")?.id).toBe("pro");
+  });
+});
+
+describe("köphistorik: priset som gällde för ett köp", () => {
+  it("keeps the earlier sizes at 1 kr = 1 credit, distinct from today's", () => {
+    expect(PREVIOUS_CREDIT_PACKAGE_SIZES.map((size) => [size.id, size.credits, size.price])).toEqual([
+      ["starter", 49, 49],
+      ["popular", 99, 99],
+      ["pro", 179, 179],
+    ]);
+    for (const size of PREVIOUS_CREDIT_PACKAGE_SIZES) {
+      expect(getCreditPackageById(size.id)?.credits).not.toBe(size.credits);
+    }
   });
 
-  it("parses webhook purchase descriptions into pixel minor units", () => {
+  it("resolves today's and earlier sizes, also behind a retired id, and nothing else", () => {
+    expect(resolvePurchasedCreditPackage("pro", 850)).toMatchObject({ pkg: { id: "pro" }, price: 720 });
+    expect(resolvePurchasedCreditPackage("pro", 179)).toMatchObject({ pkg: { id: "pro" }, price: 179 });
+    expect(resolvePurchasedCreditPackage("10_credits", 49)).toMatchObject({
+      pkg: { id: "starter", name: "Startpaket" },
+      price: 49,
+    });
+    expect(resolvePurchasedCreditPackage("10_credits", 10)).toBeNull();
+    // Ett tidigare paket ger inte ett annat pakets pris.
+    expect(resolvePurchasedCreditPackage("starter", 99)).toBeNull();
+    expect(resolvePurchasedCreditPackage("missing", 180)).toBeNull();
+    expect(resolvePurchasedCreditPackage(null, 180)).toBeNull();
+  });
+
+  it("parses webhook purchase descriptions into the amount that was paid", () => {
     expect(creditPackageIdFromPurchaseDescription("Köp: popular")).toBe("popular");
     expect(creditPackageIdFromPurchaseDescription("Köp: 10_credits")).toBe("10_credits");
     expect(creditPackageIdFromPurchaseDescription("refund")).toBeUndefined();
-    expect(creditPackageMeasurement("popular")).toEqual({
+    expect(creditPackageMeasurement("popular", 400)).toEqual({
+      packageId: "popular",
+      name: "Mellanpaket",
+      amount: 36000,
+      currency: "SEK",
+    });
+    // En checkout som startades före prisändringen gav 99 credits för 99 kr.
+    expect(creditPackageMeasurement("popular", 99)).toEqual({
       packageId: "popular",
       name: "Mellanpaket",
       amount: 9900,
       currency: "SEK",
     });
-    expect(creditPackageMeasurement("10_credits")).toMatchObject({
+    expect(creditPackageMeasurement("10_credits", 49)).toMatchObject({
       packageId: "starter",
       amount: 4900,
     });
-    expect(creditPackageMeasurement("missing")).toBeNull();
+    expect(creditPackageMeasurement("popular", 25)).toBeNull();
+    expect(creditPackageMeasurement("missing", 400)).toBeNull();
   });
 });

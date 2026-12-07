@@ -25,7 +25,10 @@ const models = priceTable.models as Record<string, PriceModel>;
 export const MODEL_PRICE_VERSION = `${priceTable.schemaVersion}:${priceTable.verifiedAt}`;
 export const DEFAULT_USD_TO_SEK_ORE = Math.round(priceTable.fx.usdToSek * 100);
 export const DEFAULT_MARKUP_BASIS_POINTS = 20_000;
-/** Härlett ur paketpriset (1 kr = 1 credit), inte ett eget antagande. */
+/**
+ * Listpriset för en credit (Startpaketet, 1 kr = 1 credit), inte ett eget
+ * antagande. Rabatten i de större paketen ändrar inte vad ett bygge drar.
+ */
 export const DEFAULT_SEK_PER_CREDIT_ORE = CREDIT_PACKAGE_SEK_PER_CREDIT_ORE;
 
 export type BillableTokenUsage = {

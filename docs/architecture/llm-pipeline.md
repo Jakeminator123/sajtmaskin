@@ -320,10 +320,12 @@ Organisationsvid kontoavstämning är adminskyddad serverfunktion, aldrig
 debiteringens hot path eller en klientexponerad adminnyckel. Webhooken äger inte
 vanlig strömmad usage.
 
-1 kr = 1 credit: `sekPerCreditOre` är 100 och får aldrig överstiga paketpriset
-(`CREDIT_PACKAGE_SEK_PER_CREDIT_ORE` i `credit-packages.ts`). Admin kan inte spara
-ett högre värde, och en äldre lagrad rad (migrationens 300) läses och fryses som
-paketpriset. Admission kräver startkravet i `GENERATION_START_CREDITS`
+1 kr = 1 credit: `sekPerCreditOre` är 100 och får aldrig överstiga listpriset,
+Startpaketets pris per credit (`CREDIT_PACKAGE_SEK_PER_CREDIT_ORE` i
+`credit-packages.ts`). De större paketen säljer credits billigare (2026-12-07);
+rabatten tas ur marginalen och ändrar inte hur många credits ett bygge drar.
+Admin kan inte spara ett högre värde, och en äldre lagrad rad (migrationens 300)
+läses och fryses som listpriset. Admission kräver startkravet i `GENERATION_START_CREDITS`
 ([pricing.ts](../../src/lib/credits/pricing.ts)), aldrig lägre än åtgärdens fasta
 pris. Planläget och importen (`/api/engine/chats/init`) drar bara sitt fasta
 pris och kräver därför bara det (`fixedPriceOnly`).
