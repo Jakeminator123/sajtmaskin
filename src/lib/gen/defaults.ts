@@ -121,6 +121,10 @@ export const ENGINE_ROUTE_MAX_DURATION_SECONDS = readIntEnv(
 // route budget and skip `finally { releaseVersionLease }` (Codex P1 #284).
 export const VERIFY_REPAIR_ROUTE_BUDGET_SECONDS = rt.verifyRepairRouteMaxDurationSeconds.default;
 
+// Same rule for the create/follow-up stream routes: their baked `maxDuration`
+// comes from this default, so anything that must outlast a build derives here.
+export const ENGINE_ROUTE_BUDGET_SECONDS = rt.engineRouteMaxDurationSeconds.default;
+
 /** Watchdog for versions stuck in `verifying` — aligned with the static repair/quality-gate route budget. */
 export const STALE_VERIFICATION_TIMEOUT_MS = VERIFY_REPAIR_ROUTE_BUDGET_SECONDS * 1000;
 

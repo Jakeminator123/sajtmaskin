@@ -1,10 +1,28 @@
 import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { engineChats, promptHandoffs } from "@/lib/db/schema";
+import { ENGINE_ROUTE_BUDGET_SECONDS } from "@/lib/gen/defaults";
 
 /** Private durable orders share the existing handoff store, never its public consume API. */
 export const BUILD_REQUEST_PREFIX = "build_request:";
 const SOURCE = "engine-build-request";
+
+/**
+ * A receipt is written inside the create/follow-up request, and nothing in
+ * that request (its `after()` cleanup included) runs past the route's baked
+ * `maxDuration`. A receipt still pending after that ceiling therefore belongs
+ * to an invocation that no longer exists; the minute of margin covers the
+ * last receipt write in flight at the ceiling. Compared in SQL against the
+ * database clock, the same clock that stamped `created_at`.
+ */
+export const BUILD_REQUEST_DEAD_AFTER_SECONDS = ENGINE_ROUTE_BUDGET_SECONDS + 60;
+const receiptOutlivedItsBuild = sql<boolean>`${promptHandoffs.created_at} < now() - ${BUILD_REQUEST_DEAD_AFTER_SECONDS} * interval '1 second'`;
+
+type ReceiptPayload = Record<string, unknown> | null | undefined;
+/** Pending without a terminal marker after the ceiling: read it as failed, rebuild on a new attempt. */
+export function isDeadPendingReceipt(payload: ReceiptPayload, outlivedItsBuild: boolean): boolean {
+  return outlivedItsBuild && payload?.pending === true && payload.settled !== true && payload.failed !== true;
+}
 export type BuildRequest = { id: string; userId: string; projectId: string; digest: string };
 export type BuildRequestOutcome = { state: "pending" | "completed" | "failed" | "unknown"; versionId?: string };
 export const validBuildRequestId = (id: string | null) => id === null || /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
@@ -43,12 +61,13 @@ export async function readBuildRequestOutcome(userId: string, projectId: string,
   if (!validBuildRequestId(key)) return { state: "unknown" };
   const { db } = await import("@/lib/db/client");
   const id = BUILD_REQUEST_PREFIX + createHash("sha256").update(JSON.stringify([userId, projectId, key])).digest("hex");
-  const [row] = await db.select({ payload: promptHandoffs.payload }).from(promptHandoffs)
+  const [row] = await db.select({ payload: promptHandoffs.payload, outlived: receiptOutlivedItsBuild }).from(promptHandoffs)
     .where(condition({ id, userId, projectId, digest: "" })).limit(1);
   if (row?.payload?.chatId !== chatId) return { state: "unknown" };
   if (row.payload.failed === true) return { state: "failed" };
   if (row.payload.pending === false) return { state: "completed",
     ...(typeof row.payload.versionId === "string" && row.payload.versionId && { versionId: row.payload.versionId }) };
+  if (isDeadPendingReceipt(row.payload, row.outlived)) return { state: "failed" };
   if (row.payload.pending === true && row.payload.settled !== true) return { state: "pending" };
   // Old receipts cannot tie a later message/version to this exact execution.
   return { state: "unknown" };
@@ -71,9 +90,12 @@ export async function settleBuildRequest(order: BuildRequest | null) {
 export async function replayBuildRequest(order: BuildRequest | null): Promise<Response | null> {
   if (!order) return null;
   const { db } = await import("@/lib/db/client");
-  const [row] = await db.select({ payload: promptHandoffs.payload }).from(promptHandoffs).where(condition(order)).limit(1);
+  const [row] = await db.select({ payload: promptHandoffs.payload, outlived: receiptOutlivedItsBuild }).from(promptHandoffs).where(condition(order)).limit(1);
   if (!row) return null;
   if (row.payload?.digest !== order.digest) return Response.json({ error: "build_request_conflict" }, { status: 409 });
+  // Replaying a receipt whose build can no longer be running would trap the
+  // order forever. Let admission continue; acceptBuildRequest re-arms it.
+  if (isDeadPendingReceipt(row.payload, row.outlived)) return null;
   if (row.payload?.failed === true) return Response.json({ reason: "build_request_failed", message: "Det tidigare byggförsöket avslutades utan en ny artefakt. Skicka beställningen på nytt för ett nytt försök." }, { status: 409 });
   const chatId = row.payload?.chatId;
   if (typeof chatId === "string") {
@@ -89,10 +111,22 @@ export async function replayBuildRequest(order: BuildRequest | null): Promise<Re
 export async function acceptBuildRequest(order: BuildRequest | null, chatId?: string): Promise<Response | null> {
   if (!order) return null;
   const { db } = await import("@/lib/db/client");
+  const payload = { digest: order.digest, pending: true, ...(chatId && { chatId }) };
   const inserted = await db.insert(promptHandoffs).values({ id: order.id, prompt: "", source: SOURCE,
-    user_id: order.userId, project_id: order.projectId, payload: { digest: order.digest, pending: true, ...(chatId && { chatId }) },
+    user_id: order.userId, project_id: order.projectId, payload,
   }).onConflictDoNothing({ target: promptHandoffs.id }).returning({ id: promptHandoffs.id });
   if (inserted.length) return null;
+  // The same order whose receipt outlived any possible build: start it anew
+  // under the same id. The conditional UPDATE is the arbiter, so of two
+  // simultaneous retries one re-arms and the other follows the live receipt.
+  const rearmed = await db.update(promptHandoffs).set({ payload, created_at: sql`now()` })
+    .where(and(condition(order), receiptOutlivedItsBuild,
+      sql`${promptHandoffs.payload}->>'digest' = ${order.digest}`,
+      sql`${promptHandoffs.payload}->>'pending' = 'true'`,
+      sql`coalesce(${promptHandoffs.payload}->>'settled', '') <> 'true'`,
+      sql`coalesce(${promptHandoffs.payload}->>'failed', '') <> 'true'`))
+    .returning({ id: promptHandoffs.id });
+  if (rearmed.length) return null;
   return await replayBuildRequest(order) ?? Response.json({ error: "build_request_unavailable" }, { status: 409 });
 }
 

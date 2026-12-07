@@ -121,6 +121,33 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
     expect(replay?.status).toBe(409);
     expect(await replay!.json()).toMatchObject({ reason: "build_request_failed" });
   }, 30_000);
+  it("reads a receipt that outlived any build as failed and rebuilds the same order id exactly once", async () => {
+    const key = randomUUID();
+    const request = order(key, `/api/engine/chats/${chatId}/stream`);
+    expect(await service.acceptBuildRequest(request, chatId)).toBeNull();
+    expect((await service.replayBuildRequest(request))?.status).toBe(200);
+    expect(await service.readBuildRequestState(userId, projectId, key, chatId)).toBe("pending");
+    const outlive = (id: string) => pool.query(
+      "update prompt_handoffs set created_at = now() - ($2::int + 1) * interval '1 second' where id = $1",
+      [id, service.BUILD_REQUEST_DEAD_AFTER_SECONDS],
+    );
+    await outlive(request.id);
+    expect(await service.readBuildRequestState(userId, projectId, key, chatId)).toBe("failed");
+    expect(await service.replayBuildRequest(request)).toBeNull();
+    const retries = await Promise.all([service.acceptBuildRequest(request, chatId), service.acceptBuildRequest(request, chatId)]);
+    expect(retries.filter((result) => result === null)).toHaveLength(1);
+    expect(retries.filter((result) => result?.status === 200)).toHaveLength(1);
+    expect(await service.readBuildRequestState(userId, projectId, key, chatId)).toBe("pending");
+
+    // A receipt whose execution ended keeps its existing meaning, however old.
+    const settledKey = randomUUID();
+    const settled = order(settledKey, `/api/engine/chats/${chatId}/stream`);
+    await service.acceptBuildRequest(settled, chatId);
+    await service.settleBuildRequest(settled);
+    await outlive(settled.id);
+    expect(await service.readBuildRequestState(userId, projectId, settledKey, chatId)).toBe("unknown");
+    expect((await service.acceptBuildRequest(settled, chatId))?.status).toBe(200);
+  });
   it("observes only the matching owner/project/chat, preserving legacy and uncertain outcomes", async () => {
     const key = randomUUID();
     const request = order(key);
