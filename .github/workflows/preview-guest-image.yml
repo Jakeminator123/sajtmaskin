@@ -1,0 +1,47 @@
+name: Preview guest image (scheduled)
+
+# Larm när Fly-gästavbilden i drift inte är den som origin/master eller
+# origin/preview bygger (H22). Jobbet läser bara hostens publika /health och
+# repots egna Git-objekt: inga hemligheter, ingen Fly-åtkomst, ingen deploy.
+# Rött med "matchar varken" eller "saknar fingeravtryck" = kör
+# `npm --prefix preview-host run deploy` från preview eller master. Rött med
+# "Kunde inte" eller "saknar fältet guest" = utfallet är okänt (nät, äldre
+# host eller Git), inte en gammal avbild; meddelandet säger vad som ska göras.
+# Ägare: preview-host/scripts/guest-status.cjs; runbook preview-host/guest/README.md.
+
+on:
+  schedule:
+    # Dagligen 05:43 UTC (udda minut för att undvika GitHubs heltimmes-rusning).
+    - cron: "43 5 * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: preview-guest-image
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  guest-image:
+    # Bara Git och ett HTTP-anrop: minsta runnern räcker.
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+
+      # Repot är publikt, så hämtningen behöver inga credentials. Bara
+      # topparna: fingeravtrycket läser träden, inte historiken.
+      - name: Fetch master and preview tips
+        run: git fetch --no-tags --depth=1 origin +refs/heads/master:refs/remotes/origin/master +refs/heads/preview:refs/remotes/origin/preview
+
+      - name: Compare the live guest image with master and preview
+        run: node preview-host/scripts/guest-status.cjs --no-fetch
