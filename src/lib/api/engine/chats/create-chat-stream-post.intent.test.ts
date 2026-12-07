@@ -22,6 +22,7 @@ vi.mock("@/lib/projects/business-facts-loader", () => ({
 vi.mock("@/lib/gen/stream/generation-work", () => ({
   runWithGenerationWork: (run: (done: () => Promise<void>) => unknown) =>
     run(() => Promise.resolve()),
+  keepGenerationCleanupAlive: (pending: Promise<unknown>) => { void pending.catch(() => {}); },
 }));
 vi.mock("@/lib/observability/llm-usage", () => ({
   runWithLlmUsageContext: (_context: unknown, run: () => unknown) => run(),

@@ -10,7 +10,7 @@ import {
  * folder hold the extracted steps. Account admission precedes paid intent,
  * brief, and generation work.
  */
-import { runWithGenerationWork } from "@/lib/gen/stream/generation-work";
+import { keepGenerationCleanupAlive, runWithGenerationWork } from "@/lib/gen/stream/generation-work";
 import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { registryReferenceCustomerOrder } from "@/lib/openclaw/component-proposal";
 import { registryChoiceCustomerOrder } from "@/lib/openclaw/registry-choice";
@@ -1121,7 +1121,8 @@ export async function handleMessageStreamRequest(
       if (!response.ok && !generationStarted) await failBuildRequest(acceptedBuildRequest).catch(() => {});
       if (acceptedBuildRequest) {
         const work = generationComplete();
-        if (work) void work.then(() => settleBuildRequest(acceptedBuildRequest)).catch(() => {});
+        // Settle after the build's own cleanup, even when the client has left.
+        if (work) keepGenerationCleanupAlive(work.then(() => settleBuildRequest(acceptedBuildRequest)));
         // A successful HTTP response alone is not proof of a persisted result.
         else await settleBuildRequest(acceptedBuildRequest).catch(() => {});
       }
@@ -1139,7 +1140,7 @@ export async function handleMessageStreamRequest(
         const lock = acquiredUserGenerationLock;
         const completion = generationComplete();
         if (completion) {
-          void completion.then(() => releaseChatGenerationLock(lock));
+          keepGenerationCleanupAlive(completion.then(() => releaseChatGenerationLock(lock)));
         } else {
           await releaseChatGenerationLock(lock);
         }

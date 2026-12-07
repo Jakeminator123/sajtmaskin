@@ -1,4 +1,4 @@
-import { runWithGenerationWork } from "@/lib/gen/stream/generation-work";
+import { keepGenerationCleanupAlive, runWithGenerationWork } from "@/lib/gen/stream/generation-work";
 import { getAiModelsManifest } from "@/lib/ai-models/load-manifest";
 import { ENGINE_ROUTE_MAX_DURATION_SECONDS } from "@/lib/gen/defaults";
 import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
@@ -1307,7 +1307,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
       if (!response.ok && !generationStarted) await failBuildRequest(acceptedBuildRequest).catch(() => {});
       if (acceptedBuildRequest) {
         const work = generationComplete();
-        if (work) void work.then(() => settleBuildRequest(acceptedBuildRequest)).catch(() => {});
+        // Settle after the build's own cleanup, even when the client has left.
+        if (work) keepGenerationCleanupAlive(work.then(() => settleBuildRequest(acceptedBuildRequest)));
         // A successful HTTP response alone is not proof of a persisted result.
         else await settleBuildRequest(acceptedBuildRequest).catch(() => {});
       }
