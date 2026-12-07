@@ -200,8 +200,12 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
       ...installMetrics("skip", startedAtMs),
     };
   }
+  // Why the guest did not hand out its warm baseline (for example `warm_in_use`:
+  // another workspace in this machine already uses it), for the install log.
+  let warmRefusal = null;
   if (!install.lockfileStale) {
     const seeded = await guest.seedNodeModules(workspace, { fingerprint, from: "warm" }).catch(() => null);
+    warmRefusal = typeof seeded?.reason === "string" ? seeded.reason : null;
     if (seeded?.seeded) {
       await emit(`Seeded node_modules from the guest image's warm layer (fingerprint ${fingerprint.slice(0, 12)}, ${seeded.method ?? "copy"}).`);
       return {
@@ -238,11 +242,15 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
       await emit(
         `Seeded the warm baseline node_modules (${seeded.method ?? "copy"}); installing ${baseSeed.deltaPackageCount ?? "the"} extra package(s) on top with ${install.logLabel}.`,
       );
+    } else if (typeof seeded?.reason === "string") {
+      warmRefusal = seeded.reason;
     }
   }
   if (!baseSeed) {
+    const notUsed =
+      warmRefusal && warmRefusal !== "fingerprint_mismatch" ? ` (warm baseline not used: ${warmRefusal})` : "";
     await emit(
-      `Dependency fingerprint changed in guest (prior=${priorFingerprint ? priorFingerprint.slice(0, 12) : "none"}, next=${fingerprint.slice(0, 12)}); installing with ${install.logLabel}.`,
+      `Dependency fingerprint changed in guest (prior=${priorFingerprint ? priorFingerprint.slice(0, 12) : "none"}, next=${fingerprint.slice(0, 12)}); installing with ${install.logLabel}${notUsed}.`,
     );
   }
   const checkPostcondition = () =>

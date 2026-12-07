@@ -4,8 +4,8 @@
 // the warm baseline, computed EXACTLY like the host's
 // `dependencyFingerprint()` in src/runtime/package-install.js (policy string +
 // package.json + any lockfile). The host sends a project's fingerprint to the
-// guest; equality means the warm node_modules can be copied instead of
-// installed. The policy string is duplicated here on purpose (the guest image
+// guest; equality means the warm node_modules can be used in place instead
+// of installed (`lib/warm-in-place.js`). The policy string is duplicated here on purpose (the guest image
 // cannot import host code); `scripts/test-guest-agent.mjs` locks the two
 // implementations together.
 
