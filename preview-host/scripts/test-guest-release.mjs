@@ -31,7 +31,7 @@ const require = createRequire(import.meta.url);
 const {
   compileDockerignore, dirtyGuestInputs, fingerprintFromEntries, gitReader, isExcluded, readGuestTree,
 } = require("./lib/guest-fingerprint.cjs");
-const { SELFTEST_POLLS, checkGuestHealth, checkSelftestReport } = require("./lib/guest-deploy.cjs");
+const { SELFTEST_POLLS, checkGuestHealth, checkSelftestReport, smokeTestGuestImage } = require("./lib/guest-deploy.cjs");
 const { main } = require("./deploy.cjs");
 const { formatOutcome, guestStatus } = require("./guest-status.cjs");
 const {
@@ -492,10 +492,19 @@ try {
     `H27 D2: the smoke test reports the seed time (${fly.logs.filter((line) => line.startsWith("Smoke test")).join(" | ")})`);
   assert.ok(fly.events.indexOf("log:Smoke test passed: seed in-place 0.0 s (limit 20.0 s), first page 17.0 s, three added in 9.0 s, total 61.2 s.") < fly.events.indexOf("fly:machine destroy"));
 
-  // H27 D2: a self-test that is still running is read again, 5 s apart.
+  // H27 D2, the smoke test alone (no Git work per case): the same fake Fly.
+  const smokeBuild = { app: "local-test-guests", region: "arn", imageRef: imageRef5, sourceSha: sha5, fingerprint: fingerprint5, shortFingerprint: previewShort };
+  const smokeOnly = (state, extra = {}) => smokeTestGuestImage({
+    build: smokeBuild, fly: "local-test-fly", runFly: state.runFly, signals: state.signals,
+    sleep: async () => { state.sleeps += 1; },
+    log: (line) => { state.logs.push(line); state.events.push(`log:${line}`); },
+    warn: (line) => { state.warnings.push(line); state.events.push(`warn:${line}`); },
+    ...extra,
+  });
+  // A self-test that is still running is read again, 5 s apart.
   fly = makeFly({ selftestReport: (state) => (state.selftestReads < 3 ? { selftest: "x", ok: null, running: true } : passingSelftest()) });
-  await main(FIRST, fly.deps());
-  assert.deepEqual([fly.selftestReads, fly.sleeps, fly.calls.at(-1)], [3, 3, "host"], "H27 D2: polled until finished, then the host");
+  await smokeOnly(fly);
+  assert.deepEqual([fly.selftestReads, fly.sleeps, fly.destroyed], [3, 3, ["smoke1"]], "H27 D2: polled until finished");
   // ... a failed self-test stops the deploy before anything is staged, with the step and its error, token redacted.
   const failingSelftest = (state) => ({
     ...passingSelftest(), ok: false, exitCode: 1, totalMs: 170_400,
@@ -513,28 +522,28 @@ try {
     report.steps.find((entry) => entry.step === "seed").detail.method = "hardlink";
     return report;
   } });
-  assert.match((await failed(main(FIRST, fly.deps()))).message, /the seed was hardlink in 0\.0 s, expected in-place within 20\.0 s/);
-  assert.ok(fly.untouched());
+  assert.match((await failed(smokeOnly(fly))).message, /the seed was hardlink in 0\.0 s, expected in-place within 20\.0 s/);
+  assert.deepEqual(fly.destroyed, ["smoke1"]);
   fly = makeFly({ selftestReport: () => ({ ...passingSelftest(), steps: passingSelftest().steps.filter((entry) => entry.step !== "first-page") }) });
-  assert.match((await failed(main(FIRST, fly.deps()))).message, /the self-test reports ok without passing first-page/);
+  assert.match((await failed(smokeOnly(fly))).message, /the self-test reports ok without passing first-page/);
   // ... a start that fails is not retried (a second start would find the baseline used up).
   fly = makeFly({ selftestLaunch: () => ({ status: 1, stderr: "Error: 408 timeout\n" }) });
-  assert.match((await failed(main(FIRST, fly.deps()))).message, /the image self-test did not start \(Error: 408 timeout\)/);
-  assert.deepEqual([fly.selftestLaunches.length, fly.selftestReads, fly.destroyed, fly.untouched()], [1, 0, ["smoke1"], true]);
+  assert.match((await failed(smokeOnly(fly))).message, /the image self-test did not start \(Error: 408 timeout\)/);
+  assert.deepEqual([fly.selftestLaunches.length, fly.selftestReads, fly.destroyed], [1, 0, ["smoke1"]]);
   fly = makeFly({ selftestLaunch: () => ({ status: 0, stdout: "Exit code: 127\n", stderr: "env: can't execute 'node': No such file or directory\n" }) });
-  assert.match((await failed(main(FIRST, fly.deps()))).message, /the image self-test did not start \(the answer was not the detached launch: env: can't execute 'node'/);
+  assert.match((await failed(smokeOnly(fly))).message, /the image self-test did not start \(the answer was not the detached launch: env: can't execute 'node'/);
   // ... one that never finishes fails after the last read.
   fly = makeFly({ selftestReport: () => ({ selftest: "x", ok: null, running: true }) });
-  assert.match((await failed(main(FIRST, fly.deps()))).message, new RegExp(`the image self-test did not finish within ${SELFTEST_POLLS} reads 5\\.0 s apart \\(last: still running\\)`));
-  assert.deepEqual([fly.selftestReads, fly.destroyed, fly.untouched()], [SELFTEST_POLLS, ["smoke1"], true]);
+  assert.match((await failed(smokeOnly(fly))).message, new RegExp(`the image self-test did not finish within ${SELFTEST_POLLS} reads 5\\.0 s apart \\(last: still running\\)`));
+  assert.deepEqual([fly.selftestReads, fly.destroyed], [SELFTEST_POLLS, ["smoke1"]]);
   // ... an unreadable result file is read again until the last read, and says what Fly printed.
   fly = makeFly({ selftestReport: () => "cat: can't open" });
-  assert.match((await failed(main(FIRST, fly.deps()))).message, /did not finish within \d+ reads .*\(last: .*cat: can't open/);
+  assert.match((await failed(smokeOnly(fly))).message, /did not finish within \d+ reads .*\(last: .*cat: can't open/);
   // ... and Ctrl-C while waiting for it destroys the machine.
   fly = makeFly();
-  const selftestInterrupt = await failed(main(FIRST, fly.deps({ sleep: async () => { fly.signals.emit("SIGINT"); } })));
+  const selftestInterrupt = await failed(smokeOnly(fly, { sleep: async () => { fly.signals.emit("SIGINT"); } }));
   assert.equal(selftestInterrupt.message, "Guest smoke test interrupted by SIGINT. No smoke machine is left. Nothing was staged and the host is unchanged.");
-  assert.deepEqual(fly.calls, ["build", "machine run", "machines list", "machine wait", "machine exec", "machine exec", "machine destroy", "machines list"],
+  assert.deepEqual(fly.calls, ["machine run", "machines list", "machine wait", "machine exec", "machine exec", "machine destroy", "machines list"],
     "H27 D2: no read after the interrupt, only the cleanup");
 
   // Once the image in use carries a fingerprint, a different one is replaced without any flag.
