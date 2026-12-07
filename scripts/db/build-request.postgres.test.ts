@@ -405,4 +405,72 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
     expect((await pool.query("select count(*)::int as n from engine_versions where chat_id = $1", [chatId])).rows[0].n).toBe(before);
   });
 
+  describe("H24: Avbryt and a customer who comes back", () => {
+    // Its own chat: the newest-order read must not meet the other tests' receipts.
+    const stopChat = randomUUID();
+    const stopPath = `/api/engine/chats/${stopChat}/stream`;
+    const userLock = { chatId: userId, token: "user-lock-token", scope: "user" as const };
+    const chatLock = { chatId: stopChat, token: "chat-lock-token" };
+    beforeAll(async () => {
+      await pool.query("insert into engine_chats (id, project_id) values ($1, $2)", [stopChat, projectId]);
+    });
+
+    it("stores what Avbryt and a return need at admission, and binds a new site's chat lock later", async () => {
+      const key = randomUUID();
+      const request = order(key);
+      expect(await service.acceptBuildRequest(request, undefined, { userLock, message: "Bygg ett kafé", newSite: true })).toBeNull();
+      await service.bindBuildRequestChat(request, stopChat, chatLock);
+      const row = (await pool.query("select prompt, payload from prompt_handoffs where id = $1", [request.id])).rows[0];
+      expect(row.prompt).toBe("Bygg ett kafé");
+      expect(row.payload).toMatchObject({ pending: true, requestKey: key, newSite: true, chatId: stopChat, userLock, chatLock });
+      expect(await service.readLatestBuildRequest(userId, projectId, stopChat)).toEqual({
+        state: "pending", buildRequestId: key, newSite: true, message: "Bygg ett kafé",
+      });
+      expect(await service.readLatestBuildRequest("other-user", projectId, stopChat)).toEqual({ state: "none" });
+      await service.completeBuildRequest(request, undefined);
+    });
+
+    it("flags a running order for every instance, hands back its locks, and is harmless when repeated", async () => {
+      const key = randomUUID();
+      const request = order(key, stopPath);
+      await service.acceptBuildRequest(request, stopChat, { userLock, chatLock, message: "Ändra rubriken" });
+      expect(await service.readBuildStopRequested(request)).toBe(false);
+      // Another user with the same order id reaches nothing (their stop is a tombstone under their own id).
+      const foreign = order(key, stopPath, undefined, "other-user");
+      expect(await service.stopBuildRequest("other-user", projectId, key, stopChat)).toEqual({ id: foreign.id, stopped: true, locks: [] });
+      expect(await service.readBuildStopRequested(request)).toBe(false);
+
+      const first = await service.stopBuildRequest(userId, projectId, key, stopChat);
+      expect(first).toEqual({ id: request.id, stopped: true, locks: [chatLock, userLock] });
+      expect(await service.readBuildStopRequested(request)).toBe(true);
+      expect(await service.stopBuildRequest(userId, projectId, key, stopChat)).toEqual(first);
+      expect(await service.readLatestBuildRequest(userId, projectId, stopChat)).toMatchObject({ state: "pending", stopped: true });
+
+      // The stopped build ends the way it always did.
+      await service.failBuildRequest(request);
+      await service.settleBuildRequest(request);
+      expect(await service.readLatestBuildRequest(userId, projectId, stopChat)).toMatchObject({ state: "failed", stopped: true });
+    });
+
+    it("after the build is done, answers with its outcome and hands back no locks", async () => {
+      const key = randomUUID();
+      const request = order(key, stopPath);
+      await service.acceptBuildRequest(request, stopChat, { userLock, chatLock });
+      const versionId = randomUUID();
+      await service.completeBuildRequest(request, versionId);
+      expect(await service.stopBuildRequest(userId, projectId, key, stopChat)).toEqual({
+        id: request.id, stopped: false, locks: [], outcome: { state: "completed", versionId },
+      });
+      expect(await service.readBuildStopRequested(request)).toBe(false);
+    });
+
+    it("leaves a tombstone for an order the server has not admitted, so the late request builds nothing", async () => {
+      const key = randomUUID();
+      const request = order(key);
+      expect(await service.stopBuildRequest(userId, projectId, key, null)).toEqual({ id: request.id, stopped: true, locks: [] });
+      expect((await service.acceptBuildRequest(request, undefined, { userLock }))?.status).toBe(409);
+      expect((await service.replayBuildRequest(request))?.status).toBe(409);
+      expect((await pool.query("select count(*)::int as n from prompt_handoffs where id = $1", [request.id])).rows[0].n).toBe(1);
+    });
+  });
 });

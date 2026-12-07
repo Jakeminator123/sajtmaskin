@@ -40,8 +40,8 @@ delar i en PR, var och en låst med test som faller utan ändringen.
 
 ## Uppföljningar (inte i denna PR)
 
-- Ett bygge som fortsätter på servern när kunden lämnar (ägarbeslut).
-- Avbryt som släpper spärrarna direkt på servern.
+- Ett bygge som fortsätter på servern när kunden lämnar: byggt i [H24](H24-bygget-gar-klart-nar-kunden-lamnar.md).
+- Avbryt som släpper spärrarna direkt på servern: byggt i [H24](H24-bygget-gar-klart-nar-kunden-lamnar.md).
 - Återanslutning till en ström som fortfarande pågår.
 - Vakt för alla icke-terminala versionsstatusar.
 

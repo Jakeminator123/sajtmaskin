@@ -29,6 +29,7 @@ import {
   resolvePlanModePlannerSettings,
 } from "@/lib/own-engine/session/own-engine-plan-mode";
 import { createOwnEnginePlanModeResponse } from "@/lib/providers/own-engine/plan-mode-response";
+import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
 import { debugLog } from "@/lib/utils/debug";
 import { buildFollowUpOrchestrationInput } from "../follow-up-orchestration-input";
 import { buildBoundedChatHistory } from "../follow-up-history";
@@ -211,7 +212,7 @@ export async function runPlanModeTurn(params: {
     showReasoningSummary: plannerSettings.showReasoningSummary,
     plannerReasoningEffort: plannerSettings.reasoningEffort,
     plannerReasoningMode: plannerSettings.reasoningMode,
-    abortSignal: req.signal,
+    abortSignal: generationAbortSignal(req),
     chatHistory: planChatHistory,
     referenceAttachments: [
       ...planOrchestration.variantTemplateReferenceAttachments,
@@ -265,7 +266,7 @@ export async function runPlanModeTurn(params: {
       {
         kind: "followup",
         promptStartedAt,
-        signal: req.signal,
+        signal: generationAbortSignal(req),
         chatId,
       },
     ),
