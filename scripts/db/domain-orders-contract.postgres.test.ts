@@ -197,7 +197,10 @@ describe.skipIf(!target.url)("domänköpets idempotenskontrakt mot riktig Postgr
 
   it("ersätter en obetald order i samma transaktion som den nya reserveras", async () => {
     // Den gamla raden lämnar live-indexet och den nya går in i samma
-    // transaktion, så namnet är aldrig fritt för någon annan däremellan.
+    // transaktion, så transaktionen lämnar ingen lucka. Före transaktionen kan
+    // namnet ändå vara fritt en kort stund: stängningen hos Stripe ger
+    // `checkout.session.expired`, och hinner webhooken först träffar UPDATE
+    // ingen rad och INSERT avgör.
     const domain = `dotest-${runTag}-replace.example`;
     const session = `cs_test_${runTag}_replace`;
     const oldId = await insertOrder({ domain, status: "pending_payment", sessionId: session });
@@ -250,6 +253,27 @@ describe.skipIf(!target.url)("domänköpets idempotenskontrakt mot riktig Postgr
       [domain],
     );
     expect(rows).toHaveLength(1);
+  });
+
+  // Samma sats som `releaseUnissuedDomainOrder` kör när betalningssidan inte
+  // gick att skapa i den begäran som reserverade namnet.
+  const RELEASE_UNISSUED = `update domain_orders set status = 'canceled', registrant_encrypted = null,
+      reconcile_after = null, failure_reason = 'checkout_failed', updated_at = now()
+    where id = $1 and user_id = $2 and status = 'pending_payment' and stripe_session_id is null`;
+
+  it("släpper bara den egna obetalda ordern som saknar betalningssida", async () => {
+    const domain = `dotest-${runTag}-unissued.example`;
+    const issued = await insertOrder({ domain, status: "pending_payment", sessionId: `cs_test_${runTag}_issued` });
+    // En order med fäst session kan ha en utlämnad betalningsadress: den rörs inte.
+    expect((await pool.query(RELEASE_UNISSUED, [issued, `usr_${runTag}`])).rowCount).toBe(0);
+    await pool.query("update domain_orders set status = 'expired' where id = $1", [issued]);
+
+    const unissued = await insertOrder({ domain, status: "pending_payment" });
+    // En annan användare kan inte släppa ordern.
+    expect((await pool.query(RELEASE_UNISSUED, [unissued, `usr_other_${runTag}`])).rowCount).toBe(0);
+    expect((await pool.query(RELEASE_UNISSUED, [unissued, `usr_${runTag}`])).rowCount).toBe(1);
+    // Namnet är fritt direkt, så nästa försök får en ny reservation.
+    await expect(insertOrder({ domain, status: "pending_payment" })).resolves.toBeTruthy();
   });
 
   it("avvisar två ordrar för samma Stripe-session", async () => {

@@ -7,7 +7,7 @@ vi.mock("@/lib/db/client", async () => {
 });
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
 
-import { createPendingDomainOrder, DomainAlreadyOrderedError, markDomainOrderPaid, releaseExpiredPendingOrders, attachStripeSession, withSelectedDomainWrite, deferDomainConnection, stopPurchasedDomainConnections, getLiveDomainOrderForUser, replaceClosedPendingDomainOrder, listDomainOrdersForUser } from "./domain-orders";
+import { createPendingDomainOrder, DomainAlreadyOrderedError, markDomainOrderPaid, releaseExpiredPendingOrders, attachStripeSession, withSelectedDomainWrite, deferDomainConnection, stopPurchasedDomainConnections, getLiveDomainOrderForUser, replaceClosedPendingDomainOrder, listDomainOrdersForUser, releaseUnissuedDomainOrder } from "./domain-orders";
 import { hasPostgresErrorCode } from "../postgres-errors";
 
 const input = { userId: "u", chatId: "c", projectId: "p", vercelProjectId: null,
@@ -99,6 +99,19 @@ describe("domain order PostgreSQL conflict handling through the installed Drizzl
     expect(query.mock.calls[1][1][holderParam - 1]).toBeNull();
     expect(statements[2]).toMatch(/^insert into "domain_orders"/);
     expect(statements[3]).toBe("commit");
+  });
+
+  it("releases only the caller's unpaid order that never got a payment page", async () => {
+    query.mockResolvedValueOnce({ rows: [], rowCount: 1 });
+    await expect(releaseUnissuedDomainOrder("o", "u")).resolves.toBe(true);
+    const [statement, args] = query.mock.calls[0];
+    expect(statement.text).toMatch(/^update "domain_orders" set .* where \("domain_orders"\."id" = \$\d+ and "domain_orders"\."user_id" = \$\d+ and "domain_orders"\."status" = \$\d+ and "domain_orders"\."stripe_session_id" is null\)$/);
+    expect(args).toEqual(expect.arrayContaining(["canceled", "checkout_failed", "o", "u", "pending_payment"]));
+    // Like a replaced order it loses its holder: a late payment can only be refunded.
+    const holderParam = Number(/"registrant_encrypted" = \$(\d+)/.exec(statement.text)?.[1]);
+    expect(args[holderParam - 1]).toBeNull();
+    query.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+    await expect(releaseUnissuedDomainOrder("o", "u")).resolves.toBe(false);
   });
 
   it("rolls the replacement back when another order won the name", async () => {

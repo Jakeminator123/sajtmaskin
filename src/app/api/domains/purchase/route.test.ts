@@ -9,9 +9,12 @@ const createPendingDomainOrder = vi.hoisted(() => vi.fn());
 const getLiveDomainOrderForUser = vi.hoisted(() => vi.fn());
 const replaceClosedPendingDomainOrder = vi.hoisted(() => vi.fn());
 const AlreadyOrdered = vi.hoisted(() => class DomainAlreadyOrderedError extends Error {});
+const attachStripeSession = vi.hoisted(() => vi.fn());
+const releaseUnissuedDomainOrder = vi.hoisted(() => vi.fn());
 const createSession = vi.hoisted(() => vi.fn());
 const retrieveSession = vi.hoisted(() => vi.fn());
 const expireSession = vi.hoisted(() => vi.fn());
+const stripeConstructorArgs = vi.hoisted((): unknown[][] => []);
 const holder = { firstname: "Test", lastname: "Person", company: "", orgno: "000000-0000",
   street: "Testvägen 1", zip: "12345", city: "Teststad", email: "holder@example.test", phone: "070-0000000", acceptedTerms: true };
 const checkout = { domain: "exempel.se", chatId: "chat_1", registrant: holder, priceSek: 200, renewalSek: 300 };
@@ -32,20 +35,23 @@ vi.mock("@/lib/domains/registrar", () => ({ resolveDomainOffer }));
 vi.mock("@/lib/domains/resolve-vercel-project", () => ({ resolveChatProjectContext }));
 vi.mock("@/lib/db/services/domain-orders", () => ({
   DomainAlreadyOrderedError: AlreadyOrdered,
-  attachStripeSession: vi.fn(),
+  attachStripeSession,
   createPendingDomainOrder,
   getDomainOrderById,
   getLiveDomainOrderForUser,
+  releaseUnissuedDomainOrder,
   replaceClosedPendingDomainOrder,
   PENDING_ORDER_TTL_MS: 60_000,
 }));
 vi.mock("stripe", () => ({
   default: class FakeStripe {
     checkout = { sessions: { create: createSession, retrieve: retrieveSession, expire: expireSession } };
+    constructor(...args: unknown[]) { stripeConstructorArgs.push(args); }
   },
 }));
 
-const { GET, POST } = await import("./route");
+const { GET, POST, maxDuration } = await import("./route");
+const { PURCHASE_STRIPE_MAX_CALLS, PURCHASE_STRIPE_TIMEOUT_MS } = await import("@/lib/domains/open-checkout");
 const { encryptValue } = await import("@/lib/crypto/env-var-cipher");
 
 /** The caller's own unpaid order, with the Checkout it was given. */
@@ -288,6 +294,85 @@ describe("POST /api/domains/purchase when the name is already held", () => {
     expect(urls).toEqual([openSession.url, openSession.url]);
     expect(createSession).not.toHaveBeenCalled();
     expect(expireSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/domains/purchase when Stripe is slow or failing", () => {
+  it("gives every Stripe call a deadline and no retries, so the longest path fits the route", () => {
+    expect(stripeConstructorArgs[0]).toEqual(["sk_live_fixture", { timeout: 4_000, maxNetworkRetries: 0 }]);
+    expect(PURCHASE_STRIPE_TIMEOUT_MS).toBe(4_000);
+    // Read, close, read again, create: four calls, with at least 4 s left for
+    // the database and the route's own answer.
+    expect(PURCHASE_STRIPE_MAX_CALLS).toBe(4);
+    expect(PURCHASE_STRIPE_MAX_CALLS * PURCHASE_STRIPE_TIMEOUT_MS + 4_000).toBeLessThanOrEqual(maxDuration * 1000);
+  });
+
+  it("releases a reservation whose payment page failed, so the same customer can retry at once", async () => {
+    // A small stand-in for the live-domain index: one live order per name.
+    let live: { id: string; session: string | null } | null = null;
+    let reserved = 0;
+    createPendingDomainOrder.mockImplementation(async () => {
+      if (live) throw new AlreadyOrdered("exempel.se");
+      live = { id: `order${++reserved}`, session: null };
+      return { id: live.id, expires_at: new Date(Date.now() + 2700000) };
+    });
+    getLiveDomainOrderForUser.mockImplementation(async () =>
+      live && startedOrder({ id: live.id, stripe_session_id: live.session }));
+    releaseUnissuedDomainOrder.mockImplementation(async (id: string, userId: string) => {
+      if (!live || live.id !== id || live.session || userId !== "user_1") return false;
+      live = null;
+      return true;
+    });
+    attachStripeSession.mockImplementation(async (id: string, session: string) => {
+      if (live?.id === id) live.session = session;
+    });
+    createSession.mockRejectedValueOnce(new Error("Request timed out"))
+      .mockResolvedValueOnce({ id: "cs_2", url: "https://checkout.stripe.test/cs_2" });
+
+    const failed = await POST(request(checkout));
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toEqual({ error: "Kunde inte starta betalningen. Försök igen." });
+    expect(releaseUnissuedDomainOrder).toHaveBeenCalledWith("order1", "user_1");
+
+    const retried = await POST(request(checkout));
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toMatchObject({ orderId: "order2", url: "https://checkout.stripe.test/cs_2" });
+    expect(createSession).toHaveBeenCalledTimes(2);
+    expect(createSession.mock.calls[1][0].metadata.domainOrderId).toBe("order2");
+  });
+
+  it.each([
+    ["the session cannot be attached", () => attachStripeSession.mockRejectedValue(new Error("Checkout reservation is no longer available"))],
+    ["Stripe does not answer", () => createSession.mockRejectedValue(new Error("Request timed out"))],
+  ])("releases only the order this request reserved when %s", async (_label, arrange) => {
+    arrange();
+    const response = await POST(request(checkout));
+    expect(response.status).toBe(502);
+    expect(releaseUnissuedDomainOrder).toHaveBeenCalledExactlyOnceWith("order1", "user_1");
+  });
+
+  it("releases the replacement order when its payment page fails", async () => {
+    nameHeldBy(startedOrder());
+    retrieveSession.mockResolvedValue(closedSession);
+    replaceClosedPendingDomainOrder.mockResolvedValue({ id: "order2", expires_at: new Date(Date.now() + 2700000) });
+    createSession.mockRejectedValue(new Error("Request timed out"));
+    const response = await POST(request(checkout));
+    expect(response.status).toBe(502);
+    expect(releaseUnissuedDomainOrder).toHaveBeenCalledExactlyOnceWith("order2", "user_1");
+  });
+
+  it("answers as before and logs the order when the release itself fails", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      createSession.mockRejectedValue(new Error("Request timed out"));
+      releaseUnissuedDomainOrder.mockRejectedValue(new Error("connection terminated"));
+      const response = await POST(request(checkout));
+      expect(response.status).toBe(502);
+      expect(await response.json()).toEqual({ error: "Kunde inte starta betalningen. Försök igen." });
+      expect(log).toHaveBeenCalledWith("[domains/purchase] Could not release order", "order1");
+    } finally {
+      log.mockRestore();
+    }
   });
 });
 

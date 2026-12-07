@@ -14,6 +14,18 @@ import { domainPaymentMatches } from "./checkout-state";
 
 type CheckoutSessions = Pick<Stripe.Checkout.SessionsResource, "retrieve" | "expire">;
 
+/**
+ * Stripe limits for the purchase route. Its longest path makes four Stripe
+ * calls in a row (read, close, read again, create), and all of them have to
+ * finish inside the route's `maxDuration` so the route can still answer and
+ * clean up. Each call therefore gets a hard deadline and no retries:
+ * stripe-node defaults to 80 s and two retries, and between retries it waits
+ * as long as `Retry-After` says, up to 60 s.
+ */
+export const PURCHASE_STRIPE_TIMEOUT_MS = 4_000;
+export const PURCHASE_STRIPE_MAX_CALLS = 4;
+export const PURCHASE_STRIPE_CONFIG = { timeout: PURCHASE_STRIPE_TIMEOUT_MS, maxNetworkRetries: 0 };
+
 export type DomainCheckoutState =
   /** Still payable. `url` is the same payment page the customer left. */
   | { state: "open"; url: string }

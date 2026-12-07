@@ -154,11 +154,15 @@ export async function getLiveDomainOrderForUser(
  * this function does not ask Stripe.
  *
  * One transaction: the old row leaves the live-domain index and the new row
- * enters it. A concurrent replacement waits on the old row's lock, matches
- * nothing once this one commits, and then loses at the unique index, so only
- * one new order (and one new Checkout) can come out of it. If the webhook
- * already released the old row, the update matches nothing and the insert
- * still decides. A rollback leaves the old row as it was.
+ * enters it, so the transaction itself leaves no gap. A concurrent replacement
+ * waits on the old row's lock, matches nothing once this one commits, and then
+ * loses at the unique index, so only one new order (and one new Checkout) can
+ * come out of it. The name can still be free for a moment before the
+ * transaction: closing the session makes Stripe send
+ * `checkout.session.expired`, and if the webhook gets there first it releases
+ * the old row. The update then matches nothing and the insert decides; if
+ * someone else took the name in that moment, this caller gets
+ * DomainAlreadyOrderedError. A rollback leaves the old row as it was.
  */
 export async function replaceClosedPendingDomainOrder(
   previous: { orderId: string; userId: string; sessionId: string },
@@ -179,6 +183,25 @@ export async function replaceClosedPendingDomainOrder(
     if (isUniqueViolation(error)) throw new DomainAlreadyOrderedError(input.domain);
     throw error;
   }
+}
+
+/**
+ * Release an order whose payment page could not be created in the request
+ * that reserved it. One conditional statement: only the caller's order, only
+ * while it is unpaid and has no session. A request that did attach a session
+ * therefore never loses its order, and since the route hands out a payment URL
+ * only after the attach, a released order has no payment address in anyone's
+ * hands. Like a replaced order it loses its holder, so a payment Stripe still
+ * reports for it can only be refunded, never registered.
+ */
+export async function releaseUnissuedDomainOrder(orderId: string, userId: string): Promise<boolean> {
+  assertDbConfigured();
+  const result = await db.update(domainOrders)
+    .set({ status: "canceled", registrant_encrypted: null, reconcile_after: null,
+      failure_reason: "checkout_failed", updated_at: new Date() })
+    .where(and(eq(domainOrders.id, orderId), eq(domainOrders.user_id, userId),
+      eq(domainOrders.status, "pending_payment"), isNull(domainOrders.stripe_session_id)));
+  return result.rowCount === 1;
 }
 
 export async function attachStripeSession(

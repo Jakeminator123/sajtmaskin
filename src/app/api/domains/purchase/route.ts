@@ -37,7 +37,7 @@ import { withRateLimit } from "@/lib/rate-limit";
 import { resolveDomainOffer } from "@/lib/domains/registrar";
 import { decryptValue, encryptValue, hasEnvVarEncryptionKey } from "@/lib/crypto/env-var-cipher";
 import { registrantSchema, type Registrant } from "@/lib/domains/registrant";
-import { closeDomainCheckout, readDomainCheckout } from "@/lib/domains/open-checkout";
+import { closeDomainCheckout, PURCHASE_STRIPE_CONFIG, readDomainCheckout } from "@/lib/domains/open-checkout";
 import { normalizeObservedDomain } from "@/lib/domains/domain-observation";
 import { sekToOre } from "@/lib/domains/pricing";
 import { resolveChatProjectContext } from "@/lib/domains/resolve-vercel-project";
@@ -50,6 +50,7 @@ import {
   createPendingDomainOrder,
   getDomainOrderById,
   getLiveDomainOrderForUser,
+  releaseUnissuedDomainOrder,
   replaceClosedPendingDomainOrder,
   PENDING_ORDER_TTL_MS,
   type CreatePendingDomainOrderInput,
@@ -63,7 +64,9 @@ import {
 export const maxDuration = 20;
 const MAX_DOMAIN_RESOURCE_ID_CHARS = 128;
 
-const stripe = SECRETS.stripeSecretKey ? new Stripe(SECRETS.stripeSecretKey) : null;
+// Short deadline, no retries: see PURCHASE_STRIPE_CONFIG. A slow Stripe then
+// gets this route's own answer instead of a request cut off at maxDuration.
+const stripe = SECRETS.stripeSecretKey ? new Stripe(SECRETS.stripeSecretKey, PURCHASE_STRIPE_CONFIG) : null;
 
 /** Swedish copy for why a domain cannot be bought, keyed by the offer reason. */
 const BLOCKED_COPY: Record<string, string> = {
@@ -412,9 +415,16 @@ export async function POST(req: NextRequest) {
       });
     } catch {
       console.error("[domains/purchase] Checkout setup failed for order", order.id);
-      // The reservation stays, but it expires on its own (PENDING_ORDER_TTL_MS)
-      // and `releaseExpiredPendingOrders` reclaims it on the next attempt, so a
-      // failed checkout cannot lock a name out permanently.
+      // The payment URL is returned only after the session is attached, so an
+      // order without a session has no payment address in anyone's hands.
+      // Release it now so the next attempt reserves again instead of waiting
+      // for PENDING_ORDER_TTL_MS. A session Stripe did create (a lost answer
+      // or a failed attach) expires on its own at the order's `expires_at`.
+      try {
+        await releaseUnissuedDomainOrder(order.id, user.id);
+      } catch {
+        console.error("[domains/purchase] Could not release order", order.id);
+      }
       return NextResponse.json(
         { error: "Kunde inte starta betalningen. Försök igen." },
         { status: 502 },
