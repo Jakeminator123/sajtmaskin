@@ -128,7 +128,7 @@ describe("KostnadsfriStepFunnelCard", () => {
     expect(screen.getByText(/sparat det första gratis bygget som en ny\s+version\. Ändrade sajten igen räknas när minst två/)).toBeTruthy();
     expect(screen.getByText(/Sparade kontot betyder att kampanjkontot har sparats.*oavsett\s+när/)).toBeTruthy();
     expect(screen.queryByText(/Bygguppgifter saknas/)).toBeNull();
-    expect(screen.queryByText(/byggde före direktlänkens steg/)).toBeNull();
+    expect(screen.queryByText(/byggde utan direktlänkens byggstart/)).toBeNull();
     expect(screen.queryByText("Stegen är avhuggna")).toBeNull();
   });
 
@@ -139,11 +139,11 @@ describe("KostnadsfriStepFunnelCard", () => {
     expect(screen.getByText(/Bygguppgifter saknas för 3 mottagare, så Första bygget\s+klart, Ändrade sajten igen och Sparade kontot är en undre gräns/)).toBeTruthy();
   });
 
-  it("names builds made before the step rows existed", () => {
+  it("names builds made without the direct link's build start", () => {
     const value = funnel();
     value.groups = value.groups.map((row) => (row.variant === "all" ? { ...row, builtWithoutSteps: 2 } : row));
     renderCard(value);
-    expect(screen.getByText(/2 mottagare byggde före direktlänkens steg och ingår\s+inte i Första bygget klart/)).toBeTruthy();
+    expect(screen.getByText(/2 mottagare byggde utan direktlänkens byggstart, till\s+exempel innan stegen fanns, och ingår inte i Första bygget klart/)).toBeTruthy();
   });
 
   it("warns when the step read was truncated", () => {

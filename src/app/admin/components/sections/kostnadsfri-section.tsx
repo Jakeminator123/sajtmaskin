@@ -720,7 +720,7 @@ export function KostnadsfriSection() {
             {data.stepFunnel && (
               <KostnadsfriStepFunnelCard funnel={data.stepFunnel} periodLabel={periodLabel} />
             )}
-            <SectionCard title="Snabbspåret" description={`Händelser för registrerade företag, ${periodLabel}. Ett matchat kvitto innebär att mejlservern accepterade mejlet för företaget. Visningar räknas på servern utan cookie-samtycke sedan förslagssidan fick Alinas frågor (2026-12-07). Äldre visningar krävde samtycke och är en undre gräns.`} icon={Eye}>
+            <SectionCard title="Snabbspåret" description={`Händelser för registrerade företag, ${periodLabel}. Ett matchat kvitto innebär att mejlservern accepterade mejlet för företaget. Visningar från mejlets korta länk räknas på servern utan cookie-samtycke sedan förslagssidan fick Alinas frågor (2026-12-07). Övriga visningar, på den klassiska vägen och från tidigare, räknas först efter samtycke och är en undre gräns.`} icon={Eye}>
               <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Mejlkoppling i snabbspåret">
                 {(["confirmed", "reported", "unattributed"] as const).map((status) => (
                   <FilterChip key={status} active={quickMailStatus === status} onClick={() => setQuickMailStatus(status)}>

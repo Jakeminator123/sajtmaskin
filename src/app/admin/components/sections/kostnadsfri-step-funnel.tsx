@@ -162,8 +162,9 @@ export function KostnadsfriStepFunnelCard({
             </p>
             {builtWithoutSteps > 0 && (
               <p>
-                {formatCount(builtWithoutSteps)} mottagare byggde före direktlänkens steg och ingår
-                inte i Första bygget klart, Ändrade sajten igen eller Sparade kontot.
+                {formatCount(builtWithoutSteps)} mottagare byggde utan direktlänkens byggstart, till
+                exempel innan stegen fanns, och ingår inte i Första bygget klart, Ändrade sajten igen
+                eller Sparade kontot.
               </p>
             )}
             {unknownBuildFacts > 0 && (

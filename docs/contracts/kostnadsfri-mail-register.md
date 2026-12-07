@@ -165,8 +165,9 @@ den inbjudan vars byggprojekt är kopplat till just det mejlet. Sparade kontot
 räknas med samma koppling och `users.provider = kostnadsfri_claimed`. Saknas
 bygguppgifter för ett mejl är byggstegen och Sparade kontot en undre gräns.
 Byggstegen och Sparade kontot kräver dessutom mejlets `byggstart`-rad, så
-tratten aldrig visar fler byggen än starter; kopplade byggen utan stegrader
-(gjorda före stegen fanns) redovisas som ett eget tal.
+tratten aldrig visar fler byggen än starter; kopplade byggen utan `byggstart`-rad
+(till exempel gjorda innan stegen fanns, eller en start som aldrig kördes) redovisas
+som ett eget tal.
 
 ## Registrera ett accepterat mejl
 

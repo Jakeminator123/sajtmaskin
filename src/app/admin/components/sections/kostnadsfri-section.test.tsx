@@ -266,7 +266,7 @@ describe("KostnadsfriSection data-quality regressions", () => {
     expect(table.getByRole("columnheader", { name: "Unika" }).getAttribute("title")).toBe(
       "Kräver cookie-samtycke, undre gräns.",
     );
-    expect(screen.getByText(/utan cookie-samtycke sedan förslagssidan fick Alinas frågor \(2026-12-07\)\. Äldre visningar krävde samtycke och är en undre gräns/)).toBeTruthy();
+    expect(screen.getByText(/Visningar från mejlets korta länk räknas på servern utan cookie-samtycke sedan förslagssidan fick Alinas frågor \(2026-12-07\)\. Övriga visningar, på den klassiska vägen och från tidigare, räknas först efter samtycke och är en undre gräns/)).toBeTruthy();
   });
 
   it("renders the direct-link funnel only when the server sends it", () => {
