@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, getTableName, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, getTableName, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { engineChats, engineMessages, engineVersions, generationBillings, promptHandoffs, transactions } from "@/lib/db/schema";
 import { ENGINE_ROUTE_BUDGET_SECONDS } from "@/lib/gen/defaults";
@@ -71,9 +71,44 @@ export function isDeadPendingReceipt(payload: ReceiptPayload, outlivedItsBuild: 
 function isAbandonedReceipt(row: { payload: ReceiptPayload; outlived: boolean; artifactSince: boolean }): boolean {
   return isDeadPendingReceipt(row.payload, row.outlived) && row.artifactSince !== true;
 }
-export type BuildRequest = { id: string; userId: string; projectId: string; digest: string };
+/** `key` is the client's own order id, kept so a returning customer can follow or stop the order. */
+export type BuildRequest = { id: string; userId: string; projectId: string; digest: string; key?: string };
 export type BuildRequestOutcome = { state: "pending" | "completed" | "failed" | "unknown"; versionId?: string };
 export const validBuildRequestId = (id: string | null) => id === null || /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
+const receiptId = (userId: string, projectId: string, key: string) =>
+  BUILD_REQUEST_PREFIX + createHash("sha256").update(JSON.stringify([userId, projectId, key])).digest("hex");
+
+/** A generation lock as the build holds it: compare-and-delete needs the exact token. */
+export type BuildRequestLock = { chatId: string; token: string; scope?: "user" };
+/** What the build wrote at admission, so Avbryt can release its locks and a returning customer can retry. */
+export type BuildRequestAdmission = {
+  userLock?: BuildRequestLock | null;
+  chatLock?: BuildRequestLock | null;
+  /** The customer's order text, for «Försök igen» after a build that failed while nobody watched. */
+  message?: string;
+  newSite?: boolean;
+};
+
+function lockOf(value: unknown): BuildRequestLock | null {
+  if (!value || typeof value !== "object") return null;
+  const { chatId, token, scope } = value as Record<string, unknown>;
+  if (typeof chatId !== "string" || !chatId || typeof token !== "string" || !token) return null;
+  return { chatId, token, ...(scope === "user" && { scope: "user" as const }) };
+}
+const lockField = (lock: BuildRequestLock | null | undefined) =>
+  lock ? { chatId: lock.chatId, token: lock.token, ...(lock.scope && { scope: lock.scope }) } : undefined;
+
+type ReceiptRow = { payload: ReceiptPayload; outlived: boolean; artifactSince: boolean };
+function outcomeOf(row: ReceiptRow): BuildRequestOutcome {
+  const payload = row.payload!;
+  if (payload.failed === true) return { state: "failed" };
+  if (payload.pending === false) return { state: "completed",
+    ...(typeof payload.versionId === "string" && payload.versionId && { versionId: payload.versionId }) };
+  if (isDeadPendingReceipt(payload, row.outlived)) return { state: isAbandonedReceipt(row) ? "failed" : "unknown" };
+  if (payload.pending === true && payload.settled !== true) return { state: "pending" };
+  // Old receipts cannot tie a later message/version to this exact execution.
+  return { state: "unknown" };
+}
 
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
@@ -90,7 +125,7 @@ export function identifyBuildRequest(req: Request, userId: string, projectId: st
     throw new Error("Invalid build request id");
   }
   const hash = (value: string) => createHash("sha256").update(value).digest("hex");
-  return { id: BUILD_REQUEST_PREFIX + hash(JSON.stringify([userId, projectId, key])), userId, projectId,
+  return { id: receiptId(userId, projectId, key), userId, projectId, key,
     digest: hash(JSON.stringify(canonical({ path: new URL(req.url).pathname, body }))) };
 }
 
@@ -108,17 +143,93 @@ export async function readBuildRequestState(userId: string, projectId: string, k
 export async function readBuildRequestOutcome(userId: string, projectId: string, key: string, chatId: string): Promise<BuildRequestOutcome> {
   if (!validBuildRequestId(key)) return { state: "unknown" };
   const { db } = await import("@/lib/db/client");
-  const id = BUILD_REQUEST_PREFIX + createHash("sha256").update(JSON.stringify([userId, projectId, key])).digest("hex");
+  const id = receiptId(userId, projectId, key);
   const [row] = await db.select({ payload: promptHandoffs.payload, outlived: receiptOutlivedItsBuild(), artifactSince: artifactSinceReceipt() })
     .from(promptHandoffs).where(condition({ id, userId, projectId, digest: "" })).limit(1);
   if (row?.payload?.chatId !== chatId) return { state: "unknown" };
-  if (row.payload.failed === true) return { state: "failed" };
-  if (row.payload.pending === false) return { state: "completed",
-    ...(typeof row.payload.versionId === "string" && row.payload.versionId && { versionId: row.payload.versionId }) };
-  if (isDeadPendingReceipt(row.payload, row.outlived)) return { state: isAbandonedReceipt(row) ? "failed" : "unknown" };
-  if (row.payload.pending === true && row.payload.settled !== true) return { state: "pending" };
-  // Old receipts cannot tie a later message/version to this exact execution.
-  return { state: "unknown" };
+  return outcomeOf(row);
+}
+
+/** How long a returning customer is told about an order that ended while nobody watched. */
+const RETURN_WINDOW_HOURS = 24;
+export type LatestBuildRequest = BuildRequestOutcome & {
+  /** The client's order id: follow and stop the order with it. Only for an order still running or failed. */
+  buildRequestId?: string;
+  newSite?: boolean;
+  /** The customer pressed Avbryt: no «Försök igen» for a stop they chose. */
+  stopped?: boolean;
+  message?: string;
+};
+
+/**
+ * The newest order in this chat for this customer, from the last day: a
+ * customer who closed the tab comes back to a build that is still running,
+ * done, or failed. Older orders are no news. Read-only.
+ */
+export async function readLatestBuildRequest(userId: string, projectId: string, chatId: string): Promise<LatestBuildRequest | { state: "none" }> {
+  const { db } = await import("@/lib/db/client");
+  const [row] = await db.select({ payload: promptHandoffs.payload, prompt: promptHandoffs.prompt,
+    outlived: receiptOutlivedItsBuild(), artifactSince: artifactSinceReceipt() })
+    .from(promptHandoffs)
+    .where(and(eq(promptHandoffs.source, SOURCE), eq(promptHandoffs.user_id, userId), eq(promptHandoffs.project_id, projectId),
+      sql`${promptHandoffs.payload}->>'chatId' = ${chatId}`,
+      sql`${col(promptHandoffs.created_at)} > now() - ${RETURN_WINDOW_HOURS} * interval '1 hour'`))
+    .orderBy(desc(promptHandoffs.created_at)).limit(1);
+  if (!row?.payload) return { state: "none" };
+  const outcome = outcomeOf(row);
+  if (outcome.state !== "pending" && outcome.state !== "failed") return outcome;
+  const key = row.payload.requestKey;
+  return { ...outcome,
+    ...(typeof key === "string" && validBuildRequestId(key) && { buildRequestId: key }),
+    ...(row.payload.newSite === true && { newSite: true }),
+    ...(row.payload.stopRequested === true && { stopped: true }),
+    ...(row.prompt && { message: row.prompt }) };
+}
+
+/** The running build's poll: has the customer pressed Avbryt? */
+export async function readBuildStopRequested(order: BuildRequest): Promise<boolean> {
+  const { db } = await import("@/lib/db/client");
+  const [row] = await db.select({ payload: promptHandoffs.payload }).from(promptHandoffs).where(condition(order)).limit(1);
+  return row?.payload?.stopRequested === true;
+}
+
+export type BuildStop = { id: string; stopped: boolean; locks: BuildRequestLock[]; outcome?: BuildRequestOutcome };
+
+/**
+ * Avbryt. Marks a running order so its build, on whichever instance, stops
+ * and finishes the way a stopped build always did, and hands back the build's
+ * lock tokens so they are released now instead of after cleanup. An order
+ * the server has not admitted yet gets a tombstone under its id: the late
+ * request then meets a conflict and builds nothing. Repeating it is harmless.
+ */
+export async function stopBuildRequest(userId: string, projectId: string, key: string, chatId: string | null): Promise<BuildStop | null> {
+  if (!validBuildRequestId(key)) return null;
+  const { db } = await import("@/lib/db/client");
+  const order: BuildRequest = { id: receiptId(userId, projectId, key), userId, projectId, digest: "" };
+  const flag = () => db.update(promptHandoffs)
+    .set({ payload: sql`${promptHandoffs.payload} || '{"stopRequested": true}'::jsonb` })
+    .where(and(condition(order),
+      sql`${promptHandoffs.payload}->>'pending' = 'true'`,
+      sql`coalesce(${promptHandoffs.payload}->>'settled', '') <> 'true'`,
+      sql`coalesce(${promptHandoffs.payload}->>'failed', '') <> 'true'`))
+    .returning({ payload: promptHandoffs.payload });
+  let [row] = await flag();
+  if (!row) {
+    const tombstone = await db.insert(promptHandoffs).values({ id: order.id, prompt: "", source: SOURCE,
+      user_id: userId, project_id: projectId,
+      payload: { digest: "stopped", pending: false, failed: true, stopRequested: true, ...(chatId && { chatId }) },
+    }).onConflictDoNothing({ target: promptHandoffs.id }).returning({ id: promptHandoffs.id });
+    if (tombstone.length) return { id: order.id, stopped: true, locks: [] };
+    // Admitted in between: the receipt exists now and may still be running.
+    [row] = await flag();
+  }
+  if (row) {
+    const locks = [lockOf(row.payload?.chatLock), lockOf(row.payload?.userLock)].filter((lock): lock is BuildRequestLock => lock !== null);
+    return { id: order.id, stopped: true, locks };
+  }
+  const [ended] = await db.select({ payload: promptHandoffs.payload, outlived: receiptOutlivedItsBuild(), artifactSince: artifactSinceReceipt() })
+    .from(promptHandoffs).where(condition(order)).limit(1);
+  return { id: order.id, stopped: false, locks: [], ...(ended?.payload && { outcome: outcomeOf(ended) }) };
 }
 
 /** Called after a persisted terminal result, independently of response delivery. */
@@ -159,11 +270,15 @@ export async function replayBuildRequest(order: BuildRequest | null): Promise<Re
 }
 
 /** INSERT's primary key is the cross-process arbiter; Redis leases are not the receipt. */
-export async function acceptBuildRequest(order: BuildRequest | null, chatId?: string): Promise<Response | null> {
+export async function acceptBuildRequest(order: BuildRequest | null, chatId?: string, admission: BuildRequestAdmission = {}): Promise<Response | null> {
   if (!order) return null;
   const { db } = await import("@/lib/db/client");
-  const payload = { digest: order.digest, pending: true, ...(chatId && { chatId }) };
-  const inserted = await db.insert(promptHandoffs).values({ id: order.id, prompt: "", source: SOURCE,
+  const userLock = lockField(admission.userLock);
+  const chatLock = lockField(admission.chatLock);
+  const payload = { digest: order.digest, pending: true, ...(chatId && { chatId }),
+    ...(order.key && { requestKey: order.key }), ...(userLock && { userLock }), ...(chatLock && { chatLock }),
+    ...(admission.newSite && { newSite: true }) };
+  const inserted = await db.insert(promptHandoffs).values({ id: order.id, prompt: admission.message ?? "", source: SOURCE,
     user_id: order.userId, project_id: order.projectId, payload,
   }).onConflictDoNothing({ target: promptHandoffs.id }).returning({ id: promptHandoffs.id });
   if (inserted.length) return null;
@@ -171,7 +286,7 @@ export async function acceptBuildRequest(order: BuildRequest | null, chatId?: st
   // got no version or charge since: start it anew under the same id. The
   // conditional UPDATE is the arbiter, so of two simultaneous retries one
   // re-arms and the other follows the live receipt.
-  const rearmed = await db.update(promptHandoffs).set({ payload, created_at: sql`now()` })
+  const rearmed = await db.update(promptHandoffs).set({ payload, ...(admission.message && { prompt: admission.message }), created_at: sql`now()` })
     .where(and(condition(order), receiptOutlivedItsBuild(), sql`not ${artifactSinceReceipt()}`,
       sql`${promptHandoffs.payload}->>'digest' = ${order.digest}`,
       sql`${promptHandoffs.payload}->>'pending' = 'true'`,
@@ -182,10 +297,12 @@ export async function acceptBuildRequest(order: BuildRequest | null, chatId?: st
   return await replayBuildRequest(order) ?? Response.json({ error: "build_request_unavailable" }, { status: 409 });
 }
 
-export async function bindBuildRequestChat(order: BuildRequest | null, chatId: string) {
+/** A new site's chat (and its lock, for Avbryt) exists only after admission. */
+export async function bindBuildRequestChat(order: BuildRequest | null, chatId: string, chatLock?: BuildRequestLock | null) {
   if (!order) return;
   const { db } = await import("@/lib/db/client");
-  const updated = await db.update(promptHandoffs).set({ payload: sql`${promptHandoffs.payload} || ${JSON.stringify({ chatId })}::jsonb` })
+  const lock = lockField(chatLock);
+  const updated = await db.update(promptHandoffs).set({ payload: sql`${promptHandoffs.payload} || ${JSON.stringify({ chatId, ...(lock && { chatLock: lock }) })}::jsonb` })
     .where(condition(order)).returning({ id: promptHandoffs.id });
   if (updated.length !== 1) throw new Error("Build request could not be bound to chat");
 }

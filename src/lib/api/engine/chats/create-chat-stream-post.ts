@@ -1,4 +1,4 @@
-import { keepGenerationCleanupAlive, runWithGenerationWork } from "@/lib/gen/stream/generation-work";
+import { detachGenerationFromClient, generationAbortSignal, keepGenerationCleanupAlive, runWithGenerationWork, watchGenerationStop } from "@/lib/gen/stream/generation-work";
 import { getAiModelsManifest } from "@/lib/ai-models/load-manifest";
 import { ENGINE_ROUTE_MAX_DURATION_SECONDS } from "@/lib/gen/defaults";
 import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
@@ -79,7 +79,7 @@ import {
 import { parseChatRequestMeta } from "./parse-chat-request-meta";
 import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { getCurrentUser } from "@/lib/auth/auth";
-import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, bindBuildRequestChat, failBuildRequest, identifyBuildRequest, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
+import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, bindBuildRequestChat, failBuildRequest, identifyBuildRequest, readBuildStopRequested, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
 import {
   buildAuditBriefContext,
   buildAuditCodegenPrompt,
@@ -426,9 +426,13 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           }
         }
         // Once paid preparation can start, a lost response must only reopen this order.
-        const accepted = await acceptBuildRequest(buildRequest);
+        const accepted = await acceptBuildRequest(buildRequest, undefined, {
+          userLock: acquiredUserGenerationLock, message, newSite: true,
+        });
         if (accepted) return attachSessionCookie(accepted);
         acceptedBuildRequest = buildRequest;
+        // H24: the build runs on when the customer leaves; Avbryt reaches it through the receipt.
+        if (buildRequest) watchGenerationStop(buildRequest.id, () => readBuildStopRequested(buildRequest));
         // `prepareGenerationCredits` holds account admission through the response.
         // Pricing is still only an eligibility check. Prewarm is deliberately
         // lease-bound by the canonical rate-limit subject (verified user, else
@@ -443,7 +447,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         optimizedMessage = await appendHydratedTextAttachmentExcerpts(
           optimizedMessage,
           requestAttachments,
-          { signal: req.signal },
+          { signal: generationAbortSignal(req) },
         );
 
         const clientBriefFromMeta = parsedMeta.brief;
@@ -531,7 +535,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             // H15: facts stated in the wizard (or portal) before the first build.
             businessFacts: await loadBusinessFactsForProject(projectIdForChat),
             imageGenerations: resolvedImageGenerations,
-            signal: createServerAutoBriefSignal(req.signal),
+            signal: createServerAutoBriefSignal(generationAbortSignal(req)),
             variantHints: variantHintsText,
             auditContext,
             ...(hasAttachedDocument ? { allowExpansion: false } : {}),
@@ -574,7 +578,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               originalCustomerPrompt,
               modelTier: resolvedModelTier,
               assistModelHint,
-              signal: req.signal,
+              signal: generationAbortSignal(req),
             })
           : null;
         let effectiveBrief = clientBriefFromMeta ?? serverAutoBrief;
@@ -859,7 +863,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           }
           acquiredGenerationLock = plannerBoot.lock;
           const plannerChat = plannerBoot.chat;
-          await bindBuildRequestChat(buildRequest, plannerChat.id);
+          await bindBuildRequestChat(buildRequest, plannerChat.id, plannerBoot.lock);
           await attachCreateChatPromptLogChatId(createChatPromptLogId, plannerChat.id);
           if (!guidedOrder) await chatRepo.addMessage(plannerChat.id, "user", message, undefined,
             parsedMeta.buildOrder ? [agentBuildOrderPart(parsedMeta.buildOrder)] : undefined);
@@ -896,7 +900,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             message,
             optimizedMessage,
             planSystemPrompt,
-            abortSignal: req.signal,
+            abortSignal: generationAbortSignal(req),
             referenceAttachments: [
               ...planOrchestration.variantTemplateReferenceAttachments,
               ...requestAttachments,
@@ -941,7 +945,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               withPromptToDoneMetricResponse(planModeResponse, {
                 kind: "init",
                 promptStartedAt: requestStartedAt,
-                signal: req.signal,
+                signal: generationAbortSignal(req),
                 chatId: plannerChat.id,
               }),
               plannerBoot.lock,
@@ -1119,7 +1123,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           }
           acquiredGenerationLock = initBoot.lock;
           const engineChat = initBoot.chat;
-          await bindBuildRequestChat(buildRequest, engineChat.id);
+          await bindBuildRequestChat(buildRequest, engineChat.id, initBoot.lock);
           if (creditCheck.campaignBenefit?.phase === "initial") {
             const campaignChatBound = await bindKostnadsfriCampaignInitialChat({
               entitlementId: creditCheck.campaignBenefit.entitlementId,
@@ -1225,7 +1229,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               systemPrompt: engineSystemPrompt,
               model: generatorModel,
               thinking: effectiveGeneratorThinking,
-              abortSignal: req.signal,
+              abortSignal: generationAbortSignal(req),
               maxSteps: resolveOwnEngineMaxSteps({
                 buildSpec: orchestrationBase.buildSpec,
                 userMessage: message,
@@ -1314,9 +1318,10 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         // A successful HTTP response alone is not proof of a persisted result.
         else await settleBuildRequest(acceptedBuildRequest).catch(() => {});
       }
-      return bindUserGenerationLockToResponse(
-        response, acquiredUserGenerationLock, req.signal, generationComplete(),
-      );
-    })),
+      // Outermost: a closed tab stops the writes, never the build or the lock bindings below.
+      return detachGenerationFromClient(bindUserGenerationLockToResponse(
+        response, acquiredUserGenerationLock, generationAbortSignal(req), generationComplete(),
+      ));
+    }), { clientSignal: req.signal, outlivesClient: Boolean(req.headers.get("x-build-request-id")) }),
   );
 }

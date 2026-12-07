@@ -404,6 +404,12 @@ export type ChatMessagingParams = {
    * `refine` for a follow-up. Those reasons do not navigate away on dismiss.
    */
   onAuthRequired?: (reason: "generation" | "refine") => void;
+  /**
+   * H24: opening a chat follows a build that still runs on the server (the
+   * customer closed the tab or left the chat), shows its version when it is
+   * done, or offers «Försök igen» when it failed. Only the builder sets it.
+   */
+  resumeBuildOnOpen?: boolean;
 };
 
 /**
@@ -514,9 +520,10 @@ export type ChatMessagingReturn = {
     options?: MessageOptions,
   ) => Promise<SendMessageOutcome>;
   /**
-   * `stoppedByCustomer` (Avbryt): the server stops the build too, so its order
-   * is finished and the same text sent again orders anew. Without it (leaving
-   * the chat, a reset) the order is kept so that coming back reconnects.
+   * `stoppedByCustomer` (Avbryt): the server is told to stop the build, so its
+   * order is finished and the same text sent again orders anew. Without it
+   * (leaving the chat, a reset) the build runs on on the server and the order
+   * is kept, so coming back follows it.
    */
   cancelActiveGeneration: (options?: { stoppedByCustomer?: boolean }) => void;
 };

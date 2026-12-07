@@ -14,11 +14,32 @@ import type {
   MessageOptions,
   SendMessageOutcome,
 } from "./types";
-import { dismissBuildRetry, isBuildCheck } from "./build-request";
-import { BuildCancelledError, clearCreateChatLock, StreamStalledError } from "./helpers";
+import {
+  announceStalledBuild,
+  ConfirmedBuildFailure,
+  dismissBuildRetry,
+  finishBuildRequest,
+  followReplayedBuildRequest,
+  isBuildCheck,
+  readChatBuild,
+  requestBuildStop,
+  startBuildCheck,
+  UnknownBuildOutcome,
+} from "./build-request";
+import { BuildCancelledError, clearCreateChatLock, isBuildCancelled, StreamStalledError } from "./helpers";
 import { useCreateChat } from "./useCreateChat";
 import { useSendMessage } from "./useSendMessage";
 import { useAutoFix } from "./useAutoFix";
+
+const ANNOUNCED_BUILD_PREFIX = "sajtmaskin:announced-build:";
+/** True the first time this tab tells about an order's end; a reload does not repeat it. */
+function firstAnnouncement(buildRequestId: string): boolean {
+  try {
+    if (sessionStorage.getItem(ANNOUNCED_BUILD_PREFIX + buildRequestId)) return false;
+    sessionStorage.setItem(ANNOUNCED_BUILD_PREFIX + buildRequestId, "1");
+  } catch { /* storage unavailable: tell once now */ }
+  return true;
+}
 
 /**
  * Shared chat messaging hook — handles both the own engine (OpenAI direct)
@@ -211,6 +232,89 @@ export function useChatMessaging(params: ChatMessagingParams): ChatMessagingRetu
       void (newSite ? createNewChat(message, options) : sendMessage(message, options));
     };
   }, [sendMessage, createNewChat]);
+
+  // H24: a build runs on on the server after its customer leaves. Opening its
+  // chat again (a reload, the chat list, the next day) follows that build:
+  // "Bygger …" while it runs, its version when it is done, «Försök igen» when
+  // it failed. Avbryt stops it like any build; leaving the chat ends only the
+  // following (a build check, see above).
+  const resumeDepsRef = useRef(params);
+  resumeDepsRef.current = params;
+  const resumedChatRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!params.resumeBuildOnOpen || !chatId) return;
+    if (resumedChatRef.current === chatId) return;
+    resumedChatRef.current = chatId;
+    // This tab is sending, creating or already following: that owns the build.
+    if (streamAbortRef.current || generationActiveRef.current) return;
+    const openedChatId = chatId;
+    const check = startBuildCheck();
+    const deps = () => resumeDepsRef.current;
+    const finishOrder = (id: string) => {
+      const { appProjectId, linkedProjectId } = deps();
+      finishBuildRequest(`${appProjectId ?? "project"}:${openedChatId}`, id);
+      const newSiteScope = appProjectId ?? linkedProjectId;
+      if (newSiteScope) finishBuildRequest(`${newSiteScope}:new`, id);
+    };
+    const retry = (found: { newSite?: boolean; message?: string }) => ({
+      chatId: openedChatId,
+      run: () => {
+        if (found.message) retryBuildRef.current?.({ chatId: openedChatId, message: found.message, newSite: found.newSite });
+      },
+    });
+    void (async () => {
+      const found = await readChatBuild(openedChatId, check.signal);
+      if (!found || check.signal.aborted || activeChatIdRef.current !== openedChatId) return;
+      if (found.state === "failed") {
+        if (!found.buildRequestId) return;
+        finishOrder(found.buildRequestId);
+        // Once per order and tab: a reload must not repeat news already given.
+        if (!found.stopped && found.message && firstAnnouncement(found.buildRequestId)) {
+          announceStalledBuild("failed", retry(found));
+        }
+        return;
+      }
+      if (found.state !== "pending" || !found.buildRequestId || streamAbortRef.current) return;
+      const key = found.buildRequestId;
+      streamAbortRef.current = check;
+      const rowId = `resumed-build-${key}`;
+      setMessages((prev) => prev.some((message) => message.id === rowId) ? prev : [...prev, {
+        id: rowId, role: "assistant", content: "", thinking: "", isStreaming: true, uiParts: [],
+      }]);
+      const dropRow = () => setMessages((prev) => prev.filter((message) => message.id !== rowId));
+      try {
+        const replayed = await followReplayedBuildRequest(openedChatId, key, check.signal, setMessages, () => {});
+        finishOrder(key);
+        deps().mutateVersions();
+        // An added call site (H24): the completion a streamed build gets, for
+        // a build that finished while its customer was away.
+        deps().onGenerationComplete?.({ chatId: openedChatId, ...replayed });
+      } catch (error) {
+        if (isBuildCancelled(check.signal)) {
+          dropRow();
+          finishOrder(key);
+          void requestBuildStop({ chatId: openedChatId }, key);
+          return;
+        }
+        if (check.signal.aborted) {
+          dropRow();
+          return;
+        }
+        deps().mutateVersions();
+        const state = error instanceof ConfirmedBuildFailure ? "failed"
+          : error instanceof UnknownBuildOutcome ? "unknown" : "unresolved";
+        if (state === "failed") {
+          finishOrder(key);
+          firstAnnouncement(key);
+        }
+        const line = announceStalledBuild(state, retry(found));
+        setMessages((prev) => prev.map((message) => message.id === rowId
+          ? { ...message, content: line, isStreaming: false } : message));
+      } finally {
+        if (streamAbortRef.current === check) streamAbortRef.current = null;
+      }
+    })();
+  }, [chatId, params.resumeBuildOnOpen, setMessages]);
 
   const isGenerationActive = useCallback(() => generationActiveRef.current, []);
 

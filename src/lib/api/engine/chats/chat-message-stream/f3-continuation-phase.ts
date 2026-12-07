@@ -27,6 +27,7 @@ import {
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { wrapStreamForPromptToDoneMetric } from "@/lib/observability/prompt-to-done-stream";
 import { createSSEHeaders } from "@/lib/streaming";
+import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
 import { debugLog } from "@/lib/utils/debug";
 import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
 import { buildF3RejectAckStream } from "./f3-ack-stream";
@@ -256,7 +257,7 @@ export async function handleF3RejectClose(params: {
           {
             kind: "followup",
             promptStartedAt,
-            signal: req.signal,
+            signal: generationAbortSignal(req),
             chatId,
           },
         ),
@@ -480,7 +481,7 @@ export async function prepareF3ApprovalBuildRound(params: {
             {
               kind: "followup",
               promptStartedAt,
-              signal: req.signal,
+              signal: generationAbortSignal(req),
               chatId,
             },
           ),

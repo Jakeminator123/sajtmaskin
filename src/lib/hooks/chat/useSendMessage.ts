@@ -11,6 +11,7 @@ import {
   announceStalledBuild,
   dismissBuildRetry,
   resolveStalledBuildRequest,
+  requestBuildStop,
   restorePendingBuildChoices,
   STALLED_BUILD_MESSAGES,
   startBuildCheck,
@@ -861,7 +862,11 @@ export function useSendMessage(
         if (error instanceof ConfirmedBuildFailure && pendingOrder) finishBuildRequest(pendingOrder.scope, pendingOrder.id);
         // Avbryt stops the build on the server too: the same text sent again
         // (Laga always is) must order anew, not follow the stopped build.
-        if (pendingOrder && isBuildCancelled(streamController?.signal)) finishBuildRequest(pendingOrder.scope, pendingOrder.id);
+        // Only Avbryt tells the server (H24); a closed tab or another chat leaves the build running.
+        if (pendingOrder && isBuildCancelled(streamController?.signal)) {
+          finishBuildRequest(pendingOrder.scope, pendingOrder.id);
+          void requestBuildStop({ chatId }, pendingOrder.id);
+        }
         if (pendingOrder && isBuildRequestPending(pendingOrder.scope, pendingOrder.id)) {
           const pendingBuildRequestId = pendingOrder.id;
           setMessages((prev) => prev.map((m) => m.id === userMessageId ? { ...m, pendingBuildRequestId } : m));

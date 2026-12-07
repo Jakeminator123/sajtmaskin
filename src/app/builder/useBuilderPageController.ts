@@ -597,6 +597,8 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
       isAuthReady: isInitialized,
       isAuthenticated,
       onAuthRequired: (reason) => setAuthModalReason(reason),
+      // H24: a build left running on the server is followed when its chat opens.
+      resumeBuildOnOpen: true,
     });
 
   const sendMessage = rawSendMessage;

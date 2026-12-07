@@ -2,6 +2,7 @@
 
 import { Box, ChevronDown, ChevronUp, Loader2 } from "lucide-react";
 import type { PointerEventHandler } from "react";
+import { BUILD_CONTINUES_WHEN_LEFT } from "@/lib/builder/chat-collapse-status";
 import { cn } from "@/lib/utils";
 
 interface ChatOutputCollapseBarProps {
@@ -93,9 +94,14 @@ export function ChatOutputCollapseBar({
       {/* Statusen får aldrig gömmas i nedfällt läge (komponentens hela poäng):
           "Bygger …" och versions-/F3-status ligger kvar i fliken-raden. */}
       {isStreaming ? (
-        <span className="text-foreground/80 ml-auto inline-flex items-center gap-1.5">
-          <Loader2 className="h-3 w-3 animate-spin" />
-          Bygger …
+        <span className="ml-auto flex min-w-0 flex-col items-end text-right">
+          <span className="text-foreground/80 inline-flex items-center gap-1.5">
+            <Loader2 className="h-3 w-3 animate-spin" />
+            Bygger …
+          </span>
+          <span className="text-[11px] leading-4" data-testid="build-continues-note">
+            {BUILD_CONTINUES_WHEN_LEFT}
+          </span>
         </span>
       ) : statusText ? (
         <span className="ml-auto truncate">{statusText}</span>

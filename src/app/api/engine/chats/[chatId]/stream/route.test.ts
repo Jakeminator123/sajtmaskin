@@ -6,11 +6,13 @@ const buildOrders = vi.hoisted(() => ({
   fail: vi.fn(async () => {}),
   complete: vi.fn(async (_order: BuildRequest | null) => {}),
   settle: vi.fn(async (_order: BuildRequest | null) => {}),
+  stopRequested: vi.fn(async (_order: BuildRequest) => false),
 }));
 vi.mock("@/lib/db/services/build-request", async (original) => ({
   ...await original<typeof import("@/lib/db/services/build-request")>(),
   replayBuildRequest: buildOrders.replay, acceptBuildRequest: buildOrders.accept, failBuildRequest: buildOrders.fail,
   completeBuildRequest: buildOrders.complete, settleBuildRequest: buildOrders.settle,
+  readBuildStopRequested: buildOrders.stopRequested,
 }));
 import type { AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import type { PostBuildRepairExecution } from "@/lib/openclaw/post-build-repair";
@@ -502,7 +504,8 @@ import { devLogAppend } from "@/lib/logging/dev-log";
 import { buildF3AwaitingInputUiPart } from "@/lib/gen/stream/f3-continuation";
 import { createOwnEnginePipelineAndGenerationStream } from "@/lib/own-engine/session/own-engine-pipeline-generation";
 
-import { acquireUserGenerationLock, resetChatGenerationLocksForTests } from "@/lib/gen/stream/generation-lock";
+import { acquireChatGenerationLock, acquireUserGenerationLock, resetChatGenerationLocksForTests } from "@/lib/gen/stream/generation-lock";
+import { GENERATION_STOP_POLL_MS, GenerationStoppedError, trackGenerationWork } from "@/lib/gen/stream/generation-work";
 import { POST, maxDuration, runtime } from "./route";
 
 describe("POST /api/engine/chats/[chatId]/stream", () => {
@@ -982,7 +985,8 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       body: JSON.stringify({ message: "Bygg om startsidan" }),
     }), { params: Promise.resolve({ chatId: "chat_1" }) });
     expect(response.ok).toBe(false);
-    expect(buildOrders.accept).toHaveBeenCalledWith(expect.objectContaining({ projectId: "app_proj_1" }), "chat_1");
+    expect(buildOrders.accept).toHaveBeenCalledWith(expect.objectContaining({ projectId: "app_proj_1" }), "chat_1",
+      expect.objectContaining({ message: "Bygg om startsidan" }));
     expect(buildOrders.fail).toHaveBeenCalledOnce();
     expect(createGenerationPipeline).not.toHaveBeenCalled();
   });
@@ -1005,6 +1009,136 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
     await readSseEvents(await send({}));
     expect(createCommitCreditsOnce).toHaveBeenLastCalledWith(expect.anything(), { rejectIfNegativeFixedCommit: false });
+  });
+
+  describe("H24: the build runs to its end when the customer leaves", () => {
+    const orderId = "11111111-1111-4111-8111-111111111111";
+
+    /**
+     * Engine like the real one: tracked work that stops on its build signal
+     * (as the model call does) and writes without a guard, so a cancelled
+     * stream ends it.
+     */
+    function engineThatWaits() {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const cancelled = vi.fn();
+      const commit = vi.fn(async () => undefined);
+      createCommitCreditsOnce.mockReturnValueOnce(commit);
+      const seen: { signal?: AbortSignal } = {};
+      vi.mocked(createOwnEnginePipelineAndGenerationStream).mockImplementationOnce((input) => {
+        input.onGenerationStarted?.();
+        const signal = input.pipeline.abortSignal;
+        seen.signal = signal;
+        const encoder = new TextEncoder();
+        const write = (controller: ReadableStreamDefaultController<Uint8Array>, event: string, data: unknown) =>
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        return new ReadableStream<Uint8Array>({
+          start(controller) {
+            void trackGenerationWork(async () => {
+              write(controller, "progress", { step: "generating" });
+              await gate;
+              if (signal.aborted) {
+                await input.commitCredits();
+                try { controller.close(); } catch { /* reader cancelled */ }
+                return;
+              }
+              write(controller, "content", { text: "<main>Klar</main>" });
+              const finalized = await finalizeOrHandleEmptyGeneration({
+                emptyGenerationReason: "done_empty_output",
+                finalizeParams: { chatId: input.chatId, accumulatedContent: "<main>Klar</main>" },
+              });
+              await input.onCompleted?.(finalized.version?.id);
+              await input.commitCredits();
+              write(controller, "done", { chatId: input.chatId, versionId: finalized.version?.id ?? null });
+              controller.close();
+            });
+          },
+          cancel: cancelled,
+        });
+      });
+      return { release, cancelled, commit, seen };
+    }
+
+    const send = (signal: AbortSignal) => POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
+      method: "POST", signal,
+      headers: { "content-type": "application/json", "x-build-request-id": orderId },
+      body: JSON.stringify({ message: "Bygg om startsidan" }),
+    }), { params: Promise.resolve({ chatId: "chat_1" }) });
+
+    const locksFree = async () => {
+      expect(await acquireChatGenerationLock("chat_1")).toMatchObject({ status: "acquired" });
+      expect(await acquireUserGenerationLock("user_1")).toMatchObject({ status: "acquired" });
+    };
+
+    it("saves the version, settles and releases the locks after the request signal aborts and the body is cancelled", async () => {
+      const engine = engineThatWaits();
+      const client = new AbortController();
+      const response = await send(client.signal);
+      expect(response.status).toBe(200);
+      const reader = response.body!.getReader();
+      await reader.read();
+      // What Next does when the tab closes: the request signal first, then the body.
+      client.abort(new DOMException("The client closed the connection", "AbortError"));
+      await reader.cancel("client left");
+
+      engine.release();
+      const accepted = buildOrders.accept.mock.calls[0][0]!;
+      await vi.waitFor(() => expect(buildOrders.settle).toHaveBeenCalledWith(accepted));
+      expect(finalizeOrHandleEmptyGeneration).toHaveBeenCalledWith(expect.objectContaining({
+        finalizeParams: expect.objectContaining({ accumulatedContent: "<main>Klar</main>" }),
+      }));
+      expect(buildOrders.complete).toHaveBeenCalledWith(accepted, "ver_2");
+      expect(engine.commit).toHaveBeenCalledOnce();
+      expect(engine.cancelled).not.toHaveBeenCalled();
+      expect(buildOrders.complete.mock.invocationCallOrder[0]).toBeLessThan(buildOrders.settle.mock.invocationCallOrder[0]!);
+      await vi.waitFor(locksFree);
+      expect(engine.seen.signal?.aborted).toBe(false);
+    });
+
+    it("keeps an unkeyed follow-up on the old rule: it stops with its client", async () => {
+      const engine = engineThatWaits();
+      const client = new AbortController();
+      const response = await POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
+        method: "POST", signal: client.signal, headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "Bygg om startsidan" }),
+      }), { params: Promise.resolve({ chatId: "chat_1" }) });
+      const reader = response.body!.getReader();
+      await reader.read();
+      client.abort();
+      await reader.cancel("client left");
+      expect(engine.seen.signal?.aborted).toBe(true);
+      engine.release();
+      await vi.waitFor(() => expect(engine.commit).toHaveBeenCalledOnce());
+      expect(finalizeOrHandleEmptyGeneration).not.toHaveBeenCalled();
+    });
+
+    it("stops on Avbryt that another instance wrote to the receipt, like a disconnect did, and releases the locks", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      try {
+        const engine = engineThatWaits();
+        const response = await send(new AbortController().signal);
+        const reader = response.body!.getReader();
+        await reader.read();
+        const accepted = buildOrders.accept.mock.calls[0][0]!;
+        buildOrders.stopRequested.mockImplementation(async (order) => order.id === accepted.id);
+        await vi.advanceTimersByTimeAsync(GENERATION_STOP_POLL_MS);
+        await vi.waitFor(() => expect(engine.seen.signal?.aborted).toBe(true));
+        expect(engine.seen.signal?.reason).toBeInstanceOf(GenerationStoppedError);
+        // The body is cancelled after the signal, as when a client left before H24.
+        await vi.waitFor(() => expect(engine.cancelled).toHaveBeenCalledOnce());
+
+        engine.release();
+        await vi.waitFor(() => expect(buildOrders.settle).toHaveBeenCalledWith(accepted));
+        expect(finalizeOrHandleEmptyGeneration).not.toHaveBeenCalled();
+        // What a stopped build costs is still decided by the engine itself.
+        expect(engine.commit).toHaveBeenCalledOnce();
+        await vi.waitFor(locksFree);
+      } finally {
+        buildOrders.stopRequested.mockReset().mockResolvedValue(false);
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("keeps a construction error after generation starts uncertain instead of authorizing a second build", async () => {
