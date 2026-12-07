@@ -3,8 +3,7 @@ import { previewUrlField } from "@/lib/api/preview-url-contract";
 import { z } from "zod";
 import { getEngineVersionForChatByIdForRequest } from "@/lib/tenant";
 import { normalizeUnicodeEscapes } from "@/lib/utils/unicode-normalizer";
-import { getVersionFiles } from "@/lib/gen/version-manager";
-import { updateVersionFiles } from "@/lib/db/chat-repository-pg";
+import { rewriteVersionFiles } from "@/lib/gen/autofix/rewrite-version-files";
 import { versionBusyResponseIfLeaseHeld } from "@/lib/api/version-busy-response";
 
 export const runtime = "nodejs";
@@ -33,8 +32,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
     if (!scopedVersion) {
       return NextResponse.json({ error: "Version not found for chat" }, { status: 404 });
     }
-    const files = await getVersionFiles(scopedVersion.version.id);
-    if (files && files.length > 0) {
+    // Bound to the files it read: a parallel validate-css or a customer edit
+    // makes the write re-read and normalize the new content instead.
+    const outcome = await rewriteVersionFiles(scopedVersion.version.id, (files) => {
       let changedFiles = 0;
       let replacements = 0;
       const updatedFiles = files.map((file) => {
@@ -46,35 +46,35 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
         }
         return { ...file, content: output };
       });
+      return {
+        result: { changedFiles, replacements },
+        ...(autoFix && changedFiles > 0 ? { updatedFiles } : {}),
+      };
+    });
 
-      if (!autoFix || changedFiles === 0) {
-        return NextResponse.json({
-          normalized: true,
-          changed: changedFiles > 0,
-          changedFiles,
-          replacements,
-          message: changedFiles > 0 ? "Unicode escapes detected" : "No unicode escapes found",
-        });
-      }
-
-      const updated = await updateVersionFiles(
-        scopedVersion.version.id,
-        JSON.stringify(updatedFiles),
-      );
-      if (!updated) {
-        // Bugbot on #507: never answer `normalized: true` when the write
-        // no-op'd — the normalization was NOT persisted.
-        return NextResponse.json(
-          { error: "Failed to persist normalized files" },
-          { status: 500 },
-        );
-      }
-
+    if (outcome.kind === "unchanged" || outcome.kind === "verdict_kept") {
+      const { changedFiles, replacements } = outcome.result;
+      return NextResponse.json({
+        normalized: true,
+        changed: changedFiles > 0,
+        changedFiles,
+        replacements,
+        // A repair offer (or supersede) is pending on these files: writing
+        // would wipe it, so the escapes are reported but left in place.
+        ...(outcome.kind === "verdict_kept" ? { verdictKept: true } : {}),
+        message: changedFiles > 0 ? "Unicode escapes detected" : "No unicode escapes found",
+      });
+    }
+    if (outcome.kind === "not_persisted") {
+      // Bugbot on #507: never answer `normalized: true` when the write
+      // no-op'd — the normalization was NOT persisted.
+      return NextResponse.json({ error: "Failed to persist normalized files" }, { status: 500 });
+    }
+    if (outcome.kind === "written") {
       return NextResponse.json({
         normalized: true,
         changed: true,
-        changedFiles,
-        replacements,
+        ...outcome.result,
         fixed: true,
         ...previewUrlField(null),
       });
