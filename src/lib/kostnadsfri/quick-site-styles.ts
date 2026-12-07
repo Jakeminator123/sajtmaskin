@@ -13,7 +13,7 @@ a:focus-visible{outline:3px solid #3586ab;outline-offset:5px}
 a:hover{text-decoration:underline;text-underline-offset:.27em}
 .wrap{width:min(calc(100% - 64px),1260px);margin-inline:auto}
 h1,h2,h3,p{margin:0}
-h1,h2,h3,.intro,.offer li p,.footbrand{overflow-wrap:anywhere}
+h1,h2,h3,.intro,.offer li p,.footbrand{overflow-wrap:break-word}
 .hero-copy,.offer-copy,.footrow>div{min-width:0}
 h1,h2,.wordmark,.footbrand{font-family:var(--display);font-weight:400}
 .skip{position:absolute;top:6px;left:10px;z-index:3;padding:.55em 1em;background:var(--paper);color:var(--ink);transform:translateY(-160%)}
@@ -21,7 +21,7 @@ h1,h2,.wordmark,.footbrand{font-family:var(--display);font-weight:400}
 .mast{border-bottom:1px solid var(--line)}
 .headrow{min-height:77px;display:flex;align-items:center;gap:18px}
 .wordmark,.footbrand{font-size:clamp(1.45rem,2.2vw,2.04rem);letter-spacing:-.062em;line-height:1.08}
-.wordmark{max-width:66%;overflow-wrap:anywhere}
+.wordmark{max-width:66%;overflow-wrap:break-word}
 .cafe .wordmark{color:#81412f}
 .barber .wordmark{color:#304a38}
 .wilderness .wordmark,.wilderness .footbrand{font-weight:650}
@@ -75,6 +75,7 @@ footer{background:var(--deep);color:var(--paper)}
 .wrap,.barber .hero{width:calc(100% - 36px)}
 .headrow{min-height:66px;gap:8px}
 .headrow nav{font-size:.78rem;gap:14px}
+.headrow nav a,.wordmark,.footrow>a{display:flex;align-items:center;min-height:44px}
 .wordmark{max-width:58%;font-size:1.45rem}
 .hero{width:calc(100% - 20px);margin-top:10px}
 .hero-frame{min-height:clamp(510px,120vw,630px);border-radius:15px}
