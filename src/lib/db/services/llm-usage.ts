@@ -20,6 +20,8 @@ import { assertDbConfigured } from "./shared";
 export type CreateLlmUsageRecord = {
   phase: string;
   model: string;
+  /** Prices the tokens when `model` is an alias without a price (H23); not stored as a column. */
+  priceModel?: string | null;
   runId?: string | null;
   chatId?: string | null;
   versionId?: string | null;
@@ -67,7 +69,7 @@ export async function createLlmUsageRecord(record: CreateLlmUsageRecord): Promis
     record.reasoningTokens,
   ].some((value) => value !== null && value !== undefined);
   const calculated = hasTokenUsage
-    ? calculateModelCost(record.model, {
+    ? calculateModelCost(record.priceModel || record.model, {
         inputTokens: record.inputTokens ?? null,
         cachedInputTokens: record.cachedInputTokens ?? null,
         cacheWriteTokens: record.cacheWriteTokens ?? null,
