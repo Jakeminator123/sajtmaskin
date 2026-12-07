@@ -1,6 +1,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { getAppBaseUrl } from "@/lib/app-url";
-import { isPageAccessible } from "@/lib/kostnadsfri";
+import { isPageAccessible, isPageClosed } from "@/lib/kostnadsfri";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
 import { unsubscribedAtFromExtra } from "./unsubscribe";
 import { readQuickBuilderCampaignMarker } from "./quick-builder-campaign";
@@ -56,10 +56,12 @@ export function readQuickDemo(page: KostnadsfriPage, now = Date.now()): QuickDem
  * end date. Only the keys stay valid: the free changes still end with the
  * marker's own `expiresAt` (`activeQuickBuilderCampaignMarker`), and the
  * proposal's text edits, the mail registration and the Alina start keep
- * reading `readQuickDemo`.
+ * reading `readQuickDemo`. An invitation the owner closed by hand
+ * (`isPageClosed`) stays closed.
  */
 export function readQuickDemoForReentry(page: KostnadsfriPage, now = Date.now()): QuickDemo | null {
-  return readQuickDemo(page, now) ?? (readQuickBuilderCampaignMarker(page.extra_data) ? readStoredQuickDemo(page) : null);
+  return readQuickDemo(page, now) ??
+    (!isPageClosed(page) && readQuickBuilderCampaignMarker(page.extra_data) ? readStoredQuickDemo(page) : null);
 }
 
 function readStoredQuickDemo(page: KostnadsfriPage): QuickDemo | null {

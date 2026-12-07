@@ -128,7 +128,8 @@ describe("short first-party mail links", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       vi.setSystemTime(draft.expiresAt + 1);
-      for (const page of [opened, { ...opened, status: "expired" }]) {
+      // The proposal's time limit, and the invitation's end date as well.
+      for (const page of [opened, { ...opened, expires_at: new Date(0) }]) {
         state.page = page as KostnadsfriPage;
         expect((await resolveQuickReadToken(view))?.page.id).toBe(saved.id);
         expect(await resolveQuickImageToken(image)).toBeNull();
@@ -136,6 +137,10 @@ describe("short first-party mail links", () => {
         expect(response.status).toBe(307);
         expect(response.headers.get("location")).toBe(`/kostnadsfri/${slug}?visa=${view}`);
       }
+      // An invitation the owner closed by hand stays closed.
+      state.page = { ...opened, status: "expired" } as KostnadsfriPage;
+      expect(await resolveQuickReadToken(view)).toBeNull();
+      expect((await visit(view)).status).toBe(404);
       // A proposal that never opened the builder has gone, as before.
       state.page = saved;
       expect((await visit(view)).status).toBe(404);

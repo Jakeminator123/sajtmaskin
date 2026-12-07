@@ -90,8 +90,9 @@ describe("private demo endpoint", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       vi.setSystemTime(draft.expiresAt + 1);
-      for (const status of ["active", "expired"]) {
-        row.status = status as KostnadsfriPage["status"];
+      // The proposal's time limit, and the invitation's end date as well.
+      for (const expiresAt of [null, new Date("2026-11-01T00:00:00Z")]) {
+        row.expires_at = expiresAt;
         // `live: false` lets the page hide the download the server refuses below.
         expect(await (await send({ kind: "state", editKey })).json()).toMatchObject({ remaining: 0, inBuilder: true, canStart: true, live: false });
         const opened = await send({ kind: "builder", editKey });
@@ -99,7 +100,14 @@ describe("private demo endpoint", () => {
         expect((await send({ kind: "download" })).status).toBe(403);
         expect((await send({ kind: "start", editKey })).status).toBe(403);
       }
+      // An invitation the owner closed by hand stays closed.
+      row.status = "expired";
+      for (const kind of ["view", "state", "builder"]) {
+        expect((await send({ kind, editKey })).status).toBe(403);
+      }
+      expect(api.builder).toHaveBeenCalledTimes(2);
       // A proposal that never opened the builder is gone, as before.
+      row.status = "active";
       row.extra_data = { quickDemo: draft };
       expect((await send({ kind: "state", editKey })).status).toBe(403);
     } finally {
