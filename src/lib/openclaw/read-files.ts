@@ -528,12 +528,13 @@ function describeReadTurn(content: string): string {
     : listed;
 }
 
+const COMPACTED_READ_TURN_HEAD = `${READ_FILES_TURN_PREFIX} Läsrunda rensad ur samtalet för att spara plats.`;
+const COMPACTED_WHERE_FULL_CODE = "Hela koden finns under [GENERERADE FILER] i byggkontexten.";
+const COMPACTED_WHERE_READ_AGAIN = "Innehållet kan ha ändrats; läs filen igen med read_files om du behöver det.";
+
 function compactedReadTurn(content: string, fullCodeAttached: boolean): string {
-  const where = fullCodeAttached
-    ? "Hela koden finns under [GENERERADE FILER] i byggkontexten."
-    : "Innehållet kan ha ändrats; läs filen igen med read_files om du behöver det.";
-  return `${READ_FILES_TURN_PREFIX} Läsrunda rensad ur samtalet för att spara plats. ` +
-    `Du läste: ${describeReadTurn(content)}. ${where}`;
+  const where = fullCodeAttached ? COMPACTED_WHERE_FULL_CODE : COMPACTED_WHERE_READ_AGAIN;
+  return `${COMPACTED_READ_TURN_HEAD} Du läste: ${describeReadTurn(content)}. ${where}`;
 }
 
 /**
@@ -542,6 +543,10 @@ function compactedReadTurn(content: string, fullCodeAttached: boolean): string {
  * samma fråga som läsrundan före den, så filerna Alina läste för frågan finns
  * kvar när hon svarar. Med `fullCodeAttached` (hela koden i byggkontexten)
  * gäller det även den pågående rundan, så samma kod inte skickas två gånger.
+ * Klienten rensar först och servern sedan: en markering som redan är rensad
+ * känns igen och behåller sin fillista, också när långa sökvägar gör den
+ * längre än gränsen för rensning. Bara slutmeningen byts när hela koden
+ * följer med.
  * Med `maxMessages` släpps de rensade markeringarna, äldst först, innan
  * klienten klipper till de senaste meddelandena, så att kundens och Alinas
  * meddelanden får platserna.
@@ -564,8 +569,13 @@ export function compactOpenClawReadHistory<T extends { role: string; content: st
     const isStale = index < currentRoundStart || options.fullCodeAttached === true;
     if (!isStale) return message;
     if (index < currentRoundStart) stale.add(index);
+    const fullCodeAttached = options.fullCodeAttached === true;
+    if (message.content.trimStart().startsWith(COMPACTED_READ_TURN_HEAD)) {
+      if (!fullCodeAttached || !message.content.includes(COMPACTED_WHERE_READ_AGAIN)) return message;
+      return { ...message, content: message.content.replace(COMPACTED_WHERE_READ_AGAIN, COMPACTED_WHERE_FULL_CODE) };
+    }
     if (message.content.length < READ_TURN_COMPACT_MIN_CHARS) return message;
-    return { ...message, content: compactedReadTurn(message.content, options.fullCodeAttached === true) };
+    return { ...message, content: compactedReadTurn(message.content, fullCodeAttached) };
   });
 
   const maxMessages = options.maxMessages;

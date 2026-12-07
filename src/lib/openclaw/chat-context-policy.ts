@@ -10,6 +10,12 @@ export type OpenClawRoutingIntent = "general" | "review" | "greeting" | "explana
 
 export const OPENCLAW_ROUTING_STRATEGY = "internal_review_escalation";
 
+/**
+ * En term är antingen en ren delsträng (billigast, räcker för fraser) eller en
+ * regex för de ord som inte får träffa inuti ett större ord.
+ */
+type ContextTerm = string | RegExp;
+
 const FULL_CODE_CONTEXT_TERMS = [
   "läs koden",
   "lasa koden",
@@ -58,10 +64,20 @@ const MANIFEST_CODE_CONTEXT_TERMS = [
   ".json",
 ] as const;
 
-const LIGHT_CODE_CONTEXT_TERMS = [
-  "kod",
-  "koden",
-  "code",
+/**
+ * H23: «kod» som delsträng träffade «rabattkod», «postkod» och «barcode», och
+ * turen fick då bara kodutdraget från den öppna sidan i stället för manifestet
+ * eller hela koden. Ordet läses som helt ord, med böjning och de vanliga
+ * sammansättningarna («koden», «källkod», «kodraden», «koda»). Ett ord med
+ * bindestreck («QR-kod») träffar fortfarande.
+ */
+const CODE_WORD = uWordRegex(
+  String.raw`(?:käll|kall)?kod(?:en|er|erna|ens|a|ar|at|ning|ningen)?|kod(?:rad|block|bas|fil|exempel)\p{L}*|code`,
+  "u",
+);
+
+const LIGHT_CODE_CONTEXT_TERMS: readonly ContextTerm[] = [
+  CODE_WORD,
   "kodsnutt",
   "snutt",
   "förklara",
@@ -71,7 +87,8 @@ const LIGHT_CODE_CONTEXT_TERMS = [
   "bugg",
   "bug",
   "error",
-  "fel",
+  // «fel» står inte här: ett fel som helt ord är redan granskning (ERROR_WORD)
+  // och avgörs före den här listan. Som delsträng träffade det bara «våffel».
   "stacktrace",
   "stack trace",
   "varför funkar",
@@ -81,7 +98,7 @@ const LIGHT_CODE_CONTEXT_TERMS = [
   "senaste svar",
   "senaste output",
   "current output",
-] as const;
+];
 
 /**
  * Edit-mode (OC_EDIT): small, concrete change intents — not review/debug.
@@ -122,9 +139,9 @@ const EDIT_CODE_CONTEXT_TERMS = [
 const REVIEW_WORD = /(?<![\p{L}\p{N}_])review/u;
 
 /**
- * H23: "fel" som delsträng träffade "telefon", "våffel", "Felix" och "Ofelia",
- * så en fråga om telefonnumret blev granskning och gick till den starka
- * modellen. Ordet läses nu som helt ord (`uWordRegex`): "fel" ensamt eller
+ * H23: "fel" som delsträng träffade "våffel", "Felix", "Ofelia" och
+ * "Rosenfeld", så en fråga om våffelcaféet blev granskning och gick till den
+ * starka modellen. Ordet läses nu som helt ord (`uWordRegex`): "fel" ensamt eller
  * sist i en sammansättning, med böjning ("stavfel", "felet", "404-fel"), eller
  * först i en sammansättning ("felmeddelande", "felaktig"). Ord på "-ffel"
  * (våffel, gaffel) och namn på "Feli-" (Felix, Felicia, Felipe) träffar inte.
@@ -176,12 +193,6 @@ const REVIEW_INTENT_TERMS = [
 function normalizeIntentText(value: string): string {
   return value.replace(/\s+/g, " ").trim().toLowerCase();
 }
-
-/**
- * En term är antingen en ren delsträng (billigast, räcker för fraser) eller en
- * regex för de ord som inte får träffa inuti ett större ord.
- */
-type ContextTerm = string | RegExp;
 
 function hasAnyTerm(text: string, terms: readonly ContextTerm[]): boolean {
   return terms.some((term) => (typeof term === "string" ? text.includes(term) : term.test(text)));

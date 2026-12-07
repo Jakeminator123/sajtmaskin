@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   decideOpenClawTurnNeed,
+  isOpenClawSiteChangeWish,
   latestOpenClawCustomerTurn,
   resolveOpenClawChatModelRoute,
 } from "./chat-model-route";
@@ -59,6 +60,71 @@ describe("Alinas modellval per tur (H23, ägarbeslut 2026-12-07)", () => {
   it("ger stark modell för en ändringsorder bara när Alina kan agera", () => {
     expect(ownerRoute("Byt rubriken till Välkommen in", { canAct: false }).lane).toBe("balanced");
     expect(ownerRoute("Byt rubriken till Välkommen in", { canAct: true }).lane).toBe("strong");
+  });
+
+  // Svaret på ett önskemål är ett förslag som kunden kör med kortets knapp,
+  // precis som det skrevs. Därför skriver den starka modellen det.
+  it.each([
+    "Rubriken ska vara Välkommen",
+    "Kan rubriken vara större?",
+    "Jag vill att rubriken säger Välkommen",
+    "Texten i hero stämmer inte, det ska stå 2025",
+    "Telefonnumret ska vara 08-123 45 67",
+    "Knappen borde vara grön",
+    "Kan vi ha en blå bakgrund istället?",
+    "Loggan behöver bli större",
+    "Bakgrunden måste bytas",
+    "Sidan ska ha en blå bakgrund",
+    "Jag skulle vilja ha en större rubrik",
+    "Skulle rubriken kunna vara större?",
+    "Går det att få rubriken större?",
+    "ok, men rubriken ska vara blå",
+    "Ändra inget än. Rubriken ska vara Välkommen.",
+    "The heading should be Welcome",
+    "Can the heading be bigger?",
+  ])("ger stark modell för ett ändringsönskemål som inte är en order: %s", (content) => {
+    expect(isOpenClawSiteChangeWish(content)).toBe(true);
+    expect(decideOpenClawTurnNeed({ messages: [{ role: "user", content }] })).toBe("change");
+    // Läget Fråga: klienten ger inget medgivande, och förslaget kan ändå köras.
+    expect(ownerRoute(content, { buildConsent: false })).toMatchObject({ lane: "strong", reason: "change_request" });
+    // Utan rätt att agera finns inget förslag att köra.
+    expect(ownerRoute(content, { canAct: false }).lane).toBe("balanced");
+  });
+
+  it.each([
+    "Vad ska stå i sidfoten enligt lag?",
+    "Borde rubriken vara större?",
+    "Måste rubriken vara så stor?",
+    "Rubriken ska väl vara centrerad?",
+    "Hur ska rubriken vara formulerad?",
+    "Varför ska rubriken vara så stor?",
+    "Kan du förklara vad som ska stå i sidfoten?",
+    "Kan man se rubriken på mobilen?",
+    "Kan jag byta domän senare?",
+    "Kan jag få en faktura?",
+    "Kan jag få hjälp med texten?",
+    "Ska jag ha en blogg?",
+    "Jag måste ha en faktura för köpet",
+    "Min kund måste få en offert",
+    "Jag ska vara på semester nästa vecka",
+    "Det ska bli kul att se resultatet",
+    "Det behöver inte vara perfekt",
+    "Tack, så ska det vara!",
+    "Jag vill att du förklarar hur menyn fungerar",
+    "Vad tycker du om rubriken?",
+    "What should the heading say?",
+    "[Byggresultat] Version 4 är klar. Status: ready. Rubriken ska vara Välkommen",
+  ])("lyfter inte en ren fråga, småprat eller en intern tur till stark modell: %s", (content) => {
+    expect(isOpenClawSiteChangeWish(content)).toBe(false);
+    expect(decideOpenClawTurnNeed({ messages: [{ role: "user", content }] })).toBe("simple");
+    expect(ownerRoute(content).lane).toBe("balanced");
+  });
+
+  it("matchar önskemålets ord som hela ord", () => {
+    // «text» i «kontexten», «bild» i «bildäcket», «knapp» i «knappast».
+    for (const content of ["Kan kontexten vara större?", "Kan bildäcket bli billigare?", "Kan knappast bli bättre, tack!"]) {
+      expect(isOpenClawSiteChangeWish(content)).toBe(false);
+    }
   });
 
   it("ger stark modell när kunden bekräftar ett förslag (klientens medgivande)", () => {

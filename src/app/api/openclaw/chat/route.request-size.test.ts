@@ -214,6 +214,16 @@ describe("H23: modellval och läsrundor genom den riktiga routen", () => {
     expect(question.route.lane).toBe("balanced");
   });
 
+  it("ger ett ändringsönskemål utan order stark modell, eftersom förslaget körs som det skrevs", async () => {
+    mocks.files = siteFiles(30, 120_000);
+    for (const content of ["Rubriken ska vara Välkommen", "Kan rubriken vara större?"]) {
+      const wish = await send([{ role: "user", content }]);
+      expect(wish.route).toMatchObject({ lane: "strong", reason: "change_request" });
+    }
+    const question = await send([{ role: "user", content: "Vad ska stå i sidfoten enligt lag?" }]);
+    expect(question.route.lane).toBe("balanced");
+  });
+
   it("låter filerna Alina läste följa med när en registersökning kommer efter i samma fråga", async () => {
     mocks.files = siteFiles(30, 120_000);
     const read = buildReadFilesTurn(selectRequestedFiles(

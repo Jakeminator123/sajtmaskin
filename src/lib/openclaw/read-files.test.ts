@@ -472,6 +472,47 @@ describe("H23: äldre läsrundor rensas ur det som skickas", () => {
     expect(sent[4]).toBe(next[4]);
   });
 
+  it("rensar inte en redan rensad markering igen när sökvägarna är långa (klienten först, servern sedan)", () => {
+    const longPaths = Array.from({ length: 8 }, (_, index) =>
+      `src/components/sections/very-long-component-name-number-${index}.tsx`);
+    const read = `[Filinnehåll] Här är innehållet.\n\n${longPaths
+      .map((path) => `--- ${path} (rad 1–200 av 900) ---\n${"x".repeat(200)}`).join("\n")}`;
+    const conversation = [
+      { role: "user", content: "Fråga" },
+      { role: "user", content: read },
+      { role: "assistant", content: "Svar." },
+      { role: "user", content: "Nästa fråga" },
+    ];
+    // Klientens markering är längre än gränsen för rensning.
+    const fromClient = compactOpenClawReadHistory(conversation, { maxMessages: 40 });
+    expect(fromClient[1].content.length).toBeGreaterThan(600);
+    // Servern rensar samma historik igen, med och utan hela koden i kontexten.
+    for (const fullCodeAttached of [false, true]) {
+      const fromServer = compactOpenClawReadHistory(fromClient, { fullCodeAttached });
+      const marker = fromServer[1].content;
+      for (const path of longPaths) expect(marker).toContain(`${path} (rad 1–200 av 900)`);
+      expect(marker).not.toContain("Du läste: filinnehåll");
+      expect(marker.match(/Läsrunda rensad/g)).toHaveLength(1);
+      expect(marker).toContain(fullCodeAttached
+        ? "Hela koden finns under [GENERERADE FILER]"
+        : "läs filen igen med read_files");
+      if (fullCodeAttached) expect(marker).not.toContain("läs filen igen med read_files");
+    }
+    // Utan hela koden är markeringen oförändrad.
+    expect(compactOpenClawReadHistory(fromClient)[1]).toBe(fromClient[1]);
+
+    // En kort markering från klienten får också rätt slutmening när hela koden följer med.
+    const short = compactOpenClawReadHistory([
+      { role: "user", content: "Fråga" },
+      { role: "user", content: readTurn() },
+      { role: "user", content: "Nästa fråga" },
+    ]);
+    expect(short[1].content.length).toBeLessThan(600);
+    const shortOnServer = compactOpenClawReadHistory(short, { fullCodeAttached: true })[1].content;
+    expect(shortOnServer).toContain("Hela koden finns under [GENERERADE FILER]");
+    expect(shortOnServer).not.toContain("läs filen igen med read_files");
+  });
+
   it("behåller korta läsbesked och ändrar inget utan läsrundor", () => {
     const short = [{ role: "user", content: "Fråga" }, { role: "user", content: buildReadFilesLimitTurn() }, { role: "user", content: "Ny fråga" }];
     expect(compactOpenClawReadHistory(short)).toEqual(short);

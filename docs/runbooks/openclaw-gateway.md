@@ -30,7 +30,7 @@ Gatewayen har tre agentmål för Alina som sajtagent och en avgränsad profil f�
 | --- | --- | --- | --- | --- |
 | Snabb | `sajtagenten-fast` | `openai/gpt-6.2-sol` | `low` | Tips, hälsningar, enkla frågor och alla gäster |
 | Normal | `sajtagenten-balanced` | `openai/gpt-6.2-sol` | `medium` | Frågor med kod-/filkontext, även en liten sajts hela kod |
-| Stark | `sajtagenten` | `openai/gpt-6.2-astra` | `high` | Bygge, reparation och snabbändring när befogenhet finns, mandatets egna väckningar under armerad autonomi, buggjakt, granskning, debug, «läs koden», inklistrad kod och bilaga (H23) |
+| Stark | `sajtagenten` | `openai/gpt-6.2-astra` | `high` | Bygge, reparation och snabbändring när befogenhet finns, ändringsönskemål utan order («Rubriken ska vara Välkommen») när befogenhet finns, mandatets egna väckningar under armerad autonomi, buggjakt, granskning, debug, «läs koden», inklistrad kod och bilaga (H23) |
 | Alina | `alina-init` | Samma modellpolicy som stark | `high` | Behöriga studiosamtal, råd i förhandsmiljön |
 
 Appen väljer bara agent-id. Provider/modell, fallbackkedjor och thinking ägs av
