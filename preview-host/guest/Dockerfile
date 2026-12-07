@@ -16,7 +16,8 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 COPY agent.js ./agent.js
 COPY lib ./lib
-# scripts/selftest.cjs: run in a throwaway machine before the host uses this image (README).
+# scripts/selftest.cjs: the deploy's smoke test runs it in a throwaway machine
+# from this image before the host uses it (README, "Självtest i bilden").
 COPY scripts ./scripts
 
 # Warm layer: the baseline dependency set every generated project starts from.

@@ -141,7 +141,9 @@ nya build-inputfiler måste först committas; orelaterade lokala filer och
 käll-SHA:n och jämför det med `guest.fingerprint` i hostens `/health`. Skiljer
 de sig kör det före hosten: `npm run preview-warm:check`, bygger och pushar
 gästavbilden `g<fingeravtryck12>-<sha9>`, röktestar den i en engångsmaskin som
-förstörs (också vid fel och Ctrl-C), skriver ut bilden som används nu och
+förstörs (också vid fel och Ctrl-C) och där bildens självtest ska visa att
+baslagret används på plats inom 20 s och att första sidan svarar (H27),
+skriver ut bilden som används nu och
 återställningskommandot och stagear sedan `PREVIEW_GUEST_IMAGE`. Fallerar något
 av de stegen rörs hosten inte.
 

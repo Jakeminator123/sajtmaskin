@@ -18,8 +18,8 @@ här bilden; ingenting här deployas med `fly deploy` som en tjänst.
 | `scripts/fill-warm-cache.cjs` | Byggsteg som fyller npm-cachen från listan: en tillfällig installation av baslinjen plus listan, som sedan tas bort. Fäller aldrig bygget; utfallet skrivs till `.sajtmaskin-warm-cache.json` och syns i `/health` (`warm.cache`). |
 | `scripts/write-warm-state.cjs` | Stämplar den varma baslinjens fingerprint (samma algoritm som hostens `dependencyFingerprint`). |
 | `scripts/write-guest-release.cjs`, `lib/release.js` | Bakar in bildens identitet (`guest-release.json`: käll-SHA och gästens fingeravtryck) från deploykommandots build-args. Bygget fäller utan dem. Agentens `/health` visar dem som `release`, och `null` när filen saknas (lokalt och i bilder från före H22). |
-| `scripts/selftest.cjs` | Självtest inne i en ny maskin före deploy: samma steg som hosten tar för en ny chatt, mot agentens eget API. Se § Självtest före deploy. |
-| `Dockerfile`, `fly.toml` | Bild (node:24-alpine, egen användare `guest`) och gäst-appens hem. |
+| `scripts/selftest.cjs` | Självtest inne i en ny maskin: samma steg som hosten tar för en ny chatt, mot agentens eget API. Deploykommandots rökprov kör det. Se [Självtest i bilden](#självtest-i-bilden). |
+| `Dockerfile`, `fly.toml` | Bild (node:24-alpine, egen användare `sajtguest`) och gäst-appens hem. |
 
 Agentens miljö är **bara** token, chatId och portar. Hostens API-nyckel,
 Fly-token eller andra projekts filer finns inte i maskinen. Dev-servern
@@ -56,7 +56,13 @@ Gäststeget:
 3. Rökprov: en engångsmaskin ur den nya bilden i gäst-appen, med slumpad
    token som aldrig skrivs ut. Agentens `/health` (via `fly machine exec`)
    ska visa rätt `release.fingerprint` och `release.sourceSha`,
-   `warm.fingerprint` och `warm.cache.failed: 0`. Maskinen förstörs alltid:
+   `warm.fingerprint` och `warm.cache.failed: 0`. Sedan körs bildens
+   [självtest](#självtest-i-bilden) i maskinen (H27): seed på plats inom 20 s,
+   `next dev`, första sidan och ett paket ur cachen. Kommandot skriver ut tiden
+   per steg, till exempel `Smoke test passed: seed in-place 0.0 s (limit 20.0 s),
+   first page 17.0 s, three added in 9.0 s, total 61.2 s.`, och stannar när
+   självtestet fallerar eller inte är klart efter 72 läsningar av resultatfilen
+   med 5 s mellanrum (drygt sex minuter). Maskinen förstörs alltid:
    också när provet fallerar och när kommandot avbryts (Ctrl-C, `kill`,
    stängt terminalfönster). Går den inte att förstöra stannar kommandot med
    fel och skriver ut exakt `fly machine destroy …`; inget stageas då.
@@ -119,9 +125,19 @@ provat mot simulerade `fly`-anrop):
 
 - Den pushade bilden heter `registry.fly.io/sajtmaskin-preview-guests:g<fingeravtryck12>-<sha9>`,
   alltså att `--image-label` gav den tagg kommandot räknade ut.
+- Rökprovet skriver `Smoke test passed: seed in-place …` med en seedtid under
+  1 s och en första sida inom ungefär 20 s (mätt 17 s i en maskin med 4 GB;
+  rökprovets maskin har kundstorleken 2 GB). Stannar det på `the image
+  self-test did not start` eller `did not finish`, är det `fly machine exec`
+  som inte beter sig som antaget (absoluta sökvägar `/usr/bin/env` och
+  `/usr/local/bin/node`, en fristående process som överlever exec): kör
+  självtestet för hand enligt [Självtest i bilden](#självtest-i-bilden) i en
+  egen engångsmaskin innan något annat ändras.
 - `fly machines list -a sajtmaskin-preview-guests` visar inga `smoke-*`-maskiner efteråt.
 - `fly logs -a vm-fly-jakem --no-tail | Select-String guest-install` visar
-  `warm-seed` eller `base-seed` för nya chattar, och tiderna är inte sämre än före bytet.
+  `warm-seed` eller `base-seed` för nya chattar, och tiderna är inte sämre än före bytet
+  (en kall installation från cachen mättes till 46–48 s). Hostens
+  `/status.installMetrics` för en sådan chatt visar `seedMethod: "in-place"`.
 - Ingen `PREVIEW_GUEST_IMAGE` är redan stagad på hosten från ett avbrutet
   försök: `fly secrets list -a vm-fly-jakem` visar `Staged` vid hemligheten
   (värdet visas aldrig). En stagad hemlighet följer med nästa hostdeploy,
@@ -287,8 +303,15 @@ gammal bild och okänt.
   baslagret (`warm_reserved_for_live`): en verify-arbetsyta raderas när jobbet
   är klart och skulle annars lämna förhandsvisningen på den långsamma vägen.
   Verify kopierar inte heller `live`s träd när det ligger på baslagret
-  (`live_uses_warm_in_place`); den installerar från cachen. En arbetsyta som
+  (`live_uses_warm_in_place`); den installerar från cachen (46–48 s mätt).
+  Verify före första boot lämnar baslagret orört åt `live`. En arbetsyta som
   redan har `node_modules` installerar ovanpå sitt träd som förut.
+- Uppföljningar i `live` (nya paket, ändrade versioner, tillbaka till exakt
+  baslinje) kör `npm install` ovanpå trädet på plats; bara filer som ändras
+  hamnar i upper. Faller installationen ovanpå baslagret vid en `base-seed`
+  tas `node_modules` bort i baslagrets projektkatalog (overlayfs lägger då
+  vitmarkeringar i upper) och en full installation körs. Ett baslinjepaket i
+  annan version och den borttagningen är inte mätta på Fly.
 - `DELETE` av `live` tar bara bort länken. Baslagret ligger kvar men är
   förbrukat, så nästa `live` i samma maskin gör en vanlig installation:
   långsammare men rätt. Går övertagandet sönder halvvägs ligger arbetsytan kvar
@@ -311,15 +334,17 @@ gammal bild och okänt.
   OOM-dödar installs i shared-läget). `fly machines list -a
   sajtmaskin-preview-guests` + `fly machines destroy` rensar gäster för hand.
 
-## Självtest före deploy
+## Självtest i bilden
 
-`scripts/selftest.cjs` ligger i bilden (`/opt/sajtmaskin-guest/scripts/`). Kör
-det i en **engångsmaskin** ur den nya bilden innan hosten pekas om: det förbrukar
-maskinens baslager och vägrar därför köra när `live` finns, en dev-process kör
-eller baslagret redan används (`--force` hoppar över kontrollen av `live` och
-dev). Det talar bara med maskinens egen agent på loopback. Tokenen läses ur
-`SAJTMASKIN_GUEST_TOKEN` eller, på Linux, ur agentprocessens miljö, och skrivs
-aldrig ut.
+`scripts/selftest.cjs` ligger i bilden (`/opt/sajtmaskin-guest/scripts/`) och
+tar samma steg som hosten för en ny chatt. Deploykommandots rökprov kör det i
+sin engångsmaskin innan något stageas (avsnittet Ny gästavbild, steg 3), så det
+behöver inte köras för hand före en deploy. Det förbrukar maskinens baslager
+och vägrar därför köra när `live` finns, en dev-process kör eller baslagret
+redan används (`--force` hoppar över kontrollen av `live` och dev): kör det
+aldrig i en kunds maskin. Det talar bara med maskinens egen agent på loopback.
+Tokenen läses ur `SAJTMASKIN_GUEST_TOKEN` eller, på Linux, ur agentprocessens
+miljö, och skrivs aldrig ut.
 
 | Steg | Vad |
 | --- | --- |
@@ -333,17 +358,19 @@ aldrig ut.
 | `second-workspace` | en verify-arbetsyta får varken baslagret eller en kopia av `live` |
 | `cleanup` | dev stoppas och `live` raderas; baslagrets `node_modules` finns kvar |
 
-`fly machine exec` bryter efter ungefär en minut, så starta testet fristående och
-läs resultatet efteråt:
+`fly machine exec` bryter efter ungefär en minut, så testet startas fristående
+och resultatet läses efteråt. Rökprovet gör så, och samma sak för hand i en
+egen engångsmaskin ur bilden:
 
 ```powershell
-fly machine exec <id> -a sajtmaskin-preview-guests "node /opt/sajtmaskin-guest/scripts/selftest.cjs --detach --out /tmp/selftest.json"
+fly machine exec <id> -a sajtmaskin-preview-guests "/usr/local/bin/node /opt/sajtmaskin-guest/scripts/selftest.cjs --detach --out /tmp/selftest.json"
 fly machine exec <id> -a sajtmaskin-preview-guests "cat /tmp/selftest.json"
 ```
 
 Filen har `"running": true` tills testet är klart. Därefter: `ok`, `exitCode`
 (0 när alla steg gick igenom, 1 annars), `error` och tid per steg. Ett steg
-som fallerar stoppar resten.
+som fallerar stoppar resten. Rökprovet godkänner bara en rapport där varje
+steg gick igenom och seedet var `in-place` inom 20 s.
 
 ## Lokal verifiering
 
