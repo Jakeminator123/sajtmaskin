@@ -72,6 +72,14 @@ export async function updateVersionFiles(
      * user edit landing in that window is lost wholesale.
      */
     expectedFilesJson?: string;
+    /**
+     * The verdict this write was computed against, bound in the same UPDATE as
+     * `expectedFilesJson`: a verify/repair that stamped a verdict in between
+     * (without moving `files_json`) makes the write match no row instead of
+     * `invalidateVerification` resetting that fresh verdict.
+     */
+    expectedVerificationState?: EngineVersionVerificationState;
+    expectedReleaseState?: EngineVersionReleaseState;
   },
 ): Promise<boolean> {
   const baseValues = {
@@ -164,10 +172,18 @@ export async function updateVersionFiles(
       : eq(engineVersions.id, versionId);
   // Compare-and-swap on the caller's base snapshot (same idiom as
   // `saveRepairedFiles`): atomic with the write, no extra column, no migration.
-  const where =
+  const where = and(
+    leaseWhere,
     options?.expectedFilesJson != null
-      ? and(leaseWhere, sql`${engineVersions.filesJson} = ${options.expectedFilesJson}`)
-      : leaseWhere;
+      ? sql`${engineVersions.filesJson} = ${options.expectedFilesJson}`
+      : undefined,
+    options?.expectedVerificationState != null
+      ? eq(engineVersions.verificationState, options.expectedVerificationState)
+      : undefined,
+    options?.expectedReleaseState != null
+      ? eq(engineVersions.releaseState, options.expectedReleaseState)
+      : undefined,
+  );
 
   const lockTimeoutMs = options?.lockTimeoutMs;
   if (typeof lockTimeoutMs === "number" && Number.isFinite(lockTimeoutMs) && lockTimeoutMs > 0) {

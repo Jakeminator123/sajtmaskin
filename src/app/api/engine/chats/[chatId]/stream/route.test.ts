@@ -989,6 +989,26 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     expect(createGenerationPipeline).not.toHaveBeenCalled();
   });
 
+  it("H20: ties a charge without a version to the accepted order, and leaves an unkeyed request as before", async () => {
+    const send = (headers: Record<string, string>) => POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
+      method: "POST", headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({ message: "Bygg om startsidan" }),
+    }), { params: Promise.resolve({ chatId: "chat_1" }) });
+
+    createGenerationPipeline
+      .mockImplementationOnce(() => buildPipelineStream([{ event: "done", data: {} }]))
+      .mockImplementationOnce(() => buildPipelineStream([{ event: "done", data: {} }]));
+    await readSseEvents(await send({ "x-build-request-id": "11111111-1111-4111-8111-111111111111" }));
+    const accepted = buildOrders.accept.mock.calls[0][0]!;
+    expect(accepted.id).toMatch(/^build_request:[0-9a-f]{64}$/);
+    expect(createCommitCreditsOnce).toHaveBeenLastCalledWith(expect.anything(), {
+      rejectIfNegativeFixedCommit: false, fixedChargeKey: accepted.id,
+    });
+
+    await readSseEvents(await send({}));
+    expect(createCommitCreditsOnce).toHaveBeenLastCalledWith(expect.anything(), { rejectIfNegativeFixedCommit: false });
+  });
+
   it("keeps a construction error after generation starts uncertain instead of authorizing a second build", async () => {
     createGenerationPipeline.mockImplementationOnce(() => { throw new Error("Pipeline construction acknowledgement unknown"); });
     const response = await POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {

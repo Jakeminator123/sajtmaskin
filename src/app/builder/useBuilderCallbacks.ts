@@ -124,7 +124,11 @@ export function useBuilderCallbacks({
       const match = effectiveVersionsList.find(
         (version) => version.versionId === versionId || version.id === versionId,
       );
-      if (match) onUserVersionSelect?.(versionId);
+      // Every caller is the customer's own choice in the version history. A
+      // restored version arrives here with the id the server just created,
+      // before the list has it: it is as deliberate as a click on a row, and
+      // the next send must not reuse an order made for another base (H20).
+      onUserVersionSelect?.(versionId);
 
       if (isOwnEngineVersionRow(match)) {
         const next = pickEngineIframeUrl(match!, demoUrl);

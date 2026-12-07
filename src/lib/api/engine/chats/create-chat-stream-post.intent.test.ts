@@ -22,6 +22,7 @@ vi.mock("@/lib/projects/business-facts-loader", () => ({
 vi.mock("@/lib/gen/stream/generation-work", () => ({
   runWithGenerationWork: (run: (done: () => Promise<void>) => unknown) =>
     run(() => Promise.resolve()),
+  keepGenerationCleanupAlive: (pending: Promise<unknown>) => { void pending.catch(() => {}); },
 }));
 vi.mock("@/lib/observability/llm-usage", () => ({
   runWithLlmUsageContext: (_context: unknown, run: () => unknown) => run(),
@@ -148,6 +149,7 @@ import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation"
 import { buildVariantHintsForBrief } from "@/lib/gen/scaffold-variants/variant-hints";
 import { getVariantById } from "@/lib/gen/scaffold-variants/registry";
 import { handleCreateChatStreamPost } from "./create-chat-stream-post";
+import { createCommitCreditsOnce } from "./credits-handler";
 import { resolveAppProjectIdForRequest } from "@/lib/tenant";
 import { resolveConfiguredEnvKeys } from "./configured-env-keys";
 import { resolveOrchestrationBase, finalizeOrchestrationPrompts, buildGenerationInputPackage } from "@/lib/gen/orchestrate";
@@ -197,6 +199,13 @@ describe("ordinary initial full-build receipt placement", () => {
     await handleCreateChatStreamPost(request()); // Existing fixture fails at the initial brief boundary.
     expect(buildOrders.accept).toHaveBeenCalledOnce();
     expect(buildOrders.fail).toHaveBeenCalledOnce();
+  });
+  it("H20: ties a charge without a version (a plan, a question) to the accepted order", async () => {
+    vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(null as never); // Past the brief boundary.
+    await handleCreateChatStreamPost(request());
+    const accepted = buildOrders.accept.mock.calls[0][0] as { id: string };
+    expect(accepted.id).toMatch(/^build_request:[0-9a-f]{64}$/);
+    expect(createCommitCreditsOnce).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ fixedChargeKey: accepted.id }));
   });
 });
 

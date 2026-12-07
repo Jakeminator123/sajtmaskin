@@ -240,8 +240,12 @@ export type PreparedCredits =
        * 2026-12-06). Only version settlement may go below zero, by at most
        * `GENERATION_OVERDRAFT_CREDITS`. Omitting the option keeps the old
        * overdraft-tolerant debit.
+       *
+       * `idempotencyKey` ties this one charge to its order when the key is
+       * not known until after the gate (a build order's receipt): the same
+       * key is charged once. The gate's own `idempotencyKey` takes precedence.
        */
-      commit: (options?: { rejectIfNegative?: boolean }) => Promise<void>;
+      commit: (options?: { rejectIfNegative?: boolean; idempotencyKey?: string | null }) => Promise<void>;
       /** Reverse a previously committed fixed charge. */
       refund: () => Promise<void>;
     }
@@ -291,7 +295,7 @@ export async function prepareCredits(
     return { ok: false, cost: evaluation.cost, response };
   }
 
-  const commit = async (commitOptions?: { rejectIfNegative?: boolean }) => {
+  const commit = async (commitOptions?: { rejectIfNegative?: boolean; idempotencyKey?: string | null }) => {
     if (
       evaluation.isTest ||
       evaluation.campaignBenefit ||
@@ -309,7 +313,7 @@ export async function prepareCredits(
       undefined,
       {
         ...commitOptions,
-        idempotencyKey: options.idempotencyKey,
+        idempotencyKey: options.idempotencyKey ?? commitOptions?.idempotencyKey,
       },
     );
   };

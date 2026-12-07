@@ -16,6 +16,8 @@ vi.mock("@/lib/gen/version-manager", () => ({
 
 import {
   buildOpenClawContextSystemMessage,
+  OPENCLAW_SMALL_SITE_FULL_CODE_MAX_CHARS,
+  OPENCLAW_SMALL_SITE_FULL_CODE_MAX_FILES,
   type OpenClawOwnershipVerifier,
 } from "./server-context";
 
@@ -122,5 +124,69 @@ describe("H11: filmanifestet är fullständigt och prioriterat", () => {
     expect(lines.filter((line) => /\(\w+, \d+b\)$/.test(line))).toHaveLength(16);
     expect(lines.at(-1)).toMatch(/^ {2}Övriga sökvägar \(utan storlek\): .*tsconfig\.json/);
     for (const path of baseline) expect(manifest![3]).toContain(path);
+  });
+});
+
+describe("H23: hela koden för en liten sajt", () => {
+  /** `count` filer på sammanlagt ungefär `totalChars` tecken, var och en med en unik markör. */
+  function site(count: number, totalChars: number) {
+    const per = Math.floor(totalChars / count);
+    return Array.from({ length: count }, (_, index) => {
+      const marker = `// fil-${index}-markör\n`;
+      return { path: `components/part-${index}.tsx`, content: marker + "x".repeat(Math.max(0, per - marker.length)), language: "tsx" };
+    });
+  }
+  const owner = vi.fn(async () => ({ chatId: "owned-chat", versionId: "owned-version" }));
+  const ask = (files: ReturnType<typeof site>, smallSiteFullCode = true) => {
+    getVersionFiles.mockResolvedValueOnce(files);
+    return buildOpenClawContextSystemMessage({
+      messages: [{ role: "user", content: "Vad står det i sidfoten?" }],
+      context: { page: "builder", chatId: "owned-chat", activeVersionId: "owned-version" },
+      navigate: true,
+      smallSiteFullCode,
+      verifyOwnership: owner,
+    });
+  };
+
+  it("skickar hela koden en gång i stället för manifestet när sajten är liten", async () => {
+    const files = site(OPENCLAW_SMALL_SITE_FULL_CODE_MAX_FILES, OPENCLAW_SMALL_SITE_FULL_CODE_MAX_CHARS);
+    const { content, fullCode, codeContextMode } = await ask(files);
+    expect(fullCode).toBe("small_site");
+    expect(codeContextMode).toBe("manifest");
+    expect(content).toContain("[GENERERADE FILER — hela koden i den aktiva versionen, 40 filer.");
+    expect(content).not.toContain("[FILMANIFEST");
+    for (let index = 0; index < files.length; index += 1) {
+      expect(content.split(`// fil-${index}-markör`)).toHaveLength(2);
+    }
+    expect(getVersionFiles).toHaveBeenCalledWith("owned-version");
+  });
+
+  it.each([
+    ["fler tecken än gränsen", site(22, OPENCLAW_SMALL_SITE_FULL_CODE_MAX_CHARS + 22)],
+    ["fler filer än gränsen", site(OPENCLAW_SMALL_SITE_FULL_CODE_MAX_FILES + 1, 4_100)],
+  ])("behåller manifestet och läsverktyget vid %s", async (_case, files) => {
+    const { content, fullCode } = await ask(files);
+    expect(fullCode).toBeNull();
+    expect(content).toContain("[FILMANIFEST");
+    expect(content).not.toContain("[GENERERADE FILER");
+  });
+
+  it("skickar inte hela koden utan påslaget (gäst eller annan yta)", async () => {
+    const { content, fullCode } = await ask(site(22, 30_000), false);
+    expect(fullCode).toBeNull();
+    expect(content).toContain("[FILMANIFEST");
+  });
+
+  it("läser inga filer för en chatt som inte är ägarverifierad", async () => {
+    const { content, fullCode } = await buildOpenClawContextSystemMessage({
+      messages: [{ role: "user", content: "Vad står det i sidfoten?" }],
+      context: { page: "builder", chatId: "foreign-chat" },
+      navigate: true,
+      smallSiteFullCode: true,
+      verifyOwnership: vi.fn(async () => null),
+    });
+    expect(fullCode).toBeNull();
+    expect(content).not.toContain("[GENERERADE FILER");
+    expect(getLatestVersionFiles).not.toHaveBeenCalled();
   });
 });

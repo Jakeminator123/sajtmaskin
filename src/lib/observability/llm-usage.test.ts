@@ -250,6 +250,18 @@ describe("buildLlmUsageRecord", () => {
     });
   });
 
+  it("H23: för vidare prismodellen och behåller aliaset som modell", () => {
+    const record = buildLlmUsageRecord({
+      phase: "openclaw",
+      model: "openclaw:sajtagenten",
+      priceModel: "gpt-6.2-astra",
+      usage: { prompt_tokens: 1000, completion_tokens: 100 },
+    });
+    expect(record).toMatchObject({ model: "openclaw:sajtagenten", provider: null, priceModel: "gpt-6.2-astra" });
+    expect(buildLlmUsageRecord({ phase: "brief", model: "gpt-5.5", usage: { inputTokens: 1 } }))
+      .not.toHaveProperty("priceModel");
+  });
+
   it("hoppar över lyckade anrop utan tokensiffror", () => {
     // En rad utan tokens säger ingenting — då är den bara brus.
     expect(buildLlmUsageRecord({ phase: "codegen", model: "gpt-5.5", usage: null })).toBeNull();

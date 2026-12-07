@@ -16,7 +16,7 @@ import type { SajtagentContextValue } from "./sajtagent/SajtagentProvider";
 import { toast } from "sonner";
 
 vi.mock("sonner", () => ({
-  toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn() }),
+  toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn(), message: vi.fn(), dismiss: vi.fn() }),
 }));
 
 vi.mock("@/components/forms/voice-recorder", () => ({ VoiceRecorder: () => null }));
@@ -1677,24 +1677,27 @@ it("återhämtar byggfrågans kvitto via vanligt Skicka efter transportfel och b
   sajtagent.value = agent;
   const fetchMock = vi.fn().mockResolvedValueOnce(new Response(new ReadableStream({
     pull(controller) { controller.error(new TypeError("network error")); },
-  }), { headers: { "content-type": "text/event-stream" } }));
+  }), { headers: { "content-type": "text/event-stream" } }))
+    // The broken stream reads its receipt; unreachable here, so the order is kept.
+    .mockResolvedValueOnce(new Response(null, { status: 503 }));
   vi.stubGlobal("fetch", fetchMock);
   let view = render(<BuildReceiptComposer key="chat_1" chatId="chat_1" projectId={projectId} />);
 
   await typeAndSend(reply);
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock.mock.calls[1][0]).toBe("/api/engine/chats/chat_1/build-request");
   expect(agent.send).not.toHaveBeenCalled();
   const first = fetchMock.mock.calls[0][1] as RequestInit;
   await typeAndSend("Vad tycker du om färgerna?");
   expect(agent.send).toHaveBeenCalledTimes(1);
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
   fetchMock.mockResolvedValueOnce(new Response('event: error\ndata: {"message":"Provider failed"}\n\nevent: done\ndata: {"buildRequestOutcome":"unknown"}\n\n', {
     headers: { "content-type": "text/event-stream" },
   }));
   await typeAndSend(reply);
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
   expect(agent.send).toHaveBeenCalledTimes(1);
-  const interruptedRetry = fetchMock.mock.calls[1][1] as RequestInit;
+  const interruptedRetry = fetchMock.mock.calls[2][1] as RequestInit;
   expect(interruptedRetry.headers).toEqual(first.headers);
   expect(interruptedRetry.body).toEqual(first.body);
   expect(JSON.parse(localStorage.getItem("sajtmaskin:messages:chat_1")!).find((message: ChatMessage) => message.role === "user")
@@ -1706,7 +1709,7 @@ it("återhämtar byggfrågans kvitto via vanligt Skicka efter transportfel och b
   view.rerender(<BuildReceiptComposer key="chat_2" chatId="chat_2" projectId={projectId} />);
   await typeAndSend(reply);
   expect(agent.send).toHaveBeenCalledTimes(2);
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
 
   view.rerender(<BuildReceiptComposer key="chat_1" chatId="chat_1" projectId={projectId} />);
   fetchMock.mockResolvedValueOnce(Response.json({ id: "chat_1", reusedBuildRequest: true }));
@@ -1719,19 +1722,19 @@ it("återhämtar byggfrågans kvitto via vanligt Skicka efter transportfel och b
     { id: "saved-answer", role: "assistant", content: "Klar" },
   ] }));
   await typeAndSend(reply);
-  expect(fetchMock).toHaveBeenCalledTimes(5);
+  expect(fetchMock).toHaveBeenCalledTimes(6);
   expect(agent.send).toHaveBeenCalledTimes(2);
-  const recovered = fetchMock.mock.calls[2][1] as RequestInit;
+  const recovered = fetchMock.mock.calls[3][1] as RequestInit;
   expect(recovered.headers).toEqual(first.headers);
   expect(recovered.body).toEqual(first.body);
-  expect(fetchMock.mock.calls[3][0]).toBe("/api/engine/chats/chat_1/build-request");
-  expect((fetchMock.mock.calls[3][1] as RequestInit).headers).toEqual({
+  expect(fetchMock.mock.calls[4][0]).toBe("/api/engine/chats/chat_1/build-request");
+  expect((fetchMock.mock.calls[4][1] as RequestInit).headers).toEqual({
     "x-build-request-id": (first.headers as Record<string, string>)["x-build-request-id"],
   });
-  expect(fetchMock.mock.calls[4][0]).toBe("/api/engine/chats/chat_1");
+  expect(fetchMock.mock.calls[5][0]).toBe("/api/engine/chats/chat_1");
   await typeAndSend(reply);
   expect(agent.send).toHaveBeenCalledTimes(3);
-  expect(fetchMock).toHaveBeenCalledTimes(5);
+  expect(fetchMock).toHaveBeenCalledTimes(6);
 });
 
 

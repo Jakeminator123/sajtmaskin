@@ -1,9 +1,11 @@
+import { toast } from "sonner";
 import { ENGINE_CHATS_API_PREFIX, engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import type { ChatMessage } from "@/lib/builder/types";
 import { pollBackoffDelayMs } from "@/lib/hooks/poll-backoff";
 import { getCurrentInitBuildChoices, restoreSubmittedInitBuildChoices, storedInitBuildChoicesSchema } from "@/lib/builder/init-build-choices";
 import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-presets";
 import { DEFAULT_SCAFFOLD_ID, DEFAULT_SCAFFOLD_MODE } from "@/lib/builder/defaults";
+import { GENERATION_IN_PROGRESS_MESSAGE } from "./helpers-errors";
 
 export type UserVersionSelection = { id: string; versionId: string };
 export type BuildControlRecoveryContext = {
@@ -19,6 +21,8 @@ const memoryOnly = new Set<string>();
 const prefix = "sajtmaskin:pending-build:";
 /** A server `done` frame confirmed failure; unlike a transport error, this attempt has ended. */
 export class ConfirmedBuildFailure extends Error {}
+/** The build ended, but whether it saved anything is unknown: never a reason to rebuild. */
+export class UnknownBuildOutcome extends Error {}
 
 function normalizedJson(value: unknown): string {
   const normalize = (input: unknown): unknown => {
@@ -250,6 +254,117 @@ export async function readReplayedBuildChat(chatId: string, signal: AbortSignal)
     (message.role === "user" || message.role === "assistant") && typeof message.content === "string");
 }
 
+/**
+ * Lines the customer sees after the connection to a build was lost. `failed`
+ * is said only when the server knows nothing was saved; when it cannot know,
+ * the line is `unknown`, which offers no new build.
+ */
+export const STALLED_BUILD_MESSAGES = {
+  checking: "Vi tappade kontakten med bygget. Vi kollar om det hann bli klart …",
+  failed: "Bygget avbröts innan något sparades. Tryck på Försök igen för att bygga på nytt.",
+  unknown: "Bygget stannade och vi kan inte se om något hann sparas. Titta i versionslistan, eller ladda om sidan, innan du bygger igen.",
+  unresolved: "Vi kunde inte nå bygget just nu. Tryck på Försök igen för att kolla igen.",
+} as const;
+
+/** A «Försök igen» belongs to the chat its failure happened in (`null`: a new site before its chat existed). */
+export type BuildRetry = { chatId: string | null; run: () => void };
+const BUILD_RETRY_TOAST_ID = "sajtmaskin-build-retry";
+let retryOfferedInChat: string | null | undefined;
+function retryToast(retry: BuildRetry) {
+  retryOfferedInChat = retry.chatId;
+  return {
+    id: BUILD_RETRY_TOAST_ID, duration: Infinity, closeButton: true,
+    action: { label: "Försök igen", onClick: () => { retryOfferedInChat = undefined; retry.run(); } },
+  };
+}
+
+/**
+ * At most one retry is on screen, and only while it still applies: a new send
+ * removes it, and so does leaving the chat it was offered in (pass the chat
+ * now open). Otherwise a late click would resend into another chat, or order
+ * a build that already ran again.
+ */
+export function dismissBuildRetry(openChatId?: string | null) {
+  if (retryOfferedInChat === undefined) return;
+  if (openChatId !== undefined && openChatId === retryOfferedInChat) return;
+  retryOfferedInChat = undefined;
+  toast.dismiss(BUILD_RETRY_TOAST_ID);
+}
+
+/**
+ * Tell the customer what a given-up build became and return the chat line.
+ * The retry stays on screen until it is used, closed or no longer applies,
+ * so nobody has to reload to build again. An unknown outcome gets no retry.
+ */
+export function announceStalledBuild(state: Exclude<StalledBuildOutcome["state"], "completed">, retry: BuildRetry): string {
+  const message = STALLED_BUILD_MESSAGES[state];
+  if (state === "unknown") toast.message(message);
+  else toast.message(message, retryToast(retry));
+  return message;
+}
+
+/**
+ * A 409 from the build lock. A sender that keeps the customer's text (the
+ * composer) needs the line alone; any other sender (Laga, repairs) gets the
+ * retry on screen, since the customer has nothing else to press.
+ */
+export function announceBuildBusy(retry?: BuildRetry): string {
+  if (!retry) toast.error(GENERATION_IN_PROGRESS_MESSAGE);
+  else toast.error(GENERATION_IN_PROGRESS_MESSAGE, retryToast(retry));
+  return GENERATION_IN_PROGRESS_MESSAGE;
+}
+
+/**
+ * The background check that follows a given-up build belongs to the chat it
+ * was started in. Marked so that leaving that chat can stop it before it
+ * writes the old chat's messages over the new one.
+ */
+const buildChecks = new WeakSet<AbortController>();
+export function startBuildCheck(): AbortController {
+  const check = new AbortController();
+  buildChecks.add(check);
+  return check;
+}
+export function isBuildCheck(controller: AbortController | null | undefined): boolean {
+  return Boolean(controller && buildChecks.has(controller));
+}
+
+export type StalledBuildOutcome =
+  | { state: "completed"; versionId?: string }
+  | { state: "failed" }
+  | { state: "unknown" }
+  | { state: "unresolved" };
+
+/**
+ * The connection to a build was lost: read what its order became instead of
+ * showing an error. The server stops a build whose client left and marks the
+ * receipt, and a receipt that outlived any build ends too (failed when its
+ * chat got nothing since, otherwise unknown), so following it ends. A failed
+ * order is finished here so that a new attempt gets a new order id. An
+ * unknown outcome may have saved a paid version, so its order is kept and no
+ * retry is offered; an unresolved read is kept so a retry reconnects to it.
+ * Never resubmits.
+ */
+export async function resolveStalledBuildRequest(
+  chatId: string,
+  order: { scope: string; id: string },
+  signal: AbortSignal,
+  onSnapshot: (messages: ChatMessage[]) => void,
+): Promise<StalledBuildOutcome> {
+  try {
+    const replayed = await followReplayedBuildRequest(chatId, order.id, signal, onSnapshot, () => {});
+    finishBuildRequest(order.scope, order.id);
+    return { state: "completed", ...replayed };
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof ConfirmedBuildFailure) {
+      finishBuildRequest(order.scope, order.id);
+      return { state: "failed" };
+    }
+    return { state: error instanceof UnknownBuildOutcome ? "unknown" : "unresolved" };
+  }
+}
+
 /** Follow this receipt, never resubmit a generation while observing it. */
 export async function followReplayedBuildRequest(chatId: string, id: string, signal: AbortSignal, onSnapshot: (messages: ChatMessage[]) => void, onActivity: () => void): Promise<{ versionId?: string }> {
   const deadline = Date.now() + 20 * 60_000;
@@ -271,7 +386,7 @@ export async function followReplayedBuildRequest(chatId: string, id: string, sig
       onSnapshot(messages);
       return typeof versionId === "string" && versionId ? { versionId } : {};
     }
-    if (state !== "pending") throw new Error("Byggförsökets utfall är fortfarande okänt. Samma order behålls för återanslutning.");
+    if (state !== "pending") throw new UnknownBuildOutcome("Byggförsökets utfall är fortfarande okänt. Samma order behålls för återanslutning.");
     if (Date.now() >= deadline) throw new Error("Beställningen följs fortfarande av servern. Försök återansluta igen.");
     onActivity();
     await new Promise<void>((resolve, reject) => {

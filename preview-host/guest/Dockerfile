@@ -16,6 +16,8 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 COPY agent.js ./agent.js
 COPY lib ./lib
+# scripts/selftest.cjs: the deploy's smoke test runs it in a throwaway machine
+# from this image before the host uses it (README, "Självtest i bilden").
 COPY scripts ./scripts
 
 # Warm layer: the baseline dependency set every generated project starts from.
@@ -23,9 +25,13 @@ COPY scripts ./scripts
 # (`npm run preview-warm:write` in the repo root) and is byte-identical to the
 # package.json the host sends for a project without extra dependencies.
 # `write-warm-state.cjs` stamps the fingerprint of the baseline package.json
-# BEFORE install so a project whose package.json is byte-identical can copy
-# node_modules instead of installing; the populated npm cache serves every
-# other project with `--prefer-offline` hits for the same tarballs.
+# BEFORE install. The machine's `live` workspace uses this node_modules IN PLACE
+# (`lib/warm-in-place.js`), once per machine: the rootfs on Fly is overlayfs and
+# this tree lies in the read-only lower layer, where every hard link or copy
+# forces a copy-up of the whole file (measured 2026-12-07: hard links 169 s,
+# `cp -a` 41 s, `npm install --prefer-offline` from the cache 46-48 s, `next dev`
+# in place 17 s to the first page). Every other project installs from the
+# populated npm cache with `--prefer-offline` hits for the same tarballs.
 ENV NPM_CONFIG_CACHE=/opt/sajtmaskin-warm/npm-cache
 COPY warm/package.json /opt/sajtmaskin-warm/project/package.json
 RUN node scripts/write-warm-state.cjs /opt/sajtmaskin-warm \
@@ -44,6 +50,15 @@ RUN node scripts/fill-warm-cache.cjs /opt/sajtmaskin-warm /opt/sajtmaskin-warm/c
 
 RUN mkdir -p /workspace \
   && chown -R sajtguest:sajtguest /workspace /opt/sajtmaskin-warm /home/sajtguest
+
+# Image identity (H22). `npm --prefix preview-host run deploy` passes the
+# source commit and the guest fingerprint; the agent's /health reports them as
+# `release`. Declared after every warm layer, so a new commit never invalidates
+# their build cache. A build without both values fails.
+ARG GUEST_SOURCE_SHA
+ARG GUEST_FINGERPRINT
+RUN node scripts/write-guest-release.cjs "$GUEST_SOURCE_SHA" "$GUEST_FINGERPRINT" /opt/sajtmaskin-guest/guest-release.json
+LABEL org.opencontainers.image.revision=$GUEST_SOURCE_SHA
 
 USER sajtguest
 ENV HOME=/home/sajtguest \

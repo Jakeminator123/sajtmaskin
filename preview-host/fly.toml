@@ -76,7 +76,8 @@ swap_size_mb = 512
   # `fly secrets set --stage` in the SAME deploy as this flip, never before.
   # PREVIEW_HOST_ISOLATION = "machine"
   # PREVIEW_GUEST_FLY_APP = "sajtmaskin-preview-guests"
-  # PREVIEW_GUEST_IMAGE = "registry.fly.io/sajtmaskin-preview-guests:deployment-…"
+  # PREVIEW_GUEST_IMAGE = "registry.fly.io/sajtmaskin-preview-guests:g<fp12>-<sha9>"
+  #   (H22: staged as a secret by `npm --prefix preview-host run deploy`, never by hand)
   # PREVIEW_GUEST_MACHINES_API_BASE = "http://_api.internal:4280"
 
 [[mounts]]
