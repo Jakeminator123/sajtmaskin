@@ -129,11 +129,17 @@ leder mejlets korta länk, den långa reservadressen och länk med kod tillbaka
 till samma projekt i byggaren, även efter förslagets tidsgräns och efter
 inbjudans slutdatum (`readQuickDemoForReentry`, `getKostnadsfriReentryProject`).
 Då visar förslagssidan bara läget och «Fortsätt i byggaren»; textändringar,
-nedladdning, en väntande start och nya gratisändringar ges inte. Bildlänken i
+nedladdning (tillståndet svarar `live: false`, så knappen visas inte), en
+väntande start och nya gratisändringar ges inte. Bildlänken i
 mejlet slutar gälla som förut. Ett förslag som aldrig öppnade byggaren ger
 samma svar som förut. Har kontot sparats öppnar länken ingen byggare; förslagssidan
 visar då samma besked som före tidsgränsen (sajten finns under Projekt efter
-inloggning), och koden ger `claimed` före slutdatum.
+inloggning), och koden ger `claimed` före slutdatum. Guidens gratisbygge och
+ändring slutar med inbjudans slutdatum; koden leder efter det tillbaka till
+projektet men ger inget gratisbygge. Godtagen följd: den som bara har sluggen kan
+se om en utgången inbjudan har ett byggt osparat projekt, eftersom sidan då visar
+kodrutan i stället för «Länken har gått ut» och verify svarar 401 på fel kod i
+stället för 403.
 
 ### Stegen i registret (sedan 2026-12-07)
 

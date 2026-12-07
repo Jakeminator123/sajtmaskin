@@ -71,7 +71,7 @@ describe("private demo endpoint", () => {
       priorTextEdits: 0, expiresAt: draft.expiresAt,
     } };
     api.policy.mockResolvedValue({ quickRemaining: 2, quickVerifying: 1 });
-    expect(await (await send({ kind: "state", editKey })).json()).toMatchObject({ remaining: 2, verifying: 1, inBuilder: true });
+    expect(await (await send({ kind: "state", editKey })).json()).toMatchObject({ remaining: 2, verifying: 1, inBuilder: true, live: true });
     expect(await (await send({ kind: "state" })).json()).toMatchObject({ verifying: 0, inBuilder: false });
   });
 
@@ -89,7 +89,8 @@ describe("private demo endpoint", () => {
       vi.setSystemTime(draft.expiresAt + 1);
       for (const status of ["active", "expired"]) {
         row.status = status as KostnadsfriPage["status"];
-        expect(await (await send({ kind: "state", editKey })).json()).toMatchObject({ remaining: 0, inBuilder: true, canStart: true });
+        // `live: false` lets the page hide the download the server refuses below.
+        expect(await (await send({ kind: "state", editKey })).json()).toMatchObject({ remaining: 0, inBuilder: true, canStart: true, live: false });
         const opened = await send({ kind: "builder", editKey });
         expect(await opened.json()).toEqual({ url: "/builder?project=demo-project&chatId=demo-chat" });
         expect((await send({ kind: "download" })).status).toBe(403);

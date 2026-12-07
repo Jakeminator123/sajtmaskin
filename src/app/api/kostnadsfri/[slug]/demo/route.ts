@@ -130,7 +130,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
           } catch { console.error("[kostnadsfri/demo] Kunde inte registrera händelsen", "alina"); }
         });
       }
-      return withSession(reply({ remaining, verifying, canEdit, canStart, inBuilder: Boolean(marker && (canEdit || canStart)), paused: quickEditingPaused(draft) }));
+      // `live`: the proposal still holds. False only on återinträde, where download is not given.
+      return withSession(reply({ remaining, verifying, canEdit, canStart, inBuilder: Boolean(marker && (canEdit || canStart)), paused: quickEditingPaused(draft), live: Boolean(live) }));
     }
     if (command.kind === "download") {
       track("nedladdning");

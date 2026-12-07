@@ -275,6 +275,29 @@ describe("classic campaign policy under the cap", () => {
       entitlementId: "classic-ent", benefit: null,
     });
   });
+
+  // Återinträde (ägarbeslut 2026-12-07) leads back after the end date, but the
+  // guide's unused free change ends with it, like the quick builder's changes.
+  const guideAfter = (phase: "initial" | "continuation", chatId: string | null) =>
+    getKostnadsfriCampaignPolicy({ projectId: "project", userId: "user", phase, chatId, modelTier: "premium" });
+  const builtGuide = { ...classicEntitlement, initial_chat_id: "guide-chat", initial_version_id: "v1" };
+
+  it.each([
+    ["status expired", { status: "expired" }],
+    ["expires_at passed", { expires_at: new Date("2026-12-07T09:59:59.000Z") }],
+  ])("gives no free build or change of the guide after the invitation's end date (%s)", async (_label, ended) => {
+    useFixture({ ...classicPage, ...ended }, builtGuide);
+    await expect(guideAfter("continuation", "guide-chat")).resolves.toEqual({
+      entitlementId: "classic-ent", benefit: null,
+    });
+    useFixture({ ...classicPage, ...ended }, classicEntitlement);
+    await expect(guideAfter("initial", null)).resolves.toEqual({ entitlementId: "classic-ent", benefit: null });
+  });
+
+  it("still gives the guide's unused change just before the end date", async () => {
+    useFixture({ ...classicPage, expires_at: new Date("2026-12-07T10:00:01.000Z") }, builtGuide);
+    expect((await guideAfter("continuation", "guide-chat"))?.benefit?.phase).toBe("followup");
+  });
 });
 
 describe("kostnadsfriQuickTierLocked", () => {

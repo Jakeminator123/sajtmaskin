@@ -659,6 +659,10 @@ export async function getKostnadsfriCampaignPolicy(input: {
     if (!decision.benefit) return unavailablePolicy();
     // Extra hög is never campaign-free; the run is priced like any other build.
     if (input.modelTier && !isFreeGenerationModelTier({ modelId: input.modelTier })) return unavailablePolicy();
+    // The guide's free build and change end with the invitation's end date, like
+    // the quick builder's (`activeQuickBuilderCampaignMarker`); återinträde past
+    // it gives no free build (ägarbeslut 2026-12-07).
+    if (page && !isPageAccessible(page).accessible) return unavailablePolicy();
 
     return {
       entitlementId: entitlement.id,
