@@ -49,6 +49,7 @@ interface AuthState {
   updateDiamonds: (diamonds: number) => void;
   logout: () => void;
   fetchUser: () => Promise<void>;
+  refreshAccount: () => Promise<void>;
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -125,6 +126,33 @@ export const useAuthStore = create<AuthState>()(
         } catch (error) {
           console.error("[AuthStore] Failed to fetch user:", error);
           set({ user: null, guest: null, isLoading: false, isInitialized: true });
+        }
+      },
+
+      // Hämtar kontot igen mitt i en session (byggarens förval, H19). Till
+      // skillnad från `fetchUser` loggar ett tillfälligt fel (nätverksfel, 5xx
+      // eller ett svar som inte är JSON) aldrig ut kunden: det senast kända
+      // kontot står kvar. Bara ett uttryckligt besked om att kunden inte är
+      // inloggad (401 eller `authenticated: false`) tar bort användaren.
+      refreshAccount: async () => {
+        try {
+          const response = await fetch("/api/auth/me");
+          if (response.status === 401) {
+            set({ user: null, guest: null, isInitialized: true });
+            return;
+          }
+          if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) {
+            return;
+          }
+          const data = await response.json();
+          if (!data?.success) return;
+          if (data.authenticated && data.user) {
+            set({ user: data.user, guest: null, isInitialized: true });
+          } else if (data.authenticated === false) {
+            set({ user: null, guest: data.guest || null, isInitialized: true });
+          }
+        } catch (error) {
+          console.error("[AuthStore] Failed to refresh account:", error);
         }
       },
     }),

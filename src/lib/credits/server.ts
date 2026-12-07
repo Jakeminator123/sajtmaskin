@@ -21,6 +21,7 @@ import {
   getCreditTransactionType,
   isFreeGenerationModelTier,
   type CreditAction,
+  type CreditPriceOverrides,
   type PricingContext,
 } from "./pricing";
 
@@ -74,13 +75,15 @@ export type CreditsEvaluation = {
   user: User | null;
   isTest: boolean;
   usingFreeGeneration: boolean;
-  /** Nivån tillåter kontots kostnadsfria generering (Låg och Mellan, H03). */
+  /** Nivån tillåter kontots kostnadsfria generering (Låg, Mellan och Hög; H03, H19). */
   freeGenerationTierAllowed: boolean;
   campaignBenefit: KostnadsfriCampaignBenefit | null;
   campaignProject: boolean;
   usingExistingEntitlement: boolean;
   failureType?: "auth" | "insufficient" | "campaign_verifying";
   currentBalance?: number;
+  /** Prislistan grinden räknade med (`resolvePricingSettings`), för samma tal utan en ny läsning. */
+  creditActionPrices: CreditPriceOverrides;
 };
 
 /**
@@ -171,7 +174,7 @@ export async function evaluateCredits(
       !campaignPolicy &&
       !freeGenerationTierAllowed &&
       user.free_generation_available
-        ? " Den kostnadsfria första genereringen gäller nivåerna Låg och Mellan."
+        ? " Den kostnadsfria första genereringen gäller nivåerna Låg, Mellan och Hög."
         : "";
     return {
       allowed: canProceed,
@@ -193,6 +196,7 @@ export async function evaluateCredits(
       usingExistingEntitlement,
       failureType: canProceed ? undefined : awaitingCampaignVerification ? "campaign_verifying" : "insufficient",
       currentBalance: user.diamonds,
+      creditActionPrices: pricing.creditActionPrices,
     };
   }
 
@@ -209,6 +213,7 @@ export async function evaluateCredits(
     campaignProject: false,
     usingExistingEntitlement: false,
     failureType: "auth",
+    creditActionPrices: pricing.creditActionPrices,
   };
 }
 
@@ -221,11 +226,13 @@ export type PreparedCredits =
       user: User;
       isTest: boolean;
       usingFreeGeneration: boolean;
-      /** False på Hög och Extra hög: versionen får inte ta kontots gratisgenerering. */
+      /** False på Extra hög: versionen får inte ta kontots gratisgenerering. */
       freeGenerationTierAllowed: boolean;
       campaignBenefit: KostnadsfriCampaignBenefit | null;
       campaignProject: boolean;
       usingExistingEntitlement: boolean;
+      /** Prislistan grinden räknade med; skicka den vidare i stället för att läsa den igen. */
+      creditActionPrices: CreditPriceOverrides;
       /**
        * Charge the fixed price. Pass `{ rejectIfNegative: true }` so a
        * raced/insufficient debit throws `InsufficientCreditsError` instead of
@@ -336,6 +343,7 @@ export async function prepareCredits(
     campaignBenefit: evaluation.campaignBenefit,
     campaignProject: evaluation.campaignProject,
     usingExistingEntitlement: evaluation.usingExistingEntitlement,
+    creditActionPrices: evaluation.creditActionPrices,
     commit,
     refund,
   };

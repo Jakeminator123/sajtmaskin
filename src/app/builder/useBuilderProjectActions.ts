@@ -263,6 +263,7 @@ export function useBuilderProjectActions({
       setPreviewRefreshToken(0);
       setMessages([]);
       setIsImportModalOpen(false);
+      // Platshållare: useNewBuildDefaultTier sätter förvalet från det nyhämtade kontot (H19).
       setSelectedModelTier(DEFAULT_MODEL_TIER);
       setPromptAssistModel(DEFAULT_PROMPT_ASSIST.model);
       setPromptAssistDeep(DEFAULT_PROMPT_ASSIST.deep);

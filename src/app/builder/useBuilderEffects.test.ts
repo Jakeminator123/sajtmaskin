@@ -93,6 +93,20 @@ describe("useBuilderEffects template init", () => {
     }
   });
 
+  // H19: förvalet sätts när kontot är känt. Importen startar först då, en gång,
+  // på förvalets nivå i stället för på en nivå och sedan igen på nästa.
+  it("väntar med mallimporten tills det nya byggets förval är satt (H19)", async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ success: true, chatId: "chat_template", cached: false }));
+    const args = makeArgs({ selectedModelTier: "premium", isModelTierReady: false });
+    const { rerender } = renderHook((props) => useBuilderEffects(props), { initialProps: args });
+    await act(async () => {});
+    expect(fetch).not.toHaveBeenCalled();
+
+    rerender({ ...args, selectedModelTier: "max", isModelTierReady: true });
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body)).modelTier).toBe("max");
+  });
+
   it("sätter explicit felläge när POST /api/template misslyckas", async () => {
     vi.mocked(fetch).mockResolvedValue({
       ok: false,

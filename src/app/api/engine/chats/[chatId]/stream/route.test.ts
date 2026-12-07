@@ -212,6 +212,9 @@ vi.mock("@/lib/models/selection", () => ({
 vi.mock("@/lib/models/catalog", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/models/catalog")>()),
   DEFAULT_MODEL_ID: "test-model-id",
+  // H19: en befintlig chatt utan sparad nivå faller tillbaka på reservnivån,
+  // inte på det nya byggets förval.
+  LEGACY_FALLBACK_MODEL_ID: "test-legacy-model-id",
   DEFAULT_OWN_MODEL_ID: "gpt-5.4",
   MODEL_LABELS: {
     "test-tier": "Test Tier",
@@ -1041,8 +1044,8 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
   it.each([
     [undefined, "ultra", "ultra"],
-    [undefined, "historic-unknown", "test-model-id"],
-    ["pro", "ultra", "test-model-id"],
+    [undefined, "historic-unknown", "test-legacy-model-id"],
+    ["pro", "ultra", "test-legacy-model-id"],
   ])("hands off the correct tier when requested %s and stored %s", async (modelId, storedTier, fallbackTier) => {
     sendMessageSchemaSafeParse.mockReturnValueOnce({
       success: true,
