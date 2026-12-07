@@ -45,6 +45,15 @@ RUN node scripts/fill-warm-cache.cjs /opt/sajtmaskin-warm /opt/sajtmaskin-warm/c
 RUN mkdir -p /workspace \
   && chown -R sajtguest:sajtguest /workspace /opt/sajtmaskin-warm /home/sajtguest
 
+# Image identity (H22). `npm --prefix preview-host run deploy` passes the
+# source commit and the guest fingerprint; the agent's /health reports them as
+# `release`. Declared after every warm layer, so a new commit never invalidates
+# their build cache. A build without both values fails.
+ARG GUEST_SOURCE_SHA
+ARG GUEST_FINGERPRINT
+RUN node scripts/write-guest-release.cjs "$GUEST_SOURCE_SHA" "$GUEST_FINGERPRINT" /opt/sajtmaskin-guest/guest-release.json
+LABEL org.opencontainers.image.revision=$GUEST_SOURCE_SHA
+
 USER sajtguest
 ENV HOME=/home/sajtguest \
     SAJTMASKIN_GUEST_ROOT=/workspace \
