@@ -8,7 +8,7 @@
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
 <!-- source-fingerprint: config/ai_models/manifest.json#qualityGateTiers sha256:35ec9a07b2bbf971 -->
-<!-- source-fingerprint: config/env-policy.json sha256:75cda5b4c87d958d -->
+<!-- source-fingerprint: config/env-policy.json sha256:0e68dbc6268db25a -->
 <!-- source-fingerprint: data/dossiers/{hard,soft}/*/manifest.json#env-policy sha256:362037f9dbc3de92 -->
 <!-- source-fingerprint: config/control-plane/*-registry.json sha256:9e8f0f239ab04b7f -->
 
@@ -69,9 +69,11 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `IMPLEMENT_UNDERSCORE_CLAW`                          | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `JWT_SECRET`                                         | `shared_runtime`       | `development`, `preview`, `production` | No            | No           |
 | `KV_URL`                                             | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
+| `LOOPIA_API`                                         | `optional_runtime`     | —                                      | Yes           | No           |
 | `LOOPIA_API_PASSWORD`                                | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `LOOPIA_API_USER`                                    | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `LOOPIA_SE_RESELLER_TARIFF`                          | `optional_runtime`     | `preview`, `production`                | Yes           | No           |
+| `LOOPIA_USER`                                        | `optional_runtime`     | —                                      | Yes           | No           |
 | `MAX_GEN_LOGS`                                       | `local_only`           | —                                      | No            | No           |
 | `NEXT_PHASE`                                         | `vercel_managed`       | —                                      | No            | Yes          |
 | `NEXT_PUBLIC_APP_URL`                                | `environment_specific` | `preview`, `production`                | No            | No           |

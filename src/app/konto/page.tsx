@@ -12,12 +12,13 @@ import {
   KONTO_HISTORY_DEFAULT_LIMIT,
   KONTO_LOAD_OLDER_LABEL,
   KONTO_SIGNED_OUT_TITLE,
+  type KontoDomain,
   kontoOlderHistoryNotice,
   mergeKontoTransactions,
   shouldApplyKontoResponse,
   transactionLabel,
 } from "@/lib/konto/account";
-import { ArrowRight, Coins, FolderOpen, User } from "lucide-react";
+import { ArrowRight, Coins, FolderOpen, Globe, Plus, User } from "lucide-react";
 
 type KontoTransaction = {
   id: string;
@@ -38,6 +39,8 @@ type KontoPayload = {
     balance: number;
   };
   transactions: KontoTransaction[];
+  /** `null` when the list could not be read. Missing on older responses. */
+  domains?: KontoDomain[] | null;
   hasMore?: boolean;
   limit?: number;
   offset?: number;
@@ -75,6 +78,79 @@ function Section({
       {description && <p className="mt-1 text-sm text-gray-500">{description}</p>}
       <div className="mt-4">{children}</div>
     </section>
+  );
+}
+
+const DOMAIN_TONE_CLASS: Record<KontoDomain["tone"], string> = {
+  ok: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+  pending: "border-amber-500/30 bg-amber-500/10 text-amber-200",
+  problem: "border-red-500/30 bg-red-500/10 text-red-300",
+  muted: "border-gray-700 bg-gray-900/40 text-gray-400",
+};
+
+function formatDay(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("sv-SE", { year: "numeric", month: "short", day: "numeric" });
+}
+
+/** "Anna Exempel" → "AE"; falls back to the first letter of the e-mail. */
+function initials(name: string | null, email: string): string {
+  const words = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  const letters = words.length > 1 ? words[0][0] + words[words.length - 1][0] : (words[0] ?? email).slice(0, 1);
+  return letters.toUpperCase();
+}
+
+function DomainList({ domains }: { domains: KontoDomain[] | null | undefined }) {
+  if (domains === null) {
+    return <p className="text-sm text-gray-500">Vi kunde inte hämta dina domäner just nu. Ladda om sidan om en stund.</p>;
+  }
+  if (!domains?.length) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <p className="max-w-md text-sm text-gray-400">
+          Du har inga domäner via Sajtmaskin än. Öppna en sajt och välj Hantera domän vid
+          Publicera för att söka en ledig adress eller koppla en du redan äger.
+        </p>
+        <Link href="/projects">
+          <Button variant="outline" className="gap-2">
+            <Globe className="h-4 w-4" />
+            Välj sajt
+          </Button>
+        </Link>
+      </div>
+    );
+  }
+  return (
+    <ul className="divide-y divide-gray-800/80">
+      {domains.map((row) => (
+        <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+          <div className="min-w-0">
+            <p className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-sm text-white">{row.domain}</span>
+              <span className={`border px-2 py-0.5 text-xs ${DOMAIN_TONE_CLASS[row.tone]}`}>
+                {row.statusLabel}
+              </span>
+            </p>
+            <p className="mt-1 text-xs text-gray-500">
+              {[
+                row.detail,
+                row.registeredAt ? "Registrerad " + formatDay(row.registeredAt) + "." : null,
+                row.renewalSek != null && row.tone === "ok" ? "Förnyelse " + row.renewalSek + " kr per år." : null,
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            </p>
+          </div>
+          <Link href={`/projects/${row.projectId}`}>
+            <Button variant="outline" size="sm" className="gap-2">
+              Öppna sajten
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Button>
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -289,7 +365,7 @@ export default function KontoPage() {
       <div className="relative z-10 mx-auto max-w-4xl px-6 pt-24 pb-12">
         <div className="mb-8">
           <h1 className="text-3xl font-bold text-white">Konto</h1>
-          <p className="mt-1 text-gray-400">Dina uppgifter, credits och köphistorik.</p>
+          <p className="mt-1 text-gray-400">Dina uppgifter, sajter, domäner och credits.</p>
         </div>
 
         {showSignedOut && (
@@ -321,45 +397,67 @@ export default function KontoPage() {
 
         {!showSignedOut && !loading && !error && data && (
           <div className="space-y-6">
-            <Section title="Konto">
-              <dl className="grid gap-3 text-sm sm:grid-cols-2">
-                <div>
-                  <dt className="text-gray-500">Namn</dt>
-                  <dd className="flex items-center gap-2 text-gray-200">
-                    <User className="h-4 w-4 text-gray-500" />
-                    {data.account.name || "—"}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-gray-500">E-post</dt>
-                  <dd className="text-gray-200">{data.account.email}</dd>
-                </div>
-                <div>
-                  <dt className="text-gray-500">Inloggningsmetod</dt>
-                  <dd className="text-gray-200">{data.account.loginMethod}</dd>
-                </div>
-              </dl>
-            </Section>
-
-            <Section title="Credits">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-2">
-                  <Coins className="text-brand-amber h-5 w-5" />
-                  <span className="text-brand-amber text-2xl font-semibold">
-                    {data.credits.balance}
+            <div className="grid gap-6 md:grid-cols-2">
+              <Section title="Konto">
+                <div className="flex items-center gap-4">
+                  <span
+                    aria-hidden
+                    className="bg-brand-teal/15 text-brand-teal flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-base font-semibold"
+                  >
+                    {initials(data.account.name, data.account.email)}
                   </span>
-                  <span className="text-sm text-gray-500">credits</span>
+                  <dl className="min-w-0 text-sm">
+                    <dt className="sr-only">Namn</dt>
+                    <dd className="truncate font-medium text-gray-100">{data.account.name || "Inget namn angivet"}</dd>
+                    <dt className="sr-only">E-post</dt>
+                    <dd className="truncate text-gray-400">{data.account.email}</dd>
+                    <dt className="sr-only">Inloggningsmetod</dt>
+                    <dd className="mt-1 text-xs text-gray-500">Loggar in med {data.account.loginMethod}</dd>
+                  </dl>
                 </div>
-                <Link href="/buy-credits">
-                  <Button className="bg-brand-teal hover:bg-brand-teal/90 gap-2">
-                    Köp credits
-                    <ArrowRight className="h-4 w-4" />
+              </Section>
+
+              <Section title="Credits">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-2">
+                    <Coins className="text-brand-amber h-5 w-5" />
+                    <span className="text-brand-amber text-2xl font-semibold">
+                      {data.credits.balance}
+                    </span>
+                    <span className="text-sm text-gray-500">credits</span>
+                  </div>
+                  <Link href="/buy-credits">
+                    <Button className="bg-brand-teal hover:bg-brand-teal/90 gap-2">
+                      Köp credits
+                      <ArrowRight className="h-4 w-4" />
+                    </Button>
+                  </Link>
+                </div>
+              </Section>
+            </div>
+
+            <Section title="Mina sajter" description="Bygg vidare, publicera om och se status för varje sajt.">
+              <div className="flex flex-wrap gap-3">
+                <Link href="/projects">
+                  <Button variant="outline" className="gap-2">
+                    <FolderOpen className="h-4 w-4" />
+                    Mina sajter
+                  </Button>
+                </Link>
+                <Link href="/">
+                  <Button variant="ghost" className="gap-2">
+                    <Plus className="h-4 w-4" />
+                    Skapa ny sajt
                   </Button>
                 </Link>
               </div>
             </Section>
 
-            <Section title="Köphistorik">
+            <Section title="Domäner" description="Domäner du har köpt via Sajtmaskin.">
+              <DomainList domains={data.domains} />
+            </Section>
+
+            <Section title="Köphistorik" description="Köp och förbrukning av credits.">
               {data.transactions.length === 0 ? (
                 <p className="text-sm text-gray-500">Inga transaktioner än.</p>
               ) : (
@@ -417,20 +515,6 @@ export default function KontoPage() {
                   </Button>
                 </div>
               )}
-            </Section>
-
-            <Section title="Mina sajter">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <p className="text-sm text-gray-400">
-                  Dina projekt och publicerade sajter ligger under Projekt.
-                </p>
-                <Link href="/projects">
-                  <Button variant="outline" className="gap-2">
-                    <FolderOpen className="h-4 w-4" />
-                    Mina sajter
-                  </Button>
-                </Link>
-              </div>
             </Section>
           </div>
         )}

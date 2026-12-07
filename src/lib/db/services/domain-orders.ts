@@ -278,6 +278,39 @@ export async function getDomainOrderSummary(userId: string, chatId: string, doma
   return order ?? null;
 }
 
+/**
+ * The account page's view of one customer's domains. Tenant scoping is the
+ * `user_id` predicate, and the projection leaves out holder details, payment
+ * ids and registrar references: the account page has no use for them.
+ */
+export async function listDomainOrdersForUser(userId: string, limit = 20) {
+  assertDbConfigured();
+  return db
+    .select({
+      id: domainOrders.id,
+      domain: domainOrders.domain,
+      status: domainOrders.status,
+      project_id: domainOrders.project_id,
+      price_ore: domainOrders.price_ore,
+      renewal_price_ore: domainOrders.renewal_price_ore,
+      domain_added_to_project: domainOrders.domain_added_to_project,
+      registered_at: domainOrders.registered_at,
+      failure_reason: domainOrders.failure_reason,
+      created_at: domainOrders.created_at,
+    })
+    .from(domainOrders)
+    .where(
+      and(
+        eq(domainOrders.user_id, userId),
+        inArray(domainOrders.status, ["paid", "registering", "registered", "registration_failed", "refunded"]),
+      ),
+    )
+    .orderBy(sql`${domainOrders.created_at} DESC`)
+    .limit(limit);
+}
+
+export type DomainOrderListRow = Awaited<ReturnType<typeof listDomainOrdersForUser>>[number];
+
 export async function getRegisteredLoopiaOrder(userId: string, projectId: string, domain: string) {
   const [row] = await db.select({ customer: domainOrders.loopia_customer_number }).from(domainOrders)
     .where(and(eq(domainOrders.user_id, userId), eq(domainOrders.project_id, projectId),
