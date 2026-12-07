@@ -1,5 +1,6 @@
 import { trackGenerationWork } from "./generation-work";
 import {
+  BUILDER_STREAM_PING_INTERVAL_MS,
   createBuilderStreamEvent,
   type BuilderMetaPayload,
   type BuilderStreamEvent,
@@ -87,6 +88,11 @@ export function createPlanModeStream(params: {
   } = params;
 
   let pipelineReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  let pingTimer: ReturnType<typeof setInterval> | null = null;
+  const stopPing = () => {
+    if (pingTimer) clearInterval(pingTimer);
+    pingTimer = null;
+  };
 
   return new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -107,6 +113,7 @@ export function createPlanModeStream(params: {
           controller.enqueue(encodeBuilderEvent(encoder, streamEvent));
         } catch {
           controllerClosed = true;
+          stopPing();
         }
       };
 
@@ -114,6 +121,11 @@ export function createPlanModeStream(params: {
         safeEnqueue(createBuilderStreamEvent("chatId", { id: chatId }));
       }
       safeEnqueue(createBuilderStreamEvent("meta", meta));
+      // A planner can reason silently for minutes. Without pings the client's
+      // silence window would give up a plan that is still being written.
+      pingTimer = setInterval(() => {
+        safeEnqueue(createBuilderStreamEvent("ping", { ts: Date.now() }));
+      }, BUILDER_STREAM_PING_INTERVAL_MS);
 
       try {
         while (true) {
@@ -276,6 +288,9 @@ export function createPlanModeStream(params: {
         await commitCredits();
       }
 
+      // A thrown step errors the stream instead; the next ping's failed
+      // enqueue then stops the timer.
+      stopPing();
       if (!controllerClosed) {
         try {
           controller.close();
@@ -287,6 +302,7 @@ export function createPlanModeStream(params: {
     },
 
     cancel(reason) {
+      stopPing();
       return pipelineReader?.cancel(reason);
     },
   });
