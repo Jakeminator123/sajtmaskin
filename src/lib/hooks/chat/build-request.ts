@@ -336,10 +336,55 @@ export type StalledBuildOutcome =
   | { state: "unresolved" };
 
 /**
+ * Avbryt: ask the server to stop this order wherever its build runs. Leaving
+ * the page, switching chat or losing the network never calls this; those
+ * builds run on, and the customer can come back to them. A new site before
+ * the server named its chat is stopped through its project, resolved the way
+ * the create stream resolved it. `keepalive` lets the request outlive a
+ * navigation right after Avbryt. Failures are silent: the build then simply
+ * finishes and is charged as a finished build.
+ */
+export function requestBuildStop(
+  target: { chatId?: string | null; appProjectId?: string | null; projectId?: string | null },
+  id: string,
+): Promise<void> {
+  let url: string | null = null;
+  if (target.chatId) url = `${engineChatBaseUrl(target.chatId)}/build-request`;
+  else if (target.appProjectId || target.projectId) {
+    const query = new URLSearchParams();
+    if (target.appProjectId) query.set("appProjectId", target.appProjectId);
+    if (target.projectId) query.set("projectId", target.projectId);
+    url = `${ENGINE_CHATS_API_PREFIX}/build-request?${query.toString()}`;
+  }
+  if (!url) return Promise.resolve();
+  return fetch(url, { method: "DELETE", headers: { "x-build-request-id": id }, keepalive: true })
+    .then(() => undefined, () => undefined);
+}
+
+/** The newest order in a chat, as a returning customer finds it (`none`: nothing from the last day). */
+export type ChatBuild =
+  | { state: "pending" | "failed"; buildRequestId?: string; newSite?: boolean; stopped?: boolean; message?: string }
+  | { state: "completed"; versionId?: string }
+  | { state: "unknown" | "none" };
+
+/** Read-only. A null result means the server could not be asked; nothing is shown then. */
+export async function readChatBuild(chatId: string, signal: AbortSignal): Promise<ChatBuild | null> {
+  try {
+    const response = await fetch(`${engineChatBaseUrl(chatId)}/build-request`, { signal, cache: "no-store" });
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data && typeof data.state === "string" ? data as ChatBuild : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The connection to a build was lost: read what its order became instead of
- * showing an error. The server stops a build whose client left and marks the
- * receipt, and a receipt that outlived any build ends too (failed when its
- * chat got nothing since, otherwise unknown), so following it ends. A failed
+ * showing an error. The build runs on after its client leaves (H24) and marks
+ * the receipt when it ends, and a receipt that outlived any build ends too
+ * (failed when its chat got nothing since, otherwise unknown), so following
+ * it ends. A failed
  * order is finished here so that a new attempt gets a new order id. An
  * unknown outcome may have saved a paid version, so its order is kept and no
  * retry is offered; an unresolved read is kept so a retry reconnects to it.

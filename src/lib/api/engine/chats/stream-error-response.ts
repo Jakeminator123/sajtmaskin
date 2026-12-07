@@ -21,6 +21,7 @@ import { recordPromptToDone } from "@/lib/observability/metrics";
 import { normalizeProviderError } from "@/lib/providers/errors/normalize-provider-error";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { errorLog } from "@/lib/utils/debug";
+import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
 
 export type StreamErrorKind = "init" | "followup";
 
@@ -67,7 +68,9 @@ export function buildStreamErrorResponse(
   try {
     recordPromptToDone(
       Date.now() - promptStartedAt,
-      req.signal?.aborted ? "aborted" : "failed",
+      // The build's own signal: a build that ran on after its customer left and
+      // then failed is a failure, not an abort (H24).
+      generationAbortSignal(req)?.aborted ? "aborted" : "failed",
       kind,
     );
   } catch {
@@ -141,7 +144,7 @@ export function buildEngineStreamResponse(
       wrapStreamForPromptToDoneMetric(params.engineStream, {
         kind: params.kind,
         promptStartedAt: params.promptStartedAt,
-        signal: params.req.signal,
+        signal: generationAbortSignal(params.req),
         chatId: params.chatId ?? null,
         versionId: params.versionId ?? null,
       }),

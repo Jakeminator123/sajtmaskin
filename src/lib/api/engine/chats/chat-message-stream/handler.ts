@@ -10,7 +10,7 @@ import {
  * folder hold the extracted steps. Account admission precedes paid intent,
  * brief, and generation work.
  */
-import { keepGenerationCleanupAlive, runWithGenerationWork } from "@/lib/gen/stream/generation-work";
+import { detachGenerationFromClient, followClientAfterAll, generationAbortSignal, keepGenerationCleanupAlive, runWithGenerationWork, watchGenerationStop } from "@/lib/gen/stream/generation-work";
 import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { registryReferenceCustomerOrder } from "@/lib/openclaw/component-proposal";
 import { registryChoiceCustomerOrder } from "@/lib/openclaw/registry-choice";
@@ -28,7 +28,7 @@ import { MAX_PROMPT_HANDOFF_CHARS } from "@/lib/builder/prompt-limits";
 import { orchestratePromptMessage } from "@/lib/builder/prompt-orchestration";
 import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
 import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
-import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, failBuildRequest, identifyBuildRequest, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
+import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, failBuildRequest, identifyBuildRequest, readBuildStopRequested, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { getGuidedChoicesForFirstChat } from "@/lib/db/services/guided-chat-order";
 import { kostnadsfriQuickTierLocked } from "@/lib/db/services/kostnadsfri-campaign";
@@ -215,6 +215,7 @@ export async function handleMessageStreamRequest(
         const buildRequestProjectId = ownedBuildTarget?.id ?? engineChat.project_id;
         const buildRequest = buildRequestProjectId
           ? identifyBuildRequest(req, usageOwnerId, buildRequestProjectId, validationResult.data) : null;
+        if (!buildRequest) followClientAfterAll();
         const replay = await replayBuildRequest(buildRequest);
         if (replay) return attachSessionCookie(replay);
         const generationLockResult = await acquireChatGenerationLock(engineChat.id);
@@ -358,7 +359,7 @@ export async function handleMessageStreamRequest(
           }, { status: 409 }));
         }
         const registryReferenceSource = acceptedRegistryReference
-          ? await readRegistryReferenceSource(acceptedRegistryReference, { signal: req.signal })
+          ? await readRegistryReferenceSource(acceptedRegistryReference, { signal: generationAbortSignal(req) })
           : null;
         if (acceptedRegistryReference && !registryReferenceSource) {
           return attachSessionCookie(NextResponse.json({
@@ -696,9 +697,13 @@ export async function handleMessageStreamRequest(
           return attachSessionCookie(creditCheck.response);
         }
         acquiredUserGenerationLock = creditCheck.generationLock;
-        const accepted = await acceptBuildRequest(buildRequest, engineChat.id);
+        const accepted = await acceptBuildRequest(buildRequest, engineChat.id, {
+          userLock: acquiredUserGenerationLock, chatLock: acquiredGenerationLock, message: requestedMessage,
+        });
         if (accepted) return attachSessionCookie(accepted);
         acceptedBuildRequest = buildRequest;
+        // H24: the build runs on when the customer leaves; Avbryt reaches it through the receipt.
+        if (buildRequest) watchGenerationStop(buildRequest.id, () => readBuildStopRequested(buildRequest));
         const { fileDerivedTier3BuildSpec, f3ResolvedBaseVersionId } = f3GateResult;
         // OMTAG Fas 2·A / E2: unified follow-up predicate. `isOrchestrationFollowUp`
         // drives routing + orchestration decisions in this function;
@@ -910,7 +915,7 @@ export async function handleMessageStreamRequest(
         optimizedMessage = await appendHydratedTextAttachmentExcerpts(
           optimizedMessage,
           requestAttachments,
-          { signal: req.signal },
+          { signal: generationAbortSignal(req) },
         );
 
         // The host enforces this opaque subject lease before it creates a
@@ -968,7 +973,7 @@ export async function handleMessageStreamRequest(
               originalCustomerPrompt,
               modelTier: resolvedModelTier,
               assistModelHint: metaPromptAssistModel,
-              signal: req.signal,
+              signal: generationAbortSignal(req),
             });
 
         if (metaPlanMode) {
@@ -1144,12 +1149,13 @@ export async function handleMessageStreamRequest(
         // A successful HTTP response alone is not proof of a persisted result.
         else await settleBuildRequest(acceptedBuildRequest).catch(() => {});
       }
-      return bindUserGenerationLockToResponse(
+      // Outermost: a closed tab stops the writes, never the build or the lock bindings below.
+      return detachGenerationFromClient(bindUserGenerationLockToResponse(
         bindChatGenerationLockToResponse(response, acquiredGenerationLock),
         acquiredUserGenerationLock,
-        req.signal,
+        generationAbortSignal(req),
         generationComplete(),
-      );
+      ));
     } catch (err) {
       if (acquiredGenerationLock) {
         await releaseChatGenerationLock(acquiredGenerationLock).catch(() => {});
@@ -1165,7 +1171,7 @@ export async function handleMessageStreamRequest(
       }
       throw err;
     }
-  });
+  }, { clientSignal: req.signal, outlivesClient: Boolean(req.headers.get("x-build-request-id")) });
 
   return options.skipRateLimit ? runHandler() : withRateLimit(req, "message:send", runHandler);
 }

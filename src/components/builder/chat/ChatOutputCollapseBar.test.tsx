@@ -75,6 +75,16 @@ describe("ChatOutputCollapseBar", () => {
     expect(screen.getByText("Bygger …")).toBeTruthy();
   });
 
+  it("säger vid «Bygger …» att kunden kan lämna sidan, och bara medan det byggs (H24)", () => {
+    const { rerender } = render(
+      <ChatOutputCollapseBar isCollapsed onToggle={vi.fn()} messageCount={2} isStreaming />,
+    );
+    expect(screen.getByTestId("build-continues-note").textContent).toBe("Du kan lämna sidan. Bygget blir klart ändå.");
+
+    rerender(<ChatOutputCollapseBar isCollapsed onToggle={vi.fn()} messageCount={2} isStreaming={false} />);
+    expect(screen.queryByTestId("build-continues-note")).toBeNull();
+  });
+
   it("låter en blockerande status ligga kvar i raden, inte i det nedfällda", () => {
     render(
       <ChatOutputCollapseBar

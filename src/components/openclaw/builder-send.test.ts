@@ -4,7 +4,7 @@ import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import { acceptedRegistryReferenceSchema, registryReferenceCustomerOrder } from "@/lib/openclaw/component-proposal";
 import type { CarriedSourceImage } from "@/lib/openclaw/source-page";
 import type { MessageOptions, SendMessageOutcome } from "@/lib/hooks/chat/types";
-import { sendViaBuilderBridge } from "./builder-send";
+import { describeRejectedOutcome, sendViaBuilderBridge } from "./builder-send";
 
 const logo: CarriedSourceImage = {
   url: "https://store.public.blob.vercel-storage.com/kallbild.jpg",
@@ -168,5 +168,17 @@ describe("sendViaBuilderBridge — a picture saved from a read page", () => {
     await sendViaBuilderBridge("Gör rubriken större.");
 
     expect(sendMessage.mock.calls[0][1]).toBeUndefined();
+  });
+});
+
+describe("describeRejectedOutcome — H24", () => {
+  it("says a build the builder let go of finishes anyway; only a stop says it stopped", () => {
+    // Chat switch, Hem or a closed builder after the builder took the turn.
+    expect(describeRejectedOutcome({ status: "aborted", by: "client" }, true)).toBe("Bygget fortsätter och blir klart ändå.");
+    // Avbryt, or a confirmed template switch, and a stop by the server.
+    expect(describeRejectedOutcome({ status: "aborted", by: "client", stoppedByCustomer: true }, true)).toBe("Bygget avbröts.");
+    expect(describeRejectedOutcome({ status: "aborted", by: "server" }, true)).toBe("Bygget avbröts.");
+    // Before the builder took the turn nothing was ordered.
+    expect(describeRejectedOutcome({ status: "aborted", by: "client" })).toBe("Bygget avbröts innan det startade.");
   });
 });

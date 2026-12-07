@@ -101,6 +101,8 @@ describe("chat message cache ownership", () => {
     });
     rerender({ urlChatId: "B", cancelGeneration });
     expect(cancelGeneration).toHaveBeenCalledOnce();
+    // H24: switching chat lets go of the build; only Avbryt is the customer's stop.
+    expect(cancelGeneration).toHaveBeenCalledWith();
     expect(result.current.messages.map((m) => m.content)).toEqual(["B ORIGINAL"]);
     expect(loadPersistedMessages("B").map((m) => m.content)).toEqual(["B ORIGINAL"]);
     // A canceled stream's finally may still map its assistant id; it cannot append old content.

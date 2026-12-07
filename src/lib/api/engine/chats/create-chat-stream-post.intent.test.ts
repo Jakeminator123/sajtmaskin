@@ -23,6 +23,9 @@ vi.mock("@/lib/gen/stream/generation-work", () => ({
   runWithGenerationWork: (run: (done: () => Promise<void>) => unknown) =>
     run(() => Promise.resolve()),
   keepGenerationCleanupAlive: (pending: Promise<unknown>) => { void pending.catch(() => {}); },
+  generationAbortSignal: (req: Request) => req.signal,
+  detachGenerationFromClient: (response: Response) => response,
+  watchGenerationStop: () => {},
 }));
 vi.mock("@/lib/observability/llm-usage", () => ({
   runWithLlmUsageContext: (_context: unknown, run: () => unknown) => run(),

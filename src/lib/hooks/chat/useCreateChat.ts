@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { announceBuildBusy, announceStalledBuild, bindPendingBuildChat, buildRequestIntent, ConfirmedBuildFailure, dismissBuildRetry, finishBuildRequest, isBuildRequestPending, isDefiniteBuildRejection, pendingBuildRequest, followReplayedBuildRequest, resolveStalledBuildRequest, restorePendingBuildChoices, STALLED_BUILD_MESSAGES, startBuildCheck } from "./build-request";
+import { announceBuildBusy, announceStalledBuild, bindPendingBuildChat, buildRequestIntent, ConfirmedBuildFailure, dismissBuildRetry, finishBuildRequest, isBuildRequestPending, isDefiniteBuildRejection, pendingBuildRequest, followReplayedBuildRequest, requestBuildStop, resolveStalledBuildRequest, restorePendingBuildChoices, STALLED_BUILD_MESSAGES, startBuildCheck } from "./build-request";
 import { toast } from "sonner";
 import {
   buildInitBuildChoicesInstructions,
@@ -31,6 +31,7 @@ import {
   getActiveCreateChatLock,
   isAbortLikeError,
   isBrokenStream,
+  isBuildCancelled,
   isClientInitiatedAbort,
   isInsufficientCreditsRefusal,
   isNetworkError,
@@ -881,6 +882,11 @@ export function useCreateChat(
         clearPendingBuilderDraft();
       } catch (error) {
         if (error instanceof ConfirmedBuildFailure && pendingOrder) finishBuildRequest(pendingOrder.scope, pendingOrder.id);
+        // Avbryt stops the build on the server (H24) and the same text orders anew; leaving keeps both.
+        if (pendingOrder && isBuildCancelled(streamController?.signal)) {
+          finishBuildRequest(pendingOrder.scope, pendingOrder.id);
+          void requestBuildStop({ appProjectId, projectId: linkedProjectId }, pendingOrder.id);
+        }
         if (pendingOrder && isBuildRequestPending(pendingOrder.scope, pendingOrder.id) &&
             (isStreamStalled(streamController?.signal) || (streamOpened && isBrokenStream(error, streamController?.signal)))) {
           recoverStalledCreate(pendingOrder);
