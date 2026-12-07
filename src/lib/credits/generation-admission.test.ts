@@ -12,6 +12,7 @@ import {
   releaseChatGenerationLock,
   resetChatGenerationLocksForTests,
 } from "@/lib/gen/stream/generation-lock";
+import { runWithGenerationWork } from "@/lib/gen/stream/generation-work";
 
 function eligible() {
   return { ok: true, user: { id: "user-1" }, cost: 10, usingFreeGeneration: true };
@@ -84,6 +85,20 @@ describe("account generation admission", () => {
     });
     const result = await admit(request(controller.signal));
     expect(!result.ok && result.response.status).toBe(499);
+    expect(await acquireUserGenerationLock("user-1")).toMatchObject({ status: "acquired" });
+  });
+
+  it("H24: admits a build with an order id whose customer left before admission, and still drops one without", async () => {
+    const gone = new AbortController();
+    gone.abort();
+    const kept = await runWithGenerationWork(() => admit(request(gone.signal)), {
+      clientSignal: gone.signal, outlivesClient: true,
+    });
+    expect(kept.ok).toBe(true);
+    if (kept.ok) await releaseChatGenerationLock(kept.generationLock);
+
+    const dropped = await runWithGenerationWork(() => admit(request(gone.signal)), { clientSignal: gone.signal });
+    expect(!dropped.ok && dropped.response.status).toBe(499);
     expect(await acquireUserGenerationLock("user-1")).toMatchObject({ status: "acquired" });
   });
 

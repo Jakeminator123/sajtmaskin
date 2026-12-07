@@ -18,7 +18,16 @@ vi.mock("@/lib/db/client", () => ({
 }));
 
 import { F3_CONTINUATION_DESIGN_ROUND_NOTICE } from "@/lib/gen/stream/f3-continuation";
-import { acceptBuildRequest, identifyBuildRequest, readBuildRequestOutcome, replayBuildRequest } from "./build-request";
+import {
+  acceptBuildRequest,
+  bindBuildRequestChat,
+  identifyBuildRequest,
+  readBuildRequestOutcome,
+  readBuildStopRequested,
+  readLatestBuildRequest,
+  replayBuildRequest,
+  stopBuildRequest,
+} from "./build-request";
 
 const key = "33333333-3333-4333-8333-333333333333";
 const order = identifyBuildRequest(
@@ -96,5 +105,59 @@ describe("the dead receipt rule as SQL", () => {
     expect(rearm).toContain(`"prompt_handoffs"."payload"->>'pending' = 'true'`);
     expect(rearm).toContain(`coalesce("prompt_handoffs"."payload"->>'settled', '') <> 'true'`);
     expect(rearm).toContain(`coalesce("prompt_handoffs"."payload"->>'failed', '') <> 'true'`);
+  });
+});
+
+describe("H24: Avbryt and the returning customer as SQL", () => {
+  const scoped = `("prompt_handoffs"."id" = $1 and "prompt_handoffs"."user_id" = $2 and "prompt_handoffs"."project_id" = $3 and "prompt_handoffs"."source" = $4)`;
+
+  it("flags only a running receipt of this user's order, then leaves a tombstone for an order not admitted yet", async () => {
+    await stopBuildRequest("user-1", "project-1", key, "chat-1");
+    const [flag, tombstone, retry] = sent.queries;
+    expect(flag).toBe(`update "prompt_handoffs" set "payload" = "prompt_handoffs"."payload" || '{"stopRequested": true}'::jsonb where (${scoped}`
+      + ` and "prompt_handoffs"."payload"->>'pending' = 'true' and coalesce("prompt_handoffs"."payload"->>'settled', '') <> 'true'`
+      + ` and coalesce("prompt_handoffs"."payload"->>'failed', '') <> 'true') returning "payload"`);
+    expect(sent.params.get(flag)).toEqual([order.id, "user-1", "project-1", "engine-build-request"]);
+    // The receipt's primary key decides between the stop and a late admission.
+    expect(tombstone).toMatch(/^insert into "prompt_handoffs" .* on conflict \("id"\) do nothing returning "id"$/);
+    const values = sent.params.get(tombstone)!;
+    expect(values[0]).toBe(order.id);
+    expect(JSON.parse(values.at(-1) as string)).toEqual({ digest: "stopped", pending: false, failed: true, stopRequested: true, chatId: "chat-1" });
+    // Lost the insert: the order was admitted in between, so it is flagged after all.
+    expect(retry).toBe(flag);
+  });
+
+  it("reads the stop flag of exactly this order", async () => {
+    await readBuildStopRequested(order);
+    expect(sent.queries.at(-1)).toBe(`select "payload" from "prompt_handoffs" where ${scoped} limit $5`);
+    expect(sent.params.get(sent.queries.at(-1)!)!.slice(0, 4)).toEqual([order.id, "user-1", "project-1", "engine-build-request"]);
+  });
+
+  it("finds a returning customer's newest order in the chat from the last day, and nothing older", async () => {
+    await readLatestBuildRequest("user-1", "project-1", "chat-1");
+    const text = sent.queries.at(-1)!;
+    expect(text).toContain(`where ("prompt_handoffs"."source" = $4 and "prompt_handoffs"."user_id" = $5 and "prompt_handoffs"."project_id" = $6`
+      + ` and "prompt_handoffs"."payload"->>'chatId' = $7 and "prompt_handoffs"."created_at" > now() - $8 * interval '1 hour')`
+      + ` order by "prompt_handoffs"."created_at" desc limit $9`);
+    expect(sent.params.get(text)!.slice(3)).toEqual(["engine-build-request", "user-1", "project-1", "chat-1", 24, 1]);
+  });
+
+  it("stores the order id, the lock tokens and the order text at admission, and the new chat's lock at binding", async () => {
+    await acceptBuildRequest(order, "chat-1", {
+      userLock: { chatId: "user-1", token: "user-token", scope: "user" }, chatLock: { chatId: "chat-1", token: "chat-token" },
+      message: "Laga förhandsvisningen", newSite: true,
+    });
+    const insert = sent.queries.find((text) => text.startsWith("insert"))!;
+    const values = sent.params.get(insert)!;
+    expect(values[1]).toBe("Laga förhandsvisningen");
+    expect(JSON.parse(values.at(-1) as string)).toMatchObject({
+      pending: true, chatId: "chat-1", requestKey: key, newSite: true,
+      userLock: { chatId: "user-1", token: "user-token", scope: "user" }, chatLock: { chatId: "chat-1", token: "chat-token" },
+    });
+    sent.queries.length = 0;
+    await bindBuildRequestChat(order, "chat-2", { chatId: "chat-2", token: "new-chat-token" }).catch(() => {});
+    const bind = sent.queries[0]!;
+    expect(bind).toMatch(/^update "prompt_handoffs" set "payload" = "prompt_handoffs"\."payload" \|\| \$1::jsonb where /);
+    expect(JSON.parse(sent.params.get(bind)![0] as string)).toEqual({ chatId: "chat-2", chatLock: { chatId: "chat-2", token: "new-chat-token" } });
   });
 });

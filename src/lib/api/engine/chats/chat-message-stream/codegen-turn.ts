@@ -23,6 +23,7 @@ import type { CodeFile } from "@/lib/gen/parser";
 import type { createPreviewPrewarmLeaseKey } from "@/lib/gen/preview/preview-prewarm";
 import { prewarmPreviewSession } from "@/lib/gen/preview/preview-prewarm";
 import { dumpOwnEngineCodegenFromFullSystem } from "@/lib/gen/prompt-dump";
+import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
 import { logRequestKindClassification } from "../request-kind-log";
 import type {
   normalizeRequestAttachments,
@@ -234,7 +235,7 @@ export async function runCodegenTurn(params: {
         wrapStreamForPromptToDoneMetric(buildQaShortCircuitStream({ chatId, text: assistantText }), {
           kind: "followup",
           promptStartedAt,
-          signal: req.signal,
+          signal: generationAbortSignal(req),
           chatId,
         }),
         { headers: createSSEHeaders() },
@@ -268,7 +269,7 @@ export async function runCodegenTurn(params: {
       const assistantText = (
         await generateQaShortCircuitText({
           optimizedMessage,
-          signal: req.signal,
+          signal: generationAbortSignal(req),
         })
       ).trim();
       if (!assistantText) {
@@ -589,7 +590,7 @@ export async function runCodegenTurn(params: {
       model: generatorModel,
       chatHistory,
       thinking: effectiveGeneratorThinking,
-      abortSignal: req.signal,
+      abortSignal: generationAbortSignal(req),
       maxSteps: resolveOwnEngineMaxSteps({
         buildSpec: orchestrationBase.buildSpec,
         userMessage: followUpIntentMessage,

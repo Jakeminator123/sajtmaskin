@@ -600,6 +600,8 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
       onAuthRequired: (reason) => setAuthModalReason(reason),
       // H25 D3: kreditgrindens 402 öppnar köpvägen; texten i rutan ligger kvar.
       onCreditsRequired: () => setAuthModalReason("credits"),
+      // H24: a build left running on the server is followed when its chat opens.
+      resumeBuildOnOpen: true,
     });
 
   const sendMessage = rawSendMessage;

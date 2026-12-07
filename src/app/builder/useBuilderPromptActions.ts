@@ -25,6 +25,8 @@ import { BriefUsageReceiptError, isBuilderAuthRequiredError } from "@/lib/hooks/
 import { debugLog } from "@/lib/utils/debug";
 import { pendingInitialBuild } from "@/lib/hooks/chat/build-request";
 import { isImageRequestAttachment, isVideoRequestAttachment } from "@/lib/gen/request-metadata";
+import { BUILD_CONTINUES_AFTER_LEAVING } from "@/lib/builder/chat-collapse-status";
+import { revokeOpenClawBuildConsent } from "@/lib/openclaw/openclaw-store";
 
 export type TemplateSwitchDialogState =
   | null
@@ -74,7 +76,8 @@ type Args = {
     options?: InitBriefOptions,
   ) => Promise<Record<string, unknown> | null>;
   createNewChat: (message: string, options?: CreateChatOptions, systemOverride?: string) => Promise<boolean>;
-  cancelActiveGeneration: () => void;
+  /** `stoppedByCustomer`: the customer stopped the build (H24), and the server stops it too. */
+  cancelActiveGeneration: (options?: { stoppedByCustomer?: boolean }) => void;
   resetBeforeCreateChat: () => void;
   applyAppProjectId: (nextProjectId: string | null, options?: { chatId?: string | null }) => void;
   isAuthReady?: boolean;
@@ -167,7 +170,11 @@ export function useBuilderPromptActions({
   const confirmTemplateSwitchDialog = useCallback(() => {
     if (!templateSwitchDialog) return;
     if (templateSwitchDialog.kind === "abort-gen") {
-      cancelActiveGeneration();
+      // The customer confirmed «Avbryta pågående generering?»: a stop exactly
+      // like Avbryt (shell-content `handleCancelGeneration`). The server stops
+      // the build and frees its locks at once, so the template's chat can build.
+      revokeOpenClawBuildConsent();
+      cancelActiveGeneration({ stoppedByCustomer: true });
       const tid = templateSwitchDialog.templateId;
       if (chatId) {
         setTemplateSwitchDialog({ kind: "new-chat", templateId: tid });
@@ -429,10 +436,11 @@ export function useBuilderPromptActions({
   );
 
   const handleGoHome = useCallback(() => {
-    const hasActiveGeneration = isCreatingChat || isAnyStreaming || isTemplateLoading || isPreparingPrompt;
-    if (hasActiveGeneration) {
+    const buildRunning = isCreatingChat || isAnyStreaming;
+    if (buildRunning || isTemplateLoading || isPreparingPrompt) {
+      // Leaving is not a stop (H24): this tab lets go, and the build finishes on the server.
       cancelActiveGeneration();
-      toast("Generering avbruten. Går till startsidan.");
+      if (buildRunning) toast(BUILD_CONTINUES_AFTER_LEAVING);
     }
     router.push("/");
   }, [

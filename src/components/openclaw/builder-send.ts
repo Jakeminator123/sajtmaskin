@@ -10,6 +10,7 @@ import { readOpenClawPowers, useOpenClawStore } from "@/lib/openclaw/openclaw-st
 import { OPENCLAW_BUILDER_CHAT_TARGET, resolveOpenClawPreparedPromptSource } from "@/lib/openclaw/prepared-prompt";
 import { carriedSourceImageAttachments, carriedSourceImagesForAgentOrder, chosenCarriedSourceImageUrls, sourceImageTextFilter } from "@/lib/openclaw/source-page";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
+import { BUILD_CONTINUES_AFTER_LEAVING } from "@/lib/builder/chat-collapse-status";
 
 /**
  * Swedish status for a builder send that did not run (`SendMessageOutcome`).
@@ -24,6 +25,9 @@ export function describeRejectedOutcome(outcome: SendMessageOutcome, accepted = 
     case "rejected":
       return `Buildern tog inte emot bygget (${outcome.reason}).`;
     case "aborted":
+      // H24: the builder letting go (chat switch, Hem, a closed builder) does
+      // not stop a build it has taken; only Avbryt or a server stop does.
+      if (accepted && outcome.by === "client" && !outcome.stoppedByCustomer) return BUILD_CONTINUES_AFTER_LEAVING;
       return accepted ? "Bygget avbröts." : "Bygget avbröts innan det startade.";
     case "failed":
       return accepted

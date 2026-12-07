@@ -53,6 +53,7 @@ import {
   countVisibleConversationMessages,
 } from "@/components/builder/chat/conversation-count";
 import { useAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
+import { BUILD_CONTINUES_WHEN_LEFT } from "@/lib/builder/chat-collapse-status";
 import { useFullBuildLogGesture } from "@/lib/builder/full-build-log";
 import type { BuilderViewModel } from "../useBuilderPageController";
 
@@ -387,7 +388,14 @@ export function BuilderCubeSurface({
       ) : (
         <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
       )}
-      <span className="text-foreground/90 min-w-0 flex-1 truncate">{composerStatus}</span>
+      {isStreaming ? (
+        <span className="min-w-0 flex-1">
+          <span className="text-foreground/90 block truncate">{composerStatus}</span>
+          <span className="block" data-testid="build-continues-note">{BUILD_CONTINUES_WHEN_LEFT}</span>
+        </span>
+      ) : (
+        <span className="text-foreground/90 min-w-0 flex-1 truncate">{composerStatus}</span>
+      )}
       <button
         type="button"
         onClick={showBuildLog}

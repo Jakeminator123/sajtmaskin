@@ -658,8 +658,11 @@ describe("BuilderCubeSurface", () => {
   it("says that a build runs, and marks the build log while F3 waits for the user", () => {
     const { rerender } = render(<Harness vm={makeVm({ isAnyStreaming: true })} statusText="Bygger versionen" />);
     expect(screen.getByTestId("cube-composer-status").textContent).toContain("Bygger …");
+    // H24: the build runs on when the customer leaves, and the status says so.
+    expect(screen.getByTestId("build-continues-note").textContent).toBe("Du kan lämna sidan. Bygget blir klart ändå.");
 
     rerender(<Harness noticesPending />);
+    expect(screen.queryByTestId("build-continues-note")).toBeNull();
     expect(screen.queryByTestId("cube-composer-status")).toBeNull();
     expect(tab(/^Bygglogg/).getAttribute("aria-label")).toBe("Bygglogg, nytt");
   });
