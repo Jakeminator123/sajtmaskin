@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { useAuthStore } from "@/lib/auth/auth-store";
+import { resetFullBuildLogForTests, setFullBuildLogForTests } from "@/lib/builder/full-build-log";
 import type { ChatMessage } from "@/lib/builder/types";
 import { CubeBuildLogFace, selectLatestBuild } from "./CubeBuildLogFace";
 
@@ -42,12 +43,18 @@ const counterQuestion = (id: string) =>
     ] as never,
   });
 
-function setAdmin(isAdmin: boolean) {
-  useAuthStore.setState({ user: isAdmin ? ({ isAdmin: true } as never) : null });
+/**
+ * Sedan H29 kräver arbetsloggen full logg: admin som slagit på den med den
+ * dolda gesten. `admin` utan gesten ser det kunden ser.
+ */
+function setViewer(viewer: "customer" | "admin" | "admin-full") {
+  useAuthStore.setState({ user: viewer === "customer" ? null : ({ isAdmin: true } as never) });
+  setFullBuildLogForTests(viewer === "admin-full");
 }
 
 afterEach(() => {
   useAuthStore.setState({ user: null });
+  resetFullBuildLogForTests();
 });
 
 describe("selectLatestBuild", () => {
@@ -95,7 +102,7 @@ describe("CubeBuildLogFace", () => {
   });
 
   it("keeps showing the last build, not «klart, 0 filer», after a counter-question", () => {
-    setAdmin(false);
+    setViewer("customer");
     const messages = [
       assistant("a1"),
       { id: "u2", role: "user", content: "Byt färg" } as ChatMessage,
@@ -107,7 +114,7 @@ describe("CubeBuildLogFace", () => {
     expect(screen.queryByText("Det senaste svaret innehöll inga filer.")).toBeNull();
   });
 
-  it("shows status and files to everyone, and keeps the work log for admins", () => {
+  it("shows status and files to everyone, and keeps the work log for an admin's full log", () => {
     const messages = [
       assistant("a1", {
         uiParts: [
@@ -117,28 +124,44 @@ describe("CubeBuildLogFace", () => {
       }),
     ];
 
-    setAdmin(false);
-    const customer = render(<CubeBuildLogFace messages={messages} isStreaming={false} />);
-    expect(screen.getByRole("status").textContent).toContain("Senaste bygget är klart");
-    expect(screen.getByRole("status").textContent).toContain("2 filer i svaret");
-    expect(screen.getByText("app/page.tsx")).toBeTruthy();
-    expect(screen.getByText("components/hero.tsx")).toBeTruthy();
-    // Modellnamn och profiler är interna: aldrig för kunden.
-    expect(screen.queryByRole("region", { name: "Arbetslogg" })).toBeNull();
-    expect(screen.queryByText("Körmodell")).toBeNull();
-    expect(screen.queryByText("gpt-6.1-sol")).toBeNull();
-    customer.unmount();
+    // H29: an admin without the gesture sees exactly what the customer sees.
+    for (const viewer of ["customer", "admin"] as const) {
+      setViewer(viewer);
+      const view = render(<CubeBuildLogFace messages={messages} isStreaming={false} />);
+      expect(screen.getByRole("status").textContent).toContain("Senaste bygget är klart");
+      expect(screen.getByRole("status").textContent).toContain("2 filer i svaret");
+      expect(screen.getByText("app/page.tsx")).toBeTruthy();
+      expect(screen.getByText("components/hero.tsx")).toBeTruthy();
+      // Modellnamn och profiler är interna: aldrig för kunden.
+      expect(screen.queryByRole("region", { name: "Arbetslogg" })).toBeNull();
+      expect(screen.queryByText("Körmodell")).toBeNull();
+      expect(screen.queryByText("gpt-6.1-sol")).toBeNull();
+      expect(screen.queryByTestId("cube-buildlog-full")).toBeNull();
+      view.unmount();
+    }
 
-    setAdmin(true);
+    setViewer("admin-full");
     render(<CubeBuildLogFace messages={messages} isStreaming={false} />);
     const log = screen.getByRole("region", { name: "Arbetslogg" });
     expect(within(log).getByText("Körmodell").tagName).toBe("DT");
     expect(within(log).getByText("gpt-6.1-sol").tagName).toBe("DD");
     expect(within(log).getByText("Startar own-engine-strömmen")).toBeTruthy();
+    // The admin is told the full log is on and how to switch it off.
+    expect(screen.getByTestId("cube-buildlog-full").textContent).toContain("Fem snabba tryck på Bygglogg");
+  });
+
+  it("H29: a saved full-log choice does nothing for an account that is not admin", () => {
+    setViewer("customer");
+    setFullBuildLogForTests(true);
+    render(<CubeBuildLogFace messages={[assistant("a1", {
+      uiParts: [toolPart("tool:model-info", ["Körmodell: gpt-6.1-sol"])] as never,
+    })]} isStreaming={false} />);
+    expect(screen.queryByRole("region", { name: "Arbetslogg" })).toBeNull();
+    expect(screen.queryByText("gpt-6.1-sol")).toBeNull();
   });
 
   it.each(["failed", "blocked"] as const)("shows the same terminal %s verdict as the current answer", (status) => {
-    setAdmin(true);
+    setViewer("admin-full");
     const pending = (id: string) => assistant(id, { uiParts: [{
       type: "tool:engine-preview", state: "input-streaming", toolCallId: "preview-" + id,
       output: { chatId: "chat-a", versionId: "v2", assistantMessageId: id, steps: ["Startar preview"] },
@@ -157,7 +180,7 @@ describe("CubeBuildLogFace", () => {
   });
 
   it("shows the selected historical log and its files during a different build", () => {
-    setAdmin(true);
+    setViewer("admin-full");
     const messages = [
       assistant("old", { content: CODE.replace("components/hero.tsx", "components/older.tsx"),
         uiParts: [toolPart("tool:engine-generation", ["Tidigare kontroll"])] }),
@@ -172,7 +195,7 @@ describe("CubeBuildLogFace", () => {
   });
 
   it("shows a counter-question's selected log without declaring that it built a site", () => {
-    setAdmin(true);
+    setViewer("admin-full");
     render(<CubeBuildLogFace messages={[assistant("build"), counterQuestion("question")]}
       isStreaming={false} selectedMessageId="question" onShowLatest={() => {}} />);
     expect(screen.getByRole("status").textContent).toContain("Arbetslogg för svaret");

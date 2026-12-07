@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  acceptsPostBuildSuggestion,
   decideOpenClawTurnNeed,
   isOpenClawSiteChangeWish,
   latestOpenClawCustomerTurn,
@@ -7,6 +8,7 @@ import {
 } from "./chat-model-route";
 import { buildArmedContinuationPrompt, buildArmedHandshakePrompt } from "./debug/armed-continuation";
 import { OPENCLAW_GUEST_ROUTE } from "./model-routing";
+import { buildPostBuildDigestPrompt } from "./post-build-digest";
 
 /** An owner in the builder: all powers on, the manifest floor as code context. */
 function ownerRoute(content: string, extra: Partial<Parameters<typeof resolveOpenClawChatModelRoute>[0]> = {}) {
@@ -202,5 +204,70 @@ describe("Alinas modellval per tur (H23, ägarbeslut 2026-12-07)", () => {
     expect(decideOpenClawTurnNeed({ messages: [{ role: "user", content: "Vad står det i sidfoten?" }] })).toBe("simple");
     expect(decideOpenClawTurnNeed({ messages: [{ role: "user", content: "Byt rubriken till Hej" }] })).toBe("change");
     expect(decideOpenClawTurnNeed({ messages: [{ role: "user", content: "export const x = 1" }] })).toBe("code");
+  });
+});
+
+// Buggjakten på H29: efter ett bygge frågar Alina «Ska vi inte också rätta …?».
+// Ett ja på den frågan gick till den lätta modellen, fast svaret är förslaget
+// kunden kör som det skrevs.
+describe("ett ja på Alinas fråga efter ett bygge (H29 G mot H23)", () => {
+  const digest = buildPostBuildDigestPrompt({ versionStatus: "ready", versionId: "ver_2" });
+  const comment = "Snyggt hero-parti med tydlig knapp! Ska vi inte också rätta kontrasten i sidfoten?";
+  const after = (answer: string, alina = comment) => [
+    { role: "user", content: "Bygg en sajt för Café Lindgren" },
+    { role: "assistant", content: "Jag sätter igång." },
+    { role: "user", content: digest },
+    { role: "assistant", content: alina },
+    { role: "user", content: answer },
+  ];
+
+  it("kommentaren själv är en enkel tur: den startar inget och väljer inte stark modell", () => {
+    const messages = after("").slice(0, 3);
+    expect(decideOpenClawTurnNeed({ messages })).toBe("simple");
+    expect(acceptsPostBuildSuggestion(messages)).toBe(false);
+    expect(ownerRoute("", { messages }).lane).not.toBe("strong");
+  });
+
+  it.each(["ja", "Ja tack!", "Ja, rätta sidfoten", "japp, båda", "Okej, kör", "Gärna", "yes please"])(
+    "ger stark modell när någon kan agera: %s",
+    (answer) => {
+      expect(acceptsPostBuildSuggestion(after(answer))).toBe(true);
+      expect(decideOpenClawTurnNeed({ messages: after(answer) })).toBe("change");
+      expect(ownerRoute("", { messages: after(answer) }).lane).toBe("strong");
+      // Regeln väljer bara modell: utan befogenhet blir det ingen stark modell.
+      expect(ownerRoute("", { messages: after(answer), canAct: false }).lane).not.toBe("strong");
+    },
+  );
+
+  it("håller ihop över Alinas egna läsrundor efter byggresultatet", () => {
+    const messages = [
+      { role: "user", content: digest },
+      { role: "assistant", content: "Jag läser sidfoten." },
+      { role: "user", content: "[Filinnehåll]\ncomponents/footer.tsx" },
+      { role: "assistant", content: comment },
+      { role: "user", content: "ja" },
+    ];
+    expect(decideOpenClawTurnNeed({ messages })).toBe("change");
+  });
+
+  it.each([
+    ["Nej tack", comment],
+    ["Jag funderar på det", comment],
+    ["Tack, det blev jättebra!", comment],
+    // Inget att säga ja till: kommentaren ställde ingen fråga.
+    ["ja", "Snyggt hero-parti med tydlig knapp."],
+  ])("lyfter inte: %s", (answer, alina) => {
+    expect(acceptsPostBuildSuggestion(after(answer, alina))).toBe(false);
+    expect(decideOpenClawTurnNeed({ messages: after(answer, alina) })).toBe("simple");
+  });
+
+  it("gäller bara frågan efter ett bygge, inte ett ja i ett vanligt samtal", () => {
+    const messages = [
+      { role: "user", content: "Vad tycker du om namnet?" },
+      { role: "assistant", content: "Fint namn! Vill du veta mer om SEO?" },
+      { role: "user", content: "ja" },
+    ];
+    expect(acceptsPostBuildSuggestion(messages)).toBe(false);
+    expect(decideOpenClawTurnNeed({ messages })).toBe("simple");
   });
 });

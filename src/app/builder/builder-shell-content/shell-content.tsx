@@ -6,6 +6,7 @@ import { PreviewPanel } from "@/components/builder/preview-panel/PreviewPanel";
 import { BuilderPreviewTools } from "@/components/builder/shell/BuilderPreviewTools";
 import { FloatingCollapsedChatInput } from "@/components/builder/chat/FloatingCollapsedChatInput";
 import { Relocatable, useRelocationSlot } from "@/components/builder/cube/relocation";
+import { CubeSheetProvider } from "@/components/builder/cube/cube-sheet";
 import { BuilderHeader } from "@/components/builder/shell/BuilderHeader";
 import { ModelTraceOverlay } from "@/components/builder/diagnostics/ModelTraceOverlay";
 import {
@@ -465,6 +466,9 @@ export function BuilderShellContent(vm: BuilderViewModel) {
             mobileTab === "chat" ? "flex" : "hidden",
           )}
         >
+          {/* Ytor i chattpanelen (förslagsytan) visas som en egen sida i kuben
+              när kuben finns; förhandsvisningens ytor ligger utanför. */}
+          <CubeSheetProvider>
           {cubeActive ? (
             <BuilderCubeSurface
               // Nycklad på chatten: en ny chatt börjar på Chatt-sidan, utan
@@ -585,6 +589,8 @@ export function BuilderShellContent(vm: BuilderViewModel) {
               onSelectedModelTierChange={vm.setSelectedModelTier}
               // I kuben har avataren en egen sida; komposern visar då ingen egen knapp.
               avatarElsewhere={cubeActive}
+              // Kubens Verktyg-sida har modellnivån; komposern visar den inte där.
+              modelTierElsewhere={cubeActive}
               onTurnSent={handleComposerTurn}
               onTurnKept={handleComposerTurnKept}
               previewModes={
@@ -611,6 +617,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
             hasGitHub={hasGitHub}
             githubUsername={authUser?.github_username ?? null}
           />
+          </CubeSheetProvider>
         </div>
 
         <div

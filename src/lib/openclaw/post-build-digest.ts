@@ -120,7 +120,20 @@ export function buildPostBuildDigestPrompt(input: {
   const head = `${POST_BUILD_DIGEST_PREFIX} Builderturen är ${label} (status: ${input.versionStatus}).${target}${source}${attribution}` +
     " Beskriv bara utfallet för den här versionen och turen. Börja med att ange versionen när den finns." +
     " Håll dig till den angivna statusen och de uppgifter byggkontexten visar.";
-  if (!input.repairDiagnosis || !canConsiderPostBuildRepair(input.versionStatus)) {
+  if (!canConsiderPostBuildRepair(input.versionStatus)) {
+    // En lyckad version: en kort genomläsning med konkret beröm och en eller
+    // två frågor om vad som kan rättas härnäst. Hon gör inget själv. Orden är
+    // valda så att turen behåller sin billiga routning och kodkontext
+    // (`chat-context-policy.ts` läser t.ex. «granska», «fel» och «färg»).
+    return head +
+      " Titta på den nya versionen i byggkontexten och svara kort på svenska, högst fyra meningar." +
+      " Ge först ett konkret beröm för något som faktiskt blev bra i den här versionen: nämn vad, inte bara att den blev snygg." +
+      (input.versionStatus === "degraded" ? " Nämn anmärkningen från kontrollerna med en mening." : "") +
+      " Ställ sedan en eller två korta frågor om det som fortfarande ser svagt ut, i formen «Ska vi inte också rätta …?»," +
+      " och bara om byggkontexten visar något konkret. Annars räcker berömmet." +
+      " Gör ingenting själv. Starta inget bygge och fyll inget fält nu. Svara utan action-block.";
+  }
+  if (!input.repairDiagnosis) {
     return head +
       " Läs byggkontexten och svara kort på svenska, max tre meningar." +
       " Beskriv utfallet och erbjud vid behov ett nästa steg som användaren kan be om." +

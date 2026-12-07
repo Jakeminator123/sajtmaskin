@@ -62,7 +62,7 @@ export function ComposerModeSwitch({
       aria-label="Mottagare för nästa meddelande"
       data-testid="composer-mode-switch"
       onKeyDown={handleKeyDown}
-      className="border-border/70 bg-background/70 inline-flex h-8 shrink-0 items-center rounded-full border p-0.5"
+      className="border-border/70 bg-background/70 inline-flex h-8 shrink-0 items-center rounded-full border p-0.5 max-sm:h-11"
     >
       {COMPOSER_MODES.map((mode) => {
         const active = mode === value;
@@ -81,7 +81,7 @@ export function ComposerModeSwitch({
               if (!active) onChange(mode);
             }}
             className={cn(
-              "focus-visible:ring-ring inline-flex h-full items-center rounded-full px-2.5 text-[11.5px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40",
+              "focus-visible:ring-ring inline-flex h-full items-center justify-center rounded-full px-2.5 text-[11.5px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40 max-sm:min-w-11",
               active
                 ? "bg-primary/15 text-foreground ring-primary/40 ring-1"
                 : "text-muted-foreground hover:text-foreground",

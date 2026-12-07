@@ -342,7 +342,7 @@ export function MediaDrawer({ isOpen, onClose, projectId, chatId, onFileSelect }
               />
             ) : (
               <Button type="button" variant="outline" className="w-full" onClick={() => setVideoScope(scopeKey)}>
-                <Video className="mr-2 size-4" aria-hidden="true" /> Skapa video
+                <Video className="mr-2 size-4" aria-hidden="true" /> Skapa media
               </Button>
             )
           ) : null}

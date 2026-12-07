@@ -30,6 +30,18 @@ När byggmotorn väntar på ett val kan du besvara det i samma chatt. Du kan ock
 ställa en ny fråga till Alina medan byggfrågan väntar. Om du till exempel
 skriver ett företagsnamn som svar finns **Svara på byggfrågan** i Auto.
 
+### Komposerns knappar
+
+Under textrutan finns en rad: plus (**Lägg till underlag**), Markera element,
+**Verktyg**, lägesväljaren och Skicka. Allt annat ligger bakom plus eller
+Verktyg, så raden får plats på 390 px. På mobil är knapparna 44 px.
+Ägare: [`ChatInterface.tsx`](../../src/components/builder/chat/ChatInterface.tsx).
+
+| Knapp | Innehåll |
+|---|---|
+| Lägg till underlag | **Ladda upp filer**, **Från mediebiblioteket**, **Text eller PDF till bygget**, **Läs en webbsida** och **Figma-länk**. Webbsidan och Figma-fältet öppnas ovanför raden. Text eller PDF är avstängd i Fråga och medan ett bygge pågår, och menyn säger varför. Under ett streck: **Skapa media**, som öppnar video och bild på ett ställe under raden (samma panel som mediebibliotekets **Skapa media**, [`video-generation-panel.tsx`](../../src/components/media/video-generation-panel.tsx)). Video beställs där med priset visat och godkänt före beställningen, som förut, och kräver en startbild så länge `VIDEO_FROM_TEXT_ENABLED` är av. Bild säger att en egen bildgenerator inte finns än och hur bygget skaffar bilder. Utan media finns bara webbsidan och Figma. |
+| Verktyg | **Plan**, **Förbättra texten**, **Block**, röst och modellnivå. I byggkuben har Verktyg-sidan modellnivån, så komposern visar den inte där. |
+
 ## Alinas bild och röst i samma samtal
 
 Alinas scen (`SajtagentAvatar` → `AlinaStage`) läser upp hennes befintliga
@@ -48,7 +60,7 @@ text. D-ID-avataren är borttagen.
 | Builderns läge | Var Alina syns |
 |---|---|
 | Chatten dockad till vänster (`lg`, standard) | Knappen **Alina** överst i komposern, ovanför textrutan. Påslagen visar den scenen som en kompakt 16:9-remsa (9rem hög, kan förstoras till 16rem) mellan knappen och textrutan. |
-| Byggkuben eller utfällda kort | Kubens översta pol, sidan **Alina** (id `avatar`). Scenen fyller sidan; som kort ligger den överst i högra kolumnen. Komposern visar då ingen egen knapp, så två scener aldrig läser upp samma svar. |
+| Byggkuben eller utfällda kort | Kubens översta pol, sidan **Alina** (id `avatar`). I kuben står komposern under scenen när Alina finns, så du skriver eller talar medan du ser henne; Chatt-sidan släpper den så länge. **Fäll ihop Alina** döljer scenen utan att stänga av den och visar det senaste svaret ovanför textrutan; **Fäll ut Alina** tar tillbaka henne. Utkastet följer med. Sidan rullar när komposern växer, och statusraden («Bygger …» eller en blockerande status, med **Visa bygglogg**) står ovanför komposern också här. Som kort ligger scenen överst i högra kolumnen och komposern på Chatt-kortet. Komposern visar ingen egen knapp, så två scener aldrig läser upp samma svar. |
 | Hopfälld chatt (flytande inmatning) | Samma knapp och remsa följer komposern in i den flytande rutan, var den än dras. Kubknappen i rutan öppnar Alina-sidan. |
 | Mobil | Fliken Chatt: knappen ovanför textrutan. Med byggvyer: fliken **Alina**. Fliken Förhandsvisning visar ingen scen. |
 | `/demo`, `/demo/builder` | Ingen Alina, ingen scen och ingen koppling till sajtagenten. Demon har sin egen simulerade samtalsbild. |
@@ -64,11 +76,11 @@ inmatningen.
 
 | Sida | Innehåll |
 |---|---|
-| Chatt | Inmatningen. Det du skickar vrider fram Svar. |
-| Svar | Tidslinjen. Svar som kommer medan en annan sida står fram räknas på fliken. |
-| Bygglogg | F3-ytorna, senaste byggets läge och filer; arbetsloggen bara för admin. |
+| Chatt | Inmatningen och det senaste svaret som ett kort ([`latest-reply.ts`](../../src/components/builder/cube/latest-reply.ts)); ett tryck på kortet visar Svar. Kortet visar samma text som tidslinjen visar kunden: byggmotorns svar utan resonemang, kod och tekniska detaljer, inget medan bygget strömmar, och aldrig byggutfallets rad med versions-id. Det du skickar vrider fram Svar. Ett svar som kommer medan du skriver märks «1 nytt» på kortet, och kuben vrids inte. |
+| Svar | Tidslinjen, och under den en rad som ser ut som inmatningen: **Skriv ett nytt meddelande** vrider fram Chatt med markören i inmatningen. Nytt som kommer medan en annan sida står fram räknas på fliken, och en knapp («1 nytt i Svar») längst ned på den sidan leder hit. Räkningen gäller det som kommit till dig (`countIncomingConversationMessages`), inte det du själv skrev. |
+| Bygglogg | F3-ytorna, senaste byggets läge och filer; arbetsloggen bara med full logg (se nedan). |
 | Verktyg | Modellnivå, resonemang, AI-bilder och kommentar efter bygge. |
-| Alina | Alinas scen som egen yta; knappen vid komposern visas då inte. |
+| Alina | Alinas scen som egen yta, med komposern under när hon finns och en knapp som fäller ihop scenen; knappen vid komposern visas då inte. |
 | Sajtkarta | Versionens sidor som träd; ett klick visar sidan i förhandsvisningen. |
 
 Kuben kan fällas ut till kort som dras, ändrar storlek och fälls ned till ett
@@ -161,6 +173,14 @@ Plusknappens Föreslå använder samma förslag och samma yta. Att
 söka, visa, anpassa, peka eller avstå skapar noll versioner; bara ett val
 skickar en byggorder.
 
+I byggkuben är förslagsytan en egen sida som vrids fram över sidan som står
+fram ([`cube-sheet.tsx`](../../src/components/builder/cube/cube-sheet.tsx)).
+Sidorna under nås inte medan den visas. Escape, **Stäng** eller ett tryck på en
+flik stänger den. **Visa större** öppnar samma innehåll som dialog, och
+**Visa i kuben** tar tillbaka det; det kunden skrivit ligger kvar. I den
+vanliga chatten, i kortläget och i förhandsvisningens Föreslå är ytan en
+dialog som förut.
+
 ### Åtgärdsblocken
 
 Agenten svarar med text och högst ett `<openclaw-action>`-block per svar.
@@ -220,7 +240,13 @@ Läsning (`read_files`, `search_code`, manifest) är inte en befogenhet. Matrise
 ## Efter ett bygge
 
 När en builder-tur når ett terminalt läge väcks agenten en gång med
-`[Byggresultat]` och svarar kort: vad som ändrades och ett nästa steg. Styrs av
+`[Byggresultat]` och svarar kort. Efter en lyckad version ger hon ett konkret
+beröm för något som blev bra och ställer en eller två korta frågor om det som
+fortfarande ser svagt ut («Ska vi inte också rätta …?»), högst fyra meningar
+och utan att göra något själv. Efter ett misslyckat eller stoppat bygge
+beskriver hon utfallet och erbjuder ett nästa steg. Orden i beskedet undviker
+dem som `chat-context-policy.ts` läser, så turen behåller sin vanliga routning
+och kostnad. Styrs av
 inställningen «Alina kommenterar efter varje bygge». Startade agenten
 själv bygget inom ett uppdrag med steg kvar väcks den oavsett inställningen,
 och får då agera direkt: laga ett misslyckat bygge eller ta nästa uttalade
@@ -236,6 +262,15 @@ Under ett armerat mandat äger continuation-slingan väckningen i stället
 | `[Automatisk fortsättning]`, `[Automatisk väckning]`, `[Byggresultat]`, `[Filinnehåll]`, `[Registerträffar]` | En kort statusrad — aldrig en användarbubbla. |
 | Byggen, reparationer och småändringar | En kvittens när de kört direkt («Direktbygg», «Reparation», «Snabbändring»), annars ett kort med en knapp. |
 | Byggmotorns svar, kontroller och filer | Byggkortet som förut; detaljer under «Visa detaljer». |
+| Builderns körordrar: reparationsprompten, integrationsbyggets start och Alinas byggorder | En rad som säger vad som kördes. Ordertexten finns bara i den fulla loggen. Byggunderlag från kundens egna svar och audit går fortfarande att visa för alla. |
+
+**Full logg.** Modellens resonemang, arbetsloggen, råtexten och körordrarnas
+text visas bara för admin, och bara när admin har slagit på full logg med
+fem snabba tryck på byggkubens flik **Bygglogg**, eller på **Visa detaljer**
+i ett byggkort i den vanliga chatten. Samma gest stänger av. Valet sparas per
+webbläsare. För alla andra gör gesten ingenting, och servern skickar samma
+data som förut. Ägare:
+[`full-build-log.ts`](../../src/lib/builder/full-build-log.ts).
 
 Agentens samtal persisteras i `agent_messages` per chatt
 ([`agent-history.ts`](../../src/lib/openclaw/agent-history.ts)); byggmotorns

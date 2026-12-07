@@ -5,7 +5,7 @@ Embed a selected video attachment, a supplied direct video URL, an existing proj
 # How to integrate
 
 - Use the **exact supplied video URL**, including its query string, or a verified existing public project path. Keep the current source on unrelated edits. Use only the videos selected for this build, and keep a selected poster paired with its film.
-- If the user explicitly asks to create a new clip, guide them to **Skapa video** in Sajtmaskin's media library. After the job succeeds and the film is saved, use the selected library asset's stable URL through the normal attachment flow. If the asset has no playable URL yet, keep the existing section or a static fallback.
+- If the user explicitly asks to create a new clip, guide them to **Skapa media** (Video) in Sajtmaskin's media library. After the job succeeds and the film is saved, use the selected library asset's stable URL through the normal attachment flow. If the asset has no playable URL yet, keep the existing section or a static fallback.
 
 # UX rules
 
