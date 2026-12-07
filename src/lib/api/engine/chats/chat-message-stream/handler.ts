@@ -53,7 +53,7 @@ import {
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { PROMPT_SOURCE_UI_PART_TYPE } from "@/lib/builder/types";
 import { readRunStatusForChat } from "@/lib/logging/run-status-reader";
-import { DEFAULT_MODEL_ID, getBuildProfileId, resolveChatModelTier } from "@/lib/models/catalog";
+import { getBuildProfileId, LEGACY_FALLBACK_MODEL_ID, resolveChatModelTier } from "@/lib/models/catalog";
 import { resolveModelSelection } from "@/lib/models/selection";
 import {
   acquireChatGenerationLock,
@@ -172,12 +172,14 @@ export async function handleMessageStreamRequest(
             NextResponse.json({ error: "Chat not found" }, { status: 404 }),
           );
         }
+        // A follow-up in an existing chat: an unreadable or missing tier falls
+        // back to Mellan, never to the newer default for new builds (H19).
         const modelSelection = resolveModelSelection({
           requestedModelId: modelId,
           requestedModelTier: parsedMeta.modelTier,
           fallbackTier: modelId || parsedMeta.modelTier
-            ? DEFAULT_MODEL_ID
-            : resolveChatModelTier(engineChat) ?? DEFAULT_MODEL_ID,
+            ? LEGACY_FALLBACK_MODEL_ID
+            : resolveChatModelTier(engineChat) ?? LEGACY_FALLBACK_MODEL_ID,
         });
         // Ägaren måste sättas HÄR, inte efter kreditkollen: intent-klassificeraren
         // och brief-deltat kör innan dess och skulle annars bli oattribuerade.

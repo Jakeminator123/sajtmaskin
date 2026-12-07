@@ -84,4 +84,12 @@ describe("chatSchemas prompt metadata guards", () => {
       createChatSchema.safeParse({ message: "Build a site", projectId: "x".repeat(129) }).success,
     ).toBe(false);
   });
+
+  // H19 D1: ett nytt bygge utan skickad nivå startar på Hög; följdmeddelanden
+  // får ingen förvald nivå här (de läser chattens sparade nivå).
+  it("defaults a new build without a tier to Hög", () => {
+    const created = createChatSchema.parse({ message: "Build a site" });
+    expect(created.modelId).toBe("premium");
+    expect(sendMessageSchema.parse({ message: "Change the title" }).modelId).toBeUndefined();
+  });
 });

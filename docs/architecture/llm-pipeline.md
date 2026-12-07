@@ -325,7 +325,17 @@ vanlig strömmad usage.
 ett högre värde, och en äldre lagrad rad (migrationens 300) läses och fryses som
 paketpriset. Admission kräver startkravet i `GENERATION_START_CREDITS`
 ([pricing.ts](../../src/lib/credits/pricing.ts)), aldrig lägre än åtgärdens fasta
-pris. Planläget drar bara sitt fasta pris och kräver därför bara det.
+pris. Planläget och importen (`/api/engine/chats/init`) drar bara sitt fasta
+pris och kräver därför bara det (`fixedPriceOnly`).
+
+Förvald nivå för ett nytt bygge är Hög (`DEFAULT_MODEL_ID`, ägarbeslut
+2026-12-06, H19). `resolveNewBuildDefaultTier` i
+[pricing.ts](../../src/lib/credits/pricing.ts) sänker förvalet till den högsta
+nivå saldot räcker till (Mellan, sedan Låg) när kunden inte kan starta på Hög
+och inte har gratisgenereringen kvar; byggaren tillämpar den utan att ändra
+kundens eget val, och importen använder den för den importerade chattens nivå.
+En befintlig chatt eller version utan sparad nivå räknas och byggs på Mellan
+(`LEGACY_FALLBACK_MODEL_ID`). Grinden avgör alltid.
 
 Finalize etablerar billing-marker och append-only claim-nycklar före best-effort
 usage-attachning. Settlement låser billing-/användarraden och uppdaterar saldo,
@@ -347,11 +357,11 @@ för ny usage; nya claims flyttar inte tidsgränsen eller den frysta prisregeln.
 VM-quality-gaten använder ingen LLM och skapar inte en sådan marker.
 
 Anonyma får inte generera. Ett konto har en kostnadsfri slutförd own-engine-
-version på nivån Låg eller Mellan, skyddad av samma användarlås; den förblir gratis vid idempotent/sen
+version på nivån Låg, Mellan eller Hög, skyddad av samma användarlås; den förblir gratis vid idempotent/sen
 usage. Testkonton får kostnadsspår utan credit-drag. Saknat usage/pris innebär
 avstämningsbehov utan reservdrag, oberoende av gratisrättigheten. Informations-
 API:t (`/api/credits/check`) svarar med grindens beslut (`evaluateCredits`) och
-annonserar gratisrättigheten endast för explicit codegen på Låg och Mellan.
+annonserar gratisrättigheten endast för explicit codegen på Låg, Mellan och Hög.
 
 Durabla pending-rader och claims ger admin en retryväg om attachning bröts.
 Avstämning får också ta upp nya marker-avgränsade usage-rader; saknad billingrad
