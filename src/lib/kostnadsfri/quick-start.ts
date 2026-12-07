@@ -36,7 +36,6 @@ export type QuickStartRecord = {
   firstConsumedAt?: number;
 };
 
-const QUESTION_POSITION: Record<AlinaQuestionId, 1 | 2 | 3> = { focus: 1, action: 2, edge: 3 };
 const CHOICE_ID = /^[a-z0-9-]{1,60}$/;
 const TEXT_MAX = 400;
 
@@ -44,12 +43,19 @@ function isText(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= max;
 }
 
+function isQuestionId(value: unknown): value is AlinaQuestionId {
+  return value === "focus" || value === "action" || value === "edge";
+}
+
 function readAnswer(value: unknown): NormalizedAlinaAnswer | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const answer = value as Partial<NormalizedAlinaAnswer>;
   const questionId = answer.questionId;
-  if (questionId !== "focus" && questionId !== "action" && questionId !== "edge") return null;
-  if (answer.position !== QUESTION_POSITION[questionId]) return null;
+  if (!isQuestionId(questionId)) return null;
+  // The position is where the question stood in the list the visitor saw
+  // (`buildAlinaQuestions` renumbers after dropping a question), so it is not
+  // tied to the question id. The record check keeps positions ascending.
+  if (answer.position !== 1 && answer.position !== 2 && answer.position !== 3) return null;
   if (answer.kind === "skipped") return { questionId, position: answer.position, kind: "skipped" };
   if (answer.kind === "choice" && typeof answer.choiceId === "string" && CHOICE_ID.test(answer.choiceId) &&
       isText(answer.label, 200)) {
@@ -76,13 +82,17 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
       (record.correlation !== undefined && !isText(record.correlation, 120))) return null;
   const answers = record.answers.map(readAnswer);
   if (answers.some((answer) => answer === null)) return null;
+  // Each question once, in the order shown: strictly ascending positions.
+  const read = answers as NormalizedAlinaAnswer[];
+  if (read.some((answer, index) => index > 0 && (answer.position <= read[index - 1].position ||
+      read.slice(0, index).some((earlier) => earlier.questionId === answer.questionId)))) return null;
   return {
     version: 1,
     id: record.id,
     projectId: record.projectId,
     chatId: record.chatId,
     initialVersionId: record.initialVersionId,
-    answers: answers as NormalizedAlinaAnswer[],
+    answers: read,
     ...(record.correlation !== undefined ? { correlation: record.correlation } : {}),
     createdAt: record.createdAt,
     consumedAt: record.consumedAt,

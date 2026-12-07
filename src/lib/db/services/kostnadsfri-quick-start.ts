@@ -28,12 +28,15 @@ export class QuickStartDenied extends Error {
 export type QuickStartConsumeResult = QuickStartConsumeResponse & { httpStatus: number };
 
 export const QUICK_START_MESSAGES = {
-  daily_cap: "Grundsidan är sparad. Det första bygget kan inte starta just nu, men det väntar på er. Öppna länken från mejlet igen i morgon så startar det härifrån.",
-  disabled: "Grundsidan är sparad. Det första bygget är pausat just nu, men det väntar på er. Öppna länken från mejlet igen senare så startar det härifrån.",
-  not_found: "Starten hittades inte. Grundsidan finns kvar här i byggaren.",
+  // True as long as nothing else changes the site first: a later visit through the
+  // mail link gets the same open start back from openQuickBuilder and runs it here.
+  daily_cap: "Utkastet är sparat. Det första bygget kan inte starta just nu, men det väntar på er. Öppna länken från mejlet igen i morgon så startar det härifrån.",
+  disabled: "Utkastet är sparat. Det första bygget är pausat just nu, men det väntar på er. Öppna länken från mejlet igen senare så startar det härifrån.",
+  not_found: "Starten hittades inte. Utkastet finns kvar här i byggaren.",
   consumed: "Bygget har redan startats.",
-  moved_on: "Sajten har redan ändrats efter grundsidan, så den första starten behövs inte längre.",
-  no_free_build: "Bygget kunde inte starta automatiskt. Grundsidan finns kvar, och du kan skriva vad du vill ändra i chatten.",
+  moved_on: "Sajten har redan ändrats efter utkastet, så den första starten behövs inte längre.",
+  // No free change is left (or a cost guard applies): no hint that writing in the chat is free.
+  no_free_build: "Bygget kunde inte starta av sig självt. Utkastet finns kvar här i byggaren.",
 } as const;
 
 type UnavailableReason = Extract<QuickStartConsumeResponse, { status: "unavailable" }>["reason"];

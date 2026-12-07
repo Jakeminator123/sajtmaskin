@@ -1,5 +1,26 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { buildAlinaQuestions } from "./alina-questions";
+import { normalizeAlinaAnswers } from "./alina-start-prompt";
+import { prepareQuickSite } from "./quick-site";
 import { QUICK_START_ID_PATTERN, readQuickStartRecord, type QuickStartRecord } from "./quick-start";
+
+// No real bank drops a question today (the first question is filled to two
+// choices), so this switch simulates `buildAlinaQuestions` dropping the first
+// question and renumbering the rest, as its filter would.
+const dropFocus = vi.hoisted(() => ({ value: false }));
+vi.mock("./alina-questions", async (original) => {
+  const actual = await original<typeof import("./alina-questions")>();
+  return {
+    ...actual,
+    buildAlinaQuestions: (site: Parameters<typeof actual.buildAlinaQuestions>[0]) => {
+      const questions = actual.buildAlinaQuestions(site);
+      return dropFocus.value
+        ? questions.filter((question) => question.id !== "focus")
+          .map((question, index) => ({ ...question, position: (index + 1) as 1 | 2 | 3 }))
+        : questions;
+    },
+  };
+});
 
 const record: QuickStartRecord = {
   version: 1,
@@ -37,7 +58,9 @@ describe("quick start record", () => {
     ["wrong version", { quickStart: { ...record, version: 2 } }],
     ["bad id", { quickStart: { ...record, id: "1" } }],
     ["too many answers", { quickStart: { ...record, answers: [...record.answers, record.answers[0]] } }],
-    ["answer at the wrong position", { quickStart: { ...record, answers: [{ ...record.answers[0], position: 2 }] } }],
+    ["positions out of order", { quickStart: { ...record, answers: [record.answers[1], record.answers[0]] } }],
+    ["the same question twice", { quickStart: { ...record, answers: [record.answers[0], { ...record.answers[0], position: 2 }] } }],
+    ["a position outside 1–3", { quickStart: { ...record, answers: [{ ...record.answers[0], position: 4 }] } }],
     ["unknown answer kind", { quickStart: { ...record, answers: [{ questionId: "focus", position: 1, kind: "prompt" }] } }],
     ["consumedAt as text", { quickStart: { ...record, consumedAt: "now" } }],
   ])("rejects a malformed record (%s)", (_label, extra) => {
@@ -47,5 +70,24 @@ describe("quick start record", () => {
   it("rejects null and arrays", () => {
     expect(readQuickStartRecord(null)).toBeNull();
     expect(readQuickStartRecord([record])).toBeNull();
+  });
+
+  it("keeps a start whose questions were renumbered after one was dropped (normalize, store, read)", () => {
+    const site = prepareQuickSite({ companyName: "Provekafé AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
+    dropFocus.value = true;
+    try {
+      const shown = buildAlinaQuestions(site);
+      expect(shown.map((question) => [question.id, question.position])).toEqual([["action", 1], ["edge", 2]]);
+      const answers = normalizeAlinaAnswers(site, [
+        { questionId: "action", choiceId: shown[0].choices[0].id },
+        { questionId: "edge", text: "Vi bakar allt själva" },
+      ]);
+      expect(answers.map((answer) => [answer.questionId, answer.position])).toEqual([["action", 1], ["edge", 2]]);
+      // Stored the way openQuickBuilder stores it: jsonb, read back by the consume step.
+      const stored = JSON.parse(JSON.stringify({ quickStart: { ...record, answers } }));
+      expect(readQuickStartRecord(stored)?.answers).toEqual(answers);
+    } finally {
+      dropFocus.value = false;
+    }
   });
 });

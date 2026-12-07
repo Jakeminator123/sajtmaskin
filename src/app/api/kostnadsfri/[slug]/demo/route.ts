@@ -113,8 +113,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         remaining = policy?.quickRemaining ?? 0;
         verifying = policy?.quickVerifying ?? 0;
       }
-      // The page's first state call counts the view without consent (D6); later calls do not.
-      if (command.kind === "view" || command.firstLoad) track("snabbvisning");
+      // D6: the mail token page's first state call counts the view without consent.
+      // Every other page (the classic path's long key) counts only on "view",
+      // which it sends after cookie consent, exactly as before 2026-12-07.
+      if (command.kind === "view" || (command.firstLoad && hasMailToken)) track("snabbvisning");
       // Alina's question flow is shown only to the mail token's page that may still start.
       if (command.firstLoad && canStart && hasMailToken && !marker) {
         after(async () => {
@@ -136,12 +138,18 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const email = kostnadsfriCampaignEmail(slug);
       const current = await getCurrentUser(request);
       if (current && current.email !== email && !command.switchAccount) {
-        return reply({ requiresAccountSwitch: true, error: "Du är inloggad på ett annat konto. Byt till företagets demokonto för att öppna dess byggare." }, 409);
+        // The mail token's page never shows the word «demokonto»; the classic wording stays.
+        const error = hasMailToken
+          ? `Du är inloggad med ett annat konto. Byt konto för att öppna byggaren för ${page.company_name}.`
+          : "Du är inloggad på ett annat konto. Byt till företagets demokonto för att öppna dess byggare.";
+        return reply({ requiresAccountSwitch: true, error }, 409);
       }
       const user = await findOrCreateKostnadsfriCampaignUser({ email, companyName: page.company_name });
       if (!isUnclaimedCampaignAccount(user)) return denied();
       try {
-        const start = command.start ? { answers: normalizeAlinaAnswers(draft.site, command.start.answers) } : undefined;
+        // Alina's answers count only from the mail token's own page; any other key ignores them.
+        const start = command.start && hasMailToken
+          ? { answers: normalizeAlinaAnswers(draft.site, command.start.answers) } : undefined;
         const opened = await openQuickBuilder({ slug, userId: user.id, sessionId: session.sessionId, viewKey,
           editKey: command.editKey, sessionKey: cookie, correlation, userAgent, start });
         const secure = request.nextUrl.protocol === "https:";

@@ -12,7 +12,7 @@ import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-tic
 import { newQuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { readQuickStartRecord, type QuickStartRecord } from "@/lib/kostnadsfri/quick-start";
-import { consumeQuickStart, QuickStartDenied, releaseQuickStart } from "./kostnadsfri-quick-start";
+import { consumeQuickStart, QUICK_START_MESSAGES, QuickStartDenied, releaseQuickStart } from "./kostnadsfri-quick-start";
 
 const effects = vi.hoisted(() => ({
   transaction: vi.fn(),
@@ -193,6 +193,19 @@ describe("consumeQuickStart", () => {
     expect(storedRecord()?.consumedAt).toBeNull();
     expect(events()).toEqual([]);
     expect(await consume()).toMatchObject({ status: "started" });
+  });
+
+  it("calls the base page «utkastet», as the proposal page does", () => {
+    for (const message of Object.values(QUICK_START_MESSAGES)) {
+      expect(message).not.toMatch(/grundsida/i);
+      expect(message).not.toContain("!");
+    }
+    expect(QUICK_START_MESSAGES.daily_cap).toMatch(/^Utkastet är sparat\./);
+  });
+
+  it("speaks to the recipient as «ni» and never promises a free change when none is left", () => {
+    for (const message of Object.values(QUICK_START_MESSAGES)) expect(message).not.toMatch(/\bdu\b/i);
+    expect(QUICK_START_MESSAGES.no_free_build).toBe("Bygget kunde inte starta av sig självt. Utkastet finns kvar här i byggaren.");
   });
 
   it("answers no_free_build when no free slot is left or another guard applies", async () => {

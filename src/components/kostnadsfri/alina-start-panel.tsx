@@ -142,13 +142,29 @@ export function AlinaReturning({
   );
 }
 
-/** What happens next, and that it is free (the first build uses the invitation's free slot). */
-function questionCountText(count: number): string {
-  if (count === 1) {
-    return "Jag har en kort fråga, sedan bygger jag en riktig första version. Det kostar inget, och ni kan hoppa över frågan.";
-  }
-  const word = count === 2 ? "två" : "tre";
-  return `Jag har ${word} korta frågor, sedan bygger jag en riktig första version. Det kostar inget, och ni kan hoppa över det som inte passar.`;
+/**
+ * What happens next, and that it is free while a free change is left (the first
+ * build uses the invitation's first free change, `quick_followup_1`).
+ */
+function questionCountText(count: number, free: boolean): string {
+  const word = count === 1 ? "en kort fråga" : `${count === 2 ? "två" : "tre"} korta frågor`;
+  const skip = count === 1 ? "frågan" : "det som inte passar";
+  // No free change left: the build does not start by itself, so no build promise.
+  if (!free) return `Jag har ${word} om vad sajten ska lyfta fram. Ni kan hoppa över ${skip}.`;
+  return `Jag har ${word}, sedan bygger jag en riktig första version. Bygget kostar inget, och ni kan hoppa över ${skip}.`;
+}
+
+/**
+ * The line by the build button. `remaining` is the page's count of free changes
+ * before the builder exists; the first build takes one of them, so the visitor
+ * keeps `remaining - 1` afterwards. Never a negative or larger number.
+ */
+function firstBuildText(remaining: number): string {
+  const left = Math.min(3, Math.max(0, Math.floor(Number.isFinite(remaining) ? remaining : 0)));
+  if (left >= 3) return "Det första bygget ingår utan kostnad. Efter det har ni två fria ändringar kvar.";
+  if (left === 2) return "Det första bygget ingår utan kostnad. Efter det har ni en fri ändring kvar.";
+  if (left === 1) return "Det första bygget ingår utan kostnad och använder den sista fria ändringen.";
+  return "De fria ändringarna är redan använda, så bygget startar inte av sig självt. Utkastet öppnas i byggaren, där ni kan fortsätta.";
 }
 
 function AnswerBubble({ answer }: { answer: AlinaAnswerDraft }) {
@@ -200,19 +216,25 @@ function FreeText({
 export function AlinaStartPanel({
   start,
   answers,
+  remaining,
   building,
   error,
   onAnswer,
   onBuild,
   onPeek,
+  returning = false,
 }: {
   start: AlinaStart;
   answers: AlinaAnswerDraft[];
+  /** Free changes left before the builder exists (the page's state call). */
+  remaining: number;
   building: boolean;
   error?: string;
   onAnswer: (answer: AlinaAnswerDraft) => void;
   onBuild: () => void;
   onPeek: () => void;
+  /** Shown again after «Titta på utkastet först»: take focus, do not re-announce the log. */
+  returning?: boolean;
 }) {
   const { intro, questions } = start;
   const current: AlinaQuestion | undefined = questions[answers.length];
@@ -220,17 +242,29 @@ export function AlinaStartPanel({
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const buildRef = useRef<HTMLButtonElement>(null);
-  const answeredCount = useRef(answers.length);
+  const answeredCount = useRef(returning ? -1 : answers.length);
   const logRef = useRef<HTMLDivElement>(null);
+  // A live region only announces what is added after it exists. The log mounts
+  // empty and gets the greeting and the first question on the next tick, so a
+  // screen reader reads them too, not only the later replies. Back from a look at
+  // the draft the log is filled at once, so the conversation is not read again.
+  const [announced, setAnnounced] = useState(returning);
+  useEffect(() => {
+    if (announced) return;
+    const timer = window.setTimeout(() => setAnnounced(true), 0);
+    return () => window.clearTimeout(timer);
+  }, [announced]);
 
   // Samtalet rullar för sig, så den senaste repliken (frågan som gäller nu) syns
   // ovanför svarsknapparna även på en liten skärm.
   useEffect(() => {
     const log = logRef.current;
     if (log) log.scrollTop = log.scrollHeight;
-  }, [answers.length, building, error]);
+  }, [answers.length, building, error, announced]);
 
   // Fokus följer samtalet efter varje svar, men tas aldrig vid första visningen.
+  // Back from a look at the draft (`returning`, count starts at -1) focus returns
+  // at once to where the conversation stands.
   useEffect(() => {
     if (answeredCount.current === answers.length) return;
     answeredCount.current = answers.length;
@@ -248,40 +282,50 @@ export function AlinaStartPanel({
         aria-relevant="additions"
         className="-mx-1 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-1"
       >
-        {/* Hälsningen är en replik, så att frågan syns direkt även på en liten skärm. */}
-        <div className={`${alinaBubble} flex flex-col gap-1`}>
-          {intro.lines.map((line) => (
-            <p key={line}>{line}</p>
-          ))}
-          {questions.length > 0 ? <p>{questionCountText(questions.length)}</p> : null}
-        </div>
-        {answers.map((answer, index) => {
-          const question = questions[index];
-          if (!question) return null;
-          return (
-            <div key={question.id} className="flex flex-col gap-2">
-              <p className={alinaBubble}>{question.prompt}</p>
-              <AnswerBubble answer={answer} />
+        {announced ? (
+          <>
+            {/* Hälsningen är en replik, så att frågan syns direkt även på en liten skärm. */}
+            <div className={`${alinaBubble} flex flex-col gap-1`}>
+              {intro.lines.map((line) => (
+                <p key={line}>{line}</p>
+              ))}
+              {questions.length > 0 ? <p>{questionCountText(questions.length, remaining >= 1)}</p> : null}
             </div>
-          );
-        })}
-        {current ? (
-          <h2
-            id={headingId}
-            ref={headingRef}
-            tabIndex={-1}
-            className={`${alinaBubble} font-medium outline-none`}
-          >
-            {current.prompt}
-          </h2>
-        ) : (
-          <p className={alinaBubble}>
-            {allSkipped || answers.length === 0
-              ? "Då bygger jag vidare på utkastet som det är och gör en första riktig version åt er."
-              : "Tack, nu vet jag vad jag ska bygga vidare på. Jag gör en första riktig version av sajten åt er."}
-          </p>
-        )}
-        {building ? <p className={`${alinaBubble} fx-shimmer-text`}>Jag startar bygget nu …</p> : null}
+            {answers.map((answer, index) => {
+              const question = questions[index];
+              if (!question) return null;
+              return (
+                <div key={question.id} className="flex flex-col gap-2">
+                  <p className={alinaBubble}>{question.prompt}</p>
+                  <AnswerBubble answer={answer} />
+                </div>
+              );
+            })}
+            {current ? (
+              <h2
+                id={headingId}
+                ref={headingRef}
+                tabIndex={-1}
+                className={`${alinaBubble} font-medium outline-none`}
+              >
+                {current.prompt}
+              </h2>
+            ) : (
+              <p className={alinaBubble}>
+                {remaining < 1
+                  ? "Tack. Utkastet öppnas i byggaren, där ni kan fortsätta."
+                  : allSkipped || answers.length === 0
+                    ? "Då bygger jag vidare på utkastet som det är och gör en första riktig version åt er."
+                    : "Tack, nu vet jag vad jag ska bygga vidare på. Jag gör en första riktig version av sajten åt er."}
+              </p>
+            )}
+            {building ? (
+              <p className={`${alinaBubble} fx-shimmer-text`}>
+                {remaining < 1 ? "Jag öppnar byggaren nu …" : "Jag startar bygget nu …"}
+              </p>
+            ) : null}
+          </>
+        ) : null}
       </div>
 
       {current ? (
@@ -318,6 +362,7 @@ export function AlinaStartPanel({
         </div>
       ) : (
         <div className="flex shrink-0 flex-col gap-2">
+          <p className="text-xs text-zinc-400">{firstBuildText(remaining)}</p>
           {error ? (
             <p role="alert" className="text-sm text-red-300">
               {error}
@@ -325,7 +370,10 @@ export function AlinaStartPanel({
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
             <button ref={buildRef} type="button" className={primary} onClick={onBuild} disabled={building}>
-              {building ? "Startar bygget …" : "Bygg vår sajt"}
+              {/* No free change left: the build does not start by itself, so the button only opens. */}
+              {remaining < 1
+                ? building ? "Öppnar byggaren …" : "Öppna i byggaren"
+                : building ? "Startar bygget …" : "Bygg vår sajt"}
             </button>
             {!building ? (
               <button type="button" className={quiet} onClick={onPeek}>
@@ -341,8 +389,12 @@ export function AlinaStartPanel({
 
 /** Kvar när kunden tittar på utkastet: samma Alina, ett tryck bort. */
 export function AlinaReturnButton({ onReturn }: { onReturn: () => void }) {
+  // It replaces the panel whose button had focus, so focus moves here instead of to <body>.
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => ref.current?.focus(), []);
   return (
     <button
+      ref={ref}
       type="button"
       onClick={onReturn}
       className={`absolute right-3 bottom-3 z-10 inline-flex items-center gap-2 rounded-full border border-zinc-700 bg-zinc-950 py-1.5 pr-4 pl-1.5 text-sm font-medium text-zinc-100 shadow-2xl hover:bg-zinc-900 sm:right-4 sm:bottom-4 ${tap} ${focus}`}

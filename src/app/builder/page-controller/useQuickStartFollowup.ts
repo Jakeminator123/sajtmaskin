@@ -21,7 +21,7 @@ const QUICK_START_URL = "/api/kostnadsfri/quick-start";
 
 /** Shown when a start was handed back after the send did not get going. */
 export const QUICK_START_RETRY_MESSAGE =
-  "Det första bygget kom inte i gång. Grundsidan finns kvar.";
+  "Det första bygget kom inte i gång. Utkastet finns kvar.";
 export const QUICK_START_RETRY_LABEL = "Försök igen";
 
 type Params = {
@@ -63,8 +63,10 @@ function isConsumeResponse(value: unknown): value is QuickStartConsumeResponse {
   return status === "capped" || status === "unavailable";
 }
 
+type QuickStartReply = { httpStatus: number; payload: unknown };
+
 /** `null` on a network error. */
-async function postQuickStart(body: QuickStartConsumeRequest): Promise<unknown> {
+async function postQuickStart(body: QuickStartConsumeRequest): Promise<QuickStartReply | null> {
   try {
     const response = await fetch(QUICK_START_URL, {
       method: "POST",
@@ -72,10 +74,15 @@ async function postQuickStart(body: QuickStartConsumeRequest): Promise<unknown> 
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    return await response.json().catch(() => null);
+    return { httpStatus: response.status, payload: await response.json().catch(() => null) };
   } catch {
     return null;
   }
+}
+
+/** 400/401/403: the start is not ours to run, and a retry would get the same answer. */
+function isFinalRefusal(httpStatus: number): boolean {
+  return httpStatus === 400 || httpStatus === 401 || httpStatus === 403;
 }
 
 /**
@@ -92,7 +99,8 @@ async function postQuickStart(body: QuickStartConsumeRequest): Promise<unknown> 
  * When the send does not get going (refused, failed, aborted, the tier keeps
  * changing back, or the client sees another version), the hook hands the start
  * back to the server (`action: "release"`) and shows «Försök igen», which trades
- * the id again. The composer is not used: in an open chat it ignores prefilled
+ * the id again. A consume that fails on the network, 429 or 503 keeps the id
+ * and offers the same retry; only 400/401/403 drop it. The composer is not used: in an open chat it ignores prefilled
  * text, so a prompt put there would be lost.
  *
  * The id and chat come from the first render only, never the live URL; see
@@ -144,15 +152,13 @@ export function useQuickStartFollowup({
 
   // Assigned in an effect (not during render); it runs before the phases below in the same commit.
   useEffect(() => {
-    handBackRef.current = async (request, notify) => {
-      const result = await postQuickStart({ ...request, action: "release" });
-      const released = Boolean(
-        result &&
-        typeof result === "object" &&
-        (result as { status?: unknown }).status === "released",
-      );
-      if (!notify || !released || !mountedRef.current) return;
+    // The only way back to the first build in this page load, so it stays until
+    // the visitor acts or closes it. Nothing retries by itself.
+    const offerRetry = (request: StartRequest) => {
+      if (!mountedRef.current) return;
       toast(QUICK_START_RETRY_MESSAGE, {
+        duration: Infinity,
+        closeButton: true,
         action: {
           label: QUICK_START_RETRY_LABEL,
           onClick: () => {
@@ -164,20 +170,38 @@ export function useQuickStartFollowup({
       });
     };
 
-    consumeRef.current = async (request) => {
-      const payload = await postQuickStart(request);
-      // Network error: stay silent. Nothing retries by itself in this page load.
-      if (payload === null) return;
+    handBackRef.current = async (request, notify) => {
+      const result = await postQuickStart({ ...request, action: "release" });
+      const payload = result?.payload;
+      const released = Boolean(
+        payload &&
+        typeof payload === "object" &&
+        (payload as { status?: unknown }).status === "released",
+      );
+      if (!notify || !released) return;
+      offerRetry(request);
+    };
 
-      if (!isConsumeResponse(payload)) {
-        // 400/401/403/503 carry only `{ error }`. The start is not ours to run.
-        stripQuickStartParam();
+    consumeRef.current = async (request) => {
+      const result = await postQuickStart(request);
+      const payload = result?.payload;
+
+      if (!result || !isConsumeResponse(payload)) {
+        if (result && isFinalRefusal(result.httpStatus)) {
+          // `{ error }` only: the start is not ours to run.
+          stripQuickStartParam();
+          return;
+        }
+        // Network error, 429 or 503: nothing was consumed. The id stays in the
+        // address and the visitor can try again.
+        offerRetry(request);
         return;
       }
 
       if (payload.status === "capped") {
-        // Nothing was consumed; the id stays so a later visit can start it.
-        toast.info(payload.message);
+        // Nothing was consumed; the id stays so a later visit can start it. The
+        // message says what to do later, so it stays until the visitor closes it.
+        toast.info(payload.message, { duration: Infinity, closeButton: true });
         return;
       }
 

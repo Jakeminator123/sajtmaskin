@@ -67,7 +67,10 @@ type Input = {
   sessionKey?: string;
   correlation?: string;
   userAgent?: string;
-  /** Alina's answers. Stored as a one-time pending start only when this call creates the project. */
+  /**
+   * Alina's answers. Stored as a one-time pending start only when this call
+   * creates the project and `viewKey` is the mail's own 27-char token.
+   */
   start?: { answers: NormalizedAlinaAnswer[] };
 };
 
@@ -262,7 +265,9 @@ export async function openQuickBuilder(input: Input) {
       pending: null,
       attempts: QUICK_ATTEMPT_LIMIT,
     };
-    const quickStart: QuickStartRecord | null = input.start
+    // Only the mail token's own page may store a start, and its step rows carry
+    // only the mail id the server verified from that token, never a client header.
+    const quickStart: QuickStartRecord | null = input.start && isQuickMailViewToken(page, draft, input.viewKey)
       ? {
           version: 1,
           id: randomUUID(),
@@ -270,7 +275,7 @@ export async function openQuickBuilder(input: Input) {
           chatId: chat.id,
           initialVersionId: version.id,
           answers: input.start.answers,
-          ...((serverTrace ?? input.correlation) ? { correlation: serverTrace ?? input.correlation } : {}),
+          ...(serverTrace ? { correlation: serverTrace } : {}),
           createdAt: Date.now(),
           consumedAt: null,
         }

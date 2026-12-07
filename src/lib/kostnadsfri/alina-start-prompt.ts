@@ -40,20 +40,14 @@ export type NormalizedAlinaAnswer = {
   text?: string;
 };
 
+/** What the first message uses of the register: name, industry and place. */
 export type AlinaCompanyFacts = {
   companyName: string;
   industryLabel: string | null;
   place: string | null;
-  /** profile.businessDescription, at most 400 characters. */
-  activityText: string | null;
-  foundedYear: string | null;
-  /** http(s) only, at most 200 characters. */
-  website: string | null;
 };
 
 const PROMPT_MAX = 2_000;
-const ACTIVITY_MAX = 400;
-const WEBSITE_MAX = 200;
 const PHOTO_CATEGORY: Record<string, string> = {
   cafe: "Kafé",
   barber: "Barbering & herrfrisering",
@@ -111,37 +105,22 @@ function readProfile(page: KostnadsfriPage): Record<string, unknown> {
   return profile && typeof profile === "object" && !Array.isArray(profile) ? profile as Record<string, unknown> : {};
 }
 
-function websiteOf(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const raw = value.trim();
-  if (!raw || raw.length > WEBSITE_MAX || /[\s«»]/.test(raw)) return null;
-  try {
-    const url = new URL(raw);
-    if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) return null;
-    // Keep the stored spelling: the parsed href would turn å/ä/ö hosts into punycode.
-    return raw;
-  } catch {
-    return null;
-  }
-}
-
-/** ALLOWLIST ONLY. Never org number, e-mail, phone, contact name or address. */
+/**
+ * ALLOWLIST ONLY: company name, industry label and place. Never org number,
+ * e-mail, phone, contact name or address. D3 also allows the registered
+ * activity text, founding year and website, but the first message leaves them
+ * out (the seeded base page already carries them), so they are not read here.
+ */
 export function alinaCompanyFacts(page: KostnadsfriPage, site: QuickSite): AlinaCompanyFacts {
   const profile = readProfile(page);
   const themed = "category" in site;
   const industryLabel = themed ? optionalText(site.category, 120) : PHOTO_CATEGORY[site.template] ?? null;
   const place = (themed ? optionalText(site.place, 80) : null) ??
     optionalText(profile.city, 80) ?? optionalText(profile.registeredOffice, 80);
-  const registeredYear = typeof profile.registeredAt === "string" ? /^(\d{4})-\d{2}-\d{2}/.exec(profile.registeredAt)?.[1] : undefined;
-  const foundedYear = (themed && typeof site.founded === "string" && /^\d{4}$/.test(site.founded) ? site.founded : null) ??
-    registeredYear ?? null;
   return {
     companyName: optionalText(site.companyName, 200) ?? cleanText(page.company_name),
     industryLabel,
     place,
-    activityText: optionalText(profile.businessDescription, ACTIVITY_MAX),
-    foundedYear,
-    website: websiteOf(page.website),
   };
 }
 
@@ -160,9 +139,9 @@ function answerValue(answer: NormalizedAlinaAnswer): string | null {
  * F3 rows (in `useSendMessage.ts`, owned by another stream). So the visible
  * message carries everything and stays short: the company's name, industry and
  * place from the allowlist, and the answers under their own heading as quoted
- * data. The register's activity text, founding year and website stay out: the
- * seeded base page already carries the company's facts, and the message tells
- * the build to keep them. Skipped questions are omitted.
+ * data. The register's activity text, founding year and website are not used:
+ * the seeded base page already carries the company's facts, and the message
+ * tells the build to keep them. Skipped questions are omitted.
  */
 export function composeAlinaStartPrompt(input: {
   site: QuickSite;

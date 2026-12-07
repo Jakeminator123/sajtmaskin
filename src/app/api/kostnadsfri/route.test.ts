@@ -19,6 +19,19 @@ vi.mock("@/lib/db/services/kostnadsfri-quick-mail-link", () => ({ registerQuickM
 const ensureQuickDemo = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db/services/kostnadsfri-quick", () => ({ ensureQuickDemo }));
 vi.mock("@/lib/kostnadsfri/quick-email-image", () => ({ prepareQuickEmailImage }));
+// Passes through to the real stored-site reader unless a test makes it reject.
+const quickSiteGuard = vi.hoisted(() => ({ reject: false, calls: [] as unknown[] }));
+vi.mock("@/lib/kostnadsfri/quick-site", async (original) => {
+  const actual = await original<typeof import("@/lib/kostnadsfri/quick-site")>();
+  return {
+    ...actual,
+    isQuickSite: (value: unknown) => {
+      if (!quickSiteGuard.reject) return actual.isQuickSite(value);
+      quickSiteGuard.calls.push(value);
+      return false;
+    },
+  };
+});
 
 vi.mock("@/lib/db/services/kostnadsfri", () => ({
   getKostnadsfriPageBySlug,
@@ -38,8 +51,7 @@ vi.mock("@/lib/auth/auth", () => ({
 }));
 
 import { GET, POST } from "./route";
-import type { KostnadsfriPage } from "@/lib/db/services/shared";
-import { newQuickDemo, readQuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { newQuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import {
   parseKostnadsfriRegisterEnvelopes,
@@ -235,23 +247,33 @@ describe("POST /api/kostnadsfri", () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
-  it("never stores a proposal that the stored-site reader would reject (Taxi with many slash parts)", async () => {
+  it("never stores a proposal that the stored-site reader would reject", async () => {
     vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    // Which real input fails the stored-site reader changes with the themes, so
+    // the reader is made to reject this ordinary, recognized café proposal.
+    quickSiteGuard.reject = true;
     try {
-      const industry = ["Taxi", ..."abcdefghijklmnopqrstuvwxyzå"].join("/");
-      const saved = (data: { slug: string; extraData?: Record<string, unknown> }) =>
-        pageRow({ slug: data.slug, company_name: "Jalles Taxi AB", industry, extra_data: data.extraData ?? null });
-      insertQuickInvitation.mockImplementationOnce(async data => saved(data));
-      createKostnadsfriPage.mockImplementationOnce(async data => saved(data));
-      const res = await POST(postRequest({ quickPreview: true, companyName: "Jalles Taxi AB", industry }));
+      createKostnadsfriPage.mockImplementationOnce(async (data: { slug: string; extraData?: Record<string, unknown> }) =>
+        pageRow({ slug: data.slug, company_name: "Kafé Exempel AB", extra_data: data.extraData ?? null }));
+      const res = await POST(postRequest({
+        quickPreview: true, companyName: "Kafé Exempel AB", industry: "Restaurang/Café",
+        profile: { businessDescription: "Kafé med kaffe och bakverk." }, quickMailTrace: { mailId: "c".repeat(32), variant: "rent" },
+      }));
+      const body = await res.json();
       expect(res.status).toBe(200);
-      const inserted = (insertQuickInvitation.mock.calls[0] ?? createKostnadsfriPage.mock.calls[0])[0];
-      const row = saved(inserted) as unknown as KostnadsfriPage;
-      const stored = (inserted.extraData as { quickDemo?: unknown } | undefined)?.quickDemo;
-      // Readable or absent, never a stored-but-unreadable draft.
-      if (stored) expect(readQuickDemo(row)).toEqual(stored);
-      else expect((await res.json()).quickPreviewUrl).toBeUndefined();
+      // The guard ran on the prepared draft and turned it down.
+      expect(quickSiteGuard.calls).toEqual([expect.objectContaining({ companyName: "Kafé Exempel AB" })]);
+      // No proposal page and no link: only the ordinary invitation, as for an unrecognized industry.
+      expect(insertQuickInvitation).not.toHaveBeenCalled();
+      expect(registerQuickMailLink).not.toHaveBeenCalled();
+      expect(prepareQuickEmailImage).not.toHaveBeenCalled();
+      expect(createKostnadsfriPage.mock.calls[0][0].extraData ?? {}).not.toHaveProperty("quickDemo");
+      expect(body.quickPreviewUrl).toBeUndefined();
+      expect(body.quickMailUrl).toBeUndefined();
+      expect(body.quickPreviewImageUrl).toBeUndefined();
     } finally {
+      quickSiteGuard.reject = false;
+      quickSiteGuard.calls = [];
       vi.unstubAllEnvs();
       createKostnadsfriPage.mockReset();
       insertQuickInvitation.mockReset();

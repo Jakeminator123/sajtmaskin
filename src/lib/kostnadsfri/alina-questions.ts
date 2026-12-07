@@ -49,6 +49,9 @@ type Bank = {
   edgePrompt: string;
   edge: ReadonlyArray<readonly [string, string]>;
   edgePlaceholder: string;
+  /** Fritextexemplen ska passa branschen; den allmänna banken är neutral. */
+  focusPlaceholder: string;
+  actionPlaceholder: string;
 };
 
 const ACTION_LABEL: Record<ActionId, string> = {
@@ -73,6 +76,8 @@ const GENERIC: Bank = {
     ["lokalt", "Vi finns nära kunderna"],
   ],
   edgePlaceholder: "Till exempel att ni alltid svarar samma dag",
+  focusPlaceholder: "Till exempel det ni oftast får frågor om",
+  actionPlaceholder: "Till exempel läsa om hur ni arbetar",
 };
 
 const BANKS: Record<string, Bank> = {
@@ -86,7 +91,9 @@ const BANKS: Record<string, Bank> = {
       ["erfarenhet", "Lång erfarenhet"],
       ["lokalt", "Lokalt och nära"],
     ],
-    edgePlaceholder: "Till exempel att ni har egna snickare",
+    edgePlaceholder: "Till exempel att ni lämnar garanti på arbetet",
+    focusPlaceholder: "Till exempel det ni oftast får uppdrag om",
+    actionPlaceholder: "Till exempel boka ett hembesök",
   },
   fastighet: {
     focus: [["lediga-lokaler", "Lediga lokaler och bostäder"], ["fastigheter", "Våra fastigheter"], ["forvaltning", "Hur vi förvaltar"]],
@@ -99,6 +106,8 @@ const BANKS: Record<string, Bank> = {
       ["lokalt", "Lokal kännedom"],
     ],
     edgePlaceholder: "Till exempel att ni har egen fastighetsskötare",
+    focusPlaceholder: "Till exempel det som är ledigt just nu",
+    actionPlaceholder: "Till exempel anmäla intresse för en lokal eller bostad",
   },
   handel: {
     focus: [["sortiment", "Sortimentet"], ["butiken", "Butiken"], ["erbjudanden", "Aktuella erbjudanden"]],
@@ -111,6 +120,8 @@ const BANKS: Record<string, Bank> = {
       ["lokalt", "Lokal butik med personlig service"],
     ],
     edgePlaceholder: "Till exempel att ni tar hem varor på beställning",
+    focusPlaceholder: "Till exempel veckans nyheter i butiken",
+    actionPlaceholder: "Till exempel reservera en vara och hämta i butiken",
   },
   industri: {
     focus: [["tjanster", "Vad vi tillverkar och levererar"], ["kapacitet", "Maskiner och kapacitet"], ["branscher", "Branscher vi arbetar med"]],
@@ -119,10 +130,12 @@ const BANKS: Record<string, Bank> = {
     edge: [
       ["precision", "Precision och kvalitet"],
       ["leveranssakerhet", "Leveranssäkerhet"],
-      ["flexibilitet", "Flexibla serier"],
+      ["flexibilitet", "Flexibla lösningar"],
       ["certifiering", "Certifierade processer"],
     ],
-    edgePlaceholder: "Till exempel att ni klarar korta serier",
+    edgePlaceholder: "Till exempel att ni levererar inom en vecka",
+    focusPlaceholder: "Till exempel det ni oftast levererar",
+    actionPlaceholder: "Till exempel skicka en förfrågan med underlag",
   },
   it: {
     focus: [["tjanster", "Våra tjänster"], ["kunder", "Kunder och uppdrag"], ["arbetssatt", "Hur vi arbetar"]],
@@ -135,6 +148,8 @@ const BANKS: Record<string, Bank> = {
       ["enkelt-sprak", "Vi förklarar utan krångliga ord"],
     ],
     edgePlaceholder: "Till exempel att ni har support dygnet runt",
+    focusPlaceholder: "Till exempel drift och support för små företag",
+    actionPlaceholder: "Till exempel anmäla ett ärende till supporten",
   },
   kreativ: {
     focus: [["arbeten", "Arbeten vi har gjort"], ["tjanster", "Vad vi erbjuder"], ["om-oss", "Vilka vi är"]],
@@ -147,30 +162,36 @@ const BANKS: Record<string, Bank> = {
       ["djarv", "Djärv och modig"],
     ],
     edgePlaceholder: "Till exempel mörk och elegant",
+    focusPlaceholder: "Till exempel era senaste uppdrag",
+    actionPlaceholder: "Till exempel se fler av våra arbeten",
   },
   mat: {
-    focus: [["meny", "Menyn"], ["oppettider", "Öppettider och läge"], ["miljon", "Miljön"]],
-    actions: [["boka", "Boka bord"], "hitta", "ring", "fraga"],
+    focus: [["meny", "Vårt utbud"], ["oppettider", "Öppettider och läge"], ["miljon", "Miljön"]],
+    actions: [["boka", "Boka"], "hitta", "ring", "fraga"],
     edgePrompt: DIFFER,
     edge: [
-      ["hemlagat", "Hemlagat från grunden"],
+      ["hemlagat", "Gjort med omsorg"],
       ["lokala-ravaror", "Lokala råvaror"],
       ["miljon", "Miljön och stämningen"],
       ["personligt", "Personligt bemötande"],
     ],
-    edgePlaceholder: "Till exempel att ni bakar allt själva",
+    edgePlaceholder: "Till exempel att ni använder råvaror från trakten",
+    focusPlaceholder: "Till exempel det gästerna oftast kommer för",
+    actionPlaceholder: "Till exempel beställa till ett större sällskap",
   },
   natur: {
-    focus: [["aktiviteter", "Aktiviteter och upplevelser"], ["platsen", "Platsen"], ["priser-sasong", "Säsong och bokning"]],
+    focus: [["aktiviteter", "Vad vi erbjuder"], ["platsen", "Platsen"], ["priser-sasong", "Säsong och bokning"]],
     actions: [["boka", "Boka"], "fraga", "hitta", "ring"],
     edgePrompt: DIFFER,
     edge: [
       ["naturen", "Naturen runt omkring"],
-      ["erfarenhet", "Erfarna guider och ledare"],
+      ["erfarenhet", "Lång erfarenhet"],
       ["lugn", "Lugn och avkoppling"],
-      ["aventyr", "Äventyr och fart"],
+      ["aventyr", "Personligt bemötande"],
     ],
-    edgePlaceholder: "Till exempel att ni ligger vid vattnet",
+    edgePlaceholder: "Till exempel något kunderna brukar berömma er för",
+    focusPlaceholder: "Till exempel det ni är mest kända för",
+    actionPlaceholder: "Till exempel se priser och öppettider",
   },
   radgivning: {
     focus: [["tjanster", "Våra tjänster"], ["vilka-vi-hjalper", "Vilka vi hjälper"], ["om-oss", "Vilka vi är"]],
@@ -183,6 +204,8 @@ const BANKS: Record<string, Bank> = {
       ["enkelt-sprak", "Vi förklarar enkelt"],
     ],
     edgePlaceholder: "Till exempel att ni är specialister på små företag",
+    focusPlaceholder: "Till exempel det ni oftast anlitas för",
+    actionPlaceholder: "Till exempel se vad ett uppdrag kostar",
   },
   service: {
     focus: [["tjanster", "Våra tjänster"], ["omrade", "Var vi arbetar"], ["trygghet", "Hur vi arbetar tryggt"]],
@@ -195,33 +218,39 @@ const BANKS: Record<string, Bank> = {
       ["personligt", "Personligt bemötande"],
     ],
     edgePlaceholder: "Till exempel att ni har fasta priser",
+    focusPlaceholder: "Till exempel det kunderna oftast bokar",
+    actionPlaceholder: "Till exempel se vad tjänsterna kostar",
   },
   transport: {
-    focus: [["tjanster", "Våra tjänster"], ["omrade", "Var vi kör"], ["fordon", "Fordon och utrustning"]],
-    actions: [["boka", "Boka en resa eller transport"], "ring", "offert", "fraga"],
+    focus: [["tjanster", "Våra tjänster"], ["omrade", "Var vi finns"], ["fordon", "Fordon och utrustning"]],
+    actions: [["boka", "Boka en tid eller transport"], "ring", "offert", "fraga"],
     edgePrompt: DIFFER,
     edge: [
       ["punktlighet", "Punktlighet"],
-      ["dygnet-runt", "Vi kör dygnet runt"],
-      ["trygghet", "Trygga och vana förare"],
+      ["dygnet-runt", "Snabb hjälp"],
+      ["trygghet", "Kunniga och vana medarbetare"],
       ["lokalt", "Lokal kännedom"],
     ],
-    edgePlaceholder: "Till exempel att ni har fordon för rullstol",
+    edgePlaceholder: "Till exempel att ni alltid håller utlovad tid",
+    focusPlaceholder: "Till exempel det kunderna oftast efterfrågar",
+    actionPlaceholder: "Till exempel få ett pris direkt",
   },
   utbildning: {
-    focus: [["kurser", "Kurser och upplägg"], ["om-oss", "Vilka vi är"], ["resultat", "Vad deltagarna får med sig"]],
-    actions: [["boka", "Anmäla sig eller boka"], "fraga", "ring", "offert"],
+    focus: [["kurser", "Vad vi erbjuder"], ["om-oss", "Vilka vi är"], ["resultat", "Vad deltagarna får med sig"]],
+    actions: [["boka", "Anmäla sig eller boka ett möte"], "fraga", "ring", "offert"],
     edgePrompt: DIFFER,
     edge: [
       ["erfarna-ledare", "Erfarna ledare"],
       ["praktiskt", "Praktiskt och konkret"],
-      ["sma-grupper", "Små grupper"],
+      ["sma-grupper", "Personlig kontakt"],
       ["anpassat", "Upplägg efter behov"],
     ],
     edgePlaceholder: "Till exempel att ni utbildar på plats hos kunden",
+    focusPlaceholder: "Till exempel det ni oftast anlitas för",
+    actionPlaceholder: "Till exempel anmäla intresse",
   },
   vard: {
-    focus: [["behandlingar", "Behandlingar och tjänster"], ["om-oss", "Vilka vi är"], ["mottagningen", "Mottagningen"]],
+    focus: [["behandlingar", "Behandlingar och tjänster"], ["om-oss", "Vilka vi är"], ["mottagningen", "Var vi finns"]],
     actions: [["boka", "Boka en tid"], "ring", "hitta", "fraga"],
     edgePrompt: DIFFER,
     edge: [
@@ -231,11 +260,13 @@ const BANKS: Record<string, Bank> = {
       ["tillganglighet", "Lätt att få en tid"],
     ],
     edgePlaceholder: "Till exempel att ni har kvällstider",
+    focusPlaceholder: "Till exempel era vanligaste behandlingar",
+    actionPlaceholder: "Till exempel läsa om priser före besöket",
   },
 };
 
 /** Fotomallarna hör till ett av branschtemana. */
-const PHOTO_THEME: Record<string, string> = { cafe: "mat", barber: "service", wilderness: "natur" };
+const PHOTO_THEME: Record<string, string> = { cafe: "mat", barber: "vard", wilderness: "natur" };
 const PHOTO_CATEGORY: Record<string, string> = {
   cafe: "Kafé",
   barber: "Barbering & herrfrisering",
@@ -292,7 +323,7 @@ export function buildAlinaQuestions(site: QuickSite): AlinaQuestion[] {
       prompt: "Vad ska besökarna se först?",
       choices: focusChoices(site, bank),
       freeTextLabel: "Eller skriv vad som ska synas först",
-      freeTextPlaceholder: "Till exempel det ni säljer mest av",
+      freeTextPlaceholder: bank.focusPlaceholder,
       promptLabel: "Lyft fram först",
     },
     {
@@ -304,7 +335,7 @@ export function buildAlinaQuestions(site: QuickSite): AlinaQuestion[] {
           : { id: action[0], label: action[1] },
       ),
       freeTextLabel: "Eller skriv vad besökarna ska kunna göra",
-      freeTextPlaceholder: "Till exempel beställa en provsmakning",
+      freeTextPlaceholder: bank.actionPlaceholder,
       promptLabel: "Besökaren ska kunna",
     },
     {
@@ -328,8 +359,8 @@ export function buildAlinaIntro(site: QuickSite): AlinaIntro {
   const rawCategory = isThemed(site) ? site.category : PHOTO_CATEGORY[String(site.template)];
   const categoryLabel = rawCategory ? oneLine(rawCategory, 80).replace(/[.!?]+$/u, "") || null : null;
   const place = isThemed(site) && site.place ? oneLine(site.place, 40) : null;
-  // Says at once what the greyed page is: a first draft of their website, from the register.
-  const draft = "Jag har gjort ett första utkast till er hemsida utifrån registret";
+  // Says at once what the greyed page is: a first draft of their site, from the register.
+  const draft = "Jag har gjort ett första utkast till er sajt utifrån registret";
   const known = categoryLabel && place
     ? `${draft}: ${categoryLabel} i ${place}.`
     : categoryLabel

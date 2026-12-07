@@ -286,6 +286,35 @@ describe("openQuickBuilder transaction", () => {
       expect((await openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken })).quickStartId).toBeNull();
     });
 
+    it("ignores answers sent with any other key and never stores a client-reported mail id on the new steps", async () => {
+      const forged = `kostnadsfri-klick/animated/${"f".repeat(32)}`;
+      // The classic page's long view key and edit key: the start is ignored, the old events keep what they stored.
+      const classic = await openQuickBuilder({ ...input, correlation: forged, start: { answers } });
+      expect(classic.quickStartId).toBeNull();
+      expect(storedExtra()).not.toHaveProperty("quickStart");
+      expect(fixture.db.prepare("SELECT path, referrer FROM page_views ORDER BY id").all()).toEqual([
+        { path: `/kostnadsfri/${slug}/demokonto`, referrer: forged },
+        { path: `/kostnadsfri/${slug}/skapad`, referrer: forged },
+      ]);
+    });
+
+    it("stores only the server-verified mail id on the start and its steps, whatever the client reports", async () => {
+      const forged = `kostnadsfri-klick/animated/${"f".repeat(32)}`;
+      const opened = await openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken, correlation: forged, start: { answers } });
+      expect(readQuickStartRecord(storedExtra())).toMatchObject({ id: opened.quickStartId, correlation: `kostnadsfri-klick/rent/${mailId}` });
+      const steps = fixture.db.prepare("SELECT referrer FROM page_views WHERE path LIKE '%fraga%' OR path LIKE '%bygge'").all();
+      expect(steps.map(row => row.referrer)).toEqual(Array(4).fill(`kostnadsfri-klick/rent/${mailId}`));
+    });
+
+    it("hands the open start back when the visitor comes back later with only the mail link (a capped day)", async () => {
+      const opened = await openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken, start: { answers } });
+      // A later visit: the returning view's «Fortsätt där ni slutade» sends no answers, another session.
+      const later = await openQuickBuilder({ slug, sessionId: "next-day-session", userId: ownerId, viewKey: mailToken });
+      expect(later.quickStartId).toBe(opened.quickStartId);
+      expect(later.marker).toEqual(opened.marker);
+      expect(persistedRows().projects).toHaveLength(1);
+    });
+
     it("rolls the pending start back with the project when the transaction fails", async () => {
       fixture.interruptTelemetry();
       await expect(openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken, start: { answers } })).rejects.toBeTruthy();

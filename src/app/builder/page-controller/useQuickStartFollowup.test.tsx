@@ -17,7 +17,7 @@ vi.mock("next/navigation", () => ({
 type HookProps = Parameters<typeof useQuickStartFollowup>[0];
 
 const QUICK_START_ID = "0f8c2b1e-6a4d-4c3b-9e2f-1a2b3c4d5e6f";
-const PROMPT = "Bygg vidare på grundsidan för Jalles Taxi.";
+const PROMPT = "Bygg vidare på utkastet för Jalles Taxi.";
 const STARTED: QuickStartConsumeResponse = {
   status: "started",
   prompt: PROMPT,
@@ -206,14 +206,14 @@ describe("useQuickStartFollowup", () => {
     await waitFor(() => expect(sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
   });
 
-  it("keeps the start and shows a calm message when the daily cap is hit", async () => {
-    const message = "Grundsidan är sparad. Det första bygget kan inte starta just nu, men det väntar på er.";
+  it("keeps the start and shows a calm message that stays until it is closed when the daily cap is hit", async () => {
+    const message = "Utkastet är sparat. Det första bygget kan inte starta just nu, men det väntar på er.";
     mockConsume({ status: "capped", reason: "daily_cap", message } satisfies QuickStartConsumeResponse);
     const props = baseProps();
     renderHook(useQuickStartFollowup, { initialProps: props });
     await flush();
 
-    expect(mocks.toast.info).toHaveBeenCalledExactlyOnceWith(message);
+    expect(mocks.toast.info).toHaveBeenCalledExactlyOnceWith(message, { duration: Infinity, closeButton: true });
     expect(props.sendMessage).not.toHaveBeenCalled();
     expect(props.setSelectedModelTier).not.toHaveBeenCalled();
     expect(new URLSearchParams(window.location.search).get("quickStart")).toBe(QUICK_START_ID);
@@ -328,9 +328,29 @@ describe("useQuickStartFollowup", () => {
     expect(retryToast()).toBeUndefined();
   });
 
-  it("stays silent on a network error and does not retry", async () => {
+  it("keeps the retry toast until the visitor acts or closes it", async () => {
+    mockConsumeAndRelease();
+    renderHook(useQuickStartFollowup, { initialProps: baseProps({ latestVersionId: "version_2" }) });
+    await flush();
+    await flush();
+
+    await waitFor(() => expect(retryToast()).toBeDefined());
+    const call = mocks.toast.mock.calls.find((args) => args[0] === QUICK_START_RETRY_MESSAGE)!;
+    expect(call[1]).toMatchObject({ duration: Infinity, closeButton: true });
+  });
+
+  it.each([
+    ["a network error", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["429", async () => Response.json({ error: "För många försök." }, { status: 429 })],
+    ["503", async () => Response.json({ error: "Bygget kunde inte startas just nu. Försök igen." }, { status: 503 })],
+  ])("keeps the id and offers a retry when the consume fails with %s, and the retry sends", async (_label, failure) => {
+    let first = true;
     const fetchMock = vi.fn(async () => {
-      throw new TypeError("Failed to fetch");
+      if (first) {
+        first = false;
+        return failure();
+      }
+      return Response.json(STARTED);
     });
     vi.stubGlobal("fetch", fetchMock);
     const props = baseProps();
@@ -339,9 +359,29 @@ describe("useQuickStartFollowup", () => {
     rerender({ ...props });
     await flush();
 
+    // Nothing retries by itself, and the start stays in the address.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(props.sendMessage).not.toHaveBeenCalled();
+    expect(new URLSearchParams(window.location.search).get("quickStart")).toBe(QUICK_START_ID);
+    const call = mocks.toast.mock.calls.find((args) => args[0] === QUICK_START_RETRY_MESSAGE)!;
+    expect(call[1]).toMatchObject({ duration: Infinity, closeButton: true });
+
+    await act(async () => retryToast()!.onClick());
+    rerender({ ...props });
+    await flush();
+    await waitFor(() => expect(props.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([400, 401, 403])("drops the id quietly when the consume is refused with %i", async (status) => {
+    const fetchMock = mockConsume({ error: "Starten är inte tillgänglig." }, status);
+    const props = baseProps();
+    renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(mocks.toast).not.toHaveBeenCalled();
-    expect(mocks.toast.info).not.toHaveBeenCalled();
     expect(props.sendMessage).not.toHaveBeenCalled();
+    expect(new URLSearchParams(window.location.search).get("quickStart")).toBeNull();
   });
 });

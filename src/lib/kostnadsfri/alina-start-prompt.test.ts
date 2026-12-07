@@ -47,11 +47,9 @@ describe("Alina start prompt", () => {
 
   it("puts only allowlisted company facts in the prompt", () => {
     const facts = alinaCompanyFacts(page, site);
-    expect(facts).toMatchObject({
-      companyName: "Snickarglädje AB",
-      foundedYear: "2015",
-      website: "https://snickarglädje.example/",
-    });
+    // Name, industry and place only: no activity text, founding year or website.
+    expect(Object.keys(facts).sort()).toEqual(["companyName", "industryLabel", "place"]);
+    expect(facts.companyName).toBe("Snickarglädje AB");
     expect(facts.industryLabel).toBeTruthy();
     expect(facts.place).toBeTruthy();
     const questions = buildAlinaQuestions(site);
@@ -127,7 +125,7 @@ describe("Alina start prompt", () => {
     for (const formLine of ["Om företaget", "Företag:", "Bransch:", "Ort:", "Verksamhet:", "Grundat:", "Nuvarande webbplats", "2015", "snickarglädje.example"]) {
       expect(prompt).not.toContain(formLine);
     }
-    expect(prompt).not.toContain(facts.activityText!);
+    expect(prompt).not.toContain(profile.businessDescription);
     // The opening line, a blank line, the heading and one line per answer.
     expect(prompt.split(/\n/).length).toBe(3 + questions.length);
     expect(prompt.length).toBeLessThan(500);
@@ -147,9 +145,9 @@ describe("Alina start prompt", () => {
     expect(alinaStartInputSchema.safeParse({ answers: four.slice(0, 3) }).success).toBe(true);
   });
 
-  it("ignores a website that is not http(s) and works for a photo template", () => {
+  it("works for a photo template", () => {
     const cafe = prepareQuickSite({ companyName: "A&M Café AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
     const facts = alinaCompanyFacts({ ...page, website: "javascript:alert(1)", extra_data: {} } as KostnadsfriPage, cafe);
-    expect(facts).toEqual({ companyName: "A&M Café AB", industryLabel: "Kafé", place: null, activityText: null, foundedYear: null, website: null });
+    expect(facts).toEqual({ companyName: "A&M Café AB", industryLabel: "Kafé", place: null });
   });
 });

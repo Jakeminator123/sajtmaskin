@@ -175,6 +175,22 @@ describe("private demo endpoint", () => {
       expect(await (await send({ kind: "state" }, { key: mailToken })).json()).toMatchObject({ canStart: false });
     });
 
+    it("asks a recipient signed in elsewhere to switch account in plain words, and keeps the classic wording", async () => {
+      api.current.mockResolvedValue({ id: "ordinary-user", email: "member@example.test" });
+      const mail = await send({ kind: "builder" }, { key: mailToken });
+      expect(mail.status).toBe(409);
+      expect(await mail.json()).toEqual({
+        requiresAccountSwitch: true,
+        error: "Du är inloggad med ett annat konto. Byt konto för att öppna byggaren för Fika AB.",
+      });
+      const classic = await send({ kind: "builder", editKey });
+      expect(await classic.json()).toEqual({
+        requiresAccountSwitch: true,
+        error: "Du är inloggad på ett annat konto. Byt till företagets demokonto för att öppna dess byggare.",
+      });
+      expect(api.builder).not.toHaveBeenCalled();
+    });
+
     it("counts the quick view on the first state call without consent and Alina only for a page that may start", async () => {
       await send({ kind: "state", firstLoad: true }, { key: mailToken });
       expect(paths()).toEqual(["/kostnadsfri/fika-ab/snabbvisning", "/kostnadsfri/fika-ab/alina"]);
@@ -183,11 +199,26 @@ describe("private demo endpoint", () => {
       api.metric.mockClear();
       await send({ kind: "state" }, { key: mailToken });
       expect(paths()).toEqual([]);
+    });
+
+    it("counts the classic path's long key exactly as before: only on «view», never on a first state call", async () => {
       await send({ kind: "state", firstLoad: true });
-      expect(paths()).toEqual(["/kostnadsfri/fika-ab/snabbvisning"]);
-      api.metric.mockClear();
       await send({ kind: "state", editKey, firstLoad: true });
+      await send({ kind: "state", editKey });
+      expect(paths()).toEqual([]);
+      await send({ kind: "view", editKey });
       expect(paths()).toEqual(["/kostnadsfri/fika-ab/snabbvisning"]);
+      // The long key's view carries no verified mail id, as before.
+      expect(api.metric.mock.calls[0][5]).toBeUndefined();
+    });
+
+    it("ignores Alina's answers unless the builder call carries the mail token", async () => {
+      const question = buildAlinaQuestions(draft.site)[0];
+      const start = { answers: [{ questionId: question.id, choiceId: question.choices[0].id }] };
+      expect((await send({ kind: "builder", editKey, start })).status).toBe(200);
+      expect(api.builder).toHaveBeenLastCalledWith(expect.objectContaining({ editKey, start: undefined }));
+      expect((await send({ kind: "builder", start }, { key: mailToken })).status).toBe(200);
+      expect(api.builder.mock.lastCall![0].start.answers).toHaveLength(1);
     });
 
     it("records no Alina step once the builder project exists", async () => {

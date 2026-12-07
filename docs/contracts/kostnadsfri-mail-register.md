@@ -63,33 +63,58 @@ Det äldre textverktygets sparade ändringar redovisas i `quick.edits`.
 
 ### Steg i direktlänksflödet
 
-Förslagssidan räknar `snabbvisning` på sidans första statusanrop per sidladdning,
-även utan cookie-samtycke, och inte igen vid ett senare samtycke. Stegen nedan
-(ägarbeslut D6, 2026-12-07) skrivs som rader i `page_views` med sökvägen
-`/kostnadsfri/<slug>/<steg>`. De skrivs bara av servern, i samma transaktion som
-handlingen, och `/api/analytics` tar aldrig emot dem. Varje rad bär mejlets
-korrelation i `page_views.referrer` (`kostnadsfri-klick/<variant>/<mailId>`) när
-länkens mejl-id är verifierat. Stegen ingår ännu inte i svaret från
-`GET /api/kostnadsfri`; läsningen byggs separat.
+Från 2026-12-07 räknar förslagssidan som öppnats med mejlets korta länk
+(27 tecken) `snabbvisning` och `alina` på sidans första statusanrop per
+sidladdning, utan cookie-samtycke, och inte igen vid ett senare samtycke. Den
+klassiska vägen (lösenord och kod, snabbförslaget med den långa nyckeln som
+koden leder till, och mejlets längre reservadress `quickPreviewUrl`) räknas
+exakt som förut: `snabbvisning` skrivs först när
+besökaren har godkänt cookies, en gång per sidladdning, och aldrig utan samtycke.
+
+Stegen nedan (ägarbeslut D6, 2026-12-07) skrivs som rader i `page_views` med
+sökvägen `/kostnadsfri/<slug>/<steg>`. De skrivs bara av servern och
+`/api/analytics` tar aldrig emot dem. `alina`, frågestegen, `bygge` och `byggstart`
+bär bara det mejl-id som servern själv har verifierat ur mejlets korta länk, i
+`page_views.referrer` (`kostnadsfri-klick/<variant>/<mailId>`); ett mejl-id som
+webbläsaren skickar i en header sparas aldrig på dem. Stegen ingår ännu inte i
+svaret från `GET /api/kostnadsfri`; läsningen byggs separat.
+
+Räkna antalet olika mejl-id per steg, inte antalet rader. En länkskanner i en
+mejltjänst som kör JavaScript kan öppna länken och skriva `snabbvisning` och
+`alina`, och sidan begränsar upprepningar bara i webbläsaren (ett anrop per
+sidladdning), så samma mejl kan ge flera rader.
 
 | Steg | Betydelse och när det skrivs |
 |---|---|
 | `alina` | Alinas frågor visades för en sida som får starta bygget. Skrivs på sidans första statusanrop per sidladdning, bara när sidan öppnades med mejlets korta länk (27 tecken) och inget byggprojekt finns än. Statusanropet har ingen egen handling att dela transaktion med, så raden skrivs direkt efter svaret. |
-| `fraga1-besvarad`, `fraga2-besvarad`, `fraga3-besvarad` | Frågan på plats 1–3 besvarades med ett snabbval eller egen text. Skrivs tillsammans med `bygge`. |
-| `fraga1-hoppad`, `fraga2-hoppad`, `fraga3-hoppad` | Frågan på plats 1–3 hoppades över. Skrivs tillsammans med `bygge`. |
-| `bygge` | Mottagaren tryckte på knappen som startar bygget, och den väntande engångsstarten skapades i samma transaktion som kontot, projektet och grundversionen. |
-| `byggstart` | Byggaren hämtade den väntande starten och det första riktiga bygget skickades. Skrivs i samma transaktion som starten förbrukas, med korrelationen som sparades vid `bygge`. |
+| `fraga1-besvarad`, `fraga2-besvarad`, `fraga3-besvarad` | Frågan på plats 1–3 i den lista mottagaren såg besvarades med ett snabbval eller egen text. Skrivs i samma transaktion som `bygge`. |
+| `fraga1-hoppad`, `fraga2-hoppad`, `fraga3-hoppad` | Frågan på plats 1–3 i den lista mottagaren såg hoppades över. Skrivs i samma transaktion som `bygge`. |
+| `bygge` | Mottagaren tryckte på knappen som startar bygget, och den väntande engångsstarten skapades i samma transaktion som projektet, grundversionen och kampanjbindningen (kampanjkontot skapas strax före, i ett eget steg). Svaren tas bara emot från sidan med mejlets korta länk. |
+| `byggstart` | Byggaren hämtade den väntande starten för första gången. Skrivs i samma transaktion som starten förbrukas första gången, med korrelationen som sparades vid `bygge`. Raden betyder inte att bygget skickades eller lyckades: om sändningen inte kommer i gång lämnas starten tillbaka, och en ny förbrukning skriver ingen ny rad. |
+
+Det första byggmeddelandet sätts ihop på servern när starten förbrukas och blir
+kundens eget första meddelande i chatten, på nivån Hög. Det innehåller företagets
+namn, bransch och ort och mottagarens svar (under en egen rubrik, citerade som
+data; överhoppade frågor utelämnas). Registrets verksamhetstext, grundår och
+webbplats används inte, och aldrig org.nr, e-post, telefon, kontaktperson eller
+adress. Källa: `src/lib/kostnadsfri/alina-start-prompt.ts`.
 
 Kostnadsskydd (ägarbeslut D5): gäller byggare som öppnats med mejlets egen
 direktlänk. Gratisbyggen stoppas efter tre misslyckade gratisförsök per
 inbjudan (insläppta byggen som inte gav en sparad version, även avbrutna) och
 när `KOSTNADSFRI_DAILY_FREE_BUILDS` insläppta byggen har gjorts under det
 svenska dygnet, för alla inbjudningar tillsammans (se [ENV.md](../ENV.md)).
-Gratis gäller bara Låg, Mellan och Hög. När taket nås kommer mottagaren ändå in
-i byggaren med sin grundsida, och starten väntar kvar. Om byggarens första
+Gratis gäller bara Låg, Mellan och Hög: väljer kunden Extra hög i en sådan
+byggare lämnar uppföljningsströmmen kampanjen utanför kreditgrinden
+(`kostnadsfriQuickTierLocked` i `chat-message-stream/handler.ts`), så bygget blir
+ett vanligt betalt bygge och tar ingen gratisplats. När taket nås kommer
+mottagaren ändå in i byggaren med sitt utkast, och starten väntar kvar: öppnar
+mottagaren mejlets länk igen senare leder «Fortsätt där ni slutade» till byggaren
+med samma oförbrukade start, som då körs. Om byggarens första
 sändning inte kommer i gång lämnas starten tillbaka och kan köras igen; `byggstart`
 skrivs ändå bara en gång per start. Den klassiska vägen, även snabbförslaget
-efter lösenordet, räknas inte och stoppas inte.
+efter lösenordet och mejlets längre reservadress `quickPreviewUrl`, räknas inte
+och stoppas inte.
 
 ## Registrera ett accepterat mejl
 

@@ -136,6 +136,25 @@ describe("buildAlinaQuestions", () => {
     }
   });
 
+  it("ger varje tema egna fritextexempel och den allmänna banken neutrala", () => {
+    const placeholders = (template: string) =>
+      buildAlinaQuestions(themed({ template: template as ThemedQuickSite["template"] })).map((q) => q.freeTextPlaceholder);
+    const generic = placeholders("original");
+    expect(generic).toEqual([
+      "Till exempel det ni oftast får frågor om",
+      "Till exempel läsa om hur ni arbetar",
+      "Till exempel att ni alltid svarar samma dag",
+    ]);
+    for (const template of QUICK_THEME_IDS) {
+      const texts = placeholders(template);
+      // Kaféets exempel hörde inte hemma hos en rörfirma.
+      for (const text of texts) expect(text, template).not.toMatch(/provsmakning|bakar|säljer mest/);
+      if (template === "original") continue;
+      expect(texts[1], template).not.toBe(generic[1]);
+    }
+    expect(placeholders("bygg")[1]).toBe("Till exempel boka ett hembesök");
+  });
+
   it("använder den allmänna banken för det neutrala temat och okända id:n", () => {
     const original = buildAlinaQuestions(themed({ template: "original" }));
     const unknown = buildAlinaQuestions(themed({ template: "framtida-tema" as unknown as ThemedQuickSite["template"] }));
@@ -151,9 +170,22 @@ describe("buildAlinaQuestions", () => {
     expect(cafe[2]).toEqual(mat[2]);
     expect(cafe[0].choices.map((c) => c.label)).toEqual(["Kaffe", "Bakverk"]);
     const barber = buildAlinaQuestions({ ...photo, template: "barber" });
-    expect(barber[2]).toEqual(buildAlinaQuestions(themed({ template: "service" }))[2]);
+    // Frisör hör till vård i branschreglerna, så barberaren får vårdens frågor.
+    expect(barber[2]).toEqual(buildAlinaQuestions(themed({ template: "vard" }))[2]);
     const wild = buildAlinaQuestions({ ...photo, template: "wilderness" });
     expect(wild[2]).toEqual(buildAlinaQuestions(themed({ template: "natur" }))[2]);
+  });
+
+  it("ger snabbval som passar alla branscher temat täcker", () => {
+    // Ett tema täcker flera branscher (mat även hotell och catering, transport även
+    // bilverkstad, natur även lantbruk och veterinär): valen får inte förutsätta en av dem.
+    const labels = (template: string) =>
+      buildAlinaQuestions(themed({ template: template as ThemedQuickSite["template"], offerings: [] }))
+        .flatMap((q) => [...q.choices.map((c) => c.label), q.freeTextPlaceholder]);
+    const narrow = /Boka bord|Menyn|Hemlagat|Var vi kör|Vi kör dygnet runt|förare|guider|Äventyr|Kurser och upplägg|Små grupper|Flexibla serier|Mottagningen|portfolio/;
+    for (const template of QUICK_THEME_IDS) {
+      for (const label of labels(template)) expect(label, template).not.toMatch(narrow);
+    }
   });
 });
 
@@ -166,17 +198,17 @@ describe("buildAlinaIntro", () => {
     expect(intro.lines.length).toBeLessThanOrEqual(2);
   });
 
-  it("säger i varje variant att det grå är ett första utkast till hemsidan", () => {
+  it("säger i varje variant att det grå är ett första utkast till sajten", () => {
     const variants = [
       themed(),
       themed({ place: undefined }),
       photo,
     ];
     for (const site of variants) {
-      expect(buildAlinaIntro(site).lines[1]).toMatch(/^Jag har gjort ett första utkast till er hemsida utifrån registret/);
+      expect(buildAlinaIntro(site).lines[1]).toMatch(/^Jag har gjort ett första utkast till er sajt utifrån registret/);
     }
     expect(buildAlinaIntro(themed()).lines[1]).toBe(
-      "Jag har gjort ett första utkast till er hemsida utifrån registret: Snickeri & inredning i Umeå.",
+      "Jag har gjort ett första utkast till er sajt utifrån registret: Snickeri & inredning i Umeå.",
     );
   });
 

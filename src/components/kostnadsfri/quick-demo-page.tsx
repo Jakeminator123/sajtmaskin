@@ -1,6 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  hasAcceptedCookieConsent,
+  subscribeCookieConsent,
+} from "@/lib/ads/fire-google-ads-conversion";
 import { APP_VIEWPORT_HEIGHT_CLASS } from "@/lib/app-viewport";
 import type { AlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import {
@@ -71,8 +76,12 @@ export function QuickDemoPage({
   const [canBuild, setCanBuild] = useState(false);
   const [canStart, setCanStart] = useState(false);
   const [stateLoaded, setStateLoaded] = useState(false);
+  /** The state call failed (network, 429, 503): the page does not know what the link allows. */
+  const [stateFailed, setStateFailed] = useState(false);
   const [answers, setAnswers] = useState<AlinaAnswerDraft[]>([]);
   const [peek, setPeek] = useState(false);
+  /** Alina's panel is shown again after «Titta på utkastet först». */
+  const [returning, setReturning] = useState(false);
   const [alinaError, setAlinaError] = useState("");
   const [inBuilder, setInBuilder] = useState(false);
   const [switchAccount, setSwitchAccount] = useState(false);
@@ -80,6 +89,8 @@ export function QuickDemoPage({
   const [message, setMessage] = useState("");
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [greeting, setGreeting] = useState(true);
+  const withAlina = Boolean(alina);
+  const viewed = useRef(false);
   const initialized = useRef(false);
   const editKey = useRef<string | undefined>(undefined);
   const pendingStart = useRef<{ answers: AlinaAnswerPayload[] } | undefined>(undefined);
@@ -100,39 +111,84 @@ export function QuickDemoPage({
     [slug, viewKey, mailId, variant],
   );
 
-  useEffect(() => {
-    const key = new URLSearchParams(window.location.hash.slice(1)).get("demo");
-    editKey.current = key && /^[\w-]{43}$/.test(key) ? key : undefined;
-    // Ett tillståndsanrop per sidvisning, när sidan syns. `firstLoad` låter
-    // servern räkna visningen (och Alinas steg) utan cookie-samtycke, en gång.
-    function visible() {
-      if (document.visibilityState !== "visible" || initialized.current) return;
-      initialized.current = true;
-      void action({ kind: "state", editKey: editKey.current, firstLoad: true })
+  const loadState = useCallback(
+    (data: { kind: "view" | "state"; editKey?: string; firstLoad?: true }) =>
+      action(data)
         .then(async (res) => {
-          if (!res.ok) return;
+          if (!res.ok) {
+            // 403: the link gives no right here. Anything else may pass on a reload.
+            setStateFailed(res.status !== 403);
+            return;
+          }
           const state = await res.json();
+          setStateFailed(false);
           setCanBuild(Boolean(state.canEdit || state.canStart));
           setCanStart(Boolean(state.canStart));
           setInBuilder(Boolean(state.inBuilder));
           setRemaining(state.remaining);
           setVerifying(state.verifying ?? 0);
         })
-        .catch(() => {})
-        .finally(() => setStateLoaded(true));
+        .catch(() => setStateFailed(true))
+        .finally(() => setStateLoaded(true)),
+    [action],
+  );
+
+  useEffect(() => {
+    const key = new URLSearchParams(window.location.hash.slice(1)).get("demo");
+    editKey.current = key && /^[\w-]{43}$/.test(key) ? key : undefined;
+    function visible() {
+      if (document.visibilityState !== "visible") return;
+      if (withAlina) {
+        // The mail token's page: one state call per page load. `firstLoad` lets
+        // the server count the view and Alina's step without consent (D6), once.
+        if (initialized.current) return;
+        initialized.current = true;
+        void loadState({ kind: "state", editKey: editKey.current, firstLoad: true });
+        return;
+      }
+      // Every other page (the classic path's long key) is counted exactly as
+      // before 2026-12-07: "view" only after cookie consent, otherwise "state".
+      const measured = hasAcceptedCookieConsent() && !viewed.current;
+      if (initialized.current && !measured) return;
+      initialized.current = true;
+      if (measured) viewed.current = true;
+      void loadState({ kind: measured ? "view" : "state", editKey: editKey.current });
     }
     visible();
     document.addEventListener("visibilitychange", visible);
-    // Tillbaka från byggaren med bakåtknappen: sidan ur cachen får inte stå kvar i «Öppnar …».
+    const unsubscribe = withAlina ? undefined : subscribeCookieConsent(visible);
+    // Back from the builder through the browser cache: the page must not stay in
+    // «Öppnar …». Alina's page also forgets the old answers and asks the server
+    // again (no `firstLoad`, so nothing is counted twice); once the builder
+    // exists that shows «Fortsätt där ni slutade» instead of a stale build button.
     const restored = (event: PageTransitionEvent) => {
-      if (event.persisted) setBusy(null);
+      if (!event.persisted) return;
+      setBusy(null);
+      if (!withAlina) return;
+      pendingStart.current = undefined;
+      setAnswers([]);
+      setPeek(false);
+      setAlinaError("");
+      setMessage("");
+      setSwitchAccount(false);
+      setGreeting(true);
+      setReturning(false);
+      // Forget what the link allowed before: if the new state call fails, the page
+      // shows the reload card, not the old question flow.
+      setCanStart(false);
+      setCanBuild(false);
+      setInBuilder(false);
+      setStateFailed(false);
+      setStateLoaded(false);
+      void loadState({ kind: "state", editKey: editKey.current });
     };
     window.addEventListener("pageshow", restored);
     return () => {
       document.removeEventListener("visibilitychange", visible);
+      unsubscribe?.();
       window.removeEventListener("pageshow", restored);
     };
-  }, [action]);
+  }, [loadState, withAlina]);
 
   const alinaPending = Boolean(alina) && !stateLoaded;
   const alinaQuestions = Boolean(alina) && stateLoaded && canStart && !inBuilder;
@@ -251,7 +307,9 @@ export function QuickDemoPage({
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {canBuild && (
+          {/* While Alina asks, her panel says what the first build uses, so the
+              counter (which drops once that build runs) waits until she is done. */}
+          {canBuild && !alinaQuestions && (
             <span className="text-xs text-zinc-300">
               {remaining === 1 ? "1 fri ändring kvar" : `${remaining} fria ändringar kvar`}
               {verifying > 0 && ` · ${verifying} verifieras`}
@@ -278,7 +336,7 @@ export function QuickDemoPage({
       {switchAccount && canBuild && (
         <div className="flex flex-wrap gap-2 px-4 pb-3">
           <button className={primary} onClick={() => openBuilder(true, pendingStart.current)} disabled={Boolean(busy)}>
-            Byt till företagets demo
+            {alina ? "Byt konto och fortsätt" : "Byt till företagets demo"}
           </button>
           <button
             className={secondary}
@@ -300,14 +358,23 @@ export function QuickDemoPage({
           <AlinaStartPanel
             start={alina}
             answers={answers}
+            remaining={remaining}
             building={busy === "builder"}
             error={alinaError || undefined}
             onAnswer={answer}
             onBuild={() => openBuilder(false, { answers: answers.map(alinaAnswerPayload) })}
             onPeek={() => setPeek(true)}
+            returning={returning}
           />
         )}
-        {alina && alinaQuestions && peek && <AlinaReturnButton onReturn={() => setPeek(false)} />}
+        {alina && alinaQuestions && peek && (
+          <AlinaReturnButton
+            onReturn={() => {
+              setReturning(true);
+              setPeek(false);
+            }}
+          />
+        )}
         {alina && alinaReturning && greeting && (
           <AlinaReturning
             companyName={companyName}
@@ -377,6 +444,14 @@ export function QuickDemoPage({
                         {freeEditsPromise(remaining)}
                       </>
                     )
+                  ) : alina && stateFailed ? (
+                    // The mail link was opened and the draft is on screen, but the page could
+                    // not ask the server what the link allows.
+                    "Jag kunde inte hämta allt som behövs för att fortsätta just nu. Ladda om sidan så försöker jag igen."
+                  ) : alina ? (
+                    // The server answered: this link may not start (the campaign account is
+                    // saved to an own account, or the invitation belongs elsewhere).
+                    `Det här är ett första utkast för ${companyName}, men länken kan inte längre starta ett bygge. Har sajten redan sparats till ett eget konto finns den under Projekt när ni har loggat in.`
                   ) : (
                     `Det här är ett första förslag för ${companyName}. Öppna länken från mejlet för att göra det till ert eget.`
                   )}
@@ -392,6 +467,16 @@ export function QuickDemoPage({
                   >
                     {builderLabel("Gör den till er egen")}
                   </button>
+                )}
+                {!canBuild && alina && stateFailed && (
+                  <button className={primary} type="button" onClick={() => window.location.reload()}>
+                    Ladda om sidan
+                  </button>
+                )}
+                {!canBuild && alina && !stateFailed && (
+                  <Link className={`${primary} inline-flex items-center`} href="/projects">
+                    Gå till Projekt
+                  </Link>
                 )}
                 <button className={secondary} type="button" onClick={() => setGreeting(false)}>
                   {canBuild ? "Titta först" : "Stäng"}
