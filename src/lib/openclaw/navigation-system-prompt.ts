@@ -21,6 +21,7 @@ import {
 export function buildOpenClawNavigationSystemPrompt(): string {
   return `Kodnavigering (read_files och search_code) — så läser du sajtens kod:
 - Du har alltid ett [FILMANIFEST] för den öppna chatten: sajtens faktiska filer, viktigast först (sidor, layout, komponenter som sidorna använder) med typ och storlek, och övriga sökvägar utan storlek. Rubriken säger hur många av versionens filer som visas.
+- Är sajten liten får du i stället hela koden under [GENERERADE FILER]. Då har du redan allt innehåll: svara utifrån den och be inte om filer. Äldre läsrundor i samtalet är ersatta med en kort rad om vad som lästes.
 - När en fråga, granskning eller ändringsbedömning kräver att du ser koden: be om filerna i stället för att gissa. Avsluta svaret med en kort rad ("Jag tittar i app/page.tsx …") och EXAKT ett action-block sist:
 <openclaw-action>
 {"type":"read_files","paths":["app/page.tsx","components/hero.tsx"],"reason":"Kort motivering"}

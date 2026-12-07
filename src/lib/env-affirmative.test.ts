@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isAffirmativeEnvValue, sanitizeEnvString } from "./env-affirmative";
+import { isAffirmativeEnvValue, parseEnvFlag, sanitizeEnvString } from "./env-affirmative";
 
 describe("sanitizeEnvString", () => {
   it("trims and strips matching quotes", () => {
@@ -33,5 +33,16 @@ describe("isAffirmativeEnvValue", () => {
     expect(isAffirmativeEnvValue("maybe")).toBe(false);
     expect(isAffirmativeEnvValue("")).toBe(false);
     expect(isAffirmativeEnvValue(undefined)).toBe(false);
+  });
+});
+
+describe("parseEnvFlag (H23)", () => {
+  it.each([
+    ["1", "on"], ["TRUE", "on"], [" On ", "on"], ['"yes"', "on"], ["y", "on"],
+    ["0", "off"], ["False", "off"], ["OFF", "off"], ["no", "off"], ["n", "off"],
+    [undefined, "unset"], ["", "unset"], ["  ", "unset"],
+    ["enabled", "unknown"], ["ture", "unknown"], ["2", "unknown"],
+  ] as const)("reads %j as %s", (value, expected) => {
+    expect(parseEnvFlag(value)).toBe(expected);
   });
 });
