@@ -3,6 +3,7 @@ import { getAppBaseUrl } from "@/lib/app-url";
 import { isPageAccessible } from "@/lib/kostnadsfri";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
 import { unsubscribedAtFromExtra } from "./unsubscribe";
+import { readQuickBuilderCampaignMarker } from "./quick-builder-campaign";
 import { isQuickSite, type QuickSite } from "./quick-site";
 import { quickMailTraceForToken, type QuickMailTrace } from "./quick-mail-link";
 
@@ -43,10 +44,29 @@ export function newQuickDemo(site: QuickSite, expiresAt?: Date): QuickDemo {
 }
 
 export function readQuickDemo(page: KostnadsfriPage, now = Date.now()): QuickDemo | null {
-  if (!quickEnabled() || !isPageAccessible(page).accessible || unsubscribedAtFromExtra(page.extra_data)) return null;
+  if (!isPageAccessible(page).accessible) return null;
+  const record = readStoredQuickDemo(page);
+  return record && record.expiresAt > now ? record : null;
+}
+
+/**
+ * Återinträde (ägarbeslut 2026-12-07): once the builder has been opened from
+ * the proposal (`quickBuilder` marker), the proposal's keys keep leading back
+ * to that builder after the proposal's time limit and after the invitation's
+ * end date. Only the keys stay valid: the free changes still end with the
+ * marker's own `expiresAt` (`activeQuickBuilderCampaignMarker`), and the
+ * proposal's text edits, the mail registration and the Alina start keep
+ * reading `readQuickDemo`.
+ */
+export function readQuickDemoForReentry(page: KostnadsfriPage, now = Date.now()): QuickDemo | null {
+  return readQuickDemo(page, now) ?? (readQuickBuilderCampaignMarker(page.extra_data) ? readStoredQuickDemo(page) : null);
+}
+
+function readStoredQuickDemo(page: KostnadsfriPage): QuickDemo | null {
+  if (!quickEnabled() || unsubscribedAtFromExtra(page.extra_data)) return null;
   const record = (page.extra_data as { quickDemo?: Partial<QuickDemo> } | null)?.quickDemo;
   if (!record || record.version !== 1 || typeof record.nonce !== "string" ||
-      typeof record.expiresAt !== "number" || record.expiresAt <= now ||
+      typeof record.expiresAt !== "number" ||
       !isQuickSite(record.site) || !Array.isArray(record.completed) ||
       record.completed.length > QUICK_EDIT_LIMIT || !record.completed.every(id => typeof id === "string") ||
       (record.attempts !== undefined && (!Number.isSafeInteger(record.attempts) || record.attempts < 0)) ||

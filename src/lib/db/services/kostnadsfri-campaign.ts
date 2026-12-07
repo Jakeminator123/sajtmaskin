@@ -11,7 +11,10 @@ import {
   kostnadsfriPages,
   users,
 } from "@/lib/db/schema";
+import { isFreeGenerationModelTier } from "@/lib/credits/pricing";
 import { isPageAccessible } from "@/lib/kostnadsfri";
+import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
+import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
 import { readVerifiedKostnadsfriCampaignReceipt } from "@/lib/kostnadsfri/campaign-receipt";
 import { sameKostnadsfriPageId } from "@/lib/kostnadsfri/page-id";
 import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
@@ -544,9 +547,10 @@ export async function getKostnadsfriCampaignPolicy(input: {
   phase: KostnadsfriCampaignRequestedPhase;
   chatId?: string | null;
   /**
-   * Requested tier; only Låg, Mellan and Hög may use a direct-link quick slot.
-   * The credit gate does not pass it (its file is owned elsewhere); the
-   * follow-up stream asks `kostnadsfriQuickTierLocked` first instead.
+   * Requested tier; only Låg, Mellan and Hög may use any campaign-free build,
+   * on every path (ägarbeslut 2026-12-07). The credit gate passes the run's
+   * tier. Without one (the Alina start, the proposal's counter) nothing is
+   * withheld for the tier.
    */
   modelTier?: string | null;
 }): Promise<KostnadsfriCampaignPolicy | null> {
@@ -601,15 +605,17 @@ export async function getKostnadsfriCampaignPolicy(input: {
       const quickVerifying = marker && input.phase === "continuation" && input.chatId === marker.chatId
         ? reservedSlots.filter((slot) => isQuickBuilderCampaignPhase(slot.phase) && !slot.approved).length : 0;
       const quickRemaining = slots.length + quickVerifying;
-      // D5 guards: only builders opened from the mail's own link. The classic
-      // path's password leads to the same quick builder without an origin.
-      if (slots[0] && marker?.origin === "mail") {
-        const limit = readKostnadsfriDailyFreeBuildLimit();
+      // The tier rule holds on every path (2026-12-07). The daily cap and the
+      // failed-attempt guard (D5) only apply to builders opened from the
+      // mail's own link; the classic password leads here without an origin.
+      if (slots[0]) {
+        const mail = marker?.origin === "mail";
+        const limit = mail ? readKostnadsfriDailyFreeBuildLimit() : 1;
         const quickBlocked = decideQuickFreeBuildBlock({
           limit,
           modelTier: input.modelTier,
-          failedAttempts: limit > 0 ? await countFailedQuickFreeAttempts(tx, marker.chatId) : 0,
-          usedToday: limit > 0 ? await countQuickFreeBuildsToday(tx) : 0,
+          failedAttempts: mail && limit > 0 ? await countFailedQuickFreeAttempts(tx, marker.chatId) : 0,
+          usedToday: mail && limit > 0 ? await countQuickFreeBuildsToday(tx) : 0,
         });
         if (quickBlocked) {
           return { entitlementId: entitlement.id, quickRemaining, quickVerifying, benefit: null, quickBlocked };
@@ -651,6 +657,12 @@ export async function getKostnadsfriCampaignPolicy(input: {
       entitlement = restoredRows[0] ?? entitlement;
     }
     if (!decision.benefit) return unavailablePolicy();
+    // Extra hög is never campaign-free; the run is priced like any other build.
+    if (input.modelTier && !isFreeGenerationModelTier({ modelId: input.modelTier })) return unavailablePolicy();
+    // The guide's free build and change end with the invitation's end date, like
+    // the quick builder's (`activeQuickBuilderCampaignMarker`); återinträde past
+    // it gives no free build (ägarbeslut 2026-12-07).
+    if (page && !isPageAccessible(page).accessible) return unavailablePolicy();
 
     return {
       entitlementId: entitlement.id,
@@ -663,8 +675,10 @@ export async function getKostnadsfriCampaignPolicy(input: {
  * D5 tier lock for direct-link builders: true when a follow-up in the marker
  * chat of a builder opened from the mail's own link asks for a tier above Hög.
  * The caller then leaves the campaign out of the credit gate, so the run is an
- * ordinary paid run and never takes a free quick slot. Classic campaign
- * projects (no origin) are untouched. Reads only when the tier is not free.
+ * ordinary paid run and never takes a free quick slot. Every other campaign
+ * path gets the same tier rule from the policy, which the credit gate asks
+ * with the run's tier (ägarbeslut 2026-12-07). Reads only when the tier is not
+ * free.
  */
 export async function kostnadsfriQuickTierLocked(input: {
   projectId: string | null | undefined;
@@ -689,4 +703,38 @@ export async function kostnadsfriQuickTierLocked(input: {
     .limit(1);
   const marker = readQuickBuilderCampaignMarker(page?.extra);
   return Boolean(marker && marker.origin === "mail" && marker.projectId === input.projectId && marker.chatId === input.chatId);
+}
+
+/**
+ * Återinträde (ägarbeslut 2026-12-07): the project an invitation has built on
+ * its unsaved campaign account. The invitation's own keys lead back to it after
+ * the proposal's time limit and after the invitation's end date. It grants no
+ * free build; a saved account (claimed) or a project that never got a version
+ * returns null, so those keep today's behaviour.
+ */
+export async function getKostnadsfriReentryProject(
+  invitationSlug: string,
+): Promise<{ projectId: string; chatId: string; userId: string } | null> {
+  assertDbConfigured();
+  const [row] = await db
+    .select({
+      projectId: kostnadsfriCampaignEntitlements.project_id,
+      chatId: kostnadsfriCampaignEntitlements.initial_chat_id,
+      versionId: kostnadsfriCampaignEntitlements.initial_version_id,
+      boundUserId: kostnadsfriCampaignEntitlements.user_id,
+      ownerId: appProjects.user_id,
+      chatProjectId: engineChats.projectId,
+      email: users.email,
+      provider: users.provider,
+    })
+    .from(kostnadsfriCampaignEntitlements)
+    .innerJoin(appProjects, eq(appProjects.id, kostnadsfriCampaignEntitlements.project_id))
+    .innerJoin(users, eq(users.id, appProjects.user_id))
+    .innerJoin(engineChats, eq(engineChats.id, kostnadsfriCampaignEntitlements.initial_chat_id))
+    .where(eq(kostnadsfriCampaignEntitlements.invitation_slug, invitationSlug))
+    .limit(1);
+  if (!row?.versionId || !row.chatId || !row.ownerId || row.boundUserId !== row.ownerId ||
+      row.chatProjectId !== row.projectId || row.email !== kostnadsfriCampaignEmail(invitationSlug) ||
+      !isUnclaimedCampaignAccount(row)) return null;
+  return { projectId: row.projectId, chatId: row.chatId, userId: row.ownerId };
 }

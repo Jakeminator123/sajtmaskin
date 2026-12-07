@@ -71,6 +71,7 @@ const fixtures = vi.hoisted(() => {
     account: "unavailable" as CampaignAccountStatus,
     boundProjectId: null as string | null,
     quickPath: null as string | null,
+    reentryPath: null as string | null,
   };
 });
 
@@ -126,12 +127,19 @@ vi.mock("./password-gate", () => ({
       account: CampaignAccountStatus,
       boundProjectId: string | null,
       quickPath: string | null,
+      reentryPath: string | null,
     ) => void;
   }) => (
     <button
       type="button"
       onClick={() =>
-        onSuccess(fixtures.companyData, fixtures.account, fixtures.boundProjectId, fixtures.quickPath)
+        onSuccess(
+          fixtures.companyData,
+          fixtures.account,
+          fixtures.boundProjectId,
+          fixtures.quickPath,
+          fixtures.reentryPath,
+        )
       }
     >
       Öppna wizard
@@ -175,6 +183,7 @@ describe("KostnadsfriPage — F1 wait then one build", () => {
     fixtures.account = "unavailable";
     fixtures.boundProjectId = null;
     fixtures.quickPath = null;
+    fixtures.reentryPath = null;
     openQuickProposal.mockClear();
     auth.isAuthenticated = true;
     auth.isInitialized = true;
@@ -221,6 +230,30 @@ describe("KostnadsfriPage — F1 wait then one build", () => {
     fireEvent.click(screen.getByRole("button", { name: "Öppna wizard" }));
     await waitFor(() => expect(openQuickProposal).toHaveBeenCalledWith(fixtures.quickPath));
     expect(screen.queryByRole("button", { name: "Klara wizarden" })).toBeNull();
+  });
+
+  // Återinträde (ägarbeslut 2026-12-07): en byggd sajt öppnas i byggaren, och
+  // guiden skapar inget tomt extra projekt och inget nytt bygge.
+  it("öppnar den byggda sajten i byggaren i stället för guiden, utan nytt projekt", async () => {
+    fixtures.account = "campaign";
+    fixtures.boundProjectId = "project_built";
+    fixtures.reentryPath = "/builder?project=project_built&chatId=chat_built";
+    persistPendingInitBuild({ slug: "zax-2-0-ab", wizardData: fixtures.f1Wizard, ready: false });
+    render(<KostnadsfriPage slug="zax-2-0-ab" companyName="Zax 2.0 AB" />);
+    fireEvent.click(screen.getByRole("button", { name: "Öppna wizard" }));
+    await waitFor(() => expect(openQuickProposal).toHaveBeenCalledWith(fixtures.reentryPath));
+    expect(screen.queryByRole("button", { name: "Klara wizarden" })).toBeNull();
+    expect(projects.createProject).not.toHaveBeenCalled();
+    expect(fetchCallsTo(fetch as unknown as ReturnType<typeof vi.fn>, "/api/prompts")).toHaveLength(0);
+  });
+
+  it("följer bara en återinträdesadress till byggaren", async () => {
+    fixtures.account = "campaign";
+    fixtures.reentryPath = "https://annan.example/builder?project=x";
+    render(<KostnadsfriPage slug="zax-2-0-ab" companyName="Zax 2.0 AB" />);
+    fireEvent.click(screen.getByRole("button", { name: "Öppna wizard" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Klara wizarden" })).toBeTruthy());
+    expect(openQuickProposal).not.toHaveBeenCalled();
   });
 
   it("följer inte en adress till en annan inbjudan och behåller påbörjade guidesvar", async () => {

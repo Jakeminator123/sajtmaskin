@@ -115,4 +115,32 @@ describe("short first-party mail links", () => {
     expect(await resolveQuickReadToken(view)).toBeNull();
     expect(await resolveQuickImageToken(image)).toBeNull();
   });
+
+  // Återinträde (ägarbeslut 2026-12-07): the mail link is the mail path's only key.
+  it("keeps leading back to a builder the mail link opened, past the time limit and the end date", async () => {
+    const { view, image } = (await registerQuickMailLink(slug, company, trace))!;
+    const saved = state.page!;
+    const draft = readQuickDemo(saved)!;
+    const marker = { version: 1, projectId: "project", chatId: "chat", initialVersionId: "seed",
+      priorTextEdits: 0, expiresAt: draft.expiresAt, origin: "mail" };
+    const visit = (token: string) => GET(new Request("https://example.org/q/" + token), { params: Promise.resolve({ token }) });
+    const opened = { ...saved, extra_data: { ...(saved.extra_data as object), quickBuilder: marker } };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(draft.expiresAt + 1);
+      for (const page of [opened, { ...opened, status: "expired" }]) {
+        state.page = page as KostnadsfriPage;
+        expect((await resolveQuickReadToken(view))?.page.id).toBe(saved.id);
+        expect(await resolveQuickImageToken(image)).toBeNull();
+        const response = await visit(view);
+        expect(response.status).toBe(307);
+        expect(response.headers.get("location")).toBe(`/kostnadsfri/${slug}?visa=${view}`);
+      }
+      // A proposal that never opened the builder has gone, as before.
+      state.page = saved;
+      expect((await visit(view)).status).toBe(404);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

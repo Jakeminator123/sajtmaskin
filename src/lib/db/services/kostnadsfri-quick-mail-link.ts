@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { kostnadsfriPages } from "@/lib/db/schema";
-import { quickEnabled, readQuickDemo, sameQuickCompany } from "@/lib/kostnadsfri/quick-access";
+import { quickEnabled, readQuickDemo, readQuickDemoForReentry, sameQuickCompany } from "@/lib/kostnadsfri/quick-access";
 import { prepareQuickMailTokens, quickMailPageId, quickMailTraceForToken, type QuickMailTrace } from "@/lib/kostnadsfri/quick-mail-link";
 import { withQuickDemo } from "./kostnadsfri-quick";
 
@@ -21,7 +21,8 @@ async function resolveQuickMailToken(token: string, scope: "view" | "image") {
   const id = quickMailPageId(token);
   if (!id || !quickEnabled()) return null;
   const [page] = await db.select().from(kostnadsfriPages).where(eq(kostnadsfriPages.id, id)).limit(1);
-  const draft = page && readQuickDemo(page);
+  // The mail link keeps leading back to a builder it opened (återinträde 2026-12-07); the image does not.
+  const draft = page && (scope === "view" ? readQuickDemoForReentry(page) : readQuickDemo(page));
   return draft && quickMailTraceForToken(token, page, draft, scope) ? { page, draft } : null;
 }
 

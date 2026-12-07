@@ -175,6 +175,58 @@ describe("prepareCredits kostnadsfri campaign", () => {
     expect(isKostnadsfriCampaignProject).not.toHaveBeenCalled();
   });
 
+  // Ägarbeslut 2026-12-07: kampanjens gratisbyggen gäller bara Låg, Mellan och
+  // Hög. Grinden skickar körningens nivå, och policyn ger ingen gratisplats på
+  // Extra hög; bygget prissätts som andra betalda byggen.
+  const extraHighInCampaign = {
+    sessionId: "sess_1",
+    allowFreeGeneration: true,
+    campaignProjectId: "project_1",
+    campaignPhase: "continuation" as const,
+    campaignChatId: "chat_1",
+  };
+
+  it("asks the campaign policy with the run's tier and lets an account with credits pay for Extra hög", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 10_000, free_generation_available: true }));
+    getKostnadsfriCampaignPolicy.mockResolvedValue({ entitlementId: "campaign_1", benefit: null });
+
+    const prepared = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.refine",
+      { modelId: "ultra" },
+      extraHighInCampaign,
+    );
+
+    expect(getKostnadsfriCampaignPolicy).toHaveBeenCalledWith(expect.objectContaining({ modelTier: "ultra" }));
+    expect(prepared.ok).toBe(true);
+    if (!prepared.ok) return;
+    expect(prepared.campaignBenefit).toBeNull();
+    expect(prepared.usingFreeGeneration).toBe(false);
+    expect(prepared.freeGenerationTierAllowed).toBe(false);
+    expect(prepared.campaignProject).toBe(true);
+  });
+
+  it("refuses Extra hög on an unsaved campaign account with the campaign project's credit refusal", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 0, free_generation_available: false }));
+    getKostnadsfriCampaignPolicy.mockResolvedValue({ entitlementId: "campaign_1", benefit: null });
+
+    const prepared = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.refine",
+      { modelId: "ultra" },
+      extraHighInCampaign,
+    );
+
+    expect(prepared.ok).toBe(false);
+    if (prepared.ok) return;
+    expect(prepared.response.status).toBe(402);
+    await expect(prepared.response.json()).resolves.toMatchObject({
+      insufficientCredits: true,
+      campaignProject: true,
+      error: expect.stringContaining("Du har 0 credits."),
+    });
+  });
+
   // Planläget räknas inte mot kampanjen (inget `campaignProjectId` i
   // prövningen), men kunden i ett kampanjprojekt ska se avslaget som före H25.
   const planModeInCampaignProject = {
