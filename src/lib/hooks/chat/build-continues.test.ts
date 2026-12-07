@@ -31,7 +31,7 @@ const stops = () => calls().filter(([, init]) => init?.method === "DELETE");
 const orderIdOf = ([, init]: Call) => (init?.headers as Record<string, string> | undefined)?.["x-build-request-id"];
 const orderId = "44444444-4444-4444-8444-444444444444";
 
-function harness(overrides: Partial<ChatMessagingParams> = {}) {
+function harness(overrides: Partial<ChatMessagingParams> = {}, options: { reactStrictMode?: boolean } = {}) {
   const box = { messages: [] as ChatMessage[] };
   const params: ChatMessagingParams = {
     chatId: "chat_1", setChatId: vi.fn(), chatIdParam: null, router: { replace: vi.fn() },
@@ -42,7 +42,7 @@ function harness(overrides: Partial<ChatMessagingParams> = {}) {
     }),
     resetBeforeCreateChat: vi.fn(), ...overrides,
   };
-  return { ...renderHook(() => useChatMessaging(params)), box, params };
+  return { ...renderHook(() => useChatMessaging(params), options), box, params };
 }
 
 /** A build stream that stays open until the client lets go of it. */
@@ -251,6 +251,38 @@ describe("coming back to a build that ran on", () => {
     expect(stops()[0]![0]).toBe("/api/engine/chats/chat_1/build-request");
     expect(orderIdOf(stops()[0]!)).toBe(orderId);
     await vi.waitFor(() => expect(box.messages).toEqual([]));
+  });
+
+  it("follows nothing, and offers nothing, when the builder closed before the newest order was read", async () => {
+    let answer!: (response: Response) => void;
+    serve((url, init) => {
+      if (latest(url, init)) return new Promise<Response>((resolve) => { answer = resolve; });
+      if (followed(url, init)) return Response.json({ state: "failed" });
+      return undefined;
+    });
+    const { unmount, params } = harness({ resumeBuildOnOpen: true });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    // The customer leaves the builder while the read is on its way.
+    unmount();
+    answer(Response.json({ state: "pending", buildRequestId: orderId, message: "Byt färg på knappen" }));
+    await flush();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await flush();
+    // No background follow for a builder that is gone, and no «Försök igen» on
+    // another page that would order a build from it.
+    expect(calls().filter(([url, init]) => followed(url, init))).toEqual([]);
+    expect(params.setMessages).not.toHaveBeenCalled();
+    expect(toast.message).not.toHaveBeenCalled();
+  });
+
+  it("still follows the running build when React mounts the builder twice (Strict Mode in development)", async () => {
+    serve((url, init) => latest(url, init)
+      ? Response.json({ state: "pending", buildRequestId: orderId })
+      : followed(url, init) ? new Promise<Response>(() => {}) : undefined);
+    const { box } = harness({ resumeBuildOnOpen: true }, { reactStrictMode: true });
+    await vi.waitFor(() => expect(box.messages).toEqual([
+      expect.objectContaining({ id: `resumed-build-${orderId}`, isStreaming: true }),
+    ]));
   });
 
   it("does not look for a running build where the builder did not ask for it", async () => {

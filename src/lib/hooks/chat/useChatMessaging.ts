@@ -241,6 +241,14 @@ export function useChatMessaging(params: ChatMessagingParams): ChatMessagingRetu
   const resumeDepsRef = useRef(params);
   resumeDepsRef.current = params;
   const resumedChatRef = useRef<string | null>(null);
+  // The builder may close while the newest order is still being read. What
+  // that read finds belongs to nobody then: no follow in the background and no
+  // «Försök igen» on another page that would order a build from this builder.
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   useEffect(() => {
     if (!params.resumeBuildOnOpen || !chatId) return;
     if (resumedChatRef.current === chatId) return;
@@ -316,7 +324,7 @@ export function useChatMessaging(params: ChatMessagingParams): ChatMessagingRetu
     };
     void (async () => {
       const found = await readChatBuild(openedChatId, check.signal);
-      if (!found || check.signal.aborted || activeChatIdRef.current !== openedChatId) return;
+      if (!found || check.signal.aborted || !mountedRef.current || activeChatIdRef.current !== openedChatId) return;
       if (found.state === "failed") {
         if (!found.buildRequestId) return;
         finishOrder(found.buildRequestId);
