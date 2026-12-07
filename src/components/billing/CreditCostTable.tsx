@@ -129,7 +129,7 @@ export function CreditCostTable({ className = "" }: { className?: string }) {
         <li>
           {`Planläge och motfrågor som inte bygger något kostar nivåns fasta pris, från ${lowestFixed} credits.`}
         </li>
-        <li>{`Första slutförda genereringen på ${MODEL_LABELS.pro} eller ${MODEL_LABELS.max} är kostnadsfri för ett nytt konto.`}</li>
+        <li>{`Första slutförda genereringen på ${MODEL_LABELS.pro}, ${MODEL_LABELS.max} eller ${MODEL_LABELS.premium} är kostnadsfri för ett nytt konto.`}</li>
       </ul>
       <p className="text-muted-foreground mt-2 text-center text-xs">
         Engångsköp – credits gäller för alltid, ingen prenumeration.

@@ -1,6 +1,6 @@
 import { DEFAULT_IMAGE_GENERATIONS } from "@/lib/builder/defaults";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
-import { canonicalizeModelId, DEFAULT_MODEL_ID } from "@/lib/models/catalog";
+import { canonicalizeModelId, LEGACY_FALLBACK_MODEL_ID } from "@/lib/models/catalog";
 
 export type ChatGenerationSettings = {
   modelTier: ModelTier;
@@ -15,8 +15,12 @@ function buildChatGenerationSettingsKey(chatId: string): string {
   return `${CHAT_GENERATION_SETTINGS_PREFIX}${chatId}`;
 }
 
+/**
+ * The tier an existing chat is restored with. A chat without a saved tier
+ * keeps Mellan, the default it was built with, not the newer default (H19).
+ */
 export function resolveBuilderModelTier(tier: ModelTier | null | undefined): ModelTier {
-  return canonicalizeModelId(tier) ?? DEFAULT_MODEL_ID;
+  return canonicalizeModelId(tier) ?? LEGACY_FALLBACK_MODEL_ID;
 }
 
 export function readChatGenerationSettings(chatId: string): ChatGenerationSettings | null {

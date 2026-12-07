@@ -19,7 +19,19 @@ export const CANONICAL_MODEL_IDS = ["premium", "pro", "max", "codex", "anthropic
 
 export type CanonicalModelId = (typeof CANONICAL_MODEL_IDS)[number];
 
-export const DEFAULT_MODEL_ID: CanonicalModelId = "max";
+/**
+ * Förvald nivå för ett NYTT bygge: Hög (ägarbeslut 2026-12-06, H19). Byggaren
+ * sänker förvalet till den högsta nivå saldot räcker till när kunden inte kan
+ * starta på Hög (`resolveNewBuildDefaultTier` i `@/lib/credits/pricing`).
+ */
+export const DEFAULT_MODEL_ID: CanonicalModelId = "premium";
+
+/**
+ * Reservnivå för en befintlig chatt eller version som saknar sparad nivå, eller
+ * för ett nivåvärde som inte går att tolka. Mellan, som var förvalet när de
+ * byggdes: en gammal chatt räknas och byggs aldrig tyst dyrare (H19).
+ */
+export const LEGACY_FALLBACK_MODEL_ID: CanonicalModelId = "max";
 
 /**
  * Concrete model IDs for the own engine.

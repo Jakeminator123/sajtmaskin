@@ -84,23 +84,47 @@ describe("H03: /api/credits/check svarar som grinden", () => {
     expect(createTransaction).not.toHaveBeenCalled();
   });
 
-  it("does not advertise the free generation on Hög or Extra hög", async () => {
+  it("does not advertise the free generation on Extra hög", async () => {
     getCurrentUser.mockResolvedValue({
       id: "user-1",
       email: "user@example.com",
       diamonds: 0,
       free_generation_available: true,
     });
-    for (const modelId of ["premium", "ultra"]) {
-      const body = await (
-        await GET(request(`action=generate&modelId=${modelId}&executionMode=codegen`))
-      ).json();
-      expect(body).toMatchObject({
-        freeGenerationEligible: false,
-        freeGenerationAvailable: false,
-        accountFreeGenerationAvailable: true,
-      });
-    }
+    const body = await (
+      await GET(request("action=generate&modelId=ultra&executionMode=codegen"))
+    ).json();
+    expect(body).toMatchObject({
+      freeGenerationEligible: false,
+      freeGenerationAvailable: false,
+      accountFreeGenerationAvailable: true,
+    });
+  });
+
+  // H19: förvalet Hög får den kostnadsfria första genereringen, precis som grinden.
+  it("advertises the free generation on Hög exactly like the gate", async () => {
+    getCurrentUser.mockResolvedValue({
+      id: "user-1",
+      email: "user@example.com",
+      diamonds: 0,
+      free_generation_available: true,
+    });
+    const body = await (
+      await GET(request("action=generate&modelId=premium&executionMode=codegen"))
+    ).json();
+    const gate = await prepareCredits(
+      new Request("http://localhost/api/engine/chats"),
+      "prompt.create",
+      { modelId: "premium" },
+      { allowFreeGeneration: true },
+    );
+    expect(gate).toMatchObject({ ok: true, usingFreeGeneration: true });
+    expect(body).toMatchObject({
+      canProceed: true,
+      freeGenerationEligible: true,
+      freeGenerationAvailable: true,
+      accountFreeGenerationAvailable: true,
+    });
   });
 
   it("lets the build through once the balance meets the start requirement", async () => {

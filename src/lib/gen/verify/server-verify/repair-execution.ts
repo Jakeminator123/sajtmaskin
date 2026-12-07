@@ -50,7 +50,7 @@ import {
   maybeAnalyzeVisualQAForPassedExportable,
   shouldPromoteAfterRepair,
 } from "../preview-quality-gate";
-import { DEFAULT_MODEL_ID, resolveChatModelTier } from "@/lib/models/catalog";
+import { LEGACY_FALLBACK_MODEL_ID, resolveChatModelTier } from "@/lib/models/catalog";
 import { resolvePhaseModel, resolvePhaseThinking } from "@/lib/models/phase-routing";
 import {
   LLM_FIXER_RETRY_TIMEOUT_MS,
@@ -676,7 +676,7 @@ export async function tryServerRepairLoop(params: {
   // `undefined` och runLlmFixer använde sin interna default — det bröt
   // förutsägbarheten i manifestens phaseRouting (reparation och fas 2 kunde
   // köra på olika tiers utan att det syntes i logs).
-  const fixerTier = originatingTier ?? DEFAULT_MODEL_ID;
+  const fixerTier = originatingTier ?? LEGACY_FALLBACK_MODEL_ID;
   const fixerModel = resolvePhaseModel(fixerTier, "fixer").modelId;
   const fixerThinking = resolvePhaseThinking(fixerTier, "fixer");
 

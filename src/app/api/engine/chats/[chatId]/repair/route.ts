@@ -48,7 +48,7 @@ import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { readRecurringPatternsForChat } from "@/lib/logging/recurring-patterns-reader";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { emit as emitBusEvent } from "@/lib/logging/event-bus";
-import { DEFAULT_MODEL_ID, resolveChatModelTier } from "@/lib/models/catalog";
+import { LEGACY_FALLBACK_MODEL_ID, resolveChatModelTier } from "@/lib/models/catalog";
 import { resolvePhaseModel, resolvePhaseThinking } from "@/lib/models/phase-routing";
 import {
   LLM_FIXER_RETRY_TIMEOUT_MS,
@@ -664,7 +664,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     ];
     let llmPasses = 0;
     const originatingChat = await getChat(chatId).catch(() => null);
-    const fixerTier = resolveChatModelTier(originatingChat) ?? DEFAULT_MODEL_ID;
+    const fixerTier = resolveChatModelTier(originatingChat) ?? LEGACY_FALLBACK_MODEL_ID;
     const fixerModel = resolvePhaseModel(fixerTier, "fixer").modelId;
     const fixerThinking = resolvePhaseThinking(fixerTier, "fixer");
 

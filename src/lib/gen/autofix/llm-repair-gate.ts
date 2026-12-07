@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { DEFAULT_MODEL_ID, type CanonicalModelId } from "@/lib/models/catalog";
+import { LEGACY_FALLBACK_MODEL_ID, type CanonicalModelId } from "@/lib/models/catalog";
 import { resolvePhaseModel, resolvePhaseThinking } from "@/lib/models/phase-routing";
 import { readRecurringPatternsForChat } from "@/lib/logging/recurring-patterns-reader";
 import { devLogAppend } from "@/lib/logging/dev-log";
@@ -16,7 +16,7 @@ export interface LlmRepairConfig {
 }
 
 export function resolveLlmRepairConfig(resolvedTier?: CanonicalModelId): LlmRepairConfig {
-  const fixerTier = resolvedTier ?? DEFAULT_MODEL_ID;
+  const fixerTier = resolvedTier ?? LEGACY_FALLBACK_MODEL_ID;
   const fixerModel = resolvePhaseModel(fixerTier, "fixer").modelId;
   const fixerThinking = resolvePhaseThinking(fixerTier, "fixer");
   return {
