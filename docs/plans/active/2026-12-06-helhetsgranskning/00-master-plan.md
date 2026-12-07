@@ -62,6 +62,7 @@ de sex PR:erna på preview, sedan agent, dossiers och kundunderlag.
 | 3 | [H15 Kundunderlag](aktiviteter/H15-kundunderlag-fore-forsta-bygget.md) | M | 5 | Mergad (åtgärd 1). Övriga väntar på ägaren. | #1964 |
 | 3 | [H16 Drift och CI](aktiviteter/H16-drift-och-ci-luckor.md) | S | 3 | Mergad (åtgärd 3 och checkpunkten i 6). Åtgärd 1, 2, 4 och 5 återstår och väntar på ägaren. | #1962 |
 | 3 | [H16b Commit-skyddet](aktiviteter/H16-drift-och-ci-luckor.md) | S | – | Mergad (`c6a07ba62`). Ägarbeslutet är registrerat som PR-kommentar. | #1963 |
+| 4 | [H20 Ett avstannat bygge släpper spärren](aktiviteter/H20-avstannat-bygge-slapper-sparren.md) | M | 4 | Byggd i fyra delar med test (D1-D4): städningen körs klart, döda kvitton byggs om, en tyst ström ges upp efter 50 s och 409 förklaras. Fyra uppföljningar och fyra ägarfrågor står i aktivitetsfilen. Väntar på granskning. | #1970 |
 
 Insats: S = högst en halv dags agentarbete, M = 1-3 dagar, L = mer. Planen
 själv (H00) är PR #1950. "Mergad" betyder mergad till `preview`; inget är
