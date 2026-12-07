@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
@@ -11,11 +12,18 @@ import {
   projectData,
   users,
 } from "@/lib/db/schema";
-import { kostnadsfriEventPath, readQuickMailCorrelation } from "@/lib/kostnadsfri/analytics-paths";
+import {
+  alinaQuestionStepEvent,
+  kostnadsfriEventPath,
+  kostnadsfriStepEventPath,
+  readQuickMailCorrelation,
+} from "@/lib/kostnadsfri/analytics-paths";
+import type { NormalizedAlinaAnswer } from "@/lib/kostnadsfri/alina-start-prompt";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
 import {
   acceptsQuickKey,
+  isQuickMailViewToken,
   QUICK_ATTEMPT_LIMIT,
   QUICK_EDIT_LEASE_MS,
   readQuickDemo,
@@ -27,6 +35,7 @@ import {
 } from "@/lib/kostnadsfri/quick-builder-campaign";
 import { buildQuickBuilderFiles } from "@/lib/kostnadsfri/quick-builder-files";
 import { quickMailCorrelationFromView } from "@/lib/kostnadsfri/quick-mail-link";
+import { readQuickStartRecord, type QuickStartRecord } from "@/lib/kostnadsfri/quick-start";
 import { DEFAULT_MODEL_ID } from "@/lib/models/catalog";
 import { resolveEngineModelId } from "@/lib/models/selection";
 import { checkFirstChatCapUnderLock } from "@/lib/projects/project-cap";
@@ -58,7 +67,18 @@ type Input = {
   sessionKey?: string;
   correlation?: string;
   userAgent?: string;
+  /**
+   * Alina's answers. Stored as a one-time pending start only when this call
+   * creates the project and `viewKey` is the mail's own 27-char token.
+   */
+  start?: { answers: NormalizedAlinaAnswer[] };
 };
+
+/** The existing pending start, if it is still unconsumed and belongs to this chat. */
+function openQuickStartId(extra: unknown, chatId: string): string | null {
+  const record = readQuickStartRecord(extra);
+  return record && record.consumedAt === null && record.chatId === chatId ? record.id : null;
+}
 
 /** A single invitation can create only one ordinary project and one baseline version. */
 export async function openQuickBuilder(input: Input) {
@@ -75,7 +95,12 @@ export async function openQuickBuilder(input: Input) {
     const signedSession =
       draft.demoUserId === input.userId &&
       acceptsQuickKey(page, draft, input.sessionKey, "session", input.sessionId);
-    if (!signedSession && !acceptsQuickKey(page, draft, input.editKey, "edit")) {
+    // D1 (2026-12-07): the mail's own short token alone gives the right to start.
+    if (
+      !signedSession &&
+      !acceptsQuickKey(page, draft, input.editKey, "edit") &&
+      !isQuickMailViewToken(page, draft, input.viewKey)
+    ) {
       throw new QuickBuilderUnavailable(
         403,
         "Öppna ägarlänken från företagets mejl för att redigera.",
@@ -117,7 +142,10 @@ export async function openQuickBuilder(input: Input) {
               eq(engineChats.id, marker.chatId),
             ),
           );
-        if (owned) return { marker, draft, created: false as const };
+        if (owned) {
+          // A later call never overwrites a pending start; it only hands back the open one.
+          return { marker, draft, created: false as const, quickStartId: openQuickStartId(page.extra_data, marker.chatId) };
+        }
       }
       throw new QuickBuilderUnavailable(
         409,
@@ -197,6 +225,8 @@ export async function openQuickBuilder(input: Input) {
       priorTextEdits: draft.completed.length,
       expiresAt: draft.expiresAt,
       ...(activationMailId ? { activationMailId } : {}),
+      // The D5 cost guards apply only to builders opened from the mail's own link.
+      ...(isQuickMailViewToken(page, draft, input.viewKey) ? { origin: "mail" as const } : {}),
     };
     const reportedId =
       activationMailId ?? readQuickMailCorrelation(input.correlation ?? null, null)?.messageId;
@@ -235,10 +265,25 @@ export async function openQuickBuilder(input: Input) {
       pending: null,
       attempts: QUICK_ATTEMPT_LIMIT,
     };
+    // Only the mail token's own page may store a start, and its step rows carry
+    // only the mail id the server verified from that token, never a client header.
+    const quickStart: QuickStartRecord | null = input.start && isQuickMailViewToken(page, draft, input.viewKey)
+      ? {
+          version: 1,
+          id: randomUUID(),
+          projectId,
+          chatId: chat.id,
+          initialVersionId: version.id,
+          answers: input.start.answers,
+          ...(serverTrace ? { correlation: serverTrace } : {}),
+          createdAt: Date.now(),
+          consumedAt: null,
+        }
+      : null;
     await tx
       .update(kostnadsfriPages)
       .set({
-        extra_data: sql`coalesce(${kostnadsfriPages.extra_data}, '{}'::jsonb) || ${JSON.stringify({ quickDemo: savedDraft, quickBuilder: marker })}::jsonb`,
+        extra_data: sql`coalesce(${kostnadsfriPages.extra_data}, '{}'::jsonb) || ${JSON.stringify({ quickDemo: savedDraft, quickBuilder: marker, ...(quickStart ? { quickStart } : {}) })}::jsonb`,
         updated_at: now,
       })
       .where(eq(kostnadsfriPages.id, page.id));
@@ -269,10 +314,29 @@ export async function openQuickBuilder(input: Input) {
       input.correlation,
       tx,
     );
-    return { marker, draft: savedDraft, created: true as const };
+    if (quickStart) {
+      // D6: the button press and each question outcome, in the transaction that stores the pending start.
+      const steps = [
+        ...quickStart.answers.map((answer) =>
+          alinaQuestionStepEvent(answer.position, answer.kind === "skipped" ? "hoppad" : "besvarad")),
+        "bygge" as const,
+      ];
+      for (const step of steps) {
+        await recordPageView(
+          kostnadsfriStepEventPath(input.slug, step),
+          input.sessionId,
+          input.userId,
+          undefined,
+          input.userAgent,
+          quickStart.correlation,
+          tx,
+        );
+      }
+    }
+    return { marker, draft: savedDraft, created: true as const, quickStartId: quickStart?.id ?? null };
   });
   if (prepared.created) {
     await invalidateProjectListCache(input.userId, input.sessionId);
   }
-  return { marker: prepared.marker, draft: prepared.draft };
+  return { marker: prepared.marker, draft: prepared.draft, quickStartId: prepared.quickStartId };
 }

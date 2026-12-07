@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
-import { acceptsQuickKey, newQuickDemo, quickEditingPaused, quickInviteUrl, quickSessionKey, readQuickDemo, sameQuickCompany } from "./quick-access";
+import { acceptsQuickKey, isQuickMailViewToken, newQuickDemo, quickEditingPaused, quickInviteUrl, quickSessionKey, readQuickDemo, sameQuickCompany } from "./quick-access";
 import { reserveQuickEdit, settleQuickEdit } from "./quick-edit";
+import { prepareQuickMailTokens } from "./quick-mail-link";
 import { prepareQuickSite } from "./quick-site";
 
 const profile = { companyName: "Provkafé AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." };
@@ -28,6 +29,24 @@ describe("personal quick invite", () => {
     expect(acceptsQuickKey(page, { ...draft, nonce: "revoked" }, view, "view")).toBe(false);
     const session = quickSessionKey(page, draft, "one");
     expect(acceptsQuickKey(page, draft, session, "session", "two")).toBe(false);
+  });
+  it("builds links on the public app host even on a Vercel preview deployment", () => {
+    const { page, draft } = fixture();
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("VERCEL_URL", "sajtmaskin-git-preview-team.vercel.app");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://preview.sajtmaskin.se");
+    expect(new URL(quickInviteUrl(page, draft)).origin).toBe("https://preview.sajtmaskin.se");
+  });
+  it("treats only a stored 27-char mail token as the start right", () => {
+    const { page, draft } = fixture();
+    const mail = prepareQuickMailTokens(page, draft, { mailId: "a".repeat(32), variant: "rent" });
+    const stored = mail.next!;
+    const view = new URL(quickInviteUrl(page, stored)).searchParams.get("visa");
+    expect(isQuickMailViewToken(page, stored, mail.view)).toBe(true);
+    expect(isQuickMailViewToken(page, stored, mail.image)).toBe(false);
+    expect(isQuickMailViewToken(page, draft, mail.view)).toBe(false);
+    expect(isQuickMailViewToken(page, stored, view)).toBe(false);
+    expect(isQuickMailViewToken(page, stored, null)).toBe(false);
   });
   it("honours expiration, opt-out, company identity and the flag", () => {
     const { page, draft } = fixture();

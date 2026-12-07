@@ -145,6 +145,7 @@
     "GOOGLE_CLIENT_SECRET_DEV",
     "IMPLEMENT_UNDERSCORE_CLAW",
     "KOSTNADSFRI_API_KEY",
+    "KOSTNADSFRI_DAILY_FREE_BUILDS",
     "KOSTNADSFRI_LOOKUP_SECRET",
     "KOSTNADSFRI_LOOKUP_URL",
     "KOSTNADSFRI_PASSWORD_SEED",
@@ -311,6 +312,12 @@
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["preview", "production"],
       "notes": "Value 1 accepts explicitly requested quick campaign invitations. Existing and unsupported invitations use the regular flow."
+    },
+    {
+      "key": "KOSTNADSFRI_DAILY_FREE_BUILDS",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Backstop for campaign-free generations in builders opened from the mail's own /q link, per Stockholm day across all invitations (decision D5 2026-12-07, taken on Jakob's delegation; see docs/decisions/README.md). Unset keeps the default 150; 0 turns free direct-link builds off; a value that is not a whole number keeps the default. Counts builds admitted by the credit gate, including aborted, failed and running ones. The classic campaign path, including the quick proposal reached after the password, is not counted or blocked."
     },
     {
       "key": "NODE_ENV",

@@ -3,6 +3,8 @@ import { NextRequest } from "next/server";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
 import { newQuickDemo, quickInviteUrl, quickSessionKey, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
+import { prepareQuickMailTokens } from "@/lib/kostnadsfri/quick-mail-link";
+import { buildAlinaQuestions } from "@/lib/kostnadsfri/alina-questions";
 import { POST } from "./route";
 
 const api = vi.hoisted(() => ({
@@ -153,6 +155,115 @@ describe("private demo endpoint", () => {
     api.lookup.mockResolvedValue(null);
     expect(await (await send({ kind: "state", editKey }, { cookie })).json()).toMatchObject({ canEdit: false, canStart: false });
   });
+  describe("mail token start right (D1) and Alina steps", () => {
+    const mailId = "c".repeat(32);
+    let mailToken: string;
+    beforeEach(() => {
+      const prepared = prepareQuickMailTokens(row, draft, { mailId, variant: "rent" });
+      draft = prepared.next!;
+      row.extra_data = { quickDemo: draft };
+      mailToken = prepared.view;
+    });
+    const paths = () => api.metric.mock.calls.map(call => call[0]);
+
+    it("lets the 27-char mail token alone start, while the long view key still cannot", async () => {
+      expect(await (await send({ kind: "state" }, { key: mailToken })).json()).toMatchObject({ canStart: true, canEdit: false, inBuilder: false });
+      expect(await (await send({ kind: "state" })).json()).toMatchObject({ canStart: false });
+      expect((await send({ kind: "builder" })).status).toBe(403);
+      expect(api.builder).not.toHaveBeenCalled();
+      api.lookup.mockResolvedValue({ id: "synthetic", provider: "kostnadsfri_claimed" });
+      expect(await (await send({ kind: "state" }, { key: mailToken })).json()).toMatchObject({ canStart: false });
+    });
+
+    it("asks a recipient signed in elsewhere to switch account in plain words, and keeps the classic wording", async () => {
+      api.current.mockResolvedValue({ id: "ordinary-user", email: "member@example.test" });
+      const mail = await send({ kind: "builder" }, { key: mailToken });
+      expect(mail.status).toBe(409);
+      expect(await mail.json()).toEqual({
+        requiresAccountSwitch: true,
+        error: "Du är inloggad med ett annat konto. Byt konto för att öppna byggaren för Fika AB.",
+      });
+      const classic = await send({ kind: "builder", editKey });
+      expect(await classic.json()).toEqual({
+        requiresAccountSwitch: true,
+        error: "Du är inloggad på ett annat konto. Byt till företagets demokonto för att öppna dess byggare.",
+      });
+      expect(api.builder).not.toHaveBeenCalled();
+    });
+
+    it("counts the quick view on the first state call without consent and Alina only for a page that may start", async () => {
+      await send({ kind: "state", firstLoad: true }, { key: mailToken });
+      expect(paths()).toEqual(["/kostnadsfri/fika-ab/snabbvisning", "/kostnadsfri/fika-ab/alina"]);
+      const correlation = `kostnadsfri-klick/rent/${mailId}`;
+      expect(api.metric.mock.calls.map(call => call[5])).toEqual([correlation, correlation]);
+      api.metric.mockClear();
+      await send({ kind: "state" }, { key: mailToken });
+      expect(paths()).toEqual([]);
+    });
+
+    it("counts the classic path's long key exactly as before: only on «view», never on a first state call", async () => {
+      await send({ kind: "state", firstLoad: true });
+      await send({ kind: "state", editKey, firstLoad: true });
+      await send({ kind: "state", editKey });
+      expect(paths()).toEqual([]);
+      await send({ kind: "view", editKey });
+      expect(paths()).toEqual(["/kostnadsfri/fika-ab/snabbvisning"]);
+      // The long key's view carries no verified mail id, as before.
+      expect(api.metric.mock.calls[0][5]).toBeUndefined();
+    });
+
+    it("ignores Alina's answers unless the builder call carries the mail token", async () => {
+      const question = buildAlinaQuestions(draft.site)[0];
+      const start = { answers: [{ questionId: question.id, choiceId: question.choices[0].id }] };
+      expect((await send({ kind: "builder", editKey, start })).status).toBe(200);
+      expect(api.builder).toHaveBeenLastCalledWith(expect.objectContaining({ editKey, start: undefined }));
+      expect((await send({ kind: "builder", start }, { key: mailToken })).status).toBe(200);
+      expect(api.builder.mock.lastCall![0].start.answers).toHaveLength(1);
+    });
+
+    it("records no Alina step once the builder project exists", async () => {
+      draft.demoUserId = "synthetic";
+      row.extra_data = { quickDemo: draft, quickBuilder: {
+        version: 1, projectId: "demo-project", chatId: "demo-chat", initialVersionId: "v1", priorTextEdits: 0, expiresAt: draft.expiresAt,
+      } };
+      api.policy.mockResolvedValue({ quickRemaining: 3, quickVerifying: 0 });
+      expect(await (await send({ kind: "state", firstLoad: true }, { key: mailToken })).json()).toMatchObject({ canStart: true, inBuilder: true });
+      expect(paths()).toEqual(["/kostnadsfri/fika-ab/snabbvisning"]);
+    });
+
+    it("opens the builder with the mail token only and passes normalized answers", async () => {
+      api.builder.mockImplementationOnce(async () => ({ marker: { projectId: "demo-project", chatId: "demo-chat" }, draft, quickStartId: null }));
+      const plain = await send({ kind: "builder" }, { key: mailToken });
+      expect(await plain.json()).toEqual({ url: "/builder?project=demo-project&chatId=demo-chat" });
+      expect(api.builder).toHaveBeenLastCalledWith(expect.objectContaining({ viewKey: mailToken, editKey: undefined, start: undefined }));
+
+      const id = "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
+      api.builder.mockImplementationOnce(async () => ({ marker: { projectId: "demo-project", chatId: "demo-chat" }, draft, quickStartId: id }));
+      const question = buildAlinaQuestions(draft.site)[0];
+      const started = await send({ kind: "builder", start: { answers: [
+        { questionId: question.id, choiceId: question.choices[0].id },
+        { questionId: "action", skipped: true },
+        { questionId: "focus-x", text: "okänd fråga" },
+      ] } }, { key: mailToken });
+      expect(await started.json()).toEqual({ url: `/builder?project=demo-project&chatId=demo-chat&quickStart=${id}` });
+      const answers = api.builder.mock.lastCall![0].start.answers;
+      expect(answers).toEqual([
+        { questionId: question.id, position: 1, kind: "choice", choiceId: question.choices[0].id, label: question.choices[0].label },
+        { questionId: "action", position: 2, kind: "skipped" },
+      ]);
+    });
+
+    it("rejects malformed or oversized answers before anything is created", async () => {
+      expect((await send({ kind: "builder", start: { answers: [{ questionId: "focus", choiceId: "a", skipped: true }] } }, { key: mailToken })).status).toBe(400);
+      expect((await send({ kind: "builder", start: { answers: [{ questionId: "focus", text: "x".repeat(201) }] } }, { key: mailToken })).status).toBe(400);
+      const four = Array.from({ length: 4 }, () => ({ questionId: "focus", skipped: true }));
+      expect((await send({ kind: "builder", start: { answers: four } }, { key: mailToken })).status).toBe(400);
+      expect((await send({ kind: "builder", start: { answers: [] }, pad: "x".repeat(5000) }, { key: mailToken })).status).toBe(413);
+      expect(api.builder).not.toHaveBeenCalled();
+      expect(api.user).not.toHaveBeenCalled();
+    });
+  });
+
   it("does not apply a pending rewrite once the demo owner has been transferred", async () => {
     await send({ kind: "start", editKey });
     const cookie = quickSessionKey(row, draft, "sid");

@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   KOSTNADSFRI_INFORMATION_PATH,
+  KOSTNADSFRI_STEP_EVENTS,
+  alinaQuestionStepEvent,
   classifyKostnadsfriSlug,
   isInviteSlug,
+  isKostnadsfriStepEvent,
   isServerOnlyKostnadsfriPath,
   kostnadsfriEventPath,
+  kostnadsfriStepEventPath,
   kostnadsfriVisitPath,
   parseKostnadsfriAnalyticsPath,
+  parseKostnadsfriStepPath,
   quickMailCorrelationReferrer,
   readQuickMailCorrelation,
 } from "./analytics-paths";
@@ -75,6 +80,32 @@ describe("kostnadsfri analytics paths", () => {
     expect(isServerOnlyKostnadsfriPath(kostnadsfriEventPath("ikea-ab", "wizard"))).toBe(false);
     expect(isServerOnlyKostnadsfriPath(kostnadsfriEventPath("ikea-ab", "konto"))).toBe(false);
     expect(isServerOnlyKostnadsfriPath("/builder")).toBe(false);
+  });
+
+  it.each([...KOSTNADSFRI_STEP_EVENTS])("round-trips the server-only step event %s", (event) => {
+    const path = kostnadsfriStepEventPath("kafe-ab", event);
+    expect(path).toBe(`/kostnadsfri/kafe-ab/${event}`);
+    expect(parseKostnadsfriStepPath(path)).toEqual({ slug: "kafe-ab", event });
+    expect(parseKostnadsfriStepPath(path + "/")).toEqual({ slug: "kafe-ab", event });
+    expect(isKostnadsfriStepEvent(event)).toBe(true);
+    expect(isServerOnlyKostnadsfriPath(path)).toBe(true);
+    expect(isServerOnlyKostnadsfriPath(path + "/")).toBe(true);
+    // The admin funnel parser and its types stay unchanged until the read side counts steps.
+    expect(parseKostnadsfriAnalyticsPath(path)).toBeNull();
+  });
+
+  it("maps question outcomes to step events and rejects other step-like paths", () => {
+    expect(alinaQuestionStepEvent(1, "besvarad")).toBe("fraga1-besvarad");
+    expect(alinaQuestionStepEvent(2, "hoppad")).toBe("fraga2-hoppad");
+    expect(alinaQuestionStepEvent(3, "besvarad")).toBe("fraga3-besvarad");
+    expect(isKostnadsfriStepEvent("fraga4-besvarad")).toBe(false);
+    expect(isKostnadsfriStepEvent("snabbvisning")).toBe(false);
+    expect(parseKostnadsfriStepPath("/kostnadsfri/kafe-ab")).toBeNull();
+    expect(parseKostnadsfriStepPath("/kostnadsfri/kafe-ab/bygge/mer")).toBeNull();
+    expect(parseKostnadsfriStepPath("/kostnadsfri//bygge")).toBeNull();
+    expect(parseKostnadsfriStepPath("/kostnadsfri/kafe-ab/snabbvisning")).toBeNull();
+    expect(parseKostnadsfriStepPath("/annat/kafe-ab/bygge")).toBeNull();
+    expect(isServerOnlyKostnadsfriPath("/kostnadsfri/kafe-ab/bygge/mer")).toBe(false);
   });
 
   it("accepts generated company slugs and rejects junk tokens", () => {

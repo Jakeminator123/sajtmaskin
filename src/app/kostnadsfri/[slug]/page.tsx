@@ -9,6 +9,7 @@ import { KostnadsfriPage } from "@/components/kostnadsfri/kostnadsfri-page";
 import { QuickDemoPage } from "@/components/kostnadsfri/quick-demo-page";
 import { acceptsQuickKey, QUICK_EDIT_LIMIT, readQuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { renderQuickSiteHtml } from "@/lib/kostnadsfri/quick-site";
+import { buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 
 /**
  * /kostnadsfri/[slug] — Server-side rendered page
@@ -21,6 +22,8 @@ import { renderQuickSiteHtml } from "@/lib/kostnadsfri/quick-site";
  * Flow: PasswordGate -> MiniWizard -> follow-up wait -> one init-build -> Builder.
  * With `?visa=<nyckel>` the prepared quick proposal is shown instead, and a
  * verified code leads there too when the invitation has one (verify `quickPath`).
+ * The mail's short link (`/q/<27 chars>`) also gets Alina's questions before
+ * the builder starts.
  */
 
 interface PageProps {
@@ -66,9 +69,14 @@ export default async function KostnadsfriSlugPage({ params, searchParams }: Page
         const quick = readQuickDemo(page);
         if (quick && acceptsQuickKey(page, quick, query.visa, "view")) {
           const mailId = typeof query.mail_id === "string" && /^[a-f0-9]{32}$/.test(query.mail_id) ? query.mail_id : undefined;
+          // Bara mejlets korta länk (27 tecken) får Alinas frågor. Den långa
+          // nyckeln (klassiska vägens quickPath och reservlänken) visar
+          // förslaget som förut.
+          const alina = query.visa.length === 27 ? buildAlinaStart(quick.site) : undefined;
           return <QuickDemoPage slug={slug} companyName={quick.site.companyName} viewKey={query.visa}
             mailId={mailId} variant={query.variant === "rent" || query.variant === "animated" ? query.variant : undefined}
-            initialHtml={renderQuickSiteHtml(quick.site)} initialRemaining={QUICK_EDIT_LIMIT - quick.completed.length} />;
+            initialHtml={renderQuickSiteHtml(quick.site)} initialRemaining={QUICK_EDIT_LIMIT - quick.completed.length}
+            alina={alina} />;
         }
       }
       // Check if DB page is still accessible (expiry etc.)
