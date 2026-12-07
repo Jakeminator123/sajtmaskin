@@ -53,7 +53,7 @@ import { ensureQuickDemo } from "@/lib/db/services/kostnadsfri-quick";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
 import { quickEnabled, quickInviteUrl } from "@/lib/kostnadsfri/quick-access";
 import { hasQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
-import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
+import { prepareRecognizedQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { withRateLimit } from "@/lib/rate-limit";
 
 const MAX_VERIFY_BODY_BYTES = 4_096;
@@ -180,9 +180,9 @@ async function quickPathForVerified(
   if (!quickEnabled()) return null;
   // Ett bygge som startade i guiden fortsätter där.
   if (options.hasBoundProject && !hasQuickBuilderCampaignMarker(page.extra_data)) return null;
-  // `prepareQuickSite` ger inget förslag när branschen inte känns igen.
+  // Den klassiska vägen ändras inte av D7: utan igenkänd bransch eller styrkt fotomall gäller guiden.
   const quick = await ensureQuickDemo(page.slug, (row) =>
-    prepareQuickSite({
+    prepareRecognizedQuickSite({
       companyName: row.company_name,
       industry: row.industry,
       businessDescription: companyData.profile?.businessDescription,
