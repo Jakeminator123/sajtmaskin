@@ -11,7 +11,10 @@ import { expireCookieSetOptions } from "@/lib/auth/host-cookies";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
 import { recordPageView } from "@/lib/db/services/analytics";
 import { findOrCreateKostnadsfriCampaignUser } from "@/lib/db/services/kostnadsfri-account";
-import { getKostnadsfriBoundProjectIdForOwner } from "@/lib/db/services/kostnadsfri-campaign";
+import {
+  getKostnadsfriBoundProjectIdForOwner,
+  getKostnadsfriReentryProject,
+} from "@/lib/db/services/kostnadsfri-campaign";
 import { updateUserLastLogin } from "@/lib/db/services/users";
 import {
   backfillKostnadsfriPageProfile,
@@ -280,6 +283,7 @@ async function verifyInvitation(
       mailId?: string,
       page?: KostnadsfriPage,
       variant?: string,
+      expired = false,
     ) => {
       // Query input is correlation only. It is signed into the receipt solely
       // when it names an accepted event for this exact slug; changing mail_id
@@ -304,12 +308,28 @@ async function verifyInvitation(
               return null;
             })
           : null;
+      // Återinträde (ägarbeslut 2026-12-07): a site already built on the
+      // invitation's unsaved campaign account opens in the builder, also after
+      // the proposal's time limit and the invitation's end date. It gives no
+      // free build; the guide would otherwise start over and meet a credit stop.
+      const reentry =
+        page && account === "campaign" && !quickPath
+          ? await getKostnadsfriReentryProject(slug).catch(() => null)
+          : null;
+      const reentryPath =
+        reentry && reentry.userId === userId
+          ? `/builder?${new URLSearchParams({ project: reentry.projectId, chatId: reentry.chatId })}`
+          : null;
+      if (expired && !reentryPath) {
+        return NextResponse.json({ success: false, error: "Denna länk har gått ut." }, { status: 403 });
+      }
       const response = NextResponse.json({
         success: true,
         companyData,
         account,
         ...(boundProjectId ? { boundProjectId } : {}),
         ...(quickPath ? { quickPath } : {}),
+        ...(reentryPath ? { reentryPath } : {}),
       });
       const secure = new URL(request.url).protocol === "https:";
       const claimCookie = campaignClaimCookieName(secure);
@@ -375,7 +395,8 @@ async function verifyInvitation(
     if (page) {
       // Mode 1: DB record exists — use stored hash + check accessibility
       const access = isPageAccessible(page);
-      if (!access.accessible) {
+      // Past the end date the code only leads back to a built site (återinträde).
+      if (!access.accessible && !(await getKostnadsfriReentryProject(slug).catch(() => null))) {
         return NextResponse.json({ success: false, error: access.reason }, { status: 403 });
       }
 
@@ -391,6 +412,7 @@ async function verifyInvitation(
         mailId,
         page,
         variant,
+        !access.accessible,
       );
     }
 

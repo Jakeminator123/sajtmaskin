@@ -71,8 +71,37 @@ describe("private demo endpoint", () => {
       priorTextEdits: 0, expiresAt: draft.expiresAt,
     } };
     api.policy.mockResolvedValue({ quickRemaining: 2, quickVerifying: 1 });
-    expect(await (await send({ kind: "state", editKey })).json()).toMatchObject({ remaining: 2, verifying: 1, inBuilder: true });
+    expect(await (await send({ kind: "state", editKey })).json()).toMatchObject({ remaining: 2, verifying: 1, inBuilder: true, live: true });
     expect(await (await send({ kind: "state" })).json()).toMatchObject({ verifying: 0, inBuilder: false });
+  });
+
+  // Återinträde (ägarbeslut 2026-12-07): after the proposal's time limit or the
+  // invitation's end date, an opened builder is still reachable, nothing else is.
+  it("only shows the state and opens the builder of an opened proposal after its time limit and the end date", async () => {
+    draft.demoUserId = "synthetic";
+    row.extra_data = { quickDemo: draft, quickBuilder: {
+      version: 1, projectId: "demo-project", chatId: "demo-chat", initialVersionId: "v1",
+      priorTextEdits: 0, expiresAt: draft.expiresAt,
+    } };
+    api.policy.mockResolvedValue({ quickRemaining: 0, quickVerifying: 0 });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(draft.expiresAt + 1);
+      for (const status of ["active", "expired"]) {
+        row.status = status as KostnadsfriPage["status"];
+        // `live: false` lets the page hide the download the server refuses below.
+        expect(await (await send({ kind: "state", editKey })).json()).toMatchObject({ remaining: 0, inBuilder: true, canStart: true, live: false });
+        const opened = await send({ kind: "builder", editKey });
+        expect(await opened.json()).toEqual({ url: "/builder?project=demo-project&chatId=demo-chat" });
+        expect((await send({ kind: "download" })).status).toBe(403);
+        expect((await send({ kind: "start", editKey })).status).toBe(403);
+      }
+      // A proposal that never opened the builder is gone, as before.
+      row.extra_data = { quickDemo: draft };
+      expect((await send({ kind: "state", editKey })).status).toBe(403);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("opens a seeded ordinary builder only after the owner acts and preserves a different login until confirmed", async () => {

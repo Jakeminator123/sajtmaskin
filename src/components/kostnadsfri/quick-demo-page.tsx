@@ -84,6 +84,8 @@ export function QuickDemoPage({
   const [returning, setReturning] = useState(false);
   const [alinaError, setAlinaError] = useState("");
   const [inBuilder, setInBuilder] = useState(false);
+  /** False past the proposal's time limit (återinträde): the server gives no download then. */
+  const [live, setLive] = useState(true);
   const [switchAccount, setSwitchAccount] = useState(false);
   const [busy, setBusy] = useState<"builder" | "download" | null>(null);
   const [message, setMessage] = useState("");
@@ -125,6 +127,7 @@ export function QuickDemoPage({
           setCanBuild(Boolean(state.canEdit || state.canStart));
           setCanStart(Boolean(state.canStart));
           setInBuilder(Boolean(state.inBuilder));
+          setLive(state.live !== false);
           setRemaining(state.remaining);
           setVerifying(state.verifying ?? 0);
         })
@@ -315,9 +318,11 @@ export function QuickDemoPage({
               {verifying > 0 && ` · ${verifying} verifieras`}
             </span>
           )}
-          <button className={secondary} type="button" onClick={download} disabled={Boolean(busy)}>
-            {inBuilder ? "Ladda ned ursprungsförslaget" : "Ladda ned"}
-          </button>
+          {live && (
+            <button className={secondary} type="button" onClick={download} disabled={Boolean(busy)}>
+              {inBuilder ? "Ladda ned ursprungsförslaget" : "Ladda ned"}
+            </button>
+          )}
           {canBuild && !switchAccount && !alinaQuestions && (
             <button
               className={`${primary}${greeting ? " max-sm:hidden" : ""}`}

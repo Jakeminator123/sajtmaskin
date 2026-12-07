@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { KOSTNADSFRI_INFORMATION_PATH } from "@/lib/kostnadsfri/analytics-paths";
 import { PasswordGate } from "./password-gate";
@@ -45,5 +45,24 @@ describe("PasswordGate", () => {
     expect(field.getAttribute("autocomplete")).toBe("one-time-code");
     fireEvent.change(field, { target: { value: "Sommar 2026" } });
     expect(field.value).toBe("Sommar 2026");
+  });
+
+  // Återinträde (ägarbeslut 2026-12-07): the code leads back to the site built on
+  // the invitation's unsaved campaign account only if the gate passes the path on.
+  it("lämnar verifieringens väg tillbaka till byggaren vidare", async () => {
+    const reentryPath = "/builder?project=project_built&chatId=chat_built";
+    const companyData = { companyName: "Acme AB" };
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      new Response(JSON.stringify({ success: true, companyData, account: "campaign", reentryPath }), { status: 200 })));
+    const onSuccess = vi.fn();
+    try {
+      render(<PasswordGate slug="acme-ab" companyName="Acme AB" onSuccess={onSuccess} />);
+      fireEvent.change(screen.getByLabelText("Koden från mejlet"), { target: { value: "kR7mXp2q" } });
+      fireEvent.click(screen.getByRole("button", { name: "Kom igång" }));
+      await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce());
+      expect(onSuccess).toHaveBeenCalledWith(companyData, "campaign", null, null, reentryPath);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

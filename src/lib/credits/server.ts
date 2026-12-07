@@ -125,6 +125,9 @@ export async function evaluateCredits(
             sessionId: options.sessionId,
             phase: options.campaignPhase,
             chatId: options.campaignChatId,
+            // Kampanjens gratisbyggen gäller bara Låg, Mellan och Hög, på alla
+            // vägar (ägarbeslut 2026-12-07). Extra hög prissätts som vanligt.
+            modelTier: context.modelId,
           })
         : null;
     const campaignBenefit = campaignPolicy?.benefit ?? null;

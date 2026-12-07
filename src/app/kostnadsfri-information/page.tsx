@@ -7,7 +7,7 @@ import { Footer } from "@/components/layout/footer";
 export const metadata: Metadata = {
   title: "Information om er kostnadsfria hemsida",
   description:
-    "Erbjudandet till utvalda nystartade företag: en första hemsida, en uppföljning och nedladdning av koden. Från Pretty Good B.V.",
+    "Erbjudandet till utvalda nystartade företag: en första hemsida, ändringar som ingår och nedladdning av koden. Från Pretty Good B.V.",
   robots: { index: false, follow: false },
 };
 
@@ -15,12 +15,12 @@ const included = [
   {
     icon: Sparkles,
     title: "En första hemsida",
-    text: "En kostnadsfri första generering utifrån er verksamhet och era önskemål.",
+    text: "Ett kostnadsfritt förslag eller första bygge utifrån er verksamhet. Ni behöver inte logga in.",
   },
   {
     icon: MessageSquare,
-    title: "En uppföljning",
-    text: "Beskriv vad ni vill ändra. En uppföljande generering av samma hemsida ingår.",
+    title: "Ändringar som ingår",
+    text: "Beskriv vad ni vill ändra i byggaren. Ändringar av samma hemsida ingår, se nedan hur många.",
   },
   {
     icon: Download,
@@ -99,19 +99,33 @@ export default function KostnadsfriInformationPage() {
               <Section title="Så kommer ni igång">
                 <ol className="list-decimal space-y-3 pl-5">
                   <li>Öppna er personliga länk och ange koden från mejlet.</li>
-                  <li>Kontrollera verksamhetsuppgifterna och beskriv hemsidan ni vill skapa.</li>
-                  <li>Svara på Alinas frågor eller hoppa över.</li>
                   <li>
-                    Logga in eller skapa ett konto. Först därefter byggs hemsidan. Svaren sparas
-                    även om ni fortsätter med Google eller e-postverifiering.
+                    Känner vi igen er bransch visas ett färdigt förslag till hemsida direkt. Öppna
+                    det i byggaren när ni vill ändra något.
                   </li>
-                  <li>Gör en uppföljande ändringsomgång och ladda ner koden om ni vill.</li>
+                  <li>
+                    Annars får ni en kort guide. Kontrollera verksamhetsuppgifterna, beskriv
+                    hemsidan och svara på Alinas frågor eller hoppa över. Sedan byggs hemsidan.
+                  </li>
+                  <li>
+                    Ni behöver inte logga in. Hemsidan byggs på ett konto som hör till inbjudan. Är
+                    ni redan inloggade med ett eget konto används det, och då får ni guiden.
+                  </li>
+                  <li>
+                    Utan sparat konto kommer ni tillbaka till hemsidan i byggaren med samma länk och
+                    kod, även när tiden för gratisändringarna har gått ut.
+                  </li>
+                  <li>
+                    Spara inbjudans konto med er e-post eller Google för att logga in själva och
+                    kunna publicera hemsidan. Hemsidan flyttas då till ert eget konto.
+                  </li>
                 </ol>
                 <p>
-                  Erbjudandet omfattar en första generering (init) och en uppföljande generering
-                  (follow-up) av samma hemsida per inbjudet företag, på ett vanligt Sajtmaskin-konto.
-                  Det gäller även om ni redan har ett konto. Att öppna länken igen ger inga nya
-                  gratisgenereringar. Hemsidan byggs som standard på nivån Hög.
+                  Det här ingår utan kostnad per inbjudet företag. Får ni ett färdigt förslag ingår
+                  förslaget och tre ändringar i byggaren, i upp till 30 dagar från att ni först ser
+                  förslaget. Får ni guiden ingår ett första bygge och en ändring av samma hemsida.
+                  Gratisbyggena gäller upp till nivån Hög, som är förvald. Extra hög ingår inte.
+                  Att öppna länken igen ger inga nya gratisändringar. Koden kan ni ladda ner.
                 </p>
               </Section>
 
