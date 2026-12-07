@@ -133,6 +133,8 @@ export const serverSchema = z.object({
   /** Profilfallback mot utskicksverktyget — av när secret saknas. */
   KOSTNADSFRI_LOOKUP_SECRET: z.string().optional(),
   KOSTNADSFRI_LOOKUP_URL: z.string().url().optional(),
+  /** Kostnadsfria direktlänksbyggen per Stockholmsdygn (default 150, 0 = av). */
+  KOSTNADSFRI_DAILY_FREE_BUILDS: z.string().optional(),
 
   // OpenClaw (Sajtagenten)
   OPENCLAW_GATEWAY_URL: z.string().optional(),

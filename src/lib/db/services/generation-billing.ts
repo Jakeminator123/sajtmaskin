@@ -58,7 +58,8 @@ export type GenerationBillingSettings = {
  *
  * Migrationen och äldre databaser har raden 300 öre, och `ensureSettings`
  * skriver aldrig över en befintlig rad. Värdet begränsas därför vid läsning,
- * så att en lagrad rad över paketpriset räknas som paketpriset utan migration.
+ * så att en lagrad rad över listpriset (Startpaketets pris per credit) räknas
+ * som listpriset utan migration.
  */
 function effectiveSekPerCreditOre(storedOre: number): number {
   return Math.min(storedOre, CREDIT_PACKAGE_SEK_PER_CREDIT_ORE);
@@ -121,9 +122,9 @@ export async function updateGenerationBillingSettings(input: {
     throw new RangeError("USD/SEK måste vara mellan 1 och 100.");
   }
   if (sekPerCreditOre < 1 || sekPerCreditOre > CREDIT_PACKAGE_SEK_PER_CREDIT_ORE) {
-    // Ett kreditvärde över paketpriset ger för få credits per bygge (H03, E1).
+    // Ett kreditvärde över listpriset ger för få credits per bygge (H03, E1).
     throw new RangeError(
-      `SEK per credit måste vara mellan 0,01 och ${formatSekPerCredit(CREDIT_PACKAGE_SEK_PER_CREDIT_ORE)}, som är vad kunden betalar för en credit.`,
+      `SEK per credit måste vara mellan 0,01 och ${formatSekPerCredit(CREDIT_PACKAGE_SEK_PER_CREDIT_ORE)}, som är listpriset för en credit (Startpaketets pris).`,
     );
   }
 
@@ -1210,8 +1211,10 @@ export type GenerationBillingLedgerRow = {
 };
 
 /**
- * Kreditvärdet är brutto: paketpriset inklusive moms (E1 2026-12-06). Admin
+ * Kreditvärdet är brutto: listpriset inklusive moms (E1 2026-12-06). Admin
  * visar Debiterat och Marginal netto, så bruttot delas med (100 + moms) / 100.
+ * Paketrabatten (2026-12-07) är inte avdragen: en credit ur ett större paket
+ * räknas till listpris här, fast kunden betalade mindre för den.
  * TS-vägen och SQL-vägen ({@link chargedCreditValueSql}) använder samma
  * nämnare och avrundar per rad, så de kan inte glida isär.
  */

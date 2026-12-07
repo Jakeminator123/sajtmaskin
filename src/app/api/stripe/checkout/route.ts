@@ -7,6 +7,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/auth";
+import { buyCreditsCheckoutUrls } from "@/lib/billing/buy-credits-return";
 import { createCreditCheckoutSession } from "@/lib/billing/stripe-credit-checkout";
 import {
   creditPackageIdFromPurchaseDescription,
@@ -59,8 +60,11 @@ export async function GET(req: NextRequest) {
       if (!credited) {
         return NextResponse.json({ success: true, credited: false });
       }
+      // Köpets credits avgör vilket belopp som gällde: en checkout från före
+      // en prisändring rapporterar det som betalades, inte dagens pris.
       const measurement = creditPackageMeasurement(
         creditPackageIdFromPurchaseDescription(transaction?.description),
+        Number(transaction?.amount),
       );
       return NextResponse.json({
         success: true,
@@ -110,11 +114,11 @@ export async function POST(req: NextRequest) {
       }
 
       const body = await req.json().catch(() => null);
-      const packageId =
-        body && typeof body === "object" && !Array.isArray(body) &&
-        typeof (body as Record<string, unknown>).packageId === "string"
-          ? ((body as Record<string, unknown>).packageId as string).trim()
-          : "";
+      const fields =
+        body && typeof body === "object" && !Array.isArray(body)
+          ? (body as Record<string, unknown>)
+          : null;
+      const packageId = typeof fields?.packageId === "string" ? fields.packageId.trim() : "";
 
       if (!packageId) {
         return NextResponse.json({ success: false, error: "Paket-ID saknas" }, { status: 400 });
@@ -125,7 +129,9 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: false, error: "Ogiltigt paket" }, { status: 400 });
       }
 
-      const baseUrl = URLS.baseUrl;
+      // Metadata och belopp kommer ur samma paketrad: webhooken ger exakt de
+      // credits som stod i paketet när sessionen skapades.
+      const { successUrl, cancelUrl } = buyCreditsCheckoutUrls(URLS.baseUrl, fields?.returnTo);
 
       const session = await createCreditCheckoutSession(stripe, packageData, {
         mode: "payment",
@@ -136,8 +142,8 @@ export async function POST(req: NextRequest) {
           packageId: packageData.id,
           diamonds: packageData.diamonds.toString(),
         },
-        success_url: `${baseUrl}/buy-credits?success=true&session_id={CHECKOUT_SESSION_ID}`,
-        cancel_url: `${baseUrl}/buy-credits?canceled=true`,
+        success_url: successUrl,
+        cancel_url: cancelUrl,
       });
 
       console.info("[Stripe/checkout] Created session:", session.id);

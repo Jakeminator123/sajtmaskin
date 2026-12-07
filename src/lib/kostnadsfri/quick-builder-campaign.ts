@@ -14,6 +14,12 @@ export type QuickBuilderCampaignMarker = {
   initialVersionId: string;
   /** The first activation's server-validated short link. It is not an SMTP receipt. */
   activationMailId?: string;
+  /**
+   * `"mail"` when the builder was opened with the mail's own `/q` token (the
+   * direct-link flow, 2026-12-07). Only those builders carry the D5 cost guards;
+   * a builder reached after the password (classic campaign) has no origin.
+   */
+  origin?: "mail";
   priorTextEdits: number;
   expiresAt: number;
 };
@@ -49,10 +55,14 @@ export function readQuickBuilderCampaignMarker(extra: unknown): QuickBuilderCamp
       marker.priorTextEdits < 0 || marker.priorTextEdits > QUICK_BUILDER_CAMPAIGN_PHASES.length ||
       typeof marker.expiresAt !== "number" || !Number.isSafeInteger(marker.expiresAt)) return null;
   const activationMailId = marker.activationMailId;
-  if (activationMailId !== undefined && (typeof activationMailId !== "string" || !/^[a-f0-9]{32}$/.test(activationMailId))) {
-    // Attribution is optional; an invalid id must not invalidate the existing project's allowance.
+  const badMailId = activationMailId !== undefined &&
+    (typeof activationMailId !== "string" || !/^[a-f0-9]{32}$/.test(activationMailId));
+  const badOrigin = marker.origin !== undefined && marker.origin !== "mail";
+  if (badMailId || badOrigin) {
+    // Attribution is optional; an invalid id or origin must not invalidate the existing project's allowance.
     const clean = { ...marker };
-    delete clean.activationMailId;
+    if (badMailId) delete clean.activationMailId;
+    if (badOrigin) delete clean.origin;
     return clean as QuickBuilderCampaignMarker;
   }
   return marker as QuickBuilderCampaignMarker;

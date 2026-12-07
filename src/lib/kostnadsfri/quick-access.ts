@@ -71,14 +71,22 @@ export function acceptsQuickKey(page: KostnadsfriPage, draft: QuickDemo, key: un
   return timingSafeEqual(Buffer.from(key), Buffer.from(sign(page, draft, scope, sessionId)));
 }
 
+/**
+ * The mail's own 27-char `/q` token. Alone it gives the right to start the
+ * builder (decision D1, 2026-12-07); the long 43-char view key does not.
+ */
+export function isQuickMailViewToken(page: KostnadsfriPage, draft: QuickDemo, key: unknown): boolean {
+  return typeof key === "string" && key.length === 27 && quickMailTraceForToken(key, page, draft, "view") !== null;
+}
+
 export function quickSessionKey(page: KostnadsfriPage, draft: QuickDemo, sessionId: string) {
   return sign(page, draft, "session", sessionId);
 }
 
 export function quickInviteUrl(page: KostnadsfriPage, draft: QuickDemo): string {
-  const origin = process.env.VERCEL_ENV === "preview" && process.env.VERCEL_URL
-    ? `https://${process.env.VERCEL_URL}` : getAppBaseUrl();
-  const url = new URL(`/kostnadsfri/${page.slug}`, origin);
+  // Always the public app host: a Vercel preview deployment's own VERCEL_URL is
+  // protected and must never end up in a mail link.
+  const url = new URL(`/kostnadsfri/${page.slug}`, getAppBaseUrl());
   url.searchParams.set("visa", sign(page, draft, "view"));
   url.hash = "demo=" + sign(page, draft, "edit");
   return url.href;

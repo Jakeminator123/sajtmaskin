@@ -52,6 +52,8 @@ const getGuidedChoicesForFirstChat = vi.hoisted(() => vi.fn());
 const getVersionHeroChoice = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db/services/version-hero-orders", () => ({ getConfirmedHeroSource: getVersionHeroChoice }));
 vi.mock("@/lib/db/services/guided-chat-order", () => ({ getGuidedChoicesForFirstChat }));
+const kostnadsfriQuickTierLocked = vi.hoisted(() => vi.fn(async () => false));
+vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({ kostnadsfriQuickTierLocked }));
 const getChatByV0ChatIdForRequest = vi.hoisted(() => vi.fn());
 const resolveFollowUpPreviousFiles = vi.hoisted(() => vi.fn());
 const resolveFollowUpPreviousBase = vi.hoisted(() => vi.fn());
@@ -2331,6 +2333,43 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       }),
     );
     expect(prewarmPreviewSession).not.toHaveBeenCalled();
+    expect(createGenerationPipeline).not.toHaveBeenCalled();
+  });
+
+  it("leaves a direct-link campaign out of the credit gate above Hög (D5 tier lock)", async () => {
+    kostnadsfriQuickTierLocked.mockResolvedValueOnce(true);
+    prepareCredits.mockResolvedValueOnce({
+      ok: false,
+      cost: 10,
+      response: new Response(JSON.stringify({ error: "insufficient_credits" }), {
+        status: 402,
+        headers: { "Content-Type": "application/json" },
+      }),
+    });
+
+    const response = await POST(
+      new Request("https://example.com/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Bygg den första versionen nu." }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+
+    expect(response.status).toBe(402);
+    expect(kostnadsfriQuickTierLocked).toHaveBeenCalledWith({
+      projectId: "app_proj_1",
+      chatId: "chat_1",
+      modelTier: "test-model-id",
+    });
+    // The campaign account cannot buy, so a refusal still names the campaign
+    // project and the builder shows the message instead of the buy dialog (H25).
+    expect(prepareCredits).toHaveBeenCalledWith(
+      expect.any(Request),
+      "prompt.refine",
+      expect.any(Object),
+      expect.objectContaining({ campaignProjectId: null, campaignRefusalProjectId: "app_proj_1" }),
+    );
     expect(createGenerationPipeline).not.toHaveBeenCalled();
   });
 
