@@ -1,5 +1,6 @@
 import type { KostnadsfriAnalyticsEvent, KostnadsfriQuickStats, QuickMailCorrelation, QuickMailStatus } from "@/lib/kostnadsfri/analytics-paths";
 import type { KostnadsfriQuickBuilderStats } from "@/lib/kostnadsfri/mail-register-contract";
+import type { KostnadsfriStepFunnel } from "@/lib/kostnadsfri/step-funnel-contract";
 
 /**
  * Shared payload types for the admin console.
@@ -110,6 +111,8 @@ export interface KostnadsfriAdminPayload {
     ipAddress: string | null;
     userAgent: string | null;
   }[];
+  /** Direct-link step funnel. Optional: an older server without it renders no funnel card. */
+  stepFunnel?: KostnadsfriStepFunnel;
 }
 
 /** `POST /api/admin/kostnadsfri`. */

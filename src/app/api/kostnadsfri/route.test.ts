@@ -11,6 +11,9 @@ const getKostnadsfriVisitStats = vi.hoisted(() => vi.fn());
 const getKostnadsfriGenerationBySlug = vi.hoisted(() => vi.fn());
 const getKostnadsfriQuickBuilderBySlug = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db/services/kostnadsfri-quick-builder-stats", () => ({ getKostnadsfriQuickBuilderBySlug }));
+const getKostnadsfriRegisterSteps = vi.hoisted(() => vi.fn());
+const getKostnadsfriAccountSavedBySlug = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/services/kostnadsfri-step-stats", () => ({ getKostnadsfriRegisterSteps, getKostnadsfriAccountSavedBySlug }));
 const recordKostnadsfriMailEventForSubscribedPage = vi.hoisted(() => vi.fn());
 const createKostnadsfriPageWithMailEvent = vi.hoisted(() => vi.fn());
 const registerQuickMailLink = vi.hoisted(() => vi.fn());
@@ -106,6 +109,8 @@ beforeEach(() => {
   getKostnadsfriGenerationBySlug.mockResolvedValue(new Map());
   getKostnadsfriQuickBuilderBySlug.mockImplementation(async (rows: { slug: string }[]) =>
     new Map(rows.map(({ slug }) => [slug, { activated: false, completedEdits: 0, mailMessageId: null }])));
+  getKostnadsfriRegisterSteps.mockResolvedValue({ bySlug: new Map(), complete: true });
+  getKostnadsfriAccountSavedBySlug.mockResolvedValue(new Map());
 });
 
 afterEach(() => {
@@ -1219,6 +1224,8 @@ describe("GET /api/kostnadsfri", () => {
         quick: { views: 0, accounts: 0, downloads: 0, requests: 0, edits: 0, errors: 0 },
         quickBuilder: { activated: false, completedEdits: 0, mailMessageId: null },
         generation: { state: "not-started", completedAt: null, siteId: null },
+        steps: { byMail: [], unlinked: {} },
+        accountSaved: false,
       },
       {
         slug: "beta-ab",
@@ -1237,8 +1244,13 @@ describe("GET /api/kostnadsfri", () => {
         quick: { views: 0, accounts: 0, downloads: 0, requests: 0, edits: 0, errors: 0 },
         quickBuilder: { activated: false, completedEdits: 0, mailMessageId: null },
         generation: { state: "not-started", completedAt: null, siteId: null },
+        steps: { byMail: [], unlinked: {} },
+        accountSaved: false,
       },
     ]);
+    expect(body.steps).toEqual({ available: true, windowDays: 90, checkedAt: body.registry.checkedAt, complete: true });
+    expect(getKostnadsfriRegisterSteps).toHaveBeenCalledWith({ days: 90, slugs: ["acme-ab", "beta-ab"] });
+    expect(getKostnadsfriAccountSavedBySlug).toHaveBeenCalledWith(["acme-ab", "beta-ab"]);
     expect(JSON.stringify(body)).not.toContain("password_hash");
     expect(JSON.stringify(body)).not.toContain("hemligt");
   });
@@ -1378,5 +1390,59 @@ describe("GET /api/kostnadsfri", () => {
       complete: true,
       nextCursor: null,
     });
+  });
+
+  it("adds the direct-link steps and the saved account per page, and the parser keeps them", async () => {
+    listKostnadsfriPages.mockResolvedValueOnce([pageRow(), pageRow({ id: 2, slug: "beta-ab" })]);
+    const steps = {
+      byMail: [{
+        messageId: "a".repeat(32), variant: "text", mailStep: "first",
+        firstAt: { alina: "2026-12-01T08:00:00.000Z", bygge: "2026-12-01T08:03:00.000Z" },
+      }],
+      unlinked: { alina: 2 },
+    };
+    getKostnadsfriRegisterSteps.mockResolvedValueOnce({ bySlug: new Map([["acme-ab", steps]]), complete: false });
+    getKostnadsfriAccountSavedBySlug.mockResolvedValueOnce(new Map([["acme-ab", true], ["beta-ab", false]]));
+
+    const body = await (await GET(getRequest())).json();
+    const pages = parseKostnadsfriRegisterResponse(body);
+    expect(pages[0]).toMatchObject({ steps, accountSaved: true });
+    expect(pages[1]).toMatchObject({ steps: { byMail: [], unlinked: {} }, accountSaved: false });
+    expect(parseKostnadsfriRegisterEnvelopes(body).steps).toMatchObject({ available: true, complete: false, windowDays: 90 });
+  });
+
+  it("returns null steps and an unavailable step envelope when the step read fails", async () => {
+    listKostnadsfriPages.mockResolvedValueOnce([pageRow()]);
+    getKostnadsfriRegisterSteps.mockRejectedValueOnce(new Error("steps down"));
+
+    const body = await (await GET(getRequest())).json();
+    expect(body.pages[0].steps).toBeNull();
+    expect(body.pages[0].accountSaved).toBe(false);
+    expect(parseKostnadsfriRegisterEnvelopes(body).steps).toMatchObject({ available: false, complete: false, windowDays: 90 });
+  });
+
+  it("returns null accountSaved instead of false when the users read fails", async () => {
+    listKostnadsfriPages.mockResolvedValueOnce([pageRow()]);
+    getKostnadsfriAccountSavedBySlug.mockRejectedValueOnce(new Error("users down"));
+
+    const body = await (await GET(getRequest())).json();
+    expect(parseKostnadsfriRegisterResponse(body)[0]).toMatchObject({ accountSaved: null, steps: { byMail: [] } });
+    expect(body.steps).toMatchObject({ available: true, complete: true });
+  });
+});
+
+describe("POST /api/kostnadsfri — register fields", () => {
+  it("does not add steps or accountSaved to a POST response", async () => {
+    getKostnadsfriPageBySlug.mockResolvedValueOnce(null);
+    createKostnadsfriPage.mockImplementationOnce(async (input: { slug: string; companyName: string }) =>
+      pageRow({ slug: input.slug, company_name: input.companyName }));
+
+    const res = await POST(postRequest({ companyName: "Acme AB" }));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.page).not.toHaveProperty("steps");
+    expect(body.page).not.toHaveProperty("accountSaved");
+    expect(body).not.toHaveProperty("steps");
+    expect(getKostnadsfriRegisterSteps).not.toHaveBeenCalled();
   });
 });

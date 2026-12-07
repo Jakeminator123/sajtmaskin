@@ -221,6 +221,63 @@ describe("kostnadsfri mail register contract", () => {
       }
     });
 
+    describe("direct-link steps (additive)", () => {
+      const steps = {
+        byMail: [{
+          messageId: "a".repeat(32), variant: "animated", mailStep: "first",
+          firstAt: { alina: "2026-12-01T08:00:00.000Z", "fraga1-besvarad": "2026-12-01T08:02:00.000Z" },
+        }],
+        unlinked: { alina: 1 },
+      };
+      const withSteps = (patch: { steps?: unknown; accountSaved?: unknown; envelope?: unknown } = {}) => {
+        const copy = structuredClone(fixture) as { pages: Record<string, unknown>[]; steps?: unknown };
+        copy.pages[0].steps = "steps" in patch ? patch.steps : steps;
+        copy.pages[0].accountSaved = "accountSaved" in patch ? patch.accountSaved : true;
+        copy.pages[1].steps = { byMail: [], unlinked: {} };
+        copy.pages[1].accountSaved = null;
+        copy.steps = "envelope" in patch
+          ? patch.envelope
+          : { available: true, windowDays: 90, checkedAt: "2026-10-03T10:00:00.000Z", complete: true };
+        return copy;
+      };
+
+      it("parses valid steps, accountSaved and the steps envelope", () => {
+        const value = withSteps();
+        const pages = parseKostnadsfriRegisterResponse(value);
+        expect(pages[0]).toMatchObject({ steps, accountSaved: true });
+        expect(pages[1]).toMatchObject({ steps: { byMail: [], unlinked: {} }, accountSaved: null });
+        expect(pages[2].steps).toBeUndefined();
+        expect(parseKostnadsfriRegisterEnvelopes(value).steps).toEqual(value.steps);
+      });
+
+      it("keeps the unchanged fixture valid for old readers, without a steps envelope", () => {
+        expect(parseKostnadsfriRegisterEnvelopes(fixture)).not.toHaveProperty("steps");
+        expect(parseKostnadsfriRegisterResponse(fixture).every((page) => page.steps === undefined)).toBe(true);
+      });
+
+      it.each([
+        ["a bad messageId", { ...steps, byMail: [{ ...steps.byMail[0], messageId: "A".repeat(32) }] }],
+        ["an unknown step key in firstAt", { ...steps, byMail: [{ ...steps.byMail[0], firstAt: { besok: "2026-12-01T08:00:00.000Z" } }] }],
+        ["an unknown step key in unlinked", { ...steps, unlinked: { skapad: 1 } }],
+        ["a zero unlinked count", { ...steps, unlinked: { alina: 0 } }],
+        ["a naive timestamp", { ...steps, byMail: [{ ...steps.byMail[0], firstAt: { alina: "2026-12-01T08:00:00" } }] }],
+        ["an unknown mail step", { ...steps, byMail: [{ ...steps.byMail[0], mailStep: "third" }] }],
+      ])("rejects %s", (_label, invalid) => {
+        expect(() => parseKostnadsfriRegisterResponse(withSteps({ steps: invalid }))).toThrow();
+      });
+
+      it("rejects page steps while the steps envelope is unavailable, and completeness without availability", () => {
+        const unavailable = { available: false, windowDays: 90, checkedAt: "2026-10-03T10:00:00.000Z", complete: false };
+        for (const parse of [parseKostnadsfriRegisterResponse, parseKostnadsfriRegisterEnvelopes]) {
+          expect(() => parse(withSteps({ envelope: unavailable }))).toThrow();
+          const value = withSteps({ envelope: unavailable, steps: null });
+          (value.pages[1] as Record<string, unknown>).steps = null;
+          expect(() => parse(value)).not.toThrow();
+          expect(() => parse(withSteps({ envelope: { ...unavailable, complete: true }, steps: null }))).toThrow();
+        }
+      });
+    });
+
     it("rejects analytics that claims completeness while unavailable", () => {
       expect(() =>
         parseKostnadsfriRegisterEnvelopes(withEnvelope("analytics", { available: false, complete: true })),

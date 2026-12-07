@@ -29,6 +29,10 @@ import { isQuickSite, prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { registerQuickMailLink } from "@/lib/db/services/kostnadsfri-quick-mail-link";
 import { ensureQuickDemo } from "@/lib/db/services/kostnadsfri-quick";
 import { getKostnadsfriQuickBuilderBySlug } from "@/lib/db/services/kostnadsfri-quick-builder-stats";
+import {
+  getKostnadsfriAccountSavedBySlug,
+  getKostnadsfriRegisterSteps,
+} from "@/lib/db/services/kostnadsfri-step-stats";
 import { prepareQuickEmailImage } from "@/lib/kostnadsfri/quick-email-image";
 import type { QuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { buildKostnadsfriInvite, KostnadsfriInviteError } from "@/lib/kostnadsfri/invite";
@@ -39,7 +43,12 @@ import {
   UNKNOWN_KOSTNADSFRI_GENERATION,
   type KostnadsfriGeneration,
   type KostnadsfriQuickBuilderStats,
+  type KostnadsfriRegisterSteps,
 } from "@/lib/kostnadsfri/mail-register-contract";
+
+/** Window for the register's step read; the same as the visit analytics. */
+const REGISTER_WINDOW_DAYS = 90;
+const NO_REGISTER_STEPS: KostnadsfriRegisterSteps = { byMail: [], unlinked: {} };
 
 /**
  * Machine entry for the kostnadsfri mail-link flow. Requires
@@ -162,6 +171,8 @@ function serializePage(
     analyticsAvailable?: boolean;
     generation?: KostnadsfriGeneration;
     quickBuilder?: KostnadsfriQuickBuilderStats | null;
+    steps?: KostnadsfriRegisterSteps | null;
+    accountSaved?: boolean | null;
   } = {},
 ) {
   const analyticsAvailable = options.analyticsAvailable !== false;
@@ -184,6 +195,8 @@ function serializePage(
     }),
     generation: options.generation ?? { ...UNKNOWN_KOSTNADSFRI_GENERATION },
     ...(options.quickBuilder !== undefined && { quickBuilder: options.quickBuilder }),
+    ...(options.steps !== undefined && { steps: options.steps }),
+    ...(options.accountSaved !== undefined && { accountSaved: options.accountSaved }),
   };
 }
 
@@ -620,9 +633,12 @@ export async function GET(request: NextRequest) {
     const hasMore = rowBatch.length > pageLimit;
     const rows = rowBatch.slice(0, pageLimit);
     // Only the entitlements for the rows on this page, not the whole table.
-    const [generations, quickBuilders] = await Promise.all([
-      getKostnadsfriGenerationBySlug(rows.map((row) => row.slug)).catch(() => null),
+    const slugs = rows.map((row) => row.slug);
+    const [generations, quickBuilders, stepsResult, accountSaved] = await Promise.all([
+      getKostnadsfriGenerationBySlug(slugs).catch(() => null),
       getKostnadsfriQuickBuilderBySlug(rows),
+      getKostnadsfriRegisterSteps({ days: REGISTER_WINDOW_DAYS, slugs }).catch(() => null),
+      getKostnadsfriAccountSavedBySlug(slugs).catch(() => null),
     ]);
     const visitsBySlug = new Map((visitStats?.perSlug ?? []).map((stat) => [stat.slug, stat]));
     return NextResponse.json({
@@ -634,6 +650,8 @@ export async function GET(request: NextRequest) {
           generation:
             generations?.get(row.slug) ??
             (generations ? { state: "not-started", completedAt: null, siteId: null } : undefined),
+          steps: stepsResult ? (stepsResult.bySlug.get(row.slug) ?? NO_REGISTER_STEPS) : null,
+          accountSaved: accountSaved ? (accountSaved.get(row.slug) ?? false) : null,
         }),
       ),
       registry: {
@@ -655,6 +673,12 @@ export async function GET(request: NextRequest) {
       generation: {
         available: generations !== null,
         checkedAt,
+      },
+      steps: {
+        available: stepsResult !== null,
+        windowDays: REGISTER_WINDOW_DAYS,
+        checkedAt,
+        complete: stepsResult?.complete === true,
       },
     });
   } catch (error: unknown) {
