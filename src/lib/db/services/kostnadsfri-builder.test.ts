@@ -248,6 +248,20 @@ describe("openQuickBuilder transaction", () => {
     expect(persistedRows().entitlements).toHaveLength(1);
   });
 
+  it("opens nothing once the owner has closed the invitation by hand, even with an opened project", async () => {
+    await openQuickBuilder(input);
+    fixture.db.prepare("UPDATE kostnadsfri_pages SET status = 'expired'").run();
+    await expect(openQuickBuilder(input)).rejects.toMatchObject({ status: 403 });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(draft.expiresAt + 1);
+      await expect(openQuickBuilder(input)).rejects.toMatchObject({ status: 403 });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(persistedRows().projects).toHaveLength(1);
+  });
+
   it("opens nothing for a proposal past its time limit that never opened the builder", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {

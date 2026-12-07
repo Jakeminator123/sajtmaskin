@@ -1,5 +1,5 @@
 import { getKostnadsfriPageBySlug } from "@/lib/db/services/kostnadsfri";
-import { isPageAccessible } from "@/lib/kostnadsfri";
+import { isPageAccessible, isPageClosed } from "@/lib/kostnadsfri";
 import { companyNameFromSlug } from "@/lib/kostnadsfri/company-name";
 import {
   extractKostnadsfriOpenClawConfig,
@@ -83,9 +83,11 @@ export default async function KostnadsfriSlugPage({ params, searchParams }: Page
       }
       // Check if DB page is still accessible (expiry etc.)
       // Past the end date the code still leads back to a site built on the
-      // invitation's unsaved campaign account (återinträde 2026-12-07).
+      // invitation's unsaved campaign account (återinträde 2026-12-07); an
+      // invitation the owner closed by hand stays closed.
       const access = isPageAccessible(page);
-      if (!access.accessible && !(await getKostnadsfriReentryProject(slug).catch(() => null))) {
+      if (!access.accessible &&
+          (isPageClosed(page) || !(await getKostnadsfriReentryProject(slug).catch(() => null)))) {
         expiredReason = access.reason ?? "Länken är inte längre giltig.";
       } else {
         companyName = page.company_name;

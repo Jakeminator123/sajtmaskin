@@ -74,9 +74,14 @@ describe("personal quick invite", () => {
     const kept = readQuickDemoForReentry(opened, later)!;
     expect(kept).toEqual(draft);
     expect(acceptsQuickKey(opened, kept, view, "view")).toBe(true);
-    expect(readQuickDemoForReentry({ ...opened, status: "expired" } as KostnadsfriPage, later)).toEqual(draft);
-    // Never a proposal that was not opened, an opted-out company or with the flag off.
+    const ended = { ...opened, expires_at: new Date(0) } as KostnadsfriPage;
+    expect(readQuickDemoForReentry(ended)).toEqual(draft);
+    expect(readQuickDemoForReentry(ended, later)).toEqual(draft);
+    // Never a proposal that was not opened, an invitation the owner closed by
+    // hand (status expired), an opted-out company or with the flag off.
     expect(readQuickDemoForReentry(page, later)).toBeNull();
+    expect(readQuickDemoForReentry({ ...opened, status: "expired" } as KostnadsfriPage)).toBeNull();
+    expect(readQuickDemoForReentry({ ...ended, status: "expired" } as KostnadsfriPage, later)).toBeNull();
     expect(readQuickDemoForReentry({ ...opened, extra_data: { ...(opened.extra_data as object),
       unsubscribedAt: new Date().toISOString() } } as KostnadsfriPage, later)).toBeNull();
     vi.stubEnv("QUICK_KOSTNADSFRI", "0");
