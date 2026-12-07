@@ -65,6 +65,7 @@ export async function runFinalizePreflight({
   repairLedger: providedRepairLedger,
   repairScopeId,
   projectEnvLocalOptions,
+  selectedDossierDependencies,
   importedRepoMode = false,
   previousFiles,
 }: RunFinalizePreflightParams): Promise<RunFinalizePreflightResult> {
@@ -540,6 +541,7 @@ export async function runFinalizePreflight({
             cleanedFiles,
             collectRequiredUiComponents(cleanedFiles),
             projectEnvLocalOptions,
+            selectedDossierDependencies,
           ),
           { verbatimRepo: false },
         ).files;

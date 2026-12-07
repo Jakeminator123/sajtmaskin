@@ -3,7 +3,7 @@ import { loadScaffoldFiles } from "../load-scaffold-files";
 
 export const ecommerceManifest: ScaffoldManifest = {
   id: "ecommerce",
-  optionalDossierIds: ["product-comparison"],
+  optionalDossierIds: ["product-comparison", "local-site-search"],
   label: "E-handel",
   description:
     "Demo storefront with one product catalog, category and detail pages, and a persistent local cart. Payment, inventory, shipping and server checkout require integration.",

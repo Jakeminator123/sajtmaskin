@@ -27,6 +27,7 @@ import type { RoutePlan } from "@/lib/gen/route-plan";
 import type { ScaffoldRetrySuggestion } from "@/lib/gen/scaffolds/scaffold-aware-retry";
 import { inferScaffoldRetrySuggestion } from "@/lib/gen/scaffolds/scaffold-aware-retry";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
+import { resolveCapabilityDependencies } from "@/lib/gen/autofix/dep-completer";
 import type { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { warnLog } from "@/lib/utils/debug";
 import { devLogAppend } from "@/lib/logging/dev-log";
@@ -350,6 +351,13 @@ export async function runPreflightPhase(params: {
     selectedDossierEnvKeys: dossierEnvScope.envVars.map((envVar) => envVar.key),
   };
 
+  const selectedDossierDependencies = !importedRepoMode && selectedDossiers?.length
+    ? resolveCapabilityDependencies(
+        selectedDossiers.map(({ capability }) => capability),
+        selectedDossiers.map(({ id }) => id),
+      )
+    : undefined;
+
   let preflightResult = await runFinalizePreflight({
     chatId,
     model,
@@ -363,6 +371,7 @@ export async function runPreflightPhase(params: {
     repairScopeId,
     importedRepoMode,
     projectEnvLocalOptions,
+    selectedDossierDependencies,
     // Lets the degeneracy cap protect base-identical inherited content from
     // being stubbed (prod chat 4d6b5546: imported template's 1.3 MB texture).
     previousFiles,
@@ -519,6 +528,7 @@ export async function runPreflightPhase(params: {
         repairScopeId,
         importedRepoMode,
         projectEnvLocalOptions,
+        selectedDossierDependencies,
         previousFiles,
       });
       assertPreservedDossierVerbatimFiles({

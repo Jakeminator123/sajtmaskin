@@ -117,6 +117,8 @@ export const lucideIconFix: SuspenseRule = {
 
     let changed = false;
     const fixed = specifiers.flatMap((raw) => {
+      if (/^type\s+/.test(raw)) return [raw];
+
       const { imported, local } = parseSpecifier(raw);
 
       if (isLucideTypeOnlyExport(imported) || isLucideTypeOnlyExport(local)) {

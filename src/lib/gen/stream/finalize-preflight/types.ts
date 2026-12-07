@@ -26,6 +26,8 @@ export interface RunFinalizePreflightParams {
    * Preview still builds its runtime env independently.
    */
   projectEnvLocalOptions?: ProjectEnvLocalOptions;
+  /** Dependencies declared by dossiers selected for this own-engine turn. */
+  selectedDossierDependencies?: Record<string, string>;
   /**
    * Base-version files (previous version / imported template) the merged
    * output was built on. Used ONLY to protect inherited content from the
