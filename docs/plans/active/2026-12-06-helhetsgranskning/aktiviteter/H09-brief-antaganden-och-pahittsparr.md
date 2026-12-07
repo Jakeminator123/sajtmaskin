@@ -12,7 +12,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 ## Läge efter våg 3 (2026-12-06)
 
-**PR:** #1953, mergad till `preview` (`fe5dc3253`). Produktionen får ändringen vid promote, tillsammans med #1938. Arbetslistans rad för B2-T2 är inte uppdaterad.
+**PR:** #1953, mergad till `preview` (`fe5dc3253`). Produktionen fick ändringen i promoten #1995 (2026-12-07), tillsammans med #1938. Arbetslistans rad för B2-T2 är inte uppdaterad.
 
 | Åtgärd | Läge | Varför eller nästa steg |
 |---|---|---|
