@@ -225,6 +225,23 @@ describe("updateVersionFiles — compare-and-swap på basen (expectedFilesJson)"
     expect(where).toContain("engine_version_jobs");
   });
 
+  it("binder också verdikten den räknades mot, så en ny verify-verdikt inte nollställs", async () => {
+    await updateVersionFiles("ver_1", FILES, {
+      expectedFilesJson: FILES,
+      expectedVerificationState: "pending",
+      expectedReleaseState: "draft",
+      invalidateVerification: true,
+    });
+
+    const q = new PgDialect().sqlToQuery(updateWhere.value as never);
+    const where = q.sql.toLowerCase();
+    expect(where).toContain("verification_state");
+    expect(where).toContain("release_state");
+    expect(where).toContain("files_json");
+    expect(where).toContain("engine_version_jobs");
+    expect(q.params).toEqual(expect.arrayContaining(["pending", "draft"]));
+  });
+
   it("lämnar WHERE orört när ingen bas anges (bakåtkompatibelt)", async () => {
     await updateVersionFiles("ver_1", FILES);
 

@@ -281,7 +281,9 @@ export async function getDomainOrderSummary(userId: string, chatId: string, doma
 /**
  * The account page's view of one customer's domains. Tenant scoping is the
  * `user_id` predicate, and the projection leaves out holder details, payment
- * ids and registrar references: the account page has no use for them.
+ * ids and registrar references: the account page has no use for them. The
+ * owner-scoped project join gives the project's current domain, which says
+ * whether the domain is still connected after a disconnect.
  */
 export async function listDomainOrdersForUser(userId: string, limit = 20) {
   assertDbConfigured();
@@ -297,8 +299,11 @@ export async function listDomainOrdersForUser(userId: string, limit = 20) {
       registered_at: domainOrders.registered_at,
       failure_reason: domainOrders.failure_reason,
       created_at: domainOrders.created_at,
+      project_custom_domain: appProjects.custom_domain,
+      project_custom_domain_verified_at: appProjects.custom_domain_verified_at,
     })
     .from(domainOrders)
+    .leftJoin(appProjects, and(eq(appProjects.id, domainOrders.project_id), eq(appProjects.user_id, userId)))
     .where(
       and(
         eq(domainOrders.user_id, userId),

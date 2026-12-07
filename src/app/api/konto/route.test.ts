@@ -53,6 +53,8 @@ describe("GET /api/konto", () => {
       registered_at: new Date("2026-12-01T10:00:00.000Z"),
       failure_reason: null,
       created_at: new Date("2026-12-01T09:00:00.000Z"),
+      project_custom_domain: "exempel.se",
+      project_custom_domain_verified_at: new Date("2026-12-01T10:05:00.000Z"),
     };
     listDomainOrdersForUser.mockResolvedValue([
       order,
@@ -77,6 +79,33 @@ describe("GET /api/konto", () => {
       },
       expect.objectContaining({ id: "order_3", statusLabel: "Behöver hjälp", tone: "problem" }),
     ]);
+  });
+
+  it("shows a purchased domain as Registrerad again after it is disconnected", async () => {
+    const purchased = {
+      id: "order_1",
+      domain: "exempel.se",
+      status: "registered",
+      project_id: "proj_1",
+      price_ore: 14900,
+      renewal_price_ore: 19900,
+      domain_added_to_project: true,
+      registered_at: new Date("2026-12-01T10:00:00.000Z"),
+      failure_reason: null,
+      created_at: new Date("2026-12-01T09:00:00.000Z"),
+      project_custom_domain: "exempel.se",
+      project_custom_domain_verified_at: new Date("2026-12-01T10:05:00.000Z"),
+    };
+    listDomainOrdersForUser.mockResolvedValueOnce([purchased]);
+    const before = await (await GET(request())).json();
+    expect(before.domains[0]).toMatchObject({ statusLabel: "Aktiv", detail: "Kopplad till din sajt." });
+
+    // Disconnect clears the project's domain; the order keeps domain_added_to_project.
+    listDomainOrdersForUser.mockResolvedValueOnce([
+      { ...purchased, project_custom_domain: null, project_custom_domain_verified_at: null },
+    ]);
+    const after = await (await GET(request())).json();
+    expect(after.domains[0]).toMatchObject({ statusLabel: "Registrerad", detail: "Inte kopplad till en sajt ännu." });
   });
 
   it("still answers with account and ledger when the domain list cannot be read", async () => {
