@@ -1238,6 +1238,84 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     expect(prepareGenerationContext).not.toHaveBeenCalled();
   });
 
+  // H25: byggaren öppnar köpvägen på ett kreditavslag, utom i ett
+  // kampanjprojekt. Planläget räknas inte mot kampanjen, så grinden får
+  // projektet enbart för uppgiften i avslaget, aldrig för själva prövningen.
+  it("ber grinden märka ett plan-lägesavslag i ett kampanjprojekt utan att pröva kampanjen", async () => {
+    const refusal = { insufficientCredits: true, campaignProject: true, error: "Du behöver minst 30 credits." };
+    prepareCredits.mockResolvedValueOnce({
+      ok: false,
+      cost: 30,
+      response: new Response(JSON.stringify(refusal), {
+        status: 402,
+        headers: { "Content-Type": "application/json" },
+      }),
+    });
+    sendMessageSchemaSafeParse.mockImplementationOnce((body: Record<string, unknown>) => ({
+      success: true,
+      data: {
+        message: typeof body.message === "string" ? body.message : "",
+        attachments: [],
+        modelId: "test-model-id",
+        thinking: true,
+        imageGenerations: true,
+        system: "",
+        designSystemId: null,
+        meta: { appProjectId: "app_proj_1", planMode: true },
+      },
+    }));
+
+    const response = await POST(
+      new Request("https://example.com/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Planera nästa iteration." }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+
+    expect(response.status).toBe(402);
+    expect(await response.json()).toEqual(refusal);
+    expect(prepareCredits).toHaveBeenCalledWith(
+      expect.any(Request),
+      "prompt.refine",
+      expect.any(Object),
+      expect.objectContaining({
+        allowFreeGeneration: false,
+        fixedPriceOnly: true,
+        campaignProjectId: null,
+        campaignRefusalProjectId: "app_proj_1",
+      }),
+    );
+  });
+
+  it("skickar inget avslagsprojekt till grinden för ett vanligt bygge", async () => {
+    getVersionsByChat.mockResolvedValueOnce([]);
+    resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+    prepareCredits.mockResolvedValueOnce({
+      ok: false,
+      cost: 10,
+      response: new Response(JSON.stringify({ error: "insufficient_credits" }), {
+        status: 402,
+        headers: { "Content-Type": "application/json" },
+      }),
+    });
+
+    const response = await POST(
+      new Request("https://example.com/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Bygg den första versionen nu." }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+
+    expect(response.status).toBe(402);
+    const options = prepareCredits.mock.calls.at(-1)?.[3] as Record<string, unknown>;
+    expect(options).toMatchObject({ campaignProjectId: "app_proj_1", allowFreeGeneration: true });
+    expect(options.campaignRefusalProjectId ?? null).toBeNull();
+  });
+
   it("passes engineBaseVersionId from meta into follow-up base resolution", async () => {
     sendMessageSchemaSafeParse.mockImplementationOnce((body: Record<string, unknown>) => ({
       success: true,

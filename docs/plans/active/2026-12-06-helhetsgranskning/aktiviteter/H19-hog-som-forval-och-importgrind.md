@@ -15,8 +15,9 @@ om Hög som förval och gratisnivå, och uppföljningen om importens grind i
 ## Mål
 
 Ett nytt bygge startar på Hög när kunden kan starta där, och den kostnadsfria
-första genereringen gäller även Hög. En befintlig chatt blir aldrig tyst
-dyrare, och importen kräver bara det pris den drar.
+första genereringen gäller även Hög (sedan H25 kontots tre första färdiga
+versioner). En befintlig chatt blir aldrig tyst dyrare, och importen kräver
+bara det pris den drar.
 
 ## Klart när
 
@@ -56,10 +57,10 @@ kreditbeloppet.
   kända kontot, eller Hög om inget konto är känt. Bara ett uttryckligt besked
   (401 eller `authenticated: false`) loggar ut. Kontot kan då ha ett gammalt
   saldo; grinden avgör.
-- Känd följd av regeln: har kunden gratisbygget kvar men ett saldo under Högs
-  ändringskrav (30), blir bygget gratis på Hög men nästa ändring i samma chatt
-  kräver 30. Regeln följer D3 ordagrant; ska den också kräva saldo för en
-  ändring på Hög är det ett ägarbeslut.
+- Känd följd av regeln, löst av [H25](H25-tre-forsta-versionerna-gratis.md):
+  med en enda gratisversion blev bygget gratis på Hög men nästa ändring i samma
+  chatt krävde 30. Sedan ägarbeslutet 2026-12-07 är kontots tre första färdiga
+  versioner gratis, så bygget och två ändringar på Hög går igenom på nollsaldo.
 - Förvalet i byggaren räknar med standardpriserna i `pricing.ts`, inte med en
   prislista som admin satt. Har admin satt andra priser kan förvalet i byggaren
   hamna en nivå fel; servern är grinden och visar vad som krävs. Importen

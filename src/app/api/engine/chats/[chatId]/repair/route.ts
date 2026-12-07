@@ -17,6 +17,7 @@ import {
 } from "@/lib/db/services/generation-billing";
 import { dbConfigured } from "@/lib/db/client";
 import { prepareCredits } from "@/lib/credits/server";
+import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
 import { getVersionFilesSnapshot } from "@/lib/gen/version-manager";
 import {
   markVersionRepairing,
@@ -248,7 +249,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         {
           success: false,
           error:
-            "Skapa ett konto eller logga in för att fortsätta bygga. Kontot får en kostnadsfri första generering.",
+            `Skapa ett konto eller logga in för att fortsätta bygga. ${FREE_GENERATION_ACCOUNT_PROMISE}`,
           requiresAuth: true,
         },
         { status: 401 },

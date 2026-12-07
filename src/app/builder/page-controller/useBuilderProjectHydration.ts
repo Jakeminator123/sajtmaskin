@@ -26,7 +26,7 @@ type Params = {
   searchParams: ReadonlyURLSearchParams;
   setAppProjectId: Dispatch<SetStateAction<string | null>>;
   setAppProjectName: Dispatch<SetStateAction<string | null>>;
-  setAuthModalReason: Dispatch<SetStateAction<"builder" | "save" | "generation" | "refine" | null>>;
+  setAuthModalReason: Dispatch<SetStateAction<"builder" | "save" | "generation" | "refine" | "credits" | null>>;
   setClearedPreviewVersionId: Dispatch<SetStateAction<string | null>>;
   setEntryIntentActive: Dispatch<SetStateAction<boolean>>;
   setServerProjectChatId: Dispatch<SetStateAction<string | null>>;

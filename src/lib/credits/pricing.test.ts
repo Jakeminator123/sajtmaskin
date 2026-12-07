@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   CREDIT_COST_BREAKDOWN,
   DEFAULT_CREDIT_ACTION_PRICES,
+  FREE_GENERATION_ACCOUNT_PROMISE,
   FREE_GENERATION_MODEL_TIERS,
+  FREE_GENERATION_VERSIONS,
   getCreditCost,
   getCreditStartRequirement,
   isFreeGenerationModelTier,
+  remainingFreeGenerationVersions,
   resolveCreditActionPrices,
   resolveNewBuildDefaultTier,
   toCreditCostBreakdown,
@@ -171,6 +174,30 @@ describe("kostnadsfri första generering (H03, H19)", () => {
   });
 });
 
+describe("kontots tre första versioner gratis (H25)", () => {
+  it("ger ett nytt konto tre kostnadsfria versioner", () => {
+    expect(FREE_GENERATION_VERSIONS).toBe(3);
+  });
+
+  it("lovar samma antal, ett bygge och två ändringar, upp till Hög", () => {
+    expect(FREE_GENERATION_ACCOUNT_PROMISE).toContain("tre första färdiga versioner");
+    expect(FREE_GENERATION_ACCOUNT_PROMISE).toContain("ett bygge och två ändringar");
+    expect(FREE_GENERATION_ACCOUNT_PROMISE).toContain("upp till nivån Hög");
+  });
+
+  it("räknar ned de kvarvarande versionerna och aldrig under noll", () => {
+    expect(remainingFreeGenerationVersions({ available: true, used: 0 })).toBe(3);
+    expect(remainingFreeGenerationVersions({ available: true, used: 1 })).toBe(2);
+    expect(remainingFreeGenerationVersions({ available: true, used: 2 })).toBe(1);
+    expect(remainingFreeGenerationVersions({ available: true, used: 5 })).toBe(0);
+    expect(remainingFreeGenerationVersions({ available: true, used: Number.NaN })).toBe(3);
+  });
+
+  it("ger inga versioner till ett konto vars flagga redan är stängd", () => {
+    expect(remainingFreeGenerationVersions({ available: false, used: 0 })).toBe(0);
+  });
+});
+
 describe("resolveNewBuildDefaultTier (H19 D3)", () => {
   const highStart = getCreditStartRequirement("prompt.create", { modelId: "premium" });
   const midStart = getCreditStartRequirement("prompt.create", { modelId: "max" });
@@ -183,6 +210,12 @@ describe("resolveNewBuildDefaultTier (H19 D3)", () => {
 
   it("förväljer Hög när den kostnadsfria genereringen finns kvar, oavsett saldo", () => {
     expect(resolveNewBuildDefaultTier({ balance: 0, freeGenerationAvailable: true })).toBe("premium");
+  });
+
+  it("förväljer Hög för en ändring direkt efter gratisbygget på nollsaldo (H25)", () => {
+    expect(
+      resolveNewBuildDefaultTier({ action: "prompt.refine", balance: 0, freeGenerationAvailable: true }),
+    ).toBe("premium");
   });
 
   it("förväljer Hög för kampanjbygget och för testkonton", () => {

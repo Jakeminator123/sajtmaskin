@@ -5,9 +5,10 @@
  * De rena enhetstesterna kan bevisa hur kostnaden räknas, men inte att
  * användarrättigheten, saldot, transaktionsloggen och den unika billing-raden
  * ändras atomiskt och idempotent i riktig Postgres. Det här testet kör därför
- * den faktiska `settleGenerationBilling`-funktionen mot två färdigställda
- * versioner: exakt en blir gratis, nästa debiteras enligt den aktiva
- * settings-raden och återkörningar får inte skapa en andra debitering.
+ * den faktiska `settleGenerationBilling`-funktionen mot fyra färdigställda
+ * versioner: kontots tre första blir gratis (H25), den fjärde debiteras enligt
+ * den aktiva settings-raden och återkörningar får inte skapa en andra
+ * debitering.
  *
  * Säkerhet: testet SKRIVER rader och vägrar allt utom en dev-target via repots
  * `check-db-env-target.mjs`. Alla id:n har ett unikt körprefix. Billing- och
@@ -75,6 +76,13 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
   const secondVersionId = `ver_gbtest_2_${runTag}`;
   const firstUsageId = `usage_gbtest_1_${runTag}`;
   const secondUsageId = `usage_gbtest_2_${runTag}`;
+  // H25: kontots tre första versioner är gratis, så kontraktet behöver fyra.
+  const thirdMessageId = `msg_gbtest_3_${runTag}`;
+  const fourthMessageId = `msg_gbtest_4_${runTag}`;
+  const thirdVersionId = `ver_gbtest_3_${runTag}`;
+  const fourthVersionId = `ver_gbtest_4_${runTag}`;
+  const thirdUsageId = `usage_gbtest_3_${runTag}`;
+  const fourthUsageId = `usage_gbtest_4_${runTag}`;
   const lateUsageId = `usage_gbtest_late_${runTag}`;
   const historicalUserId = `usr_gbtest_historical_${runTag}`;
   const historicalProjectId = `prj_gbtest_historical_${runTag}`;
@@ -92,6 +100,19 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
   const zeroSecondVersionId = `ver_gbtest_zero_2_${runTag}`;
   const zeroFirstUsageId = `usage_gbtest_zero_1_${runTag}`;
   const zeroSecondUsageId = `usage_gbtest_zero_2_${runTag}`;
+  const zeroThirdMessageId = `msg_gbtest_zero_3_${runTag}`;
+  const zeroFourthMessageId = `msg_gbtest_zero_4_${runTag}`;
+  const zeroThirdVersionId = `ver_gbtest_zero_3_${runTag}`;
+  const zeroFourthVersionId = `ver_gbtest_zero_4_${runTag}`;
+  const zeroThirdUsageId = `usage_gbtest_zero_3_${runTag}`;
+  const zeroFourthUsageId = `usage_gbtest_zero_4_${runTag}`;
+  const versionIds = [firstVersionId, secondVersionId, thirdVersionId, fourthVersionId];
+  const zeroVersionIds = [
+    zeroFirstVersionId,
+    zeroSecondVersionId,
+    zeroThirdVersionId,
+    zeroFourthVersionId,
+  ];
   const initialBalance = 1_000_000;
   const frozenCostMicroUsd = 1_000_000;
   // H03: nollsaldo-racet behöver en kostnad över övertrasseringsgränsen
@@ -168,41 +189,55 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
     );
     await pool.query(
       `insert into engine_messages (id, chat_id, role, content)
-       values ($1, $3, 'assistant', 'first'), ($2, $3, 'assistant', 'second')`,
-      [firstMessageId, secondMessageId, chatId],
+       values ($1, $5, 'assistant', 'first'), ($2, $5, 'assistant', 'second'),
+              ($3, $5, 'assistant', 'third'), ($4, $5, 'assistant', 'fourth')`,
+      [firstMessageId, secondMessageId, thirdMessageId, fourthMessageId, chatId],
     );
     await pool.query(
       `insert into engine_versions (
          id, chat_id, message_id, version_number, files_json, edit_kind
        ) values
-         ($1, $3, $4, 1, $6, null),
-         ($2, $3, $5, 2, $6, null)`,
+         ($1, $5, $6, 1, $10, null),
+         ($2, $5, $7, 2, $10, null),
+         ($3, $5, $8, 3, $10, null),
+         ($4, $5, $9, 4, $10, null)`,
       [
         firstVersionId,
         secondVersionId,
+        thirdVersionId,
+        fourthVersionId,
         chatId,
         firstMessageId,
         secondMessageId,
+        thirdMessageId,
+        fourthMessageId,
         JSON.stringify({ "app/page.tsx": "export default function Page() { return null; }" }),
       ],
     );
     await pool.query(
       `insert into engine_messages (id, chat_id, role, content)
-       values ($1, $3, 'assistant', 'zero first'), ($2, $3, 'assistant', 'zero second')`,
-      [zeroFirstMessageId, zeroSecondMessageId, zeroChatId],
+       values ($1, $5, 'assistant', 'zero first'), ($2, $5, 'assistant', 'zero second'),
+              ($3, $5, 'assistant', 'zero third'), ($4, $5, 'assistant', 'zero fourth')`,
+      [zeroFirstMessageId, zeroSecondMessageId, zeroThirdMessageId, zeroFourthMessageId, zeroChatId],
     );
     await pool.query(
       `insert into engine_versions (
          id, chat_id, message_id, version_number, files_json, edit_kind
        ) values
-         ($1, $3, $4, 1, $6, null),
-         ($2, $3, $5, 2, $6, null)`,
+         ($1, $5, $6, 1, $10, null),
+         ($2, $5, $7, 2, $10, null),
+         ($3, $5, $8, 3, $10, null),
+         ($4, $5, $9, 4, $10, null)`,
       [
         zeroFirstVersionId,
         zeroSecondVersionId,
+        zeroThirdVersionId,
+        zeroFourthVersionId,
         zeroChatId,
         zeroFirstMessageId,
         zeroSecondMessageId,
+        zeroThirdMessageId,
+        zeroFourthMessageId,
         JSON.stringify({ "app/page.tsx": "export default function Zero() { return null; }" }),
       ],
     );
@@ -239,7 +274,9 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
          reasoning_tokens, cost_microusd, pricing_version, cost_breakdown, ok
        ) values
          ($1, $3, $4, $5, 'codegen', 'openai', $6, $7, 0, 0, $8, 0, $9, 'gbtest-v1', $10, true),
-         ($2, $3, $11, $5, 'codegen', 'openai', $6, $7, 0, 0, $8, 0, $9, 'gbtest-v1', $10, true)`,
+         ($2, $3, $11, $5, 'codegen', 'openai', $6, $7, 0, 0, $8, 0, $9, 'gbtest-v1', $10, true),
+         ($12, $3, $13, $5, 'codegen', 'openai', $6, $7, 0, 0, $8, 0, $9, 'gbtest-v1', $10, true),
+         ($14, $3, $15, $5, 'codegen', 'openai', $6, $7, 0, 0, $8, 0, $9, 'gbtest-v1', $10, true)`,
       [
         firstUsageId,
         secondUsageId,
@@ -252,6 +289,10 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
         frozenCostMicroUsd,
         JSON.stringify({ ...costBreakdown, priceVersion: "gbtest-v1" }),
         secondVersionId,
+        thirdUsageId,
+        thirdVersionId,
+        fourthUsageId,
+        fourthVersionId,
       ],
     );
     await pool.query(
@@ -261,7 +302,9 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
          reasoning_tokens, cost_microusd, pricing_version, cost_breakdown, ok
        ) values
          ($1, $3, $4, $5, 'codegen', 'openai', $6, $7, 0, 0, $8, 0, $9, 'gbtest-v1', $10, true),
-         ($2, $3, $11, $5, 'codegen', 'openai', $6, $7, 0, 0, $8, 0, $9, 'gbtest-v1', $10, true)`,
+         ($2, $3, $11, $5, 'codegen', 'openai', $6, $7, 0, 0, $8, 0, $9, 'gbtest-v1', $10, true),
+         ($12, $3, $13, $5, 'codegen', 'openai', $6, $7, 0, 0, $8, 0, $9, 'gbtest-v1', $10, true),
+         ($14, $3, $15, $5, 'codegen', 'openai', $6, $7, 0, 0, $8, 0, $9, 'gbtest-v1', $10, true)`,
       [
         zeroFirstUsageId,
         zeroSecondUsageId,
@@ -274,6 +317,10 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
         zeroCostMicroUsd,
         JSON.stringify({ ...costBreakdown, priceVersion: "gbtest-v1" }),
         zeroSecondVersionId,
+        zeroThirdUsageId,
+        zeroThirdVersionId,
+        zeroFourthUsageId,
+        zeroFourthVersionId,
       ],
     );
     await pool.query(
@@ -304,13 +351,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
 
   beforeEach(async () => {
     await pool.query("delete from generation_billings where version_id = any($1::text[])", [
-      [
-        firstVersionId,
-        secondVersionId,
-        historicalVersionId,
-        zeroFirstVersionId,
-        zeroSecondVersionId,
-      ],
+      [...versionIds, historicalVersionId, ...zeroVersionIds],
     ]);
     await pool.query("delete from transactions where user_id = any($1::text[])", [
       [userId, historicalUserId, zeroUserId],
@@ -342,13 +383,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
     if (!pool) return;
     await pool
       .query("delete from generation_billings where version_id = any($1::text[])", [
-        [
-          firstVersionId,
-          secondVersionId,
-          historicalVersionId,
-          zeroFirstVersionId,
-          zeroSecondVersionId,
-        ],
+        [...versionIds, historicalVersionId, ...zeroVersionIds],
       ])
       .catch(() => null);
     await pool
@@ -356,11 +391,15 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
         [
           firstUsageId,
           secondUsageId,
+          thirdUsageId,
+          fourthUsageId,
           lateUsageId,
           historicalOldUsageId,
           historicalNewUsageId,
           zeroFirstUsageId,
           zeroSecondUsageId,
+          zeroThirdUsageId,
+          zeroFourthUsageId,
         ],
       ])
       .catch(() => null);
@@ -611,7 +650,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
     );
   }, 60_000);
 
-  it("H03: låter den andra av två parallella nollsaldo-generationer gå högst 10 credits under noll och skriver av resten", async () => {
+  it("H03/H25: låter den fjärde av fyra parallella nollsaldo-generationer gå högst 10 credits under noll och skriver av resten", async () => {
     const settings = await billing.getGenerationBillingSettings();
     const expectedCharge = calculateCustomerCharge({
       providerCostMicroUsd: zeroCostMicroUsd,
@@ -624,7 +663,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
     expect(expectedWrittenOff).toBeGreaterThan(0);
 
     await Promise.all(
-      [zeroFirstVersionId, zeroSecondVersionId].map((versionId) =>
+      zeroVersionIds.map((versionId) =>
         billing.establishGenerationBilling({
           chatId: zeroChatId,
           versionId,
@@ -634,9 +673,10 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       ),
     );
 
-    // Båda versionerna är redan levererade. Ingen av avräkningarna får kasta.
+    // Alla versioner är redan levererade. Ingen av avräkningarna får kasta, och
+    // användarradens lås ger exakt tre av dem kontots gratisplatser (H25).
     const settlements = await Promise.all(
-      [zeroFirstVersionId, zeroSecondVersionId].map(async (versionId) => ({
+      zeroVersionIds.map(async (versionId) => ({
         versionId,
         result: await billing.settleGenerationBilling({
           chatId: zeroChatId,
@@ -645,18 +685,24 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
         }),
       })),
     );
-    const freeSettlement = settlements.find(
+    const freeSettlements = settlements.filter(
       (settlement) => settlement.result.status === "free_generation",
     );
-    const writtenOffSettlement = settlements.find(
+    const writtenOffSettlements = settlements.filter(
       (settlement) => settlement.result.status === "written_off",
     );
-    expect(freeSettlement?.result).toMatchObject({
-      creditsCharged: 0,
-      creditsAddedThisRun: 0,
-      creditsWrittenOff: 0,
-      freeGenerationApplied: true,
-    });
+    expect(freeSettlements).toHaveLength(3);
+    expect(writtenOffSettlements).toHaveLength(1);
+    for (const freeSettlement of freeSettlements) {
+      expect(freeSettlement.result).toMatchObject({
+        creditsCharged: 0,
+        creditsAddedThisRun: 0,
+        creditsWrittenOff: 0,
+        freeGenerationApplied: true,
+      });
+    }
+    const freeVersionIds = freeSettlements.map((settlement) => settlement.versionId);
+    const writtenOffSettlement = writtenOffSettlements[0];
     expect(writtenOffSettlement?.result).toMatchObject({
       creditsCharged: expectedAdded,
       creditsAddedThisRun: expectedAdded,
@@ -692,11 +738,12 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
          from users where id = $1`,
       [zeroUserId],
     );
-    expect(userRows[0]).toEqual({
+    expect(userRows[0]).toMatchObject({
       diamonds: 1000,
       free_generation_available: false,
-      free_generation_claimed_version_id: freeSettlement?.versionId,
     });
+    // Den som tog sista gratisplatsen står kvar som claimad version.
+    expect(freeVersionIds).toContain(userRows[0]?.free_generation_claimed_version_id);
 
     const { rows: billingRows } = await pool.query<{
       version_id: string;
@@ -713,17 +760,19 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
          from generation_billings
         where version_id = any($1::text[])
         order by version_id`,
-      [[zeroFirstVersionId, zeroSecondVersionId]],
+      [zeroVersionIds],
     );
     const byVersion = new Map(billingRows.map((row) => [row.version_id, row]));
-    expect(byVersion.get(freeSettlement!.versionId)).toMatchObject({
-      status: "free_generation",
-      credits_charged: 0,
-      free_generation_applied: true,
-      llm_calls: 1,
-      transaction_ids: [],
-      written_off: null,
-    });
+    for (const versionId of freeVersionIds) {
+      expect(byVersion.get(versionId)).toMatchObject({
+        status: "free_generation",
+        credits_charged: 0,
+        free_generation_applied: true,
+        llm_calls: 1,
+        transaction_ids: [],
+        written_off: null,
+      });
+    }
     expect(byVersion.get(writtenOffVersionId)).toMatchObject({
       status: "written_off",
       credits_charged: expectedAdded,
@@ -742,7 +791,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
     ]);
   }, 60_000);
 
-  it("ger exakt en gratis version, debiterar nästa och är idempotent vid återkörning", async () => {
+  it("H25: ger kontots tre första versioner gratis, debiterar den fjärde och är idempotent vid återkörning", async () => {
     const settings = await billing.getGenerationBillingSettings();
     const expectedCharge = calculateCustomerCharge({
       providerCostMicroUsd: frozenCostMicroUsd,
@@ -752,11 +801,24 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
     });
     expect(expectedCharge.credits).toBeGreaterThan(0);
 
-    // Båda generationerna har passerat samma entitlement-aware preflight.
-    // Settlement-raderna låses separat, så det är användarradens FOR UPDATE
-    // som måste serialisera claimen och ge exakt en gratis version.
+    const readUser = async () => {
+      const { rows } = await pool.query<{
+        diamonds: number;
+        free_generation_available: boolean;
+        free_generation_claimed_version_id: string | null;
+        free_generation_claimed_at: Date | null;
+      }>(
+        `select diamonds, free_generation_available,
+                free_generation_claimed_version_id, free_generation_claimed_at
+           from users where id = $1`,
+        [userId],
+      );
+      return rows[0];
+    };
+
+    // Alla fyra generationerna har passerat samma entitlement-aware preflight.
     await Promise.all(
-      [firstVersionId, secondVersionId].map((versionId) =>
+      versionIds.map((versionId) =>
         billing.establishGenerationBilling({
           chatId,
           versionId,
@@ -771,21 +833,38 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       userId,
       claimKey: `claim-extra-${firstVersionId}`,
     });
-    const initialSettlements = await Promise.all(
-      [firstVersionId, secondVersionId].map(async (versionId) => ({
+
+    // Bygget och den första ändringen: båda gratis, flaggan står kvar.
+    for (const versionId of [firstVersionId, secondVersionId]) {
+      expect(await billing.settleGenerationBilling({ chatId, versionId, userId })).toMatchObject({
+        status: "free_generation",
+        creditsCharged: 0,
+        creditsAddedThisRun: 0,
+        freeGenerationApplied: true,
+      });
+      expect(await readUser()).toMatchObject({
+        diamonds: initialBalance,
+        free_generation_available: true,
+        free_generation_claimed_version_id: versionId,
+      });
+    }
+
+    // Den tredje och fjärde avräknas samtidigt. Settlement-raderna låses
+    // separat, så det är användarradens FOR UPDATE som måste ge exakt en av
+    // dem kontots sista gratisplats.
+    const raced = await Promise.all(
+      [thirdVersionId, fourthVersionId].map(async (versionId) => ({
         versionId,
         result: await billing.settleGenerationBilling({ chatId, versionId, userId }),
       })),
     );
-    const freeSettlement = initialSettlements.find(
+    const lastFreeSettlement = raced.find(
       (settlement) => settlement.result.status === "free_generation",
     );
-    const chargedSettlement = initialSettlements.find(
-      (settlement) => settlement.result.status === "charged",
-    );
-    expect(freeSettlement).toBeDefined();
+    const chargedSettlement = raced.find((settlement) => settlement.result.status === "charged");
+    expect(lastFreeSettlement).toBeDefined();
     expect(chargedSettlement).toBeDefined();
-    expect(freeSettlement?.result).toMatchObject({
+    expect(lastFreeSettlement?.result).toMatchObject({
       creditsCharged: 0,
       creditsAddedThisRun: 0,
       freeGenerationApplied: true,
@@ -795,22 +874,23 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       creditsAddedThisRun: expectedCharge.credits,
       freeGenerationApplied: false,
     });
+    const freeVersionIds = [firstVersionId, secondVersionId, lastFreeSettlement!.versionId];
 
     const retries = await Promise.all(
-      initialSettlements.map(async ({ versionId }) => ({
+      versionIds.map(async (versionId) => ({
         versionId,
         result: await billing.settleGenerationBilling({ chatId, versionId, userId }),
       })),
     );
-    expect(
-      retries.find((settlement) => settlement.versionId === freeSettlement?.versionId)?.result,
-    ).toMatchObject({
-      status: "free_generation",
-      creditsCharged: 0,
-      creditsAddedThisRun: 0,
-      creditsRefundedThisRun: 0,
-      freeGenerationApplied: true,
-    });
+    for (const versionId of freeVersionIds) {
+      expect(retries.find((settlement) => settlement.versionId === versionId)?.result).toMatchObject({
+        status: "free_generation",
+        creditsCharged: 0,
+        creditsAddedThisRun: 0,
+        creditsRefundedThisRun: 0,
+        freeGenerationApplied: true,
+      });
+    }
     expect(
       retries.find((settlement) => settlement.versionId === chargedSettlement?.versionId)?.result,
     ).toMatchObject({
@@ -821,23 +901,14 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       freeGenerationApplied: false,
     });
 
-    const { rows: userRows } = await pool.query<{
-      diamonds: number;
-      free_generation_available: boolean;
-      free_generation_claimed_version_id: string | null;
-      free_generation_claimed_at: Date | null;
-    }>(
-      `select diamonds, free_generation_available,
-              free_generation_claimed_version_id, free_generation_claimed_at
-         from users where id = $1`,
-      [userId],
-    );
-    expect(userRows[0]).toMatchObject({
+    // Flaggan stängs av den som tog sista platsen, och claimen pekar på den.
+    const userAfter = await readUser();
+    expect(userAfter).toMatchObject({
       diamonds: initialBalance - expectedCharge.credits,
       free_generation_available: false,
-      free_generation_claimed_version_id: freeSettlement?.versionId,
+      free_generation_claimed_version_id: lastFreeSettlement?.versionId,
     });
-    expect(userRows[0]?.free_generation_claimed_at).toBeInstanceOf(Date);
+    expect(userAfter?.free_generation_claimed_at).toBeInstanceOf(Date);
 
     const { rows: billingRows } = await pool.query<{
       version_id: string;
@@ -859,21 +930,23 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
          from generation_billings
         where version_id = any($1::text[])
         order by version_id`,
-      [[firstVersionId, secondVersionId]],
+      [versionIds],
     );
-    expect(billingRows).toHaveLength(2);
+    expect(billingRows).toHaveLength(4);
     const byVersion = new Map(billingRows.map((row) => [row.version_id, row]));
-    expect(byVersion.get(freeSettlement!.versionId)).toMatchObject({
-      status: "free_generation",
-      provider_cost_microusd: frozenCostMicroUsd,
-      provider_cost_ore: expectedCharge.providerCostOre,
-      billable_ore: expectedCharge.billableOre,
-      credits_charged: 0,
-      free_generation_eligible: true,
-      free_generation_applied: true,
-      llm_calls: 1,
-      transaction_ids: [],
-    });
+    for (const versionId of freeVersionIds) {
+      expect(byVersion.get(versionId)).toMatchObject({
+        status: "free_generation",
+        provider_cost_microusd: frozenCostMicroUsd,
+        provider_cost_ore: expectedCharge.providerCostOre,
+        billable_ore: expectedCharge.billableOre,
+        credits_charged: 0,
+        free_generation_eligible: true,
+        free_generation_applied: true,
+        llm_calls: 1,
+        transaction_ids: [],
+      });
+    }
     expect(byVersion.get(chargedSettlement!.versionId)).toMatchObject({
       status: "charged",
       provider_cost_microusd: frozenCostMicroUsd,
@@ -962,5 +1035,44 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       [lateUsageId, firstVersionId],
     );
     expect(recoveredRows[0]).toEqual({ version_id: firstVersionId, llm_calls: 2 });
+  }, 60_000);
+
+  it("H25: ger inget nytt gratis till ett konto vars flagga redan är stängd", async () => {
+    const settings = await billing.getGenerationBillingSettings();
+    const expectedCharge = calculateCustomerCharge({
+      providerCostMicroUsd: frozenCostMicroUsd,
+      usdToSekOre: settings.usdToSekOre,
+      markupBasisPoints: settings.markupBasisPoints,
+      sekPerCreditOre: settings.sekPerCreditOre,
+    });
+    await pool.query("update users set free_generation_available = false where id = $1", [userId]);
+    await billing.establishGenerationBilling({
+      chatId,
+      versionId: firstVersionId,
+      userId,
+      claimKey: `claim-closed-${firstVersionId}`,
+    });
+
+    expect(
+      await billing.settleGenerationBilling({ chatId, versionId: firstVersionId, userId }),
+    ).toMatchObject({
+      status: "charged",
+      creditsCharged: expectedCharge.credits,
+      freeGenerationApplied: false,
+    });
+    const { rows } = await pool.query<{
+      diamonds: number;
+      free_generation_available: boolean;
+      free_generation_claimed_version_id: string | null;
+    }>(
+      `select diamonds, free_generation_available, free_generation_claimed_version_id
+         from users where id = $1`,
+      [userId],
+    );
+    expect(rows[0]).toEqual({
+      diamonds: initialBalance - expectedCharge.credits,
+      free_generation_available: false,
+      free_generation_claimed_version_id: null,
+    });
   }, 60_000);
 });

@@ -14,7 +14,7 @@ import { DEFAULT_PUBLIC_OG_IMAGE } from "@/lib/seo-landing-pages/metadata";
 
 const title = "Priser – credits utan prenumeration";
 const description =
-  "Sajtmaskins priser: credits som engångsköp, 1 kr = 1 credit. Ingen prenumeration. Första slutförda genereringen är gratis.";
+  "Sajtmaskins priser: credits som engångsköp, 1 kr = 1 credit. Ingen prenumeration. De tre första versionerna är gratis upp till nivån Hög.";
 
 export const metadata: Metadata = {
   title,
@@ -56,8 +56,8 @@ export default function PriserPage() {
           </h1>
           <p className="mb-10 max-w-2xl text-sm leading-relaxed text-muted-foreground md:text-base">
             Credits köps som engångspaket. 1 kr = 1 credit, och credits går inte ut. Du kan börja
-            utan kreditkort — ett konto får en första slutförd generering på nivån Låg, Mellan eller
-            Hög utan att credits dras.
+            utan kreditkort — ett nytt konto får sina tre första färdiga versioner på nivån Låg,
+            Mellan eller Hög utan att credits dras, till exempel ett bygge och två ändringar.
           </p>
 
           <div className="grid items-start gap-6 md:grid-cols-3">
@@ -106,7 +106,7 @@ export default function PriserPage() {
 
           <p className="mt-10 text-sm text-muted-foreground">
             Credits används när du bygger, ändrar, kör analys eller publicerar — inte som en
-            månadsavgift. Mallimport räknas inte som den gratis första genereringen. Läs mer om
+            månadsavgift. Mallimport räknas inte som någon av de gratis versionerna. Läs mer om
             kostnadsdelar i{" "}
             <Link
               href="/vad-kostar-en-hemsida"

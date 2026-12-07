@@ -35,7 +35,8 @@ const STEPS: { key: keyof FunnelCounts; label: string }[] = [
   { key: "accounts", label: "Konton" },
   { key: "built", label: "Byggt minst en gång" },
   { key: "builtTwice", label: "Minst två versioner (ändring eller nytt bygge)" },
-  { key: "usedFreeBuild", label: "Fått ett bygge gratis" },
+  // H25: en gratisversion kan vara en ändring, inte bara ett bygge.
+  { key: "usedFreeBuild", label: "Fått minst en version gratis" },
   { key: "purchased", label: "Köpt credits minst en gång" },
 ];
 
@@ -125,9 +126,9 @@ export function GrowthFunnelCard({
             <p className="text-muted-foreground text-xs">
               Admin- och testkonton räknas inte ({formatCount(stats.funnel.excludedAccounts)} st).
               Konton som skapats i admin räknas som frivilligt registrerade. Ett bygge är en färdig
-              version; gratis betyder kontots gratisbygge eller kampanjens. Byggen står kvar på
-              kontot som byggde, även när ett kampanjkonto sparas. Kampanjkonton kan inte köpa
-              credits.
+              version; gratis betyder en av kontots gratisversioner eller kampanjens. Byggen står
+              kvar på kontot som byggde, även när ett kampanjkonto sparas. Kampanjkonton kan inte
+              köpa credits.
             </p>
           </div>
         )}

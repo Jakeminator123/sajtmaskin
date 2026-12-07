@@ -21,7 +21,7 @@ export function buildLlmsTxt(): string {
     "",
     "## Pris",
     "Credits som engångsköp. Ingen prenumeration. 1 kr = 1 credit. Credits går inte ut.",
-    "Första slutförda genereringen är gratis. Inget kreditkort krävs för att börja.",
+    "De tre första färdiga versionerna är gratis, till exempel ett bygge och två ändringar, upp till nivån Hög. Inget kreditkort krävs för att börja.",
     "Credits används när du bygger, ändrar, kör analys eller publicerar.",
     packages,
     "",
