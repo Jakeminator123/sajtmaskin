@@ -7,7 +7,13 @@ import {
 } from "@/lib/models/openai-capabilities";
 import { ENGINE_MAX_OUTPUT_TOKENS } from "./defaults";
 import { getDefaultThinkingEnabled } from "./default-thinking";
-import { getOpenAIModel, DEFAULT_MODEL, isAnthropicModel } from "./models";
+import {
+  getAnthropicFallbackModels,
+  getOpenAIModel,
+  DEFAULT_MODEL,
+  isAnthropicModel,
+  supportsAnthropicXhighEffort,
+} from "./models";
 import { buildUserPromptContent, type RequestAttachment } from "./request-metadata";
 import { splitCacheableSystemPrompt } from "./system-prompt/compose";
 import { createCodeGenSSEStream, type StreamMeta } from "./stream/stream-format";
@@ -39,7 +45,14 @@ function readEffectiveReasoningEffort(
   return null;
 }
 
-export function toAnthropicEffort(effort: ReasoningEffort): "low" | "medium" | "high" | "max" {
+export type AnthropicEffort = "low" | "medium" | "high" | "xhigh" | "max";
+
+/**
+ * Maps the shared effort ladder onto the Claude model's own levels. Claude 5
+ * models (Opus 5.5, Fable 5.2) take `xhigh` as is; older models without it
+ * keep `xhigh` → `max`.
+ */
+export function toAnthropicEffort(effort: ReasoningEffort, modelId: string): AnthropicEffort {
   switch (effort) {
     case "none":
     case "low":
@@ -47,12 +60,34 @@ export function toAnthropicEffort(effort: ReasoningEffort): "low" | "medium" | "
     case "medium":
       return "medium";
     case "xhigh":
+      return supportsAnthropicXhighEffort(modelId) ? "xhigh" : "max";
     case "max":
       return "max";
     case "high":
     default:
       return "high";
   }
+}
+
+/**
+ * Anthropic provider options shared by the engine, fixer and verifier. The AI
+ * SDK drops `thinking: disabled` for models that always think (Opus 5.5,
+ * Fable 5.2) and keeps `effort` as the lever. Models with a refusal fallback
+ * chain get it as `fallbacks`.
+ */
+export function buildAnthropicProviderOptions(params: {
+  modelId: string;
+  thinking: boolean;
+  effort: ReasoningEffort;
+}): { anthropic: JsonObject } {
+  const fallbacks = getAnthropicFallbackModels(params.modelId);
+  return {
+    anthropic: {
+      thinking: params.thinking ? { type: "adaptive" } : { type: "disabled" },
+      effort: toAnthropicEffort(params.effort, params.modelId),
+      ...(fallbacks.length > 0 ? { fallbacks: fallbacks.map((model) => ({ model })) } : {}),
+    },
+  };
 }
 
 export interface GenerateOptions {
@@ -145,13 +180,12 @@ export function generateCode(
     // run with thinking:false to stay cheap/fast, so we must still pass `effort`
     // explicitly (with thinking disabled) — otherwise those calls silently run
     // at high effort/latency instead of the configured tier. (Codex P2, #283.)
-    const effort = toAnthropicEffort(reasoningEffort);
-    providerOptions = {
-      anthropic: {
-        thinking: resolvedThinking ? { type: "adaptive" as const } : { type: "disabled" as const },
-        effort,
-      },
-    };
+    const effort = toAnthropicEffort(reasoningEffort, resolvedId);
+    providerOptions = buildAnthropicProviderOptions({
+      modelId: resolvedId,
+      thinking: resolvedThinking,
+      effort: reasoningEffort,
+    });
     if (effort !== reasoningEffort) {
       reasoningClampReason = "provider_effort_mapping";
     } else if (requestedReasoningEffort === null) {

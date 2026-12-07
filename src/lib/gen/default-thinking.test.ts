@@ -42,10 +42,30 @@ describe("getDefaultThinkingEnabled", () => {
 });
 
 describe("toAnthropicEffort", () => {
-  it("maps shared reasoning effort levels to supported Anthropic effort levels", () => {
-    expect(toAnthropicEffort("none")).toBe("low");
-    expect(toAnthropicEffort("low")).toBe("low");
-    expect(toAnthropicEffort("medium")).toBe("medium");
-    expect(toAnthropicEffort("high")).toBe("high");
+  it.each(["claude-opus-5.5", "claude-fable-5.2", "claude-opus-4.8"])(
+    "maps shared reasoning effort levels to supported Anthropic effort levels on %s",
+    (modelId) => {
+      expect(toAnthropicEffort("none", modelId)).toBe("low");
+      expect(toAnthropicEffort("low", modelId)).toBe("low");
+      expect(toAnthropicEffort("medium", modelId)).toBe("medium");
+      expect(toAnthropicEffort("high", modelId)).toBe("high");
+      expect(toAnthropicEffort("max", modelId)).toBe("max");
+    },
+  );
+
+  it.each([
+    "claude-opus-5.5",
+    "claude-opus-5-5",
+    "claude-fable-5.2",
+    "anthropic-direct/claude-fable-5-2",
+  ])("keeps xhigh on %s, which supports it", (modelId) => {
+    expect(toAnthropicEffort("xhigh", modelId)).toBe("xhigh");
   });
+
+  it.each(["claude-opus-4.8", "claude-opus-4-6", "claude-haiku-4-5-20251001"])(
+    "falls back to max for xhigh on %s, which lacks it",
+    (modelId) => {
+      expect(toAnthropicEffort("xhigh", modelId)).toBe("max");
+    },
+  );
 });

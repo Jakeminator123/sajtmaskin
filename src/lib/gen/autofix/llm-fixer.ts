@@ -2,7 +2,7 @@ import { streamText } from "ai";
 
 import { AUTOFIX_MAX_OUTPUT_TOKENS, LLM_FIXER_TIMEOUT_MS } from "../defaults";
 import type { ReasoningEffort, ReasoningMode } from "../engine";
-import { toAnthropicEffort } from "../engine";
+import { buildAnthropicProviderOptions } from "../engine";
 import { getOpenAIModel, isAnthropicModel } from "../models";
 import { findUnclosedCodeProjectFile, parseCodeProject, serializeCodeProject, type CodeFile } from "../parser";
 import { detectTruncationSign } from "./file-completeness";
@@ -141,15 +141,12 @@ export async function runLlmFixer(
     const resolvedThinking = Boolean(options?.thinking);
     let providerOptions: ProviderOptionsRecord | undefined;
     if (isAnthropicModel(resolvedModelId)) {
-      // Same pattern as engine.ts: Opus defaults to high effort if omitted.
-      providerOptions = {
-        anthropic: {
-          thinking: resolvedThinking
-            ? { type: "adaptive" as const }
-            : { type: "disabled" as const },
-          effort: toAnthropicEffort(options?.reasoningEffort ?? "medium"),
-        },
-      };
+      // Same pattern as engine.ts: always send an explicit effort.
+      providerOptions = buildAnthropicProviderOptions({
+        modelId: resolvedModelId,
+        thinking: resolvedThinking,
+        effort: options?.reasoningEffort ?? "medium",
+      });
     } else if (resolvedThinking) {
       providerOptions = {
         openai: {
