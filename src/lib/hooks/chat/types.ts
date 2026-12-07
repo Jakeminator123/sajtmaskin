@@ -488,6 +488,20 @@ export type SendMessageOutcome =
   | { status: "aborted"; by: "client" | "server" }
   | { status: "failed"; message: string };
 
+/**
+ * A toast's «Försök igen». `chatId` is the chat the failure happened in
+ * (`null`: a new site before its chat existed); a click in any other chat does
+ * nothing. `newSite` retries a new site as a new site, never as a follow-up in
+ * the versionless chat its failed build left behind.
+ */
+export type BuildRetryRequest = {
+  chatId: string | null;
+  message: string;
+  options?: MessageOptions;
+  newSite?: boolean;
+};
+export type RetryBuildRef = MutableRefObject<((request: BuildRetryRequest) => void) | null>;
+
 export type ChatMessagingReturn = {
   isCreatingChat: boolean;
   createNewChat: (
@@ -499,5 +513,10 @@ export type ChatMessagingReturn = {
     messageText: string,
     options?: MessageOptions,
   ) => Promise<SendMessageOutcome>;
-  cancelActiveGeneration: () => void;
+  /**
+   * `stoppedByCustomer` (Avbryt): the server stops the build too, so its order
+   * is finished and the same text sent again orders anew. Without it (leaving
+   * the chat, a reset) the order is kept so that coming back reconnects.
+   */
+  cancelActiveGeneration: (options?: { stoppedByCustomer?: boolean }) => void;
 };

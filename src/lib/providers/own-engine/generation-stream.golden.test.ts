@@ -1109,6 +1109,39 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     expect(onConfirmedNoArtifact).not.toHaveBeenCalled();
   });
 
+  it("ends a build whose client left after text streamed, and whose text held no code, as a confirmed failure", async () => {
+    // The client gave up the stream (req.signal) after the model had written
+    // text. The fallback finalize finds no code: the receipt must read failed,
+    // so the same Laga text orders anew, not unknown.
+    const { EmptyGenerationError } = await import("@/lib/gen/stream/finalize-version");
+    finalizeAndSaveVersionMock.mockRejectedValueOnce(new EmptyGenerationError("chat_client_left", null));
+    const onConfirmedNoArtifact = vi.fn(async () => {});
+    const onCompleted = vi.fn(async () => {});
+    const clientLeft = new AbortController();
+    let pulls = 0;
+    const stream = createOwnEngineGenerationStream({
+      ...providerFaultParams("chat_client_left", {}),
+      abortSignal: clientLeft.signal,
+      pipelineStream: new ReadableStream({
+        pull(controller) {
+          if (pulls++ === 0) {
+            controller.enqueue(new TextEncoder().encode(formatSSEEvent("content", { text: "Jag lagar förhandsvisningen nu." })));
+            return;
+          }
+          clientLeft.abort();
+          controller.close();
+        },
+      }),
+      onConfirmedNoArtifact,
+      onCompleted,
+    });
+    const events = await collectSseEvents(stream);
+    expect(finalizeAndSaveVersionMock).toHaveBeenCalledOnce();
+    expect(events.find(event => event.event === "done")?.data).toMatchObject({ buildRequestOutcome: "failed" });
+    expect(onConfirmedNoArtifact).toHaveBeenCalledOnce();
+    expect(onCompleted).not.toHaveBeenCalled();
+  });
+
   it("preserves a recovered saved version after an upstream error", async () => {
     const onConfirmedNoArtifact = vi.fn(async () => {});
     const stream = createOwnEngineGenerationStream({

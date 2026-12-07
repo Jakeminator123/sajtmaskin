@@ -148,6 +148,13 @@ describe("BuilderHeader", () => {
     expect(screen.getByRole("button", { name: "Avbryt pågående generering" })).toBeTruthy();
   });
 
+  it("skriver ut Avbryt på mobil, inte bara ett kryss", () => {
+    restoreViewport = stubViewport(false);
+    render(<BuilderHeader {...props({ isAnyStreaming: true })} />);
+    const cancel = screen.getByRole("button", { name: "Avbryt pågående generering" });
+    expect(cancel.textContent?.trim()).toBe("Avbryt");
+  });
+
   it("lets the user opt in to OpenAI Fast from Settings on mobile", () => {
     restoreViewport = stubViewport(false);
     const setEnabled = vi.fn();

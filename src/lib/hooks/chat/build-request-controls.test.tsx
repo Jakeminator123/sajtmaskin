@@ -4,7 +4,7 @@ import type { ReadonlyURLSearchParams } from "next/navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CreatedChatGenerationSettings } from "@/lib/builder/chat-generation-settings";
 
-vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn(), message: vi.fn(), success: vi.fn() }) }));
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn(), message: vi.fn(), success: vi.fn(), dismiss: vi.fn() }) }));
 vi.mock("@/lib/utils/debug", () => ({ debugLog: vi.fn(), errorLog: vi.fn(), warnLog: vi.fn() }));
 const fetchMock = vi.fn();
 const message = "Bygg kaffebaren";
