@@ -202,6 +202,23 @@ describe("dep-completer", () => {
     });
   });
 
+  it("keeps explicit dev dependencies when completing a selected function's packages", () => {
+    const original = {
+      dependencies: { "matter-js": "0.20.0" },
+      devDependencies: { "@types/matter-js": "~0.20.1" },
+    };
+    const { packageJson, mergedCount } = mergeMissingDependenciesIntoPackageJson(original, {
+      "matter-js": "^0.20",
+      "@types/matter-js": "^0.20",
+      minisearch: "^7",
+    });
+
+    expect(mergedCount).toBe(1);
+    expect(packageJson.dependencies).toEqual({ "matter-js": "0.20.0", minisearch: "^7" });
+    expect(packageJson.devDependencies).toEqual(original.devDependencies);
+    expect(original.dependencies).toEqual({ "matter-js": "0.20.0" });
+  });
+
   it("injects dependencies declared by selected dossier manifests", () => {
     const deps = resolveCapabilityDependencies(["payments", "auth", "contact-form"]);
 

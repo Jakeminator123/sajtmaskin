@@ -3,7 +3,10 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { KNOWN_PACKAGES } from "../autofix/dep-completer";
+import { runAutoFix } from "../autofix/pipeline";
+import { parseCodeProject, serializeCodeProject, type CodeFile } from "../parser";
 import { buildPreviewWarmCachePackages, previewWarmCacheFileContent } from "./preview-warm-cache";
 import {
   baselinePackageJsonContent,
@@ -22,6 +25,9 @@ const { dependencyFingerprint } = require(
 const { writeWarmState } = require(
   path.join(repoRoot, "preview-host/guest/scripts/write-warm-state.cjs"),
 ) as { writeWarmState: (warmDir: string) => { fingerprint: string } };
+const { resolveWarmBaseDelta } = require(
+  path.join(repoRoot, "preview-host/guest/lib/warm-base.js"),
+) as { resolveWarmBaseDelta: (input: { warmPackageJson: string; projectPackageJson: string }) => unknown };
 
 function hostPackageJson(generated: Parameters<typeof buildCompleteProject>[0]): string {
   return buildCompleteProject(generated).find((file) => file.path === "package.json")!.content;
@@ -30,6 +36,7 @@ function hostPackageJson(generated: Parameters<typeof buildCompleteProject>[0]):
 const tempDirs: string[] = [];
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  vi.unstubAllGlobals();
 });
 
 describe("guest warm layer = scaffold baseline", () => {
@@ -71,6 +78,38 @@ describe("guest warm layer = scaffold baseline", () => {
 
     const projectFingerprint = dependencyFingerprint({ "package.json": hostPackageJson([]) });
     expect(stamped.fingerprint).toBe(projectFingerprint);
+  });
+
+  it.each(["absent", "thin"])("keeps the warm layer through autofix when the model manifest is %s", async (manifest) => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Offline regression")));
+    const files: CodeFile[] = [{
+      path: "app/page.tsx", language: "tsx",
+      content: '"use client";\nimport { toast } from "sonner";\nimport { BarChart } from "recharts";\nexport default function Page() { return <button onClick={() => toast("Hej")}><BarChart /></button>; }',
+    }];
+    if (manifest === "thin") {
+      files.push({ path: "package.json", language: "json", content: '{"name":"sajtmaskin-project"}' });
+    }
+    const fixed = await runAutoFix(serializeCodeProject(files));
+    const content = hostPackageJson(parseCodeProject(fixed.fixedContent).files);
+
+    expect(content).toBe(warm);
+    expect(dependencyFingerprint({ "package.json": content })).toBe(dependencyFingerprint({ "package.json": warm }));
+    expect(resolveWarmBaseDelta({ warmPackageJson: warm, projectPackageJson: content }))
+      .toEqual({ ok: true, deltaPackages: [] });
+  });
+
+  it.each([
+    { verbatimRepo: false, dependencies: { sonner: "^2.0.0" }, expected: "^2.0.0" },
+    { verbatimRepo: true, dependencies: {}, expected: KNOWN_PACKAGES.sonner },
+  ])("preserves explicit specs and the imported-repo fallback ($verbatimRepo)", async ({ verbatimRepo, dependencies, expected }) => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Offline regression")));
+    const fixed = await runAutoFix(serializeCodeProject([
+      { path: "app/page.tsx", language: "tsx", content: 'import { toast } from "sonner";\nexport default function Page() { return <button onClick={() => toast("Hej")}>Visa</button>; }' },
+      { path: "package.json", language: "json", content: JSON.stringify({ name: "custom", dependencies }) },
+    ]), { verbatimRepo });
+    const content = parseCodeProject(fixed.fixedContent).files.find((file) => file.path === "package.json")!.content;
+
+    expect(JSON.parse(content).dependencies.sonner).toBe(expected);
   });
 
   it("an extra dependency changes the fingerprint (no false warm hit)", () => {

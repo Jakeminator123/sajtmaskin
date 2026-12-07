@@ -223,12 +223,13 @@ describe("runFinalizePreflight", () => {
     expect(result.postMergeFixes).toContainEqual(expect.objectContaining({ fixer: "selected-hero-placement", file: "app/page.tsx" }));
   });
 
-  it("threads project env artifact scope into scaffold completion", async () => {
+  it("threads project env scope and selected dependencies into scaffold completion", async () => {
     buildPreviewHtml.mockReturnValue("<html><body>preview</body></html>");
     const projectEnvLocalOptions = {
       lifecycleStage: "design" as const,
       selectedDossierEnvKeys: ["STRIPE_SECRET_KEY"],
     };
+    const selectedDossierDependencies = { stripe: "^20" };
 
     await runFinalizePreflight({
       chatId: "chat_env_scope",
@@ -241,12 +242,14 @@ describe("runFinalizePreflight", () => {
         },
       ]),
       projectEnvLocalOptions,
+      selectedDossierDependencies,
     });
 
     expect(buildCompleteProject).toHaveBeenCalledWith(
       expect.any(Array),
       expect.any(Array),
       projectEnvLocalOptions,
+      selectedDossierDependencies,
     );
   });
 
@@ -1024,6 +1027,7 @@ describe("runFinalizePreflight", () => {
         },
       ]),
       importedRepoMode: true,
+      selectedDossierDependencies: { "@types/matter-js": "^0.20" },
     });
 
     const sanityIssue = result.preflightIssues.find(
@@ -1038,7 +1042,9 @@ describe("runFinalizePreflight", () => {
     const persistedPkg = (JSON.parse(result.filesJson) as Array<{ path: string; content: string }>)
       .find((f) => f.path === "package.json");
     expect(persistedPkg).toBeDefined();
-    expect(JSON.parse(persistedPkg!.content).dependencies.next).toBe("14.2.3");
+    expect(JSON.parse(persistedPkg!.content).dependencies).toEqual({
+      next: "14.2.3", react: "18.3.1", "react-dom": "18.3.1",
+    });
   });
 
   it("imported-repo mode: pins a missing known dependency into the template's own package.json", async () => {

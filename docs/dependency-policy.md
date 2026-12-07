@@ -81,6 +81,12 @@ Preview, guest-imagens warm-lager och deploy använder samma träd:
   manifestet används basmergen. Det finns inget eget deploylager för paket.
 - En import av ett baspaket ändrar inte basens exakta pin, så ett projekt utan
   extra paket får samma bytes och samma fingeravtryck som warm-lagret.
+  Även autofixens komplettering av ett tunt modellmanifest använder basens
+  pin; en uttrycklig modellversion för ett icke-låst paket behålls.
+- Finalize skickar valda dossierberoenden till projektets manifestmerge.
+  Då följer även typ- och peer-paket utan egna kodimporter med när modellen
+  utelämnar `package.json` eller skriver ogiltig JSON. Oanvänd 3D filtreras
+  mot det sammanställda projektets faktiska importer.
 
 ## Baslinje och funktionsbundna paket
 
@@ -97,6 +103,12 @@ Regeln för genererade sajter:
 - Ett paket som bara en funktion använder flyttas inte in i baslinjen för att
   spara en installation; förvärmningen (`preview-prewarm`) tar i stället med de
   valda dossierernas paket.
+
+Scaffolds kan ge olika rekommendationer genom `optionalDossierIds` i sina
+manifest. Det är funktionsförslag, inte automatiska installationer. Kunden
+väljer funktionen; dess dossier äger komponenter och paket. Skapa inte en
+separat versionsbas per scaffold. Kartor, 3D och Markdown har redan dossierer
+och behöver inte läggas in i alla projekt för att vara tillgängliga.
 
 Fristående dossierer som tillkom den 3 december 2026:
 
@@ -177,6 +189,25 @@ på samma Chromium-major; se kommentaren i
 [`src/lib/capture/browser.ts`](../src/lib/capture/browser.ts).
 
 ## Manuell månadsrutin
+
+### Major-migrationer efter granskningen 2026-12-07
+
+Behåll inte en äldre major enbart med argumentet att modellen känner dess API.
+Bedöm den vendorerade koden, beroendenas kompatibilitet och ett materialiserat
+kundprojekt. Följande migrationsarbete återstår efter uppdateringarna inom
+befintliga majors:
+
+| Paket | Varför egen migration behövs |
+|---|---|
+| `lucide-react` 0.577 → 1 | [Version 1 tar bort varumärkesikoner](https://lucide.dev/guide/version-1). Plattformen använder bland annat `Github`; ändra den användningen, regenerera ikonlistan och kontrollera generatorns importreparation samtidigt. |
+| `recharts` 2 → 3 | Version 2 är markerad deprecated i npm. Prioritera en [v3-migration](https://github.com/recharts/recharts/wiki/3.0-migration-guide) av den vendorerade chart-komponenten och diagramdossiern, med riktiga tooltip-/legend-prov. |
+| `typescript` 5.9 → 7 | [Version 7 byter compiler-implementation](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/). Sajtmaskin använder TypeScripts program- och AST-API, och aktuell ESLint-kedjas TypeScript-peer stöder inte 7. CLI-byte och programmatisk compiler måste hanteras tillsammans. |
+| `@tanstack/react-table` 8 → 9 | [Version 9 ändrar React- och state-API](https://tanstack.com/table/latest/docs/framework/react/guide/migrating). Migrera datatabellens faktiska komponenter och funktionstester. |
+| `react-day-picker` 9 → 10 | Kontrollera den vendorerade kalenderns komponentplatser, klassnamn och borttagna deprecated props. |
+| `framer-motion` 12 → 15 | Verifiera befintliga motion-komponenter, SVG-animationer och lazy-loading mot migrationsanvisningarna. |
+| `eslint` 9 → 10 | Next-konfigurationens React-/JSX-plugin-peers måste stödja den nya majorn innan lintmotorn byts. |
+
+### Arbetsgång
 
 En gång i månaden (eller vid behov), kör en riktad uppgraderingsomgång:
 

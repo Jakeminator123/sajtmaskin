@@ -572,6 +572,9 @@ const NEXT_AUTO_IMPORTS: Record<string, string> = {
   Metadata: 'import type { Metadata } from "next"',
 };
 
+const LUCIDE_NAMED_VALUE_IMPORT_LINE_RE =
+  /^(\s*import\s*\{)([^}]*)(\}\s*from\s*(["'])lucide-react\4.*)$/;
+
 const REACT_HOOKS: Record<string, true> = {
   useState: true,
   useEffect: true,
@@ -679,19 +682,21 @@ function detectMissingImports(code: string): { code: string; fixes: AutoFixEntry
 
     if (LUCIDE_ICONS.has(tag)) {
       const existing = lines.findIndex(
-        (l) => l.includes('from "lucide-react"') || l.includes("from 'lucide-react'"),
+        (line) => LUCIDE_NAMED_VALUE_IMPORT_LINE_RE.test(line),
       );
       if (existing >= 0) {
-        const line = lines[existing];
-        const braceMatch = line.match(/^(\s*import\s+(?:type\s+)?\{)([^}]*)(\}\s+from\s+.+)$/);
-        if (braceMatch && !braceMatch[2].includes(tag)) {
-          lines[existing] = `${braceMatch[1]}${braceMatch[2].trimEnd()}, ${tag} ${braceMatch[3]}`;
-          fixes.push({
-            fixer: "import-validator",
-            description: `Added missing lucide icon ${tag} to existing import`,
-            line: existing + 1,
-          });
-        }
+        lines[existing] = lines[existing].replace(
+          LUCIDE_NAMED_VALUE_IMPORT_LINE_RE,
+          (_match, prefix: string, specifiers: string, suffix: string) => {
+            const names = specifiers.trim().replace(/,$/, "").trimEnd();
+            return `${prefix} ${names ? `${names}, ${tag}` : tag} ${suffix}`;
+          },
+        );
+        fixes.push({
+          fixer: "import-validator",
+          description: `Added missing lucide icon ${tag} to existing import`,
+          line: existing + 1,
+        });
       } else {
         newImports.push(`import { ${tag} } from "lucide-react"`);
         fixes.push({

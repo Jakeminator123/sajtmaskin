@@ -982,6 +982,7 @@ export function buildCompleteProject(
   generatedFiles: CodeFile[],
   uiComponents?: Array<{ filename: string; content: string }>,
   envLocalOptions?: ProjectEnvLocalOptions,
+  selectedDossierDependencies?: Record<string, string>,
 ): CodeFile[] {
   const result: CodeFile[] = [];
 
@@ -1045,11 +1046,19 @@ export function buildCompleteProject(
     ...filteredGeneratedFiles.map((f) => f.content),
     ...(uiComponents ?? []).map((component) => component.content),
   ].join("\n");
-  const detected = runDepCompleter(allCode);
+  const { dependencies: importedDependencies } = runDepCompleter(allCode);
+  // Selected dossiers can declare peers and types that never appear in imports.
+  // Add them at assembly too, even if autofix had no valid manifest to update.
+  const dependencies = selectedDossierDependencies
+    ? {
+        ...withoutUnusedThreeStack(selectedDossierDependencies, importedDependencies),
+        ...importedDependencies,
+      }
+    : importedDependencies;
 
   const mergeModelPackageJson = (file: CodeFile): CodeFile => {
     if (file.path !== "package.json") return file;
-    return applyBaselinePackageJsonMerge([file], detected)[0]!;
+    return applyBaselinePackageJsonMerge([file], { dependencies })[0]!;
   };
 
   const mergeModelTsconfig = (file: CodeFile): CodeFile => {
@@ -1072,7 +1081,7 @@ export function buildCompleteProject(
   for (const [filePath, content] of baselineFiles) {
     if (filePath === rootLayout && hasRootLayout) continue;
     if (filePath === "package.json" && !generatedPaths.has(filePath)) {
-      result.push(applyBaselinePackageJsonMerge([], detected)[0]!);
+      result.push(applyBaselinePackageJsonMerge([], { dependencies })[0]!);
       continue;
     }
     if (!generatedPaths.has(filePath)) {

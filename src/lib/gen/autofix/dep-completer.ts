@@ -598,9 +598,10 @@ export function mergeMissingDependenciesIntoPackageJson(
 ): { packageJson: Record<string, unknown>; mergedCount: number } {
   const nextPackageJson = { ...packageJson };
   const dependencies = toDependencyRecord(nextPackageJson.dependencies);
+  const devDependencies = toDependencyRecord(nextPackageJson.devDependencies);
   let mergedCount = 0;
   for (const [name, version] of Object.entries(missingDependencies)) {
-    if (dependencies[name]) continue;
+    if (dependencies[name] || devDependencies[name]) continue;
     dependencies[name] = version;
     mergedCount += 1;
   }
