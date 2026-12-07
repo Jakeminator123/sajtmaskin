@@ -99,9 +99,17 @@ import { POST } from "./route";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { COMPONENT_SEARCH_TURN_PREFIX } from "@/lib/openclaw/component-search";
 import { buildArmedHandshakePrompt } from "@/lib/openclaw/debug/armed-continuation";
-import { normalizeOpenClawClientMessages, OPENCLAW_CHAT_MAX_MESSAGES } from "@/lib/openclaw/message-validation";
+import {
+  normalizeOpenClawClientMessages,
+  OPENCLAW_CHAT_MAX_MESSAGES,
+  OPENCLAW_GUEST_MAX_CONTENT_CHARS,
+  OPENCLAW_GUEST_MAX_MESSAGES,
+} from "@/lib/openclaw/message-validation";
 import { buildReadFilesTurn, compactOpenClawReadHistory, selectRequestedFiles } from "@/lib/openclaw/read-files";
-import { OPENCLAW_SMALL_SITE_FULL_CODE_MAX_CHARS } from "@/lib/openclaw/server-context";
+import {
+  OPENCLAW_GUEST_CONTEXT_MAX_CHARS,
+  OPENCLAW_SMALL_SITE_FULL_CODE_MAX_CHARS,
+} from "@/lib/openclaw/server-context";
 
 type Message = { role: "user" | "assistant"; content: string };
 
@@ -321,6 +329,13 @@ describe("OC-1: kontextobjektets storlek genom den riktiga routen", () => {
     const system = sent.filter((message) => message.role === "system");
     const block = system.find((message) => message.content.startsWith("[BUILDER-KONTEXT]"))?.content ?? "";
     expect(block).toContain("Sida: builder");
+    // Nine recent messages alone are 19 800 characters after the per-message cap,
+    // so the block only fits if the route passes `guest` and the guest budget holds.
+    expect(block.length).toBeLessThanOrEqual(OPENCLAW_GUEST_CONTEXT_MAX_CHARS);
+    // H04: a guest's context never costs more than the guest's own message cap.
+    expect(OPENCLAW_GUEST_CONTEXT_MAX_CHARS).toBeLessThanOrEqual(
+      OPENCLAW_GUEST_MAX_MESSAGES * OPENCLAW_GUEST_MAX_CONTENT_CHARS,
+    );
     expect(system.reduce((sum, message) => sum + message.content.length, 0)).toBeLessThan(GUEST_SYSTEM_MAX_CHARS);
   });
 

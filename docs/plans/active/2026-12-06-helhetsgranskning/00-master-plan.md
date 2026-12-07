@@ -5,7 +5,8 @@ Status: aktiv. Granskningens bas: `preview` @ `54423dc72`. Läge efter våg 3
 `21825f0d9`. Läge efter våg 4 (2026-12-07): H20-H27 och H29 är mergade (H28
 användes inte), liksom de PR:er som står under [Övrigt som mergades
 2026-12-07](#övrigt-som-mergades-2026-12-07). En slutgranskning i sex ytor gick
-igenom allt som skiljer `preview` från `master` före promote; se
+igenom allt som skilde `preview` @ `46c0371f8` från `master`. Det som mergades
+därefter (#1990, #1991 och #1992) granskades oberoende var för sig; se
 [Slutgranskning före promote](#slutgranskning-före-promote-2026-12-07).
 Produktion `master` @ `e296d3602` är oförändrad tills promote, som görs på
 ägarens uttryckliga ord.
@@ -110,7 +111,8 @@ en yta var: pengar; kostnadsfri och kampanjerna; Alina, OpenClaw och Skapa
 media; publicering, domäner och Fly; byggmotorns kontroller; konton, admin,
 databas och byggarens gränssnitt. Varje fynd på P0-P2 motgranskades av en egen
 skeptiker. Byggets livscykel granskades i H24:s buggjakt och oberoende
-granskning (#1990). Inga P0 eller P1 hittades.
+granskning (#1990), och #1991 och #1992 granskades oberoende av sessionen som
+skrev dem. Inga P0 eller P1 hittades.
 
 | Fynd | Allvar | Läge |
 |---|---|---|
