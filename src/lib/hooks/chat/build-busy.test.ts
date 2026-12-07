@@ -122,7 +122,7 @@ describe("the Laga button after a build that died", () => {
     let first!: Promise<SendMessageOutcome>;
     await act(async () => { first = result.current.sendMessage(LAGA_PROMPT, LAGA_OPTIONS); });
     await act(async () => { await vi.advanceTimersByTimeAsync(STREAM_SILENCE_TIMEOUT_MS); });
-    expect(await first).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.failed });
+    expect(await first).toEqual({ status: "failed", message: STALLED_BUILD_MESSAGES.failed, stalledBuild: "failed" });
 
     handleSseStream.mockResolvedValueOnce({});
     expect(await send(result, LAGA_PROMPT, LAGA_OPTIONS)).toEqual({ status: "started", via: "stream" });
@@ -141,7 +141,7 @@ describe("the Laga button after a build that died", () => {
     await act(async () => { first = result.current.sendMessage(LAGA_PROMPT, LAGA_OPTIONS); });
     await vi.waitFor(() => expect(handleSseStream).toHaveBeenCalledOnce());
     act(() => result.current.cancelActiveGeneration({ stoppedByCustomer: true }));
-    expect(await first).toEqual({ status: "aborted", by: "client" });
+    expect(await first).toEqual({ status: "aborted", by: "client", stoppedByCustomer: true });
 
     handleSseStream.mockResolvedValueOnce({});
     expect(await send(result, LAGA_PROMPT, LAGA_OPTIONS)).toEqual({ status: "started", via: "stream" });
