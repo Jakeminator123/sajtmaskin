@@ -183,13 +183,17 @@ function parseJsonObject(text) {
   }
 }
 
-/** The machines in `fly machines list --json` output; null when it cannot be read. */
-function parseMachineList(listOutput) {
+/** The machines in a successful `fly machines list --json`; null when it failed or cannot be read. */
+function parseMachineList({ ok, stdout }) {
+  if (!ok) return null;
   try {
-    const machines = JSON.parse(listOutput);
+    const machines = JSON.parse(stdout);
+    // An app without machines: flyctl renders its (possibly nil) list, so `[]` or `null`.
+    if (machines === null) return [];
     return Array.isArray(machines) ? machines.filter((machine) => machine && typeof machine === "object") : null;
   } catch {
-    return null;
+    // ... and without the JSON branch it prints "No machines are available on this app <name>".
+    return /^no machines\b/i.test(stdout.trim()) ? [] : null;
   }
 }
 
@@ -243,7 +247,7 @@ async function smokeTestGuestImage({
     const detail = lines.slice(-3).join(" | ") || result.error?.message || `exit ${result.status ?? "unknown"}`;
     return { ok, stdout: redact(result.stdout), detail: redact(detail) };
   };
-  const listMachines = () => parseMachineList(capture(["machines", "list", "-a", build.app, "--json"], 60_000).stdout);
+  const listMachines = () => parseMachineList(capture(["machines", "list", "-a", build.app, "--json"], 60_000));
 
   let interrupted = null;
   const handlers = INTERRUPT_SIGNALS.map((signal) => [signal, () => {
@@ -278,7 +282,7 @@ async function smokeTestGuestImage({
       "-e", "SAJTMASKIN_GUEST_DEV_PORT=3000",
     ], 180_000);
     if (!run.ok) throw new Error(`fly machine run failed (${run.detail})`);
-    const listed = parseMachineList((await step(["machines", "list", "-a", build.app, "--json"], 60_000)).stdout);
+    const listed = parseMachineList(await step(["machines", "list", "-a", build.app, "--json"], 60_000));
     machineId = machineIdOf(listed?.find((machine) => machine.name === machineName));
     if (!machineId) throw new Error(`the started machine ${machineName} is not listed in ${build.app}`);
     log(`Smoke machine ${machineId} is running. If this command is killed, destroy it by hand: ${destroyCommand(machineId, build.app)}`);
@@ -294,7 +298,9 @@ async function smokeTestGuestImage({
       ], 60_000);
       health = exec.ok ? parseJsonObject(exec.stdout) : null;
       if (!health) {
-        lastProblem = exec.ok ? "the answer was not JSON" : exec.detail;
+        // `fly machine exec` exits 0 also when the command in the machine
+        // failed (it prints "Exit code: N"), so show what it printed.
+        lastProblem = exec.ok ? `the answer was not JSON: ${exec.detail}` : exec.detail;
         if (attempt < HEALTH_ATTEMPTS) {
           await sleep(HEALTH_DELAY_MS);
           await stopIfInterrupted();

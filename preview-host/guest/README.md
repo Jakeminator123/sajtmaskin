@@ -121,8 +121,9 @@ provat mot simulerade `fly`-anrop):
 - `fly logs -a vm-fly-jakem --no-tail | Select-String guest-install` visar
   `warm-seed` eller `base-seed` för nya chattar, och tiderna är inte sämre än före bytet.
 - Ingen `PREVIEW_GUEST_IMAGE` är redan stagad på hosten från ett avbrutet
-  försök (`fly secrets list -a vm-fly-jakem` visar digest och tid, inte värdet).
-  En stagad hemlighet följer med nästa hostdeploy, också med `--host-only`.
+  försök: `fly secrets list -a vm-fly-jakem` visar `Staged` vid hemligheten
+  (värdet visas aldrig). En stagad hemlighet följer med nästa hostdeploy,
+  också med `--host-only`; kommandot kontrollerar inte det själv.
 - Efter en återställning: `/health` visar den gamla taggen i `guest.imageTag`.
 
 När en bild med fingeravtryck väl är i drift nekas `--first-guest-image`, och

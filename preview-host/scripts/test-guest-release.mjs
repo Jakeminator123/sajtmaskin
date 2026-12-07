@@ -501,6 +501,11 @@ try {
   assert.equal(fly.calls.filter((call) => call === "machine exec").length, 10);
   assert.equal(fly.sleeps, 9);
   assert.deepEqual(fly.destroyed, ["smoke1"]);
+  // `fly machine exec` exits 0 when wget fails in the machine: not an answer, and the error says what was printed.
+  fly = makeFly({ fail: { "machine exec": () => ({ status: 0, stdout: "Exit code: 1\n", stderr: "wget: server returned error: HTTP/1.1 401 Unauthorized\n" }) } });
+  failure = await failed(main(FIRST, fly.deps()));
+  assert.match(failure.message, /the agent did not answer \/health \(the answer was not JSON: wget: server returned error: HTTP\/1\.1 401 Unauthorized \| Exit code: 1\)/);
+  assert.deepEqual([fly.destroyed, fly.untouched()], [["smoke1"], true]);
   fly = makeFly({
     fail: {
       "machine run": (state, args) => {
@@ -520,6 +525,23 @@ try {
   await assert.rejects(main(FIRST, fly.deps()), /fly machine run failed/);
   assert.deepEqual(fly.destroyed, []);
   assert.ok(fly.logs.some((line) => /^No smoke machine named smoke-[a-f0-9]{9}-[a-f0-9]{6} is left in local-test-guests\.$/.test(line)));
+
+  // An app without machines: flyctl gives `[]`, `null` or a sentence. An empty list, not an unreadable one.
+  for (const emptyList of ["[]\n", "null\n", "No machines are available on this app local-test-guests\n"]) {
+    fly = makeFly({ fail: {
+      "machine run": () => ({ status: 1, stderr: "Error: could not reserve capacity\n" }),
+      "machines list": () => ({ status: 0, stdout: emptyList }),
+    } });
+    failure = await failed(main(FIRST, fly.deps()));
+    assert.match(failure.message, /fly machine run failed/);
+    assert.doesNotMatch(failure.message, /NOT CLEANED UP/, `D4(c): an empty guest app (${emptyList.trim()}) is not reported as a machine left behind`);
+  }
+  // Output that is neither is not trusted.
+  fly = makeFly({ fail: {
+    "machine run": () => ({ status: 1, stderr: "Error: could not reserve capacity\n" }),
+    "machines list": () => ({ status: 0, stdout: "<html>502</html>\n" }),
+  } });
+  assert.match((await failed(main(FIRST, fly.deps()))).message, /NOT CLEANED UP: the machines in local-test-guests could not be listed/);
 
   // (c) A machine that cannot be destroyed is an error that names the exact
   // command, not a warning that scrolls past, and nothing is staged. The
