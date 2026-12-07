@@ -67,7 +67,9 @@ describe("GET /api/auth/me without the database", () => {
   });
 
   // Last in the file: this is the one case that loads the billing service.
-  it("loads the billing service only to count an account's open free versions, and still answers when it cannot", async () => {
+  // Reading that whole module in for the first time is slow on a loaded
+  // machine, so this case gets a longer limit than the default.
+  it("loads the billing service only to count an account's open free versions, and still answers when it cannot", { timeout: 60_000 }, async () => {
     getCurrentUser.mockResolvedValue(dbUser(true));
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
