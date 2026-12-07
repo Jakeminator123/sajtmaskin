@@ -328,7 +328,7 @@ describe("resolveServerAutoBriefPreferredModel", () => {
         "openai/gpt-6.2-sol",
       );
       expect(resolveServerAutoBriefPreferredModel({ modelTier: "anthropic" })).toBe(
-        "anthropic/claude-opus-4.8",
+        "anthropic/claude-opus-5.5",
       );
       // Alla OpenAI-profiler, även Låg, använder samma briefmodell.
       expect(resolveServerAutoBriefPreferredModel({ modelTier: "pro" })).toBe(
@@ -419,6 +419,10 @@ describe("getTemperatureConfig (brief sampling, MB-2)", () => {
     expect(getTemperatureConfig("claude-opus-4-8", 0.2)).toEqual({});
     // Back-compat Opus id retained for MB-1 is also stripped.
     expect(getTemperatureConfig("anthropic/claude-opus-4.6", 0.7)).toEqual({});
+    // Opus 5.5 and Fable 5.2 reject sampling parameters as well.
+    expect(getTemperatureConfig("anthropic/claude-opus-5.5", 0.2)).toEqual({});
+    expect(getTemperatureConfig("anthropic-direct/claude-fable-5-2", 0.2)).toEqual({});
+    expect(getTemperatureConfig("anthropic/claude-fable-5.2", 0.2)).toEqual({});
   });
 
   it("still strips temperature for OpenAI reasoning models", () => {

@@ -103,9 +103,13 @@ const PROMPT_ASSIST_LABELS: Record<string, string> = {
   "openai/gpt-5.5": "OpenAI GPT-5.5",
   "openai/gpt-5.4": "OpenAI GPT-5.4",
   "openai/gpt-5.2": "OpenAI GPT-5.2",
+  "anthropic/claude-fable-5.2": "Anthropic Claude Fable 5.2",
+  "anthropic/claude-opus-5.5": "Anthropic Claude Opus 5.5",
   "anthropic/claude-opus-4.8": "Anthropic Claude Opus 4.8",
   "anthropic/claude-opus-4.6": "Anthropic Claude Opus 4.6",
   "anthropic-direct/claude-haiku-4-5-20251001": "Anthropic Claude Haiku 4.5 (direct)",
+  "anthropic-direct/claude-fable-5-2": "Anthropic Claude Fable 5.2 (direct)",
+  "anthropic-direct/claude-opus-5-5": "Anthropic Claude Opus 5.5 (direct)",
   "anthropic-direct/claude-opus-4-8": "Anthropic Claude Opus 4.8 (direct)",
   "anthropic-direct/claude-opus-4-6": "Anthropic Claude Opus 4.6 (direct)",
 };

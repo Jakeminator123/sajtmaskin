@@ -60,6 +60,8 @@ export const OWN_MODEL_IDS = [
   "gpt-5.4",
   "gpt-5.2",
   "claude-sonnet-4.6",
+  "claude-fable-5.2",
+  "claude-opus-5.5",
   "claude-opus-4.8",
   "claude-opus-4.6",
 ] as const;
@@ -198,6 +200,9 @@ export function ownModelIdToCanonicalModelId(
       return candidate;
     }
   }
+  // Older Claude rows (e.g. Opus 4.8) stay on the hidden Anthropic tier after
+  // its default moved to Opus 5.5.
+  if (trimmed.startsWith("claude-")) return "anthropic";
   return null;
 }
 
@@ -261,7 +266,7 @@ export const MODEL_TIER_DESCRIPTIONS: Record<CanonicalModelId, string> = {
   max: "GPT-6.2 Sol med extra högt resonemang.",
   premium: "GPT-6.2 Astra med extra högt resonemang för planering och kod.",
   codex: "Dold kompatibilitetsprofil (samma som Mellan).",
-  anthropic: "Claude Opus 4.8 i alla faser.",
+  anthropic: "Claude Opus 5.5 i alla faser.",
   ultra: "GPT-6.2 Astra med maximalt resonemang för planering och kod. Astra granskar och reparerar med högt resonemang.",
 };
 
