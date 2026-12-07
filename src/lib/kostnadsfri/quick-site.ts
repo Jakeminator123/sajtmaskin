@@ -138,7 +138,7 @@ function confirmedOfferings(template: SiteTemplate, signals: string, isDemo: boo
  * Ett nytt förslag för mejlet och för koden: fotomallen när undertypen är
  * styrkt, annars branschtemat. Utan igenkänd bransch («Övrigt», saknad eller
  * okänd etikett) blir det det neutrala temat «original», så varje företag får
- * en grundsida (ägarbeslut D7, 2026-12-07). `null` bara för lagerbolag och
+ * en grundsida (beslut D7, 2026-12-07). `null` bara för lagerbolag och
  * namn som inte går att visa.
  */
 export function prepareQuickSite(profile: Profile): QuickSite | null {

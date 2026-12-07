@@ -155,10 +155,16 @@ och korrelationsnyckel, inte leveransbevis eller behörighet. Genereringsstatus
 härleds via den serverägda kedjan
 `kostnadsfri_campaign_entitlements → engine_chats → engine_versions`.
 
-`users.free_generation_available` är den kontoägda engångsentitlementen. Den
-claimas tillsammans med `free_generation_claimed_version_id` under användarens
-radlås i samma transaktion som `generation_billings` och `transactions`; en
-anonym sessionscookie får aldrig motsvarande rättighet. Vid migreringen räknas
+`users.free_generation_available` är den kontoägda gratisrätten: kontots tre
+första färdiga versioner (`FREE_GENERATION_VERSIONS`, ägarbeslut 2026-12-07,
+H25). Avräkningen räknar kontots rader med
+`generation_billings.free_generation_applied = true` under användarens radlås,
+i samma transaktion som `generation_billings` och `transactions`, och stänger
+flaggan först när den tredje är avräknad. `free_generation_claimed_version_id`
+och `free_generation_claimed_at` pekar på den senast gratisavräknade versionen,
+efter stängningen alltså den som tog sista platsen. Ett konto med flaggan
+`false` får inga nya gratisversioner, och en anonym sessionscookie får aldrig
+motsvarande rättighet. Ingen kolumn håller antalet. Vid migreringen räknas
 historiska own-engine-genereringar från den durabla persistenssignalen: en
 `engine_versions`-rad med tillhörande assistant-rad i `engine_messages` och
 `edit_kind IS NULL`. Därmed får äldre persisterade genereringar utan best-effort
@@ -175,7 +181,7 @@ exakt via nycklarna och settlement körs först därefter.
 generering från en ekonomisk marker som skapats enbart för senare
 post-processing. Historiska/importerade markerlösa versioner får värdet
 `false` innan manuell LLM-repair, så deras nya usage kan debiteras och stämmas
-av utan att claima användarens kostnadsfria första sajtgenerering.
+av utan att ta någon av kontots kostnadsfria versioner.
 
 `generation_billings.usage_started_at` är en nullable, inklusiv nedre gräns
 för markerens debiterbara `llm_usage`. Normal finalize lämnar den `NULL` och

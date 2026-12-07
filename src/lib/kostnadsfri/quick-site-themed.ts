@@ -131,7 +131,7 @@ export function prepareThemedQuickSite(profile: ThemedProfile): ThemedQuickSite 
   const description = (profile.businessDescription ?? "").replace(/\s+/g, " ").trim();
   if (/lagerbolag/iu.test(`${profile.industry ?? ""} ${description}`)) return null;
 
-  // Utan igenkänd bransch får företaget det neutrala temat (ägarbeslut D7, 2026-12-07).
+  // Utan igenkänd bransch får företaget det neutrala temat (beslut D7, 2026-12-07).
   const known = quickThemeForIndustry(profile.industry);
   const template = known ?? "original";
   const theme = QUICK_THEMES[template];

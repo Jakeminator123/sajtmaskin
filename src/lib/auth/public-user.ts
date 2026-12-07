@@ -15,6 +15,12 @@ export type PublicAuthUser = {
   image: string | null;
   diamonds: number;
   freeGenerationAvailable: boolean;
+  /**
+   * Kostnadsfria versioner kvar (H25, högst `FREE_GENERATION_VERSIONS`).
+   * Bara `/api/auth/me` räknar fram talet; saknas det gäller
+   * `freeGenerationAvailable`.
+   */
+  freeGenerationsRemaining?: number;
   provider: string | null;
   emailVerified: boolean;
   github_username: string | null;
@@ -40,7 +46,10 @@ type PublicAuthUserSource = Pick<
   | "github_username"
 >;
 
-export function toPublicAuthUser(user: PublicAuthUserSource): PublicAuthUser {
+export function toPublicAuthUser(
+  user: PublicAuthUserSource,
+  extras: { freeGenerationsRemaining?: number | null } = {},
+): PublicAuthUser {
   const githubUsername = user.github_username?.trim() || null;
   return {
     id: user.id,
@@ -49,6 +58,9 @@ export function toPublicAuthUser(user: PublicAuthUserSource): PublicAuthUser {
     image: user.image,
     diamonds: user.diamonds,
     freeGenerationAvailable: user.free_generation_available,
+    ...(typeof extras.freeGenerationsRemaining === "number"
+      ? { freeGenerationsRemaining: extras.freeGenerationsRemaining }
+      : {}),
     provider: user.provider,
     emailVerified: user.email_verified,
     github_username: githubUsername,

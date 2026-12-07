@@ -22,7 +22,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | 4. Avräkning vid för lågt saldo | Mergad | Golv -10, resten skrivs av (`written_off`). Negativt saldo stoppar nästa debiterbara åtgärd. Kunden får ett saldobesked i strömmen. |
 | 5. Godkänt kostnadstak | Byggs inte | E3 ersätter den. |
 | 6. Körningar utan version | Återstår | Kräver ägarens uttryckliga bekräftelse på en ny PR. |
-| 7. Gratis bara på Låg och Mellan | Ersatt | Ägarbeslutet 2026-12-06 i [H19](H19-hog-som-forval-och-importgrind.md): gratisgenereringen gäller Låg, Mellan och Hög; Extra hög är fortsatt betald. |
+| 7. Gratis bara på Låg och Mellan | Ersatt | Ägarbeslutet 2026-12-06 i [H19](H19-hog-som-forval-och-importgrind.md): gratisgenereringen gäller Låg, Mellan och Hög; Extra hög är fortsatt betald. Sedan ägarbeslutet 2026-12-07 i [H25](H25-tre-forsta-versionerna-gratis.md) gäller den kontots tre första färdiga versioner. |
 | 8. Inget minussaldo i fasta drag | Mergad | Tips och analys svarar 402. |
 | 9. Debiterat och Marginal netto i admin | Mergad | Exklusive moms; avskrivet räknas inte som intäkt. |
 

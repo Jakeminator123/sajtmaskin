@@ -46,7 +46,14 @@ vi.mock("@/components/builder/shell/BuilderHeader", () => ({ BuilderHeader: () =
 vi.mock("@/components/builder/shell/BuilderPreviewTools", () => ({ BuilderPreviewTools: () => null }));
 vi.mock("@/components/builder/diagnostics/ModelTraceOverlay", () => ({ ModelTraceOverlay: () => null }));
 vi.mock("@/components/kostnadsfri/campaign-account-banner", () => ({ CampaignAccountBanner: () => null }));
-vi.mock("@/components/auth/require-auth-modal", () => ({ RequireAuthModal: () => null }));
+vi.mock("@/components/auth/require-auth-modal", () => ({
+  RequireAuthModal: ({ isOpen, reason, onClose }: { isOpen: boolean; reason: string; onClose: () => void }) =>
+    isOpen ? (
+      <div role="dialog" aria-label="Kravmodal" data-reason={reason}>
+        <button onClick={onClose}>Stäng kravmodal</button>
+      </div>
+    ) : null,
+}));
 vi.mock("@/components/builder/chat/sajtagent/SajtagentProvider", () => ({
   SajtagentProvider: ({ children }: { children: ReactNode }) => children,
   useSajtagent: () => null,
@@ -238,5 +245,27 @@ describe("BuilderShellContent mobile cube entry", () => {
     expect(screen.getByLabelText("Skriv till Alina")).toBe(composer);
     expect(composer.value).toBe("Nästa ändring");
     expect(lifecycle.mount).toHaveBeenCalledTimes(1);
+  });
+
+  // H25 D3: kreditgrindens 402 sätter skälet «credits». Modalen med «Köp
+  // credits» öppnas på mobil och dator, och kundens text ligger kvar i rutan.
+  it.each([360, 900])("opens the buy-credits modal at %i px without losing the composer text", (width) => {
+    mobileViewport(width);
+    const setAuthModalReason = vi.fn();
+    const router = { push: vi.fn() };
+    const vm = { ...viewModel(), setAuthModalReason, router } as unknown as BuilderViewModel;
+    const { rerender } = render(<BuilderShellContent {...vm} />);
+    const composer = screen.getByLabelText("Skriv till Alina") as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Gör rubriken större" } });
+    expect(screen.queryByRole("dialog", { name: "Kravmodal" })).toBeNull();
+
+    rerender(<BuilderShellContent {...vm} authModalReason="credits" />);
+
+    expect(screen.getByRole("dialog", { name: "Kravmodal" }).dataset.reason).toBe("credits");
+    expect(screen.getByLabelText("Skriv till Alina")).toBe(composer);
+    expect(composer.value).toBe("Gör rubriken större");
+    fireEvent.click(screen.getByRole("button", { name: "Stäng kravmodal" }));
+    expect(setAuthModalReason).toHaveBeenCalledWith(null);
+    expect(router.push).not.toHaveBeenCalled();
   });
 });

@@ -181,7 +181,7 @@ describe("POST /api/kostnadsfri", () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
-  // Ägarbeslut D7 (2026-12-07): okänd bransch får det neutrala temat; ett lagerbolag
+  // Beslut D7 (2026-12-07): okänd bransch får det neutrala temat; ett lagerbolag
   // har ingen verksamhet att visa och får den vanliga inbjudan utan förslag.
   const kennel = "Bolaget ska bedriva hundpensionat samt därmed förenlig verksamhet.";
   it("gives a shelf company the ordinary invitation without a proposal", async () => {

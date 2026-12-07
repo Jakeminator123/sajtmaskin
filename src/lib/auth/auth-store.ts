@@ -16,6 +16,8 @@ export interface AuthUser {
   image: string | null;
   diamonds: number;
   freeGenerationAvailable?: boolean;
+  /** Från `/api/auth/me`: kostnadsfria versioner kvar (H25). */
+  freeGenerationsRemaining?: number;
   emailVerified?: boolean;
   /** From `/api/auth/me`; display only (internal generation details). */
   isAdmin?: boolean;

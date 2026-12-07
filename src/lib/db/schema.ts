@@ -335,11 +335,14 @@ export const users = pgTable(
     github_token: text("github_token"),
     diamonds: integer("diamonds").default(0).notNull(),
     /**
-     * One account-bound, completed own-engine generation may settle without
-     * debiting coins. The claim is made under the user-row lock in
-     * `settleGenerationBilling`; preflight never consumes it.
+     * The account's first `FREE_GENERATION_VERSIONS` (3) completed own-engine
+     * versions may settle without debiting credits (H25). Each claim is made
+     * under the user-row lock in `settleGenerationBilling`, which counts the
+     * account's `generation_billings.free_generation_applied` rows and keeps
+     * this flag true until the last slot is settled; preflight never consumes it.
      */
     free_generation_available: boolean("free_generation_available").default(true).notNull(),
+    /** The most recently claimed free version; once the flag is false, the one that took the last slot. */
     free_generation_claimed_version_id: text("free_generation_claimed_version_id"),
     free_generation_claimed_at: timestamptz("free_generation_claimed_at"),
     tier: text("tier"),
@@ -1375,8 +1378,8 @@ export const generationBillings = pgTable(
     sek_per_credit_ore: integer("sek_per_credit_ore").notNull(),
     credits_charged: integer("credits_charged").default(0).notNull(),
     /**
-     * Only successful own-engine generation markers may consume the account's
-     * one free generation. Markers created for historical/imported
+     * Only successful own-engine generation markers may consume one of the
+     * account's free versions (H25). Markers created for historical/imported
      * post-processing deliberately set this to false.
      */
     free_generation_eligible: boolean("free_generation_eligible").default(true).notNull(),

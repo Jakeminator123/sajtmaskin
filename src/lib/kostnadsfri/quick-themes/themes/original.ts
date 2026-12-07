@@ -3,7 +3,7 @@ import { defineQuickTheme } from "../types";
 
 /**
  * Det neutrala temat: företag vars bransch saknas, är «Övrigt» eller inte känns
- * igen (ägarbeslut D7, 2026-12-07). Ingen `match`, så det väljs bara som reserv.
+ * igen (beslut D7, 2026-12-07). Ingen `match`, så det väljs bara som reserv.
  */
 export default defineQuickTheme({
   id: "original",

@@ -47,6 +47,7 @@ export {
   isNetworkError,
   isAbortLikeError,
   isClientInitiatedAbort,
+  isInsufficientCreditsRefusal,
   isSajtmaskinAuthRequired,
   isStreamStalled,
   StreamStalledError,

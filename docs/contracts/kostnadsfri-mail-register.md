@@ -26,7 +26,7 @@ samma inbjudan och mejl återanvänder länkarna. Ett uppföljningsmejl får ett
 Sedan 2026-12-06 förbereds ett förslag för varje inbjudan med igenkänd bransch,
 inte bara för de tre fotomallarna. `industry` är fortfarande registrets etikett
 som fritext; Sajtmaskin sorterar den till ett av tretton branschteman och visar
-etiketten som den är. Sedan 2026-12-07 (ägarbeslut D7) får även `Övrigt` och en
+etiketten som den är. Sedan 2026-12-07 (beslut D7) får även `Övrigt` och en
 saknad eller okänd etikett ett förslag i mejlvägen (`quickPreview`): ett neutralt
 tema med samma registeruppgifter. `Lagerbolag` får som förut enbart den vanliga
 inbjudan. Svaret har samma fält som tidigare, så avsändaren behöver inte ändras.

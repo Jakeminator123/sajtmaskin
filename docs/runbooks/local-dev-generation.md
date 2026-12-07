@@ -90,8 +90,8 @@ PowerShell från repo-roten:
    eller lokal `:8080`). Hybrid mot **icke-lokal** host (t.ex. Fly) kräver
    `SAJTMASKIN_PREVIEW_HOST_API_KEY` i appens `.env.local` (samma secret som
    hostens `PREVIEW_HOST_API_KEY`) — se [`docs/ENV.md`](../ENV.md).
-5. Logga in. Anonyma sessioner får inte generera; vanliga konton får en
-   versionsbunden gratisgenerering och adresser i `ADMIN_EMAILS` är testkonton.
+5. Logga in. Anonyma sessioner får inte generera; vanliga konton får sina
+   tre första färdiga versioner gratis och adresser i `ADMIN_EMAILS` är testkonton.
 6. Generera en gång. Om stream svarar 404 direkt efter restart: vänta några
    sekunder och försök igen (Turbopack cold compile).
 7. Preview strejkar? Felsök Fly/session först (`preview_session_disabled`, vit

@@ -143,7 +143,7 @@ describe("branschtemade snabbförslag", () => {
     expect(prepareQuickSite({ companyName: "Hyllan AB", industry: "Lagerbolag", businessDescription: "Bolaget ska vara ett lagerbolag." })).toBeNull();
   });
 
-  // Ägarbeslut D7 (2026-12-07): varje företag får en grundsida, okänd bransch det neutrala temat.
+  // Beslut D7 (2026-12-07): varje företag får en grundsida, okänd bransch det neutrala temat.
   it("ger företag utan igenkänd bransch det neutrala temat, utan påhittade fakta", () => {
     const businessDescription = "Bolaget ska bedriva hundpensionat samt därmed förenlig verksamhet.";
     for (const industry of ["Övrigt", "Zzz", null]) {

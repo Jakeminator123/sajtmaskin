@@ -38,6 +38,27 @@ export function isSajtmaskinAuthRequired(
   return errorData.code === "auth_required";
 }
 
+/**
+ * Kreditgrindens avslag (`prepareCredits`): 402 med `insufficientCredits`.
+ * Grinden ligger före user-raden, så turen är aldrig nedskriven (H25 D3).
+ * En 402 utan flaggan (till exempel AI-tjänstens kvot) är något annat.
+ *
+ * Ett avslag i ett kampanjprojekt (`campaignProject` i svaret) räknas inte
+ * hit: där gäller felbeskedet från före H25, utan köpväg och utan sparad
+ * text. Kampanjen är jämförelsegrupp i en mätning, och ett osparat
+ * kampanjkonto kan inte köpa credits.
+ */
+export function isInsufficientCreditsRefusal(
+  status: number,
+  errorData: Record<string, unknown> | null | undefined,
+): boolean {
+  return (
+    status === 402 &&
+    errorData?.insufficientCredits === true &&
+    errorData.campaignProject !== true
+  );
+}
+
 export function readAuthRequiredMessage(
   errorData: Record<string, unknown> | null | undefined,
 ): string {
