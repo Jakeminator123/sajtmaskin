@@ -14,7 +14,7 @@ import { DEFAULT_PUBLIC_OG_IMAGE } from "@/lib/seo-landing-pages/metadata";
 
 const title = "Priser – credits utan prenumeration";
 const description =
-  "Sajtmaskins priser: credits som engångsköp, 1 kr = 1 credit. Ingen prenumeration. De tre första versionerna är gratis, till exempel ett bygge och två ändringar upp till nivån Hög.";
+  "Sajtmaskins priser: credits som engångsköp, 1 kr = 1 credit. Ingen prenumeration. De tre första versionerna är gratis upp till nivån Hög.";
 
 export const metadata: Metadata = {
   title,
