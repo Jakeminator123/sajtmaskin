@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
 import { requireNotBot } from "@/lib/bot-protection";
 import { withRateLimit } from "@/lib/rate-limit";
 import { getAppProjectByIdForRequest, getRequestUserId } from "@/lib/tenant";
@@ -121,7 +122,7 @@ export async function POST(req: Request) {
           {
             success: false,
             error:
-              "Skapa ett konto eller logga in för att generera. Ditt konto får en kostnadsfri första generering.",
+              `Skapa ett konto eller logga in för att generera. ${FREE_GENERATION_ACCOUNT_PROMISE}`,
             code: "auth_required",
             requiresAuth: true,
           },

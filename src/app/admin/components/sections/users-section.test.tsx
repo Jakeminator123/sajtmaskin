@@ -95,4 +95,36 @@ describe("admin users screen", () => {
       false,
     );
   });
+
+  // H25: raden visar hur många av kontots tre gratis versioner som är kvar.
+  it("shows how many of the account's free versions are left", () => {
+    const listed = (id: string, freeGenerationsRemaining: number) => ({
+      id,
+      name: id,
+      email: `${id}@example.test`,
+      credits: 0,
+      projectCount: 0,
+      emailVerified: true,
+      freeGenerationAvailable: freeGenerationsRemaining > 0,
+      freeGenerationsRemaining,
+      deletionProtection: null,
+    });
+    vi.mocked(useAdminResource).mockReturnValue({
+      loading: false,
+      error: null,
+      status: 200,
+      reload,
+      data: {
+        offset: 0,
+        hasMore: false,
+        users: [listed("ny", 3), listed("andra", 1), listed("slut", 0)],
+      },
+    });
+
+    render(<UsersSection />);
+
+    expect(within(screen.getByText("ny").closest("tr")!).getByText(/3 gratisversioner kvar/)).toBeTruthy();
+    expect(within(screen.getByText("andra").closest("tr")!).getByText(/En gratisversion kvar/)).toBeTruthy();
+    expect(within(screen.getByText("slut").closest("tr")!).queryByText(/gratis/)).toBeNull();
+  });
 });

@@ -26,6 +26,7 @@ import {
   isSajtmaskinAuthRequired,
   isAbortLikeError,
   isClientInitiatedAbort,
+  isInsufficientCreditsRefusal,
   isNetworkError,
 } from "./helpers";
 import { handleSseStream } from "./stream-handlers";
@@ -107,6 +108,7 @@ export function useSendMessage(
     isAuthReady,
     isAuthenticated,
     onAuthRequired,
+    onCreditsRequired,
   } = params;
 
   const {
@@ -720,6 +722,24 @@ export function useSendMessage(
             );
             return { status: "rejected", reason: "auth_required", turnRecorded: false };
           }
+          // H25 D3: kreditgrinden nekade före user-raden. Kundens text ligger
+          // kvar i rutan (och sparas för återkomsten från köpsidan), och
+          // byggarens modal visar vägen till «Köp credits».
+          if (isInsufficientCreditsRefusal(response.status, errorData)) {
+            const message = buildApiErrorMessage({
+              response,
+              errorData,
+              fallbackMessage: "Du behöver fler credits för att fortsätta.",
+            });
+            savePendingBuilderDraft({
+              text: messageText,
+              attachmentUrls: serializeAttachmentUrls(options.attachments),
+            });
+            toast.error(message);
+            settleRejectedTurn(message);
+            onCreditsRequired?.();
+            return { status: "rejected", reason: "insufficient_credits", turnRecorded: false };
+          }
           throw new Error(
             buildApiErrorMessage({
               response,
@@ -891,6 +911,7 @@ export function useSendMessage(
       isAuthReady,
       isAuthenticated,
       onAuthRequired,
+      onCreditsRequired,
     ],
   );
 

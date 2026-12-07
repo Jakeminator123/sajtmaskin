@@ -64,7 +64,7 @@ type Args = {
   setDeployNameDialogOpen: Dispatch<SetStateAction<boolean>>;
   setExternalProjectId: Dispatch<SetStateAction<string | null>>;
   setIsIntentionalReset: Dispatch<SetStateAction<boolean>>;
-  setAuthModalReason: Dispatch<SetStateAction<"builder" | "save" | "generation" | "refine" | null>>;
+  setAuthModalReason: Dispatch<SetStateAction<"builder" | "save" | "generation" | "refine" | "credits" | null>>;
 };
 
 export function useBuilderProjectActions({

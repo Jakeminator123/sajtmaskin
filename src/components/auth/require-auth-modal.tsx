@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AuthModal } from "./auth-modal";
 import { Button } from "@/components/ui/button";
 import { Coins, Wand2, Lock, X } from "lucide-react";
+import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
 
 interface RequireAuthModalProps {
   isOpen: boolean;
@@ -17,18 +18,16 @@ interface RequireAuthModalProps {
 const REASONS = {
   generation: {
     title: "Skapa konto för att generera",
-    description:
-      "Generering kräver ett konto. När kontot är aktiverat får du din första generering gratis.",
+    description: `Generering kräver ett konto. ${FREE_GENERATION_ACCOUNT_PROMISE}`,
     icon: Wand2,
   },
   refine: {
     title: "Logga in för att fortsätta bygga",
-    description:
-      "Skapa ett konto eller logga in. Kontots första färdiga generering är kostnadsfri.",
+    description: `Skapa ett konto eller logga in. ${FREE_GENERATION_ACCOUNT_PROMISE}`,
     icon: Wand2,
   },
   credits: {
-    title: "Du har slut på credits",
+    title: "Du behöver fler credits",
     description: "Köp fler credits för att fortsätta bygga.",
     icon: Coins,
   },
@@ -129,7 +128,7 @@ export function RequireAuthModal({ isOpen, onClose, reason, returnTo }: RequireA
                 <span className="text-primary text-sm font-medium">
                   {reason === "kostnadsfri"
                     ? "Första bygget och en ändringsrunda ingår"
-                    : "Första genereringen gratis"}
+                    : "Tre första versionerna gratis"}
                 </span>
               </div>
             )}

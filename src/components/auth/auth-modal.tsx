@@ -297,15 +297,15 @@ export function AuthModal({
           <p className="text-muted-foreground mt-2 text-sm">
             {mode === "login"
               ? "Logga in för att fortsätta bygga"
-              : "Få din första generering gratis"}
+              : "Få dina tre första versioner gratis, till exempel ett bygge och två ändringar"}
           </p>
 
-          {/* Account-bound first-generation entitlement */}
+          {/* Account-bound free versions (H25) */}
           {mode === "register" && (
             <div className="border-primary/25 bg-primary/10 mt-4 inline-flex items-center gap-2 rounded-full border px-4 py-2">
               <Wand2 className="text-primary h-4 w-4" />
               <span className="text-primary text-sm font-medium">
-                En kostnadsfri första generering
+                Tre gratis versioner upp till nivån Hög
               </span>
             </div>
           )}

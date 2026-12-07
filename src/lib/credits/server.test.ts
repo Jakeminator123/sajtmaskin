@@ -21,6 +21,7 @@ vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({
 }));
 
 const { prepareCredits, remainingCreditsAfterCharge } = await import("./server");
+const { FREE_GENERATION_ACCOUNT_PROMISE } = await import("./pricing");
 
 function account(overrides: Record<string, unknown> = {}) {
   return {
@@ -220,6 +221,43 @@ describe("prepareCredits account-bound free generation", () => {
     expect(prepared.ok).toBe(false);
     if (!prepared.ok) expect(prepared.response.status).toBe(402);
   });
+
+  // H25: flaggan står kvar efter gratisbygget, så ändringen direkt efter går
+  // igenom på nollsaldo på Hög men aldrig på Extra hög.
+  it("lets a change right after the free build through on a zero balance", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 0 }));
+    const change = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.refine",
+      { modelId: "premium" },
+      { allowFreeGeneration: true },
+    );
+    expect(change).toMatchObject({ ok: true, usingFreeGeneration: true });
+
+    const ultra = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.refine",
+      { modelId: "ultra" },
+      { allowFreeGeneration: true },
+    );
+    expect(ultra.ok).toBe(false);
+    if (!ultra.ok) expect(ultra.response.status).toBe(402);
+  });
+
+  it.each(["prompt.create", "prompt.refine"] as const)(
+    "tells a guest about the three free versions on %s",
+    async (action) => {
+      getCurrentUser.mockResolvedValue(null);
+      const prepared = await prepareCredits(new Request("https://example.test"), action);
+      expect(prepared.ok).toBe(false);
+      if (!prepared.ok) {
+        expect(prepared.response.status).toBe(401);
+        await expect(prepared.response.json()).resolves.toMatchObject({
+          error: expect.stringContaining(FREE_GENERATION_ACCOUNT_PROMISE),
+        });
+      }
+    },
+  );
 });
 
 describe("H03: startkrav, negativt saldo och gratisnivåer", () => {

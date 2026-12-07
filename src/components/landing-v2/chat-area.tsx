@@ -206,7 +206,7 @@ export function ChatArea(props: ChatAreaProps = {}) {
               Redo att ta ditt företag online?
             </h2>
             <p className="text-muted-foreground mb-8 leading-relaxed text-pretty max-w-md mx-auto">
-              Börja med en beskrivning. Ett konto ger en första slutförd generering utan credit-drag.
+              Börja med en beskrivning. Ett konto ger tre första färdiga versioner utan credit-drag, till exempel ett bygge och två ändringar upp till nivån Hög.
               Inget kreditkort krävs för att starta.
             </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3">

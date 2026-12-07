@@ -191,4 +191,23 @@ describe("admin user management", () => {
       expect(db.select.mock.calls[0][0]).not.toHaveProperty(key);
     }
   });
+
+  // H25: admin ser hur många av kontots tre gratis versioner som är kvar.
+  it("reports the account's remaining free versions from the flag and the used count", async () => {
+    const row = (id: string, freeGenerationAvailable: boolean, freeGenerationsUsed: number) => ({
+      id,
+      email: `${id}@example.test`,
+      freeGenerationAvailable,
+      freeGenerationsUsed,
+      createdAt: new Date(),
+      lastLoginAt: null,
+    });
+    state.rows = [[row("new", true, 0), row("one-used", true, 1), row("two-used", true, 2), row("closed", false, 3)]];
+
+    const result = await listAdminUsers("", 0, "operator");
+
+    expect(db.select.mock.calls[0][0]).toHaveProperty("freeGenerationsUsed");
+    expect(result.users.map((user) => user.freeGenerationsRemaining)).toEqual([3, 2, 1, 0]);
+    expect(result.users[0]).not.toHaveProperty("freeGenerationsUsed");
+  });
 });

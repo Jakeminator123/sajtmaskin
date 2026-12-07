@@ -53,6 +53,16 @@ describe("homepage copy contracts", () => {
     expect(faq).toMatch(/Nedladdning av en färdig sajt fungerar alltid/);
   });
 
+  it("H25: promises three free versions, one build and two changes, in the FAQ and trust points", () => {
+    const faq = JSON.stringify(homepageCreditFaq);
+    const trust = JSON.stringify(homepageTrustPoints);
+    for (const copy of [faq, trust]) {
+      expect(copy).toContain("tre första färdiga versioner");
+      expect(copy).toContain("ett bygge och två ändringar");
+      expect(copy).not.toMatch(/första slutförd(a)? generering/);
+    }
+  });
+
   it("uses honest trust copy instead of celebrity customer logos", () => {
     expect(homepageTrustPoints.length).toBeGreaterThanOrEqual(4);
     expect(JSON.stringify(homepageTrustPoints)).not.toMatch(

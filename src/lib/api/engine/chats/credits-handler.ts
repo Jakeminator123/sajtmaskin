@@ -97,8 +97,8 @@ export function createCommitCreditsOnce(
                   campaignPhase: creditCheck.campaignBenefit.phase,
                 }
               : {}),
-            // Extra hög får aldrig kontots gratisgenerering (H03, H19), även
-            // om avräkningen annars hade gett den till första versionen.
+            // Extra hög får aldrig någon av kontots gratisversioner (H03, H19,
+            // H25), även om avräkningen annars hade gett versionen en ledig plats.
             ...(creditCheck.campaignProject || creditCheck.freeGenerationTierAllowed === false
               ? { freeGenerationEligible: false }
               : {}),

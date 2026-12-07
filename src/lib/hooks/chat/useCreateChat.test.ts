@@ -14,6 +14,7 @@ import type { ChatMessagingParams } from "./types";
 import { useChatMessaging } from "./useChatMessaging";
 import { usePersistedChatMessages } from "@/lib/hooks/usePersistedChatMessages";
 import { loadPersistedMessages, persistMessages } from "@/lib/builder/messages-storage";
+import { readPendingBuilderDraft } from "@/lib/builder/pending-builder-draft";
 import { STREAM_SAFETY_TIMEOUT_DEFAULT_MS } from "./constants";
 
 const handleSseStream = vi.hoisted(() => vi.fn());
@@ -518,6 +519,49 @@ describe("useCreateChat auth gate", () => {
     expect(await create(result)).toBe(true);
     expect(onAuthRequired).not.toHaveBeenCalled();
     expect(String(toast.error.mock.calls[0]?.[0])).toBe("API-nyckel saknas eller är ogiltig.");
+  });
+
+  // H25 D3: kreditgrindens 402 före bygget. `false` låter rutan behålla
+  // kundens text, och byggaren öppnar köpvägen.
+  it("keeps the draft and opens the buy-credits path on the credit gate's 402", async () => {
+    const onCreditsRequired = vi.fn();
+    const onAuthRequired = vi.fn();
+    const serverMessage = "Du behöver minst 67 credits för Skapa. Du har 0 credits.";
+    fetchMock.mockResolvedValue(
+      jsonResponse(402, {
+        success: false,
+        error: serverMessage,
+        insufficientCredits: true,
+        required: 67,
+        current: 0,
+      }),
+    );
+    const { result, messagesBox } = createHarness({
+      isAuthReady: true,
+      isAuthenticated: true,
+      onAuthRequired,
+      onCreditsRequired,
+    });
+
+    expect(await create(result)).toBe(false);
+    expect(onCreditsRequired).toHaveBeenCalledTimes(1);
+    expect(onAuthRequired).not.toHaveBeenCalled();
+    expect(String(toast.error.mock.calls[0]?.[0])).toBe(serverMessage);
+    expect(messagesBox.current).toEqual([]);
+    expect(readPendingBuilderDraft()?.text).toBe("Bygg en kaffesajt");
+  });
+
+  it("keeps the old error path for a 402 that is not the credit gate", async () => {
+    const onCreditsRequired = vi.fn();
+    fetchMock.mockResolvedValue(jsonResponse(402, { error: "Kvoten är slut." }));
+    const { result } = createHarness({
+      isAuthReady: true,
+      isAuthenticated: true,
+      onCreditsRequired,
+    });
+
+    expect(await create(result)).toBe(true);
+    expect(onCreditsRequired).not.toHaveBeenCalled();
   });
 });
 

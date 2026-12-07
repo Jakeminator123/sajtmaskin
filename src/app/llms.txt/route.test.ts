@@ -14,6 +14,9 @@ describe("llms.txt", () => {
     }
     expect(body).toContain(`${PUBLIC_CANONICAL_ORIGIN}/priser`);
     expect(body).toContain(`${PUBLIC_CANONICAL_ORIGIN}/skapa-hemsida`);
+    // H25: tre gratis versioner, ett bygge och två ändringar, upp till Hög.
+    expect(body).toContain("De tre första färdiga versionerna är gratis");
+    expect(body).toContain("ett bygge och två ändringar, upp till nivån Hög");
 
     const response = GET();
     expect(response.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");

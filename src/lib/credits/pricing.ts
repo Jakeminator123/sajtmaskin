@@ -111,12 +111,44 @@ export const TYPICAL_GENERATION_CREDITS: {
 };
 
 /**
- * Den kostnadsfria första genereringen gäller Låg, Mellan och Hög. Extra hög
- * är undantagen (H03; Hög lades till av ägarbeslutet 2026-12-06, H19, så att
+ * Kontots kostnadsfria versioner gäller Låg, Mellan och Hög. Extra hög är
+ * undantagen (H03; Hög lades till av ägarbeslutet 2026-12-06, H19, så att
  * gratisbygget kan köras på förvalet). `codex` är den dolda
  * kompatibilitetsprofilen med samma modell och kostnad som Mellan.
  */
 export const FREE_GENERATION_MODEL_TIERS: readonly ModelTier[] = ["pro", "max", "codex", "premium"];
+
+/**
+ * Antal färdiga versioner ett nytt konto får utan debitering (H25): i
+ * praktiken ett bygge och två ändringar. Bygge och ändring räknas lika; varje
+ * färdig version på en nivå i {@link FREE_GENERATION_MODEL_TIERS} som
+ * avräknas gratis tar en plats. Orkestratorns tolkning av ägarens ord
+ * 2026-12-07, väntar på ägarens ja.
+ *
+ * Ingen ny kolumn: `settleGenerationBilling` räknar kontots rader med
+ * `generation_billings.free_generation_applied` under användarens radlås och
+ * låter `users.free_generation_available` stå kvar som true tills den sista
+ * platsen är avräknad. Grinden och förvalet läser därför fortfarande bara
+ * flaggan.
+ */
+export const FREE_GENERATION_VERSIONS = 3;
+
+/**
+ * Löftet i inloggnings- och kontobeskeden, samma regel som avräkningen.
+ * `pricing.test.ts` låser att talet följer {@link FREE_GENERATION_VERSIONS}.
+ */
+export const FREE_GENERATION_ACCOUNT_PROMISE =
+  "Ett nytt konto får sina tre första färdiga versioner gratis, till exempel ett bygge och två ändringar, upp till nivån Hög.";
+
+/** Kostnadsfria versioner kvar, ur flaggan och antalet redan gratisavräknade versioner. */
+export function remainingFreeGenerationVersions(input: {
+  available: boolean;
+  used: number;
+}): number {
+  if (!input.available) return 0;
+  const used = Number.isFinite(input.used) ? Math.max(0, Math.trunc(input.used)) : 0;
+  return Math.max(0, FREE_GENERATION_VERSIONS - used);
+}
 
 /** Fullt upplöst prislista — ett tal per debiterbar åtgärd. */
 export type CreditActionPrices = {
@@ -297,7 +329,7 @@ function resolveModelTier(context: PricingContext = {}): ModelTier {
   return LEGACY_FALLBACK_MODEL_ID;
 }
 
-/** Får nivån i `context` använda kontots kostnadsfria första generering? */
+/** Får nivån i `context` använda kontots kostnadsfria versioner? */
 export function isFreeGenerationModelTier(context: PricingContext = {}): boolean {
   return FREE_GENERATION_MODEL_TIERS.includes(resolveModelTier(context));
 }
@@ -309,7 +341,9 @@ const NEW_BUILD_FALLBACK_TIERS = ["max", "pro"] as const satisfies readonly Mode
  * Förvald nivå för ett nytt bygge (ägarbeslut 2026-12-06, H19 D3).
  *
  * Hög ({@link DEFAULT_MODEL_ID}) när kunden kan starta på Hög: saldot når Högs
- * startkrav, kontots kostnadsfria generering finns kvar och gäller Hög,
+ * startkrav, kontot har kostnadsfria versioner kvar (H25: upp till
+ * {@link FREE_GENERATION_VERSIONS}, flaggan står kvar tills den sista är
+ * avräknad) och de gäller Hög,
  * kampanjbygget ingår i inbjudan, kontot är ett testkonto eller saldot är
  * okänt. Annars den högsta nivå saldot räcker till (Mellan, sedan Låg). Räcker
  * saldot inte till någon nivå blir det Hög, och den vanliga saldospärren visar

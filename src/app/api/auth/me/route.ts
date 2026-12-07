@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { toPublicAuthUser } from "@/lib/auth/public-user";
+import { getRemainingFreeGenerationVersions } from "@/lib/db/services/generation-billing";
 
 export async function GET(req: NextRequest) {
   try {
@@ -13,10 +14,18 @@ export async function GET(req: NextRequest) {
     const user = await getCurrentUser(req);
 
     if (user) {
+      // H25: kontots kostnadsfria versioner kvar. Ett fel i räkningen får inte
+      // logga ut kunden; då saknas talet och `freeGenerationAvailable` gäller.
+      let freeGenerationsRemaining: number | null = null;
+      try {
+        freeGenerationsRemaining = await getRemainingFreeGenerationVersions(user);
+      } catch (error) {
+        console.error("[API/auth/me] Could not count free versions:", error);
+      }
       return NextResponse.json({
         success: true,
         authenticated: true,
-        user: toPublicAuthUser(user),
+        user: toPublicAuthUser(user, { freeGenerationsRemaining }),
       });
     }
 

@@ -43,6 +43,7 @@ export {
   isNetworkError,
   isAbortLikeError,
   isClientInitiatedAbort,
+  isInsufficientCreditsRefusal,
   isSajtmaskinAuthRequired,
   buildStreamErrorMessage,
 } from "./helpers-errors";

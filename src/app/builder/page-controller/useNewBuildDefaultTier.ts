@@ -36,7 +36,7 @@ type Params = {
  * chatten släpps eller för att kunden trycker «Ny» (`resetNewBuildTier`).
  *
  * Auth-storen hämtar kontot när byggaren monteras och uppdateras inte efter
- * ett bygge. Saldot och den kostnadsfria genereringen kan alltså vara inaktuella
+ * ett bygge. Saldot och kontots gratisversioner kan alltså vara inaktuella
  * när byggaren går tillbaka till ett nytt bygge, så kontot hämtas igen och
  * förvalet väntar på svaret. Misslyckas hämtningen (nätverksfel eller 5xx)
  * räknas förvalet på det senast kända kontot, eller Hög om inget konto är känt.
