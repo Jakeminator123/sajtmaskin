@@ -44,7 +44,7 @@ afterEach(() => {
 // site built on its unsaved campaign account after the end date and the time limit.
 describe("/kostnadsfri/[slug] efter slutdatum och tidsgräns", () => {
   it("släpper igenom koden efter slutdatum när inbjudan har ett byggt projekt", async () => {
-    row.status = "expired";
+    row.expires_at = new Date("2026-11-01T00:00:00Z");
     api.reentry.mockResolvedValue(built);
     const gate = await open();
     expect(gate.type).toBe(KostnadsfriPage);
@@ -57,6 +57,22 @@ describe("/kostnadsfri/[slug] efter slutdatum och tidsgräns", () => {
     expect(screen.getByRole("heading", { name: "Länken har gått ut" })).toBeTruthy();
   });
 
+  it("håller en inbjudan som ägaren stängt för hand stängd, också med byggt projekt", async () => {
+    const key = new URL(quickInviteUrl(row, draft)).searchParams.get("visa")!;
+    row.extra_data = { quickDemo: draft, quickBuilder: {
+      version: 1, projectId: built.projectId, chatId: built.chatId, initialVersionId: "v1",
+      priorTextEdits: 0, expiresAt: draft.expiresAt,
+    } };
+    row.status = "expired";
+    api.reentry.mockResolvedValue(built);
+    for (const visa of [undefined, key]) {
+      render(await open(visa));
+      expect(screen.getByRole("heading", { name: "Länken har gått ut" })).toBeTruthy();
+      expect(screen.getByText("Denna länk har gått ut.")).toBeTruthy();
+      cleanup();
+    }
+  });
+
   it("visar förslaget med ?visa= efter tidsgränsen när det har öppnat byggaren", async () => {
     const key = new URL(quickInviteUrl(row, draft)).searchParams.get("visa")!;
     row.extra_data = { quickDemo: draft, quickBuilder: {
@@ -65,15 +81,16 @@ describe("/kostnadsfri/[slug] efter slutdatum och tidsgräns", () => {
     } };
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(draft.expiresAt + 1);
-    for (const status of ["active", "expired"] as const) {
-      row.status = status;
+    // Förslagets tidsgräns, och dessutom inbjudans slutdatum.
+    for (const expiresAt of [null, new Date("2026-11-01T00:00:00Z")]) {
+      row.expires_at = expiresAt;
       const proposal = await open(key);
       expect(proposal.type).toBe(QuickDemoPage);
       expect(proposal.props).toMatchObject({ slug, viewKey: key, companyName: "Fika AB" });
     }
 
     // Ett förslag som aldrig öppnade byggaren visas inte efter tidsgränsen.
-    row.status = "active";
+    row.expires_at = null;
     row.extra_data = { quickDemo: draft };
     expect((await open(key)).type).toBe(KostnadsfriPage);
   });

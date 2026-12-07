@@ -397,13 +397,22 @@ function hexToReadablePassword(hex: string): string {
 // ============================================================================
 
 /**
+ * The owner closed this invitation by hand (`status = "expired"`, set directly
+ * in the database; no app code sets it). Unlike a passed end date or proposal
+ * time limit it also closes återinträde to a built project.
+ */
+export function isPageClosed(page: KostnadsfriPage): boolean {
+  return page.status === "expired";
+}
+
+/**
  * Check if a kostnadsfri page is accessible (not expired or consumed).
  */
 export function isPageAccessible(page: KostnadsfriPage): {
   accessible: boolean;
   reason?: string;
 } {
-  if (page.status === "expired") {
+  if (isPageClosed(page)) {
     return { accessible: false, reason: "Denna länk har gått ut." };
   }
 

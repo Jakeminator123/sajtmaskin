@@ -136,7 +136,13 @@ samma svar som förut. Har kontot sparats öppnar länken ingen byggare; försla
 visar då samma besked som före tidsgränsen (sajten finns under Projekt efter
 inloggning), och koden ger `claimed` före slutdatum. Guidens gratisbygge och
 ändring slutar med inbjudans slutdatum; koden leder efter det tillbaka till
-projektet men ger inget gratisbygge. Godtagen följd: den som bara har sluggen kan
+projektet men ger inget gratisbygge. En inbjudan som ägaren stängt för hand
+(`status = expired`, `isPageClosed`) förblir stängd för inbjudans alla nycklar
+(länk med kod, mejlets korta länk och den långa reservadressen) även med byggt
+projekt och ger samma besked som en utgången länk (orkestratorns förtydligande).
+Stängningen gäller nycklarna: en webbläsare som redan är inloggad på
+kampanjkontot når projektet tills inloggningen går ut.
+Godtagen följd: den som bara har sluggen kan
 se om en utgången inbjudan har ett byggt osparat projekt, eftersom sidan då visar
 kodrutan i stället för «Länken har gått ut» och verify svarar 401 på fel kod i
 stället för 403.
