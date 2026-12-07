@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  kontoDomain,
   kontoDomainPrices,
   kontoOlderHistoryNotice,
   loginMethodLabel,
@@ -105,6 +106,51 @@ describe("kontoDomainPrices", () => {
     // A refunded order says the money is back; a price would read as paid.
     expect(kontoDomainPrices({ priceSek: 189, renewalSek: 229, tone: "muted" })).toEqual([]);
     expect(kontoDomainPrices({ priceSek: null, renewalSek: null, tone: "ok" })).toEqual([]);
+  });
+});
+
+describe("kontoDomain", () => {
+  const order = {
+    id: "order_1",
+    domain: "exempel.se",
+    status: "registered",
+    project_id: "proj_1",
+    price_ore: 18900,
+    renewal_price_ore: 22900,
+    domain_added_to_project: true,
+    registered_at: new Date("2026-12-01T10:00:00.000Z"),
+    failure_reason: null,
+    project_custom_domain: "exempel.se",
+    project_custom_domain_verified_at: new Date("2026-12-01T10:05:00.000Z"),
+  };
+
+  it("says Aktiv only while the project still serves the domain", () => {
+    expect(kontoDomain(order)).toMatchObject({ statusLabel: "Aktiv", tone: "ok", detail: "Kopplad till din sajt." });
+  });
+
+  it("says Registrerad after a disconnect even though the order once connected it", () => {
+    // Disconnect clears the project's domain but leaves the order flag set.
+    const disconnected = { ...order, project_custom_domain: null, project_custom_domain_verified_at: null };
+    expect(kontoDomain(disconnected)).toMatchObject({
+      statusLabel: "Registrerad",
+      tone: "ok",
+      detail: "Inte kopplad till en sajt ännu.",
+    });
+    expect(kontoDomain({ ...order, project_custom_domain: "annan.se" })).toMatchObject({ statusLabel: "Registrerad" });
+    expect(kontoDomain({ ...order, project_custom_domain_verified_at: null })).toMatchObject({ statusLabel: "Registrerad" });
+  });
+
+  it("hides the first-year price while the purchase is being refunded", () => {
+    const refunding = kontoDomain({
+      ...order,
+      status: "registration_failed",
+      registered_at: null,
+      failure_reason: "refund_pending: registrar_rejected",
+    });
+    expect(refunding).toMatchObject({ statusLabel: "Återbetalas" });
+    expect(kontoDomainPrices(refunding!)).toEqual([]);
+    const stuck = kontoDomain({ ...order, status: "registration_failed", registered_at: null, failure_reason: "boom" });
+    expect(kontoDomainPrices(stuck!)).toEqual(["Första året 189 kr."]);
   });
 });
 

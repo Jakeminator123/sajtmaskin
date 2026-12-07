@@ -5,7 +5,8 @@
 // Every Fly call goes through the caller's injected `runFly`, so the whole
 // flow is tested without Fly (scripts/test-guest-release.mjs). The smoke
 // test's guest token is random, lives only in the throwaway machine and the
-// two Fly commands that need it, and is redacted from anything printed.
+// Fly commands that need it (machine run, the /health read and the self-test
+// start), and is redacted from anything printed.
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -19,6 +20,16 @@ const AGENT_PORT = 7070;
 const SMOKE_VM = ["--vm-cpu-kind", "shared", "--vm-cpus", "2", "--vm-memory", "2048"];
 const HEALTH_ATTEMPTS = 10;
 const HEALTH_DELAY_MS = 3_000;
+// H27: the image self-test (guest/scripts/selftest.cjs) runs in the smoke
+// machine after /health: the same steps the host takes for a new chat. `fly
+// machine exec` gives up after about a minute, so it starts detached and the
+// result file is read until it is finished. Absolute paths: the exec does not
+// promise the image's PATH. The seed limit is the self-test's own default.
+const SELFTEST_SCRIPT = "/opt/sajtmaskin-guest/scripts/selftest.cjs";
+const SELFTEST_MAX_SEED_MS = 20_000;
+const SELFTEST_POLLS = 72;
+const SELFTEST_POLL_DELAY_MS = 5_000;
+const SELFTEST_STEPS = ["preflight", "write", "seed", "dev-start", "first-page", "add-package", "page-after-add", "second-workspace", "cleanup"];
 // The host only manages machines whose `sajtmaskin_role` is "preview-guest"
 // (src/machines/project-machines.js), so it never adopts or sweeps this one.
 const SMOKE_ROLE_KEY = "sajtmaskin_role";
@@ -29,6 +40,14 @@ const SMOKE_NAME_PREFIX = "smoke-";
 const INTERRUPT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"];
 const FIRST_GUEST_IMAGE = "--first-guest-image";
 const GUEST_NO_CACHE = "--guest-no-cache";
+// A staged PREVIEW_GUEST_IMAGE goes live with the next host deploy; this flag
+// (only with --host-only) says that is meant: a rollback, or a staged image
+// put live on purpose.
+const APPLY_STAGED_GUEST_IMAGE = "--apply-staged-guest-image";
+// --host-only stops when `fly secrets list` cannot say whether the secret is
+// staged; this flag (only with --host-only) goes on with a warning instead.
+const ALLOW_UNKNOWN_STAGED_GUEST_IMAGE = "--allow-unknown-staged-guest-image";
+const GUEST_IMAGE_SECRET = "PREVIEW_GUEST_IMAGE";
 const DEPLOY = "npm --prefix preview-host run deploy";
 const FIRST_IMAGE_DOC = 'preview-host/guest/README.md, "Första gästbilden"';
 
@@ -89,9 +108,104 @@ function stageGuestImageArgs(hostApp, imageRef) {
 
 function rollbackCommands(hostApp, previousImageRef) {
   return [
-    `fly secrets set --stage -a ${hostApp} PREVIEW_GUEST_IMAGE=${previousImageRef ?? "<previous image>"}`,
-    `${DEPLOY} -- --host-only`,
+    `fly secrets set --stage -a ${hostApp} ${GUEST_IMAGE_SECRET}=${previousImageRef ?? "<previous image>"}`,
+    `${DEPLOY} -- --host-only ${APPLY_STAGED_GUEST_IMAGE}`,
   ];
+}
+
+/**
+ * Whether PREVIEW_GUEST_IMAGE is staged on the host, from `fly secrets list
+ * --json` (flyctl internal/command/secrets/list.go: an array of { name,
+ * digest, status } with status Deployed, Staged, Partial or Unknown, and
+ * without status when flyctl could not compute it). Anything this cannot
+ * read, a list in another shape included, is `unknown`, never "nothing staged".
+ */
+function readStagedGuestImage({ fly, runFly, hostApp, cwd }) {
+  const result = runFly(fly, ["secrets", "list", "-a", hostApp, "--json"], {
+    cwd, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: 60_000, windowsHide: true,
+  }) ?? {};
+  const unknown = (reason) => ({ state: "unknown", status: null, reason });
+  if (result.error || result.status !== 0) {
+    const lines = `${result.stderr ?? ""}\n${result.stdout ?? ""}`.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    return unknown(`fly secrets list failed: ${lines.slice(-2).join(" | ") || result.error?.message || `exit ${result.status ?? "unknown"}`}`);
+  }
+  const text = String(result.stdout ?? "");
+  let secrets = null;
+  try {
+    // An app without secrets: Go renders the nil list as `null`.
+    secrets = text.trim() === "null" ? [] : JSON.parse(text.slice(text.indexOf("["), text.lastIndexOf("]") + 1));
+  } catch {
+    secrets = null;
+  }
+  if (!Array.isArray(secrets)) return unknown("fly secrets list --json did not print a list");
+  // Another flyctl format (other keys, bare names): the secret may be in the
+  // list without being found by `name`, so "absent" would be a guess.
+  if (secrets.some((secret) => !secret || typeof secret !== "object" || typeof secret.name !== "string")) {
+    return unknown("fly secrets list --json printed an entry without a name");
+  }
+  const entry = secrets.find((secret) => secret.name === GUEST_IMAGE_SECRET);
+  if (!entry) return { state: "absent", status: null, reason: null };
+  if (entry.status === "Deployed") return { state: "deployed", status: entry.status, reason: null };
+  if (entry.status === "Staged" || entry.status === "Partial") return { state: "staged", status: entry.status, reason: null };
+  return unknown(typeof entry.status === "string" ? `flyctl reports status ${entry.status}` : "flyctl reports no deployment status");
+}
+
+/**
+ * Why a host deploy that should keep the guest image stopped on a staged one,
+ * and the two ways on. `ordinary` is what a deploy without flags would do
+ * with the guest image (decideGuestStep), so the text never offers a way
+ * that stops again.
+ */
+function stagedGuestImageRefusal({ hostApp, guestApp, live, status, hostOnly, ordinary }) {
+  const inUse = live.imageTag ? `registry.fly.io/${guestApp}:${live.imageTag}` : `<the image in use: from the last deploy output, or ${FIRST_IMAGE_DOC}>`;
+  const rebuild = ordinary?.run
+    ? `; or build, smoke-test and stage the image this source expects: ${DEPLOY}`
+    : ordinary?.blocked && live.kind !== "unreachable"
+      ? `; or build, smoke-test and stage the image this source expects: ${DEPLOY} -- ${FIRST_GUEST_IMAGE} (the first switch, ${FIRST_IMAGE_DOC})`
+      : "";
+  return [
+    `${GUEST_IMAGE_SECRET} is staged on ${hostApp} (fly secrets list -a ${hostApp} shows ${status}), probably from an earlier deploy that stopped after staging. A staged secret goes live with the next host deploy, so this deploy would switch the guest image every new preview starts from, although ${hostOnly ? "--host-only is meant to keep the image in use" : "the guest step is skipped"}.`,
+    "Choose one:",
+    "  a) Keep the image in use: stage it again, then deploy the host with that value on purpose:",
+    `       fly secrets set --stage -a ${hostApp} ${GUEST_IMAGE_SECRET}=${inUse}`,
+    `       ${DEPLOY} -- --host-only ${APPLY_STAGED_GUEST_IMAGE}`,
+    `  b) Switch on purpose: put the staged image live as it is: ${DEPLOY} -- --host-only ${APPLY_STAGED_GUEST_IMAGE}${rebuild}`,
+  ];
+}
+
+/**
+ * Why a --host-only deploy stopped when the staged state could not be read,
+ * and the ways on. --host-only exists to keep the guest image in use; a
+ * staged secret nobody could see would switch it.
+ */
+function unknownStagedGuestImageRefusal({ hostApp, reason }) {
+  return [
+    `Could not tell whether ${GUEST_IMAGE_SECRET} is staged on ${hostApp} (${reason}). A staged secret goes live with the next host deploy, so this deploy could switch the guest image every new preview starts from, although --host-only is meant to keep the image in use.`,
+    "Choose one:",
+    `  a) Look by hand: fly secrets list -a ${hostApp}. If ${GUEST_IMAGE_SECRET} is not marked Staged or Partial, deploy the host anyway: ${DEPLOY} -- --host-only ${ALLOW_UNKNOWN_STAGED_GUEST_IMAGE}`,
+    `  b) If it is staged and that image is meant to go live: ${DEPLOY} -- --host-only ${APPLY_STAGED_GUEST_IMAGE}`,
+  ];
+}
+
+/**
+ * Records Ctrl-C, kill and a closed terminal while `fly secrets set --stage`
+ * and the host deploy run, so the command can say what is staged instead of
+ * dying silently. The Fly calls are synchronous: `settle()` gives the event
+ * loop a turn after each one and returns the signal, if any.
+ */
+function watchInterrupts(signals = process) {
+  let interrupted = null;
+  const handlers = INTERRUPT_SIGNALS.map((signal) => [signal, () => { interrupted ??= signal; }]);
+  for (const [signal, handler] of handlers) signals.on(signal, handler);
+  return {
+    async settle() {
+      await new Promise((resolve) => setImmediate(resolve));
+      return interrupted;
+    },
+    stop() {
+      for (const [signal, handler] of handlers) signals.off(signal, handler);
+    },
+  };
 }
 
 /**
@@ -136,7 +250,7 @@ function decideGuestStep({ hostOnly, firstGuestImage = false, build, live }) {
 function firstGuestImageRefusal({ build, live }) {
   return [
     `The guest image in use has no known fingerprint (${live.reason}), so this deploy would build a new guest image (${build.tag}) and start every new preview from it. That first switch is never automatic.`,
-    ...(live.kind === "unreachable" ? ["If /health only failed to answer, run the command again first."] : []),
+    ...(live.kind === "unreachable" ? [`If /health only failed to answer, run the command again first (${FIRST_GUEST_IMAGE} is refused until /health answers).`] : []),
     "Choose one:",
     `  a) Host only, keep the guest image in use: ${DEPLOY} -- --host-only`,
     `  b) A new guest image as well. First check that H27 (the guest uses the base layer in place) is in the commit you deploy: without it new chats install slower than today (169 s against 46 s measured; ${FIRST_IMAGE_DOC}). Then: ${DEPLOY} -- ${FIRST_GUEST_IMAGE}`,
@@ -169,6 +283,42 @@ function checkGuestHealth(health, expected) {
     problems.push(`warm.cache.failed is ${Number.isFinite(failed) ? failed : "missing"}, expected 0 (packages in warm/cache-packages.json are missing from the image's npm cache; if a download failed while the image was built, run the deploy again with ${GUEST_NO_CACHE} to rebuild every layer; if it fails again, a package in the list cannot be installed: fix it with npm run preview-warm:write, or deploy the host alone with --host-only)`);
   }
   return problems;
+}
+
+/** The `fly machine exec` command that starts the image self-test detached. */
+function selftestLaunchCommand(token, outFile) {
+  return `/usr/bin/env SAJTMASKIN_GUEST_TOKEN=${token} /usr/local/bin/node ${SELFTEST_SCRIPT} --detach --out ${outFile} --max-seed-ms ${SELFTEST_MAX_SEED_MS}`;
+}
+
+const seconds = (ms) => (Number.isFinite(ms) ? `${(ms / 1000).toFixed(1)} s` : "unknown");
+
+/**
+ * Problems with a finished self-test report, empty when it passed, and a one
+ * line summary with the time per step. The seed is checked here as well, so a
+ * report that does not show an in-place seed within the limit never passes.
+ */
+function checkSelftestReport(report) {
+  const steps = Array.isArray(report?.steps) ? report.steps : [];
+  const byName = new Map(steps.map((entry) => [entry?.step, entry]));
+  const problems = [];
+  if (report?.ok !== true) {
+    const failed = steps.find((entry) => entry?.ok === false);
+    problems.push(`the self-test failed${failed ? ` at ${failed.step}` : ""}: ${typeof report?.error === "string" ? report.error.slice(0, 600) : "no error reported"}`);
+  } else {
+    const missing = SELFTEST_STEPS.filter((name) => byName.get(name)?.ok !== true);
+    if (missing.length > 0) problems.push(`the self-test reports ok without passing ${missing.join(", ")}`);
+  }
+  const seed = byName.get("seed");
+  const limit = Number.isFinite(report?.limits?.maxSeedMs) ? Math.min(report.limits.maxSeedMs, SELFTEST_MAX_SEED_MS) : SELFTEST_MAX_SEED_MS;
+  if (seed?.ok === true && (seed.detail?.method !== "in-place" || !Number.isFinite(seed.ms) || seed.ms > limit)) {
+    problems.push(`the seed was ${seed.detail?.method ?? "of unknown method"} in ${seconds(seed.ms)}, expected in-place within ${seconds(limit)}`);
+  }
+  const parts = [];
+  if (seed) parts.push(`seed ${seed.detail?.method ?? "?"} ${seconds(seed.ms)} (limit ${seconds(limit)})`);
+  if (byName.get("first-page")) parts.push(`first page ${seconds(byName.get("first-page").ms)}`);
+  if (byName.get("add-package")) parts.push(`${typeof report?.package === "string" ? report.package : "a cached package"} added in ${seconds(byName.get("add-package").ms)}`);
+  parts.push(`total ${seconds(report?.totalMs)}`);
+  return { problems, summary: parts.join(", ") };
 }
 
 function parseJsonObject(text) {
@@ -216,10 +366,13 @@ function destroyCommand(machineId, app) {
 
 /**
  * Starts ONE throwaway machine from the pushed image in the guest app, checks
- * the agent's /health from inside it and destroys it: also when the check
- * fails and when the command is interrupted (Ctrl-C, kill, closed terminal).
- * Throws when the image is not the expected one, when it was interrupted and
- * when the machine could not be removed; the host has not been touched then.
+ * the agent's /health from inside it, runs the image self-test there (H27:
+ * the seed must be in place within 20 s, then next dev, the first page and a
+ * cached package) and destroys it: also when a check fails and when the
+ * command is interrupted (Ctrl-C, kill, closed terminal). Throws when the
+ * image is not the expected one, when the self-test fails, when it was
+ * interrupted and when the machine could not be removed; the host has not
+ * been touched then.
  */
 async function smokeTestGuestImage({
   build,
@@ -228,6 +381,7 @@ async function smokeTestGuestImage({
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   randomToken = () => crypto.randomBytes(24).toString("hex"),
   machineName = `${SMOKE_NAME_PREFIX}${build.sourceSha.slice(0, 9)}-${crypto.randomBytes(3).toString("hex")}`,
+  selftestOut = `/tmp/sajtmaskin-selftest-${crypto.randomBytes(4).toString("hex")}.json`,
   signals = process,
   log = console.log,
   warn = console.warn,
@@ -312,7 +466,35 @@ async function smokeTestGuestImage({
       chatId: machineName, sourceSha: build.sourceSha, fingerprint: build.fingerprint,
     });
     if (problems.length > 0) throw new Error(problems.join("; "));
-    log(`Smoke test passed: agent release ${build.sourceSha.slice(0, 9)}/${build.shortFingerprint}, warm layer present, warm.cache.failed 0.`);
+    log(`Smoke test: agent release ${build.sourceSha.slice(0, 9)}/${build.shortFingerprint}, warm layer present, warm.cache.failed 0.`);
+
+    // H27: what a new chat does, inside the machine: seed in place, next dev,
+    // the first page, one package from the npm cache. Started once (a second
+    // start would find the baseline used up); the result file is then read.
+    log(`Smoke test: image self-test in ${machineId} (the seed must be in place within ${seconds(SELFTEST_MAX_SEED_MS)}).`);
+    const launched = await step([
+      "machine", "exec", machineId, "-a", build.app, "--timeout", "30", selftestLaunchCommand(token, selftestOut),
+    ], 60_000);
+    const launchAnswer = launched.ok ? parseJsonObject(launched.stdout) : null;
+    if (launchAnswer?.detached !== true) {
+      throw new Error(`the image self-test did not start (${launched.ok ? `the answer was not the detached launch: ${launched.detail}` : launched.detail})`);
+    }
+    let report = null;
+    let lastRead = "no result yet";
+    for (let poll = 1; poll <= SELFTEST_POLLS && !report; poll += 1) {
+      await sleep(SELFTEST_POLL_DELAY_MS);
+      await stopIfInterrupted();
+      const read = await step(["machine", "exec", machineId, "-a", build.app, "--timeout", "30", `cat ${selftestOut}`], 60_000);
+      const parsed = read.ok ? parseJsonObject(read.stdout) : null;
+      if (parsed?.running === false) report = parsed;
+      else lastRead = parsed?.running === true ? "still running" : read.detail;
+    }
+    if (!report) {
+      throw new Error(`the image self-test did not finish within ${SELFTEST_POLLS} reads ${seconds(SELFTEST_POLL_DELAY_MS)} apart (last: ${lastRead})`);
+    }
+    const selftest = checkSelftestReport(report);
+    if (selftest.problems.length > 0) throw new Error(`${selftest.problems.join("; ")} (${selftest.summary})`);
+    log(`Smoke test passed: ${selftest.summary}.`);
   } catch (error) {
     failure = error;
   }
@@ -372,16 +554,26 @@ async function smokeTestGuestImage({
 }
 
 module.exports = {
+  ALLOW_UNKNOWN_STAGED_GUEST_IMAGE,
+  APPLY_STAGED_GUEST_IMAGE,
   FIRST_GUEST_IMAGE,
+  GUEST_IMAGE_SECRET,
   GUEST_NO_CACHE,
+  SELFTEST_POLLS,
   checkGuestHealth,
+  checkSelftestReport,
   decideGuestStep,
   describeLiveGuest,
   firstGuestImageRefusal,
   guestBuildArgs,
   materializeGuestBuild,
   readGuestBuild,
+  readStagedGuestImage,
   rollbackCommands,
+  selftestLaunchCommand,
   smokeTestGuestImage,
   stageGuestImageArgs,
+  stagedGuestImageRefusal,
+  unknownStagedGuestImageRefusal,
+  watchInterrupts,
 };
