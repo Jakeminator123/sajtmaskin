@@ -320,9 +320,9 @@ efter MVP.
   H16 åtgärd 1 (steg 4: order-id och tillförlitligt slut) och
   H03 åtgärd 4 (steg 6: synligt slututfall för avstämningen).
   Uppdatera motsvarande rad där när en H-PR mergas.
-- Återstår efter våg 3: lyftets arbetslista (B2-T1 efter #1952, B2-T2 efter
-  #1953) och sajtagentplanen (H11 efter #1957, H13 efter #1966, H03 efter
-  #1954) har inte uppdaterats. Det görs i en egen docs-PR.
+- Lyftets arbetslista (B2-T1 efter #1952, B2-T2 efter #1953) och
+  sajtagentplanen (steg 1a, 4, 5 och 6 efter #1957, #1966, #1965 och #1954)
+  visar läget efter helhetsgranskningen sedan 2026-12-07.
 
 ## Utanför planen
 
@@ -354,6 +354,7 @@ Inga aktiviteter här. Läget 2026-12-06 enligt orkestratorns logg:
 - Basvaktens jobb har inte körts sedan Actions-policyn kom 2026-12-06 16:33Z.
   Körningarna därefter startade men hoppade över jobbet, eftersom ingen PR bytte
   bas. Ett basbyte är inte provat.
-- Codex-inventeringen och läget för #1946 och #1947 kommer från orkestratorns
-  logg. Mot git är bara kontrollerat att en `codex/*`-gren och dess worktree
-  står kvar, och mot GitHub att båda PR:erna är öppna drafts.
+- Codex-inventeringen kommer från orkestratorns logg. Kontrollerat 2026-12-07:
+  GitHub visar #1946 och #1947 som mergade, och den här checkouten har ingen
+  lokal `codex/*`-gren och inget Codex-worktree kvar. Fyra `codex/*`-grenar
+  finns kvar på GitHub.

@@ -39,6 +39,19 @@ Varje rad kan godkännas separat. Använd samma kundorder och basrevision före 
 | 6, fristående | **Kreditavstämning.** Ange kostnadsägare och kvot för hjälprutter, vidarebefordra avbrott och fånga usage. Återkör öppna avstämningar idempotent med synligt slututfall. | Varje modellsteg har avsedd policy. Ett övergående fel går att återhämta utan dubbeldebitering. Gränssnittet skiljer bokförd, väntande, saknad usage och misslyckad avstämning. |
 | 7, efter berörd leverans | **Besökaracceptans.** Motorn verifierar beställd funktion på exakt sparad version. Sajtagenten återrapporterar bevis och öppna frågor. | Funktion, bevarade fakta och kundens verkliga slutresultat bedöms separat från HTTP-status, lyckad ström och antalet gröna enhetstester. |
 
+### Läge 2026-12-07 efter helhetsgranskningen
+
+[Helhetsgranskningen](../2026-12-06-helhetsgranskning/00-master-plan.md) byggde delar av stegen ovan. Allt i tabellen är i produktion sedan promoten #1995. Stegens «Klart när» är inte prövat: rättningarna bygger på kod, tester och isolerade reproduktioner, inte på besökarprov.
+
+| Steg | Byggt | Kvar |
+|---|---|---|
+| 1a | `read_files` med radintervall, `search_code` med radnummer och ett fullständigt, prioriterat filmanifest ([H11](../2026-12-06-helhetsgranskning/aktiviteter/H11-sajtagent-lasning-och-diagnos.md), #1957). | Produktkontrollens fynd som diagnos (åtgärd 4): ett riktat `start_build` under ett pågående uppdrag kan köras utan kundens klick. `read_files` säger fortfarande «Ingen av de begärda filerna finns i versionen» när hämtningen misslyckas. |
+| 4 | Angränsande: ett avstannat bygge släpper spärren ([H20](../2026-12-06-helhetsgranskning/aktiviteter/H20-avstannat-bygge-slapper-sparren.md), #1970), och bygget går klart när kunden lämnar, med Avbryt via byggkvittot ([H24](../2026-12-06-helhetsgranskning/aktiviteter/H24-bygget-gar-klart-nar-kunden-lamnar.md), #1990). | Tidsgränsen för byggorder ([H16](../2026-12-06-helhetsgranskning/aktiviteter/H16-drift-och-ci-luckor.md) åtgärd 1) byggdes inte: en utgången order kan ge en andra version och en andra debitering. En säkrare variant kräver egen PR och ägarbeslut. |
+| 5 | Kontraktsrad i stället för server- och shared-filer i uppföljningar för `resend-contact-form`, `mailchimp-newsletter` och `visitor-counter`. Uppföljningens prompt blev cirka 36 % kortare ([H13](../2026-12-06-helhetsgranskning/aktiviteter/H13-dossier-inkoppling.md), #1966). Beviset är bundet till dossierns innehåll, och alla 40 dossiers står som `unverified` ([H14](../2026-12-06-helhetsgranskning/aktiviteter/H14-dossier-bevis-och-katalog.md), #1965). | Första bygget skickar fortfarande hela brödtexten. Klientfiler via exportkort (H13 åtgärd 2) väntar på ägarens svar på #1966. Liveprovet av de sex viktigaste integrationerna (H14 åtgärd 6) kräver ägarens testkonton. |
+| 6 | Avräkning vid för lågt saldo med golv −10 och avskrivning (`written_off`), saldobesked i strömmen och Debiterat och Marginal netto i admin ([H03](../2026-12-06-helhetsgranskning/aktiviteter/H03-ekonomi-credits-avrakning.md), #1954). | Körningar utan version (åtgärd 6) kräver ägarens bekräftelse. Saldobeskedet sparas inte och syns bara i den ström där bygget kördes. |
+
+Två fyndrader längre ned berörs. «Läsfel, manifest och gamla fynd»: manifestet är rättat i H11, och läsfelets text kvarstår för `read_files`. «Äldre och obekräftat underlag»: oförändrat, utom att alla 40 dossiers nu står som `unverified` (H14).
+
 ## Granskning av Groks åtta huvudfynd
 
 Sajtagenten och kodmodellen gör skilda anrop. Servern skickar utvald historik, versionskontext och orderreferenser mellan stegen. Ord som ”alltid” och ”aldrig” har prövats mot den ordinarie vägen och dess undantag.

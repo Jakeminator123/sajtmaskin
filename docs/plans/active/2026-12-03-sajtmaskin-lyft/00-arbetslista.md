@@ -435,6 +435,12 @@ och `npm run docs:check`.
 ### B2: Urval och prompt-expansion (medelrisk, högt värde, cirka 20 USD)
 
 #### B2-T1: Stramare urval av 3D och kontaktformulär (punkt 9)
+- **Läge 2026-12-07:** kontaktformulärsdelen (§2.2) är till större delen byggd i
+  [helhetsgranskningens H05](../2026-12-06-helhetsgranskning/aktiviteter/H05-kontaktformular-spamskydd-resendvag.md)
+  (#1952, i produktion sedan #1995): bara kontakt-, offert- och förfrågningsformulär
+  (`needsContactForm`) väljer Resend i reservvägen, och sajtanalysen kräver formulärord som hela ord.
+  **Återstår:** 3D-delen (§2.1) med regressionsfallen nedan, en strukturerad formulärsignal i
+  sajtanalysen och mätningen via `capability_intent`.
 - **Mål:** korrigeringarna i §2.1 och §2.2.
 - **Filer:**
   - `src/lib/builder/follow-up-capability-vocabulary.ts:111-112`
@@ -464,8 +470,12 @@ och `npm run docs:check`.
 - **Läge 2026-12-06:** längdgränsen (`prompt-strength.ts`), modellens bedömning av omfattningen och fältet
   `expansion` i serverbriefen, cachenyckeln samt antagandena i byggloggen och i kodgeneratorns
   sektionsplan är byggda. Capabilities från briefen filtreras redan mot kundordern i
-  `resolve-base.ts`, så ingen ny spärr behövdes. **Återstår:** ett eget kort i chatten för
-  antagandena, light-policyn på originaltexten och evalkörningen nedan (J6).
+  `resolve-base.ts`, så ingen ny spärr behövdes (#1938).
+- **Läge 2026-12-07:** kortet «Så tolkade vi din korta beskrivning» visas för alla kunder när en
+  brief kördes, och briefen får inte hitta på kontaktuppgifter eller priser
+  ([helhetsgranskningens H09](../2026-12-06-helhetsgranskning/aktiviteter/H09-brief-antaganden-och-pahittsparr.md),
+  #1953). Båda är i produktion sedan #1995. **Återstår:** raden «Saknas: …» i kortet,
+  light-policyn på originaltexten och evalkörningen nedan (J6, ägarens budget).
 - **Mål:** planen i §2.3.
 - **Filer:**
   - Ny ren funktion `src/lib/builder/prompt-strength.ts` med test.
