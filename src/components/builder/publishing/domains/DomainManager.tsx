@@ -166,7 +166,27 @@ function orderProgress(order: DomainOrderStatus): Array<{ label: string; state: 
   ];
 }
 
-const BUY_STEPS = ["Välj domän", "Dina uppgifter", "Betalning", "Klart"] as const;
+// The last step is named for what happens in it. A step that is merely current
+// must never read as finished, so no step is called "Klart".
+const BUY_STEPS = ["Välj domän", "Dina uppgifter", "Betalning", "Registrering"] as const;
+
+/**
+ * Where the purchase stepper stands after Stripe, read only from the stored
+ * order. A stopped order gets no stepper, for the same reason it gets no
+ * progress list. Only a registered order passes the last step.
+ */
+function purchaseStep(order: DomainOrderStatus | null): number | null {
+  if (!order) return 2;
+  if (!orderProgress(order)) return null;
+  if (order.status === "pending_payment") return 2;
+  return order.status === "registered" ? BUY_STEPS.length : 3;
+}
+
+/** Mobile touch height. Desktop keeps each control's own size. */
+const TAP = "max-sm:h-11";
+// The dialog's own close cross: a 44 px target on mobile, icon in the same place.
+const CLOSE_TAP =
+  "max-sm:[&>[data-slot=dialog-close]]:top-0.5 max-sm:[&>[data-slot=dialog-close]]:right-0.5 max-sm:[&>[data-slot=dialog-close]]:flex max-sm:[&>[data-slot=dialog-close]]:size-11 max-sm:[&>[data-slot=dialog-close]]:items-center max-sm:[&>[data-slot=dialog-close]]:justify-center";
 
 function BuyStepper({ current }: { current: number }) {
   return (
@@ -654,7 +674,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
 
   return (
     <Dialog open={open} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
+      <DialogContent className={"max-h-[90dvh] max-w-lg overflow-y-auto " + CLOSE_TAP}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Globe className="h-5 w-5" />
@@ -676,16 +696,8 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
         </DialogHeader>
 
         {step === "buy" && <BuyStepper current={1} />}
-        {step === "purchase" && (
-          <BuyStepper
-            current={
-              !orderStatus || ["pending_payment", "expired", "canceled"].includes(orderStatus.status)
-                ? 2
-                : orderStatus.status === "registered"
-                  ? 4
-                  : 3
-            }
-          />
+        {step === "purchase" && purchaseStep(orderStatus) !== null && (
+          <BuyStepper current={purchaseStep(orderStatus)!} />
         )}
 
         <div className="space-y-4">
@@ -755,13 +767,13 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
               <Separator className="my-3" />
               {orderStatus?.status === "registered" && orderStatus.linkedToProject && (
                 <Button
-                  className="mb-2 w-full"
+                  className={"mb-2 w-full " + TAP}
                   onClick={() => window.open(`https://${orderStatus.domain}`, "_blank", "noopener,noreferrer")}
                 >
                   Besök {orderStatus.domain} <ExternalLink className="ml-1 h-3.5 w-3.5" />
                 </Button>
               )}
-              <Button variant="outline" className="w-full" onClick={() => {
+              <Button variant="outline" className={"w-full " + TAP} onClick={() => {
                 stopOrderPolling();
                 const url = new URL(window.location.href);
                 url.searchParams.delete("domainOrder");
@@ -785,8 +797,9 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
                   onKeyDown={(e) => e.key === "Enter" && handleSearch()}
                   placeholder="t.ex. mittforetag.se"
                   disabled={isSearching}
+                  className={TAP}
                 />
-                <Button onClick={handleSearch} disabled={isSearching || !query.trim()}>
+                <Button onClick={handleSearch} disabled={isSearching || !query.trim()} className={TAP}>
                   {isSearching ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
@@ -837,7 +850,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
                                 size="sm"
                                 onClick={() => handleBuyDomain(r)}
                                 disabled={isPurchasing || !chatId}
-                                className="h-7 text-xs"
+                                className={"h-7 text-xs " + TAP}
                               >
                                 {isPurchasing ? (
                                   <Loader2 className="mr-1 h-3 w-3 animate-spin" />
@@ -851,7 +864,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
                                 size="sm"
                                 variant="outline"
                                 onClick={() => handleSelectDomain(r)}
-                                className="h-7 text-xs"
+                                className={"h-7 text-xs " + TAP}
                               >
                                 Välj
                               </Button>
@@ -866,7 +879,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
                             <Button
                               size="sm"
                               variant="ghost"
-                              className="h-7 px-2 text-xs"
+                              className={"h-7 px-2 text-xs " + TAP}
                               onClick={() => {
                                 setOwnQuery(r.domain);
                                 setLinkError(null);
@@ -905,7 +918,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
               <Button
                 type="button"
                 variant="outline"
-                className="w-full"
+                className={"w-full " + TAP}
                 onClick={() => {
                   setLinkError(null);
                   setStep("own");
@@ -918,7 +931,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
 
           {step === "buy" && selectedDomain && selectedDomain.price != null && selectedDomain.renewalSek != null && (
             <>
-              <Button variant="ghost" size="sm" onClick={() => setStep("search")}>
+              <Button variant="ghost" size="sm" onClick={() => setStep("search")} className={TAP}>
                 <ArrowLeft className="mr-1 h-3.5 w-3.5" />
                 Tillbaka
               </Button>
@@ -951,7 +964,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
                 variant="ghost"
                 size="sm"
                 onClick={() => setStep("search")}
-                className="mb-2"
+                className={"mb-2 " + TAP}
               >
                 <ArrowLeft className="mr-1 h-3.5 w-3.5" />
                 Tillbaka
@@ -966,6 +979,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
                   autoComplete="off"
                   spellCheck={false}
                   disabled={isLinking}
+                  className={TAP}
                 />
                 <p className="text-muted-foreground text-xs">
                   Ingen sökning, priskoll eller köpoffert. Domänen måste redan vara din.
@@ -978,7 +992,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
                 <Button
                   onClick={() => void handleOwnLink()}
                   disabled={isLinking || !ownQuery.trim() || !chatId}
-                  className="w-full"
+                  className={"w-full " + TAP}
                 >
                   {isLinking ? (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -1003,7 +1017,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
                 variant="ghost"
                 size="sm"
                 onClick={() => setStep("search")}
-                className="mb-2"
+                className={"mb-2 " + TAP}
               >
                 <ArrowLeft className="mr-1 h-3.5 w-3.5" />
                 Tillbaka
@@ -1039,7 +1053,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
                               href={selectedDomain.purchaseUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="text-brand-teal hover:text-brand-teal/80 mt-1 flex items-center gap-1 font-medium"
+                              className="text-brand-teal hover:text-brand-teal/80 mt-1 flex items-center gap-1 font-medium max-sm:min-h-11"
                             >
                               Köp {selectedDomain.domain} hos registrar <ExternalLink className="h-3.5 w-3.5" />
                             </a>
@@ -1071,7 +1085,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
                 <Button
                   onClick={handleLink}
                   disabled={isLinking || !chatId}
-                  className="w-full"
+                  className={"w-full " + TAP}
                 >
                   {isLinking ? (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -1153,7 +1167,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
               )}
 
               {linkResult?.domainConnectUrl && (
-                <a href={linkResult.domainConnectUrl} target="_blank" rel="noopener noreferrer" className="inline-flex text-sm font-medium underline">
+                <a href={linkResult.domainConnectUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center text-sm font-medium underline max-sm:min-h-11">
                   Godkänn DNS-kopplingen hos din leverantör
                 </a>
               )}
@@ -1185,7 +1199,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
                           <button
                             type="button"
                             onClick={() => copyToClipboard(record.value)}
-                            className="text-muted-foreground hover:text-foreground shrink-0"
+                            className="text-muted-foreground hover:text-foreground shrink-0 max-sm:-my-3 max-sm:flex max-sm:size-11 max-sm:items-center max-sm:justify-center"
                             title="Kopiera"
                           >
                             <Copy className="h-3 w-3" />
@@ -1202,7 +1216,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
                   variant="outline"
                   onClick={handleManualVerify}
                   disabled={isVerifying}
-                  className="w-full"
+                  className={"w-full " + TAP}
                 >
                   {isVerifying ? (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -1215,11 +1229,12 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
 
               {verifyStatus?.verified && (
                 <div className="flex gap-2">
-                  <Button className="flex-1" onClick={onClose}>
+                  <Button className={"flex-1 " + TAP} onClick={onClose}>
                     Klar
                   </Button>
                   <Button
                     variant="outline"
+                    className={TAP}
                     onClick={() =>
                       window.open(
                         `https://${selectedDomain.domain}`,
@@ -1241,7 +1256,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId, projectId }
               <p className="text-muted-foreground text-xs">
                 Kontakta <span className="font-medium">hej@sajtmaskin.se</span> för hjälp.
               </p>
-              <Button variant="outline" size="sm" onClick={onClose}>
+              <Button variant="outline" size="sm" onClick={onClose} className={TAP}>
                 Stäng
               </Button>
             </div>

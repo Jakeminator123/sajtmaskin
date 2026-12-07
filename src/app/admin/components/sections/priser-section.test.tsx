@@ -132,6 +132,22 @@ describe("PriserSection", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("keeps the domain card's probe button and long setting names inside the card on a phone", () => {
+    render(<PriserSection />);
+
+    const card = screen.getByText("Domänköp: vad saknas?").closest("[data-slot='card']") as HTMLElement;
+    // On mobile the header is one column and the action gets its own row below the description.
+    expect(card.className).toContain("max-sm:[&_[data-slot=card-header]>*]:[grid-column:1/-1]");
+    expect(card.className).toContain("max-sm:[&_[data-slot=card-action]]:[grid-row:3]");
+    expect(within(card).getByRole("button", { name: "Prova inloggningen hos Loopia" }).className).toMatch(
+      /(?:^|\s)max-sm:h-11(?:\s|$)/,
+    );
+    // A stage box may shrink below its longest word, and the check text breaks instead.
+    const label = within(card).getByText("Avtalat pris");
+    expect(label.parentElement?.className).toMatch(/min-w-0 break-words/);
+    expect(label.closest("ul")?.parentElement?.className).toContain("min-w-0");
+  });
+
   it("labels domain reset as a stored default, never as code takeover", () => {
     render(<PriserSection />);
 
