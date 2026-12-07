@@ -521,6 +521,25 @@ try {
         failedLine.installType === "cold-install" && typeof failedLine.failureReason === "string",
     );
 
+    // An install that exits 0 but leaves the dependencies out is a failed installation too.
+    await putPackageJson("verify-flow-postcondition", otherNext);
+    const emptyGuest = makeGuest();
+    emptyGuest.guest.exec = async (name, { command }) =>
+      command.startsWith("npm ls")
+        ? { exitCode: 0, durationMs: 1, output: JSON.stringify({ dependencies: {} }) }
+        : { exitCode: 0, signal: null, timedOut: false, durationMs: 1, output: "" };
+    const linesBeforePostcondition = installLines.length;
+    const postconditionError = await installInGuest({
+      guest: emptyGuest.guest, workspace: "verify-flow-postcondition",
+      filesJson: { "package.json": otherNext }, log: async () => {}, writeInstallLogLine,
+    }).then(() => null, (err) => err);
+    const postconditionLine = lastInstallLine();
+    check(
+      `a failed dependency postcondition writes one line with ok:false (${installLines.at(-1)})`,
+      /Dependency postcondition failed/.test(postconditionError?.message ?? "") && installLines.length === linesBeforePostcondition + 1 &&
+        postconditionLine?.ok === false && postconditionLine.failureReason === "postcondition_failed" && postconditionLine.installType === "cold-install",
+    );
+
     const cleanupWorkspace = "verify-flow-cleanup-error";
     await putPackageJson(cleanupWorkspace, withThree);
     const cleanupRun = makeGuest({ failInstalls: 1 });

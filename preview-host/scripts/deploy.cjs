@@ -137,17 +137,25 @@ async function assertLiveRelease(sourceSha, healthUrl, {
   throw new Error(`Fly deploy finished, but ${healthUrl} does not report ${sourceSha} (${observed}). Treat the release as unverified and check fly status and fly releases.`);
 }
 
-const FLAGS = ["--plan", "--host-only", "--dry-run", ALLOW_UNMERGED];
+const { FIRST_GUEST_IMAGE, GUEST_NO_CACHE } = guestDeploy;
+const FLAGS = ["--plan", "--host-only", "--dry-run", ALLOW_UNMERGED, FIRST_GUEST_IMAGE, GUEST_NO_CACHE];
 
 function parseArgs(args) {
-  const usage = `Usage: npm run deploy [-- [--plan] [--host-only] [--dry-run] [${ALLOW_UNMERGED}]]. Build context and identity cannot be overridden.`;
+  const usage = `Usage: npm run deploy [-- [--plan] [--host-only | ${FIRST_GUEST_IMAGE}] [${GUEST_NO_CACHE}] [--dry-run] [${ALLOW_UNMERGED}]]. Build context and identity cannot be overridden.`;
   if (args.some((arg) => !FLAGS.includes(arg)) || new Set(args).size !== args.length) throw new Error(usage);
   if (args.includes("--plan") && args.includes("--dry-run")) throw new Error(`Use --plan or --dry-run, not both. ${usage}`);
+  for (const guestFlag of [FIRST_GUEST_IMAGE, GUEST_NO_CACHE]) {
+    if (args.includes("--host-only") && args.includes(guestFlag)) {
+      throw new Error(`--host-only skips the guest step, ${guestFlag} is about the guest step: use one of them. ${usage}`);
+    }
+  }
   return {
     dryRun: args.includes("--dry-run"),
     plan: args.includes("--plan"),
     hostOnly: args.includes("--host-only"),
     allowUnmerged: args.includes(ALLOW_UNMERGED),
+    firstGuestImage: args.includes(FIRST_GUEST_IMAGE),
+    guestNoCache: args.includes(GUEST_NO_CACHE),
   };
 }
 
@@ -171,12 +179,12 @@ async function readHealthOnce(getHealth, healthUrl) {
   }
 }
 
-function planSteps({ decision, guest, hostApp, healthUrl, sourceSha, hostOnly }) {
+function planSteps({ guestStep, guest, hostApp, healthUrl, sourceSha, hostOnly, guestNoCache }) {
   const steps = [];
-  if (decision.run) {
+  if (guestStep) {
     steps.push("npm run preview-warm:check (repo root)");
-    steps.push(`fly ${guestDeploy.guestBuildArgs(guest).join(" ")} (guest files at ${sourceSha})`);
-    steps.push(`smoke test: one throwaway machine from ${guest.imageRef} in ${guest.app}; its /health must report release.fingerprint ${guest.shortFingerprint}…, a warm fingerprint and warm.cache.failed 0; destroyed afterwards`);
+    steps.push(`fly ${guestDeploy.guestBuildArgs(guest, { noCache: guestNoCache }).join(" ")} (guest files at ${sourceSha})`);
+    steps.push(`smoke test: one throwaway machine from ${guest.imageRef} in ${guest.app}; its /health must report release.fingerprint ${guest.shortFingerprint}…, a warm fingerprint and warm.cache.failed 0; destroyed afterwards, also when the test fails or the command is interrupted`);
     steps.push("print the guest image in use and the rollback command");
     steps.push(`fly ${guestDeploy.stageGuestImageArgs(hostApp, guest.imageRef).join(" ")}`);
   }
@@ -186,7 +194,7 @@ function planSteps({ decision, guest, hostApp, healthUrl, sourceSha, hostOnly })
 }
 
 /** H22 (a)-(d): warm check, build and push, smoke test, stage the new image on the host. */
-async function runGuestStep({ guest, live, hostApp, hostDir, fly, runFly, runNpm, readGit, sleep, randomToken, log, warn }) {
+async function runGuestStep({ guest, live, hostApp, hostDir, fly, runFly, runNpm, readGit, sleep, randomToken, signals, noCache, log, warn }) {
   const repoRoot = String(readGit(["rev-parse", "--show-toplevel"])).trim();
   log("Guest 1/4: npm run preview-warm:check");
   const checked = runNpm(["run", "preview-warm:check"], { cwd: repoRoot || hostDir, stdio: "inherit" });
@@ -195,8 +203,8 @@ async function runGuestStep({ guest, live, hostApp, hostDir, fly, runFly, runNpm
   }
   const contextDir = guestDeploy.materializeGuestBuild(guest, { readGit });
   try {
-    log(`Guest 2/4: building and pushing ${guest.imageRef}`);
-    const built = runFly(fly, guestDeploy.guestBuildArgs(guest), { cwd: contextDir, stdio: "inherit" });
+    log(`Guest 2/4: building and pushing ${guest.imageRef}${noCache ? " without the build cache" : ""}`);
+    const built = runFly(fly, guestDeploy.guestBuildArgs(guest, { noCache }), { cwd: contextDir, stdio: "inherit" });
     if (built?.error || built?.status !== 0) {
       throw new Error(`Guest image build failed (${built?.signal || built?.status || built?.error?.message}). The host is unchanged.`);
     }
@@ -204,14 +212,14 @@ async function runGuestStep({ guest, live, hostApp, hostDir, fly, runFly, runNpm
     fs.rmSync(contextDir, { recursive: true, force: true });
   }
   log("Guest 3/4: smoke test of the pushed image");
-  await guestDeploy.smokeTestGuestImage({ build: guest, fly, runFly, sleep, randomToken, log, warn });
+  await guestDeploy.smokeTestGuestImage({ build: guest, fly, runFly, sleep, randomToken, signals, log, warn });
 
   const previousRef = live.imageTag ? `registry.fly.io/${guest.app}:${live.imageTag}` : null;
   const rollback = guestDeploy.rollbackCommands(hostApp, previousRef);
   if (previousRef) {
     log(`Previous guest image: ${previousRef}`);
   } else {
-    warn(`Previous guest image: unknown (${live.reason}). Fly does not show secret values; take the previous PREVIEW_GUEST_IMAGE from the last deploy output if you may need to roll back.`);
+    warn(`Previous guest image: unknown (${live.reason}). Fly does not show secret values; take the previous PREVIEW_GUEST_IMAGE from the last deploy output, or for the image built by hand before H22 from preview-host/guest/README.md ("Första gästbilden"), if you may need to roll back.`);
   }
   log(`Rollback if needed: ${rollback.join("  then  ")}`);
   log(`Guest 4/4: fly ${guestDeploy.stageGuestImageArgs(hostApp, guest.imageRef).join(" ")}`);
@@ -240,6 +248,7 @@ async function main(args, {
   getHealth = fetchHealth,
   sleep,
   randomToken,
+  signals,
   log = console.log,
   warn = console.warn,
 } = {}) {
@@ -256,15 +265,37 @@ async function main(args, {
     if (options.dryRun) return;
 
     const live = guestDeploy.describeLiveGuest(await readHealthOnce(getHealth, healthUrl));
-    const decision = guestDeploy.decideGuestStep({ hostOnly: options.hostOnly, build: guest, live });
+    const decision = guestDeploy.decideGuestStep({
+      hostOnly: options.hostOnly, firstGuestImage: options.firstGuestImage, build: guest, live,
+    });
     log(`Guest image in use: ${live.known ? `${live.imageTag} (fingerprint ${live.fingerprint})` : `unknown, ${live.reason}`}.`);
-    log(`Guest step: ${decision.run ? "needed" : "skipped"} (${decision.reason}).`);
+    log(`Guest step: ${decision.run ? "needed" : decision.blocked ? `blocked without ${FIRST_GUEST_IMAGE}` : "skipped"} (${decision.reason}).`);
+    const nothingDone = "Nothing was built, pushed, set or deployed.";
+    if (options.firstGuestImage && live.known) {
+      // The flag is the deliberate first switch only; it must not become a habit.
+      throw new Error(`Deploy stopped: ${FIRST_GUEST_IMAGE} is only for a host whose guest image has no fingerprint. The image in use is ${live.imageTag} (fingerprint ${live.fingerprint}), so the guest step is automatic: run the deploy without the flag. ${nothingDone}`);
+    }
     if (options.hostOnly && live.fingerprint !== guest.shortFingerprint) {
       warn(`WARNING: --host-only keeps the guest image in use (${live.imageTag ?? "unknown"}), which is not the one this source expects (${guest.tag}). The host will report guest.current false or null until the next deploy without --host-only.`);
     }
+    if (options.guestNoCache && !decision.run && !decision.blocked) {
+      warn(`${GUEST_NO_CACHE} has no effect: the guest step is skipped (${decision.reason}).`);
+    }
+    const planInput = { guest, hostApp, healthUrl, sourceSha: release.sourceSha, hostOnly: options.hostOnly, guestNoCache: options.guestNoCache };
+    if (decision.blocked) {
+      // H22: the first switch of guest image is never a side effect of a host deploy.
+      const refusal = guestDeploy.firstGuestImageRefusal({ build: guest, live });
+      if (!options.plan) throw new Error([`Deploy stopped. ${nothingDone}`, ...refusal].join("\n"));
+      log("Plan: the deploy would stop here, before anything is built, pushed, set or deployed.");
+      for (const line of refusal) log(line);
+      log(`With ${FIRST_GUEST_IMAGE} the steps would be:`);
+      for (const line of planSteps({ ...planInput, guestStep: true })) log(line);
+      log("--plan: nothing was built, pushed, set or deployed.");
+      return;
+    }
     if (options.plan) {
       log("Plan:");
-      for (const line of planSteps({ decision, guest, hostApp, healthUrl, sourceSha: release.sourceSha, hostOnly: options.hostOnly })) log(line);
+      for (const line of planSteps({ ...planInput, guestStep: decision.run })) log(line);
       log("--plan: nothing was built, pushed, set or deployed.");
       return;
     }
@@ -272,7 +303,10 @@ async function main(args, {
     const fly = findExecutable();
     let rollback = null;
     if (decision.run) {
-      rollback = await runGuestStep({ guest, live, hostApp, hostDir, fly, runFly, runNpm, readGit, sleep, randomToken, log, warn });
+      rollback = await runGuestStep({
+        guest, live, hostApp, hostDir, fly, runFly, runNpm, readGit, sleep, randomToken, signals,
+        noCache: options.guestNoCache, log, warn,
+      });
     }
     const stagedNote = rollback
       ? ` PREVIEW_GUEST_IMAGE is staged as ${guest.imageRef} and applies at the next host deploy; to undo: ${rollback.join("  then  ")}`

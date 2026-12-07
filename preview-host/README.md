@@ -139,18 +139,27 @@ nya build-inputfiler måste först committas; orelaterade lokala filer och
 
 **Gästavbilden följer med.** Samma kommando räknar gästens fingeravtryck vid
 käll-SHA:n och jämför det med `guest.fingerprint` i hostens `/health`. Skiljer
-de sig, eller är det okänt, kör det före hosten: `npm run preview-warm:check`,
-bygger och pushar gästavbilden `g<fingeravtryck12>-<sha9>`, röktestar den i en
-engångsmaskin som alltid förstörs, skriver ut bilden som används nu och
+de sig kör det före hosten: `npm run preview-warm:check`, bygger och pushar
+gästavbilden `g<fingeravtryck12>-<sha9>`, röktestar den i en engångsmaskin som
+förstörs (också vid fel och Ctrl-C), skriver ut bilden som används nu och
 återställningskommandot och stagear sedan `PREVIEW_GUEST_IMAGE`. Fallerar något
-av de stegen rörs hosten inte. Flöde, återställning och larm:
+av de stegen rörs hosten inte.
+
+**Okänd bild i drift stoppar.** Saknar bilden i drift fingeravtryck (host från
+före H22, bild byggd för hand, ingen bild) eller svarar `/health` inte, stannar
+kommandot innan något byggs eller ändras: det första bytet av gästbild kräver
+`--first-guest-image`, och en hostfix körs med `--host-only`. Läs
+[Första gästbilden](guest/README.md#första-gästbilden) före det första bytet.
+Flöde, återställning och larm:
 [guest/README.md](guest/README.md#ny-gästavbild-ett-kommando).
 
 | Flagga | Gör |
 |---|---|
-| `--plan` | Läser hostens `/health`, visar fingeravtryck, taggar och stegen som skulle köras. Inga Fly-anrop. |
+| `--plan` | Läser hostens `/health`, visar fingeravtryck, taggar och stegen som skulle köras, eller varför kommandot skulle stanna. Inga Fly-anrop. |
 | `--dry-run` | Kontrollerar snapshot och grind utan Fly-anrop och utan att läsa `/health`. |
 | `--host-only` | Hoppar över gäststeget (återställning eller akut hostfix). Kontrollen efteråt varnar i stället för att kräva `guest.current`. |
+| `--first-guest-image` | Tillåter gäststeget när bilden i drift saknar känt fingeravtryck. Nekas när bilden i drift har ett. |
+| `--guest-no-cache` | Bygger gästbilden utan Flys byggcache (när rökprovet visar `warm.cache.failed` över 0). |
 | `--allow-unmerged` | Nödflagga för grinden nedan. |
 
 **Deploygrind.** Före bygget kör kommandot `git fetch origin preview master`
@@ -164,7 +173,7 @@ ocommittade build-inputs.
 
 Efter Fly-deployen läser kommandot `https://<app>.fly.dev/health` (appnamnet
 från `fly.toml`) och kräver att `release.sourceSha` är exakt den byggda
-commiten och att `guest.current` är `true`. Skiljer de sig, saknas de eller
+commiten och (utan `--host-only`) att `guest.current` är `true`. Skiljer de sig, saknas de eller
 svarar health inte efter sex försök med fem sekunders mellanrum avslutas
 kommandot med fel och releasen räknas som overifierad.
 `npm run test:release` testar grinden mot ett lokalt Git-origin och ett
