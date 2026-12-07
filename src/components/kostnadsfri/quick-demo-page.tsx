@@ -7,6 +7,7 @@ import {
   subscribeCookieConsent,
 } from "@/lib/ads/fire-google-ads-conversion";
 import { APP_VIEWPORT_HEIGHT_CLASS } from "@/lib/app-viewport";
+import { forgetAlinaAvatarConfig, readAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
 import type { AlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import {
   AlinaReturnButton,
@@ -91,6 +92,10 @@ export function QuickDemoPage({
   const [message, setMessage] = useState("");
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [greeting, setGreeting] = useState(true);
+  /** H30 PR B: the state call offered Alina's voice (it set the page's pass). */
+  const [voiceOffered, setVoiceOffered] = useState(false);
+  /** `/api/alina/config` answered on for that pass: the scene is in her panel. */
+  const [voiceOn, setVoiceOn] = useState(false);
   const withAlina = Boolean(alina);
   const viewed = useRef(false);
   const initialized = useRef(false);
@@ -130,6 +135,7 @@ export function QuickDemoPage({
           setLive(state.live !== false);
           setRemaining(state.remaining);
           setVerifying(state.verifying ?? 0);
+          setVoiceOffered(state.voice === true);
         })
         .catch(() => setStateFailed(true))
         .finally(() => setStateLoaded(true)),
@@ -176,6 +182,8 @@ export function QuickDemoPage({
       setSwitchAccount(false);
       setGreeting(true);
       setReturning(false);
+      setVoiceOffered(false);
+      setVoiceOn(false);
       // Forget what the link allowed before: if the new state call fails, the page
       // shows the reload card, not the old question flow.
       setCanStart(false);
@@ -192,6 +200,26 @@ export function QuickDemoPage({
       window.removeEventListener("pageshow", restored);
     };
   }, [loadState, withAlina]);
+
+  // Asked only after the state call, which sets the pass the config reads. The key
+  // keeps this answer apart from the one cached for a signed-in visitor.
+  useEffect(() => {
+    if (!alina || !voiceOffered) return;
+    let active = true;
+    void readAlinaAvatarEnabled("campaign:" + slug).then((enabled) => {
+      if (active) setVoiceOn(enabled);
+    });
+    return () => {
+      active = false;
+    };
+  }, [alina, voiceOffered, slug]);
+
+  // The scene cannot speak (cap, talserver error): text for the rest of the visit.
+  const dropVoice = useCallback(() => {
+    forgetAlinaAvatarConfig();
+    setVoiceOffered(false);
+    setVoiceOn(false);
+  }, []);
 
   const alinaPending = Boolean(alina) && !stateLoaded;
   const alinaQuestions = Boolean(alina) && stateLoaded && canStart && !inBuilder;
@@ -370,6 +398,8 @@ export function QuickDemoPage({
             onBuild={() => openBuilder(false, { answers: answers.map(alinaAnswerPayload) })}
             onPeek={() => setPeek(true)}
             returning={returning}
+            voice={voiceOffered && voiceOn}
+            onVoiceUnavailable={dropVoice}
           />
         )}
         {alina && alinaQuestions && peek && (

@@ -5,11 +5,12 @@ import { newQuickDemo, quickInviteUrl, quickSessionKey, type QuickDemo } from "@
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { prepareQuickMailTokens } from "@/lib/kostnadsfri/quick-mail-link";
 import { buildAlinaQuestions } from "@/lib/kostnadsfri/alina-questions";
+import { ALINA_CAMPAIGN_PASS_COOKIE, readAlinaCampaignPass } from "@/lib/avatar/alina-campaign-pass";
 import { POST } from "./route";
 
 const api = vi.hoisted(() => ({
   get: vi.fn(), user: vi.fn(), lookup: vi.fn(), tx: vi.fn(), rewrite: vi.fn(), metric: vi.fn(), committedMetric: vi.fn(),
-  current: vi.fn(), setAuth: vi.fn(), builder: vi.fn(), policy: vi.fn(),
+  current: vi.fn(), setAuth: vi.fn(), builder: vi.fn(), policy: vi.fn(), alinaAvailable: vi.fn(),
 }));
 vi.mock("next/server", async original => ({ ...await original<typeof import("next/server")>(), after: (fn: () => void) => fn() }));
 vi.mock("@/lib/rate-limit", () => ({ withRateLimit: (_req: unknown, _bucket: string, fn: () => unknown) => fn() }));
@@ -23,6 +24,7 @@ vi.mock("@/lib/db/services/analytics", () => ({ recordPageView: api.metric }));
 vi.mock("@/lib/db/services/users", () => ({ getUserByEmail: api.lookup }));
 vi.mock("@/lib/db/services/kostnadsfri-account", () => ({ findOrCreateKostnadsfriCampaignUser: api.user }));
 vi.mock("@/lib/kostnadsfri/quick-edit", async original => ({ ...await original<typeof import("@/lib/kostnadsfri/quick-edit")>(), rewriteQuickSite: api.rewrite }));
+vi.mock("@/lib/avatar/alina-local", () => ({ alinaAvailable: api.alinaAvailable }));
 
 const host = "https://demo.example";
 const slug = "fika-ab";
@@ -31,10 +33,11 @@ let row: KostnadsfriPage;
 let draft: QuickDemo;
 let key: string;
 let editKey: string;
-function send(body: object, options: { origin?: string; key?: string; cookie?: string } = {}) {
+function send(body: object, options: { origin?: string; key?: string; cookie?: string; cookies?: string } = {}) {
+  const cookies = [options.cookie ? "sajtmaskin_quick_demo=" + options.cookie : "", options.cookies ?? ""].filter(Boolean).join("; ");
   const req = new NextRequest(host + path, { method: "POST", headers: {
     origin: options.origin ?? host, "x-quick-view": options.key ?? key, "Content-Type": "application/json",
-    ...(options.cookie ? { cookie: "sajtmaskin_quick_demo=" + options.cookie } : {}),
+    ...(cookies ? { cookie: cookies } : {}),
   }, body: JSON.stringify(body) });
   return POST(req, { params: Promise.resolve({ slug }) });
 }
@@ -280,6 +283,82 @@ describe("private demo endpoint", () => {
         { questionId: question.id, position: 1, kind: "choice", choiceId: question.choices[0].id, label: question.choices[0].label },
         { questionId: "action", position: 2, kind: "skipped" },
       ]);
+    });
+
+    // H30 PR B: Alina's voice on the mail link's page, only where her questions show.
+    describe("Alina's voice pass", () => {
+      const passOf = (response: Response) =>
+        response.headers.getSetCookie().find((cookie) => cookie.startsWith(ALINA_CAMPAIGN_PASS_COOKIE + "="));
+      beforeEach(() => {
+        vi.stubEnv("ALINA_AVATAR_AUDIENCE", "accounts,campaign");
+        vi.stubEnv("JWT_SECRET", "demo-test-secret");
+        api.alinaAvailable.mockReturnValue(true);
+      });
+
+      it("sets the page's pass and voice on the mail token's state call", async () => {
+        const state = await send({ kind: "state", firstLoad: true }, { key: mailToken });
+        expect(await state.json()).toMatchObject({ canStart: true, inBuilder: false, live: true, voice: true });
+        const cookie = passOf(state)!;
+        expect(cookie).toMatch(/HttpOnly/i);
+        expect(cookie).toMatch(/Secure/i);
+        expect(cookie).toMatch(/SameSite=strict/i);
+        expect(cookie).toMatch(/Path=\/(;|$)/);
+        expect(cookie).toMatch(/Max-Age=7200/);
+        const value = decodeURIComponent(cookie.split(";")[0].slice(ALINA_CAMPAIGN_PASS_COOKIE.length + 1));
+        expect(await readAlinaCampaignPass(value)).toEqual({ slug });
+        // A later state call (back from the browser cache) gets it too.
+        expect(passOf(await send({ kind: "state" }, { key: mailToken }))).toBeTruthy();
+      });
+
+      it.each([
+        ["without campaign in the audience", () => vi.stubEnv("ALINA_AVATAR_AUDIENCE", "accounts")],
+        ["without a talserver", () => api.alinaAvailable.mockReturnValue(false)],
+        ["for a saved campaign account", () => api.lookup.mockResolvedValue({ id: "synthetic", provider: "kostnadsfri_claimed" })],
+      ])("gives no pass and no voice %s", async (_label, change) => {
+        change();
+        const state = await send({ kind: "state", firstLoad: true }, { key: mailToken });
+        expect(await state.json()).not.toHaveProperty("voice");
+        expect(passOf(state)).toBeUndefined();
+      });
+
+      it("gives no pass to the long view key or the edit key, and the answer is as before", async () => {
+        for (const sent of [send({ kind: "state" }), send({ kind: "state", editKey }), send({ kind: "view", editKey })]) {
+          const state = await sent;
+          expect(await state.json()).not.toHaveProperty("voice");
+          expect(passOf(state)).toBeUndefined();
+        }
+      });
+
+      it("gives no pass once the builder exists, and ends the pass when the builder opens", async () => {
+        const opened = await send({ kind: "builder" }, { key: mailToken, cookies: `${ALINA_CAMPAIGN_PASS_COOKIE}=old` });
+        expect(opened.status).toBe(200);
+        expect(passOf(opened)).toMatch(/Max-Age=0/);
+        draft.demoUserId = "synthetic";
+        row.extra_data = { quickDemo: draft, quickBuilder: {
+          version: 1, projectId: "demo-project", chatId: "demo-chat", initialVersionId: "v1", priorTextEdits: 0, expiresAt: draft.expiresAt,
+        } };
+        api.policy.mockResolvedValue({ quickRemaining: 3, quickVerifying: 0 });
+        const state = await send({ kind: "state", firstLoad: true }, { key: mailToken });
+        expect(await state.json()).toMatchObject({ canStart: true, inBuilder: true });
+        expect(passOf(state)).toBeUndefined();
+      });
+
+      it("gives no pass past the proposal's time limit (återinträde)", async () => {
+        draft.demoUserId = "synthetic";
+        row.extra_data = { quickDemo: draft, quickBuilder: {
+          version: 1, projectId: "demo-project", chatId: "demo-chat", initialVersionId: "v1", priorTextEdits: 0, expiresAt: draft.expiresAt,
+        } };
+        api.policy.mockResolvedValue({ quickRemaining: 0, quickVerifying: 0 });
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+          vi.setSystemTime(draft.expiresAt + 1);
+          const state = await send({ kind: "state" }, { key: mailToken });
+          expect(await state.json()).toMatchObject({ live: false });
+          expect(passOf(state)).toBeUndefined();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
     });
 
     it("rejects malformed or oversized answers before anything is created", async () => {

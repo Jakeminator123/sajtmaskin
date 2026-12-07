@@ -1,13 +1,17 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Bot } from "lucide-react";
+import { AlinaStage } from "@/components/avatar/alina-stage";
 import {
   ALINA_FREE_TEXT_MAX,
+  alinaClosingLine,
+  alinaQuestionCountText,
   type AlinaQuestion,
   type AlinaQuestionId,
   type AlinaStart,
 } from "@/lib/kostnadsfri/alina-questions";
+import { alinaCurrentVoiceLine } from "@/lib/kostnadsfri/alina-voice-lines";
 
 /**
  * Alinas steg på förslagssidan i direktlänksflödet: en kort, manusstyrd chatt
@@ -143,18 +147,6 @@ export function AlinaReturning({
 }
 
 /**
- * What happens next, and that it is free while a free change is left (the first
- * build uses the invitation's first free change, `quick_followup_1`).
- */
-function questionCountText(count: number, free: boolean): string {
-  const word = count === 1 ? "en kort fråga" : `${count === 2 ? "två" : "tre"} korta frågor`;
-  const skip = count === 1 ? "frågan" : "det som inte passar";
-  // No free change left: the build does not start by itself, so no build promise.
-  if (!free) return `Jag har ${word} om vad sajten ska lyfta fram. Ni kan hoppa över ${skip}.`;
-  return `Jag har ${word}, sedan bygger jag en riktig första version. Bygget kostar inget, och ni kan hoppa över ${skip}.`;
-}
-
-/**
  * The line by the build button. `remaining` is the page's count of free changes
  * before the builder exists; the first build takes one of them, so the visitor
  * keeps `remaining - 1` afterwards. Never a negative or larger number.
@@ -223,6 +215,8 @@ export function AlinaStartPanel({
   onBuild,
   onPeek,
   returning = false,
+  voice = false,
+  onVoiceUnavailable,
 }: {
   start: AlinaStart;
   answers: AlinaAnswerDraft[];
@@ -235,6 +229,13 @@ export function AlinaStartPanel({
   onPeek: () => void;
   /** Shown again after «Titta på utkastet först»: take focus, do not re-announce the log. */
   returning?: boolean;
+  /**
+   * Alina's scene says her lines aloud (H30 PR B): the page's state offered
+   * voice and `/api/alina/config` answered on. A complement to the text log.
+   */
+  voice?: boolean;
+  /** The scene cannot speak (cap, talserver error): the page goes on in text. */
+  onVoiceUnavailable?: () => void;
 }) {
   const { intro, questions } = start;
   const current: AlinaQuestion | undefined = questions[answers.length];
@@ -271,10 +272,25 @@ export function AlinaStartPanel({
     (done ? buildRef.current : headingRef.current)?.focus();
   }, [answers.length, done]);
 
-  const allSkipped = answers.length > 0 && answers.every((answer) => answer.skipped);
+  const free = remaining >= 1;
+  const spoken = alinaCurrentVoiceLine(start, answers, free);
+  const reply = useMemo(() => ({ id: spoken.id, text: spoken.text, summary: false }), [spoken.id, spoken.text]);
 
   return (
     <AlinaSheet split>
+      {voice ? (
+        // Between the sheet's head and the log, small enough that the answers stay
+        // visible on a small phone. Back from the draft the current line is silent.
+        <AlinaStage
+          reply={reply}
+          draft=""
+          userTurn={spoken.id}
+          maxHeight="min(9rem, 18dvh)"
+          onUnavailable={onVoiceUnavailable}
+          skipWelcome
+          speakInitialReply={!returning}
+        />
+      ) : null}
       <div
         ref={logRef}
         role="log"
@@ -289,7 +305,7 @@ export function AlinaStartPanel({
               {intro.lines.map((line) => (
                 <p key={line}>{line}</p>
               ))}
-              {questions.length > 0 ? <p>{questionCountText(questions.length, remaining >= 1)}</p> : null}
+              {questions.length > 0 ? <p>{alinaQuestionCountText(questions.length, free, start.personal)}</p> : null}
             </div>
             {answers.map((answer, index) => {
               const question = questions[index];
@@ -311,13 +327,7 @@ export function AlinaStartPanel({
                 {current.prompt}
               </h2>
             ) : (
-              <p className={alinaBubble}>
-                {remaining < 1
-                  ? "Tack. Utkastet öppnas i byggaren, där ni kan fortsätta."
-                  : allSkipped || answers.length === 0
-                    ? "Då bygger jag vidare på utkastet som det är och gör en första riktig version åt er."
-                    : "Tack, nu vet jag vad jag ska bygga vidare på. Jag gör en första riktig version av sajten åt er."}
-              </p>
+              <p className={alinaBubble}>{alinaClosingLine(free, answers.some((answer) => !answer.skipped))}</p>
             )}
             {building ? (
               <p className={`${alinaBubble} fx-shimmer-text`}>

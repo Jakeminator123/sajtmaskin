@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import { resetAlinaAvatarConfigForTests } from "@/lib/avatar/use-alina-config";
+import { ALINA_CLOSING_LINES, buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import { alinaOpeningLine } from "@/lib/kostnadsfri/alina-voice-lines";
 import type { ThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
 import { QuickDemoPage } from "./quick-demo-page";
 
@@ -582,5 +585,130 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(log.getAttribute("aria-live")).toBe("polite");
     expect(log.textContent).toContain("Hej Jalles Taxi, jag är Alina.");
     expect(within(log).getByRole("heading", { name: alina.questions[0].prompt })).toBeTruthy();
+  });
+});
+
+// H30 PR B: Alina says her lines aloud on the mail link's page when the state
+// call offers voice (the page's pass) and /api/alina/config answers on.
+describe("QuickDemoPage med Alinas röst", () => {
+  const personal = buildAlinaStart(site, { personal: true, contactFirstName: "Jakob" });
+  const voiceProps = { ...mailProps, alina: personal };
+
+  function answerVoice(state: object, config: object | (() => Promise<Response>) = { enabled: true, method: "visemes" }) {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/alina/config") {
+        return typeof config === "function" ? config() : new Response(JSON.stringify(config), { status: 200 });
+      }
+      expect(JSON.parse(String(init?.body)).kind).toBe("state");
+      return new Response(JSON.stringify(state), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+  const configCalls = (fetchMock: ReturnType<typeof answerVoice>) =>
+    fetchMock.mock.calls.filter(([url]) => url === "/api/alina/config").length;
+
+  function readyScene() {
+    const frame = screen.getByTitle("Alina i studion") as HTMLIFrameElement;
+    const target = frame.contentWindow!;
+    const post = vi.spyOn(target, "postMessage");
+    fireEvent(window, new MessageEvent("message", { origin: location.origin, source: target, data: { type: "alina:ready" } }));
+    return { frame, target, post };
+  }
+  const replies = (post: ReturnType<typeof readyScene>["post"]) =>
+    post.mock.calls.map(([message]) => message).filter((message) => message.type === "alina:reply").map((message) => message.text);
+
+  beforeEach(() => resetAlinaAvatarConfigForTests());
+
+  it("monterar scenen i panelen och säger öppningen, varje ny fråga och avslutet", async () => {
+    const fetchMock = answerVoice({ remaining: 3, canStart: true, inBuilder: false, voice: true });
+    render(<QuickDemoPage {...voiceProps} />);
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    const frame = await within(panel).findByTitle("Alina i studion");
+    expect(frame.getAttribute("src")).toContain("greet=0");
+    // The scene sits between the sheet's head and the log, and stays small.
+    expect(frame.compareDocumentPosition(within(panel).getByRole("log")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(frame.parentElement!.className).toMatch(/(?:^|\s)shrink-0(?:\s|$)/);
+    expect(configCalls(fetchMock)).toBe(1);
+    // The config is asked only after the state call, which set the pass.
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/kostnadsfri/jalles-taxi-ab/demo");
+
+    const { post } = readyScene();
+    expect(replies(post)).toEqual([alinaOpeningLine(personal, true)]);
+    expect(replies(post)[0]).toBe(
+      "Hej Jakob, jag är Alina. Först har jag bara tre korta frågor, så att anpassningen blir så bra som möjligt. Vad ska besökarna se först?");
+    // The text log shows what she says, and more.
+    expect(within(panel).getByRole("log").textContent).toContain("Hej Jakob, jag är Alina.");
+    expect(within(panel).getByRole("log").textContent).toContain("Först har jag bara tre korta frågor");
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Taxiresor" }));
+    await within(panel).findByRole("heading", { name: personal.questions[1].prompt });
+    expect(replies(post).at(-1)).toBe(personal.questions[1].prompt);
+    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
+    await within(panel).findByRole("heading", { name: personal.questions[2].prompt });
+    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
+    await within(panel).findByRole("button", { name: "Bygg vår sajt" });
+    expect(replies(post)).toEqual([
+      alinaOpeningLine(personal, true), personal.questions[1].prompt, personal.questions[2].prompt, ALINA_CLOSING_LINES.answered,
+    ]);
+    expect(post.mock.calls.every(([, origin]) => origin === location.origin)).toBe(true);
+  });
+
+  it("tar bort scenen och fortsätter i text när scenen inte kan tala", async () => {
+    answerVoice({ remaining: 3, canStart: true, inBuilder: false, voice: true });
+    render(<QuickDemoPage {...voiceProps} />);
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    const { target } = readyScene();
+    act(() => {
+      fireEvent(window, new MessageEvent("message", { origin: location.origin, source: target, data: { type: "alina:unavailable" } }));
+    });
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    expect(within(panel).queryByRole("alert")).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
+    expect(await within(panel).findByRole("heading", { name: personal.questions[1].prompt })).toBeTruthy();
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+  });
+
+  it("är tyst efter «Titta på utkastet först» tills nästa rad kommer", async () => {
+    answerVoice({ remaining: 3, canStart: true, inBuilder: false, voice: true });
+    render(<QuickDemoPage {...voiceProps} />);
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    readyScene();
+    fireEvent.click(screen.getByRole("button", { name: "Titta på utkastet först" }));
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Tillbaka till Alina" }));
+    const { post } = readyScene();
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Hoppa över" }));
+    await screen.findByRole("heading", { name: personal.questions[1].prompt });
+    expect(replies(post)).toEqual([personal.questions[1].prompt]);
+  });
+
+  it.each([
+    ["state erbjuder ingen röst", { remaining: 3, canStart: true, inBuilder: false }, { enabled: true }, 0],
+    ["config säger av", { remaining: 3, canStart: true, inBuilder: false, voice: true }, { enabled: false, reason: "campaign_cap" }, 1],
+  ])("visar ingen scen när %s", async (_label, state, config, calls) => {
+    const fetchMock = answerVoice(state, config);
+    render(<QuickDemoPage {...voiceProps} />);
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    await waitFor(() => expect(configCalls(fetchMock)).toBe(calls));
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+  });
+
+  it("frågar om rösten igen efter bakåtknappen och glömmer den gamla", async () => {
+    let voice = true;
+    const fetchMock = vi.fn(async (url: string) => url === "/api/alina/config"
+      ? new Response(JSON.stringify({ enabled: true }), { status: 200 })
+      : new Response(JSON.stringify({ remaining: 3, canStart: true, inBuilder: false, ...(voice ? { voice: true } : {}) }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<QuickDemoPage {...voiceProps} />);
+    await screen.findByTitle("Alina i studion");
+    voice = false;
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url !== "/api/alina/config")).toHaveLength(2));
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
   });
 });

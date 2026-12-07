@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { alinaAvailable, alinaUser, alinaVisitor, forwardAlina, type AlinaVisitor } from "@/lib/avatar/alina-local";
+import { alinaAvailable, alinaUser, alinaVisitor, forwardAlina, type AlinaAccountVisitor, type AlinaVisitor } from "@/lib/avatar/alina-local";
 import { ALINA_VOICE_UNAVAILABLE_COPY, alinaSameOrigin } from "@/lib/avatar/alina-audience";
+import { alinaCampaignVisitor, type AlinaCampaignVisitor } from "@/lib/avatar/alina-campaign-pass";
 import { hostedAlina } from "@/lib/avatar/alina-hosted";
 import {
   ALINA_SPEECH_MAX_CHARS,
@@ -8,30 +9,49 @@ import {
   alinaSpeechCostCents,
   alinaWelcomeName,
   alinaWelcomeText,
+  chargeAlinaCampaignSpeech,
   chargeAlinaSpeech,
+  peekAlinaCampaignSpeech,
   peekAlinaSpeech,
   recordAlinaSpeech,
+  type AlinaSpeechDecision,
 } from "@/lib/avatar/alina-speech-budget";
 import { requireAdminAccess } from "@/lib/auth/admin";
+import { getKostnadsfriPageBySlug } from "@/lib/db/services/kostnadsfri";
+import { buildPersonalAlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import { isAlinaVoiceScriptPart } from "@/lib/kostnadsfri/alina-voice-lines";
+import { readQuickDemo } from "@/lib/kostnadsfri/quick-access";
 
 type Context = { params: Promise<{ path: string[] }> };
 
+const privateHeaders = { "Cache-Control": "private, no-store" };
+
 /** The page keeps plain text; `reason` says why (H30). */
 function textOnly(reason: string) {
-  return NextResponse.json({ enabled: false, reason }, { headers: { "Cache-Control": "private, no-store" } });
+  return NextResponse.json({ enabled: false, reason }, { headers: privateHeaders });
 }
 
 /**
  * Hosted config for the audience in `ALINA_AVATAR_AUDIENCE`. Everyone it does
  * not admit, a customer at a daily cap and a talserver that does not answer
  * get 200 `{ enabled: false }`. A customer's scene always uses timed visemes.
+ * A visitor that no account admits may still hold the campaign page's pass
+ * (H30 PR B); its caps are the page's and the shared one (`campaign_cap`,
+ * `global_cap`).
  */
 async function hostedConfig(request: NextRequest) {
   const access = await alinaVisitor(request);
-  if (!access.ok) return textOnly(access.status === 503 ? "unavailable" : "audience");
+  if (!access.ok) {
+    const campaign = await alinaCampaignVisitor(request);
+    if (campaign) return customerConfig(request, campaign, await peekAlinaCampaignSpeech(campaign.slug));
+    return textOnly(access.status === 503 ? "unavailable" : "audience");
+  }
   const { visitor } = access;
   if (visitor.admin) return forwardAlina(request, "/api/alina/config", undefined, undefined, visitor);
-  const budget = await peekAlinaSpeech(visitor.userId);
+  return customerConfig(request, visitor, await peekAlinaSpeech(visitor.userId));
+}
+
+async function customerConfig(request: NextRequest, visitor: AlinaVisitor, budget: AlinaSpeechDecision) {
   if (!budget.ok) return textOnly(budget.reason);
   const response = await forwardAlina(request, "/api/alina/config", undefined, undefined, visitor);
   if (!response.ok) {
@@ -40,7 +60,42 @@ async function hostedConfig(request: NextRequest) {
   }
   const settings = (await response.json().catch(() => null)) as Record<string, unknown> | null;
   if (settings?.enabled !== true) return textOnly("off");
-  return NextResponse.json({ ...settings, method: "visemes" }, { headers: { "Cache-Control": "private, no-store" } });
+  return NextResponse.json({ ...settings, method: "visemes" }, { headers: privateHeaders });
+}
+
+/**
+ * The campaign page's pass may say only the page's own script (H30 PR B): a
+ * reply that is exactly one of the scene's speech requests for a line of the
+ * start the page shows, while the proposal is live. Anything else is refused
+ * before a charge. The reply is charged to the page's bucket and spoken as
+ * `campaign-<slug>` with timed visemes.
+ */
+async function campaignSpeech(request: NextRequest, visitor: AlinaCampaignVisitor, input: Record<string, unknown>) {
+  const scriptOnly = input.kind === "reply" && input.voice === undefined && input.tempo === undefined &&
+    input.testName === undefined && (input.method === undefined || input.method === "visemes");
+  if (!scriptOnly) return NextResponse.json({}, { status: 403 });
+  if (typeof input.text !== "string") return NextResponse.json({}, { status: 400 });
+  if (!alinaSameOrigin(request))
+    return NextResponse.json({ error: "Begäran måste komma från samma sajt." }, { status: 403 });
+  const text = input.text.trim();
+  let page: Awaited<ReturnType<typeof getKostnadsfriPageBySlug>>;
+  try {
+    page = await getKostnadsfriPageBySlug(visitor.slug);
+  } catch {
+    return NextResponse.json({ error: ALINA_VOICE_UNAVAILABLE_COPY }, { status: 503, headers: privateHeaders });
+  }
+  const live = page && readQuickDemo(page);
+  if (!page || !live || !isAlinaVoiceScriptPart(buildPersonalAlinaStart(live.site, page), text))
+    return NextResponse.json({ error: ALINA_VOICE_UNAVAILABLE_COPY }, { status: 403, headers: privateHeaders });
+  const charged = await chargeAlinaCampaignSpeech(visitor.slug, alinaSpeechCostCents(text));
+  if (!charged.ok) {
+    return NextResponse.json({ error: ALINA_VOICE_UNAVAILABLE_COPY, reason: charged.reason },
+      { status: charged.reason === "unavailable" ? 503 : 429, headers: privateHeaders });
+  }
+  const response = await forwardAlina(request, "/api/alina/speech", { kind: "reply", text, method: "visemes" },
+    undefined, visitor);
+  if (response.ok) recordAlinaSpeech({ campaign: visitor.slug, text, kind: "reply", admin: false });
+  return response;
 }
 
 export async function GET(request: NextRequest, context: Context) {
@@ -54,8 +109,11 @@ export async function GET(request: NextRequest, context: Context) {
   const target = "/api/alina/" + route + (wait ? "?wait=1" : "");
   if (hostedAlina()) {
     const access = await alinaVisitor(request);
-    if (!access.ok) return NextResponse.json({}, { status: access.status });
-    return forwardAlina(request, target, undefined, undefined, access.visitor);
+    if (access.ok) return forwardAlina(request, target, undefined, undefined, access.visitor);
+    // The campaign page's pass reads only its own jobs (owner `campaign-<slug>`, H30 PR B).
+    const campaign = await alinaCampaignVisitor(request);
+    if (!campaign) return NextResponse.json({}, { status: access.status });
+    return forwardAlina(request, target, undefined, undefined, campaign);
   }
   const { owner } = await alinaUser(request);
   return forwardAlina(request, target, undefined, owner);
@@ -97,10 +155,15 @@ export async function POST(request: NextRequest, context: Context) {
     return NextResponse.json({}, { status: 400 });
   // Hosted speech goes to the audience in ALINA_AVATAR_AUDIENCE (H30). An
   // audition stays with the admin gate in forwardAlina.
-  let visitor: AlinaVisitor | undefined;
+  let visitor: AlinaAccountVisitor | undefined;
   if (route === "speech" && hostedAlina()) {
     const access = await alinaVisitor(request);
-    if (!access.ok) return NextResponse.json({}, { status: access.status });
+    if (!access.ok) {
+      // Tried only when no account is admitted: admin and accounts keep PR A's path.
+      const campaign = await alinaCampaignVisitor(request);
+      if (!campaign) return NextResponse.json({}, { status: access.status });
+      return campaignSpeech(request, campaign, input);
+    }
     visitor = access.visitor;
   }
   const customer = visitor !== undefined && !visitor.admin;
@@ -142,7 +205,7 @@ export async function POST(request: NextRequest, context: Context) {
     const charged = await chargeAlinaSpeech(visitor.userId, alinaSpeechCostCents(spoken));
     if (!charged.ok) {
       return NextResponse.json({ error: ALINA_VOICE_UNAVAILABLE_COPY, reason: charged.reason },
-        { status: charged.reason === "unavailable" ? 503 : 429, headers: { "Cache-Control": "private, no-store" } });
+        { status: charged.reason === "unavailable" ? 503 : 429, headers: privateHeaders });
     }
   }
   const response = await forwardAlina(request, "/api/alina/speech", payload, undefined, visitor);

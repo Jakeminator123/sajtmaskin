@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
+import { ALINA_CAMPAIGN_PASS_COOKIE, createAlinaCampaignPass } from "@/lib/avatar/alina-campaign-pass";
 import { config, proxy } from "./proxy";
 
 async function cspFor(url: string): Promise<string> {
@@ -114,6 +115,38 @@ describe("proxy auth gate — customer portal routes", () => {
       const anonymous = await scene();
       expect({ admin: admin.status, account: account.status, anonymous: anonymous.status }).toEqual(expected);
       expect(account.headers.get("cache-control")).toBe("private, no-store");
+    });
+
+    // H30 PR B: the campaign mail page's signed pass opens the scene for an anonymous visitor.
+    const withPass = (cookie: string) => proxy(new NextRequest(
+      "https://sajtmaskin.example/video/alina/presenter-v2/SCEN/studio.js",
+      { headers: { cookie: `${ALINA_CAMPAIGN_PASS_COOKIE}=${cookie}` } },
+    ));
+
+    it.each([
+      [undefined, 404],
+      ["accounts", 404],
+      ["campaign", 200],
+      ["accounts,campaign", 200],
+    ])("opens the scene for the campaign page's pass only with campaign (ALINA_AVATAR_AUDIENCE=%s)", async (audience, status) => {
+      if (audience) vi.stubEnv("ALINA_AVATAR_AUDIENCE", audience);
+      const response = await withPass((await createAlinaCampaignPass("fika-ab"))!);
+      expect(response.status).toBe(status);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+    });
+
+    it("keeps the scene closed for an expired, forged or missing pass with campaign", async () => {
+      vi.stubEnv("ALINA_AVATAR_AUDIENCE", "campaign");
+      const expired = (await createAlinaCampaignPass("fika-ab", Date.now() - 3 * 60 * 60 * 1000))!;
+      const valid = (await createAlinaCampaignPass("fika-ab"))!;
+      const forged = Buffer.from(JSON.stringify({ slug: "fika-ab", exp: 4_000_000_000 })).toString("base64url") + "." + valid.split(".")[1];
+      expect((await withPass(expired)).status).toBe(404);
+      expect((await withPass(forged)).status).toBe(404);
+      expect((await withPass("")).status).toBe(404);
+      expect((await scene()).status).toBe(404);
+      // The account rules are unchanged next to it.
+      expect((await scene("anna@example.test")).status).toBe(404);
+      expect((await scene("boss@example.test")).status).toBe(200);
     });
   });
   it("runs the private gate for Alina's media, including the image files the general matcher skips", () => {

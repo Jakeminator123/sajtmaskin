@@ -10,7 +10,8 @@ import { QuickDemoPage } from "@/components/kostnadsfri/quick-demo-page";
 import { getKostnadsfriReentryProject } from "@/lib/db/services/kostnadsfri-campaign";
 import { acceptsQuickKey, QUICK_EDIT_LIMIT, readQuickDemoForReentry } from "@/lib/kostnadsfri/quick-access";
 import { renderQuickSiteHtml } from "@/lib/kostnadsfri/quick-site";
-import { buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import { buildAlinaStart, buildPersonalAlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import { alinaAudience } from "@/lib/avatar/alina-audience";
 
 /**
  * /kostnadsfri/[slug] — Server-side rendered page
@@ -73,8 +74,11 @@ export default async function KostnadsfriSlugPage({ params, searchParams }: Page
           const mailId = typeof query.mail_id === "string" && /^[a-f0-9]{32}$/.test(query.mail_id) ? query.mail_id : undefined;
           // Bara mejlets korta länk (27 tecken) får Alinas frågor. Den långa
           // nyckeln (klassiska vägens quickPath och reservlänken) visar
-          // förslaget som förut.
-          const alina = query.visa.length === 27 ? buildAlinaStart(quick.site) : undefined;
+          // förslaget som förut. Med `campaign` i ALINA_AVATAR_AUDIENCE hälsar
+          // hon kontaktpersonen med förnamn (H30 PR B); namnet når aldrig
+          // byggprompten.
+          const alina = query.visa.length !== 27 ? undefined
+            : alinaAudience().campaign ? buildPersonalAlinaStart(quick.site, page) : buildAlinaStart(quick.site);
           return <QuickDemoPage slug={slug} companyName={quick.site.companyName} viewKey={query.visa}
             mailId={mailId} variant={query.variant === "rent" || query.variant === "animated" ? query.variant : undefined}
             initialHtml={renderQuickSiteHtml(quick.site)} initialRemaining={QUICK_EDIT_LIMIT - quick.completed.length}

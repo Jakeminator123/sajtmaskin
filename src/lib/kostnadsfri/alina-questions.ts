@@ -38,7 +38,17 @@ export type AlinaIntro = {
   /** 1–2 meningar: hälsning med namnet och vad hon vet ur registret. */
   lines: string[];
 };
-export type AlinaStart = { intro: AlinaIntro; questions: AlinaQuestion[] };
+export type AlinaStart = {
+  intro: AlinaIntro;
+  questions: AlinaQuestion[];
+  /**
+   * Alina's personal wording on the campaign mail's page (H30 PR B), only
+   * when `ALINA_AVATAR_AUDIENCE` includes `campaign`: the contact's first name
+   * in the greeting when there is one, and «Först har jag bara …».
+   */
+  personal?: true;
+};
+export type AlinaStartOptions = { personal: true; contactFirstName?: string };
 
 type ActionId = "ring" | "boka" | "offert" | "hitta" | "handla" | "fraga";
 type Bank = {
@@ -353,14 +363,18 @@ export function buildAlinaQuestions(site: QuickSite): AlinaQuestion[] {
     .map((question, index) => ({ ...question, position: (index + 1) as 1 | 2 | 3 }));
 }
 
-export function buildAlinaIntro(site: QuickSite): AlinaIntro {
+export function buildAlinaIntro(site: QuickSite, options?: AlinaStartOptions): AlinaIntro {
   const companyName = site.companyName.replace(/\s+/g, " ").trim();
   const brand = brandName(companyName);
   const rawCategory = isThemed(site) ? site.category : PHOTO_CATEGORY[String(site.template)];
   const categoryLabel = rawCategory ? oneLine(rawCategory, 80).replace(/[.!?]+$/u, "") || null : null;
   const place = isThemed(site) && site.place ? oneLine(site.place, 40) : null;
+  // Greeted by first name (H30 PR B), she names the company in the draft line instead.
+  const firstName = options?.personal ? options.contactFirstName : undefined;
   // Says at once what the greyed page is: a first draft of their site, from the register.
-  const draft = "Jag har gjort ett första utkast till er sajt utifrån registret";
+  const draft = firstName
+    ? `Jag har gjort ett första utkast till sajten för ${brand} utifrån registret`
+    : "Jag har gjort ett första utkast till er sajt utifrån registret";
   const known = categoryLabel && place
     ? `${draft}: ${categoryLabel} i ${place}.`
     : categoryLabel
@@ -368,9 +382,90 @@ export function buildAlinaIntro(site: QuickSite): AlinaIntro {
       : place
         ? `${draft}, där ni finns i ${place}.`
         : `${draft}.`;
-  return { companyName, categoryLabel, place, lines: [`Hej ${brand}, jag är Alina.`, known] };
+  return { companyName, categoryLabel, place, lines: [`Hej ${firstName ?? brand}, jag är Alina.`, known] };
 }
 
-export function buildAlinaStart(site: QuickSite): AlinaStart {
-  return { intro: buildAlinaIntro(site), questions: buildAlinaQuestions(site) };
+export function buildAlinaStart(site: QuickSite, options?: AlinaStartOptions): AlinaStart {
+  const start: AlinaStart = { intro: buildAlinaIntro(site, options), questions: buildAlinaQuestions(site) };
+  return options?.personal ? { ...start, personal: true } : start;
+}
+
+const FIRST_NAME = /^\p{L}+(?:[-’']\p{L}+)*$/u;
+
+function wordKey(value: string): string {
+  return value.normalize("NFC").replace(/\s+/g, " ").trim().toLocaleLowerCase("sv-SE");
+}
+
+/**
+ * The contact person's first name for Alina's greeting (H30 PR B), or nothing.
+ * Like the talserver's `FIRST_NAME` (`scripts/alina/server.py`): the first
+ * word, letters with optional parts after a hyphen or apostrophe, 2–30
+ * characters. An all-caps word of at most three letters (VD, AB, CEO) is a
+ * title, not a name. A word in only capitals or only small letters gets an
+ * initial capital per part (`JAKOB`, `jakob` → `Jakob`); mixed case is kept. A
+ * contact that is the company's name, or starts with the company name's first
+ * word, is not a person's name.
+ */
+export function alinaContactFirstName(
+  contactName: string | null | undefined,
+  companyName: string | null | undefined,
+): string | undefined {
+  const contact = (contactName ?? "").normalize("NFC").replace(/\s+/g, " ").trim();
+  const word = contact.split(" ")[0] ?? "";
+  const length = Array.from(word).length;
+  if (!FIRST_NAME.test(word) || length < 2 || length > 30) return undefined;
+  const upper = word.toLocaleUpperCase("sv-SE");
+  const lower = word.toLocaleLowerCase("sv-SE");
+  if (word === upper && length <= 3) return undefined;
+  const company = wordKey(companyName ?? "");
+  if (company && (wordKey(contact) === company || lower === company.split(" ")[0])) return undefined;
+  if (word !== upper && word !== lower) return word;
+  return lower.replace(/(^|[-’'])(\p{L})/gu, (_match, mark: string, letter: string) => mark + letter.toLocaleUpperCase("sv-SE"));
+}
+
+/**
+ * The start the campaign mail's page shows when `ALINA_AVATAR_AUDIENCE`
+ * includes `campaign` (H30 PR B). The speech route rebuilds the same start to
+ * check what Alina may say. The first name stays here: it never reaches the
+ * proposal (`QuickSite`) or the build prompt (`alina-start-prompt.ts`, D3).
+ */
+export function buildPersonalAlinaStart(
+  site: QuickSite,
+  page: { contact_name?: string | null; company_name: string },
+): AlinaStart {
+  return buildAlinaStart(site, {
+    personal: true,
+    contactFirstName: alinaContactFirstName(page.contact_name, page.company_name),
+  });
+}
+
+/**
+ * What happens next, and that it is free while a free change is left (the first
+ * build uses the invitation's first free change, `quick_followup_1`). Shared by
+ * the panel and the speech route's script (H30 PR B).
+ */
+export function alinaQuestionCountText(count: number, free: boolean, personal?: boolean): string {
+  const word = count === 1 ? "en kort fråga" : `${count === 2 ? "två" : "tre"} korta frågor`;
+  const skip = count === 1 ? "frågan" : "det som inte passar";
+  if (personal) {
+    if (!free) return `Först har jag bara ${word} om vad sajten ska lyfta fram. Ni kan hoppa över ${skip}.`;
+    return `Först har jag bara ${word}, så att anpassningen blir så bra som möjligt. Bygget kostar inget, och ni kan hoppa över ${skip}.`;
+  }
+  // No free change left: the build does not start by itself, so no build promise.
+  if (!free) return `Jag har ${word} om vad sajten ska lyfta fram. Ni kan hoppa över ${skip}.`;
+  return `Jag har ${word}, sedan bygger jag en riktig första version. Bygget kostar inget, och ni kan hoppa över ${skip}.`;
+}
+
+/** Alina's last line once the questions are done (the panel shows it, the scene may say it). */
+export const ALINA_CLOSING_LINES = {
+  /** No free change left: the builder opens, nothing is built by itself. */
+  open: "Tack. Utkastet öppnas i byggaren, där ni kan fortsätta.",
+  /** Every question skipped, or none asked. */
+  asIs: "Då bygger jag vidare på utkastet som det är och gör en första riktig version åt er.",
+  answered: "Tack, nu vet jag vad jag ska bygga vidare på. Jag gör en första riktig version av sajten åt er.",
+} as const;
+
+export function alinaClosingLine(free: boolean, answered: boolean): string {
+  if (!free) return ALINA_CLOSING_LINES.open;
+  return answered ? ALINA_CLOSING_LINES.answered : ALINA_CLOSING_LINES.asIs;
 }

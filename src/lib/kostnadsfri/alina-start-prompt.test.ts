@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
-import { ALINA_FREE_TEXT_MAX, buildAlinaQuestions } from "./alina-questions";
+import { ALINA_FREE_TEXT_MAX, buildAlinaQuestions, buildPersonalAlinaStart } from "./alina-questions";
 import {
   alinaAnswerInputSchema,
   alinaCompanyFacts,
@@ -174,5 +174,18 @@ describe("Alina start prompt", () => {
     const cafe = prepareQuickSite({ companyName: "A&M Café AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
     const facts = alinaCompanyFacts({ ...page, website: "javascript:alert(1)", extra_data: {} } as KostnadsfriPage, cafe);
     expect(facts).toEqual({ companyName: "A&M Café AB", industryLabel: "Kafé", place: null });
+  });
+
+  // D3 and H30 PR B: Alina greets «Anna» on the mail link's page, but the first
+  // name never reaches the proposal or the build prompt.
+  it("never puts the contact's first name in the build prompt, even after the personal greeting", () => {
+    const greeted = buildPersonalAlinaStart(site, page);
+    expect(greeted.intro.lines[0]).toBe("Hej Anna, jag är Alina.");
+    expect(JSON.stringify(site)).not.toContain("Anna");
+    const questions = buildAlinaQuestions(site);
+    const answers = normalizeAlinaAnswers(site, questions.map((question) => ({ questionId: question.id, choiceId: question.choices[0].id })));
+    const prompt = composeAlinaStartPrompt({ site, facts: alinaCompanyFacts(page, site), answers });
+    expect(prompt).not.toMatch(/Anna|Svensson/);
+    expect(JSON.stringify(alinaCompanyFacts(page, site))).not.toMatch(/Anna|Svensson/);
   });
 });

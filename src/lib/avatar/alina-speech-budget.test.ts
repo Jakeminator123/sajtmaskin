@@ -18,7 +18,9 @@ vi.mock("@/lib/observability/llm-usage", () => ({ recordLlmUsage: usage.record }
 import {
   alinaSpeechCostCents,
   alinaWelcomeText,
+  chargeAlinaCampaignSpeech,
   chargeAlinaSpeech,
+  peekAlinaCampaignSpeech,
   peekAlinaSpeech,
   readAlinaSpeechDay,
   recordAlinaSpeech,
@@ -43,6 +45,7 @@ beforeEach(() => {
   withoutUpstash();
   vi.stubEnv("ALINA_USER_DAILY_USD", "");
   vi.stubEnv("ALINA_GLOBAL_DAILY_USD", "");
+  vi.stubEnv("ALINA_CAMPAIGN_PAGE_DAILY_USD", "");
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -88,7 +91,7 @@ describe("daily caps per account and for all accounts (memory, local run)", () =
     // A new UTC day starts with a fresh bucket.
     expect(await chargeAlinaSpeech("anna", 45, new Date("2026-12-08T00:00:01Z"))).toEqual({ ok: true });
     expect(await readAlinaSpeechDay(NOON)).toMatchObject({
-      usedCents: 500, cappedAccounts: 1, userCents: 500, globalCents: 1000,
+      usedCents: 500, capped: 1, userCents: 500, globalCents: 1000,
     });
   });
 
@@ -114,7 +117,72 @@ describe("daily caps per account and for all accounts (memory, local run)", () =
   it("keeps the default when a cap is not a plain amount", async () => {
     vi.stubEnv("ALINA_USER_DAILY_USD", "lots");
     vi.stubEnv("ALINA_GLOBAL_DAILY_USD", "-1");
-    expect(await readAlinaSpeechDay(NOON)).toMatchObject({ userCents: 500, globalCents: 1000 });
+    vi.stubEnv("ALINA_CAMPAIGN_PAGE_DAILY_USD", "1,5");
+    expect(await readAlinaSpeechDay(NOON)).toMatchObject({ userCents: 500, globalCents: 1000, campaignCents: 100 });
+  });
+});
+
+describe("a campaign mail page's own daily cap (H30 PR B)", () => {
+  it("stops one page at 1 USD, counts it as capped and keeps other pages and accounts open", async () => {
+    for (let reply = 0; reply < 2; reply++)
+      expect(await chargeAlinaCampaignSpeech("fika-ab", 45, NOON)).toEqual({ ok: true });
+    expect(await chargeAlinaCampaignSpeech("fika-ab", 11, NOON)).toEqual({ ok: false, reason: "campaign_cap" });
+    expect(await chargeAlinaCampaignSpeech("fika-ab", 10, NOON)).toEqual({ ok: true });
+    expect(await peekAlinaCampaignSpeech("fika-ab", NOON)).toEqual({ ok: false, reason: "campaign_cap" });
+    expect(await peekAlinaCampaignSpeech("bageri-ab", NOON)).toEqual({ ok: true });
+    // The page's bucket is not an account's: an account with the slug as id is unaffected.
+    expect(await peekAlinaSpeech("fika-ab", NOON)).toEqual({ ok: true });
+    expect(await readAlinaSpeechDay(NOON)).toMatchObject({ usedCents: 100, capped: 1, campaignCents: 100 });
+    // A new UTC day starts with a fresh bucket.
+    expect(await chargeAlinaCampaignSpeech("fika-ab", 45, new Date("2026-12-08T00:00:01Z"))).toEqual({ ok: true });
+  });
+
+  it("checks the page's bucket before the shared one, so a refused reply spends nothing", async () => {
+    vi.stubEnv("ALINA_GLOBAL_DAILY_USD", "0.5");
+    expect(await chargeAlinaSpeech("anna", 45, NOON)).toEqual({ ok: true });
+    expect(await chargeAlinaCampaignSpeech("fika-ab", 10, NOON)).toEqual({ ok: false, reason: "global_cap" });
+    expect(await peekAlinaCampaignSpeech("fika-ab", NOON)).toEqual({ ok: true });
+    expect(await chargeAlinaCampaignSpeech("fika-ab", 5, NOON)).toEqual({ ok: true });
+    expect(await peekAlinaCampaignSpeech("fika-ab", NOON)).toEqual({ ok: false, reason: "global_cap" });
+    // The page's own cap answers first when both are full.
+    vi.stubEnv("ALINA_CAMPAIGN_PAGE_DAILY_USD", "0.05");
+    expect(await chargeAlinaCampaignSpeech("fika-ab", 2, NOON)).toEqual({ ok: false, reason: "campaign_cap" });
+    expect(await readAlinaSpeechDay(NOON)).toMatchObject({ usedCents: 50 });
+  });
+
+  it("0 closes the campaign pages without touching the counter, and leaves accounts open", async () => {
+    vi.stubEnv("ALINA_CAMPAIGN_PAGE_DAILY_USD", "0");
+    withUpstash();
+    expect(await chargeAlinaCampaignSpeech("fika-ab", 2, NOON)).toEqual({ ok: false, reason: "campaign_cap" });
+    expect(await peekAlinaCampaignSpeech("fika-ab", NOON)).toEqual({ ok: false, reason: "campaign_cap" });
+    expect(redis.eval).not.toHaveBeenCalled();
+    expect(redis.mget).not.toHaveBeenCalled();
+    redis.eval.mockResolvedValueOnce(0);
+    expect(await chargeAlinaSpeech("anna", 2, NOON)).toEqual({ ok: true });
+  });
+
+  it("charges the page first and the shared bucket last in one Upstash script, and fails closed", async () => {
+    withUpstash();
+    redis.eval.mockResolvedValueOnce(0).mockResolvedValueOnce(1).mockResolvedValueOnce(2);
+    expect(await chargeAlinaCampaignSpeech("fika-ab", 7, NOON)).toEqual({ ok: true });
+    expect(await chargeAlinaCampaignSpeech("fika-ab", 7, NOON)).toEqual({ ok: false, reason: "campaign_cap" });
+    expect(await chargeAlinaCampaignSpeech("fika-ab", 7, NOON)).toEqual({ ok: false, reason: "global_cap" });
+    const [, keys, args] = redis.eval.mock.calls[0];
+    expect(keys).toEqual([
+      "sajtmaskin:test:alina-speech:2026-12-07:campaign:fika-ab",
+      "sajtmaskin:test:alina-speech:2026-12-07:global",
+      "sajtmaskin:test:alina-speech:2026-12-07:capped",
+    ]);
+    expect(args).toEqual([7, 100, 1000, "campaign:fika-ab", 172800]);
+    redis.mget.mockResolvedValueOnce([99, 0]);
+    expect(await peekAlinaCampaignSpeech("fika-ab", NOON)).toEqual({ ok: false, reason: "campaign_cap" });
+    expect(redis.mget).toHaveBeenCalledWith("sajtmaskin:test:alina-speech:2026-12-07:campaign:fika-ab",
+      "sajtmaskin:test:alina-speech:2026-12-07:global");
+    redis.eval.mockRejectedValueOnce(new Error("timeout"));
+    expect(await chargeAlinaCampaignSpeech("fika-ab", 2, NOON)).toEqual({ ok: false, reason: "unavailable" });
+    withoutUpstash();
+    vi.stubEnv("VERCEL", "1");
+    expect(await chargeAlinaCampaignSpeech("fika-ab", 2, NOON)).toEqual({ ok: false, reason: "unavailable" });
   });
 });
 
@@ -155,10 +223,20 @@ describe("Upstash counter", () => {
     redis.mget.mockResolvedValue([123]);
     redis.scard.mockResolvedValue(4);
     expect(await readAlinaSpeechDay(NOON)).toEqual({
-      day: "2026-12-07", usedCents: 123, cappedAccounts: 4, userCents: 500, globalCents: 1000,
+      day: "2026-12-07", usedCents: 123, capped: 4, userCents: 500, campaignCents: 100, globalCents: 1000,
     });
     expect(redis.scard).toHaveBeenCalledWith("sajtmaskin:test:alina-speech:2026-12-07:capped");
   });
+});
+
+it("logs a campaign page's reply without a user and with the page's slug (H30 PR B)", () => {
+  recordAlinaSpeech({ campaign: "fika-ab", text: "a".repeat(21), kind: "reply", admin: false });
+  expect(usage.record).toHaveBeenCalledWith(expect.objectContaining({
+    phase: "alina_speech",
+    userId: null,
+    costMicroUsd: 30_000,
+    meta: expect.objectContaining({ estimated: true, kind: "reply", admin: false, campaign: "fika-ab" }),
+  }));
 });
 
 it("logs a spoken reply in llm_usage as an estimate", () => {
