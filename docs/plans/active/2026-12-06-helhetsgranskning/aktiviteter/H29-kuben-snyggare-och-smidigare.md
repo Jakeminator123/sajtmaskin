@@ -9,7 +9,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: ägarens önskemål
 | Våg | Efter våg 3. Raden i masterplanen läggs till separat. |
 | Insats | L |
 | Påverkan (1-5) | 3 |
-| Gäller | Komposerns knappar, byggloggen, builderns körordrar i tidslinjen, förslagsytan, svarsflödet och Alinas sida i kuben |
+| Gäller | Komposerns knappar, byggloggen, builderns körordrar i tidslinjen, förslagsytan, svarsflödet och Alinas sida i kuben, Alinas kommentar efter ett bygge |
 | Ägarbeslut | 2026-12-07, ordagrant: «Massa, elelr några kanske onödiga knappar typ som "media"/"text/pdf" och andra saker kanske kan slås samamn elelr ta bort.» och «e till att byggloggar oh körordrar och annatläggs in propert om det ens sak synas.. Kanke kan en hemlig inställning med att man typ klickar 5 gångr snabbt på ett vist ställe ta fram all den logg som finns elelr ngr. men för varnliga användare ska det inte det..» Inga priser, credits, startkrav eller kvoter ändras. Ingen migration och inga nya beroenden. |
 
 ## Mål
@@ -17,7 +17,8 @@ Del av [masterplanen](../00-master-plan.md). Underlag: ägarens önskemål
 Komposern ska ha färre knappar utan att någon funktion försvinner. Loggar och
 körordrar syns bara för admin som ber om dem. Förslagsytan är en del av kuben,
 inte en ruta över allt. Den som skriver ser vad som kom utan att vrida kuben,
-och kan ha Alina framme medan hen chattar.
+och kan ha Alina framme medan hen chattar. Efter ett bygge berömmer Alina det
+som blev bra och frågar kort om vad som kan rättas.
 
 ## Klart när
 
@@ -28,6 +29,7 @@ och kan ha Alina framme medan hen chattar.
 | C. Förslagsytan som en sida i kuben | `src/components/builder/cube/cube-sheet.tsx`: skalet lägger `CubeSheetProvider` runt chattpanelen och kuben lägger ett utlopp över sidan som står fram (`BuilderCube.overlay`). `ComponentProposalSurface` visar sig där som en egen sida som vrids fram (Web Animations, ingen rörelse vid `prefers-reduced-motion`), med Stäng, Escape och **Visa större** (dialogen, med **Visa i kuben** tillbaka). Sidorna under är `inert` medan den visas, och ett flikbyte stänger den. Fokus flyttas in och tillbaka till knappen som öppnade den. Den döljs medan kunden pekar på sajten, som förut. Kolumnerna följer ytans bredd (`@container`), och i dialogen rullar allt mellan rubrik och fot tillsammans så korten inte kläms på mobil. Vanlig chatt, kortläget och förhandsvisningens Föreslå har dialogen. | `cube-sheet.test.tsx` (sida i kuben, fokus in och tillbaka, Escape, Stäng, större och tillbaka med texten kvar, dialog utan kub), `cube-surface.test.tsx` (sidorna inert, flikbyte stänger), `ComponentProposalSurface.test.tsx`, `PreviewPanelProposeTab.test.tsx` |
 | F. Svarsflödet i kuben | Chatt-sidan visar det senaste svaret (Alinas eller byggmotorns, i tidslinjens ordning, utan markdown och action-block) som ett kort i stället för den tomma vägvisningen; vägvisningen finns kvar tills något svar finns (`src/components/builder/cube/latest-reply.ts`). Ett svar som kommer medan kunden skriver märks «1 nytt» på kortet utan att kuben vrids eller fokus flyttas. Står en annan sida fram visas en knapp «N nya i Svar» längst ned på den, i en statusregion som läses upp; den döljs under förslagsytan. **Skriv ett nytt meddelande** på Svar ser ut som inmatningen och vrider fram Chatt med markören i komposern. Knapparna är 44 px på mobil. | `cube-surface.test.tsx` (senaste svaret och vägen till Svar, vägvisningen utan svar, Alina som avsändare, «1 nytt» medan kunden skriver, knappen över en annan sida, inte under förslagsytan, markören i komposern), `latest-reply.test.ts` |
 | E. Alina medan man chattar | När Alina finns (`/api/alina/config` säger `enabled` och sajtagenten är tillgänglig) står komposern under scenen på kubens Alina-sida, så kunden ser henne medan hen skriver. Komposern har ett enda utlopp åt gången; Chatt släpper den så länge, och utkastet följer med. **Fäll ihop Alina** döljer scenen utan att avmontera den och visar det senaste svaret ovanför textrutan; **Fäll ut Alina** tar tillbaka henne. Scenen ligger kvar på samma plats i trädet, så ett sidbyte startar inte om henne. Ett utskick därifrån vrider inte kuben, och ingen knapp läggs över komposern. Utan Alina är sidan som förut. `/api/alina/config` är oförändrad, och komposern visar ingen egen scen i kuben. | `cube-surface.test.tsx` (ett utlopp, utkastet kvar, tillbaka till Chatt utan omstart, fäll ihop och ut, ingen vridning eller knapp efter utskick, utan Alina som förut), `SajtagentAvatar.test.tsx` (texten pekar på textrutan nedanför) |
+| G. Alinas kommentar efter ett bygge | `buildPostBuildDigestPrompt` (`src/lib/openclaw/post-build-digest.ts`): efter en klar, godkänd eller anmärkt version ber `[Byggresultat]` om en kort genomläsning, ett konkret beröm för något som blev bra och en eller två frågor i formen «Ska vi inte också rätta …?», bara när byggkontexten visar något konkret. Högst fyra meningar, och hon gör inget själv (inget bygge, inget fält, inget action-block). En anmärkt version nämner anmärkningen. Ett misslyckat eller stoppat bygge utan verifierad diagnos får samma besked som förut, och reparationsvägen är oförändrad. Orden undviker termerna i `chat-context-policy.ts`, så turen behåller routningen `general` och ingen kodkontext. Systemprompten (`edit-system-prompt.ts`) säger samma sak. | `post-build-digest.test.ts` (beröm och frågor efter klar, godkänd och anmärkt, misslyckad och stoppad som förut, samma routning och kodkontext) |
 
 ## Risk
 
@@ -38,3 +40,6 @@ och kan ha Alina framme medan hen chattar.
   I den vanliga chatten kräver gesten ett byggkort med «Visa detaljer».
 - Kunden kan inte längre läsa texten i Alinas byggorder, reparationsprompten
   eller integrationsbyggets start; raden som säger att den kördes finns kvar.
+- Alinas kommentar efter ett lyckat bygge är upp till fyra meningar i stället
+  för tre. Modellen kan ändå ställa en fråga som inte passar; hon gör inget
+  förrän kunden ber om det.

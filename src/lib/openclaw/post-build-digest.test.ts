@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decideOpenClawRoutingIntent } from "./chat-context-policy";
+import { decideOpenClawCodeContextMode, decideOpenClawRoutingIntent } from "./chat-context-policy";
 import { parseArmingDirective, parseStopDirective } from "./debug/armed-mandate";
 import {
   buildPostBuildDigestPrompt,
@@ -116,6 +116,35 @@ describe("buildPostBuildDigestPrompt", () => {
     expect(prompt).not.toContain("start_build");
     expect(parseArmingDirective(prompt)).toBeNull();
     expect(parseStopDirective(prompt)).toBe(false);
+  });
+
+  // H29 G: efter en lyckad version ger Alina konkret beröm och frågar om en
+  // eller två saker att rätta, kort och utan att göra något själv.
+  it.each(["ready", "promoted", "degraded"])("ber om beröm och en eller två frågor efter %s, utan åtgärd", (versionStatus) => {
+    const prompt = buildPostBuildDigestPrompt({ versionStatus, versionId: "ver_2" });
+    expect(prompt).toContain("konkret beröm");
+    expect(prompt).toContain("en eller två korta frågor");
+    expect(prompt).toContain("«Ska vi inte också rätta …?»");
+    expect(prompt).toContain("högst fyra meningar");
+    expect(prompt).toContain("Gör ingenting själv");
+    expect(prompt).toContain("Starta inget bygge och fyll inget fält nu");
+    expect(prompt).toContain("Svara utan action-block");
+    expect(prompt.includes("anmärkningen från kontrollerna")).toBe(versionStatus === "degraded");
+  });
+
+  it.each(["failed", "blocked"])("beskriver %s utan diagnos som förut: utfallet och ett nästa steg, inget beröm", (versionStatus) => {
+    const prompt = buildPostBuildDigestPrompt({ versionStatus });
+    expect(prompt).toContain("Beskriv utfallet och erbjud vid behov ett nästa steg");
+    expect(prompt).not.toContain("beröm");
+    expect(prompt).not.toContain("Ska vi inte också rätta");
+  });
+
+  // Beröm och frågor får inte göra beskedet dyrare: samma routning och ingen
+  // kodkontext i redigeringsläget, som det korta beskedet före H29.
+  it.each(["ready", "promoted", "degraded"])("behåller den billiga routningen och kodkontexten efter %s", (versionStatus) => {
+    const messages = [{ role: "user" as const, content: buildPostBuildDigestPrompt({ versionStatus, versionId: "ver_2" }) }];
+    expect(decideOpenClawRoutingIntent({ messages })).toBe("general");
+    expect(decideOpenClawCodeContextMode({ messages, page: "builder", chatId: "chat_1", edit: true })).toBe("none");
   });
 
   it.each(["ready", "promoted", "degraded"])("avslutar resultatet %s även om en reparation skulle begäras", (versionStatus) => {

@@ -240,7 +240,13 @@ Läsning (`read_files`, `search_code`, manifest) är inte en befogenhet. Matrise
 ## Efter ett bygge
 
 När en builder-tur når ett terminalt läge väcks agenten en gång med
-`[Byggresultat]` och svarar kort: vad som ändrades och ett nästa steg. Styrs av
+`[Byggresultat]` och svarar kort. Efter en lyckad version ger hon ett konkret
+beröm för något som blev bra och ställer en eller två korta frågor om det som
+fortfarande ser svagt ut («Ska vi inte också rätta …?»), högst fyra meningar
+och utan att göra något själv. Efter ett misslyckat eller stoppat bygge
+beskriver hon utfallet och erbjuder ett nästa steg. Orden i beskedet undviker
+dem som `chat-context-policy.ts` läser, så turen behåller sin vanliga routning
+och kostnad. Styrs av
 inställningen «Alina kommenterar efter varje bygge». Startade agenten
 själv bygget inom ett uppdrag med steg kvar väcks den oavsett inställningen,
 och får då agera direkt: laga ett misslyckat bygge eller ta nästa uttalade
