@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
 import { withRateLimit } from "@/lib/rate-limit";
 import { runWithLlmUsageContext, safeUsageOwnerId, setLlmUsageContext } from "@/lib/observability/llm-usage";
 import { getEngineVersionForChatByIdForRequest, getRequestUserId } from "@/lib/tenant";
@@ -72,7 +73,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         {
           success: false,
           error:
-            "Skapa ett konto eller logga in för att fortsätta bygga. Kontot får en kostnadsfri första generering.",
+            `Skapa ett konto eller logga in för att fortsätta bygga. ${FREE_GENERATION_ACCOUNT_PROMISE}`,
           requiresAuth: true,
         },
         { status: 401 },

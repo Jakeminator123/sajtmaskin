@@ -247,7 +247,7 @@ export const SEO_LANDING_PAGES: readonly SeoLandingPageEntry[] = [
     slug: "hemsideprogram",
     title: "Bästa hemsideprogrammet 2026 – gratis start",
     description:
-      "Bästa hemsideprogrammet 2026: jämför WordPress, Wix och AI-builder. Första slutförda genereringen är gratis, och det finns ingen prenumeration.",
+      "Bästa hemsideprogrammet 2026: jämför WordPress, Wix och AI-builder. De tre första versionerna är gratis upp till nivån Hög. Ingen prenumeration.",
     plannedH1: "Hemsideprogram – jämför och välj rätt sätt att bygga",
     intent: "Jämför verktygstyper, inte ett enskilt varumärke",
     relatedSlugs: [
@@ -316,7 +316,7 @@ export const SEO_LANDING_PAGES: readonly SeoLandingPageEntry[] = [
     slug: "wordpress-alternativ",
     title: "WordPress-alternativ 2026 – vs hemsideprogram",
     description:
-      "WordPress-alternativ 2026: jämför WordPress vs hemsideprogram och CMS-alternativ. Första slutförda genereringen är gratis. Ingen prenumeration.",
+      "WordPress-alternativ 2026: jämför WordPress vs hemsideprogram och CMS-alternativ. Tre första versionerna gratis upp till nivån Hög. Ingen prenumeration.",
     plannedH1: "Alternativ till WordPress – när passar ett annat arbetssätt?",
     intent: "Saklig WordPress-jämförelse",
     relatedSlugs: [
@@ -361,7 +361,7 @@ export const SEO_LANDING_PAGES: readonly SeoLandingPageEntry[] = [
     slug: "one-com-alternativ",
     title: "one.com-alternativ 2026 – utan prenumeration",
     description:
-      "one.com-alternativ 2026: jämför domän och hosting i ett paket med en AI-builder. Första slutförda genereringen är gratis. Ingen prenumeration.",
+      "one.com-alternativ 2026: jämför domän och hosting i ett paket med en AI-builder. Tre första versionerna gratis upp till nivån Hög. Ingen prenumeration.",
     plannedH1: "one.com-alternativ – välj efter domän, hosting och byggflöde",
     intent: "Saklig one.com-jämförelse utifrån paket vs credits",
     relatedSlugs: [

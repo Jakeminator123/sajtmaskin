@@ -5,7 +5,8 @@ import { hashPassword } from "@/lib/auth/auth";
 import { isAdminEmailEdge } from "@/lib/auth/edge-auth";
 import { assertNoProtectedBillingRows } from "@/lib/db/billing-retention-guard";
 import { db } from "@/lib/db/client";
-import { appProjects, transactions, users } from "@/lib/db/schema";
+import { appProjects, generationBillings, transactions, users } from "@/lib/db/schema";
+import { remainingFreeGenerationVersions } from "@/lib/credits/pricing";
 import { TEST_USER_EMAIL } from "./shared";
 import { createTransaction } from "./transactions";
 
@@ -67,9 +68,18 @@ export async function listAdminUsers(query: string, offset: number, actorId: str
       credits: users.diamonds,
       emailVerified: users.email_verified,
       freeGenerationAvailable: users.free_generation_available,
+      // H25: kontots redan gratisavräknade versioner, för «N gratisversioner kvar».
+      // Villkoret är ett eget SQL-fragment: i urvalet för en fråga utan join
+      // skriver Drizzle kolumner utan tabellnamn, och ett naket "id" inne i
+      // delfrågan pekar då på generation_billings.id i stället för users.id.
+      freeGenerationsUsed: sql<number>`(SELECT count(*)::int FROM ${generationBillings} WHERE ${and(
+        eq(generationBillings.user_id, users.id),
+        eq(generationBillings.free_generation_applied, true),
+      )})`,
       createdAt: users.created_at,
       lastLoginAt: users.last_login_at,
-      projectCount: sql<number>`(SELECT count(*)::int FROM ${appProjects} WHERE ${appProjects.user_id} = ${users.id})`,
+      // Samma skäl som ovan: `eq(...)` behåller tabellnamnen i delfrågan.
+      projectCount: sql<number>`(SELECT count(*)::int FROM ${appProjects} WHERE ${eq(appProjects.user_id, users.id)})`,
     })
     .from(users)
     .where(
@@ -79,8 +89,12 @@ export async function listAdminUsers(query: string, offset: number, actorId: str
     .limit(26)
     .offset(offset);
   return {
-    users: rows.slice(0, 25).map((row) => ({
+    users: rows.slice(0, 25).map(({ freeGenerationsUsed, ...row }) => ({
       ...row,
+      freeGenerationsRemaining: remainingFreeGenerationVersions({
+        available: row.freeGenerationAvailable,
+        used: Number(freeGenerationsUsed ?? 0),
+      }),
       createdAt: row.createdAt.toISOString(),
       lastLoginAt: row.lastLoginAt?.toISOString() ?? null,
       deletionProtection: userDeletionProtection(row, actorId),

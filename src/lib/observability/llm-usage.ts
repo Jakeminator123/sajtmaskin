@@ -396,7 +396,7 @@ export async function recordLlmUsageAsync(input: RecordLlmUsageInput): Promise<v
     // En versionerad usage-rad kan även skrivas medan finalize fortfarande
     // pågår. Räkna därför bara om när finalize redan etablerat versionens
     // billing-rad; usage får aldrig själv skapa completion-markören eller
-    // claima gratisgenereringen.
+    // claima någon av kontots gratisversioner.
     if (created.version_id && created.chat_id) {
       try {
         const { settleExistingGenerationBillingIfPresent } =

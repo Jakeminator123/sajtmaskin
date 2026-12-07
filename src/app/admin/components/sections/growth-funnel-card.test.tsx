@@ -49,6 +49,20 @@ describe("H26: GrowthFunnelCard", () => {
     expect(cells("Köpt credits minst en gång", 1)[1]).toBe("0 (0 %)");
   });
 
+  // H25: en gratisversion kan vara en ändring, till exempel den första efter
+  // en import, så raden får inte kalla den ett bygge.
+  it("calls the free step a free version, since it can be a change and not a build", () => {
+    render(<GrowthFunnelCard stats={stats()} loading={false} error={null} onRetry={vi.fn()} />);
+
+    expect(cells("Fått minst en version gratis", 0)[1]).toBe("2 (67 %)");
+    expect(cells("Fått minst en version gratis", 1)[1]).toBe("4 (100 %)");
+    expect(screen.queryByText("Fått ett bygge gratis")).toBeNull();
+    expect(
+      screen.getByText(/gratis betyder en av kontots gratisversioner eller kampanjens/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/kontots gratisbygge/)).toBeNull();
+  });
+
   it("says the periods are cohorts and that admin and test accounts are left out", () => {
     render(<GrowthFunnelCard stats={stats()} loading={false} error={null} onRetry={vi.fn()} />);
 
