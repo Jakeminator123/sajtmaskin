@@ -87,9 +87,14 @@ visar två vägar: behåll bilden i drift (stagea den igen och kör
 för den stagade bilden, eller en deploy som bygger, röktestar och stagear
 bilden källan väntar sig). `--apply-staged-guest-image` går bara med
 `--host-only` och säger att den stagade bilden ska i drift; återställningen
-använder den. Går listan inte att läsa, eller saknar den status, varnar
-kommandot med återställningen och fortsätter: det påstår aldrig att inget är
-stagat.
+använder den. Går listan inte att läsa, saknar den status eller har den en
+annan form än väntat, påstår kommandot aldrig att inget är stagat. Med
+`--host-only`, som finns för att behålla bilden i drift, stannar det då före
+hostens deploy och säger hur läget kontrolleras för hand;
+`--host-only --allow-unknown-staged-guest-image` fortsätter ändå, med en
+varning och återställningen. Utan `--host-only` (bilden i drift har redan rätt
+fingeravtryck) räcker varningen, eftersom kontrollen efteråt kräver
+`guest.current: true`.
 
 **Rökprovets maskin.** Den heter `smoke-<sha9>-<slump>`, har metadata
 `sajtmaskin_role=smoke-test` (hostens städning rör bara `preview-guest`) och
@@ -159,9 +164,10 @@ provat mot simulerade `fly`-anrop):
   `fly secrets list -a vm-fly-jakem --json` och stannar om
   `PREVIEW_GUEST_IMAGE` är stagad (värdet visas aldrig). Formatet är taget ur
   flyctls källkod (`internal/command/secrets/list.go`), inte provat mot Fly:
-  skriver kommandot `could not tell whether PREVIEW_GUEST_IMAGE is staged`,
-  kontrollera för hand att `fly secrets list -a vm-fly-jakem` inte visar
-  `Staged` vid hemligheten.
+  stannar `--host-only` med `Could not tell whether PREVIEW_GUEST_IMAGE is
+  staged`, kontrollera för hand att `fly secrets list -a vm-fly-jakem` inte
+  visar `Staged` eller `Partial` vid hemligheten och kör sedan om med
+  `--host-only --allow-unknown-staged-guest-image`.
 - Efter en återställning: `/health` visar den gamla taggen i `guest.imageTag`.
 
 När en bild med fingeravtryck väl är i drift nekas `--first-guest-image`, och

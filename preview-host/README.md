@@ -159,15 +159,17 @@ Flöde, återställning och larm:
 **Stagad gästbild stoppar.** En stagad `PREVIEW_GUEST_IMAGE` följer med varje
 hostdeploy. Körs inget gäststeg läser kommandot `fly secrets list --json` för
 hosten och stannar före deployen om hemligheten är stagad, med två vägar ut
-(behåll bilden i drift eller byt med flit); se
+(behåll bilden i drift eller byt med flit). Går svaret inte att läsa stannar
+`--host-only` också, tills läget kontrollerats för hand; se
 [guest/README.md](guest/README.md#ny-gästavbild-ett-kommando).
 
 | Flagga | Gör |
 |---|---|
 | `--plan` | Läser hostens `/health`, visar fingeravtryck, taggar och stegen som skulle köras, eller varför kommandot skulle stanna. Inga Fly-anrop. |
 | `--dry-run` | Kontrollerar snapshot och grind utan Fly-anrop och utan att läsa `/health`. |
-| `--host-only` | Hoppar över gäststeget (återställning eller akut hostfix). Kontrollen efteråt varnar i stället för att kräva `guest.current`. Stannar om `PREVIEW_GUEST_IMAGE` är stagad. |
+| `--host-only` | Hoppar över gäststeget (återställning eller akut hostfix). Kontrollen efteråt varnar i stället för att kräva `guest.current`. Stannar om `PREVIEW_GUEST_IMAGE` är stagad, och om `fly secrets list` inte kan visa det. |
 | `--apply-staged-guest-image` | Bara med `--host-only`: den stagade `PREVIEW_GUEST_IMAGE` ska i drift med hostdeployen (återställning eller medvetet byte). |
+| `--allow-unknown-staged-guest-image` | Bara med `--host-only`, inte med flaggan ovan: fortsätter med en varning när `fly secrets list` inte kan visa om `PREVIEW_GUEST_IMAGE` är stagad. Kontrollera för hand först. En stagad bild stoppar fortfarande. |
 | `--first-guest-image` | Tillåter gäststeget när bilden i drift saknar känt fingeravtryck. Nekas när bilden i drift har ett och när `/health` inte svarar. |
 | `--guest-no-cache` | Bygger gästbilden utan Flys byggcache (när rökprovet visar `warm.cache.failed` över 0). |
 | `--allow-unmerged` | Nödflagga för grinden nedan. |

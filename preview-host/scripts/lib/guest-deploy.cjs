@@ -44,6 +44,9 @@ const GUEST_NO_CACHE = "--guest-no-cache";
 // (only with --host-only) says that is meant: a rollback, or a staged image
 // put live on purpose.
 const APPLY_STAGED_GUEST_IMAGE = "--apply-staged-guest-image";
+// --host-only stops when `fly secrets list` cannot say whether the secret is
+// staged; this flag (only with --host-only) goes on with a warning instead.
+const ALLOW_UNKNOWN_STAGED_GUEST_IMAGE = "--allow-unknown-staged-guest-image";
 const GUEST_IMAGE_SECRET = "PREVIEW_GUEST_IMAGE";
 const DEPLOY = "npm --prefix preview-host run deploy";
 const FIRST_IMAGE_DOC = 'preview-host/guest/README.md, "Första gästbilden"';
@@ -115,7 +118,7 @@ function rollbackCommands(hostApp, previousImageRef) {
  * --json` (flyctl internal/command/secrets/list.go: an array of { name,
  * digest, status } with status Deployed, Staged, Partial or Unknown, and
  * without status when flyctl could not compute it). Anything this cannot
- * read is `unknown`, never "nothing staged".
+ * read, a list in another shape included, is `unknown`, never "nothing staged".
  */
 function readStagedGuestImage({ fly, runFly, hostApp, cwd }) {
   const result = runFly(fly, ["secrets", "list", "-a", hostApp, "--json"], {
@@ -135,7 +138,12 @@ function readStagedGuestImage({ fly, runFly, hostApp, cwd }) {
     secrets = null;
   }
   if (!Array.isArray(secrets)) return unknown("fly secrets list --json did not print a list");
-  const entry = secrets.find((secret) => secret && typeof secret === "object" && secret.name === GUEST_IMAGE_SECRET);
+  // Another flyctl format (other keys, bare names): the secret may be in the
+  // list without being found by `name`, so "absent" would be a guess.
+  if (secrets.some((secret) => !secret || typeof secret !== "object" || typeof secret.name !== "string")) {
+    return unknown("fly secrets list --json printed an entry without a name");
+  }
+  const entry = secrets.find((secret) => secret.name === GUEST_IMAGE_SECRET);
   if (!entry) return { state: "absent", status: null, reason: null };
   if (entry.status === "Deployed") return { state: "deployed", status: entry.status, reason: null };
   if (entry.status === "Staged" || entry.status === "Partial") return { state: "staged", status: entry.status, reason: null };
@@ -162,6 +170,20 @@ function stagedGuestImageRefusal({ hostApp, guestApp, live, status, hostOnly, or
     `       fly secrets set --stage -a ${hostApp} ${GUEST_IMAGE_SECRET}=${inUse}`,
     `       ${DEPLOY} -- --host-only ${APPLY_STAGED_GUEST_IMAGE}`,
     `  b) Switch on purpose: put the staged image live as it is: ${DEPLOY} -- --host-only ${APPLY_STAGED_GUEST_IMAGE}${rebuild}`,
+  ];
+}
+
+/**
+ * Why a --host-only deploy stopped when the staged state could not be read,
+ * and the ways on. --host-only exists to keep the guest image in use; a
+ * staged secret nobody could see would switch it.
+ */
+function unknownStagedGuestImageRefusal({ hostApp, reason }) {
+  return [
+    `Could not tell whether ${GUEST_IMAGE_SECRET} is staged on ${hostApp} (${reason}). A staged secret goes live with the next host deploy, so this deploy could switch the guest image every new preview starts from, although --host-only is meant to keep the image in use.`,
+    "Choose one:",
+    `  a) Look by hand: fly secrets list -a ${hostApp}. If ${GUEST_IMAGE_SECRET} is not marked Staged or Partial, deploy the host anyway: ${DEPLOY} -- --host-only ${ALLOW_UNKNOWN_STAGED_GUEST_IMAGE}`,
+    `  b) If it is staged and that image is meant to go live: ${DEPLOY} -- --host-only ${APPLY_STAGED_GUEST_IMAGE}`,
   ];
 }
 
@@ -532,6 +554,7 @@ async function smokeTestGuestImage({
 }
 
 module.exports = {
+  ALLOW_UNKNOWN_STAGED_GUEST_IMAGE,
   APPLY_STAGED_GUEST_IMAGE,
   FIRST_GUEST_IMAGE,
   GUEST_IMAGE_SECRET,
@@ -551,5 +574,6 @@ module.exports = {
   smokeTestGuestImage,
   stageGuestImageArgs,
   stagedGuestImageRefusal,
+  unknownStagedGuestImageRefusal,
   watchInterrupts,
 };

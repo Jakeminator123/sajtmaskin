@@ -871,22 +871,62 @@ try {
   fly = makeFly({ secrets: () => secretsListed(undefined), after: { release: { sourceSha: sha5 }, guest: oldGuest } });
   await main(["--host-only"], fly.deps());
   assert.deepEqual([fly.calls, fly.warnings.some((line) => /staged/i.test(line))], [["secrets list", "host"], false]);
-  // What cannot be read is a warning with the way back, never "nothing staged".
+  // What cannot be read is never "nothing staged". --host-only is there to keep
+  // the guest image in use, so it stops; only the explicit flag goes on, with a
+  // warning and the way back. A list whose entries carry no `name` (another
+  // flyctl format) cannot be read either: PREVIEW_GUEST_IMAGE may be in it.
+  const ALLOW_UNKNOWN = "--allow-unknown-staged-guest-image";
   const unreadableSecrets = [
     [() => ({ status: 1, stderr: "Error: unauthorized\n" }), /fly secrets list failed: Error: unauthorized/],
     [() => ({ status: 0, stdout: "NAME\tDIGEST\tSTATUS\nPREVIEW_GUEST_IMAGE\t1b2c\tStaged\n" }), /fly secrets list --json did not print a list/],
     [() => secretsListed("Unknown"), /flyctl reports status Unknown/],
     [() => secretsListed(null), /flyctl reports no deployment status/],
     [() => ({ error: new Error("spawnSync fly ETIMEDOUT") }), /fly secrets list failed: spawnSync fly ETIMEDOUT/],
+    [() => ({ status: 0, stdout: JSON.stringify([{ Name: "PREVIEW_GUEST_IMAGE", Digest: "1b2c3d4e5f6a7b8c", Status: "Staged" }]) }), /fly secrets list --json printed an entry without a name/],
+    [() => ({ status: 0, stdout: JSON.stringify(["PREVIEW_GUEST_IMAGE"]) }), /fly secrets list --json printed an entry without a name/],
   ];
+  const keptImage = { release: { sourceSha: sha5 }, guest: oldGuest };
+  const wayBack = `fly secrets set --stage -a local-test-app PREVIEW_GUEST_IMAGE=registry.fly.io/local-test-guests:${OLD_TAG}  then  npm --prefix preview-host run deploy -- --host-only --apply-staged-guest-image`;
+  const unknownWarning = (state) => state.warnings.find((line) => line.startsWith("WARNING: could not tell whether PREVIEW_GUEST_IMAGE is staged on local-test-app"));
   for (const [secrets, reason] of unreadableSecrets) {
-    fly = makeFly({ secrets, after: { release: { sourceSha: sha5 }, guest: oldGuest } });
-    await main(["--host-only"], fly.deps());
-    assert.deepEqual(fly.calls, ["secrets list", "host"], `D5 P2: an unreadable answer warns and goes on (${reason})`);
-    const warning = fly.warnings.find((line) => line.startsWith("WARNING: could not tell whether PREVIEW_GUEST_IMAGE is staged on local-test-app"));
-    assert.ok(warning && reason.test(warning), `D5 P2: the warning says why (${reason})`);
-    assert.ok(warning.includes(`fly secrets set --stage -a local-test-app PREVIEW_GUEST_IMAGE=registry.fly.io/local-test-guests:${OLD_TAG}  then  npm --prefix preview-host run deploy -- --host-only --apply-staged-guest-image`), "D5 P2: with the way back to the image in use");
+    // --host-only: stop before the host deploy, say why and name the flag that goes on anyway.
+    fly = makeFly({ secrets, after: keptImage });
+    const unread = await failed(main(["--host-only"], fly.deps()));
+    assert.deepEqual(fly.calls, ["secrets list"], `P2: --host-only stops before the host deploy on an unreadable answer (${reason})`);
+    assert.match(unread.message, /^Deploy stopped before the host deploy\. Nothing was built, pushed, set or deployed\.\nCould not tell whether PREVIEW_GUEST_IMAGE is staged on local-test-app \(/);
+    assert.ok(reason.test(unread.message), `P2: the stop says why (${reason})`);
+    assert.match(unread.message, /--host-only is meant to keep the image in use/);
+    assert.ok(unread.message.includes("fly secrets list -a local-test-app"), "P2: the stop says how to look by hand");
+    assert.ok(unread.message.includes(`npm --prefix preview-host run deploy -- --host-only ${ALLOW_UNKNOWN}`), "P2: and names the flag that goes on anyway");
+    assert.ok(unread.message.includes("npm --prefix preview-host run deploy -- --host-only --apply-staged-guest-image"), "P2: and the flag for a staged image that is meant");
+    // The explicit flag: a warning with the way back, then the host deploy.
+    fly = makeFly({ secrets, after: keptImage });
+    await main(["--host-only", ALLOW_UNKNOWN], fly.deps());
+    assert.deepEqual(fly.calls, ["secrets list", "host"], `P2: ${ALLOW_UNKNOWN} warns and goes on (${reason})`);
+    assert.ok(unknownWarning(fly) && reason.test(unknownWarning(fly)), `D5 P2: the warning says why (${reason})`);
+    assert.ok(unknownWarning(fly).includes(wayBack), "D5 P2: with the way back to the image in use");
+    // --apply-staged-guest-image already says a staged image is meant: a warning is enough.
+    fly = makeFly({ secrets, after: keptImage });
+    await main(["--host-only", "--apply-staged-guest-image"], fly.deps());
+    assert.deepEqual(fly.calls, ["secrets list", "host"]);
+    assert.ok(unknownWarning(fly)?.includes("this host deploy puts it live (as asked)"));
+    // Without --host-only (the guest step skipped, the image in use is current): a
+    // warning, and the check afterwards requires guest.current.
+    fly = makeFly({ live: currentLive, secrets });
+    await main([], fly.deps());
+    assert.deepEqual(fly.calls, ["secrets list", "host"]);
+    assert.ok(unknownWarning(fly) && reason.test(unknownWarning(fly)));
   }
+  // The flag is only about an answer that cannot be read: a staged image still stops,
+  // a readable answer makes it a no-op that says so, and it goes with --host-only alone.
+  fly = makeFly({ secrets: () => secretsListed("Staged") });
+  assert.match((await failed(main(["--host-only", ALLOW_UNKNOWN], fly.deps()))).message, /PREVIEW_GUEST_IMAGE is staged on local-test-app/);
+  assert.deepEqual(fly.calls, ["secrets list"], `P2: ${ALLOW_UNKNOWN} does not let a staged image through`);
+  fly = makeFly({ after: keptImage });
+  await main(["--host-only", ALLOW_UNKNOWN], fly.deps());
+  assert.ok(fly.warnings.includes(`${ALLOW_UNKNOWN} has no effect: fly secrets list answered (PREVIEW_GUEST_IMAGE is deployed on local-test-app).`));
+  await assert.rejects(main([ALLOW_UNKNOWN], makeFly().deps(noFlyLookup)), /--allow-unknown-staged-guest-image goes with --host-only/);
+  await assert.rejects(main(["--host-only", "--apply-staged-guest-image", ALLOW_UNKNOWN], makeFly().deps(noFlyLookup)), /use one of them/);
   assert.equal(readStagedGuestImage({ fly: "f", runFly: () => ({ status: 0, stdout: "null\n" }), hostApp: "a" }).state, "absent", "D5 P2: an app without secrets");
 
   // ---- D5 P3: Ctrl-C (or a kill) while the image is staged or the host deployed
@@ -929,6 +969,12 @@ try {
   fly = makeFly();
   await main(["--plan", "--host-only", "--apply-staged-guest-image"], fly.deps(noFlyLookup));
   assert.match(fly.logs.join("\n"), /1\. fly secrets list -a local-test-app --json: a staged PREVIEW_GUEST_IMAGE goes live with this host deploy \(--apply-staged-guest-image\)/);
+  fly = makeFly();
+  await main(["--plan", "--host-only"], fly.deps(noFlyLookup));
+  assert.match(fly.logs.join("\n"), /1\. fly secrets list -a local-test-app --json: stop if PREVIEW_GUEST_IMAGE is staged, or if that cannot be read \(it would go live with this host deploy\)\n/);
+  fly = makeFly();
+  await main(["--plan", "--host-only", "--allow-unknown-staged-guest-image"], fly.deps(noFlyLookup));
+  assert.match(fly.logs.join("\n"), /1\. fly secrets list -a local-test-app --json: stop if PREVIEW_GUEST_IMAGE is staged; warn if that cannot be read \(--allow-unknown-staged-guest-image\)\n/);
   assert.deepEqual(fly.calls, [], "D5 P2: --plan makes no Fly call, not even the secrets list");
   await assert.rejects(main(["--plan", "--dry-run"], makeFly().deps()), /Use --plan or --dry-run, not both/);
 
