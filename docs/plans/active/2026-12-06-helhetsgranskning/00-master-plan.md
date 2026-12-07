@@ -11,8 +11,9 @@ därefter (#1990, #1991 och #1992) granskades oberoende var för sig; se
 
 Produktionen är promotad två gånger 2026-12-07: #1995 (`master` @ `e6ab356af`)
 och #2002 (`master` @ `6ddc491a4`, med #1993 och #1997-#2000). `master` har
-samma innehåll som `preview` utom #2001 (H30 PR A), som bara finns på
-`preview`. Historiksynken till `preview` är #1996 och #2003. Fly-hosten
+samma innehåll som `preview` utom det som mergades efter #2002 och bara finns
+på `preview`: #2001 (H30 PR A), #2005 (en handstängd inbjudan förblir stängd),
+#2006 (H30 PR B) och planuppdateringarna (#2004 och den här). Historiksynken till `preview` är #1996 och #2003. Fly-hosten
 deployades vid båda promoterna och kör gästbilden `g2db1f496152b-edff23ea2`
 från `edff23ea2`. Nästa promote görs på ägarens uttryckliga ord.
 
@@ -84,19 +85,19 @@ de sex PR:erna på preview, sedan agent, dossiers och kundunderlag.
 | 4 | [H26 Admin visar tratt och köp](aktiviteter/H26-admin-visar-tratt-och-kop.md) | S | 3 | Mergad. | #1973 |
 | 4 | [H27 Fly-baslagret används på plats](aktiviteter/H27-fly-baslagret-anvands-pa-plats.md) | M | 4 | Mergad. Gästen använder baslagret på plats, och rökprovet visar det innan bilden kopplas in. I drift på Fly sedan #1995 (se H22). | #1979 |
 | 4 | [H29 Kuben snyggare och smidigare](aktiviteter/H29-kuben-snyggare-och-smidigare.md) | M | 4 | Mergad. Färre knappar, egen förslagssida, Skapa media med Video och Bild, och Alinas kommentar efter bygget. Video från enbart text är avstängd tills ägaren valt modell och pris. Kända P3 står i aktivitetsfilen. | #1977 |
-| 4 | [H30 Alina talar för kunder med kostnadstak](aktiviteter/H30-alina-talar-for-kunder.md) | M | 4 | PR A mergad (#2001), bara på `preview`: publiken `ALINA_AVATAR_AUDIENCE` (standard bara admin), tak 5 USD per konto och 10 USD för alla per UTC-dygn, munbilder för kunder och text vid tak eller fel. Ingenting ändras förrän ägaren sätter `ALINA_AVATAR_AUDIENCE=accounts` och gör en omdeploy; aktiveringen, poddens drift och månadsbromsen väntar på ägaren. PR B (kampanjlänkens hälsning) är inte påbörjad. | #2001 |
+| 4 | [H30 Alina talar för kunder med kostnadstak](aktiviteter/H30-alina-talar-for-kunder.md) | M | 4 | PR A (#2001) och PR B (#2006) mergade, bara på `preview`. PR A: publiken `ALINA_AVATAR_AUDIENCE` (standard bara admin), tak 5 USD per konto och 10 USD för alla per UTC-dygn, munbilder för kunder och text vid tak eller fel. PR B: med `campaign` i publiken får besökaren från kampanjmejlets länk Alinas scen i startpanelen och hör hälsningen med kontaktens förnamn och frågorna, inom 1 USD per sida och dygn. Ingenting ändras förrän ägaren sätter `ALINA_AVATAR_AUDIENCE=accounts,campaign` och gör en omdeploy; aktiveringen, poddens drift och månadsbromsen väntar på ägaren. | #2001, #2006 |
 
 Insats: S = högst en halv dags agentarbete, M = 1-3 dagar, L = mer. Planen
 själv (H00) är PR #1950. "Mergad" betyder mergad till `preview`. Allt i
-tabellen är promotat till `master` utom H30 PR A (#2001). GitHub äger PR:ens
+tabellen är promotat till `master` utom H30 (#2001 och #2006). GitHub äger PR:ens
 läge.
 
 ## Övrigt som mergades 2026-12-07
 
-PR:er utan H-nummer som gick in under natten och dagen, plus H30 PR A.
+PR:er utan H-nummer som gick in under natten och dagen, plus H30 PR A och PR B.
 Ägarbesluten står i [`docs/decisions/README.md`](../../../decisions/README.md)
 och som PR-kommentarer. Till och med #1992 är promotat i #1995; #1993 och #1997-#2000
-i #2002. #2001 finns bara på `preview`.
+i #2002. #2001, #2005 och #2006 finns bara på `preview`.
 
 | PR | Vad |
 |---|---|
@@ -117,6 +118,8 @@ i #2002. #2001 finns bara på `preview`.
 | #1999 | Chatten säger att bygget fortsätter när kontakten bröts men bygget pågår på servern. |
 | #2000 | Alina säger inte att ett registrerat domännamn är ledigt. Resten från nattens överlämning. |
 | #2001 (H30 PR A) | Alina kan tala med inloggade kunder inom 5 USD per konto och dygn när `ALINA_AVATAR_AUDIENCE` slås på. Ändrar inget förrän ägaren sätter `accounts` och gör en omdeploy. |
+| #2005 | En inbjudan som ägaren stängt för hand (`status = expired`) förblir stängd för inbjudans alla nycklar, även när den har ett byggt projekt. Passerat slutdatum eller passerad tidsgräns leder fortfarande tillbaka till det byggda projektet (#1993). Regeln är orkestratorns förtydligande av ägarbeslutet. |
+| #2006 (H30 PR B) | Alina hälsar besökaren från kampanjmejlets länk med röst («Hej Jakob, jag är Alina. Först har jag bara tre korta frågor …») när `campaign` läggs till i `ALINA_AVATAR_AUDIENCE`. Hon säger bara sidans eget manus, inom 1 USD per sida och dygn. Besökaren kan stänga av rösten. |
 
 ## Slutgranskning före promote (2026-12-07)
 
@@ -283,6 +286,13 @@ och villkor är inte ratificerade. Kraven ägs av
 | Köra och publicera 5-10 exempelbyggen för `/exempel` | H15 | Åtgärd 3. Betalda byggen och publicering i produktion. |
 | Beslut om H16 åtgärd 1 i en säkrare variant (egen PR) | H16 | Tidsgränsen som den står i planen kan ge en andra version och en andra debitering. |
 | Bekräfta paketrabatterna (cirka 10 och 15 %) och att de nya priserna gäller alla kunder | #1984 | Orkestratorns val på nattmandatet 2026-12-07. Ägaren bestämde startpaketet (180 kr) och att rabatten är fallande. |
+| Slå på Alina för kunder: sätt `ALINA_AVATAR_AUDIENCE=accounts,campaign` i Vercel, först i Preview, och gör en omdeploy | H30 | Standardvärdet `admin` gör att ingenting ändras förrän dess. `accounts` ger inloggade kunder Alinas bild och röst, `campaign` ger hälsningen på kampanjmejlets länk. Tas bort på samma sätt. |
+| Låta RunPod-podden (CPU) gå dygnet runt, och notera timpriset | H30 | Talet för kunder kräver att podden är igång. Timpriset ligger utanför taken på 5, 1 och 10 USD per dygn. |
+| Höja `ALINA_MONTHLY_STOP_USD` på podden till minst cirka 350 USD | H30 | Det gemensamma taket kan ge 310 USD en månad med 31 dygn. Enligt [H30](aktiviteter/H30-alina-talar-for-kunder.md) stoppar nuvarande 200 USD talet för alla, även admin, före månadens slut. |
+| Se hur ofta första ordet i `contact_name` är ett förnamn i produktionens rader, innan `campaign` slås på | H30 | Alina säger första ordet högt. Ett efternamn som står först, eller ett rollord utanför listan, blir fel namn. Agenten läser inte produktionsdata. |
+| Säga om kontaktens förnamn får skickas till ElevenLabs | H30 | Förnamnet är en del av hälsningen som talservern läser upp. Det når aldrig byggprompten. |
+| Säga till om en handstängd inbjudan ändå ska leda tillbaka till ett byggt projekt | #2005 | Orkestratorns förtydligande. Det tas tillbaka med en revert. |
+| Ordet för en tredje promote | #2001, #2005, #2006 | De finns bara på `preview`. Produktionen ändras först då. |
 | Välja modell och pris för video från enbart text | H29 | Avstängd tills dess. Video med startbild och Bild fungerar. |
 | Godkänna tidpunkt för omstartsövningen av gatewayn i Render | H16 | Åtgärd 5. Avsiktligt produktionsavbrott för Alina; agenten startar inte om utan Jakobs mandat för exakt tidpunkt. |
 | Välja kanal för driftlarm och lägga dess hemlighet i GitHub eller Vercel (om larmet godkänns enligt N1) | H16 | Åtgärd 4. Larmet behöver en kanal och en hemlighet som bara ägaren lägger in. |
@@ -320,9 +330,9 @@ efter MVP.
   H16 åtgärd 1 (steg 4: order-id och tillförlitligt slut) och
   H03 åtgärd 4 (steg 6: synligt slututfall för avstämningen).
   Uppdatera motsvarande rad där när en H-PR mergas.
-- Återstår efter våg 3: lyftets arbetslista (B2-T1 efter #1952, B2-T2 efter
-  #1953) och sajtagentplanen (H11 efter #1957, H13 efter #1966, H03 efter
-  #1954) har inte uppdaterats. Det görs i en egen docs-PR.
+- Lyftets arbetslista (B2-T1 efter #1952, B2-T2 efter #1953) och
+  sajtagentplanen (steg 1a, 4, 5 och 6 efter #1957, #1966, #1965 och #1954)
+  visar läget efter helhetsgranskningen sedan 2026-12-07.
 
 ## Utanför planen
 
@@ -333,6 +343,7 @@ Inga aktiviteter här. Läget 2026-12-06 enligt orkestratorns logg:
 | Codex lokala grenar | Sex analytiker och sex oberoende motgranskare läste 19 lokala `codex/*`-grenar. Slutsats utan avvikande röst: allt arbete finns på preview. 11 `kvitto-*`-grenar är mellanlägen av #1935; övriga motsvarar #1932, #1934 och #1937 eller är lokala provsammanslagningar. 18 grenar raderades lokalt. `codex/kostnadsfri-mail-feedback-laptop` och dess worktree står kvar orörda. |
 | #1946 Personligt snabbförslag för alla branscher (kostnadsfri) | Mergad 2026-12-07 med registrerat ägarbeslut; se [Övrigt som mergades 2026-12-07](#övrigt-som-mergades-2026-12-07). |
 | #1947 Domänköp via Loopia tydligare | Mergad 2026-12-07 med registrerat ägarbeslut; se samma avsnitt. |
+| AI SDK-paketens versioner | Kontrollerat 2026-12-07 i `package.json`: `ai` är ett intervall (`^6.0.343`) medan `@ai-sdk/react` är låst (`3.0.346`). Ett lyft av bara `ai` kan ge två kopior av `ai` i trädet igen, det som #1998 rättade. Lyft dem tillsammans. |
 
 ## Inte verifierat
 
@@ -354,6 +365,7 @@ Inga aktiviteter här. Läget 2026-12-06 enligt orkestratorns logg:
 - Basvaktens jobb har inte körts sedan Actions-policyn kom 2026-12-06 16:33Z.
   Körningarna därefter startade men hoppade över jobbet, eftersom ingen PR bytte
   bas. Ett basbyte är inte provat.
-- Codex-inventeringen och läget för #1946 och #1947 kommer från orkestratorns
-  logg. Mot git är bara kontrollerat att en `codex/*`-gren och dess worktree
-  står kvar, och mot GitHub att båda PR:erna är öppna drafts.
+- Codex-inventeringen kommer från orkestratorns logg. Kontrollerat 2026-12-07:
+  GitHub visar #1946 och #1947 som mergade, och den här checkouten har ingen
+  lokal `codex/*`-gren och inget Codex-worktree kvar. Fyra `codex/*`-grenar
+  finns kvar på GitHub.
