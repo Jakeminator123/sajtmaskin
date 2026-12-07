@@ -59,8 +59,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
         changed: changedFiles > 0,
         changedFiles,
         replacements,
-        // Verify/repair already judged these files: a cosmetic fix must not
-        // reset that verdict, so the escapes are reported but left in place.
+        // A repair offer (or supersede) is pending on these files: writing
+        // would wipe it, so the escapes are reported but left in place.
         ...(outcome.kind === "verdict_kept" ? { verdictKept: true } : {}),
         message: changedFiles > 0 ? "Unicode escapes detected" : "No unicode escapes found",
       });

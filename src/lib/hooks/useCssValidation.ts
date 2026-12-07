@@ -20,7 +20,7 @@ export interface CssValidationResult {
     }>;
   }>;
   fixed?: boolean;
-  /** The version already had a verify verdict, so the fix was not written. */
+  /** A repair offer (or supersede) is pending on the version: nothing was written. */
   verdictKept?: boolean;
   message?: string;
   previewUrl?: string | null;

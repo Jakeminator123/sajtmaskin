@@ -96,8 +96,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ chatId:
         valid: !hasErrors,
         issues: results,
         fixed: false,
-        // Verify/repair already judged these files: the fix is not written so
-        // the verdict stays, and the client must not start an AI autofix for it.
+        // A repair offer (or supersede) is pending on these files: the fix is
+        // not written, and the client must not start an AI autofix for it.
         ...(outcome.kind === "verdict_kept" ? { verdictKept: true } : {}),
         message: hasErrors
           ? `Found ${results.reduce((sum, r) => sum + r.issues.filter((i) => i.severity === "error").length, 0)} CSS errors that may cause Tailwind v4 runtime issues`

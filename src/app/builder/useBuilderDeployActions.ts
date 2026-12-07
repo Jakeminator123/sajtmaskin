@@ -687,8 +687,8 @@ export function useBuilderDeployActions({
                 },
               ]);
             }
-            // verdictKept: verify/repair already judged this version (and
-            // owns any repair), so no AI autofix generation is started for it.
+            // verdictKept: a repair offer (or supersede) is pending on this
+            // version, so no AI autofix generation is started for it.
             if (errorCount > 0 && !result.fixed && !result.verdictKept) {
               triggerAutoFix({
                 chatId: completedChatId,
@@ -727,7 +727,9 @@ export function useBuilderDeployActions({
               error?: string;
             } | null;
             if (!res.ok) throw new Error(payload?.error || "Unicode normalization failed");
-            if (payload?.changed) {
+            // Only a written clean-up is "normalized"; a pending repair offer
+            // keeps the escapes (verdictKept) and nothing was saved.
+            if (payload?.changed && payload.fixed) {
               void persistVersionErrorLogs(completedChatId, versionId, [
                 {
                   level: "info",

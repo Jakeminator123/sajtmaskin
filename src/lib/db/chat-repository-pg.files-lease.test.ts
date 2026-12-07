@@ -242,6 +242,31 @@ describe("updateVersionFiles — compare-and-swap på basen (expectedFilesJson)"
     expect(q.params).toEqual(expect.arrayContaining(["pending", "draft"]));
   });
 
+  // normalize-text / validate-css på en bedömd version: rättningen skrivs utan
+  // invalidateVerification och bunden till verdikten, så verdikten står kvar
+  // (CASE:n nollställer bara repair_available, som WHERE redan utesluter).
+  it("skriver på en bedömd version utan att röra verdikten, bunden till den", async () => {
+    await updateVersionFiles("ver_1", FILES, {
+      expectedFilesJson: FILES,
+      expectedVerificationState: "passed",
+      expectedReleaseState: "promoted",
+    });
+
+    const q = new PgDialect().sqlToQuery(updateWhere.value as never);
+    expect(q.sql.toLowerCase()).toContain("verification_state");
+    expect(q.sql.toLowerCase()).toContain("release_state");
+    expect(q.params).toEqual(expect.arrayContaining(["passed", "promoted"]));
+
+    const set = updateSet.value as Record<string, unknown>;
+    expect(set.filesJson).toBe(FILES);
+    for (const column of ["verificationState", "releaseState", "verificationSummary", "promotedAt"]) {
+      const value = new PgDialect().sqlToQuery(set[column] as never).sql.toLowerCase();
+      expect(value).toContain("when");
+      expect(value).toContain("'repair_available'");
+      expect(value).toContain("else");
+    }
+  });
+
   it("lämnar WHERE orört när ingen bas anges (bakåtkompatibelt)", async () => {
     await updateVersionFiles("ver_1", FILES);
 
