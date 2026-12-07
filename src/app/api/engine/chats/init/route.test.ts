@@ -367,6 +367,42 @@ describe("POST /api/engine/chats/init", () => {
     },
   );
 
+  it("räknar den importerade chattens nivå med prislistan grinden läste (H19)", async () => {
+    // 40 credits minus importen (7) är 33: nog för en ändring på Hög med
+    // standardpriset (30), men inte när admin höjt Högs ändringspris till 35.
+    getCurrentUser.mockResolvedValue({
+      id: "user_import",
+      email: "importer@example.com",
+      diamonds: 40,
+      free_generation_available: false,
+      github_token: null,
+    });
+    prepareCredits.mockResolvedValue({
+      ok: true,
+      commit: commitCredits,
+      cost: 7,
+      isTest: false,
+      creditActionPrices: { promptRefine: { premium: 35 } },
+    });
+    const zip = new JSZip();
+    zip.file("repo-root/src/app/page.tsx", "export default function Page() { return null; }");
+    const buffer = await zip.generateAsync({ type: "nodebuffer" });
+
+    const response = await POST(
+      new Request("https://example.com/api/engine/chats/init", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: { type: "zip", content: buffer.toString("base64") } }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(createChat).toHaveBeenCalledWith("proj_import", "gpt-5.4", undefined, undefined, {
+      database: "project-cap-tx",
+      modelTier: "max",
+    });
+  });
+
   it("nekar importen över projekttaket innan krediter och projekt (SM-133)", async () => {
     projectCapState.early = { allowed: false, reason: "Du har nått maxgränsen för gratiskonton (8 projekt). Ta bort ett projekt eller uppgradera för att bygga fler.", limit: 8, current: 8 };
     const zip = new JSZip();

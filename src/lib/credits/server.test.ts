@@ -448,6 +448,9 @@ describe("prepareCredits reads the operator-set price", () => {
     expect(prepared.cost).toBe(19);
     expect(prepared.ok).toBe(true);
     if (!prepared.ok) return;
+    // Anroparen får samma prislista, så importens förval inte läser den igen (H19).
+    expect(prepared.creditActionPrices).toEqual({ wizard: 19 });
+    expect(resolvePricingSettings).toHaveBeenCalledTimes(1);
     await prepared.commit();
     expect(createTransaction).toHaveBeenCalledWith(
       "user_1",

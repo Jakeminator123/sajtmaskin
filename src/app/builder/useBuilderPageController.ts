@@ -10,7 +10,7 @@ import { useInitBrief } from "@/lib/hooks/useInitBrief";
 import { useChatMessaging } from "@/lib/hooks/chat/useChatMessaging";
 import { useVersions } from "@/lib/hooks/useVersions";
 import { useChatReadiness } from "@/lib/hooks/useChatReadiness";
-import { useAuth } from "@/lib/auth/auth-store";
+import { useAuth, useAuthStore } from "@/lib/auth/auth-store";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useRef, useState, useTransition } from "react";
 import type { ChatGenerationSettings, CreatedChatGenerationSettings } from "@/lib/builder/chat-generation-settings";
@@ -67,6 +67,8 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
   // chatten finns kvar i historiken.
   const [newChatConfirmOpen, setNewChatConfirmOpen] = useState(false);
   const { user: authUser, fetchUser, isAuthenticated, isLoading: isAuthLoading, isInitialized } = useAuth();
+  // H19: förvalets hämtning av kontot loggar inte ut kunden på ett tillfälligt fel.
+  const refreshAccount = useAuthStore((state) => state.refreshAccount);
   const [authModalReason, setAuthModalReason] = useState<
     "builder" | "save" | "generation" | "refine" | null
   >(null);
@@ -536,7 +538,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     buildMethod,
     user: authUser,
     isAuthInitialized: isInitialized,
-    refreshAccount: fetchUser,
+    refreshAccount,
     selectedModelTier,
     setSelectedModelTier,
   });

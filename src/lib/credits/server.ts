@@ -21,6 +21,7 @@ import {
   getCreditTransactionType,
   isFreeGenerationModelTier,
   type CreditAction,
+  type CreditPriceOverrides,
   type PricingContext,
 } from "./pricing";
 
@@ -81,6 +82,8 @@ export type CreditsEvaluation = {
   usingExistingEntitlement: boolean;
   failureType?: "auth" | "insufficient" | "campaign_verifying";
   currentBalance?: number;
+  /** Prislistan grinden räknade med (`resolvePricingSettings`), för samma tal utan en ny läsning. */
+  creditActionPrices: CreditPriceOverrides;
 };
 
 /**
@@ -193,6 +196,7 @@ export async function evaluateCredits(
       usingExistingEntitlement,
       failureType: canProceed ? undefined : awaitingCampaignVerification ? "campaign_verifying" : "insufficient",
       currentBalance: user.diamonds,
+      creditActionPrices: pricing.creditActionPrices,
     };
   }
 
@@ -209,6 +213,7 @@ export async function evaluateCredits(
     campaignProject: false,
     usingExistingEntitlement: false,
     failureType: "auth",
+    creditActionPrices: pricing.creditActionPrices,
   };
 }
 
@@ -226,6 +231,8 @@ export type PreparedCredits =
       campaignBenefit: KostnadsfriCampaignBenefit | null;
       campaignProject: boolean;
       usingExistingEntitlement: boolean;
+      /** Prislistan grinden räknade med; skicka den vidare i stället för att läsa den igen. */
+      creditActionPrices: CreditPriceOverrides;
       /**
        * Charge the fixed price. Pass `{ rejectIfNegative: true }` so a
        * raced/insufficient debit throws `InsufficientCreditsError` instead of
@@ -336,6 +343,7 @@ export async function prepareCredits(
     campaignBenefit: evaluation.campaignBenefit,
     campaignProject: evaluation.campaignProject,
     usingExistingEntitlement: evaluation.usingExistingEntitlement,
+    creditActionPrices: evaluation.creditActionPrices,
     commit,
     refund,
   };

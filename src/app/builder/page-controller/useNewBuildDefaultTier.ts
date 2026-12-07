@@ -13,7 +13,10 @@ type Params = {
   /** Kontot ur auth-storen; `null` för en gäst eller innan kontot är känt. */
   user?: { diamonds: number; freeGenerationAvailable?: boolean; isAdmin?: boolean } | null;
   isAuthInitialized: boolean;
-  /** Hämtar kontot igen (auth-storens `fetchUser`). */
+  /**
+   * Hämtar kontot igen (auth-storens `refreshAccount`). Ett tillfälligt fel får
+   * inte logga ut kunden; förvalet räknas då på det senast kända kontot.
+   */
   refreshAccount: () => Promise<void>;
   selectedModelTier: ModelTier;
   setSelectedModelTier: Dispatch<SetStateAction<ModelTier>>;
@@ -35,7 +38,12 @@ type Params = {
  * Auth-storen hämtar kontot när byggaren monteras och uppdateras inte efter
  * ett bygge. Saldot och den kostnadsfria genereringen kan alltså vara inaktuella
  * när byggaren går tillbaka till ett nytt bygge, så kontot hämtas igen och
- * förvalet väntar på svaret. Servern är alltid grinden; det här är bara förvalet.
+ * förvalet väntar på svaret. Misslyckas hämtningen (nätverksfel eller 5xx)
+ * räknas förvalet på det senast kända kontot, eller Hög om inget konto är känt.
+ * Servern är alltid grinden; det här är bara förvalet.
+ *
+ * Förvalet räknas med standardpriserna i `pricing.ts`, inte med en prislista
+ * som admin satt; grinden räknar med den.
  *
  * `isNewBuildTierReady` är falskt tills förvalet hunnit sättas från det färska
  * kontot, så att mallimporten och det guidade bygget inte startar på en nivå

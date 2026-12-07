@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useCallback, useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useAuthStore, type AuthUser } from "@/lib/auth/auth-store";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
 import { useNewBuildDefaultTier } from "./useNewBuildDefaultTier";
 
@@ -196,5 +197,119 @@ describe("useNewBuildDefaultTier (H19 D3)", () => {
     await waitFor(() => expect(result.current.selectedModelTier).toBe("max"));
     expect(result.current.isNewBuildTierReady).toBe(true);
     expect(refreshAccount).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * Byggaren med den riktiga auth-storen: kontot och hämtningen kommer därifrån,
+ * som i `useBuilderPageController`. Hämtningen vid «Ny» får aldrig logga ut
+ * kunden på ett tillfälligt fel (mobil med svajigt nät).
+ */
+describe("useNewBuildDefaultTier med auth-storen (H19, svajigt nät)", () => {
+  const signedIn: AuthUser = {
+    id: "user_1",
+    email: null,
+    name: null,
+    image: null,
+    diamonds: 20,
+    freeGenerationAvailable: false,
+    provider: "email",
+    github_username: null,
+    github_connected: false,
+  };
+
+  function useAuthStoreHarness() {
+    const user = useAuthStore((state) => state.user);
+    const isInitialized = useAuthStore((state) => state.isInitialized);
+    const refreshAccount = useAuthStore((state) => state.refreshAccount);
+    const [selectedModelTier, setSelectedModelTier] = useState<ModelTier>("premium");
+    const hook = useNewBuildDefaultTier({
+      chatId: null,
+      templateId: null,
+      buildMethod: null,
+      user,
+      isAuthInitialized: isInitialized,
+      refreshAccount,
+      selectedModelTier,
+      setSelectedModelTier,
+    });
+    return { user, selectedModelTier, setSelectedModelTier, ...hook };
+  }
+
+  /** «Ny» i byggaren: konstanten skrivs och hooken hämtar kontot igen. */
+  async function pressNew(result: { current: ReturnType<typeof useAuthStoreHarness> }) {
+    act(() => {
+      result.current.setSelectedModelTier("premium");
+      result.current.resetNewBuildTier();
+    });
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/auth/me"));
+    await waitFor(() => expect(result.current.isNewBuildTierReady).toBe(true));
+  }
+
+  beforeEach(() => {
+    useAuthStore.setState({ user: signedIn, guest: null, isLoading: false, isInitialized: true });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    useAuthStore.setState({ user: null, guest: null, isLoading: true, isInitialized: false });
+  });
+
+  it("behåller kunden inloggad och räknar förvalet på senast kända kontot vid 5xx", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ success: false, error: "Kunde inte hämta användarinformation." }, { status: 500 }),
+      ),
+    );
+    const { result } = renderHook(useAuthStoreHarness);
+    expect(result.current.selectedModelTier).toBe("max");
+
+    await pressNew(result);
+
+    expect(useAuthStore.getState().user).toEqual(signedIn);
+    expect(result.current.user).toEqual(signedIn);
+    // 20 credits räcker till Mellan (12) men inte till Hög (60).
+    expect(result.current.selectedModelTier).toBe("max");
+  });
+
+  it("behåller kunden inloggad och räknar förvalet på senast kända kontot vid nätverksfel", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    const { result } = renderHook(useAuthStoreHarness);
+    expect(result.current.selectedModelTier).toBe("max");
+
+    await pressNew(result);
+
+    expect(useAuthStore.getState().user).toEqual(signedIn);
+    expect(result.current.selectedModelTier).toBe("max");
+  });
+
+  it.each([
+    {
+      name: "401",
+      response: () => Response.json({ success: false }, { status: 401 }),
+    },
+    {
+      name: "authenticated: false",
+      response: () =>
+        Response.json({ success: true, authenticated: false, user: null, guest: null }),
+    },
+  ])("loggar ut kunden vid ett uttryckligt besked ($name)", async ({ response }) => {
+    vi.stubGlobal("fetch", vi.fn(async () => response()));
+    const { result } = renderHook(useAuthStoreHarness);
+    expect(result.current.selectedModelTier).toBe("max");
+
+    await pressNew(result);
+
+    expect(useAuthStore.getState().user).toBeNull();
+    // Inget känt konto: förvalet blir Hög och grinden visar vad som krävs.
+    expect(result.current.selectedModelTier).toBe("premium");
   });
 });
