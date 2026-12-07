@@ -45,10 +45,18 @@ Hosten i drift saknar fältet `guest` i `/health` (den är byggd före H22).
 Första `npm --prefix preview-host run deploy` ser därför bilden som okänd,
 kör gäststeget och kan inte visa den gamla taggen; den varnar och skriver ut
 återställningen med en platshållare. Bilden i drift före H22 är den som
-orkestratorn byggde för hand 2026-12-07 med taggen `sha-e66108eeb`, alltså
-`registry.fly.io/sajtmaskin-preview-guests:sha-e66108eeb`. Tills dess visar
-`npm run preview-host:guest-status` och det dagliga workflowet utfallet
-okänt (exit 2), inte gammal bild.
+byggdes för hand 2026-11-20:
+`registry.fly.io/sajtmaskin-preview-guests:deployment-01M7WKWV1JHQEDFZ1MMBERSBGC`.
+Det är den referensen som ska stå i återställningskommandot vid första
+körningen. Tills dess visar `npm run preview-host:guest-status` och det
+dagliga workflowet utfallet okänt (exit 2), inte gammal bild.
+
+Orkestratorn byggde och pushade 2026-12-07 en ny bild med taggen
+`sha-e66108eeb`, men kopplade inte in den. En mätning i en riktig gäst visade
+att baslagret då länkas fil för fil genom gästens overlayfs, vilket tog 169 s
+mot 46 s för en kall installation. Första körningen av kommandot ska därför
+vänta tills H27 (baslagret används på plats i gästen) är mergad, annars blir
+nya chattar långsammare än i dag.
 
 ## Risk
 
