@@ -7,7 +7,7 @@ vi.mock("@/lib/db/client", async () => {
 });
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
 
-import { createPendingDomainOrder, DomainAlreadyOrderedError, markDomainOrderPaid, releaseExpiredPendingOrders, attachStripeSession, withSelectedDomainWrite, deferDomainConnection, stopPurchasedDomainConnections } from "./domain-orders";
+import { createPendingDomainOrder, DomainAlreadyOrderedError, markDomainOrderPaid, releaseExpiredPendingOrders, attachStripeSession, withSelectedDomainWrite, deferDomainConnection, stopPurchasedDomainConnections, listDomainOrdersForUser } from "./domain-orders";
 import { hasPostgresErrorCode } from "../postgres-errors";
 
 const input = { userId: "u", chatId: "c", projectId: "p", vercelProjectId: null,
@@ -90,5 +90,16 @@ describe("domain order PostgreSQL conflict handling through the installed Drizzl
     const cyclic: { cause?: unknown } = {}; cyclic.cause = cyclic;
     expect(hasPostgresErrorCode(cyclic, "23505")).toBe(false);
     expect(hasPostgresErrorCode(null, "23505")).toBe(false);
+  });
+});
+
+describe("listDomainOrdersForUser", () => {
+  it("reads the current domain only from the caller's own project", async () => {
+    query.mockResolvedValueOnce({ rows: [] });
+    await listDomainOrdersForUser("u");
+    const text = String(query.mock.calls[0][0]?.text ?? query.mock.calls[0][0]);
+    expect(text).toMatch(/left join "app_projects" on \("app_projects"\."id" = "domain_orders"\."project_id" and "app_projects"\."user_id" = \$1\)/);
+    expect(text).toContain('"app_projects"."custom_domain_verified_at"');
+    expect(text).toMatch(/where \("domain_orders"\."user_id" = \$2/);
   });
 });

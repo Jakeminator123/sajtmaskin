@@ -1,10 +1,76 @@
 import { createHash } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
-import { engineChats, promptHandoffs } from "@/lib/db/schema";
+import { and, eq, getTableName, sql, type SQL } from "drizzle-orm";
+import type { PgColumn } from "drizzle-orm/pg-core";
+import { engineChats, engineMessages, engineVersions, generationBillings, promptHandoffs, transactions } from "@/lib/db/schema";
+import { ENGINE_ROUTE_BUDGET_SECONDS } from "@/lib/gen/defaults";
+import { F3_CONTINUATION_DESIGN_ROUND_NOTICE } from "@/lib/gen/stream/f3-continuation";
 
 /** Private durable orders share the existing handoff store, never its public consume API. */
 export const BUILD_REQUEST_PREFIX = "build_request:";
 const SOURCE = "engine-build-request";
+
+/**
+ * A receipt is written inside the create/follow-up request, and nothing in
+ * that request (its `after()` cleanup included) runs past the route's baked
+ * `maxDuration`. A receipt still pending after that ceiling therefore belongs
+ * to an invocation that no longer exists; the minute of margin covers the
+ * last receipt write in flight at the ceiling. Compared in SQL against the
+ * database clock, the same clock that stamped `created_at`.
+ */
+export const BUILD_REQUEST_DEAD_AFTER_SECONDS = ENGINE_ROUTE_BUDGET_SECONDS + 60;
+/**
+ * A column with its table spelled out. As a field of a single-table SELECT,
+ * drizzle prints a column that sits directly in the expression without its
+ * table, and inside the subqueries below a bare `created_at` is the
+ * subquery's own column: the comparison with the receipt then always holds.
+ */
+const col = (column: PgColumn): SQL => sql`${sql.identifier(getTableName(column.table))}.${sql.identifier(column.name)}`;
+// Built per query, so importing this module never reads the schema (route tests mock it).
+const receiptOutlivedItsBuild = () => sql<boolean>`${col(promptHandoffs.created_at)} < now() - ${BUILD_REQUEST_DEAD_AFTER_SECONDS} * interval '1 second'`;
+/**
+ * The age of a receipt only says that its invocation is gone, not that it
+ * saved nothing: a build saves its version, then charges it (`commitCredits`),
+ * and only then marks the receipt (generation-stream-post-finalize.ts). An
+ * invocation that died in between leaves a pending receipt behind a saved,
+ * charged version. So a dead receipt counts as "nothing saved" only when its
+ * chat has no version, billing marker or answer stamped at or after the
+ * receipt, and the order has no fixed charge. The timestamps come from the
+ * database clock (`NOW()`). A later run in the same chat can also match;
+ * that reads as unknown, never as permission to build again.
+ *
+ * An order can also end without a version: a plan, an answer or a question
+ * is saved as an assistant message, and only then is the fixed price charged
+ * and the receipt marked (plan-mode-persist.ts, `finishWithoutVersion`). The
+ * message is found by time like a version. The charge carries the order's id
+ * as its idempotency key (`fixedChargeKey` in credits-handler.ts), so it is
+ * found by the order itself even when no message was saved. One assistant
+ * line is no result: the F3 notice is written before its build starts.
+ */
+const artifactSinceReceipt = () => sql<boolean>`case when ${receiptOutlivedItsBuild()} then (
+  exists (select 1 from ${engineVersions} where ${col(engineVersions.chatId)} = ${col(promptHandoffs.payload)}->>'chatId'
+    and ${col(engineVersions.createdAt)} >= ${col(promptHandoffs.created_at)})
+  or exists (select 1 from ${generationBillings} where ${col(generationBillings.chat_id)} = ${col(promptHandoffs.payload)}->>'chatId'
+    and ${col(generationBillings.created_at)} >= ${col(promptHandoffs.created_at)})
+  or exists (select 1 from ${engineMessages} where ${col(engineMessages.chatId)} = ${col(promptHandoffs.payload)}->>'chatId'
+    and ${col(engineMessages.role)} = 'assistant' and ${col(engineMessages.content)} <> ${F3_CONTINUATION_DESIGN_ROUND_NOTICE}
+    and ${col(engineMessages.createdAt)} >= ${col(promptHandoffs.created_at)})
+  or exists (select 1 from ${transactions} where ${col(transactions.user_id)} = ${col(promptHandoffs.user_id)}
+    and ${col(transactions.idempotency_key)} = ${col(promptHandoffs.id)})
+) else false end`;
+
+type ReceiptPayload = Record<string, unknown> | null | undefined;
+/** Pending without a terminal marker after the ceiling: the invocation that owned it no longer exists. */
+export function isDeadPendingReceipt(payload: ReceiptPayload, outlivedItsBuild: boolean): boolean {
+  return outlivedItsBuild && payload?.pending === true && payload.settled !== true && payload.failed !== true;
+}
+/**
+ * A dead receipt whose chat got no version, charge or answer since it was
+ * written and whose order was never charged: it reads as failed and the same
+ * order may build again.
+ */
+function isAbandonedReceipt(row: { payload: ReceiptPayload; outlived: boolean; artifactSince: boolean }): boolean {
+  return isDeadPendingReceipt(row.payload, row.outlived) && row.artifactSince !== true;
+}
 export type BuildRequest = { id: string; userId: string; projectId: string; digest: string };
 export type BuildRequestOutcome = { state: "pending" | "completed" | "failed" | "unknown"; versionId?: string };
 export const validBuildRequestId = (id: string | null) => id === null || /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
@@ -43,12 +109,13 @@ export async function readBuildRequestOutcome(userId: string, projectId: string,
   if (!validBuildRequestId(key)) return { state: "unknown" };
   const { db } = await import("@/lib/db/client");
   const id = BUILD_REQUEST_PREFIX + createHash("sha256").update(JSON.stringify([userId, projectId, key])).digest("hex");
-  const [row] = await db.select({ payload: promptHandoffs.payload }).from(promptHandoffs)
-    .where(condition({ id, userId, projectId, digest: "" })).limit(1);
+  const [row] = await db.select({ payload: promptHandoffs.payload, outlived: receiptOutlivedItsBuild(), artifactSince: artifactSinceReceipt() })
+    .from(promptHandoffs).where(condition({ id, userId, projectId, digest: "" })).limit(1);
   if (row?.payload?.chatId !== chatId) return { state: "unknown" };
   if (row.payload.failed === true) return { state: "failed" };
   if (row.payload.pending === false) return { state: "completed",
     ...(typeof row.payload.versionId === "string" && row.payload.versionId && { versionId: row.payload.versionId }) };
+  if (isDeadPendingReceipt(row.payload, row.outlived)) return { state: isAbandonedReceipt(row) ? "failed" : "unknown" };
   if (row.payload.pending === true && row.payload.settled !== true) return { state: "pending" };
   // Old receipts cannot tie a later message/version to this exact execution.
   return { state: "unknown" };
@@ -71,9 +138,15 @@ export async function settleBuildRequest(order: BuildRequest | null) {
 export async function replayBuildRequest(order: BuildRequest | null): Promise<Response | null> {
   if (!order) return null;
   const { db } = await import("@/lib/db/client");
-  const [row] = await db.select({ payload: promptHandoffs.payload }).from(promptHandoffs).where(condition(order)).limit(1);
+  const [row] = await db.select({ payload: promptHandoffs.payload, outlived: receiptOutlivedItsBuild(), artifactSince: artifactSinceReceipt() })
+    .from(promptHandoffs).where(condition(order)).limit(1);
   if (!row) return null;
   if (row.payload?.digest !== order.digest) return Response.json({ error: "build_request_conflict" }, { status: 409 });
+  // Replaying a receipt whose build can no longer be running would trap the
+  // order forever. Let admission continue; acceptBuildRequest re-arms it. A
+  // dead receipt whose chat got a version or a charge since is replayed like
+  // any ended order: the client reads it as unknown and builds nothing.
+  if (isAbandonedReceipt(row)) return null;
   if (row.payload?.failed === true) return Response.json({ reason: "build_request_failed", message: "Det tidigare byggförsöket avslutades utan en ny artefakt. Skicka beställningen på nytt för ett nytt försök." }, { status: 409 });
   const chatId = row.payload?.chatId;
   if (typeof chatId === "string") {
@@ -89,10 +162,23 @@ export async function replayBuildRequest(order: BuildRequest | null): Promise<Re
 export async function acceptBuildRequest(order: BuildRequest | null, chatId?: string): Promise<Response | null> {
   if (!order) return null;
   const { db } = await import("@/lib/db/client");
+  const payload = { digest: order.digest, pending: true, ...(chatId && { chatId }) };
   const inserted = await db.insert(promptHandoffs).values({ id: order.id, prompt: "", source: SOURCE,
-    user_id: order.userId, project_id: order.projectId, payload: { digest: order.digest, pending: true, ...(chatId && { chatId }) },
+    user_id: order.userId, project_id: order.projectId, payload,
   }).onConflictDoNothing({ target: promptHandoffs.id }).returning({ id: promptHandoffs.id });
   if (inserted.length) return null;
+  // The same order whose receipt outlived any possible build, and whose chat
+  // got no version or charge since: start it anew under the same id. The
+  // conditional UPDATE is the arbiter, so of two simultaneous retries one
+  // re-arms and the other follows the live receipt.
+  const rearmed = await db.update(promptHandoffs).set({ payload, created_at: sql`now()` })
+    .where(and(condition(order), receiptOutlivedItsBuild(), sql`not ${artifactSinceReceipt()}`,
+      sql`${promptHandoffs.payload}->>'digest' = ${order.digest}`,
+      sql`${promptHandoffs.payload}->>'pending' = 'true'`,
+      sql`coalesce(${promptHandoffs.payload}->>'settled', '') <> 'true'`,
+      sql`coalesce(${promptHandoffs.payload}->>'failed', '') <> 'true'`))
+    .returning({ id: promptHandoffs.id });
+  if (rearmed.length) return null;
   return await replayBuildRequest(order) ?? Response.json({ error: "build_request_unavailable" }, { status: 409 });
 }
 

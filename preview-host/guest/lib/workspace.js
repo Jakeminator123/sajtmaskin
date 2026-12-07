@@ -49,7 +49,10 @@ function unsafePathError(relPath) {
 /**
  * Resolve `relPath` strictly inside `workspaceDir`. The directory is created
  * first so the realpath check has something to resolve; symlinks inside the
- * workspace that point outside are rejected by the realpath comparison.
+ * workspace that point outside are rejected by the realpath comparison. A
+ * workspace on the warm baseline is itself a link (`warm-in-place.js`): its
+ * realpath, the baseline's project directory, is the root, and nothing above it
+ * is reachable.
  */
 function resolveInsideWorkspace(workspaceDir, relPath) {
   if (!isSafeRelativePath(relPath)) throw unsafePathError(relPath);
@@ -197,7 +200,21 @@ function readWorkspaceFile(workspaceDir, relPath, maxBytes) {
   return { exists: true, bytes: stat.size, content: fs.readFileSync(absPath, "utf8") };
 }
 
+/**
+ * A workspace on the warm baseline is a link to the baseline's project
+ * directory (`warm-in-place.js`): only the link goes, never what it points to.
+ */
 function removeWorkspace(workspaceDir) {
+  let stat = null;
+  try {
+    stat = fs.lstatSync(workspaceDir);
+  } catch {
+    return;
+  }
+  if (stat.isSymbolicLink()) {
+    fs.unlinkSync(workspaceDir);
+    return;
+  }
   fs.rmSync(workspaceDir, { recursive: true, force: true });
 }
 
@@ -225,66 +242,6 @@ function clearDependencyState(workspaceDir) {
   fs.rmSync(depsStatePath(workspaceDir), { force: true });
 }
 
-/**
- * Replaces `targetDir` with the contents of `sourceDir`, hard-linking regular
- * files when both sit on the same filesystem and copying otherwise.
- *
- * Links share file content with the warm layer, so nothing is written twice.
- * That is safe for `node_modules`: package managers replace a package by
- * renaming a new directory into place, never by rewriting files in place.
- * Files directly under the root (npm's `.package-lock.json`) ARE rewritten in
- * place by the next install and are therefore always copied.
- *
- * Symlinks are recreated verbatim. `fs.cpSync` rewrites a relative link such
- * as `.bin/next -> ../next/dist/bin/next` into an absolute path back into the
- * source tree, which would run the project's tools from the warm layer.
- *
- * The first failed link (EXDEV across filesystems, EPERM, EMLINK) switches the
- * rest of the walk to copying; no error reaches the caller for that reason.
- *
- * @returns {{ method: "hardlink" | "copy", linkedFiles: number, copiedFiles: number }}
- */
-function seedDirectory(sourceDir, targetDir, { preferLinks = true } = {}) {
-  fs.rmSync(targetDir, { recursive: true, force: true });
-  let canLink = preferLinks;
-  let linkedFiles = 0;
-  let copiedFiles = 0;
-  const walk = (from, to, isRoot) => {
-    fs.mkdirSync(to, { recursive: true });
-    for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
-      const source = path.join(from, entry.name);
-      const target = path.join(to, entry.name);
-      if (entry.isDirectory()) {
-        walk(source, target, false);
-        continue;
-      }
-      if (entry.isSymbolicLink()) {
-        try {
-          fs.symlinkSync(fs.readlinkSync(source), target);
-        } catch {
-          // No symlink privilege (Windows): fall back to a real copy of the target.
-          fs.cpSync(source, target, { recursive: true, dereference: true });
-        }
-        continue;
-      }
-      if (!entry.isFile()) continue;
-      if (canLink && !isRoot) {
-        try {
-          fs.linkSync(source, target);
-          linkedFiles += 1;
-          continue;
-        } catch {
-          canLink = false;
-        }
-      }
-      fs.copyFileSync(source, target);
-      copiedFiles += 1;
-    }
-  };
-  walk(sourceDir, targetDir, true);
-  return { method: linkedFiles > 0 ? "hardlink" : "copy", linkedFiles, copiedFiles };
-}
-
 module.exports = {
   MANIFEST_NAME,
   DEPS_STATE_NAME,
@@ -300,5 +257,4 @@ module.exports = {
   writeDependencyState,
   clearDependencyState,
   copyDirectory,
-  seedDirectory,
 };

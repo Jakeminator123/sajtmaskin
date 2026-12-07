@@ -54,8 +54,9 @@ runtime-enforcement; läs rapportens `runtimeStatus`.
   typecheck och berörda integrationstester.
 - GitHub Actions publicerar required checks på varje head: tung profil för push
   till `master`/`preview`, promote-PR, `ready_for_review`, etiketten
-  `run-full-ci` och icke-draft Dependabot; explicit light-kvitto för vanliga
-  PR-pushar (även non-draft och högrisk) och safe docs. Dossiermatrisen körs
+  `run-full-ci`, icke-draft Dependabot och ny head (`opened`/`synchronize`/
+  `reopened`) på en icke-draft PR med högriskdiff; explicit light-kvitto för
+  drafts, övriga PR-pushar och safe docs. Dossiermatrisen körs
   bara vid promote (PR mot `master`), veckovis och manuellt; PR och push mot
   `preview` skjuter upp den (ägarbeslut 2026-10-22).
   Preview-genvägar kräver grön föregående push för respektive workflow; okänd,

@@ -48,7 +48,11 @@ import {
   readBuilderAnchor,
   readBuilderAnchorIndex,
 } from "@/lib/openclaw/builder-target";
-import { normalizeOpenClawClientMessages } from "@/lib/openclaw/message-validation";
+import {
+  normalizeOpenClawClientMessages,
+  OPENCLAW_CHAT_MAX_MESSAGES,
+} from "@/lib/openclaw/message-validation";
+import { compactOpenClawReadHistory } from "@/lib/openclaw/read-files";
 import {
   composerAllowsAgentBuild,
   hasScopedComposerChangeRestriction,
@@ -397,7 +401,9 @@ export function useOpenClawChat() {
       const selectedContext = reference
         ? `\n\n[Valt agentförslag – underlag för den här turen]\n${JSON.stringify(reference)}\nUtgå enbart från denna valda del. Om något är oklart, fråga. Om åtgärden körs direkt eller visas som ett förslag står under [BYGGMEDGIVANDE].`
         : "";
-      const apiMessages = normalizeOpenClawClientMessages(
+      // H23: older read rounds become a short marker, and over the message cap
+      // they give way first, so the conversation itself keeps its places.
+      const apiMessages = normalizeOpenClawClientMessages(compactOpenClawReadHistory(
         nextConversation.map((m) => ({
           role: m.role,
           content: m.content + (m.id === userMsg.id ? selectedContext : "") +
@@ -405,7 +411,8 @@ export function useOpenClawChat() {
               ? `\n\n[Utfall för åtgärd i den här turen] ${describeQuickEditReceipt(m.quickEditReceipt)}`
               : ""),
         })),
-      );
+        { maxMessages: OPENCLAW_CHAT_MAX_MESSAGES },
+      ));
 
       let accumulated = "";
       let streamSucceeded = false;

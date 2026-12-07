@@ -4,9 +4,10 @@ Repots tester körs med [Vitest](https://vitest.dev). Den fulla sviten
 (`npm run test:ci`) är `vitest run` och ingår i den tunga profilen i
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml): push till `master`
 eller `preview`, `workflow_dispatch`, PR mot `master`, `ready_for_review`,
-etiketten `run-full-ci` och icke-draft Dependabot. Vanliga PR-pushar (även
-non-draft och högrisk) får light-kvittot: kontrakt plus typecheck/lint, medan
-required checknamn fortfarande publiceras. Bevisat safe docs hoppar även över
+etiketten `run-full-ci`, icke-draft Dependabot och ny head
+(`opened`/`synchronize`/`reopened`) på en icke-draft PR med högriskdiff. Övriga
+PR-pushar (drafts oavsett risk, icke-draft utan högrisk) får light-kvittot:
+kontrakt plus typecheck/lint, medan required checknamn fortfarande publiceras. Bevisat safe docs hoppar även över
 typecheck/lint. Ett träd som redan passerat full profil körs inte om:
 ready/reopened med samma head, bas och träd samt preview-push med identiskt
 träd återanvänder det gröna kvittot (`scripts/workflow/ci-receipt.mjs`). Ovanpå

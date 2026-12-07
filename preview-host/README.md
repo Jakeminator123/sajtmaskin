@@ -126,6 +126,7 @@ kör deployen från ett träd som innehåller den.
 ```powershell
 fly version            # winget install Fly.flyctl  (eller https://fly.io/docs/flyctl/install/)
 fly auth whoami        # annars: fly auth login
+npm --prefix preview-host run deploy -- --plan   # jämförelse och steg, inga Fly-anrop
 npm --prefix preview-host run deploy
 fly status -a vm-fly-jakem
 curl.exe -s https://vm-fly-jakem.fly.dev/health
@@ -134,7 +135,44 @@ curl.exe -s https://vm-fly-jakem.fly.dev/health
 Deploykommandot hittar `fly` eller `flyctl` på PATH, hämtar full Git-SHA och
 bygger från ett tillfälligt snapshot av den commitens hostfiler. Ändrade eller
 nya build-inputfiler måste först committas; orelaterade lokala filer och
-`node_modules` skickas inte.
+`node_modules` skickas inte. Detsamma gäller gästens filer under `guest/`.
+
+**Gästavbilden följer med.** Samma kommando räknar gästens fingeravtryck vid
+käll-SHA:n och jämför det med `guest.fingerprint` i hostens `/health`. Skiljer
+de sig kör det före hosten: `npm run preview-warm:check`, bygger och pushar
+gästavbilden `g<fingeravtryck12>-<sha9>`, röktestar den i en engångsmaskin som
+förstörs (också vid fel och Ctrl-C) och där bildens självtest ska visa att
+baslagret används på plats inom 20 s och att första sidan svarar (H27),
+skriver ut bilden som används nu och
+återställningskommandot och stagear sedan `PREVIEW_GUEST_IMAGE`. Fallerar något
+av de stegen rörs hosten inte.
+
+**Okänd bild i drift stoppar.** Saknar bilden i drift fingeravtryck (host från
+före H22, bild byggd för hand, ingen bild) eller svarar `/health` inte, stannar
+kommandot innan något byggs eller ändras: det första bytet av gästbild kräver
+`--first-guest-image` (nekas så länge `/health` inte svarar), och en hostfix
+körs med `--host-only`. Läs
+[Första gästbilden](guest/README.md#första-gästbilden) före det första bytet.
+Flöde, återställning och larm:
+[guest/README.md](guest/README.md#ny-gästavbild-ett-kommando).
+
+**Stagad gästbild stoppar.** En stagad `PREVIEW_GUEST_IMAGE` följer med varje
+hostdeploy. Körs inget gäststeg läser kommandot `fly secrets list --json` för
+hosten och stannar före deployen om hemligheten är stagad, med två vägar ut
+(behåll bilden i drift eller byt med flit). Går svaret inte att läsa stannar
+`--host-only` också, tills läget kontrollerats för hand; se
+[guest/README.md](guest/README.md#ny-gästavbild-ett-kommando).
+
+| Flagga | Gör |
+|---|---|
+| `--plan` | Läser hostens `/health`, visar fingeravtryck, taggar och stegen som skulle köras, eller varför kommandot skulle stanna. Inga Fly-anrop. |
+| `--dry-run` | Kontrollerar snapshot och grind utan Fly-anrop och utan att läsa `/health`. |
+| `--host-only` | Hoppar över gäststeget (återställning eller akut hostfix). Kontrollen efteråt varnar i stället för att kräva `guest.current`. Stannar om `PREVIEW_GUEST_IMAGE` är stagad, och om `fly secrets list` inte kan visa det. |
+| `--apply-staged-guest-image` | Bara med `--host-only`: den stagade `PREVIEW_GUEST_IMAGE` ska i drift med hostdeployen (återställning eller medvetet byte). |
+| `--allow-unknown-staged-guest-image` | Bara med `--host-only`, inte med flaggan ovan: fortsätter med en varning när `fly secrets list` inte kan visa om `PREVIEW_GUEST_IMAGE` är stagad. Kontrollera för hand först. En stagad bild stoppar fortfarande. |
+| `--first-guest-image` | Tillåter gäststeget när bilden i drift saknar känt fingeravtryck. Nekas när bilden i drift har ett och när `/health` inte svarar. |
+| `--guest-no-cache` | Bygger gästbilden utan Flys byggcache (när rökprovet visar `warm.cache.failed` över 0). |
+| `--allow-unmerged` | Nödflagga för grinden nedan. |
 
 **Deploygrind.** Före bygget kör kommandot `git fetch origin preview master`
 och kräver att HEAD finns i `origin/preview` eller `origin/master`
@@ -147,27 +185,40 @@ ocommittade build-inputs.
 
 Efter Fly-deployen läser kommandot `https://<app>.fly.dev/health` (appnamnet
 från `fly.toml`) och kräver att `release.sourceSha` är exakt den byggda
-commiten. Skiljer den sig, saknas den eller svarar health inte efter sex
-försök med fem sekunders mellanrum avslutas kommandot med fel och releasen
-räknas som overifierad. `npm --prefix preview-host run deploy -- --dry-run`
-kontrollerar samma snapshot och grind utan Fly-anrop. `npm run test:release`
-testar grinden mot ett lokalt Git-origin och ett injicerat health-svar, utan
-nätverk eller Fly-åtkomst. Docker använder `npm ci`
+commiten och (utan `--host-only`) att `guest.current` är `true`. Skiljer de sig, saknas de eller
+svarar health inte efter sex försök med fem sekunders mellanrum avslutas
+kommandot med fel och releasen räknas som overifierad.
+`npm run test:release` testar grinden mot ett lokalt Git-origin och ett
+injicerat health-svar, och `npm run test:guest-release` testar fingeravtrycket,
+gäststeget och larmet; inget av dem använder nätverk eller Fly. Docker använder `npm ci`
 med hostens lockfil. Basbilden är fortfarande en rörlig Node-tag: samma
 käll-SHA är inte ett löfte om identisk image-digest.
 
-Wrappern skickar `PREVIEW_HOST_BUILD_SHA` som Docker build-arg. En direkt
-Docker/Fly-build utan full SHA misslyckas; en manuellt angiven SHA är byggarens
-uppgift, inte en oberoende attestering. Imagen innehåller `build-release.json`
-och OCI-labeln `org.opencontainers.image.revision`. Health läser bara den
-inbakade filen, aldrig huvudappens SHA eller runtime-env:
+Wrappern skickar `PREVIEW_HOST_BUILD_SHA` och
+`PREVIEW_HOST_GUEST_FINGERPRINT` (gästens fingeravtryck vid samma SHA) som
+Docker build-args. En direkt Docker/Fly-build utan full SHA eller fingeravtryck
+misslyckas; en manuellt angiven SHA är byggarens uppgift, inte en oberoende
+attestering. Imagen innehåller `build-release.json` och OCI-labeln
+`org.opencontainers.image.revision`. Health läser bara den inbakade filen och
+bildreferensen i `PREVIEW_GUEST_IMAGE`, aldrig huvudappens SHA, token eller
+andra hemligheter:
 
 ```json
-{"release":{"sourceSha":"<40 tecken Git-SHA>","status":"identified"}}
+{
+  "release": { "sourceSha": "<40 tecken Git-SHA>", "status": "identified" },
+  "guest": {
+    "imageTag": "g<12 hex>-<9 hex>",
+    "fingerprint": "<12 hex ur taggen>",
+    "expectedFingerprint": "<12 hex som hostens källa förväntar sig>",
+    "current": true
+  }
+}
 ```
 
 Lokal start eller saknad/ogiltig metadata ger `sourceSha: null` och
 `status: "unknown"`; `ok: true` betyder endast att hostens health-rout svarar.
+`guest.fingerprint` är `null` för taggar utan fingeravtryck (`sha-…`,
+`deployment-…`), och `current` är `null` när någon sida är okänd.
 Deploykommandot jämför `release.sourceSha` med den byggda commiten (se
 Deploygrind ovan). Kontrollera därefter att alla aktiva Fly-maskiner kör samma
 image och spara release-/image-id från Fly tillsammans med health-svaret.

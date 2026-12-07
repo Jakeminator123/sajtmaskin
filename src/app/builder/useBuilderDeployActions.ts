@@ -16,6 +16,7 @@ import { debugLog } from "@/lib/utils/debug";
 import { noteGoogleAdsConversion } from "@/lib/ads/fire-google-ads-conversion";
 import { REPAIR_ABORTED_TOAST } from "@/lib/gen/verify/repair-abort-copy";
 import { isDefaultProjectName } from "@/lib/builder/project-name-suggestion";
+import { fetchRetryingVersionBusy } from "@/lib/builder/fetch-retrying-version-busy";
 import {
   markPendingCreatedVersion,
   type PendingCreatedVersionRef,
@@ -73,6 +74,7 @@ type Args = {
   validateCss: (chatId: string, versionId: string) => Promise<{
     issues: Array<{ fileName: string; issues: Array<{ severity: string }> }>;
     fixed?: boolean;
+    verdictKept?: boolean;
     previewUrl?: string | null;
   } | null>;
 };
@@ -685,7 +687,9 @@ export function useBuilderDeployActions({
                 },
               ]);
             }
-            if (errorCount > 0 && !result.fixed) {
+            // verdictKept: a repair offer (or supersede) is pending on this
+            // version, so no AI autofix generation is started for it.
+            if (errorCount > 0 && !result.fixed && !result.verdictKept) {
               triggerAutoFix({
                 chatId: completedChatId,
                 versionId,
@@ -705,7 +709,9 @@ export function useBuilderDeployActions({
               },
             ]);
           });
-        fetch(`${engineChatBaseUrl(completedChatId)}/normalize-text`, {
+        // A verify/repair holding the version lock answers a retryable 409:
+        // retry (bounded) instead of silently skipping the clean-up.
+        fetchRetryingVersionBusy(`${engineChatBaseUrl(completedChatId)}/normalize-text`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ versionId, autoFix: true }),
@@ -721,7 +727,9 @@ export function useBuilderDeployActions({
               error?: string;
             } | null;
             if (!res.ok) throw new Error(payload?.error || "Unicode normalization failed");
-            if (payload?.changed) {
+            // Only a written clean-up is "normalized"; a pending repair offer
+            // keeps the escapes (verdictKept) and nothing was saved.
+            if (payload?.changed && payload.fixed) {
               void persistVersionErrorLogs(completedChatId, versionId, [
                 {
                   level: "info",
