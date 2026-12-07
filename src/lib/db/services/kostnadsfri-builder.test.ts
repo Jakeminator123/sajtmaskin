@@ -13,6 +13,8 @@ import { KOSTNADSFRI_CAMPAIGN_CLAIMED_PROVIDER, KOSTNADSFRI_CAMPAIGN_PROVIDER } 
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
 import { newQuickDemo, quickInviteUrl, QUICK_ATTEMPT_LIMIT, QUICK_EDIT_LEASE_MS } from "@/lib/kostnadsfri/quick-access";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
+import { prepareQuickMailTokens } from "@/lib/kostnadsfri/quick-mail-link";
+import { QUICK_START_ID_PATTERN, readQuickStartRecord } from "@/lib/kostnadsfri/quick-start";
 import type { KostnadsfriPage } from "./shared";
 import { openQuickBuilder } from "./kostnadsfri-builder";
 
@@ -165,6 +167,8 @@ describe("openQuickBuilder transaction", () => {
     const replay = await openQuickBuilder(input);
     expect(second.marker).toEqual(first.marker);
     expect(replay.marker).toEqual(first.marker);
+    // Opened with the long view key and edit key (the password path's quick link): no mail origin, no D5 guards.
+    expect(first.marker).not.toHaveProperty("origin");
     expect(fixture.invitationLocks).toEqual([slug, slug, slug]);
     const { projectId, chatId, initialVersionId } = first.marker;
     const rows = persistedRows();
@@ -221,6 +225,102 @@ describe("openQuickBuilder transaction", () => {
     await expect(openQuickBuilder(input)).rejects.toMatchObject({ status: 403 });
     expect(persistedRows().projects).toHaveLength(1);
     expect(persistedRows().versions).toHaveLength(1);
+  });
+
+  describe("mail token start right and the pending Alina start", () => {
+    const mailId = "b".repeat(32);
+    let mailToken: string;
+    const answers = [
+      { questionId: "focus" as const, position: 1 as const, kind: "choice" as const, choiceId: "offering-0", label: "Kaffe" },
+      { questionId: "action" as const, position: 2 as const, kind: "skipped" as const },
+      { questionId: "edge" as const, position: 3 as const, kind: "text" as const, text: "Lugnt och varmt" },
+    ];
+    const storedExtra = () => JSON.parse(String(fixture.db.prepare("SELECT extra_data FROM kostnadsfri_pages").get()?.extra_data));
+    beforeEach(() => {
+      const page = { id: 17, slug, company_name: draft.site.companyName, status: "active", expires_at: null } as KostnadsfriPage;
+      const prepared = prepareQuickMailTokens(page, draft, { mailId, variant: "rent" });
+      draft = prepared.next!;
+      mailToken = prepared.view;
+      fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = json_set(extra_data, '$.quickDemo', json(?))").run(JSON.stringify(draft));
+    });
+
+    it("opens with the 27-char mail token alone but never with the long view key alone", async () => {
+      await expect(openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: input.viewKey })).rejects.toMatchObject({ status: 403 });
+      expect(persistedRows().projects).toHaveLength(0);
+      const opened = await openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken });
+      expect(opened.quickStartId).toBeNull();
+      expect(storedExtra()).not.toHaveProperty("quickStart");
+      // D5: only a builder opened from the mail's own link carries the cost guards.
+      expect(opened.marker.origin).toBe("mail");
+      expect(storedExtra().quickBuilder.origin).toBe("mail");
+      expect(persistedRows().events).toEqual([`/kostnadsfri/${slug}/demokonto`, `/kostnadsfri/${slug}/skapad`]);
+    });
+
+    it("stores one pending start with the project and writes the question and build steps in the same transaction", async () => {
+      const opened = await openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken, start: { answers } });
+      expect(opened.quickStartId).toMatch(QUICK_START_ID_PATTERN);
+      const record = readQuickStartRecord(storedExtra());
+      expect(record).toMatchObject({
+        id: opened.quickStartId, projectId: opened.marker.projectId, chatId: opened.marker.chatId,
+        initialVersionId: opened.marker.initialVersionId, answers, consumedAt: null,
+        correlation: `kostnadsfri-klick/rent/${mailId}`,
+      });
+      expect(storedExtra()).toHaveProperty("quickBuilder");
+      expect(persistedRows().events).toEqual([
+        `/kostnadsfri/${slug}/demokonto`, `/kostnadsfri/${slug}/skapad`,
+        `/kostnadsfri/${slug}/fraga1-besvarad`, `/kostnadsfri/${slug}/fraga2-hoppad`, `/kostnadsfri/${slug}/fraga3-besvarad`,
+        `/kostnadsfri/${slug}/bygge`,
+      ]);
+      const referrers = fixture.db.prepare("SELECT referrer FROM page_views WHERE path LIKE '%fraga%' OR path LIKE '%bygge'").all();
+      expect(referrers.map(row => row.referrer)).toEqual(Array(4).fill(`kostnadsfri-klick/rent/${mailId}`));
+
+      // A replay, even with new answers, returns the open id and overwrites nothing.
+      const replay = await openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken,
+        start: { answers: [{ questionId: "focus", position: 1, kind: "skipped" }] } });
+      expect(replay.quickStartId).toBe(opened.quickStartId);
+      expect(readQuickStartRecord(storedExtra())).toEqual(record);
+      expect(persistedRows().events).toHaveLength(6);
+
+      // Once consumed, a later open no longer hands out the id.
+      fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = json_set(extra_data, '$.quickStart.consumedAt', ?)").run(Date.now());
+      expect((await openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken })).quickStartId).toBeNull();
+    });
+
+    it("ignores answers sent with any other key and never stores a client-reported mail id on the new steps", async () => {
+      const forged = `kostnadsfri-klick/animated/${"f".repeat(32)}`;
+      // The classic page's long view key and edit key: the start is ignored, the old events keep what they stored.
+      const classic = await openQuickBuilder({ ...input, correlation: forged, start: { answers } });
+      expect(classic.quickStartId).toBeNull();
+      expect(storedExtra()).not.toHaveProperty("quickStart");
+      expect(fixture.db.prepare("SELECT path, referrer FROM page_views ORDER BY id").all()).toEqual([
+        { path: `/kostnadsfri/${slug}/demokonto`, referrer: forged },
+        { path: `/kostnadsfri/${slug}/skapad`, referrer: forged },
+      ]);
+    });
+
+    it("stores only the server-verified mail id on the start and its steps, whatever the client reports", async () => {
+      const forged = `kostnadsfri-klick/animated/${"f".repeat(32)}`;
+      const opened = await openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken, correlation: forged, start: { answers } });
+      expect(readQuickStartRecord(storedExtra())).toMatchObject({ id: opened.quickStartId, correlation: `kostnadsfri-klick/rent/${mailId}` });
+      const steps = fixture.db.prepare("SELECT referrer FROM page_views WHERE path LIKE '%fraga%' OR path LIKE '%bygge'").all();
+      expect(steps.map(row => row.referrer)).toEqual(Array(4).fill(`kostnadsfri-klick/rent/${mailId}`));
+    });
+
+    it("hands the open start back when the visitor comes back later with only the mail link (a capped day)", async () => {
+      const opened = await openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken, start: { answers } });
+      // A later visit: the returning view's «Fortsätt där ni slutade» sends no answers, another session.
+      const later = await openQuickBuilder({ slug, sessionId: "next-day-session", userId: ownerId, viewKey: mailToken });
+      expect(later.quickStartId).toBe(opened.quickStartId);
+      expect(later.marker).toEqual(opened.marker);
+      expect(persistedRows().projects).toHaveLength(1);
+    });
+
+    it("rolls the pending start back with the project when the transaction fails", async () => {
+      fixture.interruptTelemetry();
+      await expect(openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken, start: { answers } })).rejects.toBeTruthy();
+      expect(storedExtra()).not.toHaveProperty("quickStart");
+      expect(persistedRows().events).toEqual([]);
+    });
   });
 
   it("preserves a legacy invitation binding instead of replacing its project", async () => {

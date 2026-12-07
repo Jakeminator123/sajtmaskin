@@ -25,8 +25,9 @@ import {
 } from "@/lib/kostnadsfri/company-profile";
 import { generateSlug } from "@/lib/kostnadsfri/index";
 import { newQuickDemo, quickEnabled, quickInviteUrl, readQuickDemo, sameQuickCompany } from "@/lib/kostnadsfri/quick-access";
-import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
+import { isQuickSite, prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { registerQuickMailLink } from "@/lib/db/services/kostnadsfri-quick-mail-link";
+import { ensureQuickDemo } from "@/lib/db/services/kostnadsfri-quick";
 import { getKostnadsfriQuickBuilderBySlug } from "@/lib/db/services/kostnadsfri-quick-builder-stats";
 import { prepareQuickEmailImage } from "@/lib/kostnadsfri/quick-email-image";
 import type { QuickDemo } from "@/lib/kostnadsfri/quick-access";
@@ -301,8 +302,8 @@ export async function POST(request: NextRequest) {
       }, quickMailTrace);
       if (!linked) return null;
       const fallback = new URL(quickInviteUrl(linked.page, linked.draft));
+      // D1 (2026-12-07): the short link alone may open and start; new mail links carry no fragment.
       const mailUrl = new URL(`/q/${linked.view}`, fallback.origin);
-      mailUrl.hash = fallback.hash;
       const imageStatus = await prepareQuickEmailImage(linked.image, linked.draft.site).catch(() => "unavailable");
       return {
         quickPreviewUrl: fallback.href, quickMailUrl: mailUrl.href,
@@ -310,18 +311,42 @@ export async function POST(request: NextRequest) {
         ...(imageStatus === "pending" && { quickPreviewImagePending: true }),
       };
     };
-    const quickRetry = async (row: KostnadsfriPage) => {
-      const draft = readQuickDemo(row);
-      if (!draft || !sameQuickCompany(row, companyName, companyProfile?.orgNumber, contactEmail)) return null;
+    const quickLinkResponse = async (row: KostnadsfriPage, draft: QuickDemo) => {
       const links = await quickLinks(row, draft);
       if (!links) return null;
       return NextResponse.json({ success: true, updated: true, ...links,
         page: { id: row.id, ...serializePage(row), url: getAppBaseUrl() + kostnadsfriVisitPath(slug) } },
         { headers: { "Cache-Control": "private, no-store" } });
     };
+    const quickRetry = async (row: KostnadsfriPage) => {
+      const draft = readQuickDemo(row);
+      if (!draft || !sameQuickCompany(row, companyName, companyProfile?.orgNumber, contactEmail)) return null;
+      return quickLinkResponse(row, draft);
+    };
+    // An invitation row that exists without a proposal gets one through the same
+    // call, with the row's own facts first (same mapping as the verify route).
+    const quickPrepare = async (row: KostnadsfriPage) => {
+      if (readQuickDemo(row) || !sameQuickCompany(row, companyName, companyProfile?.orgNumber, contactEmail)) return null;
+      const prepared = await ensureQuickDemo(slug, (locked) => {
+        const stored = normalizeKostnadsfriCompanyProfile(
+          (locked.extra_data as { profile?: unknown } | null)?.profile,
+        ) ?? companyProfile;
+        return prepareQuickSite({
+          companyName: locked.company_name,
+          industry: locked.industry ?? industry,
+          businessDescription: stored?.businessDescription,
+          registeredOffice: stored?.registeredOffice,
+          city: stored?.city,
+          orgNumber: stored?.orgNumber,
+          registeredAt: stored?.registeredAt,
+        });
+      });
+      if (!prepared || !sameQuickCompany(prepared.page, companyName, companyProfile?.orgNumber, contactEmail)) return null;
+      return quickLinkResponse(prepared.page, prepared.draft);
+    };
     if (existing) {
       if (preparingQuick) {
-        const retry = await quickRetry(existing);
+        const retry = (await quickRetry(existing)) ?? (await quickPrepare(existing));
         if (retry) return retry;
       }
       // Without `sentAt` this route stays create-only, so a known slug is a
@@ -473,11 +498,14 @@ export async function POST(request: NextRequest) {
     const extraData: Record<string, unknown> = {};
     if (openclawConfig) extraData.openclaw = openclawConfig;
     if (companyProfile) extraData.profile = companyProfile;
-    const quickSite = preparingQuick ? prepareQuickSite({
+    const preparedSite = preparingQuick ? prepareQuickSite({
       companyName, industry, businessDescription: companyProfile?.businessDescription,
       registeredOffice: companyProfile?.registeredOffice, city: companyProfile?.city,
       orgNumber: companyProfile?.orgNumber, registeredAt: companyProfile?.registeredAt,
     }) : null;
+    // Validate with the stored-site validator before saving: a draft that
+    // readQuickDemo would reject later must not be stored at all.
+    const quickSite = preparedSite && isQuickSite(preparedSite) ? preparedSite : null;
     const quick = quickSite ? newQuickDemo(quickSite, expiresAt) : null;
     if (quick) extraData.quickDemo = quick;
 

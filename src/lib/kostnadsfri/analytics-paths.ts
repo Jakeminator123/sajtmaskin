@@ -116,8 +116,59 @@ export function kostnadsfriEventPath(
  * anything.
  */
 export function isServerOnlyKostnadsfriPath(path: string): boolean {
+  if (parseKostnadsfriStepPath(path)) return true;
   const event = parseKostnadsfriAnalyticsPath(path)?.event;
   return event !== undefined && event !== "besok" && event !== "wizard" && event !== "konto";
+}
+
+/**
+ * Steps of the direct-link flow with Alina. Server-only: the demo route writes
+ * `alina`, the question outcomes and `bygge`; the quick-start consume route
+ * writes `byggstart`. They live beside the quick events on purpose, outside
+ * `KostnadsfriAnalyticsEvent`, so the admin funnel types and the register
+ * shape do not move until the read side counts them.
+ */
+export const KOSTNADSFRI_STEP_EVENTS = [
+  "alina",
+  "fraga1-besvarad",
+  "fraga1-hoppad",
+  "fraga2-besvarad",
+  "fraga2-hoppad",
+  "fraga3-besvarad",
+  "fraga3-hoppad",
+  "bygge",
+  "byggstart",
+] as const;
+
+export type KostnadsfriStepEvent = (typeof KOSTNADSFRI_STEP_EVENTS)[number];
+
+const STEP_EVENT_SET: ReadonlySet<string> = new Set(KOSTNADSFRI_STEP_EVENTS);
+
+export function isKostnadsfriStepEvent(segment: string): segment is KostnadsfriStepEvent {
+  return STEP_EVENT_SET.has(segment);
+}
+
+/** Synthetic path for a direct-link step, e.g. `/kostnadsfri/ikea-ab/bygge`. */
+export function kostnadsfriStepEventPath(slug: string, event: KostnadsfriStepEvent): string {
+  return `${KOSTNADSFRI_PATH_PREFIX}${slug}/${event}`;
+}
+
+/** Reverse of `kostnadsfriStepEventPath`; `null` for every other path. */
+export function parseKostnadsfriStepPath(
+  path: string,
+): { slug: string; event: KostnadsfriStepEvent } | null {
+  if (!path.startsWith(KOSTNADSFRI_PATH_PREFIX)) return null;
+  const rest = path.slice(KOSTNADSFRI_PATH_PREFIX.length).replace(/\/+$/, "");
+  const [slug, segment, ...deeper] = rest.split("/");
+  if (!slug || !segment || deeper.length > 0 || !isKostnadsfriStepEvent(segment)) return null;
+  return { slug, event: segment };
+}
+
+export function alinaQuestionStepEvent(
+  position: 1 | 2 | 3,
+  outcome: "besvarad" | "hoppad",
+): KostnadsfriStepEvent {
+  return `fraga${position}-${outcome}`;
 }
 
 /**

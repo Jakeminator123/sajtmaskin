@@ -8,7 +8,7 @@
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
 <!-- source-fingerprint: config/ai_models/manifest.json#qualityGateTiers sha256:35ec9a07b2bbf971 -->
-<!-- source-fingerprint: config/env-policy.json sha256:3a9c6baf0514de3e -->
+<!-- source-fingerprint: config/env-policy.json sha256:8b4ed6360aa72ecb -->
 <!-- source-fingerprint: data/dossiers/{hard,soft}/*/manifest.json#env-policy sha256:362037f9dbc3de92 -->
 <!-- source-fingerprint: config/control-plane/*-registry.json sha256:9e8f0f239ab04b7f -->
 
@@ -68,6 +68,7 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `GOOGLE_REDIRECT_URI`                                | `optional_runtime`     | —                                      | Yes           | No           |
 | `IMPLEMENT_UNDERSCORE_CLAW`                          | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `JWT_SECRET`                                         | `shared_runtime`       | `development`, `preview`, `production` | No            | No           |
+| `KOSTNADSFRI_DAILY_FREE_BUILDS`                      | `optional_runtime`     | `preview`, `production`                | No            | No           |
 | `KV_URL`                                             | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `LOOPIA_API`                                         | `optional_runtime`     | —                                      | Yes           | No           |
 | `LOOPIA_API_PASSWORD`                                | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
