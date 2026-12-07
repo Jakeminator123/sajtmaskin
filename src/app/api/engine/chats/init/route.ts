@@ -373,6 +373,10 @@ export async function POST(req: Request) {
         versionId: version.id,
         filesRevision: version.files_revision ?? null,
         model: engineModel,
+        // Den här skrivningen ersätter chattens snapshot. Utan nivån här
+        // tappas den, och chatten läses sedan tillbaka via modellnamnet som
+        // en annan nivå (Hög blir Extra hög, Låg blir Mellan).
+        modelTier: importTier,
         buildIntent: null,
         files: importedFiles,
         origin: importedRepoOrigin,
