@@ -629,7 +629,7 @@ export function BuilderCubeSurface({
                 type="button"
                 onClick={showAnswers}
                 data-testid="cube-new-reply"
-                className="bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:ring-ring pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium shadow-lg shadow-black/30 transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none max-sm:h-11 max-sm:px-4"
+                className="bg-primary text-primary-foreground hover:bg-primary-hover focus-visible:ring-ring pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium shadow-lg shadow-black/30 transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none max-sm:h-11 max-sm:px-4"
               >
                 <Bot className="size-3.5" aria-hidden="true" />
                 {unreadLabel(unread)} i {answersLabel}
