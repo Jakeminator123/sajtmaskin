@@ -6,11 +6,24 @@ import { requireAdminAccess } from "@/lib/auth/admin";
 import { isAdminEmailEdge } from "@/lib/auth/edge-auth";
 import { OPENCLAW } from "@/lib/config";
 import { checkOpenClawGatewayHealth } from "@/lib/openclaw/status";
+import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { ALINA_VOICE_UNAVAILABLE_COPY, alinaAudience, alinaAudienceAdmits, alinaSameOrigin } from "./alina-audience";
+import type { AlinaCampaignVisitor } from "./alina-campaign-pass";
 import { hostedAlina } from "./alina-hosted";
 
 /** A signed-in visitor that `ALINA_AVATAR_AUDIENCE` admits to hosted speech (H30). */
-export type AlinaVisitor = { userId: string; name: string; admin: boolean };
+export type AlinaAccountVisitor = { kind: "account"; userId: string; name: string; admin: boolean };
+
+/**
+ * Who hosted speech serves: an admitted account, or the campaign page's pass
+ * (H30 PR B). The talserver owner follows from the kind and is never chosen by
+ * the client: `account-<id>` or `campaign-<slug>`.
+ */
+export type AlinaVisitor = AlinaAccountVisitor | AlinaCampaignVisitor;
+
+export function alinaVisitorOwner(visitor: AlinaVisitor): string {
+  return visitor.kind === "campaign" ? "campaign-" + visitor.slug : "account-" + visitor.userId;
+}
 
 /**
  * Admit an administrator, or a signed-in account when the audience includes
@@ -18,7 +31,7 @@ export type AlinaVisitor = { userId: string; name: string; admin: boolean };
  */
 export async function alinaVisitor(
   request: NextRequest,
-): Promise<{ ok: true; visitor: AlinaVisitor } | { ok: false; status: 401 | 403 | 503 }> {
+): Promise<{ ok: true; visitor: AlinaAccountVisitor } | { ok: false; status: 401 | 403 | 503 }> {
   let user: Awaited<ReturnType<typeof getCurrentUser>>;
   try {
     user = await getCurrentUser(request);
@@ -28,7 +41,9 @@ export async function alinaVisitor(
   if (!user) return { ok: false, status: 401 };
   const admin = Boolean(user.email && isAdminEmailEdge(user.email));
   if (!alinaAudienceAdmits(alinaAudience(), { signedIn: true, admin })) return { ok: false, status: 403 };
-  return { ok: true, visitor: { userId: user.id, name: user.name || "", admin } };
+  // An unsaved campaign account carries the company's name: a neutral welcome (H30 PR B).
+  const name = isUnclaimedCampaignAccount(user) ? "" : user.name || "";
+  return { ok: true, visitor: { kind: "account", userId: user.id, name, admin } };
 }
 
 function unavailableForCustomer(status: number) {
@@ -65,12 +80,12 @@ export async function forwardAlina(
     return NextResponse.json({ error: "Begäran måste komma från samma sajt." }, { status: 403 });
   }
   // Only a visitor the route admitted (H30) skips the admin gate. A customer
-  // never sees the talserver's own errors: they name RunPod, payment status
-  // and the emergency brake.
+  // (an account or the campaign page's pass) never sees the talserver's own
+  // errors: they name RunPod, payment status and the emergency brake.
   let customer = false;
   if (remote && visitor) {
-    owner = "account-" + visitor.userId;
-    customer = !visitor.admin;
+    owner = alinaVisitorOwner(visitor);
+    customer = visitor.kind === "campaign" || !visitor.admin;
   } else if (remote) {
     const access = await requireAdminAccess(request);
     if (!access.ok) return access.response;

@@ -5,8 +5,10 @@
  * - `admin` (default): administrators only, as before H30.
  * - `accounts`: every signed-in account, including the campaign's unsaved
  *   account. Anonymous visitors keep plain text.
- * - `campaign`: reserved for PR B (the greeting on the campaign link); it
- *   admits nobody yet.
+ * - `campaign`: the visitor on the campaign mail's link (`/q/<token>`, H30
+ *   PR B) gets Alina's spoken greeting and questions there. It admits no
+ *   account by itself: it lets the page's signed pass (`alina-campaign-pass.ts`)
+ *   speak the page's own script, within the page's own daily cap.
  *
  * Administrators are always included. An unknown value is ignored, so a typo
  * keeps the avatar closed rather than open. No server imports: `src/proxy.ts`
@@ -14,7 +16,7 @@
  */
 import type { NextRequest } from "next/server";
 
-export type AlinaAudience = { accounts: boolean };
+export type AlinaAudience = { accounts: boolean; campaign: boolean };
 
 /**
  * What a customer sees for every refusal or talserver error: never the
@@ -25,13 +27,14 @@ export const ALINA_VOICE_UNAVAILABLE_COPY =
 
 export function parseAlinaAudience(raw: string | null | undefined): AlinaAudience {
   const values = (raw ?? "").split(",").map((value) => value.trim().toLowerCase());
-  return { accounts: values.includes("accounts") };
+  return { accounts: values.includes("accounts"), campaign: values.includes("campaign") };
 }
 
 export function alinaAudience(): AlinaAudience {
   return parseAlinaAudience(process.env.ALINA_AVATAR_AUDIENCE);
 }
 
+/** Signed-in accounts only: `campaign` never admits an account (H30 PR B). */
 export function alinaAudienceAdmits(
   audience: AlinaAudience,
   visitor: { signedIn: boolean; admin: boolean },

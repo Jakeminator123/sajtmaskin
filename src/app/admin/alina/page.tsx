@@ -6,6 +6,14 @@ import { readAlinaSpeechDay } from "@/lib/avatar/alina-speech-budget";
 const usd = (cents: number) =>
   (cents / 100).toLocaleString("sv-SE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " USD";
 
+/** Who hosted speech serves (H30): admin always, then accounts and the mail link's visitors. */
+function audienceText(): string {
+  const audience = alinaAudience();
+  const parts = ["admin", ...(audience.accounts ? ["inloggade konton"] : []),
+    ...(audience.campaign ? ["mejllänkens besökare"] : [])];
+  return parts.length === 1 ? "bara admin" : parts.join(", ");
+}
+
 export default async function AlinaAdminPage() {
   if (process.env.NODE_ENV !== "development" && !hostedAlina()) notFound();
   // H30: today's spoken replies for customers against the shared daily cap.
@@ -16,8 +24,8 @@ export default async function AlinaAdminPage() {
         <p className="text-muted-foreground text-sm" data-testid="alina-speech-day">
           {day
             ? `Kundernas tal ${day.day} (UTC): ${usd(day.usedCents)} av ${usd(day.globalCents)}. ` +
-              `${day.cappedAccounts} konton har nått taket på ${usd(day.userCents)}. ` +
-              `Publik: ${alinaAudience().accounts ? "inloggade konton" : "bara admin"}.`
+              `${day.capped} konton och kampanjsidor har nått sitt tak (${usd(day.userCents)} per konto, ` +
+              `${usd(day.campaignCents)} per kampanjsida). Publik: ${audienceText()}.`
             : "Dagens förbrukning för kundernas tal kunde inte läsas."}
         </p>
       ) : null}

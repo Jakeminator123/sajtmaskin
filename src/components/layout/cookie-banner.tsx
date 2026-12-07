@@ -41,6 +41,18 @@ const BELOW_MD_MEDIA_QUERY = "(max-width: 767px)";
 const BUTTON_FOCUS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
 
+/**
+ * Remsan är på väg men syns inte än: under `md`, inget sparat val och ingen
+ * publicerad höjd. Den kommer först efter `delayMs`, så en yta som mäter sin
+ * höjd direkt vid sidladdningen ser mer plats än den får behålla.
+ */
+export function cookieStripPending(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  if (!window.matchMedia(BELOW_MD_MEDIA_QUERY).matches) return false;
+  if (readStoredCookieConsent()) return false;
+  return !document.documentElement.style.getPropertyValue(COOKIE_BANNER_HEIGHT_VAR);
+}
+
 export function CookieBanner() {
   const pathname = usePathname();
   // Landningssidan äger samtycket via LanyardExperience (flip-kort på

@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  ALINA_CLOSING_LINES,
   ALINA_MAX_QUESTIONS,
+  alinaClosingLine,
+  alinaContactFirstName,
+  alinaQuestionCountText,
   buildAlinaIntro,
   buildAlinaQuestions,
   buildAlinaStart,
+  buildPersonalAlinaStart,
   type AlinaQuestion,
 } from "./alina-questions";
 import type { PhotoQuickSite, QuickSite } from "./quick-site";
@@ -233,5 +238,126 @@ describe("buildAlinaIntro", () => {
   it("buildAlinaStart samlar intro och frågor", () => {
     const site: QuickSite = themed();
     expect(buildAlinaStart(site)).toEqual({ intro: buildAlinaIntro(site), questions: buildAlinaQuestions(site) });
+  });
+});
+
+// H30 PR B: Alina greets the contact person by first name on the mail link's
+// page, only when ALINA_AVATAR_AUDIENCE includes `campaign`.
+describe("alinaContactFirstName", () => {
+  it.each([
+    ["Jakob Eberg", "Jakobs Vildmarkshotell AB", "Jakob"],
+    ["JAKOB EBERG", "Fika AB", "Jakob"],
+    ["jakob", "Fika AB", "Jakob"],
+    ["Jean-Pierre Dupont", "Fika AB", "Jean-Pierre"],
+    ["jean-pierre", "Fika AB", "Jean-Pierre"],
+    ["McKenzie", "Fika AB", "McKenzie"],
+    ["O’Brien", "Fika AB", "O’Brien"],
+    ["  Åsa   Öberg ", "Fika AB", "Åsa"],
+    ["Bo Ek", "Fika AB", "Bo"],
+    ["Ölwen", null, "Ölwen"],
+    // A name that only starts like a listed word is still a name.
+    ["Infanta Berg", "Fika AB", "Infanta"],
+    ["Hejdi Ek", "Fika AB", "Hejdi"],
+    ["Anna Svensson VD", "Fika AB", "Anna"],
+    // Known limit: a surname written first cannot be told from a first name.
+    ["Svensson Anna", "Fika AB", "Svensson"],
+  ])("godtar %j hos %j som %j", (contact, company, expected) => {
+    expect(alinaContactFirstName(contact, company)).toBe(expected);
+  });
+
+  it.each([
+    ["VD", "Fika AB"],
+    ["AB Kontakt", "Fika AB"],
+    ["CEO Anna", "Fika AB"],
+    ["Fika AB", "Fika AB"],
+    ["fika ab", "Fika AB"],
+    ["Fika Andersson", "Fika AB"],
+    ["Jakob1", "Fika AB"],
+    // Roles, titles, departments and greetings as first word.
+    ["Info", "Fika AB"],
+    ["Reception", "Fika AB"],
+    ["kundtjänst", "Fika AB"],
+    ["Innehavare", "Fika AB"],
+    ["Styrelseledamot Anna Berg", "Fika AB"],
+    ["Suppleant", "Fika AB"],
+    ["Växel", "Fika AB"],
+    ["SÄLJARE", "Fika AB"],
+    ["Info Fika", "Kaffe AB"],
+    ["info avdelningen", "Fika AB"],
+    ["Vd Anna Svensson", "Fika AB"],
+    ["Styrelsen i Fika", "Kaffe AB"],
+    ["STYRELSEN I FIKA", "Kaffe AB"],
+    ["Hej Hej", "Fika AB"],
+    ["Herr Svensson", "Fika AB"],
+    ["Dr Anna Berg", "Fika AB"],
+    ["Familjen Svensson", "Fika AB"],
+    ["Kundtjänst Väst", "Fika AB"],
+    ["Ägaren Anna", "Fika AB"],
+    ["ÄGAREN ANNA", "Fika AB"],
+    ["J.", "Fika AB"],
+    ["J", "Fika AB"],
+    ["info@fika.se", "Fika AB"],
+    ["-Jakob", "Fika AB"],
+    ["Jakob-", "Fika AB"],
+    ["x".repeat(31), "Fika AB"],
+    ["", "Fika AB"],
+    ["   ", "Fika AB"],
+    [null, "Fika AB"],
+    [undefined, "Fika AB"],
+  ])("underkänner %j hos %j", (contact, company) => {
+    expect(alinaContactFirstName(contact, company)).toBeUndefined();
+  });
+});
+
+describe("Alinas personliga hälsning (H30 PR B)", () => {
+  it("hälsar med förnamnet och nämner företaget i utkastraden", () => {
+    const start = buildAlinaStart(themed(), { personal: true, contactFirstName: "Jakob" });
+    expect(start.personal).toBe(true);
+    expect(start.intro.lines).toEqual([
+      "Hej Jakob, jag är Alina.",
+      "Jag har gjort ett första utkast till sajten för Norrlands Snickeri utifrån registret: Snickeri & inredning i Umeå.",
+    ]);
+    expect(buildAlinaIntro(themed({ place: undefined, category: "" }), { personal: true, contactFirstName: "Jakob" }).lines[1])
+      .toBe("Jag har gjort ett första utkast till sajten för Norrlands Snickeri utifrån registret.");
+    expect(buildAlinaIntro(themed({ category: "" }), { personal: true, contactFirstName: "Jakob" }).lines[1])
+      .toBe("Jag har gjort ett första utkast till sajten för Norrlands Snickeri utifrån registret, där ni finns i Umeå.");
+  });
+
+  it("behåller dagens rader när förnamnet saknas, och utan personal", () => {
+    const plain = buildAlinaStart(themed());
+    expect(buildAlinaStart(themed(), { personal: true }).intro).toEqual(plain.intro);
+    expect(plain).not.toHaveProperty("personal");
+    expect(plain.intro.lines).toEqual([
+      "Hej Norrlands Snickeri, jag är Alina.",
+      "Jag har gjort ett första utkast till er sajt utifrån registret: Snickeri & inredning i Umeå.",
+    ]);
+  });
+
+  it("bygger samma start ur sidans kontaktnamn och företagsnamn, och lägger aldrig namnet i förslaget", () => {
+    const site = themed();
+    const before = JSON.stringify(site);
+    const start = buildPersonalAlinaStart(site, { contact_name: "JAKOB Eberg", company_name: "Norrlands Snickeri AB" });
+    expect(start.intro.lines[0]).toBe("Hej Jakob, jag är Alina.");
+    expect(JSON.stringify(site)).toBe(before);
+    expect(buildPersonalAlinaStart(site, { contact_name: "Norrlands Snickeri AB", company_name: "Norrlands Snickeri AB" })
+      .intro.lines[0]).toBe("Hej Norrlands Snickeri, jag är Alina.");
+  });
+
+  it("säger frågornas antal som i dag utan personal, och «Först har jag bara …» med", () => {
+    expect(alinaQuestionCountText(3, true)).toBe(
+      "Jag har tre korta frågor, sedan bygger jag en riktig första version. Bygget kostar inget, och ni kan hoppa över det som inte passar.");
+    expect(alinaQuestionCountText(1, true)).toBe(
+      "Jag har en kort fråga, sedan bygger jag en riktig första version. Bygget kostar inget, och ni kan hoppa över frågan.");
+    expect(alinaQuestionCountText(2, false)).toBe("Jag har två korta frågor om vad sajten ska lyfta fram. Ni kan hoppa över det som inte passar.");
+    expect(alinaQuestionCountText(3, true, true)).toBe(
+      "Först har jag bara tre korta frågor, så att anpassningen blir så bra som möjligt. Bygget kostar inget, och ni kan hoppa över det som inte passar.");
+    expect(alinaQuestionCountText(1, false, true)).toBe("Först har jag bara en kort fråga om vad sajten ska lyfta fram. Ni kan hoppa över frågan.");
+  });
+
+  it("delar avslutsrepliken oförändrad", () => {
+    expect(alinaClosingLine(false, true)).toBe("Tack. Utkastet öppnas i byggaren, där ni kan fortsätta.");
+    expect(alinaClosingLine(true, false)).toBe("Då bygger jag vidare på utkastet som det är och gör en första riktig version åt er.");
+    expect(alinaClosingLine(true, true)).toBe("Tack, nu vet jag vad jag ska bygga vidare på. Jag gör en första riktig version av sajten åt er.");
+    expect(Object.values(ALINA_CLOSING_LINES)).toHaveLength(3);
   });
 });
