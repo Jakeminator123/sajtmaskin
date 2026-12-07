@@ -209,18 +209,25 @@ function normalizeText(text: string): string {
 // får aldrig bli en tjänst: sidan skulle då påstå motsatsen till registret.
 // «icke-kommersiell» med bindestreck är en egenskap, «inte minst» och «inte bara»
 // är förstärkningar, och «inom och utom Sverige» är ingen avgränsning: de behålls.
-const EXCLUSION = /(?<![\p{L}-])(?:ej|inte(?!\s+(?:minst|bara|endast|enbart)(?![\p{L}]))|icke|ingen|inga|inget|aldrig|undantag|undantaget|undantagen|förutom|exklusive|exkl\.?|utan att|(?<!(?:och|eller|som)\s)utom)(?![\p{L}-])/iu;
+// «Förutom» betyder i registertexterna «utöver» («Förutom detta säljer bolaget …»)
+// och räknas därför inte som undantag.
+const EXCLUSION = /(?<![\p{L}-])(?:ej|inte(?!\s+(?:minst|bara|endast|enbart)(?![\p{L}]))|icke|ingen|inga|inget|aldrig|undantag|undantaget|undantagen|exklusive|exkl\.?|utan att|(?<!(?:och|eller|som)\s)utom)(?![\p{L}-])/iu;
 const EXCLUSION_LINK = /[\s,;:"'«»“”(]*(?:(?:dock|men|och|samt|som|med|såvida|förutsatt att|om|heller)(?![\p{L}])[\s,;:"'«»“”(]*)*$/iu;
 // «ska inte», «skall dock ej», «bedriver inte», «bedrivs inte», «omfattas ej»:
 // hela satsen är nekad, inte bara slutet.
 const NEGATED_PREDICATE = /(?<![\p{L}])(?:ska|skall|skal|skatt|får|kan|kommer att|kommer|bedriver|driver|avser|utför|omfattar|är|\p{L}{3,}s)\s+(?:(?:dock|heller)\s+)?$/iu;
+
+// «inklusive men inte begränsat till …» och «primärt, men inte uteslutande, mot …»
+// nekar ingenting; frasen stryks och uppräkningen efter den behålls.
+const NOT_LIMITED = /(?:,\s*)?(?:(?:men|dock)\s+)?inte\s+(?:begränsa(?:t|d|de)|uteslutande)(?:\s+till)?\s*,?(?:\s+men(?![\p{L}]))?/giu;
 
 const AFFIRMED_PREDICATE = /(?<![\p{L}])(?:ska|skall|skal|skatt|kommer|bedriv\p{L}*|driv\p{L}*|erbjud\p{L}*|tillhandahåll\p{L}*|utför\p{L}*|omfattar|är)(?![\p{L}])/iu;
 
 /** Meningen fram till första undantaget; allt därefter räknar upp det bolaget inte gör. */
 function affirmedPart(sentence: string): string {
   // «försäljning av livsmedel (ej alkohol)» behåller ledet utan parentesen.
-  const text = sentence.replace(/\s*\([^()]*\)/gu, (group) => (EXCLUSION.test(group) ? "" : group));
+  const text = sentence.replace(NOT_LIMITED, " ").replace(/\s{2,}/gu, " ")
+    .replace(/\s*\([^()]*\)/gu, (group) => (EXCLUSION.test(group) ? "" : group));
   const exclusion = EXCLUSION.exec(text);
   if (!exclusion) return text;
   let kept = text.slice(0, exclusion.index);

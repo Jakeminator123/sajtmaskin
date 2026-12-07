@@ -117,7 +117,6 @@ describe("undantag som står sist, andra nekande ord och förstärkningar", () =
     // Andra sätt att neka.
     ["Bolaget ska bedriva konsultverksamhet. Bolaget ska aldrig bedriva bankrörelse.", ["Konsultverksamhet"]],
     ["Bolaget ska bedriva konsultverksamhet, exklusive finansiell rådgivning.", ["Konsultverksamhet"]],
-    ["Bolaget ska bedriva konsultverksamhet förutom finansiell rådgivning.", ["Konsultverksamhet"]],
     ["Bolaget ska bedriva konsultverksamhet utan att bedriva tillståndspliktig verksamhet.", ["Konsultverksamhet"]],
     ["Bolaget ska bedriva konsultverksamhet. Inga finansiella tjänster erbjuds.", ["Konsultverksamhet"]],
     // Inga halva rader blir kvar.
@@ -131,6 +130,20 @@ describe("undantag som står sist, andra nekande ord och förstärkningar", () =
     expect(quickActivities("Bolaget ska bedriva redovisning och inte minst skatterådgivning.", false).join(" ")).toMatch(/skatterådgivning/iu);
     const abroad = quickActivities("Bolaget ska bedriva handel med maskiner inom och utom Sverige.", false).join(" ");
     expect(abroad).toMatch(/Handel med maskiner/u);
+  });
+
+  // Ur riktiga registertexter: fraserna nekar ingenting.
+  it("«inte begränsat till», «inte uteslutande» och «förutom» är inga undantag", () => {
+    const notLimited = quickActivities("Aktiebolaget ska bedriva konsultverksamhet med vetenskaplig rådgivning inom bioteknologi, inklusive men inte begränsat till preklinisk läkemedelsutveckling.", false);
+    expect(notLimited.join(" ")).not.toMatch(/inte|begränsat/iu);
+    expect(notLimited[0]).toMatch(/^Konsultverksamhet/u);
+    const listed = quickActivities("Bolaget ska bedriva konsultverksamhet inom IT, teknik och affärsutveckling, inklusive men inte begränsat till rådgivning, utveckling, projektledning och analys.", false).join(" | ");
+    expect(listed).not.toMatch(/inte|begränsat/iu);
+    expect(listed).toMatch(/projektledning/iu);
+    const aimed = quickActivities("Aktiebolaget ska erbjuda konsulttjänster, riktade primärt, men inte uteslutande, mot företag inom detaljhandel.", false).join(" | ");
+    expect(aimed).not.toMatch(/inte|uteslutande/iu);
+    const besides = quickActivities("Aktiebolaget ska bedriva lunch och café verksamhet. Förutom detta kommer AB driva försäljning av olika kattprylar, souvenirer och presentkort.", false).join(" | ");
+    expect(besides).toMatch(/kattprylar/iu);
   });
 
   it("ger texten utan det nekade som underlag för val ur texten", () => {
