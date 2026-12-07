@@ -116,6 +116,15 @@ describe("H24: Avbryt stops the order's build and frees its locks now", () => {
     expect(await acquireUserGenerationLock("signed-in-owner")).toMatchObject({ status: "acquired" });
   });
 
+  it("frees the account at once for the template's new chat when a template switch stops the build", async () => {
+    sharedReceipt(await runningBuildLocks());
+    // While the build runs, a build in any other chat on the account is held (409).
+    expect(await acquireUserGenerationLock("signed-in-owner")).toEqual({ status: "held" });
+    expect(await (await stop()).json()).toEqual({ state: "stopped" });
+    expect(await acquireChatGenerationLock("template-chat")).toMatchObject({ status: "acquired" });
+    expect(await acquireUserGenerationLock("signed-in-owner")).toMatchObject({ status: "acquired" });
+  });
+
   it("stops a build running on this instance right away", async () => {
     sharedReceipt(await runningBuildLocks());
     let signal!: AbortSignal;

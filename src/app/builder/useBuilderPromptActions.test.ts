@@ -1,6 +1,8 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { BriefUsageReceiptError, BuilderAuthRequiredError } from "@/lib/hooks/chat/helpers-errors";
+import { revokeOpenClawBuildConsent } from "@/lib/openclaw/openclaw-store";
 import { readPendingBuilderDraft } from "@/lib/builder/pending-builder-draft";
 import { useBuilderPromptActions } from "./useBuilderPromptActions";
 import { buildRequestIntent, pendingBuildRequest } from "@/lib/hooks/chat/build-request";
@@ -11,6 +13,15 @@ vi.mock("sonner", () => ({
     error: vi.fn(),
   }),
 }));
+vi.mock("@/lib/openclaw/openclaw-store", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/openclaw/openclaw-store")>(),
+  revokeOpenClawBuildConsent: vi.fn(),
+}));
+
+beforeEach(() => {
+  vi.mocked(toast).mockClear();
+  vi.mocked(revokeOpenClawBuildConsent).mockClear();
+});
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -351,25 +362,48 @@ describe("useBuilderPromptActions", () => {
     expect(readPendingBuilderDraft()?.text).toBe("Bygg en pizzeria");
   });
 
-  // H24: only Avbryt stops a build on the server (`stoppedByCustomer`). Hem and
-  // a template switch let go of the stream and leave the build running, so
-  // they must not claim a stop the server never got.
-  it("H24: Hem lets go of a running build without claiming that the customer stopped it", () => {
+  // H24: Hem is leaving the page. The tab lets go of the stream, the build
+  // finishes on the server, and the customer is told so, not that it stopped.
+  it("H24: Hem lets go of a running build, says it finishes anyway, and claims no stop", () => {
     const args = makeArgs({ isAnyStreaming: true });
     const { result } = renderHook(() => useBuilderPromptActions(args));
     act(() => result.current.handleGoHome());
     expect(args.cancelActiveGeneration).toHaveBeenCalledOnce();
     expect(args.cancelActiveGeneration).toHaveBeenCalledWith();
+    expect(vi.mocked(toast)).toHaveBeenCalledWith("Bygget fortsätter och blir klart ändå.");
+    expect(vi.mocked(toast).mock.calls.flat().join(" ")).not.toMatch(/avbr/i);
+    expect(revokeOpenClawBuildConsent).not.toHaveBeenCalled();
     expect(args.router.push).toHaveBeenCalledWith("/");
   });
 
-  it("H24: a template switch during a build lets go of it without claiming that the customer stopped it", () => {
+  it("H24: Hem while only the order is being prepared promises no build", () => {
+    const args = makeArgs({ isPreparingPrompt: true });
+    const { result } = renderHook(() => useBuilderPromptActions(args));
+    act(() => result.current.handleGoHome());
+    expect(vi.mocked(toast)).not.toHaveBeenCalled();
+    expect(args.router.push).toHaveBeenCalledWith("/");
+  });
+
+  // H24: confirming «Avbryta pågående generering?» is an explicit stop, the
+  // same as Avbryt: the agent's pending work is revoked and the server stops
+  // the build (`stoppedByCustomer`), which frees its locks for the template.
+  it("H24: a confirmed template switch stops the build exactly like Avbryt", () => {
     const args = makeArgs({ isAnyStreaming: true, chatId: "chat_1" });
     const { result } = renderHook(() => useBuilderPromptActions(args));
     act(() => result.current.handleStartFromTemplate("template_1"));
     expect(result.current.templateSwitchDialog).toEqual({ kind: "abort-gen", templateId: "template_1" });
     act(() => result.current.confirmTemplateSwitchDialog());
     expect(args.cancelActiveGeneration).toHaveBeenCalledOnce();
-    expect(args.cancelActiveGeneration).toHaveBeenCalledWith();
+    expect(args.cancelActiveGeneration).toHaveBeenCalledWith({ stoppedByCustomer: true });
+    expect(revokeOpenClawBuildConsent).toHaveBeenCalledOnce();
+  });
+
+  it("H24: a template switch the customer called off stops nothing", () => {
+    const args = makeArgs({ isAnyStreaming: true, chatId: "chat_1" });
+    const { result } = renderHook(() => useBuilderPromptActions(args));
+    act(() => result.current.handleStartFromTemplate("template_1"));
+    act(() => result.current.cancelTemplateSwitchDialog());
+    expect(args.cancelActiveGeneration).not.toHaveBeenCalled();
+    expect(revokeOpenClawBuildConsent).not.toHaveBeenCalled();
   });
 });

@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "@/lib/builder/types";
 import { DEFAULT_MODEL_TIER } from "@/lib/builder/defaults";
-import type { ChatMessagingParams, SendMessageOutcome } from "./types";
+import type { ChatMessagingParams, ChatMessagingReturn, SendMessageOutcome } from "./types";
 
 const handleSseStream = vi.hoisted(() => vi.fn());
 const toast = vi.hoisted(() => Object.assign(vi.fn(), {
@@ -16,6 +16,7 @@ vi.mock("@/lib/utils/debug", () => ({ debugLog: vi.fn(), errorLog: vi.fn(), warn
 
 import { useChatMessaging } from "./useChatMessaging";
 import { dismissBuildRetry, STALLED_BUILD_MESSAGES } from "./build-request";
+import { useBuilderPromptActions } from "@/app/builder/useBuilderPromptActions";
 
 /**
  * H24: a build runs on on the server when its customer leaves. Only Avbryt
@@ -31,7 +32,7 @@ const stops = () => calls().filter(([, init]) => init?.method === "DELETE");
 const orderIdOf = ([, init]: Call) => (init?.headers as Record<string, string> | undefined)?.["x-build-request-id"];
 const orderId = "44444444-4444-4444-8444-444444444444";
 
-function harness(overrides: Partial<ChatMessagingParams> = {}, options: { reactStrictMode?: boolean } = {}) {
+function chatParams(overrides: Partial<ChatMessagingParams> = {}) {
   const box = { messages: [] as ChatMessage[] };
   const params: ChatMessagingParams = {
     chatId: "chat_1", setChatId: vi.fn(), chatIdParam: null, router: { replace: vi.fn() },
@@ -42,7 +43,32 @@ function harness(overrides: Partial<ChatMessagingParams> = {}, options: { reactS
     }),
     resetBeforeCreateChat: vi.fn(), ...overrides,
   };
+  return { box, params };
+}
+
+function harness(overrides: Partial<ChatMessagingParams> = {}, options: { reactStrictMode?: boolean } = {}) {
+  const { box, params } = chatParams(overrides);
   return { ...renderHook(() => useChatMessaging(params), options), box, params };
+}
+
+/** The builder's template picker during a build in chat_1, wired to the real stop. */
+function templatePicker(
+  cancelActiveGeneration: ChatMessagingReturn["cancelActiveGeneration"],
+  router: { replace: (url: string) => void; push: (url: string) => void },
+): Parameters<typeof useBuilderPromptActions>[0] {
+  return {
+    chatId: "chat_1", templateId: null, scaffoldMode: "auto", customInstructions: "", applyInstructionsOnce: false,
+    promptAssistModel: "openai/gpt-5.4", themeColors: null, selectedModelTier: DEFAULT_MODEL_TIER,
+    isCreatingChat: false, isAnyStreaming: true, isTemplateLoading: false, isPreparingPrompt: false,
+    buildMethod: "freeform", designTheme: "off", appProjectId: "project_1",
+    pendingBriefRef: { current: null }, pendingInstructionsRef: { current: null },
+    pendingInstructionsOnceRef: { current: null }, templateInitAttemptKeyRef: { current: null },
+    router, searchParams: new URLSearchParams(), setChatId: vi.fn(), setMessages: vi.fn(),
+    setCurrentPreviewUrl: vi.fn(), setSelectedVersionId: vi.fn(), setEntryIntentActive: vi.fn(),
+    setIsPreparingPrompt: vi.fn(), setCustomInstructions: vi.fn(), setDesignTheme: vi.fn(),
+    generateDynamicInstructions: vi.fn(async () => null), createNewChat: vi.fn(async () => true),
+    cancelActiveGeneration, resetBeforeCreateChat: vi.fn(), applyAppProjectId: vi.fn(),
+  };
 }
 
 /** A build stream that stays open until the client lets go of it. */
@@ -130,6 +156,34 @@ describe("leaving a build and pressing Avbryt", () => {
     await vi.waitFor(() => expect(stops()).toHaveLength(1));
     expect(stops()[0]![0]).toBe("/api/engine/chats/build-request?appProjectId=project_1");
     expect(orderIdOf(stops()[0]!)).toBe(orderIdOf(posts()[0]!));
+  });
+
+  it("stops the build exactly like Avbryt when the customer confirms «Avbryta pågående generering?» for a template", async () => {
+    serve(() => undefined);
+    openStream();
+    const { params } = chatParams();
+    const router = { replace: vi.fn(), push: vi.fn() };
+    const { result } = renderHook(() => {
+      const chat = useChatMessaging(params);
+      return { chat, picker: useBuilderPromptActions(templatePicker(chat.cancelActiveGeneration, router)) };
+    });
+    let first!: Promise<SendMessageOutcome>;
+    await act(async () => { first = result.current.chat.sendMessage("Byt färg på knappen"); });
+    await vi.waitFor(() => expect(handleSseStream).toHaveBeenCalledOnce());
+    act(() => result.current.picker.handleStartFromTemplate("template_1"));
+    act(() => result.current.picker.confirmTemplateSwitchDialog());
+    expect(await first).toStrictEqual({ status: "aborted", by: "client", stoppedByCustomer: true });
+    // The same stop as Avbryt: the server stops this order and frees its locks at
+    // once (route test "frees the account at once for the template's new chat").
+    await vi.waitFor(() => expect(stops()).toHaveLength(1));
+    const [url, init] = stops()[0]!;
+    expect(url).toBe("/api/engine/chats/chat_1/build-request");
+    expect(orderIdOf(stops()[0]!)).toBe(orderIdOf(posts()[0]!));
+    expect(init?.keepalive).toBe(true);
+    // The template starts at once in a new chat, with nothing still building.
+    act(() => result.current.picker.confirmTemplateSwitchDialog());
+    expect(router.replace).toHaveBeenCalledWith("/builder?templateId=template_1");
+    expect(posts()).toHaveLength(1);
   });
 });
 

@@ -422,10 +422,34 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
     render(<OpenClawMessage msg={reply} />);
     await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
     act(() => accept?.());
-    await act(async () => { finish({ status: "aborted", by: "client" }); });
+    await act(async () => { finish({ status: "aborted", by: "client", stoppedByCustomer: true }); });
     expect(await screen.findByText("Bygget avbröts.")).toBeTruthy();
     expect(screen.queryByText(/innan det startade/)).toBeNull();
     expect(screen.getByRole("button", { name: "Försök igen" })).toBeTruthy();
+  });
+
+  // H24: buildern släpper bygget (chattbyte, Hem) utan att stoppa det.
+  it("säger att bygget blir klart ändå när buildern släpper det utan Avbryt", async () => {
+    grantPowers();
+    let accept: (() => void) | undefined;
+    let finish: (outcome: unknown) => void = () => {};
+    const bridge = makeBridge({
+      sendMessage: vi.fn((_text: string, options?: { onTurnAccepted?: () => void }) => {
+        accept = options?.onTurnAccepted;
+        return new Promise((resolve) => { finish = resolve; });
+      }) as never,
+    });
+    registerBuilderBridge(bridge);
+    const reply = startBuildReply("sb-let-go");
+    act(() => {
+      useOpenClawStore.setState({ messages: [userTurn("u1", "Gör hero tydligare"), reply] });
+    });
+    render(<OpenClawMessage msg={reply} />);
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    act(() => accept?.());
+    await act(async () => { finish({ status: "aborted", by: "client" }); });
+    expect(await screen.findByText("Bygget fortsätter och blir klart ändå.")).toBeTruthy();
+    expect(screen.queryByText(/avbröts/)).toBeNull();
   });
 
   // Kortet läser «startat» ur liggaren när det monteras om under bygget
@@ -453,7 +477,7 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
     render(<OpenClawMessage msg={reply} />);
     expect(screen.getByText(/Bygget är startat/)).toBeTruthy();
 
-    await act(async () => { finish({ status: "aborted", by: "client" }); });
+    await act(async () => { finish({ status: "aborted", by: "client", stoppedByCustomer: true }); });
     expect(await screen.findByText("Bygget avbröts.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Försök igen" })).toBeTruthy();
     expect(bridge.sendMessage).toHaveBeenCalledTimes(1);
@@ -513,7 +537,7 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
     view.unmount();
     render(<OpenClawMessage msg={reply} />);
     expect(screen.getByText(/Bygget är startat/)).toBeTruthy();
-    await act(async () => { finish({ status: "aborted", by: "client" }); });
+    await act(async () => { finish({ status: "aborted", by: "client", stoppedByCustomer: true }); });
     expect(await screen.findByText("Bygget avbröts.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Försök igen" })).toBeTruthy();
     expect(bridge.sendMessage).toHaveBeenCalledTimes(1);
