@@ -130,6 +130,17 @@ describe("video generation API", () => {
     expect(mocks.orderVideoGeneration).not.toHaveBeenCalled();
   });
 
+  // H29: video från text är avstängd (`VIDEO_FROM_TEXT_ENABLED`). Servern är
+  // spärren, inte panelen: en order utan startbild avvisas före debitering.
+  it("refuses an order without a start image before anything is charged", async () => {
+    const { sourceMediaId: _omitted, ...textOnly } = order;
+    for (const body of [textOnly, { ...order, sourceMediaId: "" }, { ...order, sourceMediaId: null }]) {
+      expect((await create(body)).status).toBe(400);
+    }
+    expect(mocks.orderVideoGeneration).not.toHaveBeenCalled();
+    expect(mocks.after).not.toHaveBeenCalled();
+  });
+
   it("authorizes one stored order and starts a background worker after responding", async () => {
     const response = await create({ ...order, sourceMediaId: 1, prompt: " " + order.prompt + " " });
     expect(response.status).toBe(202);

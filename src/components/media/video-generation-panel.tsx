@@ -179,7 +179,8 @@ export function VideoGenerationPanel({
 
   const approvedCredits = intent?.approvedCredits;
   useEffect(() => {
-    if (autoTried.current || approvedCredits === undefined || !context?.enabled ||
+    // Only while the Video tab, with its price line, is what the customer sees.
+    if (kind !== "video" || autoTried.current || approvedCredits === undefined || !context?.enabled ||
         context.quote.credits > approvedCredits || !intent?.sourceMediaId ||
         sourceId !== intent.sourceMediaId || prompt !== intent.prompt || !prompt.trim()) return;
     // The budget is explicit in the user’s command. The price is shown before
@@ -189,7 +190,7 @@ export function VideoGenerationPanel({
       void submit(context.quote.credits);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [approvedCredits, context, intent?.prompt, intent?.sourceMediaId, prompt, sourceId, submit]);
+  }, [approvedCredits, context, intent?.prompt, intent?.sourceMediaId, kind, prompt, sourceId, submit]);
 
   useEffect(() => {
     if (!job || !isActive(job) || !context || job.projectId !== context.projectId) return;
@@ -258,7 +259,9 @@ export function VideoGenerationPanel({
             aria-pressed={kind === value}
             onClick={() => setKind(value)}
             className={`focus-visible:ring-ring h-8 rounded-md px-3 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none max-sm:h-11 max-sm:px-4 ${
-              kind === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+              // Samma markering som lägesväljaren i komposern: `bg-background`
+              // mot panelens egen bakgrund syntes inte.
+              kind === value ? "bg-primary/15 text-foreground ring-primary/40 ring-1" : "text-muted-foreground hover:text-foreground"
             }`}
           >
             {label}

@@ -204,6 +204,56 @@ describe("H29: Skapa media", () => {
     expect(screen.getByLabelText("Startbild från mediebanken")).toBeTruthy();
   });
 
+  // Buggjakten på H29: menyn «Skapa media» öppnar panelen tom. Ingenting
+  // beställs förrän både startbild och beskrivning finns, inte heller om
+  // formuläret skickas förbi den avstängda knappen.
+  it("opens empty from the menu and sends no order without a start image, even past the disabled button", async () => {
+    const fetchMock = quoteFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()} intent={{ prompt: "", insert: false }} />);
+    const order = await screen.findByRole<HTMLButtonElement>("button", { name: "Beställ video för 18 krediter" });
+    expect(order.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Beskriv hur videon ska röra sig"), { target: { value: "En solnedgång över havet" } });
+    expect(order.disabled).toBe(true);
+    await act(async () => { fireEvent.submit(order.closest("form") as HTMLFormElement); });
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText("Startbild från mediebanken"), { target: { value: "21" } });
+    expect(order.disabled).toBe(false);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+  });
+
+  it("does not send a pre-approved order while Bild is in front: the price is not on screen there", async () => {
+    const fetchMock = quoteFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()}
+      intent={{ prompt: "Löv i vinden", insert: false, approvedCredits: 20, sourceMediaId: "21" }} />);
+    // The customer turns to Bild while the price and the start images load.
+    fireEvent.click(screen.getByRole("button", { name: "Bild" }));
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+
+    // Back on Video the price is shown, and the approved order goes once.
+    fireEvent.click(screen.getByRole("button", { name: "Video" }));
+    await screen.findByText("Godkänt budgettak för videon 20 krediter");
+    await screen.findByText("Videon har sparats i mediebanken.");
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  });
+
+  it("marks the chosen kind with more than the panel's own background", () => {
+    vi.stubGlobal("fetch", quoteFetch());
+    render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()} />);
+    const video = screen.getByRole("button", { name: "Video" });
+    const image = screen.getByRole("button", { name: "Bild" });
+    expect(video.className).toContain("bg-primary/15");
+    expect(video.className).toContain("ring-1");
+    expect(image.className).not.toContain("bg-primary/15");
+    fireEvent.click(image);
+    expect(image.className).toContain("bg-primary/15");
+    expect(video.className).not.toContain("bg-primary/15");
+  });
+
   it("orders from only the description, at the shown price, when video from text is switched on", async () => {
     const fetchMock = quoteFetch();
     vi.stubGlobal("fetch", fetchMock);

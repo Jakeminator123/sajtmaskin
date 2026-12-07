@@ -41,6 +41,45 @@ describe("latestConversationReply", () => {
   });
 });
 
+// Buggjakten på H29: kortet visade mer än tidslinjen visar kunden.
+describe("latestConversationReply shows no more than the timeline shows the customer", () => {
+  const messages = [builder("u1", "user", "Gör sidfoten mörkare"), builder("a1", "assistant", "Sidfoten är mörkare nu.")];
+
+  it("skips the build outcome row written for the model, with its version ids", () => {
+    const outcome = agent("build-outcome:ver_8f3a", "Byggresultat för version ver_8f3a. Versionen är klar. Bygget utgick från ver_77c1.", {
+      anchorBuilderMessageId: "a1",
+    });
+    const rejected = agent("r2", "Byggresultat för version ver_8f3a. Alina avvisade den föreslagna åtgärden.", {
+      anchorBuilderMessageId: "a1",
+    });
+    expect(latestConversationReply(messages, [outcome, rejected])).toEqual({
+      from: "builder", id: "a1", text: "Sidfoten är mörkare nu.",
+    });
+  });
+
+  it("reads the build engine's reply the way the build card does: no reasoning, code or technical paragraph", () => {
+    const raw = [
+      "<Thinking>Kunden vill ha mörkare sidfot, jag ändrar bg-slate-900.</Thinking>",
+      "Sidfoten är mörkare nu.",
+      "",
+      "Tekniska detaljer: components/footer.tsx ändrades och en import rättades automatiskt.",
+      "",
+      'tsx file="components/footer.tsx"',
+      'export function Footer() { return <footer className="bg-slate-900" />; }',
+    ].join("\n");
+    const latest = latestConversationReply([messages[0], builder("a2", "assistant", raw)], []);
+    expect(latest).toEqual({ from: "builder", id: "a2", text: "Sidfoten är mörkare nu." });
+  });
+
+  it("has no reply from a build that is still streaming: the earlier reply stays", () => {
+    const streaming: ChatMessage = { id: "a2", role: "assistant", content: "Jag börjar med att skriva om sidfoten", isStreaming: true };
+    expect(latestConversationReply([...messages, builder("u2", "user", "Och menyn"), streaming], []))
+      .toMatchObject({ id: "a1" });
+    expect(latestConversationReply([...messages, builder("u2", "user", "Och menyn"), { ...streaming, isStreaming: false }], []))
+      .toMatchObject({ id: "a2", text: "Jag börjar med att skriva om sidfoten" });
+  });
+});
+
 describe("plainReplyText", () => {
   it("turns markdown into one short line of text", () => {
     expect(plainReplyText("## Klart\n\n- **Rubriken** är ny\n- Se [sidan](https://x.se)\n\n```tsx\nconst a = 1;\n```"))

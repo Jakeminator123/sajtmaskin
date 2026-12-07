@@ -205,7 +205,7 @@ describe("H29: a cube sheet (the block proposal) over the face in front", () => 
 
 describe("H29: the response flow between Chatt and Svar", () => {
   const twoMore = () =>
-    makeVm({ messages: [message("u1", "user"), message("a1"), message("u2", "user"), message("a2")] });
+    makeVm({ messages: [message("u1", "user"), message("a1"), message("a2"), message("a3")] });
 
   it("shows the latest reply on Chatt instead of an empty guide, and leads to Svar", () => {
     render(<Harness />);
@@ -356,10 +356,36 @@ describe("H29: Alina's face with the composer under her", () => {
     withAlina();
     const { rerender } = render(<Harness />);
     fireEvent.click(tab("Alina"));
+    // Her own message is sent and written down; nothing has come back yet.
+    rerender(<Harness vm={makeVm({ messages: [message("u1", "user"), message("a1"), message("u2", "user")] })} composerTurns={1} />);
+    expect(selected("Alina")).toBe(true);
+    expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar");
+    // One reply is one new thing, not two: what the customer wrote is not unread.
     rerender(<Harness vm={makeVm({ messages: [message("u1", "user"), message("a1"), message("u2", "user"), message("a2")] })} composerTurns={1} />);
     expect(selected("Alina")).toBe(true);
-    expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar, 2 nya");
+    expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar, 1 nya");
     expect(screen.queryByTestId("cube-new-reply")).toBeNull();
+  });
+
+  it("scrolls her face when the composer grows, and keeps the build status where the customer writes", () => {
+    withAlina();
+    const { rerender } = render(<Harness />);
+    fireEvent.click(tab("Alina"));
+    // The face itself clips (`overflow-hidden`): without its own scroll the send
+    // and order buttons of a tall composer cannot be reached.
+    const surface = within(face("avatar")).getByTestId("cube-alina-face");
+    expect(surface.className).toContain("overflow-y-auto");
+    expect(surface.contains(screen.getByLabelText("Skriv en uppdatering"))).toBe(true);
+    expect(screen.queryByTestId("cube-composer-status")).toBeNull();
+
+    rerender(<Harness statusText="Versionen misslyckades" />);
+    const status = screen.getByTestId("cube-composer-status");
+    expect(face("avatar").contains(status)).toBe(true);
+    expect(status.textContent).toContain("Versionen misslyckades");
+    // Shown once, where the composer is.
+    expect(screen.getAllByTestId("cube-composer-status")).toHaveLength(1);
+    fireEvent.click(within(status).getByRole("button", { name: "Visa bygglogg" }));
+    expect(selected(/^Bygglogg/)).toBe(true);
   });
 
   it("leaves the composer on Chatt when Alina's scene is not served here", () => {
@@ -527,7 +553,17 @@ describe("BuilderCubeSurface", () => {
     rerender(<Harness vm={makeVm({ messages: [message("u1", "user"), message("a1"), message("u2", "user")] })} />);
     expect(selected("Chatt")).toBe(true);
     expect(document.activeElement).toBe(composer);
+    // The order itself has no bubble of its own; the build it starts is what is new.
+    expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar");
+    rerender(<Harness vm={makeVm({ messages: [message("u1", "user"), message("a1"), message("u2", "user"), { ...message("a2"), isStreaming: true }] })} />);
+    expect(selected("Chatt")).toBe(true);
+    expect(document.activeElement).toBe(composer);
     expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar, 1 nya");
+    // The card still shows the reply that was read: it is not the new thing.
+    const card = screen.getByTestId("cube-latest-reply");
+    expect(card.textContent).toContain("Meddelande a1");
+    expect(card.textContent).not.toContain("nytt");
+    expect(card.getAttribute("aria-label")).toBe("Läs hela svaret från Sajtmaskin");
   });
 
   it("counts answers that arrive behind another face and clears the count once they are shown", () => {
@@ -542,7 +578,7 @@ describe("BuilderCubeSurface", () => {
       />,
     );
     expect(selected("Verktyg")).toBe(true);
-    expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar, 2 nya");
+    expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar, 1 nya");
 
     fireEvent.click(tab(/^Svar/));
     expect(tab(/^Svar/).getAttribute("aria-label")).toBe("Svar");

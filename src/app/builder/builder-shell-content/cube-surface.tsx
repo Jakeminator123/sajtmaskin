@@ -48,7 +48,10 @@ import { latestConversationReply, type LatestReply } from "@/components/builder/
 import { RelocationOutlet, type RelocationSlot } from "@/components/builder/cube/relocation";
 import { SajtagentAvatar } from "@/components/builder/chat/sajtagent/SajtagentAvatar";
 import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvider";
-import { countVisibleConversationMessages } from "@/components/builder/chat/conversation-count";
+import {
+  countIncomingConversationMessages,
+  countVisibleConversationMessages,
+} from "@/components/builder/chat/conversation-count";
 import { useAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
 import { useFullBuildLogGesture } from "@/lib/builder/full-build-log";
 import type { BuilderViewModel } from "../useBuilderPageController";
@@ -203,14 +206,16 @@ export function BuilderCubeSurface({
   // Samma räkning som chattens «N meddelanden», utom agentens hydrerade
   // historik: den laddas efter monteringen och är inte nya svar.
   const agentMessages = agent?.messages;
-  const messageCount = useMemo(
-    () =>
-      countVisibleConversationMessages(
-        vm.messages,
-        (agentMessages ?? []).filter((message) => !message.hydrated),
-      ),
-    [vm.messages, agentMessages],
-  );
+  // `messageCount` avgör när historiken har laddats; `incomingCount` är det
+  // som kan vara oläst: det som kommit till kunden. Det kunden själv skrev är
+  // aldrig «nytt», inte heller när utskicket inte vrider kuben (Alinas sida).
+  const { messageCount, incomingCount } = useMemo(() => {
+    const live = (agentMessages ?? []).filter((message) => !message.hydrated);
+    return {
+      messageCount: countVisibleConversationMessages(vm.messages, live),
+      incomingCount: countIncomingConversationMessages(vm.messages, live),
+    };
+  }, [vm.messages, agentMessages]);
 
   // Det användaren skickar från komposern vrider fram svaren: frågan och
   // svaret hamnar på Svar-sidan, inte där man skrev. Inget annat vrider —
@@ -235,13 +240,27 @@ export function BuilderCubeSurface({
       setActiveFace("chat");
     }
   }
+  // Chatt-sidan visar det senaste svaret i stället för en tom vägvisning, så
+  // den som skriver ser vad som kom utan att vrida kuben.
+  const latestReply = useMemo(
+    () => latestConversationReply(vm.messages, agentMessages ?? []),
+    [vm.messages, agentMessages],
+  );
+  const latestReplyId = latestReply?.id ?? null;
   const [trackedCount, setTrackedCount] = useState(messageCount);
-  const [seenCount, setSeenCount] = useState(messageCount);
+  const [seenCount, setSeenCount] = useState(incomingCount);
+  // Svaret som stod sist när Svar senast visades. Kortet märker bara ett svar
+  // som «nytt» när det är svaret på kortet som är oläst, inte när en annan rad
+  // (Alinas byggorder, ett bygge som pågår) har kommit sedan dess.
+  const [seenReplyId, setSeenReplyId] = useState(latestReplyId);
   if (trackedCount !== messageCount) {
     setTrackedCount(messageCount);
     // En öppnad chatt laddar sin historik efter monteringen. Den är inget
     // oläst.
-    if (trackedCount === 0) setSeenCount(messageCount);
+    if (trackedCount === 0) {
+      setSeenCount(incomingCount);
+      setSeenReplyId(latestReplyId);
+    }
   }
   const inlineConversation = conversationTogether && !cardsMode;
   const timelineInChat = inlineConversation && activeFace !== "answers";
@@ -258,8 +277,14 @@ export function BuilderCubeSurface({
   const alinaStageId = useId();
   const answersVisible = visible &&
     (cardsMode ? !layout.folded.includes("answers") : activeFace === "answers" || (inlineConversation && activeFace === "chat"));
-  if (answersVisible && seenCount !== messageCount) setSeenCount(messageCount);
-  const unread = answersVisible ? 0 : Math.max(0, messageCount - seenCount);
+  if (answersVisible && seenCount !== incomingCount) setSeenCount(incomingCount);
+  // Utan något oläst är svaret på kortet läst, också när det byts av historik
+  // som laddas sent.
+  if ((answersVisible || incomingCount === seenCount) && seenReplyId !== latestReplyId) {
+    setSeenReplyId(latestReplyId);
+  }
+  const unread = answersVisible ? 0 : Math.max(0, incomingCount - seenCount);
+  const unreadOnCard = latestReplyId !== seenReplyId ? unread : 0;
 
   // Visar en sida oavsett läge: kuben vrids dit; i kortläget fälls kortet ut
   // och lyfts överst.
@@ -308,13 +333,6 @@ export function BuilderCubeSurface({
   }, [sheetActive, dismissSheet]);
   const showAnswers = useCallback(() => changeFace("answers"), [changeFace]);
 
-  // Chatt-sidan visar det senaste svaret i stället för en tom vägvisning, så
-  // den som skriver ser vad som kom utan att vrida kuben.
-  const latestReply = useMemo(
-    () => latestConversationReply(vm.messages, agentMessages ?? []),
-    [vm.messages, agentMessages],
-  );
-
   // «Skriv ett nytt meddelande» på Svar-sidan vrider fram Chatt och lägger
   // markören i komposern när sidan går att nå (efter vridningen).
   const chatFaceRef = useRef<HTMLDivElement>(null);
@@ -356,6 +374,30 @@ export function BuilderCubeSurface({
   const sitemapVisible = visible &&
     (cardsMode ? !layout.folded.includes("sitemap") : activeFace === "sitemap");
 
+  // Statusen står där man skriver (`statusText`): på Chatt, och under Alina
+  // när komposern står där.
+  const composerStatusRow = useMemo(() => composerStatus ? (
+    <div
+      className="border-border/60 bg-muted/30 text-muted-foreground mx-4 mb-2 flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs"
+      role="status"
+      data-testid="cube-composer-status"
+    >
+      {isStreaming ? (
+        <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+      ) : (
+        <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
+      )}
+      <span className="text-foreground/90 min-w-0 flex-1 truncate">{composerStatus}</span>
+      <button
+        type="button"
+        onClick={showBuildLog}
+        className="hover:text-foreground focus-visible:ring-ring shrink-0 rounded-sm underline underline-offset-2 focus-visible:ring-2 focus-visible:outline-none"
+      >
+        Visa bygglogg
+      </button>
+    </div>
+  ) : null, [composerStatus, isStreaming, showBuildLog]);
+
   const faces = useMemo<Record<CubeFaceId, CubeFaceSpec>>(
     () => ({
       chat: {
@@ -369,7 +411,7 @@ export function BuilderCubeSurface({
             {timelineInChat ? (
               <RelocationOutlet slot={slots.timeline} className="relative min-h-0 flex-1 overflow-hidden" />
             ) : !cardsMode && !inlineConversation && latestReply ? (
-              <LatestReplyCard reply={latestReply} unread={unread} onOpen={showAnswers} />
+              <LatestReplyCard reply={latestReply} unread={unreadOnCard} onOpen={showAnswers} />
             ) : !cardsMode && !inlineConversation ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-4 text-center">
                 <span className="bg-primary/10 text-primary flex size-10 items-center justify-center rounded-full">
@@ -385,27 +427,7 @@ export function BuilderCubeSurface({
               <div className="flex-1" />
             )}
             <div>
-              {composerStatus ? (
-                <div
-                  className="border-border/60 bg-muted/30 text-muted-foreground mx-4 mb-2 flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs"
-                  role="status"
-                  data-testid="cube-composer-status"
-                >
-                  {isStreaming ? (
-                    <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
-                  )}
-                  <span className="text-foreground/90 min-w-0 flex-1 truncate">{composerStatus}</span>
-                  <button
-                    type="button"
-                    onClick={showBuildLog}
-                    className="hover:text-foreground focus-visible:ring-ring shrink-0 rounded-sm underline underline-offset-2 focus-visible:ring-2 focus-visible:outline-none"
-                  >
-                    Visa bygglogg
-                  </button>
-                </div>
-              ) : null}
+              {composerOnAlina ? null : composerStatusRow}
               {!composerInHistory && !composerOnAlina && <RelocationOutlet slot={slots.composer} />}
             </div>
           </div>
@@ -487,7 +509,10 @@ export function BuilderCubeSurface({
         label: "Alina",
         icon: <Video />,
         content: (
-          <div className="flex h-full min-h-0 flex-col">
+          // Rullar som Chatt-sidan: komposern växer med verktygsraden,
+          // webbsidan och «Skapa media», och sidan klipper annars bort Skicka
+          // och beställningsknappen.
+          <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-testid="cube-alina-face">
             {/* Alltid första barnet: scenen monteras aldrig om när komposern
                 kommer eller går, och ihopfälld är den dold men igång. */}
             <div id={alinaStageId} hidden={composerOnAlina && alinaFolded} className="min-h-0 flex-1">
@@ -497,11 +522,12 @@ export function BuilderCubeSurface({
               <>
                 {alinaFolded ? (
                   latestReply ? (
-                    <LatestReplyCard reply={latestReply} unread={unread} onOpen={showAnswers} />
+                    <LatestReplyCard reply={latestReply} unread={unreadOnCard} onOpen={showAnswers} />
                   ) : (
                     <div className="flex-1" />
                   )
                 ) : null}
+                {composerStatusRow}
                 <div className="border-border/60 flex shrink-0 justify-center border-t px-3 pt-1">
                   <button
                     type="button"
@@ -543,7 +569,7 @@ export function BuilderCubeSurface({
     [
       agent?.available,
       agent?.configured,
-      composerStatus,
+      composerStatusRow,
       fullLogGesture,
       inlineConversation,
       timelineInChat,
@@ -569,6 +595,7 @@ export function BuilderCubeSurface({
       slots.timeline,
       statusText,
       unread,
+      unreadOnCard,
       vm.activeVersionId,
       vm.chatId,
       vm.currentPreviewUrl,
