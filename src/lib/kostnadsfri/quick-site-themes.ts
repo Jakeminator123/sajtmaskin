@@ -1,11 +1,13 @@
 /**
- * Snabbspårets branschteman: fjorton utseenden som täcker utskicksverktygets
- * branschregister (JakobScrape `schemas/branscher.json`, 53 etiketter).
+ * Snabbspårets teman: tretton branschteman som täcker utskicksverktygets
+ * branschregister (JakobScrape `schemas/branscher.json`, 53 etiketter), och det
+ * neutrala temat `original`.
  *
  * Tema-id:na är desamma som mejlens visuella teman, så ett företag möter samma
  * känsla i mejlet och på förslaget. Här finns ingen egen branschlista:
  * etiketten kommer som fritext i `industry` och sorteras med nyckelord, och en
- * okänd etikett faller till det neutrala temat i stället för att gissas.
+ * okänd etikett gissas aldrig. Nya förslag får aldrig det neutrala temat; det
+ * finns kvar för att förslag som redan är sparade med det ska kunna visas.
  */
 
 export const QUICK_THEME_IDS = [

@@ -202,11 +202,27 @@ export function isThemedQuickSite(value: unknown): value is ThemedQuickSite {
     });
 }
 
-function initials(brand: string): string {
+// Småord och bolagsform bär inget av namnet: «Kod i Väst AB» blir «KV», inte «KI».
+const MINOR_WORDS = new Set([
+  "och", "i", "på", "av", "för", "med", "till", "vid", "the", "and", "of",
+  "ab", "hb", "kb", "aktiebolag", "aktiebolaget", "handelsbolag", "handelsbolaget", "kommanditbolag",
+]);
+
+/** Monogrammet: första bokstaven i namnets två första bärande ord. */
+export function quickMonogram(brand: string): string {
   const words = brand.split(/[\s&/+-]+/u).filter((word) => /^[\p{L}\p{N}]/u.test(word));
-  const letters = (words.length > 1 ? [words[0], words[1]] : [brand]).map((word) => [...word][0] ?? "");
+  const significant = words.filter((word) => !MINOR_WORDS.has(word.replace(/\.+$/u, "").toLocaleLowerCase("sv-SE")));
+  const chosen = (significant.length > 0 ? significant : words).slice(0, 2);
+  const letters = (chosen.length > 0 ? chosen : [brand]).map((word) => [...word][0] ?? "");
   const mark = letters.join("").toLocaleUpperCase("sv-SE");
   return mark || "•";
+}
+
+/** Ord från denna längd får inte plats i en stor rubrik på mobil. */
+const LONG_WORD = 16;
+
+function hasLongWord(text: string): boolean {
+  return text.split(/[\s-]+/u).some((word) => [...word].length >= LONG_WORD);
 }
 
 // Samma regler som fotomallarna: inga skript, inga externa resurser, inga
@@ -218,7 +234,12 @@ export function renderThemedQuickSiteHtml(site: ThemedQuickSite): string {
   const company = escapeHtml(site.companyName);
   const brandName = quickBrandName(site.companyName);
   const brand = escapeHtml(brandName);
-  const mark = escapeHtml(initials(brandName));
+  const mark = escapeHtml(quickMonogram(brandName));
+  // Ett ord som är längre än raden måste brytas mitt i. Rubrikerna med namnet
+  // blir därför mindre när namnet har ett långt ord, så att det bryts mellan orden.
+  const longName = hasLongWord(brandName);
+  const h2Named = longName ? ' class="named"' : "";
+  const h1Named = longName && site.heading.includes(brandName) ? h2Named : "";
   const lines = site.heading.trim().split(/\n+/).map(escapeHtml);
   const heading = lines.length === 1 ? lines[0] : `${lines.slice(0, -1).join("<br>")}<br><em>${lines.at(-1)}</em>`;
   const eyebrow = escapeHtml(site.place ? `${site.category} · ${site.place}` : site.category);
@@ -229,7 +250,7 @@ export function renderThemedQuickSiteHtml(site: ThemedQuickSite): string {
   ].filter((fact): fact is [string, string] => Boolean(fact[1]))
     .map(([term, detail]) => `<div><dt>${term}</dt><dd>${escapeHtml(detail)}</dd></div>`).join("");
   const footnote = [site.category, site.place, site.orgNumber && `Org.nr ${site.orgNumber}`].filter(Boolean).join(" · ");
-  const bodyClass = `themed t-${site.template} l${site.look % 3}${theme.upper ? " upper" : ""}`;
+  const bodyClass = `themed t-${site.template} l${site.look % 3}${theme.upper ? " upper" : ""}${longName ? " long-name" : ""}`;
   const styles = themedSiteStyles({
     palette: theme.palettes[Math.floor(site.look / 3) % theme.palettes.length],
     display: theme.display, weight: quickDisplayWeight(theme), pattern: theme.pattern,
@@ -241,15 +262,15 @@ export function renderThemedQuickSiteHtml(site: ThemedQuickSite): string {
 <body class="${bodyClass}" id="start"><a class="skip" href="#innehall">Till innehållet</a>
 <header class="mast"><div class="wrap headrow"><span class="mono" aria-hidden="true">${mark}</span><a href="#start" class="wordmark">${brand}</a><nav aria-label="Huvudmeny"><a href="#utbud">${theme.nav}</a><a href="#om">Om oss</a><a href="#kontakt">Kontakt</a></nav></div></header>
 <main id="innehall"><section class="hero" aria-labelledby="rubrik"><div class="wrap hero-grid">
-<div class="hero-copy"><p class="eyebrow">${eyebrow}</p><h1 id="rubrik">${heading}</h1>
+<div class="hero-copy"><p class="eyebrow">${eyebrow}</p><h1 id="rubrik"${h1Named}>${heading}</h1>
 <p class="intro">${escapeHtml(site.introduction)}</p><div class="actions"><a class="action" href="#utbud">${theme.action} <span aria-hidden="true">↓</span></a><a class="ghost" href="#kontakt">Kontakt</a></div></div>
 <div class="art" aria-hidden="true"><span class="seal">${mark}</span>${site.place ? `<span class="art-tag">${escapeHtml(site.place)}</span>` : ""}</div>
 </div></section>
 <section class="offer wrap" id="utbud" aria-labelledby="utbud-rubrik"><p class="eyebrow">${theme.nav}</p><h2 id="utbud-rubrik">${theme.section}</h2><ol class="cards">${cards}</ol></section>
 <section class="steps" aria-labelledby="steg-rubrik"><div class="wrap"><p class="eyebrow">Så går det till</p><h2 id="steg-rubrik">Tre enkla steg.</h2><ol>${steps}</ol></div></section>
-<section class="about wrap" id="om" aria-labelledby="om-rubrik"><div><p class="eyebrow">Om oss</p><h2 id="om-rubrik">Om ${brand}.</h2></div>
+<section class="about wrap" id="om" aria-labelledby="om-rubrik"><div><p class="eyebrow">Om oss</p><h2 id="om-rubrik"${h2Named}>Om ${brand}.</h2></div>
 <div><p class="about-text">${escapeHtml(site.about)}</p><dl class="facts">${facts}</dl></div></section>
-<section class="contact" id="kontakt" aria-labelledby="kontakt-rubrik"><div class="wrap contact-box"><div><p class="eyebrow">Kontakt</p><h2 id="kontakt-rubrik">Hör av er till ${brand}.</h2></div>
+<section class="contact" id="kontakt" aria-labelledby="kontakt-rubrik"><div class="wrap contact-box"><div><p class="eyebrow">Kontakt</p><h2 id="kontakt-rubrik"${h2Named}>Hör av er till ${brand}.</h2></div>
 <p class="placeholder">Här visas telefon, e-post och adress. Ni lägger till uppgifterna när ni öppnar förslaget i byggaren.</p></div></section></main>
 <footer><div class="wrap footrow"><div><p class="footbrand">${company}</p><p>${escapeHtml(footnote)}</p></div><a href="#start">Till toppen <span aria-hidden="true">↑</span></a></div></footer>
 </body></html>`;
