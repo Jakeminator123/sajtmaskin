@@ -103,8 +103,9 @@ frågar äger chatten innan något versionsbundet läggs till.
 | Kontext | När | Ägare |
 |---|---|---|
 | Builderläge: chatt, aktiv version, previewadress, byggprofil, de åtta senaste meddelandena mellan användaren och byggmotorn (märkta så, utan builderns egna reparations- och F3-promptar), den första briefen när den fallit utanför fönstret, kodutdrag | Alltid i buildern | `context-helpers.ts` → `use-dev-context-effects.ts` → `server-context.ts` |
-| **Filmanifest**: sidor, layout och komponenter som sidorna importerar först med typ och storlek, övriga sökvägar utan storlek; rubriken säger «visar X av N» | Alltid när en ägd chatt är öppen | `chat-context-policy.ts` (`navigate`), `resolve-file-context.ts` |
-| Full kod | På uttrycklig begäran («läs koden», «hela projektet») eller `OC_DEBUG` | `chat-context-policy.ts` |
+| **Filmanifest**: sidor, layout och komponenter som sidorna importerar först med typ och storlek, övriga sökvägar utan storlek; rubriken säger «visar X av N» | När en ägd chatt är öppen och hela koden inte skickas | `chat-context-policy.ts` (`navigate`), `resolve-file-context.ts` |
+| Full kod | Automatiskt i stället för manifestet när en inloggad ägares aktiva version är liten: högst 40 filer och 60 000 tecken (H23). En tur som bara får kodutdraget från den öppna sidan (frågor med «förklara» eller «koden») får varken manifest eller hel kod. Annars på uttrycklig begäran («läs koden», «hela projektet») eller `OC_DEBUG`. Gäster får aldrig koden. | `server-context.ts` (`OPENCLAW_SMALL_SITE_FULL_CODE_*`), `chat-context-policy.ts` |
+| Läsrundor (`[Filinnehåll]`) | Bara rundorna i den pågående frågan skickas i full längd; en registersökning (`[Registerträffar]`) i samma fråga börjar ingen ny. Äldre rundor ersätts i anropet med en kort rad om vad som lästes, och med hela koden i kontexten även den pågående. Över 40 meddelanden släpper klienten de rensade raderna först. Det sparade samtalet ändras inte. | `read-files.ts` (`compactOpenClawReadHistory`), `useOpenClawChat.ts`, chat-routen |
 | Verifierings- och reparationsfynd, tidslinje, live review | Vid gransknings-/felintention | `review-context.ts`, `findings-context.ts` |
 | Preview-VM:ens logg, bug-hunt-fynd, Sajtmaskins egen källkod | Bara `OC_DEBUG` (källkod kräver dessutom operatörstoken) | `preview-log-context.ts`, `repo-context.ts` |
 
