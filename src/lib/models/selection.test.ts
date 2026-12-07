@@ -29,7 +29,7 @@ describe("resolveModelSelection", () => {
     expect(result).toEqual({ modelId: "pro", modelTier: "pro" });
   });
 
-  it("returns DEFAULT_MODEL_ID when all inputs are null/undefined", () => {
+  it("returns the legacy fallback (Mellan), not the new-build default, when all inputs are null/undefined", () => {
     const result = resolveModelSelection({});
     expect(result).toEqual({
       modelId: "max",

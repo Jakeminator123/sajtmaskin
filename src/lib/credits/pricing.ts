@@ -16,6 +16,7 @@ import {
   type QualityLevel,
   canonicalizeModelId,
   DEFAULT_MODEL_ID,
+  LEGACY_FALLBACK_MODEL_ID,
   QUALITY_TO_MODEL,
   MODEL_LABELS,
 } from "@/lib/models/catalog";
@@ -110,10 +111,12 @@ export const TYPICAL_GENERATION_CREDITS: {
 };
 
 /**
- * Den kostnadsfria första genereringen gäller bara de billiga nivåerna (H03).
- * `codex` är den dolda kompatibilitetsprofilen med samma modell och kostnad som Mellan.
+ * Den kostnadsfria första genereringen gäller Låg, Mellan och Hög. Extra hög
+ * är undantagen (H03; Hög lades till av ägarbeslutet 2026-12-06, H19, så att
+ * gratisbygget kan köras på förvalet). `codex` är den dolda
+ * kompatibilitetsprofilen med samma modell och kostnad som Mellan.
  */
-export const FREE_GENERATION_MODEL_TIERS: readonly ModelTier[] = ["pro", "max", "codex"];
+export const FREE_GENERATION_MODEL_TIERS: readonly ModelTier[] = ["pro", "max", "codex", "premium"];
 
 /** Fullt upplöst prislista — ett tal per debiterbar åtgärd. */
 export type CreditActionPrices = {
@@ -288,12 +291,57 @@ function resolveModelTier(context: PricingContext = {}): ModelTier {
   if (context.quality && QUALITY_TO_MODEL[context.quality]) {
     return QUALITY_TO_MODEL[context.quality];
   }
-  return DEFAULT_MODEL_ID;
+  // Utan tolkbar nivå (t.ex. reparationsvägens `chat.model`, ett konkret
+  // modell-id) prissätts åtgärden som förut på Mellan, aldrig på det nya
+  // förvalet Hög (H19).
+  return LEGACY_FALLBACK_MODEL_ID;
 }
 
 /** Får nivån i `context` använda kontots kostnadsfria första generering? */
 export function isFreeGenerationModelTier(context: PricingContext = {}): boolean {
   return FREE_GENERATION_MODEL_TIERS.includes(resolveModelTier(context));
+}
+
+/** Nivåerna förvalet sänks till, i ordning, när kunden inte kan starta på Hög. */
+const NEW_BUILD_FALLBACK_TIERS = ["max", "pro"] as const satisfies readonly ModelTier[];
+
+/**
+ * Förvald nivå för ett nytt bygge (ägarbeslut 2026-12-06, H19 D3).
+ *
+ * Hög ({@link DEFAULT_MODEL_ID}) när kunden kan starta på Hög: saldot når Högs
+ * startkrav, kontots kostnadsfria generering finns kvar och gäller Hög,
+ * kampanjbygget ingår i inbjudan, kontot är ett testkonto eller saldot är
+ * okänt. Annars den högsta nivå saldot räcker till (Mellan, sedan Låg). Räcker
+ * saldot inte till någon nivå blir det Hög, och den vanliga saldospärren visar
+ * vad som krävs.
+ *
+ * Bara ett förval: ett uttryckligt val och en befintlig chatts sparade nivå
+ * ändras aldrig av regeln, och grinden (`evaluateCredits`) avgör alltid.
+ * `action` är det första debiterbara steget: `prompt.create` för ett nytt
+ * bygge, `prompt.refine` när chatten redan har en version (import, snabbsajt).
+ */
+export function resolveNewBuildDefaultTier(input: {
+  action?: "prompt.create" | "prompt.refine";
+  balance?: number | null;
+  freeGenerationAvailable?: boolean;
+  campaign?: boolean;
+  unlimited?: boolean;
+  overrides?: CreditPriceOverrides | null;
+}): ModelTier {
+  const preferred = DEFAULT_MODEL_ID;
+  if (input.campaign || input.unlimited) return preferred;
+  if (input.freeGenerationAvailable && isFreeGenerationModelTier({ modelId: preferred })) {
+    return preferred;
+  }
+  const balance = input.balance;
+  if (typeof balance !== "number" || !Number.isFinite(balance)) return preferred;
+  const action = input.action ?? "prompt.create";
+  for (const tier of [preferred, ...NEW_BUILD_FALLBACK_TIERS]) {
+    if (balance >= getCreditStartRequirement(action, { modelId: tier }, input.overrides)) {
+      return tier;
+    }
+  }
+  return preferred;
 }
 
 /**

@@ -22,13 +22,13 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | 4. Avräkning vid för lågt saldo | Mergad | Golv -10, resten skrivs av (`written_off`). Negativt saldo stoppar nästa debiterbara åtgärd. Kunden får ett saldobesked i strömmen. |
 | 5. Godkänt kostnadstak | Byggs inte | E3 ersätter den. |
 | 6. Körningar utan version | Återstår | Kräver ägarens uttryckliga bekräftelse på en ny PR. |
-| 7. Gratis bara på Låg och Mellan | Mergad | |
+| 7. Gratis bara på Låg och Mellan | Ersatt | Ägarbeslutet 2026-12-06 i [H19](H19-hog-som-forval-och-importgrind.md): gratisgenereringen gäller Låg, Mellan och Hög; Extra hög är fortsatt betald. |
 | 8. Inget minussaldo i fasta drag | Mergad | Tips och analys svarar 402. |
 | 9. Debiterat och Marginal netto i admin | Mergad | Exklusive moms; avskrivet räknas inte som intäkt. |
 
 **Uppföljning ur granskningarna och PR-texten:**
 
-- Importen (`src/app/api/engine/chats/init/route.ts`) grindas på byggets startkrav (Låg 10) men drar det fasta priset (Låg 7). Skicka `fixedPriceOnly` även där (P2, påverkan 1).
+- Importen (`src/app/api/engine/chats/init/route.ts`) kräver nu bara det fasta priset den drar (Låg 7) genom `fixedPriceOnly`, som planläget. Ett test låser det ([H19](H19-hog-som-forval-och-importgrind.md) D4).
 - Startpaketets 49 credits räcker inte till Hög (60) eller Extra hög (95).
 - Video blir cirka 3 gånger dyrare i credits när H03 är promotad, eftersom videon läser samma inställning.
 - `/api/credits/check` speglar inte kampanjkontots spärr vid publicering.

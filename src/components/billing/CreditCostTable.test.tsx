@@ -71,7 +71,7 @@ describe("H03: prissidan visar startkrav och typisk kostnad", () => {
       screen.getByText(new RegExp(`upp till ${GENERATION_OVERDRAFT_CREDITS} credits mer än saldot`)),
     ).toBeTruthy();
     expect(screen.getByText(/Nedladdning fungerar alltid/)).toBeTruthy();
-    expect(screen.getByText(/Låg eller Mellan är kostnadsfri/)).toBeTruthy();
+    expect(screen.getByText(/Låg, Mellan eller Hög är kostnadsfri/)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/räcker till/);
   });
 });

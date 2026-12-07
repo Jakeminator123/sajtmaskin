@@ -23,6 +23,8 @@ type Params = {
   promptParam: string | null;
   guidedProjectId?: string | null;
   hydratedPromptId?: string | null;
+  /** False tills det nya byggets förval är satt (H19); det guidade bygget väntar. */
+  isModelTierReady?: boolean;
   setSelectedModelTier: Dispatch<SetStateAction<ModelTier>>;
   promptActions: { requestCreateChat: (message: string) => unknown };
 };
@@ -52,6 +54,7 @@ export function useBuilderAutoStartGeneration({
   promptParam,
   guidedProjectId,
   hydratedPromptId,
+  isModelTierReady = true,
   setSelectedModelTier,
   promptActions,
 }: Params) {
@@ -74,10 +77,11 @@ export function useBuilderAutoStartGeneration({
   useEffect(() => {
     if (!isAuthenticated || buildMethod !== "freeform" || templateId || chatId || promptParam || !resolvedPrompt?.trim()) return;
     if (!guidedProjectId || !hydratedPromptId || promptId !== hydratedPromptId) return;
+    if (!isModelTierReady) return;
     if (takeGuidedStart(guidedProjectId, hydratedPromptId)) {
       void promptActionsRef.current.requestCreateChat(resolvedPrompt);
     }
-  }, [isAuthenticated, buildMethod, templateId, chatId, promptParam, resolvedPrompt, guidedProjectId, hydratedPromptId, promptId]);
+  }, [isAuthenticated, buildMethod, templateId, chatId, promptParam, resolvedPrompt, guidedProjectId, hydratedPromptId, promptId, isModelTierReady]);
 
   useEffect(() => {
     if (

@@ -2,8 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   CREDIT_COST_BREAKDOWN,
   DEFAULT_CREDIT_ACTION_PRICES,
+  FREE_GENERATION_MODEL_TIERS,
   getCreditCost,
+  getCreditStartRequirement,
+  isFreeGenerationModelTier,
   resolveCreditActionPrices,
+  resolveNewBuildDefaultTier,
   toCreditCostBreakdown,
   type CreditPriceOverrides,
 } from "./pricing";
@@ -147,5 +151,71 @@ describe("getCreditCost overrides", () => {
   it("treats null/undefined overrides as the default price list", () => {
     expect(getCreditCost("wizard.enrich", {}, null)).toBe(DEFAULT_CREDIT_ACTION_PRICES.wizard);
     expect(getCreditCost("wizard.enrich", {}, undefined)).toBe(DEFAULT_CREDIT_ACTION_PRICES.wizard);
+  });
+});
+
+describe("kostnadsfri första generering (H03, H19)", () => {
+  it("gäller Låg, Mellan och Hög men inte Extra hög", () => {
+    expect(isFreeGenerationModelTier({ modelId: "pro" })).toBe(true);
+    expect(isFreeGenerationModelTier({ modelId: "max" })).toBe(true);
+    expect(isFreeGenerationModelTier({ modelId: "premium" })).toBe(true);
+    expect(isFreeGenerationModelTier({ modelId: "ultra" })).toBe(false);
+    expect(FREE_GENERATION_MODEL_TIERS).not.toContain("ultra");
+  });
+
+  it("prissätter ett okänt modell-id på Mellan, inte på det nya förvalet Hög", () => {
+    expect(getCreditStartRequirement("prompt.refine", { modelId: "okänd-modell" })).toBe(
+      getCreditStartRequirement("prompt.refine", { modelId: "max" }),
+    );
+    expect(getCreditCost("prompt.create", {})).toBe(getCreditCost("prompt.create", { modelId: "max" }));
+  });
+});
+
+describe("resolveNewBuildDefaultTier (H19 D3)", () => {
+  const highStart = getCreditStartRequirement("prompt.create", { modelId: "premium" });
+  const midStart = getCreditStartRequirement("prompt.create", { modelId: "max" });
+  const lowStart = getCreditStartRequirement("prompt.create", { modelId: "pro" });
+
+  it("förväljer Hög när saldot når Högs startkrav", () => {
+    expect(resolveNewBuildDefaultTier({ balance: highStart })).toBe("premium");
+    expect(resolveNewBuildDefaultTier({ balance: highStart + 100 })).toBe("premium");
+  });
+
+  it("förväljer Hög när den kostnadsfria genereringen finns kvar, oavsett saldo", () => {
+    expect(resolveNewBuildDefaultTier({ balance: 0, freeGenerationAvailable: true })).toBe("premium");
+  });
+
+  it("förväljer Hög för kampanjbygget och för testkonton", () => {
+    expect(resolveNewBuildDefaultTier({ balance: 0, campaign: true })).toBe("premium");
+    expect(resolveNewBuildDefaultTier({ balance: 0, unlimited: true })).toBe("premium");
+  });
+
+  it("sänker till den högsta nivå saldot räcker till", () => {
+    expect(resolveNewBuildDefaultTier({ balance: highStart - 1 })).toBe("max");
+    expect(resolveNewBuildDefaultTier({ balance: midStart })).toBe("max");
+    expect(resolveNewBuildDefaultTier({ balance: midStart - 1 })).toBe("pro");
+    expect(resolveNewBuildDefaultTier({ balance: lowStart })).toBe("pro");
+  });
+
+  it("förväljer Hög när saldot inte räcker till någon nivå, så saldospärren visar kravet", () => {
+    expect(resolveNewBuildDefaultTier({ balance: lowStart - 1 })).toBe("premium");
+    expect(resolveNewBuildDefaultTier({ balance: -3 })).toBe("premium");
+  });
+
+  it("förväljer Hög när saldot är okänt", () => {
+    expect(resolveNewBuildDefaultTier({})).toBe("premium");
+    expect(resolveNewBuildDefaultTier({ balance: null })).toBe("premium");
+    expect(resolveNewBuildDefaultTier({ balance: Number.NaN })).toBe("premium");
+  });
+
+  it("räknar med ändringens startkrav när första steget är en förfining", () => {
+    const highRefine = getCreditStartRequirement("prompt.refine", { modelId: "premium" });
+    expect(resolveNewBuildDefaultTier({ action: "prompt.refine", balance: highRefine })).toBe("premium");
+    expect(resolveNewBuildDefaultTier({ action: "prompt.refine", balance: highRefine - 1 })).toBe("max");
+  });
+
+  it("följer operatörens prislista", () => {
+    const overrides: CreditPriceOverrides = { promptCreate: { premium: highStart + 5 } };
+    expect(resolveNewBuildDefaultTier({ balance: highStart, overrides })).toBe("max");
   });
 });

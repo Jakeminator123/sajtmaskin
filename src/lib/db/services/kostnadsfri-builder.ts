@@ -150,6 +150,8 @@ export async function openQuickBuilder(input: Input) {
         category: page.industry,
         description: site.introduction,
       });
+    // Kampanjens uppföljningar ingår i inbjudan, så bygget startar på förvalet
+    // Hög (ägarbeslut 2026-12-06, H19).
     const model = resolveEngineModelId(DEFAULT_MODEL_ID);
     const chat = await chatRepo.createChat(projectId, model, undefined, undefined, {
       database: tx,

@@ -218,7 +218,7 @@ describe("useBuilderAutoStartGeneration", () => {
     expect(setSelectedModelTier).not.toHaveBeenCalled();
   });
 
-  it("starts the campaign build on the Mellan tier", () => {
+  it("starts the campaign build on the Hög tier (H19)", () => {
     const setSelectedModelTier = vi.fn();
     const { rerender } = renderHook(
       (props: HookProps) => useBuilderAutoStartGeneration(props),
@@ -229,7 +229,7 @@ describe("useBuilderAutoStartGeneration", () => {
       baseProps({ resolvedPrompt: "Bygg en sajt", promptId: null, setSelectedModelTier }),
     );
 
-    expect(setSelectedModelTier).toHaveBeenCalledWith("max");
+    expect(setSelectedModelTier).toHaveBeenCalledWith("premium");
   });
 
   it("submits a guided click once after the matching server handoff hydrates", async () => {
@@ -249,6 +249,26 @@ describe("useBuilderAutoStartGeneration", () => {
       rerender({ ...props, hydratedPromptId: "guided-prompt" });
       expect(requestCreateChat).toHaveBeenCalledExactlyOnceWith("Bygg ett galleri");
       expect(props.setSelectedModelTier).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("holds a guided click until the new-build default tier is set (H19)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ success: true, projectId: "guided-project-2", promptId: "guided-prompt-2" }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await startGuidedBuild({ prompt: "Bygg en blomsterbutik", choices: DEFAULT_INIT_BUILD_CHOICES });
+      const requestCreateChat = vi.fn();
+      const props = baseProps({
+        buildMethod: "freeform", resolvedPrompt: "Bygg en blomsterbutik", guidedProjectId: "guided-project-2",
+        promptId: "guided-prompt-2", hydratedPromptId: "guided-prompt-2", isModelTierReady: false,
+        promptActions: { requestCreateChat },
+      });
+      const { rerender } = renderHook(useBuilderAutoStartGeneration, { initialProps: props });
+      expect(requestCreateChat).not.toHaveBeenCalled();
+      rerender({ ...props, isModelTierReady: true });
+      expect(requestCreateChat).toHaveBeenCalledExactlyOnceWith("Bygg en blomsterbutik");
     } finally {
       vi.unstubAllGlobals();
     }
