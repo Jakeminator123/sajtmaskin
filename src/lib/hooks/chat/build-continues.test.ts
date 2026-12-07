@@ -89,12 +89,13 @@ describe("leaving a build and pressing Avbryt", () => {
     await vi.waitFor(() => expect(handleSseStream).toHaveBeenCalledOnce());
     // Another chat or a template switch lets go of the stream without Avbryt.
     act(() => result.current.cancelActiveGeneration());
-    await first;
+    // Not the customer's stop: callers (the quick start) must not treat it as one.
+    expect(await first).toStrictEqual({ status: "aborted", by: "client" });
     let second!: Promise<SendMessageOutcome>;
     await act(async () => { second = result.current.sendMessage("Gör rubriken större"); });
     await vi.waitFor(() => expect(handleSseStream).toHaveBeenCalledTimes(2));
     unmount(); // the tab closes or the customer leaves the builder
-    await second.catch(() => {});
+    expect(await second).toStrictEqual({ status: "aborted", by: "client" });
     await flush();
     expect(posts()).toHaveLength(2);
     expect(stops()).toEqual([]);
@@ -108,7 +109,7 @@ describe("leaving a build and pressing Avbryt", () => {
     await act(async () => { first = result.current.sendMessage("Byt färg på knappen"); });
     await vi.waitFor(() => expect(handleSseStream).toHaveBeenCalledOnce());
     act(() => result.current.cancelActiveGeneration({ stoppedByCustomer: true }));
-    expect(await first).toEqual({ status: "aborted", by: "client" });
+    expect(await first).toStrictEqual({ status: "aborted", by: "client", stoppedByCustomer: true });
     await vi.waitFor(() => expect(stops()).toHaveLength(1));
     const [url, init] = stops()[0]!;
     expect(url).toBe("/api/engine/chats/chat_1/build-request");
