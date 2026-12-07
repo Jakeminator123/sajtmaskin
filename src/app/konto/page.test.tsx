@@ -137,11 +137,14 @@ describe("KontoPage auth and history", () => {
 
     const active = (await screen.findByText("exempel.se")).closest("li")!;
     expect(active.textContent).toContain("Aktiv");
-    expect(active.textContent).toMatch(/Kopplad till din sajt\. Registrerad .*2026\. Förnyelse 199 kr per år\./);
+    expect(active.textContent).toMatch(/Kopplad till din sajt\. Registrerad .*2026\. Första året 149 kr\. Förnyelse 199 kr per år\./);
     expect(active.querySelector("a")?.getAttribute("href")).toBe("/projects/proj_1");
     const pending = screen.getByText("vantar.se").closest("li")!;
     expect(pending.textContent).toContain("Registreras");
+    expect(pending.textContent).toContain("Betalningen är mottagen. Första året 149 kr.");
     expect(pending.textContent).not.toContain("Förnyelse");
+    // 44 px touch height on mobile for the row's only control.
+    expect(active.querySelector("button")?.className).toMatch(/(?:^|\s)max-sm:h-11(?:\s|$)/);
     expect(screen.getByText("AE")).toBeTruthy();
     expect(screen.queryByText(/Du har inga domäner/)).toBeNull();
   });
