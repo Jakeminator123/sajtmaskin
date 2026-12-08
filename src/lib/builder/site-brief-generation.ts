@@ -4,6 +4,7 @@
  */
 import {
     getBriefingEnvKeysFromManifest,
+    getInterpretationMode,
     getPerTierBriefingFromManifest,
     type BuildProfileId,
 } from "@/lib/ai-models/load-manifest";
@@ -40,9 +41,11 @@ import {
   buildCustomerIntentGuidance,
   customerIntentOutputSchema,
   customerIntentSchema,
+  customerIntentV2OutputSchema,
   readCustomerIntentForPrompt,
   type CustomerIntent,
 } from "./customer-intent";
+import { formatSiteCapabilitiesNow } from "./customer-intent-capabilities";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
@@ -1007,12 +1010,24 @@ export async function tryGenerateServerAutoBrief(params: {
   }
 }
 
-/** Lightweight interpretation for orders that did not generate a current brief. */
+/**
+ * Lightweight interpretation for orders that did not generate a current brief.
+ *
+ * With matching.capabilityDetection on `keyword` the request is exactly
+ * today's. Otherwise (etapp 1: `shadow`) the model gets schema v2, the
+ * policy catalog and SITE NOW from `previousFilePaths`, and the raw answer
+ * goes to `onInterpretation` before grounding. The return value is read with
+ * the same v1 reader in every mode, so today's path decides.
+ */
 export async function tryGenerateCustomerIntent(params: {
   originalCustomerPrompt: string;
   modelTier?: BuildProfileId | null;
   assistModelHint?: string | null;
   signal?: AbortSignal;
+  /** Files of the version the order edits; only read outside `keyword`. */
+  previousFilePaths?: readonly string[];
+  /** Raw model answer before grounding; only called outside `keyword`. */
+  onInterpretation?: (candidate: unknown) => void;
 }): Promise<CustomerIntent | null> {
   const prompt = params.originalCustomerPrompt.trim();
   if (!prompt || prompt.length > MAX_AI_BRIEF_PROMPT_CHARS || params.signal?.aborted) return null;
@@ -1027,22 +1042,36 @@ export async function tryGenerateCustomerIntent(params: {
     ? `anthropic/${resolveAnthropicBriefModelId(normalized)}`
     : normalized;
   const startedAt = Date.now();
+  const order = `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(prompt)}`;
   try {
-    const result = await generateObject({
+    const interpretationMode = getInterpretationMode("capabilityDetection");
+    const request = {
       model: createDirectModel(modelId),
-      schema: customerIntentOutputSchema,
-      system: buildCustomerIntentGuidance(),
-      prompt: `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(prompt)}`,
       maxOutputTokens: 2_500,
       maxRetries: 0,
       ...(provider === "openai" && supportsOpenAIReasoningSummary(normalized)
-        ? { providerOptions: { openai: { reasoningEffort: "low" } } }
+        ? { providerOptions: { openai: { reasoningEffort: "low" as const } } }
         : {}),
       abortSignal: params.signal
         ? AbortSignal.any([params.signal, AbortSignal.timeout(8_000)])
         : AbortSignal.timeout(8_000),
       ...getTemperatureConfig(normalized, 0),
-    });
+    };
+    const siteNow = interpretationMode === "keyword" ? null : formatSiteCapabilitiesNow(params.previousFilePaths);
+    const result = interpretationMode === "keyword"
+      ? await generateObject({
+        ...request,
+        schema: customerIntentOutputSchema,
+        system: buildCustomerIntentGuidance(),
+        prompt: order,
+      })
+      : await generateObject({
+        ...request,
+        schema: customerIntentV2OutputSchema,
+        system: buildCustomerIntentGuidance({ catalog: "policy", schema: "v2" }),
+        prompt: siteNow ? `${order}\n\n${siteNow}` : order,
+      });
+    if (interpretationMode !== "keyword") params.onInterpretation?.(result.object);
     recordLlmUsage({
       phase: "brief",
       workload: "customer_intent",

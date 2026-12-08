@@ -66,7 +66,8 @@ import {
 } from "../contract/pre-generation-contracts";
 import { buildDossierIntegrationPlan } from "../contract/provider-compatibility";
 import { detectProjectProviderEvidence } from "../contract/project-provider-evidence";
-import { getPreGenerationContractsConfigFromManifest } from "@/lib/ai-models/load-manifest";
+import { getInterpretationMode, getPreGenerationContractsConfigFromManifest } from "@/lib/ai-models/load-manifest";
+import { logCapabilityInterpretationShadow } from "./interpretation";
 import { buildOrchestrationContract } from "../orchestration-contract";
 import { deriveBuildSpec } from "../build-spec";
 import { isTargetedRepairPrompt } from "../build-spec/prompt-patterns";
@@ -252,6 +253,22 @@ export async function resolveOrchestrationBase(
       keyword: [...semantic.keywordAddedIds],
     } : { keyword: rawCustomerDetection.capabilityIds },
   });
+  // Plan 2026-12-08 §5.9 (PR-3): in `shadow` the validated interpretation is
+  // computed next to today's selection and only the id diff is logged. Today's
+  // path keeps deciding; nothing below reads the result.
+  if (getInterpretationMode("capabilityDetection") === "shadow") {
+    logCapabilityInterpretationShadow({
+      candidate: input.interpretationCandidate ??
+        (parsedIntent ? { value: parsedIntent, source: inputBrief?.customerIntent ? "brief" : "intent" } : null),
+      originalCustomerPrompt: intentSourcePrompt,
+      presentCapabilities: resolvedMode === "followUp" ? resolveCapabilitiesPresentInVersion(input.previousFilePaths ?? []) : [],
+      clickedCapabilities: catalogChoices,
+      keyword: [
+        ...(semantic ? [...semantic.requestedIds, ...semantic.keywordAddedIds] : rawCustomerDetection.capabilityIds),
+        ...catalogChoices,
+      ],
+    });
+  }
   const featurePrompt = semantic?.searchPrompt ?? intentSourcePrompt;
   const inferredCapabilities = semantic?.capabilities ??
     ((!input.originalCustomerPrompt && providedCapabilities) || inferCapabilities(intentSourcePrompt));

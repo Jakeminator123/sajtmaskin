@@ -98,6 +98,88 @@ describe("AI customer intent", () => {
   });
 });
 
+describe("customer intent under matching.capabilityDetection (tolkningsplanen PR-3)", () => {
+  const ORIGINAL = "Byt bokningsknappen till grön.";
+  const ORDER = `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(ORIGINAL)}`;
+  const BOOKING_FILE = "components/booking-calendar.tsx";
+  const V2_ANSWER = {
+    subject: null,
+    excluded: [],
+    preserve: [],
+    references: [],
+    requested: [{
+      capability: "booking",
+      description: "Green booking button",
+      evidence: "bokningsknappen",
+      operation: "modify",
+      provider: null,
+      reason: "Bokningen finns och får en grön knapp.",
+    }],
+    suggestions: [],
+    turn: null,
+    dataMode: null,
+  };
+
+  it("keeps today's request on keyword even when files and a callback are passed", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "fake-test-key");
+    vi.stubEnv("SAJTMASKIN_MATCH_CAPABILITY_DETECTION", "");
+    const { tryGenerateCustomerIntent } = await loadModule();
+    const { buildCustomerIntentGuidance, customerIntentOutputSchema } = await import("./customer-intent");
+    const onInterpretation = vi.fn();
+    generateObjectMock.mockResolvedValue({ object: V2_ANSWER, usage: {} });
+
+    await tryGenerateCustomerIntent({
+      originalCustomerPrompt: ORIGINAL,
+      assistModelHint: "openai/gpt-6.2-sol",
+      previousFilePaths: [BOOKING_FILE],
+      onInterpretation,
+    });
+
+    const call = generateObjectMock.mock.calls[0][0];
+    expect(call.schema).toBe(customerIntentOutputSchema);
+    expect(call.system).toBe(buildCustomerIntentGuidance());
+    expect(call.system).not.toContain("CAPABILITY RULES");
+    expect(call.prompt).toBe(ORDER);
+    expect(onInterpretation).not.toHaveBeenCalled();
+  });
+
+  it("asks for v2 with policy and SITE NOW in shadow but returns the same v1 reading", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "fake-test-key");
+    vi.stubEnv("SAJTMASKIN_MATCH_CAPABILITY_DETECTION", "shadow");
+    const { tryGenerateCustomerIntent } = await loadModule();
+    const { customerIntentV2OutputSchema, readCustomerIntentForPrompt } = await import("./customer-intent");
+    const onInterpretation = vi.fn();
+    generateObjectMock.mockResolvedValue({ object: V2_ANSWER, usage: {} });
+
+    const intent = await tryGenerateCustomerIntent({
+      originalCustomerPrompt: ORIGINAL,
+      assistModelHint: "openai/gpt-6.2-sol",
+      previousFilePaths: [BOOKING_FILE],
+      onInterpretation,
+    });
+
+    const call = generateObjectMock.mock.calls[0][0];
+    expect(call.schema).toBe(customerIntentV2OutputSchema);
+    expect(call.system).toContain("CAPABILITY RULES");
+    expect(call.prompt.startsWith(`${ORDER}\n\nSITE NOW`)).toBe(true);
+    expect(call.prompt).toContain("booking (calcom-booking)");
+    expect(onInterpretation).toHaveBeenCalledExactlyOnceWith(V2_ANSWER);
+    expect(intent).toEqual(readCustomerIntentForPrompt(V2_ANSWER, ORIGINAL));
+    expect(intent?.requested[0]).not.toHaveProperty("operation");
+  });
+
+  it("sends no SITE NOW block in shadow when no files are known", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "fake-test-key");
+    vi.stubEnv("SAJTMASKIN_MATCH_CAPABILITY_DETECTION", "shadow");
+    const { tryGenerateCustomerIntent } = await loadModule();
+    generateObjectMock.mockResolvedValue({ object: V2_ANSWER, usage: {} });
+
+    await tryGenerateCustomerIntent({ originalCustomerPrompt: ORIGINAL, assistModelHint: "openai/gpt-6.2-sol" });
+
+    expect(generateObjectMock.mock.calls[0][0].prompt).toBe(ORDER);
+  });
+});
+
 describe("generateSiteBriefObject expansion", () => {
   const assumptions = [{ area: "sections", text: "Vi lade till en del om vanliga rörjobb." }];
   // Över ordgränsen (cirka 80 ord, H09) och med egna sidor och sektioner.

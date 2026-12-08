@@ -47,6 +47,15 @@ export interface OrchestrationInput {
   originalCustomerPrompt?: string;
   /** Current order, grounded against originalCustomerPrompt by the server. */
   customerIntent?: CustomerIntent | null;
+  /**
+   * Raw model interpretation before grounding (schema v2) and where it came
+   * from. Set only when matching.capabilityDetection is not `keyword`; read
+   * only by the shadow diff in `resolve-base.ts`. Never persisted or rendered.
+   */
+  interpretationCandidate?: {
+    value: unknown;
+    source: import("./interpretation-shadow").InterpretationSource;
+  };
   priorDesignPlan?: import("@/lib/builder/design-plan").DesignPlan | null;
   /**
    * User's original message before any wrapping/optimization. Used downstream

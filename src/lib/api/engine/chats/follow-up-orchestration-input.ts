@@ -23,6 +23,8 @@ export interface BuildFollowUpOrchestrationInputParams {
   message: string;
   originalCustomerPrompt?: string;
   customerIntent?: OrchestrationInput["customerIntent"];
+  /** Set only outside `keyword` (shadow); see {@link OrchestrationInput.interpretationCandidate}. */
+  interpretationCandidate?: OrchestrationInput["interpretationCandidate"];
   buildIntent: BuildIntent;
   parsedMeta: Pick<
     ParsedChatRequestMeta,
@@ -219,6 +221,7 @@ export function buildFollowUpOrchestrationInput(
     rawPrompt: params.message,
     originalCustomerPrompt: params.originalCustomerPrompt,
     customerIntent: params.customerIntent,
+    ...(params.interpretationCandidate && { interpretationCandidate: params.interpretationCandidate }),
     priorDesignPlan: params.priorDesignPlan,
     routePlanPrompt,
     buildSpecPrompt: params.message,

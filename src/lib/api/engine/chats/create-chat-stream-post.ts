@@ -29,6 +29,7 @@ import {
 } from "@/lib/builder/server-auto-brief-policy";
 import { readCustomerIntentForPrompt, readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
 import { tryGenerateCustomerIntent, tryGenerateServerAutoBrief, type BriefTrace } from "@/lib/builder/site-brief-generation";
+import type { OrchestrationInput } from "@/lib/gen/orchestrate";
 import { splitStudioPageCopy, STUDIO_PAGE_COPY_GUIDANCE } from "@/lib/builder/studio-page-outline";
 import { resolveAppProjectIdForRequest } from "@/lib/tenant";
 import {
@@ -575,6 +576,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             });
           }
         }
+        // Filled only outside `keyword` (tryGenerateCustomerIntent calls back then).
+        const interpretationShadow: Pick<OrchestrationInput, "interpretationCandidate"> = {};
         const customerIntent = !metaPromptSourceTechnical && (!metaPromptSourcePreservePayload || explicitOriginal) && !auditPayload
           ? readCustomerIntentForPrompt(serverAutoBrief?.customerIntent, originalCustomerPrompt) ??
             await tryGenerateCustomerIntent({
@@ -582,6 +585,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               modelTier: resolvedModelTier,
               assistModelHint,
               signal: generationAbortSignal(req),
+              onInterpretation: (value) => {
+                interpretationShadow.interpretationCandidate = { value, source: "intent" };
+              },
             })
           : null;
         let effectiveBrief = clientBriefFromMeta ?? serverAutoBrief;
@@ -989,6 +995,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             rawPrompt: customerMessage,
             originalCustomerPrompt,
             customerIntent,
+            ...interpretationShadow,
             // Bug 07#1 (2026-04-22 audit): init tappade tidigare alla rå-prompt-
             // fält som follow-up skickar explicit. Det innebar att route-plan,
             // build-spec och contract-inferens i init gick på `optimizedMessage`

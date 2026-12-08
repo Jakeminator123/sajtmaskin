@@ -13,7 +13,8 @@
  */
 import capabilityPolicyJson from "@/../config/capability-policy.json";
 import { getF2MutedIntegrationCapabilities } from "@/lib/gen/dossiers/f2-mute";
-import { getAllDossiers } from "@/lib/gen/dossiers/registry";
+import { getAllDossiers, getDossierById } from "@/lib/gen/dossiers/registry";
+import { resolveDossierIdsPresentInVersion } from "@/lib/gen/dossiers/version-presence";
 
 export interface CustomerCapabilityCatalogEntry {
   id: string;
@@ -175,5 +176,28 @@ export function formatCustomerCapabilityPolicyCatalog(): string {
     ...policy.projectRules.map(({ id, text }) => `- ${shortRuleId(id)}: ${text}`),
     CATALOG_HEADING,
     ...lines,
+  ].join("\n");
+}
+
+/**
+ * SITE NOW for the follow-up interpretation (plan §5.4 point 3): the
+ * capabilities whose dossier files exist in the edited version, with the
+ * dossier id. Facts from file paths (the owner behind
+ * `resolveCapabilitiesPresentInVersion`), never from words. `null` without
+ * file paths, i.e. on a first build.
+ */
+export function formatSiteCapabilitiesNow(filePaths: readonly string[] | undefined): string | null {
+  if (!filePaths?.length) return null;
+  const byCapability = new Map<string, string[]>();
+  for (const dossierId of resolveDossierIdsPresentInVersion(filePaths)) {
+    const capability = getDossierById(dossierId)?.capability;
+    if (capability) byCapability.set(capability, [...(byCapability.get(capability) ?? []), dossierId]);
+  }
+  const present = [...byCapability]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([capability, dossierIds]) => `${capability} (${dossierIds.join(", ")})`);
+  return [
+    "SITE NOW (facts from the files of the version this order edits; not part of the order):",
+    `- Capabilities: ${present.length > 0 ? present.join(", ") : "none"}`,
   ].join("\n");
 }
