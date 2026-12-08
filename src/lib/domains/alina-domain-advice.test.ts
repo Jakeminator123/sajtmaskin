@@ -130,6 +130,7 @@ describe("domainNameInText", () => {
     expect(domainNameInText("Är salong.org ledig?")).toBe("salong.org");
     expect(domainNameInText("Kolla app/page.tsx och sedan salong.shop")).toBe("salong.shop");
     expect(domainNameInText("Ändra globals.css, data.json och README.md")).toBeUndefined();
+    expect(domainNameInText("Läs config.dev.json och sedan bageriet.se.")).toBe("bageriet.se");
   });
 
   it("väljer inte en förkortning före domänen", async () => {

@@ -34,7 +34,7 @@ export function isDomainQuestion(question: string): boolean {
 
 // Giltiga etiketter (inget bindestreck först eller sist, högst 63 tecken) och en känd toppdomän.
 const DOMAIN_CANDIDATE = new RegExp(
-  String.raw`(?:^|[\s"'(])((?:[\p{L}\d](?:[\p{L}\d-]{0,61}[\p{L}\d])?\.)+(?:${TLDS}))(?=[\s.,!?;:)"']|$)`,
+  String.raw`(?:^|[\s"'(])((?:[\p{L}\d](?:[\p{L}\d-]{0,61}[\p{L}\d])?\.)+(?:${TLDS}))(?=[\s)"']|[.,!?;:](?![\p{L}\d])|$)`,
   "giu",
 );
 const DOMAIN_INTENT = /(?:domän|dom[aä]nnamn|domain|\bledig|\bköp|\bregistrera|\bboka)/giu;
