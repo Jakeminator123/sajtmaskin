@@ -244,9 +244,12 @@ export function generateCode(
   // the dynamic context and history instead of paying full price again. Only
   // when the loop can take another step: a tool must execute and the budget
   // must allow it. A one-step call would pay the write premium for nothing.
+  // Only on the shared codegen core, never for the planner: it answers in one
+  // step and has no shared core, so the marker would write its whole input at
+  // the premium without reading any of it back.
   const canTakeAnotherStep = stepBudget > 1 &&
     Object.values(tools ?? {}).some((tool) => typeof tool.execute === "function");
-  if (anthropic && providerOptions?.anthropic && canTakeAnotherStep) {
+  if (parts && usagePhase !== "planner" && providerOptions?.anthropic && canTakeAnotherStep) {
     providerOptions = {
       ...providerOptions,
       anthropic: { ...providerOptions.anthropic, cacheControl: { type: "ephemeral" } },

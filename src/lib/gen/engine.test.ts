@@ -110,10 +110,46 @@ describe("generateCode providerOptions", () => {
       ["no tools", {}],
       ["tools that end the loop", { tools: { ask: { description: "ask" } } }],
       ["a one-step budget", { tools: executable, maxSteps: 1 }],
-    ])("leaves an Anthropic call with %s without the request marker", async (_label, extra) => {
+      ["the planner phase", { tools: executable, usagePhase: "planner" }],
+    ])("leaves an Anthropic call on the shared core with %s without the request marker", async (_label, extra) => {
+      const unregister = register();
+      onTestFinished(unregister);
       const { generateCode } = await loadEngineModule();
-      generateCode({ prompt: "Build this", systemPrompt: "System", model: "claude-opus-5.5", ...extra } as never);
+      const { composeEngineSystemPrompt } = await import("./system-prompt/compose");
+      const systemPrompt = composeEngineSystemPrompt("Kundens privata sidval");
+      generateCode({ prompt: "Build this", systemPrompt, model: "claude-opus-5.5", ...extra } as never);
+      const settings = streamTextMock.mock.calls[0][0];
+      expect(settings.system[0].providerOptions).toEqual({ anthropic: { cacheControl: { type: "ephemeral" } } });
+      expect(settings.providerOptions.anthropic).not.toHaveProperty("cacheControl");
+    });
+
+    it("leaves a prompt without the shared core unmarked even in a tool loop", async () => {
+      const { generateCode } = await loadEngineModule();
+      generateCode({ prompt: "Build this", systemPrompt: "System", model: "claude-opus-5.5", tools: executable as never });
       expect(streamTextMock.mock.calls[0][0].providerOptions.anthropic).not.toHaveProperty("cacheControl");
+    });
+
+    it("leaves an Anthropic plan-mode run unmarked", async () => {
+      const unregister = register();
+      onTestFinished(unregister);
+      await loadEngineModule();
+      const { computePlanModePlannerPrompts, createPlanModePipelineStream } =
+        await import("@/lib/own-engine/session/own-engine-plan-mode");
+      createPlanModePipelineStream({
+        optimizedMessage: "Planera en sajt för en frisörsalong",
+        planSystemPrompt: computePlanModePlannerPrompts({ dynamicContext: "Kontext", resolvedScaffold: null }).planSystemPrompt,
+        planModel: "claude-opus-5.5",
+        plannerThinking: true,
+        showReasoningSummary: false,
+        plannerReasoningEffort: "high",
+        abortSignal: new AbortController().signal,
+      });
+      const settings = streamTextMock.mock.calls[0][0];
+      // The planner sends executable tools with a two-step budget.
+      expect(Object.values(settings.tools).some((tool) => typeof (tool as { execute?: unknown }).execute === "function"))
+        .toBe(true);
+      expect(settings.providerOptions.anthropic).toMatchObject({ effort: "high" });
+      expect(settings.providerOptions.anthropic).not.toHaveProperty("cacheControl");
     });
 
     it("never marks an OpenAI call", async () => {
