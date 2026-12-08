@@ -7,6 +7,7 @@ import {
   buildImportedRepoContractContext,
 } from "@/lib/templates/imported-repo-contract";
 import {
+  renderBuildIntentBlock,
   renderF2ContractBlock,
   renderImportedRepoBlock,
   renderPreGenerationContractsBlock,
@@ -389,5 +390,46 @@ describe("renderF2ContractBlock says what the Design SDK guard does", () => {
     const block = renderF2ContractBlock({ stage: "design" } as BuildSpec, [], ["stripe"]).join("\n");
     expect(ban(block)).toContain("EXCEPTION — already built integrations");
     expect(ban(block)).not.toMatch(/unless/i);
+  });
+
+  it("lets the kept files of a built integration keep the env keys they read, but no new routes", () => {
+    const exception = renderF2ContractBlock({ stage: "design" } as BuildSpec, [], ["stripe"])
+      .find((line) => line.includes("EXCEPTION — already built integrations"));
+    expect(exception).toContain("the `process.env` keys those files read");
+    expect(exception).toContain("also to new routes for these packages");
+  });
+});
+
+describe("renderBuildIntentBlock follows the generation stage (D18)", () => {
+  const intents = ["template", "website", "app"] as const;
+  const render = (intent: (typeof intents)[number], buildSpec: BuildSpec | null) =>
+    renderBuildIntentBlock(intent, buildSpec).join("\n");
+
+  it.each(intents)("gives Design no backend escape the stage contract forbids: %s", (intent) => {
+    for (const buildSpec of [{ stage: "design" } as BuildSpec, null]) {
+      const block = render(intent, buildSpec);
+      expect(block).not.toMatch(/unless/i);
+      expect(block).not.toContain("Full Next.js runtime is available");
+      expect(block).not.toContain("any npm package");
+    }
+  });
+
+  it("points Design to the stage contract for the lines that differ", () => {
+    expect(render("template", { stage: "design" } as BuildSpec)).toContain(
+      "Show any database or login need as preview UI over local data",
+    );
+    expect(render("app", { stage: "design" } as BuildSpec)).toContain(
+      "API routes, Server Actions, middleware and provider SDKs are wired in the Integrations build",
+    );
+  });
+
+  it("keeps the Integrations wording unchanged", () => {
+    expect(render("template", f3BuildSpec)).toContain(
+      "- Avoid heavy app logic, databases, or authentication unless explicitly requested.",
+    );
+    expect(render("app", f3BuildSpec)).toContain(
+      "- Full Next.js runtime is available: Server Actions, API routes, middleware, and any npm package. Use them when the app needs real data flow.",
+    );
+    expect(render("website", f3BuildSpec)).toBe(render("website", { stage: "design" } as BuildSpec));
   });
 });

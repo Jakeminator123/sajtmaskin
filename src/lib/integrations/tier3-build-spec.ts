@@ -32,6 +32,7 @@ import {
   type IntegrationDefinition,
 } from "@/lib/integrations/registry";
 import { partitionEnvKeysByTier } from "@/lib/integrations/placeholder-harmless";
+import { resolveDossierFilePath } from "@/lib/gen/dossiers/output-path";
 import { getAllDossiers, resolveDossierProvider } from "@/lib/gen/dossiers/registry";
 import type { DossierProviderResolution } from "@/lib/gen/dossiers/registry";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
@@ -329,7 +330,12 @@ function buildDossierRequirement(
     }
   }
 
-  const declaredFiles = (entry.files ?? []).map((file) => `\`${file.path}\``).join(", ");
+  // Project paths, not the dossier folder's own layout: a customisable file the
+  // model writes at `components/api/...` lands beside the project path, where
+  // restoration then seeds the default file without a word.
+  const declaredFiles = (entry.files ?? [])
+    .map((file) => `\`${resolveDossierFilePath(file.path).outputPath}\``)
+    .join(", ");
   const declaredExports = (entry.exposes ?? [])
     .map((exposed) => `\`${exposed.name}\` from \`${exposed.import}\``)
     .join(", ");
