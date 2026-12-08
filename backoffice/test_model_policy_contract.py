@@ -131,10 +131,23 @@ class ModelPolicyContractTests(unittest.TestCase):
         )
         self.assertEqual(thinking["premium"]["generator"]["reasoningEffort"], "xhigh")
         self.assertEqual(thinking["pro"]["generator"]["reasoningEffort"], "high")
-        self.assertEqual(thinking["ultra"]["planner"]["reasoningEffort"], "max")
-        self.assertEqual(thinking["ultra"]["generator"]["reasoningEffort"], "max")
+        # Extra hög: Astra (ultra) och Opus 5.5 (ultra-opus) bygger båda på xhigh.
+        for tier in ("ultra", "ultra-opus"):
+            self.assertEqual(thinking[tier]["planner"]["reasoningEffort"], "xhigh")
+            self.assertEqual(thinking[tier]["generator"]["reasoningEffort"], "xhigh")
+            self.assertEqual(
+                DEFAULT_PHASE_THINKING_BY_TIER[tier]["generator"]["reasoningEffort"], "xhigh"
+            )
         self.assertEqual(thinking["premium"]["fixer"]["reasoningEffort"], "high")
         self.assertEqual(manifest["buildProfiles"]["defaults"]["ultra"], "gpt-6.2-astra")
+        self.assertEqual(manifest["buildProfiles"]["defaults"]["ultra-opus"], "claude-opus-5.5")
+        # Super: Claude Fable 5.2 på high i alla Claude-faser, aldrig högre.
+        self.assertEqual(manifest["buildProfiles"]["defaults"]["super"], "claude-fable-5.2")
+        for phase in ("planner", "generator", "fixer", "verifier"):
+            self.assertEqual(thinking["super"][phase]["reasoningEffort"], "high")
+            self.assertEqual(
+                DEFAULT_PHASE_THINKING_BY_TIER["super"][phase]["reasoningEffort"], "high"
+            )
 
     def test_display_labels_follow_the_forward_policy(self) -> None:
         self.assertIn("GPT-6.2 Sol", MODEL_LABELS["gpt-4o-mini"])

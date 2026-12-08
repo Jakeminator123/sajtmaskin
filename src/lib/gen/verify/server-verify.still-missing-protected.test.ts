@@ -65,7 +65,11 @@ vi.mock("./repair-loop", () => ({
 vi.mock("./server-verify/lease", () => ({
   isRepairTargetHead,
 }));
-vi.mock("@/lib/models/catalog", () => ({
+// Den riktiga katalogen under de tre fasta värdena: reparationen frågar
+// `resolveAvailableModelTier` (tier-availability), som läser katalogens
+// modell-id:n. Utan ANTHROPIC_API_KEY (CI) behövs hela katalogen.
+vi.mock("@/lib/models/catalog", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/models/catalog")>()),
   DEFAULT_MODEL_ID: "pro",
   LEGACY_FALLBACK_MODEL_ID: "pro",
   resolveChatModelTier: () => null,

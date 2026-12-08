@@ -5,7 +5,24 @@ import {
   type CanonicalModelId,
   type OwnModelId,
 } from "@/lib/models/catalog";
+import { resolveAvailableModelTier } from "@/lib/models/tier-availability";
 import { warnLog } from "@/lib/utils/debug";
+
+/** A requested tier that cannot run here (Claude without a key) runs its fallback tier. */
+function availableSelection(tier: CanonicalModelId): {
+  modelId: CanonicalModelId;
+  modelTier: CanonicalModelId;
+} {
+  const available = resolveAvailableModelTier(tier);
+  if (available.fellBackFrom) {
+    warnLog("build", "Model tier unavailable in this environment", {
+      requestedModelTier: available.fellBackFrom,
+      resolvedTo: available.tier,
+      reason: "ANTHROPIC_API_KEY missing",
+    });
+  }
+  return { modelId: available.tier, modelTier: available.tier };
+}
 
 /**
  * Resolve a request's model selection to the builder's canonical tier.
@@ -19,10 +36,10 @@ export function resolveModelSelection(params: {
   modelTier: CanonicalModelId;
 } {
   const fromId = canonicalizeModelId(params.requestedModelId);
-  if (fromId) return { modelId: fromId, modelTier: fromId };
+  if (fromId) return availableSelection(fromId);
 
   const fromTier = canonicalizeModelId(params.requestedModelTier);
-  if (fromTier) return { modelId: fromTier, modelTier: fromTier };
+  if (fromTier) return availableSelection(fromTier);
 
   const fallback = params.fallbackTier ?? LEGACY_FALLBACK_MODEL_ID;
   const resolved = canonicalizeModelId(fallback) ?? LEGACY_FALLBACK_MODEL_ID;
@@ -35,7 +52,7 @@ export function resolveModelSelection(params: {
     });
   }
 
-  return { modelId: resolved, modelTier: resolved };
+  return availableSelection(resolved);
 }
 
 /**

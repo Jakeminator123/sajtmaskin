@@ -8,7 +8,12 @@ import {
   getCreditStartRequirement,
   TYPICAL_GENERATION_CREDITS,
 } from "./pricing";
-import { estimateTypicalCreditRange, TYPICAL_TIER_MODELS } from "./typical-generation-cost";
+import {
+  estimateGenerationCredits,
+  estimateTypicalCreditRange,
+  TYPICAL_GENERATION_USAGE,
+  TYPICAL_TIER_MODELS,
+} from "./typical-generation-cost";
 
 const GROUPS = ["promptCreate", "promptRefine"] as const;
 
@@ -36,6 +41,29 @@ describe("H03: startkrav och typisk kostnad följer tarifferna", () => {
       }
     },
   );
+
+  it("sizes the Super start requirement for a heavy run without cache hits (ägarbeslut 2026-12-08)", () => {
+    const roundUpToFive = (credits: number) => Math.ceil(credits / 5) * 5;
+    const withoutCacheHits = Object.fromEntries(
+      GROUPS.map((group) => {
+        const { build, support } = TYPICAL_GENERATION_USAGE[group].super.high;
+        return [
+          group,
+          estimateGenerationCredits("super", {
+            build: { ...build, cachedInputTokens: 0 },
+            support: { ...support, cachedInputTokens: 0 },
+          }),
+        ];
+      }),
+    );
+    expect(withoutCacheHits).toEqual({ promptCreate: 130, promptRefine: 88 });
+    for (const group of GROUPS) {
+      expect({ group, start: GENERATION_START_CREDITS[group].super }).toEqual({
+        group,
+        start: roundUpToFive(withoutCacheHits[group] - GENERATION_OVERDRAFT_CREDITS),
+      });
+    }
+  });
 
   it("gates builds on the start requirement but never below the fixed price", () => {
     for (const tier of CANONICAL_MODEL_IDS) {
