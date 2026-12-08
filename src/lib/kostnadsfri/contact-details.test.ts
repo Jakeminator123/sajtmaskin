@@ -38,11 +38,32 @@ describe("withoutContacts", () => {
     "5560000000",
     "Besöksadress Storgatan 12",
     "Vi finns på Drottninggatan 5-7.",
+    "Besök oss på Storgatan 12!",
+    "storgatan 12.",
+    "Storgatan 12 och catering",
     "Snickeri på Storgatan 12 B, 761 30 Norrtälje",
+    "café- och restaurangverksamhet på Storgatan 12 i Norrtälje samt därmed förenlig verksamhet.",
+    // A company named as an address reads as one: its heading is left out of the build's context.
+    "Välkommen till Storgatan 12 Fastigheter.",
+    "HÖGNÄSVÄGEN 4, 196 34 KUNGSÄNGEN",
+    "service från verkstaden på Industrivägen 7, Norrtälje.",
+    "verkstad på Industrivägen 7 i Norrtälje",
     "Box 123, 111 22 Stockholm",
-    // The words and the name around the detail go with it.
+    "Ring 070.123.45.67 eller kom förbi.",
+    "Kvalitet i världsklass: 08-123 45 67",
+    "renovering,070-123 45 67",
+    "Hemsida snickarn.no",
+    // The words, the name and the rest of the sentence go with the detail.
     "Kontaktperson Anna Svensson 070-123 45 67.",
+    "Kontaktperson: Anna Svensson, 070-123 45 67.",
     "Ring Anna 070-123 45 67",
+    "Ring 070-123 45 67, eller mejla oss.",
+    "Org.nr. 556000-0000.",
+    "Kontakta oss t.ex. på 070-123 45 67.",
+    "Renovering (www.snickarn.se)",
+    "Bolaget ska bedriva snickeri, tel 0701234567 och info@snickarn.se, www.snickarn.se samt renovering.",
+    "Bolaget ska bedriva försäljning av möbler (soffor, stolar och bord) på Storgatan 12.",
+    "Försäljning via Tradera.com och Blocket.se samt egen butik.",
   ])("drops «%s» whole", (text) => {
     expect(withoutContacts(text)).toBe("");
   });
@@ -50,22 +71,23 @@ describe("withoutContacts", () => {
   it.each([
     ["Vi bygger kök. Ring 070-123 45 67 eller mejla info@snickarn.se.", "Vi bygger kök."],
     ["Bolaget ska bedriva snickeri. Kontakt: 070-123 45 67. Tfn 08-123 45 67.", "Bolaget ska bedriva snickeri."],
-    ["Bolaget ska bedriva snickeri, tel 0701234567 och info@snickarn.se, www.snickarn.se samt renovering.", "Bolaget ska bedriva snickeri, samt renovering."],
-    ["snickeri, tel 0046 70 123 45 67 och renovering", "snickeri"],
-    ["Bolaget ska bedriva snickeri samt renovering (www.snickarn.se).", "Bolaget ska bedriva snickeri samt renovering."],
-    ["Renovering (www.snickarn.se)", "Renovering"],
-    ["Snickeri. Kontaktperson Anna Svensson 070-123 45 67. Renovering.", "Snickeri. Renovering."],
-  ])("drops only the clause with the detail in «%s»", (text, expected) => {
+    ["Bolaget ska bedriva snickeri. Org.nr. 556000-0000.", "Bolaget ska bedriva snickeri."],
+    ["Snickeri och kök. Kontaktperson: Anna Svensson, 070-123 45 67. Renovering av bad.", "Snickeri och kök. Renovering av bad."],
+    ["Restaurang på Storgatan 12 samt tel 0701234567. Catering till företag.", "Catering till företag."],
+  ])("drops only the sentence with the detail in «%s»", (text, expected) => {
     expect(withoutContacts(text)).toBe(expected);
+    // A second pass changes nothing.
+    expect(withoutContacts(expected)).toBe(expected);
   });
 
   it.each([
     "Verksamhet 2014-2024 inom bygg.",
     "aktiekapital 1 000 000 kronor",
+    "Aktiekapital 1000000000 kronor.",
     "SNI 41200 43320",
-    "SNI 01110 01120",
-    "varumärken i klass 03 05 09 35",
-    "Klass 07 08 09",
+    "SNI 01110 01120 01130",
+    "varumärken i klass 03 05 09 35 42",
+    "Klass 07 08 09 10 11",
     // Seven digits is not a phone number.
     "modell 07 123 45",
     "lokaler om 1 200-1 500 kvm",
@@ -78,6 +100,8 @@ describe("withoutContacts", () => {
     "Öppet vardagar 09.00-17.00.",
     "Öppet mån-fre 07.00-16.00, lör 10.00-14.00.",
     "Öppet 08.00-12.00 13.00-17.00.",
+    "frisörverksamhet med öppettider 0900-1800 samt därmed förenlig verksamhet.",
+    "Öppet 0800 - 1600.",
     "Grundat 01.01.2024.",
     "öppet 24/7",
     "lag (2004:297)",
@@ -87,12 +111,16 @@ describe("withoutContacts", () => {
     "Utveckling i ASP.NET och Node.js",
     "t.ex. snickeri, bl.a. kök m.m.",
     "Bolaget säljer möbler.Se även inredning.",
+    "Handel med kläder.de flesta säljs i butik.",
     "Kungsleden 40 mil",
     "Bohusleden 3 dagar",
+    "vid Stortorget 2 dagar",
     "skidbacken 3 liftar",
+    // A lower-case road is a road, also at the end of the phrase.
+    "underhåll av riksvägen 40.",
+    "skötsel av skidbacken 3.",
     "underhåll av riksvägen 40 och 45.",
     "underhåll av cykelleden 120 km lång",
-    "Storgatan 12 Fastigheter AB",
     "hotell 2 stjärnor, mobilkranar 50 ton, faxmaskiner och telekom 5G",
     "adresserad direktreklam och webbutik 24 timmar",
     "  två  mellanslag och ett hotell  ",

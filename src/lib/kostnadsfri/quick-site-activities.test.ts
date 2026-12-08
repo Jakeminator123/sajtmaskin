@@ -147,20 +147,22 @@ describe("undantag som står sist, andra nekande ord och förstärkningar", () =
   });
 
   it("gör aldrig en tjänst av kontaktuppgifter i registertexten", () => {
-    expect(quickActivities("Bolaget ska bedriva snickeri, tel 0701234567 och info@snickarn.se, www.snickarn.se samt renovering.", false))
-      .toEqual(["Snickeri", "Renovering"]);
-    expect(quickActivities("Bolaget ska bedriva snickeri samt renovering (www.snickarn.se).", false)).toEqual(["Snickeri", "Renovering"]);
-    // Hela ledet med uppgiften faller bort, också orden och namnet omkring den.
-    expect(quickActivities("Bolaget ska bedriva snickeri, tel 0046 70 123 45 67 och renovering.", false)).toEqual(["Snickeri"]);
+    // Hela meningen med uppgiften faller bort, också orden och namnet omkring den.
     expect(quickActivities("Bolaget ska bedriva snickeri. Kontakt: 070-123 45 67. Tfn 08-123 45 67.", false)).toEqual(["Snickeri"]);
-    expect(quickActivities("Bolaget ska bedriva snickeri och renovering. Kontaktperson Anna Svensson 070-123 45 67.", false).join(" | "))
-      .not.toMatch(/Anna|Svensson|Kontakt/u);
+    expect(quickActivities("Bolaget ska bedriva snickeri och renovering. Kontaktperson: Anna Svensson, 070-123 45 67.", false))
+      .toEqual(["Snickeri", "Renovering"]);
+    expect(quickActivities("Bolaget ska bedriva snickeri. Org.nr. 556000-0000.", false)).toEqual(["Snickeri"]);
+    // Står uppgiften i den enda meningen finns inget kvar att tolka; utkastet faller då tillbaka på branschen.
+    expect(quickActivities("Bolaget ska bedriva snickeri, tel 0701234567 och info@snickarn.se, www.snickarn.se samt renovering.", false)).toEqual([]);
+    expect(quickActivities("Bolaget ska bedriva café- och restaurangverksamhet på Storgatan 12 i Norrtälje samt därmed förenlig verksamhet.", false)).toEqual([]);
+    expect(quickActivities("Bolaget ska bedriva försäljning av möbler (soffor, stolar och bord) på Storgatan 12.", false)).toEqual([]);
   });
 
   it("behåller verksamheter med årtal, mått och intervall", () => {
     expect(quickActivities("Bolaget ska bedriva snickeri och renovering av lokaler om 1 200-1 500 kvm.", false).join(" | ")).toMatch(/1 200-1 500 kvm/u);
     expect(quickActivities("Bolaget ska bedriva transporter med fordon 3 500-12 000 kg.", false).join(" | ")).toMatch(/3 500-12 000 kg/u);
     expect(quickActivities("Bolaget ska bedriva uthyrning av lokaler 2014-2024, byggnation.", false).join(" | ")).toMatch(/byggnation/iu);
+    expect(quickActivities("Bolaget ska bedriva frisörverksamhet med öppettider 0900-1800 samt därmed förenlig verksamhet.", false).join(" | ")).toMatch(/frisör/iu);
   });
 
   it("ger texten utan det nekade som underlag för val ur texten", () => {

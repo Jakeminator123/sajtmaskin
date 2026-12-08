@@ -153,8 +153,9 @@ describe("buildCampaignFirstBuildContext", () => {
     });
     expect(text).toContain("- Introduction: «Vi bygger kök.»");
     expect(text).not.toContain("- Heading:");
-    expect(text).toContain("- Offer shown: «Renovering», «Snickeri»\n");
-    expect(text).toContain("- Lyft fram först: «Renovering»");
+    expect(text).toContain("- Offer shown: «Snickeri»\n");
+    // The stored answer's label carries a detail, so the answer is left out.
+    expect(text).not.toContain("### The company's answers");
     expect(text).not.toMatch(/snickarn|070|@|www/i);
   });
 

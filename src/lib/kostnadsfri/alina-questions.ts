@@ -314,7 +314,9 @@ const NEUTRAL_CATEGORY = "Företag";
 
 /** «Bygg» under the industry «Bygg & snickeri»: the draft's offer made from the industry label itself. */
 function saysNothingNew(title: string, category: string | null): boolean {
-  return category !== null && category.toLocaleLowerCase("sv-SE").includes(title.toLocaleLowerCase("sv-SE"));
+  if (category === null) return false;
+  const [label, word] = [category.toLocaleLowerCase("sv-SE"), title.toLocaleLowerCase("sv-SE")];
+  return label === word || label.split(/[^\p{L}\d-]+/u).includes(word);
 }
 
 function oneLine(text: string, max: number): string {
@@ -409,9 +411,10 @@ export function buildAlinaIntro(site: QuickSite, options?: AlinaStartOptions): A
         : `${draft}.`;
   const founded = isThemed(site) && site.founded ? oneLine(site.founded, 10) : null;
   // Only what the register said: not the draft's placeholder, and not the industry once more.
-  const activities = site.offerings.slice(0, 3)
+  const activities = site.offerings
     .map((offering) => oneLine(withoutContacts(offering.title ?? ""), 40))
-    .filter((title) => title && title !== PLACEHOLDER_OFFERING && !saysNothingNew(title, categoryLabel));
+    .filter((title) => title && title !== PLACEHOLDER_OFFERING && !saysNothingNew(title, categoryLabel))
+    .slice(0, 3);
   const facts = [
     categoryLabel && !(String(site.template) === "original" && categoryLabel === NEUTRAL_CATEGORY) ? { label: "Bransch", value: categoryLabel } : null,
     place ? { label: "Ort", value: place } : null,

@@ -247,12 +247,13 @@ describe("buildAlinaIntro", () => {
         { title: "Snickeri", description: "" },
         { title: "Tel 0701234567 och info@snickarn.se", description: "" },
         { title: "Renovering (www.snickarn.se)", description: "" },
+        { title: "Köksrenovering", description: "" },
       ],
     });
     // «Snickeri» står redan i branschen («Snickeri & inredning») och upprepas inte.
-    expect(buildAlinaIntro(stored).facts.find((fact) => fact.label === "Verksamhet")?.value).toBe("Renovering");
+    expect(buildAlinaIntro(stored).facts.find((fact) => fact.label === "Verksamhet")?.value).toBe("Köksrenovering");
     const [focus] = buildAlinaQuestions(stored);
-    expect(focus.choices.map((choice) => choice.label)).toEqual(expect.arrayContaining(["Snickeri", "Renovering"]));
+    expect(focus.choices.slice(0, 2)).toEqual([{ id: "offering-0", label: "Snickeri" }, { id: "offering-3", label: "Köksrenovering" }]);
     expect(JSON.stringify(focus.choices)).not.toMatch(/snickarn|0701234567|@/iu);
   });
 

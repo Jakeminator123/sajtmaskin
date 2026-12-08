@@ -93,11 +93,14 @@ describe("Alina start prompt", () => {
 
   it("never puts a contact detail from a stored draft's offer in the message", () => {
     // A draft stored before contact details were kept out of the offer.
-    const stored = { ...site, offerings: [{ title: "Renovering (www.snickarn.se)", description: "" }, { title: "Tel 0701234567", description: "" }] } as QuickSite;
+    const stored = { ...site, offerings: [{ title: "Renovering (www.snickarn.se)", description: "" }, { title: "Tel 0701234567", description: "" }, { title: "Köksrenovering", description: "" }] } as QuickSite;
     const [focus] = buildAlinaQuestions(stored);
-    const answers = normalizeAlinaAnswers(stored, [{ questionId: focus.id, choiceId: "offering-0" }]);
+    // The titles with a detail are no choices at all, so they cannot be picked.
+    expect(focus.choices.map((choice) => choice.id)).not.toEqual(expect.arrayContaining(["offering-0", "offering-1"]));
+    expect(normalizeAlinaAnswers(stored, [{ questionId: focus.id, choiceId: "offering-0" }])).toEqual([]);
+    const answers = normalizeAlinaAnswers(stored, [{ questionId: focus.id, choiceId: "offering-2" }]);
     const prompt = composeAlinaStartPrompt({ site: stored, facts: alinaCompanyFacts(page, stored), answers });
-    expect(prompt).toContain("«Renovering»");
+    expect(prompt).toContain("«Köksrenovering»");
     expect(prompt).not.toMatch(/snickarn|0701234567/);
     // A label as a start stored before the change carries it.
     const legacy = composeAlinaStartPrompt({
@@ -105,7 +108,7 @@ describe("Alina start prompt", () => {
       facts: alinaCompanyFacts(page, stored),
       answers: [{ questionId: focus.id, position: focus.position, kind: "choice", choiceId: "offering-0", label: "Renovering (www.snickarn.se)" }],
     });
-    expect(legacy).not.toMatch(/snickarn/);
+    expect(legacy).not.toMatch(/snickarn|Renovering/);
   });
 
   it("caps and cleans free text, sorts by position and omits skipped questions from the prompt", () => {
