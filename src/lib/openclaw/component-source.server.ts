@@ -84,8 +84,11 @@ export async function buildAgentComponentSeeds(itemIds: readonly string[] | unde
   const catalog = options.catalog ?? createComponentCatalog();
   let budget = SEED_BUDGET_CHARS;
   const blocks: string[] = [];
-  for (const itemId of itemIds.slice(0, 2)) {
-    const read = budget < 500 ? null : await readKnownItem(itemId, { ...options, catalog }).catch(() => null);
+  // Läses parallellt (anropet sker före lås och krediter); budgeten fördelas i Alinas ordning.
+  const ids = itemIds.slice(0, 2);
+  const reads = await Promise.all(ids.map((itemId) => readKnownItem(itemId, { ...options, catalog }).catch(() => null)));
+  for (const [index, itemId] of ids.entries()) {
+    const read = budget < 500 ? null : reads[index];
     if (!read) continue;
     const body = read.files.map(({ path, content }) => {
       const clipped = content.length > budget ? `${content.slice(0, budget)}\n// … klippt` : content;
