@@ -8,7 +8,7 @@
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
 <!-- source-fingerprint: config/ai_models/manifest.json#qualityGateTiers sha256:35ec9a07b2bbf971 -->
-<!-- source-fingerprint: config/env-policy.json sha256:d2c130915fe1c6b6 -->
+<!-- source-fingerprint: config/env-policy.json sha256:835c6659c90d749e -->
 <!-- source-fingerprint: data/dossiers/{hard,soft}/*/manifest.json#env-policy sha256:362037f9dbc3de92 -->
 <!-- source-fingerprint: config/control-plane/*-registry.json sha256:9e8f0f239ab04b7f -->
 

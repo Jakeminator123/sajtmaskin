@@ -461,7 +461,7 @@
     },
     "matchStrategy": {
       "type": "string",
-      "enum": ["keyword", "embedding", "small-llm"]
+      "enum": ["keyword", "embedding", "small-llm", "shadow", "interpretation"]
     },
     "qualityGateCheckArray": {
       "type": "array",
