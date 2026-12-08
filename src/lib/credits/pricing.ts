@@ -379,7 +379,7 @@ function resolveModelTier(context: PricingContext = {}): ModelTier {
   }
   // Utan tolkbar nivå (t.ex. ett konkret modell-id) prissätts åtgärden som
   // förut på Mellan, aldrig på det nya förvalet Hög (H19). Reparationsvägen
-  // skickar chattens upplösta nivå, inte `chat.model`.
+  // skickar nivån för modellen fixern kör (`repair-tier.ts`), inte `chat.model`.
   return LEGACY_FALLBACK_MODEL_ID;
 }
 

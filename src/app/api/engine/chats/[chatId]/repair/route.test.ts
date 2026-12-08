@@ -145,6 +145,7 @@ vi.mock("next/server", async (importOriginal) => {
 vi.mock("@/lib/gen/verify/server-verify", () => ({ triggerServerVerification }));
 
 import { type CreditAction, getCreditStartRequirement } from "@/lib/credits/pricing";
+import { resolvePhaseModel } from "@/lib/models/phase-routing";
 import { POST } from "./route";
 
 function req(body: unknown) {
@@ -306,10 +307,11 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
     });
 
     expect(res.status).toBe(404);
+    // Låg kör Sol-fixern och förhandskollas därför på Mellans krav (`repair-tier.ts`).
     expect(prepareCredits).toHaveBeenCalledWith(
       expect.any(Request),
       "prompt.refine",
-      { modelId: "pro" },
+      { modelId: "max" },
       { allowFreeGeneration: false },
     );
     expect(establishGenerationBilling).toHaveBeenCalledWith(
@@ -444,7 +446,7 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
     expect(prepareCredits).toHaveBeenCalledWith(
       expect.any(Request),
       "prompt.refine",
-      { modelId: "pro" },
+      { modelId: "max" },
       { allowFreeGeneration: false },
     );
     expect(appendGenerationBillingClaimKey).toHaveBeenCalledOnce();
@@ -528,9 +530,36 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
       );
     });
 
-    it("still lets a Mellan chat with the same balance through", async () => {
+    it("denies an Extra hög · Astra chat whose balance covers Mellan but not Astra", async () => {
+      expect(balance).toBeLessThan(getCreditStartRequirement("prompt.refine", { modelId: "ultra" }));
       getEngineVersionForChatByIdForRequest.mockResolvedValue({
-        chat: { id: "chat-1", model: "gpt-6.2-sol" },
+        chat: { id: "chat-1", model: "gpt-6.2-astra", orchestration_snapshot: { modelTier: "ultra" } },
+        version: { id: "ver-1", verification_state: "failed" },
+      });
+
+      const res = await POST(req({ versionId: "ver-1", repairContext: {} }), {
+        params: Promise.resolve({ chatId: "chat-1" }),
+      });
+
+      expect(res.status).toBe(402);
+      expect(prepareCredits).toHaveBeenCalledWith(
+        expect.any(Request),
+        "prompt.refine",
+        { modelId: "ultra" },
+        { allowFreeGeneration: false },
+      );
+      expect(acquireVersionLease).not.toHaveBeenCalled();
+      expect(runRepairLoop).not.toHaveBeenCalled();
+    });
+
+    // Låg, Mellan och Hög kör Sol-fixern: samma krav som före #2017 (Mellans).
+    it.each([
+      ["Låg", { id: "chat-1", model: "gpt-6.2-sol", orchestration_snapshot: { modelTier: "pro" } }],
+      ["Mellan", { id: "chat-1", model: "gpt-6.2-sol" }],
+      ["Hög", { id: "chat-1", model: "gpt-6.2-sol", orchestration_snapshot: { modelTier: "premium" } }],
+    ])("lets a %s chat with the same balance through on Mellan's requirement", async (_label, chat) => {
+      getEngineVersionForChatByIdForRequest.mockResolvedValue({
+        chat,
         version: { id: "ver-1", verification_state: "failed" },
       });
 
@@ -742,6 +771,44 @@ describe("POST repair — stale-base no-op must not fail the user's newer edit (
       fixerThinking: false,
       fixerReasoningEffort: effort,
     }));
+  });
+
+  // Förhandskollen och fixern hämtar beslutet ur samma funktion: nivån saldot
+  // prissätts på har samma fixermodell som fixern faktiskt kör.
+  describe("preflight and fixer share one decision", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it.each([
+      ["Hög", "test-key", { id: "chat-1", model: "gpt-6.2-sol", orchestration_snapshot: { modelTier: "premium" } }, "max"],
+      ["Låg", "test-key", { id: "chat-1", model: "gpt-6.2-sol", orchestration_snapshot: { modelTier: "pro" } }, "max"],
+      ["gammal Astra-chatt", "test-key", { id: "chat-1", model: "gpt-6.2-astra" }, "ultra"],
+      ["Super", "test-key", { id: "chat-1", model: "claude-fable-5.2", orchestration_snapshot: { modelTier: "super" } }, "super"],
+      ["Super utan Claude-nyckel", "", { id: "chat-1", model: "claude-fable-5.2", orchestration_snapshot: { modelTier: "super" } }, "ultra"],
+    ] as const)("for %s", async (_label, anthropicKey, chat, preflightTier) => {
+      vi.stubEnv("ANTHROPIC_API_KEY", anthropicKey);
+      getEngineVersionForChatByIdForRequest.mockResolvedValue({
+        chat,
+        version: { id: "ver-1" },
+      });
+      getChat.mockResolvedValue(chat);
+
+      const response = await POST(req({
+        versionId: "ver-1",
+        repairContext: { qualityGate: [{ check: "typecheck", exitCode: 1, output: "boom" }] },
+      }), { params: Promise.resolve({ chatId: "chat-1" }) });
+
+      expect(response.status).toBe(200);
+      expect(prepareCredits).toHaveBeenCalledWith(
+        expect.any(Request),
+        "prompt.refine",
+        { modelId: preflightTier },
+        { allowFreeGeneration: false },
+      );
+      const fixerModel = runRepairLoop.mock.calls[0]?.[0]?.fixerModel;
+      expect(fixerModel).toBe(resolvePhaseModel(preflightTier, "fixer").modelId);
+    });
   });
 });
 

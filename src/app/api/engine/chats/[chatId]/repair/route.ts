@@ -49,13 +49,8 @@ import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { readRecurringPatternsForChat } from "@/lib/logging/recurring-patterns-reader";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { emit as emitBusEvent } from "@/lib/logging/event-bus";
-import {
-  type CanonicalModelId,
-  LEGACY_FALLBACK_MODEL_ID,
-  resolveChatModelTier,
-} from "@/lib/models/catalog";
-import { resolvePhaseModel, resolvePhaseThinking } from "@/lib/models/phase-routing";
-import { resolveAvailableModelTier } from "@/lib/models/tier-availability";
+import { resolvePhaseThinking } from "@/lib/models/phase-routing";
+import { resolveRepairTierPlan } from "@/lib/models/repair-tier";
 import {
   LLM_FIXER_RETRY_TIMEOUT_MS,
   LLM_FIXER_TIMEOUT_MS,
@@ -156,15 +151,6 @@ function filesToCodeProject(files: CodeFile[]): string {
 
 function codeProjectToFiles(content: string): CodeFile[] {
   return parseCodeProject(content).files;
-}
-
-/**
- * Nivån reparationen körs på: chattens nivå (som en ändring), eller dess
- * reservnivå när en sparad Claude-nivå saknar nyckel. Förhandskollen av saldot
- * och fixern använder samma nivå, så startkravet följer modellen som körs.
- */
-function resolveRepairTier(chat: Parameters<typeof resolveChatModelTier>[0]): CanonicalModelId {
-  return resolveAvailableModelTier(resolveChatModelTier(chat) ?? LEGACY_FALLBACK_MODEL_ID).tier;
 }
 
 function normalizeRepairContextLines(lines: string[] | undefined, label: string): string[] {
@@ -315,7 +301,8 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         const creditCheck = await prepareCredits(
           req,
           "prompt.refine",
-          { modelId: resolveRepairTier(scopedVersion.chat) },
+          // Startkravet följer modellen fixern kör (`repair-tier.ts`).
+          { modelId: resolveRepairTierPlan(scopedVersion.chat).preflightTier },
           { allowFreeGeneration: false },
         );
         if (!creditCheck.ok) return creditCheck.response;
@@ -679,8 +666,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     ];
     let llmPasses = 0;
     const originatingChat = await getChat(chatId).catch(() => null);
-    const fixerTier = resolveRepairTier(originatingChat);
-    const fixerModel = resolvePhaseModel(fixerTier, "fixer").modelId;
+    const { fixerTier, fixerModel } = resolveRepairTierPlan(originatingChat);
     const fixerThinking = resolvePhaseThinking(fixerTier, "fixer");
 
     const loopResult = await runRepairLoop<{ newVersionId: string | null }>({
