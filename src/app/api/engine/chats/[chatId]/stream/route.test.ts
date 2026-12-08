@@ -2516,6 +2516,12 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       const response = await post();
 
       expect(response.status).toBe(409);
+      // The builder shows `message` and reads `reason` as a refusal for good.
+      expect(await response.json()).toMatchObject({
+        error: "draft_needs_first_build",
+        reason: "draft_needs_first_build",
+        message: expect.stringContaining("första version"),
+      });
       expect(createGenerationPipeline).not.toHaveBeenCalled();
     });
 

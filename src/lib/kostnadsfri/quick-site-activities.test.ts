@@ -146,6 +146,13 @@ describe("undantag som står sist, andra nekande ord och förstärkningar", () =
     expect(besides).toMatch(/kattprylar/iu);
   });
 
+  it("gör aldrig en tjänst av kontaktuppgifter i registertexten", () => {
+    const titles = quickActivities("Bolaget ska bedriva snickeri, tel 0701234567 och info@snickarn.se, www.snickarn.se samt renovering.", false);
+    expect(titles.join(" | ")).not.toMatch(/@|www\.|\d{6}/u);
+    expect(titles).toContain("Snickeri");
+    expect(titles.join(" | ")).toMatch(/renovering/iu);
+  });
+
   it("ger texten utan det nekade som underlag för val ur texten", () => {
     const affirmed = quickAffirmedText("Bolaget ska bedriva godstransporter och åkeri. Bolaget ska inte bedriva taxitrafik eller färdtjänst.");
     expect(affirmed).toMatch(/godstransporter och åkeri/u);

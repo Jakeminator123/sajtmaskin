@@ -199,10 +199,12 @@ export function buildApiErrorMessage(params: {
     return nestedMsg || "Ogiltigt anrop (422). Kontrollera bilagor och meddelande.";
   }
 
-  const directMessage =
-    (typeof errorData?.error === "string" && errorData.error) ||
-    (typeof errorData?.message === "string" && errorData.message) ||
-    "";
+  const errorText = typeof errorData?.error === "string" ? errorData.error : "";
+  const messageText = typeof errorData?.message === "string" ? errorData.message : "";
+  // `{ error: "<kod>", message: "<text till kunden>" }`: visa texten, inte koden.
+  const directMessage = errorText && messageText && /^[a-z0-9_]+$/.test(errorText)
+    ? messageText
+    : errorText || messageText;
   if (looksLikeUnsupportedModelError(directMessage)) {
     return `Model ID avvisades av AI-tjänsten: "${directMessage}". Byt till en giltig byggmodell (GPT-4.1, GPT-5.3 Codex, GPT-5.4 eller GPT-5.1 Codex Max).`;
   }

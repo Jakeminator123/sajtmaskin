@@ -34,6 +34,7 @@ describe("build order identity across interrupted streams", () => {
     expect(isDefiniteBuildRejection(503, { reason: "generation_lock_unavailable" })).toBe(false);
     expect(isDefiniteBuildRejection(429, { error: "rate_limit" })).toBe(false);
     expect(isDefiniteBuildRejection(409, {})).toBe(false);
+    expect(isDefiniteBuildRejection(409, { reason: "draft_needs_first_build" })).toBe(true);
     expect(isDefiniteBuildRejection(401, { requiresAuth: true })).toBe(true);
     expect(isDefiniteBuildRejection(412, { error: "tier3_env_not_ready" })).toBe(true);
   });

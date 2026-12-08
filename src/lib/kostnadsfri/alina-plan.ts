@@ -215,14 +215,21 @@ export function normalizeAlinaPlan(
   return plan.filter((section) => section.locked || picked.has(section.id)).map((section) => section.id);
 }
 
-/** The chosen sections with the label the visitor saw and the generation's instruction. */
+/**
+ * The chosen sections with the label the visitor saw and the generation's
+ * instruction. Empty when a stored choice names a section the plan no longer
+ * has: a choice made before the plan changed is dropped whole, as a forged one
+ * is, so the build never gets a plan the visitor did not see.
+ */
 export function alinaPlanBuildHints(
   site: AlinaPlanSite,
   answers: ReadonlyArray<AlinaPlanAnswer>,
   ids: ReadonlyArray<string>,
 ): Array<{ id: string; label: string; hint: string }> {
   const picked = new Set(ids);
-  return buildAlinaPlan(site, answers)
+  const plan = buildAlinaPlan(site, answers);
+  if (ids.some((id) => !plan.some((section) => section.id === id))) return [];
+  return plan
     .filter((section) => picked.has(section.id))
     .map((section) => ({ id: section.id, label: section.label, hint: CATALOG[section.id as SectionId].hint }));
 }
@@ -235,12 +242,19 @@ export function alinaPlanLabels(site: AlinaPlanSite, answers: ReadonlyArray<Alin
 
 /**
  * Alina's line above the plan. It says why a section is in when the visitor's
- * own answer put it there. Shown in the panel, never said aloud.
+ * own answer put it there, and stops saying so once the visitor has taken the
+ * section out (`chosen`: the ids now selected). Shown in the panel, never said aloud.
  */
-export function alinaPlanLine(site: AlinaPlanSite, answers: ReadonlyArray<AlinaPlanAnswer>): string {
+export function alinaPlanLine(
+  site: AlinaPlanSite,
+  answers: ReadonlyArray<AlinaPlanAnswer>,
+  chosen?: ReadonlyArray<string>,
+): string {
   const action = answers.find((answer) => answer.questionId === "action")?.choiceId;
   const wanted = action && Object.hasOwn(ACTION_SECTION, action) ? ACTION_SECTION[action] : undefined;
-  const section = wanted ? buildAlinaPlan(site, answers).find((item) => item.id === wanted) : undefined;
+  const section = wanted && (!chosen || chosen.includes(wanted))
+    ? buildAlinaPlan(site, answers).find((item) => item.id === wanted)
+    : undefined;
   const base = "Så här tänker jag lägga upp sajten. Tryck på en del för att ta bort eller lägga till den.";
   return section ? `${base} «${section.label}» är med eftersom ni vill att besökarna ska kunna det.` : base;
 }

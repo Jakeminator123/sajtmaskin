@@ -112,8 +112,12 @@ verksamhetstext och registreringsår (uppgifterna utkastet är gjort av), svaren
 de delar kunden valde i Alinas plan, och utkastets tema, rubrik, inledning,
 erbjudande och färger (också för de tre fotomallarna). All företags- och
 kundtext står citerad som data. Org.nr, e-post, telefon, kontaktperson, adress
-och webbplats följer aldrig med, och kontaktuppgifter som står i
-verksamhetstexten tas bort. Källa:
+och webbplats följer aldrig med. Kontaktuppgifter som står i registrets
+verksamhetstext (e-post, webbadress, telefon, organisationsnummer) tas bort ur
+verksamhetstexten, inledningen och erbjudandet, och blir aldrig en tjänst i
+utkastet (`quick-site-activities.ts`); årtal, belopp och intervall står kvar.
+Reglerna står först i underlaget, så en längdgräns aldrig klipper bort dem.
+Källa:
 `src/lib/kostnadsfri/campaign-first-build.ts` och
 `src/lib/api/engine/chats/chat-message-stream/campaign-first-build-phase.ts`.
 Kan inbjudan inte läsas, eller misslyckas briefen, går bygget ändå: då på
@@ -123,7 +127,8 @@ Den klassiska vägen (mejlets långa reservadress och koden) sparar utkastet som
 
 Utkastet kan inte repareras eller få integrationer: en sådan begäran mot
 utkastet, eller i en chatt som bara har utkastet, får 409
-`draft_needs_first_build` (`KOSTNADSFRI_DRAFT_NEEDS_BUILD`). Återställer kunden
+`draft_needs_first_build` (`KOSTNADSFRI_DRAFT_NEEDS_BUILD`); byggaren visar
+svarets `message` och läser `reason` som ett slutgiltigt nej. Återställer kunden
 själv utkastet i versionshistoriken blir kopian en vanlig version som nästa
 ändring bygger vidare på.
 
@@ -134,7 +139,8 @@ tryck; startsidan och kontakten finns alltid med. Planen är fast per tema och,
 där temats egen plan inte passar, per undertyp (`tema/variant`, till exempel
 `utbildning/bemanning`), utan modellanrop, som frågorna (D2). Valet skickas som `start.sections`. Servern
 bygger samma plan igen och behåller bara dess egna id:n; ett val med okänt id
-släpps helt och bygget går utan plan. Etiketterna står i kundens första
+släpps helt och bygget går utan plan; detsamma gäller ett sparat val som
+namnger en del planen inte längre har. Etiketterna står i kundens första
 meddelande («Sajten ska ha: …») och delarnas instruktioner i byggets underlag.
 Medan byggaren öppnas visar sidan en överlämning med planen och att första
 versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.

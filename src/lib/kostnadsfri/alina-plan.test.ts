@@ -114,4 +114,16 @@ describe("the plan's text", () => {
     expect(alinaPlanLine(bygg, [{ questionId: "action", choiceId: "offert" }])).toContain("«Offertförfrågan» är med eftersom");
     expect(alinaPlanLine(bygg, [])).not.toContain("eftersom");
   });
+
+  it("stops saying a section is in once the visitor has taken it out", () => {
+    const answers = [{ questionId: "action", choiceId: "offert" }];
+    expect(alinaPlanLine(bygg, answers, ["start", "offert", "kontakt"])).toContain("«Offertförfrågan» är med eftersom");
+    expect(alinaPlanLine(bygg, answers, ["start", "tjanster", "kontakt"])).not.toContain("eftersom");
+  });
+
+  it("drops a stored choice whole when it names a section the plan no longer has", () => {
+    expect(alinaPlanBuildHints(bygg, [], ["start", "tjanster", "kontakt"]).map((section) => section.id)).toEqual(["start", "tjanster", "kontakt"]);
+    expect(alinaPlanBuildHints(bygg, [], ["start", "utgangen-del", "kontakt"])).toEqual([]);
+    expect(alinaPlanLabels(bygg, [], ["start", "utgangen-del", "kontakt"])).toBe("");
+  });
 });

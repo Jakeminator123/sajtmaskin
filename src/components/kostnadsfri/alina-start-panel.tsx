@@ -531,7 +531,13 @@ export function AlinaStartPanel({
                 <p className={alinaBubble}>{alinaClosingLine(free, answers.some((answer) => !answer.skipped))}</p>
                 {/* Shown, never said aloud: the scene's script is the closing line. */}
                 {plan.length > 0 ? (
-                  <p className={alinaBubble}>{alinaPlanLine(alinaPlanSite(start), planAnswers(answers))}</p>
+                  <p className={alinaBubble}>
+                    {alinaPlanLine(
+                      alinaPlanSite(start),
+                      planAnswers(answers),
+                      plan.filter((section) => section.selected).map((section) => section.id),
+                    )}
+                  </p>
                 ) : null}
               </>
             )}
