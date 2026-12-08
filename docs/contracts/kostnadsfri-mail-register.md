@@ -215,8 +215,8 @@ IP, user agent, e-post eller cookie sparas. Vokabulären ägs av
 | Skrivväg | Händelser | Bevis för mejl-id |
 |---|---|---|
 | `GET /q/<token>` | `klick` (räknar även länkskannrar) | Mejlets korta länk (27 tecken) |
-| `POST /api/kostnadsfri/<slug>/steg` från förslagssidan | `sidvisning`, `sidtid`, `fragaN-visad/svar/hopp` (svar och hopp med tid sedan frågan visades), `alina-rost`, `alina-rost-av`, `alina-rost-fel`, `alina-titta`, `alina-tillbaka`, `bygg-klick` (med tid sedan sidladdningen), `bygg-fel`, `cta-*`, `visa-mobil` | Headern `x-quick-view` med mejlets korta länk; svarar 403 utan den |
-| `POST /api/kostnadsfri/steg` från byggaren | `byggare-visad`, `byggare-tid` | Inloggat osparat kampanjkonto och kampanjkvittot för samma slug; aktiveringsmejlets id ur inbjudans markör, bara när byggaren öppnades från mejlets länk |
+| `POST /api/kostnadsfri/<slug>/steg` från förslagssidan | `sidvisning`, `sidtid`, `fragaN-visad/svar/hopp` (svar och hopp med tid sedan frågan visades), `alina-rost`, `alina-rost-av`, `alina-rost-fel`, `alina-titta`, `alina-tillbaka`, `bygg-klick` (tid sedan sidladdningen till första trycket, en gång per sidladdning), `bygg-fel`, `cta-*`, `visa-mobil` | Headern `x-quick-view` med mejlets korta länk; svarar 403 utan den |
+| `POST /api/kostnadsfri/steg` från byggaren | `byggare-visad`, `byggare-tid` (synlig tid; skickas också när registreringsrutan öppnas, innan en inloggning i rutan byter session) | Inloggat osparat kampanjkonto och kampanjkvittot för samma slug; aktiveringsmejlets id ur inbjudans markör, bara när byggaren öppnades från mejlets länk |
 
 Den klassiska vägen och mejlets längre reservadress skickar inga händelser.
 Klientens händelser buntas (högst 20 per anrop, 4 kB) och skickas med
@@ -305,10 +305,12 @@ Ett nytt utskick kan dessutom skicka:
 }
 ```
 
-Sedan 2026-12-08 kan `mailEvent` också ha `campaign` (1–80 tecken), en fri
+Sedan 2026-12-08 kan `mailEvent` också ha `campaign` (högst 80 tecken), en fri
 etikett för kampanjen som adminens tratt grupperar på, till exempel
-`"Direktlänken"`. Fältet är inte en del av mejlets identitet: ett omprov med
-eller utan `campaign` är fortfarande `duplicate`. Ett saknat värde fylls i när
+`"Direktlänken"`. `null`, tom sträng och bara blanksteg betyder ingen etikett
+och sparas som `null`; mejlet registreras ändå. Fältet är inte en del av
+mejlets identitet: ett omprov med eller utan `campaign` är fortfarande
+`duplicate`. Ett saknat värde fylls i när
 samma mejl går vidare, till exempel från `scheduled` till `accepted`. Bransch
 sparas från requestens `industry`, annars inbjudans.
 

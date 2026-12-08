@@ -69,6 +69,16 @@ describe("FunnelTracker", () => {
     expect(sent[1].body.events).toEqual([{ event: "sidtid", value: 5_000 }]);
   });
 
+  it("reports the visible time so far at a checkpoint and keeps the clock running", () => {
+    const { instance, sent, advance } = tracker();
+    instance.setVisible(true);
+    advance(4_000);
+    instance.checkpoint("byggare-tid");
+    expect(sent).toEqual([{ body: { visitId: VISIT, events: [{ event: "byggare-tid", value: 4_000 }] }, keepalive: true }]);
+    advance(1_000);
+    expect(instance.visibleTime()).toBe(5_000);
+  });
+
   it("swallows send errors", async () => {
     const send = vi.fn(async () => { throw new Error("offline"); });
     const instance = new FunnelTracker(send, () => 0, VISIT);

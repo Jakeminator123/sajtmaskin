@@ -524,6 +524,39 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(JSON.stringify(bodies)).not.toMatch(/mail|messageId/i);
   });
 
+  // Granskningsfynd på #2021: loggen behåller största värdet per besök, så ett
+  // nytt tryck efter `bygg-fel` fick tiden att gälla sista trycket.
+  it("rapporterar tiden till första trycket på byggknappen, även när bygget försöks igen", async () => {
+    const fetchMock = answerFlow(
+      { remaining: 3, canStart: true, inBuilder: false },
+      async () => new Response(JSON.stringify({ error: "Byggaren kunde inte öppnas." }), { status: 500 }),
+    );
+    render(<QuickDemoPage {...mailProps} />);
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    for (let index = 0; index < alina.questions.length; index += 1) {
+      fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
+    }
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      fireEvent.click(await within(panel).findByRole("button", { name: "Bygg vår sajt" }));
+      await waitFor(() =>
+        expect(fetchMock.mock.calls.filter((call) => bodyOf(call).kind === "builder")).toHaveLength(attempt),
+      );
+      // `bygg-fel` is tracked before the button is released.
+      await within(panel).findByRole("alert");
+      await within(panel).findByRole("button", { name: "Bygg vår sajt" });
+    }
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+
+    const events = fetchMock.mock.calls
+      .filter((call) => String(call[0]) === "/api/kostnadsfri/jalles-taxi-ab/steg")
+      .flatMap((call) => bodyOf(call).events) as Array<{ event: string }>;
+    expect(events.filter((item) => item.event === "bygg-klick")).toHaveLength(1);
+    expect(events.filter((item) => item.event === "bygg-fel")).toHaveLength(2);
+  });
+
   it("rapporterar ingenting till trattloggen från den klassiska vägen", async () => {
     window.location.hash = "#demo=" + "e".repeat(43);
     const fetchMock = answerState({ remaining: 3, canStart: true });

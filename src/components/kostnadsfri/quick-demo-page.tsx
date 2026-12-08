@@ -294,8 +294,10 @@ export function QuickDemoPage({
   // (ägarbeslut 2026-12-08).
   async function openBuilder(start?: { answers: AlinaAnswerPayload[] }) {
     const fromAlina = alinaQuestions || alinaReturning;
-    // Sent before the request: the page navigates away on success.
-    if (start) funnel.track("bygg-klick", funnel.sinceStart());
+    // Sent before the request: the page navigates away on success. Once per
+    // page load: a retry after `bygg-fel` must not replace the time to the
+    // first press (the log keeps the largest value per visit).
+    if (start) funnel.trackOnce("bygg-klick", funnel.sinceStart());
     funnel.flush();
     let navigating = false;
     let lostAccess = false;

@@ -96,7 +96,7 @@ export function CampaignAccountBanner() {
   // account. The server counts only builders opened from the mail's own link
   // and takes the mail id from the invitation, not from here. The registration
   // steps are written by `/api/kostnadsfri/claim` (`/registrering-kampanj/*`).
-  useFunnelTracker<KostnadsfriBuilderFunnelEvent>({
+  const funnel = useFunnelTracker<KostnadsfriBuilderFunnelEvent>({
     enabled: isUnclaimedCampaignAccount(user),
     endpoint: "/api/kostnadsfri/steg",
     openEvent: "byggare-visad",
@@ -155,6 +155,10 @@ export function CampaignAccountBanner() {
         if (result.slug) {
           writeCampaignClaimPending({ slug: result.slug, campaignUserId, resume: request });
         }
+        // The time in the builder goes now, while the campaign account is
+        // still signed in: a login in the box switches the session, and the
+        // server takes the builder's events only from the campaign account.
+        funnel.checkpoint();
         setAuthIntent(request.intent);
         setAuthOpen(true);
       } catch {
@@ -163,7 +167,7 @@ export function CampaignAccountBanner() {
         startingRef.current = false;
       }
     })();
-  }, [request, user]);
+  }, [request, user, funnel]);
 
   if (!authOpen) return null;
 

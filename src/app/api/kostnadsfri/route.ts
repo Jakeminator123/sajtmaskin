@@ -126,9 +126,11 @@ const createSchema = z.object({
       /**
        * Optional campaign label for the funnel breakdown (2026-12-08), e.g. the
        * dash campaign's name. Not part of the message's identity: a retry with
-       * or without it is the same mail.
+       * or without it is the same mail. `null`, an empty or a blank string mean
+       * no label (stored as null), so a sender without one never fails the
+       * whole registration.
        */
-      campaign: z.string().trim().min(1).max(80).optional(),
+      campaign: z.string().trim().max(80).nullable().optional(),
     })
     .optional(),
 });
@@ -430,7 +432,7 @@ export async function POST(request: NextRequest) {
               outcome: mailEvent.outcome,
               source: source || expectedMailSource || DEFAULT_SEND_SOURCE,
               industry: industry || null,
-              campaign: mailEvent.campaign ?? null,
+              campaign: mailEvent.campaign || null,
             },
             { firstSend, metadata },
           )
@@ -563,7 +565,7 @@ export async function POST(request: NextRequest) {
         outcome: mailEvent.outcome,
         source: source || expectedMailSource || DEFAULT_SEND_SOURCE,
         industry: industry || null,
-        campaign: mailEvent.campaign ?? null,
+        campaign: mailEvent.campaign || null,
       });
       if (created.status === "conflict") {
         return NextResponse.json(

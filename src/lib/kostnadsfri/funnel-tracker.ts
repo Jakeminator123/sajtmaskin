@@ -96,12 +96,21 @@ export class FunnelTracker<E extends ClientFunnelEvent = ClientFunnelEvent> {
     return this.visibleMs + (this.visibleSince === null ? 0 : this.now() - this.visibleSince);
   }
 
-  /** Fliken göms eller sidan lämnas: hittills synlig tid som `timeEvent`, och kön skickas med keepalive. */
-  leave(timeEvent: E): void {
-    this.setVisible(false);
+  /**
+   * Hittills synlig tid som `timeEvent`, och kön skickas med keepalive; klockan
+   * går vidare. Tiden är löpande per besök och loggen behåller största värdet,
+   * så en tidig rapport skrivs över av en senare.
+   */
+  checkpoint(timeEvent: E): void {
     const visible = this.visibleTime();
     if (visible > 0) this.track(timeEvent, visible);
     this.flush(true);
+  }
+
+  /** Fliken göms eller sidan lämnas: som `checkpoint`, men klockan stannar. */
+  leave(timeEvent: E): void {
+    this.setVisible(false);
+    this.checkpoint(timeEvent);
   }
 }
 
@@ -120,7 +129,9 @@ function postFunnel(endpoint: string, headers: Record<string, string>): FunnelSe
 /**
  * Spåraren för en sida. `openEvent` skickas en gång när den startar,
  * `timeEvent` med synlig tid varje gång fliken göms och när sidan lämnas.
- * Returnerar en stabil `track`; utan `enabled` gör den ingenting.
+ * `checkpoint` skickar tiden direkt, t.ex. innan inloggningen kan bytas och
+ * servern slutar ta emot. Returnerar stabila funktioner; utan `enabled` gör
+ * de ingenting.
  */
 export function useFunnelTracker<E extends ClientFunnelEvent>(options: {
   enabled: boolean;
@@ -157,6 +168,10 @@ export function useFunnelTracker<E extends ClientFunnelEvent>(options: {
   const track = useCallback((event: E, value?: number) => tracker.current?.track(event, value), []);
   const trackOnce = useCallback((event: E, value?: number, key?: string) => tracker.current?.trackOnce(event, value, key), []);
   const flush = useCallback(() => tracker.current?.flush(true), []);
+  const checkpoint = useCallback(() => tracker.current?.checkpoint(timeEvent), [timeEvent]);
   const sinceStart = useCallback(() => tracker.current?.sinceStart() ?? 0, []);
-  return useMemo(() => ({ track, trackOnce, flush, sinceStart }), [track, trackOnce, flush, sinceStart]);
+  return useMemo(
+    () => ({ track, trackOnce, flush, checkpoint, sinceStart }),
+    [track, trackOnce, flush, checkpoint, sinceStart],
+  );
 }
