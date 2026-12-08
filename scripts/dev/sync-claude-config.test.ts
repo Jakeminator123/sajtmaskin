@@ -10,6 +10,7 @@ import {
   buildDenyRules,
   buildMcpConfig,
   buildRuleFiles,
+  CLAUDE_ASK_RULES,
   directNodeEntry,
   claudeProjectionDrift,
   EXCLUDED_RULES,
@@ -107,6 +108,31 @@ describe("Claude-projektionen", () => {
     settings.permissions.ask = [];
     writeFileSync(path, JSON.stringify(settings));
     expect(claudeProjectionDrift(root)).toContain("inaktuell: .claude/settings.json");
+  });
+
+  it("frågar för databaskommandon och Claudes konfiguration men inte för minnet i ~/.claude/projects", () => {
+    for (const rule of [
+      "Bash(npm run db:*)",
+      "PowerShell(npm run db:*)",
+      "Edit(~/.claude/*.json)",
+      "Edit(~/.claude/*.md)",
+      "Edit(~/.claude/hooks/**)",
+      "Edit(~/.claude/skills/**)",
+      "Edit(~/.claude/plugins/**)",
+      "Edit(~/.claude/agents/**)",
+      "Edit(~/.claude/commands/**)",
+    ]) {
+      expect(CLAUDE_ASK_RULES, rule).toContain(rule);
+    }
+    // Ägarbeslut 2026-12-08: ett brett ~/.claude-mönster skulle fråga för
+    // varje minnesanteckning under ~/.claude/projects/**/memory/.
+    const claudeRules = CLAUDE_ASK_RULES.filter((rule) => rule.startsWith("Edit(~/.claude/"));
+    for (const rule of claudeRules) {
+      expect(rule).toMatch(/^Edit\(~\/\.claude\/(\*\.(json|md)|[a-z-]+\/\*\*)\)$/u);
+      expect(rule).not.toMatch(/projects/u);
+    }
+    const settings = JSON.parse(readFileSync(join(repoRoot, ".claude/settings.json"), "utf8"));
+    expect(settings.permissions.ask).toEqual([...CLAUDE_ASK_RULES]);
   });
 
   it("ger PowerShell-cmdlets bara till PowerShell-verktyget", () => {
