@@ -3,17 +3,25 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MouseEvent } from "react";
 import type { VersionSummary } from "./types";
 import { useVersionHistoryActions } from "./use-version-history-actions";
+import { useCampaignRegisterGate } from "@/lib/kostnadsfri/campaign-register-gate";
 
 const swr = vi.hoisted(() => vi.fn((_key: unknown, _fetcher: unknown, _config: unknown) => ({ data: undefined })));
 vi.mock("swr", () => ({ default: swr }));
 vi.mock("@/lib/hooks/useVersions", () => ({
   useVersions: () => ({ versions: [], isLoading: false, mutate: vi.fn() }),
 }));
+const auth = vi.hoisted(() => ({ user: null as unknown }));
 vi.mock("@/lib/auth/auth-store", () => ({
   useAuth: () => ({ user: null, isAuthenticated: true, hasGitHub: false, isInitialized: true, fetchUser: vi.fn() }),
+  useAuthStore: { getState: () => auth },
 }));
 
-afterEach(() => { vi.unstubAllGlobals(); swr.mockClear(); });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  swr.mockClear();
+  auth.user = null;
+  useCampaignRegisterGate.setState({ request: null, resume: null });
+});
 
 it("connects the history's IDs and chat to the bounded summary fetcher", async () => {
   const fetchMock = vi.fn<typeof fetch>(async () => Response.json({
@@ -64,5 +72,42 @@ describe("manual server repair acceptance", () => {
     expect(mutateVersions).toHaveBeenCalledOnce();
     expect(onVersionSelect).toHaveBeenCalledWith("v_repaired", "https://preview.example/repaired");
     expect(result.current.acceptingRepairVersionId).toBeNull();
+  });
+});
+
+// #2024-fyndet: versionshistorikens GitHub-export frågade inte registreringsgrinden.
+describe("Exportera till GitHub i versionshistoriken", () => {
+  const version = { id: "ver_old", versionId: "ver_old", canPin: false } as VersionSummary;
+  const click = () => ({ stopPropagation: vi.fn() }) as unknown as MouseEvent;
+
+  function setup() {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => Response.json({})));
+    return renderHook(() => useVersionHistoryActions({
+      chatId: "chat_1", selectedVersionId: null, versions: [version], onVersionSelect: vi.fn(),
+    }));
+  }
+
+  it("öppnar registreringen med chatt och vald version för ett osparat kampanjkonto", () => {
+    auth.user = { id: "user_campaign", provider: "kostnadsfri" };
+    const { result } = setup();
+
+    act(() => result.current.handleOpenGitHubExport(click(), version));
+
+    expect(result.current.githubExportVersionId).toBeNull();
+    expect(useCampaignRegisterGate.getState().request).toEqual({
+      intent: "github",
+      chatId: "chat_1",
+      versionId: "ver_old",
+    });
+  });
+
+  it("öppnar exportdialogen direkt för ett vanligt konto", () => {
+    auth.user = { id: "user_1", provider: "email" };
+    const { result } = setup();
+
+    act(() => result.current.handleOpenGitHubExport(click(), version));
+
+    expect(result.current.githubExportVersionId).toBe("ver_old");
+    expect(useCampaignRegisterGate.getState().request).toBeNull();
   });
 });

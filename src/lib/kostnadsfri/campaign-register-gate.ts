@@ -78,16 +78,22 @@ export function startVersionZipDownload(chatId: string, versionId: string): void
   link.remove();
 }
 
+/** Chatten och versionen som en återupptagen GitHub-export eller publicering gäller. */
+export type CampaignRegisterTarget = { chatId: string; versionId: string | null };
+
 /**
  * Byggarens sida av återupptagandet: kör åtgärden kunden startade när
- * registreringen är klar. Nedladdningen bär sin egen chatt och version;
- * GitHub-exporten och publiceringen väntar tills byggaren har en chatt.
+ * registreringen är klar. Alla tre åtgärderna bär chatten och versionen kunden
+ * valde, eftersom versionen inte står i adressen: efter Google eller
+ * e-postverifiering laddas byggaren om med den senaste versionen aktiv.
+ * GitHub-exporten och publiceringen väntar tills byggaren har en chatt;
+ * publiceringen gäller bara chatten som är öppen.
  */
 export function useCampaignRegisterResume(input: {
   chatId: string | null;
   activeVersionId: string | null;
-  onGithub: () => void;
-  onPublish: () => void;
+  onGithub: (target: CampaignRegisterTarget) => void;
+  onPublish: (target: CampaignRegisterTarget) => void;
 }): void {
   const resume = useCampaignRegisterGate((state) => state.resume);
   const { chatId, activeVersionId, onGithub, onPublish } = input;
@@ -103,7 +109,15 @@ export function useCampaignRegisterResume(input: {
     }
     if (!chatId) return;
     takeCampaignRegisterResume();
-    if (resume.intent === "github") onGithub();
-    else onPublish();
+    if (resume.intent === "github") {
+      onGithub({
+        chatId: resume.chatId ?? chatId,
+        versionId: resume.versionId ?? (resume.chatId && resume.chatId !== chatId ? null : activeVersionId),
+      });
+      return;
+    }
+    // En annan chatt i byggaren nu: publiceringen av den förra startas inte här.
+    if (resume.chatId && resume.chatId !== chatId) return;
+    onPublish({ chatId, versionId: resume.versionId ?? activeVersionId });
   }, [resume, chatId, activeVersionId, onGithub, onPublish]);
 }

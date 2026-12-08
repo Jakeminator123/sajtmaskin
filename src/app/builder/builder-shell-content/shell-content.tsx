@@ -23,6 +23,7 @@ import {
   requireCampaignRegistration,
   useCampaignRegisterGate,
   useCampaignRegisterResume,
+  type CampaignRegisterTarget,
 } from "@/lib/kostnadsfri/campaign-register-gate";
 import { currentBuilderReturnTo } from "@/lib/builder/pending-builder-draft";
 import { useAuthStore } from "@/lib/auth/auth-store";
@@ -133,14 +134,21 @@ export function BuilderShellContent(vm: BuilderViewModel) {
 
   // Kampanjkontot registreras först vid export och publicering (ägarbeslut
   // 2026-12-08); efter registreringen fortsätter åtgärden kunden startade.
-  const openGithubExport = useCallback(() => setGithubExportOpen(true), [setGithubExportOpen]);
+  // `null` = headerns export av den aktiva versionen; ett återupptagande bär
+  // den chatt och version kunden valde (även i versionshistoriken).
+  const [githubExportTarget, setGithubExportTarget] = useState<CampaignRegisterTarget | null>(null);
+  const openGithubExport = useCallback(
+    (target: CampaignRegisterTarget | null = null) => {
+      setGithubExportTarget(target);
+      setGithubExportOpen(true);
+    },
+    [setGithubExportOpen],
+  );
+  const closeGithubExport = useCallback(() => {
+    setGithubExportOpen(false);
+    setGithubExportTarget(null);
+  }, [setGithubExportOpen]);
   const openDeployDialog = vm.handleOpenDeployDialog;
-  useCampaignRegisterResume({
-    chatId: vm.chatId,
-    activeVersionId: vm.activeVersionId,
-    onGithub: openGithubExport,
-    onPublish: openDeployDialog,
-  });
   // Versionsarket (mobil) är en modal Radix-yta som spärrar klick utanför sig;
   // det stängs när registreringsrutan ska öppnas från dess nedladdningsknapp.
   useEffect(
@@ -202,6 +210,26 @@ export function BuilderShellContent(vm: BuilderViewModel) {
     setF3Status,
     sendMessage,
     isInteractionLocked,
+  });
+
+  // Publiceringen gäller den aktiva versionen. Efter en omdirigering är den
+  // senaste versionen aktiv igen, så versionen kunden valde väljs först; själva
+  // publiceringen bekräftar kunden i rutan som förut.
+  const activeVersionIdForResume = vm.activeVersionId;
+  const resumePublish = useCallback(
+    (target: CampaignRegisterTarget) => {
+      if (target.versionId && target.versionId !== activeVersionIdForResume) {
+        handleVersionSelect(target.versionId);
+      }
+      openDeployDialog();
+    },
+    [activeVersionIdForResume, handleVersionSelect, openDeployDialog],
+  );
+  useCampaignRegisterResume({
+    chatId: vm.chatId,
+    activeVersionId: vm.activeVersionId,
+    onGithub: openGithubExport,
+    onPublish: resumePublish,
   });
 
   const { previewTabRef, toggleInspectFromChat, returnToMobileChat } = useMobilePreviewInspection({
@@ -662,7 +690,8 @@ export function BuilderShellContent(vm: BuilderViewModel) {
           <BuilderShellDialogs
             vm={vm}
             githubExportOpen={githubExportOpen}
-            setGithubExportOpen={setGithubExportOpen}
+            githubExportTarget={githubExportTarget}
+            onGithubExportClose={closeGithubExport}
             hasGitHub={hasGitHub}
             githubUsername={authUser?.github_username ?? null}
           />
