@@ -7,6 +7,7 @@ import {
   buildPromptAssistModelOptions,
   resolvePromptRewriteModel,
 } from "@/lib/builder/prompt-assist-pre-send";
+import { resolvePhaseModel, resolvePhaseThinking } from "@/lib/models/phase-routing";
 import { buildAnthropicProviderOptions } from "./engine";
 import { getOpenAIModel } from "./models";
 
@@ -157,6 +158,33 @@ describe("Anthropic request payloads for Opus 5.5 and Fable 5.2", () => {
       { model: "claude-opus-4-8" },
     ]);
   });
+
+  it.each([
+    ["super", "claude-fable-5-2", "high", [{ model: "claude-opus-5-5" }, { model: "claude-opus-4-8" }]],
+    ["ultra-opus", "claude-opus-5-5", "xhigh", [{ model: "claude-opus-4-8" }]],
+  ] as const)(
+    "sends the %s tier's generator call to %s at effort %s with its refusal fallbacks",
+    async (tier, apiModel, effort, fallbacks) => {
+      const captured = captureAnthropicRequests();
+      const { modelId } = resolvePhaseModel(tier, "generator");
+      const thinking = resolvePhaseThinking(tier, "generator");
+      await generateText({
+        model: getOpenAIModel(modelId),
+        prompt: "hej",
+        providerOptions: buildAnthropicProviderOptions({
+          modelId,
+          thinking: thinking.thinking,
+          effort: thinking.reasoningEffort,
+        }),
+      });
+
+      expect(captured).toHaveLength(1);
+      expect(captured[0].url).toMatch(/\/messages$/);
+      expect(captured[0].body.model).toBe(apiModel);
+      expect(captured[0].body.output_config).toMatchObject({ effort });
+      expect(captured[0].body.fallbacks).toEqual(fallbacks);
+    },
+  );
 
   it("keeps Opus 4.8 on max for xhigh and sends no fallbacks", async () => {
     const captured = captureAnthropicRequests();

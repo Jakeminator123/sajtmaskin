@@ -186,7 +186,7 @@ Samma dossier kan spänna över F2 och F3 — det är inte två separata dossier
 1. **Env-kontrakt:** en `envVars`-post med `enforcement: "build"` (default när `enforcement` utelämnas). Ingen levererad dossier har i dag `build`-enforcement: alla (Clerk, Stripe, OpenAI, DB, e-post …) är `feature-runtime`/`warn-only` och degraderar via sitt beteende utan nyckel (`demoDescription`) i stället för att blockera. Utan Clerk-nycklar är skyddade routes öppna i demoläget. En `build`-nyckel skulle göra dossiern F3-relevant via env-vägen, och readiness blockerar bara om både ett riktigt projektvärde och en katalog-godkänd placeholder saknas. Regeln finns kvar för framtida dossiers och testas med en testmockad dossier.
 2. **Server-yta:** en `files[]`-post med `role: "server"` — dossiers som skeppar backend-wiring (API-route, middleware, server-config) hör till F3 även utan build-secret. Exempel: `resend-contact-form` (alla nycklar `feature-runtime`, men `/api/contact`-routen importerar `resend` som F2:s SDK-deny-lista strippar) och `mailchimp-newsletter`. I F2 renderas formuläret som visuell mockup enligt F2-kontraktet i `session-contracts.ts`; mejl/prenumeration aktiveras först i F3 ("Bygg integrationer").
 
-[`getF3RequiredCapabilities()`](../../src/lib/gen/dossiers/registry.ts) räknar upp de capability-nycklar vars dossier kräver F3. [`getF2MutedIntegrationCapabilities()`](../../src/lib/gen/dossiers/f2-mute.ts) äger F2-mute-listan: samma mängd i union med policy-residualen `{analytics}` (icke-secret, server-fri integration som ändå ska F2-mutas, per [`env-flow-f2-mute`](../../.cursor/rules/env-flow-f2-mute.mdc)). Capability-filtret (`orchestrate/capability-prompt-filter.ts`) läser den listan. Design-kontraktets SDK-spärr (`tier3-sdk-deny.ts`) härleder mängden på egen hand ur samma två byggstenar (`dossierRequiresF3` och policy-residualen); ett test (`tier3-sdk-deny.schema.test.ts`) låser att spärren täcker varje paket i den mutade mängden och att `calcom-booking` inte spärras. Ingen av dem har något undantag för att prompten ber om integrationen. Gränsen dras per capability: kräver **en** dossier i en capability integrationsbygge mutas hela capabilityn, även för syskon som inte gör det. En dossier utan `build`-nyckel och utan serverfil (t.ex. `calcom-booking`: en `feature-runtime`-nyckel och bara en klientfil) är alltså **fullt F2-användbar**, så länge dess capability inte står i policy-residualen och ingen syskondossier i samma capability kräver integrationsbygge. Utöka gränsen i helpern om ett framtida fall behöver det — inte via en ny per-dossier-flagga eller separat hårdkodad lista.
+[`getF3RequiredCapabilities()`](../../src/lib/gen/dossiers/registry.ts) räknar upp de capability-nycklar vars dossier kräver F3. [`getF2MutedIntegrationCapabilities()`](../../src/lib/gen/dossiers/f2-mute.ts) äger F2-mute-listan: samma mängd i union med policy-residualen `{analytics}` (icke-secret, server-fri integration som ändå ska F2-mutas, per [`env-flow-f2-mute`](../../.cursor/rules/env-flow-f2-mute.mdc)). Capability-filtret (`orchestrate/capability-prompt-filter.ts`) läser den listan. Design-kontraktets SDK-spärr (`tier3-sdk-deny.ts`) härleder mängden på egen hand ur samma två byggstenar (`dossierRequiresF3` och policy-residualen); ett test (`tier3-sdk-deny.schema.test.ts`) låser att spärren täcker varje paket i den mutade mängden och att `calcom-booking` inte spärras. Ingen av dem har något undantag för att prompten ber om integrationen, och Build Intent-blocket (`resolveBuildIntentRules` i `src/lib/gen/intent-guidance.ts`) följer samma steg: i Design lovar det varken «unless explicitly requested» eller API-routes. Gränsen dras per capability: kräver **en** dossier i en capability integrationsbygge mutas hela capabilityn, även för syskon som inte gör det. En dossier utan `build`-nyckel och utan serverfil (t.ex. `calcom-booking`: en `feature-runtime`-nyckel och bara en klientfil) är alltså **fullt F2-användbar**, så länge dess capability inte står i policy-residualen och ingen syskondossier i samma capability kräver integrationsbygge. Utöka gränsen i helpern om ett framtida fall behöver det — inte via en ny per-dossier-flagga eller separat hårdkodad lista.
 
 ### Utan nyckel (`demoDescription`) — vad en hard-dossier gör utan livekonfiguration
 
@@ -517,6 +517,32 @@ startvillkor — inte bevis på full-stack-funktion eller liveacceptans. Bedömn
 paket + AST-importer och kanoniska kärnbytes; den är inte en allmän
 kompatibilitetsanalys för godtyckliga stacks.
 
+### Låsta filer i block utan paketbevis
+
+En redan byggd sajt behåller de låsta (verbatim) filer den byggdes med; en
+rättning i katalogen når den inte. För de flesta kopplade block bevisar ett
+paket i `package.json` plus en runtime-import leverantören, så en äldre kopia
+känns igen och bevaras. Ett block som anropar leverantören med `fetch` har inget
+sådant paket (i dag `mailchimp-newsletter` och `visitor-counter`). Dess äldre
+kopia känns bara igen så länge den är byte för byte katalogens nuvarande fil.
+Ändras en av blockets låsta filer blir varje sajt som redan har blocket en
+obevisad, avvikande kärna: versionsbyte, reparation och «Bygg integrationer»
+stannar med `integration_migration_required`, som inte går att försöka igen
+(`resolveExistingDossierCorePlan`).
+
+**Regel:** ändra inte de låsta filerna i ett sådant block utan en
+migreringsplan i samma PR, det vill säga ett sätt för redan byggda sajter att
+känna igen eller uppgradera sin äldre kopia. `dossiers:validate-all` håller
+fingeravtryck av filerna
+([`unproven-provider-cores.ts`](../../scripts/dossiers/unproven-provider-cores.ts))
+och fäller en ändring; vilka block som omfattas härleds ur manifesten och
+`providerRules`, och ett test låser att härledningen och runtime ger samma svar.
+Fingeravtrycket uppdateras bara i den PR som bär planen. Nya rewritable filer
+och block med paketbevis omfattas inte. Den varaktiga lösningen, att katalogen
+minns tidigare godkända versioner av varje låst fil, står i
+[H13](../plans/active/2026-12-06-helhetsgranskning/aktiviteter/H13-dossier-inkoppling.md)
+under «Uppföljning ur granskningarna».
+
 ### Version-presence union (reporting + gates)
 
 Selection answers "what should THIS round wire"; the separate question "what is
@@ -811,6 +837,8 @@ in [`src/lib/gen/dossiers/validate-manifest.ts`](../../src/lib/gen/dossiers/vali
   `apiVersion` pins and the module-level SDK-init rule (below). The dependency
   check covers every manifest package even when there are zero explicit
   `apiVersion` literals, so "0 pins checked" is no longer the only drift signal.
+  It also fails a changed locked file in a connected block without package
+  evidence (see **Låsta filer i block utan paketbevis**).
   Verification evidence/freshness is a separate blocking maintenance
   lane because explicitly unverified dossiers must stay visible as debt,
   never be laundered into a green manifest-validation result.

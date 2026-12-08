@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { parseChatRequestMeta } from "@/lib/api/engine/chats/parse-chat-request-meta";
 import { sendMessageSchema } from "@/lib/validations/chat-schemas";
 import {
-  agentBuildOrderPart, appendAgentBuildReferences, parseAgentBuildOrder, resolveAgentBuildOrder,
+  agentBuildOrderPart, appendAgentBuildReferences, filterBuildOrderSourceImages, parseAgentBuildOrder, resolveAgentBuildOrder,
 } from "./agent-build-order";
+import { sourceImageTextFilter } from "./source-page";
+import { resolveAgentCapabilityCandidates } from "@/lib/gen/orchestrate/customer-intent";
 import { registryReferenceCustomerOrder } from "./component-proposal";
 import { parseOpenClawMessage } from "./text-field-actions";
 
@@ -32,6 +34,31 @@ describe("Alinas byggorder", () => {
     expect(resolveAgentBuildOrder([customer, { ...read, originatingTurnId: undefined }, action], action.id)).toBeNull();
     expect(resolveAgentBuildOrder([customer, { ...action, turnId: "absent" }], action.id)).toBeNull();
     expect(parseChatRequestMeta({ buildOrder: { originalCustomerPrompt: "stray" } }).buildOrder).toBeUndefined();
+  });
+
+  it("keeps Alina's capabilities and components through the send filter to the server (B3, B4)", () => {
+    const image = "https://bilder.example/hero.jpg";
+    const parsed = parseOpenClawMessage(`<openclaw-action>${JSON.stringify({
+      type: "start_build", prompt: "Bygg jämförelsen",
+      references: {
+        files: [`components/${image}`], capabilities: ["content-comparison", "finns-inte", "visual-3d"],
+        components: ["@shadcn/chart-bar-default", "@okänt/x"],
+      },
+    })}</openclaw-action>`);
+    if (parsed.action?.type !== "start_build") throw new Error("Missing action");
+    const order = resolveAgentBuildOrder([customer, read, newer, action], action.id, parsed.action.references);
+    // Samma steg som sendViaBuilderBridge och ChatInterface: bildfiltret före utskick.
+    const filtered = filterBuildOrderSourceImages(order, sourceImageTextFilter([], [], [image]));
+    expect(filtered?.references).toEqual({
+      capabilities: ["content-comparison", "finns-inte", "visual-3d"], components: ["@shadcn/chart-bar-default"],
+    });
+    const body = sendMessageSchema.parse({ message: "Bygg jämförelsen", meta: { buildOrder: filtered } });
+    const meta = parseChatRequestMeta(body.meta);
+    expect(meta.buildOrder?.references?.components).toEqual(["@shadcn/chart-bar-default"]);
+    // Servern släpper bara katalogens id:n, aldrig 3D utan kundens egna ord.
+    expect(resolveAgentCapabilityCandidates(meta.buildOrder?.references?.capabilities, {
+      literalCustomerExclusions: [], orderedGame: false,
+    })).toEqual(["content-comparison"]);
   });
 
   it("retains the original user row for older direct replies", () => {

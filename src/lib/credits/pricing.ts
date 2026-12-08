@@ -38,13 +38,18 @@ export type PricingContext = {
 // versionsavräkning: mallimport, planläge, motfråga och körning utan version.
 // Ett bygge som ger en version debiteras i stället på uppmätta tokens vid
 // avräkningen och kräver minst `GENERATION_START_CREDITS` i saldo.
+// Extra hög och Super: ungefär halva det övre typiska värdet i
+// `TYPICAL_GENERATION_CREDITS`, avrundat till närmaste 5 (samma kvot som Låg,
+// Mellan och Extra hög på Astra max hade, 0,47-0,52).
 const PROMPT_CREATE_COSTS: Record<ModelTier, number> = {
   premium: 10,
   pro: 7,
   max: 10,
   codex: 10,
   anthropic: 10,
-  ultra: 50,
+  ultra: 40,
+  "ultra-opus": 20,
+  super: 50,
 };
 
 const PROMPT_REFINE_COSTS: Record<ModelTier, number> = {
@@ -53,7 +58,9 @@ const PROMPT_REFINE_COSTS: Record<ModelTier, number> = {
   max: 6,
   codex: 6,
   anthropic: 6,
-  ultra: 30,
+  ultra: 25,
+  "ultra-opus": 15,
+  super: 30,
 };
 
 /**
@@ -71,13 +78,35 @@ export const GENERATION_OVERDRAFT_CREDITS = 10;
  * 10 credits under det övre värdet i {@link TYPICAL_GENERATION_CREDITS}.
  * `typical-generation-cost.test.ts` låser det. Startkravet är aldrig lägre än
  * åtgärdens fasta pris, så ett adminsatt högre pris höjer också startkravet.
+ * Hög och Extra hög: övre typiska värdet minus övertrasseringen, avrundat uppåt
+ * till närmaste 5. Super (ägarbeslut 2026-12-08): samma regel räknad på det
+ * övre värdets tokenprofil helt utan cacheträffar, 130 − 10 → 120 för bygge och
+ * 88 − 10 → 80 för ändring; testet räknar om båda.
  */
 export const GENERATION_START_CREDITS: {
   promptCreate: Record<ModelTier, number>;
   promptRefine: Record<ModelTier, number>;
 } = {
-  promptCreate: { premium: 60, pro: 10, max: 12, codex: 12, anthropic: 45, ultra: 95 },
-  promptRefine: { premium: 30, pro: 6, max: 8, codex: 8, anthropic: 25, ultra: 50 },
+  promptCreate: {
+    premium: 60,
+    pro: 10,
+    max: 12,
+    codex: 12,
+    anthropic: 45,
+    ultra: 75,
+    "ultra-opus": 35,
+    super: 120,
+  },
+  promptRefine: {
+    premium: 30,
+    pro: 6,
+    max: 8,
+    codex: 8,
+    anthropic: 25,
+    ultra: 40,
+    "ultra-opus": 15,
+    super: 80,
+  },
 };
 
 export type TypicalCreditRange = { low: number; high: number };
@@ -98,7 +127,9 @@ export const TYPICAL_GENERATION_CREDITS: {
     max: { low: 10, high: 21 },
     codex: { low: 10, high: 21 },
     anthropic: { low: 20, high: 42 },
-    ultra: { low: 47, high: 103 },
+    ultra: { low: 39, high: 84 },
+    "ultra-opus": { low: 20, high: 42 },
+    super: { low: 47, high: 102 },
   },
   promptRefine: {
     premium: { low: 18, high: 39 },
@@ -106,13 +137,15 @@ export const TYPICAL_GENERATION_CREDITS: {
     max: { low: 6, high: 13 },
     codex: { low: 6, high: 13 },
     anthropic: { low: 11, high: 25 },
-    ultra: { low: 27, high: 58 },
+    ultra: { low: 22, high: 49 },
+    "ultra-opus": { low: 11, high: 25 },
+    super: { low: 26, high: 57 },
   },
 };
 
 /**
- * Kontots kostnadsfria versioner gäller Låg, Mellan och Hög. Extra hög är
- * undantagen (H03; Hög lades till av ägarbeslutet 2026-12-06, H19, så att
+ * Kontots kostnadsfria versioner gäller Låg, Mellan och Hög. Extra hög och
+ * Super är undantagna (H03; Hög lades till av ägarbeslutet 2026-12-06, H19, så att
  * gratisbygget kan köras på förvalet). `codex` är den dolda
  * kompatibilitetsprofilen med samma modell och kostnad som Mellan.
  */
@@ -237,10 +270,14 @@ export const CREDIT_COST_BREAKDOWN = {
   generatePro: DEFAULT_CREDIT_ACTION_PRICES.promptCreate.pro,
   generateMax: DEFAULT_CREDIT_ACTION_PRICES.promptCreate.max,
   generateUltra: DEFAULT_CREDIT_ACTION_PRICES.promptCreate.ultra,
+  generateUltraOpus: DEFAULT_CREDIT_ACTION_PRICES.promptCreate["ultra-opus"],
+  generateSuper: DEFAULT_CREDIT_ACTION_PRICES.promptCreate.super,
   refinePremium: DEFAULT_CREDIT_ACTION_PRICES.promptRefine.premium,
   refinePro: DEFAULT_CREDIT_ACTION_PRICES.promptRefine.pro,
   refineMax: DEFAULT_CREDIT_ACTION_PRICES.promptRefine.max,
   refineUltra: DEFAULT_CREDIT_ACTION_PRICES.promptRefine.ultra,
+  refineUltraOpus: DEFAULT_CREDIT_ACTION_PRICES.promptRefine["ultra-opus"],
+  refineSuper: DEFAULT_CREDIT_ACTION_PRICES.promptRefine.super,
   wizard: DEFAULT_CREDIT_ACTION_PRICES.wizard,
   auditBasic: DEFAULT_CREDIT_ACTION_PRICES.auditBasic,
   auditAdvanced: DEFAULT_CREDIT_ACTION_PRICES.auditAdvanced,
@@ -252,17 +289,30 @@ export type CreditCostBreakdown = {
   generatePro: number;
   generateMax: number;
   generateUltra: number;
+  generateUltraOpus: number;
+  generateSuper: number;
   refinePremium: number;
   refinePro: number;
   refineMax: number;
   refineUltra: number;
+  refineUltraOpus: number;
+  refineSuper: number;
   wizard: number;
   auditBasic: number;
   auditAdvanced: number;
   deploy: number;
 };
 
-const MODEL_TIERS = ["premium", "pro", "max", "codex", "anthropic", "ultra"] as const satisfies readonly ModelTier[];
+const MODEL_TIERS = [
+  "premium",
+  "pro",
+  "max",
+  "codex",
+  "anthropic",
+  "ultra",
+  "ultra-opus",
+  "super",
+] as const satisfies readonly ModelTier[];
 
 /**
  * Fullt upplöst prislista: varje åtgärd/tier är det tal `getCreditCost` skulle
@@ -296,10 +346,14 @@ export function toCreditCostBreakdown(prices: CreditActionPrices): CreditCostBre
     generatePro: prices.promptCreate.pro,
     generateMax: prices.promptCreate.max,
     generateUltra: prices.promptCreate.ultra,
+    generateUltraOpus: prices.promptCreate["ultra-opus"],
+    generateSuper: prices.promptCreate.super,
     refinePremium: prices.promptRefine.premium,
     refinePro: prices.promptRefine.pro,
     refineMax: prices.promptRefine.max,
     refineUltra: prices.promptRefine.ultra,
+    refineUltraOpus: prices.promptRefine["ultra-opus"],
+    refineSuper: prices.promptRefine.super,
     wizard: prices.wizard,
     auditBasic: prices.auditBasic,
     auditAdvanced: prices.auditAdvanced,
@@ -323,9 +377,9 @@ function resolveModelTier(context: PricingContext = {}): ModelTier {
   if (context.quality && QUALITY_TO_MODEL[context.quality]) {
     return QUALITY_TO_MODEL[context.quality];
   }
-  // Utan tolkbar nivå (t.ex. reparationsvägens `chat.model`, ett konkret
-  // modell-id) prissätts åtgärden som förut på Mellan, aldrig på det nya
-  // förvalet Hög (H19).
+  // Utan tolkbar nivå (t.ex. ett konkret modell-id) prissätts åtgärden som
+  // förut på Mellan, aldrig på det nya förvalet Hög (H19). Reparationsvägen
+  // skickar nivån för modellen fixern kör (`repair-tier.ts`), inte `chat.model`.
   return LEGACY_FALLBACK_MODEL_ID;
 }
 

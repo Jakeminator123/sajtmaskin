@@ -30,7 +30,7 @@ const numericEnvSettingSchema = z.object({
   max: z.number(),
 });
 
-const _buildProfileIdSchema = z.enum(["premium", "pro", "max", "codex", "anthropic", "ultra"]);
+const _buildProfileIdSchema = z.enum(["premium", "pro", "max", "codex", "anthropic", "ultra", "ultra-opus", "super"]);
 const _generationPhaseSchema = z.enum([
   "planner",
   "generator",
@@ -49,6 +49,8 @@ const buildProfilesSchema = z.object({
     codex: z.string(),
     anthropic: z.string(),
     ultra: z.string(),
+    "ultra-opus": z.string(),
+    super: z.string(),
   }),
   envKeys: z.object({
     premium: z.string(),
@@ -57,6 +59,8 @@ const buildProfilesSchema = z.object({
     codex: z.string(),
     anthropic: z.string(),
     ultra: z.string(),
+    "ultra-opus": z.string(),
+    super: z.string(),
   }),
 });
 
@@ -115,6 +119,8 @@ const phaseRoutingSchema = z.object({
     codex: phaseRoutingTierSchema,
     anthropic: phaseRoutingTierSchema,
     ultra: phaseRoutingTierSchema,
+    "ultra-opus": phaseRoutingTierSchema,
+    super: phaseRoutingTierSchema,
   }),
   thinkingByTier: z
     .object({
@@ -124,6 +130,8 @@ const phaseRoutingSchema = z.object({
       codex: phaseThinkingTierSchema,
       anthropic: phaseThinkingTierSchema,
       ultra: phaseThinkingTierSchema,
+      "ultra-opus": phaseThinkingTierSchema,
+      super: phaseThinkingTierSchema,
     })
     .optional(),
   notes: z.string().optional(),
@@ -280,6 +288,8 @@ function tierKeyedSchema<T extends z.ZodTypeAny>(inner: T) {
     codex: inner,
     anthropic: inner,
     ultra: inner,
+    "ultra-opus": inner,
+    super: inner,
   });
 }
 
@@ -403,8 +413,22 @@ const DEFAULT_PHASE_THINKING_BY_TIER: Record<BuildProfileId, PhaseThinkingTierFr
     "deploy-assistant": { thinking: false, reasoningEffort: "medium" },
   },
   ultra: {
-    planner: { thinking: true, reasoningEffort: "max", reasoningMode: "standard" },
-    generator: { thinking: true, reasoningEffort: "max", reasoningMode: "standard" },
+    planner: { thinking: true, reasoningEffort: "xhigh", reasoningMode: "standard" },
+    generator: { thinking: true, reasoningEffort: "xhigh", reasoningMode: "standard" },
+    fixer: { thinking: true, reasoningEffort: "high" },
+    verifier: { thinking: true, reasoningEffort: "high" },
+    "deploy-assistant": { thinking: false, reasoningEffort: "medium" },
+  },
+  "ultra-opus": {
+    planner: { thinking: true, reasoningEffort: "xhigh" },
+    generator: { thinking: true, reasoningEffort: "xhigh" },
+    fixer: { thinking: true, reasoningEffort: "high" },
+    verifier: { thinking: true, reasoningEffort: "high" },
+    "deploy-assistant": { thinking: false, reasoningEffort: "medium" },
+  },
+  super: {
+    planner: { thinking: true, reasoningEffort: "high" },
+    generator: { thinking: true, reasoningEffort: "high" },
     fixer: { thinking: true, reasoningEffort: "high" },
     verifier: { thinking: true, reasoningEffort: "high" },
     "deploy-assistant": { thinking: false, reasoningEffort: "medium" },

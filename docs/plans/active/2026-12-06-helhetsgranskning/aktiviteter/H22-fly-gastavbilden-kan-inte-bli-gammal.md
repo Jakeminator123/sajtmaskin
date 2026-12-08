@@ -10,7 +10,7 @@ om gästavbilden och hostens deploygrind i
 | Insats | M |
 | Påverkan (1-5) | 4 |
 | Gäller | Gästavbilden i Fly-appen `sajtmaskin-preview-guests`, hostens deploykommando och `/health` i `vm-fly-jakem` (produktion och staging), och ett dagligt larm i GitHub Actions |
-| Ägarbeslut | 2026-12-07, ordagrant: «JA fixa så deta abra blir idiotsäkert» och «framfrallt att fly körs». Workflowet är nytt i `.github/workflows/` (bara `contents: read`, inga hemligheter) och granskas av ägaren på PR:en. Varje Fly-deploy når produktionen och görs bara av Jakob eller på hans uttryckliga begäran. |
+| Ägarbeslut | 2026-12-07, ordagrant: «JA fixa så deta abra blir idiotsäkert» och «framfrallt att fly körs». Workflowet är nytt i `.github/workflows/` (bara `contents: read`, inga hemligheter) och granskas av ägaren på PR:en. Varje Fly-deploy når produktionen och görs av Jakob, på hans uttryckliga begäran eller (sedan 2026-12-08) av en agent när promoten kräver den och `--plan` är granskad ([ägarbeslut](../../../../decisions/README.md)). |
 
 ## Mål
 
