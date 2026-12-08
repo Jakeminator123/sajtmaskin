@@ -319,8 +319,8 @@ const RULES: CapabilityRule[] = [
       /\bkassa\b/i,
       // An inflected kassa is often the physical till ("betalar i kassan") or
       // a fund ("a-kassan", "pengarna går till kassan"), so it counts only in
-      // the checkout-step phrasing: "gå (vidare) till kassan", "fortsätt till
-      // kassan", "vidare till kassan".
+      // the checkout-step phrasing: "gå (vidare) till kassan", "fortsätt
+      // (vidare) till kassan".
       KASSA_CHECKOUT_STEP_RE,
       /\b(betalningsfl(o|ö)de|betalningsl(o|ö)sning|payment.?flow|checkout.?flow)\b/i,
       /\b(card.?payment|kortbetalning|kortköp|kreditkort)\b/i,
