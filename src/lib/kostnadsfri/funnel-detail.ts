@@ -35,6 +35,8 @@ export type FunnelDetailMailOutcome = {
   /** Mejlets `byggstart` och ett byggprojekt som hör till just det mejlet. */
   startedAttributed: boolean;
   firstBuildDone: boolean;
+  /** Inbjudans kampanjkonto öppnade registreringsrutan (Ladda ner, GitHub eller Publicera). */
+  registerOpened: boolean;
   accountSaved: boolean;
   /** Byggarchatten för det projektet, när den är känd. */
   chatId: string | null;
@@ -140,6 +142,7 @@ export function buildKostnadsfriFunnelDetail(input: {
       pressedBuild: has(id, "bygg-klick") || step(id, "bygge"),
       buildStarted: step(id, "byggstart"),
       buildDone: outcome?.firstBuildDone === true || runs?.some((run) => run.success) === true,
+      registerOpened: outcome?.registerOpened === true,
       accountSaved: outcome?.accountSaved === true,
     };
     let last = 0;

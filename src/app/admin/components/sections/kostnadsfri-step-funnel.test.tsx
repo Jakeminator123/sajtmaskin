@@ -9,6 +9,9 @@ import {
   type KostnadsfriFunnelGroup,
   type KostnadsfriFunnelStep,
   type KostnadsfriFunnelVariant,
+  type KostnadsfriRegistrationCounts,
+  type KostnadsfriRegistrationFunnel,
+  type KostnadsfriRegistrationScope,
   type KostnadsfriStepFunnel,
 } from "@/lib/kostnadsfri/step-funnel-contract";
 import { formatDurationMs } from "./kostnadsfri-funnel-detail";
@@ -186,8 +189,8 @@ describe("KostnadsfriFunnelDetailSection", () => {
     return {
       available: true,
       complete: true,
-      overall: { key: "all", label: "Alla", reached: stages([40, 30, 20, 15, 10, 8, 5, 1]) },
-      stoppedAt: stages([10, 10, 5, 5, 2, 3, 4, 1]),
+      overall: { key: "all", label: "Alla", reached: stages([40, 30, 20, 15, 10, 8, 5, 3, 1]) },
+      stoppedAt: stages([10, 10, 5, 5, 2, 3, 2, 2, 1]),
       questions: [
         { position: 1, shown: 18, answered: 12, skipped: 2, leftHere: 4, medianMs: 7_400 },
         { position: 2, shown: 14, answered: 9, skipped: 3, leftHere: 2, medianMs: 95_000 },
@@ -201,8 +204,8 @@ describe("KostnadsfriFunnelDetailSection", () => {
       ctas: Object.fromEntries(KOSTNADSFRI_DETAIL_CTAS.map((cta) => [cta, cta === "cta-titta-forst" ? 2 : 0])) as
         KostnadsfriFunnelDetail["ctas"],
       byCampaign: [
-        { key: "kampanj:Direktlänken", label: "Direktlänken", reached: stages([30, 24, 16, 12, 8, 6, 4, 1]) },
-        { key: "flode:x", label: "Flöde x", reached: stages([10, 6, 4, 3, 2, 2, 1, 0]) },
+        { key: "kampanj:Direktlänken", label: "Direktlänken", reached: stages([30, 24, 16, 12, 8, 6, 4, 2, 1]) },
+        { key: "flode:x", label: "Flöde x", reached: stages([10, 6, 4, 3, 2, 2, 1, 1, 0]) },
       ],
       byIndustry: [{ key: "okand", label: "Okänd bransch", reached: stages([40]) }],
       byDay: [{ key: "2026-12-07", label: "2026-12-07", reached: stages([40]) }],
@@ -218,7 +221,10 @@ describe("KostnadsfriFunnelDetailSection", () => {
     expect(cells(table, "Accepterade första mejl")).toEqual(["Accepterade första mejl", "40", "—", "—", "10"]);
     expect(cells(table, "Klickade på länken")).toEqual(["Klickade på länken", "30", "75 %", "75 %", "10"]);
     expect(cells(table, "Förslaget laddades")).toEqual(["Förslaget laddades", "20", "67 %", "50 %", "5"]);
-    expect(cells(table, "Sparade kontot")).toEqual(["Sparade kontot", "1", "20 %", "3 %", "1"]);
+    expect(cells(table, "Tryckte på Ladda ner, GitHub eller Publicera"))
+      .toEqual(["Tryckte på Ladda ner, GitHub eller Publicera", "3", "60 %", "8 %", "2"]);
+    expect(cells(table, "Registrerade sig (kontot sparat)"))
+      .toEqual(["Registrerade sig (kontot sparat)", "1", "33 %", "3 %", "1"]);
   });
 
   it("lists the questions with who left and the median time to answer", () => {
@@ -238,7 +244,7 @@ describe("KostnadsfriFunnelDetailSection", () => {
     expect(cells(screen.getByRole("table", { name: "Knapptryck" }), "Titta på utkastet först")[1]).toBe("2");
     const campaigns = screen.getByRole("table", { name: "Per kampanj" });
     expect(cells(campaigns, "Flöde x")).toEqual(["Flöde x", "10", "6 (60 %)", "4 (40 %)", "3 (30 %)", "2 (20 %)",
-      "2 (20 %)", "1 (10 %)", "0 (0 %)"]);
+      "2 (20 %)", "1 (10 %)", "1 (10 %)", "0 (0 %)"]);
     expect(screen.getByRole("table", { name: "Per bransch" })).toBeTruthy();
     expect(screen.getByText(/produktion 31, preview 2, utveckling 0/)).toBeTruthy();
   });
@@ -255,5 +261,49 @@ describe("KostnadsfriFunnelDetailSection", () => {
   it("formats durations for people", () => {
     expect([null, 400, 59_400, 60_000, 200_000, 3_600_000, 3_900_000].map(formatDurationMs))
       .toEqual(["—", "0 s", "59 s", "1 min", "3 min 20 s", "1 h", "1 h 5 min"]);
+  });
+});
+
+// Ägarbeslut 2026-12-08: registreringshändelserna ska synas i /admin.
+describe("KostnadsfriRegistrationSection", () => {
+  const scope = (
+    download: KostnadsfriRegistrationCounts,
+    total: KostnadsfriRegistrationCounts,
+    doneWithoutIntent = 0,
+  ): KostnadsfriRegistrationScope => ({
+    byIntent: { download, github: { opened: 0, done: 0, resumed: 0 }, publish: { opened: 2, done: 1, resumed: 0 } },
+    doneWithoutIntent,
+    total,
+  });
+  const registration = (overrides: Partial<KostnadsfriRegistrationFunnel> = {}): KostnadsfriRegistrationFunnel => ({
+    available: true,
+    complete: true,
+    cohort: scope({ opened: 4, done: 2, resumed: 1 }, { opened: 5, done: 3, resumed: 1 }, 1),
+    all: scope({ opened: 10, done: 5, resumed: 4 }, { opened: 12, done: 6, resumed: 4 }),
+    unlinkedRows: 3,
+    ...overrides,
+  });
+
+  it("shows opened, registered and resumed per action for the mail's accounts and for all", () => {
+    renderCard(funnel({ registration: registration() }));
+    const cohort = screen.getByRole("table", { name: "Mejlets kampanjkonton" });
+    expect(cells(cohort, "Ladda ner (ZIP och export)")).toEqual(["Ladda ner (ZIP och export)", "4", "2 (50 %)", "1 (50 %)"]);
+    expect(cells(cohort, "Publicera")).toEqual(["Publicera", "2", "1 (50 %)", "0 (0 %)"]);
+    expect(cells(cohort, "Exportera till GitHub")).toEqual(["Exportera till GitHub", "0", "0 (—)", "0 (—)"]);
+    expect(cells(cohort, "Åtgärd okänd")).toEqual(["Åtgärd okänd", "—", "1", "—"]);
+    expect(cells(cohort, "Alla åtgärder")).toEqual(["Alla åtgärder", "5", "3 (60 %)", "1 (33 %)"]);
+    const all = screen.getByRole("table", { name: "Alla kampanjkonton" });
+    expect(cells(all, "Ladda ner (ZIP och export)")).toEqual(["Ladda ner (ZIP och export)", "10", "5 (50 %)", "4 (80 %)"]);
+    expect(screen.getByText(/Rader utan känt kampanjkonto: 3/)).toBeTruthy();
+  });
+
+  it("says when the registration steps could not be read", () => {
+    renderCard(funnel({ registration: registration({ available: false, complete: false }) }));
+    expect(screen.getByText("Registreringens steg kunde inte läsas")).toBeTruthy();
+  });
+
+  it("renders nothing for an older server without the field", () => {
+    renderCard(funnel());
+    expect(screen.queryByRole("region", { name: "Registreringen" })).toBeNull();
   });
 });

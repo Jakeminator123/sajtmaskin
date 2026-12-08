@@ -344,10 +344,12 @@ describe("getKostnadsfriStepFunnel", () => {
     const detail = funnel.detail!;
     expect(detail).toMatchObject({ available: true, complete: true });
     expect(detail.overall.reached).toEqual({
-      accepted: 2, clicked: 2, loaded: 2, answered: 2, pressedBuild: 2, buildStarted: 1, buildDone: 1, accountSaved: 1,
+      accepted: 2, clicked: 2, loaded: 2, answered: 2, pressedBuild: 2, buildStarted: 1, buildDone: 1,
+      registerOpened: 1, accountSaved: 1,
     });
     expect(detail.stoppedAt).toEqual({
-      accepted: 0, clicked: 0, loaded: 0, answered: 0, pressedBuild: 1, buildStarted: 0, buildDone: 0, accountSaved: 1,
+      accepted: 0, clicked: 0, loaded: 0, answered: 0, pressedBuild: 1, buildStarted: 0, buildDone: 0,
+      registerOpened: 0, accountSaved: 1,
     });
     expect(detail.questions).toEqual([
       { position: 1, shown: 2, answered: 1, skipped: 1, leftHere: 0, medianMs: 4_000 },
@@ -367,6 +369,52 @@ describe("getKostnadsfriStepFunnel", () => {
     expect(detail.byDay[0].key > detail.byDay[1].key).toBe(true);
     expect(detail.clicksByEnv).toEqual({ production: 2, preview: 1, development: 0 });
     expect(detail.outsideCohortRows).toBe(2);
+  });
+
+  // Ägarbeslut 2026-12-08: registreringshändelserna ska synas i /admin.
+  it("reads the registration steps per campaign account, for the cohort and for all invitations", async () => {
+    seedJourneys();
+    const user = sqlite.prepare("insert into users values (?, ?, ?)");
+    user.run("cu1", kostnadsfriCampaignEmail("bolag"), "kostnadsfri_claimed");
+    user.run("cu2", kostnadsfriCampaignEmail("klassisk"), "kostnadsfri");
+    user.run("own", "kund@example.com", "email");
+    const step = sqlite.prepare("insert into page_views (path, user_id, created_at) values (?, ?, ?)");
+    step.run("/registrering-kampanj/visad/ladda-ner", "cu1", daysAgo(2));
+    step.run("/registrering-kampanj/visad/ladda-ner", "cu1", daysAgo(1.5));
+    step.run("/registrering-kampanj/klar/ladda-ner", "cu1", daysAgo(1));
+    step.run("/registrering-kampanj/aterupptagen/ladda-ner", "cu1", daysAgo(1));
+    step.run("/registrering-kampanj/visad/publicera", "cu2", daysAgo(1));
+    // A `klar` row written with the customer's own id (before 2026-12-08) cannot be tied to an invitation.
+    step.run("/registrering-kampanj/klar/publicera", "own", daysAgo(1));
+    step.run("/registrering-kampanj/visad/github", "cu1", daysAgo(100));
+    step.run("/registrering-kampanjx/visad/github", "cu1", daysAgo(1));
+
+    const funnel = await getKostnadsfriStepFunnel({
+      days: 90, pages, checkedAt, quickBuilders: builders({ activated: true, completedEdits: 2, mailMessageId: A }),
+    });
+    const registration = funnel.registration!;
+    expect(registration).toMatchObject({ available: true, complete: true, unlinkedRows: 1 });
+    expect(registration.all.byIntent).toEqual({
+      download: { opened: 1, done: 1, resumed: 1 },
+      github: { opened: 0, done: 0, resumed: 0 },
+      publish: { opened: 1, done: 0, resumed: 0 },
+    });
+    expect(registration.cohort.total).toEqual({ opened: 1, done: 1, resumed: 1 });
+    expect(registration.cohort.byIntent.publish).toEqual({ opened: 0, done: 0, resumed: 0 });
+    expect(funnel.detail!.overall.reached).toMatchObject({ buildDone: 1, registerOpened: 1, accountSaved: 1 });
+  });
+
+  it("keeps the step funnel when the registration steps cannot be read", async () => {
+    seedJourneys();
+    read.mockImplementation((query: string) => {
+      if (query.includes('from "page_views" left join "users"')) throw new Error("unavailable");
+      return query;
+    });
+    const funnel = await getKostnadsfriStepFunnel({
+      days: 90, pages, checkedAt, quickBuilders: builders({ activated: true, completedEdits: 2, mailMessageId: A }),
+    });
+    expect(funnel.available).toBe(true);
+    expect(funnel.registration).toMatchObject({ available: false, complete: false });
   });
 
   it("keeps the step funnel when the funnel log or the new mail columns cannot be read", async () => {

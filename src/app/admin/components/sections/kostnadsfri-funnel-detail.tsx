@@ -7,6 +7,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { CAMPAIGN_REGISTER_INTENTS, type CampaignRegisterIntent } from "@/lib/kostnadsfri/campaign-account";
 import {
   KOSTNADSFRI_DETAIL_CTAS,
   KOSTNADSFRI_DETAIL_STAGES,
@@ -14,13 +15,17 @@ import {
   type KostnadsfriDetailRow,
   type KostnadsfriDetailStage,
   type KostnadsfriFunnelDetail,
+  type KostnadsfriRegistrationCounts,
+  type KostnadsfriRegistrationFunnel,
+  type KostnadsfriRegistrationScope,
 } from "@/lib/kostnadsfri/step-funnel-contract";
 import { TechnicalDetails, formatCount } from "../ui-bits";
 
 /**
  * Detaljtratten i kortet «Direktlänken från mejlet» (2026-12-08): steg till
  * steg, var mottagarna stannade, frågorna med tid till svar, engagemang,
- * knapptryck och samma tratt per kampanj, bransch och dag.
+ * knapptryck och samma tratt per kampanj, bransch och dag. Registreringen vid
+ * åtgärd visas i en egen sektion (`KostnadsfriRegistrationSection`).
  */
 
 const STAGE_LABEL: Record<KostnadsfriDetailStage, string> = {
@@ -31,7 +36,8 @@ const STAGE_LABEL: Record<KostnadsfriDetailStage, string> = {
   pressedBuild: "Tryckte på Bygg vår sajt",
   buildStarted: "Bygget startade",
   buildDone: "Första bygget klart",
-  accountSaved: "Sparade kontot",
+  registerOpened: "Tryckte på Ladda ner, GitHub eller Publicera",
+  accountSaved: "Registrerade sig (kontot sparat)",
 };
 
 /** Kortare rubriker för uppdelningstabellerna. */
@@ -43,8 +49,90 @@ const STAGE_SHORT: Record<KostnadsfriDetailStage, string> = {
   pressedBuild: "Bygg",
   buildStarted: "Start",
   buildDone: "Klart",
+  registerOpened: "Åtgärd",
   accountSaved: "Konto",
 };
+
+const INTENT_LABEL: Record<CampaignRegisterIntent, string> = {
+  download: "Ladda ner (ZIP och export)",
+  github: "Exportera till GitHub",
+  publish: "Publicera",
+};
+
+function RegistrationTable({ label, scope }: { label: string; scope: KostnadsfriRegistrationScope }) {
+  const rows: Array<[string, KostnadsfriRegistrationCounts | null]> = [
+    ...CAMPAIGN_REGISTER_INTENTS.map((intent): [string, KostnadsfriRegistrationCounts] => [
+      INTENT_LABEL[intent],
+      scope.byIntent[intent],
+    ]),
+    ["Åtgärd okänd", null],
+    ["Alla åtgärder", scope.total],
+  ];
+  return (
+    <Table aria-label={label}>
+      <TableHeader>
+        <TableRow>
+          <TableHead>{label}</TableHead>
+          <TableHead className="text-right">Rutan öppnades</TableHead>
+          <TableHead className="text-right">Registrerade sig</TableHead>
+          <TableHead className="text-right">Åtgärden fortsatte</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map(([rowLabel, counts]) => (
+          <TableRow key={rowLabel}>
+            <TableCell>{rowLabel}</TableCell>
+            <TableCell className="text-right tabular-nums">{counts ? formatCount(counts.opened) : "—"}</TableCell>
+            <TableCell className="text-right tabular-nums">
+              {counts
+                ? `${formatCount(counts.done)} (${percent(counts.done, counts.opened)})`
+                : formatCount(scope.doneWithoutIntent)}
+            </TableCell>
+            <TableCell className="text-right tabular-nums">
+              {counts ? `${formatCount(counts.resumed)} (${percent(counts.resumed, counts.done)})` : "—"}
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+/** Registreringen vid Ladda ner, GitHub och Publicera (ägarbeslut 2026-12-08). */
+export function KostnadsfriRegistrationSection({ registration }: { registration: KostnadsfriRegistrationFunnel }) {
+  return (
+    <section aria-label="Registreringen" className="space-y-4">
+      <h3 className="text-sm font-semibold">Registreringen vid Ladda ner, GitHub och Publicera</h3>
+      {!registration.available && (
+        <Alert>
+          <AlertTitle>Registreringens steg kunde inte läsas</AlertTitle>
+          <AlertDescription>Talen nedan är nollor tills läsningen fungerar.</AlertDescription>
+        </Alert>
+      )}
+      {registration.available && !registration.complete && (
+        <Alert>
+          <AlertTitle>Registreringens steg är avhuggna</AlertTitle>
+          <AlertDescription>Perioden har fler rader än servern läser. Siffrorna är en undre gräns.</AlertDescription>
+        </Alert>
+      )}
+      <RegistrationTable label="Mejlets kampanjkonton" scope={registration.cohort} />
+      <RegistrationTable label="Alla kampanjkonton" scope={registration.all} />
+      <div className="text-muted-foreground space-y-1 text-sm">
+        <p>
+          Ett kampanjkonto per inbjudan, räknat en gång per steg och åtgärd. Procenten för Registrerade
+          sig räknas mot Rutan öppnades, och Åtgärden fortsatte mot Registrerade sig. Exportera i
+          versionshistoriken räknas som Ladda ner.
+        </p>
+        <p>
+          Mejlets kampanjkonton är inbjudningar vars bygge hör till ett mejl i kohorten ovan. Alla
+          kampanjkonton tar även med den klassiska vägen (länk och kod). Åtgärd okänd: webbläsaren hade
+          inte kvar vad kunden tryckte på. Rader utan känt kampanjkonto:{" "}
+          {formatCount(registration.unlinkedRows)}.
+        </p>
+      </div>
+    </section>
+  );
+}
 
 const CTA_LABEL: Record<KostnadsfriDetailCta, string> = {
   "cta-byggaren": "Öppna i byggaren (förslaget)",

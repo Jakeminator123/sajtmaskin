@@ -19,6 +19,15 @@ import {
   type FunnelDetailMailOutcome,
 } from "@/lib/kostnadsfri/funnel-detail";
 import { readQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
+import {
+  CAMPAIGN_REGISTER_PATH_PREFIX,
+  parseCampaignRegisterEventPath,
+} from "@/lib/analytics/campaign-register-events";
+import {
+  buildKostnadsfriRegistrationFunnel,
+  registerOpenedSlugs,
+  type CampaignRegisterFact,
+} from "@/lib/kostnadsfri/registration-funnel";
 import type {
   KostnadsfriFunnelGroup,
   KostnadsfriFunnelStep,
@@ -232,6 +241,46 @@ export async function getKostnadsfriAccountSavedBySlug(slugs: readonly string[])
 }
 
 /**
+ * Registreringens steg (`/registrering-kampanj/*` i `page_views`) grupperade per
+ * sökväg och konto. Kontot knyts till inbjudan genom kampanjkontots e-post
+ * (`slugByEmail`, byggd ur `kostnadsfriCampaignEmail`); andra konton ger
+ * `slug: null`. Kastar vid DB-fel.
+ */
+export async function readCampaignRegisterFacts(input: {
+  days: number;
+  slugByEmail: ReadonlyMap<string, string>;
+  limit?: number;
+}): Promise<{ facts: CampaignRegisterFact[]; complete: boolean }> {
+  const limit = input.limit ?? KOSTNADSFRI_STEP_GROUP_LIMIT;
+  const rows = await db
+    .select({
+      path: pageViews.path,
+      email: users.email,
+      rows: sql<number>`count(*)`.mapWith(Number),
+    })
+    .from(pageViews)
+    .leftJoin(users, eq(users.id, pageViews.user_id))
+    .where(and(
+      like(pageViews.path, `${CAMPAIGN_REGISTER_PATH_PREFIX}/%`),
+      gt(pageViews.created_at, windowStart(input.days)),
+    ))
+    .groupBy(pageViews.path, pageViews.user_id, users.email)
+    .orderBy(desc(sql`min(${pageViews.created_at})`))
+    .limit(limit + 1);
+  const facts: CampaignRegisterFact[] = [];
+  for (const row of rows.slice(0, limit)) {
+    const parsed = parseCampaignRegisterEventPath(row.path);
+    if (!parsed) continue;
+    facts.push({
+      ...parsed,
+      slug: (row.email && input.slugByEmail.get(row.email)) ?? null,
+      rows: Number(row.rows) || 0,
+    });
+  }
+  return { facts, complete: rows.length <= limit };
+}
+
+/**
  * Mail ids that got a prepared `/q` link for this invitation
  * (`extra.quickDemo.mailTraces`, see quick-mail-link.ts). Reads the raw stored
  * value on purpose: readQuickDemo returns null for an expired, unsubscribed or
@@ -351,9 +400,15 @@ export function buildKostnadsfriStepFunnel(input: {
   quickBuilders: ReadonlyMap<string, KostnadsfriQuickBuilderStats | null>;
   claimedBySlug: ReadonlyMap<string, boolean> | null;
   detail?: KostnadsfriFunnelDetailInput;
+  /** Registreringens steg; null när de inte kunde läsas. Utelämnad = ingen registreringsdel alls. */
+  registration?: { facts: readonly CampaignRegisterFact[]; complete: boolean } | null;
 }): KostnadsfriStepFunnel {
   const pagesBySlug = new Map(input.pages.map((page) => [page.slug, page]));
   const cohort = selectDirectLinkCohort(input.acceptedFirstMails, pagesBySlug);
+  // Inbjudningar vars byggprojekt hör till ett kohortmejl: samma regel som kontot.
+  const attributedSlugs = new Set([...cohort.values()].flatMap((m) =>
+    attributedMailId(input.quickBuilders.get(m.slug), pagesBySlug.get(m.slug)) === m.messageId ? [m.slug] : []));
+  const openedSlugs = registerOpenedSlugs(input.registration?.facts ?? []);
 
   // Distinct mail ids per step, inside and outside the cohort; distinct slugs for rows without a mail id.
   const reached = new Map<KostnadsfriStepEvent, Set<string>>();
@@ -444,6 +499,7 @@ export function buildKostnadsfriStepFunnel(input: {
           const outcome: FunnelDetailMailOutcome = {
             startedAttributed,
             firstBuildDone: startedAttributed && qb?.activated === true && qb.completedEdits >= 1,
+            registerOpened: startedAttributed && openedSlugs.has(m.slug),
             accountSaved: startedAttributed && input.claimedBySlug?.get(m.slug) === true,
             chatId: readQuickBuilderCampaignMarker(page?.extra_data)?.chatId ?? null,
           };
@@ -451,6 +507,13 @@ export function buildKostnadsfriStepFunnel(input: {
         })),
         buildLogs: input.detail.buildLogs,
         pages: pagesBySlug,
+      }),
+    } : {}),
+    ...(input.registration !== undefined ? {
+      registration: buildKostnadsfriRegistrationFunnel({
+        facts: input.registration?.facts ?? null,
+        complete: input.registration?.complete ?? false,
+        cohortSlugs: attributedSlugs,
       }),
     } : {}),
   };
@@ -501,17 +564,22 @@ export async function getKostnadsfriStepFunnel(input: {
     .filter((m) => attributedMailId(input.quickBuilders.get(m.slug), pagesBySlug.get(m.slug)) === m.messageId);
   const attributedSlugs = [...new Set(attributed.map((m) => m.slug))];
   const chatIds = attributed.flatMap((m) => readQuickBuilderCampaignMarker(pagesBySlug.get(m.slug)?.extra_data)?.chatId ?? []);
-  // Trattloggen och genereringsloggen är tillägg: ett fel där fäller aldrig stegtratten.
-  const [claimedBySlug, funnelFacts, buildLogs] = await Promise.all([
+  const slugByEmail = new Map(input.pages.map((page) => [kostnadsfriCampaignEmail(page.slug), page.slug]));
+  // Trattloggen, genereringsloggen och registreringen är tillägg: ett fel där fäller aldrig stegtratten.
+  const [claimedBySlug, funnelFacts, buildLogs, registration] = await Promise.all([
     attributedSlugs.length > 0
       ? getKostnadsfriAccountSavedBySlug(attributedSlugs).catch(() => null)
       : Promise.resolve(new Map<string, boolean>()),
     readKostnadsfriFunnelFacts({ days: input.days }).catch(() => null),
     chatIds.length > 0 ? readKostnadsfriBuildLogs(chatIds).catch(() => null) : Promise.resolve(new Map()),
+    input.pages.length > 0
+      ? readCampaignRegisterFacts({ days: input.days, slugByEmail }).catch(() => null)
+      : Promise.resolve({ facts: [], complete: true }),
   ]);
   return buildKostnadsfriStepFunnel({
     days: input.days, checkedAt: input.checkedAt, facts, complete, acceptedFirstMails,
     pages: input.pages, quickBuilders: input.quickBuilders, claimedBySlug,
     detail: { facts: funnelFacts, buildLogs },
+    registration,
   });
 }

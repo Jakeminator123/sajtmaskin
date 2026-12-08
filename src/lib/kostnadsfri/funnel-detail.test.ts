@@ -61,7 +61,7 @@ describe("buildKostnadsfriFunnelDetail", () => {
       ],
       available: true,
       complete: true,
-      outcomes: new Map([[B, { startedAttributed: true, firstBuildDone: false, accountSaved: false, chatId: "chat-b" }]]),
+      outcomes: new Map([[B, { startedAttributed: true, firstBuildDone: false, registerOpened: false, accountSaved: false, chatId: "chat-b" }]]),
       buildLogs: new Map([["chat-b", [{ at: at(10), success: true, durationMs: 1 }, { at: at(31), success: false, durationMs: 5 }]]]),
       pages: new Map(),
     });

@@ -4,6 +4,7 @@
  * `src/lib/db/services/kostnadsfri-step-stats.ts`; the admin renders it.
  */
 import type { KostnadsfriStepEvent } from "./analytics-paths";
+import type { CampaignRegisterIntent } from "./campaign-account";
 
 /** Funnel order for the direct-link cohort (M4). The UI renders rows in exactly this order. */
 export const KOSTNADSFRI_FUNNEL_STEPS = [
@@ -57,6 +58,44 @@ export type KostnadsfriStepFunnel = {
   unlinked: Record<KostnadsfriStepEvent, number> | null;
   /** Additive (2026-12-08): the fine-grained funnel. Missing on an older server; present whenever available is true. */
   detail?: KostnadsfriFunnelDetail;
+  /** Additive (2026-12-08): registreringen vid Ladda ner, GitHub och Publicera. Missing on an older server; present whenever available is true. */
+  registration?: KostnadsfriRegistrationFunnel;
+};
+
+/**
+ * Registreringen vid åtgärd (ägarbeslut 2026-12-08): stegen som servern skriver
+ * i `page_views` under `/registrering-kampanj/<visad|klar|aterupptagen>[/<åtgärd>]`,
+ * alltid med kampanjkontots id. Enheten är kampanjkontot (en inbjudan).
+ */
+export type KostnadsfriRegistrationCounts = {
+  /** Registreringsrutan öppnades (`visad`). */
+  opened: number;
+  /** Projekten flyttades till kundens eget konto (`klar`). */
+  done: number;
+  /** Byggaren fortsatte med åtgärden efter registreringen (`aterupptagen`). */
+  resumed: number;
+};
+
+export type KostnadsfriRegistrationScope = {
+  /** Distinkta kampanjkonton per åtgärd kunden tryckte på. */
+  byIntent: Record<CampaignRegisterIntent, KostnadsfriRegistrationCounts>;
+  /** Registreringar som blev klara utan känd åtgärd (webbläsaren saknade sparbegäran). Ingår i `total.done`. */
+  doneWithoutIntent: number;
+  /** Distinkta kampanjkonton per steg, oavsett åtgärd. */
+  total: KostnadsfriRegistrationCounts;
+};
+
+export type KostnadsfriRegistrationFunnel = {
+  /** false när stegen inte kunde läsas; då är talen nollor. */
+  available: boolean;
+  /** false när läsningen nådde sitt tak; talen är då en undre gräns. */
+  complete: boolean;
+  /** Alla kampanjkonton i perioden: mejlvägen och den klassiska vägen. */
+  all: KostnadsfriRegistrationScope;
+  /** Kampanjkonton vars bygge hör till ett mejl i direktlänkens kohort. */
+  cohort: KostnadsfriRegistrationScope;
+  /** Rader vars konto inte är en känd inbjudans kampanjkonto (t.ex. `klar` skrivna med kundens id före 2026-12-08). */
+  unlinkedRows: number;
 };
 
 /**
@@ -73,6 +112,7 @@ export const KOSTNADSFRI_DETAIL_STAGES = [
   "pressedBuild", // `bygg-klick` eller stegraden `bygge`
   "buildStarted", // stegraden `byggstart`
   "buildDone", // första bygget klart: genereringsloggen lyckades efter starten eller completedEdits >= 1
+  "registerOpened", // tryckte på Ladda ner, GitHub eller Publicera: registreringsrutan öppnades (`/registrering-kampanj/visad/*`)
   "accountSaved", // kampanjkontot sparat (samma regel som ovan)
 ] as const;
 export type KostnadsfriDetailStage = (typeof KOSTNADSFRI_DETAIL_STAGES)[number];
