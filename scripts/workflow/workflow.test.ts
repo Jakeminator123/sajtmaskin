@@ -1324,6 +1324,13 @@ describe("agent workflow repository contract", () => {
     expect(source.indexOf("Disarm previous request before validating a new head"))
       .toBeLessThan(source.indexOf("Validate patch contents without executing PR code"));
     expect(source).toContain('gh pr merge "$PR_URL" --auto --merge --match-head-commit "$HEAD_SHA"');
+    // buggranskning=success sätts bara i grenen som redan armerar auto-merge.
+    const statusPost = source.indexOf('"repos/$REPO/statuses/$HEAD_SHA"');
+    expect(statusPost).toBeGreaterThan(source.indexOf('if [ "$ELIGIBLE" = "true" ]'));
+    expect(statusPost).toBeLessThan(source.indexOf('gh pr merge "$PR_URL" --auto --merge'));
+    expect(source.match(/statuses\//gu)).toHaveLength(1);
+    expect(source).toContain("-f state=success -f context=buggranskning");
+    expect(source).not.toContain("statuses: write");
     expect(source).not.toContain("--squash");
     expect(source).toContain('gh pr merge "$PR_URL" --disable-auto');
     expect(ci).toContain("  push:\n    branches: [master, preview]");

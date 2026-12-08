@@ -31,7 +31,8 @@ oberoende granskare kan utföra den. Ett produktnamn är inget eget krav.
 4. Stående mandat för `preview`: en vanlig PR squash-mergas utan att fråga när
    required GitHub-checks är gröna för aktuell head och bug-koll
    (`.agents/skills/bug-koll/SKILL.md`), eller en oberoende readonly-review om
-   ChatGPT-flik saknas, gett MERGE utan olösta större fel. Säkerhet, betalning
+   ChatGPT-flik saknas, gett MERGE utan olösta större fel; resultatet sätts som
+   status `buggranskning` på samma head (`docs/buggranskning.md`). Säkerhet, betalning
    och CI-behörigheter kräver dessutom registrerat ownerbeslut (punkt 3). Allt
    annat kräver uttryckligt eller förhandsvillkorat mandat; ett vanligt
    koduppdrag är inte mergemandat.

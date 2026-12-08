@@ -115,6 +115,8 @@ jobs:
         if: always() && steps.auth.outputs.available == 'true' && github.event.action != 'requested'
         env:
           GH_TOKEN: ${{ secrets.DEPENDABOT_AUTOMERGE_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PR_URL: ${{ steps.pr.outputs.url }}
           HEAD_SHA: ${{ steps.pr.outputs.head }}
           BASE_SHA: ${{ steps.pr.outputs.base }}
@@ -129,6 +131,14 @@ jobs:
             exit 0
           fi
           if [ "$ELIGIBLE" = "true" ] && [ "$IS_DRAFT" != "true" ] && [ "$CI_OK" = "true" ]; then
+            # Validerad allowlistad patch: controllerns innehållskontroll är
+            # buggranskningen (docs/buggranskning.md). Saknar tokenen skrivrätt
+            # till commit-statusar väntar PR:en på manuell status.
+            if ! gh api --method POST "repos/$REPO/statuses/$HEAD_SHA" \
+                -f state=success -f context=buggranskning \
+                -f "description=dependabot patch – auto" -f "target_url=$RUN_URL" > /dev/null; then
+              echo "::warning::Kunde inte sätta buggranskning=success; sätt den manuellt enligt docs/buggranskning.md."
+            fi
             gh pr merge "$PR_URL" --auto --merge --match-head-commit "$HEAD_SHA"
           else
             auto_merge=$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')

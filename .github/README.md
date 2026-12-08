@@ -33,7 +33,9 @@ skrivande automation måste köra betrodd default-branch-kod, och varje
 `pull_request_target`-workflow har ett eget kontrakt i `check-contract.mjs`.
 `ci.yml` lyssnar inte på `edited`, så ett basbyte kör inte om CI; basvakten
 gör i stället PR:en till draft tills den markeras ready igen. Dependabot-
-controllern får endast begära native auto-merge; GitHub väntar själv på ruleset.
+controllern får endast begära native auto-merge och sätta `buggranskning=success`
+på en validerad patch ([buggranskning](../docs/buggranskning.md)); GitHub väntar
+själv på ruleset.
 Alla controller-skrivningar använder Actions-secreten
 `DEPENDABOT_AUTOMERGE_TOKEN`. Dependabot utlöser den betrodda controllern via
 `workflow_run` efter CI; mänskliga PR-events använder `pull_request_target`.
