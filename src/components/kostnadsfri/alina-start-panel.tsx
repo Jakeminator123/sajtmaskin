@@ -232,12 +232,17 @@ function planAnswers(answers: AlinaAnswerDraft[]) {
 }
 
 /** The plan's sections as they stand after the visitor's changes. */
+/** What Alina's plan is chosen from: the draft's theme and its subtype. */
+export function alinaPlanSite(start: Pick<AlinaStart, "planTheme" | "planVariant">) {
+  return { template: start.planTheme, variant: start.planVariant };
+}
+
 export function alinaChosenSections(
-  planTheme: string,
+  start: Pick<AlinaStart, "planTheme" | "planVariant">,
   answers: AlinaAnswerDraft[],
   toggles: AlinaPlanToggles,
 ): AlinaPlanSection[] {
-  return buildAlinaPlan({ template: planTheme }, planAnswers(answers)).map((section) => ({
+  return buildAlinaPlan(alinaPlanSite(start), planAnswers(answers)).map((section) => ({
     ...section,
     selected: section.locked ? true : (toggles[section.id] ?? section.selected),
   }));
@@ -386,8 +391,8 @@ export function AlinaStartPanel({
   // The plan comes when the questions are done and a build will start. Without
   // a free change the builder only opens, so there is nothing to plan.
   const plan = useMemo(
-    () => (done && free ? alinaChosenSections(start.planTheme, answers, planToggles) : []),
-    [done, free, start.planTheme, answers, planToggles],
+    () => (done && free ? alinaChosenSections(start, answers, planToggles) : []),
+    [done, free, start, answers, planToggles],
   );
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -486,6 +491,20 @@ export function AlinaStartPanel({
               {intro.lines.map((line) => (
                 <p key={line}>{line}</p>
               ))}
+              {/* What she knows from the register, so the company sees what the site is made from. */}
+              {intro.facts.length > 0 ? (
+                <dl
+                  aria-label="Det här vet jag om er ur registret"
+                  className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 border-t border-zinc-800 pt-2 text-xs"
+                >
+                  {intro.facts.map((fact) => (
+                    <div key={fact.label} className="contents">
+                      <dt className="text-zinc-400">{fact.label}</dt>
+                      <dd className="text-zinc-200">{fact.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
               {questions.length > 0 ? <p>{alinaQuestionCountText(questions.length, free, start.personal)}</p> : null}
             </div>
             {answers.map((answer, index) => {
@@ -512,7 +531,7 @@ export function AlinaStartPanel({
                 <p className={alinaBubble}>{alinaClosingLine(free, answers.some((answer) => !answer.skipped))}</p>
                 {/* Shown, never said aloud: the scene's script is the closing line. */}
                 {plan.length > 0 ? (
-                  <p className={alinaBubble}>{alinaPlanLine({ template: start.planTheme }, planAnswers(answers))}</p>
+                  <p className={alinaBubble}>{alinaPlanLine(alinaPlanSite(start), planAnswers(answers))}</p>
                 ) : null}
               </>
             )}

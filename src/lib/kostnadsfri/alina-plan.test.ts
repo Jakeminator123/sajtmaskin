@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ALINA_PLAN_KEYS,
   alinaPlanBuildHints,
   alinaPlanDefaults,
   alinaPlanLabels,
@@ -9,7 +10,7 @@ import {
   normalizeAlinaPlan,
 } from "./alina-plan";
 import { prepareQuickSite } from "./quick-site";
-import { QUICK_THEME_IDS } from "./quick-site-themes";
+import { QUICK_THEME_IDS, QUICK_THEMES, isQuickThemeId } from "./quick-site-themes";
 
 const bygg = prepareQuickSite({
   companyName: "Norrtälje Snickeri & Bygg AB",
@@ -36,6 +37,25 @@ describe("buildAlinaPlan", () => {
       expect(new Set(ids).size, template).toBe(ids.length);
       expect(plan.filter((section) => section.selected && !section.locked).length, template).toBeGreaterThanOrEqual(2);
       expect(plan.every((section) => section.label.length > 0 && section.label.length <= 40), template).toBe(true);
+    }
+  });
+
+  it("gives a theme's subtype its own plan where the theme's plan does not fit", () => {
+    const staffing = prepareQuickSite({ companyName: "Norrbemanning AB", industry: "Bemanning/Rekrytering", businessDescription: "Bemanning och rekrytering av personal." })!;
+    expect(staffing).toMatchObject({ template: "utbildning", variant: "bemanning" });
+    const labels = buildAlinaPlan(staffing).map((section) => section.label);
+    expect(labels).toContain("För arbetsgivare och kandidater");
+    expect(labels).not.toContain("Kurser och utbud");
+    // An unknown subtype falls back to the theme's plan.
+    expect(buildAlinaPlan({ template: "utbildning", variant: "okänd" })).toEqual(buildAlinaPlan({ template: "utbildning" }));
+  });
+
+  it("only has plans for themes and subtypes that the theme registry has", () => {
+    for (const key of ALINA_PLAN_KEYS) {
+      const [theme, variant] = key.split("/");
+      expect(isQuickThemeId(theme), key).toBe(true);
+      if (!variant || !isQuickThemeId(theme)) continue;
+      expect((QUICK_THEMES[theme].variants ?? []).map((item) => item.id), key).toContain(variant);
     }
   });
 

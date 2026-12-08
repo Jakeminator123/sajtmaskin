@@ -130,13 +130,17 @@ själv utkastet i versionshistoriken blir kopian en vanlig version som nästa
 Alinas byggplan (ägarbeslut 2026-12-08): när frågorna är klara och ett bygge
 kommer att starta visar Alina vilka delar sajten får, förvalda efter branschtema
 och svaret på vad besökarna ska göra. Kunden tar bort eller lägger till med ett
-tryck; startsidan och kontakten finns alltid med. Planen är fast per tema, utan
-modellanrop, som frågorna (D2). Valet skickas som `start.sections`. Servern
+tryck; startsidan och kontakten finns alltid med. Planen är fast per tema och,
+där temats egen plan inte passar, per undertyp (`tema/variant`, till exempel
+`utbildning/bemanning`), utan modellanrop, som frågorna (D2). Valet skickas som `start.sections`. Servern
 bygger samma plan igen och behåller bara dess egna id:n; ett val med okänt id
 släpps helt och bygget går utan plan. Etiketterna står i kundens första
 meddelande («Sajten ska ha: …») och delarnas instruktioner i byggets underlag.
 Medan byggaren öppnas visar sidan en överlämning med planen och att första
 versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.
+Under hälsningen visar Alina vad hon vet ur registret, så som utkastet visar
+det: bransch, ort, registreringsår och verksamhet (`AlinaIntro.facts`), aldrig
+organisationsnummer, adress eller kontaktuppgifter.
 Kontaktpersonens förnamn används bara i Alinas hälsning på mejllänkens sida när
 `ALINA_AVATAR_AUDIENCE` innehåller `campaign` (H30 PR B), aldrig i byggprompten.
 Källa: `alinaContactFirstName` i `src/lib/kostnadsfri/alina-questions.ts`.

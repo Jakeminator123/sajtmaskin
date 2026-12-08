@@ -228,6 +228,17 @@ describe("buildAlinaIntro", () => {
     expect(text).not.toContain("!");
   });
 
+  it("visar vad hon vet ur registret, utan org.nr, och aldrig som tal", () => {
+    const intro = buildAlinaIntro(themed());
+    expect(intro.facts.map((fact) => fact.label)).toEqual(["Bransch", "Ort", "Registrerat", "Verksamhet"]);
+    expect(intro.facts.find((fact) => fact.label === "Ort")?.value).toBe("Umeå");
+    expect(intro.facts.find((fact) => fact.label === "Registrerat")?.value).toBe("1998");
+    expect(JSON.stringify(intro.facts)).not.toContain("556677");
+    // The scene says the lines only; the facts are shown.
+    expect(intro.lines.join(" ")).not.toContain("1998");
+    expect(buildAlinaIntro(photo).facts.map((fact) => fact.label)).toEqual(["Bransch", "Verksamhet"]);
+  });
+
   it("använder fotomallens kategori", () => {
     const intro = buildAlinaIntro(photo);
     expect(intro.categoryLabel).toBe("Kafé");

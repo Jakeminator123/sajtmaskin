@@ -13,8 +13,8 @@
  * den utan att hela utkastet följer med till webbläsaren.
  */
 
-/** The draft's template id (`QuickSite.template`). */
-export type AlinaPlanSite = { template: string };
+/** The draft's template id and, for a theme with subtypes, its variant (`ThemedQuickSite.variant`). */
+export type AlinaPlanSite = { template: string; variant?: string };
 
 export type AlinaPlanSection = {
   id: string;
@@ -122,7 +122,33 @@ const THEMES: Record<string, ReadonlyArray<ThemeRow>> = {
   transport: [["tjanster", true], ["bokning", true, "Boka tid eller transport"], ["omrade", true], ["om-oss", false], ["offert", false], ["faq", false]],
   utbildning: [["tjanster", true, "Kurser och utbud"], ["bokning", true, "Anmälan"], ["om-oss", true], ["faq", false]],
   vard: [["tjanster", true, "Behandlingar och tjänster"], ["bokning", true], ["hitta", true], ["om-oss", false], ["faq", false]],
+
+  // Temanas undertyper («tema/variant») där temats egen plan inte passar:
+  // ett bemanningsföretag har inga kurser och en biluthyrare tillverkar inget.
+  "fastighet/formedling": [["lediga", true, "Till salu"], ["tjanster", true, "Så arbetar vi med en försäljning"], ["bokning", true, "Boka ett möte"], ["om-oss", true], ["faq", false]],
+  "handel/e-handel": [["sortiment", true], ["faq", true, "Frakt, betalning och frågor"], ["om-oss", true]],
+  "industri/energi": [["tjanster", true], ["projekt", true, "Installationer vi har gjort"], ["offert", true], ["om-oss", true], ["faq", false]],
+  "industri/produkt": [["sortiment", true, "Produkter"], ["om-oss", true], ["offert", false, "Förfrågan"], ["faq", false]],
+  "industri/uthyrning": [["sortiment", true, "Det vi hyr ut"], ["offert", true, "Prisförfrågan"], ["hitta", true], ["om-oss", false], ["faq", false]],
+  "kreativ/musik": [["projekt", true, "Produktioner"], ["tjanster", true], ["om-oss", true], ["bokning", false, "Boka ett möte"], ["faq", false]],
+  "mat/catering": [["utbud", true, "Menyer och upplägg"], ["offert", true], ["om-oss", true], ["faq", false]],
+  "mat/upplevelse": [["utbud", true, "Boende och upplevelser"], ["bokning", true], ["hitta", true, "Hitta hit"], ["om-oss", false], ["faq", false]],
+  "natur/djuromsorg": [["tjanster", true], ["bokning", true, "Boka plats"], ["hitta", true], ["om-oss", false], ["faq", false]],
+  "natur/klinik": [["tjanster", true, "Behandlingar och tjänster"], ["bokning", true, "Boka en tid"], ["hitta", true], ["om-oss", false], ["faq", false]],
+  "natur/konsult": [["tjanster", true], ["kunder", true, "Vilka vi hjälper"], ["om-oss", true], ["faq", false]],
+  "natur/marin": [["tjanster", true], ["offert", true], ["hitta", true, "Hitta hit"], ["om-oss", false], ["faq", false]],
+  "service/bevakning": [["tjanster", true], ["offert", true], ["omrade", true], ["om-oss", false], ["faq", false]],
+  "transport/bilhandel": [["sortiment", true, "Bilar i lager"], ["hitta", true], ["om-oss", true], ["bokning", false, "Boka en provkörning"], ["faq", false]],
+  "transport/taxi": [["tjanster", true], ["bokning", true, "Boka en resa"], ["omrade", true, "Var vi kör"], ["om-oss", false], ["faq", false]],
+  "transport/verkstad": [["tjanster", true], ["bokning", true, "Boka en tid"], ["hitta", true], ["om-oss", false], ["faq", false]],
+  "utbildning/bemanning": [["tjanster", true], ["kunder", true, "För arbetsgivare och kandidater"], ["bokning", true, "Boka ett möte"], ["om-oss", true], ["faq", false]],
+  "utbildning/coach": [["tjanster", true, "Coaching och upplägg"], ["bokning", true, "Boka ett första samtal"], ["om-oss", true], ["faq", false]],
+  "vard/kurs": [["tjanster", true, "Kurser och utbud"], ["bokning", true, "Anmälan"], ["hitta", true], ["om-oss", false], ["faq", false]],
+  "vard/omsorg": [["tjanster", true], ["kunder", true, "Vilka vi hjälper"], ["om-oss", true], ["faq", false]],
 };
+
+/** Every key with a plan of its own: a theme id, or «theme/variant». The test holds them to the theme registry. */
+export const ALINA_PLAN_KEYS: readonly string[] = Object.keys(THEMES);
 
 /** Fotomallarna hör till ett av branschtemana, som i `alina-questions.ts`. */
 const PHOTO_THEME: Record<string, string> = { cafe: "mat", barber: "vard", wilderness: "natur" };
@@ -140,6 +166,8 @@ export type AlinaPlanAnswer = { questionId: string; choiceId?: string };
 function rowsFor(site: AlinaPlanSite): ReadonlyArray<ThemeRow> {
   const template = String(site.template);
   const key = PHOTO_THEME[template] ?? template;
+  const variant = typeof site.variant === "string" && site.variant ? `${key}/${site.variant}` : "";
+  if (variant && Object.hasOwn(THEMES, variant)) return THEMES[variant];
   return Object.hasOwn(THEMES, key) ? THEMES[key] : GENERIC;
 }
 

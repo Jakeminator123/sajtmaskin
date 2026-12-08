@@ -37,12 +37,20 @@ export type AlinaIntro = {
   place: string | null;
   /** 1–2 meningar: hälsning med namnet och vad hon vet ur registret. */
   lines: string[];
+  /**
+   * What Alina knows from the register, as the draft shows it: industry, place,
+   * registration year and the registered activities. Shown under the greeting,
+   * never said aloud. Never org number, address or contact details.
+   */
+  facts: Array<{ label: string; value: string }>;
 };
 export type AlinaStart = {
   intro: AlinaIntro;
   questions: AlinaQuestion[];
   /** The draft's template id: what Alina's plan (`alina-plan.ts`) is chosen from. */
   planTheme: string;
+  /** The theme's subtype, when the draft has one. */
+  planVariant?: string;
   /**
    * Alina's personal wording on the campaign mail's page (H30 PR B), only
    * when `ALINA_AVATAR_AUDIENCE` includes `campaign`: the contact's first name
@@ -384,7 +392,15 @@ export function buildAlinaIntro(site: QuickSite, options?: AlinaStartOptions): A
       : place
         ? `${draft}, där ni finns i ${place}.`
         : `${draft}.`;
-  return { companyName, categoryLabel, place, lines: [`Hej ${firstName ?? brand}, jag är Alina.`, known] };
+  const founded = isThemed(site) && site.founded ? oneLine(site.founded, 10) : null;
+  const activities = site.offerings.slice(0, 3).map((offering) => oneLine(offering.title ?? "", 40)).filter(Boolean);
+  const facts = [
+    categoryLabel ? { label: "Bransch", value: categoryLabel } : null,
+    place ? { label: "Ort", value: place } : null,
+    founded ? { label: "Registrerat", value: founded } : null,
+    activities.length > 0 ? { label: "Verksamhet", value: activities.join(", ") } : null,
+  ].filter((fact): fact is { label: string; value: string } => fact !== null);
+  return { companyName, categoryLabel, place, lines: [`Hej ${firstName ?? brand}, jag är Alina.`, known], facts };
 }
 
 export function buildAlinaStart(site: QuickSite, options?: AlinaStartOptions): AlinaStart {
@@ -392,6 +408,7 @@ export function buildAlinaStart(site: QuickSite, options?: AlinaStartOptions): A
     intro: buildAlinaIntro(site, options),
     questions: buildAlinaQuestions(site),
     planTheme: String(site.template),
+    ...(isThemed(site) && site.variant ? { planVariant: site.variant } : {}),
   };
   return options?.personal ? { ...start, personal: true } : start;
 }

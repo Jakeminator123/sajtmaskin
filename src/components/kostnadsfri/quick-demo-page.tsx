@@ -19,6 +19,7 @@ import {
   AlinaWaiting,
   alinaAnswerPayload,
   alinaChosenSections,
+  alinaPlanSite,
   type AlinaAnswerDraft,
   type AlinaAnswerPayload,
   type AlinaPlanToggles,
@@ -339,7 +340,7 @@ export function QuickDemoPage({
   // The plan as it stands, once the questions are done and a build will start.
   const planned =
     alina && alinaQuestions && remaining >= 1 && answers.length >= alina.questions.length
-      ? alinaChosenSections(alina.planTheme, answers, planToggles).filter((section) => section.selected)
+      ? alinaChosenSections(alina, answers, planToggles).filter((section) => section.selected)
       : [];
   const plannedIds = planned.map((section) => section.id);
 
@@ -490,7 +491,7 @@ export function QuickDemoPage({
             answered={answers.filter((item) => !item.skipped).length}
             parts={
               plannedIds.length > 0
-                ? alinaPlanLabels({ template: alina.planTheme }, answers.map((item) => ({ questionId: item.questionId, choiceId: item.choiceId })), plannedIds)
+                ? alinaPlanLabels(alinaPlanSite(alina), answers.map((item) => ({ questionId: item.questionId, choiceId: item.choiceId })), plannedIds)
                 : ""
             }
           />
