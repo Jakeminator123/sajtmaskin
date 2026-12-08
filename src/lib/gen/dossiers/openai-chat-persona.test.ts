@@ -2,8 +2,9 @@
 /**
  * openai-chat keeps its route verbatim and its persona rewritable. The route
  * imports `./assistant-persona`, so every save that installs the
- * route must leave that module in the project too. These tests lock the three
- * ways a version reaches that state.
+ * route must leave that module in the project too. These tests lock how a
+ * version reaches that state, and what happens to a version built before the
+ * persona file existed.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -12,6 +13,12 @@ vi.mock("@/lib/logging/dev-log", () => ({
   devLogFinalizeSite: vi.fn(),
 }));
 
+import { getPreGenerationContractsConfigFromManifest } from "@/lib/ai-models/load-manifest";
+import { detectProjectProviderEvidence } from "@/lib/gen/contract/project-provider-evidence";
+import {
+  buildDossierIntegrationPlan,
+  resolveExistingDossierCorePlan,
+} from "@/lib/gen/contract/provider-compatibility";
 import type { CodeFile } from "@/lib/gen/parser";
 import { mergeGeneratedProjectFiles } from "@/lib/gen/stream/finalize-merge";
 import { projectDossierIntegration } from "./integration";
@@ -79,6 +86,67 @@ function designVersion(): CodeFile[] {
     { path: "app/layout.tsx", language: "tsx", content: LAYOUT },
     { path: "app/page.tsx", language: "tsx", content: DESIGN_PAGE },
   ];
+}
+
+/**
+ * What an integrations build left behind before the persona file existed: the
+ * self-contained route, and the `package.json` every saved version carries
+ * with the dossier's SDK in it.
+ */
+function versionBuiltBeforePersona(): { olderRoute: string; previousFiles: CodeFile[] } {
+  const olderRoute = canonical(ROUTE_SOURCE)
+    .replace('import { ASSISTANT_SYSTEM_PROMPT } from "./assistant-persona";\n', "")
+    .replace(
+      "system: ASSISTANT_SYSTEM_PROMPT,",
+      'system: "You are a helpful assistant for this site\'s visitors.",',
+    );
+  if (olderRoute.includes("assistant-persona")) {
+    throw new Error("the older route must not import the persona file");
+  }
+  return {
+    olderRoute,
+    previousFiles: [
+      {
+        path: "package.json",
+        language: "json",
+        content: JSON.stringify({
+          dependencies: { ai: "^6", "@ai-sdk/openai": "^3", "@ai-sdk/react": "^3" },
+        }),
+      },
+      { path: "app/layout.tsx", language: "tsx", content: LAYOUT },
+      { path: "app/page.tsx", language: "tsx", content: CHAT_PAGE },
+      { path: "components/chat-panel.tsx", language: "tsx", content: CHAT_PANEL },
+      { path: ROUTE_PATH, language: "ts", content: olderRoute },
+    ],
+  };
+}
+
+/**
+ * The two decisions production takes from the previous version before a merge:
+ * orchestration filters the dossier selection, finalize names the cores to
+ * freeze. Merging with any other pair locks a state no build produces.
+ */
+function plansForPreviousVersion(previousFiles: CodeFile[]) {
+  const projectProviderEvidence = detectProjectProviderEvidence(
+    previousFiles,
+    getPreGenerationContractsConfigFromManifest().providerRules,
+  );
+  const selection = buildDossierIntegrationPlan({
+    contracts: { dataMode: "unknown", integrations: [], envVars: [] },
+    dossierSelection: {
+      selected: [{ entry: openaiChat(), reason: "capability-match", configured: false }],
+      poolSize: 0,
+      byCapability: { "ai-chat": ["openai-chat"] },
+    },
+    projectFiles: previousFiles,
+    projectProviderEvidence,
+  });
+  const existingCore = resolveExistingDossierCorePlan({
+    contracts: [],
+    projectFiles: previousFiles,
+    projectProviderEvidence,
+  });
+  return { selection, existingCore };
 }
 
 function filesByPath(filesJson: string): Map<string, string> {
@@ -163,65 +231,40 @@ describe("openai-chat: the verbatim route and its rewritable persona", () => {
     expect(byPath.get(ROUTE_PATH)).toBe(canonical(ROUTE_SOURCE));
   });
 
-  it("upgrades a version built before the persona file in one pass: new route plus seeded persona", () => {
-    // What an earlier integrations build left behind: the self-contained route.
-    const olderRoute = canonical(ROUTE_SOURCE)
-      .replace('import { ASSISTANT_SYSTEM_PROMPT } from "./assistant-persona";\n', "")
-      .replace(
-        "system: ASSISTANT_SYSTEM_PROMPT,",
-        'system: "You are a helpful assistant for this site\'s visitors.",',
-      );
-    expect(olderRoute).not.toContain("assistant-persona");
-    const previousFiles: CodeFile[] = [
-      { path: "app/layout.tsx", language: "tsx", content: LAYOUT },
-      { path: "app/page.tsx", language: "tsx", content: CHAT_PAGE },
-      { path: "components/chat-panel.tsx", language: "tsx", content: CHAT_PANEL },
-      { path: ROUTE_PATH, language: "ts", content: olderRoute },
-    ];
+  // Known limit, locked so nobody reads the persona as reaching sites that
+  // already have the chat. Their route differs from today's catalog bytes and
+  // the SDK in `package.json` proves the provider, so the dossier leaves the
+  // selection (context only) and the existing core is frozen. Such a site
+  // keeps its self-contained route and gets no persona file: nothing dangles,
+  // and nothing is upgraded either.
+  it("does not upgrade a version built before the persona file: the core is frozen as it is", () => {
+    const { olderRoute, previousFiles } = versionBuiltBeforePersona();
+    const { selection, existingCore } = plansForPreviousVersion(previousFiles);
+    expect(selection.dossierSelection.selected).toEqual([]);
+    expect(selection.decisions).toContainEqual(
+      expect.objectContaining({
+        dossierId: "openai-chat",
+        disposition: "context-only",
+        reasonCode: "existing-provider-core",
+      }),
+    );
+    expect(existingCore.preservedDossiers.map((dossier) => dossier.id)).toEqual(["openai-chat"]);
+    expect(existingCore.migrationRequired).toBe(false);
+    // The model may still re-emit the route in today's shape; a frozen path
+    // ignores it.
     const generatedFiles: CodeFile[] = [
       { path: "components/chat-panel.tsx", language: "tsx", content: CHAT_PANEL },
+      { path: ROUTE_PATH, language: "ts", content: canonical(ROUTE_SOURCE) },
     ];
 
     const result = mergeGeneratedProjectFiles({
-      chatId: "openai-chat-persona-upgrade",
+      chatId: "openai-chat-persona-frozen-core",
       originalFilesJson: JSON.stringify(generatedFiles),
       generatedFiles,
       previousFiles,
       resolvedScaffold: null,
-      selectedDossiers: [openaiChat()],
-    });
-
-    const byPath = filesByPath(result.filesJson);
-    expect(result.crossFileStubs).toEqual([]);
-    expect(byPath.get(ROUTE_PATH)).toBe(canonical(ROUTE_SOURCE));
-    expect(byPath.get(PERSONA_PATH)).toBe(canonical(PERSONA_SOURCE));
-  });
-
-  it("leaves an older built version alone on a design follow-up: old route, no dangling import", () => {
-    const olderRoute = canonical(ROUTE_SOURCE)
-      .replace('import { ASSISTANT_SYSTEM_PROMPT } from "./assistant-persona";\n', "")
-      .replace(
-        "system: ASSISTANT_SYSTEM_PROMPT,",
-        'system: "You are a helpful assistant for this site\'s visitors.",',
-      );
-    const previousFiles: CodeFile[] = [
-      { path: "app/layout.tsx", language: "tsx", content: LAYOUT },
-      { path: "app/page.tsx", language: "tsx", content: CHAT_PAGE },
-      { path: "components/chat-panel.tsx", language: "tsx", content: CHAT_PANEL },
-      { path: ROUTE_PATH, language: "ts", content: olderRoute },
-    ];
-    const generatedFiles: CodeFile[] = [
-      { path: "components/chat-panel.tsx", language: "tsx", content: CHAT_PANEL },
-    ];
-
-    const result = mergeGeneratedProjectFiles({
-      chatId: "openai-chat-persona-preserved",
-      originalFilesJson: JSON.stringify(generatedFiles),
-      generatedFiles,
-      previousFiles,
-      resolvedScaffold: null,
-      selectedDossiers: [],
-      preservedDossiers: [openaiChat()],
+      selectedDossiers: selection.dossierSelection.selected.map((selected) => selected.entry),
+      preservedDossiers: existingCore.preservedDossiers,
     });
 
     const byPath = filesByPath(result.filesJson);

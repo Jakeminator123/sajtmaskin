@@ -51,11 +51,6 @@
       "name": "ChatPanel",
       "type": "component",
       "import": "@/components/chat-panel"
-    },
-    {
-      "name": "ASSISTANT_SYSTEM_PROMPT",
-      "type": "constant",
-      "import": "@/app/api/chat/assistant-persona"
     }
   ],
   "lastVerified": "2026-08-11",
