@@ -1,6 +1,7 @@
 // @vitest-environment node
-import { generateText } from "ai";
+import { generateText, stepCountIs, tool } from "ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { createDirectModel } from "@/lib/builder/direct-model";
 import {
   buildPromptAssistMessages,
@@ -173,6 +174,55 @@ describe("Anthropic request payloads for Opus 5.5 and Fable 5.2", () => {
     expect(captured[0].body.model).toBe("claude-opus-4-8");
     expect(captured[0].body.output_config).toMatchObject({ effort: "max" });
     expect(captured[0].body).not.toHaveProperty("fallbacks");
+  });
+
+  it("sends request-level cache_control on every step of a tool loop next to the core marker", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        bodies.push(body);
+        const first = bodies.length === 1;
+        return new Response(
+          JSON.stringify({
+            id: `msg_${bodies.length}`,
+            type: "message",
+            role: "assistant",
+            model: String(body.model),
+            content: first
+              ? [{ type: "tool_use", id: "toolu_1", name: "lookup", input: {} }]
+              : [{ type: "text", text: "ok" }],
+            stop_reason: first ? "tool_use" : "end_turn",
+            stop_sequence: null,
+            usage: { input_tokens: 1, output_tokens: 1 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    const { anthropic } = buildAnthropicProviderOptions({ modelId: "claude-opus-5.5", thinking: true, effort: "high" });
+
+    await generateText({
+      model: getOpenAIModel("claude-opus-5.5"),
+      system: [
+        { role: "system", content: "core", providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } },
+        { role: "system", content: "request" },
+      ],
+      prompt: "hej",
+      tools: { lookup: tool({ inputSchema: z.object({}), execute: async () => ({ ok: true }) }) },
+      stopWhen: stepCountIs(4),
+      providerOptions: { anthropic: { ...anthropic, cacheControl: { type: "ephemeral" } } },
+    });
+
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) {
+      expect(body.cache_control).toEqual({ type: "ephemeral" });
+      const system = body.system as Record<string, unknown>[];
+      expect(system[0]).toMatchObject({ type: "text", text: "core", cache_control: { type: "ephemeral" } });
+      expect(system[1]).not.toHaveProperty("cache_control");
+      expect(body.output_config).toMatchObject({ effort: "high" });
+    }
   });
 });
 

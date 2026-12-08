@@ -79,6 +79,22 @@ describe("model-cost", () => {
     expect(cost?.costUsd).toBeCloseTo(0.1045, 6);
   });
 
+  it("prices an Opus 5.5 tool-loop step that both reads and writes the cache", () => {
+    // Steg 2 i en verktygsloop med automatisk cache: läser kärnan och steg 1
+    // (30k), skriver det steg 1 lade till (2k), 1k utanför brytpunkten.
+    const cost = calculateModelCost("claude-opus-5-5", {
+      inputTokens: 33_000,
+      cachedInputTokens: 30_000,
+      cacheWriteTokens: 2_000,
+      outputTokens: 1_000,
+    });
+
+    expect(cost?.rates).toEqual({ input: 4, cachedInput: 0.2, cacheWriteInput: 5, output: 20 });
+    expect(cost?.uncachedInputTokens).toBe(1_000);
+    // 1k*$4 + 30k*$0.20 + 2k*$5 + 1k*$20 = $0.040
+    expect(cost?.costUsd).toBeCloseTo(0.04, 6);
+  });
+
   it("turns provider cost into whole credits with markup", () => {
     expect(
       calculateCustomerCharge({
