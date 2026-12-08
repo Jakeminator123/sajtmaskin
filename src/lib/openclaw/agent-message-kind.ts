@@ -32,6 +32,7 @@ const INTERNAL_TURN_LABELS: ReadonlyArray<{ prefix: string; label: string }> = [
   { prefix: POST_BUILD_DIGEST_PREFIX, label: "Alina tittar på den nya versionen" },
   { prefix: "[Filinnehåll]", label: "Alina läser filer" },
   { prefix: "[Registerträffar]", label: "Alina söker i registren" },
+  { prefix: "[Blockkälla]", label: "Alina läser ett blocks källa" },
   { prefix: "[Webbsökning]", label: "Alina söker på webben" },
   { prefix: "[Webbsida]", label: "Alina läser en webbsida" },
   { prefix: "[Domänkoll]", label: "Alina kollar domännamn" },
@@ -39,12 +40,12 @@ const INTERNAL_TURN_LABELS: ReadonlyArray<{ prefix: string; label: string }> = [
 
 /**
  * Uppslagsturer: svaret på agentens egen läsning (`read_files`),
- * registersökning (`search_components`) eller webb- och domänuppslag
- * (`web-lookup.ts`). De tjänar kundfrågan före dem, så medgivande och
- * uppdrag läses från den frågan och inte från uppslaget.
+ * registersökning (`search_components`), blockkälla (`view_component`) eller
+ * webb- och domänuppslag (`web-lookup.ts`). De tjänar kundfrågan före dem, så
+ * medgivande och uppdrag läses från den frågan och inte från uppslaget.
  */
 const AGENT_LOOKUP_TURN_PREFIXES: readonly string[] = [
-  "[Filinnehåll]", "[Registerträffar]", "[Webbsökning]", "[Webbsida]", "[Domänkoll]",
+  "[Filinnehåll]", "[Registerträffar]", "[Blockkälla]", "[Webbsökning]", "[Webbsida]", "[Domänkoll]",
 ];
 
 export function isAgentLookupTurn(content: string): boolean {

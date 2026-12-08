@@ -64,7 +64,7 @@ import {
 } from "@/lib/openclaw/read-files";
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
 import { buildComponentSearchLimitTurn, buildComponentSearchUnavailableTurn } from "@/lib/openclaw/component-search";
-import { requestComponentSearchTurn } from "@/components/openclaw/component-proposal-actions";
+import { requestComponentSearchTurn, requestComponentSourceTurn } from "@/components/openclaw/component-proposal-actions";
 import {
   WEB_LOOKUP_MAX_PER_QUESTION,
   buildSourcePageDeclinedTurn,
@@ -444,11 +444,11 @@ export function SajtagentProvider({
     if (handledReadIdsRef.current.has(last.id) || inFlightReadIdRef.current === last.id) return;
     const action = parseOpenClawMessage(last.content).action;
     // Uppslagen delar bokföring och rundtak: filläsning, kodsökning,
-    // registersökning och webb- och domänuppslag (B1, B5).
+    // registersökning, blockkälla (B4) och webb- och domänuppslag (B1, B5).
     const webAction: OpenClawWebLookupAction | null =
       action && isWebLookupActionType(action.type) ? action as OpenClawWebLookupAction : null;
     if (!action || (action.type !== "read_files" && action.type !== "search_code" &&
-        action.type !== "search_components" && !webAction)) return;
+        action.type !== "search_components" && action.type !== "view_component" && !webAction)) return;
     const agentMessages = agentMessagesNow;
 
     // Rundräknare nollställs vid varje riktig användarfråga.
@@ -497,7 +497,8 @@ export function SajtagentProvider({
         readRoundsRef.current.limitSent = true;
         void sendRef.current(
           webAction ? buildWebLookupLimitTurn(webAction.type)
-            : action.type === "search_components" ? buildComponentSearchLimitTurn() : buildReadFilesLimitTurn(),
+            : action.type === "search_components" || action.type === "view_component"
+              ? buildComponentSearchLimitTurn() : buildReadFilesLimitTurn(),
           internalOptions,
         );
       }
@@ -519,6 +520,9 @@ export function SajtagentProvider({
         } else if (action.type === "search_components") {
           // Registersökning: träffarna kommer ur förslagskatalogen (ägarverifierat).
           searchTurn = await requestComponentSearchTurn(chatId, action.queries);
+        } else if (action.type === "view_component") {
+          // B4: blockets källa, eller bara uppbyggnaden för ett licensierat block.
+          searchTurn = await requestComponentSourceTurn(chatId, action.id);
         } else {
           const url = `${engineChatBaseUrl(chatId)}/files?versionId=${encodeURIComponent(versionId)}`;
           const res = await fetch(url);
@@ -557,7 +561,7 @@ export function SajtagentProvider({
         return;
       }
       const turn = webAction ? searchTurn ?? buildWebLookupUnavailableTurn(webAction.type)
-        : action.type === "search_components"
+        : action.type === "search_components" || action.type === "view_component"
           ? searchTurn ?? buildComponentSearchUnavailableTurn()
           : action.type === "search_code"
             ? filesLoaded ? buildCodeSearchTurn(searchCodeInFiles(files, action)) : buildCodeSearchUnavailableTurn()
