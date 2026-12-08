@@ -106,7 +106,8 @@ export function DossiersPanelView({
 
   const headerMeta =
     activeTab === "catalog" && catalogData
-      ? `Katalog: ${catalogCounts.total} totalt · ${catalogCounts.hard} externa · ${catalogCounts.soft} utan tjänst`
+      ? // Same words as the filter buttons and the row chips (`dossier-axes.ts`).
+        `Katalog: ${catalogCounts.total} totalt · ${catalogCounts.hard} kopplade · ${catalogCounts.soft} fristående`
       : activeTab === "catalog" && catalogLoading
         ? "Katalog: läser…"
         : freshData && activeVersionLabel
@@ -631,7 +632,7 @@ export function DossiersPanelView({
                   <p className="py-4 text-xs text-gray-400">Katalogen är tom.</p>
                 ) : catalogData && filteredCatalogGroups.length === 0 ? (
                   <p className="py-4 text-xs text-gray-400">
-                    Inga {catalogClassFilter === "hard" ? "externa" : "fristående"} byggblock i
+                    Inga {catalogClassFilter === "hard" ? "kopplade" : "fristående"} byggblock i
                     katalogen.
                   </p>
                 ) : (
