@@ -29,13 +29,14 @@ const PAYMENT_TERMS: RegExp[] = [
 
 /**
  * The one positive reading of an inflected kassa: the checkout step of an
- * online purchase ("gå till kassan", "gå vidare till kassan", "fortsätt till
- * kassan", "vidare till kassan"). "kassan" alone is ambiguous: the physical
- * till ("betalar i kassan"), a fund ("a-kassan", "går till kassan"). The bare
- * word "kassa" keeps its own rule in each consumer.
+ * online purchase ("gå till kassan", "gå vidare till kassan", "fortsätt
+ * (vidare) till kassan"). "kassan" alone is ambiguous: the physical till
+ * ("betalar i kassan"), a fund ("a-kassan", "går till kassan", "skickas
+ * vidare till kassan"), so the verb gå or fortsätt is required. The bare word
+ * "kassa" keeps its own rule in each consumer.
  */
 export const KASSA_CHECKOUT_STEP_RE =
-  /(?<![\p{L}\p{N}_])(?:(?:gå|fortsätt|fortsätta)\s+(?:vidare\s+)?|vidare\s+)till\s+kassan?(?![\p{L}\p{N}_])/iu;
+  /(?<![\p{L}\p{N}_])(?:gå|fortsätt|fortsätta)\s+(?:vidare\s+)?till\s+kassan?(?![\p{L}\p{N}_])/iu;
 
 export const CHECKOUT_FLOW_TERMS = /(?<![\p{L}\p{N}_])(?:checkout(?:-?flöde(?:t)?|[-\s]flow)?|kassa(?:n|flöde(?:t)?)?|onlinebetalning(?:ar)?|betalningsflöde(?:t)?|payment\s+flow)(?![\p{L}\p{N}_])/iu;
 
