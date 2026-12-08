@@ -34,7 +34,10 @@ function summarizeReport(payload: unknown): string {
   const directive = r["violated-directive"] ?? r["effective-directive"] ?? "?";
   const blocked = r["blocked-uri"] ?? "?";
   const docUri = r["document-uri"] ?? "?";
-  return `directive=${formatReportLogValue(directive)} blocked=${formatReportLogValue(blocked)} doc=${formatReportLogValue(docUri)}`;
+  // Where the blocked code ran: Wasm reports say only `blocked=wasm-eval`.
+  const sourceFile = r["source-file"] ?? "?";
+  const lineNumber = r["line-number"] ?? "?";
+  return `directive=${formatReportLogValue(directive)} blocked=${formatReportLogValue(blocked)} doc=${formatReportLogValue(docUri)} source=${formatReportLogValue(sourceFile)} line=${formatReportLogValue(lineNumber)}`;
 }
 
 function isReportOnlyEvalNoise(payload: unknown): boolean {

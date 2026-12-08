@@ -169,6 +169,10 @@ function buildCspPolicy(pathname: string, nonce: string): string {
   const scriptSrc = [
     `'self'`,
     `'nonce-${nonce}'`,
+    // WebAssembly compilation only (Rapier on the landing card, Shiki's
+    // Oniguruma). It does not allow eval() or new Function; 'unsafe-eval'
+    // stays dev-only below. (#1905)
+    "'wasm-unsafe-eval'",
     ...VERCEL_LIVE_HOSTS.script,
     ...GOOGLE_MAPS_HOSTS,
     ...GOOGLE_ADS_HOSTS,
