@@ -1,3 +1,4 @@
+import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
 import { KNOWN_BARE_DOMAIN_TLDS } from "@/lib/openclaw/source-page";
 import { checkDomainForAgent } from "./agent-domain-check";
 
@@ -21,8 +22,13 @@ const DOMAIN_QUESTION = new RegExp(
  * Kundens uttryckliga genväg: en domänfråga får råd och, när ett namn står i
  * texten, ett verifierat uppslag direkt. Alina kan också välja uppslaget själv
  * med åtgärden `check_domain` (B5), så ordgrinden är inte längre enda vägen.
+ *
+ * Bara kundens egen fråga: chat-routen tar senaste user-turen, och en intern
+ * returtur (`[Domänkoll]`, `[Webbsida]`, `[Filinnehåll]` …) är också en
+ * user-tur. Uppslaget är då redan gjort, och webbtext får aldrig starta ett nytt.
  */
 export function isDomainQuestion(question: string): boolean {
+  if (classifyAgentMessage({ role: "user", content: question }) === "internal") return false;
   return DOMAIN_QUESTION.test(question);
 }
 

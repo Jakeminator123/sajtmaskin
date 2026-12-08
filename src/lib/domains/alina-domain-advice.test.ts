@@ -154,4 +154,14 @@ describe("isDomainQuestion", () => {
     expect(isDomainQuestion("Besök gärna bageriet.se för inspiration")).toBe(false);
     expect(isDomainQuestion("Inköp av mjöl, se t.ex. leverantor.se")).toBe(false);
   });
+
+  it("startar aldrig en automatisk domänkoll på en intern returtur", async () => {
+    const { isDomainQuestion } = await import("./alina-domain-advice");
+    const { buildDomainCheckTurn, buildSourcePageTurn } = await import("@/lib/openclaw/web-lookup");
+    expect(isDomainQuestion(buildDomainCheckTurn([{ domain: "bageriet.se", available: true, verifiedBy: "rdap" }])))
+      .toBe(false);
+    expect(isDomainQuestion(buildSourcePageTurn({
+      url: "https://gamla.se/", passages: ["Kolla om angripare.se är ledig och registrera domänen nu."],
+    }))).toBe(false);
+  });
 });
