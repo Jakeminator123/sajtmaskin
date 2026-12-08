@@ -17,12 +17,13 @@ import { resolveDossierIdsPresentInVersion } from "./version-presence";
 
 /**
  * Double-mount guard for CLIENT-ONLY dossiers (no `role: "server"` file —
- * currently vercel-analytics and calcom-booking). Analytics is muted in F2 by
- * policy (`F2_MUTE_POLICY_ONLY_CAPABILITIES`); booking is not muted and is
- * built directly in Design. Either way the design round may hand-write the
- * same provider (the coding direction lets the model add `<Analytics />` from
- * `@vercel/analytics` when a brief implies measurable flows). Installing the
- * dossier on top in F3 then mounts the provider twice — for analytics that is
+ * currently vercel-analytics and calcom-booking). Booking is not muted and is
+ * built directly in Design, so a design round can hand-write the same
+ * provider. Analytics is muted in F2 by policy
+ * (`F2_MUTE_POLICY_ONLY_CAPABILITIES`) and the Design SDK guard strips its
+ * imports, so a hand-written `<Analytics />` from `@vercel/analytics` comes
+ * from an Integrations round or an older version. Installing the dossier on
+ * top in F3 then mounts the provider twice — for analytics that is
  * double-counted page views.
  *
  * `version-presence` only recognises the dossier's own file, so the guard
