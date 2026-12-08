@@ -6,6 +6,7 @@ import {
   type AlinaCompanyFacts,
   type NormalizedAlinaAnswer,
 } from "./alina-start-prompt";
+import { publicText, withoutContacts } from "./contact-details";
 import type { QuickSite } from "./quick-site";
 import { QUICK_THEMES } from "./quick-site-themes";
 import type { ThemedQuickSite } from "./quick-site-themed";
@@ -53,43 +54,9 @@ function colours(palette: readonly string[]): string {
   return palette.map((colour, index) => `${PALETTE_ROLES[index]} ${colour}`).join(", ");
 }
 
-const E_MAIL = /[^\s@]+@[^\s@]+/g;
-const WEB_ADDRESS = /(?:https?:\/\/|www\.)\S+/gi;
-/** Swedish phone numbers: «070-123 45 67», «08-123 456 78», «+46 70 123 45 67». */
-const PHONE = /(?<!\d)(?:\+46[\s-]?(?:\(0\))?[\s-]?|0)[1-9]\d{0,2}[\s-]?\d{2,3}(?:\s?\d{2,3}){1,2}(?!\d)/g;
-/** Organisation and personal identity numbers, and other ten-digit runs. */
-const ID_NUMBER = /(?<!\d)(?:\d{6}-\d{4}|\d{10,12})(?!\d)/g;
-
-/**
- * The register's activity text is free text, and the draft's introduction and
- * offer are made from it. Contact details in them (e-mail, web address, phone
- * and identity numbers) never follow into the build (D3). Years, amounts and
- * ranges stay.
- */
-export function withoutContacts(text: string): string {
-  return text
-    .slice(0, 4_000)
-    .replace(E_MAIL, " ")
-    .replace(WEB_ADDRESS, " ")
-    .replace(ID_NUMBER, " ")
-    .replace(PHONE, " ")
-    .replace(/\s+([,.;:])/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/** Free text from the register or the draft: without contact details, then quoted. */
+/** Free text from the register or the draft: without contact details (D3), then quoted. */
 function quotedPublic(value: string, max: number): string {
-  return quoted(withoutContacts(cleanText(value)), max);
-}
-
-/** Words a removed contact detail leaves behind: «Tel 070…» becomes «Tel». */
-const CONTACT_LEFTOVERS = new Set(["tel", "telefon", "mobil", "e-post", "epost", "mejl", "mail", "kontakt", "hemsida", "webb", "org", "nr", "orgnr", "samt", "och"]);
-
-/** Whether a draft line still says something once its contact details are gone. */
-function hasContent(value: string): boolean {
-  const words = withoutContacts(cleanText(value)).toLowerCase().split(/[^\p{L}-]+/u).filter(Boolean);
-  return words.some((word) => word.length >= 3 && !CONTACT_LEFTOVERS.has(word));
+  return quoted(publicText(cleanText(value)), max);
 }
 
 function isThemed(site: QuickSite): site is ThemedQuickSite {
@@ -103,17 +70,18 @@ function quoted(value: string, max: number): string {
 function answerLines(input: CampaignFirstBuildInput): string[] {
   const labels = new Map(buildAlinaQuestions(input.site).map((question) => [question.id, question.promptLabel]));
   return input.answers.flatMap((answer) => {
-    const value = answer.kind === "choice" ? answer.label : answer.kind === "text" ? answer.text : null;
+    // A choice's label can be one of the draft's offer titles, made from the register text.
+    const value = answer.kind === "choice" ? publicText(answer.label ?? "") : answer.kind === "text" ? answer.text : null;
     const label = labels.get(answer.questionId);
     return value && label ? [`- ${label}: ${quoted(value, 200)}`] : [];
   });
 }
 
 function draftLines(site: QuickSite): string[] {
-  const lines = [`- Heading: ${quoted(site.heading.replace(/\n+/g, " "), 120)}`];
+  const lines = [`- Heading: ${quotedPublic(site.heading.replace(/\n+/g, " "), 120)}`];
   // The company may have edited the heading and the introduction on the draft.
-  if (hasContent(site.introduction)) lines.push(`- Introduction: ${quotedPublic(site.introduction, 300)}`);
-  const offer = site.offerings.slice(0, 6).filter((item) => hasContent(item.title));
+  if (publicText(cleanText(site.introduction))) lines.push(`- Introduction: ${quotedPublic(site.introduction, 300)}`);
+  const offer = site.offerings.slice(0, 6).filter((item) => publicText(cleanText(item.title)));
   if (offer.length > 0) lines.push(`- Offer shown: ${offer.map((item) => quotedPublic(item.title, 80)).join(", ")}`);
   if (!isThemed(site)) {
     const look = PHOTO_LOOK[String(site.template)];

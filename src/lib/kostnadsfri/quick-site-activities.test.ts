@@ -147,10 +147,16 @@ describe("undantag som står sist, andra nekande ord och förstärkningar", () =
   });
 
   it("gör aldrig en tjänst av kontaktuppgifter i registertexten", () => {
-    const titles = quickActivities("Bolaget ska bedriva snickeri, tel 0701234567 och info@snickarn.se, www.snickarn.se samt renovering.", false);
-    expect(titles.join(" | ")).not.toMatch(/@|www\.|\d{6}/u);
-    expect(titles).toContain("Snickeri");
-    expect(titles.join(" | ")).toMatch(/renovering/iu);
+    expect(quickActivities("Bolaget ska bedriva snickeri, tel 0701234567 och info@snickarn.se, www.snickarn.se samt renovering.", false))
+      .toEqual(["Snickeri", "Renovering"]);
+    expect(quickActivities("Bolaget ska bedriva snickeri samt renovering (www.snickarn.se).", false)).toEqual(["Snickeri", "Renovering"]);
+    expect(quickActivities("Bolaget ska bedriva snickeri, tel 0046 70 123 45 67 och renovering.", false)).toEqual(["Snickeri", "Renovering"]);
+  });
+
+  it("behåller verksamheter med årtal, mått och intervall", () => {
+    expect(quickActivities("Bolaget ska bedriva snickeri och renovering av lokaler om 1 200-1 500 kvm.", false).join(" | ")).toMatch(/1 200-1 500 kvm/u);
+    expect(quickActivities("Bolaget ska bedriva transporter med fordon 3 500-12 000 kg.", false).join(" | ")).toMatch(/3 500-12 000 kg/u);
+    expect(quickActivities("Bolaget ska bedriva uthyrning av lokaler 2014-2024, byggnation.", false).join(" | ")).toMatch(/byggnation/iu);
   });
 
   it("ger texten utan det nekade som underlag för val ur texten", () => {

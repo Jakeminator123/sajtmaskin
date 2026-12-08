@@ -11,7 +11,8 @@ import {
   buildPersonalAlinaStart,
   type AlinaQuestion,
 } from "./alina-questions";
-import type { PhotoQuickSite, QuickSite } from "./quick-site";
+import { alinaPlanDefaults, buildAlinaPlan, normalizeAlinaPlan } from "./alina-plan";
+import { prepareQuickSite, type PhotoQuickSite, type QuickSite } from "./quick-site";
 import type { ThemedQuickSite } from "./quick-site-themed";
 import { QUICK_THEME_IDS } from "./quick-site-themes";
 
@@ -237,6 +238,44 @@ describe("buildAlinaIntro", () => {
     // The scene says the lines only; the facts are shown.
     expect(intro.lines.join(" ")).not.toContain("1998");
     expect(buildAlinaIntro(photo).facts.map((fact) => fact.label)).toEqual(["Bransch", "Verksamhet"]);
+  });
+
+  it("visar aldrig kontaktuppgifter ur ett sparat utkasts erbjudande, varken som fakta eller svarsval", () => {
+    // Ett utkast sparat innan kontaktuppgifter hölls utanför erbjudandet.
+    const stored = themed({
+      offerings: [
+        { title: "Snickeri", description: "" },
+        { title: "Tel 0701234567 och info@snickarn.se", description: "" },
+        { title: "Renovering (www.snickarn.se)", description: "" },
+      ],
+    });
+    expect(buildAlinaIntro(stored).facts.find((fact) => fact.label === "Verksamhet")?.value).toBe("Snickeri, Renovering");
+    const [focus] = buildAlinaQuestions(stored);
+    expect(focus.choices.map((choice) => choice.label)).toEqual(expect.arrayContaining(["Snickeri", "Renovering"]));
+    expect(JSON.stringify(focus.choices)).not.toMatch(/snickarn|0701234567|@/iu);
+  });
+
+  it("visar inte utkastets platshållare eller branschen en gång till som registerfakta", () => {
+    const bare = prepareQuickSite({ companyName: "Okänt Bolag AB" })!;
+    expect(buildAlinaIntro(bare).facts).toEqual([]);
+    const industryOnly = prepareQuickSite({ companyName: "Bygget AB", industry: "Bygg" })!;
+    expect(buildAlinaIntro(industryOnly).facts).toEqual([{ label: "Bransch", value: "Bygg" }]);
+  });
+
+  it("ger sidan samma plan som servern bygger för ett utkast med undertyp", () => {
+    const staffing = prepareQuickSite({
+      companyName: "Norrbemanning AB",
+      industry: "Bemanning/Rekrytering",
+      businessDescription: "Bolaget ska bedriva bemanning och rekrytering av personal.",
+      city: "Sundsvall",
+    })!;
+    const start = buildAlinaStart(staffing);
+    // What the page knows: the theme and its subtype, never the whole draft.
+    const page = { template: start.planTheme, variant: start.planVariant };
+    expect(start.planVariant).toBe("bemanning");
+    expect(buildAlinaPlan(page)).toEqual(buildAlinaPlan(staffing));
+    expect(normalizeAlinaPlan(staffing, [], alinaPlanDefaults(page))).toEqual(alinaPlanDefaults(staffing));
+    expect(alinaPlanDefaults(page)).toContain("kunder");
   });
 
   it("använder fotomallens kategori", () => {

@@ -112,10 +112,13 @@ verksamhetstext och registreringsår (uppgifterna utkastet är gjort av), svaren
 de delar kunden valde i Alinas plan, och utkastets tema, rubrik, inledning,
 erbjudande och färger (också för de tre fotomallarna). All företags- och
 kundtext står citerad som data. Org.nr, e-post, telefon, kontaktperson, adress
-och webbplats följer aldrig med. Kontaktuppgifter som står i registrets
-verksamhetstext (e-post, webbadress, telefon, organisationsnummer) tas bort ur
-verksamhetstexten, inledningen och erbjudandet, och blir aldrig en tjänst i
-utkastet (`quick-site-activities.ts`); årtal, belopp och intervall står kvar.
+och webbplats följer aldrig med. Kontaktuppgifter som står i registrets fria
+verksamhetstext (e-post, webbadress, telefon, organisations- och personnummer,
+gatuadress) tas bort på ett ställe, `src/lib/kostnadsfri/contact-details.ts`:
+före tolkningen till utkastets erbjudande, och ur verksamhetstexten, rubriken,
+inledningen, erbjudandet och svarsvalen i underlaget och i kundens första
+meddelande, även för utkast sparade före ändringen. Årtal, belopp och intervall
+står kvar. Personnamn i fri text känns inte igen.
 Reglerna står först i underlaget, så en längdgräns aldrig klipper bort dem.
 Källa:
 `src/lib/kostnadsfri/campaign-first-build.ts` och
@@ -146,7 +149,8 @@ Medan byggaren öppnas visar sidan en överlämning med planen och att första
 versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.
 Under hälsningen visar Alina vad hon vet ur registret, så som utkastet visar
 det: bransch, ort, registreringsår och verksamhet (`AlinaIntro.facts`), aldrig
-organisationsnummer, adress eller kontaktuppgifter.
+organisationsnummer, adress eller kontaktuppgifter, och inte utkastets
+platshållare när registret inget säger.
 Kontaktpersonens förnamn används bara i Alinas hälsning på mejllänkens sida när
 `ALINA_AVATAR_AUDIENCE` innehåller `campaign` (H30 PR B), aldrig i byggprompten.
 Källa: `alinaContactFirstName` i `src/lib/kostnadsfri/alina-questions.ts`.

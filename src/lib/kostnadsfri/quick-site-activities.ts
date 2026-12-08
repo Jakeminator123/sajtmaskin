@@ -10,6 +10,8 @@
  * inramningen och gör om resten till rader som går att läsa.
  */
 
+import { withoutContacts } from "./contact-details";
+
 export type QuickParsedOffering = { title: string; description: string };
 
 const MAX_OFFERINGS = 6;
@@ -344,9 +346,6 @@ function finish(item: QuickParsedOffering): QuickParsedOffering {
 
 type Draft = { title: string; details: string[]; source: string };
 
-/** E-post, webbadress eller en lång sifferföljd (telefon, organisationsnummer). */
-const CONTACT_DETAIL = /@|(?:^|\s)(?:https?:\/\/|www\.)|\d[\d\s-]{6,}\d/iu;
-
 function endsWithObjectPhrase(text: string): boolean {
   // «… av maskiner», «… för allmänhet», «… till företag»: följande korta led hör hit.
   return /(?:^|\s)(?:av|för|till)\s+\S+(?:\s+\S+)?$/u.test(text);
@@ -357,15 +356,13 @@ function endsWithObjectPhrase(text: string): boolean {
  * fastigheter, som är kärnan för fastighetsbolag.
  */
 export function quickOfferings(description: string | null | undefined, keepHolding = false): QuickParsedOffering[] {
-  const text = normalizeText(description ?? "");
+  // Kontaktuppgifter i registertexten är inte tjänster: de tas bort före tolkningen.
+  const text = normalizeText(withoutContacts(description ?? ""));
   if (!text || text.length > 2000) return [];
   const drafts: Draft[] = [];
   const push = (title: string, details: string[] = [], source = title) => {
     const clean = capitalize(title.trim().replace(/^(?:och|samt|att|även)\s+/iu, ""));
     if (clean.length < 3 || !/\p{L}{3}/u.test(clean)) return;
-    // Kontaktuppgifter i registertexten är inte tjänster: e-post, webbadress, telefon.
-    if (CONTACT_DETAIL.test(clean)) return;
-    details = details.filter((detail) => !CONTACT_DETAIL.test(detail));
     if (/-$/u.test(clean) || /(?:^|\s)(?:dessa|detta|dem|denna|av|för|till|inom|med|på|i|och|samt)$/iu.test(clean)) return;
     // Bisatser med modalverb är prosa, inte tjänster: «Försäljning ska ske via internet».
     if (/\s(?:ska|skall|kan|får|kommer att)\s/iu.test(clean) || /^i första hand\s/iu.test(clean)) return;

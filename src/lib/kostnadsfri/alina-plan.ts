@@ -130,6 +130,7 @@ const THEMES: Record<string, ReadonlyArray<ThemeRow>> = {
   "industri/energi": [["tjanster", true], ["projekt", true, "Installationer vi har gjort"], ["offert", true], ["om-oss", true], ["faq", false]],
   "industri/produkt": [["sortiment", true, "Produkter"], ["om-oss", true], ["offert", false, "Förfrågan"], ["faq", false]],
   "industri/uthyrning": [["sortiment", true, "Det vi hyr ut"], ["offert", true, "Prisförfrågan"], ["hitta", true], ["om-oss", false], ["faq", false]],
+  "it/spel": [["projekt", true, "Spel och produktioner"], ["om-oss", true], ["tjanster", false], ["faq", false]],
   "kreativ/musik": [["projekt", true, "Produktioner"], ["tjanster", true], ["om-oss", true], ["bokning", false, "Boka ett möte"], ["faq", false]],
   "mat/catering": [["utbud", true, "Menyer och upplägg"], ["offert", true], ["om-oss", true], ["faq", false]],
   "mat/upplevelse": [["utbud", true, "Boende och upplevelser"], ["bokning", true], ["hitta", true, "Hitta hit"], ["om-oss", false], ["faq", false]],

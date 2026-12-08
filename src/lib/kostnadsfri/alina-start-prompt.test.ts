@@ -91,6 +91,23 @@ describe("Alina start prompt", () => {
     ]);
   });
 
+  it("never puts a contact detail from a stored draft's offer in the message", () => {
+    // A draft stored before contact details were kept out of the offer.
+    const stored = { ...site, offerings: [{ title: "Renovering (www.snickarn.se)", description: "" }, { title: "Tel 0701234567", description: "" }] } as QuickSite;
+    const [focus] = buildAlinaQuestions(stored);
+    const answers = normalizeAlinaAnswers(stored, [{ questionId: focus.id, choiceId: "offering-0" }]);
+    const prompt = composeAlinaStartPrompt({ site: stored, facts: alinaCompanyFacts(page, stored), answers });
+    expect(prompt).toContain("«Renovering»");
+    expect(prompt).not.toMatch(/snickarn|0701234567/);
+    // A label as a start stored before the change carries it.
+    const legacy = composeAlinaStartPrompt({
+      site: stored,
+      facts: alinaCompanyFacts(page, stored),
+      answers: [{ questionId: focus.id, position: focus.position, kind: "choice", choiceId: "offering-0", label: "Renovering (www.snickarn.se)" }],
+    });
+    expect(legacy).not.toMatch(/snickarn/);
+  });
+
   it("caps and cleans free text, sorts by position and omits skipped questions from the prompt", () => {
     const questions = buildAlinaQuestions(site);
     const last = questions[questions.length - 1];

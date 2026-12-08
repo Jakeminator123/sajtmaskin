@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildAlinaQuestions } from "./alina-questions";
 import { alinaCompanyFacts, normalizeAlinaAnswers } from "./alina-start-prompt";
-import { buildCampaignFirstBuildContext, PHOTO_LOOK, withoutContacts } from "./campaign-first-build";
+import { buildCampaignFirstBuildContext, PHOTO_LOOK } from "./campaign-first-build";
 import { quickSiteStyles } from "./quick-site-styles";
 import { prepareQuickSite } from "./quick-site";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
@@ -129,35 +129,44 @@ describe("buildCampaignFirstBuildContext", () => {
     expect(text).not.toMatch(/example\.se|070|556000/);
   });
 
-  it("drops contact details that the draft's introduction and offer took from the register text", () => {
-    const leaky = prepareQuickSite({
-      ...profile,
-      businessDescription: "Bolaget ska bedriva snickeri, tel 0701234567 och info@snickarn.se, www.snickarn.se samt renovering.",
-    })!;
+  it("drops contact details from a stored draft's heading, introduction, offer and answer choices", () => {
+    // A draft stored before contact details were kept out of the offer.
+    const stored = {
+      ...site,
+      heading: "Ring 070-123 45 67",
+      introduction: "Vi bygger kök. Ring 070-123 45 67 eller mejla info@snickarn.se.",
+      offerings: [
+        { title: "Tel 0701234567 och info@snickarn.se", description: "" },
+        { title: "Www.snickarn.se", description: "" },
+        { title: "Renovering (www.snickarn.se)", description: "" },
+        { title: "Snickeri", description: "" },
+      ],
+    };
+    const [focus] = buildAlinaQuestions(stored);
     const text = buildCampaignFirstBuildContext({
-      site: { ...leaky, introduction: "Vi bygger kök. Ring 070-123 45 67 eller mejla info@snickarn.se." },
-      facts: alinaCompanyFacts(page, leaky),
+      site: stored,
+      facts: alinaCompanyFacts(page, stored),
+      activity: null,
+      // The label as a start stored before the change carries it.
+      answers: [{ questionId: focus.id, position: focus.position, kind: "choice", choiceId: "offering-2", label: "Renovering (www.snickarn.se)" }],
+      sections: [],
+    });
+    expect(text).toContain("- Introduction: «Vi bygger kök. Ring eller mejla.»");
+    expect(text).toContain("- Offer shown: «Renovering», «Snickeri»\n");
+    expect(text).toContain("- Lyft fram först: «Renovering»");
+    expect(text).not.toMatch(/snickarn|070|@|www/i);
+  });
+
+  it("leaves out a draft line that was nothing but a contact detail", () => {
+    const text = buildCampaignFirstBuildContext({
+      site: { ...site, introduction: "Ring 070-123 45 67.", offerings: [{ title: "info@snickarn.se", description: "" }] },
+      facts: alinaCompanyFacts(page, site),
       activity: null,
       answers: [],
       sections: [],
     });
-    expect(text).toContain("- Introduction: «Vi bygger kök.");
-    expect(text).not.toMatch(/snickarn\.se|070|@/);
-  });
-
-  it("removes contact details and keeps years, amounts and ranges", () => {
-    for (const contact of [
-      "Ring 070-123 45 67.", "Tel 0701234567", "Växel 08-123 456 78", "+46 70 123 45 67", "+46 (0)70 123 45 67",
-      "info@snickarn.se", "www.snickarn.se", "https://snickarn.se/kontakt", "Org.nr 556000-0000", "5560000000",
-    ]) {
-      expect(withoutContacts(contact), contact).not.toMatch(/\d{3}|@|snickarn/);
-    }
-    for (const kept of [
-      "Verksamhet 2014-2024 inom bygg.", "aktiekapital 1 000 000 kronor", "SNI 41200 43320",
-      "lokaler om 1 200-1 500 kvm", "10 000 - 20 000 enheter", "öppet 24/7", "lag (2004:297)", "0,01-0,05 mm",
-    ]) {
-      expect(withoutContacts(kept)).toBe(kept);
-    }
+    expect(text).not.toContain("- Introduction:");
+    expect(text).not.toContain("- Offer shown:");
   });
 
   it("puts the rules first and keeps every rule in the longest context the inputs allow", () => {

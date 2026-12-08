@@ -1,3 +1,4 @@
+import { publicText } from "./contact-details";
 import type { QuickSite } from "./quick-site";
 import type { ThemedQuickSite } from "./quick-site-themed";
 
@@ -7,8 +8,9 @@ import type { ThemedQuickSite } from "./quick-site-themed";
  * kostnad. Frågorna byggs ur det sparade förslaget, så den första frågan kan
  * erbjuda företagets egna registrerade verksamheter som snabbval.
  *
- * Modulen är klientsäker: den importerar bara typer från förslagsmodulerna, så
- * bilddata och renderare aldrig följer med till webbläsaren. Servern bygger
+ * Modulen är klientsäker: den importerar bara typer från förslagsmodulerna (och
+ * den importfria `contact-details.ts`), så bilddata och renderare aldrig följer
+ * med till webbläsaren. Servern bygger
  * samma frågor igen när svaren kommer (`alina-start-prompt.ts`) och litar bara
  * på sina egna id:n och etiketter.
  */
@@ -303,6 +305,17 @@ function isThemed(site: QuickSite): site is ThemedQuickSite {
   return typeof (site as Partial<ThemedQuickSite>).category === "string";
 }
 
+/**
+ * The draft's stand-ins when the register says nothing (`quick-site-themed.ts`):
+ * the placeholder offer and the neutral theme's label. The test holds them together.
+ */
+const PLACEHOLDER_OFFERING = "Vårt erbjudande";
+const NEUTRAL_CATEGORY = "Företag";
+
+function sameText(a: string, b: string | null): boolean {
+  return b !== null && a.toLocaleLowerCase("sv-SE") === b.toLocaleLowerCase("sv-SE");
+}
+
 function oneLine(text: string, max: number): string {
   const clean = text.replace(/\s+/g, " ").trim();
   return clean.length <= max ? clean : `${clean.slice(0, max - 1).trimEnd()}…`;
@@ -317,7 +330,8 @@ function focusChoices(site: QuickSite, bank: Bank): AlinaChoice[] {
   const choices: AlinaChoice[] = [];
   const seen = new Set<string>();
   site.offerings.slice(0, 4).forEach((offering, index) => {
-    const label = oneLine(offering.title ?? "", 80);
+    // A draft stored before contact details were kept out of the offer can carry one in a title.
+    const label = oneLine(publicText(offering.title ?? ""), 80);
     const key = label.toLocaleLowerCase("sv-SE");
     if (!label || seen.has(key)) return;
     seen.add(key);
@@ -393,9 +407,12 @@ export function buildAlinaIntro(site: QuickSite, options?: AlinaStartOptions): A
         ? `${draft}, där ni finns i ${place}.`
         : `${draft}.`;
   const founded = isThemed(site) && site.founded ? oneLine(site.founded, 10) : null;
-  const activities = site.offerings.slice(0, 3).map((offering) => oneLine(offering.title ?? "", 40)).filter(Boolean);
+  // Only what the register said: not the draft's placeholder, and not the industry once more.
+  const activities = site.offerings.slice(0, 3)
+    .map((offering) => oneLine(publicText(offering.title ?? ""), 40))
+    .filter((title) => title && title !== PLACEHOLDER_OFFERING && !sameText(title, categoryLabel));
   const facts = [
-    categoryLabel ? { label: "Bransch", value: categoryLabel } : null,
+    categoryLabel && !(String(site.template) === "original" && categoryLabel === NEUTRAL_CATEGORY) ? { label: "Bransch", value: categoryLabel } : null,
     place ? { label: "Ort", value: place } : null,
     founded ? { label: "Registrerat", value: founded } : null,
     activities.length > 0 ? { label: "Verksamhet", value: activities.join(", ") } : null,
