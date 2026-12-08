@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import { emailLiterals, phoneLiterals } from "./customer-contact-order";
-import { formatCustomerCapabilityCatalog } from "./customer-intent-capabilities";
+import { formatCustomerCapabilityCatalog, formatCustomerCapabilityPolicyCatalog } from "./customer-intent-capabilities";
 import { customerDesignDecisionsSchema, DESIGN_DECISION_GUIDANCE } from "./design-plan";
 
 const groundedTextSchema = z.object({
@@ -86,9 +86,17 @@ const CUSTOMER_INTENT_RULES = [
   DESIGN_DECISION_GUIDANCE,
 ];
 
-/** Rules plus the registry-derived capability catalog; rendered lazily from the dossier pool. */
-export function buildCustomerIntentGuidance(): string {
-  return [...CUSTOMER_INTENT_RULES, formatCustomerCapabilityCatalog()].join("\n");
+/**
+ * Rules plus the registry-derived capability catalog; rendered lazily from the
+ * dossier pool. `catalog: "policy"` renders the catalog with
+ * `config/capability-policy.json` and manifest facts; the default (`ids`) is
+ * the short catalog every `keyword` prompt uses.
+ */
+export function buildCustomerIntentGuidance({ catalog = "ids" }: { catalog?: "ids" | "policy" } = {}): string {
+  return [
+    ...CUSTOMER_INTENT_RULES,
+    catalog === "policy" ? formatCustomerCapabilityPolicyCatalog() : formatCustomerCapabilityCatalog(),
+  ].join("\n");
 }
 
 /** The route parser supplies this field for agent-prepared orders. */

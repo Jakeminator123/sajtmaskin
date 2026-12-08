@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sajtmaskin.local/docs/schemas/strict/capability-policy.schema.json",
+  "title": "Sajtmaskin capability policy",
+  "description": "Strict contract for config/capability-policy.json: project rules R1-R7 and one hand-written policy per capability id the customer-intent interpreter can choose (plan docs/plans/active/2026-12-08-tolkning-i-stallet-for-ord §5.4). Hard/soft, required keys, sibling providers and F2 mute are derived from the dossier manifests by src/lib/builder/customer-intent-capabilities.ts and must not be repeated here. Committed config and one entry per catalog id are asserted by src/lib/builder/capability-policy.test.ts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "version", "projectRules", "capabilities"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "const": "../docs/schemas/strict/capability-policy.schema.json"
+    },
+    "version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Policy format version."
+    },
+    "projectRules": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/projectRule" },
+      "description": "Rules that apply to every capability. Rendered once above the catalog."
+    },
+    "capabilities": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+      "additionalProperties": { "$ref": "#/$defs/capabilityPolicy" },
+      "description": "Exactly one entry per id from getCustomerCapabilityCatalog() (dossier capabilities and the semantic ids)."
+    }
+  },
+  "$defs": {
+    "ruleId": {
+      "type": "string",
+      "pattern": "^R[0-9]+-[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "projectRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text"],
+      "properties": {
+        "id": { "$ref": "#/$defs/ruleId" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 240 }
+      }
+    },
+    "capabilityPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["whenToUse", "notWhen", "defaultAlternative", "requiresExplicitAsk", "suggestable", "rules"],
+      "properties": {
+        "whenToUse": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "When the interpreter may choose the id (Swedish, one sentence)."
+        },
+        "notWhen": {
+          "type": "array",
+          "maxItems": 6,
+          "items": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "description": "Common misreadings that must not choose the id."
+        },
+        "defaultAlternative": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "What the site gets instead when the id is not chosen; null when nothing replaces it."
+        },
+        "requiresExplicitAsk": {
+          "type": "boolean",
+          "description": "The claim needs a grounded quote or a click; otherwise it becomes a suggestion or is dropped (§5.5). Every capability with a hard dossier sets true (R3)."
+        },
+        "suggestable": {
+          "type": "boolean",
+          "description": "May be offered as a suggestion card without an explicit ask (D6, D7)."
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/ruleId" },
+          "description": "Project rules that apply in particular; ids from projectRules."
+        }
+      }
+    }
+  }
+}
