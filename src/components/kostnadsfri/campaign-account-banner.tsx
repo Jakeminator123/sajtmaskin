@@ -109,9 +109,11 @@ export function CampaignAccountBanner() {
         aria-label="Spara kontot"
         className="border-border bg-card flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-2.5"
       >
+        {/* Kund direkt (ägarbeslut 2026-12-08): ingenting behöver godkännas här.
+            Sajten ligger redan på inbjudans konto; raden är bara en väg vidare. */}
         <p className="text-card-foreground min-w-0 flex-1 text-sm">
-          Ni bygger med kontot från inbjudan. Spara det med er e-post eller Google för att kunna
-          publicera sajten.
+          Sajten är redan sparad åt er och ni kan bygga vidare direkt. Koppla kontot till er
+          e-post eller Google när ni vill publicera den.
         </p>
         {error ? (
           <p role="alert" className="text-destructive text-xs">
@@ -123,7 +125,7 @@ export function CampaignAccountBanner() {
             Spara kontot
           </Button>
           <Button size="sm" variant="ghost" onClick={() => setDismissed(true)}>
-            Senare
+            Dölj
           </Button>
         </div>
       </div>
