@@ -223,7 +223,9 @@
       "Edit(~/.claude/plugins/**)",
       "Edit(~/.claude/agents/**)",
       "Edit(~/.claude/commands/**)",
-      "Edit(~/.claude/output-styles/**)"
+      "Edit(~/.claude/output-styles/**)",
+      "Edit(~/.claude/shell-snapshots/**)",
+      "Edit(~/.claude/ide/**)"
     ],
     "deny": [
       "Read(**/.env)",

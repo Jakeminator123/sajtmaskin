@@ -121,12 +121,17 @@ describe("Claude-projektionen", () => {
       "Edit(~/.claude/plugins/**)",
       "Edit(~/.claude/agents/**)",
       "Edit(~/.claude/commands/**)",
+      // Körtidsytor som påverkar körning: källas före Bash respektive
+      // IDE-MCP:ns port och token.
+      "Edit(~/.claude/shell-snapshots/**)",
+      "Edit(~/.claude/ide/**)",
     ]) {
       expect(CLAUDE_ASK_RULES, rule).toContain(rule);
     }
     // Ägarbeslut 2026-12-08: ett brett ~/.claude-mönster skulle fråga för
     // varje minnesanteckning under ~/.claude/projects/**/memory/.
     const claudeRules = CLAUDE_ASK_RULES.filter((rule) => rule.startsWith("Edit(~/.claude/"));
+    expect(claudeRules).toHaveLength(11);
     for (const rule of claudeRules) {
       expect(rule).toMatch(/^Edit\(~\/\.claude\/(\*\.(json|md)|[a-z-]+\/\*\*)\)$/u);
       expect(rule).not.toMatch(/projects/u);

@@ -65,7 +65,9 @@ const bothShells = (pattern) => [`Bash(${pattern})`, `PowerShell(${pattern})`];
  * undantag går inte att skriva; frågan räknar i stället upp Claudes
  * konfiguration: inställningar och andra JSON-filer i roten, global
  * `CLAUDE.md` och dess importer, rules, hooks, skills, plugins, agents,
- * commands och output-styles.
+ * commands och output-styles. Dessutom två körtidsytor som påverkar körning:
+ * `shell-snapshots` (källas före varje Bash-kommando i sessionen) och `ide`
+ * (IDE-MCP:ns port och token i låsfilerna).
  */
 export const CLAUDE_ASK_RULES = Object.freeze([
   ...bothShells("npm run db:*"),
@@ -88,6 +90,8 @@ export const CLAUDE_ASK_RULES = Object.freeze([
   "Edit(~/.claude/agents/**)",
   "Edit(~/.claude/commands/**)",
   "Edit(~/.claude/output-styles/**)",
+  "Edit(~/.claude/shell-snapshots/**)",
+  "Edit(~/.claude/ide/**)",
 ]);
 
 export const CLAUDE_ENV = Object.freeze({ CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" });
