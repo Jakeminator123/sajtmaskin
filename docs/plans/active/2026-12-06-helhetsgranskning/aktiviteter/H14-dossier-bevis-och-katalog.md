@@ -26,7 +26,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 **Uppföljning ur granskningarna:**
 
-- Sedan #1965 visar Byggblock "Obekräftad koppling" på alla dossiers, eftersom H13:s märke läser `verificationStatus` (`src/lib/builder/dossier-overview.ts:269-281` på `cf48a491e`).
+- Sedan #1965 är alla dossiers `unverified`. H13:s märke läser `verificationStatus` (`describeDossierVerification` i `src/lib/builder/dossier-overview.ts`), så Byggblock visar "Obekräftad koppling" på alla kopplade dossiers. Fristående block bär inget märke.
 - Veckokörningen förblir röd, nu med 40 `unverified`, tills åtgärd 2 är gjord.
 
 ## Ägarbeslut 2026-12-06

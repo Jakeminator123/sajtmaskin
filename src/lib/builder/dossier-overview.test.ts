@@ -241,17 +241,21 @@ describe("selectedDossiersFromOverview", () => {
   });
 });
 
-// H13 (helhetsgranskningen 2026-12-06): an unverified catalog dossier gets an
+// H13 (helhetsgranskningen 2026-12-06): an unverified wired dossier gets an
 // extra "Obekräftad koppling" badge in Byggblock. Display only.
 describe("describeDossierVerification", () => {
-  it("H13: labels an unverified dossier 'Obekräftad koppling'", () => {
+  it("H13: labels an unverified wired dossier 'Obekräftad koppling'", () => {
     const hard = describeDossierVerification({ class: "hard", verificationStatus: "unverified" });
     expect(hard).toMatchObject({ label: "Obekräftad koppling", tone: "warning" });
     expect(hard?.hint).toContain("inte provad hela vägen");
+  });
 
-    const soft = describeDossierVerification({ class: "soft", verificationStatus: "unverified" });
-    expect(soft?.label).toBe("Obekräftad koppling");
-    expect(soft?.hint).toContain("inte slutprovat");
+  // A standalone block has no coupling to an outside service, so the badge
+  // would only repeat itself on every row (all catalog dossiers are
+  // unverified today).
+  it("shows nothing for a standalone block, whatever its catalog status", () => {
+    expect(describeDossierVerification({ class: "soft", verificationStatus: "unverified" })).toBeNull();
+    expect(describeDossierVerification({ class: "soft", verificationStatus: "accepted" })).toBeNull();
   });
 
   it("H13: shows nothing for an accepted dossier or an older payload without the field", () => {

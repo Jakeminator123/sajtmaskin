@@ -240,9 +240,10 @@ describe("PreviewPanelDossiers status", () => {
     expect(screen.getByText(/Utan nyckel: Datavyerna visar medskickad exempeldata/)).toBeTruthy();
   });
 
-  // H13 (helhetsgranskningen 2026-12-06): an unverified block (e.g. the
-  // default visitor-counter) shows "Obekräftad koppling" next to its status;
-  // an accepted block shows nothing extra.
+  // H13 (helhetsgranskningen 2026-12-06): an unverified wired block (e.g. the
+  // default visitor-counter) shows "Obekräftad koppling" next to its status.
+  // A standalone block shows nothing extra, whatever its catalog status: it
+  // has no coupling to an outside service to confirm.
   it("H13: shows 'Obekräftad koppling' only on an unverified wired block", async () => {
     stubFetch({
       wired: wiredResponse({
@@ -280,7 +281,8 @@ describe("PreviewPanelDossiers status", () => {
             missingKeys: [],
             missingLiveKeys: [],
             lastVerified: "2026-01-01",
-            verificationStatus: "accepted",
+            // The real catalog state today: every dossier is unverified.
+            verificationStatus: "unverified",
           },
         ],
       }),
@@ -292,6 +294,7 @@ describe("PreviewPanelDossiers status", () => {
     });
 
     const row = await screen.findByText("Besöksräknare — egen statistiksida");
+    expect(screen.getByText("Bildgalleri med lightbox")).toBeTruthy();
     expect(screen.getAllByText("Obekräftad koppling")).toHaveLength(1);
     // The status badge is unchanged next to it.
     expect(screen.getByText("Demo")).toBeTruthy();

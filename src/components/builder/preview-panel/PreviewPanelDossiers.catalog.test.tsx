@@ -80,7 +80,8 @@ describe("PreviewPanelDossiers catalog", () => {
     expect(
       screen.getByRole("tab", { name: "Fler byggblock (3)" }).getAttribute("data-state"),
     ).toBe("active");
-    expect(screen.getByText("Katalog: 3 totalt · 2 externa · 1 utan tjänst")).toBeTruthy();
+    // Same words as the filter buttons below and the row chips.
+    expect(screen.getByText("Katalog: 3 totalt · 2 kopplade · 1 fristående")).toBeTruthy();
     // The "På sajten" tab's empty-state copy must NOT be what greets the
     // user when there is nothing wired — the catalog tab is shown instead.
     expect(screen.queryByText("Inga byggblock är inkopplade i den här versionen.")).toBeNull();
