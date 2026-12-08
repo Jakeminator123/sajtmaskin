@@ -14,6 +14,7 @@
  * RDAP 404 från registrets egen server. En DNS-ledtråd räcker aldrig.
  */
 import { normalizeObservedDomain } from "./domain-observation";
+import { isRegistrableDomainName } from "./registrable-domain";
 
 export interface AgentDomainCheck {
   domain: string;
@@ -43,9 +44,14 @@ export async function checkDomainForAgent(
   rawDomain: string,
   scope: { chatId: string; userId: string },
 ): Promise<AgentDomainCheckResult> {
-  const normalized = normalizeObservedDomain(rawDomain.toLowerCase());
+  const normalized = normalizeObservedDomain(rawDomain.toLowerCase().replace(/^www\./u, ""));
   if (!normalized.ok) return { domain: rawDomain.slice(0, 253), error: normalized.error };
   const domain = normalized.domain;
+  // Ingen underdomän: en modellvald etikett ska inte nå en främmande namnserver
+  // (exfil via DNS), och RDAP 404 för en underdomän är inget besked om ledigt.
+  if (!isRegistrableDomainName(domain)) {
+    return { domain, error: "Bara ett registrerbart namn (namn.toppdomän) kan kollas, utan underdomän." };
+  }
   const [offer, order] = await Promise.all([
     import("./registrar").then(({ resolveDomainOffer }) => resolveDomainOffer(domain)).catch(() => null),
     import("@/lib/db/services/domain-orders")

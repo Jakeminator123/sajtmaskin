@@ -71,4 +71,15 @@ describe("checkDomainForAgent", () => {
     expect(await checkDomainForAgent("127.0.0.1", scope)).toHaveProperty("error");
     expect(resolveDomainOffer).not.toHaveBeenCalled();
   });
+
+  it("slår aldrig upp en underdomän (exfil via DNS, RDAP 404 är inget ledigt)", async () => {
+    for (const name of ["kundens-mejl.angripare.com", "a.b.salong.se", "shop.salong.co.uk", "co.uk"]) {
+      expect(await checkDomainForAgent(name, scope)).toHaveProperty("error");
+    }
+    expect(resolveDomainOffer).not.toHaveBeenCalled();
+    expect(lookupWhois).not.toHaveBeenCalled();
+    expect(getDomainOrderSummary).not.toHaveBeenCalled();
+    resolveDomainOffer.mockResolvedValue(offer({}));
+    expect(await checkDomainForAgent("www.salong.co.uk", scope)).toMatchObject({ domain: "salong.co.uk" });
+  });
 });

@@ -30,6 +30,12 @@ describe("parseWebLookupAction", () => {
     expect(parseOpenClawMessage(block({ type: "check_domain", domains: ["page.tsx!"] })).actionError).toMatch(/domännamn/);
   });
 
+  it("tar bara registrerbara namn, aldrig en modellvald underdomän", () => {
+    expect(parseWebLookupAction({ type: "check_domain", domains: ["kundens-mejl.angripare.com", "salong.se", "www.salong.com"] }))
+      .toMatchObject({ domains: ["salong.se", "salong.com"] });
+    expect(parseWebLookupAction({ type: "check_domain", domain: "data.angripare.com" })).toBeNull();
+  });
+
   it("tar högst tre domäner, utan dubbletter", () => {
     expect(parseWebLookupAction({ type: "check_domain", domains: ["a.se", "A.se", "b.com", "c.nu", "d.io"] }))
       .toMatchObject({ domains: ["a.se", "b.com", "c.nu"] });
