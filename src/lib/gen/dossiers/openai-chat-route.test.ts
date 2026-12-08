@@ -6,6 +6,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "../../../../data/dossiers/hard/openai-chat/components/api/chat/route";
 
+// The route reads its persona from the rewritable file beside it. Here that
+// module is a site's rewritten persona, so the test proves the route sends
+// whatever the file exports. The shipped default is read with `importActual`.
+const { SITE_PERSONA } = vi.hoisted(() => ({
+  SITE_PERSONA: "Du är Fiskbodens assistent. Svara kort på svenska.",
+}));
+vi.mock("../../../../data/dossiers/hard/openai-chat/components/api/chat/assistant-persona", () => ({
+  ASSISTANT_SYSTEM_PROMPT: SITE_PERSONA,
+}));
+
 const savedOpenAiKey = process.env.OPENAI_API_KEY;
 const SECRET = "SHOULD-NOT-LEAK";
 const SAFE_PROVIDER_ERROR = "The assistant could not answer. Try again.";
@@ -189,6 +199,32 @@ describe("openai-chat dossier route", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(text).toContain("text-delta");
     expect(text).toContain("Hej");
+  });
+
+  // The route is verbatim, so a persona written in it is restored away on
+  // save. The site's persona lives in the rewritable sibling file instead.
+  it("sends the persona from assistant-persona.ts, not a prompt of its own", async () => {
+    let payload: Record<string, unknown> | undefined;
+    fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      payload = jsonBody(init?.body);
+      return sseResponse("Hej");
+    });
+
+    await responseText(await POST(chatRequest({ text: "Hej" })));
+
+    if (!payload) throw new Error("missing provider payload");
+    const sent = JSON.stringify(payload);
+    expect(sent).toContain(SITE_PERSONA);
+    expect(sent).not.toContain("helpful assistant");
+  });
+
+  it("ships a default persona that is a plain, non-empty string", async () => {
+    const shipped = await vi.importActual<{ ASSISTANT_SYSTEM_PROMPT: unknown }>(
+      "../../../../data/dossiers/hard/openai-chat/components/api/chat/assistant-persona",
+    );
+    expect(typeof shipped.ASSISTANT_SYSTEM_PROMPT).toBe("string");
+    expect(String(shipped.ASSISTANT_SYSTEM_PROMPT).trim().length).toBeGreaterThan(20);
+    expect(shipped.ASSISTANT_SYSTEM_PROMPT).not.toBe(SITE_PERSONA);
   });
 
   it("forwards the request abort signal on the provider fetch", async () => {

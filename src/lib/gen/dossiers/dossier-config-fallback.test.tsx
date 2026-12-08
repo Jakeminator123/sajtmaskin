@@ -450,6 +450,50 @@ describe("dossier API routes — recognizable not-configured error codes", () =>
     expect(await res.json()).toEqual({ error: "priceId is required" });
   });
 
+  it("stripe route: a Stripe failure answers a fixed code and keeps Stripe's message in the server log", async () => {
+    // Stripe's own message can name the account, the price or the key mode.
+    const STRIPE_MESSAGE = "No such price: 'price_123'; a similar object exists in live mode";
+    process.env.STRIPE_SECRET_KEY = "sk_test_dummy_key_for_failure_only";
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    const createSession = vi.fn(async () => {
+      throw new Error(STRIPE_MESSAGE);
+    });
+    // The SDK is replaced, so no request leaves the test.
+    vi.resetModules();
+    vi.doMock("stripe", () => ({
+      default: class {
+        checkout = { sessions: { create: createSession } };
+      },
+    }));
+    try {
+      const { POST } = await import(
+        "../../../../data/dossiers/hard/stripe-checkout/components/api/checkout-session/route"
+      );
+      const res = await POST(
+        new Request("http://localhost/api/checkout-session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", origin: "http://localhost" },
+          body: JSON.stringify({ priceId: "price_123" }),
+        }),
+      );
+      const text = await res.text();
+
+      expect(createSession).toHaveBeenCalledTimes(1);
+      expect(res.status).toBe(500);
+      expect(JSON.parse(text)).toEqual({ error: "checkout-failed" });
+      expect(text).not.toContain("price_123");
+      expect(text).not.toContain("live mode");
+      expect(errorLog).toHaveBeenCalledTimes(1);
+      const logged = errorLog.mock.calls[0]?.join(" ") ?? "";
+      expect(logged).toContain("[stripe-checkout]");
+      expect(logged).toContain(STRIPE_MESSAGE);
+    } finally {
+      vi.doUnmock("stripe");
+      vi.resetModules();
+      errorLog.mockRestore();
+    }
+  });
+
   it("resend route: missing keys return a demo success (mock: success)", async () => {
     const { POST } = await import(
       "../../../../data/dossiers/hard/resend-contact-form/components/api/contact/route"
