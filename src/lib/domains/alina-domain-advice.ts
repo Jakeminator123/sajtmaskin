@@ -1,4 +1,21 @@
+import { KNOWN_BARE_DOMAIN_TLDS } from "@/lib/openclaw/source-page";
 import { checkDomainForAgent } from "./agent-domain-check";
+
+/**
+ * Toppdomäner som ett namn utan `https://` får sluta på (samma stängda lista
+ * som sidläsningen, `source-page.ts`). Chatten är full av punktord som inte
+ * är domäner: förkortningar (`t.ex.`, `m.m.`, `bl.a.`) och filnamn
+ * (`page.tsx`, `globals.css`). Andra toppdomäner kollar Alina själv med
+ * `check_domain` (B5); den här genvägen ska bara slå till när namnet är tydligt.
+ */
+const TLDS = KNOWN_BARE_DOMAIN_TLDS.join("|");
+
+const DOMAIN_QUESTION = new RegExp(
+  String.raw`(?:domän|dom[aä]nnamn|domain|DNS|CNAME|AAAA|registrera.{0,40}\.(?:${TLDS})\b|` +
+    // \b: `besök` är inget `sök`, `inköp` inget `köp`.
+    String.raw`\b(?:ledig|köp|sök).{0,50}\.(?:${TLDS})\b|\.(?:${TLDS})\b.{0,40}\b(?:ledig|köp))`,
+  "i",
+);
 
 /**
  * Kundens uttryckliga genväg: en domänfråga får råd och, när ett namn står i
@@ -6,25 +23,38 @@ import { checkDomainForAgent } from "./agent-domain-check";
  * med åtgärden `check_domain` (B5), så ordgrinden är inte längre enda vägen.
  */
 export function isDomainQuestion(question: string): boolean {
-  return /(?:domän|dom[aä]nnamn|domain|DNS|CNAME|AAAA|registrera.{0,40}\.[a-z]{2,24}\b|(?:ledig|köp|sök).{0,50}\.[a-z]{2,24}\b|\.[a-z]{2,24}\b.{0,40}(?:ledig|köp))/i.test(
-    question,
-  );
+  return DOMAIN_QUESTION.test(question);
 }
 
-/** Filändelser som ser ut som toppdomäner i en chatt om kod. */
-const FILE_EXTENSIONS = new Set([
-  "ts", "tsx", "js", "jsx", "mjs", "cjs", "css", "scss", "md", "mdx", "json", "html", "htm",
-  "png", "jpg", "jpeg", "gif", "svg", "webp", "avif", "txt", "pdf", "yml", "yaml", "lock", "env",
-]);
+// Giltiga etiketter (inget bindestreck först eller sist, högst 63 tecken) och en känd toppdomän.
+const DOMAIN_CANDIDATE = new RegExp(
+  String.raw`(?:^|[\s"'(])((?:[\p{L}\d](?:[\p{L}\d-]{0,61}[\p{L}\d])?\.)+(?:${TLDS}))(?=[\s.,!?;:)"']|$)`,
+  "giu",
+);
+const DOMAIN_INTENT = /(?:domän|dom[aä]nnamn|domain|\bledig|\bköp|\bregistrera|\bboka)/giu;
+const INTENT_REACH = 60;
 
-/** Första domännamnet i texten, valfri TLD utom filändelser. */
+/**
+ * Det mest sannolika domännamnet i texten: det som står närmast ett
+ * domänord («är bageriet.se ledig?»), annars det första giltiga namnet.
+ */
 export function domainNameInText(text: string): string | undefined {
-  for (const match of text.matchAll(
-    /(?:^|[\s"'(])((?:[\p{L}\d-]+\.)+([\p{L}]{2,24}))(?=[\s.,!?;:)"']|$)/giu,
-  )) {
-    if (!FILE_EXTENSIONS.has(match[2].toLowerCase())) return match[1];
+  const intents = [...text.matchAll(DOMAIN_INTENT)].map((match) => ({
+    start: match.index ?? 0, end: (match.index ?? 0) + match[0].length,
+  }));
+  let first: string | undefined;
+  let best: { name: string; gap: number } | undefined;
+  for (const match of text.matchAll(DOMAIN_CANDIDATE)) {
+    const name = match[1];
+    const start = (match.index ?? 0) + match[0].length - name.length;
+    const end = start + name.length;
+    first ??= name;
+    for (const intent of intents) {
+      const gap = Math.max(0, intent.start - end, start - intent.end);
+      if (gap <= INTENT_REACH && (!best || gap < best.gap)) best = { name, gap };
+    }
   }
-  return undefined;
+  return best?.name ?? first;
 }
 
 export async function domainAdvice(

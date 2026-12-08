@@ -125,10 +125,33 @@ describe("domainAdvice", () => {
 });
 
 describe("domainNameInText", () => {
-  it("hittar valfri toppdomän men inte filnamn", async () => {
+  it("hittar en känd toppdomän men inte filnamn", async () => {
     const { domainNameInText } = await import("./alina-domain-advice");
     expect(domainNameInText("Är salong.org ledig?")).toBe("salong.org");
     expect(domainNameInText("Kolla app/page.tsx och sedan salong.shop")).toBe("salong.shop");
-    expect(domainNameInText("Ändra globals.css")).toBeUndefined();
+    expect(domainNameInText("Ändra globals.css, data.json och README.md")).toBeUndefined();
+  });
+
+  it("väljer inte en förkortning före domänen", async () => {
+    const { domainNameInText } = await import("./alina-domain-advice");
+    expect(domainNameInText("Vi vill ha t.ex. bageriet.se, m.m.")).toBe("bageriet.se");
+    expect(domainNameInText("Bl.a. menyn ska bort, d.v.s. allt.")).toBeUndefined();
+    expect(domainNameInText("Ogiltig -bageri.se eller bageri-.se")).toBeUndefined();
+  });
+
+  it("tar namnet i den uttryckliga domänfrågan, inte första punktträffen", async () => {
+    const { domainNameInText } = await import("./alina-domain-advice");
+    expect(domainNameInText("Gamla sajten var gamla.se. Är bageriet.se ledig?")).toBe("bageriet.se");
+  });
+});
+
+describe("isDomainQuestion", () => {
+  it("slår till på en domänfråga men inte på filnamn eller besök", async () => {
+    const { isDomainQuestion } = await import("./alina-domain-advice");
+    expect(isDomainQuestion("Är bageriet.se ledig?")).toBe(true);
+    expect(isDomainQuestion("Kan jag köpa bageriet.com?")).toBe(true);
+    expect(isDomainQuestion("Sök i app/page.tsx efter rubriken")).toBe(false);
+    expect(isDomainQuestion("Besök gärna bageriet.se för inspiration")).toBe(false);
+    expect(isDomainQuestion("Inköp av mjöl, se t.ex. leverantor.se")).toBe(false);
   });
 });

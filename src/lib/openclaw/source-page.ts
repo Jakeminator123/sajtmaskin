@@ -11,12 +11,13 @@ const WEB_ADDRESS_SPAN = /\b(?:https?:\/\/|www\.)[^\s<>"']+/giu;
  * English words (`.it`, `.is`, `.me`, `.at`) are left out. Any other domain still works with
  * `https://` or `www.` in front, and the panel takes every address.
  */
-const BARE_DOMAIN_TLDS = [
+export const KNOWN_BARE_DOMAIN_TLDS: readonly string[] = [
   "se", "nu", "com", "net", "org", "io", "dev", "app", "co", "eu", "info", "biz",
   "no", "dk", "fi", "ax", "de", "nl", "fr", "es", "pl", "ch", "uk", "ie", "ca", "au",
   "shop", "store", "online", "site", "tech", "blog", "news", "design", "studio",
   "agency", "cloud", "xyz", "tv",
-].join("|");
+];
+const BARE_DOMAIN_TLDS = KNOWN_BARE_DOMAIN_TLDS.join("|");
 
 // Not glued to an e-mail address, a path or a longer dotted name on either side.
 const BARE_DOMAIN_SPAN = new RegExp(
