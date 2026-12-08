@@ -61,8 +61,8 @@ export async function POST(request: Request) {
       // Price.type, not an id prefix), so all checkouts were silently created
       // as subscriptions (SM-028). The `payments` capability is deliberately
       // one-off only — recurring billing has no capability since 2026-08-06.
-      // A recurring Price passed here fails loudly with Stripe's own error
-      // via the catch below, never a silent subscription.
+      // A recurring Price passed here fails with Stripe's own error in the
+      // server log via the catch below, never a silent subscription.
       mode: "payment",
       line_items: [{ price: body.priceId, quantity: 1 }],
       success_url: successUrl,
@@ -70,7 +70,11 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({ url: session.url });
   } catch (err) {
+    // Stripe's message can name the account, the price or the key mode. It
+    // goes to the server log, where the site owner reads it; the browser gets
+    // a fixed code. `CheckoutButton` shows its own text for any failed answer.
     const message = err instanceof Error ? err.message : "Unknown Stripe error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("[stripe-checkout] could not create the checkout session:", message);
+    return NextResponse.json({ error: "checkout-failed" }, { status: 500 });
   }
 }

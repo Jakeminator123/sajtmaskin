@@ -19,13 +19,16 @@ import { DomainSearchDialog } from "@/components/builder/publishing/domains/Doma
 import { DomainManager } from "@/components/builder/publishing/domains/DomainManager";
 import { SeoReportDialog } from "@/components/builder/publishing/SeoReportDialog";
 import { GitHubExportDialog } from "@/components/builder/project-transfer/GitHubExportDialog";
+import type { CampaignRegisterTarget } from "@/lib/kostnadsfri/campaign-register-gate";
 import type { BuilderViewModel } from "../useBuilderPageController";
 import { NewChatConfirmDialog } from "./new-chat-confirm-dialog";
 
 type ShellDialogsProps = {
   vm: BuilderViewModel;
   githubExportOpen: boolean;
-  setGithubExportOpen: (open: boolean) => void;
+  /** Chatt och version för ett återupptagande; `null` = den aktiva versionen. */
+  githubExportTarget: CampaignRegisterTarget | null;
+  onGithubExportClose: () => void;
   hasGitHub: boolean;
   githubUsername: string | null;
 };
@@ -34,7 +37,8 @@ type ShellDialogsProps = {
 export function BuilderShellDialogs({
   vm,
   githubExportOpen,
-  setGithubExportOpen,
+  githubExportTarget,
+  onGithubExportClose,
   hasGitHub,
   githubUsername,
 }: ShellDialogsProps) {
@@ -120,9 +124,9 @@ export function BuilderShellDialogs({
 
           <GitHubExportDialog
             open={githubExportOpen}
-            onClose={() => setGithubExportOpen(false)}
-            chatId={vm.chatId}
-            versionId={vm.activeVersionId}
+            onClose={onGithubExportClose}
+            chatId={githubExportTarget ? githubExportTarget.chatId : vm.chatId}
+            versionId={githubExportTarget ? githubExportTarget.versionId : vm.activeVersionId}
             hasGitHub={hasGitHub}
             isAuthenticated={vm.isAuthenticated}
             suggestedRepoName={vm.appProjectName ?? null}

@@ -509,8 +509,8 @@ describe("GET dossiers overview", () => {
   });
 
   // H13 (helhetsgranskningen 2026-12-06): the catalog acceptance status
-  // reaches Byggblock so an unverified block can show "Obekräftad koppling".
-  // Display only: the same dossier keeps the same lifecycle status.
+  // reaches Byggblock so an unverified wired block can show "Obekräftad
+  // koppling". Display only: the same dossier keeps the same lifecycle status.
   it("H13: threads the catalog verificationStatus into each entry without changing its status", async () => {
     const unverifiedStripe = stripeDossier();
     unverifiedStripe.entry.verificationStatus = "unverified";
@@ -532,7 +532,8 @@ describe("GET dossiers overview", () => {
     expect(stripe?.status).toBe("planned");
     expect(body.dossiers.find((d) => d.id === "openai-chat")?.verificationStatus).toBe("accepted");
     // H14: a manifest without the field is never accepted
-    // (dossier-system.md § verificationStatus), so Byggblock flags it too.
+    // (dossier-system.md § verificationStatus). The payload says so for a
+    // standalone block too; the panel badge is for wired blocks only.
     const gallery = body.dossiers.find((d) => d.id === "gallery-lightbox");
     expect(gallery?.verificationStatus).toBe("unverified");
     expect(gallery?.status).toBe("self-contained");
