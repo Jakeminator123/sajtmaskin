@@ -34,7 +34,7 @@ innehåll före Jakobs val. Samma runbook äger temporär agentcache och avslut.
 4. Kontrollera öppna PR:er för samma owner om ändringen kan krocka.
 
 Skyddade sökvägar är inte förbjudna: ta med owner och följdytor (schema,
-Backoffice, test, docs); CI kör full profil.
+Backoffice, test, docs) och sätt `ci-tung` om ändringen är riskabel.
 
 ## 2. Ändra owner först
 
@@ -52,23 +52,27 @@ runtime-enforcement; läs rapportens `runtimeStatus`.
   `npm run verify:pr` är frivillig felsökning, inte en extra lokal fullsvit. För
   CI-/verifieringsmotorn: `npm run test:workflow`, `npm run workflow:contract`,
   typecheck och berörda integrationstester.
-- GitHub Actions publicerar required checks på varje head: tung profil för push
-  till `master`/`preview`, promote-PR, `ready_for_review`, etiketten
-  `run-full-ci`, icke-draft Dependabot och ny head (`opened`/`synchronize`/
-  `reopened`) på en icke-draft PR med högriskdiff; explicit light-kvitto för
-  drafts, övriga PR-pushar och safe docs. Dossiermatrisen körs
-  bara vid promote (PR mot `master`), veckovis och manuellt; PR och push mot
-  `preview` skjuter upp den (ägarbeslut 2026-10-22).
-  Preview-genvägar kräver grön föregående push för respektive workflow; okänd,
-  pågående eller fallerad bas kör full profil. `test:ci` delas på fyra
-  parallella jobb som `quality` kräver. Återgång till draft startar ingen ny
-  körning. Samla kända rättningar före push.
+- GitHub Actions publicerar required checks på varje head (ägarbeslut
+  2026-12-08). Tung profil (fyra testshards, project-persistence, Backoffice,
+  dead-code, berörda dossiers) körs vid promote-PR mot `master`, push till
+  `master`, `workflow_dispatch`, veckokörningen och på PR med etiketten
+  `ci-tung`. Alla andra PR:er och push till `preview` kör standardprofilen
+  (typecheck, lint, quality-core, build, schema-drift, kontrakt); bevisad
+  docs-only kör bara kontrakt. Docs-only och diffar enbart under `slask/` kör
+  aldrig tung profil, inte ens med etiketten.
+- Sätt `ci-tung` när ändringen är djup eller riskabel (DB, CI, beroenden,
+  preview-host, control-plane, bred refaktor); `scope` skriver en notice när
+  diffen rör en sådan yta. Att sätta etiketten startar om CI och
+  dossier-acceptance på samma head. Utan PR: `gh workflow run ci.yml --ref
+  <gren>` kör tung CI på grenens head. Andra etiketter startar också om körningen
+  med samma beslut, så sätt inte etiketter i onödan. `test:ci` delas på fyra
+  parallella jobb som `quality` kräver. Samla kända rättningar före push.
 - Grönt kvitto: varje PR-körning skriver head, bas och testat träd som
-  annotation på `scope`. `ready_for_review`/`reopened` med samma head, bas och
-  träd som en grön full körning, och en preview-push vars träd är identiskt med
-  den mergade PR:ens gröna fulla körning, publicerar lätta required checks i
-  stället för att köra samma träd igen (`scripts/workflow/ci-receipt.mjs`).
-  Rött, okänt eller avvikande träd kör full profil; `master` är alltid full.
+  annotation på `scope`. `ready_for_review`/`reopened`/`labeled` med samma head,
+  bas och träd som en grön full körning publicerar standardkontroller i stället
+  för att köra samma tunga svit igen (`scripts/workflow/ci-receipt.mjs`).
+  Rött, okänt eller avvikande träd kör den tunga sviten igen; `master` är
+  alltid full. Ta aldrig bort `ci-tung` efter en röd tung körning.
 - Fixa eller avfärda riktiga reviewfynd; kör om berörda riktade kontroller.
 
 ## 4. Leverera: direkt preview eller PR

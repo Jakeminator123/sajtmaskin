@@ -19,6 +19,7 @@ if (!aggregate) throw new Error("Missing quality aggregate");
 const success = {
   SCOPE_RESULT: "success",
   RUN_HEAVY: "true",
+  SAFE_DOCS_ONLY: "false",
   CORE_RESULT: "success",
   TESTS_RESULT: "success",
   PERSISTENCE_RESULT: "success",
@@ -59,8 +60,25 @@ describe.skipIf(process.platform === "win32")("required quality aggregate", () =
     },
   );
 
-  it("accepts skipped runtime jobs only after an explicit successful light decision", () => {
-    expect(run({ RUN_HEAVY: "false", CORE_RESULT: "skipped", TESTS_RESULT: "skipped", PERSISTENCE_RESULT: "skipped" })).toBe(0);
+  it("accepts skipped heavy jobs after an explicit successful standard decision", () => {
+    expect(run({ RUN_HEAVY: "false", TESTS_RESULT: "skipped", PERSISTENCE_RESULT: "skipped" })).toBe(0);
+  });
+
+  it.each(["failure", "cancelled", "skipped", "", "unknown"])(
+    "requires quality-core on the standard profile: %s",
+    (CORE_RESULT) => {
+      expect(run({ RUN_HEAVY: "false", CORE_RESULT, TESTS_RESULT: "skipped", PERSISTENCE_RESULT: "skipped" })).toBe(1);
+    },
+  );
+
+  it("accepts a skipped quality-core only on an explicit successful docs-only decision", () => {
+    const docs = { RUN_HEAVY: "false", SAFE_DOCS_ONLY: "true", TESTS_RESULT: "skipped", PERSISTENCE_RESULT: "skipped" };
+    expect(run({ ...docs, CORE_RESULT: "skipped" })).toBe(0);
+    expect(run({ ...docs, CORE_RESULT: "failure" })).toBe(1);
+    // A docs claim never relaxes heavy or a failed/missing scope.
+    expect(run({ ...docs, RUN_HEAVY: "true", CORE_RESULT: "skipped" })).toBe(1);
+    expect(run({ ...docs, SCOPE_RESULT: "failure", CORE_RESULT: "skipped" })).toBe(1);
+    expect(run({ ...docs, SAFE_DOCS_ONLY: "", CORE_RESULT: "skipped" })).toBe(1);
   });
 
   it.each(["failure", "cancelled", "skipped", "", "unknown"])(
@@ -104,9 +122,14 @@ describe("single blocking owner for repeated quality checks", () => {
   // These workflow conditions use only boolean operators and string comparisons,
   // which have the same semantics in JS for these producer values. Evaluate the
   // committed expression, not a reimplemented heavy/light decision function.
-  function scheduled(jobName: string, command: string, result: string, heavy: string, cancelled = false) {
+  function scheduled(
+    jobName: string, command: string, result: string, heavy: string, cancelled = false, docs = "false",
+  ) {
     const job = workflow.jobs[jobName];
-    const context = { needs: { scope: { result, outputs: { run_heavy: heavy } } }, cancelled: () => cancelled };
+    const context = {
+      needs: { scope: { result, outputs: { run_heavy: heavy, safe_docs_only: docs } } },
+      cancelled: () => cancelled,
+    };
     const enabled = (condition?: string) => condition === undefined || runInNewContext(
       condition.replace(/^\$\{\{\s*|\s*\}\}$/gu, ""), context, { timeout: 100 },
     );
@@ -114,34 +137,42 @@ describe("single blocking owner for repeated quality checks", () => {
   }
 
   it.each([
-    ["heavy", "success", "true", false],
-    ["explicit light", "success", "false", true],
-    ["failed scope", "failure", "false", false],
-    ["skipped scope", "skipped", "false", false],
-    ["missing scope", "", "false", false],
-    ["missing output", "success", "", false],
-    ["invalid output", "success", "unknown", false],
-  ])("retains exactly one quality owner on %s", (_label, result, heavy, light) => {
-    const fullSuite = scheduled("quality-tests", "npm run test:ci -- --shard=${{ matrix.shard }}/4", result, heavy);
-    const targetedTests = scheduled("quality-contracts", scopeTests, result, heavy);
-    const preflight = scheduled("quality-core", "npm run preflight:common", result, heavy);
-    const targetedRoutes = scheduled("quality-contracts", routeCheck, result, heavy);
-    expect([fullSuite, targetedTests]).toEqual([!light, light]);
-    expect([preflight, targetedRoutes]).toEqual([!light, light]);
+    ["heavy", "success", "true", "false", "heavy"],
+    ["explicit standard", "success", "false", "false", "standard"],
+    ["explicit docs-only", "success", "false", "true", "docs"],
+    ["failed scope", "failure", "false", "false", "heavy"],
+    ["failed scope claiming docs", "failure", "false", "true", "heavy"],
+    ["skipped scope", "skipped", "false", "false", "heavy"],
+    ["missing scope", "", "false", "false", "heavy"],
+    ["missing output", "success", "", "", "heavy"],
+    ["invalid output", "success", "unknown", "false", "heavy"],
+  ])("retains exactly one quality owner on %s", (_label, result, heavy, docs, profile) => {
+    const run = (jobName: string, command: string) => scheduled(jobName, command, result, heavy, false, docs);
+    const isHeavy = profile === "heavy";
+    const isDocs = profile === "docs";
+    const fullSuite = run("quality-tests", "npm run test:ci -- --shard=${{ matrix.shard }}/4");
+    const targetedTests = run("quality-contracts", scopeTests);
+    expect([fullSuite, targetedTests]).toEqual([isHeavy, !isHeavy]);
+    // quality-core (typecheck, lint, preflight) runs on everything but docs.
+    const preflight = run("quality-core", "npm run preflight:common");
+    const targetedRoutes = run("quality-contracts", routeCheck);
+    expect([preflight, targetedRoutes]).toEqual([!isDocs, isDocs]);
+    expect(run("quality-core", "npm run typecheck")).toBe(!isDocs);
+    expect(run("quality-core", "npm run lint")).toBe(!isDocs);
     expect([
-      scheduled("quality-contracts", "npm run scaffolds:validate", result, heavy),
-      scheduled("quality-contracts", "npm run scaffolds:client-list:check", result, heavy),
-    ]).toEqual([light, !light]);
-    if (!light) {
-      expect(scheduled("quality-tests", "npm run embeddings:ensure", result, heavy)).toBe(true);
+      run("quality-contracts", "npm run scaffolds:validate"),
+      run("quality-contracts", "npm run scaffolds:client-list:check"),
+    ]).toEqual([!isHeavy, isHeavy]);
+    if (isHeavy) {
+      expect(run("quality-tests", "npm run embeddings:ensure")).toBe(true);
     }
     // The runtime validator is not a duplicate of its tests: always retain it.
-    expect(scheduled("quality-contracts", "npm run workflow:contract", result, heavy)).toBe(true);
+    expect(run("quality-contracts", "npm run workflow:contract")).toBe(true);
   });
 
   it("does not keep targeted work alive after cancellation", () => {
     expect(scheduled("quality-contracts", scopeTests, "success", "false", true)).toBe(false);
-    expect(scheduled("quality-contracts", routeCheck, "success", "false", true)).toBe(false);
+    expect(scheduled("quality-contracts", routeCheck, "success", "false", true, "true")).toBe(false);
     expect(scheduled("quality-contracts", "npm run scaffolds:validate", "success", "false", true)).toBe(false);
     expect(scheduled("quality-contracts", "npm run scaffolds:client-list:check", "success", "true", true)).toBe(false);
   });
@@ -258,8 +289,26 @@ describe("complete native test sharding contract", () => {
       "RUN_PREVIEW_HOST: false",
     ],
     ["run: npm run test:discovery:check", "run: echo discovery-skipped"],
-    ["types: [opened, synchronize, reopened, ready_for_review]", "types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]"],
-    ["types: [opened, synchronize, reopened, ready_for_review]", "types: [opened, synchronize, reopened, ready_for_review, labeled]"],
+    ["types: [opened, synchronize, reopened, ready_for_review, labeled]", "types: [opened, synchronize, reopened, ready_for_review, labeled, converted_to_draft]"],
+    // Without labeled, setting ci-tung would not start heavy CI on the same head.
+    ["types: [opened, synchronize, reopened, ready_for_review, labeled]", "types: [opened, synchronize, reopened, ready_for_review]"],
+    ["types: [opened, synchronize, reopened, ready_for_review, labeled]", "types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]"],
+    ['    - cron: "41 2 * * 1"', '    - cron: "41 2 * * *"'],
+    ['    - cron: "41 2 * * 1"', '    - cron: "41 2 * * 1"\n    - cron: "41 2 * * 4"'],
+    ["SAFE_DOCS_ONLY: ${{ needs.scope.outputs.safe_docs_only }}", "SAFE_DOCS_ONLY: true"],
+    // quality-core is the standard profile's typecheck/lint owner, never heavy-only.
+    [
+      "    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.safe_docs_only != 'true') }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 40\n\n    # Efemär",
+      "    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.run_heavy != 'false') }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 40\n\n    # Efemär",
+    ],
+    ["      - name: Typecheck\n        run: npm run typecheck\n", "      - name: Typecheck\n        if: ${{ false }}\n        run: npm run typecheck\n"],
+    ["      - name: Lint\n        run: npm run lint\n", ""],
+    // Build and schema drift are cheap standard checks, skipped only for proven docs.
+    [
+      "      RUN_STANDARD: ${{ needs.scope.result != 'success' || needs.scope.outputs.safe_docs_only != 'true' }}\n\n    steps:\n      - name: Report docs-only CI scope\n        if: ${{ env.RUN_STANDARD == 'false' }}\n        run: echo \"Proven docs-only diff, production build",
+      "      RUN_STANDARD: ${{ needs.scope.result != 'success' || needs.scope.outputs.run_heavy != 'false' }}\n\n    steps:\n      - name: Report docs-only CI scope\n        if: ${{ env.RUN_STANDARD == 'false' }}\n        run: echo \"Proven docs-only diff, production build",
+    ],
+    ["        run: npm run db:schema-drift", "        run: npm run db:schema-drift\n        continue-on-error: true"],
     ["timeout-minutes: 40", "timeout-minutes: 360"],
     ['SAJTMASKIN_PR_LABELS: "${{ toJSON(github.event.pull_request.labels.*.name) }}"', "SAJTMASKIN_PR_LABELS: []"],
   ])("rejects incomplete or nonblocking sharding: %s", (before, after) => {
@@ -295,8 +344,8 @@ describe("complete native test sharding contract", () => {
     const dossier = readFileSync(".github/workflows/dossier-acceptance.yml", "utf8");
     expect(evaluateDossierAcceptanceWorkflow(dossier)).toEqual([]);
     const changed = dossier.replace(
-      "reopened, ready_for_review]",
-      "reopened, ready_for_review, converted_to_draft]",
+      "reopened, ready_for_review, labeled]",
+      "reopened, ready_for_review, labeled, converted_to_draft]",
     );
     expect(changed).not.toBe(dossier);
     expect(evaluateDossierAcceptanceWorkflow(changed)).not.toEqual([]);

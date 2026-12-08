@@ -8,18 +8,21 @@ on:
     # repo; ci-scope.mjs owns the safe-docs shortcut instead.
   pull_request:
     branches: [master, preview]
-    # Draft blocks merge already; changing to draft must not cancel/restart
-    # an otherwise valid same-head run. Heavy CI is opt-in on the next head:
-    # ready_for_review, the `run-full-ci` label (read on opened/synchronize),
-    # Dependabot, or a PR targeting master; a non-draft head with a high-risk
-    # diff (opened/synchronize/reopened) always runs heavy. `labeled` is
-    # intentionally omitted: it would cancel in-progress runs and replace
-    # required checks on the same SHA.
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Ägarbeslut 2026-12-08: heavy CI is opt-in on preview. It runs on every PR
+    # targeting master (promote), push to master, workflow_dispatch, the weekly
+    # schedule and a preview PR carrying the `ci-tung` label. Every other PR
+    # and every preview push runs the standard profile (typecheck, lint,
+    # quality-core, build, schema-drift, contracts). `labeled` restarts the
+    # run so that setting `ci-tung` takes effect on the same head; any label
+    # re-runs the full decision (never a skip), so required checks are always
+    # republished with real results. ready_for_review re-runs after a base
+    # change (pr-base-guard). converted_to_draft must not restart work.
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch: {}
-  # No nightly full suite. master/preview push already run heavy CI; a second
-  # scheduled full run on active days would add billed minutes without covering
-  # new commits. Re-run via workflow_dispatch.
+  # Weekly heavy run on the default branch (preview), since preview pushes no
+  # longer run the full suite. Monday 02:41 UTC, before the week's promotes.
+  schedule:
+    - cron: "41 2 * * 1"
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
@@ -35,13 +38,13 @@ permissions:
   pull-requests: read
 
 jobs:
-  # En enda fail-closed klassificerare äger vilka PR-/preview-diffar som får ta den
-  # lätta profilen. Den återanvänder samma path-impactmotor som lokal verify:pr.
-  # Saknat/fallerat scope-resultat tolkas som FULL körning av alla konsumenter.
-  # Varje PR-körning skriver ett kvitto (head, bas, testat träd, profil) som
-  # notice-annotation. ready_for_review/reopened och preview-push efter merge får
+  # En enda fail-closed klassificerare äger profilen: docs (bara kontrakt),
+  # standard (run_heavy=false) eller tung. Den återanvänder samma path-impactmotor
+  # som lokal verify:pr. Saknat/fallerat scope-resultat tolkas som FULL körning
+  # av alla konsumenter. Varje PR-körning skriver ett kvitto (head, bas, testat
+  # träd, profil) som notice-annotation. ready_for_review/reopened/labeled får
   # återanvända ett grönt fullt kvitto för exakt samma träd (ci-receipt.mjs);
-  # därför läsrätt till checks (annotationer) och PR:er (merge → PR-head).
+  # därför läsrätt till checks (annotationer).
   # ubuntu-slim (1 vCPU) räcker för klassificering och kostar en tredjedel.
   scope:
     permissions:
@@ -74,18 +77,18 @@ jobs:
         id: classify
         env:
           SAJTMASKIN_PR_ACTION: ${{ github.event.action }}
-          SAJTMASKIN_PR_DRAFT: ${{ github.event.pull_request.draft }}
           SAJTMASKIN_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           SAJTMASKIN_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SAJTMASKIN_PR_LABELS: "${{ toJSON(github.event.pull_request.labels.*.name) }}"
-          SAJTMASKIN_PR_USER: ${{ github.event.pull_request.user.login }}
           SAJTMASKIN_PUSH_BASE_SHA: ${{ github.event.before }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/workflow/ci-scope.mjs
 
+  # Standardprofilens kärna: körs på allt utom en bevisad docs-diff. Äger
+  # typecheck och lint för både standard och tung profil.
   quality-core:
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.run_heavy != 'false') }}
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.safe_docs_only != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
 
@@ -207,15 +210,15 @@ jobs:
       # CI/Vercel-paritet (2026-07-03): Vercels prebuild kör `preflight:common`
       # — men detta jobb gjorde det inte, så en commit kunde bli CI-grön och
       # ändå fälla prod-deployen (hänt: #368). Kör samma sanity-checks här så
-      # den tunga profilen fångar det före merge.
-      # Äger route-timeouts:check i heavy/fallback; light kör den i contracts.
+      # standard- och tung profil fångar det före merge.
+      # Äger route-timeouts:check utanför docs-genvägen; contracts kör den bara där.
       - name: Preflight parity with Vercel prebuild (blocking)
         if: ${{ !cancelled() }}
         run: npm run preflight:common
 
-  # Same complete suite as test:ci, split by Vitest across four isolated
-  # runners. No path selection or cached test result: every heavy head runs
-  # all four parts. quality requires the whole matrix to succeed.
+  # Tung profil. Same complete suite as test:ci, split by Vitest across four
+  # isolated runners. No path selection or cached test result: every heavy head
+  # runs all four parts. quality requires the whole matrix to succeed.
   quality-tests:
     needs: scope
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.run_heavy != 'false') }}
@@ -250,9 +253,9 @@ jobs:
         run: npm run test:ci -- --shard=${{ matrix.shard }}/4
 
   # Avtal, genererade projektioner och dokumentation körs parallellt med
-  # runtime/test-lanen ovan. Det gör huvudgrinden snabbare utan att någon kontroll
-  # försvinner. `quality` nedan aggregerar båda och behåller det stabila checknamn
-  # som branch protection och efterföljande jobb redan använder.
+  # runtime/test-lanen ovan, i alla profiler. Typecheck och lint ägs av
+  # quality-core. `quality` nedan aggregerar dem och behåller det stabila
+  # checknamn som branch protection och efterföljande jobb redan använder.
   quality-contracts:
     needs: scope
     if: ${{ !cancelled() }}
@@ -273,18 +276,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Ensure embeddings (light PR lane)
-        if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_heavy == 'false' && needs.scope.outputs.safe_docs_only != 'true' }}
-        run: npm run embeddings:ensure
-
-      - name: Typecheck (light PR lane)
-        if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_heavy == 'false' && needs.scope.outputs.safe_docs_only != 'true' }}
-        run: npm run typecheck
-
-      - name: Lint (light PR lane)
-        if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_heavy == 'false' && needs.scope.outputs.safe_docs_only != 'true' }}
-        run: npm run lint
 
       - name: Verify baseline dependency versions
         if: ${{ !cancelled() }}
@@ -372,8 +363,8 @@ jobs:
         run: npm run compat:v0-chat-boundary:check
 
       - name: Verify route maxDuration ↔ manifest sync
-        # Heavy/fallback täcks av quality-core:s oförändrade preflight:common.
-        if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_heavy == 'false' }}
+        # Standard/tung/fallback täcks av quality-core:s oförändrade preflight:common.
+        if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.safe_docs_only == 'true' }}
         run: npm run route-timeouts:check
 
       # Dessa är repo-/arbetsflödeskontrakt, inte produktionsbyggets ansvar.
@@ -435,6 +426,7 @@ jobs:
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
           RUN_HEAVY: ${{ needs.scope.outputs.run_heavy }}
+          SAFE_DOCS_ONLY: ${{ needs.scope.outputs.safe_docs_only }}
           CORE_RESULT: ${{ needs['quality-core'].result }}
           TESTS_RESULT: ${{ needs['quality-tests'].result }}
           PERSISTENCE_RESULT: ${{ needs['quality-project-persistence'].result }}
@@ -443,31 +435,41 @@ jobs:
           DEAD_CODE_RESULT: ${{ needs['dead-code'].result }}
         run: |
           set -euo pipefail
+          # Tung profil kräver allt. Standard kräver quality-core. Bara en
+          # lyckad, uttrycklig docs-genväg (som aldrig är tung) får hoppa över core.
           EXPECT_HEAVY=true
+          EXPECT_CORE=true
           if [ "$SCOPE_RESULT" = "success" ] && [ "$RUN_HEAVY" = "false" ]; then
             EXPECT_HEAVY=false
+            if [ "$SAFE_DOCS_ONLY" = "true" ]; then
+              EXPECT_CORE=false
+            fi
           fi
           if [ "$CONTRACTS_RESULT" != "success" ] || [ "$PREVIEW_HOST_RESULT" != "success" ] || [ "$DEAD_CODE_RESULT" != "success" ]; then
             echo "::error::scope=${SCOPE_RESULT}/${RUN_HEAVY}, quality-core=${CORE_RESULT}, quality-tests=${TESTS_RESULT}, quality-contracts=${CONTRACTS_RESULT}, preview-host-guards=${PREVIEW_HOST_RESULT}, dead-code=${DEAD_CODE_RESULT}"
             exit 1
           fi
-          if [ "$EXPECT_HEAVY" = "true" ] && { [ "$CORE_RESULT" != "success" ] || [ "$TESTS_RESULT" != "success" ] || [ "$PERSISTENCE_RESULT" != "success" ]; }; then
-            echo "::error::Full CI kravdes men quality-core=${CORE_RESULT}, quality-tests=${TESTS_RESULT}, persistence=${PERSISTENCE_RESULT} (scope=${SCOPE_RESULT}/${RUN_HEAVY})"
+          if [ "$EXPECT_CORE" = "true" ] && [ "$CORE_RESULT" != "success" ]; then
+            echo "::error::quality-core kravdes men fick ${CORE_RESULT} (scope=${SCOPE_RESULT}/${RUN_HEAVY}, docs=${SAFE_DOCS_ONLY})"
             exit 1
           fi
-          if [ "$EXPECT_HEAVY" = "false" ] && [ "$CORE_RESULT" != "skipped" ] && [ "$CORE_RESULT" != "success" ]; then
-            echo "::error::Latt CI tillat men quality-core fick ovantat resultat ${CORE_RESULT}"
+          if [ "$EXPECT_CORE" = "false" ] && [ "$CORE_RESULT" != "skipped" ] && [ "$CORE_RESULT" != "success" ]; then
+            echo "::error::Docs-genvag tillats men quality-core fick ovantat resultat ${CORE_RESULT}"
+            exit 1
+          fi
+          if [ "$EXPECT_HEAVY" = "true" ] && { [ "$TESTS_RESULT" != "success" ] || [ "$PERSISTENCE_RESULT" != "success" ]; }; then
+            echo "::error::Full CI kravdes men quality-tests=${TESTS_RESULT}, persistence=${PERSISTENCE_RESULT} (scope=${SCOPE_RESULT}/${RUN_HEAVY})"
             exit 1
           fi
           if [ "$EXPECT_HEAVY" = "false" ] && [ "$TESTS_RESULT" != "skipped" ] && [ "$TESTS_RESULT" != "success" ]; then
-            echo "::error::Latt CI tillat men quality-tests fick ovantat resultat ${TESTS_RESULT}"
+            echo "::error::Standard-CI tillats men quality-tests fick ovantat resultat ${TESTS_RESULT}"
             exit 1
           fi
           if [ "$EXPECT_HEAVY" = "false" ] && [ "$PERSISTENCE_RESULT" != "skipped" ] && [ "$PERSISTENCE_RESULT" != "success" ]; then
-            echo "::error::Latt CI tillat men project-persistence fick ovantat resultat ${PERSISTENCE_RESULT}"
+            echo "::error::Standard-CI tillats men project-persistence fick ovantat resultat ${PERSISTENCE_RESULT}"
             exit 1
           fi
-          echo "✓ quality aggregate green (heavy=${EXPECT_HEAVY}, core=${CORE_RESULT}, tests=${TESTS_RESULT}, persistence=${PERSISTENCE_RESULT})"
+          echo "✓ quality aggregate green (heavy=${EXPECT_HEAVY}, core-required=${EXPECT_CORE}, core=${CORE_RESULT}, tests=${TESTS_RESULT}, persistence=${PERSISTENCE_RESULT})"
 
   # Produktionsbygge (2026-07-29). `next build` kördes INGENSTANS före merge:
   # preview-deployer är avstängda i `vercel.json` (`deploymentEnabled` bara för
@@ -480,40 +482,41 @@ jobs:
   # INGA credentials — samma nyckelfria princip som schema-drift. `npm run build`
   # kör `prebuild` (preflight + embeddings:ensure) och sedan Turbopack-bygget,
   # vilket också gör detta till den enda platsen där hela prebuild-kedjan körs
-  # exakt som Vercel kör den.
+  # exakt som Vercel kör den. Billigt (~2 min): körs i standard- och tung profil,
+  # hoppas bara över för en bevisad docs-diff.
   build:
     needs: scope
     if: ${{ !cancelled() }}
-    # Lätt kvitto på ubuntu-slim; tung körning och saknat scope alltid ubuntu-latest.
-    runs-on: ${{ (needs.scope.result == 'success' && needs.scope.outputs.run_heavy == 'false') && 'ubuntu-slim' || 'ubuntu-latest' }}
+    # Docs-kvitto på ubuntu-slim; standard, tung och saknat scope alltid ubuntu-latest.
+    runs-on: ${{ (needs.scope.result == 'success' && needs.scope.outputs.safe_docs_only == 'true') && 'ubuntu-slim' || 'ubuntu-latest' }}
     timeout-minutes: 30
     env:
-      RUN_HEAVY: ${{ needs.scope.result != 'success' || needs.scope.outputs.run_heavy != 'false' }}
+      RUN_STANDARD: ${{ needs.scope.result != 'success' || needs.scope.outputs.safe_docs_only != 'true' }}
 
     steps:
-      - name: Report light CI scope
-        if: ${{ env.RUN_HEAVY == 'false' }}
-        run: echo "Heavy build deferred by fail-closed CI scope; required check remains successful."
+      - name: Report docs-only CI scope
+        if: ${{ env.RUN_STANDARD == 'false' }}
+        run: echo "Proven docs-only diff, production build skipped; required check remains successful."
 
       - name: Checkout
-        if: ${{ env.RUN_HEAVY == 'true' }}
+        if: ${{ env.RUN_STANDARD == 'true' }}
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Setup Node.js
-        if: ${{ env.RUN_HEAVY == 'true' }}
+        if: ${{ env.RUN_STANDARD == 'true' }}
         uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
           cache: npm
 
       - name: Install dependencies
-        if: ${{ env.RUN_HEAVY == 'true' }}
+        if: ${{ env.RUN_STANDARD == 'true' }}
         run: npm ci
 
       - name: Production build (blocking, no secrets)
-        if: ${{ env.RUN_HEAVY == 'true' }}
+        if: ${{ env.RUN_STANDARD == 'true' }}
         run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
@@ -532,7 +535,7 @@ jobs:
   backoffice-tests:
     needs: scope
     if: ${{ !cancelled() }}
-    # Lätt kvitto på ubuntu-slim; tung körning och saknat scope alltid ubuntu-latest.
+    # Tung profil. Kvitto på ubuntu-slim; tung körning och saknat scope alltid ubuntu-latest.
     runs-on: ${{ (needs.scope.result == 'success' && needs.scope.outputs.run_heavy == 'false') && 'ubuntu-slim' || 'ubuntu-latest' }}
     timeout-minutes: 25
     env:
@@ -541,7 +544,7 @@ jobs:
     steps:
       - name: Report light CI scope
         if: ${{ env.RUN_HEAVY == 'false' }}
-        run: echo "Heavy Backoffice tests deferred by fail-closed CI scope; required check remains successful."
+        run: echo "Heavy Backoffice tests not requested (opt-in via label ci-tung, promote, master or schedule); required check remains successful."
 
       - name: Checkout
         if: ${{ env.RUN_HEAVY == 'true' }}
@@ -594,42 +597,42 @@ jobs:
 
   # Blockerande schema-drift-gate (grandmaster S4). Deterministisk, nyckelfri och billig:
   # låser att avsett schema (src/lib/db/schema.ts) == applicerat (db-init.mjs /
-  # add-performance-indexes.mjs / migrations/*.sql). Kräver inga DB-creds. På full profil
-  # finns ingen continue-on-error → ett rött resultat blockerar push/PR/merge.
+  # add-performance-indexes.mjs / migrations/*.sql). Kräver inga DB-creds. Körs i standard-
+  # och tung profil utan continue-on-error → ett rött resultat blockerar push/PR/merge.
   # Deterministiska `*.stability.test.*` blockerar separat via quality-core ovan.
   schema-drift:
     needs: scope
     if: ${{ !cancelled() }}
-    # Lätt kvitto på ubuntu-slim; tung körning och saknat scope alltid ubuntu-latest.
-    runs-on: ${{ (needs.scope.result == 'success' && needs.scope.outputs.run_heavy == 'false') && 'ubuntu-slim' || 'ubuntu-latest' }}
+    # Docs-kvitto på ubuntu-slim; standard, tung och saknat scope alltid ubuntu-latest.
+    runs-on: ${{ (needs.scope.result == 'success' && needs.scope.outputs.safe_docs_only == 'true') && 'ubuntu-slim' || 'ubuntu-latest' }}
     timeout-minutes: 20
     env:
-      RUN_HEAVY: ${{ needs.scope.result != 'success' || needs.scope.outputs.run_heavy != 'false' }}
+      RUN_STANDARD: ${{ needs.scope.result != 'success' || needs.scope.outputs.safe_docs_only != 'true' }}
 
     steps:
-      - name: Report light CI scope
-        if: ${{ env.RUN_HEAVY == 'false' }}
-        run: echo "Schema drift deferred by fail-closed CI scope; required check remains successful."
+      - name: Report docs-only CI scope
+        if: ${{ env.RUN_STANDARD == 'false' }}
+        run: echo "Proven docs-only diff, schema drift skipped; required check remains successful."
 
       - name: Checkout
-        if: ${{ env.RUN_HEAVY == 'true' }}
+        if: ${{ env.RUN_STANDARD == 'true' }}
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Setup Node.js
-        if: ${{ env.RUN_HEAVY == 'true' }}
+        if: ${{ env.RUN_STANDARD == 'true' }}
         uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
           cache: npm
 
       - name: Install dependencies
-        if: ${{ env.RUN_HEAVY == 'true' }}
+        if: ${{ env.RUN_STANDARD == 'true' }}
         run: npm ci
 
       - name: Schema-drift gate (blocking)
-        if: ${{ env.RUN_HEAVY == 'true' }}
+        if: ${{ env.RUN_STANDARD == 'true' }}
         run: npm run db:schema-drift
 
   # Preview-host runtime-guards (A#13/A#28). `preview-host/` är ett fristående
@@ -696,7 +699,7 @@ jobs:
   dead-code:
     needs: scope
     if: ${{ !cancelled() }}
-    # Lätt kvitto på ubuntu-slim; tung körning och saknat scope alltid ubuntu-latest.
+    # Tung profil. Kvitto på ubuntu-slim; tung körning och saknat scope alltid ubuntu-latest.
     runs-on: ${{ (needs.scope.result == 'success' && needs.scope.outputs.run_heavy == 'false') && 'ubuntu-slim' || 'ubuntu-latest' }}
     timeout-minutes: 20
     env:
@@ -705,7 +708,7 @@ jobs:
     steps:
       - name: Report light CI scope
         if: ${{ env.RUN_HEAVY == 'false' }}
-        run: echo "Heavy dead-code analysis deferred by fail-closed CI scope; quality receipt remains successful."
+        run: echo "Heavy dead-code analysis not requested (opt-in via label ci-tung, promote, master or schedule); quality receipt remains successful."
 
       - name: Checkout
         if: ${{ env.RUN_HEAVY == 'true' }}

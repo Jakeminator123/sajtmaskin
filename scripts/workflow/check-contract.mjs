@@ -714,14 +714,31 @@ function hasCiReceiptReader(scope) {
 }
 
 // Tunga jobb får aldrig hamna på 1-vCPU-runnern: slim väljs bara vid ett lyckat,
-// uttryckligt lätt scopebeslut.
-function lightRunnerExpression(output) {
-  return `\${{ (needs.scope.result == 'success' && needs.scope.outputs.${output} == 'false') && 'ubuntu-slim' || 'ubuntu-latest' }}`;
+// uttryckligt lätt scopebeslut (`output` har värdet `skipValue`).
+function lightRunnerExpression(output, skipValue = "false") {
+  return `\${{ (needs.scope.result == 'success' && needs.scope.outputs.${output} == '${skipValue}') && 'ubuntu-slim' || 'ubuntu-latest' }}`;
 }
 
-function hasHeavySafeRunner(job, output) {
+function hasHeavySafeRunner(job, output, skipValue = "false") {
   const runner = job?.["runs-on"];
-  return runner === "ubuntu-latest" || hasExactExpression(runner, lightRunnerExpression(output));
+  return runner === "ubuntu-latest" || hasExactExpression(runner, lightRunnerExpression(output, skipValue));
+}
+
+// Profilgrindar (ägarbeslut 2026-12-08). Standard körs på allt utom en bevisad
+// docs-diff; tung bara när scope uttryckligen begär den. Saknat scope = båda.
+const CI_STANDARD_JOB_IF =
+  "${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.safe_docs_only != 'true') }}";
+const CI_HEAVY_JOB_IF =
+  "${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.run_heavy != 'false') }}";
+
+/** Högst en schemalagd körning per vecka: en cron med fast veckodag. */
+function isAtMostWeeklySchedule(schedule) {
+  if (schedule === undefined) return true;
+  if (!Array.isArray(schedule) || schedule.length !== 1) return false;
+  const fields = String(schedule[0]?.cron ?? "").trim().split(/\s+/u);
+  return fields.length === 5 &&
+    /^\d{1,2}$/u.test(fields[0]) && /^\d{1,2}$/u.test(fields[1]) &&
+    fields[2] === "*" && fields[3] === "*" && /^[0-6]$/u.test(fields[4]);
 }
 
 export function evaluateDossierAcceptanceWorkflow(source) {
@@ -752,11 +769,12 @@ export function evaluateDossierAcceptanceWorkflow(source) {
     "synchronize",
     "reopened",
     "ready_for_review",
+    "labeled",
   ];
   if (
     !hasExactStringSet(pullRequest?.types, requiredTypes)
   ) {
-    errors.push("dossier-acceptance must run only on new heads/readiness, never metadata edits");
+    errors.push("dossier-acceptance must run only on new heads/readiness and the ci-tung label, never metadata edits");
   }
   if (values(pullRequest?.types).includes("converted_to_draft")) {
     errors.push("dossier-acceptance must not restart unchanged work on converted_to_draft");
@@ -793,9 +811,12 @@ export function evaluateDossierAcceptanceWorkflow(source) {
     !scope.steps?.some((step) => step.run === "node scripts/dossiers/acceptance-scope.mjs") ||
     !scope.steps?.some((step) =>
       hasExactExpression(step.env?.SAJTMASKIN_PUSH_BASE_SHA, "${{ github.event.before }}"),
+    ) ||
+    !scope.steps?.some((step) =>
+      hasExactExpression(step.env?.SAJTMASKIN_PR_LABELS, "${{ toJSON(github.event.pull_request.labels.*.name) }}"),
     )
   ) {
-    errors.push("dossier-acceptance scope must publish fail-closed run_matrix");
+    errors.push("dossier-acceptance scope must publish fail-closed run_matrix from the PR base and labels");
   }
 
   for (const jobName of ["discover", "dependency-registry"]) {
@@ -901,15 +922,16 @@ export function evaluateCiScopeWorkflow(source, packageScripts) {
     "synchronize",
     "reopened",
     "ready_for_review",
+    "labeled",
   ];
-  if (!includesEvery(pullRequest?.types, requiredTypes)) {
-    errors.push("CI must run on new heads and upgrade deferred checks on ready_for_review");
+  if (!hasExactStringSet(pullRequest?.types, requiredTypes)) {
+    errors.push("CI must run on new heads, ready_for_review after a base change and labeled for the ci-tung opt-in, nothing else");
   }
   if (values(pullRequest?.types).includes("converted_to_draft")) {
     errors.push("CI must not restart unchanged work on converted_to_draft");
   }
-  if (values(pullRequest?.types).includes("labeled")) {
-    errors.push("CI must not restart on labeled; the run-full-ci label is read on opened/synchronize");
+  if (!isAtMostWeeklySchedule(document?.on?.schedule)) {
+    errors.push("CI may schedule at most one heavy run per week (one cron with a fixed weekday)");
   }
   if (
     document?.on?.push?.["paths-ignore"] !== undefined ||
@@ -958,31 +980,32 @@ export function evaluateCiScopeWorkflow(source, packageScripts) {
       ),
     ) ||
     !scope.steps?.some((step) =>
-      hasExactExpression(step.env?.SAJTMASKIN_PR_USER, "${{ github.event.pull_request.user.login }}"),
-    ) ||
-    !scope.steps?.some((step) =>
       hasExactExpression(step.env?.SAJTMASKIN_PUSH_BASE_SHA, "${{ github.event.before }}"),
     )
   ) {
-    errors.push("CI scope job must publish fail-closed profile and draft-action outputs");
+    errors.push("CI scope job must publish fail-closed profile, event-action and label outputs");
   }
 
   const qualityCore = document?.jobs?.["quality-core"];
   if (
     !values(qualityCore?.needs).includes("scope") ||
-    !hasExactExpression(
-      qualityCore?.if,
-      "${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.run_heavy != 'false') }}",
-    )
+    !hasExactExpression(qualityCore?.if, CI_STANDARD_JOB_IF)
   ) {
-    errors.push("quality-core may defer work only on an explicit successful light scope");
+    errors.push("quality-core may skip only on an explicit successful docs-only scope");
+  }
+  for (const command of ["npm run typecheck", "npm run lint"]) {
+    const coreSteps = qualityCore?.steps?.filter((step) => step.run === command) ?? [];
+    if (coreSteps.length !== 1 || coreSteps[0].if !== undefined ||
+        coreSteps[0]["continue-on-error"] !== undefined) {
+      errors.push(`quality-core must own exactly one unconditional blocking ${command}`);
+    }
   }
   const qualityTests = document?.jobs?.["quality-tests"];
   const shardCommand = "npm run test:ci -- --shard=${{ matrix.shard }}/4";
   const shardStep = qualityTests?.steps?.find((step) => step.run === shardCommand);
   if (
     !values(qualityTests?.needs).includes("scope") ||
-    !hasExactExpression(qualityTests?.if, qualityCore?.if) ||
+    !hasExactExpression(qualityTests?.if, CI_HEAVY_JOB_IF) ||
     !hasExactStringSet(qualityTests?.strategy?.matrix?.shard, ["1", "2", "3", "4"]) ||
     qualityTests?.strategy?.matrix?.include !== undefined ||
     qualityTests?.strategy?.matrix?.exclude !== undefined ||
@@ -1021,7 +1044,7 @@ export function evaluateCiScopeWorkflow(source, packageScripts) {
   const persistenceRun = persistence?.steps?.find((step) => step.run === "npm run test:e2e:project-persistence");
   if (
     !values(persistence?.needs).includes("scope") ||
-    !hasExactExpression(persistence?.if, qualityCore?.if) ||
+    !hasExactExpression(persistence?.if, CI_HEAVY_JOB_IF) ||
     persistence?.["runs-on"] !== "ubuntu-24.04" ||
     persistence?.["continue-on-error"] !== undefined ||
     persistence?.services !== undefined ||
@@ -1067,35 +1090,33 @@ export function evaluateCiScopeWorkflow(source, packageScripts) {
   ) {
     errors.push("quality-contracts must run after every non-cancelled scope result");
   }
-  // Heavy/fallback owns these checks through the complete suite and preflight.
-  // The complementary light lane must remain blocking, never silently omitted.
+  // quality-core owns typecheck/lint in every non-docs profile; a second copy
+  // here would only add minutes. Heavy/fallback owns the light-only checks
+  // below through the complete suite and preflight; the complementary light
+  // lane must remain blocking, never silently omitted.
   const lightOnly =
     "${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_heavy == 'false' }}";
-  const lightPrLane =
-    "${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_heavy == 'false' && needs.scope.outputs.safe_docs_only != 'true' }}";
   for (const command of [
     "npm run embeddings:ensure",
     "npm run typecheck",
     "npm run lint",
   ]) {
-    const steps = qualityContracts?.steps?.filter((step) => step.run === command) ?? [];
-    if (
-      steps.length !== 1 ||
-      !hasExactExpression(steps[0].if, lightPrLane) ||
-      steps[0]["continue-on-error"] !== undefined
-    ) {
-      errors.push(`quality-contracts must run exactly one blocking light-PR ${command}`);
+    if (qualityContracts?.steps?.some((step) => step.run === command)) {
+      errors.push(`quality-contracts must not duplicate quality-core's ${command}`);
     }
   }
-  for (const command of [
-    "npm run test:workflow",
-    "npm run route-timeouts:check",
-    "npm run scaffolds:validate",
+  // quality-core's preflight owns the route check outside the docs shortcut.
+  const docsOnly =
+    "${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.safe_docs_only == 'true' }}";
+  for (const [command, condition] of [
+    ["npm run test:workflow", lightOnly],
+    ["npm run route-timeouts:check", docsOnly],
+    ["npm run scaffolds:validate", lightOnly],
   ]) {
     const steps = qualityContracts?.steps?.filter((step) => step.run === command) ?? [];
     if (
       steps.length !== 1 ||
-      !hasExactExpression(steps[0].if, lightOnly) ||
+      !hasExactExpression(steps[0].if, condition) ||
       steps[0]["continue-on-error"] !== undefined ||
       qualityContracts?.["continue-on-error"] !== undefined
     ) {
@@ -1169,34 +1190,59 @@ export function evaluateCiScopeWorkflow(source, packageScripts) {
     }
   }
 
-  const heavyFallback =
-    "${{ needs.scope.result != 'success' || needs.scope.outputs.run_heavy != 'false' }}";
-  for (const jobName of ["build", "backoffice-tests", "schema-drift", "dead-code"]) {
-    const job = document?.jobs?.[jobName];
-    if (!job || !values(job.needs).includes("scope")) {
-      errors.push(`${jobName} must consume the shared CI scope`);
-      continue;
-    }
-    if (!hasExactExpression(job.if, "${{ !cancelled() }}")) {
-      errors.push(`${jobName} must still publish a successful required check on light scope`);
-    }
-    if (!hasExactExpression(job.env?.RUN_HEAVY, heavyFallback)) {
-      errors.push(`${jobName} must fall back to heavy when CI scope is missing or failed`);
-    }
-    if (!hasHeavySafeRunner(job, "run_heavy")) {
-      errors.push(`${jobName} may use ubuntu-slim only for an explicit successful light scope`);
-    }
-    const report = job.steps?.find((step) => step.name === "Report light CI scope");
-    if (!hasExactExpression(report?.if, "${{ env.RUN_HEAVY == 'false' }}")) {
-      errors.push(`${jobName} must run an explicit successful light-scope receipt`);
-    }
-    const unguardedHeavy = (job.steps ?? []).filter(
-      (step) =>
-        step.name !== "Report light CI scope" &&
-        !hasExactExpression(step.if, "${{ env.RUN_HEAVY == 'true' }}"),
-    );
-    if (unguardedHeavy.length > 0) {
-      errors.push(`${jobName} has heavy steps outside the shared scope guard`);
+  // Required checks publish success on every profile. Standard jobs (build,
+  // schema-drift) skip their work only on a proven docs diff; heavy jobs
+  // (backoffice-tests, dead-code) only on an explicit non-heavy decision.
+  const profileJobs = [
+    {
+      jobs: ["build", "schema-drift"],
+      envName: "RUN_STANDARD",
+      fallback: "${{ needs.scope.result != 'success' || needs.scope.outputs.safe_docs_only != 'true' }}",
+      runner: ["safe_docs_only", "true"],
+      receipt: "Report docs-only CI scope",
+      profile: "docs-only",
+    },
+    {
+      jobs: ["backoffice-tests", "dead-code"],
+      envName: "RUN_HEAVY",
+      fallback: "${{ needs.scope.result != 'success' || needs.scope.outputs.run_heavy != 'false' }}",
+      runner: ["run_heavy", "false"],
+      receipt: "Report light CI scope",
+      profile: "light",
+    },
+  ];
+  for (const { jobs, envName, fallback, runner, receipt, profile } of profileJobs) {
+    for (const jobName of jobs) {
+      const job = document?.jobs?.[jobName];
+      if (!job || !values(job.needs).includes("scope")) {
+        errors.push(`${jobName} must consume the shared CI scope`);
+        continue;
+      }
+      if (!hasExactExpression(job.if, "${{ !cancelled() }}")) {
+        errors.push(`${jobName} must still publish a successful required check on ${profile} scope`);
+      }
+      if (!hasExactExpression(job.env?.[envName], fallback)) {
+        errors.push(`${jobName} must fall back to running when CI scope is missing or failed`);
+      }
+      if (!hasHeavySafeRunner(job, ...runner)) {
+        errors.push(`${jobName} may use ubuntu-slim only for an explicit successful ${profile} scope`);
+      }
+      const report = job.steps?.find((step) => step.name === receipt);
+      if (!hasExactExpression(report?.if, `\${{ env.${envName} == 'false' }}`)) {
+        errors.push(`${jobName} must run an explicit successful ${profile}-scope receipt`);
+      }
+      const unguarded = (job.steps ?? []).filter(
+        (step) =>
+          step.name !== receipt &&
+          !hasExactExpression(step.if, `\${{ env.${envName} == 'true' }}`),
+      );
+      if (unguarded.length > 0) {
+        errors.push(`${jobName} has work steps outside the shared scope guard`);
+      }
+      if (job["continue-on-error"] !== undefined ||
+          (job.steps ?? []).some((step) => step["continue-on-error"] !== undefined)) {
+        errors.push(`${jobName} is a required gate and must not allow failure`);
+      }
     }
   }
 
@@ -1218,6 +1264,7 @@ export function evaluateCiScopeWorkflow(source, packageScripts) {
   const aggregateBindings = {
     SCOPE_RESULT: "${{ needs.scope.result }}",
     RUN_HEAVY: "${{ needs.scope.outputs.run_heavy }}",
+    SAFE_DOCS_ONLY: "${{ needs.scope.outputs.safe_docs_only }}",
     CORE_RESULT: "${{ needs['quality-core'].result }}",
     TESTS_RESULT: "${{ needs['quality-tests'].result }}",
     PERSISTENCE_RESULT: "${{ needs['quality-project-persistence'].result }}",
