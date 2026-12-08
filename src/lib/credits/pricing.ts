@@ -377,9 +377,9 @@ function resolveModelTier(context: PricingContext = {}): ModelTier {
   if (context.quality && QUALITY_TO_MODEL[context.quality]) {
     return QUALITY_TO_MODEL[context.quality];
   }
-  // Utan tolkbar nivå (t.ex. reparationsvägens `chat.model`, ett konkret
-  // modell-id) prissätts åtgärden som förut på Mellan, aldrig på det nya
-  // förvalet Hög (H19).
+  // Utan tolkbar nivå (t.ex. ett konkret modell-id) prissätts åtgärden som
+  // förut på Mellan, aldrig på det nya förvalet Hög (H19). Reparationsvägen
+  // skickar chattens upplösta nivå, inte `chat.model`.
   return LEGACY_FALLBACK_MODEL_ID;
 }
 

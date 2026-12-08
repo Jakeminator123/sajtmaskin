@@ -49,7 +49,11 @@ import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { readRecurringPatternsForChat } from "@/lib/logging/recurring-patterns-reader";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { emit as emitBusEvent } from "@/lib/logging/event-bus";
-import { LEGACY_FALLBACK_MODEL_ID, resolveChatModelTier } from "@/lib/models/catalog";
+import {
+  type CanonicalModelId,
+  LEGACY_FALLBACK_MODEL_ID,
+  resolveChatModelTier,
+} from "@/lib/models/catalog";
 import { resolvePhaseModel, resolvePhaseThinking } from "@/lib/models/phase-routing";
 import { resolveAvailableModelTier } from "@/lib/models/tier-availability";
 import {
@@ -152,6 +156,15 @@ function filesToCodeProject(files: CodeFile[]): string {
 
 function codeProjectToFiles(content: string): CodeFile[] {
   return parseCodeProject(content).files;
+}
+
+/**
+ * Nivån reparationen körs på: chattens nivå (som en ändring), eller dess
+ * reservnivå när en sparad Claude-nivå saknar nyckel. Förhandskollen av saldot
+ * och fixern använder samma nivå, så startkravet följer modellen som körs.
+ */
+function resolveRepairTier(chat: Parameters<typeof resolveChatModelTier>[0]): CanonicalModelId {
+  return resolveAvailableModelTier(resolveChatModelTier(chat) ?? LEGACY_FALLBACK_MODEL_ID).tier;
 }
 
 function normalizeRepairContextLines(lines: string[] | undefined, label: string): string[] {
@@ -302,7 +315,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         const creditCheck = await prepareCredits(
           req,
           "prompt.refine",
-          { modelId: scopedVersion.chat.model },
+          { modelId: resolveRepairTier(scopedVersion.chat) },
           { allowFreeGeneration: false },
         );
         if (!creditCheck.ok) return creditCheck.response;
@@ -666,10 +679,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     ];
     let llmPasses = 0;
     const originatingChat = await getChat(chatId).catch(() => null);
-    // En sparad Claude-nivå repareras på sin reservnivå om Claude-nyckeln saknas.
-    const fixerTier = resolveAvailableModelTier(
-      resolveChatModelTier(originatingChat) ?? LEGACY_FALLBACK_MODEL_ID,
-    ).tier;
+    const fixerTier = resolveRepairTier(originatingChat);
     const fixerModel = resolvePhaseModel(fixerTier, "fixer").modelId;
     const fixerThinking = resolvePhaseThinking(fixerTier, "fixer");
 
