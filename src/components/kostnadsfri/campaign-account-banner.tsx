@@ -14,6 +14,8 @@ import {
   readCampaignClaimPending,
   writeCampaignClaimPending,
 } from "@/lib/kostnadsfri/campaign-account";
+import type { KostnadsfriBuilderFunnelEvent } from "@/lib/kostnadsfri/funnel-events";
+import { useFunnelTracker } from "@/lib/kostnadsfri/funnel-tracker";
 
 type ClaimResult = { ok: boolean; status: number; error?: string; slug?: string };
 
@@ -50,6 +52,15 @@ export function CampaignAccountBanner() {
   const [dismissed, setDismissed] = useState(false);
   const [completeAttempt, setCompleteAttempt] = useState(0);
   const completingRef = useRef(false);
+  // Trattloggen (2026-12-08): time in the builder and the save-account choice for
+  // an unsaved campaign account. The server counts only builders opened from the
+  // mail's own link and takes the mail id from the invitation, not from here.
+  const funnel = useFunnelTracker<KostnadsfriBuilderFunnelEvent>({
+    enabled: isUnclaimedCampaignAccount(user),
+    endpoint: "/api/kostnadsfri/steg",
+    openEvent: "byggare-visad",
+    timeEvent: "byggare-tid",
+  });
 
   useEffect(() => {
     if (!user || isCampaignAccountProvider(user.provider) || completingRef.current) return;
@@ -81,6 +92,8 @@ export function CampaignAccountBanner() {
   if (!isUnclaimedCampaignAccount(user) || dismissed) return null;
 
   const handleStart = async () => {
+    funnel.track("cta-spara-konto");
+    funnel.flush();
     setStarting(true);
     setError(null);
     try {
@@ -122,7 +135,14 @@ export function CampaignAccountBanner() {
           <Button size="sm" onClick={() => void handleStart()} disabled={starting}>
             Spara kontot
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => setDismissed(true)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              funnel.track("cta-senare");
+              setDismissed(true);
+            }}
+          >
             Senare
           </Button>
         </div>

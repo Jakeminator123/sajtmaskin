@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CAMPAIGN_CLAIM_MARKER_COOKIE,
@@ -140,5 +140,40 @@ describe("CampaignAccountBanner — spara kontot", () => {
     } finally {
       store.user = ownAccount;
     }
+  });
+});
+
+// Trattloggen (2026-12-08): byggaren rapporterar tid och valet att spara kontot.
+describe("CampaignAccountBanner — trattloggen", () => {
+  it("rapporterar att byggaren visades och «Spara kontot» innan sparandet startar", async () => {
+    const ownAccount = store.user;
+    store.user = { id: "user_campaign", provider: KOSTNADSFRI_CAMPAIGN_PROVIDER };
+    window.localStorage.clear();
+    const fetchMock = vi.fn().mockResolvedValue(respond(200, { success: true, slug: "inbjudan-a" }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const view = render(<CampaignAccountBanner />);
+      fireEvent.click(view.getByRole("button", { name: "Spara kontot" }));
+      await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === "/api/kostnadsfri/claim")).toBe(true));
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe("/api/kostnadsfri/steg");
+      expect(init.keepalive).toBe(true);
+      const body = JSON.parse(String(init.body));
+      expect(body.visitId).toMatch(/^[a-f0-9]{32}$/);
+      expect(body.events).toEqual([{ event: "byggare-visad" }, { event: "cta-spara-konto" }]);
+    } finally {
+      store.user = ownAccount;
+    }
+  });
+
+  it("rapporterar ingenting för ett eget konto", () => {
+    window.localStorage.clear();
+    const fetchMock = vi.fn().mockResolvedValue(respond(200));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<CampaignAccountBanner />);
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/kostnadsfri/steg")).toBe(false);
   });
 });
