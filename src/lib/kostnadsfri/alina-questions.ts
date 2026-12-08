@@ -1,4 +1,4 @@
-import { publicText } from "./contact-details";
+import { withoutContacts } from "./contact-details";
 import type { QuickSite } from "./quick-site";
 import type { ThemedQuickSite } from "./quick-site-themed";
 
@@ -312,8 +312,9 @@ function isThemed(site: QuickSite): site is ThemedQuickSite {
 const PLACEHOLDER_OFFERING = "Vårt erbjudande";
 const NEUTRAL_CATEGORY = "Företag";
 
-function sameText(a: string, b: string | null): boolean {
-  return b !== null && a.toLocaleLowerCase("sv-SE") === b.toLocaleLowerCase("sv-SE");
+/** «Bygg» under the industry «Bygg & snickeri»: the draft's offer made from the industry label itself. */
+function saysNothingNew(title: string, category: string | null): boolean {
+  return category !== null && category.toLocaleLowerCase("sv-SE").includes(title.toLocaleLowerCase("sv-SE"));
 }
 
 function oneLine(text: string, max: number): string {
@@ -331,7 +332,7 @@ function focusChoices(site: QuickSite, bank: Bank): AlinaChoice[] {
   const seen = new Set<string>();
   site.offerings.slice(0, 4).forEach((offering, index) => {
     // A draft stored before contact details were kept out of the offer can carry one in a title.
-    const label = oneLine(publicText(offering.title ?? ""), 80);
+    const label = oneLine(withoutContacts(offering.title ?? ""), 80);
     const key = label.toLocaleLowerCase("sv-SE");
     if (!label || seen.has(key)) return;
     seen.add(key);
@@ -409,8 +410,8 @@ export function buildAlinaIntro(site: QuickSite, options?: AlinaStartOptions): A
   const founded = isThemed(site) && site.founded ? oneLine(site.founded, 10) : null;
   // Only what the register said: not the draft's placeholder, and not the industry once more.
   const activities = site.offerings.slice(0, 3)
-    .map((offering) => oneLine(publicText(offering.title ?? ""), 40))
-    .filter((title) => title && title !== PLACEHOLDER_OFFERING && !sameText(title, categoryLabel));
+    .map((offering) => oneLine(withoutContacts(offering.title ?? ""), 40))
+    .filter((title) => title && title !== PLACEHOLDER_OFFERING && !saysNothingNew(title, categoryLabel));
   const facts = [
     categoryLabel && !(String(site.template) === "original" && categoryLabel === NEUTRAL_CATEGORY) ? { label: "Bransch", value: categoryLabel } : null,
     place ? { label: "Ort", value: place } : null,

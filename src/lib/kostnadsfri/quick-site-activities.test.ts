@@ -150,7 +150,11 @@ describe("undantag som står sist, andra nekande ord och förstärkningar", () =
     expect(quickActivities("Bolaget ska bedriva snickeri, tel 0701234567 och info@snickarn.se, www.snickarn.se samt renovering.", false))
       .toEqual(["Snickeri", "Renovering"]);
     expect(quickActivities("Bolaget ska bedriva snickeri samt renovering (www.snickarn.se).", false)).toEqual(["Snickeri", "Renovering"]);
-    expect(quickActivities("Bolaget ska bedriva snickeri, tel 0046 70 123 45 67 och renovering.", false)).toEqual(["Snickeri", "Renovering"]);
+    // Hela ledet med uppgiften faller bort, också orden och namnet omkring den.
+    expect(quickActivities("Bolaget ska bedriva snickeri, tel 0046 70 123 45 67 och renovering.", false)).toEqual(["Snickeri"]);
+    expect(quickActivities("Bolaget ska bedriva snickeri. Kontakt: 070-123 45 67. Tfn 08-123 45 67.", false)).toEqual(["Snickeri"]);
+    expect(quickActivities("Bolaget ska bedriva snickeri och renovering. Kontaktperson Anna Svensson 070-123 45 67.", false).join(" | "))
+      .not.toMatch(/Anna|Svensson|Kontakt/u);
   });
 
   it("behåller verksamheter med årtal, mått och intervall", () => {

@@ -115,6 +115,12 @@ describe("the plan's text", () => {
     expect(alinaPlanLine(bygg, [])).not.toContain("eftersom");
   });
 
+  it("gives a game studio its games first, not a consultancy's customers", () => {
+    const labels = buildAlinaPlan({ template: "it", variant: "spel" }).map((section) => section.label);
+    expect(labels).toEqual(["Startsida", "Spel och produktioner", "Om oss", "Tjänster", "Vanliga frågor", "Kontakt"]);
+    expect(alinaPlanDefaults({ template: "it", variant: "spel" })).toEqual(["start", "projekt", "om-oss", "kontakt"]);
+  });
+
   it("stops saying a section is in once the visitor has taken it out", () => {
     const answers = [{ questionId: "action", choiceId: "offert" }];
     expect(alinaPlanLine(bygg, answers, ["start", "offert", "kontakt"])).toContain("«Offertförfrågan» är med eftersom");

@@ -7,7 +7,7 @@ import {
   type AlinaQuestionId,
 } from "./alina-questions";
 import { alinaPlanLabels } from "./alina-plan";
-import { publicText } from "./contact-details";
+import { withoutContacts } from "./contact-details";
 import type { QuickSite } from "./quick-site";
 
 /**
@@ -143,7 +143,7 @@ export function alinaCompanyFacts(page: KostnadsfriPage, site: QuickSite): Alina
 
 function answerValue(answer: NormalizedAlinaAnswer): string | null {
   // A choice's label can be one of the draft's offer titles, made from the register text (D3).
-  if (answer.kind === "choice") return answer.label ? publicText(answer.label) || null : null;
+  if (answer.kind === "choice") return answer.label ? withoutContacts(answer.label) || null : null;
   if (answer.kind === "text") return answer.text ?? null;
   return null;
 }

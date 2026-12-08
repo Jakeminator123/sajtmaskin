@@ -6,7 +6,7 @@ import {
   type AlinaCompanyFacts,
   type NormalizedAlinaAnswer,
 } from "./alina-start-prompt";
-import { publicText, withoutContacts } from "./contact-details";
+import { withoutContacts } from "./contact-details";
 import type { QuickSite } from "./quick-site";
 import { QUICK_THEMES } from "./quick-site-themes";
 import type { ThemedQuickSite } from "./quick-site-themed";
@@ -56,7 +56,7 @@ function colours(palette: readonly string[]): string {
 
 /** Free text from the register or the draft: without contact details (D3), then quoted. */
 function quotedPublic(value: string, max: number): string {
-  return quoted(publicText(cleanText(value)), max);
+  return quoted(withoutContacts(cleanText(value)), max);
 }
 
 function isThemed(site: QuickSite): site is ThemedQuickSite {
@@ -71,17 +71,18 @@ function answerLines(input: CampaignFirstBuildInput): string[] {
   const labels = new Map(buildAlinaQuestions(input.site).map((question) => [question.id, question.promptLabel]));
   return input.answers.flatMap((answer) => {
     // A choice's label can be one of the draft's offer titles, made from the register text.
-    const value = answer.kind === "choice" ? publicText(answer.label ?? "") : answer.kind === "text" ? answer.text : null;
+    const value = answer.kind === "choice" ? withoutContacts(answer.label ?? "") : answer.kind === "text" ? answer.text : null;
     const label = labels.get(answer.questionId);
     return value && label ? [`- ${label}: ${quoted(value, 200)}`] : [];
   });
 }
 
 function draftLines(site: QuickSite): string[] {
-  const lines = [`- Heading: ${quotedPublic(site.heading.replace(/\n+/g, " "), 120)}`];
+  const heading = site.heading.replace(/\n+/g, " ");
+  const lines = withoutContacts(cleanText(heading)) ? [`- Heading: ${quotedPublic(heading, 120)}`] : [];
   // The company may have edited the heading and the introduction on the draft.
-  if (publicText(cleanText(site.introduction))) lines.push(`- Introduction: ${quotedPublic(site.introduction, 300)}`);
-  const offer = site.offerings.slice(0, 6).filter((item) => publicText(cleanText(item.title)));
+  if (withoutContacts(cleanText(site.introduction))) lines.push(`- Introduction: ${quotedPublic(site.introduction, 300)}`);
+  const offer = site.offerings.slice(0, 6).filter((item) => withoutContacts(cleanText(item.title)));
   if (offer.length > 0) lines.push(`- Offer shown: ${offer.map((item) => quotedPublic(item.title, 80)).join(", ")}`);
   if (!isThemed(site)) {
     const look = PHOTO_LOOK[String(site.template)];

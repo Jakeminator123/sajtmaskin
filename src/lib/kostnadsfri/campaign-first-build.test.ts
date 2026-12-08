@@ -151,7 +151,8 @@ describe("buildCampaignFirstBuildContext", () => {
       answers: [{ questionId: focus.id, position: focus.position, kind: "choice", choiceId: "offering-2", label: "Renovering (www.snickarn.se)" }],
       sections: [],
     });
-    expect(text).toContain("- Introduction: «Vi bygger kök. Ring eller mejla.»");
+    expect(text).toContain("- Introduction: «Vi bygger kök.»");
+    expect(text).not.toContain("- Heading:");
     expect(text).toContain("- Offer shown: «Renovering», «Snickeri»\n");
     expect(text).toContain("- Lyft fram först: «Renovering»");
     expect(text).not.toMatch(/snickarn|070|@|www/i);

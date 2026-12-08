@@ -112,13 +112,16 @@ verksamhetstext och registreringsår (uppgifterna utkastet är gjort av), svaren
 de delar kunden valde i Alinas plan, och utkastets tema, rubrik, inledning,
 erbjudande och färger (också för de tre fotomallarna). All företags- och
 kundtext står citerad som data. Org.nr, e-post, telefon, kontaktperson, adress
-och webbplats följer aldrig med. Kontaktuppgifter som står i registrets fria
+och webbplats följer aldrig med. Står en kontaktuppgift i registrets fria
 verksamhetstext (e-post, webbadress, telefon, organisations- och personnummer,
-gatuadress) tas bort på ett ställe, `src/lib/kostnadsfri/contact-details.ts`:
-före tolkningen till utkastets erbjudande, och ur verksamhetstexten, rubriken,
-inledningen, erbjudandet och svarsvalen i underlaget och i kundens första
-meddelande, även för utkast sparade före ändringen. Årtal, belopp och intervall
-står kvar. Personnamn i fri text känns inte igen.
+gatu- eller boxadress) tas hela satsen med uppgiften bort, så varken orden
+eller ett namn intill den blir kvar; en uppgift inom parentes tar bara
+parentesen med sig. Det sker på ett ställe,
+`src/lib/kostnadsfri/contact-details.ts`: före tolkningen till utkastets
+erbjudande, och för verksamhetstexten, rubriken, inledningen, erbjudandet och
+svarsvalen i underlaget och i kundens första meddelande, även för utkast
+sparade före ändringen. Årtal, belopp, mått, klockslag, koder och vägnamn står
+kvar. Ett personnamn i en sats utan kontaktuppgift känns inte igen.
 Reglerna står först i underlaget, så en längdgräns aldrig klipper bort dem.
 Källa:
 `src/lib/kostnadsfri/campaign-first-build.ts` och

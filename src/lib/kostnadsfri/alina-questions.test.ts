@@ -249,7 +249,8 @@ describe("buildAlinaIntro", () => {
         { title: "Renovering (www.snickarn.se)", description: "" },
       ],
     });
-    expect(buildAlinaIntro(stored).facts.find((fact) => fact.label === "Verksamhet")?.value).toBe("Snickeri, Renovering");
+    // «Snickeri» står redan i branschen («Snickeri & inredning») och upprepas inte.
+    expect(buildAlinaIntro(stored).facts.find((fact) => fact.label === "Verksamhet")?.value).toBe("Renovering");
     const [focus] = buildAlinaQuestions(stored);
     expect(focus.choices.map((choice) => choice.label)).toEqual(expect.arrayContaining(["Snickeri", "Renovering"]));
     expect(JSON.stringify(focus.choices)).not.toMatch(/snickarn|0701234567|@/iu);
@@ -260,6 +261,8 @@ describe("buildAlinaIntro", () => {
     expect(buildAlinaIntro(bare).facts).toEqual([]);
     const industryOnly = prepareQuickSite({ companyName: "Bygget AB", industry: "Bygg" })!;
     expect(buildAlinaIntro(industryOnly).facts).toEqual([{ label: "Bransch", value: "Bygg" }]);
+    const labelParts = prepareQuickSite({ companyName: "Bygget AB", industry: "Bygg/Snickeri" })!;
+    expect(buildAlinaIntro(labelParts).facts.map((fact) => fact.label)).toEqual(["Bransch"]);
   });
 
   it("ger sidan samma plan som servern bygger för ett utkast med undertyp", () => {
