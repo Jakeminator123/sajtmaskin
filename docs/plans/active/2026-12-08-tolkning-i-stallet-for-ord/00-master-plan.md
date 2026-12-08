@@ -16,7 +16,7 @@ avvika med några rader (§9).
 | Etapp | PR | Läge |
 |---|---|---|
 | 1 | PR-0: två bevisade felträffar bort (rad 23 och 25) | #2031 (gren `claude/ordval-etapp1`) |
-| 1 | PR-1: växeln får `shadow` och `interpretation`, `SAJTMASKIN_MATCH_<PUNKT>` och diff-loggaren `[interpretation] diff` | Pågår (gren `claude/ordval-etapp1-vaxel`, staplad på PR-0) |
+| 1 | PR-1: växeln får `shadow` och `interpretation`, `SAJTMASKIN_MATCH_<PUNKT>` och diff-loggaren `[interpretation] diff` | #2032 (gren `claude/ordval-etapp1-vaxel`, staplad på #2031) |
 | 1 | PR-2 och PR-3: katalog och regler, schema v2 med validerare och skugga | Inte påbörjade. Ändrar inget beteende; standardläget är `keyword` |
 
 **Så byggs växeln (PR-1, avvikelse från §5.9):** en punkt tar bara emot de
