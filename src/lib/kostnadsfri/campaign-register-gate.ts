@@ -4,7 +4,11 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { useAuthStore } from "@/lib/auth/auth-store";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
-import { isUnclaimedCampaignAccount, type CampaignRegisterResume } from "./campaign-account";
+import {
+  isUnclaimedCampaignAccount,
+  type CampaignRegisterIntent,
+  type CampaignRegisterResume,
+} from "./campaign-account";
 
 /**
  * Registrering vid nedladdning eller publicering (ägarbeslut 2026-12-08:
@@ -82,6 +86,26 @@ export function startVersionZipDownload(chatId: string, versionId: string): void
 export type CampaignRegisterTarget = { chatId: string; versionId: string | null };
 
 /**
+ * Trattmätningen (2026-12-08): byggaren fortsatte med åtgärden efter
+ * registreringen. Servern skriver `/registrering-kampanj/aterupptagen/<åtgärd>`
+ * när inbjudans kampanjkonto är sparat till den inloggade. Fel sväljs: mätningen
+ * får aldrig störa åtgärden.
+ */
+export function reportCampaignRegisterResumed(intent: CampaignRegisterIntent): void {
+  try {
+    void fetch("/api/kostnadsfri/claim", {
+      method: "POST",
+      credentials: "same-origin",
+      keepalive: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "resumed", intent }),
+    }).catch(() => {});
+  } catch {
+    // fetch saknas (äldre miljö): inget att mäta.
+  }
+}
+
+/**
  * Byggarens sida av återupptagandet: kör åtgärden kunden startade när
  * registreringen är klar. Alla tre åtgärderna bär chatten och versionen kunden
  * valde, eftersom versionen inte står i adressen: efter Google eller
@@ -107,6 +131,7 @@ export function useCampaignRegisterResume(input: {
       if (!downloadChatId || !downloadVersionId) return;
       takeCampaignRegisterResume();
       startVersionZipDownload(downloadChatId, downloadVersionId);
+      reportCampaignRegisterResumed("download");
       return;
     }
     if (!chatId) return;
@@ -116,6 +141,7 @@ export function useCampaignRegisterResume(input: {
         chatId: resume.chatId ?? chatId,
         versionId: resume.versionId ?? (resume.chatId && resume.chatId !== chatId ? null : activeVersionId),
       });
+      reportCampaignRegisterResumed("github");
       return;
     }
     // En annan chatt i byggaren nu: publiceringen av den förra startas inte här.
@@ -132,5 +158,6 @@ export function useCampaignRegisterResume(input: {
     if (versionId !== activeVersionId && !knownVersionIds.has(versionId)) return;
     takeCampaignRegisterResume();
     onPublish({ chatId, versionId });
+    reportCampaignRegisterResumed("publish");
   }, [resume, chatId, activeVersionId, knownVersionIds, onGithub, onPublish]);
 }
