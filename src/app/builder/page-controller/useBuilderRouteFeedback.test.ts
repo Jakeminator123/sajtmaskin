@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { createRef } from "react";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const noteAccountCreatedIfSignup = vi.hoisted(() => vi.fn());
@@ -16,7 +16,7 @@ vi.mock("@/lib/ads/fire-google-ads-conversion", () => ({
 vi.mock("@/lib/ads/fire-openai-ads", () => ({ noteOpenAiRegistrationIfSignup }));
 
 import { useAuthStore } from "@/lib/auth/auth-store";
-import { useBuilderRouteFeedback } from "./useBuilderRouteFeedback";
+import { CAMPAIGN_CLAIM_CHAT_WAIT_MS, useBuilderRouteFeedback } from "./useBuilderRouteFeedback";
 
 function renderFeedback(query: string, replace = vi.fn()) {
   return renderHook(() =>
@@ -126,5 +126,87 @@ describe("useBuilderRouteFeedback GitHub OAuth return", () => {
     renderFeedback("github_error=provider_error");
 
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+// Granskningsfynd på #2028: efter Google eller e-postverifiering är kundens eget
+// konto inloggat innan kampanjkontots projekt har flyttats, så chatten svarar 404.
+describe("useBuilderRouteFeedback när kampanjkontot sparas", () => {
+  function renderChatError(isChatError: unknown) {
+    const replace = vi.fn();
+    const setChatId = vi.fn();
+    const view = renderHook(
+      (props: { isChatError: unknown }) =>
+        useBuilderRouteFeedback({
+          chatId: "chat_campaign",
+          isAuditEntry: false,
+          isChatError: props.isChatError,
+          promptId: null,
+          pendingBriefRef: createRef<Record<string, unknown> | null>(),
+          router: { replace },
+          searchParams: new URLSearchParams("chatId=chat_campaign") as never,
+          setAuditPromptLoaded: vi.fn(),
+          setChatId,
+          setCurrentPreviewUrl: vi.fn(),
+          setIsIntentionalReset: vi.fn(),
+          setMessages: vi.fn(),
+        }),
+      { initialProps: { isChatError } },
+    );
+    return { replace, setChatId, view };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    window.localStorage.clear();
+  });
+
+  it("startar en ny session direkt när ingen sparning pågår", () => {
+    const { setChatId } = renderChatError(new Error("HTTP 404"));
+    expect(setChatId).toHaveBeenCalledWith(null);
+  });
+
+  it("väntar på sparningen och behåller chatten när den sedan laddas", () => {
+    vi.useFakeTimers();
+    window.localStorage.setItem(
+      "sajtmaskin:kampanjkonto-spara",
+      JSON.stringify({ slug: "inbjudan-a", campaignUserId: "user_campaign" }),
+    );
+    const { setChatId, view } = renderChatError(new Error("HTTP 404"));
+    expect(setChatId).not.toHaveBeenCalled();
+
+    // `complete` flyttade projekten och läste om chatten.
+    window.localStorage.clear();
+    view.rerender({ isChatError: undefined });
+    vi.advanceTimersByTime(CAMPAIGN_CLAIM_CHAT_WAIT_MS + 10);
+    expect(setChatId).not.toHaveBeenCalled();
+  });
+
+  it("startar en ny session när sparningen inte blir klar i tid", () => {
+    vi.useFakeTimers();
+    window.localStorage.setItem(
+      "sajtmaskin:kampanjkonto-spara",
+      JSON.stringify({ slug: "inbjudan-a", campaignUserId: "user_campaign" }),
+    );
+    const { setChatId } = renderChatError(new Error("HTTP 404"));
+    expect(setChatId).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(CAMPAIGN_CLAIM_CHAT_WAIT_MS + 10);
+    });
+    expect(setChatId).toHaveBeenCalledWith(null);
+  });
+
+  it("startar en ny session vid nästa fel när sparningen har avbrutits", () => {
+    window.localStorage.setItem(
+      "sajtmaskin:kampanjkonto-spara",
+      JSON.stringify({ slug: "inbjudan-a", campaignUserId: "user_campaign" }),
+    );
+    const { setChatId, view } = renderChatError(new Error("HTTP 404"));
+    expect(setChatId).not.toHaveBeenCalled();
+
+    window.localStorage.clear();
+    view.rerender({ isChatError: new Error("HTTP 404") });
+    expect(setChatId).toHaveBeenCalledWith(null);
   });
 });

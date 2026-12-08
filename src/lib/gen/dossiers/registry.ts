@@ -356,10 +356,12 @@ export function getDossierExposesByImportPath(importPath: string): DossierExpose
  * Capabilities whose (real) dossier requires F3 — i.e. carries a build-enforced
  * env secret OR ships server-file wiring (see {@link dossierRequiresF3}).
  * Data-driven: the F2/F3 boundary is read from each dossier's own contract,
- * not a hardcoded capability list. Today this resolves to `{payments, auth,
- * ai-chat}` (Stripe / Clerk / OpenAI — build secrets) plus `{contact-form,
- * newsletter-subscribe, error-tracking}` (Resend / Mailchimp / Sentry —
- * server-file surface). Cheap — `getAllDossiers()` is cached.
+ * not a hardcoded capability list. Today every match comes from the
+ * server-file rule: no shipped dossier has a build-enforced key. The current
+ * set is the "Build/server-required dossiers" column in
+ * `docs/generated/capabilities.generated.md`. Design also defers the policy
+ * residual in `f2-mute.ts`; ask `getF2MutedIntegrationCapabilities()` for
+ * "is this capability deferred in Design?". Cheap — `getAllDossiers()` is cached.
  */
 export function getF3RequiredCapabilities(): Set<string> {
   const caps = new Set<string>();

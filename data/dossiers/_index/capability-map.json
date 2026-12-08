@@ -1,6 +1,6 @@
 {
   "$comment": "Generated tooling projection from the validated runtime registry: dossier facts, capability → dossier ids, presentation groups from src/lib/builder/dossier-groups.ts, Swedish labels from src/lib/builder/dossier-axes.ts, the key-less description policy from validate-manifest.ts, and the F2 integration-mute from src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities. Regenerated automatically by backoffice/pages/dossiers.py on source drift, explicitly with `npm run dossiers:capability-map:write`, and CI-gated by `npm run dossiers:capability-map:check`. Runtime walks data/dossiers/{hard,soft}/ directly; this file is not a runtime owner. Do not hand-edit.",
-  "generatedAt": "2026-12-06T13:14:49.033Z",
+  "generatedAt": "2026-12-08T09:36:52.777Z",
   "capabilities": {
     "ai-chat": [
       "openai-chat"
@@ -288,7 +288,7 @@
       "dependencies": [
         "@clerk/nextjs"
       ],
-      "summarySv": "Inloggning och konton via Clerk (standardvalet för inloggning). Utan riktiga nycklar visas inloggningsknapparna i demoläge: besökaren ser flödet men ingen riktig inloggning sker — en tydlig demoruta förklarar hur Clerk kopplas in. Med nycklar på plats blir samma knappar riktig inloggning.",
+      "summarySv": "Inloggning och konton via Clerk (standardvalet för inloggning). Utan riktiga nycklar visas inloggningsknapparna i demoläge: besökaren ser flödet men ingen riktig inloggning sker, och sidor som ska vara skyddade är öppna för alla tills nycklarna är sparade. En tydlig demoruta förklarar hur Clerk kopplas in. Med nycklar på plats blir samma knappar riktig inloggning och skyddet börjar gälla.",
       "verificationStatus": "unverified",
       "lastVerified": "2026-04-21",
       "f2Disposition": "deferred",
@@ -379,11 +379,20 @@
           "enforcement": "feature-runtime"
         }
       ],
-      "configInputs": [],
+      "configInputs": [
+        {
+          "id": "assistant-persona",
+          "label": "Assistant persona and site facts",
+          "target": "code-config",
+          "binding": "ASSISTANT_SYSTEM_PROMPT",
+          "purpose": "Write the site's own system prompt as the string export ASSISTANT_SYSTEM_PROMPT in app/api/chat/assistant-persona.ts; the verbatim route beside it reads it. Say who the assistant speaks for, what the site offers, the tone and the visitors' language. Site facts may be pasted in. Never claim retrieval, tools or actions: the route has none. Not an env key or readiness evidence."
+        }
+      ],
       "providerSetup": [],
       "fileRoles": {
         "client": 1,
-        "server": 1
+        "server": 1,
+        "shared": 1
       },
       "dependencies": [
         "@ai-sdk/openai",
@@ -1848,9 +1857,9 @@
   },
   "sourceFiles": {
     "data/dossiers/hard/calcom-booking/manifest.json": "74e578b720c311d10ec140cb7986c476755531817c20437c909bf61a58dcabe1",
-    "data/dossiers/hard/clerk-auth/manifest.json": "485e48b62ea04c72f53aabadaf2bb3d70e1db6b587c48d44adc8cf2dd1005b49",
+    "data/dossiers/hard/clerk-auth/manifest.json": "600131dea8c15f277a692b823221714abe81aeafd2a3c93f427306ac56ef3995",
     "data/dossiers/hard/mailchimp-newsletter/manifest.json": "af663b2816ca0d1524f88677eb2d8b5c3b14ea592d9cd1626fb8a172ddfe474b",
-    "data/dossiers/hard/openai-chat/manifest.json": "05d154363d1f1a98b2fe6a67fd0378c5e93ab186b53bc5530b2b36975ba587f5",
+    "data/dossiers/hard/openai-chat/manifest.json": "ddcd1a6c74ac98e215f60eac101da6bf0088c7c8f82035bc75077a082a93f770",
     "data/dossiers/hard/postgres-drizzle/manifest.json": "fc02d275f239b0ff11dab97ae465265d39bf30766bda14804aa33a15ad9d5743",
     "data/dossiers/hard/resend-contact-form/manifest.json": "a651bd554828f80d2515a706406e747beaa887fd15b5c379def197e67a9a1fd4",
     "data/dossiers/hard/stripe-checkout/manifest.json": "c2df05949f51f4e08d9a6865ef78c6f2f8c376e5e18f28d525c3464df3f8f532",
@@ -1893,7 +1902,7 @@
     "src/lib/builder/dossier-groups.ts": "905806dfa7522186170c2c0cdd6f36781d370873c93aeea48629e4122247bc08",
     "src/lib/gen/dossiers/f2-mute.ts": "24cd69cade2b3ef53c3c74abb55817e47adc8df06b59d99475b643645f00a903",
     "src/lib/gen/dossiers/output-path.ts": "b0f9a7107577b3fa083cda16e8f9d0d85277f38c6d95e4ba333dedbb90e62f9f",
-    "src/lib/gen/dossiers/registry.ts": "135a894223aa5eadbf6f86cd9760e4038ff7c53395a92089e859d7d046ac24e4",
+    "src/lib/gen/dossiers/registry.ts": "e42f7a6f8f55d56098540f45923b8b1000d3e88a82a97362d59746e2fd05ca02",
     "src/lib/gen/dossiers/types.ts": "cf4d034788bd7b08c8b6f40fc23c2ad41d9358b547e1d970e5f480e6c9aa3331",
     "src/lib/gen/dossiers/validate-manifest.ts": "ee0cb832b52bbeb4e1692e75a10966c2d10625a7430d9e5fe26c1aa12ed9c9bc",
     "src/lib/gen/scaffolds/protected-paths.ts": "73e6e71c19ed54983e2397d7975ee6d8c4f4d06bcaa163d2e85bcb777636b2e4",

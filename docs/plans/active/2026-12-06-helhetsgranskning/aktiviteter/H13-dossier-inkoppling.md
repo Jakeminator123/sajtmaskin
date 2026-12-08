@@ -18,14 +18,14 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 |---|---|---|
 | 1. Kontraktsrad i stället för server- och shared-filer | Delvis | Byggd för uppföljningar (F3 och finalize-design) i `resend-contact-form`, `mailchimp-newsletter` och `visitor-counter`. Uppföljningens prompt minskade med cirka 36 % (43 224 till 27 787 tecken). Första bygget skickar fortfarande hela brödtexten. |
 | 2. Klientfiler via exportkort (alternativ b) | Återstår | Ägaren bekräftar först alternativ b på #1966. |
-| 3. Verifieringsstatus i Byggblock | Delvis | "Obekräftad koppling" visas för `unverified`. Färskhetsetiketten är inte byggd: de flesta hårda dossiers är över 120 dagar, så ordval och tröskel kräver ägarbeslut. |
+| 3. Verifieringsstatus i Byggblock | Delvis | "Obekräftad koppling" visas i fliken "På sajten" för kopplade (`hard`) dossiers som är `unverified`; fristående block bär inget märke, och katalogfliken visar det inte alls. Färskhetsetiketten är inte byggd: de flesta hårda dossiers är över 120 dagar, så ordval och tröskel kräver ägarbeslut. |
 | 4. Bevis för montering och kontrakt | Återstår | Egen PR. |
 
 **Uppföljning ur granskningarna:**
 
 - Första bygget bär brödtexterna kvar. Att slippa dem kräver att installationen flyttas före importkontrollen i `mergeGeneratedProjectFiles`.
 - Kontraktsrader för `openai-chat`, `stripe-checkout` och `vercel-blob-media` kräver först ett kontrakt i deras `instructions.md` (ägarfråga på #1966).
-- Sedan #1965 (mergad) är alla dossiers `unverified`, så Byggblock visar "Obekräftad koppling" på alla. Se H14.
+- Sedan #1965 (mergad) är alla dossiers `unverified`, så Byggblock visar "Obekräftad koppling" på varje kopplat block i fliken "På sajten". Fristående block har ingen koppling att bekräfta och bär inget märke; statusen finns kvar i svaret och i Backoffice. Se H14.
 
 ## Mål
 
@@ -35,7 +35,7 @@ Hårda dossierers filer ska installeras deterministiskt; prompten ska bära kont
 
 - Server- och shared-verbatimfiler skickas inte längre i prompten; en kontraktsrad per fil gör det.
 - Promptstorleken för resend + calcom + visitor-counter minskar mätbart (baslinje 39 772 tecken).
-- Verifieringsstatus syns i Byggblock som "Obekräftad koppling".
+- Verifieringsstatus syns i Byggblock som "Obekräftad koppling" på kopplade dossiers i fliken "På sajten".
 
 ## Åtgärder
 

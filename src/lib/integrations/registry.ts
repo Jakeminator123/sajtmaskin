@@ -324,8 +324,8 @@ function manifestSetupGuide(
  * Memo keyed on the dossier list's identity. `getAllDossiers()` returns the
  * SAME array reference while its mtime signature holds, so a changed
  * reference is exactly the signal that a manifest was edited. Without this,
- * reading `.envVars` inside a loop over the registry would re-stat all 27
- * manifests once per definition.
+ * reading `.envVars` inside a loop over the registry would re-stat every
+ * dossier manifest once per definition.
  */
 let _projectionCache: {
   dossiers: readonly DossierEntry[];

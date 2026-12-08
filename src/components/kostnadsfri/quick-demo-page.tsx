@@ -307,6 +307,8 @@ export function QuickDemoPage({
     );
   }
 
+  // Undantag från registreringen vid nedladdning (docs/decisions 2026-12-08,
+  // punkt 6): förslagets HTML-fil finns före byggaren och kampanjkontot.
   async function download() {
     setBusy("download");
     setMessage("");
