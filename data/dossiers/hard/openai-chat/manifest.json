@@ -20,6 +20,15 @@
     }
   ],
   "dependencies": ["ai", "@ai-sdk/openai", "@ai-sdk/react"],
+  "configInputs": [
+    {
+      "id": "assistant-persona",
+      "label": "Assistant persona and site facts",
+      "target": "code-config",
+      "binding": "ASSISTANT_SYSTEM_PROMPT",
+      "purpose": "Write the site's own system prompt as the string export ASSISTANT_SYSTEM_PROMPT in app/api/chat/assistant-persona.ts; the verbatim route beside it reads it. Say who the assistant speaks for, what the site offers, the tone and the visitors' language. Site facts may be pasted in. Never claim retrieval, tools or actions: the route has none. Not an env key or readiness evidence."
+    }
+  ],
   "files": [
     {
       "path": "components/chat-panel.tsx",
@@ -30,6 +39,11 @@
       "path": "components/api/chat/route.ts",
       "role": "server",
       "injectionMode": "verbatim"
+    },
+    {
+      "path": "components/api/chat/assistant-persona.ts",
+      "role": "shared",
+      "injectionMode": "rewritable"
     }
   ],
   "exposes": [
