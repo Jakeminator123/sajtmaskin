@@ -1,9 +1,30 @@
-import { normalizeObservedDomain } from "./domain-observation";
+import { checkDomainForAgent } from "./agent-domain-check";
 
+/**
+ * Kundens uttryckliga genväg: en domänfråga får råd och, när ett namn står i
+ * texten, ett verifierat uppslag direkt. Alina kan också välja uppslaget själv
+ * med åtgärden `check_domain` (B5), så ordgrinden är inte längre enda vägen.
+ */
 export function isDomainQuestion(question: string): boolean {
-  return /(?:domän|dom[aä]nnamn|domain|DNS|CNAME|AAAA|registrera.{0,40}\.se\b|(?:ledig|köp|sök).{0,50}\.se\b|\.se\b.{0,40}(?:ledig|köp))/i.test(
+  return /(?:domän|dom[aä]nnamn|domain|DNS|CNAME|AAAA|registrera.{0,40}\.[a-z]{2,24}\b|(?:ledig|köp|sök).{0,50}\.[a-z]{2,24}\b|\.[a-z]{2,24}\b.{0,40}(?:ledig|köp))/i.test(
     question,
   );
+}
+
+/** Filändelser som ser ut som toppdomäner i en chatt om kod. */
+const FILE_EXTENSIONS = new Set([
+  "ts", "tsx", "js", "jsx", "mjs", "cjs", "css", "scss", "md", "mdx", "json", "html", "htm",
+  "png", "jpg", "jpeg", "gif", "svg", "webp", "avif", "txt", "pdf", "yml", "yaml", "lock", "env",
+]);
+
+/** Första domännamnet i texten, valfri TLD utom filändelser. */
+export function domainNameInText(text: string): string | undefined {
+  for (const match of text.matchAll(
+    /(?:^|[\s"'(])((?:[\p{L}\d-]+\.)+([\p{L}]{2,24}))(?=[\s.,!?;:)"']|$)/giu,
+  )) {
+    if (!FILE_EXTENSIONS.has(match[2].toLowerCase())) return match[1];
+  }
+  return undefined;
 }
 
 export async function domainAdvice(
@@ -13,50 +34,13 @@ export async function domainAdvice(
 ): Promise<string> {
   const instruction =
     "Kundens sajt publiceras på Vercel. För domänköp eller koppling, hänvisa till knappen Sök eller koppla domän. Kunden lämnar innehavaruppgifter och godkänner priset i byggaren. Föreslå gärna namn. Ange tillgänglighet och pris endast med belagd uppgift.";
-  const name = question.match(
-    /(?:^|[\s"'(])([\p{L}\d-]+(?:\.[\p{L}\d-]+)*\.(?:se|nu|com|net|io|app))(?=[\s.,!?;:)"']|$)/iu,
-  )?.[1];
-  const normalized = name && normalizeObservedDomain(name.toLowerCase());
-  if (!normalized || !normalized.ok) return instruction;
-  const [offer, order] = await Promise.all([
-    import("./registrar")
-      .then(({ resolveDomainOffer }) => resolveDomainOffer(normalized.domain))
-      .catch(() => null),
-    import("@/lib/db/services/domain-orders")
-      .then(({ getDomainOrderSummary }) => getDomainOrderSummary(userId, chatId, normalized.domain))
-      .catch(() => null),
-  ]);
-  let available = offer?.available ?? null;
-  let purchasable = offer?.purchasable ?? false;
-  /**
-   * DNS-beskedet är bara en ledtråd: ett registrerat namn utan DNS svarar
-   * NXDOMAIN och ser ledigt ut. Samma kontroll som domänsökningen
-   * (`api/domains/check`): registret får sista ordet, och utan registrets
-   * besked är ledigt ingen bekräftad uppgift. En registrars eget besked rörs inte.
-   */
-  if (offer?.availabilitySource === "dns" && available === true) {
-    const registered = await import("./rdap-client")
-      .then(({ lookupWhois, summarizeWhois }) =>
-        lookupWhois(normalized.domain).then((whois) => summarizeWhois(whois)?.registered ?? null),
-      )
-      .catch(() => null);
-    if (registered !== false) {
-      available = registered === true ? false : null;
-      purchasable = false;
-    }
-  }
+  const name = domainNameInText(question);
+  if (!name) return instruction;
+  const check = await checkDomainForAgent(name, { chatId, userId });
+  if ("error" in check) return instruction;
   return (
     instruction +
     "\nBekräftade uppgifter för detta namn och denna kunds chatt:\n" +
-    JSON.stringify({
-      domain: normalized.domain,
-      available,
-      priceSek: offer?.quote.customerSek ?? null,
-      estimated: !offer?.quote.binding,
-      renewalSek: offer?.quote.renewalSek ?? null,
-      purchasable,
-      orderStatus: order?.status ?? null,
-      linked: order?.linked ?? null,
-    })
+    JSON.stringify(check)
   );
 }

@@ -8,6 +8,7 @@ import { parseAgentBuildReferences, type AgentBuildReferences } from "./agent-bu
 import { parseActionSourceImageUrls } from "./source-page";
 import { parseProposeComponentsAction, type OpenClawProposeComponentsAction } from "./component-proposal";
 import { parseSearchComponentsAction, type OpenClawSearchComponentsAction } from "./component-search";
+import { isWebLookupActionType, parseWebLookupAction, type OpenClawWebLookupAction } from "./web-lookup";
 
 const OPENCLAW_ACTION_OPEN_TAG = "<openclaw-action>";
 const OPENCLAW_ACTION_CLOSE_TAG = "</openclaw-action>";
@@ -129,7 +130,8 @@ export type OpenClawAction =
   | OpenClawVideoProposal
   | OpenClawApplyQuickEditAction
   | OpenClawProposeComponentsAction
-  | OpenClawSearchComponentsAction;
+  | OpenClawSearchComponentsAction
+  | OpenClawWebLookupAction;
 
 export interface ParsedOpenClawMessage {
   visibleContent: string;
@@ -370,6 +372,17 @@ function parseOpenClawAction(value: unknown): OpenClawActionParseResult {
     return parsed
       ? { action: parsed, error: null }
       : { action: null, error: "Registersökningen saknar sökfraser." };
+  }
+  if (isWebLookupActionType(type)) {
+    // Ren läsning (B1/B5): servern gör uppslaget och svaret kommer som en intern tur.
+    const parsed = parseWebLookupAction(value);
+    return parsed
+      ? { action: parsed, error: null }
+      : { action: null, error: type === "check_domain"
+          ? "Domänkollen saknar ett giltigt domännamn."
+          : type === "read_source_page"
+            ? "Sidläsningen saknar en giltig webbadress."
+            : "Webbsökningen saknar en sökfras (2–200 tecken på en rad)." };
   }
   if (type === "apply_quick_edit") {
     // Validera i stället för att parsa: förfiltret har redan tydliga svenska

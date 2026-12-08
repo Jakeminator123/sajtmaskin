@@ -26,7 +26,7 @@ const BARE_DOMAIN_SPAN = new RegExp(
 );
 
 /** Explicit addresses plus, for a read request, bare domains with a known TLD. */
-function requestedWebAddresses(text: string): string[] {
+export function requestedWebAddresses(text: string): string[] {
   const explicit = [...text.matchAll(WEB_ADDRESS_SPAN)].map(([address]) => address);
   const bare = [...text.replace(WEB_ADDRESS_SPAN, " ").matchAll(BARE_DOMAIN_SPAN)].map(
     ([address]) => address,

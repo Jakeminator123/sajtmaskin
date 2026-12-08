@@ -123,3 +123,12 @@ describe("domainAdvice", () => {
     expect(getDomainOrderSummary).not.toHaveBeenCalled();
   });
 });
+
+describe("domainNameInText", () => {
+  it("hittar valfri toppdomän men inte filnamn", async () => {
+    const { domainNameInText } = await import("./alina-domain-advice");
+    expect(domainNameInText("Är salong.org ledig?")).toBe("salong.org");
+    expect(domainNameInText("Kolla app/page.tsx och sedan salong.shop")).toBe("salong.shop");
+    expect(domainNameInText("Ändra globals.css")).toBeUndefined();
+  });
+});
