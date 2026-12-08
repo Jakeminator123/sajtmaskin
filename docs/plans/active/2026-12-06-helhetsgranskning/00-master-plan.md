@@ -70,7 +70,7 @@ de sex PR:erna på preview, sedan agent, dossiers och kundunderlag.
 | 2 | [H12 Beroenden](aktiviteter/H12-beroenden-npm-validering.md) | S | 3 | Mergad (åtgärd 1-3; 4 och 5 delvis). Resten av 5 väntar på ägaren; varningen i 4 är valfri. | #1955 |
 | 2 | [H17 Admin: konton och nedladdningar](aktiviteter/H17-admin-konton-och-nedladdningar.md) | S | 3 | Mergad | #1961 |
 | 2 | [H18 Uppföljningar ur granskningarna](aktiviteter/H18-uppfoljningar-ur-granskningarna.md) | S | 2 | Fem P2-fynd rättade med test (U1-U5, från H02, H05, H09, H11, H16 och H16b). Känd rest i U3 (P2, påverkan 1). | #1968 |
-| 3 | [H13 Dossier-inkoppling](aktiviteter/H13-dossier-inkoppling.md) | M | 4 | Mergad (åtgärd 1 och 3, båda delvis). Åtgärd 2 och 4 återstår. | #1966 |
+| 3 | [H13 Dossier-inkoppling](aktiviteter/H13-dossier-inkoppling.md) | M | 4 | Mergad (åtgärd 1 och 3, båda delvis). Åtgärd 2 och 4 återstår; åtgärd 2 väntar på ägarens prisbeslut. | #1966 |
 | 3 | [H14 Dossier-bevis och katalog](aktiviteter/H14-dossier-bevis-och-katalog.md) | M | 4 | Mergad (åtgärd 1 och borttagningen av `playable-piano` i 5). Åtgärd 2-4, 6, 7 och resten av 5 återstår; liveprov väntar på testkonton. | #1965 |
 | 3 | [H15 Kundunderlag](aktiviteter/H15-kundunderlag-fore-forsta-bygget.md) | M | 5 | Mergad (åtgärd 1). Övriga väntar på ägaren. | #1964 |
 | 3 | [H16 Drift och CI](aktiviteter/H16-drift-och-ci-luckor.md) | S | 3 | Mergad (åtgärd 3 och checkpunkten i 6). Åtgärd 1, 2, 4 och 5 återstår och väntar på ägaren. | #1962 |
@@ -276,7 +276,7 @@ och villkor är inte ratificerade. Kraven ägs av
 | Regenerera variantembeddings (`npm run scaffolds:variant-embeddings -- --require-blob`) | H08 | H08 åtgärd 2 är mergad (#1960). Färskhetstestet hoppas över tills dess. Körningen skriver till Blob som delas med produktionen. |
 | Beslut om licensgrinden för `@shadcnblocks` och `@tailark-oss` (H07 åtgärd 8) och om borttagning av 22 mallposter i Blob (H08 åtgärd 7) | H07, H08 | Kan stänga ute register eller skriva till delad Blob. |
 | Beslut om att låsa alla baspaket i genererade sajter | H12 | #1955 låste bara `tailwindcss`, `@tailwindcss/postcss` och `typescript`. Resten av åtgärd 5 kräver ägarbeslut. |
-| Svara på H13:s frågor i #1966: alternativ b för åtgärd 2, kontraktsrader för `openai-chat`, `stripe-checkout` och `vercel-blob-media`, och färskhetsetikett i Byggblock | H13 | Åtgärd 2 påbörjas först efter bekräftelsen. Kontraktsraderna kräver först ett kontrakt i dossiernas `instructions.md`. |
+| Bestämma vad omkopplingen i H13 åtgärd 2 kostar (riktningen godkänd 2026-12-08), och svara på kontraktsrader för `openai-chat`, `stripe-checkout` och `vercel-blob-media` och färskhetsetikett i Byggblock | H13 | Åtgärd 2 ändrar priset för «Bygg integrationer»; arbetsordningen står i H13. Kontraktsraderna kräver först ett kontrakt i dossiernas `instructions.md`. |
 | Skapa testkonton: Stripe testläge, Resend, Cal.com, Upstash | H14 | Krävs för liveprov av grupp I. |
 | Skapa GitHub Environment för provjobbet och lägga testnycklarna (Stripe test, Resend, Cal.com, Upstash) som Environment-hemligheter | H14 | Krävs för H14 åtgärd 4; hemligheter och CI-behörighet läggs bara in av ägaren. |
 | Beslut om workflow-ändringarna i H14 åtgärd 2-4 och CI-profilen i H16 åtgärd 2 | H14, H16 | CI-behörighet: registrerat ägarbeslut på PR:en. |

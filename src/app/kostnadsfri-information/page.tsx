@@ -68,7 +68,7 @@ export default function KostnadsfriInformationPage() {
             <aside className="text-muted-foreground text-sm leading-relaxed">
               <p className="text-foreground font-medium">Pretty Good B.V.</p>
               <p>Nederländerna</p>
-              <p className="mt-4">Information uppdaterad 7 december 2026.</p>
+              <p className="mt-4">Information uppdaterad 8 december 2026.</p>
               <a
                 href="mailto:support@sajtmaskin.se"
                 className="text-primary mt-5 inline-flex items-center gap-2 hover:underline"
@@ -131,57 +131,18 @@ export default function KostnadsfriInformationPage() {
 
               <Section title="Om ni vill fortsätta">
                 <p>
-                  Under en begränsad testperiod erbjuder vi fortsatt generering till
-                  självkostnadspris. Kontakta oss innan ni fortsätter med betalda genereringar så
-                  bekräftar vi testvillkoren, priset och periodens slutdatum för ert konto.
-                  Erbjudandet innebär ingen automatisk prenumeration.
-                </p>
-                <div className="border-border/60 overflow-x-auto rounded-xl border">
-                  <table className="w-full text-left text-sm">
-                    <caption className="text-muted-foreground px-4 py-3 text-left">
-                      Preliminära kostnadsuppskattningar per generering, före eventuell moms.
-                    </caption>
-                    <thead className="bg-muted/40 text-foreground">
-                      <tr>
-                        <th scope="col" className="px-4 py-3 font-medium">
-                          Nivå
-                        </th>
-                        <th scope="col" className="px-4 py-3 font-medium">
-                          Uppskattad kostnad
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-border/50 divide-y">
-                      <tr>
-                        <th scope="row" className="px-4 py-3 font-normal">
-                          Enkel
-                        </th>
-                        <td className="px-4 py-3">1–2 kr</td>
-                      </tr>
-                      <tr>
-                        <th scope="row" className="px-4 py-3 font-normal">
-                          Medel
-                        </th>
-                        <td className="px-4 py-3">Cirka 10 kr</td>
-                      </tr>
-                      <tr>
-                        <th scope="row" className="px-4 py-3 font-normal">
-                          Hög
-                        </th>
-                        <td className="px-4 py-3">15–20 kr</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-                <p>
-                  Kostnaderna är ännu inte exakt uppmätta och varierar med uppgiftens omfattning och
-                  valt läge. Beloppen ovan är inte fasta priser. Slutligt pris och eventuell moms
-                  bekräftas innan ni beställer.
+                  När det som ingår utan kostnad är använt betalas fortsatt användning med credits.
+                  Credits köps som engångspaket och det finns ingen prenumeration. Aktuella paket
+                  och vad varje åtgärd kostar, inklusive publicering, står på{" "}
+                  <Link href="/priser" className="text-primary hover:underline">
+                    prissidan
+                  </Link>
+                  .
                 </p>
                 <p>
-                  Publicering, löpande hosting, domän och externa tjänster ingår inte i
-                  gratisgenereringarna. Eventuella kostnader för dessa anges separat. Ni kan också
-                  ta med koden och ordna publiceringen själva eller med en utvecklare.
+                  Löpande hosting, domän och externa tjänster ingår inte i de kostnadsfria byggena.
+                  Ni kan också ladda ner koden och ordna publiceringen själva eller med en
+                  utvecklare.
                 </p>
               </Section>
 

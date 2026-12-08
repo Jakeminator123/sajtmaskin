@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readCustomerIntentForPrompt, type CustomerIntent } from "@/lib/builder/customer-intent";
 import { buildPersistedOrchestrationSnapshot, buildFollowUpContract } from "../orchestration-snapshot";
 import { resolveDossierCapabilitiesFromInferredCapabilities } from "../capability-dossier-bridge";
-import { detectLiteralCustomerExclusions, filterRecipesForCustomerExclusions, resolveCustomerIntentSignals } from "./customer-intent";
+import { detectLiteralCustomerExclusions, filterRecipesForCustomerExclusions, plannerRequestsNewUi, resolveCustomerIntentSignals } from "./customer-intent";
 import { resolveOrchestrationBase } from "./resolve-base";
 
 vi.mock("@/lib/config", async (importOriginal) => {
@@ -424,5 +424,34 @@ describe("the interpretation owns contact-form (H05)", () => {
 
   it("keeps a generic form without a requested contact-form out of the bridge", () => {
     expect(bridge(formIntent(null, "Ett formulär där kunder kan ställa frågor"))).toEqual([]);
+  });
+});
+
+describe("B6: the planner decides whether a follow-up adds UI", () => {
+  const none = { requestedIds: new Set<string>(), keywordAddedIds: new Set<string>() };
+  const intent = (patch: Partial<CustomerIntent>): CustomerIntent => ({
+    subject: null, requested: [], excluded: [], preserve: [], references: [], ...patch,
+  });
+  const free = { localLayout: false };
+
+  it("opens on a catalog capability without an add-verb", () => {
+    expect(plannerRequestsNewUi(intent({}), { ...none, requestedIds: new Set(["testimonials-section"]) }, free)).toBe(true);
+  });
+
+  it("opens on a named component or a replacement with a destination", () => {
+    expect(plannerRequestsNewUi(intent({ references: [{ kind: "component", name: "pricing table", evidence: "x" }] }), none, free)).toBe(true);
+    expect(plannerRequestsNewUi(intent({ structuralEdits: [{
+      action: "replace", kind: "video", route: null, instance: null, destination: "ett bildgalleri", evidence: "x",
+    }] }), none, free)).toBe(true);
+  });
+
+  it("opens on a request outside the catalog, except for local layout", () => {
+    const team = intent({ requested: [{ capability: null, description: "A team section", evidence: "en sektion om vårt team" }] });
+    expect(plannerRequestsNewUi(team, none, free)).toBe(true);
+    expect(plannerRequestsNewUi(team, none, { localLayout: true })).toBe(false);
+  });
+
+  it("stays closed when the planner found nothing new, whatever verb the customer used", () => {
+    expect(plannerRequestsNewUi(intent({ preserve: [{ description: "Keep the hero", evidence: "x" }] }), none, free)).toBe(false);
   });
 });

@@ -1,47 +1,46 @@
 import type { BuildIntent } from "@/lib/builder/build-intent";
 
+/** BuildSpec `stage`: Design builds a demo, Integrations wires providers. */
+type BuildIntentStage = "design" | "integrations";
+
+/**
+ * A rule whose wording depends on the stage. Design gets no "unless asked"
+ * escape and no backend runtime: the Generation Stage contract
+ * (`renderF2ContractBlock`) and the Design SDK guard already forbid that, and
+ * two blocks in one prompt must not contradict each other.
+ */
+type StageRule = { design: string; integrations: string };
+
 export type BuildIntentGuidance = {
   label: string;
-  summary: string;
-  rules: string[];
-  instructionLines: string[];
+  rules: ReadonlyArray<string | StageRule>;
 };
 
 export const BUILD_INTENT_GUIDANCE: Record<BuildIntent, BuildIntentGuidance> = {
   template: {
     label: "Template",
-    summary: "Template build: compact, reusable layout with minimal app logic.",
     rules: [
       "Scope is compact: 1-2 pages maximum with reusable sections.",
-      "Avoid heavy app logic, databases, or authentication unless explicitly requested.",
+      {
+        design:
+          "Avoid heavy app logic. Show any database or login need as preview UI over local data; the Generation Stage contract decides what gets wired.",
+        integrations: "Avoid heavy app logic, databases, or authentication unless explicitly requested.",
+      },
       "Focus on layout quality, clean component composition, and content placeholders.",
       "Optimize for reusability - someone will customize this template for their own brand.",
-    ],
-    instructionLines: [
-      "Scope is compact: 1-2 pages max, reusable sections.",
-      "Avoid heavy app logic, databases, or auth unless explicitly requested.",
-      "Focus on layout, components, and clean content placeholders.",
     ],
   },
   website: {
     label: "Website",
-    summary: "Website build: purpose-fit web experience with clear structure.",
     rules: [
       "Ship code that passes a real App Router build: valid `next/image`, metadata exports, and Server Components by default - not patterns that only work inside a browser-transpiled preview.",
       "Build a complete, visually polished website with navigation, content sections, and a footer. Follow the Scaffold Variant block for layout cues, visual motif, and tone - do not fall back to a generic hero-cards-footer formula.",
       "Write specific copy for the requested work, products or services. Use supplied business facts.",
       "Match scope: short prompt -> polished one-pager; detailed prompt -> multi-page. Show customer endorsements and results only when supplied or verified and within the requested scope.",
     ],
-    instructionLines: [
-      "Focus on content structure, clear sections, and flows that fit the requested use case.",
-      "Prefer static content with light interactivity; keep logic minimal.",
-      "Match scope to the request: a short, simple prompt should yield a polished one-pager; a detailed prompt may produce multiple pages.",
-      "Use shadcn/ui components (buttons, cards, forms, dialogs) for all interactive and structured UI elements.",
-    ],
   },
   app: {
     label: "Application",
-    summary: "App build: stateful UI with flows, data models, and auth where needed.",
     rules: [
       "Build a functional application with professional UI that feels like a real product.",
       "MUST include: sidebar or top navigation, main content area, and contextual actions.",
@@ -51,12 +50,19 @@ export const BUILD_INTENT_GUIDANCE: Record<BuildIntent, BuildIntentGuidance> = {
       "Add empty states with illustrations (Lucide icons), loading skeletons, and error boundaries.",
       "Structure state with React hooks (useState, useReducer). Only add Context if state is shared across many components.",
       "Include toast notifications (via Sonner) for actions like save, delete, and error feedback.",
-      "Full Next.js runtime is available: Server Actions, API routes, middleware, and any npm package. Use them when the app needs real data flow.",
-    ],
-    instructionLines: [
-      "Include app flows, stateful UI, and data-backed views where relevant.",
-      "Define key entities, empty states, and realistic data placeholders.",
-      "Add auth, settings, and CRUD patterns when it fits the prompt.",
+      {
+        design:
+          "Keep data flow in the browser for this Design preview: React state and inline TypeScript data. API routes, Server Actions, middleware and provider SDKs are wired in the Integrations build (see the Generation Stage contract).",
+        integrations:
+          "Full Next.js runtime is available: Server Actions, API routes, middleware, and any npm package. Use them when the app needs real data flow.",
+      },
     ],
   },
 };
+
+/** The Build Intent rules for one stage, in prompt order. */
+export function resolveBuildIntentRules(intent: BuildIntent, stage: BuildIntentStage): string[] {
+  return BUILD_INTENT_GUIDANCE[intent].rules.map((rule) =>
+    typeof rule === "string" ? rule : rule[stage],
+  );
+}

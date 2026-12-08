@@ -442,6 +442,27 @@ describe("proxy CSP — Vercel Toolbar / Live allowlist", () => {
   });
 });
 
+describe("proxy CSP — WebAssembly (#1905)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("allows Wasm compilation in production without allowing eval", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const scriptSrc = directive(await cspFor("https://sajtmaskin.example/"), "script-src").split(/\s+/);
+
+    expect(scriptSrc).toContain("'wasm-unsafe-eval'");
+    expect(scriptSrc).not.toContain("'unsafe-eval'");
+  });
+
+  it("keeps 'unsafe-eval' to dev", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    const scriptSrc = directive(await cspFor("https://sajtmaskin.example/"), "script-src").split(/\s+/);
+
+    expect(scriptSrc).toContain("'unsafe-eval'");
+  });
+});
+
 describe("proxy CSP — Vercel Blob media host", () => {
   it("allows the public Blob store on media-src so the kostnadsfri intro film can play", async () => {
     const mediaSrc = directive(

@@ -46,9 +46,17 @@ export async function readRegistryReferenceSource(
   reference: AcceptedRegistryReference,
   options: { signal?: AbortSignal; read?: RegistryReferenceSourceReader } = {},
 ): Promise<ShadcnRegistryItem | null> {
-  const namespace = componentNamespaceOf(reference.itemId);
+  return readRegistryItemSourceById(reference.itemId, options);
+}
+
+/** Samma läsning per register-id, för Alinas `view_component` och förlagor i `start_build` (B4). */
+export async function readRegistryItemSourceById(
+  itemId: string,
+  options: { signal?: AbortSignal; read?: RegistryReferenceSourceReader } = {},
+): Promise<ShadcnRegistryItem | null> {
+  const namespace = componentNamespaceOf(itemId);
   if (!namespace) return null;
-  const name = reference.itemId.slice(namespace.length + 1);
+  const name = itemId.slice(namespace.length + 1);
   const timeout = AbortSignal.timeout(SOURCE_TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   let item: ShadcnRegistryItem | null;
