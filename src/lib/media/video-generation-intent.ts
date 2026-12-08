@@ -27,14 +27,16 @@ const NOUN = String.raw`(?:videofilmer|videofilm|videoklipp|filmklipp|video clip
 const NOUN_END = String.raw`${UNICODE_WB_RIGHT}(?!-)`;
 // Beställning: verbet säger att något nytt ska skapas; artikeln är valfri.
 const ORDER = String.raw`(?:(?:hej[,!]?\s*)?(?:kan|skulle|vill)\s+du\s+(?:snälla\s+)?|(?:snälla|please)\s+|jag\s+vill\s+(?:att\s+du\s+)?)?(?<verb>skapa|generera|gör|göra|beställ|köp|generate|create|make)\s+(?<article>(?:en|ett|a|one|några|some)\s+)?${SIZE}(?<noun>${NOUN})${NOUN_END}`;
-// «Gör videor mindre på mobil» och «Make clips loop» är stilinstruktioner. Utan
-// en/ett/a/one beställer «gör»/«make» bara när meningen slutar vid substantivet,
-// ett kolon följer eller nästa ord är av, från, där, som, med (of, from, where,
-// that, which, with).
-const MAKE_VERB = /^(?:gör|göra|make)$/iu;
-const DESCRIPTION_START = new RegExp(String.raw`^(?:[\s.!?]*$|\s*:|\s+(?:av|från|där|som|med|of|from|where|that|which|with)${UNICODE_WB_RIGHT})`, "iu");
 // Plural, eller «klipp» utan artikel, kan betyda flera videor; panelen beställer en.
 const PLURAL_NOUN = /^(?:videofilmer|video clips|videos|videor|filmer|films|clips|videoklipp|filmklipp|klipp)$/i;
+// «Gör videor mindre på mobil» och «Make clips loop» är stilinstruktioner. I
+// plural beställer «gör»/«make» därför bara när meningen slutar vid substantivet,
+// ett kolon följer eller nästa ord är av, från, där, som, med, om (of, from,
+// where, that, which, with, about). «På» och «för» står lika ofta i
+// stilinstruktioner («Gör videor på mobilen mindre») och räknas inte.
+// Singular utan artikel («Gör video om vårt företag») beställer som förut.
+const MAKE_VERB = /^(?:gör|göra|make)$/iu;
+const DESCRIPTION_START = new RegExp(String.raw`^(?:[\s.!?]*$|\s*:|\s+(?:av|från|där|som|med|om|of|from|where|that|which|with|about)${UNICODE_WB_RIGHT})`, "iu");
 // «Jag vill ha en video» och «lägg till en video» kan gälla en befintlig film.
 // De kräver obestämd singular och öppnar bara beställningen, där kunden ser
 // priset och själv beställer. «Lägg till» ger ingen beskrivning och därmed
@@ -60,6 +62,8 @@ export function resolveVideoGenerationIntent(
   const order = !addForm && !request.groups?.want;
   const article = request.groups?.article?.trim() ?? "";
   const single = !order || /^(?:en|ett|a|one)$/i.test(article);
+  // Budgettaket gäller en video. Flera öppnar beställningen och kunden beställer själv.
+  const several = !single && (Boolean(article) || PLURAL_NOUN.test(request.groups?.noun ?? ""));
   if ((addForm || request.groups?.want) && EXISTING_VIDEO.test(text)) return undefined;
   // «Kan du skapa videor?» utan artikel och utan beskrivning är en fråga om funktionen.
   if (!addForm && !request.groups?.want && !request.groups?.article && /\?$/.test(text) &&
@@ -68,9 +72,7 @@ export function resolveVideoGenerationIntent(
   const budget = /(?:^|[.!?;]\s+)(?:jag godkänner (?:högst|max(?:imalt)?)|du får (?:använda|spendera) (?:högst|max(?:imalt)?)|i (?:approve|authorize) (?:up to|at most))\s+([1-9]\d{0,5})\s+(?:krediter|credits)\.?$/i.exec(text);
   const command = budget ? text.slice(0, budget.index) : text;
   const rest = command.slice(request[0].length);
-  if (!single && MAKE_VERB.test(request.groups?.verb ?? "") && !DESCRIPTION_START.test(rest)) return undefined;
-  // Budgettaket gäller en video. Flera öppnar beställningen och kunden beställer själv.
-  const several = !single && (Boolean(article) || PLURAL_NOUN.test(request.groups?.noun ?? ""));
+  if (several && MAKE_VERB.test(request.groups?.verb ?? "") && !DESCRIPTION_START.test(rest)) return undefined;
   // «Lägg till en video i heron»: resten är platsen, och beskrivningen skriver kunden i beställningen.
   const insert = addForm ? undefined : /\b(?:och|and)\s+(?:lägg (?:in|till)|bädda in|infoga|placera|sätt in|embed|insert|add)\b/i.exec(rest);
   const placement = addForm

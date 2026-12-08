@@ -27,6 +27,11 @@ describe("video generation intent", () => {
     ["Gör filmer: vågorna rör sig", "vågorna rör sig"],
     ["Gör några korta klipp där vågorna rör sig", "där vågorna rör sig"],
     ["Make videos of the beach", "of the beach"],
+    ["Gör video om vårt företag", "om vårt företag"],
+    ["Gör video på min hund som springer", "på min hund som springer"],
+    ["Make video for the homepage", "for the homepage"],
+    ["Gör filmer om våra produkter", "om våra produkter"],
+    ["Make videos about our product", "about our product"],
     ["Generera några korta klipp där vågorna rör sig", "där vågorna rör sig"],
     ["Create clips of the car driving", "of the car driving"],
     ["Kan du skapa ett videoklipp?", ""],
@@ -40,16 +45,21 @@ describe("video generation intent", () => {
     ["Skapa några korta klipp där vågorna rör sig. Jag godkänner högst 30 krediter.", "där vågorna rör sig"],
     ["Skapa videor av mina bilder. Jag godkänner högst 30 krediter.", ""],
     ["Skapa klipp av bilden. Jag godkänner högst 30 krediter.", ""],
+    ["Gör filmer om våra produkter. Jag godkänner högst 30 krediter.", "om våra produkter"],
+    ["Make videos about our product. I approve up to 30 credits.", "about our product"],
   ])("never pre-approves an order for several videos: %s", (message, prompt) => {
     const image = [{ id: "media-123", mimeType: "image/jpeg", status: "success" }];
     expect(resolveVideoGenerationIntent(message, image)).toEqual({ prompt, insert: false, sourceMediaId: "123" });
     expect(resolveVideoGenerationIntent(message, [])).toEqual({ prompt, insert: false });
   });
 
-  it("still pre-approves one video without an article", () => {
-    expect(resolveVideoGenerationIntent("Skapa video: vågorna rör sig. Jag godkänner högst 30 krediter.", [
+  it.each([
+    ["Skapa video: vågorna rör sig. Jag godkänner högst 30 krediter.", "vågorna rör sig"],
+    ["Gör video om vårt företag. Jag godkänner högst 30 krediter.", "om vårt företag"],
+  ])("still pre-approves one video without an article, as before: %s", (message, prompt) => {
+    expect(resolveVideoGenerationIntent(message, [
       { id: "media-123", mimeType: "image/jpeg", status: "success" },
-    ])).toEqual({ prompt: "vågorna rör sig", insert: false, approvedCredits: 30, sourceMediaId: "123" });
+    ])).toEqual({ prompt, insert: false, approvedCredits: 30, sourceMediaId: "123" });
   });
 
   it("treats «lägg till en video» as an order the customer completes, never a pre-approved one", () => {
@@ -87,10 +97,14 @@ describe("video generation intent", () => {
     "Lägg till en videoöversikt i heron.",
     "Skapa en filmöversikt",
     "Gör videor mindre på mobil",
+    "Gör videor responsiva",
+    "Gör klipp mindre",
     "Gör filmer och bilder större i galleriet",
     "Make videos responsive",
     "Make clips loop",
     "Gör några videor mindre på mobil",
+    "Gör videor på mobilen mindre",
+    "Gör videor, vågorna rör sig",
     "Gör videor mindre på mobil. Jag godkänner högst 30 krediter.",
   ])("keeps %s on the ordinary chat route", (message) => {
     expect(resolveVideoGenerationIntent(message, [])).toBeUndefined();
