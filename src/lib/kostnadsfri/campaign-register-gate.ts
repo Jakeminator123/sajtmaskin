@@ -92,11 +92,13 @@ export type CampaignRegisterTarget = { chatId: string; versionId: string | null 
 export function useCampaignRegisterResume(input: {
   chatId: string | null;
   activeVersionId: string | null;
+  /** Versionerna byggaren har läst in (`/versions`); ett okänt val nollas av byggaren. */
+  knownVersionIds: ReadonlySet<string>;
   onGithub: (target: CampaignRegisterTarget) => void;
   onPublish: (target: CampaignRegisterTarget) => void;
 }): void {
   const resume = useCampaignRegisterGate((state) => state.resume);
-  const { chatId, activeVersionId, onGithub, onPublish } = input;
+  const { chatId, activeVersionId, knownVersionIds, onGithub, onPublish } = input;
   useEffect(() => {
     if (!resume) return;
     if (resume.intent === "download") {
@@ -122,9 +124,13 @@ export function useCampaignRegisterResume(input: {
       return;
     }
     // Publiceringen jämför med den aktiva versionen, så den väntar tills
-    // byggaren har läst in versionerna efter omladdningen.
+    // byggaren har läst in versionerna efter omladdningen. En annan version än
+    // den aktiva väljs först när den finns i listan: byggaren nollar annars
+    // valet, och rutan skulle publicera den senaste versionen.
     if (!activeVersionId) return;
+    const versionId = resume.versionId ?? activeVersionId;
+    if (versionId !== activeVersionId && !knownVersionIds.has(versionId)) return;
     takeCampaignRegisterResume();
-    onPublish({ chatId, versionId: resume.versionId ?? activeVersionId });
-  }, [resume, chatId, activeVersionId, onGithub, onPublish]);
+    onPublish({ chatId, versionId });
+  }, [resume, chatId, activeVersionId, knownVersionIds, onGithub, onPublish]);
 }

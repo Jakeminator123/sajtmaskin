@@ -234,6 +234,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
   useCampaignRegisterResume({
     chatId: vm.chatId,
     activeVersionId: vm.activeVersionId,
+    knownVersionIds: vm.versionIdSet,
     onGithub: openGithubExport,
     onPublish: resumePublish,
   });

@@ -69,18 +69,24 @@ describe("sparbegäran bär åtgärden över en omdirigering", () => {
 });
 
 describe("useCampaignRegisterResume", () => {
-  function setup(chatId: string | null, activeVersionId: string | null = "ver_active") {
+  type Props = { chatId: string | null; activeVersionId?: string | null; known?: string[] };
+  function setup(
+    chatId: string | null,
+    activeVersionId: string | null = "ver_active",
+    known: string[] = ["ver_active", "ver_old", "ver_1"],
+  ) {
     const onGithub = vi.fn();
     const onPublish = vi.fn();
     const view = renderHook(
-      (props: { chatId: string | null; activeVersionId?: string | null }) =>
+      (props: Props) =>
         useCampaignRegisterResume({
           chatId: props.chatId,
           activeVersionId: props.activeVersionId === undefined ? activeVersionId : props.activeVersionId,
+          knownVersionIds: new Set(props.known ?? known),
           onGithub,
           onPublish,
         }),
-      { initialProps: { chatId } as { chatId: string | null; activeVersionId?: string | null } },
+      { initialProps: { chatId } as Props },
     );
     return { onGithub, onPublish, view };
   }
@@ -126,14 +132,27 @@ describe("useCampaignRegisterResume", () => {
   });
 
   it("väntar med publiceringen tills byggaren har läst in versionerna", () => {
-    const { onPublish, view } = setup("chat_1", null);
+    const { onPublish, view } = setup("chat_1", null, []);
     act(() => queueCampaignRegisterResume({ intent: "publish", chatId: "chat_1", versionId: "ver_old" }));
     expect(onPublish).not.toHaveBeenCalled();
     expect(useCampaignRegisterGate.getState().resume).not.toBeNull();
 
-    view.rerender({ chatId: "chat_1", activeVersionId: "ver_latest" });
+    // Bara chattens senaste version är känd: den valda versionen finns inte i
+    // listan än, och byggaren skulle nolla valet.
+    view.rerender({ chatId: "chat_1", activeVersionId: "ver_latest", known: [] });
+    expect(onPublish).not.toHaveBeenCalled();
+    expect(useCampaignRegisterGate.getState().resume).not.toBeNull();
+
+    view.rerender({ chatId: "chat_1", activeVersionId: "ver_latest", known: ["ver_latest", "ver_old"] });
     expect(onPublish).toHaveBeenCalledTimes(1);
     expect(onPublish).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_old" });
+  });
+
+  it("öppnar publiceringen av den aktiva versionen utan att vänta på listan", () => {
+    const { onPublish } = setup("chat_1", "ver_latest", []);
+    act(() => queueCampaignRegisterResume({ intent: "publish", chatId: "chat_1", versionId: "ver_latest" }));
+
+    expect(onPublish).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_latest" });
   });
 
   it("startar inte publiceringen när en annan chatt är öppen", () => {
