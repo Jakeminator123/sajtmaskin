@@ -17,7 +17,7 @@
     "rules": [{ "type": "deletion" }, { "type": "non_fast_forward" }]
   },
   "policyNotes": {
-    "intent": "No branch except Dependabot's may be deleted or force-pushed by anyone without the bypass. Created live 2026-10-22, the night cursor[bot] deleted three open PR branches; the repository has no record of who created it or of a separate decision. It overlaps Protect master, Protect preview, Protect BRA backups and Protect working branches from deletion; each of those still owns its own scope.",
+    "intent": "No branch except Dependabot's may be deleted or force-pushed by anyone without the bypass. Created live 2026-10-22, the night cursor[bot] deleted three open PR branches; the repository has no record of who created it. The owner decision of 2026-12-08 in docs/decisions/README.md keeps it as it is. It overlaps Protect master, Protect preview, Protect BRA backups and Protect working branches from deletion; each of those still owns its own scope.",
     "scope": "refs/heads/dependabot/** is excluded live, as in Protect working branches from deletion, so Dependabot can rebase, delete and replace its own branches (owner decision 2026-12-08 covers that exclusion in the working-branch rule). No other exclusion.",
     "bypass": "Repository administrators keep RepositoryRole 5 / always, the same bypass as the other branch rulesets. No GitHub App has a bypass.",
     "mutation": "This file projects the live ruleset as it is; update the live ruleset and this file together. scripts/ci/check-working-branches-ruleset.mjs audits it with the working-branch rule in master-ruleset-drift.yml."
