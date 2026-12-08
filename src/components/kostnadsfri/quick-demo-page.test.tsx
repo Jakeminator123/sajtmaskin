@@ -476,6 +476,57 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(greeting).toContain("Bygget kostar inget");
   });
 
+  it("rapporterar trattsteg med mejlets token: sidvisning, visade och besvarade frågor med tid, sidtid", async () => {
+    const fetchMock = answerFlow({ remaining: 3, canStart: true, inBuilder: false });
+    render(<QuickDemoPage {...mailProps} />);
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Taxiresor" }));
+    await within(panel).findByRole("heading", { name: alina.questions[1].prompt });
+    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
+    await within(panel).findByRole("heading", { name: alina.questions[2].prompt });
+    fireEvent.click(within(panel).getByRole("button", { name: "Titta på utkastet först" }));
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+
+    const funnelCalls = fetchMock.mock.calls.filter((call) => String(call[0]) === "/api/kostnadsfri/jalles-taxi-ab/steg");
+    expect(funnelCalls.length).toBeGreaterThan(0);
+    for (const call of funnelCalls) {
+      const init = (call as unknown as Call)[1];
+      expect((init.headers as Record<string, string>)["x-quick-view"]).toBe("m".repeat(27));
+      expect(init.credentials).toBe("same-origin");
+      expect(init.referrerPolicy).toBe("no-referrer");
+    }
+    expect(((funnelCalls.at(-1) as unknown as Call)[1]).keepalive).toBe(true);
+    const bodies = funnelCalls.map(bodyOf);
+    expect(new Set(bodies.map((body) => body.visitId)).size).toBe(1);
+    expect(bodies[0].visitId).toMatch(/^[a-f0-9]{32}$/);
+    const events = bodies.flatMap((body) => body.events) as Array<{ event: string; value?: number }>;
+    expect(events.map((item) => item.event)).toEqual([
+      "sidvisning", "fraga1-visad", "fraga1-svar", "fraga2-visad", "fraga2-hopp", "fraga3-visad", "alina-titta", "sidtid",
+    ]);
+    for (const timed of events.filter((item) => /svar|hopp|sidtid/.test(item.event))) {
+      expect(typeof timed.value).toBe("number");
+      expect(timed.value).toBeGreaterThanOrEqual(0);
+    }
+    // Inget om svaren själva och inget mejl-id från sidan: servern tar mejl-id:t ur token.
+    expect(JSON.stringify(bodies)).not.toContain("Taxiresor");
+    expect(JSON.stringify(bodies)).not.toMatch(/mail|messageId/i);
+  });
+
+  it("rapporterar ingenting till trattloggen från den klassiska vägen", async () => {
+    window.location.hash = "#demo=" + "e".repeat(43);
+    const fetchMock = answerState({ remaining: 3, canStart: true });
+    render(<QuickDemoPage {...props} />);
+    await screen.findByRole("button", { name: "Gör den till er egen" });
+    fireEvent.click(screen.getByRole("button", { name: "Titta först" }));
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(fetchMock.mock.calls.some((call) => String((call as unknown as Call)[0]).endsWith("/steg"))).toBe(false);
+  });
+
   it("skickar tillståndsanropet en gång per sidvisning, även när fliken byts", async () => {
     const fetchMock = answerFlow({ remaining: 3, canStart: true, inBuilder: false });
     render(<QuickDemoPage {...mailProps} />);

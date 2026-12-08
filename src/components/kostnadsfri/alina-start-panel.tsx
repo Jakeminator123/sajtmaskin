@@ -228,6 +228,7 @@ export function AlinaStartPanel({
   returning = false,
   voice = false,
   onVoiceUnavailable,
+  onVoiceOff,
 }: {
   start: AlinaStart;
   answers: AlinaAnswerDraft[];
@@ -247,6 +248,8 @@ export function AlinaStartPanel({
   voice?: boolean;
   /** The scene cannot speak (cap, talserver error): the page goes on in text. */
   onVoiceUnavailable?: () => void;
+  /** The visitor chose «Stäng av rösten». Without it the button calls `onVoiceUnavailable`. */
+  onVoiceOff?: () => void;
 }) {
   const { intro, questions } = start;
   const current: AlinaQuestion | undefined = questions[answers.length];
@@ -309,7 +312,7 @@ export function AlinaStartPanel({
             type="button"
             // Knappen försvinner med scenen, så fokus går till det som gäller nu.
             onClick={() => {
-              onVoiceUnavailable?.();
+              (onVoiceOff ?? onVoiceUnavailable)?.();
               (done ? buildRef.current : headingRef.current)?.focus();
             }}
             className={`rounded-full px-3 py-1 text-xs font-medium text-zinc-300 underline-offset-4 hover:text-white hover:underline ${tap} ${focus}`}
