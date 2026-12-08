@@ -16,6 +16,7 @@ import {
   Check,
   ChevronRight,
   FileSearch,
+  Globe,
   Hammer,
   History,
   Loader2,
@@ -44,9 +45,11 @@ import {
   type OpenClawStartBuildAction,
 } from "@/lib/openclaw/text-field-actions";
 import type { OpenClawSearchComponentsAction } from "@/lib/openclaw/component-search";
+import type { OpenClawWebLookupAction } from "@/lib/openclaw/web-lookup";
+import { decideSourcePage, useSourcePageApprovalPending } from "@/components/openclaw/web-lookup-client";
 import type { OpenClawViewComponentAction } from "@/lib/openclaw/component-source";
 import { getBuilderBridge } from "@/lib/openclaw/builder-bridge";
-import { classifyAgentMessage, isAgentLookupTurn } from "@/lib/openclaw/agent-message-kind";
+import { classifyAgentMessage, isAgentLookupTurn, isAgentWebTextTurn } from "@/lib/openclaw/agent-message-kind";
 import { resolveAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import {
   describeOpenClawQuickEditOp,
@@ -255,6 +258,8 @@ function armedReplyAllowsBuild(messages: readonly Msg[], messageId: string): boo
     const candidate = messages[cursor];
     if (candidate.role !== "user") continue;
     if (classifyAgentMessage(candidate) === "internal") {
+      // Främmande webbtext får inte skicka builderprompten av sig själv (#2025 F2).
+      if (isAgentWebTextTurn(candidate.content)) return false;
       if (isAgentLookupTurn(candidate.content)) continue;
       return true;
     }
@@ -613,6 +618,11 @@ export function OpenClawMessage({
 
         {!isUser && action?.type === "view_component" ? (
           <OpenClawViewComponentChip key="view_component" action={action} />
+        ) : null}
+
+        {!isUser && (action?.type === "search_web" || action?.type === "read_source_page" ||
+          action?.type === "check_domain") ? (
+          <OpenClawWebLookupChip key={action.type} action={action} messageId={msg.id} />
         ) : null}
 
         {interactive && action?.type === "apply_quick_edit" ? (
@@ -1030,6 +1040,52 @@ function OpenClawViewComponentChip({ action }: { action: OpenClawViewComponentAc
       <p className={isBuilder ? "text-foreground mt-0.5 truncate font-mono text-[11px] leading-5" : "mt-0.5 truncate font-mono text-[11px] leading-5 text-slate-200"}>
         {action.id}
       </p>
+    </div>
+  );
+}
+
+const WEB_LOOKUP_LABEL: Record<OpenClawWebLookupAction["type"], string> = {
+  search_web: "Söker på webben",
+  read_source_page: "Läser en webbsida",
+  check_domain: "Kollar domännamn",
+};
+
+/**
+ * B1/B5: Alinas webb- och domänuppslag. `SajtagentProvider` gör uppslaget;
+ * en sidläsning som kunden inte själv pekat ut väntar här på kundens val.
+ */
+function OpenClawWebLookupChip({ action, messageId }: { action: OpenClawWebLookupAction; messageId: string }) {
+  const isBuilder = useIsBuilderAppearance();
+  const awaitsApproval = useSourcePageApprovalPending(messageId);
+  const detail = action.type === "search_web" ? action.query
+    : action.type === "read_source_page" ? action.url : action.domains.join(", ");
+  return (
+    <div
+      className={isBuilder ? BUILDER_CHIP_CLASS : "min-w-0 rounded-xl border border-white/10 bg-slate-900/60 px-3 py-2 text-slate-200"}
+      data-testid="openclaw-web-lookup"
+    >
+      <p className={isBuilder ? BUILDER_CHIP_LABEL_CLASS : "text-[11px] font-medium tracking-[0.16em] text-slate-300/80 uppercase"}>
+        {isBuilder ? <Globe aria-hidden="true" className="size-3.5 shrink-0" /> : null}
+        {awaitsApproval ? "Alina vill läsa en webbsida" : WEB_LOOKUP_LABEL[action.type]}
+      </p>
+      <p className={isBuilder ? "text-foreground mt-0.5 truncate font-mono text-[11px] leading-5" : "mt-0.5 truncate font-mono text-[11px] leading-5 text-slate-200"}>
+        {detail}
+      </p>
+      {action.reason ? (
+        <p className={isBuilder ? "text-muted-foreground mt-0.5 text-xs leading-5" : "mt-0.5 text-xs leading-5 text-slate-300"}>
+          {action.reason}
+        </p>
+      ) : null}
+      {awaitsApproval ? (
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button type="button" size="sm" onClick={() => decideSourcePage(messageId, true)}>
+            Läs sidan
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => decideSourcePage(messageId, false)}>
+            Hoppa över
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

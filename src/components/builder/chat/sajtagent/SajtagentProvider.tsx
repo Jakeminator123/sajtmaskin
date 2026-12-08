@@ -50,7 +50,7 @@ import type { VersionStatus } from "@/lib/logging/event-bus-types";
 import { BUILDER_VERSION_SAVED_EVENT, type BuilderVersionSavedDetail } from "@/lib/builder/builder-version-saved-event";
 import { useOpenClawChat, type OpenClawSendOptions } from "@/components/openclaw/useOpenClawChat";
 import { useOpenClawArmedContinuation } from "@/components/openclaw/useOpenClawArmedContinuation";
-import { parseOpenClawMessage } from "@/lib/openclaw/text-field-actions";
+import { parseOpenClawMessage, type OpenClawReadFilesAction } from "@/lib/openclaw/text-field-actions";
 import {
   buildCodeSearchTurn,
   buildCodeSearchUnavailableTurn,
@@ -65,6 +65,22 @@ import {
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
 import { buildComponentSearchLimitTurn, buildComponentSearchUnavailableTurn } from "@/lib/openclaw/component-search";
 import { requestComponentSearchTurn, requestComponentSourceTurn } from "@/components/openclaw/component-proposal-actions";
+import {
+  WEB_LOOKUP_MAX_PER_QUESTION,
+  buildSourcePageDeclinedTurn,
+  buildWebLookupLimitTurn,
+  buildWebLookupUnavailableTurn,
+  isPaidWebLookup,
+  isSourcePageMentionedByCustomer,
+  isWebLookupActionType,
+  type OpenClawWebLookupAction,
+} from "@/lib/openclaw/web-lookup";
+import {
+  isSourcePageApprovalPending,
+  markSourcePageApprovalPending,
+  onSourcePageDecision,
+  requestWebLookupTurn,
+} from "@/components/openclaw/web-lookup-client";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import { isOpenClawSurfaceEnabledOnPage } from "@/lib/openclaw/surface-flag";
 
@@ -388,11 +404,21 @@ export function SajtagentProvider({
   const handledReadIdsRef = useRef<Set<string>>(new Set());
   const inFlightReadIdRef = useRef<string | null>(null);
   const [readSettled, bumpReadSettled] = useState(0);
-  const readRoundsRef = useRef<{ userMessageId: string | null; rounds: number; limitSent: boolean }>({
+  const readRoundsRef = useRef<{
+    userMessageId: string | null; rounds: number; limitSent: boolean; webLookups: number;
+  }>({
     userMessageId: null,
     rounds: 0,
     limitSent: false,
+    webLookups: 0,
   });
+  // B1: kundens val i kortet för en sidläsning som kunden inte själv pekat ut.
+  const sourcePageDecisionsRef = useRef<Map<string, boolean>>(new Map());
+  const [sourcePageDecisionTick, bumpSourcePageDecision] = useState(0);
+  useEffect(() => onSourcePageDecision((messageId, approved) => {
+    sourcePageDecisionsRef.current.set(messageId, approved);
+    bumpSourcePageDecision((count) => count + 1);
+  }), []);
   const activeVersionIdRef = useRef(activeVersionId);
   useEffect(() => {
     activeVersionIdRef.current = activeVersionId;
@@ -417,9 +443,12 @@ export function SajtagentProvider({
         last.delivery === "streaming") return;
     if (handledReadIdsRef.current.has(last.id) || inFlightReadIdRef.current === last.id) return;
     const action = parseOpenClawMessage(last.content).action;
-    // Uppslagen delar bokföring och rundtak: filläsning, kodsökning och registersökning.
-    if (action?.type !== "read_files" && action?.type !== "search_code" &&
-        action?.type !== "search_components" && action?.type !== "view_component") return;
+    // Uppslagen delar bokföring och rundtak: filläsning, kodsökning,
+    // registersökning, blockkälla (B4) och webb- och domänuppslag (B1, B5).
+    const webAction: OpenClawWebLookupAction | null =
+      action && isWebLookupActionType(action.type) ? action as OpenClawWebLookupAction : null;
+    if (!action || (action.type !== "read_files" && action.type !== "search_code" &&
+        action.type !== "search_components" && action.type !== "view_component" && !webAction)) return;
     const agentMessages = agentMessagesNow;
 
     // Rundräknare nollställs vid varje riktig användarfråga.
@@ -432,7 +461,7 @@ export function SajtagentProvider({
       }
     }
     if (readRoundsRef.current.userMessageId !== lastUserChatId) {
-      readRoundsRef.current = { userMessageId: lastUserChatId, rounds: 0, limitSent: false };
+      readRoundsRef.current = { userMessageId: lastUserChatId, rounds: 0, limitSent: false, webLookups: 0 };
     }
     const versionId = last.builderTarget?.versionId ?? activeVersionIdRef.current;
     if (!versionId || (last.builderTarget && last.builderTarget.chatId !== chatId)) return;
@@ -443,15 +472,33 @@ export function SajtagentProvider({
       builderTarget: { chatId, versionId, filesRevision: last.builderTarget?.filesRevision },
       originatingTurnId: last.originatingTurnId ?? lastUserChatId ?? undefined,
     };
-    if (readRoundsRef.current.rounds >= READ_FILES_MAX_ROUNDS) {
+    // En sidläsning som kunden inte själv pekat ut väntar på kundens val i kortet.
+    let sourcePageApproved = false;
+    if (webAction?.type === "read_source_page") {
+      const decision = sourcePageDecisionsRef.current.get(last.id);
+      if (decision === undefined && isSourcePageApprovalPending(last.id)) return;
+      if (decision === false) {
+        handledReadIdsRef.current.add(last.id);
+        void sendRef.current(buildSourcePageDeclinedTurn(webAction.url), internalOptions);
+        return;
+      }
+      const customerTexts = agentMessages
+        .filter((message) => message.role === "user" && classifyAgentMessage(message) === "chat" && !message.hydrated)
+        .map((message) => message.content);
+      sourcePageApproved = decision === true || isSourcePageMentionedByCustomer(webAction.url, customerTexts);
+    }
+    const paidWebLookupSpent = webAction !== null && isPaidWebLookup(webAction) &&
+      readRoundsRef.current.webLookups >= WEB_LOOKUP_MAX_PER_QUESTION;
+    if (readRoundsRef.current.rounds >= READ_FILES_MAX_ROUNDS || paidWebLookupSpent) {
       // Taket sägs en gång per fråga; därefter ignoreras fler läsförfrågningar
       // tills användaren skriver något nytt.
       handledReadIdsRef.current.add(last.id);
       if (!readRoundsRef.current.limitSent) {
         readRoundsRef.current.limitSent = true;
         void sendRef.current(
-          action.type === "search_components" || action.type === "view_component"
-            ? buildComponentSearchLimitTurn() : buildReadFilesLimitTurn(),
+          webAction ? buildWebLookupLimitTurn(webAction.type)
+            : action.type === "search_components" || action.type === "view_component"
+              ? buildComponentSearchLimitTurn() : buildReadFilesLimitTurn(),
           internalOptions,
         );
       }
@@ -464,8 +511,13 @@ export function SajtagentProvider({
       let files: ReadableFile[] = [];
       let filesLoaded = false;
       let searchTurn: string | null = null;
+      let awaitsApproval = false;
       try {
-        if (action.type === "search_components") {
+        if (webAction) {
+          const outcome = await requestWebLookupTurn(chatId, webAction, { approved: sourcePageApproved });
+          if ("needsApproval" in outcome) awaitsApproval = true;
+          else searchTurn = outcome.turn;
+        } else if (action.type === "search_components") {
           // Registersökning: träffarna kommer ur förslagskatalogen (ägarverifierat).
           searchTurn = await requestComponentSearchTurn(chatId, action.queries);
         } else if (action.type === "view_component") {
@@ -503,11 +555,17 @@ export function SajtagentProvider({
         }
       }
       if (cancelled || chatIdRef.current !== chatId || !useOpenClawStore.getState().scopeKey.endsWith(`::${chatId}`)) return;
-      const turn = action.type === "search_components" || action.type === "view_component"
-        ? searchTurn ?? buildComponentSearchUnavailableTurn()
-        : action.type === "search_code"
-          ? filesLoaded ? buildCodeSearchTurn(searchCodeInFiles(files, action)) : buildCodeSearchUnavailableTurn()
-          : buildReadFilesTurn(selectRequestedFiles(files, readFileRequestsFor(action)));
+      if (awaitsApproval) {
+        // Servern godkände inte adressen utan kunden: kortet frågar.
+        markSourcePageApprovalPending(last.id);
+        return;
+      }
+      const turn = webAction ? searchTurn ?? buildWebLookupUnavailableTurn(webAction.type)
+        : action.type === "search_components" || action.type === "view_component"
+          ? searchTurn ?? buildComponentSearchUnavailableTurn()
+          : action.type === "search_code"
+            ? filesLoaded ? buildCodeSearchTurn(searchCodeInFiles(files, action)) : buildCodeSearchUnavailableTurn()
+            : buildReadFilesTurn(selectRequestedFiles(files, readFileRequestsFor(action as OpenClawReadFilesAction)));
       // Hanterat och räknat först när turen faktiskt nått servern: ett utskick
       // som aldrig startade (agenten hann börja strömma igen) lämnar svaret
       // obehandlat så nästa effekt kan försöka om.
@@ -516,14 +574,17 @@ export function SajtagentProvider({
         onDispatchOutcome: (outcome) => {
           if (outcome === "not-started") return;
           handledReadIdsRef.current.add(last.id);
-          if (readRoundsRef.current.userMessageId === lastUserChatId) readRoundsRef.current.rounds += 1;
+          if (readRoundsRef.current.userMessageId === lastUserChatId) {
+            readRoundsRef.current.rounds += 1;
+            if (webAction && isPaidWebLookup(webAction)) readRoundsRef.current.webLookups += 1;
+          }
         },
       });
     })();
     return () => {
       cancelled = true;
     };
-  }, [lastAgentMessageId, agentStreaming, chatId, scopeMatchesChat]);
+  }, [lastAgentMessageId, agentStreaming, chatId, scopeMatchesChat, sourcePageDecisionTick]);
 
   // Keep each persisted version until its exact result is accepted or displayed.
   const [queuedDigests, setQueuedDigests] = useState<ReadonlyMap<string, QueuedBuildDigest>>(() => new Map());

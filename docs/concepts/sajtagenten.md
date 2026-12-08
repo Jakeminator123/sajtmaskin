@@ -132,6 +132,15 @@ version, filrevision och giltighetstid stämmer.
 `src/lib/openclaw/`. Gatewayns direkta verktygskonfiguration ägs av
 `infra/openclaw/generate-config.mjs`.
 
+Alina kan också välja webbsökning, sidläsning och domänkoll själv
+(`search_web`, `read_source_page`, `check_domain`, ägarbeslut B1 och B5
+2026-12-08). Kundens fraser ovan är kvar som genvägar. Uppslagen gäller bara
+inloggade ägare i ägd chatt och körs av
+[`agent-lookup`](../../src/app/api/engine/chats/[chatId]/agent-lookup/route.ts).
+Text från webben märks som extern i
+[`web-lookup.ts`](../../src/lib/openclaw/web-lookup.ts) och rensas ur samtalet
+när kunden ställer nästa fråga.
+
 ### Ta fram block åt kunden
 
 Kunden beskriver vad den vill ha, till exempel ”en graf med tre staplar i
@@ -194,6 +203,9 @@ Parsern i [`text-field-actions.ts`](../../src/lib/openclaw/text-field-actions.ts
 | `search_code` | Klienten söker i samma ägarverifierade filer som `read_files` (samma filer-API, version och filrevision) och skickar tillbaka högst 20 träffar som `sökväg:rad: utdrag` i en `[Filinnehåll]`-tur. Ren text utan skiftläge; `paths` kan begränsa till filer eller mappar. Delar rundtaket med `read_files`. | Alltid — sökning kräver ingen befogenhet. |
 | `search_components` | Klienten söker i förslagskatalogen (ägarverifierat, utan modellanrop) och skickar tillbaka träffarna som en intern `[Registerträffar]`-tur. Högst 3 sökfraser per runda; rundorna delar taket på 3 per fråga med `read_files` och `search_code`. | Alltid — sökning kräver ingen befogenhet. |
 | `view_component` | Servern läser källan för ett block ur förslagskatalogen och skickar tillbaka den som en intern `[Blockkälla]`-tur, så att Alina kan anpassa blocket. Ett licensierat register (registernyckel krävs, i dag shadcnblocks Pro) ger bara blockets uppbyggnad: källtexten lämnar inte servern. Delar rundtaket. [`component-source.ts`](../../src/lib/openclaw/component-source.ts) | Alltid — läsning kräver ingen befogenhet. |
+| `search_web` | Servern gör en OpenAI-webbsökning med bara sökfrasen och skickar tillbaka en sammanfattning med källor som en intern `[Webbsökning]`-tur, märkt som extern text. Högst 2 webbsökningar eller sidläsningar per fråga, inom rundtaket på 3. | Alltid för inloggad ägare — betald läsning med tak per fråga och per timme. |
+| `read_source_page` | Servern läser en publik sida (SSRF-skyddad) och skickar tillbaka texten som en intern `[Webbsida]`-tur, märkt som extern text. | Direkt när kunden själv skrivit exakt den adressen (samma värd och sökväg, ingen ny frågesträng) i samtalet eller adressen är projektets egen domän utan frågesträng. Annars visar ett kort **Läs sidan** och **Hoppa över**. |
+| `check_domain` | Upp till 3 namn, valfri toppdomän, bara namn.toppdomän utan underdomän (ingen modellvald etikett når en främmande namnserver). Registrarens besked, annars RDAP via IANA:s bootstrap. Ledigt sägs bara med verifierat besked; `null` betyder okänt. Svaret kommer som en intern `[Domänkoll]`-tur. | Alltid för inloggad ägare — köp och koppling sker i byggaren. |
 | `propose_components` | Kortet hämtar det serverlösta förslaget och öppnar förslagsytan. | Alltid — visning ändrar ingenting; bara kundens val blir en order. |
 | `propose_video_generation` | Ett kort öppnar **Skapa media** med Alinas videoprompt, pris och val av startbild. Förslaget bär inget köpmandat. [`video-proposal.ts`](../../src/lib/openclaw/video-proposal.ts) | Aldrig — kunden beställer och godkänner priset i panelen. |
 | `start_build` | Startar en byggtur genom builder-bryggan (samma `sendMessage` som Skicka-knappen). `references.capabilities` är Alinas val ur kapabilitetskatalogen, som hon ser i ägd chatt med Agerar direkt. Planeraren prövar dem mot katalogen och behandlar dem som begärda: kundens uttryckliga bortval vinner, F2-mute gäller och 3D och bokning kräver kundens egna ord (Alina föreslår dem annars). `references.components` är högst två registerblock som motorn läser på servern och bygger om som förlaga. | **Agerar direkt** är beviljad och turen bär handlingsmedgivande. |
