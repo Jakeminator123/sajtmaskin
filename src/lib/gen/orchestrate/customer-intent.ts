@@ -191,6 +191,27 @@ export function resolveCustomerIntentSignals(intent: CustomerIntent, keywordCapa
   return { capabilities, requestedIds, keywordAddedIds, excludedIds, referencedDossiers, searchPrompt };
 }
 
+/**
+ * B6 (2026-12-08): whether a follow-up asks for new UI, read from the
+ * planner's interpretation instead of an add-verb in the customer's text. A
+ * catalog capability, a named component or library, or a replacement with a
+ * destination counts. A request outside the catalog (a team section, a new
+ * block) counts unless the edit is local layout, so small visual tweaks keep
+ * their existing sections.
+ */
+export function plannerRequestsNewUi(
+  intent: CustomerIntent,
+  signals: Pick<ReturnType<typeof resolveCustomerIntentSignals>, "requestedIds" | "keywordAddedIds">,
+  { localLayout }: { localLayout: boolean },
+): boolean {
+  if (signals.requestedIds.size > 0 || signals.keywordAddedIds.size > 0) return true;
+  if (intent.references.some(({ kind }) => kind === "component" || kind === "library")) return true;
+  if ((intent.structuralEdits ?? []).some(({ action, destination }) => action === "replace" && destination !== null)) {
+    return true;
+  }
+  return !localLayout && intent.requested.some(({ capability }) => !resolveCustomerCapabilityId(capability));
+}
+
 export function filterRecipesForCustomerExclusions<T extends Pick<ShadcnUiRecipe, "name" | "dependencies" | "registryDependencies">>(
   recipes: T[],
   excluded: ReadonlySet<string>,
