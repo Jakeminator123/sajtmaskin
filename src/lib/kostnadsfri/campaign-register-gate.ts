@@ -108,8 +108,8 @@ export function useCampaignRegisterResume(input: {
       return;
     }
     if (!chatId) return;
-    takeCampaignRegisterResume();
     if (resume.intent === "github") {
+      takeCampaignRegisterResume();
       onGithub({
         chatId: resume.chatId ?? chatId,
         versionId: resume.versionId ?? (resume.chatId && resume.chatId !== chatId ? null : activeVersionId),
@@ -117,7 +117,14 @@ export function useCampaignRegisterResume(input: {
       return;
     }
     // En annan chatt i byggaren nu: publiceringen av den förra startas inte här.
-    if (resume.chatId && resume.chatId !== chatId) return;
+    if (resume.chatId && resume.chatId !== chatId) {
+      takeCampaignRegisterResume();
+      return;
+    }
+    // Publiceringen jämför med den aktiva versionen, så den väntar tills
+    // byggaren har läst in versionerna efter omladdningen.
+    if (!activeVersionId) return;
+    takeCampaignRegisterResume();
     onPublish({ chatId, versionId: resume.versionId ?? activeVersionId });
   }, [resume, chatId, activeVersionId, onGithub, onPublish]);
 }

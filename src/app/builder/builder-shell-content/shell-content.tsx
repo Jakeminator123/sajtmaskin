@@ -32,6 +32,7 @@ import { setBuilderCubeEnabled, useBuilderCubeEnabled } from "@/lib/builder/buil
 import { resolveChatCollapseStatusText } from "@/lib/builder/chat-collapse-status";
 import { localizeVerificationSummary } from "@/lib/builder/version-history-status-labels";
 import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 import {
   Sheet,
   SheetContent,
@@ -214,16 +215,21 @@ export function BuilderShellContent(vm: BuilderViewModel) {
 
   // Publiceringen gäller den aktiva versionen. Efter en omdirigering är den
   // senaste versionen aktiv igen, så versionen kunden valde väljs först; själva
-  // publiceringen bekräftar kunden i rutan som förut.
+  // publiceringen bekräftar kunden i rutan som förut. Är versionsvalet spärrat
+  // (ett bygge pågår) öppnas ingen ruta för fel version.
   const activeVersionIdForResume = vm.activeVersionId;
   const resumePublish = useCallback(
     (target: CampaignRegisterTarget) => {
       if (target.versionId && target.versionId !== activeVersionIdForResume) {
+        if (isInteractionLocked) {
+          toast.info("Kontot är sparat. Välj versionen och tryck på Publicera igen när bygget är klart.");
+          return;
+        }
         handleVersionSelect(target.versionId);
       }
       openDeployDialog();
     },
-    [activeVersionIdForResume, handleVersionSelect, openDeployDialog],
+    [activeVersionIdForResume, isInteractionLocked, handleVersionSelect, openDeployDialog],
   );
   useCampaignRegisterResume({
     chatId: vm.chatId,

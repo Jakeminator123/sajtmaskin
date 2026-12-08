@@ -69,13 +69,18 @@ describe("sparbegäran bär åtgärden över en omdirigering", () => {
 });
 
 describe("useCampaignRegisterResume", () => {
-  function setup(chatId: string | null) {
+  function setup(chatId: string | null, activeVersionId: string | null = "ver_active") {
     const onGithub = vi.fn();
     const onPublish = vi.fn();
     const view = renderHook(
-      (props: { chatId: string | null }) =>
-        useCampaignRegisterResume({ chatId: props.chatId, activeVersionId: "ver_active", onGithub, onPublish }),
-      { initialProps: { chatId } },
+      (props: { chatId: string | null; activeVersionId?: string | null }) =>
+        useCampaignRegisterResume({
+          chatId: props.chatId,
+          activeVersionId: props.activeVersionId === undefined ? activeVersionId : props.activeVersionId,
+          onGithub,
+          onPublish,
+        }),
+      { initialProps: { chatId } as { chatId: string | null; activeVersionId?: string | null } },
     );
     return { onGithub, onPublish, view };
   }
@@ -117,6 +122,17 @@ describe("useCampaignRegisterResume", () => {
     const { onPublish } = setup("chat_1");
     act(() => queueCampaignRegisterResume({ intent: "publish", chatId: "chat_1", versionId: "ver_old" }));
 
+    expect(onPublish).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_old" });
+  });
+
+  it("väntar med publiceringen tills byggaren har läst in versionerna", () => {
+    const { onPublish, view } = setup("chat_1", null);
+    act(() => queueCampaignRegisterResume({ intent: "publish", chatId: "chat_1", versionId: "ver_old" }));
+    expect(onPublish).not.toHaveBeenCalled();
+    expect(useCampaignRegisterGate.getState().resume).not.toBeNull();
+
+    view.rerender({ chatId: "chat_1", activeVersionId: "ver_latest" });
+    expect(onPublish).toHaveBeenCalledTimes(1);
     expect(onPublish).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_old" });
   });
 
