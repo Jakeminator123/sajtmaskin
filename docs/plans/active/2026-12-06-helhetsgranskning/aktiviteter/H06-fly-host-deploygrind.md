@@ -8,7 +8,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Insats | S |
 | Påverkan (1-5) | 4 |
 | Gäller | Fly-appen `vm-fly-jakem`, som delas av produktion och staging |
-| Ägarbeslut | Automatisk deploy från GitHub Actions (åtgärd 3, egen PR) kräver hemligheten `FLY_API_TOKEN` och är en CI-behörighet: registrerat ägarbeslut på PR:en. Deploygrinden i `deploy.cjs` kräver inget beslut, men varje Fly-deploy når produktionen: en deploy görs bara av Jakob eller på hans uttryckliga begäran. Omdeployen 2026-12-06 gjordes på ägarens begäran («kan du inte starta om min fly eller göra så att de startas om?»); att den togs från `origin/preview` var orkestratorns val. |
+| Ägarbeslut | Automatisk deploy från GitHub Actions (åtgärd 3, egen PR) kräver hemligheten `FLY_API_TOKEN` och är en CI-behörighet: registrerat ägarbeslut på PR:en. Deploygrinden i `deploy.cjs` kräver inget beslut, men varje Fly-deploy når produktionen: en deploy görs av Jakob, på hans uttryckliga begäran eller (sedan 2026-12-08) av en agent när promoten kräver den och `--plan` är granskad ([ägarbeslut](../../../../decisions/README.md)). Omdeployen 2026-12-06 gjordes på ägarens begäran («kan du inte starta om min fly eller göra så att de startas om?»); att den togs från `origin/preview` var orkestratorns val. |
 
 ## Läge efter våg 3 (2026-12-06)
 

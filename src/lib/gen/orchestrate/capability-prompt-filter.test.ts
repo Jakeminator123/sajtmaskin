@@ -116,3 +116,32 @@ describe("carousel word gate", () => {
       .toEqual([]);
   });
 });
+
+describe("B6: the planner owns the carousel and 3D gate", () => {
+  const planned = { plannerOwnsIntent: true, stage: f2.stage } as const;
+
+  it("drops a topic-word scene the planner did not choose", () => {
+    expect(filterDossierCapabilitiesForPrompt({
+      ...planned, capabilities: ["visual-3d", "physics-3d"], prompt: "Sajt för vår butik med 3D-skrivare",
+    })).toEqual([]);
+  });
+
+  it("drops a carousel the planner did not choose even when the word is in the prompt", () => {
+    expect(filterDossierCapabilitiesForPromptWithMutes({
+      ...planned, capabilities: ["carousel"], prompt: "Behåll karusellen som den är, gör rubriken större",
+    }).capabilities).toEqual([]);
+  });
+
+  it("keeps the planner's own choice and a capability the version already carries", () => {
+    expect(filterDossierCapabilitiesForPromptWithMutes({
+      ...planned, capabilities: ["visual-3d", "carousel"], explicitCapabilities: ["visual-3d"],
+      presentCapabilities: ["carousel"], prompt: "Gör rubriken större",
+    }).capabilities).toEqual(["visual-3d", "carousel"]);
+  });
+
+  it("keeps the literal word as the gate without an interpretation", () => {
+    expect(filterDossierCapabilitiesForPrompt({
+      capabilities: ["visual-3d", "carousel"], prompt: "En 3D-scen och en bildkarusell", stage: f2.stage,
+    })).toEqual(["visual-3d", "carousel"]);
+  });
+});

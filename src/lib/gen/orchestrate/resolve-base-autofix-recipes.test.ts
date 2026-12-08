@@ -111,6 +111,31 @@ describe("A4 — freeze UI recipes only on AUTO-FIX / targeted repair", () => {
     expect(base.uiRecipeDiscovery).toBeDefined();
   });
 
+  describe("B6: the planner's interpretation replaces the add-verb", () => {
+    const intent = (requested: { capability: string | null; description: string; evidence: string }[]) => ({
+      subject: null, requested, excluded: [], preserve: [], references: [],
+    });
+
+    it("opens the catalog for a planned capability without an add-verb", async () => {
+      const prompt = "Jag vill visa kundomdömen under heron";
+      const base = await resolveOrchestrationBase(followUpInput(prompt, {
+        originalCustomerPrompt: prompt,
+        customerIntent: intent([{ capability: "testimonials-section", description: "Show testimonials", evidence: "kundomdömen" }]),
+      }));
+      expect(base.uiRecipeDiscovery).toBeDefined();
+    });
+
+    it("keeps the catalog closed when the add-verb only adds spacing the planner did not read as new UI", async () => {
+      const prompt = "Gör knapparna i heron rundare och lägg till lite luft";
+      const base = await resolveOrchestrationBase(followUpInput(prompt, {
+        originalCustomerPrompt: prompt, customerIntent: intent([]),
+      }));
+      // Neither copy nor integration, so the old add-verb alone opened the catalog here.
+      expect(["copy", "integration"]).not.toContain(base.buildSpec.changeScope);
+      expect(base.uiRecipeDiscovery).toBeUndefined();
+    });
+  });
+
   it("does not freeze recipes when only the wrapped file context mentions quality gate", async () => {
     const userPrompt = "Lägg till testimonials under heron";
     const wrappedPrompt = [

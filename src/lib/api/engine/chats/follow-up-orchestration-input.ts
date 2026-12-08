@@ -42,7 +42,7 @@ export interface BuildFollowUpOrchestrationInputParams {
     | "complexityHint"
     | "buildIntentExplicit"
   > &
-    Partial<Pick<ParsedChatRequestMeta, "buildMethod" | "initBuildChoices" | "variantBriefCandidateIds">>;
+    Partial<Pick<ParsedChatRequestMeta, "buildMethod" | "initBuildChoices" | "variantBriefCandidateIds" | "buildOrder">>;
   resolvedImageGenerations: boolean;
   designReferences: OrchestrationInput["designReferences"];
   /**
@@ -219,6 +219,7 @@ export function buildFollowUpOrchestrationInput(
     rawPrompt: params.message,
     originalCustomerPrompt: params.originalCustomerPrompt,
     customerIntent: params.customerIntent,
+    agentCapabilityIds: params.parsedMeta.buildOrder?.references?.capabilities,
     priorDesignPlan: params.priorDesignPlan,
     routePlanPrompt,
     buildSpecPrompt: params.message,
