@@ -27,6 +27,7 @@ import {
   companyDataFromSlug,
   hasKostnadsfriPasswordSecret,
   isPageAccessible,
+  isPageClosed,
   verifyDeterministicPassword,
   type KostnadsfriCompanyData,
 } from "@/lib/kostnadsfri";
@@ -396,7 +397,10 @@ async function verifyInvitation(
       // Mode 1: DB record exists — use stored hash + check accessibility
       const access = isPageAccessible(page);
       // Past the end date the code only leads back to a built site (återinträde).
-      if (!access.accessible && !(await getKostnadsfriReentryProject(slug).catch(() => null))) {
+      // An invitation the owner closed by hand stays closed, so a closed page
+      // never reaches `verifiedResponse` and its `expired` reentry check.
+      if (!access.accessible &&
+          (isPageClosed(page) || !(await getKostnadsfriReentryProject(slug).catch(() => null)))) {
         return NextResponse.json({ success: false, error: access.reason }, { status: 403 });
       }
 

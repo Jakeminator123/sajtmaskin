@@ -6,7 +6,9 @@ import {
   hasAcceptedCookieConsent,
   subscribeCookieConsent,
 } from "@/lib/ads/fire-google-ads-conversion";
+import { cookieStripPending } from "@/components/layout/cookie-banner";
 import { APP_VIEWPORT_HEIGHT_CLASS } from "@/lib/app-viewport";
+import { forgetAlinaAvatarConfig, readAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
 import type { AlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import {
   AlinaReturnButton,
@@ -48,6 +50,14 @@ const GREY_STEPS = [
   "grayscale-0 opacity-100",
 ] as const;
 
+/**
+ * Alina's scene is shown only when the area her sheet stands in is at least this
+ * tall. Measured in a real browser (2026-12-07): at 547 px the question and every
+ * answer button are visible below the scene; at 443 px (a 360×640 phone with the
+ * cookie strip) the question is hidden.
+ */
+export const ALINA_SCENE_MIN_AREA_PX = 540;
+
 function greyStep(answered: number, total: number): string {
   const level = total > 0 ? Math.round((Math.min(answered, total) / total) * 3) : 3;
   return GREY_STEPS[level];
@@ -86,16 +96,31 @@ export function QuickDemoPage({
   const [inBuilder, setInBuilder] = useState(false);
   /** False past the proposal's time limit (återinträde): the server gives no download then. */
   const [live, setLive] = useState(true);
-  const [switchAccount, setSwitchAccount] = useState(false);
   const [busy, setBusy] = useState<"builder" | "download" | null>(null);
   const [message, setMessage] = useState("");
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [greeting, setGreeting] = useState(true);
+  /** H30 PR B: the state call offered Alina's voice (it set the page's pass). */
+  const [voiceOffered, setVoiceOffered] = useState(false);
+  /** `/api/alina/config` answered on for that pass: the scene is in her panel. */
+  const [voiceOn, setVoiceOn] = useState(false);
+  /**
+   * The visitor turned the voice off, or the scene could not speak: no scene
+   * until the page is loaded again, also after the back button's new state call.
+   */
+  const voiceDropped = useRef(false);
+  /**
+   * The area Alina's sheet stands in (the window minus the header and the phone
+   * cookie strip) is tall enough for her scene above the question and the
+   * answers. On a small phone that is first true once the cookie strip is gone;
+   * until then the page is in text, as without voice.
+   */
+  const areaRef = useRef<HTMLDivElement>(null);
+  const [sceneFits, setSceneFits] = useState(true);
   const withAlina = Boolean(alina);
   const viewed = useRef(false);
   const initialized = useRef(false);
   const editKey = useRef<string | undefined>(undefined);
-  const pendingStart = useRef<{ answers: AlinaAnswerPayload[] } | undefined>(undefined);
   const action = useCallback(
     (data: object) =>
       fetch(`/api/kostnadsfri/${slug}/demo`, {
@@ -130,6 +155,7 @@ export function QuickDemoPage({
           setLive(state.live !== false);
           setRemaining(state.remaining);
           setVerifying(state.verifying ?? 0);
+          setVoiceOffered(state.voice === true && !voiceDropped.current);
         })
         .catch(() => setStateFailed(true))
         .finally(() => setStateLoaded(true)),
@@ -168,14 +194,14 @@ export function QuickDemoPage({
       if (!event.persisted) return;
       setBusy(null);
       if (!withAlina) return;
-      pendingStart.current = undefined;
       setAnswers([]);
       setPeek(false);
       setAlinaError("");
       setMessage("");
-      setSwitchAccount(false);
       setGreeting(true);
       setReturning(false);
+      setVoiceOffered(false);
+      setVoiceOn(false);
       // Forget what the link allowed before: if the new state call fails, the page
       // shows the reload card, not the old question flow.
       setCanStart(false);
@@ -193,15 +219,51 @@ export function QuickDemoPage({
     };
   }, [loadState, withAlina]);
 
+  // Asked only after the state call, which sets the pass the config reads. The key
+  // keeps this answer apart from the one cached for a signed-in visitor.
+  useEffect(() => {
+    if (!alina || !voiceOffered) return;
+    let active = true;
+    void readAlinaAvatarEnabled("campaign:" + slug).then((enabled) => {
+      if (active) setVoiceOn(enabled);
+    });
+    return () => {
+      active = false;
+    };
+  }, [alina, voiceOffered, slug]);
+
+  useEffect(() => {
+    const area = areaRef.current;
+    if (!area || !withAlina || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const height = entries.at(-1)?.contentRect.height;
+      // The phone cookie strip comes a moment after the page and takes its
+      // height from the area: no scene before it is there, or it would come,
+      // say the greeting and go away again.
+      if (typeof height === "number") setSceneFits(height >= ALINA_SCENE_MIN_AREA_PX && !cookieStripPending());
+    });
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [withAlina]);
+
+  // The scene cannot speak (cap, talserver error), or the visitor chose «Stäng av
+  // rösten»: text for the rest of the visit.
+  const dropVoice = useCallback(() => {
+    voiceDropped.current = true;
+    forgetAlinaAvatarConfig();
+    setVoiceOffered(false);
+    setVoiceOn(false);
+  }, []);
+
   const alinaPending = Boolean(alina) && !stateLoaded;
   const alinaQuestions = Boolean(alina) && stateLoaded && canStart && !inBuilder;
   const alinaReturning = Boolean(alina) && stateLoaded && canStart && inBuilder;
   const greyed = (alinaPending || alinaQuestions) && !peek;
 
-  // `start` bär Alinas svar och skickas bara från hennes byggknapp; kontobytet
-  // skickar samma svar igen.
-  async function openBuilder(confirmSwitch = false, start?: { answers: AlinaAnswerPayload[] }) {
-    pendingStart.current = start;
+  // `start` bär Alinas svar och skickas bara från hennes byggknapp. Den som är
+  // inloggad med ett annat konto byts till inbjudans konto av servern, utan steg
+  // (ägarbeslut 2026-12-08).
+  async function openBuilder(start?: { answers: AlinaAnswerPayload[] }) {
     const fromAlina = alinaQuestions || alinaReturning;
     let navigating = false;
     let lostAccess = false;
@@ -212,15 +274,9 @@ export function QuickDemoPage({
       const res = await action({
         kind: "builder",
         editKey: editKey.current,
-        switchAccount: confirmSwitch,
         ...(start ? { start } : {}),
       });
       const result = await res.json();
-      if (result.requiresAccountSwitch) {
-        setSwitchAccount(true);
-        setMessage(result.error);
-        return;
-      }
       const target =
         res.ok && typeof result.url === "string"
           ? new URL(result.url, window.location.origin)
@@ -251,6 +307,8 @@ export function QuickDemoPage({
     );
   }
 
+  // Undantag från registreringen vid nedladdning (docs/decisions 2026-12-08,
+  // punkt 6): förslagets HTML-fil finns före byggaren och kampanjkontot.
   async function download() {
     setBusy("download");
     setMessage("");
@@ -323,7 +381,7 @@ export function QuickDemoPage({
               {inBuilder ? "Ladda ned ursprungsförslaget" : "Ladda ned"}
             </button>
           )}
-          {canBuild && !switchAccount && !alinaQuestions && (
+          {canBuild && !alinaQuestions && (
             <button
               className={`${primary}${greeting ? " max-sm:hidden" : ""}`}
               type="button"
@@ -338,24 +396,7 @@ export function QuickDemoPage({
       <div role="status" aria-live="polite" className={message ? "px-4 py-2 text-sm" : "sr-only"}>
         {message}
       </div>
-      {switchAccount && canBuild && (
-        <div className="flex flex-wrap gap-2 px-4 pb-3">
-          <button className={primary} onClick={() => openBuilder(true, pendingStart.current)} disabled={Boolean(busy)}>
-            {alina ? "Byt konto och fortsätt" : "Byt till företagets demo"}
-          </button>
-          <button
-            className={secondary}
-            onClick={() => {
-              setSwitchAccount(false);
-              setMessage("");
-            }}
-            disabled={Boolean(busy)}
-          >
-            Stanna här
-          </button>
-        </div>
-      )}
-      <div className={`relative flex min-h-0 flex-1 justify-center bg-zinc-900${alina ? " overflow-hidden" : ""}`}>
+      <div ref={areaRef} className={`relative flex min-h-0 flex-1 justify-center bg-zinc-900${alina ? " overflow-hidden" : ""}`}>
         {/* Alina comes before the base page in the source, so Tab reaches her
             choices first; she is positioned on top, so the layout is the same. */}
         {alina && alinaPending && <AlinaWaiting />}
@@ -367,9 +408,11 @@ export function QuickDemoPage({
             building={busy === "builder"}
             error={alinaError || undefined}
             onAnswer={answer}
-            onBuild={() => openBuilder(false, { answers: answers.map(alinaAnswerPayload) })}
+            onBuild={() => openBuilder({ answers: answers.map(alinaAnswerPayload) })}
             onPeek={() => setPeek(true)}
             returning={returning}
+            voice={voiceOffered && voiceOn && sceneFits}
+            onVoiceUnavailable={dropVoice}
           />
         )}
         {alina && alinaQuestions && peek && (
@@ -463,7 +506,7 @@ export function QuickDemoPage({
                 </span>
               </p>
               <div className="mt-2 flex flex-wrap gap-2 sm:mt-3">
-                {canBuild && !switchAccount && (
+                {canBuild && (
                   <button
                     className={primary}
                     type="button"

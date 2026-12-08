@@ -97,7 +97,7 @@ export const TYPICAL_GENERATION_CREDITS: {
     pro: { low: 9, high: 15 },
     max: { low: 10, high: 21 },
     codex: { low: 10, high: 21 },
-    anthropic: { low: 25, high: 54 },
+    anthropic: { low: 20, high: 42 },
     ultra: { low: 47, high: 103 },
   },
   promptRefine: {
@@ -105,7 +105,7 @@ export const TYPICAL_GENERATION_CREDITS: {
     pro: { low: 6, high: 11 },
     max: { low: 6, high: 13 },
     codex: { low: 6, high: 13 },
-    anthropic: { low: 15, high: 32 },
+    anthropic: { low: 11, high: 25 },
     ultra: { low: 27, high: 58 },
   },
 };

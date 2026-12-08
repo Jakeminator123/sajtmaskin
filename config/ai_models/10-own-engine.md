@@ -38,7 +38,7 @@ Körningen använder `reasoningMode: "standard"`. Extra hög använder Astra hig
    finns bara som dolda val. Äldre `fast` normaliseras till `premium`.
 2. `canonicalModelIdToOwnModelId` i [`src/lib/models/catalog.ts`](../../src/lib/models/catalog.ts)
    mappar profilen till en **konkret modellsträng** (`gpt-6.2-sol`, `gpt-6.2-astra` eller
-   `claude-opus-4.8`). Nya chattar sparar profilen vid skapande. För äldre rader utan sparad profil tolkas Sol som Mellan och Astra som Extra hög.
+   `claude-opus-5.5`). Nya chattar sparar profilen vid skapande. För äldre rader utan sparad profil tolkas Sol som Mellan och Astra som Extra hög.
    Det gäller även `gpt-6.1-sol` och `gpt-5.6-sol` i äldre rader; OpenAI-deprecerade
    `gpt-5.3-codex` och `gpt-4.1` aliasas till `gpt-6.2-sol`.
 3. [`src/lib/gen/engine.ts`](../../src/lib/gen/engine.ts) anropar `streamText` med modellen från [`getOpenAIModel`](../../src/lib/gen/models.ts) (namnet är historiskt — även Anthropic går här).
@@ -50,10 +50,12 @@ Env-nycklar finns i **`buildProfiles.envKeys`** (samma som tidigare `SAJTMASKIN_
 
 ## Anthropic: `x.y` i kod → `x-y` mot API
 
-- Intern ID är `claude-opus-4.8` (Sonnet 4.6 pensionerad 2026-06-28 → aliasas till Opus via `aliasRetiredModelId` i `catalog.ts`).
+- Intern ID är `claude-opus-5.5` (Fable 5.2 är dyrare alternativ, Opus 4.8 reserv; Sonnet 4.6 pensionerad 2026-06-28 → aliasas till Opus via `aliasRetiredModelId` i `catalog.ts`).
 - [`createProviderLanguageModel`](../../src/lib/gen/models.ts) ersätter **sista** `x.y` med `x-y` innan anrop till Anthropic SDK. Både `getOpenAIModel` och [`createDirectModel`](../../src/lib/builder/direct-model.ts) går via den.
 
-För **officiella Claude API-modell-ID** (direkt API, inte gateway), se [Models overview](https://platform.claude.com/docs/en/about-claude/models/overview) — t.ex. `claude-opus-4-8`, `claude-sonnet-4-6`. Själva anropet beskrivs i [Messages API](https://docs.anthropic.com/en/api/messages).
+För **officiella Claude API-modell-ID** (direkt API, inte gateway), se [Models overview](https://platform.claude.com/docs/en/about-claude/models/overview) — t.ex. `claude-opus-5-5`, `claude-fable-5-2`, `claude-opus-4-8`.
+
+Anthropic-anrop i motor, fixer och verifierare byggs av `buildAnthropicProviderOptions` i [`engine.ts`](../../src/lib/gen/engine.ts): `xhigh` skickas som `xhigh` till Claude 5-modeller och som `max` till äldre, och Fable 5.2 → Opus 5.5 → Opus 4.8 skickas som server-side `fallbacks` (Claude API kör om svaret på nästa modell om säkerhetsklassaren avböjer). Själva anropet beskrivs i [Messages API](https://docs.anthropic.com/en/api/messages).
 
 ## Tokenbudget
 

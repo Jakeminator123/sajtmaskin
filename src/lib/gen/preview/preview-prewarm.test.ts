@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { getBaselinePackagePins } from "../export/project-scaffold";
 
 const h = vi.hoisted(() => ({
   featureState: { previewPrewarm: false as boolean },
@@ -146,7 +147,7 @@ describe("prewarmPreviewSession", () => {
     expect(packageJson.dependencies["@supabase/supabase-js"]).toBeTruthy();
     // Baseline pins still apply.
     expect(packageJson.dependencies.next).toBeTruthy();
-    expect(packageJson.dependencies.sonner).toBe("2.0.7");
+    expect(packageJson.dependencies.sonner).toBe(getBaselinePackagePins().sonner);
     expect(arg.filesJson["app/page.tsx"]).toContain("Förbereder förhandsvisning");
   });
 

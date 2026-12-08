@@ -12,9 +12,10 @@ let pending: { visitor: string; request: Promise<boolean> } | null = null;
 /**
  * Whether Alina's talserver serves this visitor. `/api/alina/config` is the
  * only switch: it answers `enabled` when the hosted talserver is configured
- * (`ALINA_STUDIO_URL` + `ALINA_BRIDGE_TOKEN`, see `alina-hosted.ts`) and the
- * caller passes its access check, or when the local studio runs in dev.
- * Everything else (404, 401/403, network error) means plain text.
+ * (`ALINA_STUDIO_URL` + `ALINA_BRIDGE_TOKEN`, see `alina-hosted.ts`), the
+ * caller is in `ALINA_AVATAR_AUDIENCE` and within the daily cap, or when the
+ * local studio runs in dev. Everything else (`{ enabled: false, reason }`,
+ * 404, 401/403, network error) means plain text.
  *
  * Share a successful response for the current visitor. A failed request can
  * be retried on the next mount, and an account change always checks again.
@@ -27,7 +28,9 @@ export function readAlinaAvatarEnabled(visitor = visitorKey(useAuthStore.getStat
         if (pending?.request === request) pending = null;
         return false;
       }
-      const data = (await response.json()) as { enabled?: unknown } | null;
+      const data = (await response.json()) as { enabled?: unknown; reason?: unknown } | null;
+      // A talserver or counter outage is retried on the next mount, like a 503 (H30).
+      if (data?.reason === "unavailable" && pending?.request === request) pending = null;
       return data?.enabled === true;
     })
     .catch(() => {
@@ -53,6 +56,11 @@ export function useAlinaAvatarEnabled(): boolean {
   return config?.visitor === visitor && config.enabled;
 }
 
-export function resetAlinaAvatarConfigForTests(): void {
+/** Ask `/api/alina/config` again on the next mount, after the scene went back to text (H30). */
+export function forgetAlinaAvatarConfig(): void {
   pending = null;
+}
+
+export function resetAlinaAvatarConfigForTests(): void {
+  forgetAlinaAvatarConfig();
 }

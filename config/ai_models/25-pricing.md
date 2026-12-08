@@ -47,9 +47,13 @@ Requests över 272k input debiteras 2× input / 1,5× output.
 
 | Modell              | Input                | Output               | Fast mode (in/ut) | Status                                                                                  |
 | ------------------- | -------------------- | -------------------- | ----------------- | --------------------------------------------------------------------------------------- |
-| `claude-opus-4.8`   | $5.00                | $25.00               | $10 / $50         | **Opus-default** (`anthropic`-profilens byggmodell + alla faser)                        |
+| `claude-opus-5.5`   | $4.00                | $20.00               | $8 / $40          | **Opus-default** (`anthropic`-profilens byggmodell + alla faser)                        |
+| `claude-fable-5.2`  | $8.00                | $40.00               | —                 | Dyrare toppval, inte default; reserv Opus 5.5 → Opus 4.8                                 |
+| `claude-opus-4.8`   | $5.00                | $25.00               | $10 / $50         | Reserv för Opus 5.5                                                                     |
 | `claude-opus-4.6`   | $5.00                | $25.00               | —                 | Legacy (kvar för persisterad data)                                                      |
 | `claude-sonnet-4.6` | se Anthropic pricing | se Anthropic pricing | —                 | Pensionerad 2026-06-28 → aliasas till `claude-opus-4.8` (endast historisk pris/display) |
+
+Opus 5.5 och Fable 5.2 lades in 2026-12-07 från Claude-API-referensen, inte verifierade med eget anrop (se `pricing.json`).
 
 `claude-opus-4.8` släpptes 2026-05-28, samma pris som 4.7, **1M kontext default**
 (var 200k), 128k max output, `effort` default `high`. API-ID: `claude-opus-4-8`
@@ -71,7 +75,7 @@ Requests över 272k input debiteras 2× input / 1,5× output.
 | `live_review` (visuell kontroll, high) | `gpt-6.2-astra` med Sol high som reserv | hög |
 | `backoffice_scaffold_wizard_guide` (`low`)                                   | `gpt-6.2-sol`                          | medel      |
 | `backoffice_dossier_curation` (`medium`)                                        | `gpt-6.2-sol`                          | medel      |
-| `phaseRouting.anthropic`                                                        | `claude-opus-4.8`                      | hög        |
+| `phaseRouting.anthropic` (`selected_build_model`)                               | `claude-opus-5.5`                      | hög        |
 | `audit_structured` (inloggad Avancerad)                                         | `openai/gpt-6.2-astra` (reserv `gpt-6.2-sol`), båda high | hög |
 | `audit_structured_public` (gratis `/analys` + betald Vanlig, `medium`, ingen Luna-reserv) | `openai/gpt-6.2-sol` | medel |
 | utility (`project_analyze`, `text_analyze`, `inspector_ai_match`, `analyze_*`, `domain_suggestions`, `match_classifier`, `prompt_rewrite`, effort enligt arbetsuppgift) | `gpt-6.2-sol` | medel |

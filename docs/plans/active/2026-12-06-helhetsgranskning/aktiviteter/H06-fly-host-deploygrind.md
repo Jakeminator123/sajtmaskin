@@ -14,15 +14,15 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 **PR:** #1959, mergad till `preview` (`9429b4fe4`). Ingen Fly-deploy gjordes i PR:en.
 
-**Omdeploy:** 2026-12-06 10:03Z deployades hosten om från `54423dc72` (då `origin/preview`), Fly-release v75, och `/health` visade samma SHA. Föregående release v74 var byggd från grencommiten `a2c944fc5` och saknade #1826, #1901 och #1916. Hostens release efter våg 3 är inte kontrollerad.
+**Omdeploy:** 2026-12-06 10:03Z deployades hosten om från `54423dc72` (då `origin/preview`), Fly-release v75, och `/health` visade samma SHA. Föregående release v74 var byggd från grencommiten `a2c944fc5` och saknade #1826, #1901 och #1916. Senare releaser enligt `fly releases`: v76 (2026-12-06 23:28Z, källcommit inte kontrollerad), v77 (2026-12-07 13:36Z) från `aac3a041f` vid promoten #1995 och v78 (15:11Z) från `edff23ea2` vid promoten #2002. Efter v77 och v78 visade `/health` samma SHA.
 
 | Åtgärd | Läge | Varför eller nästa steg |
 |---|---|---|
 | 1. Spärra deploy utanför preview och master | Byggd | `deploy.cjs` kräver att HEAD finns i `origin/preview` eller `origin/master` (nödflagga `--allow-unmerged`) och läser `/health` efter deploy. README säger att hosten delas av produktion och staging. |
-| 2. Synlighetsluckor i kort-sidesvägen | Byggd | `invisible` och `inert` räknas som dolda. Ändringen körs i hosten och gäller först efter nästa Fly-deploy. |
+| 2. Synlighetsluckor i kort-sidesvägen | Byggd | `invisible` och `inert` räknas som dolda. Ändringen körs i hosten och finns i drift sedan senast v77 (2026-12-07). |
 | 3. Automatisk deploy (H06b) | Återstår | CI-behörighet. Kräver `FLY_API_TOKEN` och registrerat ägarbeslut, egen PR. |
 
-**Uppföljning ur granskningarna:** deploygrinden tillåter att en gammal mergad commit deployas (P2 i första granskningen). Ägaren avgör om hosten ska följa `preview` före promote eller deployas om från `master` (nu eller vid promote).
+**Uppföljning ur granskningarna:** deploygrinden tillåter att en gammal mergad commit deployas (P2 i första granskningen). Hosten deployades om på ägarens ord vid båda promoterna 2026-12-07 från promotens källcommit, så `preview-host/` i drift är densamma som på `master`.
 
 ## Mål
 
@@ -41,7 +41,7 @@ Preview-hosten ska bara kunna deployas från en commit som finns i `origin/previ
 - **Insats:** S. **Påverkan:** 4.
 - **Varför:** Fram till 2026-12-06 körde produktionens kunder en host från en omergad grencommit (v74, `a2c944fc5`) som saknade #1826, #1901 och #1916. Omdeployen är gjord (v75, se Läge). Vid granskningen saknade `deploy.cjs` en ancestry-kontroll, så det kunde hända igen. Hosten saknar staging, så varje deploy når produktion.
 - **Hur:** 1) Utfört 2026-12-06: omdeploy från `54423dc72` (origin/preview), release v75; se Läge. 2) Lägg till en grind i preview-host/scripts/deploy.cjs: kör `git fetch origin preview master`; HEAD måste klara `git merge-base --is-ancestor HEAD origin/preview` eller `git merge-base --is-ancestor HEAD origin/master`, annars avbryts deployen om inte en uttrycklig nödflagga (t.ex. `--allow-unmerged`) anges. Testa i preview-host/scripts. 3) Lägg till en rad i preview-host/README.md (Deploy till Fly) om att hosten delas av produktion och staging.
-- **Risk:** Låg för grinden. Hosten kör sedan v75 preview-kod (`54423dc72`), inklusive #1945, som ännu inte är promotad till master; grinden tillåter det eftersom commiten finns i origin/preview. Den förra releasen v74 var byggd från #1945-grenen och innehöll redan samma kod, så omdeployen förde inte ut något nytt opromotat. Ägaren bekräftar att hosten får följa `preview` före promote (M1), eller beordrar omdeploy från `origin/master` (ägaruppgift i masterplanen).
+- **Risk:** Låg för grinden. Grinden släpper igenom varje commit som finns i origin/preview, också opromotad kod. 2026-12-06 körde hosten v75 med preview-kod (`54423dc72`), inklusive #1945 före promote; den förra releasen v74 var byggd från #1945-grenen och innehöll redan samma kod. Vid promoterna 2026-12-07 deployades hosten om från promotens källcommit (v77 och v78), så den kör samma `preview-host/` som `master`.
 
 ### 2. #1945: täta synlighetsluckorna i kort-sidesvägen
 

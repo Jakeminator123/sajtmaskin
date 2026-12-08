@@ -204,7 +204,7 @@ const BUILTIN_PACKAGES = new Set([
  * i `RADIX_PRIMITIVE_RANGES` mot registret.
  */
 const CANONICAL_PROJECT_DEPENDENCY_PINS = {
-  "radix-ui": "1.8.1",
+  "radix-ui": "1.8.3",
 } as const satisfies Readonly<Record<string, string>>;
 
 export const KNOWN_PACKAGES: Record<string, string> = {
@@ -369,7 +369,7 @@ export const KNOWN_PACKAGES: Record<string, string> = {
  * them instead of the unified `radix-ui`). Most are 1.x, but not all — a
  * blanket `^1` would ask npm for a major that was never published for e.g.
  * dropdown-menu/select (2.x) or form (0.x). The non-1.x majors below are the
- * ones `radix-ui@1.8.1` itself depends on; `dep-completer.test.ts` locks them
+ * ones the installed `radix-ui` itself depends on; `dep-completer.test.ts` locks them
  * against the installed `radix-ui` manifest.
  */
 const RADIX_PRIMITIVE_PREFIX = "@radix-ui/react-";
@@ -384,7 +384,7 @@ export const RADIX_PRIMITIVE_RANGES: Readonly<Record<string, string>> = {
   "@radix-ui/react-form": "^0.3",
   "@radix-ui/react-one-time-password-field": "^0.2",
   "@radix-ui/react-password-toggle-field": "^0.2",
-  "@radix-ui/react-use-effect-event": "^0.0.5",
+  "@radix-ui/react-use-effect-event": "^0.0.6",
   "@radix-ui/react-use-is-hydrated": "^0.1",
 };
 
@@ -598,9 +598,10 @@ export function mergeMissingDependenciesIntoPackageJson(
 ): { packageJson: Record<string, unknown>; mergedCount: number } {
   const nextPackageJson = { ...packageJson };
   const dependencies = toDependencyRecord(nextPackageJson.dependencies);
+  const devDependencies = toDependencyRecord(nextPackageJson.devDependencies);
   let mergedCount = 0;
   for (const [name, version] of Object.entries(missingDependencies)) {
-    if (dependencies[name]) continue;
+    if (dependencies[name] || devDependencies[name]) continue;
     dependencies[name] = version;
     mergedCount += 1;
   }

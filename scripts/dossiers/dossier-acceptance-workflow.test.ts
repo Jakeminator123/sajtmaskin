@@ -112,6 +112,26 @@ describe("promotion requires every dossier", () => {
       expect(lines).toContain("reason=deferred-to-promote");
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
+  it("wires the actual ci-tung label from the workflow payload into the scope output", () => {
+    const dir = mkdtempSync(resolve(tmpdir(), "dossier-label-scope-"));
+    const output = resolve(dir, "output");
+    try {
+      const result = spawnSync(process.execPath, ["scripts/dossiers/acceptance-scope.mjs"], {
+        env: {
+          ...process.env, GITHUB_EVENT_NAME: "pull_request", GITHUB_TOKEN: "",
+          SAJTMASKIN_PR_BASE_REF: "preview", SAJTMASKIN_PR_BASE_SHA: "", SAJTMASKIN_PR_HEAD_SHA: "",
+          SAJTMASKIN_PR_LABELS: '["needs-review","ci-tung"]', GITHUB_OUTPUT: output,
+        },
+        encoding: "utf8",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      // The empty SHAs make the diff unprovable, so the opted-in PR builds everything.
+      const lines = readFileSync(output, "utf8").split("\n");
+      expect(lines).toContain("run_matrix=true");
+      expect(lines).toContain("matrix_mode=full");
+      expect(lines).toContain("reason=ci-tung-unproven-full");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
   it("wires the actual promotion event into full scope output", () => {
     const dir = mkdtempSync(resolve(tmpdir(), "dossier-promote-scope-"));
     const output = resolve(dir, "output");
@@ -289,6 +309,60 @@ describe("dossier acceptance scope", () => {
       deferredDossiers: acceptanceCatalog().map(entry => entry.id),
     });
     expect(result.matched).toEqual(["src/components/ui/button.tsx", ".node-version"]);
+  });
+
+  describe("the opt-in ci-tung label on a Preview PR", () => {
+    const labeled = (stdout: string, labels: unknown = '["ci-tung"]', status = 0) => decideAcceptanceScope({
+      eventName: "pull_request", baseRef: "preview", labels,
+      baseSha: "a".repeat(40),
+      headSha: "b".repeat(40),
+      gitCommand: () => ({ status, stdout, stderr: status ? "git diff failed" : "" }),
+    });
+
+    it("builds only the dossiers the diff affects", () => {
+      expect(labeled("M\0data/dossiers/hard/vercel-analytics/components/analytics-providers.tsx\0")).toMatchObject({
+        runMatrix: true, matrixMode: "affected", dossiers: ["vercel-analytics"], reason: "ci-tung-affected",
+        classificationError: null,
+      });
+    });
+
+    it("builds the full catalog for a shared input", () => {
+      expect(labeled("M\0src/components/ui/button.tsx\0")).toMatchObject({
+        runMatrix: true, matrixMode: "full", dossiers: acceptanceCatalog().map(entry => entry.id),
+        reason: "ci-tung-affected",
+      });
+    });
+
+    it("builds nothing for a diff outside the acceptance contract, such as docs or slask", () => {
+      for (const path of ["README.md", "slask/try.ts", "src/app/builder/page.tsx"]) {
+        expect(labeled(`M\0${path}\0`), path).toMatchObject({
+          runMatrix: false, matrixMode: "none", dossiers: [], reason: "ci-tung-no-acceptance-paths",
+        });
+      }
+    });
+
+    it("fails an unprovable labeled diff into the full catalog", () => {
+      const result = labeled("", '["ci-tung"]', 1);
+      expect(result).toMatchObject({
+        runMatrix: true, matrixMode: "full", dossiers: acceptanceCatalog().map(entry => entry.id),
+        reason: "ci-tung-unproven-full",
+      });
+      expect(result.classificationError).toContain("git diff failed");
+    });
+
+    it.each([[], ["run-full-ci"], ["dependencies"], "not-json"])("keeps other labels deferred: %j", (labels) => {
+      expect(labeled("M\0data/dossiers/hard/vercel-analytics/instructions.md\0", labels)).toMatchObject({
+        runMatrix: false, reason: "deferred-to-promote", deferredDossiers: ["vercel-analytics"],
+      });
+    });
+
+    it("never lets a label reach a Preview push", () => {
+      expect(decideAcceptanceScope({
+        eventName: "push", ref: "refs/heads/preview", labels: ["ci-tung"],
+        baseSha: "a".repeat(40), headSha: "b".repeat(40),
+        gitCommand: () => ({ status: 0, stdout: "M\0data/dossiers/hard/vercel-analytics/instructions.md\0" }),
+      })).toMatchObject({ runMatrix: false, reason: "deferred-to-promote" });
+    });
   });
 
   it("an unclassifiable Preview diff is still deferred; the error is only reported", () => {
@@ -572,7 +646,8 @@ describe("PR metadata and retargeting regression", () => {
   it("never creates a new acceptance suite when the title or checklist changes", () => {
     // GitHub can leave the required identity Expected when a newer edited suite
     // is entirely skipped. Simulating a dynamic job name did not catch that.
-    expect(document.on.pull_request.types).toEqual(["opened", "synchronize", "reopened", "ready_for_review"]);
+    // `labeled` is not metadata: it re-runs the full decision (never a skip).
+    expect(document.on.pull_request.types).toEqual(["opened", "synchronize", "reopened", "ready_for_review", "labeled"]);
     expect(document.jobs["dossier-acceptance"].name).toBe("dossier-acceptance");
     expect(document.jobs.scope.if).toBeUndefined();
     expect(workflow).not.toContain("github.event.changes");
@@ -617,7 +692,7 @@ describe("master-only acceptance receipt", () => {
     const evaluate = (expression: string) => runInNewContext(expression.replace(/^\$\{\{\s*|\s*\}\}$/gu, ""), context, { timeout: 100 });
     return { name: evaluate(job.name), run: Boolean(evaluate(job.if)) };
   }
-  it.each(["opened", "synchronize", "ready_for_review", "reopened"])("requires a separate full receipt for master %s", action => {
+  it.each(["opened", "synchronize", "ready_for_review", "reopened", "labeled"])("requires a separate full receipt for master %s", action => {
     expect(receipt("master", action)).toEqual({ name: "dossier-acceptance-master", run: true });
   });
   it.each(["preview", "release", ""])("never publishes even a skipped master identity on base %s", base => {

@@ -84,6 +84,10 @@ entrancePoster.onload = () => {
   if (phase === "ENTRÉ" && film.readyState < 2) draw(entrancePoster);
 };
 entrancePoster.src = "entre-start.webp";
+function unavailable() {
+  // The enclosing chat hides the scene and keeps answering in text (H30).
+  if (embedded && !editing && parent !== window) parent.postMessage({ type: "alina:unavailable" }, location.origin);
+}
 function reportState(value) {
   phase = value;
   el("state").textContent = value;
@@ -621,7 +625,10 @@ async function queueSpeech(body, {method = config.method, readyAt = Date.now(), 
     }
     return true;
   } catch (err) {
-    if (current === epoch) el("line").textContent = err.message;
+    if (current === epoch) {
+      el("line").textContent = err.message;
+      if (!audition) unavailable();
+    }
     return false;
   } finally {
     if (speechInFlight === current) speechInFlight = null;
@@ -799,6 +806,15 @@ window.addEventListener("message", (event) => {
     void queueSpeech({ kind: "reply", text: event.data.text }, {readyAt: event.data.readyAt ?? Date.now()});
   }
 });
+function startScene() {
+  // `greet=0`: the embedding page says its own first line, so no welcome or entrance (H30 PR B).
+  if (connected && config.enabled && !editing && params.get("greet") !== "0") greet();
+  else if (editing && params.get("pose") === "sova") startSleep();
+  else {
+    playIdle();
+    scheduleSleep();
+  }
+}
 (async () => {
   try {
     config = { ...config, ...(await api("/api/alina/config")) };
@@ -808,10 +824,6 @@ window.addEventListener("message", (event) => {
   }
   hydrate();
   if (parent !== window) parent.postMessage({ type: "alina:ready" }, location.origin);
-  if (connected && config.enabled && !editing) greet();
-  else if (editing && params.get("pose") === "sova") startSleep();
-  else {
-    playIdle();
-    scheduleSleep();
-  }
+  if (!connected || !config.enabled) unavailable();
+  startScene();
 })();

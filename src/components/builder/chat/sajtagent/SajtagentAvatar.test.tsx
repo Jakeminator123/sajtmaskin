@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawMessage } from "@/lib/openclaw/openclaw-store";
@@ -9,6 +9,7 @@ type StageProps = {
   userTurn?: string;
   interrupted?: boolean;
   maxHeight?: string;
+  onUnavailable?: () => void;
 };
 
 const state = vi.hoisted(() => ({
@@ -21,10 +22,12 @@ const state = vi.hoisted(() => ({
   stage: null as StageProps | null,
   mounts: 0,
   unmounts: 0,
+  forget: vi.fn(),
 }));
 vi.mock("./SajtagentProvider", () => ({ useSajtagent: () => state.agent }));
 vi.mock("@/lib/avatar/use-alina-config", () => ({
   useAlinaAvatarEnabled: () => state.configEnabled,
+  forgetAlinaAvatarConfig: state.forget,
 }));
 vi.mock("@/components/avatar/alina-stage", () => ({
   AlinaStage: (props: StageProps) => {
@@ -47,6 +50,7 @@ const message = (
 ): OpenClawMessage => ({ id, role, content, timestamp: 1, kind: "chat", delivery: "complete", ...extra });
 
 beforeEach(() => {
+  state.forget.mockClear();
   state.configEnabled = true;
   state.agent = {
     available: true,
@@ -165,6 +169,20 @@ describe("SajtagentAvatar — byggkubens Alina-sida (variant stage)", () => {
     expect(screen.getByText("Skriv eller använd mikrofonen i textrutan nedanför.")).toBeTruthy();
     expect(screen.queryByText(/chattsidan/)).toBeNull();
   });
+
+  it.each(["stage", "inline"] as const)(
+    "går tillbaka till text när scenen inte kan tala, och frågar om konfigurationen nästa gång (H30, %s)",
+    (variant) => {
+      render(<SajtagentAvatar variant={variant} />);
+      fireEvent.click(screen.getByRole("button", { name: "Visa Alina" }));
+      act(() => state.stage!.onUnavailable!());
+      expect(screen.queryByTitle("Alina i studion")).toBeNull();
+      expect(screen.queryByRole("button", { name: /Alina/ })).toBeNull();
+      if (variant === "stage")
+        expect(screen.getByRole("status").textContent).toContain("Hon svarar som vanligt i text");
+      expect(state.forget).toHaveBeenCalledOnce();
+    },
+  );
 
   it("säger att hon svarar i text när talservern saknas", () => {
     state.configEnabled = false;

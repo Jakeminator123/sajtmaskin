@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CANONICAL_MODEL_IDS } from "./catalog";
 import {
   resolvePhaseModel,
@@ -83,17 +83,31 @@ describe("resolvePhaseModel", () => {
     expect(resolvePhaseModel("codex", "deploy-assistant").modelId).toBe("gpt-6.2-sol");
   });
 
-  it("anthropic tier uses Claude Opus 4.8 across all phases (Sonnet retired)", () => {
+  it("anthropic tier uses Claude Opus 5.5 across all phases (Sonnet retired)", () => {
     const planner = resolvePhaseModel("anthropic", "planner");
     const verifier = resolvePhaseModel("anthropic", "verifier");
     const generator = resolvePhaseModel("anthropic", "generator");
     const fixer = resolvePhaseModel("anthropic", "fixer");
 
-    expect(planner.modelId).toBe("claude-opus-4.8");
-    expect(generator.modelId).toBe("claude-opus-4.8");
-    expect(verifier.modelId).toBe("claude-opus-4.8");
-    expect(fixer.modelId).toBe("claude-opus-4.8");
+    expect(planner.modelId).toBe("claude-opus-5.5");
+    expect(generator.modelId).toBe("claude-opus-5.5");
+    expect(verifier.modelId).toBe("claude-opus-5.5");
+    expect(fixer.modelId).toBe("claude-opus-5.5");
     expect(verifier.reason).toBe("anthropic-tier-unified");
+    expect(planner.reason).toBe("anthropic-tier-unified");
+  });
+
+  describe("anthropic tier follows SAJTMASKIN_MODEL_ANTHROPIC", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("routes every phase to the configured Claude model instead of a hardcoded id", () => {
+      vi.stubEnv("SAJTMASKIN_MODEL_ANTHROPIC", "claude-fable-5.2");
+      for (const phase of PHASES) {
+        expect(resolvePhaseModel("anthropic", phase).modelId).toBe("claude-fable-5.2");
+      }
+    });
   });
 
   it("routes the build profiles to the selected model families", () => {
@@ -101,7 +115,7 @@ describe("resolvePhaseModel", () => {
     expect(resolvePhaseModel("pro", "generator").modelId).toBe("gpt-6.2-sol");
     expect(resolvePhaseModel("max", "generator").modelId).toBe("gpt-6.2-sol");
     expect(resolvePhaseModel("codex", "generator").modelId).toBe("gpt-6.2-sol");
-    expect(resolvePhaseModel("anthropic", "generator").modelId).toBe("claude-opus-4.8");
+    expect(resolvePhaseModel("anthropic", "generator").modelId).toBe("claude-opus-5.5");
   });
 });
 
@@ -149,13 +163,13 @@ describe("getPhaseRoutingSummary", () => {
     expect(getPhaseRoutingSummary("codex")).toEqual(getPhaseRoutingSummary("max"));
   });
 
-  it("anthropic tier: Opus 4.8 across every phase (Sonnet retired)", () => {
+  it("anthropic tier: Opus 5.5 across every phase (Sonnet retired)", () => {
     const summary = getPhaseRoutingSummary("anthropic");
-    expect(summary.planner).toBe("claude-opus-4.8");
-    expect(summary.generator).toBe("claude-opus-4.8");
-    expect(summary.fixer).toBe("claude-opus-4.8");
-    expect(summary.verifier).toBe("claude-opus-4.8");
-    expect(summary["deploy-assistant"]).toBe("claude-opus-4.8");
+    expect(summary.planner).toBe("claude-opus-5.5");
+    expect(summary.generator).toBe("claude-opus-5.5");
+    expect(summary.fixer).toBe("claude-opus-5.5");
+    expect(summary.verifier).toBe("claude-opus-5.5");
+    expect(summary["deploy-assistant"]).toBe("claude-opus-5.5");
   });
 });
 

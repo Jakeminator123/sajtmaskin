@@ -541,6 +541,8 @@ export function OpenClawChatPanel({
   // Without a talserver the panel is plain text: no toggle, no stage.
   const avatarAvailable = localAlina;
   const showAvatar = avatarMode && avatarAvailable;
+  // H30: a scene that cannot speak (daily cap, talserver error) turns back to text.
+  const turnAvatarOff = useCallback(() => setAvatarMode(false), [setAvatarMode]);
   const latest = messages[messages.length - 1];
   const alinaUser = showAvatar ? messages.findLast((message) => message.role === "user") : undefined;
   const spokenReply =
@@ -713,6 +715,7 @@ export function OpenClawChatPanel({
               waitingForModel={isStreaming && latest?.alinaWait}
               userTurn={alinaUser?.id}
               expression={requestedAlinaExpression(alinaUser?.content)}
+              onUnavailable={turnAvatarOff}
             />
           ) : null
         ) : isTakeover ? (

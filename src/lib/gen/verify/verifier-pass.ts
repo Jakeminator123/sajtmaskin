@@ -7,7 +7,7 @@ import { generateObject } from "ai";
 import { emailLiterals, normalizeTelephone, phoneLiterals } from "@/lib/builder/customer-contact-order";
 import { parseCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { resolveHtmlInterfaceTag } from "@/lib/gen/autofix/rules/dom-builtin-jsx-fixer";
-import { toAnthropicEffort, type ReasoningEffort, type ReasoningMode } from "@/lib/gen/engine";
+import { buildAnthropicProviderOptions, type ReasoningEffort, type ReasoningMode } from "@/lib/gen/engine";
 import { getOpenAIModel, isAnthropicModel } from "@/lib/gen/models";
 import { resolvePostGenerationVerifierConfig } from "@/lib/gen/verify/post-generation-config";
 import { isBuildBreakingImportFindingId } from "@/lib/gen/preview/should-start-preview";
@@ -686,12 +686,7 @@ export function resolveVerifierProviderOptions(params: {
   const modelId = resolveOwnEngineModelId(params.modelId);
   const { thinking, reasoningEffort, reasoningMode } = params;
   if (isAnthropicModel(modelId)) {
-    return {
-      anthropic: {
-        thinking: thinking ? { type: "adaptive" as const } : { type: "disabled" as const },
-        effort: toAnthropicEffort(reasoningEffort ?? "low"),
-      },
-    };
+    return buildAnthropicProviderOptions({ modelId, thinking, effort: reasoningEffort ?? "low" });
   }
   if (thinking) {
     return {

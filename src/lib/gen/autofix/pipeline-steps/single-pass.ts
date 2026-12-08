@@ -52,7 +52,7 @@ import {
   resolveCapabilityDependencies,
   runDepCompleter,
 } from "../dep-completer";
-import { withoutUnusedThreeStack } from "@/lib/gen/export/project-scaffold";
+import { getBaselinePackagePins, withoutUnusedThreeStack } from "@/lib/gen/export/project-scaffold";
 import { describeDepIssue, validateAndUpgradeDeps } from "../dep-version-validator";
 import { runSecurityChecks } from "../../security/run-security-checks";
 import { toFixEntries, type FixEntryDraft } from "../types";
@@ -1099,8 +1099,15 @@ export async function runAutoFixSinglePass(
     if (pkgIdx >= 0) {
       try {
         const pkg = JSON.parse(fixedFiles[pkgIdx].content) as Record<string, unknown>;
+        // An import fallback is not a model version choice. Keep own-engine
+        // additions on the warm image's exact baseline; imported repos retain
+        // their independent version policy and explicit declarations win below.
+        const baselinePins = context?.verbatimRepo === true ? {} : getBaselinePackagePins();
+        const missingDependencies = Object.fromEntries(
+          Object.entries(allDependencies).map(([name, version]) => [name, baselinePins[name] ?? version]),
+        );
         const { packageJson: mergedPackageJson, mergedCount } =
-          mergeMissingDependenciesIntoPackageJson(pkg, allDependencies);
+          mergeMissingDependenciesIntoPackageJson(pkg, missingDependencies);
         if (mergedCount > 0) {
           fixedFiles[pkgIdx] = {
             ...fixedFiles[pkgIdx],

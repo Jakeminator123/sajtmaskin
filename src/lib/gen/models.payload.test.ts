@@ -7,6 +7,7 @@ import {
   buildPromptAssistModelOptions,
   resolvePromptRewriteModel,
 } from "@/lib/builder/prompt-assist-pre-send";
+import { buildAnthropicProviderOptions } from "./engine";
 import { getOpenAIModel } from "./models";
 
 type CapturedRequest = { url: string; body: Record<string, unknown> };
@@ -63,6 +64,11 @@ describe("Anthropic model selection", () => {
     ["anthropic-direct/claude-opus-4-8", "claude-opus-4-8"],
     ["anthropic-direct/claude-sonnet-4-6", "claude-opus-4-8"],
     ["anthropic-direct/claude-haiku-4-5-20251001", "claude-haiku-4-5-20251001"],
+    // #1913: anthropic-direct must never fall through to OpenAI.
+    ["anthropic-direct/claude-opus-5-5", "claude-opus-5-5"],
+    ["anthropic-direct/claude-fable-5-2", "claude-fable-5-2"],
+    ["anthropic/claude-opus-5.5", "claude-opus-5-5"],
+    ["anthropic/claude-fable-5.2", "claude-fable-5-2"],
   ])("routes %s to Anthropic with its current model ID", (requested, expected) => {
     vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
     vi.stubEnv("OPENAI_API_KEY", "");
@@ -70,6 +76,103 @@ describe("Anthropic model selection", () => {
       provider: "anthropic.messages",
       modelId: expected,
     });
+  });
+});
+
+function captureAnthropicRequests(): { url: string; headers: Headers; body: Record<string, unknown> }[] {
+  const captured: { url: string; headers: Headers; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      captured.push({ url: String(input), headers: new Headers(init?.headers), body });
+      return new Response(
+        JSON.stringify({
+          id: "msg_test",
+          type: "message",
+          role: "assistant",
+          model: String(body.model),
+          content: [{ type: "text", text: "ok" }],
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          usage: { input_tokens: 1, output_tokens: 1 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }),
+  );
+  return captured;
+}
+
+describe("Anthropic request payloads for Opus 5.5 and Fable 5.2", () => {
+  beforeEach(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("sends Opus 5.5 with effort xhigh, no disabled thinking and Opus 4.8 as refusal fallback", async () => {
+    const captured = captureAnthropicRequests();
+    await generateText({
+      model: getOpenAIModel("claude-opus-5.5"),
+      prompt: "hej",
+      providerOptions: buildAnthropicProviderOptions({
+        modelId: "claude-opus-5.5",
+        thinking: false,
+        effort: "xhigh",
+      }),
+    });
+
+    expect(captured).toHaveLength(1);
+    // ANTHROPIC_BASE_URL may point at a local proxy; fetch is stubbed either way.
+    expect(captured[0].url).toMatch(/\/messages$/);
+    expect(captured[0].body.model).toBe("claude-opus-5-5");
+    expect(captured[0].body.output_config).toMatchObject({ effort: "xhigh" });
+    expect(captured[0].body.thinking).toBeUndefined();
+    expect(captured[0].body.fallbacks).toEqual([{ model: "claude-opus-4-8" }]);
+    expect(captured[0].headers.get("anthropic-beta")).toContain("server-side-fallback-2026-06-01");
+  });
+
+  it("sends Fable 5.2 with adaptive thinking and the Opus 5.5 → Opus 4.8 fallback chain", async () => {
+    const captured = captureAnthropicRequests();
+    await generateText({
+      model: getOpenAIModel("claude-fable-5.2"),
+      prompt: "hej",
+      providerOptions: buildAnthropicProviderOptions({
+        modelId: "claude-fable-5.2",
+        thinking: true,
+        effort: "high",
+      }),
+    });
+
+    expect(captured).toHaveLength(1);
+    expect(captured[0].body.model).toBe("claude-fable-5-2");
+    expect(captured[0].body.output_config).toMatchObject({ effort: "high" });
+    expect(captured[0].body.thinking).toMatchObject({ type: "adaptive" });
+    expect(captured[0].body.fallbacks).toEqual([
+      { model: "claude-opus-5-5" },
+      { model: "claude-opus-4-8" },
+    ]);
+  });
+
+  it("keeps Opus 4.8 on max for xhigh and sends no fallbacks", async () => {
+    const captured = captureAnthropicRequests();
+    await generateText({
+      model: getOpenAIModel("claude-opus-4.8"),
+      prompt: "hej",
+      providerOptions: buildAnthropicProviderOptions({
+        modelId: "claude-opus-4.8",
+        thinking: true,
+        effort: "xhigh",
+      }),
+    });
+
+    expect(captured[0].body.model).toBe("claude-opus-4-8");
+    expect(captured[0].body.output_config).toMatchObject({ effort: "max" });
+    expect(captured[0].body).not.toHaveProperty("fallbacks");
   });
 });
 

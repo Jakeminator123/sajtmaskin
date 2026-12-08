@@ -12,7 +12,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 ## Läge efter våg 3 (2026-12-06)
 
-**PR:** #1965, mergad till `preview` (`cf48a491e`) 2026-12-06 15:21Z. Produktionen får ändringen vid promote. Enligt orkestratorn granskad med MERGE; GitHub visar inga reviews på PR:en.
+**PR:** #1965, mergad till `preview` (`cf48a491e`) 2026-12-06 15:21Z. Produktionen fick ändringen i promoten #1995 (2026-12-07). Enligt orkestratorn granskad med MERGE; GitHub visar inga reviews på PR:en.
 
 | Åtgärd | Läge | Varför eller nästa steg |
 |---|---|---|
@@ -26,7 +26,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 **Uppföljning ur granskningarna:**
 
-- Sedan #1965 visar Byggblock "Obekräftad koppling" på alla dossiers, eftersom H13:s märke läser `verificationStatus` (`src/lib/builder/dossier-overview.ts:269-281` på `cf48a491e`).
+- Sedan #1965 är alla dossiers `unverified`. H13:s märke läser `verificationStatus` (`describeDossierVerification` i `src/lib/builder/dossier-overview.ts`), så Byggblock visar "Obekräftad koppling" på varje kopplad dossier i fliken "På sajten". Fristående block bär inget märke, och katalogfliken har aldrig visat det.
 - Veckokörningen förblir röd, nu med 40 `unverified`, tills åtgärd 2 är gjord.
 
 ## Ägarbeslut 2026-12-06

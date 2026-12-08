@@ -30,6 +30,11 @@ interface AuthModalProps {
    * är jämförelsegrupp i en mätning, och första bygget är kostnadsfritt där.
    */
   campaignProject?: boolean;
+  /**
+   * Rubrik och text när rutan öppnas av en åtgärd som kräver konto, t.ex.
+   * «Registrera dig för att ladda ner» (kampanjkonto, ägarbeslut 2026-12-08).
+   */
+  purpose?: { register: string; login: string; text: string };
 }
 
 export function AuthModal({
@@ -39,6 +44,7 @@ export function AuthModal({
   returnTo,
   onSuccess,
   campaignProject = false,
+  purpose,
 }: AuthModalProps) {
   const [mode, setMode] = useState<"login" | "register" | "forgot">(defaultMode);
   const [email, setEmail] = useState("");
@@ -300,10 +306,14 @@ export function AuthModal({
             id="auth-modal-title"
             className="text-foreground text-2xl font-(--font-heading) tracking-tight"
           >
-            {mode === "login" ? "Välkommen tillbaka!" : "Skapa konto"}
+            {mode === "login"
+              ? (purpose?.login ?? "Välkommen tillbaka!")
+              : (purpose?.register ?? "Skapa konto")}
           </h2>
           <p className="text-muted-foreground mt-2 text-sm">
-            {mode === "login"
+            {purpose
+              ? purpose.text
+              : mode === "login"
               ? "Logga in för att fortsätta bygga"
               : campaignProject
                 ? "Få din första generering gratis"

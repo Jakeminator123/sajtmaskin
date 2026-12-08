@@ -114,6 +114,7 @@ import {
   OPENCLAW_DISPATCH_STARTED,
 } from "@/lib/openclaw/gateway-response";
 import { getEngineVersionForChatByIdForRequest } from "@/lib/tenant";
+import { buildOpenClawReviewContext } from "@/lib/openclaw/review-context";
 import { POST } from "./route";
 import { buildComponentProposalSystemPrompt } from "@/lib/openclaw/component-proposal-prompt";
 import { REGISTRY_DECLINE_PROMPT } from "@/lib/openclaw/registry-advice";
@@ -344,6 +345,40 @@ it("adds no note about saved pictures when none waits", async () => {
   expect(gatewaySystem().some((content) => content.includes("SPARADE BILDER"))).toBe(false);
 });
 
+describe("persisted findings for an owner-verified chat", () => {
+  const findings = "[BUGGFYND] Senaste fynd.\n- [error|quality-gate] Bygget stoppades\n[/BUGGFYND]";
+
+  it("attaches [BUGGFYND] to a turn with no review word, so Alina can choose request_repair herself", async () => {
+    vi.mocked(buildOpenClawReviewContext).mockResolvedValueOnce({
+      findings, timeline: "[TIDSLINJE] intern ordning", liveReview: "[LIVE-REVIEW] kritik",
+    });
+    await POST(ownedRequest("Kan du laga det som är trasigt på startsidan?"));
+    expect(buildOpenClawReviewContext).toHaveBeenCalledWith({
+      chatId: "my-chat", versionId: "v1", filesRevision: "a".repeat(32),
+    });
+    const system = gatewaySystem();
+    expect(system).toContain(findings);
+    expect(system.some((content) => content.includes("request_repair") && content.includes("Låt dem annars ligga"))).toBe(true);
+    // Tidslinjen och live-review följer fortfarande sin egen grind.
+    expect(system.some((content) => content.includes("[TIDSLINJE]") || content.includes("[LIVE-REVIEW]"))).toBe(false);
+  });
+
+  it("adds neither findings nor the background note when the version has no findings", async () => {
+    vi.mocked(buildOpenClawReviewContext).mockResolvedValueOnce({ findings: null, timeline: null, liveReview: null });
+    await POST(ownedRequest("Vad tycker du om färgerna?"));
+    expect(gatewaySystem().some((content) =>
+      content.startsWith("[BUGGFYND]") || content.includes("Låt dem annars ligga"))).toBe(false);
+  });
+
+  it("reads no findings for a chat the requester does not own", async () => {
+    await POST(request(JSON.stringify({
+      messages: [{ role: "user", content: "laga felen" }], context: { chatId: "foreign-chat", page: "builder" },
+    })));
+    expect(buildOpenClawReviewContext).not.toHaveBeenCalled();
+    expect(gatewaySystem().some((content) => content.startsWith("[BUGGFYND]"))).toBe(false);
+  });
+});
+
 it("leaves propose_components out of a chat that is not owner-verified", async () => {
   await POST(request(JSON.stringify({
     messages: [{ role: "user", content: "hej" }], context: { chatId: "foreign-chat", page: "builder" },
@@ -511,6 +546,26 @@ describe("POST /api/openclaw/chat dispatch receipt", () => {
       expect(mocks.gateway).not.toHaveBeenCalled();
     }
     await response.text();
+  });
+  it.each([
+    ["accounts", { id: "reader", name: "Anna" }, true],
+    ["accounts", null, false],
+    ["admin", { id: "reader", name: "Anna" }, false],
+  ])("adds hosted voice per ALINA_AVATAR_AUDIENCE=%s (H30, signed in=%j)", async (audience, user, voiced) => {
+    vi.stubEnv("ALINA_AVATAR_AUDIENCE", audience);
+    try {
+      vi.mocked(getCurrentUser).mockResolvedValueOnce(user as Awaited<ReturnType<typeof getCurrentUser>>);
+      mocks.studio.mockReturnValueOnce({ origin: "https://studio.example" });
+      if (!voiced) mocks.admin.mockResolvedValueOnce({ ok: false, response: new Response(null, { status: user ? 403 : 401 }) });
+      const response = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "hej" }], alinaVoice: true })));
+      expect(response.headers.has("x-alina-lane")).toBe(voiced);
+      expect(mocks.admin).toHaveBeenCalledTimes(voiced ? 0 : 1);
+      if (voiced) expect(JSON.stringify(mocks.gateway.mock.calls[0][0].body.messages)).toContain("[ALINA-TAL]");
+      else expect(response.status).toBe(user ? 403 : 401);
+      await response.text();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
   it("binds Alina to the verified owner, project, chat, and saved business", async () => {
     mocks.studio.mockReturnValue(true);

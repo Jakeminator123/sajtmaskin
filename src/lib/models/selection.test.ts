@@ -72,7 +72,7 @@ describe("resolveEngineModelId", () => {
     expect(resolveEngineModelId("pro")).toBe("gpt-6.2-sol");
     expect(resolveEngineModelId("codex")).toBe("gpt-6.2-sol");
     expect(resolveEngineModelId("max")).toBe("gpt-6.2-sol");
-    expect(resolveEngineModelId("anthropic")).toBe("claude-opus-4.8");
+    expect(resolveEngineModelId("anthropic")).toBe("claude-opus-5.5");
   });
 
   it("ignores retired SAJTMASKIN_MODEL_FAST when Premium env is unset", () => {

@@ -12,22 +12,31 @@ type Props = {
   waitingForModel?: boolean;
   /** Tallest the scene may be (CSS length); the width follows its format. */
   maxHeight?: string;
+  /** The scene cannot speak (cap, talserver error): the parent goes back to text (H30). */
+  onUnavailable?: () => void;
+  /** The scene skips its own welcome and entrance (`greet=0`): the parent says the first line (H30 PR B). */
+  skipWelcome?: boolean;
+  /** Say the reply that is there at mount. By default it stays silent, as in the builder and chat panel. */
+  speakInitialReply?: boolean;
 };
 
 export function AlinaStage({
-  reply, draft, userTurn, expression, interrupted, waitingForModel, maxHeight = "40dvh",
+  reply, draft, userTurn, expression, interrupted, waitingForModel, maxHeight = "40dvh", onUnavailable,
+  skipWelcome = false, speakInitialReply = false,
 }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
   const [ratio, setRatio] = useState(16 / 9);
-  const lastSent = useRef(reply?.id ?? "");
-  const initialTurn = useRef(userTurn);
-  const lastTurn = useRef(reply ? userTurn : undefined);
+  const silentAtMount = reply && !speakInitialReply;
+  const lastSent = useRef(silentAtMount ? reply.id : "");
+  const initialTurn = useRef(speakInitialReply ? undefined : userTurn);
+  const lastTurn = useRef(silentAtMount ? userTurn : undefined);
   const lastDraft = useRef(draft);
   useEffect(() => {
     function receive(event: MessageEvent) {
       if (event.origin !== location.origin || event.source !== frame.current?.contentWindow) return;
       if (event.data?.type === "alina:ready") setReady(true);
+      if (event.data?.type === "alina:unavailable") onUnavailable?.();
       if (event.data?.type === "alina:format") {
         setRatio(
           event.data.format === "portrait" ? 3 / 4 : event.data.format === "square" ? 1 : 16 / 9,
@@ -36,7 +45,7 @@ export function AlinaStage({
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, []);
+  }, [onUnavailable]);
   useEffect(() => {
     if (!ready) return;
     if (draft && draft !== lastDraft.current)
@@ -72,7 +81,7 @@ export function AlinaStage({
       <iframe
         ref={frame}
         title="Alina i studion"
-        src="/video/alina/presenter-v2/SCEN/index.html?embed=1"
+        src={"/video/alina/presenter-v2/SCEN/index.html?embed=1" + (skipWelcome ? "&greet=0" : "")}
         allow="autoplay"
         style={{
           colorScheme: "dark",

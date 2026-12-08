@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import { resetAlinaAvatarConfigForTests } from "@/lib/avatar/use-alina-config";
+import { ALINA_CLOSING_LINES, buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import { alinaOpeningLine } from "@/lib/kostnadsfri/alina-voice-lines";
 import type { ThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
-import { QuickDemoPage } from "./quick-demo-page";
+import { LANYARD_CONSENT_KEY } from "@/components/landing-v2/lanyard-consent";
+import { ALINA_SCENE_MIN_AREA_PX, QuickDemoPage } from "./quick-demo-page";
 
 const consent = vi.hoisted(() => ({ accepted: false, listeners: [] as Array<() => void> }));
 vi.mock("@/lib/ads/fire-google-ads-conversion", () => ({
@@ -260,7 +264,6 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     const builderCall = fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder");
     expect(bodyOf(builderCall)).toEqual({
       kind: "builder",
-      switchAccount: false,
       start: {
         answers: [
           { questionId: "focus", choiceId: "offering-0" },
@@ -350,23 +353,33 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(screen.queryByRole("log")).toBeNull();
   });
 
-  it("ber en mottagare som är inloggad med ett annat konto att byta konto, utan ordet demo", async () => {
-    answerFlow(
+  // Kund direkt (ägarbeslut 2026-12-08): inget kontobyte att bekräfta före byggaren.
+  it("går direkt till byggaren utan något steg att godkänna, även för den som är inloggad med ett annat konto", async () => {
+    const fetchMock = answerFlow(
       { remaining: 3, canStart: true, inBuilder: false },
-      async () => new Response(JSON.stringify({
-        requiresAccountSwitch: true,
-        error: "Du är inloggad med ett annat konto. Byt konto för att öppna byggaren för Jalles Taxi AB.",
-      }), { status: 409 }),
+      async () => new Response(JSON.stringify({ url: "/builder?project=p&chatId=c" }), { status: 200 }),
     );
-    render(<QuickDemoPage {...mailProps} />);
-    await screen.findByRole("heading", { name: alina.questions[0].prompt });
-    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
-    for (let index = 0; index < alina.questions.length; index += 1) {
-      fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
+    const assign = vi.fn();
+    const original = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...original, hash: "", origin: original.origin, assign } });
+    try {
+      render(<QuickDemoPage {...mailProps} />);
+      await screen.findByRole("heading", { name: alina.questions[0].prompt });
+      const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+      for (let index = 0; index < alina.questions.length; index += 1) {
+        fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
+      }
+      fireEvent.click(await within(panel).findByRole("button", { name: "Bygg vår sajt" }));
+      await waitFor(() => expect(assign).toHaveBeenCalledWith(expect.stringContaining("/builder?project=p&chatId=c")));
+      const builderCalls = fetchMock.mock.calls.map(bodyOf).filter((body) => body.kind === "builder");
+      expect(builderCalls).toHaveLength(1);
+      expect(builderCalls[0]).not.toHaveProperty("switchAccount");
+      for (const label of [/Byt konto/, /Stanna här/, /Senare/, /Jag är kund/i]) {
+        expect(screen.queryByRole("button", { name: label })).toBeNull();
+      }
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: original });
     }
-    fireEvent.click(await within(panel).findByRole("button", { name: "Bygg vår sajt" }));
-    expect(await screen.findByRole("button", { name: "Byt konto och fortsätt" })).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/demo/i);
   });
 
   it("erbjuder «Fortsätt där ni slutade» utan frågor när sajten redan ligger i byggaren", async () => {
@@ -383,7 +396,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     fireEvent.click(proceed);
     await waitFor(() => expect(fetchMock.mock.calls.some((call) => bodyOf(call).kind === "builder")).toBe(true));
     const builderCall = fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder");
-    expect(bodyOf(builderCall)).toEqual({ kind: "builder", switchAccount: false });
+    expect(bodyOf(builderCall)).toEqual({ kind: "builder" });
     expect((await within(panel).findByRole("alert")).textContent).toBe("Fortsätt redigera i byggaren.");
   });
 
@@ -582,5 +595,234 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(log.getAttribute("aria-live")).toBe("polite");
     expect(log.textContent).toContain("Hej Jalles Taxi, jag är Alina.");
     expect(within(log).getByRole("heading", { name: alina.questions[0].prompt })).toBeTruthy();
+  });
+});
+
+// H30 PR B: Alina says her lines aloud on the mail link's page when the state
+// call offers voice (the page's pass) and /api/alina/config answers on.
+describe("QuickDemoPage med Alinas röst", () => {
+  const personal = buildAlinaStart(site, { personal: true, contactFirstName: "Jakob" });
+  const voiceProps = { ...mailProps, alina: personal };
+
+  function answerVoice(state: object, config: object | (() => Promise<Response>) = { enabled: true, method: "visemes" }) {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/alina/config") {
+        return typeof config === "function" ? config() : new Response(JSON.stringify(config), { status: 200 });
+      }
+      expect(JSON.parse(String(init?.body)).kind).toBe("state");
+      return new Response(JSON.stringify(state), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+  const configCalls = (fetchMock: ReturnType<typeof answerVoice>) =>
+    fetchMock.mock.calls.filter(([url]) => url === "/api/alina/config").length;
+  /**
+   * Waits until every answer has been read and rendered, not only until the call
+   * was made: a scene that an answer would mount is there when this returns.
+   */
+  async function settled(fetchMock: { mock: { calls: unknown[]; results: Array<{ value: unknown }> } }) {
+    let seen = -1;
+    while (seen !== fetchMock.mock.calls.length) {
+      seen = fetchMock.mock.calls.length;
+      await act(async () => {
+        await Promise.allSettled(fetchMock.mock.results.map((result) => result.value));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+  }
+
+  function readyScene() {
+    const frame = screen.getByTitle("Alina i studion") as HTMLIFrameElement;
+    const target = frame.contentWindow!;
+    const post = vi.spyOn(target, "postMessage");
+    fireEvent(window, new MessageEvent("message", { origin: location.origin, source: target, data: { type: "alina:ready" } }));
+    return { frame, target, post };
+  }
+  const replies = (post: ReturnType<typeof readyScene>["post"]) =>
+    post.mock.calls.map(([message]) => message).filter((message) => message.type === "alina:reply").map((message) => message.text);
+
+  beforeEach(() => resetAlinaAvatarConfigForTests());
+
+  it("monterar scenen i panelen och säger öppningen, varje ny fråga och avslutet", async () => {
+    const fetchMock = answerVoice({ remaining: 3, canStart: true, inBuilder: false, voice: true });
+    render(<QuickDemoPage {...voiceProps} />);
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    const frame = await within(panel).findByTitle("Alina i studion");
+    expect(frame.getAttribute("src")).toContain("greet=0");
+    // The scene sits between the sheet's head and the log, and stays small.
+    expect(frame.compareDocumentPosition(within(panel).getByRole("log")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(frame.parentElement!.className).toMatch(/(?:^|\s)shrink-0(?:\s|$)/);
+    // With the scene the sheet is taller on a phone, so the question and the answers fit below it.
+    // Never taller than the area it stands in, so its head is not cut by the cookie strip.
+    expect(panel.className).toContain("max-h-[min(84dvh,100%)]");
+    expect(panel.className).not.toContain("max-h-[60dvh]");
+    expect(within(panel).getByRole("button", { name: "Stäng av rösten" })).toBeTruthy();
+    expect(configCalls(fetchMock)).toBe(1);
+    // The config is asked only after the state call, which set the pass.
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/kostnadsfri/jalles-taxi-ab/demo");
+
+    const { post } = readyScene();
+    expect(replies(post)).toEqual([alinaOpeningLine(personal, true)]);
+    expect(replies(post)[0]).toBe(
+      "Hej Jakob, jag är Alina. Först har jag bara tre korta frågor, så att anpassningen blir så bra som möjligt. Vad ska besökarna se först?");
+    // The text log shows what she says, and more.
+    expect(within(panel).getByRole("log").textContent).toContain("Hej Jakob, jag är Alina.");
+    expect(within(panel).getByRole("log").textContent).toContain("Först har jag bara tre korta frågor");
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Taxiresor" }));
+    await within(panel).findByRole("heading", { name: personal.questions[1].prompt });
+    expect(replies(post).at(-1)).toBe(personal.questions[1].prompt);
+    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
+    await within(panel).findByRole("heading", { name: personal.questions[2].prompt });
+    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
+    await within(panel).findByRole("button", { name: "Bygg vår sajt" });
+    expect(replies(post)).toEqual([
+      alinaOpeningLine(personal, true), personal.questions[1].prompt, personal.questions[2].prompt, ALINA_CLOSING_LINES.answered,
+    ]);
+    expect(post.mock.calls.every(([, origin]) => origin === location.origin)).toBe(true);
+  });
+
+  it("tar bort scenen och fortsätter i text när scenen inte kan tala", async () => {
+    answerVoice({ remaining: 3, canStart: true, inBuilder: false, voice: true });
+    render(<QuickDemoPage {...voiceProps} />);
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    // The scene comes after the config's answer, later than the heading.
+    await screen.findByTitle("Alina i studion");
+    const { target } = readyScene();
+    act(() => {
+      fireEvent(window, new MessageEvent("message", { origin: location.origin, source: target, data: { type: "alina:unavailable" } }));
+    });
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    expect(within(panel).queryByRole("alert")).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
+    expect(await within(panel).findByRole("heading", { name: personal.questions[1].prompt })).toBeTruthy();
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+  });
+
+  it("«Stäng av rösten» tar bort scenen för resten av besöket, även efter bakåtknappen", async () => {
+    const fetchMock = answerVoice({ remaining: 3, canStart: true, inBuilder: false, voice: true });
+    render(<QuickDemoPage {...voiceProps} />);
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    await within(panel).findByTitle("Alina i studion");
+    fireEvent.click(within(panel).getByRole("button", { name: "Stäng av rösten" }));
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    // Without the scene: the usual sheet height, no button, and the conversation goes on in text.
+    expect(within(panel).queryByRole("button", { name: "Stäng av rösten" })).toBeNull();
+    expect(panel.className).toContain("max-h-[60dvh]");
+    expect(panel.className).not.toContain("84dvh");
+    // The button went away with the scene: focus is on the current question.
+    expect(document.activeElement).toBe(within(panel).getByRole("heading", { name: personal.questions[0].prompt }));
+    expect(within(panel).queryByRole("alert")).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
+    expect(await within(panel).findByRole("heading", { name: personal.questions[1].prompt })).toBeTruthy();
+    // The back button's new state call offers the voice again: the choice stands.
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url !== "/api/alina/config")).toHaveLength(2));
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    await settled(fetchMock);
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    expect(configCalls(fetchMock)).toBe(1);
+  });
+
+  it("visar scenen först när ytan under rubrikraden och cookie-remsan är hög nog", async () => {
+    // The real observer reports the area's height; here the test does.
+    const observers: Array<(height: number) => void> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        // Only the area the sheet stands in, not the panel's log.
+        if (target.className.includes("bg-zinc-900"))
+          observers.push((height) => this.callback([{ contentRect: { height } } as ResizeObserverEntry], this as unknown as ResizeObserver));
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    const resize = (height: number) => act(() => observers.forEach((report) => report(height)));
+    // A phone on its first visit: no stored cookie choice, so the strip is on its way.
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(max-width: 767px)", media: query,
+      addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+    localStorage.removeItem(LANYARD_CONSENT_KEY);
+    const fetchMock = answerVoice({ remaining: 3, canStart: true, inBuilder: false, voice: true });
+    render(<QuickDemoPage {...voiceProps} />);
+    // Before the strip is there the area looks tall enough, but will not stay so.
+    resize(ALINA_SCENE_MIN_AREA_PX + 7);
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    await waitFor(() => expect(configCalls(fetchMock)).toBe(1));
+    await settled(fetchMock);
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    // The strip is there. A 360×640 phone has 443 px left: the scene would hide the question.
+    document.documentElement.style.setProperty("--cookie-banner-h", "104px");
+    resize(ALINA_SCENE_MIN_AREA_PX - 97);
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    await waitFor(() => expect(configCalls(fetchMock)).toBe(1));
+    await settled(fetchMock);
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    expect(within(panel).queryByRole("button", { name: "Stäng av rösten" })).toBeNull();
+    expect(panel.className).toContain("max-h-[60dvh]");
+    // The visitor chose: the strip is gone, and the scene comes and says the line that applies now.
+    localStorage.setItem(LANYARD_CONSENT_KEY, "declined");
+    document.documentElement.style.removeProperty("--cookie-banner-h");
+    resize(ALINA_SCENE_MIN_AREA_PX);
+    await within(panel).findByTitle("Alina i studion");
+    const { post } = readyScene();
+    expect(replies(post)).toEqual([alinaOpeningLine(personal, true)]);
+    // Too little room again (the window was made smaller): back to text.
+    resize(ALINA_SCENE_MIN_AREA_PX - 1);
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    expect(within(panel).getByRole("heading", { name: personal.questions[0].prompt })).toBeTruthy();
+    localStorage.removeItem(LANYARD_CONSENT_KEY);
+  });
+
+  it("är tyst efter «Titta på utkastet först» tills nästa rad kommer", async () => {
+    answerVoice({ remaining: 3, canStart: true, inBuilder: false, voice: true });
+    render(<QuickDemoPage {...voiceProps} />);
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    // The scene comes after the config's answer, later than the heading.
+    await screen.findByTitle("Alina i studion");
+    readyScene();
+    fireEvent.click(screen.getByRole("button", { name: "Titta på utkastet först" }));
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Tillbaka till Alina" }));
+    const { post } = readyScene();
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Hoppa över" }));
+    await screen.findByRole("heading", { name: personal.questions[1].prompt });
+    expect(replies(post)).toEqual([personal.questions[1].prompt]);
+  });
+
+  it.each([
+    ["state erbjuder ingen röst", { remaining: 3, canStart: true, inBuilder: false }, { enabled: true }, 0],
+    ["config säger av", { remaining: 3, canStart: true, inBuilder: false, voice: true }, { enabled: false, reason: "campaign_cap" }, 1],
+  ])("visar ingen scen när %s", async (_label, state, config, calls) => {
+    const fetchMock = answerVoice(state, config);
+    render(<QuickDemoPage {...voiceProps} />);
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    await waitFor(() => expect(configCalls(fetchMock)).toBe(calls));
+    // The config's answer must be read before the absence of the scene says anything.
+    await settled(fetchMock);
+    expect(configCalls(fetchMock)).toBe(calls);
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+  });
+
+  it("frågar om rösten igen efter bakåtknappen och glömmer den gamla", async () => {
+    let voice = true;
+    const fetchMock = vi.fn(async (url: string) => url === "/api/alina/config"
+      ? new Response(JSON.stringify({ enabled: true }), { status: 200 })
+      : new Response(JSON.stringify({ remaining: 3, canStart: true, inBuilder: false, ...(voice ? { voice: true } : {}) }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<QuickDemoPage {...voiceProps} />);
+    await screen.findByTitle("Alina i studion");
+    voice = false;
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    await screen.findByRole("heading", { name: personal.questions[0].prompt });
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url !== "/api/alina/config")).toHaveLength(2));
+    await settled(fetchMock);
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/alina/config")).toHaveLength(1);
   });
 });

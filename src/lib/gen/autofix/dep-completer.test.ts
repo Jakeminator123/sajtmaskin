@@ -202,6 +202,23 @@ describe("dep-completer", () => {
     });
   });
 
+  it("keeps explicit dev dependencies when completing a selected function's packages", () => {
+    const original = {
+      dependencies: { "matter-js": "0.20.0" },
+      devDependencies: { "@types/matter-js": "~0.20.1" },
+    };
+    const { packageJson, mergedCount } = mergeMissingDependenciesIntoPackageJson(original, {
+      "matter-js": "^0.20",
+      "@types/matter-js": "^0.20",
+      minisearch: "^7",
+    });
+
+    expect(mergedCount).toBe(1);
+    expect(packageJson.dependencies).toEqual({ "matter-js": "0.20.0", minisearch: "^7" });
+    expect(packageJson.devDependencies).toEqual(original.devDependencies);
+    expect(original.dependencies).toEqual({ "matter-js": "0.20.0" });
+  });
+
   it("injects dependencies declared by selected dossier manifests", () => {
     const deps = resolveCapabilityDependencies(["payments", "auth", "contact-form"]);
 
@@ -566,14 +583,14 @@ describe("completeProjectDependencies", () => {
       },
     ]);
 
-    expect(result.pinnedDependencies["radix-ui"]).toBe("1.8.1");
+    expect(result.pinnedDependencies["radix-ui"]).toBe(KNOWN_PACKAGES["radix-ui"]);
     const pkg = JSON.parse(
       result.files.find((file) => file.path === "package.json")!.content,
     ) as {
       dependencies: Record<string, string>;
       devDependencies: Record<string, string>;
     };
-    expect(pkg.dependencies["radix-ui"]).toBe("1.8.1");
+    expect(pkg.dependencies["radix-ui"]).toBe(KNOWN_PACKAGES["radix-ui"]);
     expect(pkg.dependencies.next).toBe("14.2.0");
     expect(pkg.dependencies.react).toBe("^18");
     expect(pkg.dependencies["kept-template-package"]).toBe("~2.3.4");

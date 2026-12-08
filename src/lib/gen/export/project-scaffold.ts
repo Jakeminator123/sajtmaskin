@@ -47,45 +47,45 @@ const PACKAGE_JSON = `{
     "lint": "eslint ."
   },
   "dependencies": {
-    "next": "16.4.6",
-    "react": "19.2.4",
-    "react-dom": "19.2.4",
-    "radix-ui": "1.8.1",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "radix-ui": "1.8.3",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
-    "tailwind-merge": "3.3.0",
+    "tailwind-merge": "3.7.3",
     "lucide-react": "0.577.0",
     "next-themes": "0.4.6",
-    "sonner": "2.0.7",
+    "sonner": "2.0.8",
     "recharts": "2.15.4",
     "cmdk": "1.1.1",
     "vaul": "1.1.2",
-    "input-otp": "1.4.2",
+    "input-otp": "1.5.0",
     "embla-carousel-react": "8.6.0",
     "react-day-picker": "9.14.0",
-    "react-resizable-panels": "4.7.2",
-    "react-hook-form": "7.71.2",
-    "@hookform/resolvers": "5.2.2",
-    "zod": "4.3.6",
-    "framer-motion": "12.38.0",
+    "react-resizable-panels": "4.27.1",
+    "react-hook-form": "7.93.0",
+    "@hookform/resolvers": "5.9.2",
+    "zod": "4.6.7",
+    "framer-motion": "12.43.0",
     "@tanstack/react-table": "8.21.3",
-    "date-fns": "4.1.0",
-    "react-error-boundary": "6.1.2",
-    "react-intersection-observer": "10.0.3",
+    "date-fns": "4.4.0",
+    "react-error-boundary": "6.1.6",
+    "react-intersection-observer": "10.1.0",
     "canvas-confetti": "1.9.4",
-    "@tanstack/react-virtual": "3.14.4",
+    "@tanstack/react-virtual": "3.14.32",
     "tw-animate-css": "1.4.0"
   },
   "devDependencies": {
-    "eslint": "9.39.4",
-    "eslint-config-next": "16.4.6",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.5.1",
     "typescript": "5.9.3",
-    "@types/node": "24.19.2",
-    "@types/react": "19.2.13",
-    "@types/react-dom": "19.2.3",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "@types/canvas-confetti": "1.9.0",
-    "@tailwindcss/postcss": "4.1.18",
-    "tailwindcss": "4.1.18"
+    "@tailwindcss/postcss": "4.3.5",
+    "tailwindcss": "4.3.5"
   },
   "overrides": {
     "postcss": "^8.5.10"
@@ -513,6 +513,8 @@ const BASELINE_PINNED_DEV_DEPS = [
   "tailwindcss",
   "@tailwindcss/postcss",
   "typescript",
+  "@types/react",
+  "@types/react-dom",
 ] as const;
 
 /**
@@ -618,25 +620,22 @@ export function mergePackageJsonWithBaseline(
   for (const key of BASELINE_PINNED_DEPS) {
     if (bDep[key] !== undefined) {
       dependencies[key] = bDep[key];
+      delete devDependencies[key];
     }
   }
 
   applyThreeStackPolicy(dependencies, detected.dependencies);
 
   // Home-section pins: an older leftover in the other section would still
-  // install and defeat the lock. Dev pins live in devDependencies and `next`
-  // in dependencies — never both.
+  // install and defeat the lock. Each pin lives in its baseline section,
+  // never both. React's types must move with the runtime: react-dom types
+  // from a newer minor can require that same minor of @types/react.
   for (const key of BASELINE_PINNED_DEV_DEPS) {
     if (bDevDep[key] !== undefined) {
       devDependencies[key] = bDevDep[key];
       delete dependencies[key];
     }
   }
-  if (bDep.next !== undefined) {
-    dependencies.next = bDep.next;
-    delete devDependencies.next;
-  }
-
   return {
     ...b,
     ...model,
@@ -983,6 +982,7 @@ export function buildCompleteProject(
   generatedFiles: CodeFile[],
   uiComponents?: Array<{ filename: string; content: string }>,
   envLocalOptions?: ProjectEnvLocalOptions,
+  selectedDossierDependencies?: Record<string, string>,
 ): CodeFile[] {
   const result: CodeFile[] = [];
 
@@ -1046,11 +1046,19 @@ export function buildCompleteProject(
     ...filteredGeneratedFiles.map((f) => f.content),
     ...(uiComponents ?? []).map((component) => component.content),
   ].join("\n");
-  const detected = runDepCompleter(allCode);
+  const { dependencies: importedDependencies } = runDepCompleter(allCode);
+  // Selected dossiers can declare peers and types that never appear in imports.
+  // Add them at assembly too, even if autofix had no valid manifest to update.
+  const dependencies = selectedDossierDependencies
+    ? {
+        ...withoutUnusedThreeStack(selectedDossierDependencies, importedDependencies),
+        ...importedDependencies,
+      }
+    : importedDependencies;
 
   const mergeModelPackageJson = (file: CodeFile): CodeFile => {
     if (file.path !== "package.json") return file;
-    return applyBaselinePackageJsonMerge([file], detected)[0]!;
+    return applyBaselinePackageJsonMerge([file], { dependencies })[0]!;
   };
 
   const mergeModelTsconfig = (file: CodeFile): CodeFile => {
@@ -1073,7 +1081,7 @@ export function buildCompleteProject(
   for (const [filePath, content] of baselineFiles) {
     if (filePath === rootLayout && hasRootLayout) continue;
     if (filePath === "package.json" && !generatedPaths.has(filePath)) {
-      result.push(applyBaselinePackageJsonMerge([], detected)[0]!);
+      result.push(applyBaselinePackageJsonMerge([], { dependencies })[0]!);
       continue;
     }
     if (!generatedPaths.has(filePath)) {

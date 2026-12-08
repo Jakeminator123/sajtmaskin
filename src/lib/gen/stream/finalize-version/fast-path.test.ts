@@ -134,9 +134,49 @@ describe("package declarations in ordinary F2 finalization", () => {
     expect(candidate.parsed.dependencies.cmdk).toBe(getBaselinePackagePins().cmdk);
   });
 
+  it.each([
+    { label: "no manifest", manifest: null, explicit: false },
+    { label: "invalid JSON", manifest: "{", explicit: false },
+    {
+      label: "explicit runtime and dev declarations",
+      explicit: true,
+      manifest: JSON.stringify({
+        dependencies: { "matter-js": "0.20.0" },
+        devDependencies: { "@types/matter-js": "~0.20.1" },
+      }),
+    },
+  ])("assembles selected dossier dependencies with $label", async ({ manifest, explicit }) => {
+    const matter = getDossierById("matter-physics-2d")!;
+    const rapier = getDossierById("three-fiber-physics")!;
+    const matterFiles = (matter.files ?? []).map(({ path }) =>
+      file(path, getDossierFileContent(matter.class, matter.id, path)!, path.endsWith(".ts") ? "ts" : "tsx"),
+    );
+    const matterPage = file(page.path, `import { PhysicsStage } from "@/components/physics-stage";
+${page.content.replace("</main>", '<PhysicsStage ariaLabel="Physics" items={[{ id: "sample", children: "Sample" }]} /></main>')}`);
+    const result = await runFinalizeFastPath({
+      ...params("init"),
+      selectedDossiers: [matter, rapier],
+      contentForVersion: serializeCodeProject([
+        matterPage,
+        ...matterFiles,
+        ...(manifest === null ? [] : [file("package.json", manifest, "json")]),
+      ]),
+    });
+    const { parsed } = packageManifest(result);
+    expect(parsed.dependencies["@react-three/rapier"]).toBeUndefined();
+    if (explicit) {
+      expect(parsed.dependencies["matter-js"]).toBe("0.20.0");
+      expect(parsed.devDependencies["@types/matter-js"]).toBe("~0.20.1");
+      expect(parsed.dependencies["@types/matter-js"]).toBeUndefined();
+    } else {
+      expect(parsed.dependencies["matter-js"]).toBe("^0.20");
+      expect(parsed.dependencies["@types/matter-js"]).toBe("^0.20");
+    }
+  });
+
   it("keeps the existing manifest byte-for-byte when a Motion follow-up emits only the page", async () => {
     const initial = packageManifest(await runFinalizeFastPath(params("init")));
-    expect(initial.parsed.dependencies["framer-motion"]).toBe("12.38.0");
+    expect(initial.parsed.dependencies["framer-motion"]).toBe(getBaselinePackagePins()["framer-motion"]);
     const result = await runFinalizeFastPath({
       ...params("followup"),
       originalPrompt: "Om paketet redan finns, animera innehållet. Installera inga npm-paket och behåll resten.",

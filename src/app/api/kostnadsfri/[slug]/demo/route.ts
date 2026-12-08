@@ -3,7 +3,10 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod/v4";
 import { readRequestTextWithLimit } from "@/lib/api/read-limited-body";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
-import { createToken, getCurrentUser, setAuthCookie } from "@/lib/auth/auth";
+import { createToken, setAuthCookie } from "@/lib/auth/auth";
+import { alinaAudience } from "@/lib/avatar/alina-audience";
+import { ALINA_CAMPAIGN_PASS_COOKIE, ALINA_CAMPAIGN_PASS_MAX_AGE, createAlinaCampaignPass } from "@/lib/avatar/alina-campaign-pass";
+import { alinaAvailable } from "@/lib/avatar/alina-local";
 import { recordPageView } from "@/lib/db/services/analytics";
 import { getKostnadsfriPageBySlug } from "@/lib/db/services/kostnadsfri";
 import { findOrCreateKostnadsfriCampaignUser } from "@/lib/db/services/kostnadsfri-account";
@@ -32,8 +35,8 @@ const action = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("view"), editKey: editKeySchema.optional(), firstLoad: z.boolean().optional() }),
   z.object({ kind: z.literal("state"), editKey: editKeySchema.optional(), firstLoad: z.boolean().optional() }), z.object({ kind: z.literal("download") }),
   z.object({ kind: z.literal("start"), editKey: editKeySchema }),
-  z.object({ kind: z.literal("builder"), editKey: editKeySchema.optional(), switchAccount: z.boolean().optional(),
-    start: alinaStartInputSchema.optional() }),
+  // `switchAccount` from an older open page is stripped by zod: there is no step to confirm.
+  z.object({ kind: z.literal("builder"), editKey: editKeySchema.optional(), start: alinaStartInputSchema.optional() }),
   z.object({ kind: z.literal("edit"), id: z.uuid(), wish: z.string().trim().min(2).max(800) }),
 ]);
 
@@ -130,8 +133,19 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
           } catch { console.error("[kostnadsfri/demo] Kunde inte registrera händelsen", "alina"); }
         });
       }
+      // H30 PR B: where Alina's question flow shows, and `campaign` is in the audience
+      // with a talserver, she may say her script aloud. A signed pass lets the scene
+      // and `/api/alina/*` serve this page only.
+      const pass = live && hasMailToken && canStart && !marker && alinaAudience().campaign && alinaAvailable(request)
+        ? await createAlinaCampaignPass(slug) : null;
       // `live`: the proposal still holds. False only on återinträde, where download is not given.
-      return withSession(reply({ remaining, verifying, canEdit, canStart, inBuilder: Boolean(marker && (canEdit || canStart)), paused: quickEditingPaused(draft), live: Boolean(live) }));
+      const response = withSession(reply({ remaining, verifying, canEdit, canStart, inBuilder: Boolean(marker && (canEdit || canStart)), paused: quickEditingPaused(draft), live: Boolean(live), ...(pass ? { voice: true } : {}) }));
+      if (pass) {
+        response.cookies.set(ALINA_CAMPAIGN_PASS_COOKIE, pass, {
+          httpOnly: true, secure: request.nextUrl.protocol === "https:", sameSite: "strict", path: "/", maxAge: ALINA_CAMPAIGN_PASS_MAX_AGE,
+        });
+      }
+      return response;
     }
     if (command.kind === "download") {
       track("nedladdning");
@@ -140,16 +154,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     }
     if (command.kind === "builder") {
       if (!acceptsQuickKey(page, draft, command.editKey, "edit") && !hasMailToken && !(hasSessionKey && draft.demoUserId)) return denied();
-      const email = kostnadsfriCampaignEmail(slug);
-      const current = await getCurrentUser(request);
-      if (current && current.email !== email && !command.switchAccount) {
-        // The mail token's page never shows the word «demokonto»; the classic wording stays.
-        const error = hasMailToken
-          ? `Du är inloggad med ett annat konto. Byt konto för att öppna byggaren för ${page.company_name}.`
-          : "Du är inloggad på ett annat konto. Byt till företagets demokonto för att öppna dess byggare.";
-        return reply({ requiresAccountSwitch: true, error }, 409);
-      }
-      const user = await findOrCreateKostnadsfriCampaignUser({ email, companyName: page.company_name });
+      // Kund direkt (ägarbeslut 2026-12-08): the link's builder always opens on the
+      // invitation's campaign account. A visitor signed in with another account is
+      // switched by the auth cookie below, without a confirmation step; a claimed
+      // invitation is denied before the cookie is touched, so that session stays.
+      const user = await findOrCreateKostnadsfriCampaignUser({ email: kostnadsfriCampaignEmail(slug), companyName: page.company_name });
       if (!isUnclaimedCampaignAccount(user)) return denied();
       try {
         // Alina's answers count only from the mail token's own page; any other key ignores them.
@@ -169,6 +178,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         response.cookies.set(KOSTNADSFRI_CAMPAIGN_COOKIE, createKostnadsfriCampaignReceipt({ slug, sessionId: session.sessionId }), {
           httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: KOSTNADSFRI_CAMPAIGN_RECEIPT_MAX_AGE,
         });
+        // The page's voice pass ends where the builder starts (H30 PR B).
+        if (request.cookies.has(ALINA_CAMPAIGN_PASS_COOKIE)) {
+          response.cookies.set(ALINA_CAMPAIGN_PASS_COOKIE, "", { httpOnly: true, secure, sameSite: "strict", path: "/", maxAge: 0 });
+        }
         return withSession(response);
       } catch (error) {
         if (error instanceof QuickBuilderUnavailable) return reply({ error: error.message }, error.status);

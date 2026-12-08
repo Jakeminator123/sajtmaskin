@@ -13,7 +13,7 @@ Del av [masterplanen](../00-master-plan.md). Beställd av ägaren 2026-12-06
 
 ## Läge efter våg 3 (2026-12-06)
 
-**PR:** #1961, mergad till `preview` (`69622a374`). S1 har en rad i `docs/decisions/README.md`. Produktionen får ändringen vid promote.
+**PR:** #1961, mergad till `preview` (`69622a374`). S1 har en rad i `docs/decisions/README.md`. Produktionen fick ändringen i promoten #1995 (2026-12-07).
 
 | Åtgärd | Läge | Varför eller nästa steg |
 |---|---|---|
@@ -21,7 +21,7 @@ Del av [masterplanen](../00-master-plan.md). Beställd av ägaren 2026-12-06
 | 2. Konton | Byggd | `/admin` (Översikt) visar konton totalt och nya senaste dygnet, 7 och 30 dagarna, uppdelat på ursprung. |
 | 3. Nedladdningar | Byggd | Lyckade nedladdningar loggas i den befintliga `page_views` efter svaret. Ingen ny tabell och ingen migration. |
 
-**Uppföljning ur granskningarna:** inga kvarstående fynd. Mätningen av ZIP och GitHub börjar när koden når respektive miljö, i produktion först vid promote. Admins egna testnedladdningar räknas med, och ett sparat kampanjkonto räknas både som kampanjkonto och som kundens eget konto (båda står i UI:t).
+**Uppföljning ur granskningarna:** inga kvarstående fynd. Mätningen av ZIP och GitHub börjar när koden når respektive miljö, i produktion sedan promoten #1995 (2026-12-07). Admins egna testnedladdningar räknas med, och ett sparat kampanjkonto räknas både som kampanjkonto och som kundens eget konto (båda står i UI:t).
 
 ## Mål
 

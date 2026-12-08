@@ -1,6 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { createHmac } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
+import { ALINA_CAMPAIGN_PASS_COOKIE, createAlinaCampaignPass } from "@/lib/avatar/alina-campaign-pass";
 import { config, proxy } from "./proxy";
 
 async function cspFor(url: string): Promise<string> {
@@ -84,6 +86,69 @@ describe("proxy auth gate — customer portal routes", () => {
       expect(response.headers.get("cache-control")).toBe("private, no-store");
     },
   );
+  describe("the scene follows ALINA_AVATAR_AUDIENCE (H30)", () => {
+    function bearer(email: string) {
+      const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+      const now = Math.floor(Date.now() / 1000);
+      const unsigned = `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ userId: "u1", email, iat: now, exp: now + 600 })}`;
+      return `Bearer ${unsigned}.${createHmac("sha256", "proxy-test-secret").update(unsigned).digest("base64url")}`;
+    }
+    const scene = (email?: string) => proxy(new NextRequest(
+      "https://sajtmaskin.example/video/alina/presenter-v2/SCEN/index.html",
+      email ? { headers: { authorization: bearer(email) } } : undefined,
+    ));
+
+    beforeEach(() => {
+      vi.stubEnv("JWT_SECRET", "proxy-test-secret");
+      vi.stubEnv("ADMIN_EMAILS", "boss@example.test");
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it.each([
+      [undefined, { admin: 200, account: 404, anonymous: 404 }],
+      ["campaign", { admin: 200, account: 404, anonymous: 404 }],
+      ["accounts", { admin: 200, account: 200, anonymous: 404 }],
+    ])("ALINA_AVATAR_AUDIENCE=%s", async (audience, expected) => {
+      if (audience) vi.stubEnv("ALINA_AVATAR_AUDIENCE", audience);
+      const admin = await scene("boss@example.test");
+      const account = await scene("anna@example.test");
+      const anonymous = await scene();
+      expect({ admin: admin.status, account: account.status, anonymous: anonymous.status }).toEqual(expected);
+      expect(account.headers.get("cache-control")).toBe("private, no-store");
+    });
+
+    // H30 PR B: the campaign mail page's signed pass opens the scene for an anonymous visitor.
+    const withPass = (cookie: string) => proxy(new NextRequest(
+      "https://sajtmaskin.example/video/alina/presenter-v2/SCEN/studio.js",
+      { headers: { cookie: `${ALINA_CAMPAIGN_PASS_COOKIE}=${cookie}` } },
+    ));
+
+    it.each([
+      [undefined, 404],
+      ["accounts", 404],
+      ["campaign", 200],
+      ["accounts,campaign", 200],
+    ])("opens the scene for the campaign page's pass only with campaign (ALINA_AVATAR_AUDIENCE=%s)", async (audience, status) => {
+      if (audience) vi.stubEnv("ALINA_AVATAR_AUDIENCE", audience);
+      const response = await withPass((await createAlinaCampaignPass("fika-ab"))!);
+      expect(response.status).toBe(status);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+    });
+
+    it("keeps the scene closed for an expired, forged or missing pass with campaign", async () => {
+      vi.stubEnv("ALINA_AVATAR_AUDIENCE", "campaign");
+      const expired = (await createAlinaCampaignPass("fika-ab", Date.now() - 3 * 60 * 60 * 1000))!;
+      const valid = (await createAlinaCampaignPass("fika-ab"))!;
+      const forged = Buffer.from(JSON.stringify({ slug: "fika-ab", exp: 4_000_000_000 })).toString("base64url") + "." + valid.split(".")[1];
+      expect((await withPass(expired)).status).toBe(404);
+      expect((await withPass(forged)).status).toBe(404);
+      expect((await withPass("")).status).toBe(404);
+      expect((await scene()).status).toBe(404);
+      // The account rules are unchanged next to it.
+      expect((await scene("anna@example.test")).status).toBe(404);
+      expect((await scene("boss@example.test")).status).toBe(200);
+    });
+  });
   it("runs the private gate for Alina's media, including the image files the general matcher skips", () => {
     expect(config.matcher).toContain("/video/alina/presenter-v2/:path*");
     expect(config.matcher.some((pattern) => pattern.includes("/video/aida/"))).toBe(false);

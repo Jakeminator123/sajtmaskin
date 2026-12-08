@@ -818,6 +818,20 @@ describe("kostnadsfri verify route: återinträde till en byggd sajt", () => {
     expect(findOrCreateKostnadsfriCampaignUser).not.toHaveBeenCalled();
   });
 
+  it("håller en inbjudan som ägaren stängt för hand stängd, också med byggt projekt och rätt kod", async () => {
+    verifyPassword.mockReturnValue(true);
+    getKostnadsfriReentryProject.mockResolvedValue(built);
+    for (const row of [pageRow({ status: "expired" }), pageRow({ status: "expired", ...ended })]) {
+      const { res, body } = await verify(row);
+      expect(res.status).toBe(403);
+      expect(body).toEqual({ success: false, error: "Denna länk har gått ut." });
+    }
+    expect(getKostnadsfriReentryProject).not.toHaveBeenCalled();
+    expect(verifyPassword).not.toHaveBeenCalled();
+    expect(findOrCreateKostnadsfriCampaignUser).not.toHaveBeenCalled();
+    expect(setAuthCookie).not.toHaveBeenCalled();
+  });
+
   it("öppnar inget efter slutdatum för en besökare som är inloggad med ett eget konto", async () => {
     verifyPassword.mockReturnValue(true);
     getKostnadsfriReentryProject.mockResolvedValue(built);

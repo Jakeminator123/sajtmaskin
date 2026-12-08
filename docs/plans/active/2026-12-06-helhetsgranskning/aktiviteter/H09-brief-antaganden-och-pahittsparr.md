@@ -7,12 +7,12 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Våg | 1 |
 | Insats | M |
 | Påverkan (1-5) | 4 |
-| Gäller | Preview (#1938). Blockerar promote av #1938. |
+| Gäller | Preview (#1938) vid granskningen, där felet blockerade promote av #1938. Båda kom i produktion med promoten #1995 (2026-12-07). |
 | Ägarbeslut | Standardval: påhittspärren gäller oberoende av ordgränsen; expansionsgränsen höjs från 30 till cirka 80 ord; kontrollen i åtgärd 2 är rådgivande i första steget. Synligt märkta exempel är tillåtna enligt beslutet 2026-11-20. |
 
 ## Läge efter våg 3 (2026-12-06)
 
-**PR:** #1953, mergad till `preview` (`fe5dc3253`). Produktionen får ändringen vid promote, tillsammans med #1938. Arbetslistans rad för B2-T2 är inte uppdaterad.
+**PR:** #1953, mergad till `preview` (`fe5dc3253`). Produktionen fick ändringen i promoten #1995 (2026-12-07), tillsammans med #1938. Arbetslistans rad för B2-T2 är inte uppdaterad.
 
 | Åtgärd | Läge | Varför eller nästa steg |
 |---|---|---|

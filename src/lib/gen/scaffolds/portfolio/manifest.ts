@@ -11,7 +11,7 @@ export const portfolioManifest: ScaffoldManifest = {
   structureProfile: "showcase-site",
   contentProfile: "creator-portfolio",
   features: ["gallery", "project-cases", "contact-cta"],
-  optionalDossierIds: ["content-comparison"],
+  optionalDossierIds: ["content-comparison", "gallery-lightbox", "before-after-slider"],
   allowedBuildIntents: ["website", "template"],
   tags: [
     "portfolio",

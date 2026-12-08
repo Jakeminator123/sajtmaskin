@@ -104,8 +104,12 @@
     "EMAIL_FROM"
   ],
   "extraKnownKeys": [
+    "ALINA_AVATAR_AUDIENCE",
     "ALINA_BRIDGE_TOKEN",
+    "ALINA_CAMPAIGN_PAGE_DAILY_USD",
+    "ALINA_GLOBAL_DAILY_USD",
     "ALINA_STUDIO_URL",
+    "ALINA_USER_DAILY_USD",
     "ADMIN_CREDENTIALS",
     "ADMIN_EMAILS",
     "ADMIN_HANDOFF_SECRET",
@@ -857,7 +861,31 @@
       "key": "ALINA_STUDIO_URL",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["preview", "production"],
-      "notes": "HTTPS origin of Alina's talserver (RunPod CPU pod, infra/alina/README.md). Together with ALINA_BRIDGE_TOKEN this is the only switch for Alina's face and voice: /api/alina/config answers enabled only when both are valid, and the builder and chat panel stay plain text otherwise. The web app still requires an admin session for hosted speech (alina-local.ts forwardAlina, the private /video/alina/presenter-v2 gate in proxy.ts and labVoice in /api/openclaw/chat). Replaces the removed D-ID NEXT_PUBLIC_AVATAR_* keys (2026-12-03)."
+      "notes": "HTTPS origin of Alina's talserver (RunPod CPU pod, infra/alina/README.md). Together with ALINA_BRIDGE_TOKEN this is the only switch for Alina's face and voice: /api/alina/config answers enabled only when both are valid, and the builder and chat panel stay plain text otherwise. Who may use hosted speech is ALINA_AVATAR_AUDIENCE (default admin only): alina-local.ts, the private /video/alina/presenter-v2 gate in proxy.ts and labVoice in /api/openclaw/chat follow it. Replaces the removed D-ID NEXT_PUBLIC_AVATAR_* keys (2026-12-03)."
+    },
+    {
+      "key": "ALINA_AVATAR_AUDIENCE",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Who gets Alina's hosted face and voice (H30, owner decision 2026-12-07). Comma list: admin (default, administrators only), accounts (every signed-in account, including the campaign's unsaved account), campaign (H30 PR B: the anonymous visitor on the campaign mail's link gets a signed two-hour pass from the page's state call and hears Alina say the page's own greeting and questions, within ALINA_CAMPAIGN_PAGE_DAILY_USD; it admits no account). Administrators are always included; an unknown value is ignored. Read in src/lib/avatar/alina-audience.ts, also by src/proxy.ts for the scene's files."
+    },
+    {
+      "key": "ALINA_USER_DAILY_USD",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Daily cap in USD for one account's spoken Alina replies, per UTC day, at the talserver's reservation formula (H30). Unset keeps the default 5; 0 closes speech for accounts; a value that is not a plain amount keeps the default. Administrators are not counted."
+    },
+    {
+      "key": "ALINA_GLOBAL_DAILY_USD",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Daily cap in USD for all accounts' and all campaign mail pages' spoken Alina replies together, per UTC day (H30, shared with H30 PR B: campaign visits can use it up, and accounts then get text until the next UTC day). Unset keeps the default 10; 0 closes speech for everyone except administrators; a value that is not a plain amount keeps the default."
+    },
+    {
+      "key": "ALINA_CAMPAIGN_PAGE_DAILY_USD",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Daily cap in USD for one campaign mail page's spoken Alina script, per UTC day, at the talserver's reservation formula (H30 PR B). Charged before ALINA_GLOBAL_DAILY_USD in the same atomic script. Unset keeps the default 1; 0 closes the campaign pages' speech; a value that is not a plain amount keeps the default."
     },
     {
       "key": "ALINA_BRIDGE_TOKEN",

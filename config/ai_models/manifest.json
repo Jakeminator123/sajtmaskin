@@ -53,7 +53,7 @@
       "pro": "gpt-6.2-sol",
       "max": "gpt-6.2-sol",
       "codex": "gpt-6.2-sol",
-      "anthropic": "claude-opus-4.8",
+      "anthropic": "claude-opus-5.5",
       "ultra": "gpt-6.2-astra"
     },
     "notes": "Låg bygger med Sol high, Mellan med Sol xhigh, Hög med Astra xhigh och Extra hög med Astra max. Planläge följer samma trappa. Extra hög reparerar och verifierar med Astra high. Deep Brief och deploy-assistenten använder Sol på OpenAI-nivåerna.",
@@ -78,7 +78,7 @@
       "assist": "openai/gpt-6.2-sol",
       "requestModel": "openai/gpt-6.2-sol",
       "serverAutoOpenAI": "openai/gpt-6.2-sol",
-      "serverAutoAnthropic": "anthropic/claude-opus-4.8"
+      "serverAutoAnthropic": "anthropic/claude-opus-5.5"
     },
     "envKeys": {
       "assist": "SAJTMASKIN_ASSIST_MODEL",
@@ -94,11 +94,15 @@
         "openai/gpt-5.5",
         "openai/gpt-5.4",
         "openai/gpt-5.2",
+        "anthropic/claude-fable-5.2",
+        "anthropic/claude-opus-5.5",
         "anthropic/claude-opus-4.8",
         "anthropic/claude-opus-4.6"
       ],
       "anthropicDirectModels": [
         "anthropic-direct/claude-haiku-4-5-20251001",
+        "anthropic-direct/claude-fable-5-2",
+        "anthropic-direct/claude-opus-5-5",
         "anthropic-direct/claude-opus-4-8",
         "anthropic-direct/claude-opus-4-6"
       ],
@@ -109,9 +113,13 @@
         "openai/gpt-5.5",
         "openai/gpt-5.4",
         "openai/gpt-5.2",
+        "anthropic/claude-fable-5.2",
+        "anthropic/claude-opus-5.5",
         "anthropic/claude-opus-4.8",
         "anthropic/claude-opus-4.6",
         "anthropic-direct/claude-haiku-4-5-20251001",
+        "anthropic-direct/claude-fable-5-2",
+        "anthropic-direct/claude-opus-5-5",
         "anthropic-direct/claude-opus-4-8",
         "anthropic-direct/claude-opus-4-6"
       ]
@@ -149,11 +157,11 @@
         "deploy-assistant": "selected_build_model"
       },
       "anthropic": {
-        "planner": "claude-opus-4.8",
-        "generator": "claude-opus-4.8",
+        "planner": "selected_build_model",
+        "generator": "selected_build_model",
         "fixer": "selected_build_model",
         "verifier": "selected_build_model",
-        "deploy-assistant": "claude-opus-4.8"
+        "deploy-assistant": "selected_build_model"
       },
       "ultra": {
         "planner": "selected_build_model",
@@ -323,7 +331,7 @@
       "briefingModel": "openai/gpt-6.2-sol"
     },
     "anthropic": {
-      "briefingModel": "anthropic/claude-opus-4.8"
+      "briefingModel": "anthropic/claude-opus-5.5"
     },
     "ultra": {
       "briefingModel": "openai/gpt-6.2-sol"

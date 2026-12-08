@@ -30,7 +30,7 @@ describe("ModelTierSlider", () => {
     expect(slider.getAttribute("aria-valuetext")).toBe("Anthropic");
     expect(slider.getAttribute("aria-valuemax")).toBe("3");
     expect(screen.getByTestId("model-tier-value").textContent).toBe("Anthropic");
-    expect(screen.getByTestId("model-tier-slider").title).toBe("Claude Opus 4.8 i alla faser.");
+    expect(screen.getByTestId("model-tier-slider").title).toBe("Claude Opus 5.5 i alla faser.");
     expect(onChange).not.toHaveBeenCalled();
     slider.focus();
     fireEvent.keyDown(slider, { key: "ArrowRight" });

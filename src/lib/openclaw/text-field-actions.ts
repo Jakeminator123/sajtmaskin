@@ -61,9 +61,11 @@ export interface OpenClawRequestRepairAction {
 }
 
 /**
- * Debug-mode only: OpenClaw confirms an arming handshake and creates a bounded
- * autonomy mandate (Mode A). The client gates this on OPENCLAW.editEnabled and
- * sets the mandate in the store; outside debug it is ignored.
+ * Armed autonomy only: OpenClaw confirms an arming handshake for a bounded
+ * autonomy mandate (Mode A). The prompt describes it only with the
+ * `armed_autonomy` power (`edit-system-prompt.ts`); the client gates the card
+ * and the handshake wake on the same power (`OpenClawMessage.tsx`,
+ * `useOpenClawChat.ts`). OC_DEBUG plays no part. Without the power it is ignored.
  */
 export interface OpenClawStartBugHuntAction {
   type: "start_bug_hunt";

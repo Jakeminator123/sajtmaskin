@@ -5,11 +5,12 @@ import { newQuickDemo, quickInviteUrl, quickSessionKey, type QuickDemo } from "@
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { prepareQuickMailTokens } from "@/lib/kostnadsfri/quick-mail-link";
 import { buildAlinaQuestions } from "@/lib/kostnadsfri/alina-questions";
+import { ALINA_CAMPAIGN_PASS_COOKIE, readAlinaCampaignPass } from "@/lib/avatar/alina-campaign-pass";
 import { POST } from "./route";
 
 const api = vi.hoisted(() => ({
   get: vi.fn(), user: vi.fn(), lookup: vi.fn(), tx: vi.fn(), rewrite: vi.fn(), metric: vi.fn(), committedMetric: vi.fn(),
-  current: vi.fn(), setAuth: vi.fn(), builder: vi.fn(), policy: vi.fn(),
+  current: vi.fn(), setAuth: vi.fn(), builder: vi.fn(), policy: vi.fn(), alinaAvailable: vi.fn(),
 }));
 vi.mock("next/server", async original => ({ ...await original<typeof import("next/server")>(), after: (fn: () => void) => fn() }));
 vi.mock("@/lib/rate-limit", () => ({ withRateLimit: (_req: unknown, _bucket: string, fn: () => unknown) => fn() }));
@@ -23,6 +24,7 @@ vi.mock("@/lib/db/services/analytics", () => ({ recordPageView: api.metric }));
 vi.mock("@/lib/db/services/users", () => ({ getUserByEmail: api.lookup }));
 vi.mock("@/lib/db/services/kostnadsfri-account", () => ({ findOrCreateKostnadsfriCampaignUser: api.user }));
 vi.mock("@/lib/kostnadsfri/quick-edit", async original => ({ ...await original<typeof import("@/lib/kostnadsfri/quick-edit")>(), rewriteQuickSite: api.rewrite }));
+vi.mock("@/lib/avatar/alina-local", () => ({ alinaAvailable: api.alinaAvailable }));
 
 const host = "https://demo.example";
 const slug = "fika-ab";
@@ -31,10 +33,11 @@ let row: KostnadsfriPage;
 let draft: QuickDemo;
 let key: string;
 let editKey: string;
-function send(body: object, options: { origin?: string; key?: string; cookie?: string } = {}) {
+function send(body: object, options: { origin?: string; key?: string; cookie?: string; cookies?: string } = {}) {
+  const cookies = [options.cookie ? "sajtmaskin_quick_demo=" + options.cookie : "", options.cookies ?? ""].filter(Boolean).join("; ");
   const req = new NextRequest(host + path, { method: "POST", headers: {
     origin: options.origin ?? host, "x-quick-view": options.key ?? key, "Content-Type": "application/json",
-    ...(options.cookie ? { cookie: "sajtmaskin_quick_demo=" + options.cookie } : {}),
+    ...(cookies ? { cookie: cookies } : {}),
   }, body: JSON.stringify(body) });
   return POST(req, { params: Promise.resolve({ slug }) });
 }
@@ -87,8 +90,9 @@ describe("private demo endpoint", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       vi.setSystemTime(draft.expiresAt + 1);
-      for (const status of ["active", "expired"]) {
-        row.status = status as KostnadsfriPage["status"];
+      // The proposal's time limit, and the invitation's end date as well.
+      for (const expiresAt of [null, new Date("2026-11-01T00:00:00Z")]) {
+        row.expires_at = expiresAt;
         // `live: false` lets the page hide the download the server refuses below.
         expect(await (await send({ kind: "state", editKey })).json()).toMatchObject({ remaining: 0, inBuilder: true, canStart: true, live: false });
         const opened = await send({ kind: "builder", editKey });
@@ -96,7 +100,14 @@ describe("private demo endpoint", () => {
         expect((await send({ kind: "download" })).status).toBe(403);
         expect((await send({ kind: "start", editKey })).status).toBe(403);
       }
+      // An invitation the owner closed by hand stays closed.
+      row.status = "expired";
+      for (const kind of ["view", "state", "builder"]) {
+        expect((await send({ kind, editKey })).status).toBe(403);
+      }
+      expect(api.builder).toHaveBeenCalledTimes(2);
       // A proposal that never opened the builder is gone, as before.
+      row.status = "active";
       row.extra_data = { quickDemo: draft };
       expect((await send({ kind: "state", editKey })).status).toBe(403);
     } finally {
@@ -104,17 +115,38 @@ describe("private demo endpoint", () => {
     }
   });
 
-  it("opens a seeded ordinary builder only after the owner acts and preserves a different login until confirmed", async () => {
+  // Kund direkt (ägarbeslut 2026-12-08): no confirmation step before the builder.
+  it("opens a seeded ordinary builder only after the owner acts and switches a different login without a step", async () => {
     expect((await send({ kind: "builder" })).status).toBe(403);
     expect(api.builder).not.toHaveBeenCalled();
     api.current.mockResolvedValue({ id: "ordinary-user", email: "member@example.test" });
-    expect(await (await send({ kind: "builder", editKey })).json()).toMatchObject({ requiresAccountSwitch: true });
-    expect(api.setAuth).not.toHaveBeenCalled();
-    const result = await send({ kind: "builder", editKey, switchAccount: true });
+    const result = await send({ kind: "builder", editKey });
     expect(result.status).toBe(200);
     expect(await result.json()).toEqual({ url: "/builder?project=demo-project&chatId=demo-chat" });
     expect(api.setAuth).toHaveBeenCalledTimes(1);
     expect(api.builder).toHaveBeenCalledWith(expect.objectContaining({ userId: "synthetic", sessionId: "sid", editKey }));
+    // An older open page may still send `switchAccount`; it changes nothing.
+    const legacy = await send({ kind: "builder", editKey, switchAccount: true });
+    expect(await legacy.json()).toEqual({ url: "/builder?project=demo-project&chatId=demo-chat" });
+  });
+
+  it("registers idempotently: a reload or a second click reopens the same builder on the same campaign account", async () => {
+    const first = await (await send({ kind: "builder", editKey })).json();
+    const second = await (await send({ kind: "builder", editKey })).json();
+    expect(second).toEqual(first);
+    expect(api.user).toHaveBeenCalledTimes(2);
+    // find-or-create on the invitation's own campaign address: the same account both times.
+    expect(api.user.mock.calls[1]).toEqual(api.user.mock.calls[0]);
+    expect(api.user.mock.calls[0][0]).toMatchObject({ email: expect.stringContaining("fika-ab@"), companyName: "Fika AB" });
+    expect(api.builder.mock.calls.map(([input]) => input.userId)).toEqual(["synthetic", "synthetic"]);
+  });
+
+  it("keeps the visitor's own login when the invitation is already saved to an own account", async () => {
+    api.current.mockResolvedValue({ id: "ordinary-user", email: "member@example.test" });
+    api.user.mockResolvedValue({ id: "synthetic", provider: "kostnadsfri_claimed", email: "fika-ab@kampanj.sajtmaskin.invalid" });
+    expect((await send({ kind: "builder", editKey })).status).toBe(403);
+    expect(api.setAuth).not.toHaveBeenCalled();
+    expect(api.builder).not.toHaveBeenCalled();
   });
   it("separates passive view, download and edit, and excludes credentials from the HTML", async () => {
     const state = await send({ kind: "state" });
@@ -204,20 +236,13 @@ describe("private demo endpoint", () => {
       expect(await (await send({ kind: "state" }, { key: mailToken })).json()).toMatchObject({ canStart: false });
     });
 
-    it("asks a recipient signed in elsewhere to switch account in plain words, and keeps the classic wording", async () => {
+    it("opens the builder for a recipient signed in elsewhere at once, on the invitation's campaign account", async () => {
       api.current.mockResolvedValue({ id: "ordinary-user", email: "member@example.test" });
       const mail = await send({ kind: "builder" }, { key: mailToken });
-      expect(mail.status).toBe(409);
-      expect(await mail.json()).toEqual({
-        requiresAccountSwitch: true,
-        error: "Du är inloggad med ett annat konto. Byt konto för att öppna byggaren för Fika AB.",
-      });
-      const classic = await send({ kind: "builder", editKey });
-      expect(await classic.json()).toEqual({
-        requiresAccountSwitch: true,
-        error: "Du är inloggad på ett annat konto. Byt till företagets demokonto för att öppna dess byggare.",
-      });
-      expect(api.builder).not.toHaveBeenCalled();
+      expect(mail.status).toBe(200);
+      expect(await mail.json()).toEqual({ url: "/builder?project=demo-project&chatId=demo-chat" });
+      expect(api.setAuth).toHaveBeenCalledTimes(1);
+      expect(api.builder).toHaveBeenCalledWith(expect.objectContaining({ userId: "synthetic", viewKey: mailToken }));
     });
 
     it("counts the quick view on the first state call without consent and Alina only for a page that may start", async () => {
@@ -280,6 +305,82 @@ describe("private demo endpoint", () => {
         { questionId: question.id, position: 1, kind: "choice", choiceId: question.choices[0].id, label: question.choices[0].label },
         { questionId: "action", position: 2, kind: "skipped" },
       ]);
+    });
+
+    // H30 PR B: Alina's voice on the mail link's page, only where her questions show.
+    describe("Alina's voice pass", () => {
+      const passOf = (response: Response) =>
+        response.headers.getSetCookie().find((cookie) => cookie.startsWith(ALINA_CAMPAIGN_PASS_COOKIE + "="));
+      beforeEach(() => {
+        vi.stubEnv("ALINA_AVATAR_AUDIENCE", "accounts,campaign");
+        vi.stubEnv("JWT_SECRET", "demo-test-secret");
+        api.alinaAvailable.mockReturnValue(true);
+      });
+
+      it("sets the page's pass and voice on the mail token's state call", async () => {
+        const state = await send({ kind: "state", firstLoad: true }, { key: mailToken });
+        expect(await state.json()).toMatchObject({ canStart: true, inBuilder: false, live: true, voice: true });
+        const cookie = passOf(state)!;
+        expect(cookie).toMatch(/HttpOnly/i);
+        expect(cookie).toMatch(/Secure/i);
+        expect(cookie).toMatch(/SameSite=strict/i);
+        expect(cookie).toMatch(/Path=\/(;|$)/);
+        expect(cookie).toMatch(/Max-Age=7200/);
+        const value = decodeURIComponent(cookie.split(";")[0].slice(ALINA_CAMPAIGN_PASS_COOKIE.length + 1));
+        expect(await readAlinaCampaignPass(value)).toEqual({ slug });
+        // A later state call (back from the browser cache) gets it too.
+        expect(passOf(await send({ kind: "state" }, { key: mailToken }))).toBeTruthy();
+      });
+
+      it.each([
+        ["without campaign in the audience", () => vi.stubEnv("ALINA_AVATAR_AUDIENCE", "accounts")],
+        ["without a talserver", () => api.alinaAvailable.mockReturnValue(false)],
+        ["for a saved campaign account", () => api.lookup.mockResolvedValue({ id: "synthetic", provider: "kostnadsfri_claimed" })],
+      ])("gives no pass and no voice %s", async (_label, change) => {
+        change();
+        const state = await send({ kind: "state", firstLoad: true }, { key: mailToken });
+        expect(await state.json()).not.toHaveProperty("voice");
+        expect(passOf(state)).toBeUndefined();
+      });
+
+      it("gives no pass to the long view key or the edit key, and the answer is as before", async () => {
+        for (const sent of [send({ kind: "state" }), send({ kind: "state", editKey }), send({ kind: "view", editKey })]) {
+          const state = await sent;
+          expect(await state.json()).not.toHaveProperty("voice");
+          expect(passOf(state)).toBeUndefined();
+        }
+      });
+
+      it("gives no pass once the builder exists, and ends the pass when the builder opens", async () => {
+        const opened = await send({ kind: "builder" }, { key: mailToken, cookies: `${ALINA_CAMPAIGN_PASS_COOKIE}=old` });
+        expect(opened.status).toBe(200);
+        expect(passOf(opened)).toMatch(/Max-Age=0/);
+        draft.demoUserId = "synthetic";
+        row.extra_data = { quickDemo: draft, quickBuilder: {
+          version: 1, projectId: "demo-project", chatId: "demo-chat", initialVersionId: "v1", priorTextEdits: 0, expiresAt: draft.expiresAt,
+        } };
+        api.policy.mockResolvedValue({ quickRemaining: 3, quickVerifying: 0 });
+        const state = await send({ kind: "state", firstLoad: true }, { key: mailToken });
+        expect(await state.json()).toMatchObject({ canStart: true, inBuilder: true });
+        expect(passOf(state)).toBeUndefined();
+      });
+
+      it("gives no pass past the proposal's time limit (återinträde)", async () => {
+        draft.demoUserId = "synthetic";
+        row.extra_data = { quickDemo: draft, quickBuilder: {
+          version: 1, projectId: "demo-project", chatId: "demo-chat", initialVersionId: "v1", priorTextEdits: 0, expiresAt: draft.expiresAt,
+        } };
+        api.policy.mockResolvedValue({ quickRemaining: 0, quickVerifying: 0 });
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+          vi.setSystemTime(draft.expiresAt + 1);
+          const state = await send({ kind: "state" }, { key: mailToken });
+          expect(await state.json()).toMatchObject({ live: false });
+          expect(passOf(state)).toBeUndefined();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
     });
 
     it("rejects malformed or oversized answers before anything is created", async () => {
