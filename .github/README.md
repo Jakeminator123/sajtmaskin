@@ -28,7 +28,9 @@ workflow får `checks: write`. Dependabot-controllerns jobb startar bara efter C
 `dependabot/`-grenar.
 
 Required checks publiceras en gång per aktuell PR-head. Strict/up-to-date i
-ruleset gör gamla basresultat ogiltiga. PR-head-workflows är explicit read-only;
+`master`-rulesetet gör gamla basresultat ogiltiga. `preview` är inte strict
+(ägarbeslut 2026-12-09): det samlade resultatet prövas av push-CI på `preview`
+och av full CI på promote-PR:n. PR-head-workflows är explicit read-only;
 skrivande automation måste köra betrodd default-branch-kod, och varje
 `pull_request_target`-workflow har ett eget kontrakt i `check-contract.mjs`.
 `ci.yml` lyssnar inte på `edited`, så ett basbyte kör inte om CI; basvakten
