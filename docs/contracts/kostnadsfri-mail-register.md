@@ -216,19 +216,39 @@ IP, user agent, e-post eller cookie sparas. Vokabulären ägs av
 |---|---|---|
 | `GET /q/<token>` | `klick` (räknar även länkskannrar) | Mejlets korta länk (27 tecken) |
 | `POST /api/kostnadsfri/<slug>/steg` från förslagssidan | `sidvisning`, `sidtid`, `fragaN-visad/svar/hopp` (svar och hopp med tid sedan frågan visades), `alina-rost`, `alina-rost-av`, `alina-rost-fel`, `alina-titta`, `alina-tillbaka`, `bygg-klick` (med tid sedan sidladdningen), `bygg-fel`, `cta-*`, `visa-mobil` | Headern `x-quick-view` med mejlets korta länk; svarar 403 utan den |
-| `POST /api/kostnadsfri/steg` från byggaren | `byggare-visad`, `byggare-tid`, `cta-spara-konto`, `cta-senare` | Inloggat osparat kampanjkonto och kampanjkvittot för samma slug; aktiveringsmejlets id ur inbjudans markör, bara när byggaren öppnades från mejlets länk |
+| `POST /api/kostnadsfri/steg` från byggaren | `byggare-visad`, `byggare-tid` | Inloggat osparat kampanjkonto och kampanjkvittot för samma slug; aktiveringsmejlets id ur inbjudans markör, bara när byggaren öppnades från mejlets länk |
 
 Den klassiska vägen och mejlets längre reservadress skickar inga händelser.
 Klientens händelser buntas (högst 20 per anrop, 4 kB) och skickas med
 `keepalive` när sidan döljs. Båda ändpunkterna har rate limit-nyckeln
 `kostnadsfri:steg` och svarar 204. Ett DB-fel ger 503 och sidan går vidare.
+Händelserna skickas utan cookie-samtycke, som stegen på mejlvägen (beslut D6),
+och integritetspolicyns avsnitt 3a räknar upp dem (ägarbeslut 2026-12-08).
+
+**Registreringen vid åtgärd.** Raden «Spara kontot» finns inte längre;
+kampanjkontot registreras när kunden trycker på Ladda ner, Exportera till GitHub
+eller Publicera (beslutet 2026-12-08). De stegen skriver servern i `page_views`,
+inte i trattloggen, under `/registrering-kampanj/<steg>[/<åtgärd>]`
+(`campaign-register-events.ts`; åtgärd `ladda-ner`, `github` eller `publicera`,
+där versionshistorikens Exportera räknas som `ladda-ner`):
+
+| Steg | Skrivs av | När |
+|---|---|---|
+| `visad/<åtgärd>` | `POST /api/kostnadsfri/claim` `start` | Registreringsrutan öppnas för ett osparat kampanjkonto |
+| `klar[/<åtgärd>]` | `POST /api/kostnadsfri/claim` `complete` | Projekten har flyttats till kundens konto; utan åtgärd när webbläsaren saknade sparbegäran |
+| `aterupptagen/<åtgärd>` | `POST /api/kostnadsfri/claim` `resumed` | Byggaren startade nedladdningen eller öppnade GitHub-exporten eller publiceringsrutan efter registreringen. Servern skriver bara när kampanjkvittot finns och inbjudans sparade kampanjkonto har sin förmån på den inloggades konto; inget annat ändras |
+
+Radens `user_id` är alltid kampanjkontot (för `klar` ur den signerade
+biljetten), så kampanjkontots e-post (`kostnadsfriCampaignEmail`) pekar ut
+inbjudan. `klar`-rader som skrevs med kundens eget id före 2026-12-08 kan inte
+knytas och redovisas som okopplade. Webbläsarens beacon nekas hela trädet.
 
 Läsningen grupperar i SQL per besök och använder samma verifierade join som
 stegen: accepterat mejl, samma slug, rad skriven efter `smtp_accepted_at`.
 Adminens stegtratt (`GET /api/admin/kostnadsfri`, `stepFunnel.detail`) visar för
 samma kohort:
 
-- steg till steg: accepterat, klick, laddat, fråga, Bygg vår sajt, byggstart, första bygget klart och sparat konto, med andel av steget före och av accepterade;
+- steg till steg: accepterat, klick, laddat, fråga, Bygg vår sajt, byggstart, första bygget klart, tryckte på Ladda ner, GitHub eller Publicera (registreringsrutans `visad`) och sparat konto, med andel av steget före och av accepterade;
 - var mottagarna stannade (sista nådda steget);
 - frågorna: visad, besvarad, hoppad över, lämnade här och median tid till svar;
 - engagemang: synlig tid, återbesök (minst 30 minuter efter första besöket), röst, byggaren, misslyckade byggen och byggtid;
@@ -239,6 +259,14 @@ bygget klart räknas när genereringsloggen (`engine_generation_logs`) har en
 lyckad körning efter mejlets `byggstart` för byggarchatten, eller när
 `completedEdits` är minst 1. Kunde trattloggen inte läsas är
 `detail.available=false` och stegtratten visas som förut.
+
+`stepFunnel.registration` visar registreringens steg per åtgärd (rutan öppnades,
+registrerade sig, åtgärden fortsatte), räknade som distinkta kampanjkonton, dels
+för kampanjkonton vars bygge hör till ett mejl i kohorten, dels för alla
+kampanjkonton (även den klassiska vägen). Det läses ur `page_views` och kräver
+ingen migration; kunde stegen inte läsas är `registration.available=false`.
+Sparat konto i stegtratten är fortfarande tillståndet (`users.provider`), medan
+`klar` är händelsen och säger vilken åtgärd som ledde dit.
 
 **Kampanj, bransch och dag.** `kostnadsfri_mail_events` har additiva kolumner
 `industry` (registrets etikett vid utskicket), `industry_theme` (temat ur
