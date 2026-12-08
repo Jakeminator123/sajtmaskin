@@ -69,13 +69,24 @@ describe("sparbegäran bär åtgärden över en omdirigering", () => {
 });
 
 describe("useCampaignRegisterResume", () => {
-  function setup(chatId: string | null) {
+  type Props = { chatId: string | null; activeVersionId?: string | null; known?: string[] };
+  function setup(
+    chatId: string | null,
+    activeVersionId: string | null = "ver_active",
+    known: string[] = ["ver_active", "ver_old", "ver_1"],
+  ) {
     const onGithub = vi.fn();
     const onPublish = vi.fn();
     const view = renderHook(
-      (props: { chatId: string | null }) =>
-        useCampaignRegisterResume({ chatId: props.chatId, activeVersionId: "ver_active", onGithub, onPublish }),
-      { initialProps: { chatId } },
+      (props: Props) =>
+        useCampaignRegisterResume({
+          chatId: props.chatId,
+          activeVersionId: props.activeVersionId === undefined ? activeVersionId : props.activeVersionId,
+          knownVersionIds: new Set(props.known ?? known),
+          onGithub,
+          onPublish,
+        }),
+      { initialProps: { chatId } as Props },
     );
     return { onGithub, onPublish, view };
   }
@@ -107,16 +118,78 @@ describe("useCampaignRegisterResume", () => {
 
     view.rerender({ chatId: "chat_1" });
     expect(onPublish).toHaveBeenCalledTimes(1);
+    expect(onPublish).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_active" });
     expect(onGithub).not.toHaveBeenCalled();
     view.rerender({ chatId: "chat_1" });
     expect(onPublish).toHaveBeenCalledTimes(1);
   });
 
-  it("öppnar GitHub-exporten", () => {
+  it("publicerar versionen kunden valde, inte den som är aktiv efter omladdningen", () => {
+    const { onPublish } = setup("chat_1");
+    act(() => queueCampaignRegisterResume({ intent: "publish", chatId: "chat_1", versionId: "ver_old" }));
+
+    expect(onPublish).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_old" });
+  });
+
+  it("väntar med publiceringen tills byggaren har läst in versionerna", () => {
+    const { onPublish, view } = setup("chat_1", null, []);
+    act(() => queueCampaignRegisterResume({ intent: "publish", chatId: "chat_1", versionId: "ver_old" }));
+    expect(onPublish).not.toHaveBeenCalled();
+    expect(useCampaignRegisterGate.getState().resume).not.toBeNull();
+
+    // Bara chattens senaste version är känd: den valda versionen finns inte i
+    // listan än, och byggaren skulle nolla valet.
+    view.rerender({ chatId: "chat_1", activeVersionId: "ver_latest", known: [] });
+    expect(onPublish).not.toHaveBeenCalled();
+    expect(useCampaignRegisterGate.getState().resume).not.toBeNull();
+
+    view.rerender({ chatId: "chat_1", activeVersionId: "ver_latest", known: ["ver_latest", "ver_old"] });
+    expect(onPublish).toHaveBeenCalledTimes(1);
+    expect(onPublish).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_old" });
+  });
+
+  it("öppnar publiceringen av den aktiva versionen utan att vänta på listan", () => {
+    const { onPublish } = setup("chat_1", "ver_latest", []);
+    act(() => queueCampaignRegisterResume({ intent: "publish", chatId: "chat_1", versionId: "ver_latest" }));
+
+    expect(onPublish).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_latest" });
+  });
+
+  it("startar inte publiceringen när en annan chatt är öppen", () => {
+    const { onPublish, onGithub } = setup("chat_2");
+    act(() => queueCampaignRegisterResume({ intent: "publish", chatId: "chat_1", versionId: "ver_1" }));
+
+    expect(onPublish).not.toHaveBeenCalled();
+    expect(onGithub).not.toHaveBeenCalled();
+    expect(useCampaignRegisterGate.getState().resume).toBeNull();
+  });
+
+  it("öppnar GitHub-exporten för exakt den version kunden valde", () => {
     const { onGithub, onPublish } = setup("chat_1");
-    act(() => queueCampaignRegisterResume({ intent: "github", chatId: "chat_1", versionId: "ver_1" }));
+    act(() => queueCampaignRegisterResume({ intent: "github", chatId: "chat_1", versionId: "ver_old" }));
 
     expect(onGithub).toHaveBeenCalledTimes(1);
+    expect(onGithub).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_old" });
     expect(onPublish).not.toHaveBeenCalled();
+  });
+
+  it("öppnar GitHub-exporten av den aktiva versionen när ingen version sparades", () => {
+    const { onGithub } = setup("chat_1");
+    act(() => queueCampaignRegisterResume({ intent: "github", chatId: "chat_1", versionId: null }));
+
+    expect(onGithub).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_active" });
+  });
+
+  it("öppnar efter Google eller e-postverifiering exporten ur sparbegäran med samma version", () => {
+    writeCampaignClaimPending({
+      slug: "inbjudan-a",
+      campaignUserId: "user_campaign",
+      resume: { intent: "github", chatId: "chat_1", versionId: "ver_old" },
+    });
+    const { onGithub } = setup("chat_1");
+    const pending = readCampaignClaimPending();
+    act(() => queueCampaignRegisterResume(pending!.resume!));
+
+    expect(onGithub).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_old" });
   });
 });
