@@ -100,7 +100,10 @@ export function ModelTierSlider({
       ref={rootRef}
       className={cn(
         // min-w-48: etikett + reglage (min 56 px) + värde (56 px) + luft ryms.
-        "border-border/70 bg-background/80 flex h-8 min-w-48 flex-1 items-center gap-2.5 rounded-lg border px-2.5",
+        // Extra hög-växeln behöver cirka 80 px till. Är raden smalare än cirka
+        // 270 px bryts växeln till en egen rad i rutan i stället för att sticka
+        // ut (composer-raden på mobil, kubens verktygskort).
+        "border-border/70 bg-background/80 flex min-h-8 min-w-48 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border px-2.5 py-1",
         className,
       )}
       title={description}
@@ -138,7 +141,7 @@ export function ModelTierSlider({
         <div
           role="radiogroup"
           aria-label={`Modell för ${level.label}`}
-          className="border-border/70 flex h-5 shrink-0 items-stretch overflow-hidden rounded-md border"
+          className="border-border/70 ml-auto flex h-5 shrink-0 items-stretch overflow-hidden rounded-md border"
           data-testid="model-tier-variant"
         >
           {level.tiers.map((tier) => {

@@ -54,6 +54,19 @@ describe("ModelTierSlider", () => {
     expect(screen.getByTestId("model-tier-value").getAttribute("aria-hidden")).toBe("true");
   });
 
+  // Webbläsarprovet 2026-12-08: på 192-251 px (composer-raden på mobil,
+  // kubens verktygskort på 240 px) stack Opus/Astra-växeln ut ur rutan. Den
+  // bryts nu till en egen rad, högerställd, inne i rutan.
+  it("wraps the Opus/Astra choice inside the row when the row is narrow", () => {
+    render(<ModelTierSlider value="ultra" onChange={vi.fn()} />);
+
+    const root = screen.getByTestId("model-tier-slider");
+    expect(root.className).toContain("flex-wrap");
+    expect(root.className).toContain("min-h-8");
+    expect(root.className).not.toMatch(/(^|\s)h-8(\s|$)/);
+    expect(screen.getByTestId("model-tier-variant").className).toContain("ml-auto");
+  });
+
   it("offers Super on Claude Fable 5.2 as the top step", () => {
     const onChange = vi.fn();
     render(<ModelTierSlider value="ultra" onChange={onChange} />);
