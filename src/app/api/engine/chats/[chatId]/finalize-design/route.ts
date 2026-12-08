@@ -33,6 +33,7 @@ import {
   getVersionsByChat,
 } from "@/lib/db/chat-repository-pg";
 import { getVersionFiles } from "@/lib/gen/version-manager";
+import { KOSTNADSFRI_DRAFT_EDIT_KIND, KOSTNADSFRI_DRAFT_NEEDS_BUILD } from "@/lib/kostnadsfri/draft-version";
 import {
   getDossiersByCapability,
   resolvePendingIntegrationDossiers,
@@ -118,6 +119,14 @@ export async function POST(
       return NextResponse.json(
         { error: "No design version found for this chat." },
         { status: 404 },
+      );
+    }
+
+    if (baseVersion.edit_kind === KOSTNADSFRI_DRAFT_EDIT_KIND) {
+      // Kampanjens utkast är en förlaga, aldrig en designversion att bygga integrationer på.
+      return NextResponse.json(
+        { ready: false, reason: KOSTNADSFRI_DRAFT_NEEDS_BUILD.error, message: KOSTNADSFRI_DRAFT_NEEDS_BUILD.message },
+        { status: 409 },
       );
     }
 

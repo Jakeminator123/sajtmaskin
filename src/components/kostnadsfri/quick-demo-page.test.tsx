@@ -258,9 +258,29 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     const build = await within(panel).findByRole("button", { name: "Bygg vår sajt" });
     expect(document.activeElement).toBe(build);
     expect(frame().className).toContain("grayscale-0 opacity-100");
+
+    // Alinas byggplan: delarna är förvalda efter branschtemat, och kunden ändrar med ett tryck.
+    const plan = within(panel).getByRole("group", { name: "Sajtens delar" });
+    const part = (name: string) => within(plan).getByRole("button", { name }) as HTMLButtonElement;
+    expect(within(plan).getAllByRole("button").filter((button) => button.getAttribute("aria-pressed") === "true")
+      .map((button) => button.textContent)).toEqual(["Startsida", "Tjänster", "Boka tid eller transport", "Var vi arbetar", "Kontakt"]);
+    expect(part("Startsida").disabled).toBe(true);
+    expect(part("Kontakt").disabled).toBe(true);
+    fireEvent.click(part("Om oss"));
+    fireEvent.click(part("Var vi arbetar"));
+    expect(part("Om oss").getAttribute("aria-pressed")).toBe("true");
+    expect(part("Var vi arbetar").getAttribute("aria-pressed")).toBe("false");
+    expect(panel.textContent).toContain("Första versionen är en ren startpunkt");
+    expect(screen.queryByTestId("alina-handoff")).toBeNull();
     fireEvent.click(build);
 
     await waitFor(() => expect(within(panel).getByText("Jag startar bygget nu …").className).toContain("fx-shimmer-text"));
+    // Överlämningen visas över utkastet medan byggaren öppnas, med planen som kunden valde.
+    const handoff = screen.getByTestId("alina-handoff");
+    expect(handoff.textContent).toContain("Alina lämnar över till byggaren");
+    expect(handoff.textContent).toContain("Era två svar följer med till byggaren");
+    expect(handoff.textContent).toContain("Sajten får Startsida, Tjänster, Boka tid eller transport, Om oss och Kontakt");
+    expect(part("Om oss").disabled).toBe(true);
     const builderCall = fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder");
     expect(bodyOf(builderCall)).toEqual({
       kind: "builder",
@@ -270,6 +290,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
           { questionId: "action", skipped: true },
           { questionId: "edge", text: "Vi kör dygnet runt" },
         ],
+        sections: ["start", "tjanster", "bokning", "om-oss", "kontakt"],
       },
     });
     expect(within(panel).getByRole("button", { name: "Startar bygget …" })).toHaveProperty("disabled", true);
@@ -280,6 +301,10 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     releaseBuild(new Response(JSON.stringify({ error: "Byggaren kunde inte öppnas. Försök igen." }), { status: 503 }));
     expect((await within(panel).findByRole("alert")).textContent).toBe("Byggaren kunde inte öppnas. Försök igen.");
     expect(within(panel).getByRole("button", { name: "Bygg vår sajt" })).toBeTruthy();
+    // Ett misslyckat försök tar bort överlämningen och behåller kundens ändringar i planen.
+    expect(screen.queryByTestId("alina-handoff")).toBeNull();
+    expect(part("Om oss").getAttribute("aria-pressed")).toBe("true");
+    expect(part("Var vi arbetar").getAttribute("aria-pressed")).toBe("false");
   });
 
   it("låter kunden titta på utkastet i färg och komma tillbaka till samma samtal", async () => {

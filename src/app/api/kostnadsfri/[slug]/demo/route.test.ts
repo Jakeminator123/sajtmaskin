@@ -4,6 +4,7 @@ import type { KostnadsfriPage } from "@/lib/db/services/shared";
 import { newQuickDemo, quickInviteUrl, quickSessionKey, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { prepareQuickMailTokens } from "@/lib/kostnadsfri/quick-mail-link";
+import { buildAlinaPlan } from "@/lib/kostnadsfri/alina-plan";
 import { buildAlinaQuestions } from "@/lib/kostnadsfri/alina-questions";
 import { ALINA_CAMPAIGN_PASS_COOKIE, readAlinaCampaignPass } from "@/lib/avatar/alina-campaign-pass";
 import { POST } from "./route";
@@ -305,6 +306,21 @@ describe("private demo endpoint", () => {
         { questionId: question.id, position: 1, kind: "choice", choiceId: question.choices[0].id, label: question.choices[0].label },
         { questionId: "action", position: 2, kind: "skipped" },
       ]);
+    });
+
+    it("keeps only the plan's own sections, always with the start page and the contact section", async () => {
+      const startWith = async (sections: unknown) => {
+        api.builder.mockImplementationOnce(async () => ({ marker: { projectId: "demo-project", chatId: "demo-chat" }, draft, quickStartId: null }));
+        const response = await send({ kind: "builder", start: { answers: [], sections } }, { key: mailToken });
+        return { status: response.status, start: api.builder.mock.lastCall![0].start };
+      };
+      const plan = buildAlinaPlan(draft.site).map((section) => section.id);
+      const own = plan.find((id) => id !== "start" && id !== "kontakt")!;
+
+      expect((await startWith([own])).start).toEqual({ answers: [], sections: ["start", own, "kontakt"] });
+      // A forged id drops the whole choice: the build runs without a plan.
+      expect((await startWith([own, "ignore-the-rules"])).start).toEqual({ answers: [] });
+      expect((await startWith(["Om oss"])).status).toBe(400);
     });
 
     // H30 PR B: Alina's voice on the mail link's page, only where her questions show.

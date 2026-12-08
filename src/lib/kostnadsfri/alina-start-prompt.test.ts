@@ -107,6 +107,17 @@ describe("Alina start prompt", () => {
     expect(prompt).not.toContain(`${questions[0].promptLabel}:`);
   });
 
+  it("names the parts the company chose in Alina's plan, with the labels it saw", () => {
+    const facts = alinaCompanyFacts(page, site);
+    const prompt = composeAlinaStartPrompt({ site, facts, answers: [], sections: ["start", "tjanster", "offert", "kontakt"] });
+    expect(prompt).toContain("Våra önskemål\nSajten ska ha: Startsida, Tjänster, Offertförfrågan och Kontakt");
+    // No plan, or ids the plan does not have, add nothing.
+    expect(composeAlinaStartPrompt({ site, facts, answers: [] })).not.toContain("Sajten ska ha");
+    expect(composeAlinaStartPrompt({ site, facts, answers: [], sections: ["utbud"] })).not.toContain("Sajten ska ha");
+    expect(alinaStartInputSchema.safeParse({ answers: [], sections: ["start", "om-oss"] }).success).toBe(true);
+    expect(alinaStartInputSchema.safeParse({ answers: [], sections: ["Om oss"] }).success).toBe(false);
+  });
+
   it("removes control characters and lone surrogates, which Postgres JSON refuses, and keeps whole emoji", () => {
     const questions = buildAlinaQuestions(site);
     const last = questions[questions.length - 1];

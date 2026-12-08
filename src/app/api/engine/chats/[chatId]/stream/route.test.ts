@@ -2474,6 +2474,51 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(runCampaignFirstBuildPhase).not.toHaveBeenCalled();
     });
 
+    const withMeta = (meta: Record<string, unknown>) =>
+      sendMessageSchemaSafeParse.mockImplementationOnce((body: Record<string, unknown>) => ({
+        success: true,
+        data: {
+          message: typeof body.message === "string" ? body.message : "",
+          attachments: [],
+          modelId: "test-model-id",
+          thinking: true,
+          imageGenerations: true,
+          system: "",
+          designSystemId: null,
+          meta: { appProjectId: "app_proj_1", ...meta },
+        },
+      }));
+
+    it.each([
+      ["a repair of the draft, which would overwrite it with a build from nothing", { promptSourceKind: "autofix", engineBaseVersionId: "ver_draft" }],
+      ["an integration build on the draft", { lifecycleStage: "integrations", engineBaseVersionId: "ver_draft" }],
+    ])("refuses %s while the draft is all the chat has", async (_name, meta) => {
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+      resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      withMeta(meta);
+
+      const response = await post();
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: "draft_needs_first_build" });
+      expect(runCampaignFirstBuildPhase).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+      expect(prepareCredits).not.toHaveBeenCalled();
+    });
+
+    it("refuses a repair aimed at the draft also when a built version is the base", async () => {
+      getVersionsByChat.mockResolvedValueOnce([
+        { id: "ver_built", edit_kind: null },
+        { id: "ver_draft", edit_kind: "kostnadsfri_draft" },
+      ]);
+      withMeta({ promptSourceKind: "autofix", engineBaseVersionId: "ver_draft" });
+
+      const response = await post();
+
+      expect(response.status).toBe(409);
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
     it("does not run for a chat without a draft", async () => {
       getVersionsByChat.mockResolvedValueOnce([]);
       resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);

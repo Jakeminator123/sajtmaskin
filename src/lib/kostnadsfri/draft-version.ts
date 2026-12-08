@@ -8,3 +8,13 @@
  * Client-safe: no imports.
  */
 export const KOSTNADSFRI_DRAFT_EDIT_KIND = "kostnadsfri_draft";
+
+/**
+ * A repair or an integration build needs a built version to stand on. Shown
+ * when one of them is asked for while the draft is all the chat has, or is
+ * the version the request points at.
+ */
+export const KOSTNADSFRI_DRAFT_NEEDS_BUILD = {
+  error: "draft_needs_first_build",
+  message: "Utkastet är en förlaga och kan inte repareras eller få integrationer. Be först om en första version av sajten.",
+} as const;

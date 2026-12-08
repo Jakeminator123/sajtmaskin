@@ -154,6 +154,7 @@ export async function consumeQuickStart(input: {
       site: draft.site,
       facts: alinaCompanyFacts(locked, draft.site),
       answers: current.answers,
+      sections: current.sections,
     });
     return { status: "started", prompt, modelTier: "premium", baseVersionId: marker.initialVersionId, httpStatus: 200 };
   });
@@ -254,12 +255,14 @@ export async function readCampaignFirstBuildInput(input: {
   const marker = page && readQuickBuilderCampaignMarker(page.extra_data);
   const draft = page && readQuickDemoForReentry(page);
   if (!page || !draft || marker?.projectId !== input.projectId || marker.chatId !== input.chatId) return null;
-  const record = readQuickStartRecord(page.extra_data);
+  const stored = readQuickStartRecord(page.extra_data);
+  const record = stored && stored.chatId === input.chatId ? stored : null;
   const profile = (page.extra_data as { profile?: { businessDescription?: unknown } } | null)?.profile;
   return {
     site: draft.site,
     facts: alinaCompanyFacts(page, draft.site),
     activity: typeof profile?.businessDescription === "string" ? profile.businessDescription : null,
-    answers: record && record.chatId === input.chatId ? record.answers : [],
+    answers: record?.answers ?? [],
+    sections: record?.sections ?? [],
   };
 }

@@ -73,7 +73,7 @@ type Input = {
    * Alina's answers. Stored as a one-time pending start only when this call
    * creates the project and `viewKey` is the mail's own 27-char token.
    */
-  start?: { answers: NormalizedAlinaAnswer[] };
+  start?: { answers: NormalizedAlinaAnswer[]; sections?: string[] };
 };
 
 /** The existing pending start, if it is still unconsumed and belongs to this chat. */
@@ -292,6 +292,7 @@ export async function openQuickBuilder(input: Input) {
           chatId: chat.id,
           initialVersionId: version.id,
           answers: input.start.answers,
+          ...(input.start.sections ? { sections: input.start.sections } : {}),
           ...(serverTrace ? { correlation: serverTrace } : {}),
           createdAt: Date.now(),
           consumedAt: null,

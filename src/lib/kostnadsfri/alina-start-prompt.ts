@@ -6,6 +6,7 @@ import {
   type AlinaQuestion,
   type AlinaQuestionId,
 } from "./alina-questions";
+import { alinaPlanLabels } from "./alina-plan";
 import type { QuickSite } from "./quick-site";
 
 /**
@@ -27,7 +28,11 @@ export const alinaAnswerInputSchema = z
   .strict()
   .refine((answer) => [answer.choiceId, answer.text, answer.skipped].filter((value) => value !== undefined).length === 1);
 
-export const alinaStartInputSchema = z.object({ answers: z.array(alinaAnswerInputSchema).max(3) }).strict();
+/** `sections` is the visitor's choice in Alina's plan (`alina-plan.ts`); the server keeps only the plan's own ids. */
+export const alinaStartInputSchema = z.object({
+  answers: z.array(alinaAnswerInputSchema).max(3),
+  sections: z.array(z.string().regex(/^[a-z-]{1,24}$/)).max(20).optional(),
+}).strict();
 
 export type AlinaAnswerInput = z.infer<typeof alinaAnswerInputSchema>;
 
@@ -117,9 +122,10 @@ function readProfile(page: KostnadsfriPage): Record<string, unknown> {
 
 /**
  * ALLOWLIST ONLY: company name, industry label and place. Never org number,
- * e-mail, phone, contact name or address. D3 also allows the registered
- * activity text, founding year and website, but the first message leaves them
- * out (the seeded base page already carries them), so they are not read here.
+ * e-mail, phone, contact name or address. The first message and the first
+ * build's context (`campaign-first-build.ts`) both take the company's facts
+ * from here; the context adds the registered activity text and the
+ * registration year from the draft and the profile.
  */
 export function alinaCompanyFacts(page: KostnadsfriPage, site: QuickSite): AlinaCompanyFacts {
   const profile = readProfile(page);
@@ -154,6 +160,8 @@ export function composeAlinaStartPrompt(input: {
   site: QuickSite;
   facts: AlinaCompanyFacts;
   answers: NormalizedAlinaAnswer[];
+  /** The plan's ids as the server normalized them. Absent for a start without a plan. */
+  sections?: string[];
 }): string {
   const { facts } = input;
   const labels = new Map(buildAlinaQuestions(input.site).map((question) => [question.id, question.promptLabel]));
@@ -167,6 +175,8 @@ export function composeAlinaStartPrompt(input: {
       return value && label ? `${label}: «${cleanText(value)}»` : null;
     })
     .filter((line): line is string => Boolean(line));
+  const parts = input.sections?.length ? alinaPlanLabels(input.site, input.answers, input.sections) : "";
+  if (parts) wishes.push(`Sajten ska ha: ${parts}`);
   const prompt = wishes.length ? [intro, ["Våra önskemål", ...wishes].join("\n")].join("\n\n") : intro;
   return prompt.length <= PROMPT_MAX ? prompt : capText(prompt, PROMPT_MAX);
 }

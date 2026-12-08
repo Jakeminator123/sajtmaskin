@@ -549,6 +549,22 @@ describe("POST finalize-design", () => {
     expect(checkTier3ReadinessForVersion).not.toHaveBeenCalled();
   });
 
+  it("refuses the campaign draft, which is a reference and never a design version to build integrations on", async () => {
+    const draft = { id: "ver_draft", chat_id: "chat_1", lifecycle_stage: "design", edit_kind: "kostnadsfri_draft" };
+    getEngineVersionForChatByIdForRequest.mockResolvedValue({ version: draft });
+    getPreferredVersion.mockResolvedValue(draft);
+
+    const res = await POST(request({ versionId: "ver_draft" }), {
+      params: Promise.resolve({ chatId: "chat_1" }),
+    });
+
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({ ready: false, reason: "draft_needs_first_build" });
+    expect(checkTier3ReadinessForVersion).not.toHaveBeenCalled();
+    expect(createDraftVersion).not.toHaveBeenCalled();
+  });
+
   it("does not fall back when an explicit version is outside the tenant/chat scope", async () => {
     getEngineVersionForChatByIdForRequest.mockResolvedValue(null);
 

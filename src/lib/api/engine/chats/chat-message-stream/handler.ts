@@ -52,7 +52,7 @@ import {
   resolveChatPreferredVersionId,
   resolveFollowUpPreviousBase,
 } from "@/lib/gen/version-manager";
-import { KOSTNADSFRI_DRAFT_EDIT_KIND } from "@/lib/kostnadsfri/draft-version";
+import { KOSTNADSFRI_DRAFT_EDIT_KIND, KOSTNADSFRI_DRAFT_NEEDS_BUILD } from "@/lib/kostnadsfri/draft-version";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { PROMPT_SOURCE_UI_PART_TYPE } from "@/lib/builder/types";
 import { readRunStatusForChat } from "@/lib/logging/run-status-reader";
@@ -447,6 +447,17 @@ export async function handleMessageStreamRequest(
 
         const previousBase = await resolveFollowUpPreviousBase(chatId, metaEngineBaseVersionId);
         const previousFiles = previousBase.files;
+        // Kampanjens utkast är en förlaga (`draft-version.ts`). En reparation
+        // skriver över sin målversion och ett integrationsbygge ärver sin
+        // designversion, så båda kräver en byggd version: aldrig utkastet som
+        // mål, och aldrig en tom bas i en chatt som bara har utkastet.
+        if (metaPromptSourceKind === "autofix" || parsedMeta.lifecycleStage === "integrations") {
+          const drafts = existingVersionsForChat.filter((v) => v.edit_kind === KOSTNADSFRI_DRAFT_EDIT_KIND);
+          if (drafts.length > 0 &&
+              (!previousBase.versionId || drafts.some((v) => v.id === metaEngineBaseVersionId))) {
+            return attachSessionCookie(NextResponse.json(KOSTNADSFRI_DRAFT_NEEDS_BUILD, { status: 409 }));
+          }
+        }
         // Kundens sida och placering binds mot den sparade versionens filer:
         // instruktionen namnger sidfilen och filkontexten fäster den nedan.
         const registryReferenceBuild = acceptedRegistryReference && registryReferenceSource

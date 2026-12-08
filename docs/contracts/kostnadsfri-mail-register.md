@@ -108,16 +108,35 @@ en förlaga för utseendet, aldrig kod att bygga vidare på
 körs därför med brief, scaffold, designriktning och byggblock, som ett vanligt
 första bygge. Servern lägger ett underlag till briefen och kodgenereringen, och
 det sparas aldrig i chattmeddelandet: namn, bransch, ort, registrets
-verksamhetstext och registreringsår (samma uppgifter som företaget såg i
-utkastet), svaren, och utkastets tema, rubrik, erbjudande och färger. All
-företags- och kundtext står citerad som data. Org.nr, e-post, telefon,
-kontaktperson, adress och webbplats följer aldrig med. Källa:
+verksamhetstext och registreringsår (uppgifterna utkastet är gjort av), svaren,
+de delar kunden valde i Alinas plan, och utkastets tema, rubrik, inledning,
+erbjudande och färger (också för de tre fotomallarna). All företags- och
+kundtext står citerad som data. Org.nr, e-post, telefon, kontaktperson, adress
+och webbplats följer aldrig med, och kontaktuppgifter som står i
+verksamhetstexten tas bort. Källa:
 `src/lib/kostnadsfri/campaign-first-build.ts` och
 `src/lib/api/engine/chats/chat-message-stream/campaign-first-build-phase.ts`.
 Kan inbjudan inte läsas, eller misslyckas briefen, går bygget ändå: då på
 meddelandet ensamt, respektive utan brief men med underlaget.
 Den klassiska vägen (mejlets långa reservadress och koden) sparar utkastet som
 `imported_repo` som förut och bygger vidare på det.
+
+Utkastet kan inte repareras eller få integrationer: en sådan begäran mot
+utkastet, eller i en chatt som bara har utkastet, får 409
+`draft_needs_first_build` (`KOSTNADSFRI_DRAFT_NEEDS_BUILD`). Återställer kunden
+själv utkastet i versionshistoriken blir kopian en vanlig version som nästa
+ändring bygger vidare på.
+
+Alinas byggplan (ägarbeslut 2026-12-08): när frågorna är klara och ett bygge
+kommer att starta visar Alina vilka delar sajten får, förvalda efter branschtema
+och svaret på vad besökarna ska göra. Kunden tar bort eller lägger till med ett
+tryck; startsidan och kontakten finns alltid med. Planen är fast per tema, utan
+modellanrop, som frågorna (D2). Valet skickas som `start.sections`. Servern
+bygger samma plan igen och behåller bara dess egna id:n; ett val med okänt id
+släpps helt och bygget går utan plan. Etiketterna står i kundens första
+meddelande («Sajten ska ha: …») och delarnas instruktioner i byggets underlag.
+Medan byggaren öppnas visar sidan en överlämning med planen och att första
+versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.
 Kontaktpersonens förnamn används bara i Alinas hälsning på mejllänkens sida när
 `ALINA_AVATAR_AUDIENCE` innehåller `campaign` (H30 PR B), aldrig i byggprompten.
 Källa: `alinaContactFirstName` i `src/lib/kostnadsfri/alina-questions.ts`.

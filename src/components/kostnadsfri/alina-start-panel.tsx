@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Bot } from "lucide-react";
+import { Bot, Check, Plus } from "lucide-react";
 import { AlinaStage } from "@/components/avatar/alina-stage";
 import {
   ALINA_FREE_TEXT_MAX,
@@ -11,13 +11,21 @@ import {
   type AlinaQuestionId,
   type AlinaStart,
 } from "@/lib/kostnadsfri/alina-questions";
+import {
+  ALINA_CLEAN_START_LINE,
+  alinaPlanLine,
+  buildAlinaPlan,
+  type AlinaPlanSection,
+} from "@/lib/kostnadsfri/alina-plan";
 import { alinaCurrentVoiceLine } from "@/lib/kostnadsfri/alina-voice-lines";
 
 /**
  * Alinas steg på förslagssidan i direktlänksflödet: en kort, manusstyrd chatt
  * med högst tre frågor innan bygget startar (beslut D2). Frågorna kommer
  * färdiga från servern (`buildAlinaStart`); här finns ingen modell och inget
- * anrop förrän kunden trycker på «Bygg vår sajt».
+ * anrop förrän kunden trycker på «Bygg vår sajt». När frågorna är klara visar
+ * hon sin byggplan (`alina-plan.ts`): delarna sajten får, förvalda efter
+ * branschtema och svar, som kunden kan ta bort eller lägga till.
  *
  * Utseendet är Alinas från byggaren: robotmärket i teal och namnet över
  * repliken (`SajtagentRow`). På mobil är panelen ett bottenark som aldrig
@@ -216,6 +224,124 @@ function FreeText({
   );
 }
 
+/** The visitor's changes to Alina's plan: section id to on or off. Unchanged sections keep her choice. */
+export type AlinaPlanToggles = Readonly<Record<string, boolean>>;
+
+function planAnswers(answers: AlinaAnswerDraft[]) {
+  return answers.map((answer) => ({ questionId: answer.questionId, choiceId: answer.choiceId }));
+}
+
+/** The plan's sections as they stand after the visitor's changes. */
+export function alinaChosenSections(
+  planTheme: string,
+  answers: AlinaAnswerDraft[],
+  toggles: AlinaPlanToggles,
+): AlinaPlanSection[] {
+  return buildAlinaPlan({ template: planTheme }, planAnswers(answers)).map((section) => ({
+    ...section,
+    selected: section.locked ? true : (toggles[section.id] ?? section.selected),
+  }));
+}
+
+const planChip = (selected: boolean) =>
+  `inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm ${tap} ${focus} ${
+    selected
+      ? "border-brand-teal/50 bg-brand-teal/15 text-zinc-100"
+      : "border-dashed border-zinc-600 text-zinc-400 hover:border-zinc-400 hover:text-zinc-200"
+  } disabled:cursor-default`;
+
+function AlinaPlan({
+  sections,
+  disabled,
+  onToggle,
+}: {
+  sections: AlinaPlanSection[];
+  disabled: boolean;
+  onToggle: (id: string, selected: boolean) => void;
+}) {
+  const headingId = useId();
+  return (
+    <div role="group" aria-labelledby={headingId} data-testid="alina-plan" className="flex flex-col gap-2">
+      <p id={headingId} className="text-xs font-medium text-zinc-300">
+        Sajtens delar
+      </p>
+      <div className="flex flex-wrap gap-1.5">
+        {sections.map((section) => (
+          <button
+            key={section.id}
+            type="button"
+            aria-pressed={section.selected}
+            // A locked part is always in: pressing it changes nothing, and it says so.
+            title={section.locked ? "Finns alltid med" : undefined}
+            disabled={disabled || section.locked}
+            className={planChip(section.selected)}
+            onClick={() => onToggle(section.id, !section.selected)}
+          >
+            {section.selected ? (
+              <Check aria-hidden="true" className="size-3.5 text-brand-teal" />
+            ) : (
+              <Plus aria-hidden="true" className="size-3.5" />
+            )}
+            {section.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The handover to the builder, over the draft, while the builder opens: what
+ * Alina takes with her and what the first build is. The panel stays where it
+ * is and says «Jag startar bygget nu …».
+ */
+export function AlinaHandoff({
+  companyName,
+  answered,
+  parts,
+}: {
+  companyName: string;
+  /** How many questions got an answer (not skipped). */
+  answered: number;
+  /** «Startsida, Tjänster och Kontakt», or empty without a plan. */
+  parts: string;
+}) {
+  const steps = [
+    answered > 0
+      ? `${answered === 1 ? "Ert svar" : `Era ${answered === 2 ? "två" : "tre"} svar`} följer med till byggaren`
+      : "Uppgifterna ur registret följer med till byggaren",
+    parts ? `Sajten får ${parts}` : "Utkastets färger och ton följer med som förlaga",
+  ];
+  return (
+    <div
+      data-testid="alina-handoff"
+      className="fx-fade-in pointer-events-none absolute inset-0 z-[5] flex items-start justify-center bg-zinc-950/70 p-4 backdrop-blur-[2px] sm:items-center sm:pr-[26rem]"
+    >
+      <div className="w-full max-w-md rounded-2xl border border-zinc-700 bg-zinc-950 p-4 text-zinc-100 shadow-2xl sm:p-5">
+        <p className="text-xs font-medium tracking-wide text-brand-teal uppercase">Alina lämnar över till byggaren</p>
+        <p className="mt-1 text-base font-semibold sm:text-lg">Första versionen av sajten för {companyName}</p>
+        <ol className="mt-3 flex flex-col gap-2 text-sm sm:mt-4 sm:gap-2.5">
+          {steps.map((step) => (
+            <li key={step} className="flex items-start gap-2.5">
+              <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-brand-teal/15 text-brand-teal ring-1 ring-brand-teal/30">
+                <Check aria-hidden="true" className="size-3" />
+              </span>
+              <span>{step}</span>
+            </li>
+          ))}
+          <li className="flex items-start gap-2.5">
+            <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center">
+              <span className="size-2.5 animate-pulse rounded-full bg-brand-teal motion-reduce:animate-none" />
+            </span>
+            <span className="fx-shimmer-text">Byggaren öppnas och bygget startar</span>
+          </li>
+        </ol>
+        <p className="mt-3 border-t border-zinc-800 pt-3 text-xs text-zinc-400 sm:mt-4">{ALINA_CLEAN_START_LINE}</p>
+      </div>
+    </div>
+  );
+}
+
 export function AlinaStartPanel({
   start,
   answers,
@@ -225,6 +351,8 @@ export function AlinaStartPanel({
   onAnswer,
   onBuild,
   onPeek,
+  planToggles,
+  onPlanToggle,
   returning = false,
   voice = false,
   onVoiceUnavailable,
@@ -238,6 +366,9 @@ export function AlinaStartPanel({
   onAnswer: (answer: AlinaAnswerDraft) => void;
   onBuild: () => void;
   onPeek: () => void;
+  /** The visitor's changes to Alina's plan. The page keeps them, so a failed start loses nothing. */
+  planToggles: AlinaPlanToggles;
+  onPlanToggle: (id: string, selected: boolean) => void;
   /** Shown again after «Titta på utkastet först»: take focus, do not re-announce the log. */
   returning?: boolean;
   /**
@@ -251,6 +382,13 @@ export function AlinaStartPanel({
   const { intro, questions } = start;
   const current: AlinaQuestion | undefined = questions[answers.length];
   const done = !current;
+  const free = remaining >= 1;
+  // The plan comes when the questions are done and a build will start. Without
+  // a free change the builder only opens, so there is nothing to plan.
+  const plan = useMemo(
+    () => (done && free ? alinaChosenSections(start.planTheme, answers, planToggles) : []),
+    [done, free, start.planTheme, answers, planToggles],
+  );
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const buildRef = useRef<HTMLButtonElement>(null);
@@ -295,14 +433,16 @@ export function AlinaStartPanel({
     (done ? buildRef.current : headingRef.current)?.focus();
   }, [answers.length, done]);
 
-  const free = remaining >= 1;
   const spoken = alinaCurrentVoiceLine(start, answers, free);
   const reply = useMemo(() => ({ id: spoken.id, text: spoken.text, summary: false }), [spoken.id, spoken.text]);
 
   return (
     <AlinaSheet
       split
-      tall={voice}
+      // While the builder opens, the sheet is low on a phone so the handover above it is seen whole.
+      compact={building && plan.length > 0}
+      // The plan needs room below the conversation, as the scene does above it.
+      tall={voice || plan.length > 0}
       action={
         voice ? (
           <button
@@ -368,7 +508,13 @@ export function AlinaStartPanel({
                 {current.prompt}
               </h2>
             ) : (
-              <p className={alinaBubble}>{alinaClosingLine(free, answers.some((answer) => !answer.skipped))}</p>
+              <>
+                <p className={alinaBubble}>{alinaClosingLine(free, answers.some((answer) => !answer.skipped))}</p>
+                {/* Shown, never said aloud: the scene's script is the closing line. */}
+                {plan.length > 0 ? (
+                  <p className={alinaBubble}>{alinaPlanLine({ template: start.planTheme }, planAnswers(answers))}</p>
+                ) : null}
+              </>
             )}
             {building ? (
               <p className={`${alinaBubble} fx-shimmer-text`}>
@@ -413,7 +559,16 @@ export function AlinaStartPanel({
         </div>
       ) : (
         <div className="flex shrink-0 flex-col gap-2">
-          <p className="text-xs text-zinc-400">{firstBuildText(remaining)}</p>
+          {plan.length > 0 ? (
+            // On a phone the handover card shows the plan while the builder opens.
+            <div className={building ? "max-sm:hidden" : undefined}>
+              <AlinaPlan sections={plan} disabled={building} onToggle={onPlanToggle} />
+            </div>
+          ) : null}
+          <p className={`text-xs text-zinc-400${building && plan.length > 0 ? " max-sm:hidden" : ""}`}>
+            {plan.length > 0 ? `${ALINA_CLEAN_START_LINE} ` : null}
+            {firstBuildText(remaining)}
+          </p>
           {error ? (
             <p role="alert" className="text-sm text-red-300">
               {error}

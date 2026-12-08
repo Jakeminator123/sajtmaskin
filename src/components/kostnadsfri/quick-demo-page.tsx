@@ -10,14 +10,18 @@ import { cookieStripPending } from "@/components/layout/cookie-banner";
 import { APP_VIEWPORT_HEIGHT_CLASS } from "@/lib/app-viewport";
 import { forgetAlinaAvatarConfig, readAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
 import type { AlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import { alinaPlanLabels } from "@/lib/kostnadsfri/alina-plan";
 import {
+  AlinaHandoff,
   AlinaReturnButton,
   AlinaReturning,
   AlinaStartPanel,
   AlinaWaiting,
   alinaAnswerPayload,
+  alinaChosenSections,
   type AlinaAnswerDraft,
   type AlinaAnswerPayload,
+  type AlinaPlanToggles,
 } from "./alina-start-panel";
 
 interface Props {
@@ -89,6 +93,8 @@ export function QuickDemoPage({
   /** The state call failed (network, 429, 503): the page does not know what the link allows. */
   const [stateFailed, setStateFailed] = useState(false);
   const [answers, setAnswers] = useState<AlinaAnswerDraft[]>([]);
+  /** The visitor's changes to Alina's plan (see `alina-plan.ts`). */
+  const [planToggles, setPlanToggles] = useState<AlinaPlanToggles>({});
   const [peek, setPeek] = useState(false);
   /** Alina's panel is shown again after «Titta på utkastet först». */
   const [returning, setReturning] = useState(false);
@@ -195,6 +201,7 @@ export function QuickDemoPage({
       setBusy(null);
       if (!withAlina) return;
       setAnswers([]);
+      setPlanToggles({});
       setPeek(false);
       setAlinaError("");
       setMessage("");
@@ -263,7 +270,7 @@ export function QuickDemoPage({
   // `start` bär Alinas svar och skickas bara från hennes byggknapp. Den som är
   // inloggad med ett annat konto byts till inbjudans konto av servern, utan steg
   // (ägarbeslut 2026-12-08).
-  async function openBuilder(start?: { answers: AlinaAnswerPayload[] }) {
+  async function openBuilder(start?: { answers: AlinaAnswerPayload[]; sections?: string[] }) {
     const fromAlina = alinaQuestions || alinaReturning;
     let navigating = false;
     let lostAccess = false;
@@ -328,6 +335,13 @@ export function QuickDemoPage({
       setBusy(null);
     }
   }
+
+  // The plan as it stands, once the questions are done and a build will start.
+  const planned =
+    alina && alinaQuestions && remaining >= 1 && answers.length >= alina.questions.length
+      ? alinaChosenSections(alina.planTheme, answers, planToggles).filter((section) => section.selected)
+      : [];
+  const plannedIds = planned.map((section) => section.id);
 
   // Rubrikraden använder produktens vanliga ord. Alinas kort säger vad det ger.
   const builderLabel = (start: string) =>
@@ -408,8 +422,15 @@ export function QuickDemoPage({
             building={busy === "builder"}
             error={alinaError || undefined}
             onAnswer={answer}
-            onBuild={() => openBuilder({ answers: answers.map(alinaAnswerPayload) })}
+            onBuild={() =>
+              openBuilder({
+                answers: answers.map(alinaAnswerPayload),
+                ...(plannedIds.length > 0 ? { sections: plannedIds } : {}),
+              })
+            }
             onPeek={() => setPeek(true)}
+            planToggles={planToggles}
+            onPlanToggle={(id, selected) => setPlanToggles((previous) => ({ ...previous, [id]: selected }))}
             returning={returning}
             voice={voiceOffered && voiceOn && sceneFits}
             onVoiceUnavailable={dropVoice}
@@ -462,6 +483,17 @@ export function QuickDemoPage({
             <div className="fx-scan" />
             <div className="fx-edge-pulse" />
           </div>
+        )}
+        {alina && alinaQuestions && !peek && busy === "builder" && remaining >= 1 && (
+          <AlinaHandoff
+            companyName={companyName}
+            answered={answers.filter((item) => !item.skipped).length}
+            parts={
+              plannedIds.length > 0
+                ? alinaPlanLabels({ template: alina.planTheme }, answers.map((item) => ({ questionId: item.questionId, choiceId: item.choiceId })), plannedIds)
+                : ""
+            }
+          />
         )}
         {greeting && !alinaPending && !alinaQuestions && !alinaReturning && (
           <aside

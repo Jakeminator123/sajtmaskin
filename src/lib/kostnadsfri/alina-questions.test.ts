@@ -237,7 +237,7 @@ describe("buildAlinaIntro", () => {
 
   it("buildAlinaStart samlar intro och frågor", () => {
     const site: QuickSite = themed();
-    expect(buildAlinaStart(site)).toEqual({ intro: buildAlinaIntro(site), questions: buildAlinaQuestions(site) });
+    expect(buildAlinaStart(site)).toEqual({ intro: buildAlinaIntro(site), questions: buildAlinaQuestions(site), planTheme: "bygg" });
   });
 });
 

@@ -33,6 +33,7 @@ const stored = {
   facts: { companyName: site.companyName, industryLabel: "Bygg · Snickeri", place: "Norrtälje" },
   activity: "Bolaget ska bedriva byggnadsverksamhet, snickeriarbeten och renovering.",
   answers: [{ questionId: "action" as const, position: 2 as const, kind: "choice" as const, choiceId: "offert", label: "Be om en offert" }],
+  sections: ["start", "tjanster", "offert", "kontakt"],
 };
 
 function run(parsedMeta = parseChatRequestMeta({ buildIntent: "website" })) {
@@ -74,7 +75,8 @@ describe("runCampaignFirstBuildPhase", () => {
     const { parsedMeta } = await run();
 
     expect(briefMock.mock.calls[0][0].variantHints).toBeTruthy();
-    expect(Array.isArray(parsedMeta.variantBriefCandidateIds)).toBe(true);
+    expect(parsedMeta.variantBriefCandidateIds?.length).toBeGreaterThan(0);
+    for (const id of parsedMeta.variantBriefCandidateIds ?? []) expect(briefMock.mock.calls[0][0].variantHints).toContain(id);
   });
 
   it("keeps the context for the code generation when the brief pass fails", async () => {

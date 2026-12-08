@@ -18,6 +18,7 @@ import { hasQuickBuilderCampaignMarker, readQuickBuilderCampaignMarker } from "@
 import { createKostnadsfriCampaignReceipt, KOSTNADSFRI_CAMPAIGN_COOKIE, KOSTNADSFRI_CAMPAIGN_RECEIPT_MAX_AGE } from "@/lib/kostnadsfri/campaign-receipt";
 import { quickMailCorrelationFromView } from "@/lib/kostnadsfri/quick-mail-link";
 import { isInviteSlug, kostnadsfriEventPath, kostnadsfriStepEventPath, quickMailCorrelationReferrer, type KostnadsfriAnalyticsEvent } from "@/lib/kostnadsfri/analytics-paths";
+import { normalizeAlinaPlan } from "@/lib/kostnadsfri/alina-plan";
 import { alinaStartInputSchema, normalizeAlinaAnswers } from "@/lib/kostnadsfri/alina-start-prompt";
 import { QUICK_START_PARAM } from "@/lib/kostnadsfri/quick-start";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
@@ -162,8 +163,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       if (!isUnclaimedCampaignAccount(user)) return denied();
       try {
         // Alina's answers count only from the mail token's own page; any other key ignores them.
-        const start = command.start && hasMailToken
-          ? { answers: normalizeAlinaAnswers(draft.site, command.start.answers) } : undefined;
+        const answers = command.start && hasMailToken ? normalizeAlinaAnswers(draft.site, command.start.answers) : undefined;
+        // A choice that is not the plan's own ids is dropped whole: the build then runs without a plan.
+        const sections = answers && command.start?.sections
+          ? normalizeAlinaPlan(draft.site, answers, command.start.sections) ?? undefined : undefined;
+        const start = answers ? { answers, ...(sections ? { sections } : {}) } : undefined;
         const opened = await openQuickBuilder({ slug, userId: user.id, sessionId: session.sessionId, viewKey,
           editKey: command.editKey, sessionKey: cookie, correlation, userAgent, start });
         const secure = request.nextUrl.protocol === "https:";

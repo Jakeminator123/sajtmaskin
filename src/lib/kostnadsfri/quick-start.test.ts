@@ -50,6 +50,8 @@ describe("quick start record", () => {
     expect(readQuickStartRecord({ quickStart: { ...record, consumedAt: 1_700_000_100_000 } })?.consumedAt).toBe(1_700_000_100_000);
     const { correlation: _omit, ...plain } = record;
     expect(readQuickStartRecord({ quickStart: plain })).toEqual(plain);
+    const planned = { ...record, sections: ["start", "om-oss", "kontakt"] };
+    expect(readQuickStartRecord({ quickStart: planned })).toEqual(planned);
   });
 
   it.each([
@@ -57,6 +59,8 @@ describe("quick start record", () => {
     ["not an object", { quickStart: "x" }],
     ["wrong version", { quickStart: { ...record, version: 2 } }],
     ["bad id", { quickStart: { ...record, id: "1" } }],
+    ["sections that are not a list", { quickStart: { ...record, sections: "start" } }],
+    ["a section id with other characters", { quickStart: { ...record, sections: ["start", "Om oss"] } }],
     ["too many answers", { quickStart: { ...record, answers: [...record.answers, record.answers[0]] } }],
     ["positions out of order", { quickStart: { ...record, answers: [record.answers[1], record.answers[0]] } }],
     ["the same question twice", { quickStart: { ...record, answers: [record.answers[0], { ...record.answers[0], position: 2 }] } }],

@@ -41,6 +41,8 @@ export type AlinaIntro = {
 export type AlinaStart = {
   intro: AlinaIntro;
   questions: AlinaQuestion[];
+  /** The draft's template id: what Alina's plan (`alina-plan.ts`) is chosen from. */
+  planTheme: string;
   /**
    * Alina's personal wording on the campaign mail's page (H30 PR B), only
    * when `ALINA_AVATAR_AUDIENCE` includes `campaign`: the contact's first name
@@ -386,7 +388,11 @@ export function buildAlinaIntro(site: QuickSite, options?: AlinaStartOptions): A
 }
 
 export function buildAlinaStart(site: QuickSite, options?: AlinaStartOptions): AlinaStart {
-  const start: AlinaStart = { intro: buildAlinaIntro(site, options), questions: buildAlinaQuestions(site) };
+  const start: AlinaStart = {
+    intro: buildAlinaIntro(site, options),
+    questions: buildAlinaQuestions(site),
+    planTheme: String(site.template),
+  };
   return options?.personal ? { ...start, personal: true } : start;
 }
 
