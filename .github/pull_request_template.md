@@ -19,6 +19,7 @@
 
 - [ ] `npm run verify:pr -- --plan`
 - [ ] Oberoende readonly review på aktuell head-SHA
+- [ ] Statusen `buggranskning` är satt för aktuell head-SHA (`docs/buggranskning.md`, `npm run review:status`)
 - [ ] Nödvändiga ownerbeslut för säkerhet/betalning/databas/CI-behörigheter är registrerade i GitHub-review eller PR-kommentar
 - [ ] Alla P0/P1 är fixade eller verifierbart avfärdade
 - [ ] Backoffice-/schema-/dokumentföljder ovan är uppdaterade eller uttryckligen ej träffade

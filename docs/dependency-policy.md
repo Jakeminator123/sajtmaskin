@@ -254,6 +254,9 @@ bara GitHubs native auto-merge när allt nedan är bevisat:
   registret och introducerar ingen install-script-markering. Tillagda eller
   borttagna lockpaket går till manuell review.
 
+När controllern armerar auto-merge sätter den också commit-statusen
+`buggranskning` till `success` med beskrivningen `dependabot patch – auto`
+([buggranskning](buggranskning.md)); innehållsvalideringen ovan är granskningen.
 Vid osäkerhet, draft, major/minor, core-/baselinepaket, scriptändring eller
 blandad koddiff stängs eventuell auto-merge av. GitHub
 väntar sedan på strict/up-to-date required checks. Mergepushen startar samma

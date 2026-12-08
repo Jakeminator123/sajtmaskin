@@ -36,14 +36,15 @@
         {
           "context": "GitGuardian Security Checks",
           "integration_id": 46505
-        }
+        },
+        { "context": "buggranskning" }
       ]
     }
   },
   "policyNotes": {
     "intent": "GitHub owns mergeability: required checks are strict against the current integration base and review threads must be resolved. Master remains a separate manual release.",
     "approval": "Native approval count stays at 0 while the repository has one human owner. Ordinary work still needs relevant GitHub review and an explicit or pre-recorded conditional merge mandate; master always needs a fresh production confirmation.",
-    "requiredChecks": "This file lists GitHubs required checks. config/agent-workflow.json keeps the common Preview check names; dossier-acceptance-master is master-only and reserved in scripts/workflow/required-check-owners.mjs. GitGuardian remains an external required check.",
+    "requiredChecks": "This file lists GitHubs required checks. config/agent-workflow.json keeps the common Preview check names; dossier-acceptance-master is master-only and reserved in scripts/workflow/required-check-owners.mjs. GitGuardian remains an external required check. buggranskning is an external commit status set after an independent review (docs/buggranskning.md); it has no integration_id so any writer, including the Dependabot controller, can set it.",
     "deletion": "deletion and non_fast_forward must remain present so master cannot be deleted or force-pushed.",
     "squash": "allowed_merge_methods must include squash for normal preview delivery and promote paths. Other methods may remain for ancestry sync.",
     "bypass": "Repository administrators retain the existing RepositoryRole 5 / always bypass. No other actor has a bypass. Run the default full audit with an authorized operator token after ruleset changes. The scheduled read-only audit reports omitted bypass actors as PARTIAL / UNVERIFIED; visible drift or malformed values fail. CI keeps its existing read-only permissions.",
