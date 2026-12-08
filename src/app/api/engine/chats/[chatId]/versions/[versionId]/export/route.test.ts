@@ -5,6 +5,9 @@ const getEngineVersionForChatByIdForRequest = vi.hoisted(() => vi.fn());
 const getVersionFiles = vi.hoisted(() => vi.fn());
 const buildExportableProject = vi.hoisted(() => vi.fn());
 const put = vi.hoisted(() => vi.fn());
+const getCurrentUser = vi.hoisted(() => vi.fn(async () => null as unknown));
+
+vi.mock("@/lib/auth/auth", () => ({ getCurrentUser }));
 
 vi.mock("@vercel/blob", () => ({ put }));
 
@@ -35,7 +38,20 @@ describe("POST public version export zip", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    getCurrentUser.mockResolvedValue(null);
     process.env.BLOB_READ_WRITE_TOKEN = "test-token";
+  });
+
+  // Ägarbeslut 2026-12-08: kampanjkontot registreras innan koden lämnar Sajtmaskin.
+  it("nekar ett kampanjkonto innan något laddas upp", async () => {
+    getCurrentUser.mockResolvedValue({ id: "user_campaign", provider: "kostnadsfri" });
+    const res = await POST(new Request("https://sajtmaskin.se/x", { method: "POST" }), {
+      params: Promise.resolve({ chatId: "chat_1", versionId: "ver_1" }),
+    });
+
+    expect(res.status).toBe(403);
+    expect(getEngineVersionForChatByIdForRequest).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
   });
 
   afterEach(() => {

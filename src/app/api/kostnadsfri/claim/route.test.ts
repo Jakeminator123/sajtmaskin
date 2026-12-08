@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getCurrentUser = vi.hoisted(() => vi.fn());
 const transferKostnadsfriCampaignAccount = vi.hoisted(() => vi.fn());
+const trackCampaignRegister = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser }));
 vi.mock("@/lib/db/services/kostnadsfri-account", () => ({ transferKostnadsfriCampaignAccount }));
 vi.mock("@/lib/data/redis", () => ({ getRedis: () => null }));
+vi.mock("@/lib/analytics/track-campaign-register", () => ({ trackCampaignRegister }));
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: unknown, _key: string, handler: () => Promise<Response>) => handler(),
 }));
@@ -175,6 +177,50 @@ describe("POST /api/kostnadsfri/claim", () => {
     await expect(response.json()).resolves.toMatchObject({ code: "generation_lock_unavailable" });
     expect(transferKostnadsfriCampaignAccount).not.toHaveBeenCalled();
     expect(response.headers.get("set-cookie") ?? "").not.toMatch(/Max-Age=0/i);
+  });
+
+  // Ägarbeslut 2026-12-08: registreringen startas av Ladda ner/Publicera och mäts.
+  it("mäter att registreringsrutan visades för åtgärden kunden tryckte på", async () => {
+    getCurrentUser.mockResolvedValue(campaignUser);
+    const response = await POST(
+      claimRequest({ action: "start", intent: "download" }, receiptCookie(SLUG)),
+    );
+    expect(response.status).toBe(200);
+    expect(trackCampaignRegister).toHaveBeenCalledWith(
+      expect.anything(),
+      "visad",
+      "download",
+      "user_campaign",
+    );
+  });
+
+  it("mäter inget utan åtgärd och nekar en okänd åtgärd", async () => {
+    getCurrentUser.mockResolvedValue(campaignUser);
+    expect((await POST(claimRequest({ action: "start" }, receiptCookie(SLUG)))).status).toBe(200);
+    expect(trackCampaignRegister).not.toHaveBeenCalled();
+    expect(
+      (await POST(claimRequest({ action: "start", intent: "pay" }, receiptCookie(SLUG)))).status,
+    ).toBe(400);
+  });
+
+  it("mäter en slutförd registrering bara när projekten har flyttats", async () => {
+    getCurrentUser.mockResolvedValue(ownUser);
+    const ticket = createCampaignClaimTicket("user_campaign", SLUG);
+    transferKostnadsfriCampaignAccount.mockResolvedValueOnce({ status: "already_claimed" });
+    await POST(claimRequest({ action: "complete", intent: "publish" }, claimCookies(SLUG, ticket)));
+    expect(trackCampaignRegister).not.toHaveBeenCalled();
+
+    transferKostnadsfriCampaignAccount.mockResolvedValueOnce({ status: "transferred", projects: 1 });
+    const response = await POST(
+      claimRequest({ action: "complete", intent: "publish" }, claimCookies(SLUG, ticket)),
+    );
+    expect(response.status).toBe(200);
+    expect(trackCampaignRegister).toHaveBeenCalledWith(
+      expect.anything(),
+      "klar",
+      "publish",
+      "user_own",
+    );
   });
 
   it("reports an invitation that someone already saved", async () => {

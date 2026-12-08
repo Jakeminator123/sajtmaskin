@@ -1,6 +1,10 @@
 "use client";
 
-import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
+import {
+  campaignRegistrationRequired,
+  requireCampaignRegistration,
+  versionZipDownloadUrl,
+} from "@/lib/kostnadsfri/campaign-register-gate";
 import {
   getDefaultCustomInstructions,
   isDefaultCustomInstructions,
@@ -664,10 +668,21 @@ export function BuilderHeader(props: {
             <DropdownMenuItem
               disabled={!chatId || !activeVersionId || actionsLocked}
               onSelect={(event) => {
-                event.preventDefault();
                 if (chatId && activeVersionId) {
+                  // Kampanjkontot registreras först (ägarbeslut 2026-12-08).
+                  // Menyn får stängas då: en öppen meny spärrar klick på rutan.
+                  if (
+                    requireCampaignRegistration({
+                      intent: "download",
+                      chatId,
+                      versionId: activeVersionId,
+                    })
+                  ) {
+                    return;
+                  }
+                  event.preventDefault();
                   window.open(
-                    `${engineChatBaseUrl(chatId)}/versions/${encodeURIComponent(activeVersionId)}/download?format=zip`,
+                    versionZipDownloadUrl(chatId, activeVersionId),
                     "_blank",
                     "noopener,noreferrer",
                   );
@@ -689,7 +704,8 @@ export function BuilderHeader(props: {
                 <DropdownMenuItem
                   disabled={!chatId || !activeVersionId || actionsLocked}
                   onSelect={(event) => {
-                    event.preventDefault();
+                    // Ett kampanjkonto får registreringsrutan; menyn stängs först.
+                    if (!campaignRegistrationRequired()) event.preventDefault();
                     runDeferredAction(onExportGitHub);
                   }}
                 >

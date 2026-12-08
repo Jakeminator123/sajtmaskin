@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { importedFileContentForExport } from "@/lib/import/extract-imported-archive";
 import { put } from "@vercel/blob";
 import { withRateLimit } from "@/lib/rate-limit";
+import { refuseCampaignAccountDownload } from "@/lib/kostnadsfri/campaign-account-guard";
 import { getEngineVersionForChatByIdForRequest } from "@/lib/tenant";
 import { getVersionFiles } from "@/lib/gen/version-manager";
 import {
@@ -29,6 +30,9 @@ export async function POST(
 ) {
   return withRateLimit(req, "blob:export", async () => {
     try {
+      // Kampanjkontot registreras först (ägarbeslut 2026-12-08).
+      const refused = await refuseCampaignAccountDownload(req);
+      if (refused) return refused;
       const blobToken = process.env.BLOB_READ_WRITE_TOKEN;
       if (!blobToken) {
         return NextResponse.json(

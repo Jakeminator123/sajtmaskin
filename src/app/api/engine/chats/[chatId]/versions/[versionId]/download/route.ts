@@ -8,6 +8,7 @@ import {
 } from "@/lib/gen/export/build-exportable-project";
 import { stripGeneratedEnvLocalForZip } from "@/lib/gen/export/strip-env-local-for-zip";
 import { trackSiteDownload } from "@/lib/analytics/track-site-download";
+import { refuseCampaignAccountDownload } from "@/lib/kostnadsfri/campaign-account-guard";
 
 export async function GET(
   req: Request,
@@ -15,6 +16,9 @@ export async function GET(
 ) {
   try {
     const { chatId, versionId } = await ctx.params;
+    // Kampanjkontot registreras först (ägarbeslut 2026-12-08).
+    const refused = await refuseCampaignAccountDownload(req);
+    if (refused) return refused;
 
     const scopedVersion = await getEngineVersionForChatByIdForRequest(req, chatId, versionId);
     if (!scopedVersion) {
