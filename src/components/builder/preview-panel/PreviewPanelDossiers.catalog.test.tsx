@@ -118,6 +118,39 @@ describe("PreviewPanelDossiers catalog", () => {
     expect(screen.getByText("Bildgalleri med lightbox")).toBeTruthy();
   });
 
+  // Not reachable with today's catalog (both kinds exist), so the wording is
+  // locked here: the empty filter uses the same two words as the header.
+  it.each([
+    { kept: "soft", filter: "Kopplad (0)", empty: "Inga kopplade byggblock i katalogen." },
+    { kept: "hard", filter: "Fristående (0)", empty: "Inga fristående byggblock i katalogen." },
+  ] as const)("names the empty $filter filter with the header's words", async ({ kept, filter, empty }) => {
+    const base = catalogResponse();
+    const groups = base.groups
+      .map((group) => ({
+        ...group,
+        dossiers: group.dossiers.filter((dossier) => dossier.class === kept),
+      }))
+      .filter((group) => group.dossiers.length > 0);
+    stubFetch({
+      wired: wiredResponse(),
+      catalog: {
+        ...base,
+        groups,
+        total: groups.reduce((sum, group) => sum + group.dossiers.length, 0),
+      },
+    });
+
+    render(<PreviewPanelDossiers chatId="chat_1" versionId="ver_1" />);
+
+    await act(async () => {
+      openDossiersPanel();
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: filter }));
+
+    expect(screen.getByText(empty)).toBeTruthy();
+  });
+
   it("resets the class filter when the popover closes so the next open shows the full catalog", async () => {
     stubFetch({ wired: wiredResponse() });
 

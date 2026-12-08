@@ -260,6 +260,9 @@ describe("describeDossierVerification", () => {
 
   it("H13: shows nothing for an accepted dossier or an older payload without the field", () => {
     expect(describeDossierVerification({ class: "hard", verificationStatus: "accepted" })).toBeNull();
+    // A wired dossier is the only case that reaches the status check, so the
+    // missing field has to be asked about it.
+    expect(describeDossierVerification({ class: "hard" })).toBeNull();
     expect(describeDossierVerification({ class: "soft" })).toBeNull();
   });
 });
