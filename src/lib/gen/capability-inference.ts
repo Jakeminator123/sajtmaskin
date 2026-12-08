@@ -42,6 +42,7 @@ import {
   hasNegatedPaymentIntent,
   isTermFullyNegated,
   isVisualOnlyFollowUpPrompt,
+  KASSA_CHECKOUT_STEP_RE,
   negatedWindowRanges,
 } from "@/lib/builder/prompt-negation";
 import { F2_PAYMENT_MOCK_SURFACE } from "./f2-visitor-copy";
@@ -315,8 +316,12 @@ const RULES: CapabilityRule[] = [
       /\b(stripe|stripe.?betalning|stripe.?checkout)\b/i,
       /\b(klarna|swish|paypal|adyen|mollie|braintree)\b/i,
       /\bcheckout\b/i,
-      // Inflected forms ("går till kassan"), never compounds like kassaskåp.
-      uWordRegex("kass(?:a|an|or|orna)", "iu"),
+      /\bkassa\b/i,
+      // An inflected kassa is often the physical till ("betalar i kassan") or
+      // a fund ("a-kassan", "pengarna går till kassan"), so it counts only in
+      // the checkout-step phrasing: "gå (vidare) till kassan", "fortsätt till
+      // kassan", "vidare till kassan".
+      KASSA_CHECKOUT_STEP_RE,
       /\b(betalningsfl(o|ö)de|betalningsl(o|ö)sning|payment.?flow|checkout.?flow)\b/i,
       /\b(card.?payment|kortbetalning|kortköp|kreditkort)\b/i,
       /\b(engångsbetalning(?:ar)?|one[- ](?:off|time) payments?)\b/i,
