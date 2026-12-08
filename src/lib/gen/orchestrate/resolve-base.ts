@@ -10,6 +10,7 @@ import { imagesRemovedFrom, projectDesignBrief } from "../build-spec/design-excl
 import {
   detectLiteralCustomerExclusions,
   isGlobalVideoExclusion,
+  plannerRequestsNewUi,
   readGlobalVideoExclusion,
   resolveCustomerCapabilityId,
   resolveCustomerIntentSignals,
@@ -909,11 +910,14 @@ export async function resolveOrchestrationBase(
     designPlan?.assets.some(({ kind, url }) => kind === "image" && Boolean(url)) === true
   );
   // Copy edits and small local-layout edits keep their existing sections. A follow-up
-  // gets the catalog for a redesign, a new page or capability, or an explicit addition.
+  // gets the catalog for a redesign, a new page or capability, or a new element the
+  // planner's interpretation asks for (B6). The add-verb only decides without one.
   const followUpAddsUi = clearRedesign || (buildSpec.changeScope !== "copy" && buildSpec.changeScope !== "integration" && (
     buildSpec.changeScope === "redesign" || buildSpec.changeScope === "page-addition" ||
     input.followUpIntent === "capability-add" ||
-    /(?:^|[^\p{L}])(?:lägg till|lägg in|infoga|add|insert|introduce)(?!\p{L})/iu.test(intentSourcePrompt)
+    (customerIntent && semantic
+      ? plannerRequestsNewUi(customerIntent, semantic, { localLayout: buildSpec.changeScope === "local-layout" })
+      : /(?:^|[^\p{L}])(?:lägg till|lägg in|infoga|add|insert|introduce)(?!\p{L})/iu.test(intentSourcePrompt))
   ));
   const canBrowseRecipes = includeRemoteUiRecipes && !importedRepoMode &&
     input.lifecycleStage !== "integrations" && effectiveBuildIntent !== "template" &&
@@ -1011,6 +1015,8 @@ export async function resolveOrchestrationBase(
         explicitCapabilities: [
           ...pickedCapabilities, ...(semantic?.requestedIds ?? []), ...(semantic?.keywordAddedIds ?? []), ...requestedFollowUp3D,
         ],
+        plannerOwnsIntent: semantic !== null,
+        presentCapabilities: resolvedMode === "followUp" ? fileEvidenceCapabilities : [],
         prompt: rawDossierPrompt,
         stage: buildSpec.stage,
       });
