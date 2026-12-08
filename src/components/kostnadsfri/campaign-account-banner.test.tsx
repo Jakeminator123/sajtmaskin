@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CAMPAIGN_CLAIM_MARKER_COOKIE,
@@ -137,6 +137,11 @@ describe("CampaignAccountBanner — spara kontot", () => {
 
       expect(view.getByRole("region", { name: "Spara kontot" })).toBeTruthy();
       expect(authModalProps.mock.lastCall?.[0]).toMatchObject({ campaignProject: true });
+      // Kund direkt (2026-12-08): raden ber inte om ett beslut. Sajten är redan sparad.
+      expect(view.getByText(/Sajten är redan sparad åt er/)).toBeTruthy();
+      expect(view.queryByRole("button", { name: "Senare" })).toBeNull();
+      fireEvent.click(view.getByRole("button", { name: "Dölj" }));
+      expect(view.queryByRole("region", { name: "Spara kontot" })).toBeNull();
     } finally {
       store.user = ownAccount;
     }

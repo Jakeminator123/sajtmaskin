@@ -115,17 +115,38 @@ describe("private demo endpoint", () => {
     }
   });
 
-  it("opens a seeded ordinary builder only after the owner acts and preserves a different login until confirmed", async () => {
+  // Kund direkt (ägarbeslut 2026-12-08): no confirmation step before the builder.
+  it("opens a seeded ordinary builder only after the owner acts and switches a different login without a step", async () => {
     expect((await send({ kind: "builder" })).status).toBe(403);
     expect(api.builder).not.toHaveBeenCalled();
     api.current.mockResolvedValue({ id: "ordinary-user", email: "member@example.test" });
-    expect(await (await send({ kind: "builder", editKey })).json()).toMatchObject({ requiresAccountSwitch: true });
-    expect(api.setAuth).not.toHaveBeenCalled();
-    const result = await send({ kind: "builder", editKey, switchAccount: true });
+    const result = await send({ kind: "builder", editKey });
     expect(result.status).toBe(200);
     expect(await result.json()).toEqual({ url: "/builder?project=demo-project&chatId=demo-chat" });
     expect(api.setAuth).toHaveBeenCalledTimes(1);
     expect(api.builder).toHaveBeenCalledWith(expect.objectContaining({ userId: "synthetic", sessionId: "sid", editKey }));
+    // An older open page may still send `switchAccount`; it changes nothing.
+    const legacy = await send({ kind: "builder", editKey, switchAccount: true });
+    expect(await legacy.json()).toEqual({ url: "/builder?project=demo-project&chatId=demo-chat" });
+  });
+
+  it("registers idempotently: a reload or a second click reopens the same builder on the same campaign account", async () => {
+    const first = await (await send({ kind: "builder", editKey })).json();
+    const second = await (await send({ kind: "builder", editKey })).json();
+    expect(second).toEqual(first);
+    expect(api.user).toHaveBeenCalledTimes(2);
+    // find-or-create on the invitation's own campaign address: the same account both times.
+    expect(api.user.mock.calls[1]).toEqual(api.user.mock.calls[0]);
+    expect(api.user.mock.calls[0][0]).toMatchObject({ email: expect.stringContaining("fika-ab@"), companyName: "Fika AB" });
+    expect(api.builder.mock.calls.map(([input]) => input.userId)).toEqual(["synthetic", "synthetic"]);
+  });
+
+  it("keeps the visitor's own login when the invitation is already saved to an own account", async () => {
+    api.current.mockResolvedValue({ id: "ordinary-user", email: "member@example.test" });
+    api.user.mockResolvedValue({ id: "synthetic", provider: "kostnadsfri_claimed", email: "fika-ab@kampanj.sajtmaskin.invalid" });
+    expect((await send({ kind: "builder", editKey })).status).toBe(403);
+    expect(api.setAuth).not.toHaveBeenCalled();
+    expect(api.builder).not.toHaveBeenCalled();
   });
   it("separates passive view, download and edit, and excludes credentials from the HTML", async () => {
     const state = await send({ kind: "state" });
@@ -215,20 +236,13 @@ describe("private demo endpoint", () => {
       expect(await (await send({ kind: "state" }, { key: mailToken })).json()).toMatchObject({ canStart: false });
     });
 
-    it("asks a recipient signed in elsewhere to switch account in plain words, and keeps the classic wording", async () => {
+    it("opens the builder for a recipient signed in elsewhere at once, on the invitation's campaign account", async () => {
       api.current.mockResolvedValue({ id: "ordinary-user", email: "member@example.test" });
       const mail = await send({ kind: "builder" }, { key: mailToken });
-      expect(mail.status).toBe(409);
-      expect(await mail.json()).toEqual({
-        requiresAccountSwitch: true,
-        error: "Du är inloggad med ett annat konto. Byt konto för att öppna byggaren för Fika AB.",
-      });
-      const classic = await send({ kind: "builder", editKey });
-      expect(await classic.json()).toEqual({
-        requiresAccountSwitch: true,
-        error: "Du är inloggad på ett annat konto. Byt till företagets demokonto för att öppna dess byggare.",
-      });
-      expect(api.builder).not.toHaveBeenCalled();
+      expect(mail.status).toBe(200);
+      expect(await mail.json()).toEqual({ url: "/builder?project=demo-project&chatId=demo-chat" });
+      expect(api.setAuth).toHaveBeenCalledTimes(1);
+      expect(api.builder).toHaveBeenCalledWith(expect.objectContaining({ userId: "synthetic", viewKey: mailToken }));
     });
 
     it("counts the quick view on the first state call without consent and Alina only for a page that may start", async () => {

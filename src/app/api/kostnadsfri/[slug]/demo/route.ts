@@ -3,7 +3,7 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod/v4";
 import { readRequestTextWithLimit } from "@/lib/api/read-limited-body";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
-import { createToken, getCurrentUser, setAuthCookie } from "@/lib/auth/auth";
+import { createToken, setAuthCookie } from "@/lib/auth/auth";
 import { alinaAudience } from "@/lib/avatar/alina-audience";
 import { ALINA_CAMPAIGN_PASS_COOKIE, ALINA_CAMPAIGN_PASS_MAX_AGE, createAlinaCampaignPass } from "@/lib/avatar/alina-campaign-pass";
 import { alinaAvailable } from "@/lib/avatar/alina-local";
@@ -35,8 +35,8 @@ const action = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("view"), editKey: editKeySchema.optional(), firstLoad: z.boolean().optional() }),
   z.object({ kind: z.literal("state"), editKey: editKeySchema.optional(), firstLoad: z.boolean().optional() }), z.object({ kind: z.literal("download") }),
   z.object({ kind: z.literal("start"), editKey: editKeySchema }),
-  z.object({ kind: z.literal("builder"), editKey: editKeySchema.optional(), switchAccount: z.boolean().optional(),
-    start: alinaStartInputSchema.optional() }),
+  // `switchAccount` from an older open page is stripped by zod: there is no step to confirm.
+  z.object({ kind: z.literal("builder"), editKey: editKeySchema.optional(), start: alinaStartInputSchema.optional() }),
   z.object({ kind: z.literal("edit"), id: z.uuid(), wish: z.string().trim().min(2).max(800) }),
 ]);
 
@@ -154,16 +154,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     }
     if (command.kind === "builder") {
       if (!acceptsQuickKey(page, draft, command.editKey, "edit") && !hasMailToken && !(hasSessionKey && draft.demoUserId)) return denied();
-      const email = kostnadsfriCampaignEmail(slug);
-      const current = await getCurrentUser(request);
-      if (current && current.email !== email && !command.switchAccount) {
-        // The mail token's page never shows the word «demokonto»; the classic wording stays.
-        const error = hasMailToken
-          ? `Du är inloggad med ett annat konto. Byt konto för att öppna byggaren för ${page.company_name}.`
-          : "Du är inloggad på ett annat konto. Byt till företagets demokonto för att öppna dess byggare.";
-        return reply({ requiresAccountSwitch: true, error }, 409);
-      }
-      const user = await findOrCreateKostnadsfriCampaignUser({ email, companyName: page.company_name });
+      // Kund direkt (ägarbeslut 2026-12-08): the link's builder always opens on the
+      // invitation's campaign account. A visitor signed in with another account is
+      // switched by the auth cookie below, without a confirmation step; a claimed
+      // invitation is denied before the cookie is touched, so that session stays.
+      const user = await findOrCreateKostnadsfriCampaignUser({ email: kostnadsfriCampaignEmail(slug), companyName: page.company_name });
       if (!isUnclaimedCampaignAccount(user)) return denied();
       try {
         // Alina's answers count only from the mail token's own page; any other key ignores them.
