@@ -48,7 +48,7 @@ import type { OpenClawSearchComponentsAction } from "@/lib/openclaw/component-se
 import type { OpenClawWebLookupAction } from "@/lib/openclaw/web-lookup";
 import { decideSourcePage, useSourcePageApprovalPending } from "@/components/openclaw/web-lookup-client";
 import { getBuilderBridge } from "@/lib/openclaw/builder-bridge";
-import { classifyAgentMessage, isAgentLookupTurn } from "@/lib/openclaw/agent-message-kind";
+import { classifyAgentMessage, isAgentLookupTurn, isAgentWebTextTurn } from "@/lib/openclaw/agent-message-kind";
 import { resolveAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import {
   describeOpenClawQuickEditOp,
@@ -257,6 +257,8 @@ function armedReplyAllowsBuild(messages: readonly Msg[], messageId: string): boo
     const candidate = messages[cursor];
     if (candidate.role !== "user") continue;
     if (classifyAgentMessage(candidate) === "internal") {
+      // Främmande webbtext får inte skicka builderprompten av sig själv (#2025 F2).
+      if (isAgentWebTextTurn(candidate.content)) return false;
       if (isAgentLookupTurn(candidate.content)) continue;
       return true;
     }

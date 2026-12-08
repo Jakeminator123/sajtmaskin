@@ -53,6 +53,19 @@ export function isAgentLookupTurn(content: string): boolean {
 }
 
 /**
+ * Uppslag som bär text från en främmande webbplats (sökresultat, läst sida).
+ * Ett svar efter dem ärver inte kundens byggmedgivande: en sida får inte kunna
+ * starta ett bygge eller en snabbändring, så åtgärden blir ett förslag som
+ * kunden klickar på (#2025 F2).
+ */
+const AGENT_WEB_TEXT_TURN_PREFIXES: readonly string[] = ["[Webbsökning]", "[Webbsida]"];
+
+export function isAgentWebTextTurn(content: string): boolean {
+  const trimmed = content.trimStart();
+  return AGENT_WEB_TEXT_TURN_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+/**
  * Mandatväckningar: turerna det armerade mandatet skickar själv
  * (`armed-continuation.ts`). Alinas svar på dem är nästa steg i mandatet och
  * skickas av sig självt, utan klientens medgivande per tur.
