@@ -7,6 +7,7 @@ import {
   varchar,
   jsonb,
   bigint,
+  bigserial,
   boolean,
   uniqueIndex,
   unique,
@@ -724,6 +725,12 @@ export const kostnadsfriMailEvents = pgTable(
     source: text("source").notNull(),
     created_at: timestamptz("created_at").defaultNow().notNull(),
     updated_at: timestamptz("updated_at").defaultNow().notNull(),
+    /** Registrets branschetikett när mejlet registrerades (2026-12-08). Null för äldre rader. */
+    industry: text("industry"),
+    /** Snabbspårets tema för etiketten (`quickThemeForIndustry`, annars `original`). Null för äldre rader. */
+    industry_theme: text("industry_theme"),
+    /** Avsändarens valfria kampanjetikett. Null när den inte skickades. */
+    campaign: text("campaign"),
   },
   (table) => ({
     slugCreatedIdx: index("idx_kostnadsfri_mail_events_slug_created").on(
@@ -731,6 +738,33 @@ export const kostnadsfriMailEvents = pgTable(
       table.created_at,
     ),
     flowIdx: index("idx_kostnadsfri_mail_events_flow_id").on(table.flow_id),
+  }),
+);
+
+/**
+ * Finmaskig trattlogg för direktlänken (2026-12-08). Append-only. `message_id`
+ * sätts bara av servern ur mejlets token eller kampanjprojektets aktivering;
+ * `visit_id` är ett slumpat id per sidladdning. Ingen IP, user agent eller
+ * e-post. Vokabulär och värden: `src/lib/kostnadsfri/funnel-events.ts`.
+ */
+export const kostnadsfriFunnelEvents = pgTable(
+  "kostnadsfri_funnel_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    slug: text("slug").notNull(),
+    message_id: text("message_id"),
+    visit_id: text("visit_id"),
+    event: text("event").notNull(),
+    value: integer("value"),
+    env: text("env").notNull(),
+    created_at: timestamptz("created_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    createdIdx: index("idx_kostnadsfri_funnel_events_created").on(table.created_at),
+    messageCreatedIdx: index("idx_kostnadsfri_funnel_events_message_created").on(
+      table.message_id,
+      table.created_at,
+    ),
   }),
 );
 

@@ -174,6 +174,10 @@ export const MIGRATION_ORDER = [
   "add-video-generation-jobs.sql",
   "add-kostnadsfri-mail-feedback.sql",
   "restrict-kostnadsfri-mail-feedback-backend-grants.sql",
+  // Trattloggen för direktlänken (2026-12-08): ny tabell plus tre nullbara
+  // kolumner på kostnadsfri_mail_events, som måste finnas före (ovan).
+  // Ingen historik fylls i.
+  "add-kostnadsfri-funnel-events.sql",
 ];
 
 /**
