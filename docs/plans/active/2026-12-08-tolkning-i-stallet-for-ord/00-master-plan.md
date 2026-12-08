@@ -17,7 +17,7 @@ avvika med några rader (§9).
 |---|---|---|
 | 1 | PR-0: två bevisade felträffar bort (rad 23 och 25) | #2031 (gren `claude/ordval-etapp1`) |
 | 1 | PR-1: växeln får `shadow` och `interpretation`, `SAJTMASKIN_MATCH_<PUNKT>` och diff-loggaren `[interpretation] diff` | #2032 (gren `claude/ordval-etapp1-vaxel`, staplad på #2031) |
-| 1 | PR-2: `config/capability-policy.json` (R1–R7, när/inte när per kapabilitet), schema, renderare och täckningstest | #2035 (gren `claude/ordval-etapp1-policy`, staplad på #2032). Renderas inte i någon prompt vid `keyword` |
+| 1 | PR-2: `config/capability-policy.json` (R1–R7, när/inte när per kapabilitet), schema, renderare och täckningstest | #2035 (gren `claude/ordval-etapp1-policy`, staplad på #2032). Renderas inte i någon prompt vid `keyword`. Rättar också F1 från #2031: en böjd kassa lägger till betalning bara som kassasteget ("gå (vidare) till kassan", "fortsätt till kassan"); negation och borttagning läser alla former |
 | 1 | PR-3: schema v2 med validerare och skugga | #2040 (gren `claude/ordval-etapp1-skugga`, staplad på #2035). `capabilityDetection` tar emot `keyword` och `shadow`; standardläget är `keyword` och ändrar inget |
 | 2–3 | PR-4 till PR-11 | Väntar på skugga (≥ 30 byggen per punkt) och betald live-eval (§7) |
 

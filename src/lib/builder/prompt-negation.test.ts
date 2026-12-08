@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { excludesPageImages, hasNegatedTerms, isTermFullyNegated } from "./prompt-negation";
+import {
+  excludesPageImages,
+  hasNegatedPaymentIntent,
+  hasNegatedTerms,
+  isCapabilityNegated,
+  isTermFullyNegated,
+  KASSA_CHECKOUT_STEP_RE,
+} from "./prompt-negation";
 
 describe("page-wide image exclusion", () => {
   it.each([
@@ -24,6 +31,29 @@ describe("page-wide image exclusion", () => {
     ["En sida utan bilder eller video på produkter.", false],
   ] as const)("%s", (prompt, expected) => {
     assert.equal(excludesPageImages(prompt), expected);
+  });
+});
+
+describe("kassa in negation and the checkout step (review of #2035, K1/K2)", () => {
+  it.each(["Inga kassor på sajten", "Sajten ska inte ha kassan", "Utan kassornas knappar", "Ingen kassa"])(
+    "reads every form of kassa as a negated payment: %s",
+    (prompt) => {
+      assert.equal(hasNegatedPaymentIntent(prompt), true);
+      assert.equal(isCapabilityNegated(prompt, "payments"), true);
+    },
+  );
+
+  it.each([
+    ["gå till kassan", true],
+    ["Gå vidare till kassan", true],
+    ["fortsätt till kassan", true],
+    ["vidare till kassa", true],
+    ["man betalar i kassan", false],
+    ["pengarna går till kassan", false],
+    ["a-kassan", false],
+    ["gå till kassaskåpet", false],
+  ] as const)("KASSA_CHECKOUT_STEP_RE on %j is %s", (text, expected) => {
+    assert.equal(KASSA_CHECKOUT_STEP_RE.test(text), expected);
   });
 });
 

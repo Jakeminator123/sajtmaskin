@@ -127,7 +127,8 @@ const REMOVAL_CAPABILITY_TERMS: RemovalCapabilityEntry[] = [
       // `betalning[...]` catches Swedish compounds like "betalningsgrejjen",
       // "betalningarna", "betalningsflödet" once a removal verb is present.
       /(?<![\p{L}\p{N}_])betalning[\p{L}]*(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:payments?|checkout|kassa|kortbetalning[\p{L}]*|kortköp|kreditkort)(?![\p{L}\p{N}_])/iu,
+      // Removal only shrinks, so every form of kassa counts ("ta bort kassan").
+      /(?<![\p{L}\p{N}_])(?:payments?|checkout|kass(?:a|an|ans|or|orna|ornas)|kortbetalning[\p{L}]*|kortköp|kreditkort)(?![\p{L}\p{N}_])/iu,
     ],
   },
   {
