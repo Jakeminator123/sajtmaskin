@@ -370,3 +370,24 @@ describe("renderF2ContractBlock visitor-facing demo text (H02)", () => {
     expect(block).not.toContain("Betala (demo)");
   });
 });
+
+describe("renderF2ContractBlock says what the Design SDK guard does", () => {
+  // `tier3-sdk-guard-fixer` strips every deny-listed import in Design unless an
+  // earlier Integrations build already wired it. A prompt that promises another
+  // way out makes the model write a route whose imports are then stripped.
+  const ban = (block: string) =>
+    block.slice(block.indexOf("**FORBIDDEN in F2"), block.indexOf("**INSTEAD in F2"));
+
+  it("offers no 'unless the user asks' escape from the ban", () => {
+    const block = renderF2ContractBlock({ stage: "design" } as BuildSpec, []).join("\n");
+    expect(ban(block).length).toBeGreaterThan(0);
+    expect(ban(block)).not.toMatch(/unless/i);
+    expect(ban(block)).toContain("or this message asks for backend wiring");
+  });
+
+  it("keeps the one exemption the guard also has: integrations already built", () => {
+    const block = renderF2ContractBlock({ stage: "design" } as BuildSpec, [], ["stripe"]).join("\n");
+    expect(ban(block)).toContain("EXCEPTION — already built integrations");
+    expect(ban(block)).not.toMatch(/unless/i);
+  });
+});
