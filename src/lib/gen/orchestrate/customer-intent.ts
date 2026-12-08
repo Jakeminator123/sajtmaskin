@@ -124,6 +124,29 @@ export function resolveKeywordCapabilityCandidates(
     .map(({ capability }) => capability);
 }
 
+/**
+ * Kräver kundens egna, förankrade ord: 3D-skalet och dess fysik (WebGL-krascher)
+ * och bokning, som bygger Cal.com-blocket direkt i designläget och behöver
+ * kundens egen bokningslänk (ägarbeslut 2026-12-08, katalogval för Alina).
+ */
+const AGENT_UNGROUNDED_CAPABILITIES: ReadonlySet<string> = new Set([
+  "visual-3d", "physics-3d", "spatial-canvas", "booking",
+]);
+
+/**
+ * B3: Alinas katalogval (`start_build.references.capabilities`). Bara id:n
+ * som katalogen känner, inget kunden bokstavligen valt bort, aldrig 3D eller
+ * bokning (kräver kundens egna ord) och ett spel bara när kunden beställt ett.
+ */
+export function resolveAgentCapabilityCandidates(
+  ids: readonly string[] | undefined,
+  context: { literalCustomerExclusions: readonly string[]; orderedGame: boolean },
+): string[] {
+  return [...new Set((ids ?? []).flatMap((value) => resolveCustomerCapabilityId(value) ?? []))]
+    .filter((id) => !context.literalCustomerExclusions.includes(id) &&
+      !AGENT_UNGROUNDED_CAPABILITIES.has(id) && (id !== "interactive-game" || context.orderedGame));
+}
+
 export function resolveCustomerIntentSignals(intent: CustomerIntent, keywordCapabilityIds: readonly string[] = []) {
   const requested = intent.requested.flatMap(({ capability }) => resolveCustomerCapabilityId(capability) ?? []);
   const referencedDossiers = intent.references

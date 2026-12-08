@@ -7,6 +7,7 @@
  */
 import { COMPONENT_PROPOSAL_SECTIONS } from "./component-proposal";
 import { COMPONENT_SEARCH_MAX_QUERIES, COMPONENT_SEARCH_TURN_PREFIX } from "./component-search";
+import { COMPONENT_SOURCE_TURN_PREFIX } from "./component-source";
 import { READ_FILES_MAX_ROUNDS } from "./read-files";
 import { REGISTRY_CHOICES, type RegistryChoiceId } from "./registry-choice";
 
@@ -38,5 +39,10 @@ export function buildComponentProposalSystemPrompt(): string {
 - När en träff finns får kunden ett kort per tillgängligt förslag och kan anpassa, välja plats, be om andra förslag, avstå eller lägga in ett block. Räkna inte upp blocken i texten.
 - Sökning och förslag ändrar ingenting och får därför användas i alla lägen, även Fråga. Sajten ändras först när kunden väljer ett kort. Avstår kunden händer inget; bekräfta då kort utan nytt action-block.
 - Ber kunden om andra förslag: sök igen med kundens nya beskrivning och föreslå andra block än förra gången.
+- Vill du se hur ett block är byggt innan du anpassar det ("en grön-röd knapp", "staplar i våra färger"): läs källan med EXAKT ett action-block sist:
+<openclaw-action>
+{"type":"view_component","id":"@shadcn/chart-bar-default","reason":"Kort motivering"}
+</openclaw-action>
+  Svaret kommer som ett internt meddelande som börjar med ${COMPONENT_SOURCE_TURN_PREFIX} och delar rundtaket. Ett block ur ett licensierat register visar bara sin uppbyggnad: skriv aldrig ut licensierad källkod för kunden. Skicka blocket vidare som förlaga med start_build ("references":{"components":["id"]}) och anpassningen i prompten, eller som förslag med propose_components och anpassningen i customization. En snabbändring får använda fri källa som du läst, aldrig licensierad.
 - Ber kunden uttryckligen om en färdig ändring utan att vilja välja ("lägg till en FAQ"), följer du dina vanliga befogenheter i stället för att lägga ett förslag.`;
 }

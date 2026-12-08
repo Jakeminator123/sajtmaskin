@@ -13,6 +13,7 @@ import {
   plannerRequestsNewUi,
   readGlobalVideoExclusion,
   resolveCustomerCapabilityId,
+  resolveAgentCapabilityCandidates,
   resolveCustomerIntentSignals,
   resolveKeywordCapabilityCandidates,
   resolveScopedStructuralCapabilities,
@@ -241,17 +242,28 @@ export async function resolveOrchestrationBase(
         .filter((id) => !literalCustomerExclusions.includes(id) &&
           (id !== "interactive-game" || orderedGame) && (!followUp3D || !isThreeDCapability(id)))
     : [];
+  // B3 (owner decision 2026-12-08): Alina's catalog choice in start_build
+  // joins the same channel as the vocabulary hits, so the interpretation's
+  // exclusions win and the F2 mute applies below. 3D always needs the
+  // customer's own grounded words (known WebGL crashes), and a game needs an
+  // ordered game. Without a grounded interpretation the choice is ignored.
+  const agentCapabilityCandidates = customerIntent
+    ? resolveAgentCapabilityCandidates(input.agentCapabilityIds, { literalCustomerExclusions, orderedGame })
+    : [];
   const semantic = customerIntent ? resolveCustomerIntentSignals({ ...customerIntent,
     excluded: customerIntent.excluded.filter(({ capability }) =>
       !scopedStructuralCapabilities.has(resolveCustomerCapabilityId(capability) ?? "")),
-  }, keywordCapabilityCandidates) : null;
+  }, [...keywordCapabilityCandidates, ...agentCapabilityCandidates]) : null;
+  const agentAddedCapabilities = agentCapabilityCandidates.filter((id) => semantic?.keywordAddedIds.has(id));
   console.info("[orchestrate] capability_intent", {
     intent: semantic ? "llm" : "fallback",
     keywordAdded: semantic?.keywordAddedIds.size ?? 0,
     capabilitySources: semantic ? {
       llm: [...semantic.requestedIds],
-      keyword: [...semantic.keywordAddedIds],
+      keyword: [...semantic.keywordAddedIds].filter((id) => !agentAddedCapabilities.includes(id)),
+      agent: agentAddedCapabilities,
     } : { keyword: rawCustomerDetection.capabilityIds },
+    ...(input.agentCapabilityIds?.length && !semantic && { agentIgnored: input.agentCapabilityIds }),
   });
   const featurePrompt = semantic?.searchPrompt ?? intentSourcePrompt;
   const inferredCapabilities = semantic?.capabilities ??
@@ -305,6 +317,7 @@ export async function resolveOrchestrationBase(
   const supportedCustomerCapabilities = new Set([
     ...rawCustomerDetection.capabilityIds,
     ...(semantic?.requestedIds ?? []),
+    ...agentAddedCapabilities,
     ...catalogChoices,
     ...(resolvedMode === "followUp" ? fileEvidenceCapabilities : []),
   ]);

@@ -8,6 +8,7 @@ import { parseAgentBuildReferences, type AgentBuildReferences } from "./agent-bu
 import { parseActionSourceImageUrls } from "./source-page";
 import { parseProposeComponentsAction, type OpenClawProposeComponentsAction } from "./component-proposal";
 import { parseSearchComponentsAction, type OpenClawSearchComponentsAction } from "./component-search";
+import { parseViewComponentAction, type OpenClawViewComponentAction } from "./component-source";
 
 const OPENCLAW_ACTION_OPEN_TAG = "<openclaw-action>";
 const OPENCLAW_ACTION_CLOSE_TAG = "</openclaw-action>";
@@ -129,7 +130,8 @@ export type OpenClawAction =
   | OpenClawVideoProposal
   | OpenClawApplyQuickEditAction
   | OpenClawProposeComponentsAction
-  | OpenClawSearchComponentsAction;
+  | OpenClawSearchComponentsAction
+  | OpenClawViewComponentAction;
 
 export interface ParsedOpenClawMessage {
   visibleContent: string;
@@ -370,6 +372,13 @@ function parseOpenClawAction(value: unknown): OpenClawActionParseResult {
     return parsed
       ? { action: parsed, error: null }
       : { action: null, error: "Registersökningen saknar sökfraser." };
+  }
+  if (type === "view_component") {
+    // Ren läsning (B4): servern läser blockets källa och svarar med en intern tur.
+    const parsed = parseViewComponentAction(value);
+    return parsed
+      ? { action: parsed, error: null }
+      : { action: null, error: "Källäsningen saknar ett giltigt register-id." };
   }
   if (type === "apply_quick_edit") {
     // Validera i stället för att parsa: förfiltret har redan tydliga svenska

@@ -64,7 +64,7 @@ import {
 } from "@/lib/openclaw/read-files";
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
 import { buildComponentSearchLimitTurn, buildComponentSearchUnavailableTurn } from "@/lib/openclaw/component-search";
-import { requestComponentSearchTurn } from "@/components/openclaw/component-proposal-actions";
+import { requestComponentSearchTurn, requestComponentSourceTurn } from "@/components/openclaw/component-proposal-actions";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import { isOpenClawSurfaceEnabledOnPage } from "@/lib/openclaw/surface-flag";
 
@@ -419,7 +419,7 @@ export function SajtagentProvider({
     const action = parseOpenClawMessage(last.content).action;
     // Uppslagen delar bokföring och rundtak: filläsning, kodsökning och registersökning.
     if (action?.type !== "read_files" && action?.type !== "search_code" &&
-        action?.type !== "search_components") return;
+        action?.type !== "search_components" && action?.type !== "view_component") return;
     const agentMessages = agentMessagesNow;
 
     // Rundräknare nollställs vid varje riktig användarfråga.
@@ -450,7 +450,8 @@ export function SajtagentProvider({
       if (!readRoundsRef.current.limitSent) {
         readRoundsRef.current.limitSent = true;
         void sendRef.current(
-          action.type === "search_components" ? buildComponentSearchLimitTurn() : buildReadFilesLimitTurn(),
+          action.type === "search_components" || action.type === "view_component"
+            ? buildComponentSearchLimitTurn() : buildReadFilesLimitTurn(),
           internalOptions,
         );
       }
@@ -467,6 +468,9 @@ export function SajtagentProvider({
         if (action.type === "search_components") {
           // Registersökning: träffarna kommer ur förslagskatalogen (ägarverifierat).
           searchTurn = await requestComponentSearchTurn(chatId, action.queries);
+        } else if (action.type === "view_component") {
+          // B4: blockets källa, eller bara uppbyggnaden för ett licensierat block.
+          searchTurn = await requestComponentSourceTurn(chatId, action.id);
         } else {
           const url = `${engineChatBaseUrl(chatId)}/files?versionId=${encodeURIComponent(versionId)}`;
           const res = await fetch(url);
@@ -499,7 +503,7 @@ export function SajtagentProvider({
         }
       }
       if (cancelled || chatIdRef.current !== chatId || !useOpenClawStore.getState().scopeKey.endsWith(`::${chatId}`)) return;
-      const turn = action.type === "search_components"
+      const turn = action.type === "search_components" || action.type === "view_component"
         ? searchTurn ?? buildComponentSearchUnavailableTurn()
         : action.type === "search_code"
           ? filesLoaded ? buildCodeSearchTurn(searchCodeInFiles(files, action)) : buildCodeSearchUnavailableTurn()

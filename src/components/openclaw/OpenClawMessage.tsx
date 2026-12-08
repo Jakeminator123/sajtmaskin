@@ -44,6 +44,7 @@ import {
   type OpenClawStartBuildAction,
 } from "@/lib/openclaw/text-field-actions";
 import type { OpenClawSearchComponentsAction } from "@/lib/openclaw/component-search";
+import type { OpenClawViewComponentAction } from "@/lib/openclaw/component-source";
 import { getBuilderBridge } from "@/lib/openclaw/builder-bridge";
 import { classifyAgentMessage, isAgentLookupTurn } from "@/lib/openclaw/agent-message-kind";
 import { resolveAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
@@ -610,6 +611,10 @@ export function OpenClawMessage({
           <OpenClawSearchComponentsChip key="search_components" action={action} />
         ) : null}
 
+        {!isUser && action?.type === "view_component" ? (
+          <OpenClawViewComponentChip key="view_component" action={action} />
+        ) : null}
+
         {interactive && action?.type === "apply_quick_edit" ? (
           <OpenClawQuickEditCard
             key={`apply_quick_edit:${msg.id}`}
@@ -1006,6 +1011,25 @@ function OpenClawReadFilesChip({ action }: { action: OpenClawReadFilesAction }) 
           {action.reason}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/** B4: kvittensen på att Alina läser ett blocks källa. Källan själv visas aldrig här. */
+function OpenClawViewComponentChip({ action }: { action: OpenClawViewComponentAction }) {
+  const isBuilder = useIsBuilderAppearance();
+  return (
+    <div
+      className={isBuilder ? BUILDER_CHIP_CLASS : "min-w-0 rounded-xl border border-white/10 bg-slate-900/60 px-3 py-2 text-slate-200"}
+      data-testid="openclaw-view-component"
+    >
+      <p className={isBuilder ? BUILDER_CHIP_LABEL_CLASS : "text-[11px] font-medium tracking-[0.16em] text-slate-300/80 uppercase"}>
+        {isBuilder ? <FileSearch aria-hidden="true" className="size-3.5 shrink-0" /> : null}
+        Läser blockets källa
+      </p>
+      <p className={isBuilder ? "text-foreground mt-0.5 truncate font-mono text-[11px] leading-5" : "mt-0.5 truncate font-mono text-[11px] leading-5 text-slate-200"}>
+        {action.id}
+      </p>
     </div>
   );
 }
