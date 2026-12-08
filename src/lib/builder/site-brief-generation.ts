@@ -1013,6 +1013,12 @@ export async function tryGenerateServerAutoBrief(params: {
 /** Own limits for the shadow call; it never shares the v1 call's budget. */
 const SHADOW_INTERPRETATION_TIMEOUT_MS = 8_000;
 const SHADOW_INTERPRETATION_MAX_OUTPUT_TOKENS = 3_000;
+/**
+ * How long the turn waits for the shadow, counted from the shadow's start.
+ * Just above its abort timeout, so a call that ignores abort cannot hold the
+ * turn; a shadow that misses it gives no candidate.
+ */
+export const SHADOW_INTERPRETATION_WAIT_MS = SHADOW_INTERPRETATION_TIMEOUT_MS + 500;
 
 function isCapabilityShadowOn(): boolean {
   try {
@@ -1022,11 +1028,28 @@ function isCapabilityShadowOn(): boolean {
   }
 }
 
+/** Token counts of an AI SDK usage object, numbers only. */
+function shadowUsageCounts(usage: unknown): Record<string, number> {
+  const counts: Record<string, number> = {};
+  if (!usage || typeof usage !== "object") return counts;
+  for (const key of ["inputTokens", "outputTokens", "reasoningTokens", "totalTokens"] as const) {
+    const value = (usage as Record<string, unknown>)[key];
+    if (typeof value === "number" && Number.isFinite(value)) counts[key] = value;
+  }
+  return counts;
+}
+
 /**
  * The v2 interpretation for matching.capabilityDetection = `shadow`: its own
  * model call (schema v2, policy catalog, SITE NOW) next to today's v1 call.
  * It never rejects and never touches today's result; a failure logs only the
- * error name. The raw answer goes to `onInterpretation` before grounding.
+ * error name. The raw answer goes to `onInterpretation` before grounding,
+ * unless the turn has stopped waiting (`gate.open` false).
+ *
+ * Its usage is deliberately NOT written to `llm_usage`: every row there that
+ * reaches the version is priced into the customer's generation charge
+ * (`buildGenerationQuote`), and the shadow is our measurement, not the
+ * customer's order. It is one log line instead (model, token counts, time).
  */
 async function runCustomerInterpretationShadow(args: {
   prompt: string;
@@ -1036,6 +1059,7 @@ async function runCustomerInterpretationShadow(args: {
   signal?: AbortSignal;
   previousFilePaths?: readonly string[];
   onInterpretation: (candidate: unknown) => void;
+  gate: { open: boolean };
 }): Promise<void> {
   const startedAt = Date.now();
   try {
@@ -1056,18 +1080,34 @@ async function runCustomerInterpretationShadow(args: {
         : AbortSignal.timeout(SHADOW_INTERPRETATION_TIMEOUT_MS),
       ...getTemperatureConfig(args.normalized, 0),
     });
-    recordLlmUsage({
-      phase: "brief",
-      workload: "customer_intent_shadow",
+    console.info("[customer-intent] shadow usage (not billed)", {
       model: args.modelId,
-      usage: result.usage,
+      ...shadowUsageCounts(result.usage),
       durationMs: Date.now() - startedAt,
     });
-    args.onInterpretation(result.object);
+    if (args.gate.open) args.onInterpretation(result.object);
   } catch (error) {
     if (!args.signal?.aborted) {
       console.warn("[customer-intent] Shadow interpretation unavailable:", error instanceof Error ? error.name : "unknown");
     }
+  }
+}
+
+/** Waits for the shadow until SHADOW_INTERPRETATION_WAIT_MS after its start, then closes the gate. */
+async function waitForInterpretationShadow(
+  shadow: Promise<void>,
+  startedAt: number,
+  gate: { open: boolean },
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, Math.max(0, startedAt + SHADOW_INTERPRETATION_WAIT_MS - Date.now()));
+  });
+  try {
+    await Promise.race([shadow, deadline]);
+  } finally {
+    clearTimeout(timer);
+    gate.open = false;
   }
 }
 
@@ -1076,9 +1116,10 @@ async function runCustomerInterpretationShadow(args: {
  *
  * The v1 call below is the same in every mode. With
  * matching.capabilityDetection on `shadow` and an `onInterpretation`
- * callback, a second call (v2) runs in parallel with its own timeout; the
- * function waits for both, so the callback has run before it returns. A
- * failing v2 call never changes the v1 result.
+ * callback, a second call (v2) runs in parallel with its own timeout. The
+ * function waits for it at most SHADOW_INTERPRETATION_WAIT_MS from its start,
+ * so the callback has run before it returns or not at all. A failing or slow
+ * v2 call never changes the v1 result.
  */
 export async function tryGenerateCustomerIntent(params: {
   originalCustomerPrompt: string;
@@ -1102,6 +1143,8 @@ export async function tryGenerateCustomerIntent(params: {
   const modelId = provider === "anthropic"
     ? `anthropic/${resolveAnthropicBriefModelId(normalized)}`
     : normalized;
+  const shadowGate = { open: true };
+  const shadowStartedAt = Date.now();
   const shadow = params.onInterpretation && isCapabilityShadowOn()
     ? runCustomerInterpretationShadow({
       prompt,
@@ -1111,6 +1154,7 @@ export async function tryGenerateCustomerIntent(params: {
       signal: params.signal,
       previousFilePaths: params.previousFilePaths,
       onInterpretation: params.onInterpretation,
+      gate: shadowGate,
     })
     : null;
   const startedAt = Date.now();
@@ -1146,6 +1190,6 @@ export async function tryGenerateCustomerIntent(params: {
     }
     return null;
   } finally {
-    if (shadow) await shadow;
+    if (shadow) await waitForInterpretationShadow(shadow, shadowStartedAt, shadowGate);
   }
 }

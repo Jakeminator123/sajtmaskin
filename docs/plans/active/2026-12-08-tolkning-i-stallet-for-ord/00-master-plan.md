@@ -49,9 +49,13 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
   faller bort.
 - Skuggan är ett eget modellanrop (granskningen S1). Dagens v1-anrop är
   detsamma i `shadow` som i `keyword`. v2 körs parallellt med egen timeout
-  på 8 s, och ett fel där når aldrig bygget. Det kostar ett extra
-  tolkningsanrop per bygge i `shadow` (`customer_intent_shadow` i
-  `llm_usage`).
+  på 8 s, och ett fel där når aldrig bygget. Turen väntar högst 8,5 s
+  från v2:s start (S1-H). Det kostar ett extra tolkningsanrop per bygge i
+  `shadow`. Användningen skrivs inte i `llm_usage`, eftersom varje rad där
+  som når versionen debiteras kunden (S1-B). Den loggas i stället som
+  `[customer-intent] shadow usage (not billed)`. Vill vi ha skuggans kostnad
+  i `llm_usage` krävs att kostnadsräkningen kan utesluta rader, vilket är ett
+  ägarbeslut.
 - Öppen punkt till PR-4 (granskningen S3): citatkravet godtar i dag vilken
   delsträng som helst (evidensen "b" grundar ett anspråk). Före PR-4, när
   valideraren blir den enda grinden för `requiresExplicitAsk`, ska citatet

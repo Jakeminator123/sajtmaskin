@@ -124,6 +124,7 @@ describe("customer intent under matching.capabilityDetection (tolkningsplanen PR
     subject: null, excluded: [], preserve: [], references: [],
     requested: [{ capability: "booking", description: "Green booking button", evidence: "bokningsknappen" }],
   };
+  const USAGE = { inputTokens: 1_200, outputTokens: 150, totalTokens: 1_350 };
 
   /** Runs one order and returns the intent, the callback mock and the calls by schema. */
   async function run(mode: string, answers: { v1: () => unknown; v2: () => unknown },
@@ -135,7 +136,7 @@ describe("customer intent under matching.capabilityDetection (tolkningsplanen PR
     const intentModule = await import("./customer-intent");
     generateObjectMock.mockImplementation(async (call: { schema: unknown }) => ({
       object: call.schema === intentModule.customerIntentV2OutputSchema ? answers.v2() : answers.v1(),
-      usage: {},
+      usage: USAGE,
     }));
     const onInterpretation = vi.fn();
     const intent = await tryGenerateCustomerIntent({
@@ -144,6 +145,7 @@ describe("customer intent under matching.capabilityDetection (tolkningsplanen PR
     const calls = generateObjectMock.mock.calls.map(([call]) => call);
     return {
       intent, onInterpretation, calls, intentModule,
+      usageRows: recordLlmUsageMock.mock.calls.map(([row]) => row),
       v1: calls.filter((call) => call.schema === intentModule.customerIntentOutputSchema),
       v2: calls.filter((call) => call.schema === intentModule.customerIntentV2OutputSchema),
     };
@@ -214,6 +216,80 @@ describe("customer intent under matching.capabilityDetection (tolkningsplanen PR
   it("sends no SITE NOW block in the shadow call when no files are known", async () => {
     const shadow = await run("shadow", { v1: () => V1_ANSWER, v2: () => V2_ANSWER }, ORIGINAL, null);
     expect(shadow.v2[0].prompt).toBe(ORDER);
+  });
+
+  it("writes today's usage row only: keyword as on the base, shadow adds no billable row (S1-B)", async () => {
+    // Every llm_usage row that reaches the version is priced into the
+    // customer's charge (buildGenerationQuote), so the shadow writes none.
+    const TODAY_ROW = {
+      phase: "brief", workload: "customer_intent", model: "openai/gpt-6.2-sol", usage: USAGE, durationMs: expect.any(Number),
+    };
+    const keyword = await run("", { v1: () => V1_ANSWER, v2: () => V2_ANSWER });
+    expect(keyword.usageRows).toEqual([TODAY_ROW]);
+
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const shadow = await run("shadow", { v1: () => V1_ANSWER, v2: () => V2_ANSWER });
+    expect(shadow.v2).toHaveLength(1);
+    expect(shadow.usageRows).toEqual([TODAY_ROW]);
+    const shadowLines = info.mock.calls.filter(([message]) => message === "[customer-intent] shadow usage (not billed)");
+    expect(shadowLines).toEqual([["[customer-intent] shadow usage (not billed)", {
+      model: "openai/gpt-6.2-sol", ...USAGE, durationMs: expect.any(Number),
+    }]]);
+    expect(JSON.stringify(shadowLines)).not.toContain("bokningsknappen");
+    info.mockRestore();
+  });
+
+  describe("waiting for the shadow (S1-H)", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function start(v2Answer: () => Promise<unknown>) {
+      vi.stubEnv("OPENAI_API_KEY", "fake-test-key");
+      vi.stubEnv("SAJTMASKIN_MATCH_CAPABILITY_DETECTION", "shadow");
+      const mod = await loadModule();
+      const intentModule = await import("./customer-intent");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      generateObjectMock.mockImplementation((call: { schema: unknown }) =>
+        call.schema === intentModule.customerIntentV2OutputSchema
+          ? v2Answer()
+          : Promise.resolve({ object: V1_ANSWER, usage: USAGE }));
+      const onInterpretation = vi.fn();
+      const state = { settled: false };
+      const pending = mod.tryGenerateCustomerIntent({
+        originalCustomerPrompt: ORIGINAL, assistModelHint: "openai/gpt-6.2-sol", onInterpretation,
+      }).then((intent) => {
+        state.settled = true;
+        return intent;
+      });
+      return { pending, state, onInterpretation, waitMs: mod.SHADOW_INTERPRETATION_WAIT_MS, intentModule };
+    }
+
+    it("waits for a shadow that answers within the limit and hands over its candidate", async () => {
+      const { pending, state, onInterpretation } = await start(() =>
+        new Promise((resolve) => setTimeout(() => resolve({ object: V2_ANSWER, usage: USAGE }), 3_000)));
+      await vi.advanceTimersByTimeAsync(2_900);
+      expect(state.settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(state.settled).toBe(true);
+      await pending;
+      expect(onInterpretation).toHaveBeenCalledExactlyOnceWith(V2_ANSWER);
+    });
+
+    it("stops waiting at the limit for a shadow that ignores abort, and a late answer gives no candidate", async () => {
+      let answerLate: (value: unknown) => void = () => undefined;
+      const { pending, state, onInterpretation, waitMs, intentModule } = await start(() =>
+        new Promise((resolve) => { answerLate = resolve; }));
+      expect(waitMs).toBe(8_500);
+      await vi.advanceTimersByTimeAsync(waitMs - 100);
+      expect(state.settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(state.settled).toBe(true);
+      expect(await pending).toEqual(intentModule.readCustomerIntentForPrompt(V1_ANSWER, ORIGINAL));
+      answerLate({ object: V2_ANSWER, usage: USAGE });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(onInterpretation).not.toHaveBeenCalled();
+    });
   });
 
   it("skips the shadow call when nobody receives the interpretation", async () => {
