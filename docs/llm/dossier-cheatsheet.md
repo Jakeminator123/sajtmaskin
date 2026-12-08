@@ -21,9 +21,16 @@ Ingen följer av någon annan. Vanligaste felslutet: "Kopplad ⇒ kräver integr
 | Utan nyckel (`demoDescription`) | Vad gör blockets kod utan nycklar? | `manifest.demoDescription` (svensk fritext) |
 | Kräver integrationsbygge | Eget integrationssteg? | `dossierRequiresF3()` (intern kodterm F3) |
 
-Exempel: `vercel-analytics` är Kopplad, har `envVars: []`, men kräver inte ett
-separat integrationsbygge enligt `dossierRequiresF3()`. `resend-contact-form`
-kräver integrationsbygge för serverfilen, inte för build-nycklar.
+Exempel: `calcom-booking` är Kopplad men byggs direkt i Design: ingen serverfil
+och ingen build-nyckel. `resend-contact-form` kräver integrationsbygge för
+serverfilen, inte för build-nycklar. `vercel-analytics` är Kopplad, har
+`envVars: []` och kräver inget integrationsbygge enligt `dossierRequiresF3()`,
+men skjuts ändå upp i Design: hela capabilityn `analytics` är mutad av policy
+(`F2_MUTE_POLICY_ONLY_CAPABILITIES`).
+
+Design-muten gäller per capability och har inget undantag: varken att prompten
+namnger tjänsten eller att nycklarna redan är sparade bygger integrationen i
+Design. Den byggs när kunden väljer ”Bygg integrationer”.
 
 ## Toggle
 
