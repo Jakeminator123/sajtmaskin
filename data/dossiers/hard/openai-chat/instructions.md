@@ -24,8 +24,9 @@ the surface must never overpromise:
   tool execution.** Do not wire fake "sources"/tool UI, and do not write a
   system prompt that claims the bot reads the site's documents or performs
   actions (see the honesty rule below).
-- You MAY paste site content (FAQ, product facts) into the system prompt as
-  static context — that is honest and often covers the practical need.
+- You MAY paste site content (FAQ, product facts) into the system prompt
+  (`app/api/chat/assistant-persona.ts`) as static context — that is honest and
+  often covers the practical need.
 - If the user's ask genuinely requires real retrieval or tool execution,
   build the standard chat surface and describe the gap in prose — never a
   half-working imitation.
@@ -35,7 +36,7 @@ the surface must never overpromise:
 1. Place `<ChatPanel />` somewhere in the page tree — a sidebar, a modal, a dedicated `/chat` route, etc. The component is fully self-contained and uses AI SDK **6** (`ai@^6`, `@ai-sdk/react@3`) `useChat` with `DefaultChatTransport({ api: "/api/chat" })` from `ai`.
 2. The transport posts to `/api/chat` and streams UI-message parts back. Do **not** use the v4 `useChat({ api })` / `handleInputChange` / `append` shape — it 500s against this route. Manage input with local `useState` and call `sendMessage({ text })`. On the server, always `await convertToModelMessages(messages)` before passing the resulting `ModelMessage[]` to `streamText`; the conversion is async in AI SDK 6.
 3. **Re-style the panel freely.** Avatars, layout, colors, message rendering, autoscroll behavior — all rewritable. Keep the `/api/chat` transport target. Only the `route.ts` file must stay verbatim (the streaming protocol depends on the exact response format).
-4. Configure the **system prompt** in `route.ts` to match the site's persona — this is the single most important integration step. Generic `You are a helpful assistant` is a sign of incomplete adaptation.
+4. Write the **system prompt** in `app/api/chat/assistant-persona.ts` (the string export `ASSISTANT_SYSTEM_PROMPT`) to match the site's persona — this is the single most important integration step. `route.ts` beside it reads that export, so the persona is yours to shape while the route stays verbatim. Keep the export name. Generic `You are a helpful assistant` is a sign of incomplete adaptation.
 
 # Ownership and response contract
 
@@ -82,6 +83,7 @@ when you adapt the route; do not remove the canned fallback.
 - Do not log raw user messages server-side without user consent.
 - Do not put `OPENAI_API_KEY` in a `NEXT_PUBLIC_*` variable.
 - Do not invent system-prompt instructions that promise capabilities the model lacks (e.g. "I can place orders" when there is no tool).
+- Do not put the system prompt in `route.ts`: the route is restored byte-for-byte on save, so a persona written there is lost.
 
 # Verification
 
