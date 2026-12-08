@@ -5,7 +5,7 @@
 > Source: `src/**/*.{ts,tsx}#resolvePhaseModel-literals`
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
-<!-- source-fingerprint: config/ai_models/manifest.json#full-manifest sha256:4af69bddc49f4ab7 -->
+<!-- source-fingerprint: config/ai_models/manifest.json#full-manifest sha256:41d94fb2d3bda922 -->
 <!-- source-fingerprint: config/ai_models/manifest.json#model-summary sha256:d9ca7e89f78f399b -->
 <!-- source-fingerprint: src/**/*.{ts,tsx}#resolvePhaseModel-literals sha256:c3fa26a9212483b9 -->
 

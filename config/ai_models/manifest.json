@@ -647,8 +647,8 @@
         "provider": "Stripe",
         "name": "Stripe",
         "envVars": ["STRIPE_SECRET_KEY", "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY"],
-        "matchPatterns": ["\\bstripe\\b", "\\bcheckout\\b"],
-        "reason": "Prompten pekar på checkout eller Stripe."
+        "matchPatterns": ["\\bstripe\\b"],
+        "reason": "Prompten nämner Stripe."
       },
       {
         "kind": "payment",
