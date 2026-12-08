@@ -16,11 +16,11 @@ Direktpush är en separat leveransväg, inte en PR-merge: följ
 PR-skillen. Proceduren heter **Buggpass**; Codex, Cursor Bugbot eller annan
 oberoende granskare kan utföra den. Ett produktnamn är inget eget krav.
 
-1. Håll PR:n draft medan arbete eller kända fynd återstår. Draft→ready startar
-   den fulla CI-profilen, utom när samma head, bas och testade träd redan har en
-   grön full körning (då publiceras lätta kvitton). En ny head på en klar PR kör
-   full profil när diffen är högrisk, annars lätta kvitton. Lokalt körs plan och
-   riktade kontroller, inte samma fulla profil en gång till.
+1. Håll PR:n draft medan arbete eller kända fynd återstår. PR mot `preview`
+   kör standard-CI; tung profil kräver etiketten `ci-tung` (sätt den för
+   djupa eller riskabla ändringar) och körs alltid vid promote mot `master`.
+   Ta aldrig bort `ci-tung` efter en röd tung körning; det är false-green.
+   Lokalt körs plan och riktade kontroller, inte samma fulla profil en gång till.
 2. Läs GitHubs merge box, required GitHub-checks, reviews, kommentarer och deployment
    för aktuell head. Ny head gör äldre resultat stale; strict/up-to-date-ruleset
    binder merge till aktuell integrationsbas.
@@ -31,7 +31,8 @@ oberoende granskare kan utföra den. Ett produktnamn är inget eget krav.
 4. Stående mandat för `preview`: en vanlig PR squash-mergas utan att fråga när
    required GitHub-checks är gröna för aktuell head och bug-koll
    (`.agents/skills/bug-koll/SKILL.md`), eller en oberoende readonly-review om
-   ChatGPT-flik saknas, gett MERGE utan olösta större fel. Säkerhet, betalning
+   ChatGPT-flik saknas, gett MERGE utan olösta större fel; resultatet sätts som
+   status `buggranskning` på samma head (`docs/buggranskning.md`). Säkerhet, betalning
    och CI-behörigheter kräver dessutom registrerat ownerbeslut (punkt 3). Allt
    annat kräver uttryckligt eller förhandsvillkorat mandat; ett vanligt
    koduppdrag är inte mergemandat.

@@ -12,13 +12,16 @@ PR:ar. Allt annat tas manuellt, en domän åt gången.**
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | **Patch** (`x.y.Z`) | Grupperas av Dependabot i små PR:ar. Bara paket i [`config/dependabot-automerge.json`](../config/dependabot-automerge.json) kan kvalificera. | Native auto-merge efter semantisk manifest-/lockvalidering och alla branch rules; övriga patchar är manuella. |
 | **Minor** (`x.Y.z`) | Små PR:ar, review-light. Låg-risk-paket grupperas (`npm-low-risk-minor`); övriga minors kommer som individuella PR:ar.                         | Kan få snabb review men aldrig en separat auto-merge-väg.                                       |
-| **Major** (`X.y.z`) | **Alltid manuellt.** Dependabot version updates ignorerar majors (`ignore` på `version-update:semver-major`).                                  | Separat branch/PR, läs migration/changelog, kör riktat lokalt och invänta tung GitHub-profil.   |
+| **Major** (`X.y.z`) | **Alltid manuellt.** Dependabot version updates ignorerar majors (`ignore` på `version-update:semver-major`).                                  | Separat branch/PR med etiketten `ci-tung`, läs migration/changelog, kör riktat lokalt och invänta tung GitHub-profil. |
 | **Security**        | Security updates är undantagna från `ignore`-reglerna och kommer alltid fram, även för majors.                                                 | Samma grindar, men prioriterad handläggning.                                                    |
 
 ### protected-path-ändringar
 
 En dependency-PR som (utöver lockfilen/`package.json`) rör runtime-kontrakt anses
-inte längre vara ren och får tung GitHub-profil. Protected paths inkluderar
+inte längre vara ren och ska ha etiketten `ci-tung`, som ger tung GitHub-profil
+(diffen slår inte på den själv sedan ägarbeslutet 2026-12-08). Dependabot-PR:er
+kör standardprofilen (typecheck, lint, quality-core, build, schema-drift) före
+native auto-merge; hela testsviten körs senast i promote-PR:en. Protected paths inkluderar
 bl.a. `src/lib/db`, `src/lib/auth`, `src/lib/tenant`, `src/lib/gen`,
 `src/lib/providers`, `src/lib/integrations`, `src/lib/logging`, `src/app/api`,
 CI-filer, `migrations/**` och `env*`.
@@ -233,9 +236,9 @@ En gång i månaden (eller vid behov), kör en riktad uppgraderingsomgång:
    npm run scaffolds:validate
    npm run dossiers:validate-all
    ```
-5. Före merge ska den tunga GitHub-profilen för aktuell head-SHA vara grön,
-   inklusive `test:ci` i `quality` och det separata `build`-jobbet, följt av
-   review. Aldrig major i samma PR som config-/annan städning.
+5. Sätt etiketten `ci-tung`. Före merge ska den tunga GitHub-profilen för
+   aktuell head-SHA vara grön, inklusive `test:ci` i `quality` och det separata
+   `build`-jobbet, följt av review. Aldrig major i samma PR som config-/annan städning.
 
 ## Auto-merge-kontrakt
 
@@ -254,6 +257,9 @@ bara GitHubs native auto-merge när allt nedan är bevisat:
   registret och introducerar ingen install-script-markering. Tillagda eller
   borttagna lockpaket går till manuell review.
 
+När controllern armerar auto-merge sätter den också commit-statusen
+`buggranskning` till `success` med beskrivningen `dependabot patch – auto`
+([buggranskning](buggranskning.md)); innehållsvalideringen ovan är granskningen.
 Vid osäkerhet, draft, major/minor, core-/baselinepaket, scriptändring eller
 blandad koddiff stängs eventuell auto-merge av. GitHub
 väntar sedan på strict/up-to-date required checks. Mergepushen startar samma

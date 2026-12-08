@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 
 import {
   applyReceipt,
-  findMergedPreviewPullRequest,
   findReusableReceipt,
   formatReceipt,
   readTestedCommit,
@@ -17,11 +16,11 @@ import { verifiedPushBaseline } from "./push-baseline.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-// Vanlig klassificerad runtime får vänta på full CI tills en draft märks ready;
-// control-plane-registret är inte en komplett owner-map, så saknad registerowner
-// är information och inte i sig högrisk. Dessa ytor är däremot för riskfyllda
-// för lätta kvitton på en klar PR (varje ny head kör full CI): de styr CI,
-// dependencies, data-/control-plane eller fristående verifieringslanes.
+// Ägarbeslut 2026-12-08 (docs/decisions/README.md): den tunga sviten är opt-in
+// på preview. Diffen kan aldrig slå PÅ tung CI, bara stänga av delar av den
+// (docs-genvägen, slask, preview-host). Ytorna nedan styr CI, dependencies,
+// data-/control-plane eller fristående verifieringslanes; träffar rapporteras
+// som notice så att författaren kan sätta etiketten `ci-tung`.
 export const HIGH_RISK_GROUPS = Object.freeze([
   "agent",
   "controlPlane",
@@ -34,9 +33,10 @@ export const HIGH_RISK_GROUPS = Object.freeze([
   "e2e",
 ]);
 
-// Den lätta profilen kör exakt dessa impact-kommandon i quality-contracts.
-// Allt annat kräver full CI, även om den redigerbara path-policyn också råkar
-// matcha filändelsen som dokumentation.
+// Docs-genvägen kör exakt dessa impact-kommandon i quality-contracts och hoppar
+// över även standardkontrollerna (typecheck, lint, build, schema-drift). Allt
+// annat kräver minst standardprofilen, även om den redigerbara path-policyn
+// också råkar matcha filändelsen som dokumentation.
 export const SAFE_DOCS_COMMANDS = Object.freeze([
   "workflow:contract",
   "test:discovery:check",
@@ -52,10 +52,6 @@ const SAFE_DOCS_EXTENSION = /\.(?:md|mdx)$/iu;
 
 function nonEmpty(values) {
   return Array.isArray(values) && values.length > 0;
-}
-
-function booleanValue(value) {
-  return value === true || String(value).trim().toLowerCase() === "true";
 }
 
 function isAllowlistedDocsPath(path) {
@@ -88,8 +84,15 @@ function collectSafeDocsBlockers({ impact, files, docs, highRisk }) {
 }
 
 /** Opt-in label: a preview PR with this label runs the heavy profile. */
-export const FULL_CI_LABEL = "run-full-ci";
-export const DEPENDABOT_LOGIN = "dependabot[bot]";
+export const HEAVY_CI_LABEL = "ci-tung";
+
+// Slask är kladdyta. En diff som bara rör den kan inte motivera tung CI, men
+// standardkontrollerna körs ändå (typecheck/lint/build ser hela trädet).
+export const SCRATCH_PREFIX = "slask/";
+
+export function isScratchPath(path) {
+  return String(path ?? "").startsWith(SCRATCH_PREFIX);
+}
 
 /** @param {unknown} labels */
 export function parseCiLabels(labels) {
@@ -110,54 +113,49 @@ export function parseCiLabels(labels) {
   }).filter(Boolean))];
 }
 
-// En klar (icke-draft) PR är mergebar direkt. När en av dessa händelser ger den
-// en ny head med högriskdiff får lätta kvitton inte ersätta full CI.
-const READY_HEAD_ACTIONS = new Set(["opened", "synchronize", "reopened"]);
+/** Preview PRs only: the opt-in label is the one way to request heavy CI. */
+export function wantsHeavyCi({ eventName, labels }) {
+  return String(eventName ?? "").trim() === "pull_request" &&
+    parseCiLabels(labels).includes(HEAVY_CI_LABEL);
+}
 
-function wantsExplicitPrFull({ eventAction, labels, prUser, isDraft }) {
-  if (eventAction === "ready_for_review") return true;
-  if (parseCiLabels(labels).includes(FULL_CI_LABEL)) return true;
-  return String(prUser ?? "").trim() === DEPENDABOT_LOGIN && !isDraft;
+function isScopedEvent({ eventName, ref, baseRef }) {
+  const event = String(eventName ?? "").trim();
+  return (event === "pull_request" && baseRef !== "master") ||
+    (event === "push" && ref === "refs/heads/preview");
 }
 
 /**
  * Decide which CI profile is safe for one already-classified diff.
  *
- * Preview PRs default to the light profile (contracts + required-check receipts):
- * drafts at any risk, and non-draft heads without a high-risk reason. Heavy CI —
- * full tests, e2e, production build — runs on: push to master; push to preview
- * (staging gate, one run per merge); workflow_dispatch; PRs targeting master;
- * the `ready_for_review` event; the `run-full-ci` label; non-draft Dependabot
- * PRs; and `opened`/`synchronize`/`reopened` on a non-draft PR whose diff has a
- * high-risk reason (`non-draft-high-risk:*`). Safe docs stay light. An
- * unprovable empty diff stays fail-closed. Master stays full.
+ * Three profiles. `docs` (safe Markdown only) runs contracts and receipts.
+ * `standard` (run_heavy=false) adds quality-core (typecheck, lint, Postgres
+ * contracts, stability, preflight), production build and schema drift. `heavy`
+ * adds the four test shards, project persistence, Backoffice tests and
+ * dead-code. Heavy runs on: push to master, workflow_dispatch, the weekly
+ * schedule, every PR targeting master (promote), and a preview PR carrying the
+ * `ci-tung` label (`labeled` restarts the run). Preview pushes and every other
+ * preview PR run standard. A docs-only or slask-only diff never runs heavy,
+ * even with the label. The diff never turns heavy on; high-risk surfaces are
+ * reported for the author to decide.
  *
  * @param {{
  *   eventName?: string,
- *   eventAction?: string,
- *   isDraft?: boolean,
  *   ref?: string,
  *   baseRef?: string,
  *   impact?: object,
  *   labels?: unknown,
- *   prUser?: string,
  * }} input
  */
 export function decideCiScope({
   eventName,
-  eventAction = "",
-  isDraft = false,
   ref = "",
   baseRef = "",
   impact,
   labels = [],
-  prUser = "",
 }) {
   const event = String(eventName ?? "").trim();
-  const action = String(eventAction ?? "").trim();
-  const scopedEvent =
-    (event === "pull_request" && baseRef !== "master") ||
-    (event === "push" && ref === "refs/heads/preview");
+  const scopedEvent = isScopedEvent({ eventName: event, ref, baseRef });
   const files = impact?.files ?? [];
   const docs = new Set(impact?.groups?.docs ?? []);
   const highRiskReasons = [];
@@ -173,48 +171,32 @@ export function decideCiScope({
   }
 
   const highRisk = highRiskReasons.length > 0;
+  const scratchOnly = scopedEvent && files.length > 0 && files.every(isScratchPath);
   const runPreviewHost =
     !scopedEvent ||
-    files.length === 0 ||
-    nonEmpty(impact?.unclassifiedFiles) ||
-    nonEmpty(impact?.groups?.previewHost) ||
-    nonEmpty(impact?.groups?.ci) ||
-    nonEmpty(impact?.groups?.dependencies);
+    (!scratchOnly && (
+      files.length === 0 ||
+      nonEmpty(impact?.unclassifiedFiles) ||
+      nonEmpty(impact?.groups?.previewHost) ||
+      nonEmpty(impact?.groups?.ci) ||
+      nonEmpty(impact?.groups?.dependencies)
+    ));
   const safeDocsBlockers = collectSafeDocsBlockers({ impact, files, docs, highRisk });
   const safeDocsOnly = scopedEvent && files.length > 0 && safeDocsBlockers.length === 0;
-
-  const effectiveDraft =
-    action === "ready_for_review"
-      ? false
-      : action === "converted_to_draft"
-        ? true
-        : booleanValue(isDraft);
-  const explicitPrFull = event === "pull_request" && wantsExplicitPrFull({
-    eventAction: action,
-    labels,
-    prUser,
-    isDraft: effectiveDraft,
-  });
-  const readyHighRiskHead =
-    event === "pull_request" && highRisk && !effectiveDraft && READY_HEAD_ACTIONS.has(action);
 
   let runHeavy = true;
   let reason = `trusted-${event || "unknown"}-full`;
   if (scopedEvent) {
+    runHeavy = false;
     if (safeDocsOnly) {
-      runHeavy = false;
       reason = "safe-docs-only";
-    } else if (event === "push") {
-      reason = highRisk ? `high-risk:${highRiskReasons.join(",")}` : "preview-runtime";
-    } else if (files.length === 0) {
-      reason = `high-risk:${highRiskReasons.join(",")}`;
-    } else if (explicitPrFull) {
-      reason = highRisk ? `high-risk:${highRiskReasons.join(",")}` : "ready-runtime";
-    } else if (readyHighRiskHead) {
-      reason = `non-draft-high-risk:${highRiskReasons.join(",")}`;
+    } else if (scratchOnly) {
+      reason = "slask-only";
+    } else if (wantsHeavyCi({ eventName: event, labels })) {
+      runHeavy = true;
+      reason = "ci-tung-label";
     } else {
-      runHeavy = false;
-      reason = effectiveDraft ? "draft-low-risk" : "pr-light";
+      reason = event === "push" ? "preview-push-standard" : "pr-standard";
     }
   }
 
@@ -272,19 +254,37 @@ export function changedFilesForEvent({
 }
 
 /**
+ * A scoped event whose diff cannot be proven keeps its policy profile but
+ * loses every diff shortcut: no docs lane, no slask exemption, preview-host on.
+ * Only the label can make it heavy, exactly as with a proven diff.
+ */
+function unprovenScopedDecision({ event, labels, reason, classificationError = null }) {
+  const runHeavy = wantsHeavyCi({ eventName: event, labels });
+  return {
+    runHeavy,
+    safeDocsOnly: false,
+    highRisk: true,
+    runPreviewHost: true,
+    reason: runHeavy ? `ci-tung-label:${reason}` : reason,
+    files: [],
+    highRiskReasons: [reason],
+    safeDocsBlockers: [reason],
+    classificationError,
+  };
+}
+
+/**
  * Resolve a workflow event into a CI decision. Classification errors never
- * become a shortcut: they return the heavy profile and keep required checks
- * alive. A syntax/startup error in this file still makes the workflow jobs use
- * their own `scope.result/output` fallback to heavy.
+ * become a shortcut: they keep the event's policy profile (heavy for trusted
+ * events and labeled PRs, standard otherwise) and disable every diff-based
+ * reduction. A syntax/startup error in this file still makes the workflow jobs
+ * use their own `scope.result/output` fallback to heavy.
  *
  * @param {{
  *   eventName?: string,
- *   eventAction?: string,
- *   isDraft?: boolean,
  *   ref?: string,
  *   baseRef?: string,
  *   labels?: unknown,
- *   prUser?: string,
  *   baselineVerified?: boolean,
  *   baseSha?: string,
  *   headSha?: string,
@@ -295,12 +295,9 @@ export function changedFilesForEvent({
  */
 export function resolveCiScope({
   eventName,
-  eventAction = "",
-  isDraft = false,
   ref = "",
   baseRef = "",
   labels = [],
-  prUser = "",
   baselineVerified = false,
   baseSha,
   headSha,
@@ -309,10 +306,7 @@ export function resolveCiScope({
   inputs,
 }) {
   const event = String(eventName ?? "").trim();
-  if (
-    (event !== "pull_request" && !(event === "push" && ref === "refs/heads/preview" && baselineVerified)) ||
-    (event === "pull_request" && baseRef === "master")
-  ) {
+  if (!isScopedEvent({ eventName: event, ref, baseRef })) {
     return {
       runHeavy: true,
       safeDocsOnly: false,
@@ -324,6 +318,10 @@ export function resolveCiScope({
       safeDocsBlockers: ["trusted-event"],
       classificationError: null,
     };
+  }
+  // A preview push diff is trustworthy only after the previous exact tip passed.
+  if (event === "push" && !baselineVerified) {
+    return unprovenScopedDecision({ event, labels, reason: "unverified-push-baseline" });
   }
 
   try {
@@ -341,49 +339,40 @@ export function resolveCiScope({
     return {
       ...decideCiScope({
         eventName: event,
-        eventAction,
-        isDraft,
         ref,
         baseRef,
         impact,
         labels,
-        prUser,
       }),
       classificationError: null,
     };
   } catch (error) {
-    return {
-      runHeavy: true,
-      safeDocsOnly: false,
-      highRisk: true,
-      runPreviewHost: true,
+    return unprovenScopedDecision({
+      event,
+      labels,
       reason: "classification-error",
-      files: [],
-      highRiskReasons: ["classification-error"],
-      safeDocsBlockers: ["classification-error"],
       classificationError: error instanceof Error ? error.message : String(error),
-    };
+    });
   }
 }
 
-const RECEIPT_ACTIONS = new Set(["ready_for_review", "reopened"]);
+// Händelser utan ny head. `labeled` ingår: en annan etikett på en PR som redan
+// bär `ci-tung` startar om körningen, och samma gröna tunga träd ska då inte
+// köras igen.
+const RECEIPT_ACTIONS = new Set(["ready_for_review", "reopened", "labeled"]);
 
 /**
  * Återanvänd ett grönt fullt kvitto i stället för att köra samma träd igen:
- * - ready_for_review/reopened mot preview: samma head, bas och testade träd.
- * - push till preview: tipets träd är identiskt med det träd som en grön full
- *   PR-körning testade för den PR vars merge skapade tipet.
- * Master, lätta beslut och allt som inte kan bevisas behåller beslutet.
+ * ready_for_review/reopened/labeled mot preview med samma head, bas och testade
+ * träd. Master, standardbeslut och allt som inte kan bevisas behåller beslutet.
  *
  * @param {{
  *   decision: any,
  *   eventName: string,
  *   eventAction?: string,
- *   ref?: string,
  *   baseRef?: string,
  *   tested?: { tree: string, base?: string | null, head?: string | null } | null,
  *   prHeadSha?: string,
- *   pushSha?: string,
  *   api?: Record<string, unknown>,
  * }} input
  */
@@ -391,39 +380,24 @@ export async function resolveReceiptReuse({
   decision,
   eventName,
   eventAction = "",
-  ref = "",
   baseRef = "",
   tested = null,
   prHeadSha = "",
-  pushSha = "",
   api = {},
 }) {
   const keep = (detail) => ({ decision, detail });
   if (!decision?.runHeavy || decision.classificationError || !tested?.tree) return keep("not-eligible");
-
-  if (eventName === "pull_request") {
-    if (baseRef === "master" || !RECEIPT_ACTIONS.has(String(eventAction)) ||
-        !tested.head || tested.head !== prHeadSha) {
-      return keep("not-eligible");
-    }
-    const { reuse, detail } = await findReusableReceipt({
-      ...api,
-      headSha: tested.head,
-      base: tested.base,
-      tree: tested.tree,
-    });
-    return reuse ? { decision: applyReceipt(decision, reuse), detail } : keep(detail);
+  if (eventName !== "pull_request" || baseRef === "master" ||
+      !RECEIPT_ACTIONS.has(String(eventAction)) || !tested.head || tested.head !== prHeadSha) {
+    return keep("not-eligible");
   }
-
-  if (eventName === "push" && ref === "refs/heads/preview") {
-    const pr = await findMergedPreviewPullRequest({ ...api, sha: pushSha });
-    if (!pr) return keep("no-merged-preview-pr");
-    const { reuse, detail } = await findReusableReceipt({ ...api, headSha: pr.headSha, tree: tested.tree });
-    return reuse
-      ? { decision: applyReceipt(decision, reuse), detail: `${detail}:pr-${pr.number}` }
-      : keep(`${detail}:pr-${pr.number}`);
-  }
-  return keep("not-eligible");
+  const { reuse, detail } = await findReusableReceipt({
+    ...api,
+    headSha: tested.head,
+    base: tested.base,
+    tree: tested.tree,
+  });
+  return reuse ? { decision: applyReceipt(decision, reuse), detail } : keep(detail);
 }
 
 /** Kvittoprofil för den här körningen; bara `heavy` kan återanvändas senare. */
@@ -445,10 +419,7 @@ async function main() {
   const classified = resolveCiScope({
     baselineVerified,
     eventName,
-    eventAction: process.env.SAJTMASKIN_PR_ACTION,
-    isDraft: process.env.SAJTMASKIN_PR_DRAFT,
     labels: process.env.SAJTMASKIN_PR_LABELS,
-    prUser: process.env.SAJTMASKIN_PR_USER,
     ref: process.env.GITHUB_REF,
     baseRef: process.env.GITHUB_BASE_REF,
     baseSha:
@@ -462,18 +433,16 @@ async function main() {
   });
 
   const isPullRequest = eventName === "pull_request";
-  const tested = isPullRequest || (eventName === "push" && ref === "refs/heads/preview")
-    ? readTestedCommit({ sha: process.env.GITHUB_SHA, merge: isPullRequest, cwd: REPO_ROOT })
+  const tested = isPullRequest
+    ? readTestedCommit({ sha: process.env.GITHUB_SHA, merge: true, cwd: REPO_ROOT })
     : null;
   const { decision, detail } = await resolveReceiptReuse({
     decision: classified,
     eventName,
     eventAction: process.env.SAJTMASKIN_PR_ACTION,
-    ref,
     baseRef: process.env.GITHUB_BASE_REF,
     tested,
     prHeadSha: process.env.SAJTMASKIN_PR_HEAD_SHA,
-    pushSha: process.env.GITHUB_SHA,
   });
   if (detail !== "not-eligible") console.log(`[ci-receipt] ${detail.replace(/[\r\n]+/gu, " ")}`);
 
@@ -489,9 +458,20 @@ async function main() {
     console.log(`::notice title=${RECEIPT_TITLE}::${receipt}`);
   }
 
+  // Information, inte en grind: högrisk slår aldrig på tung CI av sig själv.
+  if (isPullRequest && !decision.runHeavy && decision.highRisk && !decision.classificationError &&
+      decision.reason !== "slask-only" && !decision.receiptReused) {
+    const surfaces = decision.highRiskReasons.join(",").replace(/[\r\n]+/gu, " ");
+    console.log(
+      `::notice title=Tung CI är opt-in::Diffen rör ${surfaces}. Standardprofilen körs; ` +
+        `sätt etiketten ${HEAVY_CI_LABEL} för hela testsviten före merge.`,
+    );
+  }
+
   if (decision.classificationError) {
     console.warn(
-      "::warning title=CI scope fell back to full::Changed-file classification failed; full CI will run.",
+      "::warning title=CI scope could not prove the diff::Changed-file classification failed; " +
+        "no docs, slask or preview-host shortcut is used.",
     );
     console.warn(
       `[ci-scope] classification detail: ${decision.classificationError.replace(/[\r\n]+/gu, " ")}`,

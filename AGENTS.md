@@ -7,7 +7,8 @@ Genererade docs speglar koden. Git bevarar [historiken](docs/documentation-lifec
 
 [Kodägare per uppgift](docs/README.md#kodägare-per-uppgift) pekar på körbar kod.
 Vid skrivarbete följ `.agents/skills/pr-workflow/SKILL.md`. Läs `pr-merge.mdc`
-först efter PR eller mergeuppdrag. Kör bara `npm run eval` för eval.
+och [buggranskning](docs/buggranskning.md) först efter PR eller mergeuppdrag.
+Kör bara `npm run eval` för eval.
 
 Kodändring: närliggande kod, tester och matchande `.cursor/rules/*.mdc`.
 `templates_v0`/`v0` kan vara legacy eller API-versionering; verifiera mot kod.

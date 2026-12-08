@@ -6,7 +6,7 @@ import { ROOT, SHA, assertClean, command, git, readyReview, reviewProof } from "
 
 const CACHE = join(ROOT, "node_modules/.cache/sajtmaskin-preview");
 
-// Same classifier as CI's light profile. Any classification failure keeps the Buggpass requirement.
+// Same classifier as CI's docs-only lane. Any classification failure keeps the Buggpass requirement.
 export async function safeDocsOnly(base, head, options = {}) {
   try {
     const { resolveCiScope } = await import("./ci-scope.mjs");

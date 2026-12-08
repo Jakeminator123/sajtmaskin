@@ -19,6 +19,7 @@
 
 - [ ] `npm run verify:pr -- --plan`
 - [ ] Oberoende readonly review på aktuell head-SHA
+- [ ] Statusen `buggranskning` är satt för aktuell head-SHA (`docs/buggranskning.md`, `npm run review:status`)
 - [ ] Nödvändiga ownerbeslut för säkerhet/betalning/databas/CI-behörigheter är registrerade i GitHub-review eller PR-kommentar
 - [ ] Alla P0/P1 är fixade eller verifierbart avfärdade
 - [ ] Backoffice-/schema-/dokumentföljder ovan är uppdaterade eller uttryckligen ej träffade
@@ -33,10 +34,11 @@ Körda riktade kontroller:
 - Kvarvarande risk:
 - Återställning/rollback:
 
-> Vanliga PR-pushar kör light CI (kontrakt + typecheck/lint). Full suite körs
-> vid `ready_for_review`, etiketten `run-full-ci`, Dependabot, promote mot
-> `master`, varje ny head på en klar (icke-draft) PR med högriskdiff, eller
-> efter merge (push till `preview`/`master`).
+> PR:er mot `preview` kör standard-CI (typecheck, lint, quality-core, build,
+> schema-drift, kontrakt). Tung svit (alla tester, persistence, Backoffice,
+> dead-code, berörda dossiers) körs bara med etiketten `ci-tung`, vid promote
+> mot `master`, push till `master` och veckokörningen. Sätt `ci-tung` för
+> djupare eller riskabla ändringar (DB, CI, beroenden, preview-host).
 >
 > Lämna som draft medan arbete, CI-fixar eller reviewtriage återstår. GitHubs
 > ruleset, required checks, reviews och trådstatus äger mergebarheten.

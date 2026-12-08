@@ -17,6 +17,7 @@ import {
   sanitizeRepoName,
 } from "@/lib/github/git-data-export";
 import { getCurrentUser } from "@/lib/auth/auth";
+import { refuseCampaignAccountDownload } from "@/lib/kostnadsfri/campaign-account-guard";
 import { getSessionIdFromRequest } from "@/lib/auth/session";
 import { trackSiteDownload } from "@/lib/analytics/track-site-download";
 import {
@@ -135,6 +136,9 @@ export async function POST(request: NextRequest) {
   return withRateLimit(request, "github:export", async () => {
     try {
       const user = await getCurrentUser(request);
+      // Kampanjkontot registreras först (ägarbeslut 2026-12-08).
+      const refused = await refuseCampaignAccountDownload(request, user);
+      if (refused) return refused;
       if (!user || !user.github_token || !user.github_username) {
         return NextResponse.json(
           {
