@@ -209,6 +209,9 @@ export function useVersionHistoryActions({
     e.stopPropagation();
     const versionId = version.id || version.versionId || null;
     if (!versionId) return;
+    // Kampanjkontot registreras först; efteråt öppnas exporten av samma version
+    // (`useCampaignRegisterResume`), som annars slutar i serverns 403.
+    if (chatId && requireCampaignRegistration({ intent: "github", chatId, versionId })) return;
     // The dialog handles the login / not-connected / repo-name / privacy flow.
     setGithubExportVersionId(versionId);
   };
