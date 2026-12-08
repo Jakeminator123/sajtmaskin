@@ -195,33 +195,9 @@ export async function findReusableReceipt({
   }
 }
 
-/** Den PR vars squash/merge skapade exakt `sha` på preview, annars null. */
-export async function findMergedPreviewPullRequest({
-  repository = process.env.GITHUB_REPOSITORY,
-  token = process.env.GITHUB_TOKEN,
-  apiUrl = process.env.GITHUB_API_URL || "https://api.github.com",
-  fetchImpl = fetch,
-  sha,
-}) {
-  if (!token || !/^[\w.-]+\/[\w.-]+$/u.test(repository ?? "") || !validSha(sha)) return null;
-  try {
-    const pulls = await getJson(`${apiUrl}/repos/${repository}/commits/${sha}/pulls?per_page=10`, {
-      token,
-      fetchImpl,
-    });
-    if (!Array.isArray(pulls)) return null;
-    const merged = pulls.filter((pr) =>
-      pr?.merged_at && pr.merge_commit_sha === sha && pr.base?.ref === "preview" &&
-      pr.head?.repo?.full_name === repository && validSha(pr.head?.sha));
-    return merged.length === 1 ? { number: merged[0].number, headSha: merged[0].head.sha } : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
- * Fullt beslut → återanvänt beslut. Tunga jobb hoppas över men required checks
- * publiceras fortfarande som lätta kvitton; preview-host körs om kvittot saknade den.
+ * Fullt beslut → återanvänt beslut. Tunga jobb hoppas över; standardprofilen
+ * och required checks körs som vanligt; preview-host körs om kvittot saknade den.
  */
 export function applyReceipt(decision, reuse) {
   return {

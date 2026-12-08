@@ -7,7 +7,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   applyReceipt,
-  findMergedPreviewPullRequest,
   findReusableReceipt,
   formatReceipt,
   HEAVY_RECEIPT_JOBS,
@@ -55,17 +54,15 @@ function receipt(change: Partial<ReceiptFields> = {}) {
   return formatReceipt({ head, base, tree, profile: "heavy", previewHost: false, ...change });
 }
 
-/** Routes the GitHub endpoints (commit check-runs → run → jobs → annotations, pulls) to fixtures. */
+/** Routes the GitHub endpoints (commit check-runs → run → jobs → annotations) to fixtures. */
 function github({
   runs,
   jobs = {},
   annotations = {},
-  pulls = [],
 }: {
   runs: Run[];
   jobs?: Record<number, Job[]>;
   annotations?: Record<number, unknown[]>;
-  pulls?: unknown[];
 }) {
   return vi.fn<typeof fetch>(async (input) => {
     const url = String(input);
@@ -86,7 +83,6 @@ function github({
     if (jobMatch) return json({ jobs: jobs[Number(jobMatch[1])] ?? [] });
     const checkMatch = /\/check-runs\/(\d+)000\/annotations\?/u.exec(url);
     if (checkMatch) return json(annotations[Number(checkMatch[1])] ?? []);
-    if (url.includes("/pulls?")) return json(pulls);
     return new Response(null, { status: 404 });
   });
 }
@@ -291,55 +287,24 @@ describe("reusable green receipt", () => {
   });
 });
 
-describe("merged preview pull request", () => {
-  const sha = "f".repeat(40);
-  const pr = {
-    number: 7, merged_at: "2026-10-22T10:00:00Z", merge_commit_sha: sha,
-    base: { ref: "preview" }, head: { sha: head, repo: { full_name: repository } },
-  };
-  const find = (pulls: unknown[]) =>
-    findMergedPreviewPullRequest({ ...lookup(github({ runs: [], pulls })), sha });
-
-  it("returns the PR whose merge created exactly this preview tip", async () => {
-    expect(await find([pr])).toEqual({ number: 7, headSha: head });
-  });
-
-  it.each([
-    { merged_at: null }, { merge_commit_sha: "e".repeat(40) }, { base: { ref: "master" } },
-    { head: { sha: head, repo: { full_name: "fork/repo" } } }, { head: { sha: "nope", repo: { full_name: repository } } },
-  ])("rejects anything else: %j", async (change) => {
-    expect(await find([{ ...pr, ...change }])).toBeNull();
-  });
-
-  it("rejects ambiguous and failed lookups", async () => {
-    expect(await find([pr, { ...pr, number: 8 }])).toBeNull();
-    expect(await find([])).toBeNull();
-    expect(await findMergedPreviewPullRequest({
-      ...lookup(vi.fn<typeof fetch>(async () => new Response(null, { status: 500 }))), sha,
-    })).toBeNull();
-  });
-});
-
 describe("receipt reuse decision", () => {
   const heavy = {
     runHeavy: true, safeDocsOnly: false, highRisk: true, runPreviewHost: true,
-    reason: "high-risk:agent", files: ["x"], highRiskReasons: ["agent"], safeDocsBlockers: [],
+    reason: "ci-tung-label", files: ["x"], highRiskReasons: ["agent"], safeDocsBlockers: [],
     classificationError: null,
   };
   const tested = { tree, base, head };
   const greenApi = (previewHost = false) => lookup(github({
     runs: [run(101)], jobs: { 101: heavyJobs(101) }, annotations: { 101: [notice(receipt({ previewHost }))] },
-    pulls: [{
-      number: 7, merged_at: "2026-10-22T10:00:00Z", merge_commit_sha: "f".repeat(40),
-      base: { ref: "preview" }, head: { sha: head, repo: { full_name: repository } },
-    }],
   }));
   const pr = (change: Record<string, unknown> = {}) => resolveReceiptReuse({
     decision: heavy, eventName: "pull_request", eventAction: "ready_for_review", baseRef: "preview",
     tested, prHeadSha: head, api: greenApi(), ...change,
   });
 
-  it.each(["ready_for_review", "reopened"])("turns a proven %s run into a light receipt", async (eventAction) => {
+  // labeled: another label on a PR that already carries ci-tung restarts CI on
+  // the same head; the identical green heavy tree must not run again.
+  it.each(["ready_for_review", "reopened", "labeled"])("turns a proven %s run into a light receipt", async (eventAction) => {
     const { decision, detail } = await pr({ eventAction });
     expect(detail).toBe("reused");
     expect(decision).toMatchObject({
@@ -367,31 +332,16 @@ describe("receipt reuse decision", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it("reuses the merged PR's full run for an identical preview push tree", async () => {
-    const { decision, detail } = await resolveReceiptReuse({
-      decision: heavy, eventName: "push", ref: "refs/heads/preview", tested: { tree },
-      pushSha: "f".repeat(40), api: greenApi(),
-    });
-    expect(detail).toBe("reused:pr-7");
-    expect(decision).toMatchObject({ runHeavy: false, receiptReused: true });
-  });
-
-  it("keeps full CI for a preview push whose tree differs or has no merged PR, and for master", async () => {
-    const differs = await resolveReceiptReuse({
-      decision: heavy, eventName: "push", ref: "refs/heads/preview", tested: { tree: otherTree },
-      pushSha: "f".repeat(40), api: greenApi(),
-    });
-    expect(differs).toMatchObject({ decision: heavy, detail: "no-matching-receipt:pr-7" });
-    const orphan = await resolveReceiptReuse({
-      decision: heavy, eventName: "push", ref: "refs/heads/preview", tested: { tree },
-      pushSha: "f".repeat(40), api: lookup(github({ runs: [], pulls: [] })),
-    });
-    expect(orphan).toMatchObject({ decision: heavy, detail: "no-merged-preview-pr" });
-    const master = await resolveReceiptReuse({
-      decision: heavy, eventName: "push", ref: "refs/heads/master", tested: { tree },
-      pushSha: "f".repeat(40), api: greenApi(),
-    });
-    expect(master).toMatchObject({ decision: heavy, detail: "not-eligible" });
+  it("never reuses receipts for pushes: preview pushes run standard, master runs heavy", async () => {
+    for (const ref of ["refs/heads/preview", "refs/heads/master"]) {
+      const fetchImpl = vi.fn<typeof fetch>();
+      const result = await resolveReceiptReuse({
+        decision: heavy, eventName: "push", tested: { tree }, api: lookup(fetchImpl),
+        ...({ ref } as Record<string, unknown>),
+      });
+      expect(result, ref).toMatchObject({ decision: heavy, detail: "not-eligible" });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
   });
 
   it("labels heavy and light runs for later lookups", () => {

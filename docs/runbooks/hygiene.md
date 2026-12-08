@@ -14,14 +14,14 @@ npm run verify:pr -- --plan  # visar följdytor och kommandon
 - **Grön plan** = diffen kunde klassificeras; det är inte ett testresultat.
 - **Gröna riktade kontroller** = snabb lokal återkoppling på ändringen.
 - **Gröna required GitHub-checks** = vald blockerande profil är klar för aktuell
-  head-SHA: tung profil eller ett explicit light-kvitto.
+  head-SHA: tung profil, standardprofil eller docs-kvitto.
 
 Du behöver inte välja checklista ur minnet. `verify:pr` läser
 [`config/agent-workflow.json`](../../config/agent-workflow.json), control-plane-
-registren och Backoffice-kartan. Vanliga PR-headar får light-profil i GitHub
-Actions; full profil körs vid push till `preview`/`master`, promote,
-`ready_for_review`, `run-full-ci`, Dependabot och ny head på en klar PR med
-högriskdiff. Lokalt väljer du relevanta
+registren och Backoffice-kartan. PR:er mot `preview` och push till `preview`
+får standardprofilen i GitHub Actions; tung profil körs vid promote, push till
+`master`, `workflow_dispatch`, veckokörningen och PR med etiketten `ci-tung`
+(ägarbeslut 2026-12-08). Lokalt väljer du relevanta
 kommandon från planen. Bare `npm run verify:pr` är till för
 felsökning/reproduktion, inte en generell push-grind. Ändringar i
 verifieringsmotorn kontrolleras lokalt med `npm run test:workflow` (Node, fyra
@@ -169,11 +169,11 @@ CI (`.github/workflows/ci.yml`) publicerar required checks vid varje PR och merg
 
 - **Tung profil:** `quality` aggregerar kärntester, dokumentkontrakt,
   `preview-host-guards` och `dead-code`-jobbets orphan-filgrind.
-- **Light-profil:** kontrakt plus typecheck/lint på vanliga PR-headar (drafts
-  och klara PR:er utan högriskdiff), och
-  explicita gröna kvitton från de required jobb vars tunga arbete väntar på
-  `ready_for_review`, etiketten `run-full-ci`, Dependabot, promote eller
-  push till `preview`/`master`. Safe docs hoppar även över typecheck/lint.
+- **Standardprofil:** kontrakt, quality-core (typecheck, lint, Postgres-
+  kontrakt, stability, preflight), produktionsbygge och schema-drift på alla
+  PR:er mot `preview` och push till `preview`, plus explicita gröna kvitton från
+  de required jobb vars tunga arbete väntar på etiketten `ci-tung`, promote,
+  push till `master` eller veckokörningen. Bevisad docs-only kör bara kontrakt.
 - **Rådgivande i tung profil:** `dead-code`-jobbets fulla knip-rapport visar
   deps/exports-svansen utan att blockera.
 
