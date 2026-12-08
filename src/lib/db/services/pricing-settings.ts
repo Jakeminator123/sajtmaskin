@@ -46,6 +46,8 @@ const modelTierPricesSchema = z
     codex: creditPriceSchema,
     anthropic: creditPriceSchema,
     ultra: creditPriceSchema,
+    "ultra-opus": creditPriceSchema,
+    super: creditPriceSchema,
   })
   .partial();
 
@@ -79,6 +81,8 @@ const modelTierPricesPatchSchema = z
     codex: creditPriceSchema.nullable(),
     anthropic: creditPriceSchema.nullable(),
     ultra: creditPriceSchema.nullable(),
+    "ultra-opus": creditPriceSchema.nullable(),
+    super: creditPriceSchema.nullable(),
   })
   .partial();
 

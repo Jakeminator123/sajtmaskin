@@ -51,6 +51,7 @@ import { devLogAppend } from "@/lib/logging/dev-log";
 import { emit as emitBusEvent } from "@/lib/logging/event-bus";
 import { LEGACY_FALLBACK_MODEL_ID, resolveChatModelTier } from "@/lib/models/catalog";
 import { resolvePhaseModel, resolvePhaseThinking } from "@/lib/models/phase-routing";
+import { resolveAvailableModelTier } from "@/lib/models/tier-availability";
 import {
   LLM_FIXER_RETRY_TIMEOUT_MS,
   LLM_FIXER_TIMEOUT_MS,
@@ -665,7 +666,10 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     ];
     let llmPasses = 0;
     const originatingChat = await getChat(chatId).catch(() => null);
-    const fixerTier = resolveChatModelTier(originatingChat) ?? LEGACY_FALLBACK_MODEL_ID;
+    // En sparad Claude-nivå repareras på sin reservnivå om Claude-nyckeln saknas.
+    const fixerTier = resolveAvailableModelTier(
+      resolveChatModelTier(originatingChat) ?? LEGACY_FALLBACK_MODEL_ID,
+    ).tier;
     const fixerModel = resolvePhaseModel(fixerTier, "fixer").modelId;
     const fixerThinking = resolvePhaseThinking(fixerTier, "fixer");
 

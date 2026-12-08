@@ -288,9 +288,9 @@
       "provider": "anthropic",
       "label": "Claude Fable 5.2",
       "match": ["claude-fable-5.2", "claude-fable-5-2"],
-      "sourceNote": "Från Claude-API-referensen 2026-12-07, inte verifierat med eget anrop. Cache-läsning (0,1x) och cache-skrivning (1,25x, 5-minuterscache) följer övriga Claude-rader, antagande.",
+      "sourceNote": "Från Claude-API-referensen 2026-12-07 (in $8, ut $40, cache-läsning $0,20 enligt referensens modelltabell 2026-12-08), inte verifierat med eget anrop. Cache-skrivning 1,25x (5-minuterscache) som övriga Claude-rader, antagande.",
       "tiers": {
-        "standard": { "input": 8, "cachedInput": 0.8, "cacheWriteInput": 10, "output": 40 }
+        "standard": { "input": 8, "cachedInput": 0.2, "cacheWriteInput": 10, "output": 40 }
       }
     },
     "claude-opus-5.5": {

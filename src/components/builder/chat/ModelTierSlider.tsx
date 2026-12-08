@@ -1,33 +1,45 @@
 "use client";
 
 import { Slider } from "@/components/ui/slider";
-import { MODEL_TIER_OPTIONS } from "@/lib/builder/defaults";
 import {
   MODEL_LABELS,
   MODEL_TIER_DESCRIPTIONS,
-  SELECTABLE_MODEL_IDS,
+  MODEL_TIER_LEVELS,
+  MODEL_TIER_VARIANT_LABELS,
   isSelectableModelId,
+  type CanonicalModelId,
+  type ModelTierLevel,
+  type SelectableModelId,
 } from "@/lib/models/catalog";
+import {
+  CLAUDE_TIERS_UNAVAILABLE_REASON,
+  fallbackForUnavailableTier,
+} from "@/lib/models/tier-availability";
 import { cn } from "@/lib/utils";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { useUnavailableModelTiers } from "./ModelTierAvailability";
 
-const MAX_INDEX = SELECTABLE_MODEL_IDS.length - 1;
-/** Hidden persisted `codex` is shown as Mellan until the user moves the slider. */
-const HIDDEN_TIER_DISPLAY = "max";
+/** Hidden persisted `codex`/`anthropic` sit on Mellan until the user moves the slider. */
+const HIDDEN_TIER_DISPLAY: SelectableModelId = "max";
 
-function selectableIndex(tier: ModelTier): number {
-  if (isSelectableModelId(tier)) {
-    return SELECTABLE_MODEL_IDS.indexOf(tier);
-  }
-  return SELECTABLE_MODEL_IDS.indexOf(HIDDEN_TIER_DISPLAY);
+/** Tier whose step the thumb shows: hidden tiers on Mellan, unavailable ones on their fallback. */
+function displayTierFor(value: ModelTier, unavailable: readonly CanonicalModelId[]): SelectableModelId {
+  const runnable = unavailable.includes(value) ? fallbackForUnavailableTier(value) : value;
+  return isSelectableModelId(runnable) ? runnable : HIDDEN_TIER_DISPLAY;
+}
+
+function stepTierFor(level: ModelTierLevel, available: (tier: CanonicalModelId) => boolean) {
+  if (available(level.defaultTier)) return level.defaultTier;
+  return level.tiers.find(available) ?? level.defaultTier;
 }
 
 /**
- * Modellnivå som en rad: etikett, reglage, valt värde. Värdet stod förut
- * ovanpå reglaget i en 148 px bred ruta, där tummen (16 px, absolut placerad
- * av Radix) ritades över texten eftersom spåret bara är 6 px högt. Reglaget
- * har nu tummens höjd, och värdet står bredvid i stället för ovanför.
+ * Modellnivå som en rad: etikett, reglage, valt värde. Rälsen har en punkt
+ * per nivå (Låg, Mellan, Hög, Extra hög, Super). Extra hög har två val på
+ * samma punkt, Opus 5.5 och Astra, som en liten växel bredvid värdet: Opus
+ * till vänster (lite lägre) och Astra till höger (lite högre). Saknas
+ * Claude-nyckeln i miljön döljs Super och Opus-valet gråas ut med förklaring.
  */
 export function ModelTierSlider({
   value,
@@ -41,15 +53,47 @@ export function ModelTierSlider({
   className?: string;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
-  const displayIndex = selectableIndex(value);
-  const option = MODEL_TIER_OPTIONS[displayIndex] ?? MODEL_TIER_OPTIONS[1];
-  const label = value === "anthropic" ? MODEL_LABELS[value] : option.label;
-  const description = value === "anthropic" ? MODEL_TIER_DESCRIPTIONS[value] : option.description;
+  const unavailable = useUnavailableModelTiers();
+  const available = (tier: CanonicalModelId) => !unavailable.includes(tier);
+  const levels = MODEL_TIER_LEVELS.filter((level) => level.tiers.some(available));
+  const displayTier = displayTierFor(value, unavailable);
+  const displayIndex = Math.max(
+    0,
+    levels.findIndex((level) => (level.tiers as readonly string[]).includes(displayTier)),
+  );
+  const level = levels[displayIndex] ?? levels[0];
+  const variantLabel = MODEL_TIER_VARIANT_LABELS[displayTier];
+  const label = value === "anthropic" ? MODEL_LABELS.anthropic : level.label;
+  const valueText =
+    value === "anthropic" || !variantLabel ? label : `${level.label}, ${variantLabel}`;
+  const unavailableNote = unavailable.length > 0 ? ` ${CLAUDE_TIERS_UNAVAILABLE_REASON}` : "";
+  const description =
+    (value === "anthropic" ? MODEL_TIER_DESCRIPTIONS.anthropic : MODEL_TIER_DESCRIPTIONS[displayTier]) +
+    unavailableNote;
 
   useLayoutEffect(() => {
     const thumb = rootRef.current?.querySelector<HTMLElement>('[role="slider"]');
-    thumb?.setAttribute("aria-valuetext", label);
-  }, [label]);
+    thumb?.setAttribute("aria-valuetext", valueText);
+  }, [valueText]);
+
+  const selectVariant = (tier: SelectableModelId) => {
+    if (disabled || !available(tier) || tier === value) return;
+    onChange(tier);
+  };
+
+  const onVariantKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    const choices = level.tiers.filter(available);
+    const current = choices.indexOf(displayTier);
+    const step = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
+    const next = choices[(current + step + choices.length) % choices.length];
+    if (!next) return;
+    selectVariant(next);
+    rootRef.current
+      ?.querySelector<HTMLElement>(`[data-testid="model-tier-variant-${next}"]`)
+      ?.focus();
+  };
 
   return (
     <div
@@ -67,17 +111,17 @@ export function ModelTierSlider({
       </span>
       <Slider
         aria-label="Modellväg"
-        aria-valuetext={label}
+        aria-valuetext={valueText}
         min={0}
-        max={MAX_INDEX}
+        max={levels.length - 1}
         step={1}
         value={[displayIndex]}
         disabled={disabled}
         onValueChange={(values) => {
           const nextIndex = values[0];
           if (nextIndex == null || nextIndex === displayIndex) return;
-          const next = SELECTABLE_MODEL_IDS[nextIndex];
-          if (next) onChange(next);
+          const nextLevel = levels[nextIndex];
+          if (nextLevel) onChange(stepTierFor(nextLevel, available));
         }}
         // Tummens höjd, så den ryms i raden i stället för att sticka ut.
         className="h-4 min-w-14 flex-1"
@@ -90,6 +134,48 @@ export function ModelTierSlider({
       >
         {label}
       </span>
+      {value !== "anthropic" && level.tiers.length > 1 ? (
+        <div
+          role="radiogroup"
+          aria-label={`Modell för ${level.label}`}
+          className="border-border/70 flex h-5 shrink-0 items-stretch overflow-hidden rounded-md border"
+          data-testid="model-tier-variant"
+        >
+          {level.tiers.map((tier) => {
+            const checked = tier === displayTier;
+            const tierAvailable = available(tier);
+            const tierLabel = MODEL_TIER_VARIANT_LABELS[tier] ?? MODEL_LABELS[tier];
+            return (
+              <button
+                key={tier}
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                aria-disabled={disabled || !tierAvailable ? true : undefined}
+                aria-label={tierAvailable ? tierLabel : `${tierLabel}, inte tillgänglig`}
+                tabIndex={checked ? 0 : -1}
+                title={
+                  tierAvailable
+                    ? MODEL_TIER_DESCRIPTIONS[tier]
+                    : `${tierLabel}: ${CLAUDE_TIERS_UNAVAILABLE_REASON}`
+                }
+                onClick={() => selectVariant(tier)}
+                onKeyDown={onVariantKeyDown}
+                className={cn(
+                  "px-1.5 text-[10px] leading-none font-medium transition-colors",
+                  checked
+                    ? "bg-foreground text-background"
+                    : "text-muted-foreground hover:text-foreground",
+                  (disabled || !tierAvailable) && "cursor-not-allowed opacity-50 hover:text-muted-foreground",
+                )}
+                data-testid={`model-tier-variant-${tier}`}
+              >
+                {tierLabel}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
     </div>
   );
 }

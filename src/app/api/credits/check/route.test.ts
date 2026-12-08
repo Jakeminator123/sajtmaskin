@@ -41,7 +41,7 @@ describe("H03: /api/credits/check svarar som grinden", () => {
       label: "0 credits with the free generation left, on Extra hög",
       account: { diamonds: 0, free_generation_available: true },
       modelId: "ultra",
-      required: 95,
+      required: 75,
     },
     {
       label: "8 credits on Låg, below the start requirement 10",

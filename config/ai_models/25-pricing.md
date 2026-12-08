@@ -14,7 +14,7 @@ Kanonisk siffertabell för cost-scripts: [`pricing.json`](pricing.json).
 
 | Regel                                                                         | Varför                                                                                      |
 | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Låg och Mellan bygger med Sol. Hög och Extra hög bygger med Astra. | Planering och generering använder respektive high, xhigh, xhigh och max i standardläget. |
+| Låg och Mellan bygger med Sol. Hög bygger med Astra. Extra hög bygger med Opus 5.5 eller Astra. Super bygger med Claude Fable 5.2. | Planering och generering använder respektive high, xhigh, xhigh, xhigh och high (OpenAI i standardläget). |
 | **`reasoningMode: "pro"` är inte längre default.**                            | Valbart i backoffice. Prod `llm_usage` 28 jul–1 sep 2026 visade ~6× fakturerad input (142k vs 22k p50) när Premium körde pro-läge. |
 | **GPT-6.2 Sol och GPT-6.2 Astra saknar `none`.**                                | Runtime klampar begärd effort per modell (`openai-capabilities.ts`); Luna och GPT-5.6 har hela `none` … `max`. |
 | Sökfrågor och promptputs använder Sol low. Matchning av redigeringsmål och rankning av komponenter använder Sol medium. | Visuell versionsgranskning använder Astra high med Sol high i reserv. Presentationsanalys och scaffoldguidens bildtolkning använder `gpt-6.1-terra` med `medium`. |
@@ -47,8 +47,8 @@ Requests över 272k input debiteras 2× input / 1,5× output.
 
 | Modell              | Input                | Output               | Fast mode (in/ut) | Status                                                                                  |
 | ------------------- | -------------------- | -------------------- | ----------------- | --------------------------------------------------------------------------------------- |
-| `claude-opus-5.5`   | $4.00                | $20.00               | $8 / $40          | **Opus-default** (`anthropic`-profilens byggmodell + alla faser)                        |
-| `claude-fable-5.2`  | $8.00                | $40.00               | —                 | Dyrare toppval, inte default; reserv Opus 5.5 → Opus 4.8                                 |
+| `claude-opus-5.5`   | $4.00                | $20.00               | $8 / $40          | **Byggmodell** för Extra hög · Opus (`ultra-opus`, xhigh) och dolda `anthropic`-profilen |
+| `claude-fable-5.2`  | $8.00                | $40.00               | —                 | **Byggmodell** för Super (`super`, alla faser på high); reserv Opus 5.5 → Opus 4.8       |
 | `claude-opus-4.8`   | $5.00                | $25.00               | $10 / $50         | Reserv för Opus 5.5                                                                     |
 | `claude-opus-4.6`   | $5.00                | $25.00               | —                 | Legacy (kvar för persisterad data)                                                      |
 | `claude-sonnet-4.6` | se Anthropic pricing | se Anthropic pricing | —                 | Pensionerad 2026-06-28 → aliasas till `claude-opus-4.8` (endast historisk pris/display) |
@@ -65,10 +65,14 @@ Opus 5.5 och Fable 5.2 lades in 2026-12-07 från Claude-API-referensen, inte ver
 | ------------------------------------------------------------------------------- | -------------------------------------- | ---------- |
 | `buildProfiles.defaults.pro` / `.max` / `.codex`                   | `gpt-6.2-sol`                          | medel      |
 | `buildProfiles.defaults.premium` / `.ultra`                                      | `gpt-6.2-astra`                          | hög        |
-| Extra hög förhandsgrind (skapa / förfina)                                       | 50 / 30 krediter                       | grind      |
+| Extra hög · Astra fast pris / startkrav (skapa / förfina)                       | 40 / 25 resp. 75 / 40 krediter         | grind      |
+| `buildProfiles.defaults.ultra-opus` + `phaseRouting.ultra-opus` (`selected_build_model`, xhigh) | `claude-opus-5.5`       | hög        |
+| Extra hög · Opus fast pris / startkrav (skapa / förfina)                        | 20 / 15 resp. 35 / 15 krediter         | grind      |
+| `buildProfiles.defaults.super` + `phaseRouting.super` (`selected_build_model`, high) | `claude-fable-5.2`                 | hög        |
+| Super fast pris / startkrav (skapa / förfina)                                   | 50 / 30 resp. 95 / 50 krediter         | grind      |
 | `qualityToOwnEngineModel` | Premium använder Astra, övriga använder Sol | modellberoende |
-| `phaseRouting` fixer och verifier (Låg/Mellan/Hög), deploy-assistent (samtliga OpenAI-nivåer) | `gpt-6.2-sol` | medel |
-| `perTierBriefing` pro / max / premium / codex / ultra + `briefing.defaults.*`   | `openai/gpt-6.2-sol`                   | medel      |
+| `phaseRouting` fixer och verifier (Låg/Mellan/Hög), deploy-assistent (samtliga OpenAI-nivåer, Extra hög · Opus och Super) | `gpt-6.2-sol` | medel |
+| `perTierBriefing` pro / max / premium / codex / ultra / ultra-opus / super + `briefing.defaults.*` | `openai/gpt-6.2-sol` | medel      |
 | `seo_publish_copy` (SEO-switchen vid publicering, `medium`)                     | `openai/gpt-6.2-sol`                   | medel      |
 | `wizard_enrich_competitors` / `company_lookup` (byggarens wizard, `medium`)     | `openai/gpt-6.2-sol`                   | medel      |
 | `analyze_presentation_vision` / `backoffice_scaffold_wizard_persona` (`medium`) | `gpt-6.1-terra` | medel |

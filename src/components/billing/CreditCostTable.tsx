@@ -10,10 +10,10 @@ import {
   type ModelTier,
 } from "@/lib/credits/pricing";
 import { usePublicPricing } from "@/lib/credits/use-public-pricing";
-import { MODEL_LABELS } from "@/lib/models/catalog";
+import { MODEL_LABELS, SELECTABLE_MODEL_IDS } from "@/lib/models/catalog";
 
 /** Nivåerna kunden kan välja i buildern. */
-const PUBLIC_TIERS = ["pro", "max", "premium", "ultra"] as const satisfies readonly ModelTier[];
+const PUBLIC_TIERS = SELECTABLE_MODEL_IDS satisfies readonly ModelTier[];
 
 export type GenerationPriceRow = {
   label: string;
