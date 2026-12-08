@@ -219,10 +219,12 @@ export function renderF2ContractBlock(
     "You are generating a **visual design preview**. The user wants to see, click, and iterate on the UI. They have NOT asked you to wire in any external services.",
     "",
     // No "unless the user asks" escape here: the Design SDK guard
-    // (`tier3-sdk-guard-fixer`) and the capability mute strip this wiring
-    // whatever the prompt says, so an exception in the text only made the
-    // model write a route that was then stripped. Only an earlier Integrations
-    // build (`builtLines`) is exempt, in the prompt and in the guard alike.
+    // (`tier3-sdk-guard-fixer`) strips every deny-listed import whatever the
+    // prompt says, and the capability mute leaves the dossier out of the
+    // prompt. An exception in the text only made the model write a route whose
+    // imports were then stripped. The guard exempts one thing: packages an
+    // earlier Integrations build already imports (`builtLines`). The text is
+    // stricter than the guard there, it says keep that wiring, not extend it.
     // Kept shorter than the text it replaced: every Design build pays for it.
     "**FORBIDDEN in F2 — even if a dossier example shows it, the prompt names a service, or this message asks for backend wiring (the host strips these imports in Design):**",
     "",

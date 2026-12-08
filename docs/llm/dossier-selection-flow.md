@@ -97,9 +97,10 @@ härleds inte ur dossier-id, dependencies eller integrationskategori. Manifestet
 `hard`-dossiers med obligatoriska env-vars men utan sparade värden **injiceras
 ändå** och markeras `configured: false`; en nyckelfri hard-dossier blir
 `configured: true`. `configured` läses mot **projektets** sparade env-nycklar
-(`configuredEnvKeys`, trädat från `getStoredProjectEnvVarMap`) — inte
-plattformens `process.env` (deprecerad fallback för callers utan
-projekt-env-map). Flaggan är en prompt-signal, aldrig kopplad till en gate.
+(`configuredEnvKeys`, trädat från `getStoredProjectEnvVarMap`). Plattformens
+`process.env` läses aldrig: en caller utan projekt-env-map får
+`configured: false` för varje dossier med obligatoriska nycklar. Flaggan är en
+prompt-signal, aldrig kopplad till en gate.
 Codegen-LLM:n får dessutom dossierns `demoDescription` (`describeKeylessBehaviour`)
 så den behåller dossierns inbyggda beteende utan nyckel i stället för att
 hitta på en egen attrapp.
