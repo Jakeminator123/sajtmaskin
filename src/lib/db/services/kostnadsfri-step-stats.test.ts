@@ -19,7 +19,7 @@ sqlite.function("split_part", (value, delimiter, index) =>
 const read = vi.fn((query: string) => query);
 vi.mock("@/lib/db/client", async () => {
   const { drizzle } = await import("drizzle-orm/pg-proxy");
-  return { db: drizzle(async (query, params) => {
+  return { dbConfigured: true, db: drizzle(async (query, params) => {
     read(query);
     const statement = sqlite.prepare(query);
     statement.setReturnArrays(true);
@@ -56,13 +56,19 @@ beforeEach(() => {
     drop table if exists page_views;
     drop table if exists kostnadsfri_mail_events;
     drop table if exists users;
+    drop table if exists kostnadsfri_funnel_events;
+    drop table if exists engine_generation_logs;
     create table page_views (id integer primary key, path text, session_id text, user_id text, ip_address text,
       user_agent text, referrer text, created_at text);
     create table kostnadsfri_mail_events (message_id text primary key, slug text, step text, variant text,
-      outcome text, smtp_accepted_at text);
+      outcome text, smtp_accepted_at text, flow_id text, campaign text, industry text, industry_theme text);
     create table users (id text, email text, provider text);
+    create table kostnadsfri_funnel_events (id integer primary key, slug text, message_id text, visit_id text,
+      event text, value integer, env text, created_at text);
+    create table engine_generation_logs (id text, chat_id text, success integer, duration_ms integer, created_at text);
   `);
-  const mail = sqlite.prepare("insert into kostnadsfri_mail_events values (?, ?, ?, ?, ?, ?)");
+  const mail = sqlite.prepare(`insert into kostnadsfri_mail_events
+    (message_id, slug, step, variant, outcome, smtp_accepted_at, flow_id) values (?, ?, ?, ?, ?, ?, 'flode-1')`);
   mail.run(A, "bolag", "first", "text", "accepted", daysAgo(10));
   mail.run(B, "bolag2", "first", "animated", "accepted", daysAgo(9));
   mail.run(F, "bolag", "follow", "text", "accepted", daysAgo(5));
@@ -291,6 +297,98 @@ describe("getKostnadsfriStepFunnel", () => {
       });
     },
   );
+
+  function insertFunnel(slug: string, messageId: string | null, visitId: string | null, event: string,
+    days: number, options: { value?: number; env?: string } = {}) {
+    sqlite.prepare(`insert into kostnadsfri_funnel_events (slug, message_id, visit_id, event, value, env, created_at)
+      values (?, ?, ?, ?, ?, ?, ?)`).run(slug, messageId, visitId, event, options.value ?? null,
+      options.env ?? "production", daysAgo(days));
+  }
+
+  function seedFunnelLog() {
+    const v1 = "1".repeat(32);
+    const v2 = "2".repeat(32);
+    const v3 = "3".repeat(32);
+    sqlite.prepare("update kostnadsfri_mail_events set campaign = ?, industry = ?, industry_theme = ? where message_id = ?")
+      .run("Direktlänken", "IT – AI/Data", "it", A);
+    insertFunnel("bolag", A, null, "klick", 4.1);
+    insertFunnel("bolag", A, v1, "sidvisning", 4);
+    insertFunnel("bolag", A, v1, "sidtid", 4, { value: 60_000 });
+    insertFunnel("bolag", A, v1, "alina-rost", 4);
+    insertFunnel("bolag", A, v2, "sidvisning", 3);
+    insertFunnel("bolag", A, v2, "sidtid", 3, { value: 20_000 });
+    insertFunnel("bolag", A, v2, "sidtid", 3, { value: 30_000 });
+    insertFunnel("bolag", A, v2, "fraga1-visad", 3);
+    insertFunnel("bolag", A, v2, "fraga1-svar", 3, { value: 4_000 });
+    insertFunnel("bolag", A, v2, "fraga2-visad", 3);
+    insertFunnel("bolag", A, v2, "fraga2-hopp", 3, { value: 2_000 });
+    insertFunnel("bolag", A, v2, "bygg-klick", 3, { value: 90_000 });
+    insertFunnel("bolag", A, v2, "cta-byggaren", 3);
+    insertFunnel("bolag2", B, null, "klick", 2.1, { env: "preview" });
+    insertFunnel("bolag2", B, v3, "sidvisning", 2);
+    insertFunnel("bolag2", B, v3, "fraga1-visad", 2);
+    // Outside the cohort: the classic mail's click and a row whose mail id names no accepted mail.
+    insertFunnel("klassisk", U, null, "klick", 2);
+    insertFunnel("bolag", "9".repeat(32), v3, "sidvisning", 2);
+    sqlite.prepare("insert into engine_generation_logs values (?, ?, ?, ?, ?)").run("g0", "c", 1, 10_000, daysAgo(20));
+    sqlite.prepare("insert into engine_generation_logs values (?, ?, ?, ?, ?)").run("g1", "c", 1, 45_000, daysAgo(2));
+  }
+
+  it("adds the detail funnel per campaign, industry and day from the funnel log", async () => {
+    seedJourneys();
+    seedFunnelLog();
+    sqlite.prepare("insert into users values (?, ?, ?)").run("u1", kostnadsfriCampaignEmail("bolag"), "kostnadsfri_claimed");
+    const funnel = await getKostnadsfriStepFunnel({
+      days: 90, pages, checkedAt, quickBuilders: builders({ activated: true, completedEdits: 2, mailMessageId: A }),
+    });
+    const detail = funnel.detail!;
+    expect(detail).toMatchObject({ available: true, complete: true });
+    expect(detail.overall.reached).toEqual({
+      accepted: 2, clicked: 2, loaded: 2, answered: 2, pressedBuild: 2, buildStarted: 1, buildDone: 1, accountSaved: 1,
+    });
+    expect(detail.stoppedAt).toEqual({
+      accepted: 0, clicked: 0, loaded: 0, answered: 0, pressedBuild: 1, buildStarted: 0, buildDone: 0, accountSaved: 1,
+    });
+    expect(detail.questions).toEqual([
+      { position: 1, shown: 2, answered: 1, skipped: 1, leftHere: 0, medianMs: 4_000 },
+      { position: 2, shown: 1, answered: 0, skipped: 2, leftHere: 0, medianMs: 2_000 },
+      { position: 3, shown: 0, answered: 1, skipped: 1, leftHere: 0, medianMs: null },
+    ]);
+    // Page time is the longest report per visit, summed over the recipient's visits: 60 s + 30 s.
+    expect(detail.engagement).toMatchObject({
+      visited: 2, revisited: 1, medianPageMs: 90_000, medianToBuildClickMs: 90_000, voicePlayed: 1,
+      buildFailed: 0, medianBuildMs: 45_000, buildLogAvailable: true,
+    });
+    expect(detail.ctas).toMatchObject({ "cta-byggaren": 1, "cta-spara-konto": 0 });
+    expect(detail.byCampaign.map((row) => [row.label, row.reached.accepted, row.reached.accountSaved]))
+      .toEqual([["Direktlänken", 1, 1], ["Flöde flode-1", 1, 0]]);
+    expect(detail.byIndustry.map((row) => row.key)).toEqual(["it", "okand"]);
+    expect(detail.byDay.map((row) => row.reached.accepted)).toEqual([1, 1]);
+    expect(detail.byDay[0].key > detail.byDay[1].key).toBe(true);
+    expect(detail.clicksByEnv).toEqual({ production: 2, preview: 1, development: 0 });
+    expect(detail.outsideCohortRows).toBe(2);
+  });
+
+  it("keeps the step funnel when the funnel log or the new mail columns cannot be read", async () => {
+    seedJourneys();
+    sqlite.exec(`
+      drop table kostnadsfri_funnel_events;
+      drop table engine_generation_logs;
+      alter table kostnadsfri_mail_events drop column campaign;
+      alter table kostnadsfri_mail_events drop column industry;
+      alter table kostnadsfri_mail_events drop column industry_theme;
+    `);
+    const funnel = await getKostnadsfriStepFunnel({
+      days: 90, pages, checkedAt, quickBuilders: builders({ activated: true, completedEdits: 1, mailMessageId: A }),
+    });
+    expect(funnel.available).toBe(true);
+    expect(funnel.groups[0].counts).toMatchObject({ accepted: 2, opened: 2, firstBuildDone: 1 });
+    expect(funnel.detail).toMatchObject({ available: false, complete: false, engagement: { buildLogAvailable: false } });
+    // The page_views steps still fill the detail funnel (a later step counts the click as reached);
+    // campaigns fall back to the flow.
+    expect(funnel.detail!.overall.reached).toMatchObject({ accepted: 2, clicked: 2, loaded: 2, pressedBuild: 2, buildDone: 1 });
+    expect(funnel.detail!.byCampaign.map((row) => row.key)).toEqual(["flode:flode-1"]);
+  });
 
   it("passes a capped step read on as incomplete", () => {
     const funnel = buildKostnadsfriStepFunnel({

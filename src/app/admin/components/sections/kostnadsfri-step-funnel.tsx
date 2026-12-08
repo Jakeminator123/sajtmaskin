@@ -17,6 +17,7 @@ import {
   type KostnadsfriStepFunnel,
 } from "@/lib/kostnadsfri/step-funnel-contract";
 import { SectionCard, TechnicalDetails, formatCount } from "../ui-bits";
+import { KostnadsfriFunnelDetailSection } from "./kostnadsfri-funnel-detail";
 
 const STEP_LABEL: Record<KostnadsfriFunnelStep, string> = {
   accepted: "Accepterade första mejl",
@@ -174,6 +175,8 @@ export function KostnadsfriStepFunnelCard({
               </p>
             )}
           </div>
+
+          {funnel.detail && <KostnadsfriFunnelDetailSection detail={funnel.detail} />}
 
           <TechnicalDetails summary="Utan mejlkoppling och andra mejl">
             <Table aria-label="Utan mejlkoppling och andra mejl">

@@ -160,7 +160,7 @@ export async function readKostnadsfriBuildLogs(chatIds: readonly string[]): Prom
       const list = result.get(row.chatId) ?? [];
       list.push({
         at: new Date(row.createdAt),
-        success: row.success === true,
+        success: Boolean(row.success),
         durationMs: typeof row.durationMs === "number" && row.durationMs >= 0 ? row.durationMs : null,
       });
       result.set(row.chatId, list);
