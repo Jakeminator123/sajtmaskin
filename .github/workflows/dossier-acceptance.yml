@@ -5,7 +5,9 @@ on:
     branches: [preview]
   pull_request:
     # Retargeting is drafted by pr-base-guard; ready_for_review tests the new base.
-    types: [opened, synchronize, reopened, ready_for_review]
+    # `labeled` lets the opt-in `ci-tung` label start the affected matrix on the
+    # same head. Any label re-runs the full decision, never a skip.
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   schedule:
     - cron: "17 3 * * 2"
   workflow_dispatch:
@@ -26,8 +28,10 @@ permissions:
 
 jobs:
   # Always-on classifier. Preview PRs and pushes publish run_matrix=false
-  # (deferred-to-promote, owner decision 2026-10-22) so the required aggregate
-  # stays green; promote PRs, schedule and manual runs always get the full matrix.
+  # (deferred-to-promote, owner decisions 2026-10-22 and 2026-12-08) so the
+  # required aggregate stays green; a preview PR with the `ci-tung` label runs
+  # the dossiers its diff affects. Promote PRs, schedule and manual runs always
+  # get the full matrix.
   scope:
     runs-on: ubuntu-slim
     timeout-minutes: 10
@@ -49,6 +53,7 @@ jobs:
           SAJTMASKIN_PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           SAJTMASKIN_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           SAJTMASKIN_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SAJTMASKIN_PR_LABELS: "${{ toJSON(github.event.pull_request.labels.*.name) }}"
           SAJTMASKIN_PUSH_BASE_SHA: ${{ github.event.before }}
         run: node scripts/dossiers/acceptance-scope.mjs
 

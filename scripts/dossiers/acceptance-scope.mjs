@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { changedFilesForEvent } from "../workflow/ci-scope.mjs";
+import { changedFilesForEvent, HEAVY_CI_LABEL, wantsHeavyCi } from "../workflow/ci-scope.mjs";
 import { pathMatchesPattern } from "../workflow/path-impact.mjs";
 import { DOSSIER_ACCEPTANCE_PATHS } from "./acceptance-paths.mjs";
 import { acceptanceCatalog } from "./list-acceptance-matrix.mjs";
@@ -38,13 +38,16 @@ export function selectAffectedDossiers(paths, catalog) {
  * Decide whether this event must run the expensive dossier matrix.
  *
  * PRs to master (promote) and every scheduled/manual run build the complete
- * catalog. Preview PRs and Preview pushes never run it; they only report which
- * dossiers their diff touches (`deferredDossiers`).
+ * catalog. A Preview PR with the opt-in `ci-tung` label builds the dossiers
+ * its diff affects (full catalog if the diff cannot be proven). Other Preview
+ * PRs and Preview pushes never run it; they only report which dossiers their
+ * diff touches (`deferredDossiers`).
  *
  * @param {{
  *   eventName?: string,
  *   ref?: string,
  *   baseRef?: string,
+ *   labels?: unknown,
  *   baseSha?: string,
  *   headSha?: string,
  *   cwd?: string,
@@ -55,6 +58,7 @@ export function decideAcceptanceScope({
   eventName,
   ref = "",
   baseRef = "",
+  labels = [],
   baseSha,
   headSha,
   cwd = REPO_ROOT,
@@ -75,7 +79,8 @@ export function decideAcceptanceScope({
   // Preview push. It now runs only where code heads for production (PRs to
   // master, i.e. promote) plus the weekly schedule and manual runs. Preview
   // PRs and pushes still classify the diff so the log names what the promote
-  // run will cover; nothing they report can turn the matrix on.
+  // run will cover; nothing they report can turn the matrix on. Only the
+  // explicit `ci-tung` label on a Preview PR does (2026-12-08, below).
   if ((event === "pull_request" && baseRef === "preview") || (event === "push" && ref === "refs/heads/preview")) {
     let files = [];
     let matched = [];
@@ -89,6 +94,17 @@ export function decideAcceptanceScope({
     const wouldSelect = matched.length > 0
       ? selectAffectedDossiers(matched, catalog)
       : { dossiers: [], matrixMode: "none" };
+    // Ägarbeslut 2026-12-08: `ci-tung` is the explicit opt-in for heavy work on
+    // a Preview PR. It builds what the diff affects; an unprovable diff builds
+    // the full catalog, and a diff outside the contract builds nothing.
+    if (wantsHeavyCi({ eventName: event, labels })) {
+      if (classificationError) {
+        return { ...full, runMatrix: true, reason: `${HEAVY_CI_LABEL}-unproven-full`, files, matched, classificationError };
+      }
+      return wouldSelect.dossiers.length > 0
+        ? { ...wouldSelect, runMatrix: true, reason: `${HEAVY_CI_LABEL}-affected`, files, matched, classificationError }
+        : { dossiers: [], matrixMode: "none", runMatrix: false, reason: `${HEAVY_CI_LABEL}-no-acceptance-paths`, files, matched, classificationError };
+    }
     return {
       dossiers: [],
       matrixMode: "none",
@@ -119,6 +135,7 @@ async function main() {
     eventName: process.env.GITHUB_EVENT_NAME,
     ref: process.env.GITHUB_REF,
     baseRef: process.env.SAJTMASKIN_PR_BASE_REF,
+    labels: process.env.SAJTMASKIN_PR_LABELS,
     baseSha:
       process.env.GITHUB_EVENT_NAME === "push"
         ? process.env.SAJTMASKIN_PUSH_BASE_SHA

@@ -954,9 +954,10 @@ describe("agent workflow repository contract", () => {
     const weakened = [
       replaceOnce("reopened, ready_for_review", "reopened"),
       replaceOnce(
-        "types: [opened, synchronize, reopened, ready_for_review]",
         "types: [opened, synchronize, reopened, ready_for_review, labeled]",
+        "types: [opened, synchronize, reopened, ready_for_review]",
       ),
+      replaceOnce('    - cron: "41 2 * * 1"', '    - cron: "41 */6 * * 1"'),
       replaceOnce("timeout-minutes: 40\n", "timeout-minutes: 360\n"),
       replaceOnce(
         'SAJTMASKIN_PR_LABELS: "${{ toJSON(github.event.pull_request.labels.*.name) }}"\n',
@@ -978,8 +979,24 @@ describe("agent workflow repository contract", () => {
         "needs.scope.outputs.run_heavy == 'true'",
       ),
       replaceOnce(
-        "if: ${{ !cancelled() }}\n    # Lätt kvitto på ubuntu-slim",
-        "if: ${{ !cancelled() && needs.scope.outputs.run_heavy == 'true' }}\n    # Lätt kvitto på ubuntu-slim",
+        "if: ${{ !cancelled() }}\n    # Docs-kvitto på ubuntu-slim",
+        "if: ${{ !cancelled() && needs.scope.outputs.run_heavy == 'true' }}\n    # Docs-kvitto på ubuntu-slim",
+      ),
+      replaceOnce(
+        "if: ${{ !cancelled() }}\n    # Tung profil. Kvitto på ubuntu-slim",
+        "if: ${{ !cancelled() && needs.scope.outputs.run_heavy == 'true' }}\n    # Tung profil. Kvitto på ubuntu-slim",
+      ),
+      replaceOnce(
+        "needs.scope.result != 'success' || needs.scope.outputs.safe_docs_only != 'true'",
+        "needs.scope.result != 'success' || needs.scope.outputs.run_heavy != 'false'",
+      ),
+      replaceOnce(
+        "      RUN_STANDARD: ${{ needs.scope.result != 'success' || needs.scope.outputs.safe_docs_only != 'true' }}",
+        "      RUN_STANDARD: ${{ needs.scope.outputs.safe_docs_only != 'true' }}",
+      ),
+      replaceOnce(
+        "runs-on: ${{ (needs.scope.result == 'success' && needs.scope.outputs.safe_docs_only == 'true') && 'ubuntu-slim' || 'ubuntu-latest' }}",
+        "runs-on: ${{ (needs.scope.result == 'success' && needs.scope.outputs.run_heavy == 'false') && 'ubuntu-slim' || 'ubuntu-latest' }}",
       ),
       replaceOnce(
         "runs-on: ${{ (needs.scope.result == 'success' && needs.scope.outputs.run_heavy == 'false') && 'ubuntu-slim' || 'ubuntu-latest' }}",
@@ -1476,7 +1493,7 @@ describe("agent workflow repository contract", () => {
     expect(
       evaluateDossierAcceptanceWorkflow(
         source.replace(
-          "    types: [opened, synchronize, reopened, ready_for_review]\n",
+          "    types: [opened, synchronize, reopened, ready_for_review, labeled]\n",
           '    paths: ["data/dossiers/**"]\n',
         ),
       ).length,
@@ -1484,8 +1501,10 @@ describe("agent workflow repository contract", () => {
   });
 
   it.each([
-    [", ready_for_review]", "]"],
+    [", ready_for_review, labeled]", ", labeled]"],
+    [", labeled]", "]"],
     ["SAJTMASKIN_PR_BASE_REF:", "UNUSED_BASE_REF:"],
+    ["SAJTMASKIN_PR_LABELS:", "UNUSED_LABELS:"],
     ["ACCEPTANCE_REQUIRE_FULL:", "UNUSED_FULL_REQUIREMENT:"],
     ["BASE_REF: ${{ github.event.pull_request.base.ref }}", "BASE_REF: preview"],
     ["MATRIX_MODE: ${{ needs.scope.outputs.matrix_mode }}", "MATRIX_MODE: full"],
@@ -1516,7 +1535,8 @@ describe("agent workflow repository contract", () => {
   it("rejects metadata-triggered suites, conditional scope and unsafe concurrency", () => {
     const source = readFileSync(".github/workflows/dossier-acceptance.yml", "utf8");
     for (const changed of [
-      source.replace("ready_for_review]", "ready_for_review, edited]"),
+      source.replace("labeled]", "labeled, edited]"),
+      source.replace("labeled]", "labeled, unlabeled]"),
       source.replace("github.event.pull_request.number || github.run_id", "github.run_id"),
       source.replace("  cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "  cancel-in-progress: true"),
       source.replace("  scope:\n", "  scope:\n    if: false\n"),
