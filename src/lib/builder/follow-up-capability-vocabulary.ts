@@ -49,6 +49,7 @@
  */
 
 import { PLAYABLE_GAME_ORDER_PATTERNS } from "./playable-game-intent";
+import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 
 export interface CapabilityVocabularyEntry {
   /** Require the original customer order, a catalog choice, or saved project files. */
@@ -175,7 +176,8 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
     capability: "payments",
     patterns: [
       /(?<![\p{L}\p{N}_])(?:stripe(?:-?betalning|-?checkout)?|klarna|swish|paypal|adyen|mollie|braintree)(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:checkout|kassa|kortbetalning|kortköp|kortbetala|kreditkort)(?![\p{L}\p{N}_])/iu,
+      // "kassan", "kassor" and "kassorna" too; never compounds like kassaskåp.
+      uWordRegex("checkout|kass(?:a|an|or|orna)|kortbetalning|kortköp|kortbetala|kreditkort", "iu"),
       // One-off payment vocabulary only. Recurring terms (prenumeration,
       // membership, subscription-billing) belonged to the `subscriptions`
       // capability, which left 2026-08-06 with the parked paddle-billing

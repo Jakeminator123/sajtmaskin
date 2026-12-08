@@ -315,7 +315,8 @@ const RULES: CapabilityRule[] = [
       /\b(stripe|stripe.?betalning|stripe.?checkout)\b/i,
       /\b(klarna|swish|paypal|adyen|mollie|braintree)\b/i,
       /\bcheckout\b/i,
-      /\bkassa\b/i,
+      // Inflected forms ("går till kassan"), never compounds like kassaskåp.
+      uWordRegex("kass(?:a|an|or|orna)", "iu"),
       /\b(betalningsfl(o|ö)de|betalningsl(o|ö)sning|payment.?flow|checkout.?flow)\b/i,
       /\b(card.?payment|kortbetalning|kortköp|kreditkort)\b/i,
       /\b(engångsbetalning(?:ar)?|one[- ](?:off|time) payments?)\b/i,

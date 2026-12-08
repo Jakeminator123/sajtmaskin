@@ -110,6 +110,23 @@ describe("inferPreGenerationContracts — preview-first defaults", () => {
     },
   );
 
+  it.each([
+    "Besökaren ska kunna gå till kassan",
+    "Sajten ska ha två kassor",
+    "Gör kassorna tydligare",
+  ])("reads an inflected kassa as the customer's own payment order: %s", (prompt) => {
+    // Before #2031 the brief's /checkout page gave Stripe; `\bkassa\b` alone missed "kassan".
+    const ctx = inferPreGenerationContracts({ prompt, buildIntent: "website", capabilities: inferCapabilities(prompt) });
+    expect(ctx.contracts.paymentProvider).toBe("Stripe");
+  });
+
+  it("does not read kassa compounds as a payment order", () => {
+    const prompt = "Vi säljer kassaskåp och kassaböcker till småföretag";
+    expect(inferCapabilities(prompt).needsPayments).toBe(false);
+    const ctx = inferPreGenerationContracts({ prompt, buildIntent: "website", capabilities: inferCapabilities(prompt) });
+    expect(ctx.contracts.paymentProvider).toBeUndefined();
+  });
+
   it("keeps visual-only 3D follow-ups free from backend/auth/payment contracts despite negated keywords", () => {
     const ctx = inferPreGenerationContracts({
       prompt:

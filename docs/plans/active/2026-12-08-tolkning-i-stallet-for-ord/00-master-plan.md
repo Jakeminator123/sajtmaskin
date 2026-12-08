@@ -17,7 +17,9 @@ avvika med några rader (§9).
 |---|---|---|
 | 1 | PR-0: två bevisade felträffar bort (rad 23 och 25) | #2031 (gren `claude/ordval-etapp1`) |
 | 1 | PR-1: växeln får `shadow` och `interpretation`, `SAJTMASKIN_MATCH_<PUNKT>` och diff-loggaren `[interpretation] diff` | #2032 (gren `claude/ordval-etapp1-vaxel`, staplad på #2031) |
-| 1 | PR-2 och PR-3: katalog och regler, schema v2 med validerare och skugga | Inte påbörjade. Ändrar inget beteende; standardläget är `keyword` |
+| 1 | PR-2: `config/capability-policy.json` (R1–R7, när/inte när per kapabilitet), schema, renderare och täckningstest | #2035 (gren `claude/ordval-etapp1-policy`, staplad på #2032). Renderas inte i någon prompt vid `keyword` |
+| 1 | PR-3: schema v2 med validerare och skugga | Inte påbörjad. Ändrar inget beteende; standardläget är `keyword` |
+| 2–3 | PR-4 till PR-11 | Väntar på skugga (≥ 30 byggen per punkt) och betald live-eval (§7) |
 
 **Så byggs växeln (PR-1, avvikelse från §5.9):** en punkt tar bara emot de
 värden den har kod för. `getInterpretationMode` ger `keyword` för `shadow`
@@ -26,7 +28,11 @@ och `interpretation` tills punkten kopplats, och env-nyckeln
 PR som kopplar punkten (PR-3 för `capabilityDetection`). De nya punkterna i
 §5.9 (`integrationContracts` m.fl.) läggs till i `MATCH_POINTS` i sina egna
 PR:er, inte i förväg.
-| 2–3 | PR-4 till PR-11 | Väntar på skugga (≥ 30 byggen per punkt) och betald live-eval (§7) |
+
+**Policyn (PR-2, avvikelser från §5.4):** briefen och Alinas katalogblock
+(#2026) får inte renderingen i PR-2; regelsträngen i `site-brief-generation.ts`
+gäller vid `keyword`. Utöver de fem fälten har varje post `rules` (vilka av
+R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
 
 Öppna PR:er som planen bygger vidare på men inte förutsätter: #2025–#2027
 (Alinas verktyg). PR-4 och senare tar ställning till dem när de är mergade.

@@ -274,6 +274,18 @@ describe("detectFollowUpCapabilities — payments", () => {
     );
     expect(result.capabilityIds).toContain("payments");
   });
+
+  it.each(["lägg till så att man går till kassan", "visa två kassor", "gör kassorna tydligare"])(
+    "detects an inflected kassa: %s",
+    (message) => {
+      expect(detectFollowUpCapabilities(message).capabilityIds).toContain("payments");
+    },
+  );
+
+  it("does not detect kassa compounds", () => {
+    expect(detectFollowUpCapabilities("lägg till en bild på ett kassaskåp och en kassabok").capabilityIds)
+      .not.toContain("payments");
+  });
 });
 
 describe("detectFollowUpCapabilities — vague access wording", () => {
