@@ -154,15 +154,16 @@ export function validateInterpretation(input: ValidateInterpretationInput): Vali
   if (remove.has("ecommerce") && !add.has("payments") && !modify.has("payments")) remove.add("payments");
   if (remove.has("visual-3d")) remove.add("physics-3d");
   if (vetoed.has("visual-3d")) vetoed.add("physics-3d");
-  if ((add.has("physics-3d") || modify.has("physics-3d")) && !remove.has("visual-3d") && !vetoed.has("visual-3d") &&
-      !modify.has("visual-3d") && !keep.has("visual-3d")) {
-    add.add("visual-3d");
-  }
   for (const id of [...remove, ...vetoed]) {
     add.delete(id);
     modify.delete(id);
     keep.delete(id);
     providers.delete(id);
+  }
+  // After the no's: an excluded physics-3d must not pull in visual-3d.
+  if ((add.has("physics-3d") || modify.has("physics-3d")) && !remove.has("visual-3d") && !vetoed.has("visual-3d") &&
+      !modify.has("visual-3d") && !keep.has("visual-3d")) {
+    add.add("visual-3d");
   }
 
   for (const id of clicked) {

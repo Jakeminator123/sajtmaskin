@@ -129,6 +129,22 @@ describe("validator rules (§5.5)", () => {
       .toMatchObject({ source: "brief", add: ["physics-3d", "visual-3d"], remove: ["ecommerce", "payments"] });
   });
 
+  it("does not let an excluded physics-3d pull in visual-3d (review S2)", () => {
+    const order = "Bollar som studsar med fysik. Nej, ingen fysik ändå.";
+    const grounded = intent(
+      [claim("physics-3d", "Bollar som studsar med fysik")],
+      [claim("physics-3d", "ingen fysik ändå")],
+    );
+    expect(validateInterpretation({ candidate: grounded, originalCustomerPrompt: order, source: "intent" }))
+      .toMatchObject({ add: [], remove: ["physics-3d"] });
+    const ungroundedNo = intent(
+      [claim("physics-3d", "Bollar som studsar med fysik")],
+      [claim("physics-3d", "kunden ville inte ha fysik")],
+    );
+    expect(validateInterpretation({ candidate: ungroundedNo, originalCustomerPrompt: order, source: "intent" }))
+      .toMatchObject({ add: [], vetoed: ["physics-3d"] });
+  });
+
   it("reads a v1 interpretation (no v2 fields) as adds", () => {
     const candidate = intent([claim("contact-form", "Lägg till ett kontaktformulär")]);
     expect(validateInterpretation({ candidate, originalCustomerPrompt: prompt, source: "brief" }))

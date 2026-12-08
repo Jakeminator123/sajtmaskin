@@ -120,63 +120,109 @@ describe("customer intent under matching.capabilityDetection (tolkningsplanen PR
     dataMode: null,
   };
 
-  it("keeps today's request on keyword even when files and a callback are passed", async () => {
+  const V1_ANSWER = {
+    subject: null, excluded: [], preserve: [], references: [],
+    requested: [{ capability: "booking", description: "Green booking button", evidence: "bokningsknappen" }],
+  };
+
+  /** Runs one order and returns the intent, the callback mock and the calls by schema. */
+  async function run(mode: string, answers: { v1: () => unknown; v2: () => unknown },
+    original = ORIGINAL, files: string[] | null = [BOOKING_FILE]) {
+    const previousFilePaths = files ?? undefined;
     vi.stubEnv("OPENAI_API_KEY", "fake-test-key");
-    vi.stubEnv("SAJTMASKIN_MATCH_CAPABILITY_DETECTION", "");
+    vi.stubEnv("SAJTMASKIN_MATCH_CAPABILITY_DETECTION", mode);
     const { tryGenerateCustomerIntent } = await loadModule();
-    const { buildCustomerIntentGuidance, customerIntentOutputSchema } = await import("./customer-intent");
+    const intentModule = await import("./customer-intent");
+    generateObjectMock.mockImplementation(async (call: { schema: unknown }) => ({
+      object: call.schema === intentModule.customerIntentV2OutputSchema ? answers.v2() : answers.v1(),
+      usage: {},
+    }));
     const onInterpretation = vi.fn();
-    generateObjectMock.mockResolvedValue({ object: V2_ANSWER, usage: {} });
-
-    await tryGenerateCustomerIntent({
-      originalCustomerPrompt: ORIGINAL,
-      assistModelHint: "openai/gpt-6.2-sol",
-      previousFilePaths: [BOOKING_FILE],
-      onInterpretation,
-    });
-
-    const call = generateObjectMock.mock.calls[0][0];
-    expect(call.schema).toBe(customerIntentOutputSchema);
-    expect(call.system).toBe(buildCustomerIntentGuidance());
-    expect(call.system).not.toContain("CAPABILITY RULES");
-    expect(call.prompt).toBe(ORDER);
-    expect(onInterpretation).not.toHaveBeenCalled();
-  });
-
-  it("asks for v2 with policy and SITE NOW in shadow but returns the same v1 reading", async () => {
-    vi.stubEnv("OPENAI_API_KEY", "fake-test-key");
-    vi.stubEnv("SAJTMASKIN_MATCH_CAPABILITY_DETECTION", "shadow");
-    const { tryGenerateCustomerIntent } = await loadModule();
-    const { customerIntentV2OutputSchema, readCustomerIntentForPrompt } = await import("./customer-intent");
-    const onInterpretation = vi.fn();
-    generateObjectMock.mockResolvedValue({ object: V2_ANSWER, usage: {} });
-
     const intent = await tryGenerateCustomerIntent({
-      originalCustomerPrompt: ORIGINAL,
-      assistModelHint: "openai/gpt-6.2-sol",
-      previousFilePaths: [BOOKING_FILE],
-      onInterpretation,
+      originalCustomerPrompt: original, assistModelHint: "openai/gpt-6.2-sol", previousFilePaths, onInterpretation,
     });
+    const calls = generateObjectMock.mock.calls.map(([call]) => call);
+    return {
+      intent, onInterpretation, calls, intentModule,
+      v1: calls.filter((call) => call.schema === intentModule.customerIntentOutputSchema),
+      v2: calls.filter((call) => call.schema === intentModule.customerIntentV2OutputSchema),
+    };
+  }
 
-    const call = generateObjectMock.mock.calls[0][0];
-    expect(call.schema).toBe(customerIntentV2OutputSchema);
-    expect(call.system).toContain("CAPABILITY RULES");
-    expect(call.prompt.startsWith(`${ORDER}\n\nSITE NOW`)).toBe(true);
-    expect(call.prompt).toContain("booking (calcom-booking)");
-    expect(onInterpretation).toHaveBeenCalledExactlyOnceWith(V2_ANSWER);
-    expect(intent).toEqual(readCustomerIntentForPrompt(V2_ANSWER, ORIGINAL));
-    expect(intent?.requested[0]).not.toHaveProperty("operation");
+  it("makes one call with today's request on keyword, even with files and a callback", async () => {
+    const { calls, v1, onInterpretation, intent, intentModule } = await run("", { v1: () => V1_ANSWER, v2: () => V2_ANSWER });
+    expect(calls).toHaveLength(1);
+    expect(v1[0].system).toBe(intentModule.buildCustomerIntentGuidance());
+    expect(v1[0].system).not.toContain("CAPABILITY RULES");
+    expect(v1[0].prompt).toBe(ORDER);
+    expect(v1[0].maxOutputTokens).toBe(2_500);
+    expect(onInterpretation).not.toHaveBeenCalled();
+    expect(intent).toEqual(intentModule.readCustomerIntentForPrompt(V1_ANSWER, ORIGINAL));
   });
 
-  it("sends no SITE NOW block in shadow when no files are known", async () => {
+  it("keeps the same v1 call in shadow and asks for v2 in a second call of its own", async () => {
+    const keyword = await run("", { v1: () => V1_ANSWER, v2: () => V2_ANSWER });
+    const shadow = await run("shadow", { v1: () => V1_ANSWER, v2: () => V2_ANSWER });
+
+    expect(shadow.calls).toHaveLength(2);
+    expect(shadow.v1).toHaveLength(1);
+    // Each run loads the module anew, so compare everything but the per-run
+    // schema instance (matched by identity above) and the abort signal.
+    const { abortSignal: _keywordSignal, schema: _keywordSchema, ...keywordCall } = keyword.v1[0];
+    const { abortSignal: _shadowSignal, schema: _shadowSchema, ...shadowV1Call } = shadow.v1[0];
+    expect(shadowV1Call).toEqual(keywordCall);
+    expect(shadow.intent).toEqual(keyword.intent);
+
+    expect(shadow.v2[0].system).toContain("CAPABILITY RULES");
+    expect(shadow.v2[0].prompt.startsWith(`${ORDER}\n\nSITE NOW`)).toBe(true);
+    expect(shadow.v2[0].prompt).toContain("booking (calcom-booking)");
+    expect(shadow.v2[0].abortSignal).not.toBe(shadow.v1[0].abortSignal);
+    expect(shadow.onInterpretation).toHaveBeenCalledExactlyOnceWith(V2_ANSWER);
+  });
+
+  it.each([
+    ["an invalid v2 answer", () => ({ requested: "not an array" })],
+    ["a throwing v2 call", () => { throw new Error("Lasse 070-123 45 67"); }],
+  ])("gives today's intent in shadow despite %s, and logs only the error name", async (_name, v2) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const keyword = await run("", { v1: () => V1_ANSWER, v2: () => V2_ANSWER });
+    const shadow = await run("shadow", { v1: () => V1_ANSWER, v2 });
+    expect(shadow.intent).toEqual(keyword.intent);
+    expect(shadow.intent).not.toBeNull();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("Lasse");
+    warn.mockRestore();
+  });
+
+  it("does not turn a kept booking into an order on today's path in shadow", async () => {
+    // S1(b): v2 puts `keep` in requested; today's path must read only the v1 answer.
+    const original = "Behåll bokningen men byt rubriken.";
+    const v1 = () => ({
+      subject: null, excluded: [], requested: [], references: [],
+      preserve: [{ description: "Keep the booking", evidence: "Behåll bokningen" }],
+    });
+    const v2 = () => ({
+      subject: null, excluded: [], preserve: [], references: [], suggestions: [], turn: null, dataMode: null,
+      requested: [{ capability: "booking", description: "Keep booking", evidence: "Behåll bokningen",
+        operation: "keep", provider: null, reason: "Bokningen finns kvar." }],
+    });
+    const shadow = await run("shadow", { v1, v2 }, original);
+    expect(shadow.intent?.requested).toEqual([]);
+    expect(shadow.intent?.preserve).toHaveLength(1);
+    expect(shadow.onInterpretation).toHaveBeenCalledOnce();
+  });
+
+  it("sends no SITE NOW block in the shadow call when no files are known", async () => {
+    const shadow = await run("shadow", { v1: () => V1_ANSWER, v2: () => V2_ANSWER }, ORIGINAL, null);
+    expect(shadow.v2[0].prompt).toBe(ORDER);
+  });
+
+  it("skips the shadow call when nobody receives the interpretation", async () => {
     vi.stubEnv("OPENAI_API_KEY", "fake-test-key");
     vi.stubEnv("SAJTMASKIN_MATCH_CAPABILITY_DETECTION", "shadow");
     const { tryGenerateCustomerIntent } = await loadModule();
-    generateObjectMock.mockResolvedValue({ object: V2_ANSWER, usage: {} });
-
+    generateObjectMock.mockResolvedValue({ object: V1_ANSWER, usage: {} });
     await tryGenerateCustomerIntent({ originalCustomerPrompt: ORIGINAL, assistModelHint: "openai/gpt-6.2-sol" });
-
-    expect(generateObjectMock.mock.calls[0][0].prompt).toBe(ORDER);
+    expect(generateObjectMock).toHaveBeenCalledOnce();
   });
 });
 

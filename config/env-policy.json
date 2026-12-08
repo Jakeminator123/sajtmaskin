@@ -1283,7 +1283,7 @@
       "key": "SAJTMASKIN_MATCH_CAPABILITY_DETECTION",
       "classification": "environment_specific",
       "recommendedVercelTargets": ["preview"],
-      "notes": "Deployment-scoped override of matching.capabilityDetection (SAJTMASKIN_MATCH_<POINT>). Values: keyword | shadow. shadow asks the customer-intent call (tryGenerateCustomerIntent) for the v2 interpretation, validates it per claim and logs only capability ids as [interpretation] diff; generation still uses the keyword selection. interpretation is not accepted yet. Set shadow only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+      "notes": "Deployment-scoped override of matching.capabilityDetection (SAJTMASKIN_MATCH_<POINT>). Values: keyword | shadow. shadow keeps today's v1 customer-intent call unchanged and adds a second, parallel model call per interpretation (tryGenerateCustomerIntent; v2 schema, own 8 s timeout, workload customer_intent_shadow in llm_usage) whose failure never reaches the build. The v2 answer is validated per claim and only capability ids are logged as [interpretation] diff; generation still uses today's selection (v1 interpretation plus keyword additions). interpretation is not accepted yet. Set shadow only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
     },
     {
       "key": "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",

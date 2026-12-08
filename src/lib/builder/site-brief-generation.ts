@@ -1010,23 +1010,84 @@ export async function tryGenerateServerAutoBrief(params: {
   }
 }
 
+/** Own limits for the shadow call; it never shares the v1 call's budget. */
+const SHADOW_INTERPRETATION_TIMEOUT_MS = 8_000;
+const SHADOW_INTERPRETATION_MAX_OUTPUT_TOKENS = 3_000;
+
+function isCapabilityShadowOn(): boolean {
+  try {
+    return getInterpretationMode("capabilityDetection") === "shadow";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The v2 interpretation for matching.capabilityDetection = `shadow`: its own
+ * model call (schema v2, policy catalog, SITE NOW) next to today's v1 call.
+ * It never rejects and never touches today's result; a failure logs only the
+ * error name. The raw answer goes to `onInterpretation` before grounding.
+ */
+async function runCustomerInterpretationShadow(args: {
+  prompt: string;
+  normalized: string;
+  provider: ReturnType<typeof resolvePromptAssistProvider>;
+  modelId: string;
+  signal?: AbortSignal;
+  previousFilePaths?: readonly string[];
+  onInterpretation: (candidate: unknown) => void;
+}): Promise<void> {
+  const startedAt = Date.now();
+  try {
+    const order = `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(args.prompt)}`;
+    const siteNow = formatSiteCapabilitiesNow(args.previousFilePaths);
+    const result = await generateObject({
+      model: createDirectModel(args.modelId),
+      schema: customerIntentV2OutputSchema,
+      system: buildCustomerIntentGuidance({ catalog: "policy", schema: "v2" }),
+      prompt: siteNow ? `${order}\n\n${siteNow}` : order,
+      maxOutputTokens: SHADOW_INTERPRETATION_MAX_OUTPUT_TOKENS,
+      maxRetries: 0,
+      ...(args.provider === "openai" && supportsOpenAIReasoningSummary(args.normalized)
+        ? { providerOptions: { openai: { reasoningEffort: "low" } } }
+        : {}),
+      abortSignal: args.signal
+        ? AbortSignal.any([args.signal, AbortSignal.timeout(SHADOW_INTERPRETATION_TIMEOUT_MS)])
+        : AbortSignal.timeout(SHADOW_INTERPRETATION_TIMEOUT_MS),
+      ...getTemperatureConfig(args.normalized, 0),
+    });
+    recordLlmUsage({
+      phase: "brief",
+      workload: "customer_intent_shadow",
+      model: args.modelId,
+      usage: result.usage,
+      durationMs: Date.now() - startedAt,
+    });
+    args.onInterpretation(result.object);
+  } catch (error) {
+    if (!args.signal?.aborted) {
+      console.warn("[customer-intent] Shadow interpretation unavailable:", error instanceof Error ? error.name : "unknown");
+    }
+  }
+}
+
 /**
  * Lightweight interpretation for orders that did not generate a current brief.
  *
- * With matching.capabilityDetection on `keyword` the request is exactly
- * today's. Otherwise (etapp 1: `shadow`) the model gets schema v2, the
- * policy catalog and SITE NOW from `previousFilePaths`, and the raw answer
- * goes to `onInterpretation` before grounding. The return value is read with
- * the same v1 reader in every mode, so today's path decides.
+ * The v1 call below is the same in every mode. With
+ * matching.capabilityDetection on `shadow` and an `onInterpretation`
+ * callback, a second call (v2) runs in parallel with its own timeout; the
+ * function waits for both, so the callback has run before it returns. A
+ * failing v2 call never changes the v1 result.
  */
 export async function tryGenerateCustomerIntent(params: {
   originalCustomerPrompt: string;
   modelTier?: BuildProfileId | null;
   assistModelHint?: string | null;
   signal?: AbortSignal;
-  /** Files of the version the order edits; only read outside `keyword`. */
+  /** Files of the version the order edits; read only by the shadow call. */
   previousFilePaths?: readonly string[];
-  /** Raw model answer before grounding; only called outside `keyword`. */
+  /** Raw v2 answer before grounding; called only in `shadow`. */
   onInterpretation?: (candidate: unknown) => void;
 }): Promise<CustomerIntent | null> {
   const prompt = params.originalCustomerPrompt.trim();
@@ -1041,37 +1102,34 @@ export async function tryGenerateCustomerIntent(params: {
   const modelId = provider === "anthropic"
     ? `anthropic/${resolveAnthropicBriefModelId(normalized)}`
     : normalized;
+  const shadow = params.onInterpretation && isCapabilityShadowOn()
+    ? runCustomerInterpretationShadow({
+      prompt,
+      normalized,
+      provider,
+      modelId,
+      signal: params.signal,
+      previousFilePaths: params.previousFilePaths,
+      onInterpretation: params.onInterpretation,
+    })
+    : null;
   const startedAt = Date.now();
-  const order = `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(prompt)}`;
   try {
-    const interpretationMode = getInterpretationMode("capabilityDetection");
-    const request = {
+    const result = await generateObject({
       model: createDirectModel(modelId),
+      schema: customerIntentOutputSchema,
+      system: buildCustomerIntentGuidance(),
+      prompt: `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(prompt)}`,
       maxOutputTokens: 2_500,
       maxRetries: 0,
       ...(provider === "openai" && supportsOpenAIReasoningSummary(normalized)
-        ? { providerOptions: { openai: { reasoningEffort: "low" as const } } }
+        ? { providerOptions: { openai: { reasoningEffort: "low" } } }
         : {}),
       abortSignal: params.signal
         ? AbortSignal.any([params.signal, AbortSignal.timeout(8_000)])
         : AbortSignal.timeout(8_000),
       ...getTemperatureConfig(normalized, 0),
-    };
-    const siteNow = interpretationMode === "keyword" ? null : formatSiteCapabilitiesNow(params.previousFilePaths);
-    const result = interpretationMode === "keyword"
-      ? await generateObject({
-        ...request,
-        schema: customerIntentOutputSchema,
-        system: buildCustomerIntentGuidance(),
-        prompt: order,
-      })
-      : await generateObject({
-        ...request,
-        schema: customerIntentV2OutputSchema,
-        system: buildCustomerIntentGuidance({ catalog: "policy", schema: "v2" }),
-        prompt: siteNow ? `${order}\n\n${siteNow}` : order,
-      });
-    if (interpretationMode !== "keyword") params.onInterpretation?.(result.object);
+    });
     recordLlmUsage({
       phase: "brief",
       workload: "customer_intent",
@@ -1087,5 +1145,7 @@ export async function tryGenerateCustomerIntent(params: {
       console.warn("[customer-intent] Interpretation unavailable:", error instanceof Error ? error.name : "unknown");
     }
     return null;
+  } finally {
+    if (shadow) await shadow;
   }
 }

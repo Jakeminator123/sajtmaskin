@@ -47,9 +47,15 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
 - `requiresExplicitAsk` prövas genom citatkravet: ett anspråk utan citat ur
   kundens text väljs aldrig. `suggestable` avgör om det blir ett förslag eller
   faller bort.
-- I skugga kommer `customerIntent` för dagens väg från v2-anropet (samma
-  v1-läsare, men en annan systemprompt). Valet av dossiers kan därför skilja
-  sig från `keyword`. Skuggloggen jämför mot det valet.
+- Skuggan är ett eget modellanrop (granskningen S1). Dagens v1-anrop är
+  detsamma i `shadow` som i `keyword`. v2 körs parallellt med egen timeout
+  på 8 s, och ett fel där når aldrig bygget. Det kostar ett extra
+  tolkningsanrop per bygge i `shadow` (`customer_intent_shadow` i
+  `llm_usage`).
+- Öppen punkt till PR-4 (granskningen S3): citatkravet godtar i dag vilken
+  delsträng som helst (evidensen "b" grundar ett anspråk). Före PR-4, när
+  valideraren blir den enda grinden för `requiresExplicitAsk`, ska citatet
+  kräva hela ord och en minsta längd.
 
 Öppna PR:er som planen bygger vidare på men inte förutsätter: #2025–#2027
 (Alinas verktyg). PR-4 och senare tar ställning till dem när de är mergade.
@@ -415,7 +421,7 @@ Env-överstyrningen generaliseras från `SAJTMASKIN_MATCH_FOLLOW_UP_INTENT` till
 | PR-2 | `config/capability-policy.json` + schema + renderare (brief, tolkning, Alinas katalog). Täckningstest. Den gamla regelsträngen gäller vid `keyword` | 1–3 | `capabilityDetection` | låg | ~5 USD |
 | PR-3 | Schema v2 (§5.3), validerare (§5.5), grundning per anspråk, sajtens nuläge i uppföljningstolkningen. Skuggdiff i `resolve-base.ts` | 1–9, 13–16 | `capabilityDetection=shadow` | låg | ~8 USD |
 | **Etapp 2: kapabiliteter, kontrakt och turtyp styr** (efter skugga ≥ 30 byggen och live-eval) | | | | | |
-| PR-4 | Tolkningen styr kapabiliteter. Ordkandidater, vokabulär, spekulativa dossiers, 3D-uppföljning och borttagning tas ur beslutet. Säker standard. Alinas `references.interpretation`. **Ägarbeslutet 2026-12-03 upphävs (D1)** | 1–9, 13–22, 37, 38 | `capabilityDetection=interpretation` | medel–hög | ~6 USD + live-eval 3–5 USD |
+| PR-4 | Tolkningen styr kapabiliteter. Ordkandidater, vokabulär, spekulativa dossiers, 3D-uppföljning och borttagning tas ur beslutet. Säker standard. Alinas `references.interpretation`. Citatkravet skärps (hela ord, minsta längd; granskningen S3 av #2040). **Ägarbeslutet 2026-12-03 upphävs (D1)** | 1–9, 13–22, 37, 38 | `capabilityDetection=interpretation` | medel–hög | ~6 USD + live-eval 3–5 USD |
 | PR-5 | Kontrakt och `dataMode` ur tolkningen; sajtanalysen via briefen | 23–25 | `integrationContracts`, `auditCapabilities` | medel | ~5 USD |
 | PR-6 | Tolkningen flyttas före delta-briefen och följdklassningen i `handler.ts`. `turn` styr turtyp, `changeScope`, kontextpolicy, reparation och mallupplåsning. F3-godkännande blir klick | 27, 29–36 | `followUpIntent` | medel (handler-ordning) | ~8 USD |
 | **Etapp 3: mall, sidor, komposer och Alina** | | | | | |
