@@ -69,7 +69,7 @@ Opus 5.5 och Fable 5.2 lades in 2026-12-07 från Claude-API-referensen, inte ver
 | `buildProfiles.defaults.ultra-opus` + `phaseRouting.ultra-opus` (`selected_build_model`, xhigh) | `claude-opus-5.5`       | hög        |
 | Extra hög · Opus fast pris / startkrav (skapa / förfina)                        | 20 / 15 resp. 35 / 15 krediter         | grind      |
 | `buildProfiles.defaults.super` + `phaseRouting.super` (`selected_build_model`, high) | `claude-fable-5.2`                 | hög        |
-| Super fast pris / startkrav (skapa / förfina)                                   | 50 / 30 resp. 95 / 50 krediter         | grind      |
+| Super fast pris / startkrav (skapa / förfina)                                   | 50 / 30 resp. 120 / 80 krediter (startkravet täcker ett tungt bygge utan cacheträffar, ägarbeslut 2026-12-08) | grind      |
 | `qualityToOwnEngineModel` | Premium använder Astra, övriga använder Sol | modellberoende |
 | `phaseRouting` fixer och verifier (Låg/Mellan/Hög), deploy-assistent (samtliga OpenAI-nivåer, Extra hög · Opus och Super) | `gpt-6.2-sol` | medel |
 | `perTierBriefing` pro / max / premium / codex / ultra / ultra-opus / super + `briefing.defaults.*` | `openai/gpt-6.2-sol` | medel      |

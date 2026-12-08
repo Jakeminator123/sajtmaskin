@@ -7,7 +7,8 @@
  * "support" är brief, verifierare och fixare. Ett test räknar om dem med
  * `calculateModelCost` och `calculateCustomerCharge` och kräver att
  * `TYPICAL_GENERATION_CREDITS` stämmer och att startkravet plus
- * övertrasseringen täcker det övre värdet. Ersätt profilerna med uppmätt
+ * övertrasseringen täcker det övre värdet, för Super även helt utan
+ * cacheträffar (ägarbeslut 2026-12-08). Ersätt profilerna med uppmätt
  * 90:e percentil från `/admin/genereringar` när det finns data vid 1 kr per credit.
  */
 import {

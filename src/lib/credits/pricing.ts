@@ -78,8 +78,10 @@ export const GENERATION_OVERDRAFT_CREDITS = 10;
  * 10 credits under det övre värdet i {@link TYPICAL_GENERATION_CREDITS}.
  * `typical-generation-cost.test.ts` låser det. Startkravet är aldrig lägre än
  * åtgärdens fasta pris, så ett adminsatt högre pris höjer också startkravet.
- * Hög, Extra hög och Super: övre typiska värdet minus övertrasseringen,
- * avrundat uppåt till närmaste 5.
+ * Hög och Extra hög: övre typiska värdet minus övertrasseringen, avrundat uppåt
+ * till närmaste 5. Super (ägarbeslut 2026-12-08): samma regel räknad på det
+ * övre värdets tokenprofil helt utan cacheträffar, 130 − 10 → 120 för bygge och
+ * 88 − 10 → 80 för ändring; testet räknar om båda.
  */
 export const GENERATION_START_CREDITS: {
   promptCreate: Record<ModelTier, number>;
@@ -93,7 +95,7 @@ export const GENERATION_START_CREDITS: {
     anthropic: 45,
     ultra: 75,
     "ultra-opus": 35,
-    super: 95,
+    super: 120,
   },
   promptRefine: {
     premium: 30,
@@ -103,7 +105,7 @@ export const GENERATION_START_CREDITS: {
     anthropic: 25,
     ultra: 40,
     "ultra-opus": 15,
-    super: 50,
+    super: 80,
   },
 };
 
