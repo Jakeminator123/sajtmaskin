@@ -198,7 +198,7 @@ describe("KostnadsfriFunnelDetailSection", () => {
         voiceFailed: 1, peeked: 3, buildClickFailed: 0, builderVisited: 8, medianBuilderMs: 3_600_000,
         buildFailed: 1, medianBuildMs: 42_000, buildLogAvailable: true,
       },
-      ctas: Object.fromEntries(KOSTNADSFRI_DETAIL_CTAS.map((cta) => [cta, cta === "cta-spara-konto" ? 2 : 0])) as
+      ctas: Object.fromEntries(KOSTNADSFRI_DETAIL_CTAS.map((cta) => [cta, cta === "cta-titta-forst" ? 2 : 0])) as
         KostnadsfriFunnelDetail["ctas"],
       byCampaign: [
         { key: "kampanj:Direktlänken", label: "Direktlänken", reached: stages([30, 24, 16, 12, 8, 6, 4, 1]) },
@@ -235,7 +235,7 @@ describe("KostnadsfriFunnelDetailSection", () => {
     expect(cells(engagement, "Kom tillbaka minst 30 min senare")).toEqual(["Kom tillbaka minst 30 min senare", "6"]);
     expect(cells(engagement, "Median tid på förslaget (alla besök)")[1]).toBe("2 min 5 s");
     expect(cells(engagement, "Median tid i byggaren")[1]).toBe("1 h");
-    expect(cells(screen.getByRole("table", { name: "Knapptryck" }), "Spara kontot (byggaren)")[1]).toBe("2");
+    expect(cells(screen.getByRole("table", { name: "Knapptryck" }), "Titta på utkastet först")[1]).toBe("2");
     const campaigns = screen.getByRole("table", { name: "Per kampanj" });
     expect(cells(campaigns, "Flöde x")).toEqual(["Flöde x", "10", "6 (60 %)", "4 (40 %)", "3 (30 %)", "2 (20 %)",
       "2 (20 %)", "1 (10 %)", "0 (0 %)"]);

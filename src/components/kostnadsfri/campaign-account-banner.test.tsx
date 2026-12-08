@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CAMPAIGN_CLAIM_MARKER_COOKIE,
@@ -24,13 +24,19 @@ vi.mock("@/components/auth/auth-modal", () => ({
     return null;
   },
 }));
-vi.mock("@/lib/auth/auth-store", () => ({
-  useAuthStore: (selector: (state: typeof store) => unknown) => selector(store),
-}));
+vi.mock("@/lib/auth/auth-store", () => {
+  const useAuthStore = (selector: (state: typeof store) => unknown) => selector(store);
+  useAuthStore.getState = () => store;
+  return { useAuthStore };
+});
 vi.mock("@/lib/builder/pending-builder-draft", () => ({
   currentBuilderReturnTo: () => "/builder",
 }));
 
+import {
+  requireCampaignRegistration,
+  useCampaignRegisterGate,
+} from "@/lib/kostnadsfri/campaign-register-gate";
 import { CampaignAccountBanner } from "./campaign-account-banner";
 
 function respond(status: number, body: unknown = {}) {
@@ -50,6 +56,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
   window.localStorage.clear();
+  useCampaignRegisterGate.setState({ request: null, resume: null });
 });
 
 describe("CampaignAccountBanner — slutför sparandet", () => {
@@ -126,41 +133,136 @@ describe("CampaignAccountBanner — slutför sparandet", () => {
   });
 });
 
-// H25: kunden sparar kontot för sitt kampanjprojekt, där kontots tre
-// gratisversioner inte gäller. Registreringsrutan ska inte lova dem här.
-describe("CampaignAccountBanner — spara kontot", () => {
-  it("öppnar registreringen utan löftet om kontots tre gratisversioner", () => {
-    const ownAccount = store.user;
-    store.user = { id: "user_campaign", provider: KOSTNADSFRI_CAMPAIGN_PROVIDER };
-    try {
-      const view = render(<CampaignAccountBanner />);
+// Ägarbeslut 2026-12-08: «Ladda hem eller publicera – så ska man få regga sig som kund».
+// Raden «Spara kontot» / «Dölj» är borta; registreringen öppnas av åtgärden.
+describe("CampaignAccountBanner — registrering vid nedladdning och publicering", () => {
+  const ownAccount = store.user;
+  const campaignAccount = { id: "user_campaign", provider: KOSTNADSFRI_CAMPAIGN_PROVIDER };
 
-      expect(view.getByRole("region", { name: "Spara kontot" })).toBeTruthy();
-      expect(authModalProps.mock.lastCall?.[0]).toMatchObject({ campaignProject: true });
-    } finally {
-      store.user = ownAccount;
-    }
+  beforeEach(() => {
+    window.localStorage.clear();
+    store.user = campaignAccount;
+  });
+
+  afterEach(() => {
+    store.user = ownAccount;
+  });
+
+  it("visar ingen spara-rad i byggaren", () => {
+    const view = render(<CampaignAccountBanner />);
+
+    expect(view.container.innerHTML).toBe("");
+    expect(view.queryByRole("region", { name: "Spara kontot" })).toBeNull();
+    expect(view.queryByRole("button", { name: "Spara kontot" })).toBeNull();
+    expect(view.queryByRole("button", { name: "Dölj" })).toBeNull();
+    expect(authModalProps).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["download", "Registrera dig för att ladda ner"],
+    ["publish", "Registrera dig för att publicera"],
+    ["github", "Registrera dig för att exportera"],
+  ] as const)("öppnar «%s» som registrering och sparar åtgärden", async (intent, heading) => {
+    const fetchMock = vi.fn().mockResolvedValue(respond(200, { success: true, slug: "inbjudan-a" }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<CampaignAccountBanner />);
+
+    act(() => {
+      expect(requireCampaignRegistration({ intent, chatId: "chat_1", versionId: "ver_1" })).toBe(true);
+    });
+
+    await waitFor(() => expect(authModalProps).toHaveBeenCalled());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/kostnadsfri/claim");
+    expect(JSON.parse(String(init.body))).toEqual({ action: "start", intent });
+    expect(authModalProps.mock.lastCall?.[0]).toMatchObject({
+      isOpen: true,
+      defaultMode: "register",
+      campaignProject: true,
+      purpose: { register: heading },
+    });
+    expect(readCampaignClaimPending()).toEqual({
+      slug: "inbjudan-a",
+      campaignUserId: "user_campaign",
+      resume: { intent, chatId: "chat_1", versionId: "ver_1" },
+    });
+  });
+
+  it("visar serverns besked och ingen ruta när registreringen inte kan starta", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(respond(409, { error: "Öppna inbjudan igen." })),
+    );
+    render(<CampaignAccountBanner />);
+
+    act(() => {
+      requireCampaignRegistration({ intent: "download", chatId: "chat_1", versionId: "ver_1" });
+    });
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Öppna inbjudan igen."));
+    expect(authModalProps).not.toHaveBeenCalled();
+    expect(useCampaignRegisterGate.getState().request).toBeNull();
+  });
+
+  it("fortsätter med åtgärden när projekten har flyttats till kundens konto", async () => {
+    const resume = { intent: "publish" as const, chatId: "chat_1", versionId: "ver_1" };
+    writeCampaignClaimPending({ slug: "inbjudan-a", campaignUserId: "user_campaign", resume });
+    store.user = ownAccount;
+    const fetchMock = vi.fn().mockResolvedValue(respond(200, { success: true, projects: 1 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CampaignAccountBanner />);
+
+    await waitFor(() => expect(useCampaignRegisterGate.getState().resume).toEqual(resume));
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({ action: "complete", intent: "publish" });
+    expect(toast.success).toHaveBeenCalledWith(
+      "Du är registrerad och sajten finns på ditt konto. Nu kan du publicera.",
+    );
+    expect(pendingStillSet()).toBe(false);
+  });
+
+  it("fortsätter inte med åtgärden när servern nekar flytten", async () => {
+    writeCampaignClaimPending({
+      slug: "inbjudan-a",
+      campaignUserId: "user_campaign",
+      resume: { intent: "download", chatId: "chat_1", versionId: "ver_1" },
+    });
+    store.user = ownAccount;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(respond(409, { error: "Inbjudan är redan sparad till ett konto." })),
+    );
+
+    render(<CampaignAccountBanner />);
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(useCampaignRegisterGate.getState().resume).toBeNull();
   });
 });
 
-// Trattloggen (2026-12-08): byggaren rapporterar tid och valet att spara kontot.
+// Trattloggen (2026-12-08): byggaren rapporterar att den visades och tiden i den.
+// Registreringens steg skriver servern (`/api/kostnadsfri/claim`), inte banderollen.
 describe("CampaignAccountBanner — trattloggen", () => {
-  it("rapporterar att byggaren visades och «Spara kontot» innan sparandet startar", async () => {
+  it("rapporterar att byggaren visades när sidan lämnas", () => {
     const ownAccount = store.user;
     store.user = { id: "user_campaign", provider: KOSTNADSFRI_CAMPAIGN_PROVIDER };
     window.localStorage.clear();
-    const fetchMock = vi.fn().mockResolvedValue(respond(200, { success: true, slug: "inbjudan-a" }));
+    const fetchMock = vi.fn().mockResolvedValue(respond(204));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      const view = render(<CampaignAccountBanner />);
-      fireEvent.click(view.getByRole("button", { name: "Spara kontot" }));
-      await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === "/api/kostnadsfri/claim")).toBe(true));
+      render(<CampaignAccountBanner />);
+      act(() => {
+        window.dispatchEvent(new Event("pagehide"));
+      });
       const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
       expect(url).toBe("/api/kostnadsfri/steg");
       expect(init.keepalive).toBe(true);
       const body = JSON.parse(String(init.body));
       expect(body.visitId).toMatch(/^[a-f0-9]{32}$/);
-      expect(body.events).toEqual([{ event: "byggare-visad" }, { event: "cta-spara-konto" }]);
+      expect(body.events[0]).toEqual({ event: "byggare-visad" });
+      for (const { event } of body.events) expect(["byggare-visad", "byggare-tid"]).toContain(event);
     } finally {
       store.user = ownAccount;
     }

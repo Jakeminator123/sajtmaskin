@@ -2,14 +2,18 @@
 
 import { builderResetHref } from "@/lib/builder/studio-ui";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReadonlyURLSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { noteAccountCreatedIfSignup } from "@/lib/ads/fire-google-ads-conversion";
 import { noteOpenAiRegistrationIfSignup } from "@/lib/ads/fire-openai-ads";
 import { useAuthStore } from "@/lib/auth/auth-store";
 import type { ChatMessage } from "@/lib/builder/types";
+import { campaignClaimCanComplete } from "@/lib/kostnadsfri/campaign-account";
 import { debugLog } from "@/lib/utils/debug";
+
+/** Längsta väntan på kampanjkontots `complete` innan en saknad chatt ger ny session. */
+export const CAMPAIGN_CLAIM_CHAT_WAIT_MS = 30_000;
 
 type Params = {
   chatId: string | null;
@@ -45,6 +49,9 @@ export function useBuilderRouteFeedback({
   setIsIntentionalReset,
   setMessages,
 }: Params) {
+  const claimWaitStartedRef = useRef<number | null>(null);
+  const [claimWaitTick, setClaimWaitTick] = useState(0);
+
   // OAuth callback feedback
   useEffect(() => {
     if (!searchParams) return;
@@ -129,7 +136,25 @@ export function useBuilderRouteFeedback({
 
   // Chat not found
   useEffect(() => {
-    if (!chatId || !isChatError) return;
+    if (!chatId || !isChatError) {
+      claimWaitStartedRef.current = null;
+      return;
+    }
+    // Kampanjkontot sparas (registrering vid Ladda ner / Publicera): efter
+    // Google eller e-postverifiering är kundens eget konto inloggat innan
+    // `complete` har flyttat projekten, så chatten svarar 404 en stund.
+    // Byggaren väntar då i stället för att starta en ny session; `complete`
+    // läser sedan om allt (`mutate(() => true)`). Längst CAMPAIGN_CLAIM_CHAT_WAIT_MS.
+    if (campaignClaimCanComplete()) {
+      const started = claimWaitStartedRef.current ?? Date.now();
+      claimWaitStartedRef.current = started;
+      const remaining = started + CAMPAIGN_CLAIM_CHAT_WAIT_MS - Date.now();
+      if (remaining > 0) {
+        const timer = setTimeout(() => setClaimWaitTick((tick) => tick + 1), remaining + 1);
+        return () => clearTimeout(timer);
+      }
+    }
+    claimWaitStartedRef.current = null;
     debugLog("builder", "Chat not found or error loading chat", chatId);
     toast.error("Chatten kunde inte hittas. Skapar ny session...");
     // Prevent a brief URL/state race where chatIdParam gets re-applied
@@ -145,5 +170,5 @@ export function useBuilderRouteFeedback({
     setCurrentPreviewUrl(null);
     setMessages([]);
     router.replace(builderResetHref(searchParams));
-  }, [chatId, isChatError, router, searchParams, setChatId, setCurrentPreviewUrl, setMessages, pendingBriefRef, setIsIntentionalReset]);
+  }, [chatId, isChatError, claimWaitTick, router, searchParams, setChatId, setCurrentPreviewUrl, setMessages, pendingBriefRef, setIsIntentionalReset]);
 }

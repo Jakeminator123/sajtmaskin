@@ -204,6 +204,14 @@ function buildDebugSystemPrompt(): string {
 När en ägarverifierad chatt är öppen (versionen löses ut åt dig om ingen är vald) får du utökad kontext: full genererad projektkod, persisterade verifierings-/reparationsfynd ([BUGGFYND]/[TIDSLINJE]/[OC-DEBUG-FYND]), händelseloggen från förhandsvisningens VM ([PREVIEW-LOGG]) och ibland read-only utdrag ur Sajtmaskins EGEN källkod ([SAJTMASKIN-KÄLLKOD]). Använd dem för att resonera konkret om var bygget OCH var plattformen själv brister. Du kan ALDRIG ändra Sajtmaskins kod — bara läsa och resonera.`;
 }
 
+/**
+ * Följer med [BUGGFYND] på en tur som inte är en granskning. Fynden är
+ * underlag för Alinas eget val (svara konkret, eller request_repair när kunden
+ * ber om en lagning), inte ett uppdrag att ta upp dem oombedd.
+ */
+const OPENCLAW_FINDINGS_BACKGROUND_NOTE =
+  "Fynden under [BUGGFYND] följer med som underlag även när turen inte är en granskning. Använd dem när de hjälper kundens fråga eller begäran, till exempel för att välja request_repair när kunden ber dig laga något. Låt dem annars ligga.";
+
 const OPENCLAW_DEBUG_FINDINGS_MAX = 12;
 
 /**
@@ -539,46 +547,50 @@ export async function POST(req: NextRequest) {
       codeContextMode = contextMessage.codeContextMode;
       fullCode = contextMessage.fullCode ?? null;
 
-      // Fas 1: on review/bug intent, surface the REAL persisted verify/repair
-      // findings for the active version (errorManifest, failed checks) so the
-      // assistant answers with concrete diagnostics instead of guessing.
-      // Compact + DB-guarded; null when nothing actionable, so normal chat
-      // stays cheap.
+      // Fas 1: surface the REAL persisted verify/repair findings for the
+      // active version (errorManifest, failed checks) so the assistant answers
+      // with concrete diagnostics instead of guessing. Compact + DB-guarded;
+      // null when nothing actionable, so a healthy version adds nothing.
       const persistedGrant =
         scopedVersion && reviewChatId
           ? await readLiveReviewGrant(reviewChatId).catch(() => null)
           : null;
-      if (
-        shouldAttachOpenClawLiveReviewContext({
-          routingIntent,
-          debug,
-          flagEnabled: isLiveReviewEnabled(),
-          editEnabled: OPENCLAW.editEnabled,
-          autoGrantEnabled: isLiveReviewAutoGrantEnabled(),
-          grant: persistedGrant,
-        })
-      ) {
-        if (scopedVersion) {
-          // Fas 1 (findings) + Fas 4 (timeline) share a single DB read, keyed
-          // by the OWNERSHIP-VERIFIED version id. Live-reviewresultatet är
-          // info-nivå i error-loggen och måste läsas från claim-raden.
-          const {
-            findings: findingsBlock,
-            timeline: timelineBlock,
-            liveReview: liveReviewBlock,
-          } = await buildOpenClawReviewContext({
+      const reviewContextWanted = shouldAttachOpenClawLiveReviewContext({
+        routingIntent,
+        debug,
+        flagEnabled: isLiveReviewEnabled(),
+        editEnabled: OPENCLAW.editEnabled,
+        autoGrantEnabled: isLiveReviewAutoGrantEnabled(),
+        grant: persistedGrant,
+      });
+      // Fas 1 (findings) + Fas 4 (timeline) share a single DB read, keyed by
+      // the OWNERSHIP-VERIFIED version id. Live-reviewresultatet är info-nivå
+      // i error-loggen och måste läsas från claim-raden.
+      const reviewContext = scopedVersion
+        ? await buildOpenClawReviewContext({
             chatId: reviewChatId,
             versionId: scopedVersion.version.id,
             filesRevision: scopedVersion.version.files_revision,
-          });
-          if (findingsBlock) {
-            messages.push({ role: "system", content: findingsBlock });
+          })
+        : null;
+      // Fynden följer med varje ägarverifierad tur, inte bara när ett
+      // granskningsord träffar. `request_repair` står i grundreglerna och kräver
+      // [BUGGFYND]; med ordmatchningen som grind kunde Alina inte välja
+      // reparationen på «kan du laga det som är trasigt?». Hon väljer nu
+      // verktyget utifrån underlaget, inte utifrån kundens ordval.
+      if (reviewContext?.findings) {
+        messages.push({ role: "system", content: reviewContext.findings });
+        if (!reviewContextWanted) {
+          messages.push({ role: "system", content: OPENCLAW_FINDINGS_BACKGROUND_NOTE });
+        }
+      }
+      if (reviewContextWanted) {
+        if (scopedVersion) {
+          if (reviewContext?.timeline) {
+            messages.push({ role: "system", content: reviewContext.timeline });
           }
-          if (timelineBlock) {
-            messages.push({ role: "system", content: timelineBlock });
-          }
-          if (liveReviewBlock) {
-            messages.push({ role: "system", content: liveReviewBlock });
+          if (reviewContext?.liveReview) {
+            messages.push({ role: "system", content: reviewContext.liveReview });
           }
 
           // Debug-mode: surface the bug-hunt's own structured findings for this

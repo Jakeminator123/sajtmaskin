@@ -52,9 +52,6 @@ const CTA_LABEL: Record<KostnadsfriDetailCta, string> = {
   "cta-ladda-ned": "Ladda ned sajten",
   "cta-projekt": "Öppna projektet",
   "cta-titta-forst": "Titta på utkastet först",
-  "cta-byt-konto": "Byt konto",
-  "cta-spara-konto": "Spara kontot (byggaren)",
-  "cta-senare": "Senare (byggaren)",
 };
 
 /** «12 s», «3 min 20 s», «1 h 5 min»; streck när mätning saknas. */

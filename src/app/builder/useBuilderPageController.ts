@@ -1073,6 +1073,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     // External data
     versions,
     effectiveVersionsList: derived.effectiveVersionsList,
+    versionIdSet: derived.versionIdSet,
     mutateVersions,
 
     // Messaging

@@ -77,7 +77,7 @@ describe("POST /api/kostnadsfri/<slug>/steg", () => {
   it("rejects builder-only and server-only events, bad ids and oversized batches", async () => {
     const bad = [
       { visitId: VISIT, events: [{ event: "klick" }] },
-      { visitId: VISIT, events: [{ event: "cta-spara-konto" }] },
+      { visitId: VISIT, events: [{ event: "byggare-visad" }] },
       { visitId: "not-hex", events: [{ event: "sidvisning" }] },
       { visitId: VISIT, events: [] },
       { visitId: VISIT, events: Array.from({ length: 21 }, () => ({ event: "sidtid", value: 1 })) },

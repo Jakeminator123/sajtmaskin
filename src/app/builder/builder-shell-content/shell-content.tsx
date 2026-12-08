@@ -19,6 +19,12 @@ import { RequireAuthModal } from "@/components/auth/require-auth-modal";
 import { registerBuilderBridge } from "@/lib/openclaw/builder-bridge";
 import { revokeOpenClawBuildConsent, useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import { CampaignAccountBanner } from "@/components/kostnadsfri/campaign-account-banner";
+import {
+  requireCampaignRegistration,
+  useCampaignRegisterGate,
+  useCampaignRegisterResume,
+  type CampaignRegisterTarget,
+} from "@/lib/kostnadsfri/campaign-register-gate";
 import { currentBuilderReturnTo } from "@/lib/builder/pending-builder-draft";
 import { useAuthStore } from "@/lib/auth/auth-store";
 import { requestF3Rebuild } from "@/lib/builder/project-env-events";
@@ -26,6 +32,7 @@ import { setBuilderCubeEnabled, useBuilderCubeEnabled } from "@/lib/builder/buil
 import { resolveChatCollapseStatusText } from "@/lib/builder/chat-collapse-status";
 import { localizeVerificationSummary } from "@/lib/builder/version-history-status-labels";
 import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 import {
   Sheet,
   SheetContent,
@@ -126,6 +133,57 @@ export function BuilderShellContent(vm: BuilderViewModel) {
     handleApproveBuildPlan,
   } = useShellF3TipsChrome(vm, sendMessage);
 
+  // Kampanjkontot registreras först vid export och publicering (ägarbeslut
+  // 2026-12-08); efter registreringen fortsätter åtgärden kunden startade.
+  // `null` = headerns export av den aktiva versionen; ett återupptagande bär
+  // den chatt och version kunden valde (även i versionshistoriken).
+  const [githubExportTarget, setGithubExportTarget] = useState<CampaignRegisterTarget | null>(null);
+  const openGithubExport = useCallback(
+    (target: CampaignRegisterTarget | null = null) => {
+      setGithubExportTarget(target);
+      setGithubExportOpen(true);
+    },
+    [setGithubExportOpen],
+  );
+  const closeGithubExport = useCallback(() => {
+    setGithubExportOpen(false);
+    setGithubExportTarget(null);
+  }, [setGithubExportOpen]);
+  const openDeployDialog = vm.handleOpenDeployDialog;
+  // Versionsarket (mobil) är en modal Radix-yta som spärrar klick utanför sig;
+  // det stängs när registreringsrutan ska öppnas från dess nedladdningsknapp.
+  useEffect(
+    () =>
+      useCampaignRegisterGate.subscribe((state) => {
+        if (state.request) setIsVersionSheetOpen(false);
+      }),
+    [],
+  );
+  const handleExportGitHub = useCallback(() => {
+    if (
+      requireCampaignRegistration({
+        intent: "github",
+        chatId: vm.chatId,
+        versionId: vm.activeVersionId,
+      })
+    ) {
+      return;
+    }
+    openGithubExport();
+  }, [openGithubExport, vm.chatId, vm.activeVersionId]);
+  const handleDeployProduction = useCallback(() => {
+    if (
+      requireCampaignRegistration({
+        intent: "publish",
+        chatId: vm.chatId,
+        versionId: vm.activeVersionId,
+      })
+    ) {
+      return;
+    }
+    openDeployDialog();
+  }, [openDeployDialog, vm.chatId, vm.activeVersionId]);
+
   const {
     latestPendingReply,
     catalogPickDisabled,
@@ -153,6 +211,32 @@ export function BuilderShellContent(vm: BuilderViewModel) {
     setF3Status,
     sendMessage,
     isInteractionLocked,
+  });
+
+  // Publiceringen gäller den aktiva versionen. Efter en omdirigering är den
+  // senaste versionen aktiv igen, så versionen kunden valde väljs först; själva
+  // publiceringen bekräftar kunden i rutan som förut. Är versionsvalet spärrat
+  // (ett bygge pågår) öppnas ingen ruta för fel version.
+  const activeVersionIdForResume = vm.activeVersionId;
+  const resumePublish = useCallback(
+    (target: CampaignRegisterTarget) => {
+      if (target.versionId && target.versionId !== activeVersionIdForResume) {
+        if (isInteractionLocked) {
+          toast.info("Kontot är sparat. Välj versionen och tryck på Publicera igen när bygget är klart.");
+          return;
+        }
+        handleVersionSelect(target.versionId);
+      }
+      openDeployDialog();
+    },
+    [activeVersionIdForResume, isInteractionLocked, handleVersionSelect, openDeployDialog],
+  );
+  useCampaignRegisterResume({
+    chatId: vm.chatId,
+    activeVersionId: vm.activeVersionId,
+    knownVersionIds: vm.versionIdSet,
+    onGithub: openGithubExport,
+    onPublish: resumePublish,
   });
 
   const { previewTabRef, toggleInspectFromChat, returnToMobileChat } = useMobilePreviewInspection({
@@ -360,8 +444,8 @@ export function BuilderShellContent(vm: BuilderViewModel) {
           setHasMountedImportModal(true);
           vm.setIsImportModalOpen(true);
         }}
-        onExportGitHub={() => setGithubExportOpen(true)}
-        onDeployProduction={vm.handleOpenDeployDialog}
+        onExportGitHub={handleExportGitHub}
+        onDeployProduction={handleDeployProduction}
         onDomainSearch={() => {
           // A publication exists if there is a live deployment or a known
           // hosting project — from the current session OR hydrated on reload.
@@ -613,7 +697,8 @@ export function BuilderShellContent(vm: BuilderViewModel) {
           <BuilderShellDialogs
             vm={vm}
             githubExportOpen={githubExportOpen}
-            setGithubExportOpen={setGithubExportOpen}
+            githubExportTarget={githubExportTarget}
+            onGithubExportClose={closeGithubExport}
             hasGitHub={hasGitHub}
             githubUsername={authUser?.github_username ?? null}
           />

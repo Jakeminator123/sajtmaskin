@@ -359,7 +359,7 @@ describe("getKostnadsfriStepFunnel", () => {
       visited: 2, revisited: 1, medianPageMs: 90_000, medianToBuildClickMs: 90_000, voicePlayed: 1,
       buildFailed: 0, medianBuildMs: 45_000, buildLogAvailable: true,
     });
-    expect(detail.ctas).toMatchObject({ "cta-byggaren": 1, "cta-spara-konto": 0 });
+    expect(detail.ctas).toMatchObject({ "cta-byggaren": 1, "cta-titta-forst": 0 });
     expect(detail.byCampaign.map((row) => [row.label, row.reached.accepted, row.reached.accountSaved]))
       .toEqual([["Direktlänken", 1, 1], ["Flöde flode-1", 1, 0]]);
     expect(detail.byIndustry.map((row) => row.key)).toEqual(["it", "okand"]);

@@ -46,16 +46,17 @@ export const KOSTNADSFRI_PAGE_FUNNEL_EVENTS = [
   "cta-ladda-ned", // «Ladda ned»
   "cta-projekt", // «Gå till Projekt»
   "cta-titta-forst", // hälsningens «Titta först» / «Stäng»
-  "cta-byt-konto", // «Byt konto och fortsätt»
   "visa-mobil", // växlade förslaget till mobilvy
 ] as const;
 
-/** Byggaren med inbjudans osparade kampanjkonto. */
+/**
+ * Byggaren med inbjudans osparade kampanjkonto. Registreringen (rutan vid
+ * Ladda ner, GitHub och Publicera) loggas av servern i `page_views`
+ * (`/registrering-kampanj/*`, campaign-register-events.ts), inte här.
+ */
 export const KOSTNADSFRI_BUILDER_FUNNEL_EVENTS = [
   "byggare-visad", // byggaren laddades, en gång per sidladdning
   "byggare-tid", // value: synlig tid i byggaren i ms hittills under besöket (största värdet per besök gäller)
-  "cta-spara-konto", // «Spara kontot»
-  "cta-senare", // «Senare» på spara-raden
 ] as const;
 
 export const KOSTNADSFRI_FUNNEL_EVENTS = [

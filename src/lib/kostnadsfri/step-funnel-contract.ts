@@ -83,9 +83,6 @@ export const KOSTNADSFRI_DETAIL_CTAS = [
   "cta-ladda-ned",
   "cta-projekt",
   "cta-titta-forst",
-  "cta-byt-konto",
-  "cta-spara-konto",
-  "cta-senare",
 ] as const;
 export type KostnadsfriDetailCta = (typeof KOSTNADSFRI_DETAIL_CTAS)[number];
 

@@ -262,21 +262,25 @@ export function describeDossierStatus(
 }
 
 /**
- * H13: extra badge for a dossier whose catalog acceptance is not done
- * (`verificationStatus: "unverified"`); null when accepted. Shown next to the
- * status badge. It never changes the status, the default pick or the selection.
+ * H13: extra badge for a wired (`hard`) dossier whose catalog acceptance is
+ * not done (`verificationStatus: "unverified"`); null when accepted. Shown
+ * next to the status badge. It never changes the status, the default pick or
+ * the selection.
+ *
+ * A standalone (`soft`) block gets no badge: it has no coupling to an outside
+ * service to confirm, and a badge on every row tells the customer nothing
+ * while no catalog dossier is accepted. The status still reaches the payload
+ * and Backoffice, where the catalog owner reads it.
  */
 export function describeDossierVerification(
   entry: Pick<DossierOverviewEntry, "verificationStatus" | "class">,
 ): DossierStatusDescriptor | null {
+  if (entry.class !== "hard") return null;
   if (entry.verificationStatus !== "unverified") return null;
   return {
     label: "Obekräftad koppling",
     tone: "warning",
-    hint:
-      entry.class === "hard"
-        ? "Kopplingen till tjänsten är inte provad hela vägen ännu. Prova funktionen i förhandsvisningen innan du publicerar."
-        : "Byggblocket är inte slutprovat ännu. Prova funktionen i förhandsvisningen innan du publicerar.",
+    hint: "Kopplingen till tjänsten är inte provad hela vägen ännu. Prova funktionen i förhandsvisningen innan du publicerar.",
   };
 }
 
