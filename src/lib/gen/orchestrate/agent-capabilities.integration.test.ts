@@ -62,4 +62,12 @@ describe("Alinas kapabilitetsval i planeraren", () => {
       { literalCustomerExclusions: ["booking"], orderedGame: false },
     )).toEqual(["content-comparison"]);
   });
+
+  // Ägarbeslut 2026-12-08 (katalogval): bokning kräver kundens egna ord, som 3D.
+  it("släpper inte Alinas bokningsval men behåller vanliga funktioner", () => {
+    expect(resolveAgentCapabilityCandidates(
+      ["booking", "data-table"],
+      { literalCustomerExclusions: [], orderedGame: false },
+    )).toEqual(["data-table"]);
+  });
 });

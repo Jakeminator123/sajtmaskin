@@ -11,6 +11,7 @@ describe("buildAgentCapabilityCatalogPrompt", () => {
     }
     expect(prompt).toContain('"references":{"capabilities":["id"]}');
     expect(prompt).toContain("kundens uttryckliga bortval vinner");
+    expect(prompt).toContain("3D och bokning kräver kundens egna ord; föreslå dem annars");
     expect(prompt.length).toBeLessThan(4_000);
   });
 });
