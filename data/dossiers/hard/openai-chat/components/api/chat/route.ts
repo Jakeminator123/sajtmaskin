@@ -6,6 +6,7 @@ import {
   createUIMessageStreamResponse,
   type UIMessage,
 } from "ai";
+import { ASSISTANT_SYSTEM_PROMPT } from "./assistant-persona";
 
 export const runtime = "edge";
 export const maxDuration = 30;
@@ -110,8 +111,10 @@ export async function POST(req: Request) {
 
     const result = streamText({
       model: openai.responses("gpt-6.2-sol"),
-      system:
-        "You are a helpful assistant for this site's visitors. Answer concisely. If a question is outside your knowledge, say so.",
+      // The persona lives in the rewritable file beside this one: this route
+      // is restored byte-for-byte on every save, so a prompt written here
+      // would be lost.
+      system: ASSISTANT_SYSTEM_PROMPT,
       messages: modelMessages,
       maxOutputTokens: VISITOR_OUTPUT_TOKEN_BUDGET,
       maxRetries: 0,

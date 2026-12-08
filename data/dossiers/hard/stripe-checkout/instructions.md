@@ -23,4 +23,5 @@ Never invent price IDs, collect card details, or present this as a subscription.
 - In Stripe test mode, use card `4242 4242 4242 4242`, any future date, any CVC.
 - Server logs show `[POST] /api/checkout-session 200`.
 - After payment, the user lands on the success page.
+- When Stripe rejects the request (unknown Price, recurring Price, wrong key mode) — the route returns 500 `checkout-failed`, the visitor sees the button's own retry text, and Stripe's reason is in the server log, not in the response.
 - With `STRIPE_SECRET_KEY` empty — the route returns 503 `payments-not-configured`, clicking the (still enabled) pay button opens the demo modal with the `IntegrationConfigNotice`, Escape/outside-click closes it, and no raw error/status code is shown to the visitor.
