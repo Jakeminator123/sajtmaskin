@@ -5,6 +5,7 @@ import { extractContent } from "@/lib/backoffice/content-extractor";
 import { generateBackofficeFiles } from "@/lib/backoffice/template-generator";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { withRateLimit } from "@/lib/rate-limit";
+import { refuseCampaignAccountDownload } from "@/lib/kostnadsfri/campaign-account-guard";
 import { sanitizeProjectPath } from "@/lib/utils/path-utils";
 import { getEngineVersionForChatByIdForRequest } from "@/lib/tenant";
 import { parseCodeFilesFromFilesJson } from "@/lib/gen/version-manager";
@@ -183,6 +184,9 @@ export async function POST(request: NextRequest) {
     if (!user) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
+    // Kampanjkontot registreras först (ägarbeslut 2026-12-08).
+    const refused = await refuseCampaignAccountDownload(request, user);
+    if (refused) return refused;
 
     try {
       const body = asRecord(await request.json().catch(() => null));
@@ -241,6 +245,9 @@ export async function GET(request: NextRequest) {
     if (!user) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
+    // Kampanjkontot registreras först (ägarbeslut 2026-12-08).
+    const refused = await refuseCampaignAccountDownload(request, user);
+    if (refused) return refused;
 
     const searchParams = request.nextUrl.searchParams;
     const chatId = searchParams.get("chatId");

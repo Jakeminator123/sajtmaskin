@@ -5,6 +5,10 @@ import { useVersions } from "@/lib/hooks/useVersions";
 import type { PreviewStatusApiJson } from "@/lib/gen/preview/preview-contract";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth/auth-store";
+import {
+  requireCampaignRegistration,
+  versionZipDownloadUrl,
+} from "@/lib/kostnadsfri/campaign-register-gate";
 import type {
   AcceptRepairResponse,
   BlobExportResponse,
@@ -152,14 +156,12 @@ export function useVersionHistoryActions({
 
     const versionId = version.id || version.versionId || null;
     if (!versionId) return;
+    // Kampanjkontot registreras först (ägarbeslut 2026-12-08).
+    if (requireCampaignRegistration({ intent: "download", chatId, versionId })) return;
     setDownloadingVersionId(versionId);
 
     try {
-      window.open(
-        `${engineChatBaseUrl(chatId)}/versions/${encodeURIComponent(versionId)}/download?format=zip`,
-        "_blank",
-        "noopener,noreferrer",
-      );
+      window.open(versionZipDownloadUrl(chatId, versionId), "_blank", "noopener,noreferrer");
       toast.success("Download started");
     } catch (error) {
       console.error("Download error:", error);
@@ -175,6 +177,8 @@ export function useVersionHistoryActions({
 
     const versionId = version.id || version.versionId || null;
     if (!versionId) return;
+    // Kampanjkontot registreras först; efteråt startar ZIP-nedladdningen.
+    if (requireCampaignRegistration({ intent: "download", chatId, versionId })) return;
     setExportingVersionId(versionId);
 
     try {
