@@ -19,6 +19,11 @@ import { RequireAuthModal } from "@/components/auth/require-auth-modal";
 import { registerBuilderBridge } from "@/lib/openclaw/builder-bridge";
 import { revokeOpenClawBuildConsent, useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import { CampaignAccountBanner } from "@/components/kostnadsfri/campaign-account-banner";
+import {
+  requireCampaignRegistration,
+  useCampaignRegisterGate,
+  useCampaignRegisterResume,
+} from "@/lib/kostnadsfri/campaign-register-gate";
 import { currentBuilderReturnTo } from "@/lib/builder/pending-builder-draft";
 import { useAuthStore } from "@/lib/auth/auth-store";
 import { requestF3Rebuild } from "@/lib/builder/project-env-events";
@@ -125,6 +130,50 @@ export function BuilderShellContent(vm: BuilderViewModel) {
     setIsFigmaInputOpen,
     handleApproveBuildPlan,
   } = useShellF3TipsChrome(vm, sendMessage);
+
+  // Kampanjkontot registreras först vid export och publicering (ägarbeslut
+  // 2026-12-08); efter registreringen fortsätter åtgärden kunden startade.
+  const openGithubExport = useCallback(() => setGithubExportOpen(true), [setGithubExportOpen]);
+  const openDeployDialog = vm.handleOpenDeployDialog;
+  useCampaignRegisterResume({
+    chatId: vm.chatId,
+    activeVersionId: vm.activeVersionId,
+    onGithub: openGithubExport,
+    onPublish: openDeployDialog,
+  });
+  // Versionsarket (mobil) är en modal Radix-yta som spärrar klick utanför sig;
+  // det stängs när registreringsrutan ska öppnas från dess nedladdningsknapp.
+  useEffect(
+    () =>
+      useCampaignRegisterGate.subscribe((state) => {
+        if (state.request) setIsVersionSheetOpen(false);
+      }),
+    [],
+  );
+  const handleExportGitHub = useCallback(() => {
+    if (
+      requireCampaignRegistration({
+        intent: "github",
+        chatId: vm.chatId,
+        versionId: vm.activeVersionId,
+      })
+    ) {
+      return;
+    }
+    openGithubExport();
+  }, [openGithubExport, vm.chatId, vm.activeVersionId]);
+  const handleDeployProduction = useCallback(() => {
+    if (
+      requireCampaignRegistration({
+        intent: "publish",
+        chatId: vm.chatId,
+        versionId: vm.activeVersionId,
+      })
+    ) {
+      return;
+    }
+    openDeployDialog();
+  }, [openDeployDialog, vm.chatId, vm.activeVersionId]);
 
   const {
     latestPendingReply,
@@ -360,8 +409,8 @@ export function BuilderShellContent(vm: BuilderViewModel) {
           setHasMountedImportModal(true);
           vm.setIsImportModalOpen(true);
         }}
-        onExportGitHub={() => setGithubExportOpen(true)}
-        onDeployProduction={vm.handleOpenDeployDialog}
+        onExportGitHub={handleExportGitHub}
+        onDeployProduction={handleDeployProduction}
         onDomainSearch={() => {
           // A publication exists if there is a live deployment or a known
           // hosting project — from the current session OR hydrated on reload.

@@ -264,7 +264,6 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     const builderCall = fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder");
     expect(bodyOf(builderCall)).toEqual({
       kind: "builder",
-      switchAccount: false,
       start: {
         answers: [
           { questionId: "focus", choiceId: "offering-0" },
@@ -354,23 +353,33 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(screen.queryByRole("log")).toBeNull();
   });
 
-  it("ber en mottagare som är inloggad med ett annat konto att byta konto, utan ordet demo", async () => {
-    answerFlow(
+  // Kund direkt (ägarbeslut 2026-12-08): inget kontobyte att bekräfta före byggaren.
+  it("går direkt till byggaren utan något steg att godkänna, även för den som är inloggad med ett annat konto", async () => {
+    const fetchMock = answerFlow(
       { remaining: 3, canStart: true, inBuilder: false },
-      async () => new Response(JSON.stringify({
-        requiresAccountSwitch: true,
-        error: "Du är inloggad med ett annat konto. Byt konto för att öppna byggaren för Jalles Taxi AB.",
-      }), { status: 409 }),
+      async () => new Response(JSON.stringify({ url: "/builder?project=p&chatId=c" }), { status: 200 }),
     );
-    render(<QuickDemoPage {...mailProps} />);
-    await screen.findByRole("heading", { name: alina.questions[0].prompt });
-    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
-    for (let index = 0; index < alina.questions.length; index += 1) {
-      fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
+    const assign = vi.fn();
+    const original = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...original, hash: "", origin: original.origin, assign } });
+    try {
+      render(<QuickDemoPage {...mailProps} />);
+      await screen.findByRole("heading", { name: alina.questions[0].prompt });
+      const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+      for (let index = 0; index < alina.questions.length; index += 1) {
+        fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
+      }
+      fireEvent.click(await within(panel).findByRole("button", { name: "Bygg vår sajt" }));
+      await waitFor(() => expect(assign).toHaveBeenCalledWith(expect.stringContaining("/builder?project=p&chatId=c")));
+      const builderCalls = fetchMock.mock.calls.map(bodyOf).filter((body) => body.kind === "builder");
+      expect(builderCalls).toHaveLength(1);
+      expect(builderCalls[0]).not.toHaveProperty("switchAccount");
+      for (const label of [/Byt konto/, /Stanna här/, /Senare/, /Jag är kund/i]) {
+        expect(screen.queryByRole("button", { name: label })).toBeNull();
+      }
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: original });
     }
-    fireEvent.click(await within(panel).findByRole("button", { name: "Bygg vår sajt" }));
-    expect(await screen.findByRole("button", { name: "Byt konto och fortsätt" })).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/demo/i);
   });
 
   it("erbjuder «Fortsätt där ni slutade» utan frågor när sajten redan ligger i byggaren", async () => {
@@ -387,7 +396,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     fireEvent.click(proceed);
     await waitFor(() => expect(fetchMock.mock.calls.some((call) => bodyOf(call).kind === "builder")).toBe(true));
     const builderCall = fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder");
-    expect(bodyOf(builderCall)).toEqual({ kind: "builder", switchAccount: false });
+    expect(bodyOf(builderCall)).toEqual({ kind: "builder" });
     expect((await within(panel).findByRole("alert")).textContent).toBe("Fortsätt redigera i byggaren.");
   });
 

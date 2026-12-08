@@ -239,4 +239,26 @@ describe("AuthModal registreringslöftet", () => {
     expect(view.queryAllByText(/tre/i).map((node) => node.textContent)).toEqual([]);
     view.unmount();
   });
+
+  // Ägarbeslut 2026-12-08: rutan säger vilken åtgärd registreringen låser upp.
+  it("visar åtgärdens rubrik och text när rutan öppnas av Ladda ner", () => {
+    const purpose = {
+      register: "Registrera dig för att ladda ner",
+      login: "Logga in för att ladda ner",
+      text: "Sedan startar nedladdningen av sig själv.",
+    };
+    const view = render(
+      <AuthModal isOpen onClose={vi.fn()} defaultMode="register" campaignProject purpose={purpose} />,
+    );
+
+    expect(view.getByRole("heading", { name: purpose.register })).toBeTruthy();
+    expect(view.getByText(purpose.text)).toBeTruthy();
+    view.unmount();
+
+    const login = render(
+      <AuthModal isOpen onClose={vi.fn()} defaultMode="login" campaignProject purpose={purpose} />,
+    );
+    expect(login.getByRole("heading", { name: purpose.login })).toBeTruthy();
+    login.unmount();
+  });
 });

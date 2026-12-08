@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth/auth";
 import { getProjectByIdForOwner, getProjectData } from "@/lib/db/services/projects";
 import { sanitizeProjectPath } from "@/lib/utils/path-utils";
 import { trackSiteDownload } from "@/lib/analytics/track-site-download";
+import { refuseCampaignAccountDownload } from "@/lib/kostnadsfri/campaign-account-guard";
 import JSZip from "jszip";
 import {
   importedFileContentForExport,
@@ -40,6 +41,9 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
         { status: 401 },
       );
     }
+    // Kampanjkontot registreras först (ägarbeslut 2026-12-08).
+    const refused = await refuseCampaignAccountDownload(request, user);
+    if (refused) return refused;
 
     // Get project
     const project = await getProjectByIdForOwner(projectId, { userId: user.id });
