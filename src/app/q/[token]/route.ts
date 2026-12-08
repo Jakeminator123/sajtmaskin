@@ -1,3 +1,5 @@
+import { after } from "next/server";
+import { recordKostnadsfriFunnelEvents } from "@/lib/db/services/kostnadsfri-funnel-events";
 import { resolveQuickReadToken } from "@/lib/db/services/kostnadsfri-quick-mail-link";
 
 const headers = {
@@ -57,6 +59,18 @@ export async function GET(_request: Request, { params }: { params: Promise<{ tok
     return html(unavailableHtml, 503);
   }
   if (!invite) return html(goneHtml, 404);
+  // Trattloggen (2026-12-08): one `klick` row with the mail id the token was
+  // issued for, written after the response. It counts link scanners too, so the
+  // admin shows it beside the page load. A failed write never touches the redirect.
+  const { slug } = invite.page;
+  const messageId = invite.trace.mailId;
+  after(async () => {
+    try {
+      await recordKostnadsfriFunnelEvents([{ slug, messageId, visitId: null, event: "klick" }]);
+    } catch {
+      console.error("[q] Kunde inte registrera klicket");
+    }
+  });
   // Relative redirects stay on this host. The browser preserves an old link's
   // fragment; the server never receives or returns the edit capability here.
   return new Response(null, { status: 307, headers: {

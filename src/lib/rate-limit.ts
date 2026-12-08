@@ -40,6 +40,10 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   // credential: durable per-IP bucket across instances.
   "kostnadsfri:verify": { maxRequests: 10, windowMs: 15 * 60 * 1000 },
   "kostnadsfri:demo": { maxRequests: 45, windowMs: 60 * 1000 },
+  // Trattloggen (2026-12-08): förslagssidan och byggaren skickar händelser i
+  // små omgångar. Egen bucket, så att statistiken aldrig tar demo-routens
+  // budget (bygget) eller tvärtom.
+  "kostnadsfri:steg": { maxRequests: 60, windowMs: 60 * 1000 },
   "kostnadsfri:claim": { maxRequests: 10, windowMs: 15 * 60 * 1000 },
   "contact:submit": { maxRequests: 10, windowMs: 10 * 60 * 1000 },
   "audit:create": { maxRequests: 4, windowMs: 10 * 60 * 1000 },
