@@ -32,7 +32,7 @@
     {
       "vendor": "Anthropic",
       "url": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "note": "Added 2026-12-07 for Claude Opus 5.5 ($4/$20) and Claude Fable 5.2 ($8/$40) from the Claude API reference; not verified with a billed call of our own. Opus 5.5 cache reads $0.20 per the same reference; Fable 5.2 cache read/write use the 0.1x/1.25x multipliers of the other Claude rows (assumption)."
+      "note": "Added 2026-12-07 for Claude Opus 5.5 ($4/$20) and Claude Fable 5.2 ($8/$40) from the Claude API reference; not verified with a billed call of our own. Opus 5.5 and Fable 5.2 cache reads $0.20 per the same reference (Fable corrected from $0.80 on 2026-12-08); cache writes use the 1.25x multiplier of the other Claude rows (assumption)."
     }
   ],
   "unit": "usd_per_1M_tokens",
