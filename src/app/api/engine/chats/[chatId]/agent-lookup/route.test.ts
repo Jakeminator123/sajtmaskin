@@ -95,10 +95,22 @@ describe("POST /api/engine/chats/[chatId]/agent-lookup", () => {
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ ok: false, error: "needs_approval" });
     expect(mocks.readPublicSourcePage).not.toHaveBeenCalled();
+    // Kortet som väntar på kunden drar ingen läsning ur kvoten.
+    expect(mocks.rateLimitKeys).toEqual([]);
   });
 
+  it.each(["expired", "canceled", "registration_failed", "pending_payment"])(
+    "en domänorder med status %s gör inte domänen till projektets egen",
+    async (status) => {
+      mocks.getDomainOrderSummary.mockResolvedValue({ status, linked: false });
+      const res = await POST(req({ kind: "read_source_page", url: "https://salong.se/" }), context());
+      expect(res.status).toBe(409);
+      expect(mocks.readPublicSourcePage).not.toHaveBeenCalled();
+    },
+  );
+
   it("projektets egen domän läses utan kort, men inte med en frågesträng", async () => {
-    mocks.getDomainOrderSummary.mockResolvedValue({ status: "active", linked: true });
+    mocks.getDomainOrderSummary.mockResolvedValue({ status: "registered", linked: true });
     const own = await POST(req({ kind: "read_source_page", url: "https://www.salong.se/om-oss" }), context());
     expect(own.status).toBe(200);
     expect(mocks.getDomainOrderSummary).toHaveBeenCalledWith("user_1", "chat_1", "salong.se");

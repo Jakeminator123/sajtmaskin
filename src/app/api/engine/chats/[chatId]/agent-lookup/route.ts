@@ -56,6 +56,27 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
   if (!body.success) return NextResponse.json({ ok: false, error: "invalid_body" }, { status: 400 });
   const lookup = body.data;
 
+  // Sidläsning utan kundens godkännande: bara projektets egen, registrerade
+  // domän utan frågesträng. Prövas före rate limit, så ett kort som väntar på
+  // kunden inte drar en läsning ur kvoten.
+  let pageUrl: URL | null = null;
+  if (lookup.kind === "read_source_page") {
+    pageUrl = parseWebsiteInputUrl(lookup.url);
+    if (!pageUrl || !pageUrl.hostname.includes(".") || !validateSsrfTarget(pageUrl).ok) {
+      return NextResponse.json({ ok: false, error: "invalid_url" }, { status: 400 });
+    }
+    pageUrl.hash = "";
+    if (lookup.approved !== true) {
+      const host = pageUrl.hostname.toLowerCase().replace(/^www\./u, "");
+      const { getDomainOrderSummary } = await import("@/lib/db/services/domain-orders");
+      const own = await getDomainOrderSummary(user.id, chatId, host).catch(() => null);
+      // En utgången, avbruten eller misslyckad order gör inte domänen till kundens.
+      if (own?.status !== "registered" || pageUrl.search) {
+        return NextResponse.json({ ok: false, error: "needs_approval" }, { status: 409 });
+      }
+    }
+  }
+
   return withRateLimit(req, RATE_LIMIT_KEY[lookup.kind], async () => {
     try {
       if (lookup.kind === "search_web") {
@@ -66,21 +87,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
       }
 
       if (lookup.kind === "read_source_page") {
-        const url = parseWebsiteInputUrl(lookup.url);
-        if (!url || !url.hostname.includes(".") || !validateSsrfTarget(url).ok) {
-          return NextResponse.json({ ok: false, error: "invalid_url" }, { status: 400 });
-        }
-        url.hash = "";
-        if (lookup.approved !== true) {
-          const host = url.hostname.toLowerCase().replace(/^www\./u, "");
-          const { getDomainOrderSummary } = await import("@/lib/db/services/domain-orders");
-          const own = await getDomainOrderSummary(user.id, chatId, host).catch(() => null);
-          if (!own || url.search) {
-            return NextResponse.json({ ok: false, error: "needs_approval" }, { status: 409 });
-          }
-        }
         const { readPublicSourcePage } = await import("@/lib/webscraper");
-        const page = await readPublicSourcePage(url.href, req.signal).catch(() => null);
+        const page = pageUrl ? await readPublicSourcePage(pageUrl.href, req.signal).catch(() => null) : null;
         if (!page) return NextResponse.json({ ok: false, error: "unreadable" }, { status: 422 });
         return NextResponse.json({ ok: true, turn: buildSourcePageTurn(page) }, { headers: NO_STORE });
       }

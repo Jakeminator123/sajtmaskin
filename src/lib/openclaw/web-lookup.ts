@@ -12,8 +12,8 @@
  *   {@link WEB_LOOKUP_MAX_PER_QUESTION} betalda uppslag per kundfråga, inom
  *   det delade rundtaket för uppslag (`READ_FILES_MAX_ROUNDS`).
  * - `read_source_page`: läser en publik sida. Utan kundens bekräftelse bara en
- *   adress som kunden själv skrivit i samtalet (samma värd, ingen frågesträng
- *   som kunden inte skrev) eller projektets egen domän. Annars visas ett kort
+ *   adress som kunden själv skrivit i samtalet (samma värd och sökväg, ingen
+ *   frågesträng som kunden inte skrev) eller projektets egen domän. Annars visas ett kort
  *   och kunden väljer. Skälet är att en adress modellen själv väljer kan bära
  *   samtalsdata ut till en främmande server (promptinjektion från en läst sida).
  * - `check_domain`: tillgänglighet och pris för upp till tre namn, valfri TLD.
@@ -120,10 +120,16 @@ function hostKey(url: URL): string {
   return url.hostname.toLowerCase().replace(/^www\./u, "");
 }
 
+function pathKey(url: URL): string {
+  return url.pathname.replace(/\/+$/u, "") || "/";
+}
+
 /**
- * Får Alina läsa adressen utan att fråga kunden? Ja när kunden själv skrivit
- * en adress på samma värd i samtalet och adressen inte lägger till en
- * frågesträng som kunden inte skrev. Projektets egen domän prövas på servern.
+ * Får Alina läsa adressen utan att fråga kunden? Bara när kunden själv skrivit
+ * exakt den adressen i samtalet: samma värd och samma sökväg, och ingen
+ * frågesträng som kunden inte skrev (kundens egen frågesträng får tas bort).
+ * En ny sökväg på samma värd kan bära samtalsdata och kräver kundens klick.
+ * Projektets egen domän prövas på servern.
  */
 export function isSourcePageMentionedByCustomer(url: string, customerTexts: readonly string[]): boolean {
   const target = parseWebsiteInputUrl(url);
@@ -131,7 +137,7 @@ export function isSourcePageMentionedByCustomer(url: string, customerTexts: read
   for (const text of customerTexts) {
     for (const address of requestedWebAddresses(text)) {
       const mentioned = parseWebsiteInputUrl(address.replace(/[),.!?;:]+$/u, ""));
-      if (!mentioned || hostKey(mentioned) !== hostKey(target)) continue;
+      if (!mentioned || hostKey(mentioned) !== hostKey(target) || pathKey(mentioned) !== pathKey(target)) continue;
       if (!target.search || target.search === mentioned.search) return true;
     }
   }
@@ -246,7 +252,7 @@ export function buildOpenClawWebLookupSystemPrompt(): string {
 <openclaw-action>
 {"type":"read_source_page","url":"https://exempel.se/om-oss","reason":"Kort motivering"}
 </openclaw-action>
-  En adress som kunden själv skrivit (samma värd) eller projektets egen domän läses direkt. Annan adress visas som ett kort där kunden godkänner läsningen. Lägg aldrig samtalsuppgifter i en adress.
+  Exakt den adress som kunden själv skrivit eller projektets egen domän läses direkt. Annan adress visas som ett kort där kunden godkänner läsningen. Lägg aldrig samtalsuppgifter i en adress.
 - Kolla om ett domännamn är ledigt och vad det kostar, valfri toppdomän, högst ${CHECK_DOMAIN_MAX_DOMAINS} namn, bara namn.toppdomän (ingen underdomän):
 <openclaw-action>
 {"type":"check_domain","domains":["exempel.se","exempel.com"],"reason":"Kort motivering"}

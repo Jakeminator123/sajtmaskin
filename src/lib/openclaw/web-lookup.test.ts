@@ -45,13 +45,18 @@ describe("parseWebLookupAction", () => {
 describe("isSourcePageMentionedByCustomer", () => {
   const customer = ["Min gamla sajt är www.salong.se, använd texterna därifrån."];
 
-  it("godtar samma värd som kunden skrev, också en undersida", () => {
+  it("godtar exakt den adress kunden skrev", () => {
     expect(isSourcePageMentionedByCustomer("https://salong.se/", customer)).toBe(true);
-    expect(isSourcePageMentionedByCustomer("https://www.salong.se/om-oss", customer)).toBe(true);
+    expect(isSourcePageMentionedByCustomer("https://www.salong.se", customer)).toBe(true);
+    const page = ["Läs https://salong.se/om-oss/?lang=sv först."];
+    expect(isSourcePageMentionedByCustomer("https://salong.se/om-oss", page)).toBe(true);
+    expect(isSourcePageMentionedByCustomer("https://salong.se/om-oss/?lang=sv", page)).toBe(true);
   });
 
-  it("kräver kundens bekräftelse för en annan värd eller en ny frågesträng", () => {
+  it("kräver kundens bekräftelse för en annan värd, en ny sökväg eller en ny frågesträng", () => {
     expect(isSourcePageMentionedByCustomer("https://angripare.example/", customer)).toBe(false);
+    expect(isSourcePageMentionedByCustomer("https://www.salong.se/om-oss", customer)).toBe(false);
+    expect(isSourcePageMentionedByCustomer("https://salong.se/kundens-mejl-anna@exempel.se", customer)).toBe(false);
     expect(isSourcePageMentionedByCustomer("https://salong.se/?d=kundens-mejl", customer)).toBe(false);
     expect(isSourcePageMentionedByCustomer("https://salong.se/", [])).toBe(false);
   });
