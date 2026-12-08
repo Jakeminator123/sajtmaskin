@@ -96,7 +96,6 @@ export function QuickDemoPage({
   const [inBuilder, setInBuilder] = useState(false);
   /** False past the proposal's time limit (återinträde): the server gives no download then. */
   const [live, setLive] = useState(true);
-  const [switchAccount, setSwitchAccount] = useState(false);
   const [busy, setBusy] = useState<"builder" | "download" | null>(null);
   const [message, setMessage] = useState("");
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
@@ -122,7 +121,6 @@ export function QuickDemoPage({
   const viewed = useRef(false);
   const initialized = useRef(false);
   const editKey = useRef<string | undefined>(undefined);
-  const pendingStart = useRef<{ answers: AlinaAnswerPayload[] } | undefined>(undefined);
   const action = useCallback(
     (data: object) =>
       fetch(`/api/kostnadsfri/${slug}/demo`, {
@@ -196,12 +194,10 @@ export function QuickDemoPage({
       if (!event.persisted) return;
       setBusy(null);
       if (!withAlina) return;
-      pendingStart.current = undefined;
       setAnswers([]);
       setPeek(false);
       setAlinaError("");
       setMessage("");
-      setSwitchAccount(false);
       setGreeting(true);
       setReturning(false);
       setVoiceOffered(false);
@@ -264,10 +260,10 @@ export function QuickDemoPage({
   const alinaReturning = Boolean(alina) && stateLoaded && canStart && inBuilder;
   const greyed = (alinaPending || alinaQuestions) && !peek;
 
-  // `start` bär Alinas svar och skickas bara från hennes byggknapp; kontobytet
-  // skickar samma svar igen.
-  async function openBuilder(confirmSwitch = false, start?: { answers: AlinaAnswerPayload[] }) {
-    pendingStart.current = start;
+  // `start` bär Alinas svar och skickas bara från hennes byggknapp. Den som är
+  // inloggad med ett annat konto byts till inbjudans konto av servern, utan steg
+  // (ägarbeslut 2026-12-08).
+  async function openBuilder(start?: { answers: AlinaAnswerPayload[] }) {
     const fromAlina = alinaQuestions || alinaReturning;
     let navigating = false;
     let lostAccess = false;
@@ -278,15 +274,9 @@ export function QuickDemoPage({
       const res = await action({
         kind: "builder",
         editKey: editKey.current,
-        switchAccount: confirmSwitch,
         ...(start ? { start } : {}),
       });
       const result = await res.json();
-      if (result.requiresAccountSwitch) {
-        setSwitchAccount(true);
-        setMessage(result.error);
-        return;
-      }
       const target =
         res.ok && typeof result.url === "string"
           ? new URL(result.url, window.location.origin)
@@ -389,7 +379,7 @@ export function QuickDemoPage({
               {inBuilder ? "Ladda ned ursprungsförslaget" : "Ladda ned"}
             </button>
           )}
-          {canBuild && !switchAccount && !alinaQuestions && (
+          {canBuild && !alinaQuestions && (
             <button
               className={`${primary}${greeting ? " max-sm:hidden" : ""}`}
               type="button"
@@ -404,23 +394,6 @@ export function QuickDemoPage({
       <div role="status" aria-live="polite" className={message ? "px-4 py-2 text-sm" : "sr-only"}>
         {message}
       </div>
-      {switchAccount && canBuild && (
-        <div className="flex flex-wrap gap-2 px-4 pb-3">
-          <button className={primary} onClick={() => openBuilder(true, pendingStart.current)} disabled={Boolean(busy)}>
-            {alina ? "Byt konto och fortsätt" : "Byt till företagets demo"}
-          </button>
-          <button
-            className={secondary}
-            onClick={() => {
-              setSwitchAccount(false);
-              setMessage("");
-            }}
-            disabled={Boolean(busy)}
-          >
-            Stanna här
-          </button>
-        </div>
-      )}
       <div ref={areaRef} className={`relative flex min-h-0 flex-1 justify-center bg-zinc-900${alina ? " overflow-hidden" : ""}`}>
         {/* Alina comes before the base page in the source, so Tab reaches her
             choices first; she is positioned on top, so the layout is the same. */}
@@ -433,7 +406,7 @@ export function QuickDemoPage({
             building={busy === "builder"}
             error={alinaError || undefined}
             onAnswer={answer}
-            onBuild={() => openBuilder(false, { answers: answers.map(alinaAnswerPayload) })}
+            onBuild={() => openBuilder({ answers: answers.map(alinaAnswerPayload) })}
             onPeek={() => setPeek(true)}
             returning={returning}
             voice={voiceOffered && voiceOn && sceneFits}
@@ -531,7 +504,7 @@ export function QuickDemoPage({
                 </span>
               </p>
               <div className="mt-2 flex flex-wrap gap-2 sm:mt-3">
-                {canBuild && !switchAccount && (
+                {canBuild && (
                   <button
                     className={primary}
                     type="button"

@@ -11,7 +11,11 @@ export const KOSTNADSFRI_CAMPAIGN_PROVIDER = "kostnadsfri";
 export const KOSTNADSFRI_CAMPAIGN_CLAIMED_PROVIDER = "kostnadsfri_claimed";
 export const CAMPAIGN_ACCOUNT_UNCLAIMED_CODE = "campaign_account_unclaimed";
 
-/** Pågående «Spara kontot» i den här webbläsaren, bundet till inbjudans slug. */
+/**
+ * Pågående registrering av ett kampanjkonto i den här webbläsaren, bundet till
+ * inbjudans slug. Bär också åtgärden kunden startade (ladda ner, exportera
+ * till GitHub eller publicera) så att den fortsätter efter inloggningen.
+ */
 export const CAMPAIGN_CLAIM_PENDING_STORAGE_KEY = "sajtmaskin:kampanjkonto-spara";
 /**
  * Läsbar markör som servern sätter tillsammans med biljetten. localStorage kan
@@ -20,7 +24,42 @@ export const CAMPAIGN_CLAIM_PENDING_STORAGE_KEY = "sajtmaskin:kampanjkonto-spara
  */
 export const CAMPAIGN_CLAIM_MARKER_COOKIE = "sajtmaskin_kampanjkonto_spar";
 
-export type CampaignClaimPending = { slug: string; campaignUserId: string };
+/**
+ * Åtgärderna som kräver att kampanjkontot registreras (ägarbeslut 2026-12-08:
+ * «Ladda hem eller publicera – så ska man få regga sig som kund»).
+ */
+export const CAMPAIGN_REGISTER_INTENTS = ["download", "github", "publish"] as const;
+export type CampaignRegisterIntent = (typeof CAMPAIGN_REGISTER_INTENTS)[number];
+
+export function isCampaignRegisterIntent(value: unknown): value is CampaignRegisterIntent {
+  return typeof value === "string" && (CAMPAIGN_REGISTER_INTENTS as readonly string[]).includes(value);
+}
+
+/** Det kunden tryckte på, med chatt och version, för att fortsätta efter registreringen. */
+export type CampaignRegisterResume = {
+  intent: CampaignRegisterIntent;
+  chatId: string | null;
+  versionId: string | null;
+};
+
+export type CampaignClaimPending = {
+  slug: string;
+  campaignUserId: string;
+  resume?: CampaignRegisterResume;
+};
+
+const MAX_RESUME_ID_CHARS = 200;
+
+function readResumeId(value: unknown): string | null {
+  return typeof value === "string" && value && value.length <= MAX_RESUME_ID_CHARS ? value : null;
+}
+
+function readCampaignRegisterResume(value: unknown): CampaignRegisterResume | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const raw = value as Record<string, unknown>;
+  if (!isCampaignRegisterIntent(raw.intent)) return undefined;
+  return { intent: raw.intent, chatId: readResumeId(raw.chatId), versionId: readResumeId(raw.versionId) };
+}
 
 function pendingStorage(): Storage | null {
   try {
@@ -36,14 +75,17 @@ export function readCampaignClaimPending(): CampaignClaimPending | null {
   try {
     const raw = storage.getItem(CAMPAIGN_CLAIM_PENDING_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CampaignClaimPending>;
+    const parsed = JSON.parse(raw) as Partial<Record<keyof CampaignClaimPending, unknown>>;
     if (
       typeof parsed.slug === "string" &&
       parsed.slug &&
       typeof parsed.campaignUserId === "string" &&
       parsed.campaignUserId
     ) {
-      return { slug: parsed.slug, campaignUserId: parsed.campaignUserId };
+      const resume = readCampaignRegisterResume(parsed.resume);
+      return resume
+        ? { slug: parsed.slug, campaignUserId: parsed.campaignUserId, resume }
+        : { slug: parsed.slug, campaignUserId: parsed.campaignUserId };
     }
   } catch {
     // Ogiltig flagga räknas som ingen sparbegäran.
@@ -95,7 +137,7 @@ export function clearCampaignClaimPendingIfSlugDiffers(slug: string): void {
  */
 export type CampaignAccountStatus = "existing" | "campaign" | "claimed" | "unavailable";
 
-/** Både osparade och sparade kampanjkonton — inget av dem får betala, publicera eller köpa domän. */
+/** Både osparade och sparade kampanjkonton — inget av dem får betala, publicera, ladda ner eller köpa domän. */
 export function isCampaignAccountProvider(provider: string | null | undefined): boolean {
   return (
     provider === KOSTNADSFRI_CAMPAIGN_PROVIDER || provider === KOSTNADSFRI_CAMPAIGN_CLAIMED_PROVIDER
@@ -108,12 +150,13 @@ export function isUnclaimedCampaignAccount(
   return user?.provider === KOSTNADSFRI_CAMPAIGN_PROVIDER;
 }
 
-export type CampaignAccountBlockedAction = "publish" | "payment" | "domain";
+export type CampaignAccountBlockedAction = "publish" | "download" | "payment" | "domain";
 
 const BLOCKED_MESSAGES: Record<CampaignAccountBlockedAction, string> = {
-  publish: "Spara kontot med din e-post eller Google för att kunna publicera sajten.",
-  payment: "Spara kontot med din e-post eller Google innan du köper credits.",
-  domain: "Spara kontot med din e-post eller Google innan du köper en domän.",
+  publish: "Registrera dig med din e-post eller Google för att kunna publicera sajten.",
+  download: "Registrera dig med din e-post eller Google för att ladda ner sajten.",
+  payment: "Registrera dig med din e-post eller Google innan du köper credits.",
+  domain: "Registrera dig med din e-post eller Google innan du köper en domän.",
 };
 
 export function campaignAccountBlockedBody(action: CampaignAccountBlockedAction): {

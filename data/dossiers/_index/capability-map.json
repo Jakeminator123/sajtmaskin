@@ -1,6 +1,6 @@
 {
   "$comment": "Generated tooling projection from the validated runtime registry: dossier facts, capability → dossier ids, presentation groups from src/lib/builder/dossier-groups.ts, Swedish labels from src/lib/builder/dossier-axes.ts, the key-less description policy from validate-manifest.ts, and the F2 integration-mute from src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities. Regenerated automatically by backoffice/pages/dossiers.py on source drift, explicitly with `npm run dossiers:capability-map:write`, and CI-gated by `npm run dossiers:capability-map:check`. Runtime walks data/dossiers/{hard,soft}/ directly; this file is not a runtime owner. Do not hand-edit.",
-  "generatedAt": "2026-12-08T00:57:56.286Z",
+  "generatedAt": "2026-12-08T09:22:12.876Z",
   "capabilities": {
     "ai-chat": [
       "openai-chat"
@@ -1893,7 +1893,7 @@
     "src/lib/builder/dossier-groups.ts": "905806dfa7522186170c2c0cdd6f36781d370873c93aeea48629e4122247bc08",
     "src/lib/gen/dossiers/f2-mute.ts": "24cd69cade2b3ef53c3c74abb55817e47adc8df06b59d99475b643645f00a903",
     "src/lib/gen/dossiers/output-path.ts": "b0f9a7107577b3fa083cda16e8f9d0d85277f38c6d95e4ba333dedbb90e62f9f",
-    "src/lib/gen/dossiers/registry.ts": "135a894223aa5eadbf6f86cd9760e4038ff7c53395a92089e859d7d046ac24e4",
+    "src/lib/gen/dossiers/registry.ts": "e42f7a6f8f55d56098540f45923b8b1000d3e88a82a97362d59746e2fd05ca02",
     "src/lib/gen/dossiers/types.ts": "cf4d034788bd7b08c8b6f40fc23c2ad41d9358b547e1d970e5f480e6c9aa3331",
     "src/lib/gen/dossiers/validate-manifest.ts": "ee0cb832b52bbeb4e1692e75a10966c2d10625a7430d9e5fe26c1aa12ed9c9bc",
     "src/lib/gen/scaffolds/protected-paths.ts": "73e6e71c19ed54983e2397d7975ee6d8c4f4d06bcaa163d2e85bcb777636b2e4",

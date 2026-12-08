@@ -5,6 +5,9 @@ const getEngineVersionForChatByIdForRequest = vi.hoisted(() => vi.fn());
 const getVersionFiles = vi.hoisted(() => vi.fn());
 const buildExportableProject = vi.hoisted(() => vi.fn());
 const trackSiteDownload = vi.hoisted(() => vi.fn());
+const getCurrentUser = vi.hoisted(() => vi.fn(async () => null as unknown));
+
+vi.mock("@/lib/auth/auth", () => ({ getCurrentUser }));
 
 vi.mock("@/lib/analytics/track-site-download", () => ({ trackSiteDownload }));
 
@@ -29,7 +32,24 @@ const { GET } = await import("./route");
 describe("GET owner version download zip", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getCurrentUser.mockResolvedValue(null);
   });
+
+  // Ägarbeslut 2026-12-08: kampanjkontot registreras innan koden lämnar Sajtmaskin.
+  it.each(["kostnadsfri", "kostnadsfri_claimed"])(
+    "nekar ett kampanjkonto (%s) innan versionen läses",
+    async (provider) => {
+      getCurrentUser.mockResolvedValue({ id: "user_campaign", provider });
+      const res = await GET(new Request("https://sajtmaskin.se/x"), {
+        params: Promise.resolve({ chatId: "chat_1", versionId: "ver_1" }),
+      });
+
+      expect(res.status).toBe(403);
+      await expect(res.json()).resolves.toMatchObject({ code: "campaign_account_unclaimed" });
+      expect(getEngineVersionForChatByIdForRequest).not.toHaveBeenCalled();
+      expect(trackSiteDownload).not.toHaveBeenCalled();
+    },
+  );
 
   it("ships a clean ZIP with .gitignore + env.example but never the placeholder .env.local", async () => {
     getEngineVersionForChatByIdForRequest.mockResolvedValue({ version: { id: "ver-abcdef123456" } });

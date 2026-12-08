@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod/v4";
+import { trackCampaignRegister } from "@/lib/analytics/track-campaign-register";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { expireCookieSetOptions, requestUsesSecureCookies } from "@/lib/auth/host-cookies";
 import {
@@ -12,6 +13,7 @@ import {
 } from "@/lib/gen/stream/generation-lock";
 import {
   CAMPAIGN_CLAIM_MARKER_COOKIE,
+  CAMPAIGN_REGISTER_INTENTS,
   isCampaignAccountProvider,
   isUnclaimedCampaignAccount,
 } from "@/lib/kostnadsfri/campaign-account";
@@ -29,7 +31,11 @@ import {
 import { withRateLimit } from "@/lib/rate-limit";
 
 /**
- * POST /api/kostnadsfri/claim — «Spara kontot» för ett kampanjkonto.
+ * POST /api/kostnadsfri/claim — registrera ett kampanjkonto som kund.
+ *
+ * Byggaren startar det när kunden trycker på Ladda ner, Exportera till GitHub
+ * eller Publicera (ägarbeslut 2026-12-08); `intent` säger vilken och används
+ * bara för trattmätningen (`/registrering-kampanj/*`).
  *
  * `start` kräver att anroparen är inloggad som ett osparat kampanjkonto och
  * sätter en signerad biljett. Kunden loggar sedan in eller registrerar sig som
@@ -37,7 +43,10 @@ import { withRateLimit } from "@/lib/rate-limit";
  * flyttar kampanjkontots projekt dit. Båda identiteterna bevisas av
  * serversignerade cookies i samma webbläsare — inget id kommer från bodyn.
  */
-const bodySchema = z.object({ action: z.enum(["start", "complete"]) });
+const bodySchema = z.object({
+  action: z.enum(["start", "complete"]),
+  intent: z.enum(CAMPAIGN_REGISTER_INTENTS).optional(),
+});
 
 type ClaimTransferResult =
   | CampaignAccountTransferResult
@@ -110,7 +119,7 @@ export async function POST(request: NextRequest) {
           return NextResponse.json(
             {
               success: false,
-              error: "Öppna inbjudan igen och tryck Spara kontot.",
+              error: "Öppna inbjudan igen och tryck Ladda ner eller Publicera för att registrera dig.",
               code: "campaign_session_mismatch",
             },
             { status: 409 },
@@ -127,6 +136,7 @@ export async function POST(request: NextRequest) {
           maxAge: CAMPAIGN_CLAIM_MAX_AGE,
         });
         response.cookies.set(claimMarkerCookie(secure, CAMPAIGN_CLAIM_MAX_AGE));
+        if (parsed.data.intent) trackCampaignRegister(request, "visad", parsed.data.intent, user.id);
         return response;
       }
 
@@ -148,8 +158,8 @@ export async function POST(request: NextRequest) {
             {
               success: false,
               error: ticket
-                ? "Sparandet gäller inte den här inbjudan. Öppna länken och tryck Spara kontot igen."
-                : "Sparandet hann gå ut. Öppna länken från mejlet igen och tryck Spara kontot.",
+                ? "Registreringen gäller inte den här inbjudan. Öppna länken och tryck Ladda ner eller Publicera igen."
+                : "Registreringen hann gå ut. Öppna länken från mejlet igen och tryck Ladda ner eller Publicera.",
               code: ticket ? "ticket_stale" : "ticket_invalid",
             },
             { status: 400 },
@@ -191,6 +201,7 @@ export async function POST(request: NextRequest) {
           secure,
         );
       }
+      trackCampaignRegister(request, "klar", parsed.data.intent ?? null, user.id);
       return withExpiredTicket(
         NextResponse.json({ success: true, projects: result.projects }),
         secure,
