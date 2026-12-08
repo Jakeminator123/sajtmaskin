@@ -861,13 +861,13 @@
       "key": "ALINA_STUDIO_URL",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["preview", "production"],
-      "notes": "HTTPS origin of Alina's talserver (RunPod CPU pod, infra/alina/README.md). Together with ALINA_BRIDGE_TOKEN this is the only switch for Alina's face and voice: /api/alina/config answers enabled only when both are valid, and the builder and chat panel stay plain text otherwise. Who may use hosted speech is ALINA_AVATAR_AUDIENCE (default admin only): alina-local.ts, the private /video/alina/presenter-v2 gate in proxy.ts and labVoice in /api/openclaw/chat follow it. Replaces the removed D-ID NEXT_PUBLIC_AVATAR_* keys (2026-12-03)."
+      "notes": "HTTPS origin of Alina's talserver (RunPod CPU pod, infra/alina/README.md). Together with ALINA_BRIDGE_TOKEN this is the only switch for Alina's face and voice: /api/alina/config answers enabled only when both are valid, and the builder and chat panel stay plain text otherwise. Who may use hosted speech is ALINA_AVATAR_AUDIENCE (default admin only): alina-local.ts, the private /video/alina/presenter-v2 gate in proxy.ts and labVoice in /api/openclaw/chat follow it."
     },
     {
       "key": "ALINA_AVATAR_AUDIENCE",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["preview", "production"],
-      "notes": "Who gets Alina's hosted face and voice (H30, owner decision 2026-12-07). Comma list: admin (default, administrators only), accounts (every signed-in account, including the campaign's unsaved account), campaign (H30 PR B: the anonymous visitor on the campaign mail's link gets a signed two-hour pass from the page's state call and hears Alina say the page's own greeting and questions, within ALINA_CAMPAIGN_PAGE_DAILY_USD; it admits no account). Administrators are always included; an unknown value is ignored. Read in src/lib/avatar/alina-audience.ts, also by src/proxy.ts for the scene's files."
+      "notes": "Who gets Alina's hosted face and voice (H30, owner decision 2026-12-07). Comma list: admin (default, administrators only), accounts (every signed-in account, including the campaign's unsaved account), campaign (H30 PR B: the anonymous visitor on the campaign mail's link gets a signed two-hour pass from the page's state call and hears Alina say the page's own greeting and questions, within ALINA_CAMPAIGN_PAGE_DAILY_USD; it admits no account). Administrators are always included; an unknown value is ignored. Owner decision 2026-12-08: the deployed audience is campaign until voice Alina has been tried in production; whether to add accounts is decided after that. Read in src/lib/avatar/alina-audience.ts, also by src/proxy.ts for the scene's files."
     },
     {
       "key": "ALINA_USER_DAILY_USD",
