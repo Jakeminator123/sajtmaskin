@@ -697,6 +697,7 @@ describe("POST /api/kostnadsfri", () => {
           recipient: "hej@acme.se",
           smtpAcceptedAt: "2026-10-03T08:30:00.000Z",
           outcome: "accepted",
+          campaign: "Direktlänken",
         },
       }),
     );
@@ -705,6 +706,11 @@ describe("POST /api/kostnadsfri", () => {
     expect(res.status).toBe(200);
     expect(body.mailEvent).toEqual({ messageId: "9".repeat(32), status: "created" });
     expect(body.page).toMatchObject({ id: 7, slug: "acme-ab", sentAt: "2026-10-03T08:30:00.000Z" });
+    // Trattloggen (2026-12-08): the label and the optional campaign go with the mail for the breakdown.
+    expect(createKostnadsfriPageWithMailEvent.mock.lastCall?.[1]).toMatchObject({
+      industry: "IT – AI/Data",
+      campaign: "Direktlänken",
+    });
   });
 
   it("keeps the first recorded sentAt/source when a later step=first arrives", async () => {

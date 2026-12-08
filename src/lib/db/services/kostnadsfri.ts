@@ -25,6 +25,7 @@ import {
   type QuickMailStatus,
 } from "@/lib/kostnadsfri/analytics-paths";
 import { buildKostnadsfriProfileFallback } from "@/lib/kostnadsfri/company-profile";
+import { quickThemeForIndustry } from "@/lib/kostnadsfri/quick-site-themes";
 import { unsubscribedAtFromExtra } from "@/lib/kostnadsfri/unsubscribe";
 import { readQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
 import { sameKostnadsfriPageId } from "@/lib/kostnadsfri/page-id";
@@ -112,7 +113,12 @@ export async function createKostnadsfriPageWithMailEvent(
       const page = pages[0];
       const events = await tx
         .insert(kostnadsfriMailEvents)
-        .values(mailEventInsertValues({ ...mailEvent, pageId: page.id, slug: data.slug }))
+        .values(mailEventInsertValues({
+          ...mailEvent,
+          pageId: page.id,
+          slug: data.slug,
+          industry: mailEvent.industry ?? page.industry ?? null,
+        }))
         .onConflictDoNothing({ target: kostnadsfriMailEvents.message_id })
         .returning();
       if (!events[0]) throw new KostnadsfriMailEventCreateConflict();
@@ -353,9 +359,29 @@ export type KostnadsfriMailEventInput = {
   repliedAt: Date | null;
   outcome: "scheduled" | "accepted" | "uncertain" | "failed";
   source: string;
+  /**
+   * Registrets branschetikett för mejlet (2026-12-08). Utelämnad tar
+   * företagsradens etikett. Uppdelning, inte identitet: ingår inte i
+   * jämförelsen av ett återanvänt `messageId`.
+   */
+  industry?: string | null;
+  /** Avsändarens valfria kampanjetikett. Uppdelning, inte identitet. */
+  campaign?: string | null;
 };
 
 export type KostnadsfriMailEvent = typeof kostnadsfriMailEvents.$inferSelect;
+
+/** Bransch, tema och kampanj som sparas med ett nytt mejl. */
+export function kostnadsfriMailDimensions(input: { industry?: string | null; campaign?: string | null }) {
+  const industry = input.industry?.replace(/\s+/g, " ").trim().slice(0, 200) || null;
+  const campaign = input.campaign?.replace(/\s+/g, " ").trim().slice(0, 80) || null;
+  return {
+    industry,
+    // The theme the mail path uses for the label; an unrecognised label gets the neutral theme (D7).
+    industry_theme: industry ? (quickThemeForIndustry(industry) ?? "original") : null,
+    campaign,
+  };
+}
 
 function mailEventMatches(row: KostnadsfriMailEvent, input: KostnadsfriMailEventInput): boolean {
   const sameTime = (stored: Date | string | null, expected: Date | null) =>
@@ -390,6 +416,7 @@ function mailEventInsertValues(input: KostnadsfriMailEventInput) {
     replied_at: input.repliedAt,
     outcome: input.outcome,
     source: input.source,
+    ...kostnadsfriMailDimensions(input),
   };
 }
 
@@ -470,7 +497,10 @@ export async function recordKostnadsfriMailEventForSubscribedPage(
     if (unsubscribedAtFromExtra(page.extra_data)) {
       return { status: "unsubscribed" as const };
     }
-    const record = await recordMailEventWith(tx, input);
+    const record = await recordMailEventWith(tx, {
+      ...input,
+      industry: input.industry ?? options.metadata?.industry ?? page.industry ?? null,
+    });
     if (record.status === "conflict") {
       return { ...record, page };
     }
@@ -512,6 +542,21 @@ export async function recordKostnadsfriMailEventForSubscribedPage(
     }
     return { ...record, page: current };
   });
+}
+
+function dimensionFill(current: KostnadsfriMailEvent, input: KostnadsfriMailEventInput) {
+  const next = kostnadsfriMailDimensions(input);
+  return {
+    ...(current.industry === null && next.industry
+      ? {
+          industry: sql`coalesce(${kostnadsfriMailEvents.industry}, ${next.industry})`,
+          industry_theme: sql`coalesce(${kostnadsfriMailEvents.industry_theme}, ${next.industry_theme})`,
+        }
+      : {}),
+    ...(current.campaign === null && next.campaign
+      ? { campaign: sql`coalesce(${kostnadsfriMailEvents.campaign}, ${next.campaign})` }
+      : {}),
+  };
 }
 
 async function recordMailEventWith(
@@ -567,6 +612,9 @@ async function recordMailEventWith(
         ...(!current.replied_at && input.repliedAt
           ? { replied_at: sql`coalesce(${kostnadsfriMailEvents.replied_at}, ${input.repliedAt})` }
           : {}),
+        // A row registered before the dimensions existed gets them from this same mail's
+        // later registration; a stored value is never overwritten.
+        ...dimensionFill(current, input),
         updated_at: new Date(),
       })
       .where(
