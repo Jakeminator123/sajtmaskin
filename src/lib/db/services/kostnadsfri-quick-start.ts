@@ -6,7 +6,9 @@ import { alinaCompanyFacts, composeAlinaStartPrompt } from "@/lib/kostnadsfri/al
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
 import { sameKostnadsfriPageId } from "@/lib/kostnadsfri/page-id";
-import { readQuickDemo } from "@/lib/kostnadsfri/quick-access";
+import type { CampaignFirstBuildInput } from "@/lib/kostnadsfri/campaign-first-build";
+import { readQuickDemo, readQuickDemoForReentry } from "@/lib/kostnadsfri/quick-access";
+import { readQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
 import {
   readQuickStartRecord,
   type QuickStartConsumeResponse,
@@ -228,4 +230,36 @@ export async function releaseQuickStart(input: {
     await writeQuickStart(tx, locked.id, { ...current, consumedAt: null });
     return { status: "released", httpStatus: 200 };
   });
+}
+
+/**
+ * What the first build after Alina's questions is made from: the saved draft,
+ * the allowlisted company facts, the register's activity text and her answers.
+ * Read for the chat the invitation's builder marker points at; `null` for any
+ * other chat. It decides nothing about cost or access: the caller already owns
+ * the chat and the credit gate has run.
+ */
+export async function readCampaignFirstBuildInput(input: {
+  projectId: string;
+  chatId: string;
+}): Promise<CampaignFirstBuildInput | null> {
+  assertDbConfigured();
+  const [entitlement] = await db
+    .select({ pageId: kostnadsfriCampaignEntitlements.kostnadsfri_page_id })
+    .from(kostnadsfriCampaignEntitlements)
+    .where(eq(kostnadsfriCampaignEntitlements.project_id, input.projectId))
+    .limit(1);
+  if (!entitlement?.pageId) return null;
+  const [page] = await db.select().from(kostnadsfriPages).where(eq(kostnadsfriPages.id, entitlement.pageId)).limit(1);
+  const marker = page && readQuickBuilderCampaignMarker(page.extra_data);
+  const draft = page && readQuickDemoForReentry(page);
+  if (!page || !draft || marker?.projectId !== input.projectId || marker.chatId !== input.chatId) return null;
+  const record = readQuickStartRecord(page.extra_data);
+  const profile = (page.extra_data as { profile?: { businessDescription?: unknown } } | null)?.profile;
+  return {
+    site: draft.site,
+    facts: alinaCompanyFacts(page, draft.site),
+    activity: typeof profile?.businessDescription === "string" ? profile.businessDescription : null,
+    answers: record && record.chatId === input.chatId ? record.answers : [],
+  };
 }

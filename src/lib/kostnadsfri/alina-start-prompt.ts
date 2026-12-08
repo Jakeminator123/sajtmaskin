@@ -59,7 +59,7 @@ const PHOTO_CATEGORY: Record<string, string> = {
  * Control characters (U+0000 included) become spaces and lone surrogates are
  * dropped: the text is stored as JSON in Postgres, which refuses both.
  */
-function cleanText(value: string): string {
+export function cleanText(value: string): string {
   return value.replace(/\p{Cs}/gu, "").replace(/\p{Cc}/gu, " ").replace(/[«»]/g, "").replace(/\s+/g, " ").trim();
 }
 
@@ -69,7 +69,7 @@ function sliceUnits(value: string, max: number): string {
   return cut.length < value.length && /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
 }
 
-function capText(value: string, max: number): string {
+export function capText(value: string, max: number): string {
   if (value.length <= max) return value;
   const cut = sliceUnits(value, max - 1);
   const space = cut.lastIndexOf(" ");
@@ -144,14 +144,11 @@ function answerValue(answer: NormalizedAlinaAnswer): string | null {
  * The customer's first message in the builder chat, so it must read as if the
  * customer wrote it: short, plain Swedish, at most 2000 characters.
  *
- * There is no hidden or system context for a follow-up: `attachmentPrompt` is
- * appended to the stored message, and `promptSourceMeta` only marks autofix and
- * F3 rows (in `useSendMessage.ts`, owned by another stream). So the visible
- * message carries everything and stays short: the company's name, industry and
- * place from the allowlist, and the answers under their own heading as quoted
- * data. The register's activity text, founding year and website are not used:
- * the seeded base page already carries the company's facts, and the message
- * tells the build to keep them. Skipped questions are omitted.
+ * The visible message stays short: the company's name, industry and place from
+ * the allowlist, and the answers under their own heading as quoted data.
+ * Skipped questions are omitted. The server adds the rest for the first build
+ * itself (`campaign-first-build.ts`): the registered activity, the founding
+ * year and what the draft looked like, never as part of the stored message.
  */
 export function composeAlinaStartPrompt(input: {
   site: QuickSite;
@@ -161,8 +158,8 @@ export function composeAlinaStartPrompt(input: {
   const { facts } = input;
   const labels = new Map(buildAlinaQuestions(input.site).map((question) => [question.id, question.promptLabel]));
   const who = [facts.industryLabel, facts.place && `i ${facts.place}`].filter(Boolean).join(" ");
-  const intro = `Bygg vidare på utkastet och gör en färdig första version av sajten för ${facts.companyName}` +
-    `${who ? ` (${who})` : ""}. Behåll våra uppgifter från utkastet.`;
+  const intro = `Gör en färdig första version av sajten för ${facts.companyName}` +
+    `${who ? ` (${who})` : ""}. Utgå från utkastet och behåll våra uppgifter därifrån.`;
   const wishes = input.answers
     .map((answer) => {
       const value = answerValue(answer);

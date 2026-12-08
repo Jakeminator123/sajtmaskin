@@ -22,6 +22,7 @@ import {
   resolveFollowUpPreviousBase,
   resolveFollowUpPreviousFiles,
 } from "./version-manager";
+import { KOSTNADSFRI_DRAFT_EDIT_KIND } from "@/lib/kostnadsfri/draft-version";
 import type { CodeFile } from "./parser";
 import * as pureFileMerge from "./version-file-merge";
 
@@ -285,6 +286,56 @@ describe("resolveFollowUpPreviousFiles known image heals", () => {
     expect(updateVersionFilesMock).not.toHaveBeenCalled();
     expect(getPreferredVersionMock).not.toHaveBeenCalled();
     expect(getLatestVersionMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("resolveFollowUpPreviousBase and the campaign draft", () => {
+  const draft = {
+    id: "ver_draft",
+    chat_id: "chat_1",
+    edit_kind: KOSTNADSFRI_DRAFT_EDIT_KIND,
+    files_json: JSON.stringify([file("app/page.tsx", "export default function Page() { return <main>utkast</main>; }")]),
+    files_revision: "draft-revision",
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getKnownBrokenImageReplacementsMock.mockResolvedValue({});
+  });
+
+  it("gives no base while the draft is the chat's only version, so the build runs as a first generation", async () => {
+    getVersionByIdMock.mockResolvedValue(draft as never);
+    getPreferredVersionMock.mockResolvedValue(null as never);
+    getLatestVersionMock.mockResolvedValue(draft as never);
+
+    expect(await resolveFollowUpPreviousBase("chat_1", "ver_draft")).toEqual({
+      files: [], versionId: null, selectedDossierEnvKeys: [],
+    });
+    expect(await resolveFollowUpPreviousBase("chat_1")).toEqual({
+      files: [], versionId: null, selectedDossierEnvKeys: [],
+    });
+  });
+
+  it("stands on the built version when the draft is selected after the first build", async () => {
+    const built = {
+      id: "ver_built",
+      chat_id: "chat_1",
+      edit_kind: null,
+      files_json: JSON.stringify([file("app/page.tsx", "export default function Page() { return <main>byggd</main>; }")]),
+      files_revision: "built-revision",
+    };
+    getVersionByIdMock.mockResolvedValue(draft as never);
+    getPreferredVersionMock.mockResolvedValue(built as never);
+
+    const base = await resolveFollowUpPreviousBase("chat_1", "ver_draft");
+
+    expect(base.versionId).toBe("ver_built");
+    expect(base.files[0]?.content).toContain("byggd");
+  });
+
+  it("still builds on an imported repository's first version", async () => {
+    getVersionByIdMock.mockResolvedValue({ ...draft, edit_kind: "imported_repo" } as never);
+
+    expect((await resolveFollowUpPreviousBase("chat_1", "ver_draft")).versionId).toBe("ver_draft");
   });
 });
 

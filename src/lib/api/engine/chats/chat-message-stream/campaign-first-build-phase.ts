@@ -1,0 +1,110 @@
+/**
+ * Kampanjens första bygge efter Alinas frågor (ägarbeslut 2026-12-08).
+ *
+ * Chattens enda version är utkastet, som är en referens och ingen bas
+ * (`draft-version.ts`). Turen körs därför som chattens första kodgenerering.
+ * Här gör servern det som den vanliga första genereringen gör i
+ * `create-chat-stream-post.ts`: väljer scaffold och designriktningar i förväg
+ * och skriver briefen, med företagets uppgifter, svaren och utkastets utseende
+ * som underlag. Underlaget når briefen och kodgenereringen, aldrig det sparade
+ * chattmeddelandet.
+ */
+import { formatBriefBuildChoicesForPrompt } from "@/lib/builder/brief-build-choices-format";
+import { createServerAutoBriefSignal } from "@/lib/builder/server-auto-brief-policy";
+import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
+import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick-start";
+import {
+  buildVariantHintsForBrief,
+  canonicalDesignRequest,
+  formatDesignVariantChoices,
+  prepareInitDesignChoices,
+} from "@/lib/gen/scaffold-variants/variant-hints";
+import { matchScaffold, scaffoldForExplicitIntent } from "@/lib/gen/scaffolds/matcher";
+import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
+import { buildCampaignFirstBuildContext } from "@/lib/kostnadsfri/campaign-first-build";
+import type { CanonicalModelId } from "@/lib/models/catalog";
+import { debugLog } from "@/lib/utils/debug";
+import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
+
+export interface CampaignFirstBuildPhaseResult {
+  /** The generated brief, also written to `parsedMeta.brief`. `null` when the brief pass failed. */
+  brief: Record<string, unknown> | null;
+  /** Appended to the code generation's prompt. */
+  context: string;
+}
+
+/**
+ * `null` when the chat is not the one an invitation's builder points at: the
+ * turn then runs as an ordinary first code generation on the message alone.
+ * A failed brief pass still returns the context, so the build keeps the
+ * company's facts and answers.
+ */
+export async function runCampaignFirstBuildPhase(params: {
+  chatId: string;
+  projectId: string;
+  message: string;
+  metaPromptAssistModel: string | null;
+  resolvedModelTier: CanonicalModelId;
+  resolvedImageGenerations: boolean;
+  req: Request;
+  /** Mutated in place: the brief and its design candidates are routed into orchestration. */
+  parsedMeta: ParsedChatRequestMeta;
+}): Promise<CampaignFirstBuildPhaseResult | null> {
+  const { chatId, message, parsedMeta } = params;
+  let input: Awaited<ReturnType<typeof readCampaignFirstBuildInput>>;
+  try {
+    input = await readCampaignFirstBuildInput({ projectId: params.projectId, chatId });
+  } catch (error) {
+    console.warn("[campaign-first-build] Could not read the invitation's draft:", error instanceof Error ? error.message : error);
+    return null;
+  }
+  if (!input) return null;
+  const context = buildCampaignFirstBuildContext(input);
+
+  const buildIntent = parsedMeta.buildIntent;
+  const scaffold = parsedMeta.scaffoldMode === "off"
+    ? null
+    : scaffoldForExplicitIntent(matchScaffold(message, buildIntent), buildIntent);
+  const designRequest = canonicalDesignRequest(parsedMeta, message);
+  const briefBuildChoices = {
+    ...parsedMeta.initBuildChoices,
+    pageCountHint: parsedMeta.pageCountHint ?? undefined,
+    styleChoiceHint: parsedMeta.styleChoiceHint ?? undefined,
+    styleKeywordsHint: parsedMeta.styleKeywordsHint,
+    toneKeywordsHint: parsedMeta.toneKeywordsHint,
+    colorModeHint: parsedMeta.colorModeHint ?? undefined,
+    complexityHint: parsedMeta.complexityHint ?? undefined,
+    designThemePreset: parsedMeta.designThemePreset ?? "off",
+    themeColors: parsedMeta.themeColors,
+  };
+  const { pinned, candidates } = prepareInitDesignChoices(scaffold, designRequest, briefBuildChoices);
+  const variantHints = buildVariantHintsForBrief(scaffold, pinned, designRequest);
+  const variantHintsText = [
+    formatBriefBuildChoicesForPrompt(briefBuildChoices, variantHints),
+    formatDesignVariantChoices(candidates),
+  ].filter(Boolean).join("\n\n") || undefined;
+
+  const startedAt = Date.now();
+  const generated = await tryGenerateServerAutoBrief({
+    prompt: [message, context].join("\n\n"),
+    originalCustomerPrompt: message,
+    modelTier: params.resolvedModelTier,
+    assistModelHint: params.metaPromptAssistModel,
+    imageGenerations: params.resolvedImageGenerations,
+    signal: createServerAutoBriefSignal(generationAbortSignal(params.req)),
+    variantHints: variantHintsText,
+  });
+  if (generated) {
+    parsedMeta.brief = generated.brief;
+    parsedMeta.variantBriefCandidateIds = candidates.map(({ id }) => id);
+  }
+  debugLog("orchestration", "Campaign first build brief", {
+    chatId,
+    durationMs: Date.now() - startedAt,
+    applied: Boolean(generated),
+    modelUsed: generated?.modelUsed ?? null,
+    scaffoldId: scaffold?.id ?? null,
+    designCandidates: candidates.length,
+  });
+  return { brief: generated?.brief ?? null, context };
+}

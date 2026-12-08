@@ -146,7 +146,7 @@ describe("Alina start prompt", () => {
       facts,
       answers: normalizeAlinaAnswers(site, questions.map((question) => ({ questionId: question.id, choiceId: question.choices[0].id }))),
     });
-    expect(prompt.startsWith("Bygg vidare på utkastet och gör en färdig första version av sajten för Snickarglädje AB")).toBe(true);
+    expect(prompt.startsWith("Gör en färdig första version av sajten för Snickarglädje AB")).toBe(true);
     for (const formLine of ["Om företaget", "Företag:", "Bransch:", "Ort:", "Verksamhet:", "Grundat:", "Nuvarande webbplats", "2015", "snickarglädje.example"]) {
       expect(prompt).not.toContain(formLine);
     }

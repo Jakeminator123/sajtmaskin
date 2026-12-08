@@ -97,9 +97,27 @@ sidladdning), så samma mejl kan ge flera rader.
 Det första byggmeddelandet sätts ihop på servern när starten förbrukas och blir
 kundens eget första meddelande i chatten, på nivån Hög. Det innehåller företagets
 namn, bransch och ort och mottagarens svar (under en egen rubrik, citerade som
-data; överhoppade frågor utelämnas). Registrets verksamhetstext, grundår och
-webbplats används inte, och aldrig org.nr, e-post, telefon, kontaktperson eller
-adress. Källa: `src/lib/kostnadsfri/alina-start-prompt.ts`.
+data; överhoppade frågor utelämnas). Meddelandet innehåller aldrig registrets
+verksamhetstext, org.nr, e-post, telefon, kontaktperson eller adress.
+Källa: `src/lib/kostnadsfri/alina-start-prompt.ts`.
+
+Första bygget är en riktig första generering (ägarbeslut 2026-12-08). Utkastet
+sparas som chattens första version med `edit_kind = "kostnadsfri_draft"` och är
+en förlaga för utseendet, aldrig kod att bygga vidare på
+(`src/lib/kostnadsfri/draft-version.ts`, `resolveFollowUpPreviousBase`). Turen
+körs därför med brief, scaffold, designriktning och byggblock, som ett vanligt
+första bygge. Servern lägger ett underlag till briefen och kodgenereringen, och
+det sparas aldrig i chattmeddelandet: namn, bransch, ort, registrets
+verksamhetstext och registreringsår (samma uppgifter som företaget såg i
+utkastet), svaren, och utkastets tema, rubrik, erbjudande och färger. All
+företags- och kundtext står citerad som data. Org.nr, e-post, telefon,
+kontaktperson, adress och webbplats följer aldrig med. Källa:
+`src/lib/kostnadsfri/campaign-first-build.ts` och
+`src/lib/api/engine/chats/chat-message-stream/campaign-first-build-phase.ts`.
+Kan inbjudan inte läsas, eller misslyckas briefen, går bygget ändå: då på
+meddelandet ensamt, respektive utan brief men med underlaget.
+Den klassiska vägen (mejlets långa reservadress och koden) sparar utkastet som
+`imported_repo` som förut och bygger vidare på det.
 Kontaktpersonens förnamn används bara i Alinas hälsning på mejllänkens sida när
 `ALINA_AVATAR_AUDIENCE` innehåller `campaign` (H30 PR B), aldrig i byggprompten.
 Källa: `alinaContactFirstName` i `src/lib/kostnadsfri/alina-questions.ts`.

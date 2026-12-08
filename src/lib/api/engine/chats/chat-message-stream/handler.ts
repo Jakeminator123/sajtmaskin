@@ -52,6 +52,7 @@ import {
   resolveChatPreferredVersionId,
   resolveFollowUpPreviousBase,
 } from "@/lib/gen/version-manager";
+import { KOSTNADSFRI_DRAFT_EDIT_KIND } from "@/lib/kostnadsfri/draft-version";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { PROMPT_SOURCE_UI_PART_TYPE } from "@/lib/builder/types";
 import { readRunStatusForChat } from "@/lib/logging/run-status-reader";
@@ -92,6 +93,7 @@ import { buildStreamErrorResponse } from "../stream-error-response";
 import { readCustomerIntentForPrompt, readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
 import { tryGenerateCustomerIntent } from "@/lib/builder/site-brief-generation";
 import { runCodegenTurn } from "./codegen-turn";
+import { runCampaignFirstBuildPhase } from "./campaign-first-build-phase";
 import { runClearRedesignDeltaBriefPhase } from "./delta-brief-phase";
 import {
   consumeF3MarkerPhaseB,
@@ -829,6 +831,29 @@ export async function handleMessageStreamRequest(
           parsedMeta,
         });
         metaBrief = deltaBriefPhase.brief;
+        // Kampanjens första bygge efter Alinas frågor: chattens enda version är
+        // utkastet, som är en referens och ingen bas. Servern skriver briefen
+        // och lägger företagets uppgifter, svaren och utkastets utseende till
+        // kodgenereringen (se `campaign-first-build-phase.ts`).
+        const campaignFirstBuild =
+          !hasFollowUpBase && versionsQuerySucceeded && !metaPlanMode && metaPromptSourceKind !== "autofix" &&
+          !parsedMeta.brief && engineChat.project_id &&
+          existingVersionsForChat.some((v) => v.edit_kind === KOSTNADSFRI_DRAFT_EDIT_KIND)
+            ? await runCampaignFirstBuildPhase({
+                chatId,
+                projectId: engineChat.project_id,
+                message: followUpIntentMessage,
+                metaPromptAssistModel,
+                resolvedModelTier,
+                resolvedImageGenerations,
+                req,
+                parsedMeta,
+              })
+            : null;
+        if (campaignFirstBuild) {
+          metaBrief = campaignFirstBuild.brief ?? metaBrief;
+          optimizedMessage = [optimizedMessage, campaignFirstBuild.context].join("\n\n");
+        }
         let versionExcerptBudget = 0;
         if (hasFollowUpBase) {
           const followUpFileContext = buildFollowUpFileContextDecision({
