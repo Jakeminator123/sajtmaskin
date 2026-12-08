@@ -32,6 +32,7 @@ const INTERNAL_TURN_LABELS: ReadonlyArray<{ prefix: string; label: string }> = [
   { prefix: POST_BUILD_DIGEST_PREFIX, label: "Alina tittar på den nya versionen" },
   { prefix: "[Filinnehåll]", label: "Alina läser filer" },
   { prefix: "[Registerträffar]", label: "Alina söker i registren" },
+  { prefix: "[Blockkälla]", label: "Alina läser ett blocks källa" },
 ];
 
 /**
@@ -39,7 +40,7 @@ const INTERNAL_TURN_LABELS: ReadonlyArray<{ prefix: string; label: string }> = [
  * registersökning (`search_components`). De tjänar kundfrågan före dem, så
  * medgivande och uppdrag läses från den frågan och inte från uppslaget.
  */
-const AGENT_LOOKUP_TURN_PREFIXES: readonly string[] = ["[Filinnehåll]", "[Registerträffar]"];
+const AGENT_LOOKUP_TURN_PREFIXES: readonly string[] = ["[Filinnehåll]", "[Registerträffar]", "[Blockkälla]"];
 
 export function isAgentLookupTurn(content: string): boolean {
   const trimmed = content.trimStart();

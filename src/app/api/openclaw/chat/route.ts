@@ -522,6 +522,11 @@ export async function POST(req: NextRequest) {
         // Förslag är ren visning och får därför beskrivas oavsett befogenheter.
         messages.push({ role: "system", content: buildComponentProposalSystemPrompt() });
         messages.push({ role: "system", content: OPENCLAW_VIDEO_PROPOSAL_PROMPT });
+        // B3: Alina väljer start_build-kapabiliteter ur samma katalog som planeraren.
+        if (editOwned && powers.armedAutonomy && !labVoice) {
+          const { buildAgentCapabilityCatalogPrompt } = await import("@/lib/openclaw/capability-catalog-prompt");
+          messages.push({ role: "system", content: buildAgentCapabilityCatalogPrompt() });
+        }
       }
 
       const contextMessage = await buildOpenClawContextSystemMessage({

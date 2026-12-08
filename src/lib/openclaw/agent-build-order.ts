@@ -2,6 +2,7 @@ import { classifyAgentMessage, type AgentMessageKindInput } from "./agent-messag
 import { acceptedRegistryChoiceSchema, registryCustomerRequestSchema, registryImageRedactionsSchema, type AcceptedRegistryChoice } from "./registry-choice";
 import { verifiedRegistryChoicesSchema, type VerifiedRegistryChoices } from "./registry-advice-receipt";
 import { acceptedRegistryReferenceSchema, type AcceptedRegistryReference } from "./component-proposal";
+import { componentIdSchema } from "./registry-item-id";
 
 /** Suggested engineering references. The engine resolves available catalog entries. */
 export interface AgentBuildReferences {
@@ -9,7 +10,22 @@ export interface AgentBuildReferences {
   packages?: string[];
   dossiers?: string[];
   variantId?: string;
+  /**
+   * B3: Alinas val ur kapabilitetskatalogen. Servern prövar varje id mot
+   * katalogen och planeraren behandlar dem som begärda, med samma
+   * uteslutningar och F2-mute som kundavsikten (`resolve-base.ts`).
+   */
+  capabilities?: string[];
+  /**
+   * B4: registerblock som förlaga. Motorn läser källan på servern
+   * (`agent-component-seeds.server.ts`), så en licensierad källa aldrig
+   * passerar kundens webbläsare.
+   */
+  components?: string[];
 }
+
+const MAX_AGENT_CAPABILITIES = 6;
+const MAX_AGENT_COMPONENTS = 2;
 
 export interface AgentBuildOrder {
   originalCustomerPrompt: string;
@@ -81,12 +97,19 @@ export function parseAgentBuildReferences(value: unknown): AgentBuildReferences 
   const dossiers = referenceList(source.dossiers);
   const variantId = typeof source.variantId === "string" && source.variantId.length <= 128
     ? source.variantId.trim() : "";
-  if (!files && !packages && !dossiers && !variantId) return undefined;
+  const capabilities = referenceList(source.capabilities)
+    ?.map((id) => id.toLowerCase()).filter((id) => /^[a-z0-9][a-z0-9-]{1,63}$/.test(id))
+    .slice(0, MAX_AGENT_CAPABILITIES);
+  const components = referenceList(source.components)
+    ?.filter((id) => componentIdSchema.safeParse(id).success).slice(0, MAX_AGENT_COMPONENTS);
+  if (!files && !packages && !dossiers && !variantId && !capabilities?.length && !components?.length) return undefined;
   return {
     ...(files && { files }),
     ...(packages && { packages }),
     ...(dossiers && { dossiers }),
     ...(variantId && { variantId }),
+    ...(capabilities?.length && { capabilities: [...new Set(capabilities)] }),
+    ...(components?.length && { components }),
   };
 }
 

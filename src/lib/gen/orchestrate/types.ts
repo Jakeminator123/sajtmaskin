@@ -47,6 +47,13 @@ export interface OrchestrationInput {
   originalCustomerPrompt?: string;
   /** Current order, grounded against originalCustomerPrompt by the server. */
   customerIntent?: CustomerIntent | null;
+  /**
+   * B3 (owner decision 2026-12-08): capability ids Alina chose from the
+   * catalog in `start_build`. Validated against the catalog and treated like
+   * requested capabilities: the interpretation's exclusions, literal
+   * exclusions, F2 mute and the 3D grounding still apply (`resolve-base.ts`).
+   */
+  agentCapabilityIds?: string[];
   priorDesignPlan?: import("@/lib/builder/design-plan").DesignPlan | null;
   /**
    * User's original message before any wrapping/optimization. Used downstream
