@@ -56,6 +56,10 @@ export function filterBuildOrderSourceImages(
     packages: references.packages?.filter(keep),
     dossiers: references.dossiers?.filter(keep),
     variantId: references.variantId && keep(references.variantId) ? references.variantId : undefined,
+    // B3/B4: katalog- och register-id bär inga bildadresser, men de måste följa
+    // med här; servern prövar dem igen (`parseAgentBuildReferences`, katalogen).
+    capabilities: references.capabilities?.filter(keep),
+    components: references.components?.filter(keep),
   });
   const redactions = omittedUrls.filter((url) => order.registryCustomerRequest?.includes(url));
   const reference = order.registryReference;
