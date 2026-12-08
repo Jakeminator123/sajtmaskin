@@ -17,11 +17,13 @@ import { resolveDossierIdsPresentInVersion } from "./version-presence";
 
 /**
  * Double-mount guard for CLIENT-ONLY dossiers (no `role: "server"` file —
- * currently vercel-analytics and calcom-booking). Their capability is muted in
- * F2, but the design round may still hand-write the same provider (the coding
- * direction lets the model add `<Analytics />` from `@vercel/analytics` when
- * a brief implies measurable flows). Installing the dossier on top in F3 then
- * mounts the provider twice — for analytics that is double-counted page views.
+ * currently vercel-analytics and calcom-booking). Analytics is muted in F2 by
+ * policy (`F2_MUTE_POLICY_ONLY_CAPABILITIES`); booking is not muted and is
+ * built directly in Design. Either way the design round may hand-write the
+ * same provider (the coding direction lets the model add `<Analytics />` from
+ * `@vercel/analytics` when a brief implies measurable flows). Installing the
+ * dossier on top in F3 then mounts the provider twice — for analytics that is
+ * double-counted page views.
  *
  * `version-presence` only recognises the dossier's own file, so the guard
  * asks the registry-pattern detector whether the provider is already in the

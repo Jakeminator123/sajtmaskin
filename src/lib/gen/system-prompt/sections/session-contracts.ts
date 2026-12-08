@@ -218,7 +218,13 @@ export function renderF2ContractBlock(
     "",
     "You are generating a **visual design preview**. The user wants to see, click, and iterate on the UI. They have NOT asked you to wire in any external services.",
     "",
-    "**FORBIDDEN in F2 — even if a dossier example shows it, even if the prompt mentions a service by name unless the user explicitly asks for backend wiring:**",
+    // No "unless the user asks" escape here: the Design SDK guard
+    // (`tier3-sdk-guard-fixer`) and the capability mute strip this wiring
+    // whatever the prompt says, so an exception in the text only made the
+    // model write a route that was then stripped. Only an earlier Integrations
+    // build (`builtLines`) is exempt, in the prompt and in the guard alike.
+    // Kept shorter than the text it replaced: every Design build pays for it.
+    "**FORBIDDEN in F2 — even if a dossier example shows it, the prompt names a service, or this message asks for backend wiring (the host strips these imports in Design):**",
     "",
     "- Do NOT `import` any of these packages:",
     // Deny-list rendered from `config/integrations/tier3-sdk-deny.json` so
@@ -228,7 +234,7 @@ export function renderF2ContractBlock(
     ...builtLines,
     "- Do NOT use `process.env.STRIPE_*`, `process.env.SUPABASE_*`, `process.env.CLERK_*`, `process.env.RESEND_*`, `process.env.SANITY_*`, `process.env.GOOGLE_CLIENT_*`, `process.env.AUTH_SECRET`, or any other tier-3 secret. Public `NEXT_PUBLIC_GA_ID` etc. is fine if the user wanted analytics.",
     "- Do NOT emit a `.env.local` listing tier-3 keys.",
-    "- Do NOT add Stripe API routes (`/api/stripe/*`, `/api/checkout/*`), webhooks (`/api/webhooks/*`), or auth callbacks unless explicitly requested.",
+    "- Do NOT add Stripe API routes (`/api/stripe/*`, `/api/checkout/*`), webhooks (`/api/webhooks/*`), or auth callbacks.",
     "",
     "**INSTEAD in F2, for any 'backend' need:**",
     "",
