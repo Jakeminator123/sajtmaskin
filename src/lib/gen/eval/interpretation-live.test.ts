@@ -69,6 +69,24 @@ describe("interpretation live cases", () => {
     }
   });
 
+  it("carry the campaign's first build: the customer's message, plus the route's context in the brief only", async () => {
+    const { prepareCampaignBriefRequest } = await import("@/lib/api/engine/chats/chat-message-stream/campaign-brief-request");
+    const { buildCampaignFirstBuildContext } = await import("@/lib/kostnadsfri/campaign-first-build");
+    const { parseChatRequestMeta } = await import("@/lib/api/engine/chats/parse-chat-request-meta");
+    const campaign = INTERPRETATION_LIVE_CASES.find((row) => row.campaign);
+    expect(campaign?.mode).toBe("init");
+    expect(campaign?.prompt).toMatch(/^Gör en färdig första version av sajten för /);
+    const { request } = prepareCampaignBriefRequest({
+      message: campaign!.prompt,
+      context: buildCampaignFirstBuildContext(campaign!.campaign!),
+      style: campaign!.campaign!.style,
+      parsedMeta: parseChatRequestMeta({ buildIntent: "website" }),
+    });
+    expect(request.originalCustomerPrompt).toBe(campaign!.prompt);
+    expect(request.prompt.startsWith(campaign!.prompt)).toBe(true);
+    expect(request.prompt).toContain("## First build for an invited company");
+  });
+
   it("classes: hard integrations are a subset of the explicit-ask ids and never 3D", async () => {
     const { hard, explicitAsk } = await resolveInterpretationLiveCapabilityClasses();
     expect([...hard].every((id) => explicitAsk.has(id))).toBe(true);
@@ -223,11 +241,14 @@ describe("runInterpretationLiveSuite", () => {
 });
 
 describe("summarizeInterpretationLiveMetrics", () => {
-  it("separates today's shadow timeouts from today's own calls", () => {
+  it("separates today's shadow timeouts (v2 and the separate starter) from today's own calls", () => {
     const metrics = summarizeInterpretationLiveMetrics(cases, [
-      result("question", 1, outcome({ warnings: [{ kind: "shadow", reason: "AbortError" }, { kind: "intent", reason: "TimeoutError" }] }), "today"),
+      result("question", 1, outcome({ warnings: [
+        { kind: "shadow", reason: "AbortError" }, { kind: "intent", reason: "TimeoutError" },
+        { kind: "starter", reason: "TimeoutError" },
+      ] }), "today"),
       result("question", 1, outcome({ warnings: [{ kind: "intent", reason: "TypeError" }] })),
     ], 10);
-    expect(metrics.timeouts).toEqual({ interpretation: 0, today: 1, shadow: 1 });
+    expect(metrics.timeouts).toEqual({ interpretation: 0, today: 1, shadow: 1, starterShadow: 1 });
   });
 });

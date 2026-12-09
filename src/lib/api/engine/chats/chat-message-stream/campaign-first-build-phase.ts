@@ -9,31 +9,27 @@
  * som underlag. Underlaget når briefen och kodgenereringen, aldrig det sparade
  * chattmeddelandet.
  */
-import { formatBriefBuildChoicesForPrompt } from "@/lib/builder/brief-build-choices-format";
-import { buildInitBuildChoicesMeta, DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import { createServerAutoBriefSignal } from "@/lib/builder/server-auto-brief-policy";
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick-start";
-import {
-  buildVariantHintsForBrief,
-  canonicalDesignRequest,
-  formatDesignVariantChoices,
-  prepareInitDesignChoices,
-} from "@/lib/gen/scaffold-variants/variant-hints";
-import { matchScaffold, scaffoldForExplicitIntent } from "@/lib/gen/scaffolds/matcher";
-import { shouldRequestBriefStarter } from "@/lib/gen/scaffolds/starter";
 import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
-import { readAlinaStyle } from "@/lib/kostnadsfri/alina-style";
 import { buildCampaignFirstBuildContext } from "@/lib/kostnadsfri/campaign-first-build";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import { debugLog } from "@/lib/utils/debug";
 import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
+import { prepareCampaignBriefRequest } from "./campaign-brief-request";
 
 export interface CampaignFirstBuildPhaseResult {
   /** The generated brief, also written to `parsedMeta.brief`. `null` when the brief pass failed. */
   brief: Record<string, unknown> | null;
   /** Appended to the code generation's prompt. */
   context: string;
+  /**
+   * PR-4: the brief's raw v2 customerIntent, only on `interpretation`. The
+   * handler uses it as the candidate (source `brief`), as for the ordinary
+   * first build, instead of a second interpretation call of its own.
+   */
+  interpretationCandidate?: unknown;
 }
 
 /**
@@ -70,54 +66,14 @@ export async function runCampaignFirstBuildPhase(params: {
     console.warn("[campaign-first-build] Could not build the context:", error instanceof Error ? error.message : error);
     return null;
   }
-  // The style chosen on Alina's cube is the builder's own style choice: it picks
-  // the design variant and feeds the brief, exactly as «Byggval Stil» does. A
-  // choice the request already carries wins.
-  const style = readAlinaStyle(input.style);
-  if (style && !parsedMeta.styleChoiceHint) {
-    const hints = buildInitBuildChoicesMeta({ ...DEFAULT_INIT_BUILD_CHOICES, style: style.id });
-    parsedMeta.styleChoiceHint = style.id;
-    parsedMeta.styleKeywordsHint = [...new Set([...(hints.styleKeywordsHint ?? []), ...parsedMeta.styleKeywordsHint])];
-  }
-
-  const buildIntent = parsedMeta.buildIntent;
-  const scaffold = parsedMeta.scaffoldMode === "off"
-    ? null
-    : scaffoldForExplicitIntent(matchScaffold(message, buildIntent), buildIntent);
-  const designRequest = canonicalDesignRequest(parsedMeta, message);
-  const briefBuildChoices = {
-    ...parsedMeta.initBuildChoices,
-    pageCountHint: parsedMeta.pageCountHint ?? undefined,
-    styleChoiceHint: parsedMeta.styleChoiceHint ?? undefined,
-    styleKeywordsHint: parsedMeta.styleKeywordsHint,
-    toneKeywordsHint: parsedMeta.toneKeywordsHint,
-    colorModeHint: parsedMeta.colorModeHint ?? undefined,
-    complexityHint: parsedMeta.complexityHint ?? undefined,
-    designThemePreset: parsedMeta.designThemePreset ?? "off",
-    themeColors: parsedMeta.themeColors,
-  };
-  // PR-7: the brief chooses the starter only when Auto chooses it.
-  const requestStarter = shouldRequestBriefStarter({ scaffoldMode: parsedMeta.scaffoldMode, buildIntent });
-  const { pinned, candidates } = prepareInitDesignChoices(
-    scaffold, designRequest, briefBuildChoices, { starterRequested: requestStarter },
-  );
-  const variantHints = buildVariantHintsForBrief(scaffold, pinned, designRequest);
-  const buildChoicesText = formatBriefBuildChoicesForPrompt(briefBuildChoices, variantHints);
-  const variantHintsText = [
-    buildChoicesText,
-    formatDesignVariantChoices(candidates),
-  ].filter(Boolean).join("\n\n") || undefined;
-
+  const { request, candidates, scaffoldId } = prepareCampaignBriefRequest({ message, context, style: input.style, parsedMeta });
   const startedAt = Date.now();
   const generated = await tryGenerateServerAutoBrief({
-    prompt: [message, context].join("\n\n"),
-    originalCustomerPrompt: message,
+    ...request,
     modelTier: params.resolvedModelTier,
     assistModelHint: params.metaPromptAssistModel,
     imageGenerations: params.resolvedImageGenerations,
     signal: createServerAutoBriefSignal(generationAbortSignal(params.req)),
-    variantHints: variantHintsText,
-    ...(requestStarter && { requestStarter: true, starterVariantHints: buildChoicesText }),
   });
   if (generated) {
     parsedMeta.brief = generated.brief;
@@ -128,8 +84,12 @@ export async function runCampaignFirstBuildPhase(params: {
     durationMs: Date.now() - startedAt,
     applied: Boolean(generated),
     modelUsed: generated?.modelUsed ?? null,
-    scaffoldId: scaffold?.id ?? null,
+    scaffoldId,
     designCandidates: candidates.length,
   });
-  return { brief: generated?.brief ?? null, context };
+  return {
+    brief: generated?.brief ?? null,
+    context,
+    ...(generated?.interpretationCandidate !== undefined && { interpretationCandidate: generated.interpretationCandidate }),
+  };
 }
