@@ -22,6 +22,7 @@ avvika med några rader (§9).
 | 2 | PR-4: tolkningen styr kapabiliteter vid `interpretation`, plus den betalda live-evalen (`npm run eval -- --interpretation-live`) | Gren `claude/ordval-etapp2-pr4`. Manifestets standard är fortfarande `keyword`, så produktion ändras inte. Växlingen på staging kräver §7 (skugga från 30 riktiga byggen och live-evalen) |
 | 2 | PR-5, PR-6 | Väntar på PR-4 |
 | 3 | PR-7 till PR-11 | PR-7 och PR-8 pågår i ett eget spår; PR-9 och PR-11 väntar |
+| 3 | PR-10: Alinas verktyg och kontext/modell | Mergad, #2067. `alinaTools` tar emot `shadow` och `interpretation`, `alinaContextModel` bara `shadow`; standard `keyword`, ingen beteendeändring |
 
 **PR-4 (avvikelser och gränser):**
 
@@ -74,6 +75,21 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
   ägarbeslut.
 - Granskningen S3 (citatet godtog vilken delsträng som helst) är rättad i
   PR-4: hela ord och minst tre bokstäver eller siffror.
+
+**Alinas punkter (PR-10, avvikelser från §4.4 och §6):**
+
+- `alinaTools` täcker rad 56 och 58. I `interpretation` hoppas genvägen över
+  bara där Alina har verktyget själv (`search_web`, `check_domain`): inloggad
+  ägare i en egen builderchatt med version, inte röstspåret. Där hon saknar
+  verktyget (röstspåret, bubblan utanför byggaren) ligger genvägen kvar.
+- `alinaContextModel` (rad 60, 61, 63) tar bara emot `shadow`. Modellvalet
+  (H23) byts sist (D10), och kontexten följer med modellvalet i samma punkt.
+  Skuggan räknar en hälsning som "ingen kontext" på båda sidor, eftersom
+  kontextblocket hoppas över för hälsningar.
+- Utanför PR-10: rad 57 (verbet öppnar bara en väljare i klienten; läsningen
+  kräver kundens klick), rad 59 (`review_site` finns inte), rad 62 (kräver
+  `turn.kind`, PR-6/PR-9). Klientens egna ordvägar (komposern,
+  `resolveOpenClawReadTask`) läser inte växeln; servern bestämmer.
 
 Öppna PR:er som planen bygger vidare på men inte förutsätter: #2025–#2027
 (Alinas verktyg). PR-4 och senare tar ställning till dem när de är mergade.

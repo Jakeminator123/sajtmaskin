@@ -57,6 +57,8 @@
     "SAJTMASKIN_RATE_LIMIT_ALLOW_MEMORY_IN_PROD",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_MS",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS",
+    "SAJTMASKIN_MATCH_ALINA_CONTEXT_MODEL",
+    "SAJTMASKIN_MATCH_ALINA_TOOLS",
     "SAJTMASKIN_MATCH_CAPABILITY_DETECTION",
     "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
     "SAJTMASKIN_METRICS_TOKEN",
@@ -245,6 +247,8 @@
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_MS",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS",
     "SAJTMASKIN_LIVE_SITE_DOMAIN",
+    "SAJTMASKIN_MATCH_ALINA_CONTEXT_MODEL",
+    "SAJTMASKIN_MATCH_ALINA_TOOLS",
     "SAJTMASKIN_MATCH_CAPABILITY_DETECTION",
     "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
     "SAJTMASKIN_MODEL_ANTHROPIC",
@@ -1294,10 +1298,22 @@
       "notes": "Timeout for the reduced-budget LLM-fixer retry attempt in milliseconds. Default 120000 so retries get enough wall time after an abort."
     },
     {
+      "key": "SAJTMASKIN_MATCH_ALINA_CONTEXT_MODEL",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.alinaContextModel (SAJTMASKIN_MATCH_<POINT>, plan PR-10). Values: keyword | shadow. shadow keeps Alina's code context, review block, model lane and voice project facts exactly as today and logs [interpretation] diff with what structured signals alone would pick (src/lib/openclaw/alina-interpretation.ts). No extra model call. interpretation is not accepted: the model choice (owner decision H23) changes last (D10). Set shadow only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_ALINA_TOOLS",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.alinaTools (SAJTMASKIN_MATCH_<POINT>, plan PR-10). Values: keyword | shadow | interpretation. Covers the customer's word shortcuts for web search (readTask.search from the builder client) and domain advice (isDomainQuestion). shadow runs them as today and logs [interpretation] diff. interpretation skips a shortcut when Alina has the tool herself (search_web, check_domain: a signed-in owner in an owned builder chat, not the voice lane); elsewhere the shortcut stays. No extra model call. Set only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+    },
+    {
       "key": "SAJTMASKIN_MATCH_CAPABILITY_DETECTION",
       "classification": "environment_specific",
       "recommendedVercelTargets": ["preview"],
-      "notes": "Deployment-scoped override of matching.capabilityDetection (SAJTMASKIN_MATCH_<POINT>). Values: keyword | shadow | interpretation. shadow keeps today's v1 customer-intent call unchanged and adds a second, parallel model call per interpretation (tryGenerateCustomerIntent; v2 schema, own 8 s timeout; the turn waits at most 8.5 s from its start) whose failure never reaches the build. Its tokens are not written to llm_usage, so the customer is never charged for them (buildGenerationQuote prices every row on the version); they are logged as [customer-intent] shadow usage (not billed). The v2 answer is validated per claim and only capability ids are logged as [interpretation] diff; generation still uses today's selection (v1 interpretation plus keyword additions). interpretation (PR-4) makes the validated interpretation the only source of capability ids: the first build's brief and the follow-up interpretation use schema v2 with the policy catalog (one call, no v1 call, usage recorded in llm_usage as workload customer_interpretation), every claim needs a whole-word quote of at least three letters or digits, vocabulary hits and Alina's catalog ids add nothing, and without an interpretation nothing is added or removed (only clicks count). A site analysis keeps today's path until auditCapabilities is wired. Logged as [interpretation] decision (ids only). Set shadow or interpretation only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+      "notes": "Deployment-scoped override of matching.capabilityDetection (SAJTMASKIN_MATCH_<POINT>). Values: keyword | shadow | interpretation. shadow keeps today's v1 customer-intent call unchanged and adds a second, parallel model call per interpretation (tryGenerateCustomerIntent; v2 schema, own 8 s timeout; the turn waits at most 8.5 s from its start) whose failure never reaches the build. Its tokens are not written to llm_usage, so the customer is never charged for them (buildGenerationQuote prices every row on the version); they are logged as [customer-intent] shadow usage (not billed). The v2 answer is validated per claim and only capability ids are logged as [interpretation] diff; generation still uses today's selection (v1 interpretation plus keyword additions). interpretation (PR-4) makes the validated interpretation the only source of capability ids: the first build's brief and the follow-up interpretation use schema v2 with the policy catalog (one call, no v1 call, usage recorded in llm_usage as workload customer_interpretation), every claim needs a whole-word quote of at least three letters or digits, vocabulary hits and Alina's catalog ids add nothing, and without an interpretation nothing is added or removed (only clicks count). Turns that skip the customer interpretation on purpose (approved plan, plan continuation, preserved payload, hero, Byggblock, site analysis) keep today's path; a clicked sibling dossier wins the provider. Logged as [interpretation] decision (ids only). Set shadow or interpretation only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
     },
     {
       "key": "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",

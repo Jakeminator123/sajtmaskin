@@ -337,6 +337,8 @@
         "scaffoldSelection": { "$ref": "#/$defs/matchStrategy" },
         "variantSelection": { "$ref": "#/$defs/matchStrategy" },
         "domainInference": { "$ref": "#/$defs/matchStrategy" },
+        "alinaTools": { "$ref": "#/$defs/matchStrategy" },
+        "alinaContextModel": { "$ref": "#/$defs/matchStrategy" },
         "notes": { "type": "string" }
       }
     },

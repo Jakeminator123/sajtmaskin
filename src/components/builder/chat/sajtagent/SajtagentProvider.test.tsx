@@ -588,6 +588,75 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     expect(chatCalls).toHaveLength(1);
   });
 
+  it("söker i registerkatalogen åt agenten och svarar med en intern tur", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    const directoryBodies: string[] = [];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/openclaw/health")) {
+        return new Response(
+          JSON.stringify({ status: "ok", readiness: "ready", surfaceEnabled: true, editEnabled: false, debugEnabled: false }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/agent-messages")) {
+        return new Response(JSON.stringify({ messages: [] }), { status: 200 });
+      }
+      if (url.endsWith("/registry-directory")) {
+        directoryBodies.push(String(init?.body ?? ""));
+        return new Response(JSON.stringify({
+          ok: true,
+          search: {
+            totalRegistries: 653, totalItems: 187_302, enabled: ["@shadcn", "@shadcnblocks"],
+            results: [{ query: "animated text", hits: [
+              { name: "@magicui", description: "Animated components.", itemCount: 258, health: "healthy", enabled: false },
+            ] }],
+          },
+        }), { status: 200 });
+      }
+      if (url === "/api/openclaw/chat") {
+        chatCalls.push(String(init?.body ?? ""));
+        return new Response("", { status: 503 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const { seen } = renderProvider();
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+
+    act(() => {
+      useOpenClawStore.getState().addMessage({
+        id: "u1", role: "user", content: "Finns det något bibliotek med animerade rubriker?", timestamp: Date.now(), kind: "chat",
+      });
+      useOpenClawStore.getState().addMessage({
+        id: "a1",
+        role: "assistant",
+        timestamp: Date.now(),
+        kind: "chat",
+        content: [
+          "Jag tittar i registerkatalogen.",
+          "<openclaw-action>",
+          JSON.stringify({ type: "search_registries", queries: ["animated text"] }),
+          "</openclaw-action>",
+        ].join("\n"),
+      });
+    });
+
+    await waitFor(() => {
+      const turn = useOpenClawStore
+        .getState()
+        .messages.find((message) => message.content.startsWith("[Registerkatalog]"));
+      expect(turn?.kind).toBe("internal");
+      expect(turn?.content).toContain("- @magicui | inte påslaget | 258 poster | «Animated components.»");
+    });
+    expect(directoryBodies).toEqual([JSON.stringify({ queries: ["animated text"] })]);
+    await waitFor(() => expect(chatCalls.length).toBe(1));
+    expect(useOpenClawStore.getState().messages.at(-1)?.originatingTurnId).toBe("u1");
+    // Bara katalogen: ingen filläsning och ingen blocksökning.
+    expect(fetchMock.mock.calls.some((call) => /\/files|\/component-search/u.test(String(call[0])))).toBe(false);
+  });
+
   it("väcker en digest bara efter ett sparat byggresultat", async () => {
     document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
     const chatCalls: string[] = [];

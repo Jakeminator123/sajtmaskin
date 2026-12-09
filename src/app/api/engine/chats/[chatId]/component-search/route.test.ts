@@ -51,6 +51,8 @@ describe("POST /api/engine/chats/[chatId]/component-search", () => {
     ["too many queries", { queries: ["a1", "b2", "c3", "d4"] }],
     ["too short", { queries: ["x"] }],
     ["unknown key", { queries: ["pricing"], files: [] }],
+    ["an address as registry", { queries: ["pricing"], registries: ["https://evil.example/r/{name}.json"] }],
+    ["empty registry list", { queries: ["pricing"], registries: [] }],
   ])("400 for an invalid body (%s)", async (_label, body) => {
     const res = await POST(req(body), context());
     expect(res.status).toBe(400);
@@ -72,5 +74,29 @@ describe("POST /api/engine/chats/[chatId]/component-search", () => {
     expect(pricing.hits.some((hit) => hit.id === "@sajtmaskin/pricing-section" && hit.installMode === "verified")).toBe(true);
     expect(none.hits).toEqual([]);
     expect(JSON.stringify(data)).not.toMatch(/"(?:files|content|registryDependencies)"/);
+    expect(data.ignoredRegistries).toBeUndefined();
+  });
+
+  it("searches only within the requested registries that are switched on", async () => {
+    const res = await POST(req({ queries: ["prislista", "bar chart"], registries: ["@sajtmaskin"] }), context());
+    const data = await res.json();
+    const results = parseComponentSearchResults(data.results)!;
+    expect(results[0].hits.length).toBeGreaterThan(0);
+    expect(results.flatMap((result) => result.hits).every((hit) => hit.id.startsWith("@sajtmaskin/"))).toBe(true);
+    expect(results[1].hits.some((hit) => hit.id.startsWith("@shadcn/chart-"))).toBe(false);
+    expect(data.ignoredRegistries).toBeUndefined();
+  });
+
+  it("says which requested registries are not switched on and never searches them", async () => {
+    const res = await POST(req({ queries: ["animated text"], registries: ["@magicui"] }), context());
+    const data = await res.json();
+    expect(parseComponentSearchResults(data.results)).toEqual([{ query: "animated text", hits: [] }]);
+    expect(data.ignoredRegistries).toEqual(["@magicui"]);
+
+    const mixed = await (await POST(req({ queries: ["bar chart"], registries: ["@magicui", "@shadcn"] }), context())).json();
+    const [charts] = parseComponentSearchResults(mixed.results)!;
+    expect(charts.hits.length).toBeGreaterThan(0);
+    expect(charts.hits.every((hit) => hit.id.startsWith("@shadcn/"))).toBe(true);
+    expect(mixed.ignoredRegistries).toEqual(["@magicui"]);
   });
 });
