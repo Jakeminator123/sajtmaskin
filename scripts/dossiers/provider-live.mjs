@@ -97,13 +97,35 @@ export function envForDossier(env, dossierId) {
   return scoped;
 }
 
-/** `https://cal.com/anna/30min/` och `anna/30min` blir `anna/30min`; annat blir null. */
-export function normalizeCalLink(raw) {
-  const trimmed = String(raw ?? "").trim();
-  const path = trimmed
-    .replace(/^https?:\/\/(?:app\.)?cal\.com\//iu, "")
-    .replace(/^\/+|\/+$/gu, "");
-  return /^[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)+$/u.test(path) ? path : null;
+/**
+ * Samma regler som `normalizeCalLink` i blockets `booking-calendar.tsx`: ett
+ * värde som komponenten avvisar (full adress, platshållare, fel tecken) lämnar
+ * kundens kalender i demoläge och ska därför ge ett rött prov, inte lagas här.
+ * `anna/30min` och `/anna/30min/` blir `anna/30min`; annat blir null.
+ */
+export function normalizeCalLink(value) {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (/^(?:https?:)?\/\//iu.test(raw)) return null;
+  const normalized = raw.replace(/^\/+|\/+$/gu, "");
+  if (
+    !normalized ||
+    /placeholder|preview_not_real|dummy|changeme|your[_-]/iu.test(normalized) ||
+    /[?#:%\s]/u.test(normalized)
+  ) {
+    return null;
+  }
+  const segments = normalized.split("/");
+  if (segments.length > 4) return null;
+  if (/^(?:www\.|app\.)?cal\.com$/iu.test(segments[0] ?? "")) return null;
+  if (
+    segments.some(
+      (segment) =>
+        segment === "." || segment === ".." || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u.test(segment),
+    )
+  ) {
+    return null;
+  }
+  return segments.join("/");
 }
 
 /** Sessionens id ur Stripes hostade checkout-adress, eller null. */
@@ -308,7 +330,7 @@ async function pageStatus(url) {
 
 async function probeCalcom({ env, check }) {
   const link = normalizeCalLink(env.NEXT_PUBLIC_CALCOM_LINK);
-  check("live", "NEXT_PUBLIC_CALCOM_LINK har formen användare/händelse", Boolean(link));
+  check("live", "NEXT_PUBLIC_CALCOM_LINK godtas av blocket (samma regler som komponenten)", Boolean(link));
   if (!link) return;
   const page = await pageStatus(`https://cal.com/${link}`);
   check("live", "Cal.com-händelsen finns (sidan svarar 200)", page.status === 200, page.detail);

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -76,11 +77,38 @@ describe("provider-live: hemligheter och grindar", () => {
       .toEqual(["UPSTASH_REDIS_REST_TOKEN"]);
   });
 
-  it("läser Cal.com-länk och Stripe-session strikt", () => {
-    expect(normalizeCalLink("https://cal.com/anna/30min/")).toBe("anna/30min");
+  it("godtar exakt de Cal.com-länkar som blockets komponent godtar", () => {
+    // Blockets egen funktion, transpilerad ur booking-calendar.tsx, är facit.
+    const source = readFileSync("data/dossiers/hard/calcom-booking/components/booking-calendar.tsx", "utf8");
+    const start = source.indexOf("function normalizeCalLink(");
+    const end = source.indexOf("\n}\n", start);
+    expect(start).toBeGreaterThan(-1);
+    const js = ts.transpileModule(source.slice(start, end + 2), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const blockNormalize = new Function(`${js}\nreturn normalizeCalLink;`)() as (value?: string) => string | null;
+    for (const value of [
+      "anna/30min",
+      "/anna/30min/",
+      "anna",
+      "team/sales/intro",
+      "https://cal.com/anna/30min",
+      "//cal.com/anna",
+      "cal.com/anna/30min",
+      "anna/30min?x=1",
+      "anna/../x",
+      "your-name/30min",
+      "a/b/c/d/e",
+      "",
+      "  anna/30min  ",
+    ]) {
+      expect(normalizeCalLink(value), value).toBe(blockNormalize(value));
+    }
+    expect(normalizeCalLink("https://cal.com/anna/30min")).toBeNull();
     expect(normalizeCalLink("anna/30min")).toBe("anna/30min");
-    expect(normalizeCalLink("anna")).toBeNull();
-    expect(normalizeCalLink("https://evil.example/anna/30min")).toBeNull();
+  });
+
+  it("läser Stripe-sessionen strikt", () => {
     expect(stripeSessionIdFromUrl("https://checkout.stripe.com/c/pay/cs_test_a1B2#fragment")).toBe("cs_test_a1B2");
     expect(stripeSessionIdFromUrl("https://checkout.stripe.com/c/pay/cs_live_a1B2")).toBeNull();
     expect(stripeSessionIdFromUrl("https://checkout.stripe.evil/c/pay/cs_test_a1B2")).toBeNull();
