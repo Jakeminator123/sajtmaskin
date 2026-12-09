@@ -1,15 +1,19 @@
 # Own engine (byggprofiler)
 
-## Profiler, etiketter och stegen Låg / Mellan / Hög / Extra hög
+## Profiler, etiketter och stegen Låg / Mellan / Hög / Extra hög / Super
 
 | Byggprofil | Intern nyckel | Modell för planering och generering | Resonemang |
 |---|---|---|---|
 | Låg | `pro` | GPT-6.2 Sol | `high` |
 | Mellan (standard) | `max` | GPT-6.2 Sol | `xhigh` |
 | Hög | `premium` | GPT-6.2 Astra | `xhigh` |
-| Extra hög | `ultra` | GPT-6.2 Astra | `max` |
+| Extra hög · Opus | `ultra-opus` | Claude Opus 5.5 | `xhigh` |
+| Extra hög · Astra | `ultra` | GPT-6.2 Astra | `xhigh` |
+| Super | `super` | Claude Fable 5.2 | `high` |
 
-Körningen använder `reasoningMode: "standard"`. Extra hög använder Astra high även för reparation och verifiering. Deploy-assistenten använder Sol på OpenAI-profilerna. Den dolda kompatibilitetsprofilen `codex` speglar Mellan. Den dolda Anthropic-profilen använder Opus 4.8.
+OpenAI-profilerna använder `reasoningMode: "standard"`. Extra hög är ett steg på reglaget med två val (`MODEL_TIER_LEVELS` i `catalog.ts`): Opus 5.5 och Astra, båda `xhigh`, och båda reparerar och verifierar med sin byggmodell på high. `ultra` behåller sitt id, så sparade chattar och inställningar med `ultra` fortsätter på Astra; sedan 2026-12-08 bygger den på `xhigh` i stället för `max`. Super kör Fable 5.2 med `high` i planering, generering, reparation och verifiering, aldrig högre. Deep Brief och deploy-assistenten går på Sol på alla dessa nivåer. Extra hög och Super ingår inte i kontots kostnadsfria versioner. Den dolda kompatibilitetsprofilen `codex` speglar Mellan. Den dolda Anthropic-profilen använder Opus 5.5.
+
+**Utan `ANTHROPIC_API_KEY`.** Claude-nivåerna (`ultra-opus`, `super`, dolda `anthropic`) går inte att köra. [`tier-availability.ts`](../../src/lib/models/tier-availability.ts) äger regeln: byggaren döljer Super och gråar ut Opus-valet med förklaring, och servern (`resolveModelSelection`, reparationsvägarna) kör och prissätter reservnivån i stället (`super` och `ultra-opus` → `ultra`, `anthropic` → Mellan).
 
 - **Sidofaser.** På Låg, Mellan och Hög använder fixern Sol med medium, medium respektive high. Kodverifieraren använder Sol medium på dessa tre nivåer. En separat visuell granskning bedömer berättigade versioners skärmbilder med Astra high. Rekommendationer från den når användaren via Product Postcheck.
 - **Effort per modell.** GPT-6.2 Sol (och Astra) saknar `none`; GPT-6 Luna och
@@ -33,12 +37,12 @@ Körningen använder `reasoningMode: "standard"`. Extra hög använder Astra hig
 
 ## Flöde
 
-1. Användaren väljer **byggprofil** i UI (Låg / Mellan / Hög / Extra hög;
-   intern nyckel `pro` / `max` / `premium` / `ultra`). `codex` och `anthropic`
+1. Användaren väljer **byggprofil** i UI (Låg / Mellan / Hög / Extra hög med Opus eller Astra / Super;
+   intern nyckel `pro` / `max` / `premium` / `ultra-opus` eller `ultra` / `super`). `codex` och `anthropic`
    finns bara som dolda val. Äldre `fast` normaliseras till `premium`.
 2. `canonicalModelIdToOwnModelId` i [`src/lib/models/catalog.ts`](../../src/lib/models/catalog.ts)
-   mappar profilen till en **konkret modellsträng** (`gpt-6.2-sol`, `gpt-6.2-astra` eller
-   `claude-opus-5.5`). Nya chattar sparar profilen vid skapande. För äldre rader utan sparad profil tolkas Sol som Mellan och Astra som Extra hög.
+   mappar profilen till en **konkret modellsträng** (`gpt-6.2-sol`, `gpt-6.2-astra`,
+   `claude-fable-5.2` eller `claude-opus-5.5`). Nya chattar sparar profilen vid skapande. För äldre rader utan sparad profil tolkas Sol som Mellan och Astra som Extra hög.
    Det gäller även `gpt-6.1-sol` och `gpt-5.6-sol` i äldre rader; OpenAI-deprecerade
    `gpt-5.3-codex` och `gpt-4.1` aliasas till `gpt-6.2-sol`.
 3. [`src/lib/gen/engine.ts`](../../src/lib/gen/engine.ts) anropar `streamText` med modellen från [`getOpenAIModel`](../../src/lib/gen/models.ts) (namnet är historiskt — även Anthropic går här).

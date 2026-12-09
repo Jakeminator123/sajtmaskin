@@ -30,7 +30,7 @@ const numericEnvSettingSchema = z.object({
   max: z.number(),
 });
 
-const _buildProfileIdSchema = z.enum(["premium", "pro", "max", "codex", "anthropic", "ultra"]);
+const _buildProfileIdSchema = z.enum(["premium", "pro", "max", "codex", "anthropic", "ultra", "ultra-opus", "super"]);
 const _generationPhaseSchema = z.enum([
   "planner",
   "generator",
@@ -49,6 +49,8 @@ const buildProfilesSchema = z.object({
     codex: z.string(),
     anthropic: z.string(),
     ultra: z.string(),
+    "ultra-opus": z.string(),
+    super: z.string(),
   }),
   envKeys: z.object({
     premium: z.string(),
@@ -57,6 +59,8 @@ const buildProfilesSchema = z.object({
     codex: z.string(),
     anthropic: z.string(),
     ultra: z.string(),
+    "ultra-opus": z.string(),
+    super: z.string(),
   }),
 });
 
@@ -115,6 +119,8 @@ const phaseRoutingSchema = z.object({
     codex: phaseRoutingTierSchema,
     anthropic: phaseRoutingTierSchema,
     ultra: phaseRoutingTierSchema,
+    "ultra-opus": phaseRoutingTierSchema,
+    super: phaseRoutingTierSchema,
   }),
   thinkingByTier: z
     .object({
@@ -124,6 +130,8 @@ const phaseRoutingSchema = z.object({
       codex: phaseThinkingTierSchema,
       anthropic: phaseThinkingTierSchema,
       ultra: phaseThinkingTierSchema,
+      "ultra-opus": phaseThinkingTierSchema,
+      super: phaseThinkingTierSchema,
     })
     .optional(),
   notes: z.string().optional(),
@@ -241,8 +249,17 @@ const embeddingEntrySchema = z.object({
  *               for scaffold + variant selection).
  * `small-llm` = manifest-gated small-LLM classifier (workloads.match_classifier)
  *               with fail-safe fallback to the deterministic result.
+ * `shadow`    = today's path still decides; the structured interpretation is
+ *               computed next to it and the difference is logged
+ *               (`[interpretation] diff`). Plan: docs/plans/active/
+ *               2026-12-08-tolkning-i-stallet-for-ord §5.9.
+ * `interpretation` = the validated interpretation decides; without one the
+ *               point keeps a safe default that never reads words.
+ *
+ * A point honours `shadow`/`interpretation` only once code for it is wired
+ * ({@link INTERPRETATION_MODES_WIRED}); until then both resolve to keyword.
  */
-const matchStrategyEnum = z.enum(["keyword", "embedding", "small-llm"]);
+const matchStrategyEnum = z.enum(["keyword", "embedding", "small-llm", "shadow", "interpretation"]);
 export type MatchStrategy = z.infer<typeof matchStrategyEnum>;
 
 /** Matching points that can be routed via {@link getMatchStrategy}. */
@@ -280,6 +297,8 @@ function tierKeyedSchema<T extends z.ZodTypeAny>(inner: T) {
     codex: inner,
     anthropic: inner,
     ultra: inner,
+    "ultra-opus": inner,
+    super: inner,
   });
 }
 
@@ -403,8 +422,22 @@ const DEFAULT_PHASE_THINKING_BY_TIER: Record<BuildProfileId, PhaseThinkingTierFr
     "deploy-assistant": { thinking: false, reasoningEffort: "medium" },
   },
   ultra: {
-    planner: { thinking: true, reasoningEffort: "max", reasoningMode: "standard" },
-    generator: { thinking: true, reasoningEffort: "max", reasoningMode: "standard" },
+    planner: { thinking: true, reasoningEffort: "xhigh", reasoningMode: "standard" },
+    generator: { thinking: true, reasoningEffort: "xhigh", reasoningMode: "standard" },
+    fixer: { thinking: true, reasoningEffort: "high" },
+    verifier: { thinking: true, reasoningEffort: "high" },
+    "deploy-assistant": { thinking: false, reasoningEffort: "medium" },
+  },
+  "ultra-opus": {
+    planner: { thinking: true, reasoningEffort: "xhigh" },
+    generator: { thinking: true, reasoningEffort: "xhigh" },
+    fixer: { thinking: true, reasoningEffort: "high" },
+    verifier: { thinking: true, reasoningEffort: "high" },
+    "deploy-assistant": { thinking: false, reasoningEffort: "medium" },
+  },
+  super: {
+    planner: { thinking: true, reasoningEffort: "high" },
+    generator: { thinking: true, reasoningEffort: "high" },
     fixer: { thinking: true, reasoningEffort: "high" },
     verifier: { thinking: true, reasoningEffort: "high" },
     "deploy-assistant": { thinking: false, reasoningEffort: "medium" },
@@ -552,18 +585,34 @@ const MATCH_STRATEGY_DEFAULTS: Record<MatchPoint, MatchStrategy> = {
 };
 
 /**
- * Deployment-scoped override for the `followUpIntent` strategy.
+ * Deployment-scoped override per matching point: `SAJTMASKIN_MATCH_<POINT>`
+ * (`followUpIntent` → `SAJTMASKIN_MATCH_FOLLOW_UP_INTENT`).
  *
  * The manifest is one file shared by every environment and reaches production
- * at the next promote, so it cannot express "small-llm on staging only". This
- * key lets one Vercel environment trial the classifier while the manifest (and
- * therefore production) stays on `keyword`.
+ * at the next promote, so it cannot express "shadow on staging only". The env
+ * key lets one Vercel environment trial a strategy while the manifest (and
+ * therefore production) stays on its default.
  */
-export const MATCH_FOLLOW_UP_INTENT_ENV_KEY = "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT";
+export function matchStrategyEnvKey(point: MatchPoint): string {
+  return `SAJTMASKIN_MATCH_${point.replace(/[A-Z]/g, (letter) => `_${letter}`).toUpperCase()}`;
+}
 
-// `embedding` is a valid manifest value but has no wired path for this point,
-// so accepting it here would only be a confusing spelling of `keyword`.
-const FOLLOW_UP_INTENT_ENV_STRATEGIES: readonly MatchStrategy[] = ["keyword", "small-llm"];
+export const MATCH_FOLLOW_UP_INTENT_ENV_KEY = matchStrategyEnvKey("followUpIntent");
+
+/**
+ * Env values each point accepts. A value without a wired path for the point
+ * (for example `embedding` for `followUpIntent`) would only be a confusing
+ * spelling of the default, so it is not accepted. A point with an empty list
+ * is manifest-only; each env key is registered in `config/env-policy.json`
+ * and `src/lib/env.ts` in the same change that adds values here.
+ */
+const MATCH_ENV_STRATEGIES: Record<MatchPoint, readonly MatchStrategy[]> = {
+  followUpIntent: ["keyword", "small-llm"],
+  capabilityDetection: [],
+  scaffoldSelection: [],
+  variantSelection: [],
+  domainInference: [],
+};
 
 /**
  * Read on every call (no module-level cache) so a changed value applies to a
@@ -576,24 +625,50 @@ const FOLLOW_UP_INTENT_ENV_STRATEGIES: readonly MatchStrategy[] = ["keyword", "s
  * (`dossier-acceptance-workflow.test.ts`); pulling in a shared env helper for
  * one trim would widen that contract.
  */
-function readFollowUpIntentStrategyOverride(): MatchStrategy | null {
-  const raw = process.env[MATCH_FOLLOW_UP_INTENT_ENV_KEY]?.trim().toLowerCase();
-  return FOLLOW_UP_INTENT_ENV_STRATEGIES.find((strategy) => strategy === raw) ?? null;
+function readMatchStrategyOverride(point: MatchPoint): MatchStrategy | null {
+  const allowed = MATCH_ENV_STRATEGIES[point];
+  if (allowed.length === 0) return null;
+  const raw = process.env[matchStrategyEnvKey(point)]?.trim().toLowerCase();
+  return allowed.find((strategy) => strategy === raw) ?? null;
 }
 
 /**
- * Resolve the configured matching strategy for a point, falling back to the
- * current-default method when the manifest omits it. Returns `keyword` /
- * `embedding` / `small-llm`. Only `followUpIntent` honours an env override
- * ({@link MATCH_FOLLOW_UP_INTENT_ENV_KEY}); every other point is manifest-only.
+ * Resolve the configured matching strategy for a point: the env override
+ * ({@link matchStrategyEnvKey}) when the point accepts it, else the manifest,
+ * else the current-default method.
  */
 export function getMatchStrategy(point: MatchPoint): MatchStrategy {
-  if (point === "followUpIntent") {
-    const override = readFollowUpIntentStrategyOverride();
-    if (override) return override;
-  }
+  const override = readMatchStrategyOverride(point);
+  if (override) return override;
   const configured = getAiModelsManifest().matching?.[point];
   return configured ?? MATCH_STRATEGY_DEFAULTS[point];
+}
+
+export type InterpretationMode = "keyword" | "shadow" | "interpretation";
+
+/**
+ * Which of `shadow`/`interpretation` each point has wired in code. Etapp 1
+ * (PR-1 to PR-3) wires only `capabilityDetection: ["shadow"]`, in PR-3;
+ * `interpretation` arrives point by point from PR-4 onwards.
+ */
+const INTERPRETATION_MODES_WIRED: Record<MatchPoint, readonly InterpretationMode[]> = {
+  followUpIntent: [],
+  capabilityDetection: [],
+  scaffoldSelection: [],
+  variantSelection: [],
+  domainInference: [],
+};
+
+/**
+ * The interpretation axis of the switch for one point. `keyword` means
+ * today's path (whatever keyword/embedding/small-llm method the point uses);
+ * a configured mode the point has not wired also resolves to `keyword`, so a
+ * premature manifest edit cannot hand a decision to unfinished code.
+ */
+export function getInterpretationMode(point: MatchPoint): InterpretationMode {
+  const strategy = getMatchStrategy(point);
+  if (strategy !== "shadow" && strategy !== "interpretation") return "keyword";
+  return INTERPRETATION_MODES_WIRED[point].includes(strategy) ? strategy : "keyword";
 }
 
 /**

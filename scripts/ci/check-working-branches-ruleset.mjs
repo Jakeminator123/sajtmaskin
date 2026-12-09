@@ -3,7 +3,12 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const SPEC_PATH = resolve(ROOT, ".github/rulesets/protect-working-branches.expected.json");
+// Every branch-deletion ruleset with this simple projection format. Protect
+// master has its own format and checker (check-master-ruleset.mjs).
+export const SPEC_PATHS = Object.freeze([
+  ".github/rulesets/protect-working-branches.expected.json",
+  ".github/rulesets/inga-borttagningar-av-bottar.expected.json",
+]);
 const FIELDS = ["name", "target", "enforcement", "conditions", "bypass_actors", "rules"];
 
 function canonical(value) {
@@ -30,9 +35,10 @@ async function main() {
   const args = process.argv.slice(2);
   if (args.some((arg) => arg !== "--read-only")) throw new Error("unknown argument");
   const readOnly = args.includes("--read-only");
-  const spec = JSON.parse(await readFile(SPEC_PATH, "utf8"));
-  const repository = process.env.GITHUB_REPOSITORY || spec.repository;
-  if (repository !== "Jakeminator123/sajtmaskin" || repository !== spec.repository) {
+  const specs = await Promise.all(SPEC_PATHS.map(async (path) =>
+    JSON.parse(await readFile(resolve(ROOT, path), "utf8"))));
+  const repository = process.env.GITHUB_REPOSITORY || specs[0].repository;
+  if (repository !== "Jakeminator123/sajtmaskin" || specs.some((spec) => spec.repository !== repository)) {
     throw new Error("repository mismatch; refusing to read another repository");
   }
   const headers = {
@@ -51,24 +57,33 @@ async function main() {
   }
   const rulesets = await index.json();
   if (!Array.isArray(rulesets)) throw new Error("invalid ruleset list");
-  const matches = rulesets.filter((item) => item?.name === spec.expected?.name);
-  if (matches.length !== 1 || !Number.isSafeInteger(matches[0].id) || matches[0].id <= 0) {
-    throw new Error("expected exactly one working-branches ruleset, found " + matches.length);
+  const issues = [];
+  const unverified = [];
+  for (const spec of specs) {
+    const name = spec.expected?.name;
+    const matches = rulesets.filter((item) => item?.name === name);
+    if (matches.length !== 1 || !Number.isSafeInteger(matches[0].id) || matches[0].id <= 0) {
+      throw new Error("expected exactly one ruleset named " + JSON.stringify(name) + ", found " + matches.length);
+    }
+    const response = await fetch(api + "/" + matches[0].id, { headers });
+    if (!response.ok) throw new Error("ruleset read failed: " + response.status);
+    const live = await response.json();
+    issues.push(...evaluateWorkingBranchesRuleset(live, spec, { readOnly })
+      .map((issue) => name + ": " + issue));
+    if (readOnly && live?.bypass_actors === undefined) unverified.push(name);
   }
-  const response = await fetch(api + "/" + matches[0].id, { headers });
-  if (!response.ok) throw new Error("ruleset read failed: " + response.status);
-  const live = await response.json();
-  const issues = evaluateWorkingBranchesRuleset(live, spec, { readOnly });
   if (issues.length) throw new Error(issues.join("\n"));
-  if (readOnly && live?.bypass_actors === undefined) {
-    const warning = "Partial working-branch audit: public fields match; bypass actors UNVERIFIED. " +
-      "GitHub omits them for this token. Run the default full audit with an authorized operator token after any ruleset change.";
+  if (unverified.length) {
+    const warning = "Partial working-branch audit: public fields match; bypass actors UNVERIFIED for " +
+      unverified.join(", ") + ". GitHub omits them for this token. " +
+      "Run the default full audit with an authorized operator token after any ruleset change.";
     console.warn("::warning::" + warning);
     if (process.env.GITHUB_STEP_SUMMARY) {
       await appendFile(process.env.GITHUB_STEP_SUMMARY, "\n### Working-branch protection: PARTIAL audit\n\n" + warning + "\n");
     }
   } else {
-    console.log("Working-branch deletion protection matches versioned policy (including bypass actors)");
+    console.log("Working-branch deletion protection matches versioned policy for " + specs.length +
+      " rulesets (including bypass actors)");
   }
 }
 

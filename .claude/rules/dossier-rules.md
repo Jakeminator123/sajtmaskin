@@ -40,3 +40,7 @@ Regler:
   `catalog.json` (borttagen 2026-07-09).
 - Vid radering: kolla capability, defaultForCapability, envVars, dependencies och
   capability-map.
+- Låsta filer i ett kopplat block utan paketbevis (i dag `mailchimp-newsletter`
+  och `visitor-counter`) ändras bara med migreringsplan; annars stannar redan
+  byggda sajter med `integration_migration_required`. `dossiers:validate-all`
+  fäller ändringen. Se `dossier-system.md` § Låsta filer i block utan paketbevis.

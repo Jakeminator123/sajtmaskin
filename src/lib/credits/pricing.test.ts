@@ -29,11 +29,24 @@ describe("CREDIT_COST_BREAKDOWN (documented UI fallback)", () => {
     expect(CREDIT_COST_BREAKDOWN.generateUltra).toBe(
       getCreditCost("prompt.create", { modelId: "ultra" }),
     );
-    expect(CREDIT_COST_BREAKDOWN.generateUltra).toBe(50);
+    expect(CREDIT_COST_BREAKDOWN.generateUltra).toBe(40);
     expect(CREDIT_COST_BREAKDOWN.refineUltra).toBe(
       getCreditCost("prompt.refine", { modelId: "ultra" }),
     );
-    expect(CREDIT_COST_BREAKDOWN.refineUltra).toBe(30);
+    expect(CREDIT_COST_BREAKDOWN.refineUltra).toBe(25);
+    expect(CREDIT_COST_BREAKDOWN.generateUltraOpus).toBe(
+      getCreditCost("prompt.create", { modelId: "ultra-opus" }),
+    );
+    expect(CREDIT_COST_BREAKDOWN.generateUltraOpus).toBe(20);
+    expect(CREDIT_COST_BREAKDOWN.refineUltraOpus).toBe(15);
+    expect(CREDIT_COST_BREAKDOWN.generateSuper).toBe(
+      getCreditCost("prompt.create", { modelId: "super" }),
+    );
+    expect(CREDIT_COST_BREAKDOWN.generateSuper).toBe(50);
+    expect(CREDIT_COST_BREAKDOWN.refineSuper).toBe(
+      getCreditCost("prompt.refine", { modelId: "super" }),
+    );
+    expect(CREDIT_COST_BREAKDOWN.refineSuper).toBe(30);
     expect(CREDIT_COST_BREAKDOWN.refinePremium).toBe(
       getCreditCost("prompt.refine", { modelId: "premium" }),
     );
@@ -158,12 +171,15 @@ describe("getCreditCost overrides", () => {
 });
 
 describe("kostnadsfri första generering (H03, H19)", () => {
-  it("gäller Låg, Mellan och Hög men inte Extra hög", () => {
+  it("gäller Låg, Mellan och Hög men inte Extra hög eller Super", () => {
     expect(isFreeGenerationModelTier({ modelId: "pro" })).toBe(true);
     expect(isFreeGenerationModelTier({ modelId: "max" })).toBe(true);
     expect(isFreeGenerationModelTier({ modelId: "premium" })).toBe(true);
     expect(isFreeGenerationModelTier({ modelId: "ultra" })).toBe(false);
     expect(FREE_GENERATION_MODEL_TIERS).not.toContain("ultra");
+    expect(isFreeGenerationModelTier({ modelId: "super" })).toBe(false);
+    expect(isFreeGenerationModelTier({ modelId: "ultra-opus" })).toBe(false);
+    expect(FREE_GENERATION_MODEL_TIERS).not.toContain("super");
   });
 
   it("prissätter ett okänt modell-id på Mellan, inte på det nya förvalet Hög", () => {

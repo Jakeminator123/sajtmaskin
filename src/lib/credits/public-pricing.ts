@@ -45,19 +45,23 @@ function parseTierPrices(
   const max = record.max;
   const codex = record.codex;
   const anthropic = record.anthropic;
-  // A payload from a server that predates the `ultra` tier omits it.
+  // A payload from a server that predates the `ultra`, `ultra-opus` or `super` tier omits it.
   const ultra = record.ultra ?? defaults.ultra;
+  const ultraOpus = record["ultra-opus"] ?? defaults["ultra-opus"];
+  const superTier = record.super ?? defaults.super;
   if (
     !isValidCreditPrice(premium) ||
     !isValidCreditPrice(pro) ||
     !isValidCreditPrice(max) ||
     !isValidCreditPrice(codex) ||
     !isValidCreditPrice(anthropic) ||
-    !isValidCreditPrice(ultra)
+    !isValidCreditPrice(ultra) ||
+    !isValidCreditPrice(ultraOpus) ||
+    !isValidCreditPrice(superTier)
   ) {
     return null;
   }
-  return { premium, pro, max, codex, anthropic, ultra };
+  return { premium, pro, max, codex, anthropic, ultra, "ultra-opus": ultraOpus, super: superTier };
 }
 
 function parseCredits(value: unknown): CreditActionPrices | null {
@@ -107,10 +111,14 @@ export function publicPricingToBreakdown(pricing: PublicPricing): CreditCostBrea
     generatePro: pricing.credits.promptCreate.pro,
     generateMax: pricing.credits.promptCreate.max,
     generateUltra: pricing.credits.promptCreate.ultra,
+    generateUltraOpus: pricing.credits.promptCreate["ultra-opus"],
+    generateSuper: pricing.credits.promptCreate.super,
     refinePremium: pricing.credits.promptRefine.premium,
     refinePro: pricing.credits.promptRefine.pro,
     refineMax: pricing.credits.promptRefine.max,
     refineUltra: pricing.credits.promptRefine.ultra,
+    refineUltraOpus: pricing.credits.promptRefine["ultra-opus"],
+    refineSuper: pricing.credits.promptRefine.super,
     wizard: pricing.credits.wizard,
     auditBasic: pricing.credits.auditBasic,
     auditAdvanced: pricing.credits.auditAdvanced,

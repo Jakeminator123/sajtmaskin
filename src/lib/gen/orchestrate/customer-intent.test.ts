@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readCustomerIntentForPrompt, type CustomerIntent } from "@/lib/builder/customer-intent";
 import { buildPersistedOrchestrationSnapshot, buildFollowUpContract } from "../orchestration-snapshot";
 import { resolveDossierCapabilitiesFromInferredCapabilities } from "../capability-dossier-bridge";
-import { detectLiteralCustomerExclusions, filterRecipesForCustomerExclusions, resolveCustomerIntentSignals } from "./customer-intent";
+import { detectLiteralCustomerExclusions, filterRecipesForCustomerExclusions, plannerRequestsNewUi, resolveCustomerIntentSignals } from "./customer-intent";
 import { resolveOrchestrationBase } from "./resolve-base";
 
 vi.mock("@/lib/config", async (importOriginal) => {
@@ -397,6 +397,35 @@ describe("keyword hits beside a grounded interpretation", () => {
     expect(result.dossierRequestedCapabilities).toEqual([]);
   });
 
+  it.each([
+    ["Vi har en restaurang i Kalmar. Man betalar i kassan när man hämtar maten.", "init"],
+    ["Vi är a-kassan för lärare.", "init"],
+    ["Ingen onlinebetalning, man betalar i kassan.", "init"],
+    ["Skriv att man betalar i kassan när man hämtar maten.", "followUp"],
+    ["Ta bort kassan.", "followUp"],
+  ] as const)("does not read a physical till or fund as a payment order: %s (%s)", async (prompt, generationMode) => {
+    // K1/K2 (review of #2035): an inflected kassa is ambiguous, so only the
+    // checkout step adds payments; negation and removal read every form.
+    const withIntent = await resolve({ prompt, originalCustomerPrompt: prompt, customerIntent: emptyIntent(),
+      generationMode, ...(generationMode === "followUp" && { previousFilesCount: 3 }) });
+    const withoutIntent = await resolve({ prompt, originalCustomerPrompt: prompt, generationMode,
+      ...(generationMode === "followUp" && { previousFilesCount: 3 }) });
+    for (const result of [withIntent, withoutIntent]) {
+      expect(result.dossierRequestedCapabilities).not.toContain("payments");
+      expect(result.capabilities.needsPayments).toBe(false);
+      expect(result.preGenerationContracts.contracts.paymentProvider).toBeUndefined();
+    }
+  });
+
+  it("still reads the checkout step as a payment order", async () => {
+    // The design round mutes the payments dossier (F2); the order still shows
+    // in the capabilities and the payment contract.
+    const prompt = "Besökaren ska kunna gå vidare till kassan.";
+    const result = await order(prompt);
+    expect(result.capabilities.needsPayments).toBe(true);
+    expect(result.preGenerationContracts.contracts.paymentProvider).toBe("Stripe");
+  });
+
   it("keeps a keyword-only contact form in an F3 round without file evidence", async () => {
     // H05: the F3 scope reads contact-form from the bridge, not keywordAddedIds.
     const prompt = "Lägg till ett kontaktformulär.";
@@ -424,5 +453,34 @@ describe("the interpretation owns contact-form (H05)", () => {
 
   it("keeps a generic form without a requested contact-form out of the bridge", () => {
     expect(bridge(formIntent(null, "Ett formulär där kunder kan ställa frågor"))).toEqual([]);
+  });
+});
+
+describe("B6: the planner decides whether a follow-up adds UI", () => {
+  const none = { requestedIds: new Set<string>(), keywordAddedIds: new Set<string>() };
+  const intent = (patch: Partial<CustomerIntent>): CustomerIntent => ({
+    subject: null, requested: [], excluded: [], preserve: [], references: [], ...patch,
+  });
+  const free = { localLayout: false };
+
+  it("opens on a catalog capability without an add-verb", () => {
+    expect(plannerRequestsNewUi(intent({}), { ...none, requestedIds: new Set(["testimonials-section"]) }, free)).toBe(true);
+  });
+
+  it("opens on a named component or a replacement with a destination", () => {
+    expect(plannerRequestsNewUi(intent({ references: [{ kind: "component", name: "pricing table", evidence: "x" }] }), none, free)).toBe(true);
+    expect(plannerRequestsNewUi(intent({ structuralEdits: [{
+      action: "replace", kind: "video", route: null, instance: null, destination: "ett bildgalleri", evidence: "x",
+    }] }), none, free)).toBe(true);
+  });
+
+  it("opens on a request outside the catalog, except for local layout", () => {
+    const team = intent({ requested: [{ capability: null, description: "A team section", evidence: "en sektion om vårt team" }] });
+    expect(plannerRequestsNewUi(team, none, free)).toBe(true);
+    expect(plannerRequestsNewUi(team, none, { localLayout: true })).toBe(false);
+  });
+
+  it("stays closed when the planner found nothing new, whatever verb the customer used", () => {
+    expect(plannerRequestsNewUi(intent({ preserve: [{ description: "Keep the hero", evidence: "x" }] }), none, free)).toBe(false);
   });
 });

@@ -32,18 +32,38 @@ const INTERNAL_TURN_LABELS: ReadonlyArray<{ prefix: string; label: string }> = [
   { prefix: POST_BUILD_DIGEST_PREFIX, label: "Alina tittar på den nya versionen" },
   { prefix: "[Filinnehåll]", label: "Alina läser filer" },
   { prefix: "[Registerträffar]", label: "Alina söker i registren" },
+  { prefix: "[Blockkälla]", label: "Alina läser ett blocks källa" },
+  { prefix: "[Webbsökning]", label: "Alina söker på webben" },
+  { prefix: "[Webbsida]", label: "Alina läser en webbsida" },
+  { prefix: "[Domänkoll]", label: "Alina kollar domännamn" },
 ];
 
 /**
- * Uppslagsturer: svaret på agentens egen läsning (`read_files`) eller
- * registersökning (`search_components`). De tjänar kundfrågan före dem, så
+ * Uppslagsturer: svaret på agentens egen läsning (`read_files`),
+ * registersökning (`search_components`), blockkälla (`view_component`) eller
+ * webb- och domänuppslag (`web-lookup.ts`). De tjänar kundfrågan före dem, så
  * medgivande och uppdrag läses från den frågan och inte från uppslaget.
  */
-const AGENT_LOOKUP_TURN_PREFIXES: readonly string[] = ["[Filinnehåll]", "[Registerträffar]"];
+const AGENT_LOOKUP_TURN_PREFIXES: readonly string[] = [
+  "[Filinnehåll]", "[Registerträffar]", "[Blockkälla]", "[Webbsökning]", "[Webbsida]", "[Domänkoll]",
+];
 
 export function isAgentLookupTurn(content: string): boolean {
   const trimmed = content.trimStart();
   return AGENT_LOOKUP_TURN_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+/**
+ * Uppslag som bär text från en främmande webbplats (sökresultat, läst sida).
+ * Ett svar efter dem ärver inte kundens byggmedgivande: en sida får inte kunna
+ * starta ett bygge eller en snabbändring, så åtgärden blir ett förslag som
+ * kunden klickar på (#2025 F2).
+ */
+const AGENT_WEB_TEXT_TURN_PREFIXES: readonly string[] = ["[Webbsökning]", "[Webbsida]"];
+
+export function isAgentWebTextTurn(content: string): boolean {
+  const trimmed = content.trimStart();
+  return AGENT_WEB_TEXT_TURN_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
 }
 
 /**

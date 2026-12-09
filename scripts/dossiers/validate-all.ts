@@ -18,6 +18,8 @@
  *      well-formed evidence record in data/dossiers/_evidence/<id>.json
  *      (a content-hash mismatch only warns here; the scheduled freshness
  *      check reports it as changed-after-verification)
+ *   6. locked files of connected blocks whose provider no package can prove
+ *      match their fingerprints (unproven-provider-cores.ts)
  *
  * Exits 1 on any failure. Keep output human-readable — backoffice tails this.
  */
@@ -36,6 +38,8 @@ import {
 } from "../../src/lib/gen/dossiers/validate-manifest";
 import type { DossierClass, DossierFile } from "../../src/lib/gen/dossiers/types";
 import { landingPageManifest } from "../../src/lib/gen/scaffolds/landing-page/manifest";
+import { getPreGenerationContractsConfigFromManifest } from "../../src/lib/ai-models/load-manifest";
+import { checkUnprovenProviderCores } from "./unproven-provider-cores";
 import { checkDossierEvidence } from "./verification-evidence.mjs";
 
 const REPO_ROOT = resolve(process.cwd());
@@ -276,6 +280,36 @@ function main(): void {
     for (const w of evidenceWarnings) console.warn(`    ${w}`);
   }
 
+  // Cross-cutting 6: locked files of connected blocks without package evidence.
+  // A changed byte strands every site that already has the block behind
+  // integration_migration_required; see unproven-provider-cores.ts.
+  const rowDirs = new Map(validRows.map((row) => [row.id, row.dir]));
+  const unprovenCoreErrors = checkUnprovenProviderCores({
+    rows: validRows.map((row) => ({
+      id: row.id,
+      class: row.class,
+      capability: row.capability,
+      providers: Array.isArray(row.manifest.providers)
+        ? row.manifest.providers.filter((provider): provider is string => typeof provider === "string")
+        : [],
+      dependencies: row.dependencies,
+      verbatimFiles: row.files
+        .filter((file) => (file.injectionMode ?? row.defaultInjectionMode) === "verbatim")
+        .map((file) => file.path),
+    })),
+    rules: getPreGenerationContractsConfigFromManifest().providerRules,
+    readFile: (id, relativePath) => {
+      const filePath = join(rowDirs.get(id) ?? "", relativePath);
+      return existsSync(filePath) ? readFileSync(filePath, "utf-8") : null;
+    },
+  });
+  if (unprovenCoreErrors.length > 0) {
+    console.error("✗ låsta filer i kopplade block utan paketbevis");
+    for (const e of unprovenCoreErrors) console.error(`    ${e}`);
+  } else {
+    console.log("✓ låsta filer i kopplade block utan paketbevis är oförändrade");
+  }
+
   const totalFailures =
     schemaFailures +
     importClosureFailures +
@@ -284,7 +318,8 @@ function main(): void {
     headingErrors.length +
     verbatimErrors.length +
     sdkInitErrors.length +
-    evidenceErrors.length;
+    evidenceErrors.length +
+    unprovenCoreErrors.length;
   if (validRows.length === 0 && totalFailures === 0) {
     console.error("✗ no dossiers found under data/dossiers/{hard,soft}");
     process.exit(1);

@@ -152,6 +152,43 @@ describe("getPhaseRoutingSummary", () => {
     });
   });
 
+  it("Super (super): Fable 5.2 plans, builds, fixes and verifies; Sol deploys", () => {
+    expect(getPhaseRoutingSummary("super")).toEqual({
+      planner: "claude-fable-5.2",
+      generator: "claude-fable-5.2",
+      fixer: "claude-fable-5.2",
+      verifier: "claude-fable-5.2",
+      "deploy-assistant": "gpt-6.2-sol",
+    });
+  });
+
+  it("Extra hög · Opus (ultra-opus): Opus 5.5 plans, builds, fixes and verifies; Sol deploys", () => {
+    expect(getPhaseRoutingSummary("ultra-opus")).toEqual({
+      planner: "claude-opus-5.5",
+      generator: "claude-opus-5.5",
+      fixer: "claude-opus-5.5",
+      verifier: "claude-opus-5.5",
+      "deploy-assistant": "gpt-6.2-sol",
+    });
+    for (const phase of ["planner", "generator"] as const) {
+      expect(resolvePhaseThinking("ultra-opus", phase)).toMatchObject({
+        thinking: true,
+        reasoningEffort: "xhigh",
+      });
+    }
+  });
+
+  it("Super keeps every Fable phase at high effort, never higher", () => {
+    for (const phase of ["planner", "generator", "fixer", "verifier"] as const) {
+      expect(resolvePhaseThinking("super", phase)).toEqual({
+        phase,
+        thinking: true,
+        reasoningEffort: "high",
+        reason: "manifest-phase-thinking",
+      });
+    }
+  });
+
   it("Mellan and hidden Kod Max share the same resolved models", () => {
     expect(getPhaseRoutingSummary("max")).toEqual({
       planner: "gpt-6.2-sol",
@@ -269,7 +306,7 @@ describe("resolvePhaseThinking", () => {
     ["max", "xhigh"],
     ["codex", "xhigh"],
     ["premium", "xhigh"],
-    ["ultra", "max"],
+    ["ultra", "xhigh"],
   ] as const)("keeps the selected effort on both build phases for %s", (tier, effort) => {
     for (const phase of ["planner", "generator"] as const) {
       expect(resolvePhaseThinking(tier, phase)).toMatchObject({

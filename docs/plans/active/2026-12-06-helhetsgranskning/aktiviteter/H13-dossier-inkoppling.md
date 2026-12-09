@@ -17,7 +17,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Åtgärd | Läge | Varför eller nästa steg |
 |---|---|---|
 | 1. Kontraktsrad i stället för server- och shared-filer | Delvis | Byggd för uppföljningar (F3 och finalize-design) i `resend-contact-form`, `mailchimp-newsletter` och `visitor-counter`. Uppföljningens prompt minskade med cirka 36 % (43 224 till 27 787 tecken). Första bygget skickar fortfarande hela brödtexten. |
-| 2. Klientfiler via exportkort (alternativ b) | Återstår | Ägaren bekräftar först alternativ b på #1966. |
+| 2. Klientfiler via exportkort (alternativ b) | Återstår | Ägaren sa 2026-12-08 ja till riktningen (dossiergenomgångens D4, förmedlat av huvudsessionen). Bedömt till cirka 25-35 filer och ändrar vad «Bygg integrationer» kostar, så priset för omkopplingen är ett ägarbeslut före bygget. Arbetsordning under «Plan för åtgärd 2». |
 | 3. Verifieringsstatus i Byggblock | Delvis | "Obekräftad koppling" visas i fliken "På sajten" för kopplade (`hard`) dossiers som är `unverified`; fristående block bär inget märke, och katalogfliken visar det inte alls. Färskhetsetiketten är inte byggd: de flesta hårda dossiers är över 120 dagar, så ordval och tröskel kräver ägarbeslut. |
 | 4. Bevis för montering och kontrakt | Återstår | Egen PR. |
 
@@ -26,6 +26,21 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 - Första bygget bär brödtexterna kvar. Att slippa dem kräver att installationen flyttas före importkontrollen i `mergeGeneratedProjectFiles`.
 - Kontraktsrader för `openai-chat`, `stripe-checkout` och `vercel-blob-media` kräver först ett kontrakt i deras `instructions.md` (ägarfråga på #1966).
 - Sedan #1965 (mergad) är alla dossiers `unverified`, så Byggblock visar "Obekräftad koppling" på varje kopplat block i fliken "På sajten". Fristående block har ingen koppling att bekräfta och bär inget märke; statusen finns kvar i svaret och i Backoffice. Se H14.
+- En rättning i en låst dossierfil når aldrig en sajt som redan har blocket: motorn bevarar den äldre kärnan. För block utan paketbevis (`mailchimp-newsletter`, `visitor-counter`) stoppar en sådan ändring dessutom sajten med `integration_migration_required`; sedan 2026-12-08 fäller `dossiers:validate-all` ändringen ([regeln](../../../../contracts/dossier-system.md#låsta-filer-i-block-utan-paketbevis)). Varaktig lösning, när liveproven i H14 åtgärd 6 finns: katalogen minns tidigare godkända versioner av varje låst fil (hash), en äldre fil som är byte för byte en känd version uppgraderas och en fil kunden ändrat bevaras som i dag.
+- Integrationsbyggets plan räknar sedan 2026-12-08 upp projektets sökvägar (`app/api/...`), inte dossiermappens (`components/api/...`).
+
+## Plan för åtgärd 2 (bedömd 2026-12-08)
+
+Mål: ett planerat block installeras utan en hel betald byggrunda. Den befintliga ägaren `finalize-design` förstärks; ingen ny operation (beslut 2026-08-17).
+
+1. **Ägarbeslut först:** vad omkopplingen kostar (gratis, fast pris eller en liten modellrunda) och att knappens kostnadsbesked räknas av samma funktion som klicket (dossiergenomgångens D13).
+2. **Exportkort:** props och exporter ur blockets klientfiler med befintlig TS-AST (`import-binding-ast`), som en rad i prompten i stället för filkroppen.
+3. **Installation i `finalize-design`:** en ny integrationsversion av designversionens filer plus blockets filer och paket, via `applyDossierVerbatimPolicy` och samma importkontroll som `finalize-merge.ts`.
+4. **Omkoppling:** byt attrappen (`data-demo-only`) mot blockets komponent. Deterministiskt när `findVerifiedDemoFormLocations` hittar exakt en yta, annars en smal modellrunda med bara den filen.
+5. **Efterkontroll och klient:** ingen attrapp kvar för en byggd capability, filbevis rensar väntande block, ReleaseGate körs som i dag; `f3-finalize-action.ts` och readiness-routens kostnadsbesked lär sig det nya svaret.
+6. **Tester:** route-, readiness- och installationstester, ett test per block i grupp I, inga betalda evaler utan budget.
+
+Risk: blir omkopplingen fel finns två formulär; efterkontrollen ska då stoppa versionen. Beror på åtgärd 1 (delvis klar).
 
 ## Mål
 

@@ -250,7 +250,9 @@
     "SAJTMASKIN_MODEL_PREMIUM",
     "SAJTMASKIN_MODEL_MAX",
     "SAJTMASKIN_MODEL_PRO",
+    "SAJTMASKIN_MODEL_SUPER",
     "SAJTMASKIN_MODEL_ULTRA",
+    "SAJTMASKIN_MODEL_ULTRA_OPUS",
     "SAJTMASKIN_MAX_AI_BRIEF_PROMPT_CHARS",
     "SAJTMASKIN_MAX_PROMPT_HANDOFF_CHARS",
     "SAJTMASKIN_MAX_SYSTEM_LENGTH",
@@ -447,13 +449,25 @@
       "key": "SAJTMASKIN_MODEL_ANTHROPIC",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Optional Anthropic profile override used by capability routing and legacy fallback paths. Leave unset so the manifest default (Claude Opus 4.8) applies in every environment."
+      "notes": "Optional Anthropic profile override used by capability routing and legacy fallback paths. Leave unset so the manifest default (Claude Opus 5.5) applies in every environment."
     },
     {
       "key": "SAJTMASKIN_MODEL_ULTRA",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Optional override for the Extra hög (ultra) profile model used by own-engine model resolution. Default is the manifest's GPT-6 Astra."
+      "notes": "Optional override for the Extra hög · Astra (ultra) profile model used by own-engine model resolution. Default is the manifest's GPT-6.2 Astra."
+    },
+    {
+      "key": "SAJTMASKIN_MODEL_ULTRA_OPUS",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["development", "preview", "production"],
+      "notes": "Optional override for the Extra hög · Opus (ultra-opus) profile model used by own-engine model resolution. Default is the manifest's Claude Opus 5.5 on xhigh; requires ANTHROPIC_API_KEY, otherwise the builder hides the choice and runs Extra hög · Astra."
+    },
+    {
+      "key": "SAJTMASKIN_MODEL_SUPER",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["development", "preview", "production"],
+      "notes": "Optional override for the Super (super) profile model used by own-engine model resolution. Default is the manifest's Claude Fable 5.2 on high effort; requires ANTHROPIC_API_KEY, otherwise the builder hides Super and runs Extra hög · Astra. Leave unset so the manifest default applies in every environment."
     },
     {
       "key": "SAJTMASKIN_ASSIST_MODEL",
@@ -861,13 +875,13 @@
       "key": "ALINA_STUDIO_URL",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["preview", "production"],
-      "notes": "HTTPS origin of Alina's talserver (RunPod CPU pod, infra/alina/README.md). Together with ALINA_BRIDGE_TOKEN this is the only switch for Alina's face and voice: /api/alina/config answers enabled only when both are valid, and the builder and chat panel stay plain text otherwise. Who may use hosted speech is ALINA_AVATAR_AUDIENCE (default admin only): alina-local.ts, the private /video/alina/presenter-v2 gate in proxy.ts and labVoice in /api/openclaw/chat follow it. Replaces the removed D-ID NEXT_PUBLIC_AVATAR_* keys (2026-12-03)."
+      "notes": "HTTPS origin of Alina's talserver (RunPod CPU pod, infra/alina/README.md). Together with ALINA_BRIDGE_TOKEN this is the only switch for Alina's face and voice: /api/alina/config answers enabled only when both are valid, and the builder and chat panel stay plain text otherwise. Who may use hosted speech is ALINA_AVATAR_AUDIENCE (default admin only): alina-local.ts, the private /video/alina/presenter-v2 gate in proxy.ts and labVoice in /api/openclaw/chat follow it."
     },
     {
       "key": "ALINA_AVATAR_AUDIENCE",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["preview", "production"],
-      "notes": "Who gets Alina's hosted face and voice (H30, owner decision 2026-12-07). Comma list: admin (default, administrators only), accounts (every signed-in account, including the campaign's unsaved account), campaign (H30 PR B: the anonymous visitor on the campaign mail's link gets a signed two-hour pass from the page's state call and hears Alina say the page's own greeting and questions, within ALINA_CAMPAIGN_PAGE_DAILY_USD; it admits no account). Administrators are always included; an unknown value is ignored. Read in src/lib/avatar/alina-audience.ts, also by src/proxy.ts for the scene's files."
+      "notes": "Who gets Alina's hosted face and voice (H30, owner decision 2026-12-07). Comma list: admin (default, administrators only), accounts (every signed-in account, including the campaign's unsaved account), campaign (H30 PR B: the anonymous visitor on the campaign mail's link gets a signed two-hour pass from the page's state call and hears Alina say the page's own greeting and questions, within ALINA_CAMPAIGN_PAGE_DAILY_USD; it admits no account). Administrators are always included; an unknown value is ignored. Owner decision 2026-12-08: the deployed audience is campaign until voice Alina has been tried in production; whether to add accounts is decided after that. Read in src/lib/avatar/alina-audience.ts, also by src/proxy.ts for the scene's files."
     },
     {
       "key": "ALINA_USER_DAILY_USD",
@@ -1281,7 +1295,7 @@
       "key": "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
       "classification": "environment_specific",
       "recommendedVercelTargets": ["preview"],
-      "notes": "Deployment-scoped override of matching.followUpIntent. Set small-llm only on the intended Preview deployment for a trial. Values: keyword | small-llm. Successful match_classifier responses store llmIntent and keywordIntent in llm_usage.meta, even without token counts. Failures use the keyword classifier and record ok=false with keywordIntent. Unset, empty or unrecognised = manifest value."
+      "notes": "Deployment-scoped override of matching.followUpIntent; first key of the SAJTMASKIN_MATCH_<POINT> pattern (matchStrategyEnvKey), where each point accepts only the values it has wired. Set small-llm only on the intended Preview deployment for a trial. Values: keyword | small-llm. Successful match_classifier responses store llmIntent and keywordIntent in llm_usage.meta, even without token counts. Failures use the keyword classifier and record ok=false with keywordIntent. Unset, empty or unrecognised = manifest value."
     },
     {
       "key": "ADMIN_CREDENTIALS",

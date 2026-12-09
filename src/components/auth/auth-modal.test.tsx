@@ -210,10 +210,11 @@ describe("AuthModal onSuccess", () => {
 });
 
 // H25: kontots tre gratisversioner gäller inte i ett kampanjprojekt, där
-// inbjudans egna steg gäller. När rutan öppnas från inbjudan eller från
-// «Spara kontot» visar den därför raden och märket från före H25, ordagrant:
-// mejlkampanjen är jämförelsegrupp i en mätning och ska se samma ruta som då,
-// och första bygget är fortfarande kostnadsfritt i ett kampanjprojekt.
+// inbjudans egna steg gäller. När rutan öppnas från inbjudan visar den därför
+// raden och märket från före H25, ordagrant: mejlkampanjen är jämförelsegrupp
+// i en mätning och ska se samma ruta som då, och första bygget är fortfarande
+// kostnadsfritt i ett kampanjprojekt. Öppnar en åtgärd i byggaren rutan har
+// kunden redan byggt, och märket döljs (ägarbeslut 2026-12-08).
 describe("AuthModal registreringslöftet", () => {
   it("promises the account's three free versions on an ordinary registration", () => {
     const view = render(<AuthModal isOpen onClose={vi.fn()} defaultMode="register" />);
@@ -260,5 +261,30 @@ describe("AuthModal registreringslöftet", () => {
     );
     expect(login.getByRole("heading", { name: purpose.login })).toBeTruthy();
     login.unmount();
+  });
+
+  // Ägarbeslut 2026-12-08: kunden har redan byggt när Ladda ner, Exportera
+  // eller Publicera öppnar rutan, så märket om första genereringen döljs.
+  it.each([
+    ["Ladda ner", "Registrera dig för att ladda ner"],
+    ["Exportera", "Registrera dig för att exportera"],
+    ["Publicera", "Registrera dig för att publicera"],
+  ])("döljer gratismärket när %s öppnar rutan i ett kampanjprojekt", (_action, register) => {
+    const purpose = { register, login: "Logga in för att fortsätta", text: "Sedan fortsätter åtgärden." };
+    const view = render(
+      <AuthModal isOpen onClose={vi.fn()} defaultMode="register" campaignProject purpose={purpose} />,
+    );
+
+    expect(view.getByRole("heading", { name: register })).toBeTruthy();
+    expect(view.queryByText("En kostnadsfri första generering")).toBeNull();
+    expect(view.queryByText("Tre gratis versioner upp till nivån Hög")).toBeNull();
+    expect(view.queryByText("Få din första generering gratis")).toBeNull();
+
+    // Byter kunden till inloggning och tillbaka visas märket fortfarande inte.
+    fireEvent.click(view.getByRole("button", { name: "Logga in" }));
+    fireEvent.click(view.getByRole("button", { name: "Skapa konto" }));
+    expect(view.getByRole("heading", { name: register })).toBeTruthy();
+    expect(view.queryByText("En kostnadsfri första generering")).toBeNull();
+    view.unmount();
   });
 });

@@ -29,6 +29,14 @@ describe("detectCapabilityRemoval — payments removal (prod repro)", () => {
     ]);
   });
 
+  it.each(["Ta bort kassan", "ta bort kassorna", "Ta bort kassans steg"])(
+    "detects payments removal for every form of kassa: %s",
+    (message) => {
+      // K2 (review of #2035): removal only shrinks, so it reads every form.
+      expect(detectCapabilityRemoval(message).removedCapabilities).toEqual(["payments"]);
+    },
+  );
+
   it("detects payments removal for the English 'Remove the Stripe checkout'", () => {
     expect(
       detectCapabilityRemoval("Remove the Stripe checkout").removedCapabilities,

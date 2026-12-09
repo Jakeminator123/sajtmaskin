@@ -1,0 +1,343 @@
+{
+  "$schema": "../docs/schemas/strict/capability-policy.schema.json",
+  "version": 1,
+  "projectRules": [
+    { "id": "R1-contact-default", "text": "Kontakt är mailto:- och tel:-länkar. Ett formulär som mejlar kunden bara när kunden uttryckligen ber om ett sådant formulär." },
+    { "id": "R2-3d-value", "text": "3D bara vid uttrycklig 3D, WebGL eller 3D-modell, eller som förslag när det tillför värde (en produkt eller byggnad att vrida på). Aldrig för stämningsord." },
+    { "id": "R3-integration-explicit", "text": "En extern tjänst med nycklar (hård dossier) kräver en uttrycklig beställning med citat." },
+    { "id": "R4-content-not-capability", "text": "Vanliga sektioner (FAQ, priser, omdömen, öppettider, hitta hit, logotyprad) är sidinnehåll, inte en kapabilitet." },
+    { "id": "R5-subject-not-feature", "text": "Verksamhetens ämne är inte en funktion. Den som säljer 3D-skrivare eller grillar hamburgare beställer varken 3D eller spel." },
+    { "id": "R6-negation-wins", "text": "Ett uttryckligt nej vinner över allt annat." },
+    { "id": "R7-cost", "text": "Välj det billigaste som uppfyller beställningen. Tunga paket och nycklar kräver ett skäl i kundens text." }
+  ],
+  "capabilities": {
+    "ai-chat": {
+      "whenToUse": "Kunden ber om en chattbot eller AI-assistent på sajten, även en som ska svara ur egna dokument.",
+      "notWhen": ["chatt med personal eller en kundtjänstlänk", "AI som verksamhetens ämne"],
+      "defaultAlternative": "Kontaktblock eller FAQ",
+      "requiresExplicitAsk": true,
+      "suggestable": false,
+      "rules": ["R3-integration-explicit", "R5-subject-not-feature", "R7-cost"]
+    },
+    "analytics": {
+      "whenToUse": "Kunden ber uttryckligen om besöksstatistik eller spårning (Vercel Analytics, Plausible, Google Analytics, PostHog).",
+      "notWhen": ["att sajten skulle må bra av mätning", "siffror i ett statistikband"],
+      "defaultAlternative": null,
+      "requiresExplicitAsk": true,
+      "suggestable": false,
+      "rules": ["R3-integration-explicit", "R7-cost"]
+    },
+    "animated-logo": {
+      "whenToUse": "Kunden ber om en rörlig eller animerad logotyp (Lottie, Rive eller SVG).",
+      "notWhen": ["en vanlig logga", "allmän rörelse på sidan"],
+      "defaultAlternative": "Statisk logga",
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R7-cost"]
+    },
+    "auth": {
+      "whenToUse": "Inloggning, konton eller skyddade sidor. Supabase bara när kunden nämner Supabase, annars standardleverantören.",
+      "notWhen": ["en kundportal på en annan sajt", "en länk till ett befintligt system", "anmälan till nyhetsbrev"],
+      "defaultAlternative": "Länk till kundens befintliga inloggning",
+      "requiresExplicitAsk": true,
+      "suggestable": false,
+      "rules": ["R3-integration-explicit", "R7-cost"]
+    },
+    "before-after-slider": {
+      "whenToUse": "Kunden vill jämföra två bilder, före och efter, med ett reglage.",
+      "notWhen": ["ett vanligt galleri", "en jämförelse av erbjudanden i text"],
+      "defaultAlternative": "Två bilder bredvid varandra",
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R7-cost"]
+    },
+    "booking": {
+      "whenToUse": "Riktig tidsbokning med leverantörens lediga tider (konsultation, behandling, klass eller tjänstetid). Cal.com är leverantören i dag.",
+      "notWhen": ["en dekorativ datumväljare", "en bokningsförfrågan via formulär", "hotellrum, restaurangbord eller biljetter", "en Boka-knapp i texten"],
+      "defaultAlternative": "Boka-länk (tel:, mailto: eller kundens externa bokningssida)",
+      "requiresExplicitAsk": true,
+      "suggestable": true,
+      "rules": ["R3-integration-explicit", "R7-cost"]
+    },
+    "carousel": {
+      "whenToUse": "Kunden ber om en bildkarusell eller ett bildspel som bläddras.",
+      "notWhen": ["några bilder i ett rutnät", "en logotyprad"],
+      "defaultAlternative": "Bildrutnät",
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R4-content-not-capability", "R7-cost"]
+    },
+    "command-palette": {
+      "whenToUse": "Kunden ber om en kommandopalett eller cmd+k-navigering.",
+      "notWhen": ["sök i sajtens innehåll (site-search)", "en vanlig meny"],
+      "defaultAlternative": "Vanlig navigering",
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R7-cost"]
+    },
+    "contact-form": {
+      "whenToUse": "Kunden ber om ett kontaktformulär eller ett formulär som mejlar dem.",
+      "notWhen": ["bara kontakt, telefon eller adress", "boka tid", "form i betydelsen utseende", "inloggnings- eller registreringsformulär"],
+      "defaultAlternative": "Kontaktblock med mailto:- och tel:-länkar",
+      "requiresExplicitAsk": true,
+      "suggestable": false,
+      "rules": ["R1-contact-default", "R3-integration-explicit"]
+    },
+    "content-comparison": {
+      "whenToUse": "En jämförelsematris mellan två alternativ.",
+      "notWhen": ["prisplaner i en vanlig pristabell", "flera produkter med egenskaper (product-comparison)"],
+      "defaultAlternative": "Två kolumner med text",
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R4-content-not-capability"]
+    },
+    "cookie-consent": {
+      "whenToUse": "Kunden ber om en cookie-banner eller ett samtycke till cookies.",
+      "notWhen": ["en integritetspolicy som text"],
+      "defaultAlternative": null,
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R7-cost"]
+    },
+    "dashboard-charts": {
+      "whenToUse": "Datadiagram eller grafer, eller en statistik- eller dashboardsida.",
+      "notWhen": ["flödesschema, organisationsschema eller processbild", "siffror i ett statistikband"],
+      "defaultAlternative": "Siffror i text eller ett statistikband",
+      "requiresExplicitAsk": true,
+      "suggestable": false,
+      "rules": ["R4-content-not-capability", "R7-cost"]
+    },
+    "data-table": {
+      "whenToUse": "En tabell som besökaren kan sortera, filtrera och bläddra i.",
+      "notWhen": ["en enkel pristabell", "öppettider"],
+      "defaultAlternative": "Vanlig tabell",
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R4-content-not-capability"]
+    },
+    "database": {
+      "whenToUse": "Kunden ber uttryckligen att data sparas på servern (beställningar, bokningar, inskick) eller nämner Postgres, MongoDB eller Neon.",
+      "notWhen": ["statiska innehållssidor", "ett kontaktformulär ensamt", "vektor- eller semantisk sökning", "CMS, blogg eller nyheter", "en kundportal på en annan sajt"],
+      "defaultAlternative": "Statiskt innehåll eller exempeldata",
+      "requiresExplicitAsk": true,
+      "suggestable": false,
+      "rules": ["R3-integration-explicit", "R7-cost"]
+    },
+    "gallery-lightbox": {
+      "whenToUse": "Ett bildgalleri där bilderna förstoras vid klick.",
+      "notWhen": ["några designbilder ur briefen", "en bildkarusell"],
+      "defaultAlternative": "Bildrutnät utan förstoring",
+      "requiresExplicitAsk": true,
+      "suggestable": true,
+      "rules": ["R7-cost"]
+    },
+    "interactive-game": {
+      "whenToUse": "Kunden beställer ett spelbart spel på sajten.",
+      "notWhen": ["spel som verksamhetens ämne (spelstudio, ljud till spel)", "ett quiz i text"],
+      "defaultAlternative": null,
+      "requiresExplicitAsk": true,
+      "suggestable": false,
+      "rules": ["R5-subject-not-feature", "R7-cost"]
+    },
+    "local-text-draft": {
+      "whenToUse": "Text som besökaren skriver ska sparas som utkast i webbläsaren.",
+      "notWhen": ["ett kontaktformulär", "sparande på servern (database)"],
+      "defaultAlternative": null,
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R7-cost"]
+    },
+    "map-display": {
+      "whenToUse": "En karta med markörer (hitta hit, butiker, lokal).",
+      "notWhen": ["en adress ensam", "rubriken Hitta hit utan karta", "geokodning, vägbeskrivning eller nära mig"],
+      "defaultAlternative": "Adress med länk till en extern karta",
+      "requiresExplicitAsk": true,
+      "suggestable": true,
+      "rules": ["R4-content-not-capability", "R7-cost"]
+    },
+    "markdown-content": {
+      "whenToUse": "Långa texter som skrivs i Markdown (artiklar, dokumentation).",
+      "notWhen": ["vanliga sidtexter", "en blogg som sidinnehåll"],
+      "defaultAlternative": "Vanlig sidtext",
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R4-content-not-capability"]
+    },
+    "media-storage": {
+      "whenToUse": "Kunden vill lagra och visa egna tunga medier: egna videofiler, ett växande bildbibliotek, uppladdning av egna bilder och filmer, eller Vercel Blob.",
+      "notWhen": ["några designbilder ur briefen", "inbäddad YouTube, Vimeo eller Instagram", "besökares uppladdningar"],
+      "defaultAlternative": "Bilder i projektet eller inbäddad video",
+      "requiresExplicitAsk": true,
+      "suggestable": false,
+      "rules": ["R3-integration-explicit", "R7-cost"]
+    },
+    "motion": {
+      "whenToUse": "Kunden ber om animationer vid scroll eller hover.",
+      "notWhen": ["stämningsord som levande eller modern ensamma"],
+      "defaultAlternative": "Briefens motionLevel",
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R7-cost"]
+    },
+    "newsletter-subscribe": {
+      "whenToUse": "Anmälan till ett nyhetsbrev hos en e-postleverantör.",
+      "notWhen": ["ett kontaktformulär", "medlemskap eller prenumeration på en tjänst"],
+      "defaultAlternative": "mailto:-länk för intresseanmälan",
+      "requiresExplicitAsk": true,
+      "suggestable": false,
+      "rules": ["R3-integration-explicit", "R7-cost"]
+    },
+    "password-requirements": {
+      "whenToUse": "Lösenordskrav som visas när besökaren registrerar sig.",
+      "notWhen": ["inloggning utan registrering"],
+      "defaultAlternative": null,
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R7-cost"]
+    },
+    "payments": {
+      "whenToUse": "Ett riktigt engångsköp eller en kassa med betalning.",
+      "notWhen": ["återkommande prenumeration eller medlemskap (har inget id)", "en prislista eller pristabell", "en Köp-knapp som länkar vidare"],
+      "defaultAlternative": "Pristabell med kontakt- eller köplänk",
+      "requiresExplicitAsk": true,
+      "suggestable": false,
+      "rules": ["R3-integration-explicit", "R7-cost"]
+    },
+    "physics-2d": {
+      "whenToUse": "Uttrycklig Matter.js, 2D-fysik eller kort och bilder som faller, staplas och kan dras på sidan.",
+      "notWhen": ["CSS-hover eller studs", "konfetti", "parallax", "dra-och-släpp-listor"],
+      "defaultAlternative": "Animationer (motion)",
+      "requiresExplicitAsk": true,
+      "suggestable": false,
+      "rules": ["R5-subject-not-feature", "R7-cost"]
+    },
+    "physics-3d": {
+      "whenToUse": "Uttrycklig gravitation, studs, fall eller kollisioner i 3D.",
+      "notWhen": ["svävande 3D (visual-3d)", "fall eller skador i verksamhetens text", "allmän rörelse"],
+      "defaultAlternative": "visual-3d eller animationer",
+      "requiresExplicitAsk": true,
+      "suggestable": false,
+      "rules": ["R2-3d-value", "R5-subject-not-feature", "R7-cost"]
+    },
+    "product-comparison": {
+      "whenToUse": "En jämförelse mellan flera produkter och deras egenskaper.",
+      "notWhen": ["två alternativ (content-comparison)", "prisplaner"],
+      "defaultAlternative": "Pristabell",
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R4-content-not-capability"]
+    },
+    "qr-code": {
+      "whenToUse": "Kunden ber om en QR-kod till en länk eller text.",
+      "notWhen": [],
+      "defaultAlternative": null,
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": []
+    },
+    "reading-progress": {
+      "whenToUse": "En mätare som visar hur långt besökaren läst i en artikel.",
+      "notWhen": ["en stegindikator i ett formulär"],
+      "defaultAlternative": null,
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": []
+    },
+    "record-csv-export": {
+      "whenToUse": "Export av tabelldata till en CSV-fil.",
+      "notWhen": ["nedladdning av PDF eller andra filer"],
+      "defaultAlternative": null,
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": []
+    },
+    "scroll-story": {
+      "whenToUse": "Uttrycklig scrollberättelse: flera fästa scener eller kapitel som byts vid scroll, som en produktpresentation från Apple.",
+      "notWhen": ["parallax i heron", "fade-in vid scroll", "fast sidhuvud", "en lång landningssida"],
+      "defaultAlternative": "Animationer (motion) eller vanliga sektioner",
+      "requiresExplicitAsk": true,
+      "suggestable": false,
+      "rules": ["R4-content-not-capability", "R7-cost"]
+    },
+    "site-search": {
+      "whenToUse": "Besökare ska söka i sajtens eget innehåll (sidor, produkter, artiklar).",
+      "notWhen": ["cmd+k-navigering (command-palette)", "chattsvar ur dokument (ai-chat)"],
+      "defaultAlternative": null,
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R7-cost"]
+    },
+    "spatial-canvas": {
+      "whenToUse": "Uttrycklig panorerbar eller zoombar arbetsyta: React Flow, oändlig canvas, nodgraf, mindmap eller whiteboard.",
+      "notWhen": ["ett statiskt flödesschema eller en processbild", "en geografisk karta (map-display)", "diagram (dashboard-charts)", "3D"],
+      "defaultAlternative": "Statisk illustration",
+      "requiresExplicitAsk": true,
+      "suggestable": false,
+      "rules": ["R4-content-not-capability", "R7-cost"]
+    },
+    "theme-toggle": {
+      "whenToUse": "Kunden ber om växling mellan ljust och mörkt tema.",
+      "notWhen": ["en mörk eller ljus design"],
+      "defaultAlternative": "Ett fast tema",
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R7-cost"]
+    },
+    "video-embed": {
+      "whenToUse": "En video ska visas på sajten, som egen fil eller inbäddad.",
+      "notWhen": ["film som verksamhetens ämne", "ett bildspel"],
+      "defaultAlternative": "Bild",
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R5-subject-not-feature"]
+    },
+    "visual-3d": {
+      "whenToUse": "Uttrycklig 3D, WebGL, Three.js, mesh-scen eller GLB/GLTF-modell.",
+      "notWhen": ["stämningsord som cinematic, immersive eller dramatisk", "orden canvas eller scen ensamma", "3D som verksamhetens ämne (säljer 3D-skrivare)"],
+      "defaultAlternative": "Briefens motionLevel och qualityBar, CSS-djup",
+      "requiresExplicitAsk": true,
+      "suggestable": true,
+      "rules": ["R2-3d-value", "R5-subject-not-feature", "R7-cost"]
+    },
+    "ecommerce": {
+      "whenToUse": "En webbshop med produkter och varukorg.",
+      "notWhen": ["en produktlista eller meny", "verksamheten säljer i fysisk butik"],
+      "defaultAlternative": "Produktsidor med kontakt- eller köplänk",
+      "requiresExplicitAsk": true,
+      "suggestable": false,
+      "rules": ["R5-subject-not-feature", "R7-cost"]
+    },
+    "testimonials-section": {
+      "whenToUse": "Kunden ber att visa riktiga kundomdömen.",
+      "notWhen": ["påhittade omdömen (fabricated-testimonials)"],
+      "defaultAlternative": null,
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R4-content-not-capability"]
+    },
+    "fabricated-testimonials": {
+      "whenToUse": "Bara som uteslutning, när kunden säger nej till påhittade omdömen.",
+      "notWhen": ["som beställning"],
+      "defaultAlternative": null,
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R6-negation-wins"]
+    },
+    "scroll-parallax": {
+      "whenToUse": "Kunden ber om parallax när sidan scrollas.",
+      "notWhen": ["en scrollberättelse (scroll-story)"],
+      "defaultAlternative": null,
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R4-content-not-capability"]
+    },
+    "pointer-parallax": {
+      "whenToUse": "Kunden ber om parallax som följer muspekaren.",
+      "notWhen": [],
+      "defaultAlternative": null,
+      "requiresExplicitAsk": false,
+      "suggestable": false,
+      "rules": ["R4-content-not-capability"]
+    }
+  }
+}
