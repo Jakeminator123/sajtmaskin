@@ -163,6 +163,11 @@ describe("the shadow log never carries customer text", () => {
       .toEqual(["booking:ungrounded", "unknown:unknown_id", "*:unparsed"]);
   });
 
+  it("keeps the validator's data-mode reason, never a bare data-mode (mergvakt finding 3 on #2073)", () => {
+    expect(loggableInterpretationIds(["data-mode:ungrounded", "data-mode"], { withReason: true })).toEqual(["data-mode:ungrounded"]);
+    expect(loggableInterpretationIds(["data-mode", "data-mode:ungrounded"])).toEqual([]);
+  });
+
   it("logs nothing outside shadow and survives a validator failure", () => {
     const log = vi.fn();
     expect(logCapabilityInterpretationShadow({
