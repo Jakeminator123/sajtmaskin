@@ -29,7 +29,7 @@ import {
 } from "@/lib/gen/scaffold-variants/variant-hints";
 import { matchScaffold, scaffoldForExplicitIntent } from "@/lib/gen/scaffolds/matcher";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
-import { isBriefStarterRequested } from "@/lib/gen/scaffolds/starter";
+import { shouldRequestBriefStarter } from "@/lib/gen/scaffolds/starter";
 import {
   buildBriefCacheKey,
   readBriefCache,
@@ -187,7 +187,7 @@ export async function POST(req: Request) {
       const scaffoldMatch = scaffoldId ? getScaffoldById(scaffoldId) : matchScaffold(prompt, buildIntent);
       const scaffold = buildIntent ? scaffoldForExplicitIntent(scaffoldMatch, buildIntent) : scaffoldMatch;
       // PR-7: the brief chooses the starter only when Auto chooses it (no scaffold click).
-      const requestStarter = !scaffoldId && isBriefStarterRequested();
+      const requestStarter = shouldRequestBriefStarter({ scaffoldId, buildIntent });
       const { pinned, candidates } = prepareInitDesignChoices(scaffold, prompt, buildChoices, { starterRequested: requestStarter });
       const businessFacts = await loadOwnedBusinessFacts(req, parsed.data.projectId);
       const designVariantOptions = pinned ? [pinned.id] : candidates.map(({ id }) => id);

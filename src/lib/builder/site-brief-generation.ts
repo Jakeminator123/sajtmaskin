@@ -47,7 +47,8 @@ import {
 } from "./customer-intent";
 import { formatSiteCapabilitiesNow } from "./customer-intent-capabilities";
 import {
-  BRIEF_STARTER_VERSION,
+  briefStarterCacheKey,
+  briefStarterPlacement,
   briefStarterSchema,
   formatStarterCatalogForBrief,
 } from "@/lib/gen/scaffolds/starter";
@@ -582,9 +583,13 @@ export function briefExpansionCacheExtras(input: Parameters<typeof shouldAssessB
   return shouldAssessBriefScope(input) ? { briefExpansion: BRIEF_EXPANSION_VERSION } : {};
 }
 
-/** Cache identity for a brief that carries `starter` (PR-7); empty otherwise, so today's keys stay. */
+/**
+ * Cache identity for a brief that carries `starter` (PR-7); empty otherwise,
+ * so today's keys stay. The key follows the starter modes, because the catalog
+ * wording (record-only or variant-decides) changes with them.
+ */
 export function briefStarterCacheExtras(requested: boolean | undefined): Record<string, string> {
-  return requested ? { briefStarter: BRIEF_STARTER_VERSION } : {};
+  return requested ? { briefStarter: briefStarterCacheKey() } : {};
 }
 
 /** Keep the model's report only for a call that asked for it. */
@@ -731,7 +736,7 @@ export async function generateSiteBriefObject(
     businessFacts?: BusinessFactsPersisted | null;
     /**
      * PR-7 (plan 2026-12-08 §5.3): ask a first-build brief in Scaffold: Auto
-     * for `starter`. Callers pass `isBriefStarterRequested()`, so with the
+     * for `starter`. Callers pass `shouldRequestBriefStarter()`, so with the
      * starter points on today's path the schema and prompt are unchanged.
      */
     requestStarter?: boolean;
@@ -760,7 +765,11 @@ export async function generateSiteBriefObject(
   });
   const expansionGuidance = assessScope ? `\n\n${BRIEF_EXPANSION_GUIDANCE}` : "";
   const requestStarter = input.requestStarter === true;
-  const starterGuidance = requestStarter ? `\n\n${formatStarterCatalogForBrief()}` : "";
+  // In shadow the brief call keeps today's prompt and schema, and the starter
+  // comes from its own call (`briefStarterPlacement`).
+  const starterPlacement = requestStarter ? briefStarterPlacement() : null;
+  const starterInBrief = starterPlacement === "brief";
+  const starterGuidance = starterInBrief ? `\n\n${formatStarterCatalogForBrief()}` : "";
   const maxTokens = resolveMaxTokens(requestedMaxTokens);
   const briefPrompt = buildBriefUserPrompt(
     prompt,
@@ -847,19 +856,26 @@ export async function generateSiteBriefObject(
   const simplifiedSchema = assessScope ? expandingSimplifiedBriefSchema : simplifiedBriefSchema;
   const fullBrief = (cap: number) => generateObject({
     ...common,
-    schema: requestStarter ? fullSchema.extend({ starter: briefStarterSchema() }) : fullSchema,
+    schema: starterInBrief ? fullSchema.extend({ starter: briefStarterSchema() }) : fullSchema,
     system: `${BRIEF_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}${expansionGuidance}\n\nFor customerIntent, apply these rules:\n${buildCustomerIntentGuidance()}${starterGuidance}`,
     maxOutputTokens: cap,
     ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, false),
   });
   const simplifiedBrief = () => generateObject({
     ...common,
-    schema: requestStarter ? simplifiedSchema.extend({ starter: briefStarterSchema().optional() }) : simplifiedSchema,
+    schema: starterInBrief ? simplifiedSchema.extend({ starter: briefStarterSchema().optional() }) : simplifiedSchema,
     system: `${BRIEF_SIMPLIFIED_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}${expansionGuidance}\n\nFor customerIntent, apply these rules:\n${buildCustomerIntentGuidance()}${starterGuidance}`,
     maxOutputTokens: Math.min(outputTokenCap, 40_960),
     ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, true),
   });
 
+  // Runs beside the brief on the same order, so shadow adds no wait and the
+  // brief stays exactly what `keyword` delivers. Never fails the brief.
+  const separateStarter = starterPlacement === "separate"
+    ? generateSeparateStarter({
+      model: directModel, userPrompt, abortSignal, modelId, provider: resolvedProvider, normalizedModel,
+    })
+    : null;
   let attemptStartedAt = Date.now();
   let usedSimplified = false;
   let result;
@@ -898,10 +914,12 @@ export async function generateSiteBriefObject(
     result.object as typeof result.object & { expansion?: unknown };
   const customerIntent = readCustomerIntentForPrompt(ungroundedIntent, originalCustomerPrompt);
   const expansion = readBriefExpansion(reportedExpansion, assessScope);
+  const separateStarterValue = separateStarter ? await separateStarter : null;
   const briefObject = {
     ...briefFields,
     ...(customerIntent && { customerIntent }),
     ...(expansion && { expansion }),
+    ...(separateStarterValue && { starter: separateStarterValue }),
   };
   const reasoningSummary = extractGenerateObjectReasoning(result);
   const pages = Array.isArray(briefObject.pages) ? briefObject.pages.length : 0;
@@ -927,6 +945,60 @@ export async function generateSiteBriefObject(
     normalizedModel,
     trace,
   };
+}
+
+/** The starter-only shadow call: small output, bounded so the brief never waits long on it. */
+const SEPARATE_STARTER_MAX_OUTPUT_TOKENS = 3_000;
+const SEPARATE_STARTER_TIMEOUT_MS = 20_000;
+
+/**
+ * Shadow only (`briefStarterPlacement` = `separate`): ask the same model for
+ * `starter` alone, on the same order and planning context as the brief, while
+ * the brief call runs with today's prompt and schema. It never rejects: a
+ * failure leaves the brief without a starter, which the shadow log reports as
+ * the fallback.
+ *
+ * Like the capability shadow below, its usage is NOT written to `llm_usage`
+ * (rows there are priced into the customer's generation charge); it is one
+ * log line instead.
+ */
+async function generateSeparateStarter(input: {
+  model: ReturnType<typeof createDirectModel>;
+  userPrompt: string;
+  abortSignal?: AbortSignal;
+  modelId: string;
+  provider: "openai" | "anthropic";
+  normalizedModel: string;
+}): Promise<Record<string, unknown> | null> {
+  const startedAt = Date.now();
+  try {
+    const result = await generateObject({
+      model: input.model,
+      messages: [{ role: "user" as const, content: input.userPrompt }],
+      schema: z.object({ starter: briefStarterSchema() }),
+      system: formatStarterCatalogForBrief({ standalone: true }),
+      maxOutputTokens: SEPARATE_STARTER_MAX_OUTPUT_TOKENS,
+      maxRetries: 0,
+      ...(input.provider === "openai" && supportsOpenAIReasoningSummary(input.normalizedModel)
+        ? { providerOptions: { openai: { reasoningEffort: "low" } } }
+        : {}),
+      abortSignal: input.abortSignal
+        ? AbortSignal.any([input.abortSignal, AbortSignal.timeout(SEPARATE_STARTER_TIMEOUT_MS)])
+        : AbortSignal.timeout(SEPARATE_STARTER_TIMEOUT_MS),
+      ...getTemperatureConfig(input.normalizedModel, 0),
+    });
+    console.info("[brief-starter] shadow usage (not billed)", {
+      model: input.modelId,
+      ...shadowUsageCounts(result.usage),
+      durationMs: Date.now() - startedAt,
+    });
+    return result.object.starter as Record<string, unknown>;
+  } catch (error) {
+    if (!input.abortSignal?.aborted) {
+      console.warn("[brief-starter] Separate starter unavailable:", error instanceof Error ? error.name : "unknown");
+    }
+    return null;
+  }
 }
 
 function resolveRunnableBriefModel(preferred: string): string | null {

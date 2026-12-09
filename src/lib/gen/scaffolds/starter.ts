@@ -27,26 +27,28 @@ import { getAllScaffolds, getScaffoldById } from "./registry";
 import { SCAFFOLD_OFF_BASELINE_ID, type ScaffoldManifest } from "./types";
 
 /** Bump when the catalog wording or schema changes, so cached briefs are not reused. */
-export const BRIEF_STARTER_VERSION = "v1";
+export const BRIEF_STARTER_VERSION = "v2";
 
 /** Stands in for a model string outside the catalog, so it never reaches a log. */
 const UNKNOWN_ID = "unknown";
+
+type StarterPoint = "scaffoldSelection" | "variantSelection";
+type StarterModeReader = (point: StarterPoint) => InterpretationMode;
 
 /** Scaffolds Auto may select. The off baseline is reachable only through Scaffold: Av. */
 export function starterScaffolds(): ScaffoldManifest[] {
   return getAllScaffolds().filter((scaffold) => scaffold.id !== SCAFFOLD_OFF_BASELINE_ID);
 }
 
-function starterScaffoldIds(): [string, ...string[]] {
-  const ids = starterScaffolds().map((scaffold) => scaffold.id);
-  if (ids.length === 0) throw new Error("No scaffolds are registered for Auto");
-  return ids as [string, ...string[]];
-}
-
-/** Provider contract: the brief fills it after its other fields (§5.3 field order). */
+/**
+ * Provider contract: the brief fills it after its other fields (§5.3 field
+ * order). Ids are plain strings, not an enum: providers without strict mode
+ * (the Anthropic brief) would fail the whole brief on one invented id, and
+ * `readBriefStarter` validates against the registries anyway.
+ */
 export function briefStarterSchema() {
   return z.object({
-    scaffoldId: z.enum(starterScaffoldIds())
+    scaffoldId: z.string().trim().max(64)
       .describe("Starter template id from the STARTER CATALOG"),
     variantId: z.string().trim().max(64).nullable()
       .describe("Variant id listed under the chosen starter, or null"),
@@ -56,9 +58,24 @@ export function briefStarterSchema() {
 }
 
 /** Whether a first-build brief should carry `starter`. Clicks and Scaffold: Av never ask for it. */
-export function isBriefStarterRequested(deps: { mode?: (point: "scaffoldSelection" | "variantSelection") => InterpretationMode } = {}): boolean {
+export function isBriefStarterRequested(deps: { mode?: StarterModeReader } = {}): boolean {
   const mode = deps.mode ?? getInterpretationMode;
   return mode("scaffoldSelection") !== "keyword" || mode("variantSelection") !== "keyword";
+}
+
+/**
+ * The one rule for asking a first-build brief for `starter`: Scaffold: Auto
+ * (no scaffold click, not `off`/`manual`), a website or app, and a starter
+ * point off today's path. Create-chat, the campaign first build and
+ * `/api/ai/brief` all call it.
+ */
+export function shouldRequestBriefStarter(
+  input: { scaffoldMode?: string | null; scaffoldId?: string | null; buildIntent?: string | null },
+  deps: { mode?: StarterModeReader } = {},
+): boolean {
+  if (input.scaffoldMode === "off" || input.scaffoldMode === "manual") return false;
+  if (input.scaffoldId || input.buildIntent === "template") return false;
+  return isBriefStarterRequested(deps);
 }
 
 /**
@@ -67,6 +84,31 @@ export function isBriefStarterRequested(deps: { mode?: (point: "scaffoldSelectio
  */
 export function offersKeywordVariantShortlist(deps: { mode?: (point: "variantSelection") => InterpretationMode } = {}): boolean {
   return (deps.mode ?? getInterpretationMode)("variantSelection") !== "interpretation";
+}
+
+/**
+ * Where a requested starter comes from. An interpreted point may let the
+ * starter shape the brief (only an interpreted variant pulls
+ * `visualDirection` toward it), so `starter` is a field of the brief call.
+ * With no point interpreted (shadow only) the brief must stay exactly today's
+ * brief, or the diff would report agreement the matchers did not reach on
+ * their own: the starter then comes from a separate call that sees the same
+ * order, and the brief call keeps today's prompt and schema.
+ */
+export function briefStarterPlacement(deps: { mode?: StarterModeReader } = {}): "brief" | "separate" {
+  const mode = deps.mode ?? getInterpretationMode;
+  return mode("scaffoldSelection") === "interpretation" || mode("variantSelection") === "interpretation"
+    ? "brief"
+    : "separate";
+}
+
+/** Cache identity for a starter brief: placement and catalog wording follow the modes. */
+export function briefStarterCacheKey(deps: { mode?: StarterModeReader } = {}): string {
+  const mode = deps.mode ?? getInterpretationMode;
+  const shape = briefStarterPlacement({ mode }) === "separate"
+    ? "separate"
+    : mode("variantSelection") === "interpretation" ? "variant" : "scaffold";
+  return `${BRIEF_STARTER_VERSION}:${shape}`;
 }
 
 function oneLine(value: string | undefined, max: number): string {
@@ -79,17 +121,27 @@ function buildIntentsLabel(scaffold: ScaffoldManifest): string {
 }
 
 /**
- * System-prompt block for the first-build brief: rules plus one line per
- * scaffold and variant. Rendered from the registries, so a new scaffold or
- * variant reaches the brief without a parallel list.
+ * System-prompt block for the starter: rules plus one line per scaffold and
+ * variant. Rendered from the registries, so a new scaffold or variant reaches
+ * the brief without a parallel list. `standalone` is the separate shadow
+ * call, which has no other fields to fill or keep coherent.
  */
-export function formatStarterCatalogForBrief(): string {
+export function formatStarterCatalogForBrief(
+  deps: { mode?: StarterModeReader; standalone?: boolean } = {},
+): string {
+  const mode = deps.mode ?? getInterpretationMode;
+  const variantDecides = !deps.standalone && mode("variantSelection") === "interpretation";
+  const subject = deps.standalone ? "the order and planning context" : "the brief";
   const lines = [
-    "STARTER (fill `starter` last, after every other field):",
+    deps.standalone
+      ? "STARTER (fill `starter` only, from the order and planning context below):"
+      : "STARTER (fill `starter` last, after every other field):",
     "- Choose `starter.scaffoldId` from the STARTER CATALOG by what the site must do for its visitors: its structure, pages and primary task. A subject, product or industry mentioned in the order does not decide the starter on its own; a bakery that takes no online orders is not a store.",
     "- An explicit Byggval choice in the planning context (build type Hemsida/App, scaffold, variant or style) binds you: pick a starter that allows that build type and keep a pinned scaffold or variant.",
-    "- Choose `starter.variantId` from the variants listed under the chosen starter, matching the brief's audience, tone, palette and visual direction. Use null when none fits better than the others.",
-    "- Keep `visualDirection` coherent with the chosen variant unless the customer specified colors, fonts or style.",
+    `- Choose \`starter.variantId\` from the variants listed under the chosen starter, matching ${subject}'s audience, tone, palette and visual direction. Use null when none fits better than the others.`,
+    ...(variantDecides
+      ? ["- Keep `visualDirection` coherent with the chosen variant unless the customer specified colors, fonts or style."]
+      : []),
     "- `starter.reason`: one short sentence in the customer's language.",
     "",
     "STARTER CATALOG (id: label, build types, purpose; variants as id · label (color mode): signature):",
@@ -148,8 +200,6 @@ export function readBriefStarter(
   return { scaffold, variant, dropped };
 }
 
-type ModeReader = (point: "scaffoldSelection" | "variantSelection") => InterpretationMode;
-
 export interface StarterPlan {
   /** `keyword` also when the turn is not a first build: the starter is not read. */
   mode: InterpretationMode;
@@ -168,7 +218,7 @@ const NO_STARTER: BriefStarterChoice = { scaffold: null, variant: null, dropped:
 export function planStarter(
   point: "scaffoldSelection" | "variantSelection",
   input: { brief: Record<string, unknown> | null | undefined; buildIntent?: BuildIntent | null; firstBuild: boolean },
-  deps: { mode?: ModeReader } = {},
+  deps: { mode?: StarterModeReader } = {},
 ): StarterPlan {
   const mode = input.firstBuild ? (deps.mode ?? getInterpretationMode)(point) : "keyword";
   if (mode === "keyword") return { mode, choice: NO_STARTER, briefHasStarter: false };

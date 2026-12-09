@@ -526,7 +526,7 @@ export async function resolveOrchestrationBase(
     const starter = planStarter("scaffoldSelection", {
       brief: inputBrief,
       buildIntent: input.buildIntentExplicit === true ? buildIntent : null,
-      firstBuild: resolvedMode === "init",
+      firstBuild: resolvedMode === "init" && buildIntent !== "template",
     });
     const starterScaffold = starter.mode === "interpretation" ? starter.choice.scaffold : null;
     const autoSelection = starterScaffold
