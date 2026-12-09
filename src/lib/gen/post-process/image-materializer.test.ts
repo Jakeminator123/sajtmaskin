@@ -806,6 +806,9 @@ export default function HomePage() {
 }`);
   const illustratedPage = file("app/page.tsx", hero("<WoodlandPrint />", 'import { WoodlandPrint } from "@/components/woodland-print";'));
   const legacyGraphic = `<div aria-hidden="true" data-stock-photo-fallback="graphic" style={{minHeight:"clamp(10rem, 26vw, 23rem)", width:"100%", backgroundColor:"#192724", backgroundImage:${JSON.stringify(`url("${STOCK_PHOTO_FALLBACK}")`)}, backgroundPosition:"center", backgroundSize:"cover"}} />`;
+  // Tailwind scans this file: an arbitrary class written out whole would become
+  // a real CSS rule in the app build, so the fixtures assemble it.
+  const arbitrary = (utility: string, value: string) => [utility, "-[", value, "]"].join("");
 
   it("keeps the site's own illustration as the opening and inserts no photo", async () => {
     const fetchMock = stubSearch([photo("workshop", "wood workshop")]);
@@ -829,6 +832,49 @@ export default function HomePage() {
     expect(final).toMatch(/<\/h1><figure data-stock-photo-frame data-stock-photo-inserted>(?:(?!<\/figure>)[\s\S])*<img src=\{"https:\/\/images\.unsplash\.com\/photo-workshop/);
     expect(final).toContain("<p>Vi hjälper dig med trädfällning");
     expect(final).not.toContain("data-stock-photo-fallback");
+  });
+
+  const woodlandImport = 'import { WoodlandPrint } from "@/components/woodland-print";';
+  const flatMain = (subtitle: string) => `${woodlandImport}
+export default function HomePage() {
+  return (
+    <main>
+      <div className="hero">
+        <h1 id="hero-heading">Trädfällning i Västervik.</h1>${subtitle}
+        <p>Vi hjälper dig med trädfällning och skötsel av skog och mark.</p>
+      </div>
+      <WoodlandPrint />
+      <h2>Våra tjänster</h2>
+      <p>Trädfällning och beskärning.</p>
+    </main>
+  );
+}`;
+  it.each([
+    ["a hero photo beside a subtitle h2 in the text column", false,
+      hero('<img src="/hero.jpg" alt="Skog vid sjön" className="w-full rounded-xl" />').replace("</h1>", "</h1>\n            <h2>Sedan 1985</h2>")],
+    ["an illustration beside the heading in main, before the next h2", false, flatMain("")],
+    ["an illustration in main when the heading has a subtitle h2", false, flatMain("\n        <h2>Sedan 1985</h2>")],
+    ["a background photo with a full URL on the section", false,
+      hero("").replace('<section id="startsida"', `<section className="${arbitrary("bg", "url('https://images.unsplash.com/photo-1500')")} bg-cover" id="startsida"`)],
+    ["a toned-down photo behind the text", false,
+      hero('<img src="/hero.jpg" alt="" className="absolute inset-0 -z-10 h-full w-full object-cover opacity-30" />')],
+    ["a logo-sized image without the word logo", true,
+      hero('<img src="https://example.com/a1b2.png" alt="Träd för Tjust" className="h-10 w-auto" />')],
+    ["an icon from next/image", true, hero('<Image src="/check.svg" alt="" width={20} height={20} />', 'import Image from "next/image";')],
+    ["a square icon with an aspect ratio", true, hero('<img src="/check.svg" alt="" className="size-6 aspect-square" />')],
+    ["an emoji marked as an image", true, hero('<p><span role="img" aria-label="Plats">📍</span> Västervik</p>')],
+    ["a hidden grid pattern drawn as a background", true,
+      hero(`<div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 ${arbitrary("bg", "url('/grid.svg')")} opacity-60" />`)],
+  ] as const)("first view with %s: inserts a photo = %s", async (_label, expected, page) => {
+    const fetchMock = stubSearch([photo("workshop", "wood workshop")]);
+    const final = (await finalizeImages([file("app/page.tsx", page), illustration], imageLedBuild("init", "Bygg en sajt."))).get("app/page.tsx")!;
+    if (expected) {
+      expect(final).toContain("data-stock-photo-inserted");
+      expect(final).toContain("photo-workshop");
+    } else {
+      expect(final).toBe(page);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
   });
 
   it("places the customer's chosen photo even next to an illustration", async () => {
@@ -879,7 +925,7 @@ export default function HomePage() {
   // in its own Tailwind markup to where the heading stood.
   it.each(["intro block", "photo column"] as const)("settles a model's own copy of the old box in the %s", async (place) => {
     const fetchMock = stubSearch([]);
-    const copy = `<div\n              aria-hidden="true"\n              data-stock-photo-fallback="graphic"\n              className="min-h-[clamp(10rem,26vw,23rem)] w-full bg-[#192724] bg-[url('${STOCK_PHOTO_FALLBACK}')] bg-cover bg-center"\n            />`;
+    const copy = `<div\n              aria-hidden="true"\n              data-stock-photo-fallback="graphic"\n              className="min-h-[clamp(10rem,26vw,23rem)] w-full ${arbitrary("bg", "#192724")} ${arbitrary("bg", `url('${STOCK_PHOTO_FALLBACK}')`)} bg-cover bg-center"\n            />`;
     const opening = '<span className="badge"><span aria-hidden="true" className="size-1.5 rounded-full" />Lokalt och nära</span>\n            <h1 id="hero-heading">Trädfällning i Västervik.</h1>';
     const page = place === "intro block"
       ? hero("<WoodlandPrint />", 'import { WoodlandPrint } from "@/components/woodland-print";')
@@ -909,5 +955,34 @@ export default function HomePage() {
     expect(final).not.toContain("192724");
     expect(final).toContain('<div className="relative"><div aria-hidden="true" data-stock-photo-fallback="graphic"');
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("removes a saved box under the heading when the customer's photo goes in on a follow-up", async () => {
+    stubSearch([]);
+    const chosen = "https://example.com/kundens-foto.jpg";
+    const selected = { source: "customer-upload" as const, url: chosen,
+      desktop: { width: 1440, height: 900, position: "center" as const }, mobile: { width: 375, height: 500, position: "center" as const } };
+    const saved = file("app/page.tsx", hero("").replace("</h1>", `</h1>${legacyGraphic}`));
+    const final = (await finalizeImages([saved], imageLedBuild("followUp", "Använd min bild.", selected), [saved], "Använd min bild.")).get("app/page.tsx")!;
+    expect(final).toContain(`src={${JSON.stringify(chosen)}}`);
+    expect(final).not.toContain("data-stock-photo-fallback");
+    expect(final).toMatch(/<\/figure>\s*<p>Vi hjälper dig/);
+  });
+
+  it("keeps the captions of the model's own photo slot between the heading and the intro", () => {
+    const page = `export default () => <section><h1>Rubrik</h1><figure data-stock-photo-frame><img src=${JSON.stringify(STOCK_PHOTO_FALLBACK)} alt="Verkstad" data-stock-photo-role="hero" /><figcaption>Vår verkstad sedan 1985</figcaption></figure><p>Intro</p></section>`;
+    expect(applyStockPhotoFallback(page)).toBe("export default () => <section><h1>Rubrik</h1><div>Vår verkstad sedan 1985</div><p>Intro</p></section>");
+  });
+
+  it("removes an older saved box with captions between the heading and the intro", () => {
+    const saved = `export default () => <section><h1>Rubrik</h1><>${legacyGraphic}<div>Vår verkstad</div></><p>Intro</p></section>`;
+    expect(applyMaterializedPhotoCredits(saved)).toBe("export default () => <section><h1>Rubrik</h1><><div>Vår verkstad</div></><p>Intro</p></section>");
+  });
+
+  it("keeps a gallery's lead slot under a subpage heading as a quiet panel", () => {
+    const page = `export default () => <section><h1>Galleri</h1><figure data-stock-photo-frame><img src=${JSON.stringify(STOCK_PHOTO_FALLBACK)} alt="Skog" data-stock-photo-role="gallery-lead" /></figure><ul className="grid"><li>Bild 1</li></ul></section>`;
+    const final = applyStockPhotoFallback(page);
+    expect(final).toContain('<h1>Galleri</h1><div aria-hidden="true" data-stock-photo-fallback="graphic"');
+    expect(final).toContain("color-mix(in srgb, currentColor 6%, transparent)");
   });
 });

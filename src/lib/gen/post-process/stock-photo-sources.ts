@@ -21,7 +21,7 @@ import type { StockPhotoCredit } from "./verified-stock-photos";
 import type { PriorityPhotoBinding } from "./image-materializer";
 import { homepagePhotoFiles, homepagePhotoScope } from "./homepage-photo-scope";
 import {
-  findJsxNode, firstViewHasOwnVisual, headingIntroGap, INSERTED_OPENING_ATTRIBUTE, insertedOpeningFrame,
+  abutsHeading, findJsxNode, firstViewHasOwnVisual, headingIntroGap, INSERTED_OPENING_ATTRIBUTE, insertedOpeningFrame,
   isChildless, jsxAttributeValue, jsxTag, openingHeadingContainer, opensTextBlock,
 } from "./opening-placement";
 
@@ -215,11 +215,10 @@ export function ensureRequestedOpeningPhoto(
   if (headings.length !== 1) return content;
   const { file, heading, source } = headings[0];
   const customerPhoto = openingImage.selected?.source === "customer-choice" || openingImage.selected?.source === "customer-upload";
-  const container = openingHeadingContainer(heading, source);
   if (!customerPhoto && firstViewHasOwnVisual({
     home, homepageFiles, files: merged, headingPath: file.path.replace(/\\/g, "/"),
     heading: { start: heading.getStart(source), end: heading.end },
-    container: { start: container.getStart(source), end: container.end },
+    container: openingHeadingContainer(heading, source),
   })) return content;
   const { end } = heading;
   const params = new URLSearchParams({ role: "hero", text: openingImage.requestedSubject });
@@ -265,29 +264,32 @@ export function applyStockPhotoFallback(
       const span = fallbackFrame ?? media;
       if (edits.has(span.start)) continue;
       onReplaced?.(url);
-      // An opening this phase inserted, or any photo slot between the heading
-      // and the intro, leaves no trace. Elsewhere the layout keeps its area.
-      source ??= createTsxSourceFile(file.name, file.content);
-      const node = findJsxNode(source, span);
-      const removed = node && removableSpan(insertedOpeningFrame(node) ?? headingIntroGap(node, source), source);
-      if (removed) {
-        edits.set(removed.start, { span: removed, raw: "" });
-        continue;
-      }
       // The title and action stay in the normal document flow. The replacement
       // needs no external image, Javascript, alt text or invented caption.
       const captions = fallbackFrame?.captions.map(({ start, end }) => file.content.slice(start, end)
         .replace(/^<figcaption\b/, "<div").replace(/<\/figcaption(?=\s*>$)/, "</div")).join("") ?? "";
+      // An opening this phase inserted leaves no trace. A photo slot between
+      // the heading and the intro keeps only its captions. Elsewhere the
+      // layout keeps its area.
+      source ??= createTsxSourceFile(file.name, file.content);
+      const node = findJsxNode(source, span);
+      const inserted = node && insertedOpeningFrame(node, source);
+      const removed = node && removableSpan(inserted ?? headingIntroGap(node, source), source);
+      if (removed) {
+        edits.set(removed.start, { span: removed, raw: inserted ? "" : captions });
+        continue;
+      }
       edits.set(span.start, { span, raw: captions ? `<>${FALLBACK_GRAPHIC}${captions}</>` : FALLBACK_GRAPHIC });
     }
     return [...edits.values()];
   });
 }
 
-/** Saved fallback graphics: drop the ones between the heading and the intro
- * and give the remaining older ones the current panel. A model that rebuilt
- * the hero can carry the old box along in its own markup to where the heading
- * stood (campaign build 25); that copy goes too when it opens a text block. */
+/** Saved fallback graphics: drop the ones between the heading and the intro,
+ * and the old inserted openings right at `</h1>`, and give the remaining older
+ * ones the current panel. A model that rebuilt the hero can carry the old dark
+ * box along in its own markup to where the heading stood (campaign build 25);
+ * that copy goes too when it opens a text block. */
 export function settleOpeningFallbacks(content: string): string {
   if (!content.includes("data-stock-photo-fallback")) return content;
   const settle = (name: string, text: string) => {
@@ -300,9 +302,10 @@ export function settleOpeningFallbacks(content: string): string {
         if (!isChildless(node)) return;
         const markup = withoutSpace(node.getText(source));
         const current = markup === withoutSpace(FALLBACK_GRAPHIC);
-        const modelCopy = !current && markup !== withoutSpace(LEGACY_FALLBACK_GRAPHIC);
-        const removed = removableSpan(headingIntroGap(node, source) ??
-          (modelCopy && opensTextBlock(node, source) ? node : undefined), source);
+        const legacy = markup === withoutSpace(LEGACY_FALLBACK_GRAPHIC);
+        const darkCopy = !current && !legacy && markup.includes("192724");
+        const residue = (legacy && abutsHeading(node, source)) || (darkCopy && opensTextBlock(node, source));
+        const removed = removableSpan(headingIntroGap(node, source) ?? (residue ? node : undefined), source);
         if (removed) edits.push({ span: removed, raw: "" });
         else if (!current) edits.push({ span: { start: node.getStart(source), end: node.end }, raw: FALLBACK_GRAPHIC });
         return;

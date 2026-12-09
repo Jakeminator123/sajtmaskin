@@ -35,7 +35,7 @@ export function jsxAttributeValue(node: JsxNode, name: string): string | true | 
   if (!initializer) return true;
   if (ts.isStringLiteral(initializer)) return initializer.text;
   const expression = ts.isJsxExpression(initializer) ? initializer.expression : undefined;
-  if (expression && ts.isStringLiteralLike(expression)) return expression.text;
+  if (expression && (ts.isStringLiteralLike(expression) || ts.isNumericLiteral(expression))) return expression.text;
   if (expression?.kind === ts.SyntaxKind.TrueKeyword) return true;
   if (expression?.kind === ts.SyntaxKind.FalseKeyword) return undefined;
   return "";
@@ -55,11 +55,22 @@ function styleValues(node: JsxNode): Map<string, string> {
   return values;
 }
 
+/** Utility without its variants. A colon inside brackets belongs to the
+ * value, such as the scheme of a full background URL. */
+function utilityOf(token: string) {
+  let depth = 0;
+  let cut = 0;
+  for (let index = 0; index < token.length; index++) {
+    if (token[index] === "[") depth++;
+    else if (token[index] === "]") depth = Math.max(0, depth - 1);
+    else if (token[index] === ":" && depth === 0) cut = index + 1;
+  }
+  return token.slice(cut).replace(/^!|!$/g, "");
+}
+
 function classTokens(node: JsxNode) {
   const value = jsxAttributeValue(node, "className");
-  return typeof value === "string"
-    ? value.split(/\s+/).filter(Boolean).map((token) => token.split(":").at(-1)!.replace(/^!|!$/g, ""))
-    : [];
+  return typeof value === "string" ? value.split(/\s+/).filter(Boolean).map(utilityOf) : [];
 }
 
 function cssLength(value: string) {
@@ -73,15 +84,16 @@ function isSmall(node: JsxNode) {
   const dimensions = ["width", "height"].map((name) => jsxAttributeValue(node, name))
     .flatMap((value) => typeof value === "string" && /^\d+$/.test(value) ? [Number(value)] : []);
   if (dimensions.length && dimensions.every((value) => value <= 64)) return true;
-  const tokens = classTokens(node);
-  const sizes = tokens.flatMap((token) => {
+  // `h-10 w-auto` is logo-sized: auto takes its size from the other side, and
+  // an aspect ratio on an icon-sized box stays icon-sized.
+  const sizes = classTokens(node).flatMap((token) => {
     const match = /^(?:size|h|w|min-h|min-w)-(.+)$/.exec(token);
     if (!match) return [];
-    if (/^(?:full|screen|auto|fit|svh|dvh|lvh)$/.test(match[1])) return [Infinity];
+    if (/^(?:full|screen|svh|dvh|lvh)$/.test(match[1])) return [Infinity];
     const length = cssLength(match[1]);
     return length === undefined ? [] : [length];
   });
-  return sizes.length > 0 && Math.max(...sizes) <= 48 && !tokens.some((token) => token.startsWith("aspect-"));
+  return sizes.length > 0 && Math.max(...sizes) <= 48;
 }
 
 function opacity(node: JsxNode) {
@@ -94,9 +106,11 @@ function opacity(node: JsxNode) {
   return 1;
 }
 
+/** A faint texture or glow. Opacity 0 is the start of an entrance animation, not a texture. */
 function isFaint(node: ts.Node): boolean {
   for (let current: ts.Node = node; isJsxNode(current); current = current.parent) {
-    if (opacity(current) <= 0.3) return true;
+    const value = opacity(current);
+    if (value > 0 && value <= 0.2) return true;
   }
   return false;
 }
@@ -121,9 +135,12 @@ export function isOwnOpeningVisual(node: JsxNode, source: ts.SourceFile): boolea
   const tag = jsxTag(node, source);
   if (LOGO_OR_ICON.test(labelText(node)) || LOGO_OR_ICON_COMPONENT.test(tag) || isSmall(node) || isFaint(node)) return false;
   if (MEDIA_TAGS.has(tag)) return true;
-  if (/url\(/.test(styleValues(node).get("backgroundImage") ?? "") || classTokens(node).some((token) => token.startsWith("bg-[url("))) return true;
+  const background = [styleValues(node).get("backgroundImage") ?? "", ...classTokens(node).filter((token) => token.startsWith("bg-["))]
+    .find((value) => /url\(/.test(value));
+  // A photo behind the content counts; a hidden drawn pattern behind it does not.
+  if (background) return !(isDecorLayer(node) && /\.svg\b|data:image\/svg/i.test(background));
   if (isDecorLayer(node)) return false;
-  if (jsxAttributeValue(node, "role") === "img") return true;
+  if (jsxAttributeValue(node, "role") === "img") return !isShortText(node);
   if (tag !== "svg") return false;
   const titled = ts.isJsxElement(node) && node.children.some((child) => ts.isJsxElement(child) && jsxTag(child, source) === "title");
   const body = ts.isJsxElement(node) ? node.closingElement.getStart(source) - node.openingElement.end : 0;
@@ -136,24 +153,53 @@ function visibleChildren(parent: ts.JsxElement | ts.JsxFragment) {
     !(ts.isJsxText(child) && !child.text.trim()) && !(ts.isJsxExpression(child) && !child.expression));
 }
 
-function containsOtherHeading(node: ts.Node, heading: ts.JsxElement, source: ts.SourceFile): boolean {
-  if (node !== heading && ts.isJsxElement(node) && /^h[12]$/.test(jsxTag(node, source))) return true;
-  return ts.forEachChild(node, (child) => containsOtherHeading(child, heading, source) || undefined) ?? false;
+/** An emoji or symbol marked as an image: only a few characters of text inside. */
+function isShortText(node: JsxNode) {
+  if (!ts.isJsxElement(node)) return false;
+  const children = visibleChildren(node);
+  return children.length > 0 && children.every((child) => ts.isJsxText(child)) &&
+    children.map((child) => (child as ts.JsxText).text.trim()).join("").length <= 4;
 }
 
-/** The heading's first view: its section, header or article, otherwise the
- * largest wrapper that holds no other main heading. */
-export function openingHeadingContainer(heading: ts.JsxElement, source: ts.SourceFile): ts.Node {
+/** Another main heading (h1/h2) than the page heading and its subtitle. */
+function containsOtherHeading(node: ts.Node, own: ReadonlySet<ts.Node>, source: ts.SourceFile): boolean {
+  if (!own.has(node) && ts.isJsxElement(node) && /^h[12]$/.test(jsxTag(node, source))) return true;
+  return ts.forEachChild(node, (child) => containsOtherHeading(child, own, source) || undefined) ?? false;
+}
+
+const spanOf = (node: ts.Node, source: ts.SourceFile): Span => ({ start: node.getStart(source), end: node.end });
+
+/** The heading's first view: its section, header or article. Without one, the
+ * largest wrapper that holds no other main heading, and inside the first wrapper
+ * that does, the heading's stretch of children up to the neighbouring main
+ * headings. An h2 right after the h1 is its subtitle and never a boundary. */
+export function openingHeadingContainer(heading: ts.JsxElement, source: ts.SourceFile): Span {
+  for (let node: ts.Node = heading.parent; node && !ts.isSourceFile(node); node = node.parent) {
+    if (ts.isJsxElement(node) && (/^(?:section|header|article)$/.test(jsxTag(node, source)) ||
+        jsxAttributeValue(node, "data-sajtmaskin-hero") !== undefined)) return spanOf(node, source);
+  }
+  const own = new Set<ts.Node>([heading]);
+  if (ts.isJsxElement(heading.parent) || ts.isJsxFragment(heading.parent)) {
+    const siblings = visibleChildren(heading.parent);
+    const next = siblings[siblings.indexOf(heading) + 1];
+    if (next && ts.isJsxElement(next) && jsxTag(next, source) === "h2") own.add(next);
+  }
   let container: ts.Node = heading;
   for (let node: ts.Node = heading.parent; node && !ts.isSourceFile(node); node = node.parent) {
-    if (ts.isJsxFragment(node) || ts.isParenthesizedExpression(node)) continue;
-    if (!ts.isJsxElement(node)) break;
-    if (/^(?:section|header|article)$/.test(jsxTag(node, source)) ||
-        jsxAttributeValue(node, "data-sajtmaskin-hero") !== undefined) return node;
-    if (containsOtherHeading(node, heading, source)) break;
+    if (ts.isParenthesizedExpression(node)) continue;
+    if (!ts.isJsxElement(node) && !ts.isJsxFragment(node)) break;
+    if (containsOtherHeading(node, own, source)) {
+      const children = visibleChildren(node);
+      let first = children.indexOf(container as ts.JsxChild);
+      if (first < 0) break;
+      let last = first;
+      while (first > 0 && !containsOtherHeading(children[first - 1], own, source)) first--;
+      while (last < children.length - 1 && !containsOtherHeading(children[last + 1], own, source)) last++;
+      return { start: children[first].getStart(source), end: children[last].end };
+    }
     container = node;
   }
-  return container;
+  return spanOf(container, source);
 }
 
 export function findJsxNode(source: ts.SourceFile, { start, end }: Span): JsxNode | undefined {
@@ -174,8 +220,23 @@ function isFallbackGraphic(node: ts.Node) {
   return isJsxNode(node) && jsxAttributeValue(node, "data-stock-photo-fallback") !== undefined;
 }
 
+/** What earlier image passes left under the heading: fallback graphics and inserted frames. */
+function isOpeningResidue(node: ts.Node) {
+  return isFallbackGraphic(node) || (isJsxNode(node) && jsxAttributeValue(node, INSERTED_OPENING_ATTRIBUTE) !== undefined);
+}
+
+function isTag(node: ts.Node | undefined, source: ts.SourceFile, tag: string): node is JsxNode {
+  return node !== undefined && isJsxNode(node) && jsxTag(node, source) === tag;
+}
+
+/** The intro: a paragraph, or a block that starts with one. */
+function isIntro(node: ts.Node | undefined, source: ts.SourceFile) {
+  return isTag(node, source, "p") || (node !== undefined && ts.isJsxElement(node) && isTag(visibleChildren(node)[0], source, "p"));
+}
+
 /** Media between the heading and the intro: the node, or the wrapper that
- * holds nothing else, when the previous element is the page's h1. */
+ * holds nothing else, when an h1 comes right before and the intro right after.
+ * Earlier fallback graphics and inserted frames in between are skipped. */
 export function headingIntroGap(node: JsxNode, source: ts.SourceFile): JsxNode | undefined {
   let target: JsxNode = node;
   while (ts.isJsxElement(target.parent) && visibleChildren(target.parent).length === 1 &&
@@ -183,15 +244,27 @@ export function headingIntroGap(node: JsxNode, source: ts.SourceFile): JsxNode |
       jsxAttributeValue(target.parent, "id") === undefined) {
     target = target.parent;
   }
-  const parent = target.parent;
+  // A saved graphic keeps the frame's captions beside it in a fragment.
+  let anchor: ts.Node = target;
+  while (ts.isJsxFragment(anchor.parent) && visibleChildren(anchor.parent)[0] === anchor) anchor = anchor.parent;
+  const parent = anchor.parent;
   if (!ts.isJsxElement(parent) && !ts.isJsxFragment(parent)) return undefined;
-  const siblings = visibleChildren(parent);
-  for (let index = siblings.indexOf(target) - 1; index >= 0; index--) {
-    const sibling = siblings[index];
-    if (isFallbackGraphic(sibling)) continue;
-    return ts.isJsxElement(sibling) && jsxTag(sibling, source) === "h1" ? target : undefined;
+  const siblings = visibleChildren(parent).filter((sibling) => sibling === anchor || !isOpeningResidue(sibling));
+  const index = siblings.indexOf(anchor as ts.JsxChild);
+  return isTag(siblings[index - 1], source, "h1") && isIntro(siblings[index + 1], source) ? target : undefined;
+}
+
+/** The earlier image phase inserted its opening exactly at the end of `</h1>`.
+ * A saved graphic with only other graphics between it and the heading is that one. */
+export function abutsHeading(node: JsxNode, source: ts.SourceFile) {
+  const parent = node.parent;
+  if (!ts.isJsxElement(parent) && !ts.isJsxFragment(parent)) return false;
+  const children = [...parent.children];
+  for (let index = children.indexOf(node as ts.JsxChild) - 1; index >= 0; index--) {
+    if (isOpeningResidue(children[index])) continue;
+    return isTag(children[index], source, "h1");
   }
-  return undefined;
+  return false;
 }
 
 /** No content of its own: self-closing or only whitespace inside. */
@@ -208,10 +281,14 @@ export function opensTextBlock(node: JsxNode, source: ts.SourceFile) {
   return siblings[0] === node && next !== undefined && isJsxNode(next) && jsxTag(next, source) === "p";
 }
 
-/** The frame this phase inserted, when the node is that frame or sits inside it. */
-export function insertedOpeningFrame(node: JsxNode): JsxNode | undefined {
+/** The frame this phase inserted, when the node is that frame or sits inside it.
+ * Only a figure that holds nothing but the photo, its credit and crop style. */
+export function insertedOpeningFrame(node: JsxNode, source: ts.SourceFile): JsxNode | undefined {
   for (let current: ts.Node = node; isJsxNode(current); current = current.parent) {
-    if (jsxAttributeValue(current, INSERTED_OPENING_ATTRIBUTE) !== undefined) return current;
+    if (jsxAttributeValue(current, INSERTED_OPENING_ATTRIBUTE) === undefined) continue;
+    const photoOnly = ts.isJsxSelfClosingElement(current) || visibleChildren(current).every((child) =>
+      isJsxNode(child) && /^(?:img|Image|picture|figcaption|style)$/.test(jsxTag(child, source)));
+    return jsxTag(current, source) === "figure" && photoOnly ? current : undefined;
   }
   return undefined;
 }
