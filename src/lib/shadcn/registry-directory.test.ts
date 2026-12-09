@@ -96,15 +96,42 @@ describe("getRegistryDirectory", () => {
     const second = await getRegistryDirectory();
     expect(second).toBe(first);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith(REGISTRY_DIRECTORY_URL, expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith(REGISTRY_DIRECTORY_URL, expect.objectContaining({ redirect: "error" }));
     expect(REGISTRY_DIRECTORY_URL).toBe("https://ui.shadcn.com/r/registries.json");
   });
 
-  it("throws when the directory cannot be read, and tries again next time", async () => {
-    const fetchMock = vi.fn(async () => new Response("nope", { status: 503 }));
-    vi.stubGlobal("fetch", fetchMock);
-    await expect(getRegistryDirectory()).rejects.toThrow("HTTP 503");
-    await expect(getRegistryDirectory()).rejects.toThrow("HTTP 503");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+  it("throws when the directory cannot be read, fails fast for a minute, then tries again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const fetchMock = vi.fn(async () => new Response("nope", { status: 503 }));
+      vi.stubGlobal("fetch", fetchMock);
+      await expect(getRegistryDirectory()).rejects.toThrow("HTTP 503");
+      await expect(getRegistryDirectory()).rejects.toThrow("failed recently");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(61_000);
+      await expect(getRegistryDirectory()).rejects.toThrow("HTTP 503");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses a body over the cap, by declared length or while reading", async () => {
+    const declared = new Response("[]", { status: 200, headers: { "content-length": String(9 * 1024 * 1024) } });
+    vi.stubGlobal("fetch", vi.fn(async () => declared));
+    await expect(getRegistryDirectory()).rejects.toThrow("too large");
+
+    clearRegistryDirectoryCache();
+    const chunk = new Uint8Array(1024 * 1024).fill(0x20);
+    let sent = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        controller.enqueue(chunk);
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(endless, { status: 200 })));
+    await expect(getRegistryDirectory()).rejects.toThrow("too large");
+    expect(sent).toBeLessThanOrEqual(10);
   });
 });

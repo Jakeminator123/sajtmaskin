@@ -26,8 +26,9 @@ export const REGISTRY_DIRECTORY_URL = "https://ui.shadcn.com/r/registries.json";
 
 const FETCH_TIMEOUT_MS = 12_000;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const FAILURE_BACKOFF_MS = 60 * 1000;
 /** The file was 526 kB on 2026-12-09; anything far above that is not the directory. */
-const MAX_PAYLOAD_CHARS = 8 * 1024 * 1024;
+const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
 const MAX_ENTRIES = 5_000;
 const DESCRIPTION_MAX_CHARS = 300;
 
@@ -136,26 +137,64 @@ export function searchRegistryDirectory(
 }
 
 let cached: { fetchedAt: number; directory: RegistryDirectory } | null = null;
+let failedAt: number | null = null;
 let inFlight: Promise<RegistryDirectory> | null = null;
+
+/** Read the body but stop as soon as it passes the cap, so a wrong file never fills memory. */
+async function readCappedText(response: Response): Promise<string> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_PAYLOAD_BYTES) throw new Error("registries.json is too large");
+  if (!response.body) return response.text();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let received = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > MAX_PAYLOAD_BYTES) {
+        await reader.cancel();
+        throw new Error("registries.json is too large");
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return text + decoder.decode();
+}
 
 async function fetchDirectory(): Promise<RegistryDirectory> {
   const response = await fetch(REGISTRY_DIRECTORY_URL, {
     headers: { Accept: "application/json" },
+    // The address is fixed; a redirect would hand the choice to someone else.
+    redirect: "error",
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`registries.json HTTP ${response.status}`);
-  const text = await response.text();
-  if (text.length > MAX_PAYLOAD_CHARS) throw new Error("registries.json is too large");
-  return parseRegistryDirectory(JSON.parse(text) as unknown);
+  return parseRegistryDirectory(JSON.parse(await readCappedText(response)) as unknown);
 }
 
-/** The directory, cached for six hours per server instance. Throws when it cannot be read. */
+/**
+ * The directory, cached for six hours per server instance. Throws when it
+ * cannot be read; after a failure, calls throw at once for a minute instead
+ * of each waiting for the timeout.
+ */
 export async function getRegistryDirectory(): Promise<RegistryDirectory> {
   if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) return cached.directory;
+  if (failedAt !== null && Date.now() - failedAt < FAILURE_BACKOFF_MS) {
+    throw new Error("registries.json failed recently");
+  }
   inFlight ??= fetchDirectory()
     .then((directory) => {
       cached = { fetchedAt: Date.now(), directory };
+      failedAt = null;
       return directory;
+    }, (error: unknown) => {
+      failedAt = Date.now();
+      throw error;
     })
     .finally(() => {
       inFlight = null;
@@ -166,5 +205,6 @@ export async function getRegistryDirectory(): Promise<RegistryDirectory> {
 /** Test helper. */
 export function clearRegistryDirectoryCache(): void {
   cached = null;
+  failedAt = null;
   inFlight = null;
 }
