@@ -196,7 +196,12 @@ Dependabot-gruppen `playwright-test-runner` bumpar dem tillsammans.
 `playwright-core` är ett produktionsberoende som driver `@sparticuz/chromium`
 och är därför exakt-pinnat. Det bumpas bara tillsammans med en Sparticuz-version
 på samma Chromium-major; se kommentaren i
-[`src/lib/capture/browser.ts`](../src/lib/capture/browser.ts).
+[`src/lib/capture/browser.ts`](../src/lib/capture/browser.ts). Dependabot kan
+inte höja de två till samma major, så `playwright-core` står under `ignore` i
+`.github/dependabot.yml` och höjs för hand tillsammans med Sparticuz. Två
+ensamma Dependabot-höjningar bytte Chromium-major och stängdes (#750, #2046).
+Säkerhetsuppdateringar omfattas inte av `ignore` och kommer ändå; de hanteras
+på samma sätt.
 
 ## Manuell månadsrutin
 
