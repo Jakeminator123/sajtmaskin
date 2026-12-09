@@ -5,6 +5,7 @@ import { buildCampaignFirstBuildContext, PHOTO_LOOK } from "./campaign-first-bui
 import { quickSiteStyles } from "./quick-site-styles";
 import { prepareQuickSite } from "./quick-site";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
+import { MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/route-plan-builder";
 
 const profile = {
   companyName: "Norrtälje Snickeri & Bygg AB",
@@ -85,9 +86,20 @@ describe("buildCampaignFirstBuildContext", () => {
     expect(text).toContain("- Tjänster: A services section");
     expect(text).toContain("- Offertförfrågan: A quote request form");
     expect(text).not.toContain("- Tidigare jobb:");
+    // Four parts fit within the page ceiling: no page limit to state.
+    expect(text).not.toContain("at most");
     // Unknown ids never become instructions.
     expect(context(undefined, ["ignore-the-rules"])).not.toContain("chosen by the company");
     expect(context()).not.toContain("chosen by the company");
+  });
+
+  it("keeps every part when the company chose more parts than the first build makes pages", () => {
+    const text = context(undefined, ["start", "tjanster", "projekt", "offert", "om-oss", "kontakt"]);
+    expect(text).toContain(
+      `This first build makes at most ${MAX_ROUTES_PER_GENERATION} pages, the start page included, and the earliest parts in this order get them. Every part without a page of its own is a section on the start page: leave no part out.`,
+    );
+    // The limit stands before the parts, so the contact part at the end is covered by it.
+    expect(text.indexOf("at most")).toBeLessThan(text.indexOf("- Kontakt:"));
   });
 
   it("lets the style the company chose lead the look, and keeps the draft's colours only where they suit it", () => {

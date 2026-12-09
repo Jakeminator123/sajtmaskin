@@ -230,6 +230,12 @@ bygger samma plan igen och behåller bara dess egna id:n; ett val med okänt id
 släpps helt och bygget går utan plan; detsamma gäller ett sparat val som
 namnger en del planen inte längre har. Etiketterna står i kundens första
 meddelande («Sajten ska ha: …») och delarnas instruktioner i byggets underlag.
+En del blir en egen sida eller ett avsnitt på startsidan. Väljer kunden fler
+delar än ruttplanens tak per runda (`MAX_ROUTES_PER_GENERATION`, i dag 4,
+`src/lib/gen/route-plan/page-ceiling.ts`) säger planen att första bygget gör
+högst så många av delarna till egna sidor och resten till avsnitt på
+startsidan, och byggets underlag säger samma sak, så att taket inte skär bort
+en vald del.
 Medan byggaren öppnas visar sidan en överlämning med planen och att första
 versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.
 Alinas bild på kuben är en liten stillbild (`public/images/alina-portratt.webp`),
