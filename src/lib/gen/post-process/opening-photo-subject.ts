@@ -289,10 +289,20 @@ function clausesOf(text: string): Clause[] {
   return clauses;
 }
 
-/** «Genererad öppningsbild i liggande format:» names the picture, not what it shows. */
+// Words a label before a colon may have beside its picture word.
+const LABEL_WORDS = new Set([
+  "genererad", "genererat", "genererade", "illustrativ", "illustrativt", "bred", "brett", "breda", "enda", "stor",
+  "stort", "liggande", "stående", "för", "i", "en", "ett", "startsidan", "sajten", "hemsidan", "förstasidan", "öppningen",
+]);
+/**
+ * «Genererad öppningsbild i liggande format:» names the picture, not what it
+ * shows. Only a picture word with plain art direction is a label: «Närbild av
+ * en körsångare:» is a scene.
+ */
 function isPictureLabel(clause: Clause) {
   const words = (clause.text.match(/\p{L}+/gu) ?? []).map((word) => word.toLocaleLowerCase("sv-SE"));
-  return clause.label && words.some((word) => PICTURE.test(word)) && !OWN_PHOTO.test(clause.text) && !headOf(clause.text);
+  return clause.label && words.some((word) => PICTURE.test(word)) &&
+    words.every((word) => PICTURE.test(word) || LABEL_WORDS.has(word) || FRAMING.test(word));
 }
 
 function looksSwedish(text: string) {
@@ -334,9 +344,12 @@ export function openingPhotoSearch(subject: string): OpeningPhotoSearch {
   if (!scenes.length) return { kind: "skip", reason: "customer-photo" };
   // The relevance check's own reading of what is wanted.
   const wanted = scenes.map((clause) => stockPhotoOrder(clause.text.replace(EJ, "inte")).positive);
-  if (wanted.some((positive) => NOT_PHOTOGRAPHIC.test(positive))) return { kind: "skip", reason: "not-photographic" };
+  // A drawing in the first scene clause is never a photo. In a later clause it
+  // only stops a search this translation would make; otherwise the base search stays.
+  if (NOT_PHOTOGRAPHIC.test(wanted[0])) return { kind: "skip", reason: "not-photographic" };
   const head = headOf(wanted[0]);
   if (!head) return { kind: "keep" };
+  if (wanted.some((positive) => NOT_PHOTOGRAPHIC.test(positive))) return { kind: "skip", reason: "not-photographic" };
   const objects: string[] = [];
   const settings: string[] = [];
   for (const [index, piece] of wanted.entries()) {

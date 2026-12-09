@@ -158,6 +158,11 @@ describe("openingPhotoSearch", () => {
     "Bokhyllor fulla med böcker i en mysig butik, utan synliga titlar.",
     "Hyvlade bräder och snickarverktyg på en arbetsbänk i verkstadsljus.",
     "Närbild på en mässingskoppling och ett kopparrör mot en ljus, matt yta.",
+    // A clause before a colon with content of its own is a scene, not a label.
+    "Närbild av en körsångare: höga fönster.",
+    "Körsångare i en kyrka, stämningsbild: höga fönster.",
+    // A drawing word in a later clause does not stop the search the base makes.
+    "Körsångare repeterar i en kyrka. Abstrakt ljus i bakgrunden.",
   ])("searches exactly as before when the head is unknown: «%s»", (subject) => {
     expect(openingPhotoSearch(subject)).toEqual({ kind: "keep" });
   });
