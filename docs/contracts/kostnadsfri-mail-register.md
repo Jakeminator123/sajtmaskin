@@ -205,6 +205,21 @@ kortet igen med svaren. Källa: `src/lib/kostnadsfri/alina-build-guide.ts`,
 `src/lib/kostnadsfri/alina-build-guide-store.ts` och
 `src/components/kostnadsfri/alina-build-guide-card.tsx`.
 
+Kortets frågor med röst (J2, samma ägarbeslut): står byggkubens scen med Alina
+framme på Chatt läser hon frågan kortet står på, och när förslaget finns att
+första versionen är klar, men bara när kunden har slagit på rösten med scenens
+reglage och scenen syns. Med rösten av, med scenen nedfälld eller dold, eller
+med kortet hopfällt står allt bara i text. Råden, kundens svar och förslaget
+läses aldrig upp, och en fråga som stod i kortet när scenen startade sägs inte.
+Talrutten bygger om guiden ur det servern sparat (`extra_data.quickStart` och
+utkastet) och godkänner för kampanjlänkens pass bara de raderna, för sidans
+eget första bygge och högst två timmar efter byggstarten; allt annat nekas
+före debitering. Varje uppläst rad debiteras sidans dygnstak, som förut.
+Inloggade konton som `ALINA_AVATAR_AUDIENCE` släpper in talar som förut, på
+kontots tak; med `accounts` gäller det också kampanjkontot i byggaren. Medan
+scenen syns för kunden lämnar kortet sitt porträtt. Källa:
+`src/lib/kostnadsfri/alina-build-voice.ts` och `src/app/api/alina/[...path]/route.ts`.
+
 Alinas byggplan (ägarbeslut 2026-12-08): när ett bygge kommer att starta visar
 Alina på ritningens sida vilka delar sajten får, förvalda efter branschtema
 och svaret på vad besökarna ska göra. Kunden tar bort eller lägger till med ett
@@ -215,6 +230,12 @@ bygger samma plan igen och behåller bara dess egna id:n; ett val med okänt id
 släpps helt och bygget går utan plan; detsamma gäller ett sparat val som
 namnger en del planen inte längre har. Etiketterna står i kundens första
 meddelande («Sajten ska ha: …») och delarnas instruktioner i byggets underlag.
+En del blir en egen sida eller ett avsnitt på startsidan. Väljer kunden fler
+delar än ruttplanens tak per runda (`MAX_ROUTES_PER_GENERATION`, i dag 4,
+`src/lib/gen/route-plan/page-ceiling.ts`) säger planen att första bygget gör
+högst så många av delarna till egna sidor och resten till avsnitt på
+startsidan, och byggets underlag säger samma sak, så att taket inte skär bort
+en vald del.
 Medan byggaren öppnas visar sidan en överlämning med planen och att första
 versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.
 Alinas bild på kuben är en liten stillbild (`public/images/alina-portratt.webp`),
