@@ -101,6 +101,49 @@ export function observeOpenClawGatewayStream(
   });
 }
 
+function tokenCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/**
+ * The gateway's usage chunk leaves cache writes out of `prompt_tokens`.
+ *
+ * OpenClaw 2026.10.34 builds the chunk in `toOpenAiChatCompletionsUsage`
+ * (`dist/usage-*.mjs`): `prompt_tokens = input + cacheRead`, with no
+ * `cacheWrite`, while `total_tokens` keeps the provider's full total. Its
+ * OpenAI Responses mapping (`@openclaw/ai`, `mapResponsesTerminalUsage`) puts
+ * every cache-written prompt token in `cacheWrite`, so a turn whose context is
+ * written to the cache reported a small fixed input (69 tokens in all 51 turns
+ * of the 30 builds on 2026-12-09) although Alina read whole files.
+ *
+ * The missing part is `total_tokens - prompt_tokens - completion_tokens`. It is
+ * added back to the input and named as cache writes, the convention
+ * `normalizeUsage` and `calculateModelCost` share (input is the total, cache
+ * reads and writes are parts of it). Usage that already accounts for its total,
+ * or already names its cache writes, is returned unchanged.
+ */
+export function restoreGatewayCacheWrites(
+  usage: Record<string, unknown> | null | undefined,
+): Record<string, unknown> | null {
+  if (!usage) return null;
+  const prompt = tokenCount(usage.prompt_tokens);
+  const completion = tokenCount(usage.completion_tokens);
+  const total = tokenCount(usage.total_tokens);
+  if (prompt === null || completion === null || total === null) return usage;
+  const missing = total - prompt - completion;
+  if (missing <= 0) return usage;
+  const details =
+    usage.prompt_tokens_details && typeof usage.prompt_tokens_details === "object"
+      ? (usage.prompt_tokens_details as Record<string, unknown>)
+      : {};
+  if (tokenCount(details.cache_write_tokens) !== null) return usage;
+  return {
+    ...usage,
+    prompt_tokens: prompt + missing,
+    prompt_tokens_details: { ...details, cache_write_tokens: missing },
+  };
+}
+
 export interface OpenClawChatTurn {
   route: OpenClawModelRoute;
   userId: string | null;
@@ -135,12 +178,13 @@ export function recordOpenClawChatTurn(
   try {
     const observation = result.observation;
     const priceModel = OPENCLAW_LANE_PRICE_MODELS[turn.route.lane];
+    const gatewayTotal = tokenCount(observation?.usage?.total_tokens);
     recordLlmUsage({
       phase: "openclaw",
       workload: "openclaw_chat",
       model: turn.route.model,
       priceModel,
-      usage: observation?.usage ?? undefined,
+      usage: restoreGatewayCacheWrites(observation?.usage) ?? undefined,
       retainWithoutTokens: true,
       userId: turn.userId,
       durationMs: Date.now() - turn.startedAt,
@@ -154,6 +198,8 @@ export function recordOpenClawChatTurn(
         guest: turn.guest,
         fastMode: turn.fastMode,
         usageReported: Boolean(observation?.usage),
+        // The gateway's own total, kept so the restored input can be checked.
+        ...(gatewayTotal !== null && { gatewayTotalTokens: gatewayTotal }),
         ...(turn.codeContext && { codeContext: turn.codeContext }),
         ...(observation && { streamEnd: observation.end }),
       },

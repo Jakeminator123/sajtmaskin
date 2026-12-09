@@ -7,6 +7,7 @@ import {
   observeOpenClawGatewayStream,
   recordObservedOpenClawChatTurn,
   recordOpenClawChatTurn,
+  restoreGatewayCacheWrites,
   type OpenClawChatTurn,
   type OpenClawStreamObservation,
 } from "./gateway-usage";
@@ -84,6 +85,68 @@ describe("recordOpenClawChatTurn (H23)", () => {
         codeContext: "small_site_full",
       }),
     }));
+  });
+
+  // Bygge 1–30 2026-12-09: every turn logged 69 input tokens. The gateway's
+  // chunk leaves cache writes out of prompt_tokens; total_tokens keeps them.
+  it("restores the cache-written input the gateway leaves out of prompt_tokens", async () => {
+    recordOpenClawChatTurn(strongTurn(), {
+      ok: true,
+      observation: {
+        usage: { prompt_tokens: 69, completion_tokens: 299, total_tokens: 11_068 },
+        sawDone: true,
+        sawError: false,
+        end: "done",
+      },
+    });
+    const recorded = recordLlmUsage.mock.calls[0][0] as { usage: unknown; meta: Record<string, unknown> };
+    expect(recorded.usage).toEqual({
+      prompt_tokens: 10_769,
+      completion_tokens: 299,
+      total_tokens: 11_068,
+      prompt_tokens_details: { cache_write_tokens: 10_700 },
+    });
+    expect(recorded.meta.gatewayTotalTokens).toBe(11_068);
+
+    const { normalizeUsage } = await vi.importActual<typeof import("@/lib/observability/llm-usage")>(
+      "@/lib/observability/llm-usage",
+    );
+    expect(normalizeUsage(recorded.usage)).toMatchObject({
+      inputTokens: 10_769,
+      cachedInputTokens: null,
+      cacheWriteTokens: 10_700,
+      outputTokens: 299,
+    });
+  });
+
+  it.each([
+    { name: "a total that adds up", usage: { prompt_tokens: 900, completion_tokens: 40, total_tokens: 940 } },
+    { name: "no total", usage: { prompt_tokens: 900, completion_tokens: 40 } },
+    {
+      name: "cache writes already named",
+      usage: {
+        prompt_tokens: 900,
+        completion_tokens: 40,
+        total_tokens: 2_000,
+        prompt_tokens_details: { cache_write_tokens: 500 },
+      },
+    },
+  ])("keeps usage with $name as the gateway sent it", ({ usage }) => {
+    expect(restoreGatewayCacheWrites(usage)).toBe(usage);
+  });
+
+  it("keeps cache reads next to the restored cache writes", () => {
+    expect(restoreGatewayCacheWrites({
+      prompt_tokens: 4_069,
+      completion_tokens: 100,
+      total_tokens: 9_169,
+      prompt_tokens_details: { cached_tokens: 4_000 },
+    })).toEqual({
+      prompt_tokens: 9_069,
+      completion_tokens: 100,
+      total_tokens: 9_169,
+      prompt_tokens_details: { cached_tokens: 4_000, cache_write_tokens: 5_000 },
+    });
   });
 
   it("never fails the answer when recording throws", async () => {
