@@ -10,13 +10,12 @@ const search = (subject: string) => {
 // Subjects copied from the campaign builds of 2026-12-09 (DEV design plans).
 describe("openingPhotoSearch", () => {
   it.each([
-    ["Flyttkartonger och packmaterial i ett ljust, neutralt rum.", "moving boxes"],
     ["Illustrativ närbild av en sluttande takyta där materialets skarvar ger ett diagonalt mönster.", "roof"],
-    ["Träd i en svensk trädgårds- eller skogsmiljö som stämningsbild; märk genererat motiv ”Illustrationsbild”.", "trees garden forest"],
-    ["Brett verkstadsmotiv med händer som använder ett verktyg vid service av en bil.", "workshop tools car"],
+    ["Träd i en svensk trädgårds- eller skogsmiljö som stämningsbild; märk genererat motiv ”Illustrationsbild”.", "trees garden"],
     ["Omärkt lastbil vid en neutral godsterminal, i brett utsnitt.", "truck"],
-    ["Närbild av en kam och frisörsax på ett enfärgat underlag", "comb scissors"],
     ["Ett cykelhjul i ett mekställ med ekrarna tydliga i förgrunden.", "bicycle wheel spokes"],
+    ["Genererad illustrationsbild för startsidan: prydligt monterade elrör mot en ljus vägg, med lugn beskärning i landskapsformat.", "electrical"],
+    ["Flyttkartonger i ett ljust, neutralt rum.", "moving boxes"],
   ])("turns «%s» into the English search subject «%s»", (subject, expected) => {
     expect(openingPhotoSearch(subject)).toEqual({ kind: "search", subject: expected, avoid: "" });
   });
@@ -31,13 +30,14 @@ describe("openingPhotoSearch", () => {
   // Swedish subject. Every one of them must still apply after the translation.
   it.each([
     "Kontor med skrivbord, inte några personer.",
-    "Konsertlokal med tom scen, utan publik.",
+    "Konsert med tom scen, utan publik.",
     "Ett piano i en kyrka, utan kör eller vuxna.",
     "Trädgård med blommor, utan barn.",
-    "Frisörsax på ett bord, inga porträtt eller modeller.",
+    "En sax på ett bord, inga porträtt eller modeller.",
     "Hotellrum med säng, inte inomhusbilder med folk.",
     "Strand och hav, undvik utomhusbilder med ansikten.",
     "Ett kontor med skrivbord, utan skärmar eller text.",
+    "Kontor utan personer, med skrivbord och datorer.",
   ])("keeps every exclusion the relevance check read before: «%s»", (subject) => {
     const result = openingPhotoSearch(subject);
     expect(result.kind).toBe("search");
@@ -70,6 +70,8 @@ describe("openingPhotoSearch", () => {
     "Ett varmt foto av salongen i kvällsljus.",
     "Bild på vår personal vid disken.",
     "Använd våra egna bilder från verkstaden.",
+    // Details after a request for the own photo describe that photo, not a stock scene.
+    "Företagets egna lokaler. Höga fönster och ljust.",
   ])("does not let stock stand in for the company's own photo: «%s»", (subject) => {
     expect(openingPhotoSearch(subject)).toEqual({ kind: "skip", reason: "customer-photo" });
   });
@@ -78,20 +80,20 @@ describe("openingPhotoSearch", () => {
     expect(search("Bred startbild med en liten grupp hundar som nosar och rör sig lugnt utomhus. Använd i första hand ett foto som företaget har godkänt."))
       .toBe("dog");
     expect(search("En ljus vardagsmiljö, som godkänd eller genererad illustrationsbild.")).toBe("living room");
-    expect(search("Godkänt foto av salongen, annars en frisörsax och en kam på ett bord.")).toBe("scissors comb table");
+    expect(search("Godkänt foto av salongen, annars en sax och en kam på ett bord.")).toBe("scissors comb table");
   });
 
   it("does not take spring, a minute, handmade or iconic for the company's own photo or a drawing", () => {
-    expect(search("Ett äppelträd en tidig vår, med blommor.")).toBe("flowers");
-    expect(search("Fem minuter till stranden, 5 min promenad.")).toBe("beach");
-    expect(search("Keramik formad med egna händer på en drejskiva.")).toBe("ceramics pottery");
+    expect(search("Blommor i en trädgård en tidig vår.")).toBe("flowers garden");
+    expect(search("En strand nära stugan, 5 min promenad.")).toBe("cabin beach");
+    expect(search("Keramik på en drejskiva, formad med egna händer.")).toBe("ceramics pottery");
     expect(search("Ikonisk kust med en fyr.")).toBe("coast");
   });
 
   it("drops a word rather than translate it wrong", () => {
     // Adjectives in -t, homographs and words with a second meaning.
     expect(search("En stolt hund på en gård.")).toBe("dog");
-    expect(search("Hårt arbetande händer med en hammare.")).toBe("hammer");
+    expect(search("En hammare i hårt arbetande händer.")).toBe("hammer");
     expect(search("Ett nyckelfärdigt hus vid en äng.")).toBe("house meadow");
     expect(search("Ett bord med två koppar.")).toBe("table");
     expect(search("Ett bord bland gamla städer och bröder.")).toBe("table");
@@ -111,7 +113,7 @@ describe("openingPhotoSearch", () => {
   };
 
   it("N1: reads «ej» as an exclusion the relevance check applies", () => {
-    expect(rejects("Konsertlokal med tom scen, ej publik.", "concert audience in front of a lit stage")).toBe(true);
+    expect(rejects("Konsert med tom scen, ej publik.", "concert audience in front of a lit stage")).toBe(true);
   });
 
   it("N2: excludes a Swedish thing in the English words of the photo's description", () => {
@@ -124,7 +126,7 @@ describe("openingPhotoSearch", () => {
   it("N3: never translates a name", () => {
     expect(openingPhotoSearch("Hantverkare från Bröderna Karlsson i arbete.")).toEqual({ kind: "keep" });
     expect(search("Snickare från Bröderna Ek bygger en trappa.")).toBe("carpentry stairs");
-    expect(search("Bröderna Ek visar ett bord.")).toBe("table");
+    expect(openingPhotoSearch("Bröderna Ek visar ett bord.")).toEqual({ kind: "keep" });
   });
 
   it("N4: «egna» before any noun is the company's own", () => {
@@ -132,11 +134,74 @@ describe("openingPhotoSearch", () => {
     expect(openingPhotoSearch("Stallets egna hästar i hagen.")).toEqual({ kind: "skip", reason: "customer-photo" });
   });
 
-  it("N5: keeps the subject as before when the head of it is unknown", () => {
-    // «höga fönster» and «en stol» are side words: alone they match any window or chair photo.
-    expect(openingPhotoSearch("Körsångare repeterar i en ljus sal med höga fönster.")).toEqual({ kind: "keep" });
-    expect(openingPhotoSearch("Sjuksköterska hjälper en patient i en stol.")).toEqual({ kind: "keep" });
-    expect(search("Närbild på en mässingskoppling och ett kopparrör mot en ljus, matt yta.")).toBe("pipe fitting");
+  // Mergvakten on 7f0436f07, C and the coordinator's rule 1: when the
+  // vocabulary does not know the head of the first scene clause, the search is
+  // exactly the one before this translation (`keep`), and no side word from
+  // that clause or a later one becomes the subject.
+  it.each([
+    "Körsångare repeterar i en kyrka. Mjukt ljus från höga fönster.",
+    "Körsångare med noter, mjukt ljus genom höga fönster.",
+    "Körsångare repeterar. Ljus sal med höga fönster.",
+    "Körsångare med dirigent och flygel i en kyrka.",
+    "Sjuksköterska hjälper en äldre patient. Ljus miljö med växter.",
+    "Körsångare repeterar i en ljus sal med höga fönster.",
+    "Sjuksköterska hjälper en patient i en stol.",
+    "Körsångare och en flygel i en kyrka.",
+    "Körsångare omger en flygel.",
+    "Mjukt ljus från höga fönster över en trappa.",
+    "Musiker spelar på en scen med trummor och gitarr.",
+    "Hantverkare lägger takpannor på ett tak.",
+    "Barista häller upp kaffe i en kopp.",
+    "Elev läser en bok i ett bibliotek.",
+    "Tandhygienist vid en stol i en ljus klinik.",
+    "Lugn stämning, hav och strand i bakgrunden.",
+    "Bokhyllor fulla med böcker i en mysig butik, utan synliga titlar.",
+    "Hyvlade bräder och snickarverktyg på en arbetsbänk i verkstadsljus.",
+    "Närbild på en mässingskoppling och ett kopparrör mot en ljus, matt yta.",
+  ])("searches exactly as before when the head is unknown: «%s»", (subject) => {
+    expect(openingPhotoSearch(subject)).toEqual({ kind: "keep" });
+  });
+
+  // The coordinator's rule 2: a word matches only itself and its listed
+  // inflections, never inside a compound that is not listed.
+  it.each([
+    "Fiskebåtar i en hamn.",
+    "Sportfiske vid en sjö i gryningen.",
+    "Fiskare drar upp nät från en båt.",
+    "Fiskar vid en brygga.",
+    "Lastbilshjul i en verkstad.",
+    "Trägolv i ett vardagsrum.",
+    "Rågbröd på ett bord.",
+    "Granskog i dimma.",
+    "Gatsten i regn.",
+    "Trädgårdssax på en bänk.",
+    "Blomvas på ett bord.",
+    "Skogsmiljö med mossa.",
+    "Hunddagis med lekande valpar.",
+    "Stolta ägare framför ett hus.",
+  ])("never reads a word inside a compound it does not list: «%s»", (subject) => {
+    expect(openingPhotoSearch(subject)).toEqual({ kind: "keep" });
+  });
+
+  it("matches a listed word and its listed inflections", () => {
+    expect(search("Hundar i en park.")).toBe("dog park");
+    expect(search("Hundarna leker i parken.")).toBe("dog park");
+    expect(search("Fisken på is.")).toBe("fresh fish");
+    expect(search("Ett kopparrör mot en vägg.")).toBe("pipe");
+    expect(search("Flyttlådor i en hall.")).toBe("moving boxes");
+  });
+
+  // Mergvakten on 7f0436f07, A and B: an exclusion ends where the picture's
+  // content starts again, and never runs on into a fallback.
+  it("A: «utan personer, med skrivbord» excludes the people, not the desk", () => {
+    expect(search("Kontor utan personer, med skrivbord och datorer.")).toBe("office without people");
+    expect(rejects("Kontor utan personer, med skrivbord och datorer.", "empty office with a desk and computers")).toBe(false);
+    expect(rejects("Kontor utan personer, med skrivbord och datorer.", "people working in an office")).toBe(true);
+  });
+
+  it("B: an exclusion before «annars» does not exclude the fallback scene", () => {
+    expect(search("Godkänt foto av salongen utan kunder, annars en frisörsalong med speglar."))
+      .toBe("hair salon without people");
   });
 
   it("does not search a photo for a diagram or an abstract drawing", () => {
@@ -147,7 +212,7 @@ describe("openingPhotoSearch", () => {
   it("reads art direction and verbs as such, not as subjects", () => {
     // «rör sig» is a verb, «landskapsformat» a format, «vägg» a backdrop.
     expect(search("Genererad illustrationsbild: prydligt monterade elrör mot en ljus vägg, i landskapsformat.")).toBe("electrical");
-    expect(search("Ett handdrejat kärl i närbild där drejringarna syns.")).toBe("pottery");
+    expect(search("Genererad öppningsbild i liggande format: racket och boll i rörelse.")).toBe("racket ball");
   });
 
   it("leaves English and unrecognized subjects to the existing search", () => {

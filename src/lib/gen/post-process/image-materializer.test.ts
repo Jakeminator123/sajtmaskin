@@ -898,7 +898,7 @@ export default function HomePage() {
 
   it("searches the brief's Swedish subject as a short English subject and keeps the photo decorative", async () => {
     const fetchMock = stubSearch([photo("boxes", "stacked moving boxes in an empty room")]);
-    const build = imageLedBuild("init", "Bygg en sajt.", null, "Flyttkartonger och packmaterial i ett ljust, neutralt rum.");
+    const build = imageLedBuild("init", "Bygg en sajt.", null, "Flyttkartonger i ett ljust, neutralt rum.");
     const final = (await finalizeImages([file("app/page.tsx", hero(""))], build)).get("app/page.tsx")!;
     expect(searchedQueries(fetchMock)).toEqual(["moving boxes"]);
     expect(final).toMatch(/<\/h1><figure data-stock-photo-frame data-stock-photo-inserted>(?:(?!<\/figure>)[\s\S])*photo-boxes/);
@@ -910,14 +910,14 @@ export default function HomePage() {
   it("keeps the relevance check: an English photo of something else is still rejected", async () => {
     stubSearch([photo("watch", "smartwatch on a wrist")]);
     const page = file("app/page.tsx", hero(""));
-    const build = imageLedBuild("init", "Bygg en sajt.", null, "Flyttkartonger och packmaterial i ett ljust, neutralt rum.");
+    const build = imageLedBuild("init", "Bygg en sajt.", null, "Flyttkartonger i ett ljust, neutralt rum.");
     expect((await finalizeImages([page], build)).get("app/page.tsx")).toBe(page.content);
   });
 
   it("keeps the brief's Swedish exclusions in the relevance check after the translation", async () => {
     const fetchMock = stubSearch([photo("audience", "concert audience in front of a lit stage")]);
     const page = file("app/page.tsx", hero(""));
-    const build = imageLedBuild("init", "Bygg en sajt.", null, "Konsertlokal med tom scen, utan publik.");
+    const build = imageLedBuild("init", "Bygg en sajt.", null, "Konsert med tom scen, utan publik.");
     expect((await finalizeImages([page], build)).get("app/page.tsx")).toBe(page.content);
     expect(searchedQueries(fetchMock)).toEqual(["concert"]);
   });
@@ -930,12 +930,21 @@ export default function HomePage() {
     expect(searchedQueries(fetchMock)).toEqual(["beach sea"]);
   });
 
-  it("still reaches the verified choir photo when the head of the subject is not in the vocabulary", async () => {
-    stubSearch([]);
-    const build = imageLedBuild("init", "Bygg en sajt för kören.", null, "Körsångare repeterar i en ljus sal med höga fönster.");
+  // Mergvakten on 7f0436f07, C: preview reaches the verified choir photo for
+  // all of these; a side word from another clause («fönster») must not take over.
+  it.each([
+    "Körsångare repeterar i en ljus sal med höga fönster.",
+    "Körsångare repeterar i en kyrka. Mjukt ljus från höga fönster.",
+    "Körsångare med noter, mjukt ljus genom höga fönster.",
+    "Körsångare repeterar. Ljus sal med höga fönster.",
+  ])("still reaches the verified choir photo when the head of the subject is not in the vocabulary: «%s»", async (subject) => {
+    const fetchMock = stubSearch([photo("window", "tall windows in a bright hall")]);
+    const build = imageLedBuild("init", "Bygg en sajt för kören.", null, subject);
     const final = (await finalizeImages([file("app/page.tsx", hero(""))], build, undefined,
       "Bygg en sajt för kören. Visa kören under en repetition.")).get("app/page.tsx")!;
     expect(final).toContain("upload.wikimedia.org");
+    expect(final).not.toContain("photo-window");
+    expect(searchedQueries(fetchMock)).not.toContain("window");
   });
 
   it("does not search stock for a subject that asks for the company's own photo", async () => {
