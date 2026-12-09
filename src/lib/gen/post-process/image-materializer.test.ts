@@ -914,6 +914,14 @@ export default function HomePage() {
     expect((await finalizeImages([page], build)).get("app/page.tsx")).toBe(page.content);
   });
 
+  it("keeps the brief's Swedish exclusions in the relevance check after the translation", async () => {
+    const fetchMock = stubSearch([photo("audience", "concert audience in front of a lit stage")]);
+    const page = file("app/page.tsx", hero(""));
+    const build = imageLedBuild("init", "Bygg en sajt.", null, "Konsertlokal med tom scen, utan publik.");
+    expect((await finalizeImages([page], build)).get("app/page.tsx")).toBe(page.content);
+    expect(searchedQueries(fetchMock)).toEqual(["concert"]);
+  });
+
   it("does not search stock for a subject that asks for the company's own photo", async () => {
     const fetchMock = stubSearch([photo("hall", "indoor climbing hall")]);
     const page = file("app/page.tsx", hero(""));

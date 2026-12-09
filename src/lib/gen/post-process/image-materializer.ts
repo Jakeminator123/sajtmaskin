@@ -278,7 +278,8 @@ export async function materializeImages(
         height,
         mobileWidth: parseDimension(params.mobileWidth, 375),
         mobileHeight: parseDimension(params.mobileHeight, 500),
-        avoid: sanitizeQuery(params.avoid ?? "").slice(0, 100),
+        avoid: [sanitizeQuery(params.avoid ?? "").slice(0, 100), search?.kind === "search" ? search.avoid : ""]
+          .filter(Boolean).join(" ; "),
         mood: sanitizeQuery(params.mood ?? "").slice(0, 100),
         preferred: preferredChoices.length && !exact ? undefined : params.preferred,
         explicitId,

@@ -9,8 +9,10 @@
  * This turns the sentence into a short English stock-photo subject for the
  * search alone. The plan, the prompt and the relevance check stay unchanged.
  * A request for the company's own, approved or real photo is not replaced by
- * stock, and neither is a diagram or a stylized drawing.
+ * stock, and neither is a diagram or a stylized drawing. Every exclusion the
+ * relevance check read in the Swedish subject is passed on unchanged.
  */
+import { stockPhotoOrder } from "./stock-photo-exclusions";
 
 /**
  * Swedish stems of things a stock photo can show, with the English words
@@ -41,15 +43,15 @@ const VOCABULARY: ReadonlyArray<readonly [string, string, string?]> = [
   ["kakel|klinker|plattsättning", "tiles"], ["fasad|exteriör", "facade"],
   ["fönster", "window"], ["dörr", "door", "x"], ["trappa|trappor|trapphus", "stairs"], ["badrum", "bathroom"],
   ["kök", "kitchen", "x"], ["rör|rörledning|rörsystem|rördel|kopparrör|rörböj", "pipe", "xhn"], ["koppling", "pipe fitting"],
-  ["värmepump", "heat pump"], ["solpanel|solcell", "solar panels"], ["radiator|element", "radiator", "x"],
+  ["värmepump", "heat pump"], ["solpanel|solcell", "solar panels"], ["radiator", "radiator", "x"],
   ["elrör|elinstallation|elcentral|elskåp|elarbete|elkabel", "electrical"], ["kabel|kablar|sladd", "cables"],
-  ["eluttag|uttag|strömbrytare", "outlet"], ["lampa|lampor|armatur", "lamp"], ["verktyg", "tools"],
+  ["eluttag|uttag|strömbrytare", "outlet"], ["lampa|lampor", "lamp"], ["verktyg", "tools"],
   ["hammare", "hammer"], ["såg", "saw", "x"], ["borrmaskin|skruvdragare", "drill"], ["stege", "ladder"],
   ["byggställning", "scaffolding"], ["betong", "concrete"], ["tegel", "brick"], ["virke|planka|plankor|bräda", "lumber"],
   ["snickeri|snickare", "carpentry"], ["pensel|målarroller", "paintbrush"], ["målarfärg", "paint"],
   ["byggarbetsplats|byggplats|byggmiljö|bygge", "construction site"], ["ombyggnad|renovering|rivning", "renovation"],
   ["ritning", "blueprint"], ["linjal", "ruler"], ["måttband|tumstock", "tape measure"], ["hjälm", "helmet"],
-  ["lås", "lock", "x"], ["nyckel|nycklar", "keys"], ["övervakningskamera|kamera", "camera"],
+  ["lås", "lock", "x"], ["nyckel|nycklar", "keys", "x"], ["övervakningskamera|kamera", "camera"],
   // Industry
   ["maskindetalj|maskin", "machine"], ["verkstad|bilverkstad", "workshop"], ["fabrik", "factory"], ["industrihall|industrimiljö|industri", "industrial", "s"],
   ["lagerhall|lagerlokal", "warehouse"], ["svets", "welding"], ["metall|plåt", "metal"], ["stål", "steel", "x"],
@@ -61,7 +63,7 @@ const VOCABULARY: ReadonlyArray<readonly [string, string, string?]> = [
   ["mötesrum|konferensrum", "meeting room"], ["avtal|kontrakt", "contract"],
   // Food and drink
   ["restaurang|krog", "restaurant"], ["matsal", "dining room"], ["kafé|café|kaffebar", "cafe"], ["kaffe|espresso", "coffee"],
-  ["kopp|kaffekopp", "cup", "x"], ["koppar", "copper", "x"], ["mässing", "brass"], ["bröd|limpa", "bread", "h"], ["bageri", "bakery"], ["bakverk|bakelse|kanelbulle|bulle|bullar", "pastry"],
+  ["kopp|kaffekopp", "cup", "x"], ["mässing", "brass"], ["bröd|limpa", "bread", "h"], ["bageri", "bakery"], ["bakverk|bakelse|kanelbulle|bulle|bullar", "pastry"],
   ["tårta", "cake"], ["tallrik", "plate"], ["skål", "bowl", "x"], ["bestick", "cutlery"], ["vinglas|vinflask|vin", "wine", "x"],
   ["vingård|vinranka|vinrankor|druva|druvor", "vineyard"], ["öl", "beer", "x"], ["ost|ostar", "cheese", "x"],
   ["mejeri", "dairy"], ["glasstrut|glasskula|glassbar|mjukglass", "ice cream"], ["mjölk", "milk"], ["glass", "ice cream", "x"], ["grönsak", "vegetables"], ["frukt", "fruit"],
@@ -106,9 +108,17 @@ const VOCABULARY: ReadonlyArray<readonly [string, string, string?]> = [
   ["städning|städ|mopp|dammsugare", "cleaning"], ["hink", "bucket", "x"], ["flytt", "moving", "x"],
 ];
 
-// Exclusions the relevance check already understands in English.
+// Word forms that look like a vocabulary word but usually mean something else:
+// «städer» (cities), «bröder», «koppar» (cups or copper), «borde», «boka», «såg»
+// (saw, the verb). An unknown word is better than a wrong one.
+const NEVER = new Set([
+  "städer", "bröder", "koppar", "väger", "röra", "röran", "rörde", "borde", "träna", "såg",
+  "boka", "bokar", "bokas", "bokat", "bokade", "vass", "vassa",
+]);
+
+// Exclusions written out in English as well, for photo descriptions in English.
 const EXCLUSIONS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/(?<![\p{L}])(?:person|människ|ansikt|folk|personal)\p{L}*/iu, "people"],
+  [/(?<![\p{L}])(?:person|människ|ansikt|folk|personal|modell|patient|gäst|besökar|kunder)\p{L}*/iu, "people"],
   [/(?<![\p{L}])barn(?:en)?(?![\p{L}])/iu, "children"],
   [/(?:logotyp|logga|varumärk|märken|produktmärkning)/iu, "logo"],
   [/skylt/iu, "sign"],
@@ -125,20 +135,28 @@ const OWN_PHOTO = new RegExp(
     `${START}om (?:företaget|bolaget|kunden|ägaren|verksamheten)${END}`,
     `${START}om (?:ett|en) sådan(?:t)? finns${END}`,
     `${START}(?:från|av) (?:företaget|bolaget|företagets|bolagets)${END}`,
-    `${START}(?:företagets|bolagets|kundens|studions|butikens|egna|egen|eget)${END}`,
+    `${START}(?:företagets|bolagets|kundens|studions|butikens)${END}`,
+    // «egna bilder», «eget foto»; not «med egna händer».
+    `${START}(?:egna|egen|eget)\\s+(?:\\p{L}+\\s+)?(?:bild|foto|fotografi|material|produktion|lokal|verksamhet|personal|produkt|miljö)`,
     `${START}(?:riktiga|verkliga|faktiska)${END}`,
     // «vår butik», and the definite form of a place or team: the customer's own.
-    `${START}(?:vår|vårt|våra|min|mitt|mina)${END}`,
+    // «vår» and «min» also mean spring and a minute, so a noun must follow.
+    `${START}(?:vårt|våra|mitt|mina)${END}`,
+    `(?<!\\p{N}\\s?)${START}(?:vår|min)\\s+(?!(?:och|med|eller|som|när|till|i|på|av|för|under)${END})\\p{L}{3,}`,
     `${START}(?:lokalen|lokalerna|butiken|salongen|kontoret|verkstaden|hallen|restaurangen|caféet|kaféet|hotellet|anläggningen|entrén|personalen|medarbetarna|ägaren|ägarna|teamet)${END}`,
   ].join("|"),
   "iu",
 );
 /** Art direction for a drawing, not a photo. */
-const NOT_PHOTOGRAPHIC = new RegExp(`${START}(?:stiliserad|diagram|schematisk|abstrakt|ikon|grafisk|typografisk|collage)`, "iu");
-const EXCLUSION_START = new RegExp(`${START}(?:utan|undvik|inga|ingen|inget)${END}`, "iu");
-// Sentences and clauses. A comma before «utan» keeps the exclusion with its clause.
-const CLAUSES = /[;:]|\.(?=\s|$)/u;
-const ENDINGS = ["", "a", "an", "ar", "arna", "e", "en", "er", "erna", "et", "n", "na", "or", "orna", "s", "t"];
+const NOT_PHOTOGRAPHIC = new RegExp(
+  `${START}(?:stiliserad|diagram|schematisk|abstrakt|ikon(?:er|en|erna)?${END}|grafisk|typografisk|collage)`, "iu");
+// «ej» means «inte»; the relevance check reads «inte» as an exclusion.
+const EJ = new RegExp(`${START}ej${END}`, "giu");
+// Sentences and clauses, and «…, annars …»: a fallback scene beside a request
+// for the company's own photo. A comma before «utan» keeps the exclusion with its clause.
+const CLAUSES = /[;:]|\.(?=\s|$)|,?\s+(?:annars|alternativt|i andra hand|som reserv)(?![\p{L}])/iu;
+// No «t»: «stolt», «hårt» and «takt» are not «stol», «hår» and «tak».
+const ENDINGS = ["", "a", "an", "ar", "arna", "e", "en", "er", "erna", "et", "n", "na", "or", "orna", "s"];
 const MAX_WORDS = 3;
 // Format and framing words are art direction, not subject: «i landskapsformat».
 const FRAMING = /(?:format|beskärning|utsnitt)$/u;
@@ -157,6 +175,7 @@ const ENTRIES: readonly Entry[] = VOCABULARY.map(([stems, english, flags = ""]) 
 type Match = { entry: Entry; rank: number; length: number };
 
 function matchWord(word: string): Entry | null {
+  if (NEVER.has(word)) return null;
   let best: Match | null = null;
   const consider = (entry: Entry, rank: number, length: number) => {
     if (!best || rank > best.rank || (rank === best.rank && length > best.length)) best = { entry, rank, length };
@@ -187,7 +206,8 @@ function looksSwedish(text: string) {
 }
 
 export type OpeningPhotoSearch =
-  | { kind: "search"; subject: string }
+  /** `avoid`: the exclusions the relevance check read in the original subject, unchanged. */
+  | { kind: "search"; subject: string; avoid: string }
   | { kind: "skip"; reason: "customer-photo" | "not-photographic" }
   | { kind: "keep" };
 
@@ -199,15 +219,16 @@ export type OpeningPhotoSearch =
 export function openingPhotoSearch(subject: string): OpeningPhotoSearch {
   const text = subject.normalize("NFC").replace(URL, " ").trim();
   if (!text || !looksSwedish(text)) return { kind: "keep" };
-  const clauses = text.split(CLAUSES).map((clause) => clause.trim()).filter(Boolean);
+  const clauses = text.split(CLAUSES).map((clause) => clause?.trim()).filter(Boolean);
   const scenes = clauses.filter((clause) => !OWN_PHOTO.test(clause));
   if (!scenes.length) return { kind: "skip", reason: "customer-photo" };
+  // The relevance check's own reading of what is wanted and what is excluded.
   const wanted: string[] = [];
   const excluded: string[] = [];
   for (const clause of scenes) {
-    const [positive, ...rest] = clause.split(EXCLUSION_START);
-    wanted.push(positive);
-    excluded.push(...rest);
+    const order = stockPhotoOrder(clause.replace(EJ, "inte"));
+    wanted.push(order.positive);
+    excluded.push(...order.excluded);
   }
   if (wanted.some((positive) => NOT_PHOTOGRAPHIC.test(positive))) return { kind: "skip", reason: "not-photographic" };
   const objects: string[] = [];
@@ -229,6 +250,12 @@ export function openingPhotoSearch(subject: string): OpeningPhotoSearch {
     // An own-photo clause with nothing generic beside it is still the customer's photo.
     return scenes.length < clauses.length ? { kind: "skip", reason: "customer-photo" } : { kind: "keep" };
   }
-  const avoid = EXCLUSIONS.filter(([pattern]) => excluded.some((clause) => pattern.test(clause))).map(([, english]) => english);
-  return { kind: "search", subject: avoid.length ? `${terms.join(" ")} without ${avoid.join(" ")}` : terms.join(" ") };
+  const english = EXCLUSIONS.filter(([pattern]) => excluded.some((clause) => pattern.test(clause))).map(([, word]) => word);
+  return {
+    kind: "search",
+    subject: english.length ? `${terms.join(" ")} without ${english.join(" ")}` : terms.join(" "),
+    // Before this translation the relevance check read these in the Swedish
+    // subject. Each one still applies, joined: the check matches any part.
+    avoid: stockPhotoOrder(subject).excluded.map((clause) => clause.trim()).filter(Boolean).join(" ; "),
+  };
 }
