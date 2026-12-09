@@ -110,31 +110,26 @@ describe("Claude-projektionen", () => {
     expect(claudeProjectionDrift(root)).toContain("inaktuell: .claude/settings.json");
   });
 
-  it("frågar för databaskommandon och Claudes konfiguration men inte för minnet i ~/.claude/projects", () => {
-    for (const rule of [
-      "Bash(npm run db:*)",
-      "PowerShell(npm run db:*)",
-      "Edit(~/.claude/*.json)",
-      "Edit(~/.claude/*.md)",
-      "Edit(~/.claude/hooks/**)",
-      "Edit(~/.claude/skills/**)",
-      "Edit(~/.claude/plugins/**)",
-      "Edit(~/.claude/agents/**)",
-      "Edit(~/.claude/commands/**)",
-      // Körtidsytor som påverkar körning: källas före Bash respektive
-      // IDE-MCP:ns port och token.
-      "Edit(~/.claude/shell-snapshots/**)",
-      "Edit(~/.claude/ide/**)",
-    ]) {
+  it("frågar för databaskommandon och Claudes körbara konfiguration men inte för instruktionstext eller minnet", () => {
+    for (const rule of ["Bash(npm run db:*)", "PowerShell(npm run db:*)"]) {
       expect(CLAUDE_ASK_RULES, rule).toContain(rule);
     }
-    // Ägarbeslut 2026-12-08: ett brett ~/.claude-mönster skulle fråga för
-    // varje minnesanteckning under ~/.claude/projects/**/memory/.
+    // Ägarbeslut 2026-12-09: frågan finns kvar där en tyst ändring kan köra
+    // kod eller läcka en nyckel. Plugins kan bära hooks och kod; shell-snapshots
+    // källas före Bash; ide har IDE-kopplingens port och token.
     const claudeRules = CLAUDE_ASK_RULES.filter((rule) => rule.startsWith("Edit(~/.claude/"));
-    expect(claudeRules).toHaveLength(11);
+    expect(claudeRules).toEqual([
+      "Edit(~/.claude/*.json)",
+      "Edit(~/.claude/hooks/**)",
+      "Edit(~/.claude/plugins/**)",
+      "Edit(~/.claude/shell-snapshots/**)",
+      "Edit(~/.claude/ide/**)",
+    ]);
+    // Ren instruktionstext frågar inte längre (2026-12-09), och minnet under
+    // ~/.claude/projects frågar inte (2026-12-08); ett brett ~/.claude-mönster
+    // skulle fråga för allt det.
     for (const rule of claudeRules) {
-      expect(rule).toMatch(/^Edit\(~\/\.claude\/(\*\.(json|md)|[a-z-]+\/\*\*)\)$/u);
-      expect(rule).not.toMatch(/projects/u);
+      expect(rule).not.toMatch(/projects|\*\.md|rules|skills|agents|commands|output-styles/u);
     }
     const settings = JSON.parse(readFileSync(join(repoRoot, ".claude/settings.json"), "utf8"));
     expect(settings.permissions.ask).toEqual([...CLAUDE_ASK_RULES]);
