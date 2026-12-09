@@ -56,7 +56,12 @@ import {
   describeOpenClawQuickEditOp,
   type OpenClawApplyQuickEditAction,
 } from "@/lib/openclaw/quick-edit-action";
-import { describeQuickEditHardError, quickEditChatFiles, QUICK_EDIT_PREVIEW_WARNING } from "@/lib/builder/engine-files-patch";
+import {
+  describeQuickEditHardError,
+  quickEditChatFiles,
+  QUICK_EDIT_PREVIEW_WARNING,
+  AGENT_QUICK_EDIT_BUILD_IN_PROGRESS_MESSAGE,
+} from "@/lib/builder/engine-files-patch";
 import { recordQuickEditReceipt } from "@/lib/openclaw/agent-history";
 import { describeQuickEditReceipt, type QuickEditReceipt as BoundQuickEditReceipt } from "@/lib/openclaw/quick-edit-receipt";
 import { dispatchQuickEditAppliedEvent } from "@/lib/builder/quick-edit-applied-event";
@@ -2353,6 +2358,22 @@ function OpenClawQuickEditCard({
       return reject(cancelledMessage);
     }
 
+    // Skicka aldrig medan byggaren arbetar i samma chatt: bygget sparar sin
+    // version från sin gamla bas och skulle tappa ändringen (servern svarar
+    // ändå 409 generation_in_progress). En automatisk körning väntar lika
+    // länge som base_busy-försöken nedan. Därefter ingen «Försök igen»: ops:en
+    // är bundna till den gamla versionen, så efter bygget måste Alina se den
+    // nya versionen och föreslå ändringen igen.
+    const builderBusy = () => {
+      const bridge = getBuilderBridge();
+      return bridge !== null && bridge.getChatId() === current.chatId && !bridge.canSend();
+    };
+    for (let wait = 0; automatic && builderBusy() && wait < QUICK_EDIT_MAX_RETRIES; wait += 1) {
+      await new Promise((resolve) => setTimeout(resolve, QUICK_EDIT_RETRY_INTERVAL_MS));
+      if (lostAuthority()) return reject(cancelledMessage);
+    }
+    if (builderBusy()) return reject(AGENT_QUICK_EDIT_BUILD_IN_PROGRESS_MESSAGE);
+
     // Kontraktsvakt (Bugbot): replace_content på en okänd path skulle SKAPA en
     // ny fil server-side, men OC-kontraktet lovar "endast befintliga filer".
     // Verifiera därför mot versionens fillista innan något skrivs. Fail-closed:
@@ -2430,6 +2451,7 @@ function OpenClawQuickEditCard({
         quickEditTargets.set(autoRunKey, { ...current, filesRevision: baseFilesRevision });
       }
       if (result.uncertain) return reject("Kunde inte bekräfta om ändringen sparades. Kontrollera versionshistoriken.", false, true);
+      if (result.reason === "generation_in_progress") return reject(AGENT_QUICK_EDIT_BUILD_IN_PROGRESS_MESSAGE);
       const busy = result.reason === "base_busy";
       return reject(busy ? "Versionen verifieras just nu. Försök igen när kontrollen är klar." : describeQuickEditHardError(result),
         (busy && baseFilesRevision !== undefined) || result.retryable === true && !busy);

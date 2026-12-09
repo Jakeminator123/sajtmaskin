@@ -182,7 +182,7 @@ export function AlinaBuildGuideCard({
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
       }}
     >
-      <div className="flex items-center gap-3 px-3 py-2.5">
+      <div className="flex items-center gap-3 px-3 py-2">
         <AlinaPortrait />
         <div className="min-w-0 flex-1 leading-tight">
           <h2 id={headingId} className="text-sm font-semibold text-zinc-50">
@@ -218,11 +218,13 @@ export function AlinaBuildGuideCard({
       <div id={bodyId} className={
           isCollapsed
             ? "hidden"
-            : `flex max-h-[min(32rem,calc(100dvh-14rem))] flex-col gap-3 overflow-y-auto overscroll-contain border-t border-zinc-800 px-3 pt-3 pb-3 ${
+            : `flex max-h-[min(32rem,calc(100dvh-14rem))] flex-col gap-2.5 overflow-y-auto overscroll-contain border-t border-zinc-800 px-3 pt-2.5 pb-2.5 ${
                 place === "building"
-                  ? // Under bygget: 6rem ovanför och kortets huvud (cirka 6rem); kroppen
-                    // slutar en bit ovanför fönstrets mitt, där startrutan börjar.
-                    "lg:max-h-[max(8rem,min(32rem,calc(50dvh-13.5rem)))]"
+                  ? // Under bygget: 6rem ovanför och kortets huvud (cirka 4,25rem). Kroppen
+                    // slutar strax ovanför startrutans rubrik, som står cirka 3,2rem under
+                    // fönstrets mitt (mätt i fyra storlekar); kortet får täcka rutans övre
+                    // kant men aldrig rubriken eller brödtexten.
+                    "lg:max-h-[max(8rem,min(32rem,calc(50dvh-7.75rem)))]"
                   : place === "top"
                     ? // Uppe under sidhuvudet: 5rem ovanför, kortets huvud och 15rem fritt nedanför.
                       "lg:max-h-[min(32rem,calc(100dvh-24rem))]"
@@ -240,7 +242,7 @@ export function AlinaBuildGuideCard({
                 Råd {shownIndex + 1} av {guide.tips.length}
               </p>
               {guide.tips.length > 1 ? (
-                <div className="flex items-center">
+                <div className="-my-1 flex items-center">
                   <button type="button" className={icon} aria-label="Förra rådet" onClick={() => step(-1)}>
                     <ChevronLeft aria-hidden="true" className="size-4" />
                   </button>
@@ -251,9 +253,9 @@ export function AlinaBuildGuideCard({
               ) : null}
             </div>
             {/* Råden byts av sig själva, så de läses inte upp varje gång (ingen aria-live); knapparna når alla. */}
-            <div key={tip.id} className="fx-fade-in min-h-24">
+            <div key={tip.id} className="fx-fade-in min-h-16">
               <p className="text-sm font-semibold text-zinc-50">{tip.title}</p>
-              <p className="mt-1 text-sm text-zinc-300">{tip.text}</p>
+              <p className="mt-1 text-sm leading-snug text-zinc-300">{tip.text}</p>
             </div>
           </div>
         )}

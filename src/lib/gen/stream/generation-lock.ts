@@ -147,6 +147,28 @@ async function acquireGenerationLock(
   return { status: "acquired", lock };
 }
 
+/**
+ * Read whether a build holds the chat lock, without taking it. For writers
+ * that are not builds (the quick edit) but must not save during one: the build
+ * saves its version from its old base, so the newest version would lack the
+ * edit. A Redis error reads as free: an unreachable Redis also stops every new
+ * build at admission (503), so only a build admitted before the error can race.
+ */
+export async function isChatGenerationLockHeld(chatId: string): Promise<boolean> {
+  const trimmed = chatId.trim();
+  if (!trimmed) return false;
+  const key = redisKey(trimmed);
+  const redis = getRedis();
+  if (redis) {
+    try {
+      return (await redis.exists(key)) > 0;
+    } catch {
+      return false;
+    }
+  }
+  return pruneMemoryLock(key) !== undefined;
+}
+
 export async function releaseChatGenerationLock(
   lock: ChatGenerationLock,
 ): Promise<void> {
