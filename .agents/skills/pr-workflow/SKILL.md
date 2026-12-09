@@ -113,9 +113,10 @@ oberoende granskare: använd PR-vägen. Fabricera aldrig ett kvitto.
 
 1. Commit:a exakta paths och pusha utan force. Nya PR:er mot `preview`, med
    repots template när Jakob ber om PR.
-2. GitHubs required checks och reviews avgör mergebarhet för aktuell head och
-   integrationsbas. Kör om riktade kontroller lokalt bara när ett fynd eller en
-   ändring motiverar det.
+2. GitHubs required checks och reviews avgör mergebarhet för aktuell head. Mot
+   `preview` behöver grenen inte vara uppdaterad mot basen; textkonflikt kräver
+   uppdatering, och `master` är strict (`pr-merge.mdc` punkt 2). Kör om riktade
+   kontroller lokalt bara när ett fynd eller en ändring motiverar det.
 3. Varje konkret fynd ska vara fixat, loggat eller avfärdat. Återanvänd befintlig
    reviewer; starta inte Codex/API som parallellt obligatoriskt pass. Saknad eller
    neutral review är okänd, inte grön. Samla fynd före rättningsrundan; ny head

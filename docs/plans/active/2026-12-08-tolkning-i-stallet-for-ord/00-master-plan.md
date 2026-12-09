@@ -15,8 +15,17 @@ avvika med några rader (§9).
 
 | Etapp | PR | Läge |
 |---|---|---|
-| 1 | PR-0: två bevisade felträffar bort (rad 23 och 25) | Pågår (gren `claude/ordval-etapp1`) |
-| 1 | PR-1 till PR-3: växel, katalog och regler, schema v2 med validerare och skugga | Inte påbörjade. Ändrar inget beteende; standardläget är `keyword` |
+| 1 | PR-0: två bevisade felträffar bort (rad 23 och 25) | #2031 (gren `claude/ordval-etapp1`) |
+| 1 | PR-1: växeln får `shadow` och `interpretation`, `SAJTMASKIN_MATCH_<PUNKT>` och diff-loggaren `[interpretation] diff` | #2032 (gren `claude/ordval-etapp1-vaxel`, staplad på #2031) |
+| 1 | PR-2 och PR-3: katalog och regler, schema v2 med validerare och skugga | Inte påbörjade. Ändrar inget beteende; standardläget är `keyword` |
+
+**Så byggs växeln (PR-1, avvikelse från §5.9):** en punkt tar bara emot de
+värden den har kod för. `getInterpretationMode` ger `keyword` för `shadow`
+och `interpretation` tills punkten kopplats, och env-nyckeln
+`SAJTMASKIN_MATCH_<PUNKT>` registreras i `config/env-policy.json` först i den
+PR som kopplar punkten (PR-3 för `capabilityDetection`). De nya punkterna i
+§5.9 (`integrationContracts` m.fl.) läggs till i `MATCH_POINTS` i sina egna
+PR:er, inte i förväg.
 | 2–3 | PR-4 till PR-11 | Väntar på skugga (≥ 30 byggen per punkt) och betald live-eval (§7) |
 
 Öppna PR:er som planen bygger vidare på men inte förutsätter: #2025–#2027

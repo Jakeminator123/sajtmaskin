@@ -62,12 +62,23 @@ const bothShells = (pattern) => [`Bash(${pattern})`, `PowerShell(${pattern})`];
  *
  * Ägarbeslut 2026-12-08 (Jakob): Claudes minnesanteckningar under
  * `~/.claude/projects/**` ska inte ge frågor. Ask går före allow, så ett
- * undantag går inte att skriva; frågan räknar i stället upp Claudes
- * konfiguration: inställningar och andra JSON-filer i roten, global
- * `CLAUDE.md` och dess importer, rules, hooks, skills, plugins, agents,
- * commands och output-styles. Dessutom två körtidsytor som påverkar körning:
- * `shell-snapshots` (källas före varje Bash-kommando i sessionen) och `ide`
- * (IDE-MCP:ns port och token i låsfilerna).
+ * undantag går inte att skriva; frågan räknar i stället upp ytorna en och en.
+ *
+ * Ägarbeslut 2026-12-09 (Jakob, cirka 01:05, på frågan «Ska jag ta bort
+ * Claudes frågor för filer under .claude i hemmappen utom för
+ * inställningsfiler, hooks och körtidsfiler?»): «Ja till mer privilegier till
+ * dig.» och «Ta bort den där frågegrejjen för claude som sagt.» Tidigare
+ * samma natt om samma regel: «den vill jag att vi har så du får väldigt höga
+ * privilegier».
+ *
+ * Princip: frågan finns kvar där en tyst ändring kan köra kod eller läcka en
+ * nyckel; ren instruktionstext frågar inte längre. Kvar under `~/.claude`:
+ * inställningsfilerna (`*.json` i roten), `hooks` och `plugins` (plugins kan
+ * bära hooks och kod som körs), `shell-snapshots` (källas före varje
+ * Bash-kommando i sessionen) och `ide` (IDE-kopplingens port och token i
+ * låsfilerna). Global `CLAUDE.md` och dess importer, rules, skills, agents,
+ * commands och output-styles frågar inte; där skyddar auto-lägets granskning
+ * och git-historiken.
  */
 export const CLAUDE_ASK_RULES = Object.freeze([
   ...bothShells("npm run db:*"),
@@ -82,14 +93,8 @@ export const CLAUDE_ASK_RULES = Object.freeze([
   "Edit(~/.cursor/hooks/**)",
   "Edit(~/.codex/**)",
   "Edit(~/.claude/*.json)",
-  "Edit(~/.claude/*.md)",
-  "Edit(~/.claude/rules/**)",
   "Edit(~/.claude/hooks/**)",
-  "Edit(~/.claude/skills/**)",
   "Edit(~/.claude/plugins/**)",
-  "Edit(~/.claude/agents/**)",
-  "Edit(~/.claude/commands/**)",
-  "Edit(~/.claude/output-styles/**)",
   "Edit(~/.claude/shell-snapshots/**)",
   "Edit(~/.claude/ide/**)",
 ]);

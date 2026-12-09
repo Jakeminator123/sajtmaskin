@@ -1295,7 +1295,7 @@
       "key": "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
       "classification": "environment_specific",
       "recommendedVercelTargets": ["preview"],
-      "notes": "Deployment-scoped override of matching.followUpIntent. Set small-llm only on the intended Preview deployment for a trial. Values: keyword | small-llm. Successful match_classifier responses store llmIntent and keywordIntent in llm_usage.meta, even without token counts. Failures use the keyword classifier and record ok=false with keywordIntent. Unset, empty or unrecognised = manifest value."
+      "notes": "Deployment-scoped override of matching.followUpIntent; first key of the SAJTMASKIN_MATCH_<POINT> pattern (matchStrategyEnvKey), where each point accepts only the values it has wired. Set small-llm only on the intended Preview deployment for a trial. Values: keyword | small-llm. Successful match_classifier responses store llmIntent and keywordIntent in llm_usage.meta, even without token counts. Failures use the keyword classifier and record ok=false with keywordIntent. Unset, empty or unrecognised = manifest value."
     },
     {
       "key": "ADMIN_CREDENTIALS",
