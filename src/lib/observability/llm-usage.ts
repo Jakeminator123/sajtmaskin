@@ -22,6 +22,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { after } from "next/server";
+import { priceServiceTier } from "@/lib/billing/model-cost";
 import { resolveConfiguredDbEnv } from "@/lib/db/env";
 import type { CreateLlmUsageRecord } from "@/lib/db/services/llm-usage";
 
@@ -268,7 +269,49 @@ export type RecordLlmUsageInput = {
    */
   errorMessage?: string | null;
   meta?: Record<string, unknown> | null;
+  /**
+   * The AI SDK's `providerMetadata` for this call. Only
+   * `openai.serviceTier` is read: the tier OpenAI says it served the call on.
+   */
+  providerMetadata?: unknown;
+  /** The raw `service_tier` from a response made with the OpenAI SDK directly. */
+  serviceTier?: string | null;
 } & LlmUsageContext;
+
+/** `providerMetadata.openai.serviceTier`, or null when the response said nothing. */
+export function serviceTierFromProviderMetadata(providerMetadata: unknown): string | null {
+  const openai = nested(providerMetadata, "openai");
+  const value = openai?.serviceTier;
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+/**
+ * Our cost at the tier OpenAI served the call on, as `meta` fields.
+ *
+ * `cost_microusd` and `cost_breakdown` stay at the standard price: customer
+ * billing (`buildGenerationQuote`) reads them. The served tier goes in `meta`,
+ * which billing does not read. A row whose response gave no tier, or whose tier
+ * has no price, is counted at the standard price and says so.
+ */
+function serviceTierMeta(
+  input: RecordLlmUsageInput,
+  model: string,
+  usage: NormalizedUsage,
+): Record<string, unknown> | null {
+  // Embeddings have no service tier. A cost the caller already knows is not ours to reprice.
+  if (input.phase === "embeddings" || input.costMicroUsd != null || usageIsEmpty(usage)) {
+    return null;
+  }
+  const rawTier = input.serviceTier ?? serviceTierFromProviderMetadata(input.providerMetadata);
+  const pricing = priceServiceTier(input.priceModel || model, usage, rawTier);
+  if (!pricing) return null;
+  return {
+    ...(pricing.serviceTier ? { serviceTier: pricing.serviceTier } : {}),
+    priceTier: pricing.priceTier,
+    priceTierStatus: pricing.status,
+    tierCostMicroUsd: pricing.costMicroUsd,
+  };
+}
 
 let warnedOnce = false;
 
@@ -323,7 +366,12 @@ export function buildLlmUsageRecord(input: RecordLlmUsageInput): CreateLlmUsageR
     durationMs: input.durationMs ?? null,
     ok: !failed,
     errorCode: input.errorCode ?? null,
-    meta: buildUsageMeta(input.meta, input.errorMessage, context.claimKey),
+    meta: buildUsageMeta(
+      input.meta,
+      input.errorMessage,
+      context.claimKey,
+      serviceTierMeta(input, model, usage),
+    ),
   };
 }
 
@@ -331,8 +379,9 @@ function buildUsageMeta(
   meta: Record<string, unknown> | null | undefined,
   errorMessage: string | null | undefined,
   claimKey: string | null | undefined,
+  tierMeta: Record<string, unknown> | null,
 ): Record<string, unknown> | null {
-  const merged: Record<string, unknown> = { ...(meta ?? {}) };
+  const merged: Record<string, unknown> = { ...(meta ?? {}), ...(tierMeta ?? {}) };
   const trimmed = typeof errorMessage === "string" ? errorMessage.trim() : "";
   if (trimmed) merged.errorMessage = trimmed;
   if (claimKey) merged.claimKey = claimKey;

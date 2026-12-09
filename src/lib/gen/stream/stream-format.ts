@@ -72,9 +72,12 @@ interface StreamTextLike {
     finishReason?: string | null;
     usage?: StreamUsageLike;
     response?: { modelId?: string };
+    /** finish-step: carries `openai.serviceTier`, the tier the call was served on. */
+    providerMetadata?: unknown;
   }>;
   usage: PromiseLike<StreamUsageLike>;
   totalUsage?: PromiseLike<StreamUsageLike>;
+  providerMetadata?: PromiseLike<unknown>;
 }
 
 function aggregateUsage(result: StreamTextLike): PromiseLike<StreamUsageLike> {
@@ -336,6 +339,7 @@ export function createCodeGenSSEStream(
       const streamStartedAt = Date.now();
       const completedSteps: Array<{
         usage: StreamUsageLike;
+        providerMetadata?: unknown;
         model?: string;
         durationMs: number | null;
         errorCode: string | null;
@@ -373,6 +377,7 @@ export function createCodeGenSSEStream(
             recordLlmUsage({
               ...common,
               usage: step.usage,
+              providerMetadata: step.providerMetadata,
               model: step.model || defaultModel,
               durationMs: step.durationMs,
               errorCode: step.errorCode,
@@ -395,9 +400,19 @@ export function createCodeGenSSEStream(
         const usage = knownUsage === undefined
           ? await Promise.resolve(aggregateUsage(result)).catch(() => null)
           : knownUsage;
+        // The served tier when no step reported it. Resolves together with the
+        // usage: either awaited just above, or by the done path before it
+        // passes knownUsage. The AI SDK getter returns a new promise on every
+        // read, and it rejects when the stream was aborted: read it once and
+        // catch that same promise, or the rejection goes unhandled.
+        const pendingProviderMetadata = result.providerMetadata;
+        const providerMetadata = pendingProviderMetadata != null
+          ? await Promise.resolve(pendingProviderMetadata).catch(() => null)
+          : undefined;
         recordLlmUsage({
           ...common,
           usage,
+          providerMetadata,
           model: defaultModel,
           durationMs: durationMs ?? Date.now() - streamStartedAt,
           errorCode,
@@ -604,6 +619,9 @@ export function createCodeGenSSEStream(
                 if (part.usage) {
                   completedSteps.push({
                     usage: part.usage,
+                    ...(part.providerMetadata !== undefined
+                      ? { providerMetadata: part.providerMetadata }
+                      : {}),
                     model: part.response?.modelId,
                     durationMs: stepStartedAt === null ? null : Date.now() - stepStartedAt,
                     errorCode: part.finishReason === "length" ? "output_truncated"

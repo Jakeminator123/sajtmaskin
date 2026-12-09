@@ -162,6 +162,7 @@ export async function improveSeoCopyWithLlm(
       phase: "verifier",
       model: options.modelId,
       usage: result.usage,
+      providerMetadata: result.providerMetadata,
       durationMs: Date.now() - startedAt,
     });
 

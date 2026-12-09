@@ -122,6 +122,7 @@ export async function llmClassifyFollowUpIntent(
 
   const classifierStartedAt = Date.now();
   let responseUsage: unknown;
+  let responseProviderMetadata: unknown;
   try {
     const result = await generateObject({
       model,
@@ -139,6 +140,7 @@ export async function llmClassifyFollowUpIntent(
     });
 
     responseUsage = result.usage;
+    responseProviderMetadata = result.providerMetadata;
     const intent = result.object.intent;
     if (!FOLLOW_UP_INTENT_MODES.has(intent)) {
       const error = new Error("[match_classifier] unexpected intent label");
@@ -151,6 +153,7 @@ export async function llmClassifyFollowUpIntent(
       workload: "match_classifier",
       model: modelId,
       usage: responseUsage,
+      providerMetadata: responseProviderMetadata,
       retainWithoutTokens: Boolean(meta?.keywordIntent),
       durationMs: Date.now() - classifierStartedAt,
       meta,
@@ -167,6 +170,8 @@ export async function llmClassifyFollowUpIntent(
       workload: "match_classifier",
       model: modelId,
       usage: responseUsage ?? errorObject?.usage,
+      // Set when the call answered but the label was invalid: that call was served on a tier too.
+      providerMetadata: responseProviderMetadata,
       durationMs: Date.now() - classifierStartedAt,
       ok: false,
       errorCode:

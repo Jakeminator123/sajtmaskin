@@ -48,6 +48,7 @@ export async function generateQaShortCircuitText(params: {
         workload: QA_SHORT_CIRCUIT_WORKLOAD,
         model: modelId,
         usage: result.usage,
+        providerMetadata: result.providerMetadata,
         durationMs: Date.now() - startedAt,
         ok: false,
         errorCode: "empty_qa_text",
@@ -60,6 +61,7 @@ export async function generateQaShortCircuitText(params: {
       workload: QA_SHORT_CIRCUIT_WORKLOAD,
       model: modelId,
       usage: result.usage,
+      providerMetadata: result.providerMetadata,
       durationMs: Date.now() - startedAt,
     });
     usageRecorded = true;

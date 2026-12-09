@@ -188,6 +188,7 @@ export async function runLlmFixer(
       phase: "fixer",
       model: resolvedModelId,
       usage: await Promise.resolve(result.usage).catch(() => null),
+      providerMetadata: await Promise.resolve(result.providerMetadata).catch(() => null),
       durationMs: Math.round(performance.now() - start),
     });
     usageRecorded = true;
@@ -270,6 +271,9 @@ export async function runLlmFixer(
         phase: "fixer",
         model: resolvedModelIdForUsage,
         usage: streamResult ? await Promise.resolve(streamResult.usage).catch(() => null) : null,
+        providerMetadata: streamResult
+          ? await Promise.resolve(streamResult.providerMetadata).catch(() => null)
+          : null,
         durationMs: Math.round(performance.now() - start),
         ok: false,
         errorCode,

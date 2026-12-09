@@ -805,7 +805,10 @@ export async function createRealInterpretationTurnRunner(
             inputTokens: tokens.inputTokens, cachedInputTokens: tokens.cachedInputTokens,
             outputTokens: tokens.outputTokens, reasoningTokens: record.reasoningTokens ?? null,
             durationMs: record.durationMs ?? null, ok: record.ok !== false,
-            costUsd: price(model, tokens),
+            // The budget follows the tier OpenAI served the call on, when the response said.
+            costUsd: typeof record.meta?.tierCostMicroUsd === "number"
+              ? record.meta.tierCostMicroUsd / 1_000_000
+              : price(model, tokens),
           };
         }),
         ...capture.shadowUsage.map((line) => {

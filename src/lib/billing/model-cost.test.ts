@@ -5,6 +5,8 @@ import {
   DEFAULT_MARKUP_BASIS_POINTS,
   DEFAULT_SEK_PER_CREDIT_ORE,
   DEFAULT_USD_TO_SEK_ORE,
+  normalizeServiceTier,
+  priceServiceTier,
   resolvePriceModel,
 } from "./model-cost";
 
@@ -88,6 +90,70 @@ describe("model-cost", () => {
         sekPerCreditOre: 300,
       }),
     ).toEqual({ providerCostOre: 1500, billableOre: 4200, credits: 14 });
+  });
+
+  describe("served service tier", () => {
+    const usage = {
+      inputTokens: 100_000, cachedInputTokens: 20_000, cacheWriteTokens: 10_000, outputTokens: 10_000,
+    };
+
+    it.each([
+      // OpenAI pricing page, tab Fast, read 2026-12-09.
+      ["gpt-6.2-sol", { input: 4, cachedInput: 0.2, cacheWriteInput: 5, output: 20 }],
+      ["gpt-6.2-astra", { input: 16, cachedInput: 0.8, cacheWriteInput: 20, output: 80 }],
+    ] as const)("prices %s at the Fast rates when the response says priority", (model, rates) => {
+      expect(calculateModelCost(model, usage, { tier: "priority" })?.rates).toEqual(rates);
+      const standard = calculateModelCost(model, usage)!;
+      const served = priceServiceTier(model, usage, "priority");
+      expect(served).toEqual({
+        serviceTier: "priority",
+        priceTier: "priority",
+        status: "priced",
+        costMicroUsd: Math.round(standard.costUsd * 2 * 1_000_000),
+      });
+    });
+
+    it("reads OpenAI's newer word fast as the same tier", () => {
+      expect(priceServiceTier("gpt-6.2-astra", usage, "fast")).toMatchObject({
+        serviceTier: "fast", priceTier: "priority", status: "priced",
+      });
+      expect(normalizeServiceTier("default")).toBe("standard");
+      expect(normalizeServiceTier("auto")).toBeNull();
+    });
+
+    it("prices a default response at standard", () => {
+      const standard = calculateModelCost("gpt-6.2-sol", usage)!;
+      expect(priceServiceTier("gpt-6.2-sol", usage, "default")).toEqual({
+        serviceTier: "default", priceTier: "standard", status: "priced",
+        costMicroUsd: Math.round(standard.costUsd * 1_000_000),
+      });
+    });
+
+    it("marks a response without a tier as unknown and counts it at standard", () => {
+      const standard = calculateModelCost("gpt-6.2-astra", usage)!;
+      expect(priceServiceTier("gpt-6.2-astra", usage, undefined)).toEqual({
+        serviceTier: null, priceTier: "unknown", status: "unknown",
+        costMicroUsd: Math.round(standard.costUsd * 1_000_000),
+      });
+    });
+
+    it("marks a tier without a price as unpriced and counts it at standard", () => {
+      const standard = calculateModelCost("gpt-6.2-sol", usage)!;
+      expect(priceServiceTier("gpt-6.2-sol", usage, "ultrafast")).toEqual({
+        serviceTier: "ultrafast", priceTier: "ultrafast", status: "unpriced",
+        costMicroUsd: Math.round(standard.costUsd * 1_000_000),
+      });
+    });
+
+    it("leaves the price without a tier, which customer billing uses, at standard", () => {
+      expect(calculateModelCost("gpt-6.2-astra", usage)?.rates).toEqual({
+        input: 8, cachedInput: 0.4, cacheWriteInput: 10, output: 40,
+      });
+    });
+
+    it("has no tier for other providers", () => {
+      expect(priceServiceTier("claude-haiku-4-5", usage, "priority")).toBeNull();
+    });
   });
 
   it("H03: charges one credit per krona after markup with the default credit value", () => {

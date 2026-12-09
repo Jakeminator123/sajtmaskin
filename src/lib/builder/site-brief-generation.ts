@@ -937,6 +937,7 @@ export async function generateSiteBriefObject(
   }
   recordLlmUsage({
     phase: "brief", workload: briefSource, model: modelId, usage: result.usage,
+    providerMetadata: result.providerMetadata,
     durationMs: Date.now() - attemptStartedAt,
     meta: { schema: usedSimplified ? "simplified" : "full" },
   });
@@ -1221,6 +1222,7 @@ async function generateCustomerInterpretation(args: {
       workload: "customer_interpretation",
       model: args.modelId,
       usage: result.usage,
+      providerMetadata: result.providerMetadata,
       durationMs: Date.now() - startedAt,
     });
     args.onInterpretation?.(result.object);
@@ -1395,6 +1397,7 @@ export async function tryGenerateCustomerIntent(params: {
       workload: "customer_intent",
       model: modelId,
       usage: result.usage,
+      providerMetadata: result.providerMetadata,
       durationMs: Date.now() - startedAt,
     });
     const intent = readCustomerIntentForPrompt(result.object, prompt);
