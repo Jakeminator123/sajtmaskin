@@ -78,6 +78,7 @@ h2{font-size:clamp(1.8rem,3.2vw,2.8rem);line-height:1.1;letter-spacing:-.03em;ma
 .cards li::before{content:"";flex:none;width:28px;height:3px;margin-bottom:8px;border-radius:2px;background:var(--accent)}
 .cards li.w3{grid-column:span 3}
 .cards li.w6{grid-column:1/-1}
+.cards li.bare{align-self:start}
 .cards h3{font-size:1.14rem;line-height:1.3;font-weight:650}
 .cards li.long h3{font-size:1.02rem}
 .cards p{color:var(--muted);font-size:.94rem;line-height:1.55}

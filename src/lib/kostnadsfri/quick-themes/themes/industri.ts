@@ -170,6 +170,7 @@ export default defineQuickTheme({
 .t-industri.l2 .plate{flex:1}
 .t-industri .cards{gap:0;counter-reset:ind;border-top:3px solid var(--accent);border-left:1px solid var(--line)}
 .t-industri .cards li{counter-increment:ind;border-radius:0;border:0;border-right:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--card)}
+.t-industri .cards li.bare{align-self:stretch}
 .t-industri .cards li::before{content:counter(ind,decimal-leading-zero) " /";width:auto;height:auto;margin:0 0 4px;background:none;border-radius:0;font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:.82rem;font-weight:600;letter-spacing:.06em;color:var(--accent)}
 .t-industri .cards h3{font-family:var(--display);font-weight:var(--weight);font-synthesis:none;font-size:1.22rem;letter-spacing:-.005em}
 .t-industri .cards .add-card{border:0;border-right:1px solid var(--line);border-bottom:1px solid var(--line);background:repeating-linear-gradient(-45deg,color-mix(in srgb,var(--ink) 4%,transparent) 0 1px,transparent 1px 10px)}

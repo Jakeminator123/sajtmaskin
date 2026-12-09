@@ -346,6 +346,34 @@ describe("branschtemade snabbförslag", () => {
       expect(quickCardWidths(count)).toEqual(widths);
     });
 
+  it("lämnar ingen tom yta i ett kort som bara har en rubrik, och hittar inte på text till det", () => {
+    const described = { title: "Provrad med text", description: "En rad ur registret som beskriver verksamheten närmare." };
+    const bare = { title: "Provrad qzx", description: "" };
+    const cardsOf = (page: string) => /<ol class="cards[^"]*">([\s\S]*?)<\/ol>/.exec(page)?.[1] ?? "";
+    const cardWith = (cards: string, title: string) =>
+      cards.split(/(?=<li[\s>])/).find((item) => item.includes(`<h3>${title}</h3>`)) ?? "";
+    for (const id of QUICK_THEME_IDS) {
+      const site: ThemedQuickSite = {
+        version: 1, template: id, companyName: "Provbolaget AB", heading: "Rubrik.", introduction: "Ingress.",
+        offerings: [described, bare, { ...bare, title: "Provrad qzy" }], isDemo: false,
+        category: QUICK_THEMES[id].label, look: 0, about: "Om oss.",
+      };
+      const page = renderQuickSiteHtml(site);
+      const cards = cardsOf(page);
+      const empty = cardWith(cards, bare.title);
+      expect(empty, `${id}: kortet finns`).not.toBe("");
+      expect(empty, `${id}: ingen påhittad text`).not.toContain("<p>");
+      // Teman som ritar fristående kort (grundutförandet och naturtemat) gör kortet så högt som rubriken.
+      if (!QUICK_THEMES[id].slots?.cards || id === "natur") {
+        expect(empty, id).toMatch(/^<li class="[^"]*\bbare\b/);
+        expect(cardWith(cards, described.title), id).not.toMatch(/^<li class="[^"]*\bbare\b/);
+        expect(page, id).toContain(".cards li.bare{align-self:start}");
+      }
+    }
+    // Industritemats kort är celler i en tabell: där fyller cellen raden.
+    expect(QUICK_THEMES.industri.css).toContain(".t-industri .cards li.bare{align-self:stretch}");
+  });
+
   it("bryter långa namn mellan orden och ger rubrikerna med namnet plats på mobil", () => {
     const long = prepareThemedQuickSite({
       companyName: "Testsnickeriet Bygg- och Inredningsentreprenader i Uppland Aktiebolag", industry: "Snickeri/Inredning",

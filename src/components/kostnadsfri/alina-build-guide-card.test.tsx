@@ -8,7 +8,9 @@ import {
   showAlinaBuildGuide,
   useAlinaBuildGuideStore,
 } from "@/lib/kostnadsfri/alina-build-guide-store";
+import { ALINA_BUILD_WAIT_NOTE } from "@/lib/kostnadsfri/alina-build-guide";
 import {
+  ALINA_BUILD_POINTER_REST_MS,
   ALINA_BUILD_RESULT_GRACE_MS,
   ALINA_BUILD_TIP_MS,
   AlinaBuildGuideCard,
@@ -69,7 +71,7 @@ describe("AlinaBuildGuideCard", () => {
     show();
     const card = screen.getByTestId("alina-build-guide");
     expect(card.dataset.phase).toBe("building");
-    expect(within(card).getByText("Medan jag bygger er sajt")).toBeTruthy();
+    expect(within(card).getByText(ALINA_BUILD_WAIT_NOTE)).toBeTruthy();
     expect(within(card).getByText(guide.tips[0].title)).toBeTruthy();
     expect(within(card).getByText(`Råd 1 av ${guide.tips.length}`)).toBeTruthy();
 
@@ -85,7 +87,24 @@ describe("AlinaBuildGuideCard", () => {
     expect(within(card).getByText(guide.tips.at(-1)!.title)).toBeTruthy();
   });
 
-  it("står still för den som valt minskad rörelse", () => {
+  it("bläddrar i lugn takt och stannar på sista rådet i stället för att börja om", () => {
+    expect(ALINA_BUILD_TIP_MS).toBe(40_000);
+    expect(guide.tips.length).toBeGreaterThanOrEqual(3);
+    vi.useFakeTimers();
+    renderCard();
+    show();
+    const card = screen.getByTestId("alina-build-guide");
+    act(() => vi.advanceTimersByTime(ALINA_BUILD_TIP_MS - 1));
+    expect(within(card).getByText(guide.tips[0].title)).toBeTruthy();
+    act(() => vi.advanceTimersByTime(1));
+    expect(within(card).getByText(guide.tips[1].title)).toBeTruthy();
+    // Ett steg per act: nästa väntan startar först när React har ritat om.
+    for (let tick = 0; tick < guide.tips.length + 3; tick += 1) act(() => vi.advanceTimersByTime(ALINA_BUILD_TIP_MS));
+    expect(within(card).getByText(guide.tips.at(-1)!.title)).toBeTruthy();
+    expect(within(card).getByText(`Råd ${guide.tips.length} av ${guide.tips.length}`)).toBeTruthy();
+  });
+
+  it("byter råd också för den som valt minskad rörelse, och läser inte upp bytet", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query.includes("reduce"),
       media: query,
@@ -95,8 +114,94 @@ describe("AlinaBuildGuideCard", () => {
     vi.useFakeTimers();
     renderCard();
     show();
+    act(() => vi.advanceTimersByTime(ALINA_BUILD_TIP_MS));
+    const title = screen.getByText(guide.tips[1].title);
+    // Toningen stängs av i globals.css under prefers-reduced-motion; inget runt rådet är aria-live.
+    expect(title.closest("[aria-live]")).toBeNull();
+  });
+
+  it("står still medan pekaren rör sig i kortet och går vidare när den lämnar eller vilar", () => {
+    vi.useFakeTimers();
+    renderCard();
+    show();
+    const card = screen.getByTestId("alina-build-guide");
+    fireEvent.pointerMove(card);
+    act(() => vi.advanceTimersByTime(ALINA_BUILD_TIP_MS - 1));
+    fireEvent.pointerMove(card);
+    act(() => vi.advanceTimersByTime(ALINA_BUILD_TIP_MS - 1));
+    expect(within(card).getByText(guide.tips[0].title)).toBeTruthy();
+    fireEvent.pointerLeave(card);
+    act(() => vi.advanceTimersByTime(ALINA_BUILD_TIP_MS));
+    expect(within(card).getByText(guide.tips[1].title)).toBeTruthy();
+
+    // En pekare som bara står kvar i kortet håller inte råden för alltid.
+    fireEvent.pointerMove(card);
+    act(() => vi.advanceTimersByTime(ALINA_BUILD_POINTER_REST_MS));
+    expect(within(card).getByText(guide.tips[1].title)).toBeTruthy();
+    act(() => vi.advanceTimersByTime(ALINA_BUILD_TIP_MS));
+    expect(within(card).getByText(guide.tips[2].title)).toBeTruthy();
+  });
+
+  it("bläddrar vidare när kortet dök upp under en pekare som står still", () => {
+    vi.useFakeTimers();
+    renderCard();
+    show();
+    const card = screen.getByTestId("alina-build-guide");
+    // Kortet dyker upp under en stilla pekare: ingen rörelse, inget stopp.
+    fireEvent.pointerEnter(card);
+    act(() => vi.advanceTimersByTime(ALINA_BUILD_TIP_MS));
+    expect(within(card).getByText(guide.tips[1].title)).toBeTruthy();
+  });
+
+  it("står still medan fokus är i kortet och medan fliken är dold", () => {
+    vi.useFakeTimers();
+    renderCard();
+    show();
+    const card = screen.getByTestId("alina-build-guide");
+    const next = within(card).getByRole("button", { name: "Nästa råd" });
+    fireEvent.focus(next);
     act(() => vi.advanceTimersByTime(ALINA_BUILD_TIP_MS * 2));
-    expect(screen.getByText(guide.tips[0].title)).toBeTruthy();
+    expect(within(card).getByText(guide.tips[0].title)).toBeTruthy();
+    fireEvent.blur(next);
+    act(() => vi.advanceTimersByTime(ALINA_BUILD_TIP_MS));
+    expect(within(card).getByText(guide.tips[1].title)).toBeTruthy();
+
+    let visibility: DocumentVisibilityState = "hidden";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+    try {
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      act(() => vi.advanceTimersByTime(ALINA_BUILD_TIP_MS * 2));
+      expect(within(card).getByText(guide.tips[1].title)).toBeTruthy();
+      visibility = "visible";
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      act(() => vi.advanceTimersByTime(ALINA_BUILD_TIP_MS));
+      expect(within(card).getByText(guide.tips[2].title)).toBeTruthy();
+    } finally {
+      // Tar bort egenskapen på instansen, så att jsdoms egen gäller igen.
+      Reflect.deleteProperty(document, "visibilityState");
+    }
+  });
+
+  it("slutar bläddra när kunden har svarat på frågan", () => {
+    vi.useFakeTimers();
+    renderCard();
+    show();
+    const card = screen.getByTestId("alina-build-guide");
+    fireEvent.click(within(card).getByRole("button", { name: guide.goals[1].label }));
+    // Klicket lämnar fokus på knappen; när fokus går därifrån står rådet ändå kvar.
+    fireEvent.blur(within(card).getByRole("button", { name: guide.goals[1].label }));
+    act(() => vi.advanceTimersByTime(ALINA_BUILD_TIP_MS * 3));
+    expect(within(card).getByText(guide.tips[0].title)).toBeTruthy();
+  });
+
+  it("säger under bygget att förhandsvisningen är utkastet och hur länge bygget brukar ta", () => {
+    renderCard({ startCollapsed: true });
+    show();
+    const card = screen.getByTestId("alina-build-guide");
+    // Också i den hopfällda listen på mobil.
+    expect(within(card).getByText(ALINA_BUILD_WAIT_NOTE)).toBeTruthy();
+    expect(ALINA_BUILD_WAIT_NOTE).toContain("utkastet");
+    expect(ALINA_BUILD_WAIT_NOTE).toContain("6–8 minuter");
   });
 
   it("tar målet under bygget och föreslår ändringen först när den nya versionen finns", () => {
@@ -190,13 +295,26 @@ describe("AlinaBuildGuideCard", () => {
     expect(useAlinaBuildGuideStore.getState().current).toBeNull();
   });
 
-  it("står uppe under sidhuvudet när chattens skrivfält svävar längs nederkanten", () => {
+  it("står under bygget uppe till höger och slutar ovanför förhandsvisningens startruta", () => {
+    renderCard();
+    show();
+    const card = screen.getByTestId("alina-build-guide");
+    expect(card.dataset.place).toBe("top");
+    expect(card.className).toContain("lg:top-24");
+    expect(card.className).not.toContain("lg:bottom-");
+    const body = document.getElementById(within(card).getByRole("button", { name: "Fäll ihop Alinas råd" }).getAttribute("aria-controls")!)!;
+    expect(body.className).toContain("lg:max-h-[max(8rem,min(32rem,calc(50dvh-13.5rem)))]");
+  });
+
+  it("står efter bygget nere till höger, eller uppe när chattens skrivfält svävar längs nederkanten", () => {
     const { rerender, onRequest } = renderCard();
     show();
+    act(() => finishAlinaBuildGuide("chat_1"));
+    rerender(<AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_2" locked={false} onRequest={onRequest} />);
     const bottom = screen.getByTestId("alina-build-guide");
     expect(bottom.dataset.place).toBe("bottom");
     expect(bottom.className).toContain("lg:bottom-4");
-    rerender(<AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_1" locked avoidBottom onRequest={onRequest} />);
+    rerender(<AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_2" locked={false} avoidBottom onRequest={onRequest} />);
     const top = screen.getByTestId("alina-build-guide");
     expect(top.dataset.place).toBe("top");
     expect(top.className).toContain("lg:top-20");
