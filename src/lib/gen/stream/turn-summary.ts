@@ -519,9 +519,11 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     const createdAreas = describeSiteAreas(changes.created, "created");
     if (touchedCount === 0) {
       nothingChanged = true;
-      if (incompleteEdit) addOutcome("Jag kunde inte genomföra ändringen. Sajten är kvar som förut.");
+      // «Sajten är kvar» only when the saved project is the base file for file
+      // (`describeRevertedChange` also rules out a dropped file).
+      if (reverted) addOutcome(`Jag kunde inte genomföra ändringen. Sajten är kvar som förut. ${reverted.reason}`);
+      else if (incompleteEdit) addOutcome("Jag kunde inte genomföra ändringen. Filerna är kvar som förut.");
       else sentences.push("Klart — inga filer behövde ändras, så sajten är densamma som förut.");
-      if (reverted) addOutcome(reverted.reason);
     } else {
       if (incompleteEdit) addOutcome("Jag sparade de delar av ändringen som kunde genomföras.");
       else sentences.push("Klart — jag har sparat en ny version av sajten.");

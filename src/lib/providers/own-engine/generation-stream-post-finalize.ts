@@ -260,8 +260,8 @@ export async function runOwnEngineStreamPostFinalize(params: {
   // The guards reverted the whole follow-up and the saved version is a copy
   // of its base. Same check as the turn receipt (`buildTurnSummaryReceipt`),
   // so the agent chat cannot call the copy done while the receipt says
-  // nothing changed.
-  const changeNotApplied = repairPassIndex === 0 &&
+  // nothing changed. Like the receipt, never on a first build.
+  const changeNotApplied = repairPassIndex === 0 && buildSpec.generationMode === "followUp" &&
     (finalized.rejectedStructural.length > 0 || finalized.rejectedShrinks.length > 0)
     ? describeRevertedChange({
         files: parseTurnSummaryFiles(finalized.filesJson ?? ""),

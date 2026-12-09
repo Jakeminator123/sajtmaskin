@@ -307,7 +307,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         engineStartedAt: Date.now(),
         requestDeadlineEpochMs: 1_700_000_900_000,
         commitCredits: async () => {},
-        buildSpec: billingOrderBuildSpec,
+        buildSpec: { ...billingOrderBuildSpec, generationMode: "followUp", changeScope: "local-layout" },
         previousFiles: base,
         ...overrides,
       });
@@ -329,6 +329,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
       ["no guard revert", { finalized: { ...reverted, rejectedStructural: [] } as never }],
       ["a repair pass", { repairPassIndex: 1 }],
       ["an unknown base", { previousFiles: undefined }],
+      ["a first build, as in the receipt", { buildSpec: billingOrderBuildSpec }],
     ])("leaves it out for %s", async (_label, overrides) => {
       await run(overrides);
       expect(donePayload()).not.toHaveProperty("changeNotApplied");
