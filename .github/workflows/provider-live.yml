@@ -50,9 +50,8 @@ jobs:
     environment: provider-live
     permissions:
       contents: read
-    env:
-      PROVIDER_LIVE_ROOT: ${{ runner.temp }}/provider-live
-      PROVIDER_LIVE_RESULT: ${{ runner.temp }}/provider-live-result.json
+    # Skriptet arbetar i $RUNNER_TEMP/provider-live; `runner` finns inte i
+    # jobbets env, bara i stegen.
     steps:
       - name: Require Stripe test mode
         env:
@@ -122,6 +121,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: provider-live-result
-          path: ${{ runner.temp }}/provider-live-result.json
+          path: ${{ runner.temp }}/provider-live/provider-live-result.json
           if-no-files-found: warn
           retention-days: 30

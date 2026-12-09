@@ -32,6 +32,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -139,7 +140,7 @@ export function provenLevels(checks) {
 // ---------- körning ----------
 
 function workRoot(env) {
-  return resolve(env.PROVIDER_LIVE_ROOT || join(env.RUNNER_TEMP || REPO_ROOT, "provider-live"));
+  return resolve(env.PROVIDER_LIVE_ROOT || join(env.RUNNER_TEMP || tmpdir(), "provider-live"));
 }
 
 function resultPath(root, dossierId) {
