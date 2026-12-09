@@ -170,6 +170,8 @@ PRESERVED_TABLES: Tuple[str, ...] = (
     "kostnadsfri_mail_feedback",
     "kostnadsfri_mailbox_checks",
     "kostnadsfri_campaign_entitlements",
+    # Trattloggen för direktlänken: kampanjens utvärderingsunderlag.
+    "kostnadsfri_funnel_events",
     "user_integrations",
     "media_library",
     "video_generation_jobs",

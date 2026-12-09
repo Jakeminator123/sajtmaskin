@@ -172,7 +172,8 @@ describe("CampaignAccountBanner — registrering vid nedladdning och publicering
     });
 
     await waitFor(() => expect(authModalProps).toHaveBeenCalled());
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // The other call is the builder time sent before the box opens (trattloggen).
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/kostnadsfri/claim")).toHaveLength(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/api/kostnadsfri/claim");
     expect(JSON.parse(String(init.body))).toEqual({ action: "start", intent });
@@ -239,5 +240,77 @@ describe("CampaignAccountBanner — registrering vid nedladdning och publicering
 
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(useCampaignRegisterGate.getState().resume).toBeNull();
+  });
+});
+
+// Trattloggen (2026-12-08): byggaren rapporterar att den visades och tiden i den.
+// Registreringens steg skriver servern (`/api/kostnadsfri/claim`), inte banderollen.
+describe("CampaignAccountBanner — trattloggen", () => {
+  it("rapporterar att byggaren visades när sidan lämnas", () => {
+    const ownAccount = store.user;
+    store.user = { id: "user_campaign", provider: KOSTNADSFRI_CAMPAIGN_PROVIDER };
+    window.localStorage.clear();
+    const fetchMock = vi.fn().mockResolvedValue(respond(204));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      render(<CampaignAccountBanner />);
+      act(() => {
+        window.dispatchEvent(new Event("pagehide"));
+      });
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe("/api/kostnadsfri/steg");
+      expect(init.keepalive).toBe(true);
+      const body = JSON.parse(String(init.body));
+      expect(body.visitId).toMatch(/^[a-f0-9]{32}$/);
+      expect(body.events[0]).toEqual({ event: "byggare-visad" });
+      for (const { event } of body.events) expect(["byggare-visad", "byggare-tid"]).toContain(event);
+    } finally {
+      store.user = ownAccount;
+    }
+  });
+
+  // Granskningsfynd på #2021: den som loggar in i rutan byter session, och då
+  // nekar servern byggarens händelser. Tiden måste gå innan rutan öppnas.
+  it("skickar tiden i byggaren när registreringsrutan öppnas, före ett byte av inloggning", async () => {
+    const ownAccount = store.user;
+    store.user = { id: "user_campaign", provider: KOSTNADSFRI_CAMPAIGN_PROVIDER };
+    window.localStorage.clear();
+    let clock = 1_000;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const fetchMock = vi.fn(async (url: string) =>
+      url === "/api/kostnadsfri/claim" ? respond(200, { success: true, slug: "inbjudan-a" }) : respond(204),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const builderTimes = () =>
+      fetchMock.mock.calls
+        .filter(([url]) => url === "/api/kostnadsfri/steg")
+        .flatMap((call) => JSON.parse(String((call as unknown as [string, RequestInit])[1].body)).events)
+        .filter((item: { event: string }) => item.event === "byggare-tid") as Array<{ value: number }>;
+    try {
+      render(<CampaignAccountBanner />);
+      clock = 61_000;
+      act(() => {
+        requireCampaignRegistration({ intent: "download", chatId: "chat_1", versionId: "ver_1" });
+      });
+
+      await waitFor(() => expect(authModalProps).toHaveBeenCalled());
+      expect(builderTimes()).toEqual([{ event: "byggare-tid", value: 60_000 }]);
+      const stegCall = fetchMock.mock.calls.find(([url]) => url === "/api/kostnadsfri/steg");
+      expect((stegCall as unknown as [string, RequestInit])[1].keepalive).toBe(true);
+    } finally {
+      now.mockRestore();
+      store.user = ownAccount;
+    }
+  });
+
+  it("rapporterar ingenting för ett eget konto", () => {
+    window.localStorage.clear();
+    const fetchMock = vi.fn().mockResolvedValue(respond(200));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<CampaignAccountBanner />);
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/kostnadsfri/steg")).toBe(false);
   });
 });

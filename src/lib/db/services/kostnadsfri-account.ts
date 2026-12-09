@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import {
@@ -48,6 +48,37 @@ export async function findOrCreateKostnadsfriCampaignUser(input: {
   const user = rows[0];
   if (!user) throw new Error("Campaign account row missing after insert");
   return user;
+}
+
+/**
+ * Id:t för inbjudans kampanjkonto när det är sparat till `ownerUserId`, annars
+ * null. Beviset är kampanjförmånen, som flyttas till kundens konto i samma
+ * transaktion som projekten (`transferKostnadsfriCampaignAccount`). Används bara
+ * av trattmätningen när byggaren har fortsatt med åtgärden efter registreringen.
+ */
+export async function findKostnadsfriCampaignUserClaimedBy(input: {
+  email: string;
+  slug: string;
+  ownerUserId: string;
+}): Promise<string | null> {
+  assertDbConfigured();
+  const [campaign] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.email, input.email), eq(users.provider, KOSTNADSFRI_CAMPAIGN_CLAIMED_PROVIDER)))
+    .limit(1);
+  if (!campaign) return null;
+  const [entitlement] = await db
+    .select({ id: kostnadsfriCampaignEntitlements.id })
+    .from(kostnadsfriCampaignEntitlements)
+    .where(
+      and(
+        eq(kostnadsfriCampaignEntitlements.invitation_slug, input.slug),
+        eq(kostnadsfriCampaignEntitlements.user_id, input.ownerUserId),
+      ),
+    )
+    .limit(1);
+  return entitlement ? campaign.id : null;
 }
 
 export type CampaignAccountTransferResult =

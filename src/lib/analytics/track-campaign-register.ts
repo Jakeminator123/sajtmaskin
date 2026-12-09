@@ -8,20 +8,20 @@ import { campaignRegisterEventPath, type CampaignRegisterStage } from "./campaig
  * Registrerar ett steg i kampanjkontots registrering (se
  * `campaign-register-events.ts`). Skrivningen körs med `after()` när svaret är
  * skickat och alla fel fångas här, så mätningen aldrig stör registreringen.
- * Bara sökväg, gästsession och konto-id sparas.
+ * Bara sökväg, gästsession och kampanjkontots id sparas.
  */
 export function trackCampaignRegister(
   request: Request,
   stage: CampaignRegisterStage,
   intent: CampaignRegisterIntent | null,
-  userId: string,
+  campaignUserId: string,
 ): void {
   try {
     const sessionId = getSessionIdFromRequest(request) ?? undefined;
     const path = campaignRegisterEventPath(stage, intent);
     after(async () => {
       try {
-        await recordPageView(path, sessionId, userId);
+        await recordPageView(path, sessionId, campaignUserId);
       } catch (error) {
         console.warn(
           "[campaign-register] Kunde inte registrera steget:",

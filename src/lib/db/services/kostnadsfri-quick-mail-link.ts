@@ -23,7 +23,9 @@ async function resolveQuickMailToken(token: string, scope: "view" | "image") {
   const [page] = await db.select().from(kostnadsfriPages).where(eq(kostnadsfriPages.id, id)).limit(1);
   // The mail link keeps leading back to a builder it opened (återinträde 2026-12-07); the image does not.
   const draft = page && (scope === "view" ? readQuickDemoForReentry(page) : readQuickDemo(page));
-  return draft && quickMailTraceForToken(token, page, draft, scope) ? { page, draft } : null;
+  const trace = draft ? quickMailTraceForToken(token, page, draft, scope) : null;
+  // `trace` is the mail the token was issued for (server-verified), used for the click row.
+  return draft && trace ? { page, draft, trace } : null;
 }
 
 export const resolveQuickReadToken = (token: string) => resolveQuickMailToken(token, "view");

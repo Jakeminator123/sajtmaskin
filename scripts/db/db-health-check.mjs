@@ -76,6 +76,7 @@ const EXPECTED_TABLES = [
   "kostnadsfri_mail_feedback",
   "kostnadsfri_mailbox_checks",
   "kostnadsfri_campaign_entitlements",
+  "kostnadsfri_funnel_events",
   // Engine (own-engine codegen)
   "engine_chats",
   "engine_messages",
@@ -120,6 +121,11 @@ const EXPECTED_INDEXES_WITH_COLUMNS = {
   kostnadsfri_mail_events: [
     { name: "idx_kostnadsfri_mail_events_slug_created", columns: ["slug", "created_at"] },
     { name: "idx_kostnadsfri_mail_events_flow_id", columns: ["flow_id"] },
+  ],
+  // add-kostnadsfri-funnel-events.sql: trattloggens fönsterläsning och mejl-id.
+  kostnadsfri_funnel_events: [
+    { name: "idx_kostnadsfri_funnel_events_created", columns: ["created_at"] },
+    { name: "idx_kostnadsfri_funnel_events_message_created", columns: ["message_id", "created_at"] },
   ],
   engine_messages: [
     { name: "idx_engine_messages_chat_created", columns: ["chat_id", "created_at"] },

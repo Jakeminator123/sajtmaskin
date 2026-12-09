@@ -143,6 +143,7 @@ befintlig tabell).
 | `generation_billings`  | Kostnads- och debiteringssnapshot per version                                  | Unique `version_id`, index på `chat_id`, `(user_id, created_at)`, `created_at` |
 | `deployments`          | SSE-events under deploy (`GET /api/v0/deployments/[id]/events`)                | Index på `chat_id`, `version_id`, `vercel_deployment_id`                       |
 | `kostnadsfri_mail_events` | Ett beständigt kvitto per schemalagt mejl, läst per slug eller komplett cursor | PK `message_id`, index på `(slug, created_at)` och `flow_id`                    |
+| `kostnadsfri_funnel_events` | Trattloggen för direktlänken: korta append-only-rader från `/q`, förslagssidan och byggaren, läst grupperad per period i admin | Index på `created_at` och `(message_id, created_at)`; bara `service_role` får `SELECT`/`INSERT` |
 
 Långbänk 2026-04-24 lade till de saknade index ovan via
 `scripts/db/add-performance-indexes.mjs` (idempotent — kör om-och-om-igen).
