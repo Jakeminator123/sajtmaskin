@@ -231,6 +231,20 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     expect(events.find((event) => event.event === "meta")?.data).not.toHaveProperty("requestDeadlineEpochMs");
   });
 
+  // Spår O: post-finalize jämför de sparade filerna med basen för att säga
+  // att en helt backad följdändring inte genomfördes. Utan basen blir det tyst.
+  it("hands the follow-up base to post-finalize so a fully reverted change can be reported", async () => {
+    const previousFiles = [{ path: "app/page.tsx", language: "tsx", content: "export default () => <main>Saved</main>" }];
+    finalizeAndSaveVersionMock.mockResolvedValueOnce(mockFinalizeResult);
+    await collectSseEvents(createOwnEngineGenerationStream({
+      ...providerFaultParams("chat_reverted_followup", {}),
+      previousFiles,
+      previousVersionId: "ver_previous",
+      pipelineStream: pipelineStreamFromSsePayload(formatSSEEvent("content", { text: "generated" }) + formatSSEEvent("done", {})),
+    }));
+    expect(runOwnEngineStreamPostFinalize).toHaveBeenCalledWith(expect.objectContaining({ previousFiles }));
+  });
+
   it("emits chatId, meta, forwarded content, then done with version after pipeline done", async () => {
     const pipelinePayload =
       formatSSEEvent("content", { text: "### Out\n\nHello from pipeline." }) +
