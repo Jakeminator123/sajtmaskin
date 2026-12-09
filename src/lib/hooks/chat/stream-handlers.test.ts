@@ -175,6 +175,24 @@ describe("handleSseStream", () => {
     expect(store.getMessages()[0]?.isStreaming).toBe(false);
   });
 
+  it("hands on a reverted follow-up's reason only with the version this turn saved", async () => {
+    const reason = "Ändringsskyddet stoppade den eftersom den tog bort en illustration, och jag kunde inte bekräfta att du bad om det.";
+    const run = async (done: Record<string, unknown>) => {
+      consumeSseResponse.mockImplementation(async (_response, onEvent) => {
+        onEvent("chatId", { id: "chat_1" }, "");
+        onEvent("done", { chatId: "chat_1", ...done }, "");
+      });
+      const store = createMessageStore();
+      return handleSseStream(new Response(null), createContext(store.setMessages).ctx, new AbortController().signal);
+    };
+    expect(await run({ versionId: "ver_3", changeNotApplied: { reason } }))
+      .toMatchObject({ savedVersionId: "ver_3", changeNotApplied: { reason } });
+    expect(await run({ versionId: "ver_3" })).not.toHaveProperty("changeNotApplied");
+    expect(await run({ versionId: "ver_3", changeNotApplied: { reason: 7 } })).not.toHaveProperty("changeNotApplied");
+    expect(await run({ awaitingInput: true, versionId: "ver_3", changeNotApplied: { reason } }))
+      .not.toHaveProperty("changeNotApplied");
+  });
+
   it("observes a late server repair without starting client jobs", async () => {
     const store = createMessageStore();
     const { ctx, spies } = createContext(store.setMessages);

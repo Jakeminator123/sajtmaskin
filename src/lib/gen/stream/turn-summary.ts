@@ -74,8 +74,8 @@ export type TurnSummaryInput = {
   autofixFixCount?: number;
   /** Files whose new content was rejected because it shrank too much. */
   rejectedShrinks?: ReadonlyArray<{ file: string }> | null;
-  /** Files reverted by the element-preservation guard. */
-  rejectedStructural?: ReadonlyArray<{ file: string }> | null;
+  /** Files reverted by the element-preservation guard, with what each dropped. */
+  rejectedStructural?: ReadonlyArray<RejectedStructuralFile> | null;
   unfulfilledStructuralEdits?: number;
   focusedIllustration?: ReturnType<typeof import("../context/focused-illustration").assessFocusedIllustration>;
   replacedContactFormRoute?: string;
@@ -209,6 +209,72 @@ export function summarizeVersionChanges(
     else unchangedCount += 1;
   }
   return { created, modified, unchangedCount };
+}
+
+export type RejectedStructuralFile = {
+  file: string;
+  /** Empty when the file was reverted only because it imports, or is imported by, one that dropped something. */
+  droppedElements?: ReadonlyArray<{ kind: string }>;
+};
+
+/**
+ * The element-preservation guard's kinds (`structural-markup.ts`) in the
+ * owner's words. An unknown kind still gets a plain phrase.
+ */
+const DROPPED_ELEMENT_WORDS: Readonly<Record<string, string>> = {
+  form: "ett formulär",
+  "svg-block": "en illustration",
+  video: "en video",
+  "video-component": "en video",
+  audio: "ett ljudklipp",
+  iframe: "en inbäddad del",
+  object: "en inbäddad del",
+  embed: "en inbäddad del",
+  map: "en inbäddad del",
+  canvas: "en animerad grafik",
+  "r3f-canvas": "en 3D-scen",
+  "rapier-physics": "en 3D-scen",
+};
+
+function guardReasonSentence(
+  rejectedStructural: ReadonlyArray<RejectedStructuralFile>,
+  hasShrinks: boolean,
+): string {
+  const removed = uniqueLabels(rejectedStructural.flatMap(({ droppedElements }) =>
+    (droppedElements ?? []).map(({ kind }) => DROPPED_ELEMENT_WORDS[kind] ?? "en del av sidan")));
+  const parts: string[] = [];
+  if (removed.length > 0) parts.push(`tog bort ${joinSwedish(removed)}`);
+  if (hasShrinks) parts.push("tog bort mycket av det befintliga innehållet");
+  return parts.length > 0
+    ? `Ändringsskyddet stoppade den eftersom den ${joinSwedish(parts)}, och jag kunde inte bekräfta att du bad om det.`
+    : "Ändringsskyddet stoppade den för att skydda befintligt innehåll.";
+}
+
+/**
+ * A follow-up whose every change the merge guards reverted: a guard fired and
+ * the saved project is the previous one, file for file. The version is a copy
+ * of its base, so nobody may call it done (night builds 1 and 27,
+ * 2026-12-09). Returns the owner-facing reason, or `null` when anything was
+ * saved, no guard fired, or there is no previous project to compare with.
+ * Shared by the receipt and the `done` event so the two cannot disagree.
+ */
+export function describeRevertedChange(input: {
+  files: ReadonlyArray<TurnSummaryFile>;
+  previousFiles?: ReadonlyArray<TurnSummaryFile> | null;
+  rejectedShrinks?: ReadonlyArray<{ file: string }> | null;
+  rejectedStructural?: ReadonlyArray<RejectedStructuralFile> | null;
+}): { reason: string } | null {
+  const shrinks = input.rejectedShrinks ?? [];
+  const structural = input.rejectedStructural ?? [];
+  if (shrinks.length === 0 && structural.length === 0) return null;
+  const previousFiles = input.previousFiles ?? [];
+  if (previousFiles.length === 0 || input.files.length === 0) return null;
+  const changes = summarizeVersionChanges(input.files, previousFiles);
+  if (changes.created.length + changes.modified.length > 0) return null;
+  // A dropped file is a change too, even though the receipt does not list it.
+  const saved = new Set(input.files.map(({ path }) => normalizePath(path)));
+  if (previousFiles.some(({ path }) => !saved.has(normalizePath(path)))) return null;
+  return { reason: guardReasonSentence(structural, shrinks.length > 0) };
 }
 
 function listFiles(paths: ReadonlyArray<string>): string {
@@ -417,6 +483,11 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
   const rejectedFiles = [...(rejectedShrinks ?? []), ...(rejectedStructural ?? [])];
   const incompleteEdit = rejectedFiles.length > 0 || unfulfilledStructuralEdits > 0 ||
     Boolean(focusedIllustration && focusedIllustration !== "updated");
+  // The guards reverted everything: say why in the owner's words and keep the
+  // file names for the details drawer.
+  const reverted = isRepair || isInit
+    ? null
+    : describeRevertedChange({ files, previousFiles, rejectedShrinks, rejectedStructural });
   let nothingChanged = false;
 
   if (isRepair) {
@@ -448,7 +519,10 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     const createdAreas = describeSiteAreas(changes.created, "created");
     if (touchedCount === 0) {
       nothingChanged = true;
-      if (incompleteEdit) addOutcome("Jag kunde inte genomföra ändringen. Filerna är kvar som förut.");
+      // «Sajten är kvar» only when the saved project is the base file for file
+      // (`describeRevertedChange` also rules out a dropped file).
+      if (reverted) addOutcome(`Jag kunde inte genomföra ändringen. Sajten är kvar som förut. ${reverted.reason}`);
+      else if (incompleteEdit) addOutcome("Jag kunde inte genomföra ändringen. Filerna är kvar som förut.");
       else sentences.push("Klart — inga filer behövde ändras, så sajten är densamma som förut.");
     } else {
       if (incompleteEdit) addOutcome("Jag sparade de delar av ändringen som kunde genomföras.");
@@ -472,7 +546,11 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
   }
 
   const skipped = uniqueLabels(rejectedFiles.map(({ file }) => basename(file)));
-  if (skipped.length > 0) {
+  if (skipped.length > 0 && reverted) {
+    const detail = `Återställda filer: ${joinSwedish(skipped)}.`;
+    technical.push(detail);
+    outcomeTechnical.push(detail);
+  } else if (skipped.length > 0) {
     addOutcome(
       `Jag utelämnade ändringarna i ${joinSwedish(skipped)} för att skydda befintligt innehåll och filer som hör ihop.`,
     );
@@ -490,7 +568,8 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     addOutcome("Den markerade illustrationen ändrades i de sparade filerna. Interaktionen är ännu obekräftad.");
   }
 
-  if (autofixFixCount > 0) technical.push(smallFixesSentence(autofixFixCount));
+  // Repairs to a reverted change were thrown away with it.
+  if (autofixFixCount > 0 && !reverted) technical.push(smallFixesSentence(autofixFixCount));
 
   // After "what I kept" (which qualifies what changed) and before the preview
   // sentence, so the receipt still ends on the next step. Only on a turn the
@@ -519,6 +598,8 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     sentences.push(
       "Förhandsvisningen byter till den nya versionen när den är redo, vilket kan ta en stund. Vill du ändra något mer?",
     );
+  } else if (reverted) {
+    addOutcome("Säg till om du vill att jag försöker på ett annat sätt.");
   }
 
   return {

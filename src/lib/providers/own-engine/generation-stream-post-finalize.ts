@@ -11,6 +11,7 @@ import { parseCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { logPreviewLifecycleTelemetry } from "@/lib/gen/preview/lifecycle-telemetry";
 import { getPreviewHostBaseUrl } from "@/lib/gen/preview/tier2-config";
 import type { FinalizeResult } from "@/lib/gen/stream/finalize-version";
+import { describeRevertedChange, parseTurnSummaryFiles } from "@/lib/gen/stream/turn-summary";
 import {
   resolvePostFinalizePreviewBlockedState,
   shouldTriggerPostFinalizePreview,
@@ -135,6 +136,8 @@ export async function runOwnEngineStreamPostFinalize(params: {
   recoveredAfterStreamAbort?: boolean;
   /** 0 = first generation, 1+ = quality-gate-triggered repair pass. */
   repairPassIndex?: number;
+  /** The project this follow-up started from; absent on a first build. */
+  previousFiles?: ReadonlyArray<{ path: string; content: string }> | null;
 }): Promise<void> {
   const {
     sse: { enc, safeEnqueue: deliverSse },
@@ -254,6 +257,20 @@ export async function runOwnEngineStreamPostFinalize(params: {
     safeEnqueue(enc.encode(formatSSEEvent("turn-summary", { text: finalized.turnSummary })));
   }
 
+  // The guards reverted the whole follow-up and the saved version is a copy
+  // of its base. Same check as the turn receipt (`buildTurnSummaryReceipt`),
+  // so the agent chat cannot call the copy done while the receipt says
+  // nothing changed. Like the receipt, never on a first build.
+  const changeNotApplied = repairPassIndex === 0 && buildSpec.generationMode === "followUp" &&
+    (finalized.rejectedStructural.length > 0 || finalized.rejectedShrinks.length > 0)
+    ? describeRevertedChange({
+        files: parseTurnSummaryFiles(finalized.filesJson ?? ""),
+        previousFiles: params.previousFiles,
+        rejectedShrinks: finalized.rejectedShrinks,
+        rejectedStructural: finalized.rejectedStructural,
+      })
+    : null;
+
   // `done` confirms that version persistence/finalize finished. Live preview is a separate
   // post-done phase and only becomes canonical on `preview-ready` (or explicit GET status/routes).
   safeEnqueue(
@@ -280,6 +297,7 @@ export async function runOwnEngineStreamPostFinalize(params: {
         ...(finalized.rejectedStructural.length > 0
           ? { rejectedStructural: finalized.rejectedStructural }
           : {}),
+        ...(changeNotApplied ? { changeNotApplied } : {}),
         ...(finalized.crossFileStubs.length > 0
           ? { crossFileStubs: finalized.crossFileStubs }
           : {}),

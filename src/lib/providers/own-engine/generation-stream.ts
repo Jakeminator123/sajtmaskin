@@ -808,6 +808,7 @@ export function createOwnEngineGenerationStream(
             },
             recoveredAfterStreamAbort: options?.recoveredAfterStreamAbort === true,
             repairPassIndex: targetVersionId ? 1 : 0,
+            previousFiles: previousFiles ?? null,
           });
         } catch (error) {
           if (!doneEmitted) postFinalizeError = error;

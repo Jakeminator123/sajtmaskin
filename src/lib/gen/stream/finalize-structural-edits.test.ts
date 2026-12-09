@@ -14,7 +14,7 @@ import type { DossierEntry } from "@/lib/gen/dossiers";
 import { serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { resolveLocalImportPath } from "@/lib/gen/preview/utils";
 import { prepareGeneratedProjectCandidate } from "./finalize-merge";
-import { buildTurnSummaryReceipt } from "./turn-summary";
+import { buildTurnSummaryReceipt, describeRevertedChange, TURN_SUMMARY_TECHNICAL_PREFIX } from "./turn-summary";
 
 vi.mock("@/lib/logging/dev-log", () => ({ devLogAppend: vi.fn() }));
 
@@ -633,5 +633,99 @@ describe("structural changes through normal project preparation and rendering", 
     });
     expect(html).toContain("<video");
     expect(receipt.outcomeSummary).toContain("återstår att rätta");
+  });
+});
+
+// Nattbyggena 2026-12-09 (spår O). Vakten backade hela följdändringen, men
+// chatten kallade den sparade kopian av basversionen «klar». Fixturerna har
+// samma form som de verkliga filerna och ger exakt samma vaktsignatur som
+// serverloggen: bygge 1 (f215d840) och bygge 27 (b63a7ed8).
+describe("a follow-up the guard reverts completely", () => {
+  const demoForm = code("components/demo-form.tsx",
+    "export default function DemoForm({ kind }: { kind: string }) {\n" +
+    '  return <form data-kind={kind}><input name="namn" /><button>Skicka</button></form>;\n}');
+  const contactSection = (rows: string, withForm: boolean) => code("components/contact-section.tsx",
+    'import DemoForm from "./demo-form";\n' +
+    'export default function ContactSection() { return <section id="kontakt"><h2>Kontakt</h2>' + rows +
+    (withForm ? '<DemoForm kind="contact" />' : "") + "</section>; }");
+  const home = (rows: string) => page(
+    "<main><h1>Café vid kanalen</h1>" + rows + '<DemoForm kind="booking" /><ContactSection /></main>',
+    "app/page.tsx",
+    'import ContactSection from "../components/contact-section";\nimport DemoForm from "../components/demo-form";',
+  );
+  const contactPage = page("<ContactSection />", "app/contact/page.tsx",
+    'import ContactSection from "../../components/contact-section";');
+  const menuRows = "<ul><li>Från köket: Rätt anges senare</li><li>Från caféet: Produkt anges senare</li></ul>";
+  const contactRows = "<ul><li>Telefon: anges senare</li><li>E-post: anges senare</li></ul>";
+  const cafe = [home(menuRows), contactSection(contactRows, true), contactPage, demoForm];
+
+  const survey = code("components/survey-illustrations.tsx",
+    'export function SurveyMap() { return <svg role="img" viewBox="0 0 640 360">' +
+    '<path d="M0 0h640v360H0z" fill="none" stroke="black" />'.repeat(5) + "</svg>; }");
+  const hero = (withArt: boolean) => page(
+    '<main><section id="hero"><h1>Drönarburen laserskanning</h1><a href="/offert">Be om en offert</a>' +
+    (withArt ? "<SurveyMap />" : "") + "</section></main>",
+    "app/page.tsx",
+    withArt ? 'import { SurveyMap } from "../components/survey-illustrations";' : "",
+  );
+  const drone = [hero(true), survey];
+
+  const mainText = (summary: string | null) => (summary ?? "").split(`\n\n${TURN_SUMMARY_TECHNICAL_PREFIX}`)[0];
+
+  it("bygge 1: says why nothing changed when the rows edit also dropped the contact form", () => {
+    const { files, result, receipt } = finalize(cafe, [home(""), contactSection("", false)]);
+    // Samma ordning som telemetrin i DEV: page.tsx backades bara för att den
+    // importerar contact-section.tsx, som tappade formuläret på / och /contact.
+    expect(result.rejectedStructural).toEqual([
+      { file: "app/page.tsx", droppedElements: [] },
+      { file: "components/contact-section.tsx", droppedElements: [{ kind: "form", label: "form" }, { kind: "form", label: "form" }] },
+    ]);
+    expect(new Set(files.map(({ path, content }) => `${path}\n${content}`)))
+      .toEqual(new Set(cafe.map(({ path, content }) => `${path}\n${content}`)));
+    const reverted = describeRevertedChange({ files, previousFiles: cafe, rejectedStructural: result.rejectedStructural });
+    expect(reverted).toEqual({
+      reason: "Ändringsskyddet stoppade den eftersom den tog bort ett formulär, och jag kunde inte bekräfta att du bad om det.",
+    });
+    const main = mainText(receipt.fallbackSummary);
+    expect(main).toContain("Jag kunde inte genomföra ändringen. Sajten är kvar som förut.");
+    expect(main).toContain(reverted!.reason);
+    expect(main).toContain("Säg till om du vill att jag försöker på ett annat sätt.");
+    expect(main).not.toMatch(/\.tsx|Klart|Förhandsvisningen/);
+    expect(receipt.fallbackSummary).toContain(`${TURN_SUMMARY_TECHNICAL_PREFIX} Återställda filer: page.tsx och contact-section.tsx.`);
+    expect(receipt.outcomeSummary).toContain(reverted!.reason);
+  });
+
+  it("bygge 1, control: the same rows edit that keeps the form is saved and not called reverted", () => {
+    const { files, result, receipt } = finalize(cafe, [home(""), contactSection("", true)]);
+    expect(result.rejectedStructural).toEqual([]);
+    expect(describeRevertedChange({ files, previousFiles: cafe, rejectedStructural: result.rejectedStructural })).toBeNull();
+    expect(receipt.fallbackSummary).toContain("Klart — jag har sparat en ny version av sajten.");
+  });
+
+  it("bygge 27: says why nothing changed when the hero illustration was removed", () => {
+    const { files, result, receipt } = finalize(drone, [hero(false)]);
+    expect(result.rejectedStructural).toEqual([
+      { file: "app/page.tsx", droppedElements: [{ kind: "svg-block", label: "inline SVG illustration" }] },
+    ]);
+    const reverted = describeRevertedChange({ files, previousFiles: drone, rejectedStructural: result.rejectedStructural });
+    expect(reverted?.reason).toBe(
+      "Ändringsskyddet stoppade den eftersom den tog bort en illustration, och jag kunde inte bekräfta att du bad om det.",
+    );
+    const main = mainText(receipt.fallbackSummary);
+    expect(main).toContain("Jag kunde inte genomföra ändringen.");
+    expect(main).toContain(reverted!.reason);
+    expect(main).not.toContain("page.tsx");
+    expect(receipt.fallbackSummary).toContain("Återställda filer: page.tsx.");
+  });
+
+  it("keeps the old wording when the guard reverted only part of the change", () => {
+    const contact = page("<main><h1>Gammal kontaktrubrik</h1></main>", "app/kontakt/page.tsx");
+    const { files, result, receipt } = finalize([...drone, contact],
+      [hero(false), page("<main><h1>Kontakta oss</h1></main>", contact.path)]);
+    expect(result.rejectedStructural).toHaveLength(1);
+    expect(describeRevertedChange({ files, previousFiles: [...drone, contact], rejectedStructural: result.rejectedStructural }))
+      .toBeNull();
+    expect(receipt.fallbackSummary).toContain("Jag sparade de delar av ändringen som kunde genomföras.");
+    expect(receipt.fallbackSummary).toContain("Jag utelämnade ändringarna i page.tsx");
   });
 });

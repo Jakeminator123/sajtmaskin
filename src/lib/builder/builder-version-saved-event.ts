@@ -6,6 +6,11 @@ export interface BuilderVersionSavedDetail {
   baseVersionId?: string;
   actionId?: string;
   turnId?: string;
+  /**
+   * The guards reverted the whole change and the version is a copy of its
+   * base (`changeNotApplied` on `done`). The reason is written for the owner.
+   */
+  changeNotApplied?: { reason: string };
 }
 
 export function dispatchBuilderVersionSaved(detail: BuilderVersionSavedDetail): void {

@@ -15,6 +15,7 @@ import {
   shouldRecordCampaignFollowupInScope,
 } from "@/lib/kostnadsfri/agent-campaign-script";
 import { describeQuickEditReceipt } from "@/lib/openclaw/quick-edit-receipt";
+import { staleProposalModelNote } from "@/lib/openclaw/historic-proposal";
 import { collectOpenClawClientContext } from "@/lib/openclaw/client-context";
 import {
   consumeGatewayStream,
@@ -47,6 +48,7 @@ import {
   readActiveBuilderTarget,
   readBuilderAnchor,
   readBuilderAnchorIndex,
+  readBuilderTurnSnapshot,
 } from "@/lib/openclaw/builder-target";
 import {
   normalizeOpenClawClientMessages,
@@ -401,6 +403,16 @@ export function useOpenClawChat() {
       const selectedContext = reference
         ? `\n\n[Valt agentförslag – underlag för den här turen]\n${JSON.stringify(reference)}\nUtgå enbart från denna valda del. Om något är oklart, fråga. Om åtgärden körs direkt eller visas som ett förslag står under [BYGGMEDGIVANDE].`
         : "";
+      // The card for a proposal also loses its button when the customer looks at
+      // an older version; the builder says so for the version this turn sees.
+      const liveView = readBuilderTurnSnapshot();
+      const proposalView = {
+        activeVersionId: clientContext?.activeVersionId,
+        versionIsLatest:
+          liveView && liveView.activeVersionId === clientContext?.activeVersionId
+            ? liveView.versionIsLatest
+            : undefined,
+      };
       // H23: older read rounds become a short marker, and over the message cap
       // they give way first, so the conversation itself keeps its places.
       const apiMessages = normalizeOpenClawClientMessages(compactOpenClawReadHistory(
@@ -409,7 +421,10 @@ export function useOpenClawChat() {
           content: m.content + (m.id === userMsg.id ? selectedContext : "") +
             (m.quickEditReceipt && m.quickEditReceipt.actionId === m.id
               ? `\n\n[Utfall för åtgärd i den här turen] ${describeQuickEditReceipt(m.quickEditReceipt)}`
-              : ""),
+              : "") +
+            // A proposal made against an older version has no usable card; the
+            // model must not send the customer back to it.
+            staleProposalModelNote(m, proposalView),
         })),
         { maxMessages: OPENCLAW_CHAT_MAX_MESSAGES },
       ));
