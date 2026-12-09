@@ -1,5 +1,13 @@
+import type { Metadata } from "next";
 import { describe, expect, it } from "vitest";
-import { PUBLIC_CANONICAL_ORIGIN } from "@/lib/public-canonical-url";
+import { PUBLISHED_BLOG_POSTS } from "@/lib/blog/posts";
+import { PUBLIC_CANONICAL_ORIGIN, publicCanonicalPath } from "@/lib/public-canonical-url";
+import { createSeoLandingMetadata } from "@/lib/seo-landing-pages/metadata";
+import { SEO_LANDING_SLUGS } from "@/lib/seo-landing-pages/registry";
+import { V0_CATEGORIES } from "@/lib/templates/template-data";
+import sitemap from "./sitemap";
+import { generateMetadata as generateBlogPostMetadata } from "./blogg/[slug]/page";
+import { metadata as teknikMetadata } from "./teknik/page";
 import { metadata as faqMetadata } from "./faq/layout";
 import { metadata as builderMetadata } from "./builder/layout";
 import { metadata as projectsMetadata } from "./projects/layout";
@@ -77,6 +85,48 @@ describe("public and private SEO metadata", () => {
     }
   });
 
+  // Loopia's SEO report (2026-12) flagged short titles. Every sitemap page needs its own
+  // title and description, and the rendered title should fit in a search result.
+  it("gives every sitemap page a unique title and description that fit in search results", async () => {
+    const pages: Record<string, Metadata> = {
+      [PUBLIC_CANONICAL_ORIGIN]: homeMetadata,
+      [publicCanonicalPath("/templates")]: templatesMetadata,
+      [publicCanonicalPath("/teknik")]: teknikMetadata,
+      [publicCanonicalPath("/faq")]: faqMetadata,
+      [publicCanonicalPath("/om")]: omMetadata,
+      [publicCanonicalPath("/exempel")]: exempelMetadata,
+      [publicCanonicalPath("/priser")]: priserMetadata,
+      [publicCanonicalPath("/terms")]: termsMetadata,
+      [publicCanonicalPath("/privacy")]: privacyMetadata,
+      [publicCanonicalPath("/blogg")]: bloggMetadata,
+    };
+    for (const post of PUBLISHED_BLOG_POSTS) {
+      pages[publicCanonicalPath(`/blogg/${post.slug}`)] = await generateBlogPostMetadata({
+        params: Promise.resolve({ slug: post.slug }),
+      });
+    }
+    for (const slug of SEO_LANDING_SLUGS) {
+      pages[publicCanonicalPath(`/${slug}`)] = createSeoLandingMetadata(slug);
+    }
+
+    const sitemapUrls = sitemap().map((entry) => entry.url);
+    expect(Object.keys(pages).sort()).toEqual([...sitemapUrls].sort());
+
+    const renderedTitle = (metadata: Metadata) => {
+      const { title } = metadata;
+      if (title && typeof title === "object" && "absolute" in title) return title.absolute;
+      return `${String(title)} | Sajtmaskin`;
+    };
+    const titles = sitemapUrls.map((url) => renderedTitle(pages[url]));
+    const descriptions = sitemapUrls.map((url) => String(pages[url].description ?? ""));
+    for (const [index, url] of sitemapUrls.entries()) {
+      expect(titles[index].length, `${url}: ${titles[index]}`).toBeLessThanOrEqual(75);
+      expect(descriptions[index].length, `${url} saknar beskrivning`).toBeGreaterThan(0);
+    }
+    expect(new Set(titles).size, "dubblett bland titlarna").toBe(titles.length);
+    expect(new Set(descriptions).size, "dubblett bland beskrivningarna").toBe(descriptions.length);
+  });
+
   it("marks app-internal surfaces noindex", () => {
     expect(builderMetadata.robots).toEqual(NOINDEX);
     expect(projectsMetadata.robots).toEqual(NOINDEX);
@@ -94,5 +144,12 @@ describe("public and private SEO metadata", () => {
     });
     expect(metadata.title).toBe("AI");
     expect(metadata.robots).toEqual(expect.objectContaining({ index: false }));
+    expect(String(metadata.description)).toMatch(/^AI-drivna mallar och komponenter\. /);
+    for (const type of Object.keys(V0_CATEGORIES)) {
+      const { description } = await generateCategoryMetadata({ params: Promise.resolve({ type }) });
+      const length = String(description ?? "").length;
+      expect(length, `/category/${type} description is ${length} characters`).toBeGreaterThanOrEqual(110);
+      expect(length, `/category/${type} description is ${length} characters`).toBeLessThanOrEqual(155);
+    }
   });
 });
