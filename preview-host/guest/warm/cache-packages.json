@@ -34,6 +34,6 @@
     "resend": "^6",
     "server-only": "0.0.1",
     "stripe": "^20",
-    "three": "0.185.1"
+    "three": "0.187.0"
   }
 }

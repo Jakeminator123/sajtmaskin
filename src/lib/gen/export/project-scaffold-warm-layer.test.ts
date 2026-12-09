@@ -125,7 +125,7 @@ describe("guest warm layer = scaffold baseline", () => {
 
 describe("three-stack injection is filtered at the source", () => {
   const injected = {
-    three: "0.185.1",
+    three: "0.187.0",
     "@react-three/fiber": "9.8.2",
     "@react-three/drei": "10.7.9",
     stripe: "^20",
@@ -162,7 +162,7 @@ describe("guest npm cache list = dossier packages outside the baseline", () => {
   it("lists the heavy dossier packages with the range the export pins, and nothing from the baseline", () => {
     const packages = buildPreviewWarmCachePackages();
     expect(packages).toMatchObject({
-      three: "0.185.1",
+      three: "0.187.0",
       "@react-three/fiber": "9.8.2",
       "@react-three/drei": "10.7.9",
       "@lottiefiles/dotlottie-react": "^0.13.0",
@@ -184,7 +184,7 @@ describe("guest npm cache list = dossier packages outside the baseline", () => {
       buildCacheProjectPackageJson(baseline, { ...readCachePackages(cacheListPath), next: "0.0.1" }),
     ) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
     const base = JSON.parse(baseline) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
-    expect(project.dependencies.three).toBe("0.185.1");
+    expect(project.dependencies.three).toBe("0.187.0");
     expect(project.dependencies.next).toBe(base.dependencies.next);
     expect(project.devDependencies).toEqual(base.devDependencies);
   });
@@ -208,7 +208,7 @@ describe("guest npm cache list = dossier packages outside the baseline", () => {
         const manifest = JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8")) as {
           dependencies: Record<string, string>;
         };
-        calls.push({ args, hadPackageJson: manifest.dependencies.three === "0.185.1" });
+        calls.push({ args, hadPackageJson: manifest.dependencies.three === "0.187.0" });
         return true;
       },
     });
@@ -241,7 +241,7 @@ describe("guest npm cache list = dossier packages outside the baseline", () => {
 
     expect(state.mode).toBe("cache-add");
     expect(state.failed).toEqual(["three"]);
-    expect(added).toContain("three@0.185.1");
+    expect(added).toContain("three@0.187.0");
     expect(added).toContain("@rive-app/react-canvas@^4.18.0");
     expect(added).toHaveLength(state.packages);
   });
