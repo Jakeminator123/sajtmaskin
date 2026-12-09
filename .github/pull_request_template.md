@@ -5,7 +5,7 @@
 - Base-SHA:
 - Ursprungsagent: <!-- Cursor bc-<uuid>, Codex-tråd eller "lokal session <namn>". Skriv "människa" om ingen agent skrev diffen. Fältet finns för att utfall, fynd och kvarvarande arbete ska kunna lämnas tillbaka till den som faktiskt skrev PR:n; Cursors egen footer räcker inte eftersom den bara finns på cloud-agenternas PR:er. -->
 
-- [ ] Branchen innehåller aktuell `preview` (base för vanliga PR:ar; promote-PR:ar mot `master` skapas av `npm run promote`); ingen direktpush eller force-push
+- [ ] Branchen utgår från `preview` och saknar textkonflikt mot den; den behöver inte vara uppdaterad (base för vanliga PR:ar; promote-PR:ar mot `master` skapas av `npm run promote`); ingen direktpush eller force-push
 - [ ] Arbets-worktreet behålls tills PR:n är mergad eller stängd
 
 ## Påverkan från `npm run verify:pr -- --plan`

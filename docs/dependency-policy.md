@@ -269,7 +269,7 @@ När controllern armerar auto-merge sätter den också commit-statusen
 ([buggranskning](buggranskning.md)); innehållsvalideringen ovan är granskningen.
 Vid osäkerhet, draft, major/minor, core-/baselinepaket, scriptändring eller
 blandad koddiff stängs eventuell auto-merge av. GitHub
-väntar sedan på strict/up-to-date required checks. Mergepushen startar samma
+väntar sedan på required checks för aktuell head. Mergepushen startar samma
 `push`-CI och deployment som en manuell GitHub-merge. Själva mergebegäran
 använder `DEPENDABOT_AUTOMERGE_TOKEN` (fine-grained PAT eller GitHub App-token),
 inte workflowets `GITHUB_TOKEN`, eftersom GitHub annars undertrycker följande
