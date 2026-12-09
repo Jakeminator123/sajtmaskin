@@ -7,7 +7,10 @@ import {
   priceUsageRow,
   resolveCostBasis,
   resolveCostSource,
+  SERVICE_TIER_SELECT,
+  serviceTierCaveats,
   sourceTableName,
+  summarizeServiceTiers,
 } from "./generation-cost-price.mjs";
 
 const pricing = JSON.parse(
@@ -205,5 +208,34 @@ describe("generation-cost pricing matches billing model-cost", () => {
     });
 
     expect(withCache.totalUsd).toBeLessThan(naive.totalUsd);
+  });
+});
+
+describe("generation-cost served service tier", () => {
+  it("sums the tier-priced ledger and counts calls whose tier is not standard, unknown or unpriced", () => {
+    const tiers = summarizeServiceTiers([
+      { tier_cost_microusd: "2400000", non_standard_tier_rows: 1, unpriced_tier_rows: 0, unknown_tier_rows: 0, uncertain_tier_microusd: "0" },
+      { tier_cost_microusd: "300000", non_standard_tier_rows: 0, unpriced_tier_rows: 1, unknown_tier_rows: 2, uncertain_tier_microusd: "300000" },
+    ]);
+    expect(tiers).toEqual({
+      tierLedgerUsd: 2.7, nonStandardRows: 1, unpricedRows: 1, unknownRows: 2, uncertainUsd: 0.3,
+    });
+
+    const caveats = serviceTierCaveats(tiers, { ledgerUsd: 1.5 });
+    expect(caveats).toHaveLength(2);
+    expect(caveats[0]).toContain("$2.7 i stället för $1.5");
+    expect(caveats[1]).toContain("UNDERSKATTNING MÖJLIG: 2 anrop saknar känd nivå och 1 gick på en nivå utan pris");
+  });
+
+  it("says nothing when every call ran at a known standard tier", () => {
+    const tiers = summarizeServiceTiers([
+      { tier_cost_microusd: 1_000_000, non_standard_tier_rows: 0, unpriced_tier_rows: 0, unknown_tier_rows: 0, uncertain_tier_microusd: 0 },
+    ]);
+    expect(serviceTierCaveats(tiers, { ledgerUsd: 1 })).toEqual([]);
+  });
+
+  it("counts OpenAI rows from before the tier was stored as unknown, and reads the tier cost from meta", () => {
+    expect(SERVICE_TIER_SELECT).toContain("meta->>'priceTierStatus' IS NULL AND provider = 'openai'");
+    expect(SERVICE_TIER_SELECT).toContain("COALESCE((meta->>'tierCostMicroUsd')::bigint, cost_microusd)");
   });
 });

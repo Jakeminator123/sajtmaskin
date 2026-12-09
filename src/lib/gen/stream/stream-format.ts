@@ -72,9 +72,12 @@ interface StreamTextLike {
     finishReason?: string | null;
     usage?: StreamUsageLike;
     response?: { modelId?: string };
+    /** finish-step: carries `openai.serviceTier`, the tier the call was served on. */
+    providerMetadata?: unknown;
   }>;
   usage: PromiseLike<StreamUsageLike>;
   totalUsage?: PromiseLike<StreamUsageLike>;
+  providerMetadata?: PromiseLike<unknown>;
 }
 
 function aggregateUsage(result: StreamTextLike): PromiseLike<StreamUsageLike> {
@@ -336,6 +339,7 @@ export function createCodeGenSSEStream(
       const streamStartedAt = Date.now();
       const completedSteps: Array<{
         usage: StreamUsageLike;
+        providerMetadata?: unknown;
         model?: string;
         durationMs: number | null;
         errorCode: string | null;
@@ -373,6 +377,7 @@ export function createCodeGenSSEStream(
             recordLlmUsage({
               ...common,
               usage: step.usage,
+              providerMetadata: step.providerMetadata,
               model: step.model || defaultModel,
               durationMs: step.durationMs,
               errorCode: step.errorCode,
@@ -604,6 +609,9 @@ export function createCodeGenSSEStream(
                 if (part.usage) {
                   completedSteps.push({
                     usage: part.usage,
+                    ...(part.providerMetadata !== undefined
+                      ? { providerMetadata: part.providerMetadata }
+                      : {}),
                     model: part.response?.modelId,
                     durationMs: stepStartedAt === null ? null : Date.now() - stepStartedAt,
                     errorCode: part.finishReason === "length" ? "output_truncated"

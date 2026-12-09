@@ -20,6 +20,8 @@ import { classifyFollowUpIntentWithStrategy } from "./follow-up-intent-router";
 
 const MESSAGE = "Ändra rubriken till Hej från mätprovet";
 const LABELS = { llmIntent: "capability-add", keywordIntent: "clear-refine" };
+// The mocked response carries no service_tier, so the row says its tier is unknown.
+const UNKNOWN_TIER = { priceTier: "unknown", priceTierStatus: "unknown", tierCostMicroUsd: expect.any(Number) };
 
 describe("follow-up classifier usage insert", () => {
   beforeEach(() => {
@@ -44,9 +46,10 @@ describe("follow-up classifier usage insert", () => {
   );
 
   it.each([
-    { usage: { inputTokens: 120, outputTokens: 4 }, input: 120, output: 4 },
-    { usage: undefined, input: null, output: null },
-  ])("inserts both labels once with provider usage $usage", async ({ usage, input, output }) => {
+    { usage: { inputTokens: 120, outputTokens: 4 }, input: 120, output: 4, tier: UNKNOWN_TIER },
+    // No tokens: nothing to price, so no tier fields either.
+    { usage: undefined, input: null, output: null, tier: {} },
+  ])("inserts both labels once with provider usage $usage", async ({ usage, input, output, tier }) => {
     vi.stubEnv(MATCH_FOLLOW_UP_INTENT_ENV_KEY, "small-llm");
     generateObject.mockResolvedValueOnce({ object: { intent: LABELS.llmIntent }, usage });
 
@@ -59,7 +62,7 @@ describe("follow-up classifier usage insert", () => {
       phase: "classifier",
       workload: "match_classifier",
       ok: true,
-      meta: LABELS,
+      meta: { ...LABELS, ...tier },
       input_tokens: input,
       output_tokens: output,
     }));
@@ -81,7 +84,7 @@ describe("follow-up classifier usage insert", () => {
     expect(insertValues).toHaveBeenCalledWith(expect.objectContaining({
       ok: false,
       error_code: "UnexpectedFollowUpIntent",
-      meta: { keywordIntent: LABELS.keywordIntent },
+      meta: { keywordIntent: LABELS.keywordIntent, ...UNKNOWN_TIER },
       input_tokens: 120,
       output_tokens: 4,
     }));
@@ -102,7 +105,7 @@ describe("follow-up classifier usage insert", () => {
     expect(insertValues).toHaveBeenCalledWith(expect.objectContaining({
       ok: false,
       error_code: "NoObjectGeneratedError",
-      meta: { keywordIntent: LABELS.keywordIntent },
+      meta: { keywordIntent: LABELS.keywordIntent, ...UNKNOWN_TIER },
       input_tokens: 90,
       output_tokens: 0,
     }));

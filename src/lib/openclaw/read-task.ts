@@ -227,7 +227,7 @@ export async function answerOpenClawReadTask(request: Request, raw: unknown, que
       }
       recordLlmUsage({
         phase: "openclaw", workload, model, userId: user.id, usage: response.usage,
-        durationMs: Date.now() - startedAt, ok: !failure, errorCode: failure?.code,
+        serviceTier: response.service_tier ?? null, durationMs: Date.now() - startedAt, ok: !failure, errorCode: failure?.code,
       });
       if (failure) return NextResponse.json({ error: failure.message }, { status: 502 });
       return NextResponse.json({ answer, sources: [...new Set(source ? [source.url, ...sources] : sources)] });

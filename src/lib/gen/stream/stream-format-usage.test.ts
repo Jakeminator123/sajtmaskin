@@ -21,6 +21,7 @@ type StreamPart = {
   error?: unknown;
   usage?: { inputTokens: number; outputTokens: number };
   response?: { modelId: string };
+  providerMetadata?: unknown;
 };
 
 type StreamResultLike = Parameters<typeof createCodeGenSSEStream>[0];
@@ -101,6 +102,17 @@ describe("codegen-strömmens tokenloggning", () => {
     expect(recordLlmUsage.mock.calls.map(([row]) => [row.model, row.usage, row.ok])).toEqual([
       [response.modelId, first, true], [response.modelId, second, true],
     ]);
+  });
+
+  it("skickar varje stegs providerMetadata vidare så raden får den nivå OpenAI körde på", async () => {
+    const usage = { inputTokens: 1_000, outputTokens: 100 };
+    const fast = { openai: { responseId: "resp_1", serviceTier: "priority" } };
+    await drain(createResult([
+      { type: "start-step" }, { type: "finish-step", usage, providerMetadata: fast },
+      { type: "start-step" }, { type: "finish-step", usage },
+      { type: "finish", finishReason: "stop" },
+    ], usage));
+    expect(recordLlmUsage.mock.calls.map(([row]) => row.providerMetadata)).toEqual([fast, undefined]);
   });
 
   it("bevarar ett färdigt stegs kostnad när nästa steg avbryts utan tokenkvitto", async () => {

@@ -47,7 +47,7 @@ export async function rewriteQuickSite(site: QuickSite, wish: string, userId: st
     providerOptions: workloadOpenAIProviderOptions(COPY_WORKLOAD, modelId),
   });
   recordLlmUsage({ phase: "prompt_assist", model: modelId, usage: answer.usage,
-    durationMs: Date.now() - start, userId, sessionId, meta: { workload: COPY_WORKLOAD } });
+    providerMetadata: answer.providerMetadata, durationMs: Date.now() - start, userId, sessionId, meta: { workload: COPY_WORKLOAD } });
   const heading = answer.object.heading.trim();
   const introduction = answer.object.introduction.trim();
   if (!heading || !introduction || heading.length > 110 || introduction.length > 480 ||

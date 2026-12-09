@@ -7,6 +7,11 @@
     {
       "vendor": "OpenAI",
       "url": "https://developers.openai.com/api/docs/pricing",
+      "note": "Read 2026-12-09, tab Fast: GPT-6.2 Astra $16/$0.80/$80 (30-minute cache write $20), GPT-6.2 Sol $4/$0.20/$20 (cache write $5), short context; long context is 2x input and cache, 1.5x output, the same threshold as standard. The page says 'Priority processing was renamed Fast mode on July 30, 2026', so the key here stays 'priority' and a response with service_tier 'fast' or 'priority' is priced with it. Ultrafast is not added. The API reference says an unset service_tier means 'auto', which uses the project setting."
+    },
+    {
+      "vendor": "OpenAI",
+      "url": "https://developers.openai.com/api/docs/pricing",
       "note": "Verified 2026-11-27 for GPT-6.2 Sol, GPT-6.2 Astra and GPT-6.1 Terra. Standard rates use 30-minute cache writes and the 272K long-context threshold."
     },
     {
@@ -42,7 +47,7 @@
   },
   "notes": [
     "cachedInput is the discounted rate for prompt-cache HITS; cacheWriteInput is the provider's cache-creation rate. Runtime logging stores both categories separately.",
-    "Tiers: standard = default sync API. batch = Batch API (~50% off, async). flex = Flex processing (cheaper, slower). priority = Priority processing (premium latency).",
+    "Tiers: standard = default sync API. batch = Batch API (~50% off, async). flex = Flex processing (cheaper, slower). priority = Priority processing (premium latency), named Fast by OpenAI since 2026-07-30. llm_usage prices each OpenAI call at the tier the response reports (meta.priceTier); cost_microusd stays at standard because customer billing reads it.",
     "Codex-suffixed models (gpt-5.3-codex) are NOT on the public per-token pricing page and are billed via the Codex credit rate card; the value here is an ESTIMATE flagged with estimated:true.",
     "Regional processing (data residency) endpoints add a 10% uplift for models released on/after 2026-03-05 — not modeled here.",
     "GPT-6.2 Astra is the Hög (premium) and Extra hög (ultra) build model. Admission start requirements live in GENERATION_START_CREDITS (src/lib/credits/pricing.ts); settlement uses these per-token rates at 1 kr = 1 credit and may finish at most 10 credits below zero (H03)."
@@ -57,7 +62,8 @@
         "aboveMultiplier": { "input": 2, "output": 1.5 }
       },
       "tiers": {
-        "standard": { "input": 2, "cachedInput": 0.1, "cacheWriteInput": 2.5, "output": 10 }
+        "standard": { "input": 2, "cachedInput": 0.1, "cacheWriteInput": 2.5, "output": 10 },
+        "priority": { "input": 4, "cachedInput": 0.2, "cacheWriteInput": 5, "output": 20 }
       }
     },
     "gpt-6.2-astra": {
@@ -69,7 +75,8 @@
         "aboveMultiplier": { "input": 2, "output": 1.5 }
       },
       "tiers": {
-        "standard": { "input": 8, "cachedInput": 0.4, "cacheWriteInput": 10, "output": 40 }
+        "standard": { "input": 8, "cachedInput": 0.4, "cacheWriteInput": 10, "output": 40 },
+        "priority": { "input": 16, "cachedInput": 0.8, "cacheWriteInput": 20, "output": 80 }
       }
     },
     "gpt-6.1-terra": {

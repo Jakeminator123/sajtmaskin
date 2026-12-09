@@ -64,7 +64,7 @@ export async function searchWebForAgent(
       : !searched || sources.length === 0 ? "unverified" as const : null;
   recordLlmUsage({
     phase: "openclaw", workload, model, userId: options.userId, usage: response.usage,
-    durationMs: Date.now() - startedAt, ok: !failure, errorCode: failure ?? undefined,
+    serviceTier: response.service_tier ?? null, durationMs: Date.now() - startedAt, ok: !failure, errorCode: failure ?? undefined,
   });
   return failure ? { ok: false, reason: failure } : { ok: true, answer, sources };
 }

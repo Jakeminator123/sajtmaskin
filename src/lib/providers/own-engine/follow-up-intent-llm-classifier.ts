@@ -151,6 +151,7 @@ export async function llmClassifyFollowUpIntent(
       workload: "match_classifier",
       model: modelId,
       usage: responseUsage,
+      providerMetadata: result.providerMetadata,
       retainWithoutTokens: Boolean(meta?.keywordIntent),
       durationMs: Date.now() - classifierStartedAt,
       meta,

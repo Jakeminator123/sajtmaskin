@@ -22,7 +22,10 @@ import {
   resolveCostBasis,
   priceUsageRow,
   resolveCostSource,
+  SERVICE_TIER_SELECT,
+  serviceTierCaveats,
   sourceTableName,
+  summarizeServiceTiers,
   usd,
 } from "./generation-cost-price.mjs";
 
@@ -167,7 +170,8 @@ try {
             COUNT(*) FILTER (
               WHERE cost_microusd IS NULL
                 AND COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) > 0
-            )::int AS unledgered_billable_rows`;
+            )::int AS unledgered_billable_rows,
+            ${SERVICE_TIER_SELECT}`;
   const legacySelect = `model,
             COUNT(*)::int AS rows,
             COALESCE(SUM(prompt_tokens), 0)::bigint AS prompt_tokens,
@@ -323,8 +327,13 @@ try {
   totals.ledgerRows = costBasis.ledgerRows;
   totals.rowsWithoutLedger = costBasis.rowsWithoutLedger;
   totals.unledgeredBillableRows = costBasis.unledgeredBillableRows;
+  // Served tier (meta). Totalen ovan är standardpris; det här visar vad den
+  // blir med rätt nivå och hur mycket som är osäkert.
+  const serviceTiers = source === "usage" ? summarizeServiceTiers(byModelRaw) : null;
+  if (serviceTiers) totals.serviceTiers = serviceTiers;
 
   const caveats = [];
+  if (serviceTiers) caveats.push(...serviceTierCaveats(serviceTiers, totals));
   if (source === "usage") {
     caveats.push(
       "Källa: llm_usage (alla faser). Cache-träffar prissätts med cachedInput; reasoning ingår i output och räknas inte två gånger. Long-context-påslag sitter i ledgern per anrop — inte på summerade tokens.",
@@ -402,6 +411,7 @@ try {
       );
     }
     if (unpriced.length) console.log(`  Oprissatta modeller: ${unpriced.map((m) => m.model).join(", ")}`);
+    for (const line of serviceTiers ? serviceTierCaveats(serviceTiers, totals) : []) console.log(`  ${line}`);
   }
 } catch (err) {
   try {
