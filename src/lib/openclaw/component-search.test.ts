@@ -40,11 +40,20 @@ describe("search_components action", () => {
     expect(parseSearchComponentsAction({
       type: "search_components",
       queries: ["pricing"],
-      registries: [" @Tailark-OSS ", "@tailark-oss", "tailark", "https://evil.example/r/{name}.json", 4, "@a1", "@a2", "@a3", "@a4", "@a5", "@a6"],
-    })?.registries).toEqual(["@tailark-oss", "@a1", "@a2", "@a3", "@a4", "@a5"]);
-    expect(parseSearchComponentsAction({ type: "search_components", queries: ["pricing"], registries: ["nope"] })?.registries)
+      registries: [" @Tailark-OSS ", "@tailark-oss", "ShadcnBlocks", "https://evil.example/r/{name}.json", 4, "@a1", "@a2", "@a3", "@a4", "@a5", "@a6"],
+    })?.registries).toEqual(["@tailark-oss", "@shadcnblocks", "@a1", "@a2", "@a3", "@a4"]);
+    // En lång lista kortas till de första tolv posterna i stället för att kastas.
+    expect(parseSearchComponentsAction({
+      type: "search_components", queries: ["pricing"], registries: [...Array.from({ length: 12 }, () => "x y"), "@late"],
+    })?.registries).toBeUndefined();
+    expect(parseSearchComponentsAction({
+      type: "search_components", queries: ["pricing"], registries: ["@shadcn", ...Array.from({ length: 20 }, (_, i) => `@r${i}`)],
+    })?.registries).toEqual(["@shadcn", "@r0", "@r1", "@r2", "@r3", "@r4"]);
+    expect(parseSearchComponentsAction({ type: "search_components", queries: ["pricing"], registries: ["no pe", "@"] })?.registries)
       .toBeUndefined();
     expect(parseSearchComponentsAction({ type: "search_components", queries: ["pricing"], registries: "@shadcn" })?.registries)
+      .toEqual(["@shadcn"]);
+    expect(parseSearchComponentsAction({ type: "search_components", queries: ["pricing"], registries: { a: 1 } })?.registries)
       .toBeUndefined();
     expect(COMPONENT_SEARCH_MAX_REGISTRIES).toBe(6);
   });
