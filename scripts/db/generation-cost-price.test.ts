@@ -11,6 +11,7 @@ import {
   serviceTierCaveats,
   sourceTableName,
   summarizeServiceTiers,
+  TIER_UNKNOWN,
 } from "./generation-cost-price.mjs";
 
 const pricing = JSON.parse(
@@ -235,7 +236,11 @@ describe("generation-cost served service tier", () => {
   });
 
   it("counts OpenAI rows from before the tier was stored as unknown, and reads the tier cost from meta", () => {
-    expect(SERVICE_TIER_SELECT).toContain("meta->>'priceTierStatus' IS NULL AND provider = 'openai'");
+    expect(TIER_UNKNOWN).toContain("meta->>'priceTierStatus' IS NULL");
+    expect(TIER_UNKNOWN).toContain("provider = 'openai'");
+    // Alina's gateway rows: provider is not openai, but they are priced as GPT-6.2.
+    expect(TIER_UNKNOWN).toContain("cost_breakdown->>'provider' = 'openai'");
+    expect(SERVICE_TIER_SELECT).toContain(TIER_UNKNOWN);
     expect(SERVICE_TIER_SELECT).toContain("COALESCE((meta->>'tierCostMicroUsd')::bigint, cost_microusd)");
   });
 });

@@ -219,8 +219,13 @@ export function groupCostUsd(group, basis) {
  * may be too low.
  */
 const BILLABLE_TOKENS = "COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) > 0";
-const TIER_UNKNOWN = `(meta->>'priceTierStatus' = 'unknown'
-                OR (meta->>'priceTierStatus' IS NULL AND provider = 'openai' AND phase <> 'embeddings'))
+// An older row is OpenAI's when it was priced as an OpenAI model. Alina's
+// gateway rows have another `provider` but are priced as GPT-6.2
+// (`cost_breakdown.provider = 'openai'`), and they can run on Fast too.
+export const TIER_UNKNOWN = `(meta->>'priceTierStatus' = 'unknown'
+                OR (meta->>'priceTierStatus' IS NULL
+                  AND (provider = 'openai' OR cost_breakdown->>'provider' = 'openai')
+                  AND phase <> 'embeddings'))
               AND ${BILLABLE_TOKENS}`;
 const TIER_UNPRICED = `meta->>'priceTierStatus' = 'unpriced'`;
 export const SERVICE_TIER_SELECT = `COALESCE(SUM(COALESCE((meta->>'tierCostMicroUsd')::bigint, cost_microusd)) FILTER (WHERE cost_microusd IS NOT NULL), 0)::bigint AS tier_cost_microusd,

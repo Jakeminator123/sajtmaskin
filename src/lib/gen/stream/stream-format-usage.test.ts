@@ -115,6 +115,16 @@ describe("codegen-strömmens tokenloggning", () => {
     expect(recordLlmUsage.mock.calls.map(([row]) => row.providerMetadata)).toEqual([fast, undefined]);
   });
 
+  it("tar nivån från resultatet när strömmen saknar finish-step", async () => {
+    const fast = { openai: { serviceTier: "priority" } };
+    await drain({
+      ...createResult([{ type: "text-delta", text: "hej" }, { type: "finish" }]),
+      providerMetadata: Promise.resolve(fast),
+    });
+    expect(recordLlmUsage).toHaveBeenCalledTimes(1);
+    expect(recordLlmUsage.mock.calls[0][0]).toMatchObject({ providerMetadata: fast, ok: true });
+  });
+
   it("bevarar ett färdigt stegs kostnad när nästa steg avbryts utan tokenkvitto", async () => {
     const first = { inputTokens: 150_000, outputTokens: 4_000 };
     await drain(createResult([

@@ -91,6 +91,23 @@ describe("follow-up classifier usage insert", () => {
     expect(JSON.stringify(insertValues.mock.calls[0][0])).not.toContain(invalidLabel);
   });
 
+  it("keeps the served tier when the reply has an invalid label", async () => {
+    vi.stubEnv(MATCH_FOLLOW_UP_INTENT_ENV_KEY, "small-llm");
+    generateObject.mockResolvedValueOnce({
+      object: { intent: "not a label" },
+      usage: { inputTokens: 120, outputTokens: 4 },
+      providerMetadata: { openai: { serviceTier: "priority" } },
+    });
+
+    expect(await classifyFollowUpIntentWithStrategy(MESSAGE)).toBe(LABELS.keywordIntent);
+    await flushPendingUsageWrites();
+
+    expect(insertValues).toHaveBeenCalledWith(expect.objectContaining({
+      ok: false,
+      meta: expect.objectContaining({ serviceTier: "priority", priceTier: "priority", priceTierStatus: "priced" }),
+    }));
+  });
+
   it("records the keyword fallback and billed usage on a provider failure", async () => {
     vi.stubEnv(MATCH_FOLLOW_UP_INTENT_ENV_KEY, "small-llm");
     generateObject.mockRejectedValueOnce(Object.assign(new Error("unparseable response"), {

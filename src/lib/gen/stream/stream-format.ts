@@ -400,9 +400,16 @@ export function createCodeGenSSEStream(
         const usage = knownUsage === undefined
           ? await Promise.resolve(aggregateUsage(result)).catch(() => null)
           : knownUsage;
+        // The served tier when no step reported it. Resolves together with the
+        // usage: either awaited just above, or by the done path before it
+        // passes knownUsage.
+        const providerMetadata = result.providerMetadata != null
+          ? await Promise.resolve(result.providerMetadata).catch(() => null)
+          : undefined;
         recordLlmUsage({
           ...common,
           usage,
+          providerMetadata,
           model: defaultModel,
           durationMs: durationMs ?? Date.now() - streamStartedAt,
           errorCode,
