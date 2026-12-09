@@ -14,9 +14,27 @@ import { useSajtagent } from "./SajtagentProvider";
 /**
  * `inline` = knappen överst i komposern, med Alinas scen mellan knappen och
  * textrutan när den är på. `stage` = en hel yta för Alina (byggkubens
- * Alina-sida): scenen fyller ytan och startknappen står mitt i den.
+ * Alina-sida): scenen fyller ytan och startknappen står mitt i den. `top` =
+ * bara scenen, överst på byggkubens Chatt-sida; kuben äger knappen och ytan
+ * (kräver `cube`).
  */
-export type SajtagentAvatarVariant = "inline" | "stage";
+export type SajtagentAvatarVariant = "inline" | "stage" | "top";
+
+/**
+ * Byggkuben äger scenen (ägarbeslut 2026-12-09): Alina visas från början, ett
+ * val per webbläsare gäller hela kuben, och bara en scen är igång åt gången.
+ * Utan `cube` startar scenen som förut först efter ett klick.
+ */
+export interface SajtagentAvatarCube {
+  /** Kundens val: Alina visas (standard) eller är nedfälld. */
+  shown: boolean;
+  onShownChange: (shown: boolean) => void;
+  /** Kubens enda scen står här just nu. Annars står den på en annan sida. */
+  host: boolean;
+  /** Scenen kunde inte tala tidigare under besöket: kuben svarar i text. */
+  stopped: boolean;
+  onUnavailable: () => void;
+}
 
 /**
  * Alinas ansikte och röst i buildern. Scenen är en utgång för den befintliga
@@ -28,6 +46,7 @@ export type SajtagentAvatarVariant = "inline" | "stage";
 export function SajtagentAvatar({
   variant = "inline",
   composerBelow = false,
+  cube,
 }: {
   variant?: SajtagentAvatarVariant;
   /**
@@ -35,18 +54,37 @@ export function SajtagentAvatar({
    * så texten pekar dit i stället för till chattsidan.
    */
   composerBelow?: boolean;
+  cube?: SajtagentAvatarCube;
 }) {
   const agent = useSajtagent();
   const alinaEnabled = useAlinaAvatarEnabled();
-  const [enabled, setEnabled] = useState(false);
+  const [ownEnabled, setOwnEnabled] = useState(false);
   // H30: a scene that cannot speak (daily cap, talserver error) goes back to
   // text for this visit, and the next mount asks `/api/alina/config` again.
-  const [stopped, setStopped] = useState(false);
-  const available = alinaEnabled && Boolean(agent?.available) && !stopped;
+  const [ownStopped, setOwnStopped] = useState(false);
+  const enabled = cube ? cube.shown : ownEnabled;
+  const setEnabled = cube ? cube.onShownChange : setOwnEnabled;
+  const available = alinaEnabled && Boolean(agent?.available) && !(cube ? cube.stopped : ownStopped);
+  // In the cube only the face that holds the one scene runs it: two scenes
+  // would say every reply twice, and pay for it twice.
+  const running = enabled && (cube ? cube.host : true);
+  // A scene the cube shows without a click never says its own welcome: that
+  // greeting is a paid speech job (`kind: "welcome"`). She speaks her replies.
+  const skipWelcome = Boolean(cube);
   const stop = () => {
     forgetAlinaAvatarConfig();
-    setStopped(true);
+    if (cube) cube.onUnavailable();
+    else setOwnStopped(true);
   };
+
+  if (variant === "top") {
+    if (!cube || !available || !running) return null;
+    return (
+      <div className="h-full" data-testid="sajtagent-avatar" data-avatar-variant="top">
+        <ActiveAlina variant="top" skipWelcome onUnavailable={stop} />
+      </div>
+    );
+  }
 
   if (variant === "stage") {
     return (
@@ -59,14 +97,15 @@ export function SajtagentAvatar({
           <p className="text-muted-foreground max-w-xs text-center text-xs leading-5" role="status">
             Alinas bild och röst är inte tillgängliga här. Hon svarar som vanligt i text.
           </p>
-        ) : enabled ? (
+        ) : running ? (
           <ActiveAlina
             variant="stage"
             composerBelow={composerBelow}
+            skipWelcome={skipWelcome}
             onTextOnly={() => setEnabled(false)}
             onUnavailable={stop}
           />
-        ) : (
+        ) : enabled ? null : (
           <>
             <span className="bg-primary/10 text-primary flex size-14 items-center justify-center rounded-full">
               <Video className="size-6" aria-hidden="true" />
@@ -98,7 +137,7 @@ export function SajtagentAvatar({
         type="button"
         aria-pressed={enabled}
         aria-label={enabled ? "Dölj Alina" : "Visa Alina"}
-        onClick={() => setEnabled((value) => !value)}
+        onClick={() => setEnabled(!enabled)}
         // Samma form som komposerns verktygsknappar; påslaget bär builderns
         // tonade aktiva läge.
         className={cn(
@@ -115,7 +154,7 @@ export function SajtagentAvatar({
         )}
         {enabled ? "Endast text" : "Alina"}
       </button>
-      {enabled ? <ActiveAlina variant="inline" onUnavailable={stop} /> : null}
+      {running ? <ActiveAlina variant="inline" skipWelcome={skipWelcome} onUnavailable={stop} /> : null}
     </div>
   );
 }
@@ -123,11 +162,14 @@ export function SajtagentAvatar({
 function ActiveAlina({
   variant,
   composerBelow = false,
+  skipWelcome = false,
   onTextOnly,
   onUnavailable,
 }: {
   variant: SajtagentAvatarVariant;
   composerBelow?: boolean;
+  /** Scenen hoppar över sin egen välkomsthälsning (`greet=0`). */
+  skipWelcome?: boolean;
   /** Bara scenvarianten: där finns ingen knapp utanför scenen som stänger av. */
   onTextOnly?: () => void;
   onUnavailable: () => void;
@@ -158,12 +200,21 @@ function ActiveAlina({
       userTurn={userTurn?.id}
       expression={requestedAlinaExpression(userTurn?.content)}
       interrupted={latest?.role === "assistant" && latest.delivery === "interrupted"}
-      // Kubsidan ger scenen hela sin höjd; vid komposern är den en kompakt
-      // remsa som kan förstoras.
-      maxHeight={isStage ? "100cqh" : expanded ? "16rem" : "9rem"}
+      // Kubsidan och Chatt-sidans yta ger scenen sin höjd; vid komposern är
+      // den en kompakt remsa som kan förstoras.
+      maxHeight={variant === "inline" ? (expanded ? "16rem" : "9rem") : "100cqh"}
+      skipWelcome={skipWelcome}
       onUnavailable={onUnavailable}
     />
   );
+
+  if (variant === "top") {
+    return (
+      <div className="h-full" data-testid="sajtagent-avatar-stage">
+        {stage}
+      </div>
+    );
+  }
 
   if (isStage) {
     return (

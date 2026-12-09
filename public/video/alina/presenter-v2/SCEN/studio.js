@@ -97,7 +97,12 @@ function reportState(value) {
   if (parent !== window) parent.postMessage({ type: "alina:state", state: value }, location.origin);
 }
 function paintFilm(mediaTime = film.currentTime) {
-  if (film.readyState < 2) return;
+  if (film.readyState < 2) {
+    // The still idle (`holdStill`) follows the stage when it is resized.
+    if (phase === "A-IDLE" && sourceVersion > 0 && !film.currentSrc && anchor.complete && anchor.naturalWidth)
+      draw(anchor);
+    return;
+  }
   let ledgeHands = null;
   if (phase === "SOMNAR" || phase === "VAKNAR") {
     const poseTime = phase === "SOMNAR" ? film.currentTime : film.duration - film.currentTime;
@@ -233,9 +238,23 @@ async function play(url, state, withSound = false, startAt = 0) {
     if (error.name === "NotAllowedError") el("listen").hidden = false;
   }
 }
+function holdStill() {
+  // Reduced motion: idle is the still frame, not the breathing loop. An empty
+  // film never paints over it; the next spoken reply loads its own clip.
+  ++sourceVersion;
+  film.pause();
+  film.removeAttribute("src");
+  film.load();
+  mouth.hidden = true;
+  el("listen").hidden = true;
+  reportState("A-IDLE");
+  if (anchor.complete && anchor.naturalWidth) draw(anchor);
+}
 function playIdle(clip = "breath") {
   stopTrack();
   idle = clip;
+  // The director still auditions every clip.
+  if (reduced.matches && clip === "breath" && !editing) return holdStill();
   const src = Object.hasOwn(expressions, clip) ? "../UTTRYCK/" + clip + ".mp4" : "../IDLE/" + idlePaths[clip];
   void play(src, "A-IDLE");
 }

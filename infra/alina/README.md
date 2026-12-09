@@ -18,7 +18,7 @@ Avstängningen **Aktivera Alina i chatten** stoppar automatiska taljobb och GPU-
 
 ## Alina i buildern
 
-Alina är Sajtmaskins sajtagent. I `/builder` visar byggkubens sida **Alina** och knappen ovanför inmatningen samma scen (`public/video/alina/presenter-v2/SCEN/`) som läser upp hennes svar via den här talservern. `/api/alina/config` är enda brytaren: utan `ALINA_STUDIO_URL` och `ALINA_BRIDGE_TOKEN` i Vercel är buildern ren text. D-ID-avataren är borttagen. Demoytorna (`/demo`, `/demo/builder`) använder inte scenen.
+Alina är Sajtmaskins sajtagent. I `/builder` visar byggkubens Chatt-sida (överst, från början, utan scenens välkomsthälsning), kubens sida **Alina** och knappen ovanför inmatningen samma scen (`public/video/alina/presenter-v2/SCEN/`) som läser upp hennes svar via den här talservern. `/api/alina/config` är enda brytaren: utan `ALINA_STUDIO_URL` och `ALINA_BRIDGE_TOKEN` i Vercel är buildern ren text. D-ID-avataren är borttagen. Demoytorna (`/demo`, `/demo/builder`) använder inte scenen.
 
 Scenmaterialet flyttades från `public/video/aida/` till `public/video/alina/` 2026-12-03. En talserverimage som byggts före flytten letar efter den gamla sökvägen: bygg om imagen enligt steg 2 ovan och byt poddens digest.
 

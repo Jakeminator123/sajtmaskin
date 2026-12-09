@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { CubeSheet, CubeSheetProvider } from "@/components/builder/cube/cube-sheet";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,18 +17,36 @@ const agentState = vi.hoisted(() => ({
 vi.mock("@/components/builder/chat/sajtagent/SajtagentProvider", () => ({
   useSajtagent: () => agentState.value,
 }));
-const alinaState = vi.hoisted(() => ({ configured: false, mounts: 0 }));
+const alinaState = vi.hoisted(() => ({
+  configured: false,
+  stageMounts: 0,
+  onUnavailable: null as null | (() => void),
+}));
 vi.mock("@/lib/avatar/use-alina-config", () => ({
   useAlinaAvatarEnabled: () => alinaState.configured,
 }));
 vi.mock("@/components/builder/chat/sajtagent/SajtagentAvatar", async () => {
   const { useEffect } = await import("react");
   return {
-    SajtagentAvatar: ({ variant, composerBelow }: { variant?: string; composerBelow?: boolean }) => {
+    SajtagentAvatar: ({ variant, composerBelow, cube }: {
+      variant?: string;
+      composerBelow?: boolean;
+      cube?: { shown: boolean; host: boolean; stopped: boolean; onUnavailable: () => void };
+    }) => {
       useEffect(() => {
-        alinaState.mounts += 1;
-      }, []);
-      return <div data-testid="avatar" data-variant={variant} data-composer-below={String(Boolean(composerBelow))} />;
+        if (variant === "stage") alinaState.stageMounts += 1;
+      }, [variant]);
+      if (cube) alinaState.onUnavailable = cube.onUnavailable;
+      return (
+        <div
+          data-testid={variant === "top" ? "avatar-top" : "avatar"}
+          data-variant={variant}
+          data-composer-below={String(Boolean(composerBelow))}
+          data-shown={String(cube?.shown)}
+          data-host={String(cube?.host)}
+          data-stopped={String(cube?.stopped)}
+        />
+      );
     },
   };
 });
@@ -325,8 +343,11 @@ describe("H29: Alina's face with the composer under her", () => {
     fireEvent.click(tab("Chatt"));
     expect(face("chat").contains(composer)).toBe(true);
     expect(composer.value).toBe("Gör rubriken större");
-    // The scene stayed where it was in the tree: leaving her face did not restart her.
-    expect(alinaState.mounts).toBe(1);
+    // Her face stayed where it was in the tree; the one running scene follows
+    // her to the top of Chatt (2026-12-09).
+    expect(alinaState.stageMounts).toBe(1);
+    expect(within(face("avatar")).getByTestId("avatar").dataset.host).toBe("false");
+    expect(within(face("chat")).getByTestId("avatar-top").dataset.host).toBe("true");
   });
 
   it("folds Alina away without losing the textbox, shows the latest reply instead, and unfolds", () => {
@@ -345,7 +366,7 @@ describe("H29: Alina's face with the composer under her", () => {
     expect(within(face("avatar")).getByTestId("cube-latest-reply").textContent).toContain("Meddelande a1");
     const unfold = within(face("avatar")).getByRole("button", { name: "Fäll ut Alina" });
     expect(unfold.getAttribute("aria-expanded")).toBe("false");
-    expect(alinaState.mounts).toBe(1);
+    expect(alinaState.stageMounts).toBe(1);
 
     fireEvent.click(unfold);
     expect(stage.hidden).toBe(false);
@@ -396,6 +417,135 @@ describe("H29: Alina's face with the composer under her", () => {
     expect(face("chat").contains(composer)).toBe(true);
     expect(within(face("avatar")).queryByRole("button", { name: /Fäll/ })).toBeNull();
     expect(within(face("avatar")).getByTestId("avatar").dataset.composerBelow).toBe("false");
+  });
+});
+
+describe("2026-12-09: Alina at the top of Chatt by default, folded down by the customer", () => {
+  function withAlina() {
+    alinaState.configured = true;
+    agentState.value = { available: true, configured: true, messages: [] };
+  }
+  const chatButton = (name: string) => within(face("chat")).getByRole("button", { name });
+  const top = () => within(face("chat")).queryByTestId("avatar-top");
+  const savedChoice = () => JSON.parse(window.localStorage.getItem(CUBE_LAYOUT_STORAGE_KEY) ?? "{}").alina;
+
+  it("shows her in the empty space above the latest reply without a click, as the cube's one running scene", () => {
+    withAlina();
+    render(<Harness />);
+    expect(top()?.dataset).toMatchObject({ shown: "true", host: "true" });
+    // Her own face holds no second scene that would say the same reply again.
+    expect(within(face("avatar")).getByTestId("avatar").dataset.host).toBe("false");
+    const fold = chatButton("Fäll ned Alina");
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    const scene = document.getElementById(fold.getAttribute("aria-controls")!)!;
+    expect(scene.contains(top())).toBe(true);
+    // Button, scene, then the latest reply and the composer as before.
+    const card = within(face("chat")).getByTestId("cube-latest-reply");
+    expect(fold.compareDocumentPosition(scene) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(scene.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(face("chat").contains(screen.getByLabelText("Skriv en uppdatering"))).toBe(true);
+    // A height cap and a shrinkable strip: the reply and composer are never pushed away.
+    expect(scene.className).toContain("basis-[min(13rem,34%)]");
+    expect(scene.className).toContain("shrink");
+    expect(face("chat").contains(document.activeElement)).toBe(false);
+  });
+
+  it("folds down to today's Chatt with the same button in the same place, and keeps the choice in this browser", () => {
+    withAlina();
+    const { unmount } = render(<Harness />);
+    const button = chatButton("Fäll ned Alina");
+    button.focus();
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(button.textContent).toBe("Visa Alina");
+    expect(document.activeElement).toBe(button);
+    expect(top()).toBeNull();
+    expect(document.getElementById(button.getAttribute("aria-controls")!)!.hidden).toBe(true);
+    expect(within(face("chat")).getByTestId("cube-latest-reply")).toBeTruthy();
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(savedChoice()).toBe("folded");
+
+    // The next visit: still folded, and the same place brings her back.
+    unmount();
+    render(<Harness />);
+    expect(chatButton("Visa Alina").getAttribute("aria-expanded")).toBe("false");
+    expect(top()).toBeNull();
+    fireEvent.click(chatButton("Visa Alina"));
+    expect(top()?.dataset.host).toBe("true");
+  });
+
+  it("keeps her folded when the layout is collected to the left", () => {
+    withAlina();
+    window.localStorage.setItem(CUBE_LAYOUT_STORAGE_KEY, JSON.stringify({
+      ...defaultCubeLayout(),
+      cube: { x: 600, y: 120, width: 400, height: 560 },
+      alina: "folded",
+    }));
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Samla till vänster" }));
+    expect((document.querySelector("[data-cube-chrome]") as HTMLElement).style.left).toBe("24px");
+    expect(chatButton("Visa Alina")).toBeTruthy();
+    expect(savedChoice()).toBe("folded");
+  });
+
+  it("stays on Chatt after a send while she is shown there, and turns to Svar as before when she is folded", () => {
+    withAlina();
+    const sent = makeVm({ messages: [message("u1", "user"), message("a1"), message("u2", "user")] });
+    const { rerender } = render(<Harness />);
+    rerender(<Harness vm={sent} composerTurns={1} />);
+    expect(selected("Chatt")).toBe(true);
+    fireEvent.click(chatButton("Fäll ned Alina"));
+    rerender(<Harness vm={sent} composerTurns={2} />);
+    expect(selected(/^Svar/)).toBe(true);
+  });
+
+  it("keeps the one scene where she was last seen, Chatt or her face; other faces do not move it", () => {
+    withAlina();
+    render(<Harness />);
+    const hosts = () => [top()?.dataset.host, within(face("avatar")).getByTestId("avatar").dataset.host];
+    expect(hosts()).toEqual(["true", "false"]);
+    fireEvent.click(tab("Alina"));
+    expect(hosts()).toEqual(["false", "true"]);
+    fireEvent.click(tab(/^Svar/));
+    expect(hosts()).toEqual(["false", "true"]);
+    fireEvent.click(tab("Chatt"));
+    expect(hosts()).toEqual(["true", "false"]);
+    fireEvent.click(tab(/^Svar/));
+    expect(hosts()).toEqual(["true", "false"]);
+  });
+
+  it("gives her own card the scene as cards, none to the chat card, and none while her card is folded", () => {
+    withAlina();
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Fäll ut till kort" }));
+    expect(within(face("chat")).queryByTestId("cube-chat-alina-toggle")).toBeNull();
+    expect(top()).toBeNull();
+    expect(within(face("avatar")).getByTestId("avatar").dataset.host).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Fäll ned Alina till fältet" }));
+    expect(within(face("avatar")).getByTestId("avatar").dataset.host).toBe("false");
+  });
+
+  it("goes back to text on both faces when the scene cannot speak", () => {
+    withAlina();
+    render(<Harness />);
+    act(() => alinaState.onUnavailable!());
+    expect(within(face("chat")).queryByTestId("cube-chat-alina-toggle")).toBeNull();
+    expect(top()).toBeNull();
+    expect(within(face("avatar")).getByTestId("avatar").dataset.stopped).toBe("true");
+  });
+
+  it("leaves Chatt as it is for anyone without her scene", () => {
+    agentState.value = { available: true, configured: true, messages: [] };
+    const { rerender } = render(<Harness />);
+    expect(within(face("chat")).queryByTestId("cube-chat-alina-toggle")).toBeNull();
+    expect(top()).toBeNull();
+    expect(within(face("chat")).getByTestId("cube-latest-reply")).toBeTruthy();
+    expect(within(face("avatar")).getByTestId("avatar").dataset.host).toBe("false");
+    // The send still turns to Svar.
+    rerender(<Harness composerTurns={1} />);
+    expect(selected(/^Svar/)).toBe(true);
   });
 });
 
@@ -457,7 +607,8 @@ beforeEach(() => {
   resetFullBuildLogForTests();
   agentState.value = null;
   alinaState.configured = false;
-  alinaState.mounts = 0;
+  alinaState.stageMounts = 0;
+  alinaState.onUnavailable = null;
   // Reduced motion: the cube lands on a face at once instead of turning over
   // several animation frames, so a face is interactive as soon as it is chosen.
   vi.stubGlobal("matchMedia", (query: string) => ({

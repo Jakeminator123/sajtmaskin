@@ -2,13 +2,14 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawMessage } from "@/lib/openclaw/openclaw-store";
-import { SajtagentAvatar } from "./SajtagentAvatar";
+import { SajtagentAvatar, type SajtagentAvatarCube } from "./SajtagentAvatar";
 
 type StageProps = {
   reply: { id: string; text: string; summary: boolean } | null;
   userTurn?: string;
   interrupted?: boolean;
   maxHeight?: string;
+  skipWelcome?: boolean;
   onUnavailable?: () => void;
 };
 
@@ -82,6 +83,8 @@ describe("SajtagentAvatar — Alina vid komposern (inline)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Visa Alina" }));
     expect(screen.getByTitle("Alina i studion")).toBeTruthy();
     expect(state.mounts).toBe(1);
+    // Sidopanelen är som förut: kundens klick ger scenens egen hälsning.
+    expect(state.stage?.skipWelcome).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Dölj Alina" }));
     expect(screen.queryByTitle("Alina i studion")).toBeNull();
     expect(state.unmounts).toBe(1);
@@ -190,5 +193,89 @@ describe("SajtagentAvatar — byggkubens Alina-sida (variant stage)", () => {
     expect(screen.getByRole("status").textContent).toContain("Hon svarar som vanligt i text");
     expect(screen.queryByRole("button", { name: "Visa Alina" })).toBeNull();
     expect(screen.queryByTitle("Alina i studion")).toBeNull();
+  });
+});
+
+describe("SajtagentAvatar — kuben äger scenen (ägarbeslut 2026-12-09)", () => {
+  const cube = (extra: Partial<SajtagentAvatarCube> = {}): SajtagentAvatarCube => ({
+    shown: true,
+    onShownChange: vi.fn(),
+    host: true,
+    stopped: false,
+    onUnavailable: vi.fn(),
+    ...extra,
+  });
+
+  it("visar scenen överst på Chatt utan klick, utan egen hälsning och med hela ytans höjd", () => {
+    render(<SajtagentAvatar variant="top" cube={cube()} />);
+    expect(screen.getByTitle("Alina i studion")).toBeTruthy();
+    // `greet=0`: scenens välkomsthälsning är ett betalt taljobb och startar aldrig av att hon syns.
+    expect(state.stage?.skipWelcome).toBe(true);
+    expect(state.stage?.maxHeight).toBe("100cqh");
+    // Ingen knapp i scenen: kuben äger knappen som fäller ned henne.
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("läser aldrig upp svaret som fanns när hon syntes, bara nästa färdiga svar", () => {
+    const { rerender } = render(<SajtagentAvatar variant="top" cube={cube()} />);
+    // `AlinaStage` minns svaret vid start och läser aldrig upp det (alina-stage.test.tsx).
+    expect(state.stage?.reply?.id).toBe("old");
+    state.agent.messages = [...state.agent.messages, message("u-new", "user", "Vad kostar det?"), message("new", "assistant", "Inget extra.")];
+    rerender(<SajtagentAvatar variant="top" cube={cube()} />);
+    expect(state.stage?.reply?.id).toBe("new");
+  });
+
+  it.each([
+    ["nedfälld", { shown: false }],
+    ["står på en annan sida", { host: false }],
+    ["har gått tillbaka till text", { stopped: true }],
+  ] as const)("startar ingen scen när kunden har den %s", (_label, extra) => {
+    const { container } = render(<SajtagentAvatar variant="top" cube={cube(extra)} />);
+    expect(container.firstChild).toBeNull();
+    expect(state.mounts).toBe(0);
+  });
+
+  it("startar ingen scen och visar ingenting för den som inte har avataren", () => {
+    state.configEnabled = false;
+    const { container } = render(<SajtagentAvatar variant="top" cube={cube()} />);
+    expect(container.firstChild).toBeNull();
+    expect(state.mounts).toBe(0);
+  });
+
+  it("säger till kuben när scenen inte kan tala, så att båda sidorna går till text", () => {
+    const control = cube();
+    render(<SajtagentAvatar variant="top" cube={control} />);
+    act(() => state.stage!.onUnavailable!());
+    expect(control.onUnavailable).toHaveBeenCalledOnce();
+    expect(state.forget).toHaveBeenCalledOnce();
+  });
+
+  it("Alina-sidan följer kundens val: igång utan klick, «Endast text» fäller ned, «Visa Alina» fäller upp", () => {
+    const control = cube();
+    const { rerender } = render(<SajtagentAvatar variant="stage" cube={control} />);
+    expect(screen.getByTitle("Alina i studion")).toBeTruthy();
+    expect(state.stage?.skipWelcome).toBe(true);
+    expect(screen.queryByText("Prata med Alina")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Endast text" }));
+    expect(control.onShownChange).toHaveBeenCalledWith(false);
+
+    const folded = cube({ shown: false });
+    rerender(<SajtagentAvatar variant="stage" cube={folded} />);
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Visa Alina" }));
+    expect(folded.onShownChange).toHaveBeenCalledWith(true);
+  });
+
+  it("Alina-sidan kör ingen scen medan kubens scen står på Chatt", () => {
+    render(<SajtagentAvatar variant="stage" cube={cube({ host: false })} />);
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Visa Alina" })).toBeNull();
+    expect(state.mounts).toBe(0);
+  });
+
+  it("Alina-sidan svarar i text när kubens scen redan har gått tillbaka till text", () => {
+    render(<SajtagentAvatar variant="stage" cube={cube({ stopped: true })} />);
+    expect(screen.getByRole("status").textContent).toContain("Hon svarar som vanligt i text");
+    expect(state.mounts).toBe(0);
   });
 });

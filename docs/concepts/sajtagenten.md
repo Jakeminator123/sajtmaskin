@@ -49,7 +49,8 @@ svar med röst och bild. Den skapar ingen egen chatt eller modellförfrågan och
 byter inte modellrouting: svaren kommer från samma sajtagent som i text. Text
 och mikrofon använder samma input, och historiken ligger kvar i samma
 tidslinje. Endast nya, färdiga svar läses upp; action-block, avbrutna, interna
-och inlästa svar läses inte upp. «Endast text» och chattbyte tar bort scenen.
+och inlästa svar läses inte upp. «Endast text», **Fäll ned Alina** och
+chattbyte tar bort scenen.
 
 `/api/alina/config` är enda brytaren. Vem som får scenen (admin, inloggade
 konton eller besökaren på kampanjmejlets länk) och dygnstaken står i
@@ -61,9 +62,9 @@ borttagen.
 | Builderns läge | Var Alina syns |
 |---|---|
 | Chatten dockad till vänster (`lg`, standard) | Knappen **Alina** överst i komposern, ovanför textrutan. Påslagen visar den scenen som en kompakt 16:9-remsa (9rem hög, kan förstoras till 16rem) mellan knappen och textrutan. |
-| Byggkuben eller utfällda kort | Kubens översta pol, sidan **Alina** (id `avatar`). I kuben står komposern under scenen när Alina finns, så du skriver eller talar medan du ser henne; Chatt-sidan släpper den så länge. **Fäll ihop Alina** döljer scenen utan att stänga av den och visar det senaste svaret ovanför textrutan; **Fäll ut Alina** tar tillbaka henne. Utkastet följer med. Sidan rullar när komposern växer, och statusraden («Bygger …» eller en blockerande status, med **Visa bygglogg**) står ovanför komposern också här. Som kort ligger scenen överst i högra kolumnen och komposern på Chatt-kortet. Komposern visar ingen egen knapp, så två scener aldrig läser upp samma svar. |
+| Byggkuben eller utfällda kort | Från början överst på Chatt-sidan, i ytan ovanför det senaste svaret (ägarbeslut 2026-12-09). Scenen tar högst en tredjedel av sidans höjd (högst 13rem) och krymper först när ytan blir trång, så det senaste svaret och komposern står kvar. **Fäll ned Alina** tar bort scenen; samma knapp, **Visa Alina**, tar fram henne igen. Valet sparas i webbläsaren med kubens layout och gäller hela kuben; «Samla till vänster» ändrar det inte. Att hon syns startar inget tal: kubens scen hoppar över sin egen välkomsthälsning (`greet=0`), och hon talar först när hennes svar på ditt meddelande är färdigt. Står hon på Chatt vrids kuben inte till Svar efter Skicka. Kubens översta pol, sidan **Alina** (id `avatar`), visar henne stort och följer samma val. Där står komposern under scenen när Alina finns, så du skriver eller talar medan du ser henne; Chatt-sidan släpper den så länge. **Fäll ihop Alina** döljer scenen utan att stänga av den och visar det senaste svaret ovanför textrutan; **Fäll ut Alina** tar tillbaka henne. Utkastet följer med. Sidan rullar när komposern växer, och statusraden («Bygger …» eller en blockerande status, med **Visa bygglogg**) står ovanför komposern också här. Bara en scen är igång åt gången: där du senast såg henne, på Chatt eller Alina-sidan. Som kort ligger scenen i Alinas kort överst i högra kolumnen (ingen scen när kortet är nedfällt) och komposern på Chatt-kortet. Komposern visar ingen egen knapp, så två scener aldrig läser upp samma svar. Med `prefers-reduced-motion` är hennes vila en stillbild. |
 | Hopfälld chatt (flytande inmatning) | Samma knapp och remsa följer komposern in i den flytande rutan, var den än dras. Kubknappen i rutan öppnar Alina-sidan. |
-| Mobil | Fliken Chatt: knappen ovanför textrutan. Med byggvyer: fliken **Alina**. Fliken Förhandsvisning visar ingen scen. |
+| Mobil | Fliken Chatt: knappen ovanför textrutan. Med byggvyer: överst på vyn **Chatt**, som i kuben, och stort på fliken **Alina**. Fliken Förhandsvisning visar ingen scen. |
 | `/demo`, `/demo/builder` | Ingen Alina, ingen scen och ingen koppling till sajtagenten. Demon har sin egen simulerade samtalsbild. |
 
 ## Byggkuben
@@ -77,7 +78,7 @@ inmatningen.
 
 | Sida | Innehåll |
 |---|---|
-| Chatt | Inmatningen och det senaste svaret som ett kort ([`latest-reply.ts`](../../src/components/builder/cube/latest-reply.ts)); ett tryck på kortet visar Svar. Kortet visar samma text som tidslinjen visar kunden: byggmotorns svar utan resonemang, kod och tekniska detaljer, inget medan bygget strömmar, och aldrig byggutfallets rad med versions-id. Det du skickar vrider fram Svar. Ett svar som kommer medan du skriver märks «1 nytt» på kortet, och kuben vrids inte. |
+| Chatt | Inmatningen och det senaste svaret som ett kort ([`latest-reply.ts`](../../src/components/builder/cube/latest-reply.ts)); ett tryck på kortet visar Svar. Kortet visar samma text som tidslinjen visar kunden: byggmotorns svar utan resonemang, kod och tekniska detaljer, inget medan bygget strömmar, och aldrig byggutfallets rad med versions-id. Det du skickar vrider fram Svar, utom när Alina står överst på sidan. Ett svar som kommer medan du skriver märks «1 nytt» på kortet, och kuben vrids inte. Har du Alinas scen står den överst, ovanför kortet, tills du fäller ned den (se tabellen ovan). |
 | Svar | Tidslinjen, och under den en rad som ser ut som inmatningen: **Skriv ett nytt meddelande** vrider fram Chatt med markören i inmatningen. Nytt som kommer medan en annan sida står fram räknas på fliken, och en knapp («1 nytt i Svar») längst ned på den sidan leder hit. Räkningen gäller det som kommit till dig (`countIncomingConversationMessages`), inte det du själv skrev. |
 | Bygglogg | F3-ytorna, senaste byggets läge och filer; arbetsloggen bara med full logg (se nedan). |
 | Verktyg | Modellnivå, resonemang, AI-bilder och kommentar efter bygge. |

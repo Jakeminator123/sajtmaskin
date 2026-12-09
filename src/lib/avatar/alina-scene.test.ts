@@ -164,3 +164,59 @@ it("skips its own welcome and entrance with greet=0 and goes straight to idle (H
   expect(run("?embed=1", {connected: false, enabled: true}).playIdle).toHaveBeenCalledOnce();
   expect(run("?edit=1&pose=sova", {connected: true, enabled: true, editing: true}).startSleep).toHaveBeenCalledOnce();
 });
+
+it("is shown in the builder cube without a paid speech job: only the welcome without greet=0 is one (2026-12-09)", async () => {
+  // The real start, greeting and speech queue; `fetch` is the only way out of the scene.
+  const show = async (search: string) => {
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) =>
+      Response.json({status: "ready", text: "Hej, jag är Alina.", url: "/clip.mp4"}));
+    const scene = {
+      fetch, params: new URLSearchParams(search), connected: true, editing: false,
+      config: {enabled: true, entrance: true, method: "visemes"}, reduced: {matches: false},
+      epoch: 0, answerPending: false, speechInFlight: null, readySpeech: [], phase: "A-IDLE",
+      markActivity: vi.fn(), play: vi.fn(), playIdle: vi.fn(), scheduleSleep: vi.fn(), startSleep: vi.fn(),
+      showTranscript: vi.fn(), speakReady: vi.fn(), unavailable: vi.fn(), sleep: vi.fn(), el: () => ({value: ""}),
+    };
+    (runInNewContext(sceneFunctions("api", "queueSpeech", "greet", "startScene") + "\nstartScene;", scene) as () => void)();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return {
+      calls: fetch.mock.calls.map(([url, init]) => [url, JSON.parse(String(init?.body)).kind]),
+      scene,
+    };
+  };
+  const shown = await show("?embed=1&greet=0");
+  expect(shown.calls).toEqual([]);
+  expect(shown.scene.play).not.toHaveBeenCalled();
+  expect(shown.scene.playIdle).toHaveBeenCalledOnce();
+  // The call a click started until now: the scene's own welcome, which the speech route charges.
+  expect((await show("?embed=1")).calls).toEqual([["/api/alina/speech", "welcome"]]);
+});
+
+it("holds a still frame instead of the breathing loop with reduced motion, but not for the director", () => {
+  const run = ({reduced, editing = false, clip}: {reduced: boolean; editing?: boolean; clip?: string}) => {
+    const film = {pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn()};
+    const listen = {hidden: false};
+    const scene = {
+      reduced: {matches: reduced}, editing, film, anchor: {complete: true, naturalWidth: 540},
+      sourceVersion: 1, mouth: {hidden: false}, listen,
+      expressions: {glad: "Glad"}, idlePaths: {breath: "01-andetag.mp4", blink: "02-blinkning.mp4"},
+      idle: "breath", stopTrack: vi.fn(), play: vi.fn(), draw: vi.fn(), reportState: vi.fn(),
+      el: () => listen,
+    };
+    const playIdle = runInNewContext(sceneFunctions("holdStill", "playIdle") + "\nplayIdle;", scene) as (clip?: string) => void;
+    playIdle(clip);
+    return scene;
+  };
+  const still = run({reduced: true});
+  expect(still.play).not.toHaveBeenCalled();
+  expect(still.film.pause).toHaveBeenCalledOnce();
+  expect(still.film.removeAttribute).toHaveBeenCalledWith("src");
+  expect(still.draw).toHaveBeenCalledWith(still.anchor);
+  expect(still.reportState).toHaveBeenCalledWith("A-IDLE");
+  expect(still.mouth.hidden).toBe(true);
+  expect(still.listen.hidden).toBe(true);
+  expect(run({reduced: false}).play).toHaveBeenCalledWith("../IDLE/01-andetag.mp4", "A-IDLE");
+  expect(run({reduced: true, editing: true}).play).toHaveBeenCalledWith("../IDLE/01-andetag.mp4", "A-IDLE");
+  // A clip the director auditions still plays.
+  expect(run({reduced: true, editing: true, clip: "blink"}).play).toHaveBeenCalledWith("../IDLE/02-blinkning.mp4", "A-IDLE");
+});

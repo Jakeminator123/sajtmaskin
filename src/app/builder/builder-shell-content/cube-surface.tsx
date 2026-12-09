@@ -6,7 +6,7 @@
  *
  * | Sida | Innehåll | Ägare |
  * |---|---|---|
- * | Chatt | Komposern och det senaste svaret | `ChatInterface` (utlopp), `latest-reply.ts` |
+ * | Chatt | Alinas scen överst när hon finns (går att fälla ned), komposern och det senaste svaret | `SajtagentAvatar` (scen), `ChatInterface` (utlopp), `latest-reply.ts` |
  * | Svar | Den gemensamma tidslinjen | `MessageList` (utlopp) |
  * | Bygglogg | F3-ytorna, senaste byggets läge, filer och (full logg) arbetslogg | F3-ytorna (utlopp), `CubeBuildLogFace` |
  * | Verktyg | Befogenheter, modellnivå och byggval | `CubeToolsFace` |
@@ -18,8 +18,8 @@
  * (`relocation.tsx`). Ett layoutbyte avmonterar därför ingenting — utkast,
  * bilagor och pågående uppladdningar ligger kvar.
  *
- * Ytan äger bara kubens egna val: vilken sida som står fram och hur många
- * svar som inte har visats.
+ * Ytan äger bara kubens egna val: vilken sida som står fram, hur många svar
+ * som inte har visats och om Alinas scen visas (sparat med layouten).
  */
 
 import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
@@ -36,6 +36,7 @@ import {
   SlidersHorizontal,
   TriangleAlert,
   Video,
+  VideoOff,
 } from "lucide-react";
 import { BuilderCube, type CubeFaceSpec } from "@/components/builder/cube/BuilderCube";
 import { useCubeLayout } from "@/components/builder/cube/cube-layout-storage";
@@ -46,7 +47,10 @@ import { CubeToolsFace } from "@/components/builder/cube/faces/CubeToolsFace";
 import { CubeSheetOutlet, useCubeSheetState } from "@/components/builder/cube/cube-sheet";
 import { latestConversationReply, type LatestReply } from "@/components/builder/cube/latest-reply";
 import { RelocationOutlet, type RelocationSlot } from "@/components/builder/cube/relocation";
-import { SajtagentAvatar } from "@/components/builder/chat/sajtagent/SajtagentAvatar";
+import {
+  SajtagentAvatar,
+  type SajtagentAvatarCube,
+} from "@/components/builder/chat/sajtagent/SajtagentAvatar";
 import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvider";
 import {
   countIncomingConversationMessages,
@@ -195,7 +199,7 @@ export function BuilderCubeSurface({
   onShowPreview,
   onExit,
 }: BuilderCubeSurfaceProps) {
-  const { layout, setLayout, resetLayout } = useCubeLayout();
+  const { layout, setLayout, resetLayout, hydrated } = useCubeLayout();
   const cardsMode = !embedded && layout.mode === "cards";
   // Ett bygge som redan pågår när kuben visas (en ny chatts första bygge, en
   // omladdning mitt i ett bygge) börjar på svaren, där det syns.
@@ -203,6 +207,20 @@ export function BuilderCubeSurface({
     vm.isAnyStreaming ? "answers" : "chat",
   );
   const agent = useSajtagent();
+
+  // Alinas scen står överst på Chatt-sidan från början, i den yta som annars
+  // är tom (ägarbeslut 2026-12-09); kunden fäller ned den. Valet sparas med
+  // layouten och gäller hela kuben. Bara den som har scenen i dag
+  // (`/api/alina/config`) får ytan; för alla andra är sidan som förut.
+  const alinaConfigured = useAlinaAvatarEnabled();
+  // H30: kan scenen inte tala (tak, talserverfel) svarar kuben i text resten
+  // av besöket, på båda sidorna.
+  const [alinaStopped, setAlinaStopped] = useState(false);
+  const alinaReady = alinaConfigured && Boolean(agent?.available) && !alinaStopped;
+  const alinaShown = layout.alina === "shown";
+  // Före hydreringen är valet okänt: en nedfälld scen ska inte hinna laddas.
+  const alinaOnChat = hydrated && alinaReady && !cardsMode && !conversationTogether;
+  const alinaTalksOnChat = alinaOnChat && alinaShown;
 
   // Samma räkning som chattens «N meddelanden», utom agentens hydrerade
   // historik: den laddas efter monteringen och är inte nya svar.
@@ -223,12 +241,17 @@ export function BuilderCubeSurface({
   // varken ett svar som kommer senare eller Sajtagentens egna utskick till
   // byggmotorn; de får inte ta inmatningen från den som redan skriver nästa
   // meddelande. De räknas som olästa. I kortläget syns båda, så där rörs inget.
+  // Står Alina överst på Chatt stannar kuben där, som på hennes egen sida: hon
+  // läser upp svaret och kortet visar det.
   // Tillståndet justeras under rendering (inte i en effekt), som i
   // `FloatingCollapsedChatInput`: ett nytt värde ger rätt sida i samma bild.
   const [trackedTurns, setTrackedTurns] = useState(composerTurns);
   if (trackedTurns !== composerTurns) {
     setTrackedTurns(composerTurns);
-    if (!conversationTogether && composerTurns > trackedTurns && !cardsMode && activeFace === "chat") {
+    if (
+      !conversationTogether && composerTurns > trackedTurns && !cardsMode && activeFace === "chat" &&
+      !alinaTalksOnChat
+    ) {
       setActiveFace("answers");
     }
   }
@@ -268,14 +291,46 @@ export function BuilderCubeSurface({
   const composerInHistory = inlineConversation && activeFace === "answers";
   // Alinas sida får komposern under scenen när hon finns här, så kunden ser
   // henne medan hen skriver. Komposern har bara ett utlopp åt gången: Chatt
-  // släpper den så länge Alina står fram. Scenen är kvar på samma plats i
-  // trädet, så att byta sida startar inte om henne, och komposern visar ingen
-  // egen scen i kuben (`avatarElsewhere`): två scener läser aldrig samma svar.
-  const alinaConfigured = useAlinaAvatarEnabled();
+  // släpper den så länge Alina står fram. Komposern visar ingen egen scen i
+  // kuben (`avatarElsewhere`).
   const composerOnAlina =
     !cardsMode && activeFace === "avatar" && alinaConfigured && Boolean(agent?.available);
   const [alinaFolded, setAlinaFolded] = useState(false);
   const alinaStageId = useId();
+  const alinaChatSceneId = useId();
+
+  // Kubens enda scen: två scener skulle läsa upp varje svar två gånger, och
+  // betala för det två gånger. Den står där kunden senast såg henne, på Chatt
+  // eller på Alinas sida; andra sidor flyttar den inte, så att byta mellan
+  // Chatt och Svar startar inte om henne. Som kort har Alina sitt eget kort.
+  const [alinaHostFace, setAlinaHostFace] = useState<"chat" | "avatar">(
+    activeFace === "avatar" ? "avatar" : "chat",
+  );
+  if ((activeFace === "chat" || activeFace === "avatar") && activeFace !== alinaHostFace) {
+    setAlinaHostFace(activeFace);
+  }
+  const alinaHost: "chat" | "avatar" | null = cardsMode
+    ? layout.folded.includes("avatar") ? null : "avatar"
+    : alinaHostFace === "avatar" ? "avatar" : alinaOnChat ? "chat" : null;
+  const setAlinaShown = useCallback(
+    (shown: boolean) => setLayout((current) => ({ ...current, alina: shown ? "shown" : "folded" })),
+    [setLayout],
+  );
+  const stopAlina = useCallback(() => setAlinaStopped(true), []);
+  const alinaChatCube = useMemo<SajtagentAvatarCube>(
+    () => ({
+      shown: alinaShown,
+      onShownChange: setAlinaShown,
+      host: alinaHost === "chat",
+      stopped: alinaStopped,
+      onUnavailable: stopAlina,
+    }),
+    [alinaShown, setAlinaShown, alinaHost, alinaStopped, stopAlina],
+  );
+  const alinaFaceCube = useMemo<SajtagentAvatarCube>(
+    () => ({ ...alinaChatCube, host: alinaHost === "avatar" }),
+    [alinaChatCube, alinaHost],
+  );
   const answersVisible = visible &&
     (cardsMode ? !layout.folded.includes("answers") : activeFace === "answers" || (inlineConversation && activeFace === "chat"));
   if (answersVisible && seenCount !== incomingCount) setSeenCount(incomingCount);
@@ -416,6 +471,43 @@ export function BuilderCubeSurface({
           // komposern slutjusteras: innehåll som svämmar över uppåt i en
           // slutjusterad flexbox går inte att rulla till.
           <div ref={chatFaceRef} className="flex h-full min-h-0 flex-col overflow-y-auto">
+            {alinaOnChat ? (
+              <>
+                {/* Samma knapp på samma ställe fäller ned och fäller upp. */}
+                <div className="flex shrink-0 justify-end px-3 pt-2">
+                  <button
+                    type="button"
+                    aria-expanded={alinaShown}
+                    aria-controls={alinaChatSceneId}
+                    onClick={() => setAlinaShown(!alinaShown)}
+                    data-testid="cube-chat-alina-toggle"
+                    className="text-muted-foreground hover:text-foreground hover:bg-muted focus-visible:ring-ring inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none max-sm:h-11 max-sm:px-3"
+                  >
+                    {alinaShown ? (
+                      <VideoOff className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <Video className="size-3.5" aria-hidden="true" />
+                    )}
+                    {alinaShown ? "Fäll ned Alina" : "Visa Alina"}
+                  </button>
+                </div>
+                {/* Ett tak på höjden (en tredjedel av sidan, högst 13rem) och
+                    en remsa som minst: senaste svaret och komposern trycks
+                    aldrig undan, scenen krymper först. */}
+                <div
+                  id={alinaChatSceneId}
+                  hidden={!alinaShown}
+                  data-testid="cube-chat-alina"
+                  className={
+                    alinaShown
+                      ? "min-h-18 shrink grow-0 basis-[min(13rem,34%)] px-3 pt-1 [container-type:size]"
+                      : undefined
+                  }
+                >
+                  {alinaShown ? <SajtagentAvatar variant="top" cube={alinaChatCube} /> : null}
+                </div>
+              </>
+            ) : null}
             {timelineInChat ? (
               <RelocationOutlet slot={slots.timeline} className="relative min-h-0 flex-1 overflow-hidden" />
             ) : !cardsMode && !inlineConversation && latestReply ? (
@@ -524,7 +616,7 @@ export function BuilderCubeSurface({
             {/* Alltid första barnet: scenen monteras aldrig om när komposern
                 kommer eller går, och ihopfälld är den dold men igång. */}
             <div id={alinaStageId} hidden={composerOnAlina && alinaFolded} className="min-h-0 flex-1">
-              <SajtagentAvatar variant="stage" composerBelow={composerOnAlina} />
+              <SajtagentAvatar variant="stage" composerBelow={composerOnAlina} cube={alinaFaceCube} />
             </div>
             {composerOnAlina ? (
               <>
@@ -597,6 +689,12 @@ export function BuilderCubeSurface({
       composerOnAlina,
       alinaFolded,
       alinaStageId,
+      alinaOnChat,
+      alinaShown,
+      alinaChatSceneId,
+      setAlinaShown,
+      alinaChatCube,
+      alinaFaceCube,
       sitemapVisible,
       slots.composer,
       slots.notices,
