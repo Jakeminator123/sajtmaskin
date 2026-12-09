@@ -200,8 +200,10 @@ export async function resolveOrchestrationBase(
   const intentSourcePrompt = input.originalCustomerPrompt ?? input.capabilitiesPrompt ?? input.rawPrompt ?? prompt;
   const literalCustomerExclusions = detectLiteralCustomerExclusions(intentSourcePrompt);
   const globalVideoExclusion = readGlobalVideoExclusion(intentSourcePrompt);
-  // A site analysis keeps today's path (`interpretationExempt`) unless
-  // `auditCapabilities` is `interpretation` too (create-chat-stream-post.ts).
+  // PR-4: on `interpretation` a turn that skips the customer interpretation on
+  // purpose keeps today's path (`interpretationExempt`, F1 on #2068). A site
+  // analysis is exempt unless `auditCapabilities` is `interpretation` too
+  // (create-chat-stream-post.ts).
   const interpreting = !input.interpretationExempt &&
     getInterpretationMode("capabilityDetection") === "interpretation";
   const parsedIntent = interpreting
@@ -225,8 +227,8 @@ export async function resolveOrchestrationBase(
   const priorGlobalVideoExclusion = input.priorDesignPlan?.sectionDecisions?.find(isGlobalVideoExclusion);
   const initBuildChoices = resolvedMode === "init" && !input.importedRepoMode ? input.initBuildChoices : undefined;
   const explicitDossierIds = detectRequestedDossierIds(intentSourcePrompt);
-  const catalogChoices = [...explicitDossierIds, ...(initBuildChoices?.dossierIds ?? [])]
-    .flatMap((id) => getDossierById(id)?.capability ?? []);
+  const clickedDossierIds = [...explicitDossierIds, ...(initBuildChoices?.dossierIds ?? [])];
+  const catalogChoices = clickedDossierIds.flatMap((id) => getDossierById(id)?.capability ?? []);
   const explicit3DChoice = catalogChoices.some(isThreeDCapability);
   // PR-4 (plan 2026-12-08 §5.1, D1): on `interpretation` the validated
   // interpretation is the only source of capability ids. Clicks win, every
@@ -240,7 +242,8 @@ export async function resolveOrchestrationBase(
         originalCustomerPrompt: intentSourcePrompt,
         presentCapabilities: resolvedMode === "followUp"
           ? resolveCapabilitiesPresentInVersion(input.previousFilePaths ?? []) : [],
-        clickedCapabilities: catalogChoices,
+        // Dossier ids, so a clicked sibling also wins the provider (F2 on #2068).
+        clickedCapabilities: clickedDossierIds,
         suggestedCapabilities: input.interpretationSuggestions,
       })
     : null;
@@ -345,7 +348,7 @@ export async function resolveOrchestrationBase(
         (parsedIntent ? { value: parsedIntent, source: inputBrief?.customerIntent ? "brief" : "intent" } : null),
       originalCustomerPrompt: intentSourcePrompt,
       presentCapabilities: resolvedMode === "followUp" ? resolveCapabilitiesPresentInVersion(input.previousFilePaths ?? []) : [],
-      clickedCapabilities: catalogChoices,
+      clickedCapabilities: clickedDossierIds,
       // Alina's catalog choice is its own channel, not a word hit; counting it
       // here made it read as a keyword-side disagreement (finding on #2040).
       keyword: [
@@ -1121,10 +1124,14 @@ export async function resolveOrchestrationBase(
       const pickedDossiers = (initBuildChoices?.dossierIds ?? [])
         .map((id) => getDossierById(id)).filter((entry) => entry !== null);
       const directlyRequestedDossiers = explicitDossierIds.flatMap((id) => getDossierById(id) ?? []);
-      const pinnedDossierIds = [...pickedDossiers, ...directlyRequestedDossiers, ...(semantic?.referencedDossiers ?? [])]
+      // The last pin per capability wins. On `interpretation` a click beats the
+      // model's provider (§5.5, F2 on #2068); `keyword` keeps today's order.
+      const clickedPins = [...pickedDossiers, ...directlyRequestedDossiers];
+      const referencedPins = semantic?.referencedDossiers ?? [];
+      const pinnedDossierIds = (interpretationDecision ? [...referencedPins, ...clickedPins] : [...clickedPins, ...referencedPins])
         .filter(({ capability }) => !activeRemovals.includes(normalizeCapabilityId(capability)))
         .map(({ id }) => id);
-      const pickedCapabilities = [...pickedDossiers, ...directlyRequestedDossiers].map((entry) => entry.capability);
+      const pickedCapabilities = clickedPins.map((entry) => entry.capability);
       // Physics uses the existing renderer dossier as its shell.
       if (pickedCapabilities.includes("physics-3d")) pickedCapabilities.push("visual-3d");
       const explicitInstructionCapabilities = new Set([

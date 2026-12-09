@@ -69,7 +69,11 @@ export interface ValidateInterpretationInput {
   source: InterpretationSource;
   /** Capabilities whose dossier files exist in the version being edited. */
   presentCapabilities?: Iterable<string>;
-  /** Byggval, Byggblock ids and suggestion cards; clicks win over the interpretation. */
+  /**
+   * Byggval, Byggblock ids and suggestion cards (capability or dossier ids);
+   * clicks win over the interpretation, a clicked sibling (`supabase-auth`)
+   * also over the model's provider (§5.5, finding F2 on #2068).
+   */
   clickedCapabilities?: Iterable<string>;
   /**
    * Capabilities another source proposes without the customer's words (a site
@@ -89,6 +93,34 @@ function namedProviderDossier(value: string, capability: string): string | null 
   return raw !== capability && getDossierById(raw)?.capability === capability ? raw : null;
 }
 
+/** What decides whether a build turn interprets the customer's words at all. */
+export interface CustomerInterpretationTurn {
+  technical?: boolean;
+  preservePayload?: boolean;
+  /** The client sent the customer's own order next to a rewritten prompt. */
+  explicitOriginal?: boolean;
+  /** First build after an approved plan, without a prior version. */
+  planContinuation?: boolean;
+  confirmedHeroOrder?: boolean;
+  acceptedRegistryBlock?: boolean;
+  registryReferenceInstructions?: boolean;
+  siteAnalysis?: boolean;
+}
+
+/**
+ * Turns that skip the customer interpretation on purpose. They are marked
+ * `interpretationExempt` and keep today's capability path on `interpretation`:
+ * the safe default (§5.6, D2) is for an interpretation that failed, not for
+ * one that never runs (finding F1 on #2068).
+ */
+export function skipsCustomerInterpretation(turn: CustomerInterpretationTurn): boolean {
+  return Boolean(
+    turn.technical || turn.confirmedHeroOrder || turn.acceptedRegistryBlock ||
+    turn.registryReferenceInstructions || turn.siteAnalysis ||
+    (!turn.explicitOriginal && (turn.preservePayload || turn.planContinuation)),
+  );
+}
+
 /** The ids the interpretation selects for this turn (dossiers to inject). */
 export function selectedInterpretationIds(result: Pick<ValidatedInterpretation, "add" | "modify">): string[] {
   return sortedUnique([...result.add, ...result.modify]);
@@ -96,7 +128,15 @@ export function selectedInterpretationIds(result: Pick<ValidatedInterpretation, 
 
 export function validateInterpretation(input: ValidateInterpretationInput): ValidatedInterpretation {
   const policy = getCapabilityPolicy().capabilities;
-  const clicked = [...(input.clickedCapabilities ?? [])].flatMap((value) => resolveCustomerCapabilityId(value) ?? []);
+  const clicked: string[] = [];
+  const clickedProviders = new Map<string, string>();
+  for (const value of input.clickedCapabilities ?? []) {
+    const id = resolveCustomerCapabilityId(value);
+    if (!id) continue;
+    clicked.push(id);
+    const dossier = namedProviderDossier(value, id);
+    if (dossier) clickedProviders.set(id, dossier);
+  }
   const proposed = [...(input.suggestedCapabilities ?? [])]
     .flatMap((value) => resolveCustomerCapabilityId(value) ?? [])
     .filter((id) => policy[id]?.suggestable);
@@ -109,7 +149,9 @@ export function validateInterpretation(input: ValidateInterpretationInput): Vali
     return {
       source: "fallback",
       add,
-      modify: [], keep: [], remove: [], vetoed: [], providers: {}, vetoedProviders: [],
+      modify: [], keep: [], remove: [], vetoed: [],
+      providers: Object.fromEntries([...clickedProviders].sort(([a], [b]) => a.localeCompare(b))),
+      vetoedProviders: [],
       suggestions: sortedUnique(proposed).filter((id) => !add.includes(id)).slice(0, MAX_INTERPRETATION_SUGGESTIONS),
       turn: null, dataMode: null,
       dropped: input.candidate == null ? [] : ["*:unparsed"],
@@ -137,8 +179,12 @@ export function validateInterpretation(input: ValidateInterpretationInput): Vali
       // Never echo the model's string: it can carry customer text.
       dropped.push(`${UNKNOWN_ID}:unknown_id`);
     } else if (namedProviderDossier(claim.capability, id)) {
-      // "Byt från Clerk till Supabase": the customer leaves a provider, not the capability.
-      vetoedProviders.add(namedProviderDossier(claim.capability, id)!);
+      // "Byt från Clerk till Supabase": the customer leaves a provider, not the
+      // capability. Like any exclusion it needs the customer's own quote, or a
+      // follow-up could swap the site's provider on the model's word (F3 on #2068).
+      const dossier = namedProviderDossier(claim.capability, id)!;
+      if (grounded(claim.evidence)) vetoedProviders.add(dossier);
+      else dropped.push(`${dossier}:ungrounded_provider_veto`);
     } else if (grounded(claim.evidence)) {
       remove.add(id);
     } else {
@@ -205,6 +251,11 @@ export function validateInterpretation(input: ValidateInterpretationInput): Vali
     remove.delete(id);
     vetoed.delete(id);
     if (!modify.has(id) && !keep.has(id)) add.add(id);
+  }
+  // A clicked sibling is the provider, whatever the model named or vetoed.
+  for (const [id, dossier] of clickedProviders) {
+    providers.set(id, dossier);
+    vetoedProviders.delete(dossier);
   }
 
   const selected = new Set([...add, ...modify, ...keep]);

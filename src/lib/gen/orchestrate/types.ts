@@ -65,9 +65,12 @@ export interface OrchestrationInput {
     source: import("./interpretation-shadow").InterpretationSource;
   };
   /**
-   * This turn keeps today's capability path even when
-   * matching.capabilityDetection is `interpretation`. Set for a site analysis
-   * while matching.auditCapabilities is `keyword` or `shadow`.
+   * PR-4: this turn keeps today's capability path even when
+   * matching.capabilityDetection is `interpretation`. Set for every turn that
+   * skips the customer interpretation on purpose (`skipsCustomerInterpretation`:
+   * approved plan, plan continuation, preserved payload, hero, Byggblock, and a
+   * site analysis while matching.auditCapabilities is `keyword` or `shadow`);
+   * the safe default is only for an interpretation that failed.
    */
   interpretationExempt?: boolean;
   /**

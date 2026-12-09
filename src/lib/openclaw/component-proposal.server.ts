@@ -38,8 +38,11 @@ export interface ComponentCatalogItem {
 export interface ComponentCatalog {
   /** Exakt uppslag. `null` när posten saknas eller inte går att läsa. */
   read(id: string): Promise<ComponentCatalogItem | null>;
-  /** Rankad sökning, bäst först. Får aldrig kasta; tom lista vid avbrott. */
-  search(query: string, options: { limit: number }): Promise<ComponentCatalogItem[]>;
+  /**
+   * Rankad sökning, bäst först. Får aldrig kasta; tom lista vid avbrott.
+   * `registries` begränsar till de registren (okända ger inga träffar).
+   */
+  search(query: string, options: { limit: number; registries?: readonly string[] }): Promise<ComponentCatalogItem[]>;
 }
 
 /** Engelska sökord per sektion, eftersom registrens metadata är engelsk. */

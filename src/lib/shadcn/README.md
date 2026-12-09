@@ -16,6 +16,13 @@ the build model's UI Recipes from that one description. Active runtime code.
 `@magicui` was removed (2026-12-03): it never reached the init path and its
 animated items are not section recipes.
 
+**shadcn's registry directory** (`https://ui.shadcn.com/r/registries.json`,
+about 650 namespaces) is not a registry here. `registry-directory.ts` reads it
+from that one fixed address for Alina's `search_registries`: name,
+description, item count and health, with item templates and homepages dropped
+on parse. A directory registry becomes usable only by adding a descriptor
+below; that is the deliberate choice of third-party code.
+
 ## Registry descriptor
 
 `config/community-registries.json` holds one object per registry; it is the
@@ -44,6 +51,7 @@ CLI/MCP; `registry-descriptors.test.ts` locks the two together.
 | `community-registry-catalog.ts` | Client-safe browse types and category labels. |
 | `community-registry-client.ts` | Browser helpers for the community proxy routes. |
 | `registry-search.ts` | Text search for explicit catalog and component proposal queries. |
+| `registry-directory.ts` | Server: shadcn's registry directory from its fixed address (6 h cache), parse without URLs, search by name and description. |
 | `registry-service.ts` / `registry-cache.ts` / `registry-memory-cache.ts` | Official registry index/items, DB-backed index cache (official only), shared memory cache. |
 | `registry-url.ts` | Base URL and style resolution (`new-york-v4` canonical). |
 | `registry-utils.ts` | Import rewrites and insert prompt text (`buildShadcnBlockPrompt`, …). |

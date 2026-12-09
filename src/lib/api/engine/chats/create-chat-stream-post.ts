@@ -30,6 +30,7 @@ import {
 import { readCustomerIntentForPrompt, readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
 import { tryGenerateCustomerIntent, tryGenerateServerAutoBrief, type BriefTrace } from "@/lib/builder/site-brief-generation";
 import type { OrchestrationInput } from "@/lib/gen/orchestrate";
+import { skipsCustomerInterpretation } from "@/lib/gen/orchestrate/interpretation";
 import { logInterpretationShadowDiff } from "@/lib/gen/orchestrate/interpretation-shadow";
 import { splitStudioPageCopy, STUDIO_PAGE_COPY_GUIDANCE } from "@/lib/builder/studio-page-outline";
 import { resolveAppProjectIdForRequest } from "@/lib/tenant";
@@ -323,11 +324,22 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               sessionId,
             });
         const auditHints = auditPayload ? deriveAuditInitHints(auditPayload) : null;
+        // A technical or preserved payload skips the customer interpretation on
+        // purpose and keeps today's capability path (F1 on #2068).
+        const skipsInterpretationForTurn = skipsCustomerInterpretation({
+          technical: Boolean(parsedMeta.promptSourceTechnical),
+          preservePayload: Boolean(parsedMeta.promptSourcePreservePayload),
+          explicitOriginal: Boolean(explicitOriginal),
+        });
         // PR-5 (`auditCapabilities`): on `interpretation` the analysis seeds no
         // capability from its words; the brief reads the analysis facts, and the
-        // seeds only become suggestions in the decision.
+        // seeds only become suggestions in the decision. Only when the decision
+        // selects capabilities (`capabilityDetection = interpretation`), or the
+        // seeds would be lost on today's path.
         const auditCapabilitiesMode = auditPayload ? getInterpretationMode("auditCapabilities") : "keyword";
-        const auditSeedsCapabilities = auditCapabilitiesMode !== "interpretation";
+        const auditInterpreted = auditCapabilitiesMode === "interpretation" && !skipsInterpretationForTurn &&
+          getInterpretationMode("capabilityDetection") === "interpretation";
+        const auditSeedsCapabilities = !auditInterpreted;
         if (auditPayload && auditCapabilitiesMode === "shadow") {
           logInterpretationShadowDiff({
             point: "auditCapabilities",
@@ -596,17 +608,17 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         }
         // Filled only outside `keyword` (tryGenerateCustomerIntent calls back then;
         // on `interpretation` the brief's raw v2 customerIntent comes first).
-        // A site analysis keeps today's capability path unless
-        // auditCapabilities is `interpretation`; then its seeds are suggestions.
+        // A technical or preserved payload keeps today's capability path (the
+        // safe default is for a failed interpretation, D2), and so does a site
+        // analysis unless its seeds go through the decision; then they are
+        // suggestions only and no customer order is interpreted (plan PR-5).
+        const interpretsCustomer = !skipsInterpretationForTurn && !auditPayload;
         const interpretationShadow: Pick<
           OrchestrationInput,
           "interpretationCandidate" | "interpretationExempt" | "interpretationSuggestions"
-        > = !auditPayload
-          ? {}
-          : auditSeedsCapabilities
-            ? { interpretationExempt: true }
-            : { interpretationSuggestions: auditHints?.requestedCapabilities ?? [] };
-        const interpretsCustomer = !metaPromptSourceTechnical && (!metaPromptSourcePreservePayload || explicitOriginal) && !auditPayload;
+        > = auditInterpreted
+          ? { interpretationSuggestions: auditHints?.requestedCapabilities ?? [] }
+          : interpretsCustomer ? {} : { interpretationExempt: true };
         if (interpretsCustomer && serverAutoBriefCandidate !== undefined) {
           interpretationShadow.interpretationCandidate = { value: serverAutoBriefCandidate, source: "brief" };
         }

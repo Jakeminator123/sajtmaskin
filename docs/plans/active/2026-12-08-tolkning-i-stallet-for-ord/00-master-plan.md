@@ -23,6 +23,7 @@ avvika med några rader (§9).
 | 2 | PR-5: kontrakt och `dataMode` ur tolkningen (`integrationContracts`), sajtanalysens frön blir förslag (`auditCapabilities`) | Gren `claude/ordval-etapp2-pr5` ovanpå PR-4. Båda punkterna står på `keyword` |
 | 2 | PR-6 | Väntar |
 | 3 | PR-7 till PR-11 | PR-7 och PR-8 pågår i ett eget spår; PR-9 och PR-11 väntar |
+| 3 | PR-10: Alinas verktyg och kontext/modell | Mergad, #2067. `alinaTools` tar emot `shadow` och `interpretation`, `alinaContextModel` bara `shadow`; standard `keyword`, ingen beteendeändring |
 
 **PR-4 (avvikelser och gränser):**
 
@@ -33,7 +34,8 @@ avvika med några rader (§9).
 - Leverantörsbyte (F8): ett uteslutet leverantörs-id (`clerk-auth`) är ett veto mot det syskonet, inte mot kapabiliteten. Urvalet nålar det nya syskonet. Kontraktet följer projektets filer tills `integrationContracts` står på `interpretation` (PR-5).
 - Säker standard (§5.6, F14): utan tolkning läggs inget till och inget tas bort, receptkatalogen är stängd och bara klick räknas. **Kortet till kunden finns inte än**; reservvägen loggas (`[orchestrate] capability_intent` med `safe-default` och `[interpretation] decision`).
 - Alina: vid `interpretation` är hennes katalog-id ingen andra kanal; motorn tolkar hennes `originalCustomerPrompt` själv. `references.interpretation` (sparar ett anrop) görs med Alinas verktyg (PR-10).
-- Sajtanalysen behåller dagens väg (`interpretationExempt`) så länge `auditCapabilities` inte står på `interpretation` (PR-5).
+- Turer som hoppar över kundtolkningen med avsikt behåller dagens väg (`interpretationExempt`, `skipsCustomerInterpretation`): godkänt förslag och andra tekniska turer, plan-fortsättning och bevarad payload utan kundens egen order, bekräftad hero, accepterat byggblock, byggblockets referensinstruktioner och sajtanalysen (så länge `auditCapabilities` inte står på `interpretation`, PR-5). Den säkra standarden gäller en tolkning som misslyckas, inte en som aldrig körs (F1 på #2068).
+- Klick vinner även på syskonnivå: ett klickat syskon (`supabase-auth`) blir leverantören och nålas sist, så det vinner över modellens leverantör och modellens veto (F2). Ett leverantörsveto kräver kundens citat precis som annan uteslutning; annars loggas `<syskon>:ungrounded_provider_veto` (F3).
 - Rad 3 delvis: flaggor med dossier följer de valda id:na; flaggor utan dossier (rörelse, diagram, premium) läses fortfarande ur modellens egna beskrivningar av de valda anspråken, aldrig ur kundens text. Briefens fria `requestedCapabilities` väljer aldrig vid `interpretation`.
 - Skuggloggen räknar inte längre Alinas katalogval som ordträff (påverkan 1, fynd efter #2040).
 - Live-evalen: F9 ("Ta bort kartan", har karta) ger ingen `remove` i 0/3 körningar. Modellen lägger borttagningen som `structuralEdits`, som instansregeln säger, och dagens väg gör samma sak. Förväntan i §7 (`excluded: map-display`) och instansregeln motsäger varandra; inte avgjort.
@@ -45,7 +47,7 @@ avvika med några rader (§9).
 - `dataMode` ur tolkningen. Schemat har inget citat för fältet, så valideraren släpper igenom `persisted` bara med en vald `database` (annars `data-mode:ungrounded`). "Portal", "spara" och "konto" ger alltså ingen databasstandard längre.
 - Kvar som säkerhetsnät (D3): en negerad leverantör i kundens order, negationsvakterna för inloggning, betalning och backend och den visuella uppföljningen (de läser som i dag ordern och briefens text). De kan bara ta bort.
 - Ärvda kontrakt och projektets bevis gäller som förut. F8 är rättad hela vägen: kontrakt och dossier följer det valda syskonet.
-- `auditCapabilities = interpretation`: analysen sår inga kapabiliteter ur sina ord, varken i briefens kontext eller i briefen. Med `capabilityDetection = interpretation` går analysbygget genom beslutet; utan kundorder att citera väljs inget, och fröna blir högst två förslag där policyn tillåter förslag. Förslagen syns inte för kunden förrän komposerns kort finns (PR-9), så punkten bör stå kvar på `keyword` eller `shadow` tills dess.
+- `auditCapabilities = interpretation`: analysen sår inga kapabiliteter ur sina ord, varken i briefens kontext eller i briefen. Bara tillsammans med `capabilityDetection = interpretation` (annars, och vid en teknisk eller bevarad tur, sås fröna som vid `keyword`, så de aldrig tappas) går analysbygget genom beslutet; utan kundorder att citera väljs inget, och fröna blir högst två förslag där policyn tillåter förslag. Förslagen syns inte för kunden förrän komposerns kort finns (PR-9), så punkten bör stå kvar på `keyword` eller `shadow` tills dess.
 - Skugga för båda punkterna: `[interpretation] diff` med `förmåga:providerKey` och `data-mode` (kontrakten) eller fröna som skulle släppas (analysen). Inget extra modellanrop.
 
 **Så byggs växeln (PR-1, avvikelse från §5.9):** en punkt tar bara emot de
@@ -85,6 +87,21 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
   ägarbeslut.
 - Granskningen S3 (citatet godtog vilken delsträng som helst) är rättad i
   PR-4: hela ord och minst tre bokstäver eller siffror.
+
+**Alinas punkter (PR-10, avvikelser från §4.4 och §6):**
+
+- `alinaTools` täcker rad 56 och 58. I `interpretation` hoppas genvägen över
+  bara där Alina har verktyget själv (`search_web`, `check_domain`): inloggad
+  ägare i en egen builderchatt med version, inte röstspåret. Där hon saknar
+  verktyget (röstspåret, bubblan utanför byggaren) ligger genvägen kvar.
+- `alinaContextModel` (rad 60, 61, 63) tar bara emot `shadow`. Modellvalet
+  (H23) byts sist (D10), och kontexten följer med modellvalet i samma punkt.
+  Skuggan räknar en hälsning som "ingen kontext" på båda sidor, eftersom
+  kontextblocket hoppas över för hälsningar.
+- Utanför PR-10: rad 57 (verbet öppnar bara en väljare i klienten; läsningen
+  kräver kundens klick), rad 59 (`review_site` finns inte), rad 62 (kräver
+  `turn.kind`, PR-6/PR-9). Klientens egna ordvägar (komposern,
+  `resolveOpenClawReadTask`) läser inte växeln; servern bestämmer.
 
 Öppna PR:er som planen bygger vidare på men inte förutsätter: #2025–#2027
 (Alinas verktyg). PR-4 och senare tar ställning till dem när de är mergade.
