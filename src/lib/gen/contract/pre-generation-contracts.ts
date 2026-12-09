@@ -513,13 +513,16 @@ export function inferPreGenerationContracts(params: {
   const isChoice = (rule: ProviderRule, choice: ContractProviderChoice): boolean =>
     rule.providerKey === choice.providerKey && capabilityForRule(rule) === choice.capability;
   const capabilitiesWithChoice = new Set(interpreted?.providers.map(({ capability }) => capability));
-  // Order: a chosen provider dossier, then a provider veto, then a grounded
-  // named reference under a selected capability without a chosen dossier
-  // (Swish, Google Analytics, Prisma …), then the customer's own no (D3).
+  // Order: the customer's own no first (D3: it only stops, so neither the
+  // model's provider nor a named reference brings back what the customer ruled
+  // out in words; Codex P2 on #2073), then a chosen provider dossier, then a
+  // provider veto, then a grounded named reference under a selected capability
+  // without a chosen dossier (Swish, Google Analytics, Prisma …).
   const interpretedRuleDecision = (
     interpretation: ContractInterpretation,
     rule: ProviderRule,
   ): RuleDecision | undefined => {
+    if (ruleDecisionInSource(rule, prompt, promptSupabaseDecisions) === "negative") return "negative";
     if (interpretation.providers.some((choice) => isChoice(rule, choice))) return "positive";
     if (interpretation.vetoedProviders.some((choice) => isChoice(rule, choice))) return "negative";
     const capability = capabilityForRule(rule);
@@ -528,7 +531,7 @@ export function inferPreGenerationContracts(params: {
     if (named && (!capability || (selectedCapabilities.has(capability) && !capabilitiesWithChoice.has(capability)))) {
       return "positive";
     }
-    return ruleDecisionInSource(rule, prompt, promptSupabaseDecisions) === "negative" ? "negative" : undefined;
+    return undefined;
   };
   const promptRuleDecisions = new Map(
     PROVIDER_RULES.map((rule) => [

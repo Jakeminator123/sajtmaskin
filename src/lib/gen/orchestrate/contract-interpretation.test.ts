@@ -97,6 +97,24 @@ describe("integrationContracts = interpretation", () => {
     expect(base.dossierSelection?.selected.map(({ entry }) => entry.id)).not.toContain("clerk-auth");
   });
 
+  it("end to end: the customer's no stops the model's provider in the contract and the dossier (Codex P2 on #2073)", async () => {
+    vi.stubEnv(CONTRACTS_KEY, "interpretation");
+    const prompt = "Build login, but do not use Clerk";
+    const previousFilePaths = filesOf();
+    const base = await resolve({
+      originalCustomerPrompt: prompt, generationMode: "followUp", lifecycleStage: "integrations",
+      previousFilePaths, previousFilesCount: previousFilePaths.length, existingRoutePaths: ["/"],
+      interpretationCandidate: {
+        source: "intent",
+        value: answer({ requested: [claim("auth", "Build login", { provider: "clerk-auth" })] }),
+      },
+    });
+    expect(base.interpretationDecision?.providers).toEqual({ auth: "clerk-auth" });
+    expect(authProviders(base)).toEqual(["-:unresolved"]);
+    expect(base.dossierSelection?.selected.map(({ entry }) => entry.id) ?? []).not.toContain("clerk-auth");
+    expect(base.preGenerationContracts.contracts.envVars.some(({ key }) => key.includes("CLERK"))).toBe(false);
+  });
+
   it("keeps today's contracts on keyword, and shadow logs only the difference", async () => {
     const keyword = await resolve(f8());
     expect(authProviders(keyword)).not.toEqual(["supabase:chosen"]);

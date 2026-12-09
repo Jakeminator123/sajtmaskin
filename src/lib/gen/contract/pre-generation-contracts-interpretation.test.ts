@@ -94,6 +94,38 @@ describe("provider contracts from the interpretation", () => {
       expect.objectContaining({ dossierCapability: "auth", status: "unresolved" }),
     ]);
   });
+
+  it.each([
+    ["a chosen provider dossier", { providers: [{ capability: "auth", providerKey: "clerk" }] }],
+    ["a named reference", { namedProviders: ["Clerk"] }],
+  ])("lets the customer's no stop %s (Codex P2 on #2073)", (_name, claimed) => {
+    const ctx = inferPreGenerationContracts({
+      prompt: "Build login, but do not use Clerk",
+      buildIntent: "website",
+      capabilities: flags({ needsAuth: true }),
+      interpretation: { ...none(), selected: ["auth"], ...claimed },
+    });
+    expect(chosen(ctx)).toEqual([]);
+    expect(ctx.contracts.integrations).toEqual([
+      expect.objectContaining({ dossierCapability: "auth", status: "unresolved" }),
+    ]);
+    expect(ctx.contracts.envVars.some(({ key }) => key.includes("CLERK"))).toBe(false);
+  });
+
+  it("keeps a Supabase no scoped to its capability under a chosen provider", () => {
+    const ctx = inferPreGenerationContracts({
+      prompt: "Use Supabase for the database. Do not use Supabase auth.",
+      buildIntent: "website",
+      capabilities: flags({ needsAuth: true, needsDatabase: true }),
+      interpretation: {
+        ...none(),
+        selected: ["auth", "database"],
+        providers: [{ capability: "auth", providerKey: "supabase" }, { capability: "database", providerKey: "supabase" }],
+        dataMode: "persisted",
+      },
+    });
+    expect(chosen(ctx)).toEqual(["database:supabase"]);
+  });
 });
 
 describe("dataMode from the interpretation", () => {
