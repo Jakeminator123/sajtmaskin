@@ -1,8 +1,9 @@
 import { NextRequest } from "next/server";
 import { alinaConversation } from "@/lib/openclaw/alina-scope";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  domainAdvice: vi.fn(),
   withRateLimit: vi.fn(),
   surfaceStatus: { surfaceEnabled: true, surfaceStatus: "ready", blockers: [] as string[] },
   gateway: vi.fn(),
@@ -33,6 +34,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/openclaw/read-task", () => ({ answerOpenClawReadTask: mocks.answerReadTask }));
+vi.mock("@/lib/domains/alina-domain-advice", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/domains/alina-domain-advice")>()),
+  domainAdvice: mocks.domainAdvice,
+}));
 vi.mock("openai", () => ({ default: class { responses = { create: mocks.readProvider }; } }));
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser: vi.fn(async () => ({ id: "reader" })) }));
 vi.mock("@/lib/db/services/media", () => ({ getMediaLibraryItemById: vi.fn() }));
@@ -90,6 +95,7 @@ vi.mock("@/lib/openclaw/message-validation", async (importOriginal) => ({
 }));
 vi.mock("@/lib/openclaw/chat-context-policy", () => ({
   decideOpenClawRoutingIntent: mocks.routingIntent,
+  decideOpenClawCodeContextModeWithoutWords: () => "manifest",
   getLatestOpenClawUserText: () => "hej",
   OPENCLAW_ROUTING_STRATEGY: "test",
 }));
@@ -122,6 +128,7 @@ import { getCurrentUser } from "@/lib/auth/auth";
 import { recordLlmUsage } from "@/lib/observability/llm-usage";
 import { OPENCLAW_GUEST_ROUTE } from "@/lib/openclaw/model-routing";
 import { OPENCLAW_GUEST_TOO_LONG_COPY } from "@/lib/openclaw/chat-quota";
+import { buildOpenClawWebLookupSystemPrompt } from "@/lib/openclaw/web-lookup";
 
 it("answers a read-only attachment turn in chat without dispatching the gateway", async () => {
   mocks.answerReadTask.mockResolvedValue(Response.json({ answer: "En stol.", sources: [] }));
@@ -343,6 +350,90 @@ it("tells the agent which saved pictures follow its next build order, and drops 
 it("adds no note about saved pictures when none waits", async () => {
   await POST(ownedRequest("ja", { carriedSourceImages: [{ url: "https://evil.example/bild.jpg", fromPage: "https://www.dg97.se/" }] }));
   expect(gatewaySystem().some((content) => content.includes("SPARADE BILDER"))).toBe(false);
+});
+
+describe("PR-10: Alina's word shortcuts and the context/model shadow", () => {
+  const TOOLS_KEY = "SAJTMASKIN_MATCH_ALINA_TOOLS";
+  const CONTEXT_KEY = "SAJTMASKIN_MATCH_ALINA_CONTEXT_MODEL";
+  const spyOnInfo = () => vi.spyOn(console, "info").mockImplementation(() => {});
+  let info: ReturnType<typeof spyOnInfo> | undefined;
+  const spyInfo = () => (info = spyOnInfo());
+  const diffLogs = () =>
+    (info?.mock.calls ?? []).filter(([message]) => message === "[interpretation] diff").map(([, payload]) => payload);
+  afterEach(() => {
+    delete process.env[TOOLS_KEY];
+    delete process.env[CONTEXT_KEY];
+    info?.mockRestore();
+    info = undefined;
+  });
+
+  it("keeps today's path in keyword: the domain shortcut runs and nothing is logged", async () => {
+    spyInfo();
+    mocks.domainAdvice.mockResolvedValueOnce("[DOMÄNRÅD]");
+    await POST(ownedRequest("Är bageriet.se ledig?"));
+    expect(mocks.domainAdvice).toHaveBeenCalledWith("Är bageriet.se ledig?", "my-chat", "reader");
+    expect(gatewaySystem()).toContain("[DOMÄNRÅD]");
+    expect(diffLogs()).toEqual([]);
+  });
+
+  it("runs the domain shortcut in shadow and logs that it went before Alina", async () => {
+    process.env[TOOLS_KEY] = "shadow";
+    spyInfo();
+    mocks.domainAdvice.mockResolvedValueOnce("[DOMÄNRÅD]");
+    await POST(ownedRequest("Är bageriet.se ledig?"));
+    expect(gatewaySystem()).toContain("[DOMÄNRÅD]");
+    expect(diffLogs()).toEqual([expect.objectContaining({ point: "alinaTools", keywordOnly: ["check_domain"] })]);
+  });
+
+  it("lets Alina check the domain herself in interpretation", async () => {
+    process.env[TOOLS_KEY] = "interpretation";
+    await POST(ownedRequest("Är bageriet.se ledig?"));
+    expect(mocks.domainAdvice).not.toHaveBeenCalled();
+    expect(gatewaySystem()).toContain(buildOpenClawWebLookupSystemPrompt());
+  });
+
+  it.each<[Record<string, unknown>, boolean]>([
+    [{ search: true }, false],
+    // The read task answers a turn with an attachment and only searches when
+    // `search` is set, so the search stays (Codex P2 on #2067).
+    [{ search: true, attachmentIds: [42] }, true],
+  ])("in interpretation in an owned builder chat, the read task %o keeps its word search: %s", async (readTask, kept) => {
+    process.env[TOOLS_KEY] = "interpretation";
+    mocks.latestVersion.mockResolvedValue(ownedVersion);
+    mocks.answerReadTask.mockResolvedValueOnce(Response.json({ answer: "En stol.", sources: [] }));
+    const messages = [{ role: "user", content: "Sök på webben efter bagerier i Malmö" }];
+    mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+    await POST(request(JSON.stringify({ messages, context: { chatId: "my-chat", page: "builder" }, readTask })));
+    if (kept) {
+      expect(mocks.answerReadTask).toHaveBeenCalledWith(expect.any(Request), readTask, messages[0].content, expect.any(Object));
+      expect(mocks.gateway).not.toHaveBeenCalled();
+    } else {
+      expect(mocks.answerReadTask).not.toHaveBeenCalled();
+      expect(mocks.gateway).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("keeps the word search where Alina has no search tool (the voice lane)", async () => {
+    process.env[TOOLS_KEY] = "interpretation";
+    mocks.studio.mockReturnValueOnce(true);
+    mocks.admin.mockResolvedValueOnce({ ok: true });
+    mocks.answerReadTask.mockResolvedValueOnce(Response.json({ answer: "Svar.", sources: [] }));
+    await POST(request(JSON.stringify({ messages: [{ role: "user", content: "Sök på webben." }], alinaVoice: true, readTask: { search: true } })));
+    expect(mocks.answerReadTask).toHaveBeenCalledWith(expect.any(Request), { search: true }, "hej", expect.any(Object));
+  });
+
+  it("logs the context/model shadow and leaves the turn as it was", async () => {
+    process.env[CONTEXT_KEY] = "shadow";
+    spyInfo();
+    await POST(ownedRequest("Läs koden"));
+    expect(mocks.gateway).toHaveBeenCalledOnce();
+    expect(diffLogs()).toEqual([expect.objectContaining({
+      point: "alinaContextModel",
+      source: "fallback",
+      keywordOnly: ["context:none"],
+      interpretationOnly: ["context:manifest"],
+    })]);
+  });
 });
 
 describe("persisted findings for an owner-verified chat", () => {
