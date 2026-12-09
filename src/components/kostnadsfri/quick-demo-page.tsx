@@ -15,13 +15,13 @@ import type { KostnadsfriPageFunnelEvent } from "@/lib/kostnadsfri/funnel-events
 import { useFunnelTracker } from "@/lib/kostnadsfri/funnel-tracker";
 import {
   AlinaCube,
-  AlinaPortrait,
   alinaAnswerPayload,
   alinaChosenSections,
   type AlinaAnswerDraft,
   type AlinaAnswerPayload,
   type AlinaPlanToggles,
 } from "./alina-cube";
+import { AlinaPortrait } from "./alina-portrait";
 import { AlinaReturnButton, AlinaReturning, AlinaWaiting } from "./alina-start-panel";
 
 interface Props {

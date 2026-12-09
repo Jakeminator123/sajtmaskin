@@ -31,6 +31,7 @@ import {
 } from "@/lib/kostnadsfri/alina-plan";
 import { ALINA_STYLES, type AlinaStyleId } from "@/lib/kostnadsfri/alina-style";
 import { alinaCurrentVoiceLine } from "@/lib/kostnadsfri/alina-voice-lines";
+import { ALINA_PORTRAIT_SRC, AlinaPortrait } from "./alina-portrait";
 
 /**
  * Alinas kub på förslagssidan i direktlänksflödet (ägarbeslut 2026-12-09):
@@ -49,7 +50,6 @@ import { alinaCurrentVoiceLine } from "@/lib/kostnadsfri/alina-voice-lines";
  */
 
 export const ALINA_PANEL_LABEL = "Alina, Sajtmaskins sajtagent";
-const ALINA_PORTRAIT_SRC = "/images/alina-portratt.webp";
 
 /** Ett svar som det visas på sin sida. `label` är det kunden ser. */
 export type AlinaAnswerDraft = {
@@ -124,21 +124,6 @@ const chip = (selected: boolean) =>
       : "border-zinc-700 bg-zinc-900/80 text-zinc-100 hover:border-brand-teal/50 hover:bg-zinc-800"
   }`;
 const bubble = "rounded-2xl rounded-tl-sm bg-zinc-900 px-3 py-2 text-sm text-zinc-100";
-
-/** Alina's face. Decorative: her name stands next to it. */
-export function AlinaPortrait({ size = "sm" }: { size?: "sm" | "lg" }) {
-  const px = size === "lg" ? 72 : 36;
-  return (
-    <span
-      aria-hidden="true"
-      className={`inline-block shrink-0 overflow-hidden rounded-full bg-linear-to-b from-brand-teal/30 to-zinc-900 ring-2 ring-brand-teal/40 ${
-        size === "lg" ? "size-18" : "size-9"
-      }`}
-    >
-      <Image src={ALINA_PORTRAIT_SRC} alt="" width={px} height={px} className="size-full object-cover object-top" />
-    </span>
-  );
-}
 
 const BOX_FACES = [
   "rotateY(0deg)",

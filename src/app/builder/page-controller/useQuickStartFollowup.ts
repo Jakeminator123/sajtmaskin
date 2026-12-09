@@ -5,6 +5,12 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import type { MessageOptions, SendMessageOutcome } from "@/lib/hooks/chat/types";
+import { readAlinaBuildGuide, type AlinaBuildGuide } from "@/lib/kostnadsfri/alina-build-guide";
+import {
+  clearAlinaBuildGuide,
+  finishAlinaBuildGuide,
+  showAlinaBuildGuide,
+} from "@/lib/kostnadsfri/alina-build-guide-store";
 import {
   QUICK_START_PARAM,
   type QuickStartConsumeRequest,
@@ -43,7 +49,7 @@ type Params = {
 
 type StartRequest = Omit<QuickStartConsumeRequest, "action">;
 /** `baseVersionId`: the seeded version the server's `started` answer builds on. */
-type PendingSend = { prompt: string; request: StartRequest; baseVersionId: string };
+type PendingSend = { prompt: string; request: StartRequest; baseVersionId: string; guide: AlinaBuildGuide | null };
 
 function stripQuickStartParam() {
   if (typeof window === "undefined") return;
@@ -248,7 +254,13 @@ export function useQuickStartFollowup({
       // The only place a send is unlocked: a fresh `started` for the client's own base.
       sentRef.current = false;
       tierRequestsRef.current = 0;
-      setPendingSend({ prompt: payload.prompt, request, baseVersionId: payload.baseVersionId });
+      setPendingSend({
+        prompt: payload.prompt,
+        request,
+        baseVersionId: payload.baseVersionId,
+        // Alina's advice while the build runs. Anything unexpected shows nothing.
+        guide: readAlinaBuildGuide((payload as { guide?: unknown }).guide),
+      });
     };
   });
 
@@ -293,7 +305,7 @@ export function useQuickStartFollowup({
   // `sentRef`, and it sets a new `pendingSend` in the same synchronous step.
   useEffect(() => {
     if (!pendingSend || sentRef.current) return;
-    const { prompt, request, baseVersionId } = pendingSend;
+    const { prompt, request, baseVersionId, guide } = pendingSend;
     if (request.chatId !== chatId) {
       // The customer opened another chat before the send: hand the start back
       // quietly so a later visit to this chat can run it.
@@ -326,8 +338,13 @@ export function useQuickStartFollowup({
     }
 
     sentRef.current = true;
+    if (guide) showAlinaBuildGuide({ chatId: request.chatId, baseVersionId, guide });
     void sendMessage(prompt)
       .then((outcome) => {
+        // The turn ran: the card shows the next step once the new version is there.
+        // Anything else is told by the chat or the retry toast, and Alina says nothing.
+        if (outcome.status === "started") finishAlinaBuildGuide(request.chatId);
+        else clearAlinaBuildGuide(request.chatId);
         // Another build already runs in this chat, for example the first build
         // the server keeps going after the customer left: nothing goes back, so
         // a later visit gets `consumed` instead of starting a second build.
@@ -352,6 +369,7 @@ export function useQuickStartFollowup({
         }
       })
       .catch(() => {
+        clearAlinaBuildGuide(request.chatId);
         void handBackRef.current(request, true);
       });
   });

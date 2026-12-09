@@ -18,6 +18,7 @@ import { SajtagentProvider } from "@/components/builder/chat/sajtagent/Sajtagent
 import { RequireAuthModal } from "@/components/auth/require-auth-modal";
 import { registerBuilderBridge } from "@/lib/openclaw/builder-bridge";
 import { revokeOpenClawBuildConsent, useOpenClawStore } from "@/lib/openclaw/openclaw-store";
+import { AlinaBuildGuideCard } from "@/components/kostnadsfri/alina-build-guide-card";
 import { CampaignAccountBanner } from "@/components/kostnadsfri/campaign-account-banner";
 import {
   requireCampaignRegistration,
@@ -489,6 +490,14 @@ export function BuilderShellContent(vm: BuilderViewModel) {
       />
 
       <CampaignAccountBanner />
+      {/* Alina's advice during the first campaign build; nothing is rendered otherwise. */}
+      <AlinaBuildGuideCard
+        chatId={vm.chatId}
+        latestVersionId={vm.latestVersionId}
+        isStreaming={vm.isAnyStreaming}
+        startCollapsed={!isDesktopShell}
+        onRequest={(text) => void sendMessage(text)}
+      />
 
       {/* Mobile tab bar (visible < lg) */}
       <div className="border-border bg-background flex border-b lg:hidden" role="tablist" aria-label="Byggarvyer">
