@@ -10,7 +10,7 @@
 <!-- source-fingerprint: config/ai_models/manifest.json#qualityGateTiers sha256:35ec9a07b2bbf971 -->
 <!-- source-fingerprint: config/env-policy.json sha256:92a10d2e1597992e -->
 <!-- source-fingerprint: data/dossiers/{hard,soft}/*/manifest.json#env-policy sha256:362037f9dbc3de92 -->
-<!-- source-fingerprint: config/control-plane/*-registry.json sha256:9e8f0f239ab04b7f -->
+<!-- source-fingerprint: config/control-plane/*-registry.json sha256:b6ccfdbe3d93ffd8 -->
 
 # Policies
 
@@ -241,7 +241,7 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 
 ## Control-plane registry
 
-This index contains 64 control-plane entries. It is a map to canonical owners, not a runtime policy layer.
+This index contains 66 control-plane entries. It is a map to canonical owners, not a runtime policy layer.
 
 | ID                                            | Type                | Canonical source                                                  | Validator                  | CI status | Runtime status  | Runtime enforced |
 | --------------------------------------------- | ------------------- | ----------------------------------------------------------------- | -------------------------- | --------- | --------------- | ---------------- |
@@ -250,6 +250,7 @@ This index contains 64 control-plane entries. It is a map to canonical owners, n
 | `ai-model-pricing`                            | `policy`            | `config/ai_models/pricing.json`                                   | `test:ci`                  | `hard`    | `wired`         | Yes              |
 | `backoffice-domain-map`                       | `rule`              | `config/backoffice/domain-map.json`                               | `test:ci`                  | `hard`    | `n/a`           | No               |
 | `build-spec-policy-inference`                 | `policy`            | `src/lib/gen/build-spec/policy-inference.ts`                      | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `capability-policy`                           | `policy`            | `config/capability-policy.json`                                   | `test:ci`                  | `hard`    | `declared-only` | No               |
 | `community-registries`                        | `policy`            | `config/community-registries.json`                                | `test:ci`                  | `hard`    | `wired`         | Yes              |
 | `db-targets`                                  | `policy`            | `config/db-targets.json`                                          | `db:check-target`          | `hard`    | `n/a`           | No               |
 | `dependabot-automerge-policy`                 | `rule`              | `config/dependabot-automerge.json`                                | `workflow:contract`        | `hard`    | `n/a`           | No               |
@@ -281,6 +282,7 @@ This index contains 64 control-plane entries. It is a map to canonical owners, n
 | `ai-models-manifest`                          | `schema`            | `config/ai_models/manifest.json`                                  | `test:ci`                  | `hard`    | `wired`         | Yes              |
 | `ai-models-manifest-jsonschema`               | `schema`            | `config/ai_models/manifest.schema.json`                           | —                          | `none`    | `n/a`           | No               |
 | `backoffice-domain-map-schema`                | `schema`            | `docs/schemas/strict/backoffice-domain-map.schema.json`           | `test:ci`                  | `hard`    | `n/a`           | No               |
+| `capability-policy-schema`                    | `schema`            | `docs/schemas/strict/capability-policy.schema.json`               | `test:ci`                  | `hard`    | `n/a`           | No               |
 | `chat-request-schemas`                        | `runtime-authority` | `src/lib/validations/chat-schemas.ts`                             | `test:ci`                  | `hard`    | `wired`         | Yes              |
 | `control-plane-registry-schema`               | `schema`            | `docs/schemas/strict/control-plane-registry.schema.json`          | `control-plane:check`      | `hard`    | `n/a`           | No               |
 | `db-health-report-schema`                     | `schema`            | `docs/schemas/strict/db-health-check-report.schema.json`          | `test:ci`                  | `hard`    | `declared-only` | No               |

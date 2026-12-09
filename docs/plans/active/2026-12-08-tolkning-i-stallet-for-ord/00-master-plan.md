@@ -17,7 +17,9 @@ avvika med några rader (§9).
 |---|---|---|
 | 1 | PR-0: två bevisade felträffar bort (rad 23 och 25) | #2031 (gren `claude/ordval-etapp1`) |
 | 1 | PR-1: växeln får `shadow` och `interpretation`, `SAJTMASKIN_MATCH_<PUNKT>` och diff-loggaren `[interpretation] diff` | #2032 (gren `claude/ordval-etapp1-vaxel`, staplad på #2031) |
-| 1 | PR-2 och PR-3: katalog och regler, schema v2 med validerare och skugga | Inte påbörjade. Ändrar inget beteende; standardläget är `keyword` |
+| 1 | PR-2: `config/capability-policy.json` (R1–R7, när/inte när per kapabilitet), schema, renderare och täckningstest | #2035 (gren `claude/ordval-etapp1-policy`, staplad på #2032). Renderas inte i någon prompt vid `keyword`. Rättar också F1 från #2031: en böjd kassa lägger till betalning bara som kassasteget ("gå (vidare) till kassan", "fortsätt till kassan"); negation och borttagning läser alla former |
+| 1 | PR-3: schema v2 med validerare och skugga | Inte påbörjad. Ändrar inget beteende; standardläget är `keyword` |
+| 2–3 | PR-4 till PR-11 | Väntar på skugga (≥ 30 byggen per punkt) och betald live-eval (§7) |
 
 **Så byggs växeln (PR-1, avvikelse från §5.9):** en punkt tar bara emot de
 värden den har kod för. `getInterpretationMode` ger `keyword` för `shadow`
@@ -26,7 +28,11 @@ och `interpretation` tills punkten kopplats, och env-nyckeln
 PR som kopplar punkten (PR-3 för `capabilityDetection`). De nya punkterna i
 §5.9 (`integrationContracts` m.fl.) läggs till i `MATCH_POINTS` i sina egna
 PR:er, inte i förväg.
-| 2–3 | PR-4 till PR-11 | Väntar på skugga (≥ 30 byggen per punkt) och betald live-eval (§7) |
+
+**Policyn (PR-2, avvikelser från §5.4):** briefen och Alinas katalogblock
+(#2026) får inte renderingen i PR-2; regelsträngen i `site-brief-generation.ts`
+gäller vid `keyword`. Utöver de fem fälten har varje post `rules` (vilka av
+R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
 
 Öppna PR:er som planen bygger vidare på men inte förutsätter: #2025–#2027
 (Alinas verktyg). PR-4 och senare tar ställning till dem när de är mergade.
@@ -155,7 +161,7 @@ Tolkningsfälten (`requested[]`, `turn`, `starter` m.fl.) beskrivs i §5.3. "Sä
 
 | # | Var (fil:rad) | Vad orden avgör | Kl | Varför | Status | Risk om borttaget | Tolkad ersättning | Kost | Verif |
 |---|---|---|---|---|---|---|---|---|---|
-| 23 | `pre-generation-contracts.ts:54-71, 443-518` + `manifest.json:484-721` `matchPatterns` (t.ex. `"\\bcheckout\\b"` → Stripe, `:650`) | Integrationskontrakt (nycklar, integrationsscope) ur kundtext **och briefens prosa** | A | "Invariant (preview-first)" | del. (PR-0: `checkout` borttaget ur Stripe-regeln) | Ingen F3-kontraktsplan när kunden ber om Stripe | `requested[]` med `capability: payments` och `provider: stripe` → kontrakt. Aldrig ur briefens prosa | 0 | O, S |
+| 23 | `pre-generation-contracts.ts:54-71, 443-518` + `manifest.json:484-721` `matchPatterns` (t.ex. `"\\bcheckout\\b"` → Stripe, `:650`) | Integrationskontrakt (nycklar, integrationsscope) ur kundtext **och briefens prosa** | A | "Invariant (preview-first)" | del. (PR-0: `checkout` borttaget ur Stripe-regeln; PR-2: böjd kassa bara som "gå/fortsätt (vidare) till kassan") | Ingen F3-kontraktsplan när kunden ber om Stripe | `requested[]` med `capability: payments` och `provider: stripe` → kontrakt. Aldrig ur briefens prosa. Öppet till PR-4 (granskningen av #2035): imperativet "Gå till kassan och betala" om en fysisk kassa ger Stripe (N2), och presens ("Kunden lägger varor i varukorgen och går till kassan") ger ingen betalning på ordvägen sedan PR-0. Tolkningen avgör båda | 0 | O, S |
 | 24 | `pre-generation-contracts.ts:313-343, 925` | `dataMode = persisted` på "save", "portal", "crm" → databasstandard | B | Datapersistens | orörd | – | `interpretation.dataMode` med citat | 0 | O, S |
 | 25 | `audit-handoff.ts:599-622` | Sajtanalysen: formulär → `contact-form`; galleri; **en adress ensam → karta**; `includes("boka")` → bokning | A | H05 (formulär) | del. (H05; PR-0: adressen ger ingen karta och läses inte som ord) | Analyserade funktioner följer inte med | Analysfakta går in i briefen (`auditContext`), som avgör. Hårda integrationer ur en analys blir bara förslag | 0 | O, S |
 | 26 | `route-plan/route-patterns.ts:30-90` → `planning-helpers.ts:1073-1087`, namngivna sidor `:596-690`, sidantal `:891-936`, lägg till sida `:314-316` (borttagning `:274-310` = V) | Obligatoriska sidor (`/booking`, `/work`, `/login` …), ASCII `\b` | A | Union med briefen | orörd | Sidor saknas | `brief.pages` (finns), `turn.pages.add/remove` | 0 | O, E |

@@ -110,6 +110,52 @@ describe("inferPreGenerationContracts — preview-first defaults", () => {
     },
   );
 
+  it.each([
+    "Besökaren ska kunna gå till kassan",
+    "Efter varukorgen ska man gå vidare till kassan",
+    "Fortsätt vidare till kassan för att betala",
+    "Knappen ska säga Fortsätt till kassan",
+    "Sajten ska ha en kassa",
+  ])("reads the checkout step (or the bare word kassa) as a payment order: %s", (prompt) => {
+    // Before #2031 the brief's /checkout page gave Stripe; `\bkassa\b` alone missed "gå till kassan".
+    const ctx = inferPreGenerationContracts({ prompt, buildIntent: "website", capabilities: inferCapabilities(prompt) });
+    expect(ctx.contracts.paymentProvider).toBe("Stripe");
+  });
+
+  it.each([
+    "Vi har en restaurang i Kalmar. Man betalar i kassan när man hämtar maten.",
+    "Vi är a-kassan för lärare",
+    "Medlemsavgiften går till kassan",
+    "Överskottet skickas vidare till kassan",
+    "Sajten ska ha två kassor",
+    "Gör kassorna tydligare",
+    "Kassans öppettider står på kontaktsidan",
+  ])("does not read an inflected kassa outside the checkout step as a payment order: %s", (prompt) => {
+    // K1 and N1 (reviews of #2035): the physical till and a fund are ordinary
+    // content. Present tense ("går till kassan") stays a known gap on the word
+    // path until the interpretation decides (plan, PR-4).
+    expect(inferCapabilities(prompt).needsPayments).toBe(false);
+    const ctx = inferPreGenerationContracts({ prompt, buildIntent: "website", capabilities: inferCapabilities(prompt) });
+    expect(ctx.contracts.paymentProvider).toBeUndefined();
+  });
+
+  it.each([
+    "Inga kassor på sajten",
+    "Sajten ska inte ha kassan",
+    "Ingen onlinebetalning, man betalar i kassan",
+    "Lägg inte till någon knapp för att gå till kassan",
+  ])("lets a negated kassa in any form stop payments: %s", (prompt) => {
+    // K2: negation only stops, so it reads every form of kassa.
+    expect(inferCapabilities(prompt).needsPayments).toBe(false);
+  });
+
+  it("does not read kassa compounds as a payment order", () => {
+    const prompt = "Vi säljer kassaskåp och kassaböcker till småföretag";
+    expect(inferCapabilities(prompt).needsPayments).toBe(false);
+    const ctx = inferPreGenerationContracts({ prompt, buildIntent: "website", capabilities: inferCapabilities(prompt) });
+    expect(ctx.contracts.paymentProvider).toBeUndefined();
+  });
+
   it("keeps visual-only 3D follow-ups free from backend/auth/payment contracts despite negated keywords", () => {
     const ctx = inferPreGenerationContracts({
       prompt:

@@ -189,6 +189,23 @@
       "notes": "editor validate-on-save schema for config/prompt-heuristic-tokens.json (backoffice Codegen core); runtime authority is src/lib/builder/prompt-heuristics.ts, which reads the token lists. Committed config asserted by backoffice/test_validate_matching_config.py."
     },
     {
+      "id": "capability-policy-schema",
+      "sourceOfTruth": "docs/schemas/strict/capability-policy.schema.json",
+      "type": "schema",
+      "validator": "test:ci",
+      "ciStatus": "hard",
+      "runtimeEnforced": false,
+      "runtimeStatus": "n/a",
+      "backoffice": {
+        "surface": null,
+        "editable": false,
+        "writePath": null,
+        "danger": "low"
+      },
+      "mobility": "safe",
+      "notes": "Strict schema for config/capability-policy.json (policy-registry id capability-policy). Runtime reader is src/lib/builder/customer-intent-capabilities.ts. Committed config and catalog coverage asserted by src/lib/builder/capability-policy.test.ts."
+    },
+    {
       "id": "tier3-sdk-deny-schema",
       "sourceOfTruth": "docs/schemas/strict/tier3-sdk-deny.schema.json",
       "type": "schema",

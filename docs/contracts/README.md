@@ -36,6 +36,7 @@ Lägg inte policy-JSON i `docs/` när den redan har en runtime-/config-plats.
 |---|---|---|
 | Domän / site-type | `config/domain-rules.json` | domän-inferens-regler |
 | Prompt-heuristik | `config/prompt-heuristic-tokens.json` | heuristik-tokens |
+| Kapabilitetspolicy | `config/capability-policy.json` | R1–R7 och när/inte när/standard per kapabilitet för tolkningen |
 | Namn-ordlista | `config/naming-dictionary.json` | förbjudna alias → canonical (term-check) |
 
 Ägar-/signalmatrisen bor i [`.cursor/rules/terminology.mdc`](../../.cursor/rules/terminology.mdc)
