@@ -275,6 +275,8 @@ export const siteBriefSchema = z.object({
     styleKeywords: z.array(z.string()).min(2).max(12),
     suggestedSubjects: z.array(z.string()).min(2).max(16),
     altTextRules: z.array(z.string()).min(2).max(8),
+    // Stored and prepared briefs predate it; the image phase reads it via `readOpeningPhotoQuery`.
+    openingPhotoQuery: z.string().optional(),
   }),
   uiNotes: z.object({
     components: z.array(z.string()).min(3).max(16),
@@ -288,12 +290,24 @@ export const siteBriefSchema = z.object({
   }),
 });
 
+/**
+ * The English stock-photo search for the opening, written by the model that
+ * already knows the business (owner decision 2026-12-09: no hand-written
+ * Swedish-to-English word list). The image phase tries it only after the
+ * requested subject's own search found nothing.
+ */
+export const OPENING_PHOTO_QUERY_GUIDANCE =
+  "2-3 common English words for a stock-photo search for the homepage opening, as a photo caption would name the subject: something concrete from this business's actual work, e.g. \"coffee cup\", \"climbing wall\" or \"car mechanic\". When the opening waits for the customer's own photo, describe a generic stand-in from the same trade. Never name or imply a specific person, brand, place or the company itself. Add \"without ...\" for anything the photo must not show. Empty string only when the opening should not be a photo (a diagram, abstract graphics or no image).";
+
 // Stored and OpenClaw-prepared briefs can predate the provider contract.
 // `expansion` is not part of the ordinary provider contract; only the
 // expanding variant below asks the model for it.
 export const siteBriefOutputSchema = siteBriefSchema.omit({ expansion: true }).extend({
   customerIntent: customerIntentOutputSchema,
   designCompositions: compositionOptionsOutputSchema,
+  imagery: siteBriefSchema.shape.imagery.extend({
+    openingPhotoQuery: z.string().describe(OPENING_PHOTO_QUERY_GUIDANCE),
+  }),
 });
 
 /** Provider contract for a short initial order: the same brief plus the required assumptions report. */
@@ -431,6 +445,7 @@ export const simplifiedBriefSchema = z.object({
       styleKeywords: z.array(z.string()).default([]),
       suggestedSubjects: z.array(z.string()).default([]),
       altTextRules: z.array(z.string()).default([]),
+      openingPhotoQuery: z.string().optional().describe(OPENING_PHOTO_QUERY_GUIDANCE),
     })
     .default({
       needsImages: true,

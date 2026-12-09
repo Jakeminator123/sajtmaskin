@@ -23,6 +23,7 @@ import {
   STOCK_PHOTO_FALLBACK,
   type StockPhotoRole,
 } from "./priority-stock-photo";
+import { stockPhotoOrder } from "./stock-photo-exclusions";
 
 // Match quoted URLs, unquoted CSS url(), or a static placeholder appended to
 // a single local preview-base variable. Keep the surrounding quotes/parens.
@@ -344,10 +345,20 @@ export async function materializeImages(
         const customer = !priority.explicitId && (approved?.source === "customer-choice" || approved?.source === "customer-upload")
           ? { url: approved.url, query: match.text, source: approved.source }
           : null;
-        const selected = customer ?? (prioritySearchKeys.has(cacheKey)
-          ? await resolvePriorityStockPhoto(priority, accessKey,
-            priority.role === "hero" && homeFiles && !homeFiles.has(match.file ?? "") ? "" : options.originalPrompt ?? "")
-          : null);
+        const order = priority.role === "hero" && homeFiles && !homeFiles.has(match.file ?? "") ? "" : options.originalPrompt ?? "";
+        const search = prioritySearchKeys.has(cacheKey);
+        let selected = customer ?? (search ? await resolvePriorityStockPhoto(priority, accessKey, order) : null);
+        // The brief's English search for the requested opening subject. It runs
+        // only after that subject's own search and verified photos found nothing,
+        // and keeps the subject's exclusions. A customer's photo or Unsplash id
+        // never reaches it.
+        const searchQuery = match.opening && options.openingImage?.requestedSubject && !customer && !priority.explicitId
+          ? options.openingImage.searchQuery : undefined;
+        if (!selected && search && searchQuery) {
+          const avoid = [priority.avoid, ...stockPhotoOrder(priority.subject).excluded].map((clause) => clause.trim())
+            .filter(Boolean).join(", ");
+          selected = await resolvePriorityStockPhoto({ ...priority, subject: searchQuery, avoid }, accessKey, order);
+        }
         const binding: PriorityPhotoBinding | undefined = selected ? {
           role: priority.role,
           opening: match.opening,
