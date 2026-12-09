@@ -26,6 +26,7 @@ describe("AlinaPathView", () => {
     });
     expect($("a[href='/atlas']").length).toBeGreaterThan(0);
     expect($("a[href='/admin/kostnadsfri']").length).toBe(1);
+    expect($(".vag-heading a[href$='/docs/generated/alina.generated.md']").length).toBe(1);
   });
 
   it("labels every scrollable text block and keeps it reachable by keyboard", () => {
