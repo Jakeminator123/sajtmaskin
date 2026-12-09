@@ -336,7 +336,9 @@ export async function materializeImages(
   }
 
   const failReasons = new Map<UnsplashSearchFailReason, number>();
-  const prioritySearchKeys = new Set(uniqueMatches.filter(({ match }) => match.priority && !match.noStock)
+  // A photo the customer named by Unsplash ID is the customer's choice, so it
+  // goes ahead even when the subject asks for the company's own photo.
+  const prioritySearchKeys = new Set(uniqueMatches.filter(({ match }) => match.priority && (!match.noStock || match.priority.explicitId))
     .sort((a, b) => Number(Boolean(b.match.priority?.explicitId)) - Number(Boolean(a.match.priority?.explicitId)) ||
       Number(b.match.priority?.role === "hero") - Number(a.match.priority?.role === "hero"))
     .slice(0, Math.min(MAX_PRIORITY_PHOTO_SEARCHES, maxReplacements)).map(({ cacheKey }) => cacheKey));

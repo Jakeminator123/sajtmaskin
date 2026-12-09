@@ -932,6 +932,21 @@ export default function HomePage() {
     expect(searchedQueries(fetchMock)).toEqual([]);
   });
 
+  it("still fetches the Unsplash photo the customer named when the subject asks for the company's own photo", async () => {
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const { hostname, pathname } = new URL(input);
+      if (hostname !== "api.unsplash.com") {
+        return new Response(Uint8Array.of(0xff, 0xd8, 0xff, ...Array(9).fill(0)), { headers: { "content-type": "image/jpeg" } });
+      }
+      return pathname === "/photos/Dwu85P9SOIk" ? Response.json(photo("chosen", "climbing hall")) : Response.json({ results: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const final = (await finalizeImages([file("app/page.tsx", hero(""))], imageLedBuild("init", "Bygg en sajt.", null, ownPhoto),
+      undefined, "Använd Unsplash-ID Dwu85P9SOIk som herobild.")).get("app/page.tsx")!;
+    expect(final).toContain("photo-chosen");
+    expect(searchedQueries(fetchMock)).toEqual([]);
+  });
+
   it.each(["text column", "photo column"] as const)("treats the model's own photo slot without a photo in the %s", async (place) => {
     stubSearch([]);
     const slot = '<figure data-stock-photo-frame><img src="/placeholder.svg?role=hero&text=moving+boxes" alt="Flyttkartonger" /></figure>';
