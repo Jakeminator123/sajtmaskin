@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * Sparad layout för Kuben (position, storlek, kortens rektanglar, läge).
- * Versionerad nyckel; läsning är SSR-säker, try/catch-skyddad och klämmer
- * värden; skrivning är debouncad och töms vid `pagehide`.
+ * Sparad layout för Kuben (position, storlek, kortens rektanglar, läge) och
+ * kundens val om Alinas scen. Versionerad nyckel; läsning är SSR-säker,
+ * try/catch-skyddad och klämmer värden; skrivning är debouncad och töms vid
+ * `pagehide`.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -22,6 +23,12 @@ export const CUBE_LAYOUT_WRITE_DELAY_MS = 250;
 
 export type CubeMode = "cube" | "cards";
 
+/**
+ * Alinas scen i kuben: visas från början, eller är nedfälld av kunden
+ * (ägarbeslut 2026-12-09). Valet gäller den här webbläsaren.
+ */
+export type CubeAlinaChoice = "shown" | "folded";
+
 export interface CubeLayoutState {
   mode: CubeMode;
   cube: Rect;
@@ -30,6 +37,13 @@ export interface CubeLayoutState {
   folded: CubeFaceId[];
   /** Z-ordning, sista = överst. */
   order: CubeFaceId[];
+  alina: CubeAlinaChoice;
+  /**
+   * Kunden har slagit på Alinas röst. Av som standard: scenen syns men läser
+   * inte upp något förrän kunden själv valt det (koordinatorns tolkning
+   * 2026-12-09). Gäller den här webbläsaren.
+   */
+  alinaVoice: boolean;
 }
 
 export const DEFAULT_CUBE_RECT: Rect = { x: 24, y: 24, width: 400, height: 560 };
@@ -41,6 +55,8 @@ export function defaultCubeLayout(): CubeLayoutState {
     cards: {},
     folded: [...DEFAULT_FOLDED_CARDS],
     order: [...CUBE_FACE_IDS],
+    alina: "shown",
+    alinaVoice: false,
   };
 }
 
@@ -85,7 +101,9 @@ export function parseCubeLayout(raw: string | null | undefined): CubeLayoutState
   const orderIn = Array.isArray(d.order) ? [...new Set(d.order.filter(isFace))] : [];
   const order = [...orderIn, ...CUBE_FACE_IDS.filter((f) => !orderIn.includes(f))];
   const mode: CubeMode = d.mode === "cards" ? "cards" : "cube";
-  return { mode, cube, cards, folded, order };
+  // En layout sparad före valet fanns har inget fält: då gäller standarden.
+  const alina: CubeAlinaChoice = d.alina === "folded" ? "folded" : "shown";
+  return { mode, cube, cards, folded, order, alina, alinaVoice: d.alinaVoice === true };
 }
 
 function storage(): Storage | null {
@@ -172,12 +190,24 @@ export function useCubeLayout() {
     timer.current = setTimeout(flush, CUBE_LAYOUT_WRITE_DELAY_MS);
   }, [layout, flush]);
 
+  const current = useRef(layout);
+  useLayoutEffect(() => {
+    current.current = layout;
+  });
+
+  // «Samla till vänster» gäller var vyerna står. Alinas val (scen och röst)
+  // överlever: den som fällt ned henne eller stängt av rösten får inte tillbaka
+  // dem av en återställning.
   const resetLayout = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     pending.current = null;
-    clearCubeLayout();
-    setLayoutState(defaultCubeLayout());
+    const { alina, alinaVoice } = current.current;
+    const fresh = defaultCubeLayout();
+    const next = { ...fresh, alina, alinaVoice };
+    if (alina === fresh.alina && alinaVoice === fresh.alinaVoice) clearCubeLayout();
+    else writeCubeLayout(next);
+    setLayoutState(next);
   }, []);
 
   return { layout, setLayout, resetLayout, hydrated };

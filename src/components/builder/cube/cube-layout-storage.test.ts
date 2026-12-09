@@ -38,6 +38,17 @@ describe("parseCubeLayout", () => {
     expect(parsed?.order[0]).toBe("tools");
     expect(parsed?.order).toHaveLength(6);
   });
+
+  it("shows Alina with her voice off unless this browser chose otherwise (2026-12-09)", () => {
+    expect(defaultCubeLayout()).toMatchObject({ alina: "shown", alinaVoice: false });
+    expect(parseCubeLayout(JSON.stringify({}))).toMatchObject({ alina: "shown", alinaVoice: false });
+    // Only an explicit true switches the voice on.
+    expect(parseCubeLayout(JSON.stringify({ alina: "folded", alinaVoice: "yes" }))).toMatchObject({
+      alina: "folded",
+      alinaVoice: false,
+    });
+    expect(parseCubeLayout(JSON.stringify({ alinaVoice: true }))?.alinaVoice).toBe(true);
+  });
 });
 
 describe("useCubeLayout", () => {
@@ -79,6 +90,14 @@ describe("useCubeLayout", () => {
     act(() => result.current.resetLayout());
     expect(localStorage.getItem(CUBE_LAYOUT_STORAGE_KEY)).toBeNull();
     expect(result.current.layout.cube).toEqual(defaultCubeLayout().cube);
+  });
+
+  it("reset keeps the customer's choices about Alina's scene and voice", () => {
+    const { result } = renderHook(() => useCubeLayout());
+    act(() => result.current.setLayout((l) => ({ ...l, cube: { ...l.cube, x: 300 }, alinaVoice: true })));
+    act(() => result.current.resetLayout());
+    expect(result.current.layout).toMatchObject({ cube: defaultCubeLayout().cube, alina: "shown", alinaVoice: true });
+    expect(JSON.parse(localStorage.getItem(CUBE_LAYOUT_STORAGE_KEY)!).alinaVoice).toBe(true);
   });
 
   it("collects moved and folded cards to the left and keeps that layout after reload", () => {

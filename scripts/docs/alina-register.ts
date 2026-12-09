@@ -142,6 +142,7 @@ const DECISION = {
   rostMejl: "2026-12-07 · Alina / talande hälsning på mejllänken (H30 PR B)",
   publiken: "2026-12-08 · Alina / publiken och de gamla avatarvariablerna",
   manadstak: "2026-12-07 · Alina / månadstak 200 USD",
+  scenStandard: "2026-12-09 · Alina / videoavataren som standard i byggkubens chatt",
   direktlank: "2026-12-07 · Kostnadsfri / direktlänken till Alina (D1–D6, D8)",
   forstaBygget: "2026-12-08 · Kostnadsfri / första bygget är en riktig första generering",
   kub: "2026-12-09 · Kostnadsfri / Alinas kub på förslagssidan",
@@ -353,9 +354,13 @@ const SURFACES: SurfaceEntry[] = [
   {
     surface: "Scenen med röst och bild",
     who: "Se «Röst och bild» nedan",
-    what: "Läser upp hennes färdiga svar. Ingen egen chatt och inget eget modellval.",
-    sources: ["src/lib/avatar/alina-audience.ts", "src/app/api/alina/[...path]/route.ts"],
-    decisions: [DECISION.rost, DECISION.rostMejl, DECISION.publiken],
+    what: "Läser upp hennes färdiga svar. Ingen egen chatt och inget eget modellval. I byggkuben står hon överst på Chatt-sidan från början och kunden fäller ned henne; att hon syns startar inget tal och kostar inget. Rösten är av tills kunden slår på den, och hon talar bara där hon syns.",
+    sources: [
+      "src/lib/avatar/alina-audience.ts",
+      "src/app/api/alina/[...path]/route.ts",
+      "src/app/builder/builder-shell-content/cube-surface.tsx",
+    ],
+    decisions: [DECISION.rost, DECISION.rostMejl, DECISION.publiken, DECISION.scenStandard],
   },
   {
     surface: "Labbet `/rosa`",
