@@ -4,8 +4,14 @@
  * generic "Stream error" / "Engine generation failed" string.
  *
  * Background: SAJ-8 (handoff FIXA — B3). Before this helper, "Stream error"
- * masked provider failures that the user would have understood
- * (insufficient_quota → "OpenAI-kvoten slut", etc.).
+ * masked provider failures entirely.
+ *
+ * The reader is the CUSTOMER, never the operator. The model key and its
+ * account are Sajtmaskin's (there is no bring-your-own-key path), so a
+ * provider fault gets one of two neutral texts: the fault is ours, a failed
+ * attempt costs nothing, and whether trying again soon can help. The
+ * operator's detail is the `code` (`insufficient_quota`, …), which the server
+ * keeps in its logs and in the failed generation row (`generation-stream.ts`).
  *
  * The helper is intentionally small — it covers the codes the team has
  * observed in production. Unknown errors use a safe public fallback.
@@ -33,32 +39,59 @@ export type ProviderErrorClassification = {
 
 type Mapping = { sv: string; permanent: boolean; providerFault?: boolean };
 
+/**
+ * Our fault, and it will not pass by itself (spent balance, revoked key,
+ * missing permission, retired model): trying again right away cannot help.
+ * "Ett försök som stoppas" is deliberate: a run that still delivers a version
+ * after the error is charged as usual (`generation-stream.ts`).
+ */
+const OUR_FAULT_PERMANENT_SV =
+  "Något gick fel hos Sajtmaskin, inte hos dig. Ett försök som stoppas av felet drar inget från ditt konto. Det hjälper inte att försöka igen direkt, eftersom vi först måste rätta felet. Försök igen senare.";
+
+/** Our fault, but passing (overload, timeout, a server error upstream). */
+const OUR_FAULT_TRANSIENT_SV =
+  "Något gick tillfälligt fel hos Sajtmaskin, inte hos dig. Ett försök som stoppas av felet drar inget från ditt konto. Försök igen om en liten stund.";
+
+/** Public text for `output_truncated`; `stream-format.ts` emits it directly. */
+export const OUTPUT_TRUNCATED_SV =
+  "Svaret blev för långt och kan ha klippts av. Försök igen och be om en mindre ändring i taget.";
+
 const CODE_TO_USER_MESSAGE: Record<string, Mapping> = {
-  insufficient_quota: { sv: "OpenAI-kvoten slut. Fyll på i ditt OpenAI-konto.", permanent: true, providerFault: true },
+  insufficient_quota: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
   // OpenAI's Responses API reports an empty prepaid balance with this code and
   // `type: insufficient_quota`; only `code` is read here, so it needs its own row.
-  credit_balance_exhausted: { sv: "OpenAI-krediten är slut. Fyll på i ditt OpenAI-konto.", permanent: true, providerFault: true },
-  rate_limit_exceeded: { sv: "OpenAI rate limit — för många anrop just nu, prova igen om en stund.", permanent: false, providerFault: true },
-  context_length_exceeded: { sv: "För lång prompt — kontexten överskrider modellens gräns.", permanent: true },
-  invalid_api_key: { sv: "Ogiltig OpenAI API-nyckel.", permanent: true, providerFault: true },
-  permission_denied: { sv: "Saknar behörighet hos provider.", permanent: true, providerFault: true },
-  model_not_found: { sv: "Modellen är otillgänglig — välj en annan tier eller modell.", permanent: true, providerFault: true },
-  server_error: { sv: "Tillfälligt fel hos provider — försök igen.", permanent: false, providerFault: true },
-  service_unavailable: { sv: "Provider-tjänsten är överbelastad — försök igen.", permanent: false, providerFault: true },
-  output_truncated: { sv: "Modellen nådde maxlängden och svaret kan vara trunkerat. Försök igen med mindre scope eller välj en starkare modell.", permanent: false },
+  credit_balance_exhausted: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
+  rate_limit_exceeded: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
+  context_length_exceeded: { sv: "Underlaget blev för långt för att bygga på en gång. Försök med en kortare beskrivning eller en mindre ändring i taget.", permanent: true },
+  invalid_api_key: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
+  permission_denied: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
+  model_not_found: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
+  server_error: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
+  service_unavailable: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
+  output_truncated: { sv: OUTPUT_TRUNCATED_SV, permanent: false },
 };
 
 const STATUS_TO_USER_MESSAGE: Record<number, Mapping> = {
-  401: { sv: "Ogiltig API-nyckel hos provider.", permanent: true, providerFault: true },
-  402: { sv: "Provider-konto saknar betalning eller är inaktivt.", permanent: true, providerFault: true },
-  403: { sv: "Saknar behörighet hos provider.", permanent: true, providerFault: true },
-  413: { sv: "Förfrågan för stor — minska prompt eller filer.", permanent: true },
-  429: { sv: "Provider rate limit — för många anrop just nu, prova igen om en stund.", permanent: false, providerFault: true },
-  500: { sv: "Tillfälligt fel hos provider — försök igen.", permanent: false, providerFault: true },
-  502: { sv: "Provider svarade med ett gateway-fel — försök igen.", permanent: false, providerFault: true },
-  503: { sv: "Provider-tjänsten är överbelastad — försök igen.", permanent: false, providerFault: true },
-  504: { sv: "Provider svarade inte i tid — försök igen.", permanent: false, providerFault: true },
+  401: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
+  402: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
+  403: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
+  413: { sv: "Det du skickade är för stort. Försök med kortare text eller färre och mindre filer.", permanent: true },
+  429: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
+  500: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
+  502: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
+  503: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
+  504: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
 };
+
+/**
+ * Every catalog row. Several rows share a public text, so each text must
+ * belong to exactly one `permanent`/`providerFault` pair: the exact-text match
+ * in {@link classifyProviderError} returns the first row with that text.
+ */
+export const PROVIDER_ERROR_CATALOG: readonly Mapping[] = [
+  ...Object.values(CODE_TO_USER_MESSAGE),
+  ...Object.values(STATUS_TO_USER_MESSAGE),
+];
 
 /**
  * Every error object worth inspecting: the error itself plus its `cause`
@@ -191,8 +224,7 @@ export function classifyProviderError(
 
   // A downstream stream may classify an already public payload again. Match
   // only our exact catalog text; arbitrary provider text never becomes trusted.
-  const publicMapping = [...Object.values(CODE_TO_USER_MESSAGE), ...Object.values(STATUS_TO_USER_MESSAGE)]
-    .find((mapping) => mapping.sv === rawMessage);
+  const publicMapping = PROVIDER_ERROR_CATALOG.find((mapping) => mapping.sv === rawMessage);
   if (publicMapping) {
     return {
       userMessage: publicMapping.sv,

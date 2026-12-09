@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import { classifyProviderError } from "./provider-error-messages";
+import {
+  classifyProviderError,
+  OUTPUT_TRUNCATED_SV,
+  PROVIDER_ERROR_CATALOG,
+} from "./provider-error-messages";
+
+/** Our fault, and trying again right away cannot help. */
+const OUR_FAULT_PERMANENT = /hos Sajtmaskin, inte hos dig.*hjälper inte att försöka igen direkt/;
+/** Our fault, and it passes: try again soon. */
+const OUR_FAULT_TRANSIENT = /tillfälligt fel hos Sajtmaskin, inte hos dig.*om en liten stund/;
 
 describe("classifyProviderError (B3)", () => {
   it("maps insufficient_quota code to Swedish + permanent=true", () => {
     const result = classifyProviderError({ code: "insufficient_quota", message: "ignored" });
-    expect(result.userMessage).toMatch(/OpenAI-kvoten slut/);
+    expect(result.userMessage).toMatch(OUR_FAULT_PERMANENT);
     expect(result.permanent).toBe(true);
     expect(result.code).toBe("insufficient_quota");
   });
@@ -18,32 +27,32 @@ describe("classifyProviderError (B3)", () => {
       data: { error: { type: "insufficient_quota", code: "credit_balance_exhausted" } },
       message: "You have no credits remaining.",
     });
-    expect(result.userMessage).toMatch(/OpenAI-krediten är slut/);
+    expect(result.userMessage).toMatch(OUR_FAULT_PERMANENT);
     expect(result.permanent).toBe(true);
     expect(result.providerFault).toBe(true);
   });
 
   it("maps rate_limit_exceeded to Swedish + permanent=false (retry)", () => {
     const result = classifyProviderError({ code: "rate_limit_exceeded" });
-    expect(result.userMessage).toMatch(/Rate limit|rate limit/);
+    expect(result.userMessage).toMatch(OUR_FAULT_TRANSIENT);
     expect(result.permanent).toBe(false);
   });
 
   it("maps context_length_exceeded to Swedish", () => {
     const result = classifyProviderError({ code: "context_length_exceeded" });
-    expect(result.userMessage).toMatch(/För lång prompt/);
+    expect(result.userMessage).toMatch(/för långt.*kortare beskrivning/);
     expect(result.permanent).toBe(true);
   });
 
   it("extracts code from nested data.error.code (AI SDK shape)", () => {
     const result = classifyProviderError({ data: { error: { code: "insufficient_quota" } } });
-    expect(result.userMessage).toMatch(/OpenAI-kvoten slut/);
+    expect(result.userMessage).toMatch(OUR_FAULT_PERMANENT);
     expect(result.code).toBe("insufficient_quota");
   });
 
   it("falls back to status mapping when code is unknown but status matches", () => {
     const result = classifyProviderError({ status: 401, code: "unknown_code", message: "ignored" });
-    expect(result.userMessage).toMatch(/Ogiltig API-nyckel/);
+    expect(result.userMessage).toMatch(OUR_FAULT_PERMANENT);
     expect(result.permanent).toBe(true);
   });
 
@@ -77,7 +86,7 @@ describe("classifyProviderError (B3)", () => {
 
     const result = classifyProviderError(wrapper, "Engine streaming failed");
 
-    expect(result.userMessage).toMatch(/Ogiltig API-nyckel/);
+    expect(result.userMessage).toMatch(OUR_FAULT_PERMANENT);
     expect(result.permanent).toBe(true);
     expect(result.providerFault).toBe(true);
     // The raw provider text echoes the key prefix — it must not become the
@@ -108,7 +117,7 @@ describe("classifyProviderError (B3)", () => {
 
   it("maps 429 to a retryable provider fault", () => {
     const result = classifyProviderError({ status: 429 });
-    expect(result.userMessage).toMatch(/rate limit/i);
+    expect(result.userMessage).toMatch(OUR_FAULT_TRANSIENT);
     expect(result.permanent).toBe(false);
     expect(result.providerFault).toBe(true);
   });
@@ -145,7 +154,7 @@ describe("classifyProviderError (B3)", () => {
 
     const result = classifyProviderError(outer);
 
-    expect(result.userMessage).toMatch(/Ogiltig API-nyckel/);
+    expect(result.userMessage).toMatch(OUR_FAULT_PERMANENT);
     expect(result.providerFault).toBe(true);
   });
 
@@ -181,5 +190,80 @@ describe("classifyProviderError (B3)", () => {
   it("preserves the safe mapped diagnosis on downstream reclassification", () => {
     const first = classifyProviderError({ status: 401 });
     expect(classifyProviderError({ message: first.userMessage })).toEqual(first);
+  });
+
+  it.each([{ status: 401 }, { status: 503 }, { code: "context_length_exceeded" }, { status: 413 }, { code: "output_truncated" }])(
+    "reclassifies its own public text to the same verdict (%o)",
+    (error) => {
+      const first = classifyProviderError(error);
+      const again = classifyProviderError({ message: first.userMessage });
+      expect({ permanent: again.permanent, providerFault: again.providerFault })
+        .toEqual({ permanent: first.permanent, providerFault: first.providerFault });
+    },
+  );
+
+  // Several rows share a text now; the exact-text match returns the first row
+  // with that text, so a shared text must never carry two verdicts.
+  it("gives every public text exactly one permanent/providerFault verdict", () => {
+    const verdicts = new Map<string, string>();
+    for (const row of PROVIDER_ERROR_CATALOG) {
+      const verdict = `${row.permanent}/${row.providerFault === true}`;
+      expect(verdicts.get(row.sv) ?? verdict).toBe(verdict);
+      verdicts.set(row.sv, verdict);
+    }
+  });
+});
+
+// Kvotfel 2026-12-09: a spent account balance reached the customer as
+// "OpenAI-kvoten slut. Fyll på i ditt OpenAI-konto." The key and the account
+// are Sajtmaskin's; the customer can do nothing about either.
+describe("customer text for a provider fault", () => {
+  const providerFaultErrors: Array<[string, unknown]> = [
+    ...[
+      "insufficient_quota",
+      "credit_balance_exhausted",
+      "rate_limit_exceeded",
+      "invalid_api_key",
+      "permission_denied",
+      "model_not_found",
+      "server_error",
+      "service_unavailable",
+    ].map((code): [string, unknown] => [code, { code }]),
+    ...[401, 402, 403, 429, 500, 502, 503, 504].map((status): [string, unknown] => [String(status), { status }]),
+  ];
+
+  it.each(providerFaultErrors)("%s names no operator detail and says the fault is ours", (_label, error) => {
+    const result = classifyProviderError(error);
+    expect(result.providerFault).toBe(true);
+    expect(result.userMessage).not.toMatch(/OpenAI|API/);
+    expect(result.userMessage).not.toMatch(/provider|kvot/i);
+    expect(result.userMessage).toMatch(/hos Sajtmaskin, inte hos dig/);
+    expect(result.userMessage).toMatch(/drar inget från ditt konto/);
+    expect(result.userMessage).toMatch(result.permanent ? OUR_FAULT_PERMANENT : OUR_FAULT_TRANSIENT);
+  });
+
+  it("covers every provider-fault row in the catalog", () => {
+    for (const row of PROVIDER_ERROR_CATALOG.filter((entry) => entry.providerFault === true)) {
+      expect(row.sv).not.toMatch(/OpenAI|API/);
+      expect(row.sv).not.toMatch(/provider|kvot/i);
+    }
+  });
+
+  it("keeps the operator's code for the logs", () => {
+    expect(classifyProviderError({ code: "insufficient_quota" }).code).toBe("insufficient_quota");
+    expect(classifyProviderError({ data: { error: { code: "invalid_api_key" } } }).code).toBe("invalid_api_key");
+  });
+
+  it("tells the customer what to do when the request itself is too large", () => {
+    for (const result of [
+      classifyProviderError({ code: "context_length_exceeded" }),
+      classifyProviderError({ status: 413 }),
+      classifyProviderError({ code: "output_truncated" }),
+    ]) {
+      expect(result.providerFault).toBe(false);
+      expect(result.userMessage).toMatch(/Försök/);
+      expect(result.userMessage).not.toMatch(/prompt|scope|trunkera|kontext|provider|OpenAI/i);
+    }
+    expect(classifyProviderError({ code: "output_truncated" }).userMessage).toBe(OUTPUT_TRUNCATED_SV);
   });
 });

@@ -1207,7 +1207,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
   it("a provider fault (revoked key) charges no credits and leaves a failed generation row", async () => {
     const out = createOwnEngineGenerationStream(
       providerFaultParams("chat_bad_key", {
-        message: "Ogiltig API-nyckel hos provider.",
+        message: "Något gick fel hos Sajtmaskin, inte hos dig.",
         code: "invalid_api_key",
         permanent: true,
         providerFault: true,
@@ -1217,7 +1217,10 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     const events = await collectSseEvents(out);
 
     const errorData = events.find((e) => e.event === "error")?.data as Record<string, unknown>;
-    expect(errorData.message).toMatch(/Ogiltig/);
+    // The customer reads that the fault is ours; the operator's code stays in
+    // the failed generation row below.
+    expect(errorData.message).toMatch(/hos Sajtmaskin, inte hos dig/);
+    expect(errorData.message).not.toMatch(/OpenAI|API|provider/);
 
     expect(commitCredits).not.toHaveBeenCalled();
     expect(logGenerationMock).toHaveBeenCalledTimes(1);
