@@ -11,6 +11,7 @@ import {
   ALINA_BUILD_GUIDE_SESSION_MAX_AGE_MS,
   dismissFinishedAlinaBuildGuide,
   finishAlinaBuildGuide,
+  restoreAlinaBuildGuideFromSession,
   showAlinaBuildGuide,
   useAlinaBuildGuideStore,
 } from "@/lib/kostnadsfri/alina-build-guide-store";
@@ -434,7 +435,7 @@ describe("AlinaBuildGuideCard", () => {
         guide,
         phase: "building",
         answers: { questions: { erbjudande: { text: "Badrum" } }, step: 1 },
-        savedAt: Date.now(),
+        shownAt: Date.now(),
       }),
     );
     const { rerender } = renderCard({ locked: false, onRequest });
@@ -469,7 +470,7 @@ describe("AlinaBuildGuideCard", () => {
           guide,
           phase: "building",
           answers: { questions: {}, step: 0 },
-          savedAt: Date.now(),
+          shownAt: Date.now(),
           ...extra,
         }),
       );
@@ -479,7 +480,13 @@ describe("AlinaBuildGuideCard", () => {
     // Den andra chattens kopia står kvar åt den chatten.
     expect(window.sessionStorage.getItem(ALINA_BUILD_GUIDE_SESSION_KEY)).not.toBeNull();
     cleanup();
-    saved({ savedAt: Date.now() - ALINA_BUILD_GUIDE_SESSION_MAX_AGE_MS - 1 });
+    saved({ shownAt: Date.now() - ALINA_BUILD_GUIDE_SESSION_MAX_AGE_MS - 1 });
+    renderCard();
+    expect(screen.queryByTestId("alina-build-guide")).toBeNull();
+    expect(window.sessionStorage.getItem(ALINA_BUILD_GUIDE_SESSION_KEY)).toBeNull();
+    cleanup();
+    // En kopia utan visningstid läses inte heller, vilken annan tid den än bär.
+    saved({ shownAt: undefined, savedAt: Date.now() });
     renderCard();
     expect(screen.queryByTestId("alina-build-guide")).toBeNull();
     expect(window.sessionStorage.getItem(ALINA_BUILD_GUIDE_SESSION_KEY)).toBeNull();
@@ -488,6 +495,58 @@ describe("AlinaBuildGuideCard", () => {
     renderCard();
     expect(screen.queryByTestId("alina-build-guide")).toBeNull();
     expect(window.sessionStorage.getItem(ALINA_BUILD_GUIDE_SESSION_KEY)).toBeNull();
+  });
+
+  it("räknar flikkopians två timmar från när kortet visades: svar och omladdningar förlänger dem inte", () => {
+    const shownAt = Date.now() - ALINA_BUILD_GUIDE_SESSION_MAX_AGE_MS + 60_000;
+    const stored = () => JSON.parse(window.sessionStorage.getItem(ALINA_BUILD_GUIDE_SESSION_KEY) ?? "null");
+    const reload = () => {
+      const raw = window.sessionStorage.getItem(ALINA_BUILD_GUIDE_SESSION_KEY)!;
+      cleanup();
+      act(() => useAlinaBuildGuideStore.setState({ current: null }, false));
+      window.sessionStorage.setItem(ALINA_BUILD_GUIDE_SESSION_KEY, raw);
+    };
+    renderCard();
+    act(() => showAlinaBuildGuide({ chatId: "chat_1", baseVersionId: "version_1", guide }, shownAt));
+    fireEvent.click(screen.getByRole("button", { name: "Hoppa över" }));
+    expect(stored().shownAt).toBe(shownAt);
+
+    // Omladdning inom tiden: kortet kommer tillbaka, och varken återläsningen eller nästa svar flyttar tiden.
+    reload();
+    renderCard();
+    fireEvent.change(screen.getByLabelText(guide.questions[0].freeTextLabel), { target: { value: "Badrum" } });
+    expect(stored().answers.questions.erbjudande).toEqual({ text: "Badrum" });
+    expect(stored().shownAt).toBe(shownAt);
+    expect(stored()).not.toHaveProperty("savedAt");
+
+    // Två timmar efter visningen läses kopian inte längre, hur nyss kunden än svarade.
+    reload();
+    act(() => restoreAlinaBuildGuideFromSession("chat_1", shownAt + ALINA_BUILD_GUIDE_SESSION_MAX_AGE_MS + 1));
+    expect(useAlinaBuildGuideStore.getState().current).toBeNull();
+    expect(window.sessionStorage.getItem(ALINA_BUILD_GUIDE_SESSION_KEY)).toBeNull();
+  });
+
+  it("låter ett valt snabbval stå kvar när kunden bara skriver blanksteg i fritextfältet", () => {
+    renderCard();
+    show();
+    const card = () => screen.getByTestId("alina-build-guide");
+    fireEvent.click(within(card()).getByRole("button", { name: "Hoppa över" }));
+    fireEvent.click(within(card()).getByRole("button", { name: "Hoppa över" }));
+    expect(card().querySelector<HTMLElement>("[data-question]")!.dataset.question).toBe("kunder");
+    const privat = () => within(card()).getByRole("button", { name: "Privatpersoner" });
+    fireEvent.click(privat());
+    expect(privat().getAttribute("aria-pressed")).toBe("true");
+
+    const own = within(card()).getByLabelText(guide.questions[1].freeTextLabel);
+    fireEvent.change(own, { target: { value: " " } });
+    expect(privat().getAttribute("aria-pressed")).toBe("true");
+    expect(useAlinaBuildGuideStore.getState().current!.answers.questions.kunder).toEqual({ choiceId: "privat" });
+
+    // Egen text ersätter valet, och en text som töms till blanksteg tar bort svaret.
+    fireEvent.change(own, { target: { value: "Bostadsrättsföreningar" } });
+    expect(privat().getAttribute("aria-pressed")).toBe("false");
+    fireEvent.change(own, { target: { value: "  " } });
+    expect(useAlinaBuildGuideStore.getState().current!.answers.questions.kunder).toBeUndefined();
   });
 
   it("går att fälla ihop och stänga, och börjar ihopfälld på mobil", () => {

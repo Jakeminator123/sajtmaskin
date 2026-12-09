@@ -6,8 +6,10 @@
  * Svaret blir ett förslag på nästa ändring som kunden själv skickar.
  *
  * Fast manus per val, som frågorna och planen (D2): inget modellanrop och ingen
- * kostnad. Råden bygger bara på planens delar och svarens id:n, aldrig på
- * fritext eller registeruppgifter, så inget här kan bära kontaktuppgifter (D3).
+ * kostnad. Råden och frågorna bygger bara på planens delar och svarens id:n,
+ * aldrig på fritext eller registeruppgifter (D3). Kontaktuppgifter finns bara i
+ * kundens eget svar på frågan `kontakt`, och det svaret lämnar webbläsaren först
+ * i hennes eget meddelande.
  * Råden lovar inga siffror: de säger vad som brukar fungera, inte hur mycket.
  *
  * Efter målfrågan ställer hon högst fyra korta frågor om affären, en i taget

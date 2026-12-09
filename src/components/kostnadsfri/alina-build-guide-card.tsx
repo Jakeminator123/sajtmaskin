@@ -296,7 +296,7 @@ export function AlinaBuildGuideCard({
         )}
 
         {built && request ? (
-          <div aria-live="polite" className="flex flex-col gap-2 border-t border-zinc-800 pt-2.5">
+          <div className="flex flex-col gap-2 border-t border-zinc-800 pt-2.5">
             <p className="text-xs font-medium tracking-wide text-brand-teal uppercase">Det här blir er första ändring</p>
             <p
               data-testid="alina-build-request"
@@ -456,7 +456,9 @@ function AlinaBuildQuestions({
             value={answer && "text" in answer ? answer.text : ""}
             onChange={(event) => {
               const value = event.target.value.slice(0, ALINA_BUILD_ANSWER_MAX);
-              setAnswer(value.trim() ? { text: value } : null);
+              if (value.trim()) setAnswer({ text: value });
+              // Bara blanksteg: ett valt snabbval står kvar, en egen text töms.
+              else if (!answer || "text" in answer) setAnswer(null);
             }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {
