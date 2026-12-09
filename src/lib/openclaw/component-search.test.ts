@@ -156,7 +156,7 @@ describe("proposal system prompt", () => {
     const listed = lines.map((line) => line.slice(0, line.indexOf(" ")));
     expect([...listed].sort()).toEqual([...COMPONENT_PROPOSAL_NAMESPACES].sort());
     expect(lines.find((line) => line.startsWith("@shadcnblocks "))).toContain("Pro-block: källan stannar på servern");
-    expect(lines.find((line) => line.startsWith("@sajtmaskin "))).toContain("kan installeras exakt");
+    expect(lines.find((line) => line.startsWith("@sajtmaskin "))).toContain("Egna block som kan installeras exakt.");
     const prompt = buildComponentProposalSystemPrompt();
     for (const line of lines) expect(prompt).toContain(`- ${line}`);
   });

@@ -29,11 +29,11 @@ function firstSentence(text: string): string {
 
 function registryLine(descriptor: RegistryDescriptor): string {
   const notes = [
-    ...(descriptor.install === "verified" ? ["egna block som kan installeras exakt"] : []),
+    ...(descriptor.install === "verified" ? ["Egna block som kan installeras exakt"] : []),
     ...(descriptor.auth ? ["Pro-block: källan stannar på servern"] : []),
   ];
   return `${descriptor.namespace} (${descriptor.label}): ${firstSentence(descriptor.description)}` +
-    (notes.length ? ` ${notes.join("; ")}.` : "");
+    (notes.length ? ` ${notes.join(". ")}.` : "");
 }
 
 /** De påslagna registren i den här miljön, en rad per register. */
