@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
-import { ALINA_PANEL_LABEL, AlinaCubeMark, AlinaPortrait } from "./alina-cube";
+import { ALINA_PANEL_LABEL, AlinaCubeMark } from "./alina-cube";
+import { AlinaPortrait } from "./alina-portrait";
 
 /**
  * Alinas små ark på förslagssidan i direktlänksflödet: medan sidans tillstånd

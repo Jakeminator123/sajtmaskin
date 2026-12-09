@@ -5,6 +5,7 @@
  *
  * Client-safe: no Node imports (the builder bundles this file).
  */
+import type { AlinaBuildGuide } from "./alina-build-guide";
 import type { AlinaQuestionId } from "./alina-questions";
 import type { NormalizedAlinaAnswer } from "./alina-start-prompt";
 import { readAlinaStyle, type AlinaStyleId } from "./alina-style";
@@ -15,7 +16,14 @@ export const QUICK_START_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 /** `release` hands a consumed start back when the builder's send did not get going. */
 export type QuickStartConsumeRequest = { id: string; projectId: string; chatId: string; action?: "release" };
 export type QuickStartConsumeResponse =
-  | { status: "started"; prompt: string; modelTier: "premium"; baseVersionId: string }
+  | {
+      status: "started";
+      prompt: string;
+      modelTier: "premium";
+      baseVersionId: string;
+      /** Alina's advice while the build runs (`alina-build-guide.ts`). Shown, never sent anywhere. */
+      guide?: AlinaBuildGuide;
+    }
   | { status: "capped"; reason: "daily_cap" | "disabled"; message: string }
   | { status: "unavailable"; reason: "not_found" | "consumed" | "moved_on" | "no_free_build"; message: string };
 export type QuickStartReleaseResponse =

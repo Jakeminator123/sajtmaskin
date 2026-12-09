@@ -271,6 +271,7 @@ export function InitCanvas({
           )}
           <Link href="/atlas/chatt" className="init-return">Prova byggchatten</Link>
           <Link href="/atlas/mall" className="init-return">Skapa egen mall</Link>
+          <Link href="/atlas/alina" className="init-return">Alinas väg</Link>
         </nav>
       </header>
       <div className="init-body">

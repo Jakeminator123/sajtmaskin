@@ -10,6 +10,7 @@ Kunden beskriver sin idé och ser en lokal skiss i den animerade arbetsytan. Byg
 | `/demo/builder` | Skiss med chatt, kub, versionsval och överlämning till den riktiga byggmotorn |
 | `/atlas` | Rosa nodträd över init med scaffold, variant, dossiers och sidplan |
 | `/atlas/mall` | Redigera en startsida för hand och ladda ner HTML. En sidplan från atlasen kan användas som underlag |
+| `/atlas/alina` | Alinas väg till byggaren: direktlänkens steg från mejlet till första bygget, uträknade ur koden för ett påhittat exempelföretag |
 | `/demo/builder/canvas` och `/demo/builder?guide=rosa` | Äldre bokmärken till atlasen respektive mallverkstaden |
 | `/builder-lab` och `/builder-lab?demo=1` | Leder till `/demo` |
 | Gamla Studio-länkar till ett projekt eller en chatt | Leder till `/builder` med projektet och chatten kvar |

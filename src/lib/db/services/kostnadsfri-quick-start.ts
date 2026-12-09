@@ -2,6 +2,7 @@ import { and, eq, gt, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { appProjects, engineVersions, kostnadsfriCampaignEntitlements, kostnadsfriPages, users } from "@/lib/db/schema";
 import { kostnadsfriStepEventPath } from "@/lib/kostnadsfri/analytics-paths";
+import { buildAlinaBuildGuide } from "@/lib/kostnadsfri/alina-build-guide";
 import { alinaCompanyFacts, composeAlinaStartPrompt } from "@/lib/kostnadsfri/alina-start-prompt";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
@@ -157,7 +158,9 @@ export async function consumeQuickStart(input: {
       sections: current.sections,
       style: current.style,
     });
-    return { status: "started", prompt, modelTier: "premium", baseVersionId: marker.initialVersionId, httpStatus: 200 };
+    // Fixed script from the theme, the answers' ids and the chosen sections: no model call, no register text.
+    const guide = buildAlinaBuildGuide({ site: draft.site, answers: current.answers, sections: current.sections });
+    return { status: "started", prompt, modelTier: "premium", baseVersionId: marker.initialVersionId, guide, httpStatus: 200 };
   });
 }
 

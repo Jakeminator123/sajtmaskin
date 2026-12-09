@@ -165,6 +165,27 @@ underlaget. Utan val leder utkastets färger och ton. Stilen visas inte när
 ingen fri ändring finns kvar, eftersom inget bygge då startar. Källa:
 `src/lib/kostnadsfri/alina-style.ts`.
 
+Alinas råd under bygget (ägarbeslut 2026-12-09): medan det första bygget pågår
+i byggaren visar Alina ett kort med råd om affären i stället för att byggaren
+bara säger att den arbetar: vad som brukar avgöra om sajten ger kunder, utifrån
+vad företaget ville att besökarna ska göra och vilka delar som valdes, och att
+resultatet är en startpunkt. Hon frågar också vad sajten ska hjälpa till med
+först. När den första versionen finns föreslår hon nästa ändring för det målet,
+och kunden skickar den själv med ett tryck; den räknas som en vanlig ändring.
+Inget skickas av sig självt. Råden är fast manus (högst fyra, ett mål av fyra),
+utan modellanrop och utan kostnad, och byggs bara av planens delar och svarens
+id:n: aldrig fritext eller registeruppgifter (D3), och inga siffror utlovas.
+Servern lägger dem i byggstartens svar (`guide` i
+`POST /api/kostnadsfri/quick-start`); byggaren håller dem bara i minnet, så en
+omladdning under bygget tar bort kortet men inte bygget. Kortet tiger när bygget
+inte kom i gång eller inte gav någon ny version, eftersom chatten då redan har
+sagt vad som hände. Rådet om målet och målet «Fler bokningar» utgår om kunden
+tog bort målets egen del ur planen. Skickaknappen följer byggarens lås, som
+skrivfältet. När kunden skickar förslaget eller en egen ändring efter bygget
+tas kortet bort; nekas turen innan något skrivits visas kortet igen. Källa:
+`src/lib/kostnadsfri/alina-build-guide.ts` och
+`src/components/kostnadsfri/alina-build-guide-card.tsx`.
+
 Alinas byggplan (ägarbeslut 2026-12-08): när ett bygge kommer att starta visar
 Alina på ritningens sida vilka delar sajten får, förvalda efter branschtema
 och svaret på vad besökarna ska göra. Kunden tar bort eller lägger till med ett
