@@ -202,6 +202,8 @@ describe("AlinaBuildGuideCard", () => {
     expect(within(card).getByText(ALINA_BUILD_WAIT_NOTE)).toBeTruthy();
     expect(ALINA_BUILD_WAIT_NOTE).toContain("utkastet");
     expect(ALINA_BUILD_WAIT_NOTE).toContain("6–8 minuter");
+    // Högst två rader i huvudet, så att målfrågans val får plats under bygget.
+    expect(ALINA_BUILD_WAIT_NOTE.length).toBeLessThanOrEqual(64);
   });
 
   it("tar målet under bygget och föreslår ändringen först när den nya versionen finns", () => {
@@ -303,7 +305,7 @@ describe("AlinaBuildGuideCard", () => {
     expect(card.className).toContain("lg:top-24");
     expect(card.className).not.toContain("lg:bottom-");
     const body = document.getElementById(within(card).getByRole("button", { name: "Fäll ihop Alinas råd" }).getAttribute("aria-controls")!)!;
-    expect(body.className).toContain("lg:max-h-[max(8rem,min(32rem,calc(50dvh-13.5rem)))]");
+    expect(body.className).toContain("lg:max-h-[max(8rem,min(32rem,calc(50dvh-7.75rem)))]");
   });
 
   it("står efter bygget nere till höger, eller uppe när chattens skrivfält svävar längs nederkanten", () => {
