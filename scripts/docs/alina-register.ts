@@ -147,6 +147,10 @@ const DECISION = {
   kub: "2026-12-09 · Kostnadsfri / Alinas kub på förslagssidan",
   rad: "2026-12-09 · Kostnadsfri / Alinas råd medan första bygget pågår",
   tolkning: "2026-12-08 · Byggmotorn / tolkning i stället för ordmatchning",
+  webbUppslag: "2026-12-08 · Alina / webbsökning, sidläsning och domänkoll (B1, B5)",
+  katalogval: "2026-12-08 · Alina / katalogval i bygget (B3)",
+  blockkalla: "2026-12-08 · Alina / blockkälla och block som förlaga (B4)",
+  modellval: "2026-12-07 · Alina / modellval per tur (H23)",
 } as const satisfies Record<string, DecisionKey>;
 
 const TOOLS = {
@@ -200,8 +204,7 @@ const TOOLS = {
     cost: "Ingen för kunden",
     limit: () => "Delar rundtaket",
     sources: ["src/lib/openclaw/component-source.ts"],
-    decisions: [],
-    missingDecision: "B4 2026-12-08",
+    decisions: [DECISION.blockkalla],
   },
   search_web: {
     group: "Söka på webben",
@@ -211,8 +214,7 @@ const TOOLS = {
     cost: "Sajtmaskin betalar en OpenAI-sökning",
     limit: (l) => `${l.webPerQuestion} webbuppslag per fråga, ${l.webSearchPerHour} sökningar per timme`,
     sources: ["src/lib/openclaw/web-lookup.ts", "src/lib/openclaw/agent-web-search.server.ts"],
-    decisions: [],
-    missingDecision: "B1 2026-12-08",
+    decisions: [DECISION.webbUppslag],
   },
   read_source_page: {
     group: "Söka på webben",
@@ -222,8 +224,7 @@ const TOOLS = {
     cost: "Ingen för kunden",
     limit: (l) => `Delar taket på ${l.webPerQuestion} webbuppslag per fråga`,
     sources: ["src/lib/openclaw/web-lookup.ts", "src/app/api/engine/chats/[chatId]/agent-lookup/route.ts"],
-    decisions: [],
-    missingDecision: "B1 2026-12-08",
+    decisions: [DECISION.webbUppslag],
   },
   check_domain: {
     group: "Söka på webben",
@@ -233,8 +234,7 @@ const TOOLS = {
     cost: "Ingen för kunden",
     limit: (l) => `${l.domainNames} namn per koll`,
     sources: ["src/lib/openclaw/web-lookup.ts"],
-    decisions: [],
-    missingDecision: "B5 2026-12-08",
+    decisions: [DECISION.webbUppslag],
   },
   propose_components: {
     group: "Föreslå",
@@ -283,8 +283,7 @@ const TOOLS = {
     cost: "Credits som när kunden trycker Skicka",
     limit: (l) => `${l.missionBudget} automatiska åtgärder per uppdrag`,
     sources: ["src/lib/openclaw/agent-build-order.ts", "src/lib/openclaw/builder-bridge.ts"],
-    decisions: [DECISION.enChatt, DECISION.orkestrator],
-    missingDecision: "B3 2026-12-08 (katalogval)",
+    decisions: [DECISION.enChatt, DECISION.orkestrator, DECISION.katalogval, DECISION.blockkalla],
   },
   request_repair: {
     group: "Agera",
@@ -406,8 +405,7 @@ const FORBIDDEN: ForbiddenEntry[] = [
     rule: "Låta text från webben starta något",
     how: "Ett svar som följer på en webbsökning eller läst sida blir alltid ett kort. Webbtexten rensas ur samtalet vid nästa fråga.",
     sources: ["src/lib/openclaw/agent-action-consent.ts", "src/lib/openclaw/web-lookup.ts"],
-    decisions: [],
-    missingDecision: "B1 2026-12-08",
+    decisions: [DECISION.webbUppslag],
   },
   {
     rule: "Ta block eller kod ur ett register som inte är påslaget",
@@ -425,8 +423,7 @@ const FORBIDDEN: ForbiddenEntry[] = [
     rule: "Läsa en främmande webbadress utan kundens ja",
     how: "Bara en adress kunden själv skrivit, eller projektets egen domän. Annars ett kort.",
     sources: ["src/lib/openclaw/web-lookup.ts"],
-    decisions: [],
-    missingDecision: "B1 2026-12-08",
+    decisions: [DECISION.webbUppslag],
   },
   {
     rule: "Köra något igen efter en omladdning",
@@ -438,8 +435,7 @@ const FORBIDDEN: ForbiddenEntry[] = [
     rule: "Lägga till 3D eller bokning i ett bygge utan kundens egna ord",
     how: "Hennes katalogval prövas mot katalogen; kundens bortval vinner.",
     sources: ["src/lib/gen/orchestrate/customer-intent.ts"],
-    decisions: [],
-    missingDecision: "B3 2026-12-08 (katalogval)",
+    decisions: [DECISION.katalogval],
   },
   {
     rule: "Beställa video, köpa domän eller dra credits utanför byggarens vanliga väg",
@@ -457,8 +453,7 @@ const FORBIDDEN: ForbiddenEntry[] = [
     rule: "Välja modell själv",
     how: "Servern väljer modell per tur. Klienten kan inte välja modell eller agent.",
     sources: ["src/lib/openclaw/model-routing.ts"],
-    decisions: [],
-    missingDecision: "H23 2026-12-07",
+    decisions: [DECISION.modellval],
   },
   {
     rule: "Ta med kontaktpersonens namn i bygget",
@@ -859,7 +854,7 @@ function renderModel(decisions: DecisionIndex): string[] {
     "",
     `Modellnamnen är gatewayns standard och prisgrund i \`llm_usage\`. Render kan byta dem med \`OPENCLAW_MODEL_*\` (${sourceLink("infra/openclaw/generate-config.mjs")}). Röstens sammanfattning och labbet \`/rosa\` går till hennes egen agent ${code(ALINA_INIT_ROUTE.agentId)} (${LANE_LABEL[ALINA_INIT_ROUTE.lane].toLowerCase()}). Webbsökning och lästurer med bild går direkt till OpenAI via arbetsflödet \`openclaw_source_answer\` i modellmanifestet (${sourceLink("config/ai_models/manifest.json")}).`,
     "",
-    `Hon eskalerar inte själv i dag: den starka modellen väljs av regeln ovan. Modellvalet per tur hänvisar i koden till ägarbeslut H23 2026-12-07, som saknar rad i beslutsregistret. Att regeln byts mot strukturerade signaler och att hon eskalerar själv är D10 i ordvalsplanen och görs sist: ${decisions.ref([DECISION.tolkning], "Modell")}. Utloggade: ${decisions.ref([DECISION.gaster], "Modell")}.`,
+    `Hon eskalerar inte själv i dag: den starka modellen väljs av regeln ovan. Modellvalet per tur: ${decisions.ref([DECISION.modellval], "Modell")}. Att regeln byts mot strukturerade signaler och att hon eskalerar själv är D10 i ordvalsplanen och görs sist: ${decisions.ref([DECISION.tolkning], "Modell")}. Utloggade: ${decisions.ref([DECISION.gaster], "Modell")}.`,
   ];
 }
 
