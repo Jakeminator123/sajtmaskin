@@ -54,6 +54,8 @@ vi.mock("@/lib/db/services/version-hero-orders", () => ({ getConfirmedHeroSource
 vi.mock("@/lib/db/services/guided-chat-order", () => ({ getGuidedChoicesForFirstChat }));
 const kostnadsfriQuickTierLocked = vi.hoisted(() => vi.fn(async () => false));
 vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({ kostnadsfriQuickTierLocked }));
+const runCampaignFirstBuildPhase = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown> => null));
+vi.mock("@/lib/api/engine/chats/chat-message-stream/campaign-first-build-phase", () => ({ runCampaignFirstBuildPhase }));
 const getChatByV0ChatIdForRequest = vi.hoisted(() => vi.fn());
 const resolveFollowUpPreviousFiles = vi.hoisted(() => vi.fn());
 const resolveFollowUpPreviousBase = vi.hoisted(() => vi.fn());
@@ -92,7 +94,7 @@ const resolvePlanModePlannerSettings = vi.hoisted(() => vi.fn());
 const createOwnEnginePlanModeResponse = vi.hoisted(() => vi.fn());
 const createCommitCreditsOnce = vi.hoisted(() => vi.fn(() => vi.fn(async () => undefined)));
 const getVersionsByChat = vi.hoisted(() =>
-  vi.fn(async (): Promise<Array<{ id: string }>> => []),
+  vi.fn(async (): Promise<Array<{ id: string; edit_kind?: string | null }>> => []),
 );
 const updateChatScaffoldId = vi.hoisted(() => vi.fn());
 const readyF3GateResult = {
@@ -2399,6 +2401,140 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     expect(response.status).toBe(200);
     expect(createGenerationPipeline).toHaveBeenCalled();
     expect(prewarmPreviewSession).not.toHaveBeenCalled();
+  });
+
+  describe("campaign first build after Alina's questions", () => {
+    const post = () => POST(
+      new Request("https://example.com/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Gör en färdig första version av sajten för Snickarglädje AB." }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+    const pipeline = () => createGenerationPipeline.mockReturnValue(
+      buildPipelineStream([
+        { event: "content", data: { text: "<main>Built</main>" } },
+        { event: "done", data: { promptTokens: 5, completionTokens: 9 } },
+      ]),
+    );
+
+    it("runs the first build as a real init: the server's brief and context reach the generation", async () => {
+      // The chat's only version is the draft, which is a reference and never a base.
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+      resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      const brief = { projectTitle: "CAMPAIGN_BRIEF_SENTINEL" };
+      // The phase's contract: it writes the brief to `parsedMeta`, which is what orchestration reads.
+      runCampaignFirstBuildPhase.mockImplementationOnce(async (...args: unknown[]) => {
+        (args[0] as { parsedMeta: { brief?: unknown } }).parsedMeta.brief = brief;
+        return { brief, context: "## First build for an invited company\nCAMPAIGN_CONTEXT_SENTINEL" };
+      });
+      pipeline();
+
+      const response = await post();
+
+      expect(response.status).toBe(200);
+      expect(runCampaignFirstBuildPhase).toHaveBeenCalledWith(expect.objectContaining({
+        chatId: "chat_1",
+        projectId: "app_proj_1",
+        message: expect.stringContaining("Snickarglädje AB"),
+      }));
+      expect(resolveOrchestrationBase).toHaveBeenCalledWith(expect.objectContaining({ brief }));
+      const prompt = (createGenerationPipeline.mock.calls[0]?.[0] as { prompt: string }).prompt;
+      expect(prompt).toContain("Snickarglädje AB");
+      expect(prompt).toContain("CAMPAIGN_CONTEXT_SENTINEL");
+      // The draft is not handed over as files to edit.
+      expect(buildFileContext).not.toHaveBeenCalled();
+    });
+
+    it("keeps the build going on the message alone when the invitation cannot be read", async () => {
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+      resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      runCampaignFirstBuildPhase.mockResolvedValueOnce(null);
+      pipeline();
+
+      const response = await post();
+
+      expect(response.status).toBe(200);
+      const prompt = (createGenerationPipeline.mock.calls[0]?.[0] as { prompt: string }).prompt;
+      expect(prompt).toContain("Snickarglädje AB");
+      expect(prompt).not.toContain("First build for an invited company");
+    });
+
+    it("leaves later turns alone once a real build is the base", async () => {
+      getVersionsByChat.mockResolvedValueOnce([
+        { id: "ver_built", edit_kind: null },
+        { id: "ver_draft", edit_kind: "kostnadsfri_draft" },
+      ]);
+      pipeline();
+
+      const response = await post();
+
+      expect(response.status).toBe(200);
+      expect(runCampaignFirstBuildPhase).not.toHaveBeenCalled();
+    });
+
+    const withMeta = (meta: Record<string, unknown>) =>
+      sendMessageSchemaSafeParse.mockImplementationOnce((body: Record<string, unknown>) => ({
+        success: true,
+        data: {
+          message: typeof body.message === "string" ? body.message : "",
+          attachments: [],
+          modelId: "test-model-id",
+          thinking: true,
+          imageGenerations: true,
+          system: "",
+          designSystemId: null,
+          meta: { appProjectId: "app_proj_1", ...meta },
+        },
+      }));
+
+    it.each([
+      ["a repair of the draft, which would overwrite it with a build from nothing", { promptSourceKind: "autofix", engineBaseVersionId: "ver_draft" }],
+      ["an integration build on the draft", { lifecycleStage: "integrations", engineBaseVersionId: "ver_draft" }],
+    ])("refuses %s while the draft is all the chat has", async (_name, meta) => {
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+      resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      withMeta(meta);
+
+      const response = await post();
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: "draft_needs_first_build" });
+      expect(runCampaignFirstBuildPhase).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+      expect(prepareCredits).not.toHaveBeenCalled();
+    });
+
+    it("refuses a repair aimed at the draft also when a built version is the base", async () => {
+      getVersionsByChat.mockResolvedValueOnce([
+        { id: "ver_built", edit_kind: null },
+        { id: "ver_draft", edit_kind: "kostnadsfri_draft" },
+      ]);
+      withMeta({ promptSourceKind: "autofix", engineBaseVersionId: "ver_draft" });
+
+      const response = await post();
+
+      expect(response.status).toBe(409);
+      // The builder shows `message` and reads `reason` as a refusal for good.
+      expect(await response.json()).toMatchObject({
+        error: "draft_needs_first_build",
+        reason: "draft_needs_first_build",
+        message: expect.stringContaining("första version"),
+      });
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("does not run for a chat without a draft", async () => {
+      getVersionsByChat.mockResolvedValueOnce([]);
+      resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      pipeline();
+
+      const response = await post();
+
+      expect(response.status).toBe(200);
+      expect(runCampaignFirstBuildPhase).not.toHaveBeenCalled();
+    });
   });
 
   it("does NOT prewarm a follow-up that already has versions", async () => {

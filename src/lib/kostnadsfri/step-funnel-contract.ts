@@ -142,7 +142,7 @@ export type KostnadsfriDetailQuestion = {
   answered: number;
   /** Överhoppade: `fragaN-hopp` eller `fragaN-hoppad`. */
   skipped: number;
-  /** Såg frågan men varken svarade eller hoppade över: lämnade här. */
+  /** Såg frågan men varken svarade, hoppade över eller tryckte på byggknappen: lämnade här. */
   leftHere: number;
   /** Median ms från att frågan visades till svar eller hopp. null utan mätningar. */
   medianMs: number | null;

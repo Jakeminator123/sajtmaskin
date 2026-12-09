@@ -120,6 +120,7 @@ export function buildKostnadsfriFunnelDetail(input: {
 
   const has = (id: string, event: KostnadsfriFunnelEvent) => byMail.get(id)?.events.has(event) === true;
   const step = (id: string, event: KostnadsfriStepEvent) => input.stepFirstAt(id, event) !== undefined;
+  const pressedBuild = (id: string) => has(id, "bygg-klick") || step(id, "bygge");
   const values = (id: string, event: KostnadsfriFunnelEvent) => byMail.get(id)?.values.get(event) ?? [];
 
   // Genereringsloggen efter mejlets byggstart, för det projekt som hör till mejlet.
@@ -139,7 +140,7 @@ export function buildKostnadsfriFunnelDetail(input: {
       loaded: has(id, "sidvisning") || step(id, "alina"),
       answered: ([1, 2, 3] as const).some((p) =>
         has(id, `fraga${p}-svar`) || has(id, `fraga${p}-hopp`) || step(id, `fraga${p}-besvarad`) || step(id, `fraga${p}-hoppad`)),
-      pressedBuild: has(id, "bygg-klick") || step(id, "bygge"),
+      pressedBuild: pressedBuild(id),
       buildStarted: step(id, "byggstart"),
       buildDone: outcome?.firstBuildDone === true || runs?.some((run) => run.success) === true,
       registerOpened: outcome?.registerOpened === true,
@@ -193,7 +194,9 @@ export function buildKostnadsfriFunnelDetail(input: {
       shown: count(shown),
       answered: count(answered),
       skipped: count(skipped),
-      leftHere: count((id) => shown(id) && !answered(id) && !skipped(id)),
+      // Bygget får startas med frågor obesvarade (Alina väljer då), så den som
+      // tryckte på byggknappen har inte lämnat frågan.
+      leftHere: count((id) => shown(id) && !answered(id) && !skipped(id) && !pressedBuild(id)),
       medianMs: medianMs(perMail((id) => minOf([...values(id, `fraga${position}-svar`), ...values(id, `fraga${position}-hopp`)]))),
     };
   });

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { COOKIE_CONSENT_CHANGE_EVENT } from "@/lib/ads/fire-google-ads-conversion";
 import { APP_VIEWPORT_HEIGHT_CLASS, COOKIE_BANNER_HEIGHT_VAR } from "@/lib/app-viewport";
-import { CompactCookieBanner, CookieBanner } from "./cookie-banner";
+import { CompactCookieBanner, CookieBanner, cookieStripPending } from "./cookie-banner";
 
 let pathname = "/builder";
 vi.mock("next/navigation", () => ({
@@ -101,6 +101,44 @@ describe("CookieBanner", () => {
     expect(screen.getByText("Vi använder cookies")).toBeTruthy();
     expect(card.textContent).not.toContain("Ditt val sparas");
     expect(document.documentElement.style.getPropertyValue(COOKIE_BANNER_HEIGHT_VAR)).toBe("");
+  });
+
+  it("är remsan i alla bredder på en förslagssida, så kortet aldrig ligger över Alinas kub", () => {
+    restoreViewport = stubViewport(false);
+    pathname = "/kostnadsfri/jalles-taxi-ab";
+    const strip = showBanner();
+
+    expect(strip.getAttribute("aria-modal")).toBe("false");
+    expect(strip.className).toContain("inset-x-0");
+    expect(strip.className).toContain("bottom-0");
+    expect(strip.className).not.toContain("left-4");
+    // Remsan tar egen plats: höjden publiceras även på en bred skärm.
+    expect(document.documentElement.style.getPropertyValue(COOKIE_BANNER_HEIGHT_VAR)).toMatch(/^\d+px$/);
+    // Samma två val som överallt annars.
+    expect(screen.getByRole("button", { name: "Acceptera alla" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Endast nödvändiga" }));
+    expect(localStorage.getItem(CONSENT_KEY)).toBe("declined");
+    expect(document.documentElement.style.getPropertyValue(COOKIE_BANNER_HEIGHT_VAR)).toBe("");
+  });
+
+  it("säger att remsan är på väg på en bred förslagssida, men inte på en bred sida i övrigt", () => {
+    restoreViewport = stubViewport(false);
+    window.history.replaceState(null, "", "/kostnadsfri/jalles-taxi-ab");
+    try {
+      // Inget sparat val och ingen publicerad höjd än: remsan kommer strax.
+      expect(cookieStripPending()).toBe(true);
+      document.documentElement.style.setProperty(COOKIE_BANNER_HEIGHT_VAR, "64px");
+      expect(cookieStripPending()).toBe(false);
+      document.documentElement.style.removeProperty(COOKIE_BANNER_HEIGHT_VAR);
+      localStorage.setItem(CONSENT_KEY, "declined");
+      expect(cookieStripPending()).toBe(false);
+      localStorage.removeItem(CONSENT_KEY);
+      window.history.replaceState(null, "", "/builder");
+      // Från md är bannern ett kort som inte tar plats av sidan.
+      expect(cookieStripPending()).toBe(false);
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 
   it("lämnar startsidan åt LanyardExperience (flip-kortet på desktop, remsan på mobil)", () => {

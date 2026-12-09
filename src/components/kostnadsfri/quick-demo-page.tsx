@@ -9,18 +9,20 @@ import {
 import { cookieStripPending } from "@/components/layout/cookie-banner";
 import { APP_VIEWPORT_HEIGHT_CLASS } from "@/lib/app-viewport";
 import { forgetAlinaAvatarConfig, readAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
-import type { AlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import type { AlinaQuestionId, AlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import type { AlinaStyleId } from "@/lib/kostnadsfri/alina-style";
 import type { KostnadsfriPageFunnelEvent } from "@/lib/kostnadsfri/funnel-events";
 import { useFunnelTracker } from "@/lib/kostnadsfri/funnel-tracker";
 import {
-  AlinaReturnButton,
-  AlinaReturning,
-  AlinaStartPanel,
-  AlinaWaiting,
+  AlinaCube,
+  AlinaPortrait,
   alinaAnswerPayload,
+  alinaChosenSections,
   type AlinaAnswerDraft,
   type AlinaAnswerPayload,
-} from "./alina-start-panel";
+  type AlinaPlanToggles,
+} from "./alina-cube";
+import { AlinaReturnButton, AlinaReturning, AlinaWaiting } from "./alina-start-panel";
 
 interface Props {
   slug: string;
@@ -91,6 +93,10 @@ export function QuickDemoPage({
   /** The state call failed (network, 429, 503): the page does not know what the link allows. */
   const [stateFailed, setStateFailed] = useState(false);
   const [answers, setAnswers] = useState<AlinaAnswerDraft[]>([]);
+  /** The visitor's changes to Alina's plan (see `alina-plan.ts`). */
+  const [planToggles, setPlanToggles] = useState<AlinaPlanToggles>({});
+  /** The style chosen on the cube's style side. Undefined: the draft's look leads. */
+  const [style, setStyle] = useState<AlinaStyleId | undefined>(undefined);
   const [peek, setPeek] = useState(false);
   /** Alina's panel is shown again after «Titta på utkastet först». */
   const [returning, setReturning] = useState(false);
@@ -209,6 +215,8 @@ export function QuickDemoPage({
       setBusy(null);
       if (!withAlina) return;
       setAnswers([]);
+      setPlanToggles({});
+      setStyle(undefined);
       setPeek(false);
       setAlinaError("");
       setMessage("");
@@ -274,14 +282,18 @@ export function QuickDemoPage({
   const alinaReturning = Boolean(alina) && stateLoaded && canStart && inBuilder;
   const greyed = (alinaPending || alinaQuestions) && !peek;
 
-  // The question on screen now (position 1–3 in the list the visitor sees).
-  const shownPosition = alina && alinaQuestions && !peek && answers.length < alina.questions.length
-    ? answers.length + 1 : null;
-  useEffect(() => {
-    if (shownPosition === null || shownPosition > 3) return;
-    if (!questionShownAt.current.has(shownPosition)) questionShownAt.current.set(shownPosition, funnel.sinceStart());
-    funnel.trackOnce(`fraga${shownPosition as 1 | 2 | 3}-visad`);
-  }, [shownPosition, funnel]);
+  // The cube reports the questions on screen (positions 1–3): every question at
+  // once from 640 px, the side in view on a phone. Once per question and page load.
+  const questionsShown = useCallback(
+    (positions: readonly number[]) => {
+      for (const position of positions) {
+        if (position < 1 || position > 3) continue;
+        if (!questionShownAt.current.has(position)) questionShownAt.current.set(position, funnel.sinceStart());
+        funnel.trackOnce(`fraga${position as 1 | 2 | 3}-visad`);
+      }
+    },
+    [funnel],
+  );
 
   // Alina's scene with her voice is on screen: once per page load.
   const voicePlaying = alinaQuestions && !peek && voiceOffered && voiceOn && sceneFits;
@@ -292,7 +304,7 @@ export function QuickDemoPage({
   // `start` bär Alinas svar och skickas bara från hennes byggknapp. Den som är
   // inloggad med ett annat konto byts till inbjudans konto av servern, utan steg
   // (ägarbeslut 2026-12-08).
-  async function openBuilder(start?: { answers: AlinaAnswerPayload[] }) {
+  async function openBuilder(start?: { answers: AlinaAnswerPayload[]; sections?: string[]; style?: AlinaStyleId }) {
     const fromAlina = alinaQuestions || alinaReturning;
     // Sent before the request: the page navigates away on success. Once per
     // page load: a retry after `bygg-fel` must not replace the time to the
@@ -336,18 +348,25 @@ export function QuickDemoPage({
     }
   }
 
+  // One answer per question. A question answered again keeps its place.
   function answer(next: AlinaAnswerDraft) {
     const position = (alina?.questions.findIndex((question) => question.id === next.questionId) ?? -1) + 1;
     if (position >= 1 && position <= 3) {
       const shownAt = questionShownAt.current.get(position);
       const outcome = next.skipped ? "hopp" : "svar";
-      // Once per question and page load, like the answer itself.
+      // Once per question and page load: an answer changed later keeps its first outcome.
       funnel.trackOnce(`fraga${position as 1 | 2 | 3}-${outcome}`,
         shownAt === undefined ? undefined : funnel.sinceStart() - shownAt, `fraga${position}-utfall`);
     }
     setAnswers((previous) =>
-      previous.some((item) => item.questionId === next.questionId) ? previous : [...previous, next],
+      previous.some((item) => item.questionId === next.questionId)
+        ? previous.map((item) => (item.questionId === next.questionId ? next : item))
+        : [...previous, next],
     );
+  }
+
+  function reopen(questionId: AlinaQuestionId) {
+    setAnswers((previous) => previous.filter((item) => item.questionId !== questionId));
   }
 
   // Undantag från registreringen vid nedladdning (docs/decisions 2026-12-08,
@@ -372,6 +391,17 @@ export function QuickDemoPage({
       setBusy(null);
     }
   }
+
+  // The plan as it stands, when a build will start. The cube shows it from the
+  // first view, so the build can start before every question has an answer.
+  const plannedIds =
+    alina && alinaQuestions && remaining >= 1
+      ? alinaChosenSections(alina, answers, planToggles).filter((section) => section.selected).map((section) => section.id)
+      : [];
+  // The server takes the answers in the questions' own order.
+  const orderedAnswers = alina
+    ? alina.questions.flatMap((question) => answers.filter((item) => item.questionId === question.id))
+    : [];
 
   // Rubrikraden använder produktens vanliga ord. Alinas kort säger vad det ger.
   const builderLabel = (start: string) =>
@@ -451,18 +481,31 @@ export function QuickDemoPage({
             choices first; she is positioned on top, so the layout is the same. */}
         {alina && alinaPending && <AlinaWaiting />}
         {alina && alinaQuestions && !peek && (
-          <AlinaStartPanel
+          <AlinaCube
             start={alina}
+            companyName={companyName}
             answers={answers}
             remaining={remaining}
             building={busy === "builder"}
             error={alinaError || undefined}
             onAnswer={answer}
-            onBuild={() => openBuilder({ answers: answers.map(alinaAnswerPayload) })}
+            onReopen={reopen}
+            onQuestionsShown={questionsShown}
+            onBuild={() =>
+              openBuilder({
+                answers: orderedAnswers.map(alinaAnswerPayload),
+                ...(plannedIds.length > 0 ? { sections: plannedIds } : {}),
+                ...(style && remaining >= 1 ? { style } : {}),
+              })
+            }
             onPeek={() => {
               funnel.track("alina-titta");
               setPeek(true);
             }}
+            planToggles={planToggles}
+            onPlanToggle={(id, selected) => setPlanToggles((previous) => ({ ...previous, [id]: selected }))}
+            style={style}
+            onStyle={setStyle}
             returning={returning}
             voice={voicePlaying}
             onVoiceUnavailable={() => {
@@ -535,12 +578,7 @@ export function QuickDemoPage({
             aria-label="Alina, Sajtmaskins sajtagent"
             className="absolute right-2 bottom-2 left-2 flex max-w-sm gap-3 rounded-2xl border border-zinc-700 bg-zinc-950 p-3 shadow-2xl sm:right-4 sm:bottom-4 sm:left-auto sm:p-4"
           >
-            <span
-              aria-hidden
-              className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-teal font-semibold text-zinc-950 sm:h-10 sm:w-10"
-            >
-              A
-            </span>
+            <AlinaPortrait />
             <div className="min-w-0 text-sm">
               {/* På mobil löper hälsningen och texten ihop och detaljerna om vad
                   som kan ändras faller bort; löftet om fria ändringar står kvar. */}

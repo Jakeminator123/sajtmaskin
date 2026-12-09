@@ -11,6 +11,7 @@ import {
 } from "@/lib/db/schema";
 import { KOSTNADSFRI_CAMPAIGN_CLAIMED_PROVIDER, KOSTNADSFRI_CAMPAIGN_PROVIDER } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
+import { KOSTNADSFRI_DRAFT_EDIT_KIND } from "@/lib/kostnadsfri/draft-version";
 import { newQuickDemo, quickInviteUrl, QUICK_ATTEMPT_LIMIT, QUICK_EDIT_LEASE_MS } from "@/lib/kostnadsfri/quick-access";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { prepareQuickMailTokens } from "@/lib/kostnadsfri/quick-mail-link";
@@ -49,6 +50,7 @@ function createFixture() {
   }
   let tail: Promise<unknown> = Promise.resolve();
   let failTelemetry = false;
+  let failProjectData = false;
   let savepoint = 0;
   const invitationLocks: unknown[] = [];
   const writer = drizzle(async (query, params) => {
@@ -57,6 +59,10 @@ function createFixture() {
     if (failTelemetry && /^insert into "generation_telemetry"/i.test(query)) {
       failTelemetry = false;
       throw new Error("fixture telemetry write interrupted");
+    }
+    if (failProjectData && /^insert into "project_data"/i.test(query)) {
+      failProjectData = false;
+      throw new Error("fixture project data write interrupted");
     }
     const sqliteQuery = query
       .replace(/ for (?:update|share)$/i, "")
@@ -104,7 +110,8 @@ function createFixture() {
     tail = result.catch(() => undefined);
     return result;
   }
-  return { db, transaction, invitationLocks, interruptTelemetry() { failTelemetry = true; } };
+  return { db, transaction, invitationLocks, interruptTelemetry() { failTelemetry = true; },
+    interruptProjectData() { failProjectData = true; } };
 }
 
 const slug = "provekafe-ab";
@@ -296,6 +303,8 @@ describe("openQuickBuilder transaction", () => {
       const opened = await openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken });
       expect(opened.quickStartId).toBeNull();
       expect(storedExtra()).not.toHaveProperty("quickStart");
+      // Without Alina's answers the draft stays an imported repository the customer edits.
+      expect(persistedRows().versions[0].edit_kind).toBe("imported_repo");
       // D5: only a builder opened from the mail's own link carries the cost guards.
       expect(opened.marker.origin).toBe("mail");
       expect(storedExtra().quickBuilder.origin).toBe("mail");
@@ -312,6 +321,15 @@ describe("openQuickBuilder transaction", () => {
         correlation: `kostnadsfri-klick/rent/${mailId}`,
       });
       expect(storedExtra()).toHaveProperty("quickBuilder");
+      // The draft is a reference for the first build, not an imported repository:
+      // no import baseline on the chat and no import telemetry row.
+      const stored = persistedRows();
+      expect(stored.versions).toEqual([expect.objectContaining({
+        id: opened.marker.initialVersionId, version_number: 1, edit_kind: KOSTNADSFRI_DRAFT_EDIT_KIND,
+      })]);
+      expect(String(stored.chats[0].orchestration_snapshot)).not.toContain("importedRepo");
+      expect(stored.telemetry).toHaveLength(0);
+      expect(String(stored.messages[0].content)).toContain("ren startpunkt");
       expect(persistedRows().events).toEqual([
         `/kostnadsfri/${slug}/demokonto`, `/kostnadsfri/${slug}/skapad`,
         `/kostnadsfri/${slug}/fraga1-besvarad`, `/kostnadsfri/${slug}/fraga2-hoppad`, `/kostnadsfri/${slug}/fraga3-besvarad`,
@@ -362,7 +380,8 @@ describe("openQuickBuilder transaction", () => {
     });
 
     it("rolls the pending start back with the project when the transaction fails", async () => {
-      fixture.interruptTelemetry();
+      // An Alina start writes no import telemetry, so a later write is interrupted instead.
+      fixture.interruptProjectData();
       await expect(openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken, start: { answers } })).rejects.toBeTruthy();
       expect(storedExtra()).not.toHaveProperty("quickStart");
       expect(persistedRows().events).toEqual([]);

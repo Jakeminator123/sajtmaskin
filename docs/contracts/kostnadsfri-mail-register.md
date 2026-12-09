@@ -92,16 +92,100 @@ sidladdning), så samma mejl kan ge flera rader.
 |---|---|
 | `alina` | Alinas frågor visades för en sida som får starta bygget. Skrivs på sidans första statusanrop per sidladdning, bara när sidan öppnades med mejlets korta länk (27 tecken) och inget byggprojekt finns än. Statusanropet har ingen egen handling att dela transaktion med, så raden skrivs direkt efter svaret. |
 | `fraga1-besvarad`, `fraga2-besvarad`, `fraga3-besvarad` | Frågan på plats 1–3 i den lista mottagaren såg besvarades med ett snabbval eller egen text. Skrivs i samma transaktion som `bygge`. |
-| `fraga1-hoppad`, `fraga2-hoppad`, `fraga3-hoppad` | Frågan på plats 1–3 i den lista mottagaren såg hoppades över. Skrivs i samma transaktion som `bygge`. |
+| `fraga1-hoppad`, `fraga2-hoppad`, `fraga3-hoppad` | Frågan på plats 1–3 i den lista mottagaren såg hoppades över. Skrivs i samma transaktion som `bygge`. En fråga som lämnades orörd när bygget startades (kuben, 2026-12-09) skriver ingen rad: summan av `besvarad` och `hoppad` för en plats kan vara lägre än `bygge`. |
 | `bygge` | Mottagaren tryckte på knappen som startar bygget, och den väntande engångsstarten skapades i samma transaktion som projektet, grundversionen och kampanjbindningen (kampanjkontot skapas strax före, i ett eget steg). Svaren tas bara emot från sidan med mejlets korta länk. |
 | `byggstart` | Byggaren hämtade den väntande starten för första gången. Skrivs i samma transaktion som starten förbrukas första gången, med korrelationen som sparades vid `bygge`. Raden betyder inte att bygget skickades eller lyckades: om sändningen inte kommer i gång lämnas starten tillbaka, och en ny förbrukning skriver ingen ny rad. |
 
 Det första byggmeddelandet sätts ihop på servern när starten förbrukas och blir
 kundens eget första meddelande i chatten, på nivån Hög. Det innehåller företagets
 namn, bransch och ort och mottagarens svar (under en egen rubrik, citerade som
-data; överhoppade frågor utelämnas). Registrets verksamhetstext, grundår och
-webbplats används inte, och aldrig org.nr, e-post, telefon, kontaktperson eller
-adress. Källa: `src/lib/kostnadsfri/alina-start-prompt.ts`.
+data; överhoppade frågor utelämnas). Meddelandet innehåller aldrig registrets
+verksamhetstext, org.nr, e-post, telefon, kontaktperson eller adress.
+Källa: `src/lib/kostnadsfri/alina-start-prompt.ts`.
+
+Första bygget är en riktig första generering (ägarbeslut 2026-12-08). Utkastet
+sparas som chattens första version med `edit_kind = "kostnadsfri_draft"` och är
+en förlaga för utseendet, aldrig kod att bygga vidare på
+(`src/lib/kostnadsfri/draft-version.ts`, `resolveFollowUpPreviousBase`). Turen
+körs därför med brief, scaffold, designriktning och byggblock, som ett vanligt
+första bygge. Servern lägger ett underlag till briefen och kodgenereringen, och
+det sparas aldrig i chattmeddelandet: namn, bransch, ort, registrets
+verksamhetstext och registreringsår (uppgifterna utkastet är gjort av), svaren,
+de delar kunden valde i Alinas plan, och utkastets tema, rubrik, inledning,
+erbjudande och färger (också för de tre fotomallarna). All företags- och
+kundtext står citerad som data. Org.nr, e-post, telefon, kontaktperson, adress
+och webbplats följer aldrig med. Står en kontaktuppgift i registrets fria
+verksamhetstext (e-post, webbadress, telefon, organisations- och personnummer,
+gatu- eller boxadress) tas hela meningen med uppgiften bort, så varken en
+etikett, ett namn eller en halv parentes intill den blir kvar. Står uppgiften i
+textens enda mening finns inget kvar, och utkastets erbjudande görs då av
+branschen. Det sker på ett ställe, `src/lib/kostnadsfri/contact-details.ts`:
+före tolkningen till utkastets erbjudande, och för verksamhetstexten, rubriken,
+inledningen, erbjudandet och svarsvalen i underlaget och i kundens första
+meddelande, även för utkast sparade före ändringen. Årtal, belopp, mått,
+klockslag, koder och vägnamn står kvar. Ett personnamn i en mening utan
+kontaktuppgift känns inte igen. Ett vägnamn som också är ett vanligt ord
+(«…vägen», «…leden», «…backen», «…torget») räknas som adress bara när numret
+avslutar frasen eller följs av postnummer eller «i» och ett ord, som i regel
+är en ort: «Lager på Hamnvägen 5 med 400 kvm» står kvar, medan «Lager på
+Hamnvägen 5 i två våningar» rensas (hellre för mycket än en adress kvar).
+Reglerna står först i underlaget, så en längdgräns aldrig klipper bort dem.
+Källa:
+`src/lib/kostnadsfri/campaign-first-build.ts` och
+`src/lib/api/engine/chats/chat-message-stream/campaign-first-build-phase.ts`.
+Kan inbjudan inte läsas, eller misslyckas briefen, går bygget ändå: då på
+meddelandet ensamt, respektive utan brief men med underlaget.
+Den klassiska vägen (mejlets långa reservadress och koden) sparar utkastet som
+`imported_repo` som förut och bygger vidare på det.
+
+Utkastet kan inte repareras eller få integrationer: en sådan begäran mot
+utkastet, eller i en chatt som bara har utkastet, får 409
+`draft_needs_first_build` (`KOSTNADSFRI_DRAFT_NEEDS_BUILD`); byggaren visar
+svarets `message` och läser `reason` som ett slutgiltigt nej. Återställer kunden
+själv utkastet i versionshistoriken blir kopian en vanlig version som nästa
+ändring bygger vidare på.
+
+Alinas kub (ägarbeslut 2026-12-09): frågorna, stilen och planen ligger som
+byggarens kub utvikt över utkastet, i samma ordning som
+`src/components/builder/cube/cube-model.ts`: Alina överst, hennes högst tre
+frågor (D2) och stilen runt om, ritningen med sajtens delar och byggknappen
+underst. Alla sidor syns på en gång från 640 px; på mobil visas en sida i
+taget i ett bottenark. Svaren tas i valfri ordning och går att ändra, och
+bygget går att starta när som helst: en orörd fråga skickas inte, och Alina
+väljer då själv. Sidan säger att utkastet är en ritning och att sajten byggs
+från grunden. När bygget startar viks sidorna ihop till kuben i överlämningen.
+Källa: `src/components/kostnadsfri/alina-cube.tsx`.
+
+Stilen är byggarens eget stilval («Byggval Stil»: varm & lokal, affärsmässig,
+uttrycksfull, redaktionell, minimalistisk) eller «Som utkastet», som är
+förvalt. Valet skickas som `start.style`; servern behåller bara sina egna id:n.
+Det står i kundens första meddelande («Stil: …»), blir byggets
+`styleChoiceHint` (som väljer designvariant, som i byggaren) och en regel i
+underlaget. Utan val leder utkastets färger och ton. Stilen visas inte när
+ingen fri ändring finns kvar, eftersom inget bygge då startar. Källa:
+`src/lib/kostnadsfri/alina-style.ts`.
+
+Alinas byggplan (ägarbeslut 2026-12-08): när ett bygge kommer att starta visar
+Alina på ritningens sida vilka delar sajten får, förvalda efter branschtema
+och svaret på vad besökarna ska göra. Kunden tar bort eller lägger till med ett
+tryck; startsidan och kontakten finns alltid med. Planen är fast per tema och,
+där temats egen plan inte passar, per undertyp (`tema/variant`, till exempel
+`utbildning/bemanning`), utan modellanrop, som frågorna (D2). Valet skickas som `start.sections`. Servern
+bygger samma plan igen och behåller bara dess egna id:n; ett val med okänt id
+släpps helt och bygget går utan plan; detsamma gäller ett sparat val som
+namnger en del planen inte längre har. Etiketterna står i kundens första
+meddelande («Sajten ska ha: …») och delarnas instruktioner i byggets underlag.
+Medan byggaren öppnas visar sidan en överlämning med planen och att första
+versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.
+Alinas bild på kuben är en liten stillbild (`public/images/alina-portratt.webp`),
+öppen för alla som har sidan; hennes scen med röst ligger kvar bakom spärren i
+`src/proxy.ts` (H30). I frågan om vad besökarna ska göra är temats första
+handling märkt «Alinas förslag» (`suggestedChoiceId`): ordningen är temats
+egen, aldrig en gissning om företaget.
+Under hälsningen visar Alina vad hon vet ur registret, så som utkastet visar
+det: bransch, ort, registreringsår och verksamhet (`AlinaIntro.facts`), aldrig
+organisationsnummer, adress eller kontaktuppgifter, och inte utkastets
+platshållare när registret inget säger.
 Kontaktpersonens förnamn används bara i Alinas hälsning på mejllänkens sida när
 `ALINA_AVATAR_AUDIENCE` innehåller `campaign` (H30 PR B), aldrig i byggprompten.
 Källa: `alinaContactFirstName` i `src/lib/kostnadsfri/alina-questions.ts`.
@@ -250,7 +334,7 @@ samma kohort:
 
 - steg till steg: accepterat, klick, laddat, fråga, Bygg vår sajt, byggstart, första bygget klart, tryckte på Ladda ner, GitHub eller Publicera (registreringsrutans `visad`) och sparat konto, med andel av steget före och av accepterade;
 - var mottagarna stannade (sista nådda steget);
-- frågorna: visad, besvarad, hoppad över, lämnade här och median tid till svar;
+- frågorna: visad, besvarad, hoppad över, lämnade här och median tid till svar. I kuben räknas en fråga som visad när dess sida är i bild: alla frågor på en gång från 640 px (brytpunkten avgör, inte nätets mätta bredd), den sida som bläddrats fram på mobil. Tiden till svar räknas därifrån, så den andra och tredje frågans tid på en bred skärm innehåller tiden för frågorna före. Ett ändrat svar skriver inget nytt utfall, och den som tryckte på byggknappen med en fråga obesvarad räknas inte som att den lämnade frågan;
 - engagemang: synlig tid, återbesök (minst 30 minuter efter första besöket), röst, byggaren, misslyckade byggen och byggtid;
 - knapptryck och samma tratt per kampanj, bransch och dag.
 

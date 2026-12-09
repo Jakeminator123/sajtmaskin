@@ -38,17 +38,27 @@ import {
 /** Under Tailwinds `md`: remsan i stället för kortet. */
 const BELOW_MD_MEDIA_QUERY = "(max-width: 767px)";
 
+/**
+ * Förslagssidorna fyller fönstret med Alinas kub över utkastet, och kortet
+ * nere till vänster låg över kubens understa sida vid varje första besök. Där
+ * är bannern remsan i alla bredder: den tar egen plats under sidan
+ * (`APP_VIEWPORT_HEIGHT_CLASS`) i stället för att täcka något.
+ */
+function stripAtAnyWidth(pathname: string | null): boolean {
+  return Boolean(pathname?.startsWith("/kostnadsfri/"));
+}
+
 const BUTTON_FOCUS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
 
 /**
- * Remsan är på väg men syns inte än: under `md`, inget sparat val och ingen
- * publicerad höjd. Den kommer först efter `delayMs`, så en yta som mäter sin
+ * Remsan är på väg men syns inte än: under `md` (eller på en förslagssida, där
+ * remsan gäller i alla bredder), inget sparat val och ingen publicerad höjd. Den kommer först efter `delayMs`, så en yta som mäter sin
  * höjd direkt vid sidladdningen ser mer plats än den får behålla.
  */
 export function cookieStripPending(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-  if (!window.matchMedia(BELOW_MD_MEDIA_QUERY).matches) return false;
+  if (!window.matchMedia(BELOW_MD_MEDIA_QUERY).matches && !stripAtAnyWidth(window.location.pathname)) return false;
   if (readStoredCookieConsent()) return false;
   return !document.documentElement.style.getPropertyValue(COOKIE_BANNER_HEIGHT_VAR);
 }
@@ -59,7 +69,7 @@ export function CookieBanner() {
   // desktop, remsan på mobil). `key` nollställer synlighetstillståndet vid
   // varje ruttbyte.
   if (pathname === "/") return null;
-  return <CompactCookieBanner key={pathname} />;
+  return <CompactCookieBanner key={pathname} strip={stripAtAnyWidth(pathname)} />;
 }
 
 /** Håller `--cookie-banner-h` i synk med remsans faktiska höjd. */
@@ -86,12 +96,16 @@ function usePublishedBannerHeight(element: HTMLElement | null) {
 export function CompactCookieBanner({
   delayMs = 800,
   onConsent,
+  strip: stripAlways = false,
 }: {
   delayMs?: number;
   onConsent?: (value: "accepted" | "declined") => void;
+  /** The strip at any width, not only under `md`. */
+  strip?: boolean;
 }) {
   const [isVisible, setIsVisible] = useState(false);
-  const isMobile = useMediaQuery(BELOW_MD_MEDIA_QUERY);
+  const belowMd = useMediaQuery(BELOW_MD_MEDIA_QUERY);
+  const isMobile = belowMd || stripAlways;
   const [strip, setStrip] = useState<HTMLDivElement | null>(null);
   usePublishedBannerHeight(isVisible && isMobile ? strip : null);
 
@@ -138,7 +152,7 @@ export function CompactCookieBanner({
             </a>
             .
           </p>
-          <div className="flex shrink-0 flex-col gap-1.5">
+          <div className="flex shrink-0 flex-col gap-1.5 md:flex-row">
             <button
               type="button"
               onClick={() => persistConsent("accepted")}

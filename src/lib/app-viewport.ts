@@ -1,7 +1,8 @@
 /**
  * Cookie-remsan (`CompactCookieBanner` under `md`) ligger fast i fönstrets
  * nederkant och skriver sin höjd till den här CSS-variabeln på `<html>` medan
- * den syns. Från `md` är bannern ett litet kort och variabeln sätts inte.
+ * den syns. Från `md` är bannern ett litet kort och variabeln sätts inte,
+ * utom på `/kostnadsfri/*` där remsan gäller i alla bredder (kuben ligger där).
  */
 export const COOKIE_BANNER_HEIGHT_VAR = "--cookie-banner-h";
 

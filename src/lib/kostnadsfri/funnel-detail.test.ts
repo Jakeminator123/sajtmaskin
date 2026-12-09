@@ -77,4 +77,31 @@ describe("buildKostnadsfriFunnelDetail", () => {
       expect.objectContaining({ key: "flode:jocke-first-mail-v1:2026-12-01", label: "Flöde jocke-first-mail-v1:2026-12-01" }),
     ]);
   });
+
+  // Kuben (2026-12-09): bygget får startas med frågor obesvarade, då väljer Alina.
+  it("räknar inte den som byggde med en fråga obesvarad som att den lämnade frågan", () => {
+    const detail = buildKostnadsfriFunnelDetail({
+      cohort: [mail(A, "bolag"), mail(B, "bolag2")],
+      stepFirstAt: () => undefined,
+      facts: [
+        // A såg båda frågorna, svarade på den första och byggde.
+        fact(A, "bolag", "sidvisning", 1),
+        fact(A, "bolag", "fraga1-visad", 1),
+        fact(A, "bolag", "fraga2-visad", 1),
+        fact(A, "bolag", "fraga1-svar", 2, { maxValue: 4_000 }),
+        fact(A, "bolag", "bygg-klick", 3, { maxValue: 9_000 }),
+        // B såg båda och gick utan att göra något.
+        fact(B, "bolag2", "sidvisning", 1),
+        fact(B, "bolag2", "fraga1-visad", 1),
+        fact(B, "bolag2", "fraga2-visad", 1),
+      ],
+      available: true,
+      complete: true,
+      outcomes: new Map(),
+      buildLogs: null,
+      pages: new Map(),
+    });
+    expect(detail.questions[0]).toMatchObject({ shown: 2, answered: 1, skipped: 0, leftHere: 1 });
+    expect(detail.questions[1]).toMatchObject({ shown: 2, answered: 0, skipped: 0, leftHere: 1 });
+  });
 });

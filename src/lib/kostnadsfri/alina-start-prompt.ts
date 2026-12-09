@@ -6,6 +6,9 @@ import {
   type AlinaQuestion,
   type AlinaQuestionId,
 } from "./alina-questions";
+import { alinaPlanLabels } from "./alina-plan";
+import { ALINA_STYLE_ID_PATTERN, readAlinaStyle, type AlinaStyleId } from "./alina-style";
+import { withoutContacts } from "./contact-details";
 import type { QuickSite } from "./quick-site";
 
 /**
@@ -27,7 +30,16 @@ export const alinaAnswerInputSchema = z
   .strict()
   .refine((answer) => [answer.choiceId, answer.text, answer.skipped].filter((value) => value !== undefined).length === 1);
 
-export const alinaStartInputSchema = z.object({ answers: z.array(alinaAnswerInputSchema).max(3) }).strict();
+/**
+ * `sections` is the visitor's choice in Alina's plan (`alina-plan.ts`) and
+ * `style` the one on the cube's style side (`alina-style.ts`); the server keeps
+ * only its own ids.
+ */
+export const alinaStartInputSchema = z.object({
+  answers: z.array(alinaAnswerInputSchema).max(3),
+  sections: z.array(z.string().regex(/^[a-z-]{1,24}$/)).max(20).optional(),
+  style: z.string().regex(ALINA_STYLE_ID_PATTERN).optional(),
+}).strict();
 
 export type AlinaAnswerInput = z.infer<typeof alinaAnswerInputSchema>;
 
@@ -59,7 +71,7 @@ const PHOTO_CATEGORY: Record<string, string> = {
  * Control characters (U+0000 included) become spaces and lone surrogates are
  * dropped: the text is stored as JSON in Postgres, which refuses both.
  */
-function cleanText(value: string): string {
+export function cleanText(value: string): string {
   return value.replace(/\p{Cs}/gu, "").replace(/\p{Cc}/gu, " ").replace(/[«»]/g, "").replace(/\s+/g, " ").trim();
 }
 
@@ -69,7 +81,7 @@ function sliceUnits(value: string, max: number): string {
   return cut.length < value.length && /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
 }
 
-function capText(value: string, max: number): string {
+export function capText(value: string, max: number): string {
   if (value.length <= max) return value;
   const cut = sliceUnits(value, max - 1);
   const space = cut.lastIndexOf(" ");
@@ -117,9 +129,10 @@ function readProfile(page: KostnadsfriPage): Record<string, unknown> {
 
 /**
  * ALLOWLIST ONLY: company name, industry label and place. Never org number,
- * e-mail, phone, contact name or address. D3 also allows the registered
- * activity text, founding year and website, but the first message leaves them
- * out (the seeded base page already carries them), so they are not read here.
+ * e-mail, phone, contact name or address. The first message and the first
+ * build's context (`campaign-first-build.ts`) both take the company's facts
+ * from here; the context adds the registered activity text and the
+ * registration year from the draft and the profile.
  */
 export function alinaCompanyFacts(page: KostnadsfriPage, site: QuickSite): AlinaCompanyFacts {
   const profile = readProfile(page);
@@ -135,7 +148,8 @@ export function alinaCompanyFacts(page: KostnadsfriPage, site: QuickSite): Alina
 }
 
 function answerValue(answer: NormalizedAlinaAnswer): string | null {
-  if (answer.kind === "choice") return answer.label ?? null;
+  // A choice's label can be one of the draft's offer titles, made from the register text (D3).
+  if (answer.kind === "choice") return answer.label ? withoutContacts(answer.label) || null : null;
   if (answer.kind === "text") return answer.text ?? null;
   return null;
 }
@@ -144,25 +158,26 @@ function answerValue(answer: NormalizedAlinaAnswer): string | null {
  * The customer's first message in the builder chat, so it must read as if the
  * customer wrote it: short, plain Swedish, at most 2000 characters.
  *
- * There is no hidden or system context for a follow-up: `attachmentPrompt` is
- * appended to the stored message, and `promptSourceMeta` only marks autofix and
- * F3 rows (in `useSendMessage.ts`, owned by another stream). So the visible
- * message carries everything and stays short: the company's name, industry and
- * place from the allowlist, and the answers under their own heading as quoted
- * data. The register's activity text, founding year and website are not used:
- * the seeded base page already carries the company's facts, and the message
- * tells the build to keep them. Skipped questions are omitted.
+ * The visible message stays short: the company's name, industry and place from
+ * the allowlist, and the answers under their own heading as quoted data.
+ * Skipped questions are omitted. The server adds the rest for the first build
+ * itself (`campaign-first-build.ts`): the registered activity, the founding
+ * year and what the draft looked like, never as part of the stored message.
  */
 export function composeAlinaStartPrompt(input: {
   site: QuickSite;
   facts: AlinaCompanyFacts;
   answers: NormalizedAlinaAnswer[];
+  /** The plan's ids as the server normalized them. Absent for a start without a plan. */
+  sections?: string[];
+  /** The style chosen on the cube. Absent when the draft's look leads. */
+  style?: AlinaStyleId;
 }): string {
   const { facts } = input;
   const labels = new Map(buildAlinaQuestions(input.site).map((question) => [question.id, question.promptLabel]));
   const who = [facts.industryLabel, facts.place && `i ${facts.place}`].filter(Boolean).join(" ");
-  const intro = `Bygg vidare på utkastet och gör en färdig första version av sajten för ${facts.companyName}` +
-    `${who ? ` (${who})` : ""}. Behåll våra uppgifter från utkastet.`;
+  const intro = `Gör en färdig första version av sajten för ${facts.companyName}` +
+    `${who ? ` (${who})` : ""}. Utgå från utkastet och behåll våra uppgifter därifrån.`;
   const wishes = input.answers
     .map((answer) => {
       const value = answerValue(answer);
@@ -170,6 +185,11 @@ export function composeAlinaStartPrompt(input: {
       return value && label ? `${label}: «${cleanText(value)}»` : null;
     })
     .filter((line): line is string => Boolean(line));
+  const parts = input.sections?.length ? alinaPlanLabels(input.site, input.answers, input.sections) : "";
+  if (parts) wishes.push(`Sajten ska ha: ${parts}`);
+  // The label is the server's own, never the visitor's text.
+  const style = readAlinaStyle(input.style);
+  if (style) wishes.push(`Stil: ${style.label}`);
   const prompt = wishes.length ? [intro, ["Våra önskemål", ...wishes].join("\n")].join("\n\n") : intro;
   return prompt.length <= PROMPT_MAX ? prompt : capText(prompt, PROMPT_MAX);
 }

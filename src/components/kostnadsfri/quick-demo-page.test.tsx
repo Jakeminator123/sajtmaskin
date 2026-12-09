@@ -3,10 +3,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetAlinaAvatarConfigForTests } from "@/lib/avatar/use-alina-config";
-import { ALINA_CLOSING_LINES, buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import { ALINA_CLOSING_LINES, alinaQuestionCountText, buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { alinaOpeningLine } from "@/lib/kostnadsfri/alina-voice-lines";
 import type { ThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
 import { LANYARD_CONSENT_KEY } from "@/components/landing-v2/lanyard-consent";
+import { ALINA_BLUEPRINT_LINE, ALINA_OPEN_LINE } from "./alina-cube";
 import { ALINA_SCENE_MIN_AREA_PX, QuickDemoPage } from "./quick-demo-page";
 
 const consent = vi.hoisted(() => ({ accepted: false, listeners: [] as Array<() => void> }));
@@ -201,6 +202,20 @@ function frame() {
   return screen.getByTitle("Sajtförslag för Jalles Taxi AB");
 }
 
+/** En av kubens sidor: «alina», en frågas id, «style» eller «blueprint». */
+function sideOf(panel: HTMLElement, name: string) {
+  const side = panel.querySelector<HTMLElement>(`[data-side="${name}"]`);
+  if (!side) throw new Error(`Kuben har ingen sida «${name}»`);
+  return side;
+}
+const skip = (panel: HTMLElement, questionId: string) =>
+  fireEvent.click(within(sideOf(panel, questionId)).getByRole("button", { name: "Hoppa över" }));
+const skipAll = (panel: HTMLElement) => alina.questions.forEach((question) => skip(panel, question.id));
+/** Testmiljöns `matchMedia` svarar nej på allt, alltså en telefon. Det här är en skärm från 640 px. */
+const wideScreen = () =>
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(min-width: 40rem)", media: query,
+    addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+
 describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
   it("visar den grå grundsidan med skannerlinje och «Alina skriver» innan tillståndet kommer", async () => {
     let release: (value: Response) => void = () => {};
@@ -219,7 +234,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
   });
 
-  it("ställer en fråga i taget, lyfter det grå och skickar svaren i ordning när bygget startas", async () => {
+  it("viker ut kubens sex sidor, tar svaren i valfri ordning och skickar dem i frågornas ordning när bygget startas", async () => {
     let releaseBuild: (value: Response) => void = () => {};
     const fetchMock = answerFlow(
       { remaining: 3, canStart: true, inBuilder: false },
@@ -228,48 +243,113 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     render(<QuickDemoPage {...mailProps} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    const net = within(panel).getByTestId("alina-cube");
+    // Kuben ligger hopvikt en bildruta och viks sedan ut.
+    await waitFor(() => expect(net.getAttribute("data-cube")).toBe("open"));
     expect(panel.textContent).toContain("Hej Jalles Taxi, jag är Alina.");
     expect(panel.textContent).toContain("Taxi i Kiruna");
     expect(within(panel).getByRole("log").getAttribute("aria-live")).toBe("polite");
 
-    // Fråga 1: företagets egna verksamheter som snabbval.
+    // Sex sidor i byggarkubens ordning: Alina överst, frågorna och stilen runt om, ritningen underst.
     const [focusQ, actionQ, edgeQ] = alina.questions;
-    expect(within(panel).getByRole("heading", { name: focusQ.prompt })).toBeTruthy();
-    expect(within(panel).queryByRole("heading", { name: actionQ.prompt })).toBeNull();
+    expect([...net.children].map((side) => side.getAttribute("data-side")))
+      .toEqual(["alina", "focus", "action", "edge", "style", "blueprint"]);
+    for (const prompt of [focusQ.prompt, actionQ.prompt, edgeQ.prompt, "Vilken stil ska sajten ha?", "Så byggs sajten"]) {
+      expect(within(panel).getByRole("region", { name: prompt })).toBeTruthy();
+    }
+    expect(within(sideOf(panel, "alina")).getByRole("heading", { name: "Alina" })).toBeTruthy();
+    // Alina väntar på första frågan, men bygget går att starta redan nu.
+    expect(sideOf(panel, "focus").hasAttribute("data-current")).toBe(true);
+    expect(sideOf(panel, "action").hasAttribute("data-current")).toBe(false);
+    const build = within(panel).getByRole("button", { name: "Bygg vår sajt" }) as HTMLButtonElement;
+    expect(build.disabled).toBe(false);
+    expect(panel.textContent).toContain(ALINA_OPEN_LINE);
+    // Utkastet kallas en ritning, inte den färdiga sajten.
+    expect(sideOf(panel, "blueprint").textContent).toContain(ALINA_BLUEPRINT_LINE);
     expect(screen.queryByRole("button", { name: "Öppna i byggaren" })).toBeNull();
     expect(frame().className).toContain("grayscale opacity-40");
-    fireEvent.click(within(panel).getByRole("button", { name: "Taxiresor" }));
+    // Varje fråga har Alinas eget förslag bland snabbvalen där temat ger ett.
+    expect(actionQ.suggestedChoiceId).toBeTruthy();
+    expect(within(sideOf(panel, "action")).getByRole("button", { name: /Alinas förslag/ }).textContent)
+      .toContain(actionQ.choices.find((choice) => choice.id === actionQ.suggestedChoiceId)!.label);
 
-    // Fråga 2 får fokus; det grå lyfter ett steg.
-    const second = await within(panel).findByRole("heading", { name: actionQ.prompt });
-    expect(document.activeElement).toBe(second);
-    expect(frame().className).toContain("grayscale-[66%]");
-    expect(panel.textContent).toContain("Taxiresor");
-    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
-
-    // Fråga 3 med fritext.
-    await within(panel).findByRole("heading", { name: edgeQ.prompt });
-    expect(frame().className).toContain("grayscale-[33%]");
-    const input = within(panel).getByLabelText(edgeQ.freeTextLabel) as HTMLInputElement;
+    // Sista frågan först, med egna ord: fältet öppnas på begäran och får markören.
+    expect(within(sideOf(panel, "edge")).queryByLabelText(edgeQ.freeTextLabel)).toBeNull();
+    fireEvent.click(within(sideOf(panel, "edge")).getByRole("button", { name: "Eget svar" }));
+    const input = within(sideOf(panel, "edge")).getByLabelText(edgeQ.freeTextLabel) as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
     expect(input.maxLength).toBe(200);
     fireEvent.change(input, { target: { value: "  Vi kör   dygnet runt  " } });
-    fireEvent.click(within(panel).getByRole("button", { name: "Skicka" }));
+    fireEvent.click(within(sideOf(panel, "edge")).getByRole("button", { name: "Skicka" }));
+    await waitFor(() => expect(sideOf(panel, "edge").textContent).toContain("Vi kör dygnet runt"));
+    // Fokus går till den första frågan som är öppen.
+    expect(document.activeElement).toBe(within(panel).getByRole("heading", { name: focusQ.prompt }));
+    expect(frame().className).toContain("grayscale-[66%]");
 
-    const build = await within(panel).findByRole("button", { name: "Bygg vår sajt" });
-    expect(document.activeElement).toBe(build);
+    // Första frågan: företagets egna verksamheter som snabbval.
+    fireEvent.click(within(sideOf(panel, "focus")).getByRole("button", { name: "Taxiresor" }));
+    await waitFor(() => expect(document.activeElement).toBe(within(panel).getByRole("heading", { name: actionQ.prompt })));
+    expect(sideOf(panel, "action").hasAttribute("data-current")).toBe(true);
+    expect(frame().className).toContain("grayscale-[33%]");
+    skip(panel, "action");
+    await waitFor(() => expect(document.activeElement).toBe(build));
+    expect(sideOf(panel, "action").textContent).toContain("Hoppade över. Jag väljer åt er.");
     expect(frame().className).toContain("grayscale-0 opacity-100");
+    expect(panel.textContent).not.toContain(ALINA_OPEN_LINE);
+    expect(panel.textContent).toContain(ALINA_CLOSING_LINES.answered);
+
+    // Ett svar går att ändra: valen kommer tillbaka på samma sida.
+    fireEvent.click(within(sideOf(panel, "focus")).getByRole("button", { name: "Ändra svaret" }));
+    expect(frame().className).toContain("grayscale-[33%]");
+    fireEvent.click(within(sideOf(panel, "focus")).getByRole("button", { name: "Flygtaxi" }));
+    await waitFor(() => expect(sideOf(panel, "focus").textContent).toContain("Klart"));
+    expect(sideOf(panel, "focus").textContent).not.toContain("Taxiresor");
+
+    // Ritningen: delarna är förvalda efter branschtemat, och kunden ändrar med ett tryck.
+    const plan = within(panel).getByRole("group", { name: "Sajtens delar" });
+    const part = (name: string) => within(plan).getByRole("button", { name }) as HTMLButtonElement;
+    expect(within(plan).getAllByRole("button").filter((button) => button.getAttribute("aria-pressed") === "true")
+      .map((button) => button.textContent)).toEqual(["Startsida", "Tjänster", "Boka tid eller transport", "Var vi arbetar", "Kontakt"]);
+    expect(part("Startsida").disabled).toBe(true);
+    expect(part("Kontakt").disabled).toBe(true);
+    fireEvent.click(part("Om oss"));
+    fireEvent.click(part("Var vi arbetar"));
+    expect(part("Om oss").getAttribute("aria-pressed")).toBe("true");
+    expect(part("Var vi arbetar").getAttribute("aria-pressed")).toBe("false");
+
+    // Stilen: utkastets egen är förvald, och ett tryck väljer ett av byggarens egna stilval.
+    const styles = sideOf(panel, "style");
+    const styleButton = (name: RegExp) => within(styles).getByRole("button", { name }) as HTMLButtonElement;
+    expect(styleButton(/Som utkastet/).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(styleButton(/Redaktionell/));
+    expect(styleButton(/Redaktionell/).getAttribute("aria-pressed")).toBe("true");
+    expect(styleButton(/Som utkastet/).getAttribute("aria-pressed")).toBe("false");
+
+    expect(screen.queryByTestId("alina-handoff")).toBeNull();
     fireEvent.click(build);
 
     await waitFor(() => expect(within(panel).getByText("Jag startar bygget nu …").className).toContain("fx-shimmer-text"));
+    // Sidorna viks ihop till kuben, som visas i överlämningen medan byggaren öppnas.
+    expect(net.getAttribute("data-cube")).toBe("folded");
+    const handoff = screen.getByTestId("alina-handoff");
+    expect(within(handoff).getByTestId("alina-cube-mark")).toBeTruthy();
+    expect(handoff.textContent).toContain("Alina lämnar över till byggaren");
+    expect(handoff.textContent).toContain("Era två svar följer med till byggaren");
+    expect(handoff.textContent).toContain("Sajten får Startsida, Tjänster, Boka tid eller transport, Om oss och Kontakt");
+    expect(handoff.textContent).toContain("Stilen blir redaktionell");
+    expect(handoff.textContent).toContain("Första versionen är en ren startpunkt");
+    expect(part("Om oss").disabled).toBe(true);
     const builderCall = fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder");
     expect(bodyOf(builderCall)).toEqual({
       kind: "builder",
       start: {
         answers: [
-          { questionId: "focus", choiceId: "offering-0" },
+          { questionId: "focus", choiceId: "offering-1" },
           { questionId: "action", skipped: true },
           { questionId: "edge", text: "Vi kör dygnet runt" },
         ],
+        sections: ["start", "tjanster", "bokning", "om-oss", "kontakt"],
+        style: "editorial",
       },
     });
     expect(within(panel).getByRole("button", { name: "Startar bygget …" })).toHaveProperty("disabled", true);
@@ -280,6 +360,54 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     releaseBuild(new Response(JSON.stringify({ error: "Byggaren kunde inte öppnas. Försök igen." }), { status: 503 }));
     expect((await within(panel).findByRole("alert")).textContent).toBe("Byggaren kunde inte öppnas. Försök igen.");
     expect(within(panel).getByRole("button", { name: "Bygg vår sajt" })).toBeTruthy();
+    // Ett misslyckat försök viker ut kuben igen och behåller svaren, ritningen och stilen.
+    expect(screen.queryByTestId("alina-handoff")).toBeNull();
+    expect(net.getAttribute("data-cube")).toBe("open");
+    expect(part("Om oss").getAttribute("aria-pressed")).toBe("true");
+    expect(part("Var vi arbetar").getAttribute("aria-pressed")).toBe("false");
+    expect(styleButton(/Redaktionell/).getAttribute("aria-pressed")).toBe("true");
+    expect(sideOf(panel, "edge").textContent).toContain("Vi kör dygnet runt");
+  });
+
+  it("startar bygget utan ett enda svar: det som är tomt väljer Alina", async () => {
+    let releaseBuild: (value: Response) => void = () => {};
+    const fetchMock = answerFlow(
+      { remaining: 3, canStart: true, inBuilder: false },
+      () => new Promise<Response>((resolve) => (releaseBuild = resolve)),
+    );
+    render(<QuickDemoPage {...mailProps} />);
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Bygg vår sajt" }));
+    const handoff = await screen.findByTestId("alina-handoff");
+    expect(handoff.textContent).toContain("Uppgifterna ur registret följer med till byggaren");
+    expect(handoff.textContent).not.toContain("Stilen blir");
+    const builderCall = fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder");
+    expect(bodyOf(builderCall)).toEqual({
+      kind: "builder",
+      start: { answers: [], sections: ["start", "tjanster", "bokning", "omrade", "kontakt"] },
+    });
+    releaseBuild(new Response(JSON.stringify({ error: "Försök igen." }), { status: 503 }));
+    await within(panel).findByRole("alert");
+  });
+
+  it("visar en sida i taget på mobil, med en väg till nästa", async () => {
+    answerFlow({ remaining: 3, canStart: true, inBuilder: false });
+    render(<QuickDemoPage {...mailProps} />);
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    const pager = within(panel).getByRole("navigation", { name: "Kubens sidor" });
+    // Bara på mobil: från 640 px syns alla sidor på en gång.
+    expect(pager.className).toMatch(/(?:^|\s)sm:hidden(?:\s|$)/);
+    expect(pager.textContent).toContain("Sida 1 av 6");
+    expect(within(pager).getByRole("button", { name: "Förra" })).toHaveProperty("disabled", true);
+    fireEvent.click(within(pager).getByRole("button", { name: "Nästa" }));
+    expect(pager.textContent).toContain("Sida 2 av 6");
+    // Ett svar tar arket vidare till nästa öppna fråga.
+    fireEvent.click(within(sideOf(panel, "focus")).getByRole("button", { name: "Taxiresor" }));
+    await waitFor(() => expect(pager.textContent).toContain("Sida 3 av 6"));
+    // Arket täcker aldrig hela utkastet.
+    expect(panel.className).toContain("h-[min(34rem,80dvh,100%)]");
   });
 
   it("låter kunden titta på utkastet i färg och komma tillbaka till samma samtal", async () => {
@@ -288,7 +416,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
     fireEvent.click(within(panel).getByRole("button", { name: "Flygtaxi" }));
-    await within(panel).findByRole("heading", { name: alina.questions[1].prompt });
+    await waitFor(() => expect(sideOf(panel, "action").hasAttribute("data-current")).toBe(true));
 
     fireEvent.click(within(panel).getByRole("button", { name: "Titta på utkastet först" }));
     expect(screen.queryByRole("complementary")).toBeNull();
@@ -313,9 +441,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     render(<QuickDemoPage {...mailProps} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
-    for (let index = 0; index < alina.questions.length; index += 1) {
-      fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
-    }
+    skipAll(panel);
     fireEvent.click(await within(panel).findByRole("button", { name: "Titta på utkastet först" }));
     fireEvent.click(screen.getByRole("button", { name: "Tillbaka till Alina" }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Bygg vår sajt" }));
@@ -366,9 +492,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
       render(<QuickDemoPage {...mailProps} />);
       await screen.findByRole("heading", { name: alina.questions[0].prompt });
       const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
-      for (let index = 0; index < alina.questions.length; index += 1) {
-        fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
-      }
+      skipAll(panel);
       fireEvent.click(await within(panel).findByRole("button", { name: "Bygg vår sajt" }));
       await waitFor(() => expect(assign).toHaveBeenCalledWith(expect.stringContaining("/builder?project=p&chatId=c")));
       const builderCalls = fetchMock.mock.calls.map(bodyOf).filter((body) => body.kind === "builder");
@@ -480,20 +604,22 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     answerFlow({ remaining: 3, canStart: true, inBuilder: false });
     render(<QuickDemoPage {...mailProps} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
-    const greeting = screen.getByRole("log").textContent ?? "";
-    expect(greeting).toContain("första utkast till er sajt");
-    expect(greeting).toContain("Bygget kostar inget");
+    // The log is filled on the tick after it mounts, so a screen reader reads it.
+    const log = screen.getByRole("log");
+    await waitFor(() => expect(log.textContent).toContain("första utkast till er sajt"));
+    expect(log.textContent).toContain("Bygget kostar inget");
   });
 
   it("rapporterar trattsteg med mejlets token: sidvisning, visade och besvarade frågor med tid, sidtid", async () => {
+    wideScreen();
     const fetchMock = answerFlow({ remaining: 3, canStart: true, inBuilder: false });
     render(<QuickDemoPage {...mailProps} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
-    fireEvent.click(within(panel).getByRole("button", { name: "Taxiresor" }));
-    await within(panel).findByRole("heading", { name: alina.questions[1].prompt });
-    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
-    await within(panel).findByRole("heading", { name: alina.questions[2].prompt });
+    // Utvikt ligger kubens sidor bredvid varandra: alla frågor syns på en gång.
+    await waitFor(() => expect(within(panel).getByTestId("alina-cube").dataset.cube).toBe("open"));
+    fireEvent.click(within(sideOf(panel, "focus")).getByRole("button", { name: "Taxiresor" }));
+    skip(panel, "action");
     fireEvent.click(within(panel).getByRole("button", { name: "Titta på utkastet först" }));
     act(() => {
       window.dispatchEvent(new Event("pagehide"));
@@ -513,7 +639,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(bodies[0].visitId).toMatch(/^[a-f0-9]{32}$/);
     const events = bodies.flatMap((body) => body.events) as Array<{ event: string; value?: number }>;
     expect(events.map((item) => item.event)).toEqual([
-      "sidvisning", "fraga1-visad", "fraga1-svar", "fraga2-visad", "fraga2-hopp", "fraga3-visad", "alina-titta", "sidtid",
+      "sidvisning", "fraga1-visad", "fraga2-visad", "fraga3-visad", "fraga1-svar", "fraga2-hopp", "alina-titta", "sidtid",
     ]);
     for (const timed of events.filter((item) => /svar|hopp|sidtid/.test(item.event))) {
       expect(typeof timed.value).toBe("number");
@@ -522,6 +648,76 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     // Inget om svaren själva och inget mejl-id från sidan: servern tar mejl-id:t ur token.
     expect(JSON.stringify(bodies)).not.toContain("Taxiresor");
     expect(JSON.stringify(bodies)).not.toMatch(/mail|messageId/i);
+  });
+
+  it("räknar på mobil en fråga som visad först när dess sida bläddras fram, och bara det första utfallet", async () => {
+    // Arket på en telefon (under 640 px, som testmiljöns `matchMedia` svarar):
+    // sidorna ligger på rad och en i taget är i bild.
+    try {
+      const fetchMock = answerFlow({ remaining: 3, canStart: true, inBuilder: false });
+      render(<QuickDemoPage {...mailProps} />);
+      await screen.findByRole("heading", { name: alina.questions[0].prompt });
+      const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+      await waitFor(() => expect(within(panel).getByTestId("alina-cube").dataset.cube).toBe("open"));
+      const pager = within(panel).getByRole("navigation", { name: "Kubens sidor" });
+      fireEvent.click(within(pager).getByRole("button", { name: "Nästa" }));
+      // Svaret tar arket till nästa öppna fråga; den tredje bläddras aldrig fram.
+      fireEvent.click(within(sideOf(panel, "focus")).getByRole("button", { name: "Taxiresor" }));
+      await waitFor(() => expect(pager.textContent).toContain("Sida 3 av 6"));
+      // Ett ändrat svar skriver inget nytt utfall.
+      fireEvent.click(within(sideOf(panel, "focus")).getByRole("button", { name: "Ändra svaret" }));
+      skip(panel, "focus");
+      act(() => {
+        window.dispatchEvent(new Event("pagehide"));
+      });
+      const events = fetchMock.mock.calls
+        .filter((call) => String(call[0]) === "/api/kostnadsfri/jalles-taxi-ab/steg")
+        .flatMap((call) => bodyOf(call).events) as Array<{ event: string }>;
+      expect(events.map((item) => item.event)).toEqual([
+        "sidvisning", "fraga1-visad", "fraga1-svar", "fraga2-visad", "sidtid",
+      ]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  // Granskningsfynd: under utvikningen sticker sidorna ut ur nätet, så nätets
+  // mätta bredd fick en surfplatta att se ut som det bläddrade arket.
+  it("räknar alla frågor som visade från 640 px även när nätet mäts bredare än sin ruta", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(815);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(736);
+    wideScreen();
+    try {
+      const fetchMock = answerFlow({ remaining: 3, canStart: true, inBuilder: false });
+      render(<QuickDemoPage {...mailProps} />);
+      await screen.findByRole("heading", { name: alina.questions[0].prompt });
+      const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+      await waitFor(() => expect(within(panel).getByTestId("alina-cube").dataset.cube).toBe("open"));
+      act(() => {
+        window.dispatchEvent(new Event("pagehide"));
+      });
+      const events = fetchMock.mock.calls
+        .filter((call) => String(call[0]) === "/api/kostnadsfri/jalles-taxi-ab/steg")
+        .flatMap((call) => bodyOf(call).events) as Array<{ event: string }>;
+      expect(events.map((item) => item.event)).toEqual([
+        "sidvisning", "fraga1-visad", "fraga2-visad", "fraga3-visad", "sidtid",
+      ]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("flyttar fokus till frågan när ett svar tas tillbaka med «Ändra svaret»", async () => {
+    answerFlow({ remaining: 3, canStart: true, inBuilder: false });
+    render(<QuickDemoPage {...mailProps} />);
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    fireEvent.click(within(sideOf(panel, "action")).getByRole("button", { name: "Hoppa över" }));
+    const change = await within(sideOf(panel, "action")).findByRole("button", { name: "Ändra svaret" });
+    change.focus();
+    fireEvent.click(change);
+    const question = within(sideOf(panel, "action")).getByRole("heading", { name: alina.questions[1].prompt });
+    await waitFor(() => expect(document.activeElement).toBe(question));
   });
 
   // Granskningsfynd på #2021: loggen behåller största värdet per besök, så ett
@@ -534,9 +730,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     render(<QuickDemoPage {...mailProps} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
-    for (let index = 0; index < alina.questions.length; index += 1) {
-      fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
-    }
+    skipAll(panel);
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       fireEvent.click(await within(panel).findByRole("button", { name: "Bygg vår sajt" }));
       await waitFor(() =>
@@ -587,10 +781,12 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     expect(screen.queryByText(/fria? ändring(ar)? kvar/, { selector: "header span" })).toBeNull();
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
-    for (let index = 0; index < alina.questions.length; index += 1) {
-      fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
-    }
-    await within(panel).findByRole("button", { name: "Bygg vår sajt" });
+    // Byggknappen och dess rad finns från första vyn, inte först efter sista frågan.
+    expect(within(panel).getByRole("button", { name: "Bygg vår sajt" })).toBeTruthy();
+    expect(sideOf(panel, "blueprint").textContent)
+      .toContain("Det första bygget ingår utan kostnad. Efter det har ni två fria ändringar kvar.");
+    skipAll(panel);
+    await waitFor(() => expect(panel.textContent).toContain(ALINA_CLOSING_LINES.asIs));
     expect(panel.textContent).toContain("Det första bygget ingår utan kostnad. Efter det har ni två fria ändringar kvar.");
     expect(document.querySelector("header")!.textContent).not.toMatch(/ändring/);
   });
@@ -605,19 +801,31 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     render(<QuickDemoPage {...mailProps} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
-    for (let index = 0; index < alina.questions.length; index += 1) {
-      fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
-    }
     // With no free change left the build does not start by itself: no build promise anywhere.
-    await within(panel).findByRole("button", { name: remaining < 1 ? "Öppna i byggaren" : "Bygg vår sajt" });
-    expect(panel.textContent).toContain(text);
-    expect(panel.textContent).not.toMatch(/-\d|två fria ändringar kvar/);
-    if (remaining < 1) {
+    const free = remaining >= 1;
+    const check = () => {
+      expect(within(panel).getByRole("button", { name: free ? "Bygg vår sajt" : "Öppna i byggaren" })).toBeTruthy();
+      expect(panel.textContent).toContain(text);
+      expect(panel.textContent).not.toMatch(/-\d|två fria ändringar kvar/);
+      if (free) return;
       expect(panel.textContent).not.toContain("kostar inget");
       expect(panel.textContent).not.toContain("sedan bygger jag");
+      expect(panel.textContent).not.toContain(ALINA_OPEN_LINE);
+      expect(panel.textContent).not.toContain(ALINA_BLUEPRINT_LINE);
       expect(within(panel).queryByRole("button", { name: "Bygg vår sajt" })).toBeNull();
+      // Nothing is built, so there is no plan and no style to choose: the cube has five sides.
+      expect(within(panel).queryByRole("group", { name: "Sajtens delar" })).toBeNull();
+      expect(panel.querySelector('[data-side="style"]')).toBeNull();
+      expect(within(panel).getByRole("navigation", { name: "Kubens sidor" }).textContent).toContain("av 5");
+    };
+    check();
+    await waitFor(() => expect(panel.textContent).toContain(alinaQuestionCountText(alina.questions.length, free)));
+    if (!free) {
       expect(panel.textContent).toContain("Jag har tre korta frågor om vad sajten ska lyfta fram. Ni kan hoppa över det som inte passar.");
     }
+    skipAll(panel);
+    await waitFor(() => expect(panel.textContent).toContain(free ? ALINA_CLOSING_LINES.asIs : ALINA_CLOSING_LINES.open));
+    check();
   });
 
   it("läser in tillståndet igen och glömmer de gamla svaren när bakåtknappen visar sidan ur cachen", async () => {
@@ -630,9 +838,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
       render(<QuickDemoPage {...mailProps} />);
       await screen.findByRole("heading", { name: alina.questions[0].prompt });
       const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
-      for (let index = 0; index < alina.questions.length; index += 1) {
-        fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
-      }
+      skipAll(panel);
       fireEvent.click(await within(panel).findByRole("button", { name: "Bygg vår sajt" }));
       await waitFor(() => expect(assign).toHaveBeenCalledWith(expect.stringContaining("/builder?project=p&chatId=c")));
 
@@ -654,14 +860,19 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     render(<QuickDemoPage {...mailProps} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
-    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
-    await within(panel).findByRole("heading", { name: alina.questions[1].prompt });
+    skip(panel, "focus");
+    fireEvent.click(within(sideOf(panel, "style")).getByRole("button", { name: /Redaktionell/ }));
+    await waitFor(() => expect(panel.textContent).toContain("Hoppade över"));
     window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
-    expect(await screen.findByRole("heading", { name: alina.questions[0].prompt })).toBeTruthy();
-    expect(screen.getByRole("complementary").textContent).not.toContain("Hoppade över");
+    await waitFor(() => expect(screen.getByRole("complementary").textContent).not.toContain("Hoppade över"));
+    const again = await screen.findByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    expect(within(again).getByRole("heading", { name: alina.questions[0].prompt })).toBeTruthy();
+    expect(sideOf(again, "focus").hasAttribute("data-current")).toBe(true);
+    // The style goes back to the draft's own as well.
+    expect(within(sideOf(again, "style")).getByRole("button", { name: /Som utkastet/ }).getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("monterar samtalsloggen tom och fyller den efteråt, så att skärmläsaren läser hälsningen och första frågan", async () => {
+  it("monterar samtalsloggen tom och fyller den efteråt, så att skärmläsaren läser hälsningen", async () => {
     let release: (value: Response) => void = () => {};
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (release = resolve))));
     render(<QuickDemoPage {...mailProps} />);
@@ -677,8 +888,8 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(emptyAtMount).toBe(true);
     const log = screen.getByRole("log");
     expect(log.getAttribute("aria-live")).toBe("polite");
-    expect(log.textContent).toContain("Hej Jalles Taxi, jag är Alina.");
-    expect(within(log).getByRole("heading", { name: alina.questions[0].prompt })).toBeTruthy();
+    await waitFor(() => expect(log.textContent).toContain("Hej Jalles Taxi, jag är Alina."));
+    expect(log.textContent).toContain(alinaQuestionCountText(alina.questions.length, true));
   });
 });
 
@@ -735,13 +946,10 @@ describe("QuickDemoPage med Alinas röst", () => {
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
     const frame = await within(panel).findByTitle("Alina i studion");
     expect(frame.getAttribute("src")).toContain("greet=0");
-    // The scene sits between the sheet's head and the log, and stays small.
+    // The scene sits on Alina's own side, between her name and the log, and stays small.
+    expect(sideOf(panel, "alina").contains(frame)).toBe(true);
     expect(frame.compareDocumentPosition(within(panel).getByRole("log")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(frame.parentElement!.className).toMatch(/(?:^|\s)shrink-0(?:\s|$)/);
-    // With the scene the sheet is taller on a phone, so the question and the answers fit below it.
-    // Never taller than the area it stands in, so its head is not cut by the cookie strip.
-    expect(panel.className).toContain("max-h-[min(84dvh,100%)]");
-    expect(panel.className).not.toContain("max-h-[60dvh]");
+    expect(frame.closest(".shrink-0")).toBeTruthy();
     expect(within(panel).getByRole("button", { name: "Stäng av rösten" })).toBeTruthy();
     expect(configCalls(fetchMock)).toBe(1);
     // The config is asked only after the state call, which set the pass.
@@ -756,15 +964,19 @@ describe("QuickDemoPage med Alinas röst", () => {
     expect(within(panel).getByRole("log").textContent).toContain("Först har jag bara tre korta frågor");
 
     fireEvent.click(within(panel).getByRole("button", { name: "Taxiresor" }));
-    await within(panel).findByRole("heading", { name: personal.questions[1].prompt });
-    expect(replies(post).at(-1)).toBe(personal.questions[1].prompt);
-    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
-    await within(panel).findByRole("heading", { name: personal.questions[2].prompt });
-    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
-    await within(panel).findByRole("button", { name: "Bygg vår sajt" });
+    await waitFor(() => expect(replies(post).at(-1)).toBe(personal.questions[1].prompt));
+    // A later question answered first says nothing new: she still waits on the second.
+    skip(panel, "edge");
+    await waitFor(() => expect(sideOf(panel, "edge").textContent).toContain("Hoppade över"));
+    expect(replies(post)).toEqual([alinaOpeningLine(personal, true), personal.questions[1].prompt]);
+    skip(panel, "action");
+    await waitFor(() => expect(replies(post).at(-1)).toBe(ALINA_CLOSING_LINES.answered));
     expect(replies(post)).toEqual([
-      alinaOpeningLine(personal, true), personal.questions[1].prompt, personal.questions[2].prompt, ALINA_CLOSING_LINES.answered,
+      alinaOpeningLine(personal, true), personal.questions[1].prompt, ALINA_CLOSING_LINES.answered,
     ]);
+    // The first question opened again is asked again, without a second greeting.
+    fireEvent.click(within(sideOf(panel, "focus")).getByRole("button", { name: "Ändra svaret" }));
+    await waitFor(() => expect(replies(post).at(-1)).toBe(personal.questions[0].prompt));
     expect(post.mock.calls.every(([, origin]) => origin === location.origin)).toBe(true);
   });
 
@@ -781,8 +993,8 @@ describe("QuickDemoPage med Alinas röst", () => {
     expect(screen.queryByTitle("Alina i studion")).toBeNull();
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
     expect(within(panel).queryByRole("alert")).toBeNull();
-    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
-    expect(await within(panel).findByRole("heading", { name: personal.questions[1].prompt })).toBeTruthy();
+    skip(panel, "focus");
+    await waitFor(() => expect(sideOf(panel, "action").hasAttribute("data-current")).toBe(true));
     expect(screen.queryByTitle("Alina i studion")).toBeNull();
   });
 
@@ -794,15 +1006,13 @@ describe("QuickDemoPage med Alinas röst", () => {
     await within(panel).findByTitle("Alina i studion");
     fireEvent.click(within(panel).getByRole("button", { name: "Stäng av rösten" }));
     expect(screen.queryByTitle("Alina i studion")).toBeNull();
-    // Without the scene: the usual sheet height, no button, and the conversation goes on in text.
+    // Without the scene: no button, and the conversation goes on in text.
     expect(within(panel).queryByRole("button", { name: "Stäng av rösten" })).toBeNull();
-    expect(panel.className).toContain("max-h-[60dvh]");
-    expect(panel.className).not.toContain("84dvh");
     // The button went away with the scene: focus is on the current question.
     expect(document.activeElement).toBe(within(panel).getByRole("heading", { name: personal.questions[0].prompt }));
     expect(within(panel).queryByRole("alert")).toBeNull();
-    fireEvent.click(within(panel).getByRole("button", { name: "Hoppa över" }));
-    expect(await within(panel).findByRole("heading", { name: personal.questions[1].prompt })).toBeTruthy();
+    skip(panel, "focus");
+    await waitFor(() => expect(sideOf(panel, "action").hasAttribute("data-current")).toBe(true));
     // The back button's new state call offers the voice again: the choice stands.
     window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url !== "/api/alina/config")).toHaveLength(2));
@@ -847,7 +1057,6 @@ describe("QuickDemoPage med Alinas röst", () => {
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
     expect(screen.queryByTitle("Alina i studion")).toBeNull();
     expect(within(panel).queryByRole("button", { name: "Stäng av rösten" })).toBeNull();
-    expect(panel.className).toContain("max-h-[60dvh]");
     // The visitor chose: the strip is gone, and the scene comes and says the line that applies now.
     localStorage.setItem(LANYARD_CONSENT_KEY, "declined");
     document.documentElement.style.removeProperty("--cookie-banner-h");
@@ -874,9 +1083,8 @@ describe("QuickDemoPage med Alinas röst", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tillbaka till Alina" }));
     const { post } = readyScene();
     expect(post).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Hoppa över" }));
-    await screen.findByRole("heading", { name: personal.questions[1].prompt });
-    expect(replies(post)).toEqual([personal.questions[1].prompt]);
+    skip(screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" }), "focus");
+    await waitFor(() => expect(replies(post)).toEqual([personal.questions[1].prompt]));
   });
 
   it.each([

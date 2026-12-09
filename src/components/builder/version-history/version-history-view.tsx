@@ -15,6 +15,7 @@ import {
   versionHistoryVerificationChip,
 } from "@/lib/builder/version-history-status-labels";
 import { isTier2LivePreviewUrl, normalizePreviewUrl } from "@/lib/gen/preview/preview-url-classifier";
+import { KOSTNADSFRI_DRAFT_EDIT_KIND } from "@/lib/kostnadsfri/draft-version";
 import {
   AlertCircle,
   CheckCircle,
@@ -437,6 +438,15 @@ export function VersionHistory({
                             title="Importerad basversion — templaten/repot importerades ordagrant (verbatim), ingen AI-generering. Nästa prompt bygger vidare på den."
                           >
                             Importerad
+                          </Badge>
+                        )}
+                        {version.editKind === KOSTNADSFRI_DRAFT_EDIT_KIND && (
+                          <Badge
+                            variant="outline"
+                            className="border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] text-amber-700 dark:text-amber-300"
+                            title="Utkastet från förslagssidan. Det är en förlaga för utseendet. Första bygget gör en riktig sajt och bygger inte vidare på utkastets kod."
+                          >
+                            Utkast
                           </Badge>
                         )}
                         <Badge

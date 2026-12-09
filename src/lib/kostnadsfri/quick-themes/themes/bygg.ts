@@ -102,7 +102,7 @@ export default defineQuickTheme({
 .t-bygg .stamp .seal{align-self:center;margin:12px;border-radius:6px}
 .t-bygg .stamp-cell{display:flex;flex-direction:column;justify-content:center;gap:4px;min-width:0;padding:12px 16px;border-left:1.5px solid color-mix(in srgb,var(--soft) 30%,transparent)}
 .t-bygg .stamp-label{font-size:.66rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:color-mix(in srgb,var(--soft) 80%,transparent)}
-.t-bygg .stamp-value{font-family:var(--display);font-weight:var(--weight);font-synthesis:none;font-size:clamp(1rem,1.5vw,1.25rem);line-height:1.2;text-transform:uppercase;color:var(--paper);overflow-wrap:break-word}
+.t-bygg .stamp-value{font-family:var(--display);font-weight:var(--weight);font-synthesis:none;font-size:clamp(.9rem,1.25vw,1.1rem);line-height:1.25;text-transform:uppercase;color:var(--paper);overflow-wrap:break-word;hyphens:auto}
 .t-bygg.l2 .art{flex-wrap:nowrap;align-items:stretch}
 .t-bygg.l2 .drawing{flex:0 0 220px;padding:0}
 .t-bygg.l2 .tape{width:10px;height:auto;flex:none;background:repeating-linear-gradient(45deg,var(--soft) 0 12px,var(--deep) 12px 24px)}
