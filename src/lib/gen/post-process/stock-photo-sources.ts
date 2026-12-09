@@ -222,7 +222,11 @@ export function ensureRequestedOpeningPhoto(
   })) return content;
   const { end } = heading;
   const params = new URLSearchParams({ role: "hero", text: openingImage.requestedSubject });
-  const markup = `<figure data-stock-photo-frame ${INSERTED_OPENING_ATTRIBUTE}><img src={${JSON.stringify(`/placeholder.svg?${params}`)}} alt={${JSON.stringify(openingImage.requestedSubject)}} data-stock-photo-role="hero" /></figure>`;
+  // The requested subject is art direction for the search («Godkänt foto av …,
+  // om företaget …»), not a description of the stock photo found. A mood photo
+  // in an inserted frame is decorative.
+  const alt = customerPhoto ? openingImage.requestedSubject : "";
+  const markup = `<figure data-stock-photo-frame ${INSERTED_OPENING_ATTRIBUTE}><img src={${JSON.stringify(`/placeholder.svg?${params}`)}} alt={${JSON.stringify(alt)}} data-stock-photo-role="hero" /></figure>`;
   return replaceCodeProjectFileContent(content, file, file.content.slice(0, end) + markup + file.content.slice(end));
 }
 

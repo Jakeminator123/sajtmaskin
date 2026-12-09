@@ -8,6 +8,7 @@ import type { OpeningImagePlan } from "@/lib/builder/design-plan";
 import { getCodeProjectFileRanges } from "@/lib/gen/parser";
 import { homepagePhotoScope } from "./homepage-photo-scope";
 import { collectGalleryPhotoLiterals, type GalleryPhotoLiteral } from "./gallery-photo-literals";
+import { openingPhotoSearch } from "./opening-photo-subject";
 import {
   buildUnsplashUrl,
   searchUnsplash,
@@ -137,6 +138,8 @@ type PlaceholderMatch = {
   height: number;
   priority?: Parameters<typeof resolvePriorityStockPhoto>[0];
   opening?: boolean;
+  /** The opening asks for the company's own photo or a drawing: no stock search. */
+  noStock?: boolean;
   file?: string;
   gallery?: GalleryPhotoLiteral & {
     avoid: string;
@@ -241,6 +244,9 @@ export async function materializeImages(
     const role = declaredRole ?? (exact && (exact.role ?? "gallery-lead"));
     const opening = role === "hero" && isHome && !!options.openingImage;
     const requested = opening ? options.openingImage?.requestedSubject : undefined;
+    // The plan's subject is Swedish art direction; Unsplash and the relevance
+    // check need a short English subject.
+    const search = requested ? openingPhotoSearch(requested) : undefined;
     const gallery = galleryLiterals.get(start);
     if (gallery?.nonImage) continue;
     if (prefix && !role) continue;
@@ -256,6 +262,7 @@ export async function materializeImages(
       width,
       height,
       opening,
+      noStock: search?.kind === "skip",
       file,
       gallery: gallery && {
         ...gallery,
@@ -266,7 +273,7 @@ export async function materializeImages(
       },
       priority: role ? {
         role,
-        subject: requested || rawText,
+        subject: (search?.kind === "search" ? search.subject : requested) || rawText,
         width,
         height,
         mobileWidth: parseDimension(params.mobileWidth, 375),
@@ -329,7 +336,7 @@ export async function materializeImages(
   }
 
   const failReasons = new Map<UnsplashSearchFailReason, number>();
-  const prioritySearchKeys = new Set(uniqueMatches.filter(({ match }) => match.priority)
+  const prioritySearchKeys = new Set(uniqueMatches.filter(({ match }) => match.priority && !match.noStock)
     .sort((a, b) => Number(Boolean(b.match.priority?.explicitId)) - Number(Boolean(a.match.priority?.explicitId)) ||
       Number(b.match.priority?.role === "hero") - Number(a.match.priority?.role === "hero"))
     .slice(0, Math.min(MAX_PRIORITY_PHOTO_SEARCHES, maxReplacements)).map(({ cacheKey }) => cacheKey));

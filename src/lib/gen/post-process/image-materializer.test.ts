@@ -749,14 +749,15 @@ describe("opening image in the first view", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
-  const imageLedBuild = (generationMode: "init" | "followUp", prompt: string, selected: OpeningImagePlan["selected"] = null) => {
-    const base = { brief: { imagery: { needsImages: true, suggestedSubjects: [subject] } },
+  const imageLedBuild = (generationMode: "init" | "followUp", prompt: string, selected: OpeningImagePlan["selected"] = null,
+    briefSubject = subject) => {
+    const base = { brief: { imagery: { needsImages: true, suggestedSubjects: [briefSubject] } },
       decisions: [], excludedCapabilities: [], routes: ["/"], considerCompositions: true };
     const initPlan = resolveBuildDesignPlan({ ...base, mode: "init" })!;
     const plan = generationMode === "init" ? initPlan
       : resolveBuildDesignPlan({ ...base, mode: "followUp", priorPlan: initPlan, considerCompositions: false })!;
     expect(plan.composition?.direction).toBe("image-led");
-    expect(plan.imagery?.opening.requestedSubject).toBe(subject);
+    expect(plan.imagery?.opening.requestedSubject).toBe(briefSubject);
     const buildSpec = deriveBuildSpec({
       prompt, buildIntent: "website", generationMode, resolvedScaffold: null,
       routePlan: {
@@ -886,6 +887,49 @@ export default function HomePage() {
     expect(final).toContain(`src={${JSON.stringify(chosen)}}`);
     expect(final).toContain("<WoodlandPrint />");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  // Campaign builds 2026-12-09: the brief's Swedish subject found a photo in 0 of 30.
+  const searchedQueries = (fetchMock: ReturnType<typeof stubSearch>) => fetchMock.mock.calls
+    .map(([url]) => new URL(String(url)))
+    .filter((url) => url.pathname === "/search/photos")
+    .map((url) => url.searchParams.get("query"));
+  const ownPhoto = "Godkänt översiktsfoto av Aions hall om företaget tillhandahåller det.";
+
+  it("searches the brief's Swedish subject as a short English subject and keeps the photo decorative", async () => {
+    const fetchMock = stubSearch([photo("boxes", "stacked moving boxes in an empty room")]);
+    const build = imageLedBuild("init", "Bygg en sajt.", null, "Flyttkartonger och packmaterial i ett ljust, neutralt rum.");
+    const final = (await finalizeImages([file("app/page.tsx", hero(""))], build)).get("app/page.tsx")!;
+    expect(searchedQueries(fetchMock)).toEqual(["moving boxes"]);
+    expect(final).toMatch(/<\/h1><figure data-stock-photo-frame data-stock-photo-inserted>(?:(?!<\/figure>)[\s\S])*photo-boxes/);
+    // The subject was art direction for the search, not a description of this photo.
+    expect(final).toContain('alt={""}');
+    expect(final).not.toContain("Flyttkartonger");
+  });
+
+  it("keeps the relevance check: an English photo of something else is still rejected", async () => {
+    stubSearch([photo("watch", "smartwatch on a wrist")]);
+    const page = file("app/page.tsx", hero(""));
+    const build = imageLedBuild("init", "Bygg en sajt.", null, "Flyttkartonger och packmaterial i ett ljust, neutralt rum.");
+    expect((await finalizeImages([page], build)).get("app/page.tsx")).toBe(page.content);
+  });
+
+  it("does not search stock for a subject that asks for the company's own photo", async () => {
+    const fetchMock = stubSearch([photo("hall", "indoor climbing hall")]);
+    const page = file("app/page.tsx", hero(""));
+    const final = await finalizeImages([page], imageLedBuild("init", "Bygg en sajt.", null, ownPhoto));
+    expect(final.get("app/page.tsx")).toBe(page.content);
+    expect(searchedQueries(fetchMock)).toEqual([]);
+  });
+
+  it("still places the customer's chosen photo when the subject asks for the company's own photo", async () => {
+    const fetchMock = stubSearch([]);
+    const chosen = "https://example.com/aions-hall.jpg";
+    const selected = { source: "customer-choice" as const, url: chosen,
+      desktop: { width: 1440, height: 900, position: "center" as const }, mobile: { width: 375, height: 500, position: "center" as const } };
+    const final = (await finalizeImages([file("app/page.tsx", hero(""))], imageLedBuild("init", "Bygg en sajt.", selected, ownPhoto))).get("app/page.tsx")!;
+    expect(final).toContain(`src={${JSON.stringify(chosen)}}`);
+    expect(searchedQueries(fetchMock)).toEqual([]);
   });
 
   it.each(["text column", "photo column"] as const)("treats the model's own photo slot without a photo in the %s", async (place) => {
