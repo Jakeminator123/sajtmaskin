@@ -269,6 +269,8 @@ export const MATCH_POINTS = [
   "scaffoldSelection",
   "variantSelection",
   "domainInference",
+  "alinaTools",
+  "alinaContextModel",
 ] as const;
 export type MatchPoint = (typeof MATCH_POINTS)[number];
 
@@ -278,6 +280,8 @@ const matchingSchema = z.object({
   scaffoldSelection: matchStrategyEnum.optional(),
   variantSelection: matchStrategyEnum.optional(),
   domainInference: matchStrategyEnum.optional(),
+  alinaTools: matchStrategyEnum.optional(),
+  alinaContextModel: matchStrategyEnum.optional(),
   notes: z.string().optional(),
 });
 
@@ -582,6 +586,8 @@ const MATCH_STRATEGY_DEFAULTS: Record<MatchPoint, MatchStrategy> = {
   scaffoldSelection: "embedding",
   variantSelection: "embedding",
   domainInference: "keyword",
+  alinaTools: "keyword",
+  alinaContextModel: "keyword",
 };
 
 /**
@@ -613,6 +619,11 @@ const MATCH_ENV_STRATEGIES: Record<MatchPoint, readonly MatchStrategy[]> = {
   scaffoldSelection: [],
   variantSelection: [],
   domainInference: [],
+  // PR-10: Alina's lookup shortcuts and the wordless context/model shadow
+  // (src/lib/openclaw/alina-interpretation.ts). The model choice (H23) only
+  // gets the shadow (D10).
+  alinaTools: ["keyword", "shadow", "interpretation"],
+  alinaContextModel: ["keyword", "shadow"],
 };
 
 /**
@@ -652,6 +663,8 @@ export type InterpretationMode = "keyword" | "shadow" | "interpretation";
  * (PR-1 to PR-3) wires only `capabilityDetection: ["shadow"]`, in PR-3
  * (v2 follow-up interpretation in site-brief-generation.ts, shadow diff in
  * resolve-base.ts); `interpretation` arrives point by point from PR-4 onwards.
+ * PR-10 wires `alinaTools` (shadow, interpretation) and `alinaContextModel`
+ * (shadow only).
  */
 const INTERPRETATION_MODES_WIRED: Record<MatchPoint, readonly InterpretationMode[]> = {
   followUpIntent: [],
@@ -659,6 +672,8 @@ const INTERPRETATION_MODES_WIRED: Record<MatchPoint, readonly InterpretationMode
   scaffoldSelection: [],
   variantSelection: [],
   domainInference: [],
+  alinaTools: ["shadow", "interpretation"],
+  alinaContextModel: ["shadow"],
 };
 
 /**
