@@ -1,6 +1,6 @@
 {
   "$comment": "Generated tooling projection from the validated runtime registry: dossier facts, capability → dossier ids, presentation groups from src/lib/builder/dossier-groups.ts, Swedish labels from src/lib/builder/dossier-axes.ts, the key-less description policy from validate-manifest.ts, and the F2 integration-mute from src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities. Regenerated automatically by backoffice/pages/dossiers.py on source drift, explicitly with `npm run dossiers:capability-map:write`, and CI-gated by `npm run dossiers:capability-map:check`. Runtime walks data/dossiers/{hard,soft}/ directly; this file is not a runtime owner. Do not hand-edit.",
-  "generatedAt": "2026-12-08T09:36:52.777Z",
+  "generatedAt": "2026-12-09T06:49:42.093Z",
   "capabilities": {
     "ai-chat": [
       "openai-chat"
@@ -507,8 +507,8 @@
         "resend"
       ],
       "summarySv": "Kontaktformulär där besökarens meddelande skickas till din e-post via tjänsten Resend. Utan riktiga nycklar körs demoläge: formuläret går igenom med tydlig demomarkering, men inget skickas på riktigt förrän nycklarna är på plats.",
-      "verificationStatus": "unverified",
-      "lastVerified": "2026-04-21",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-09",
       "f2Disposition": "deferred",
       "f2Reason": "build-server",
       "buildServerRequirement": true,
@@ -594,8 +594,8 @@
         "stripe"
       ],
       "summarySv": "Ta betalt med kort via Stripe Checkout. Du behöver två saker från Stripe: en hemlig nyckel och ett pris-id (`price_…`) för varje sak du säljer. Utan den hemliga nyckeln körs betalknappen i demoläge: besökaren ser hela betalflödet men inga pengar dras, och en tydlig demoruta förklarar hur Stripe kopplas in. Saknas i stället ett riktigt pris-id går betalningen fram till Stripe och misslyckas där — fyll i pris-id:t innan du säljer på riktigt. Swish och Klarna slår du på under Betalmetoder i Stripe; Swish kräver ett pris i kronor.",
-      "verificationStatus": "unverified",
-      "lastVerified": "2026-04-20",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-09",
       "f2Disposition": "deferred",
       "f2Reason": "build-server",
       "buildServerRequirement": true,
@@ -1861,8 +1861,8 @@
     "data/dossiers/hard/mailchimp-newsletter/manifest.json": "af663b2816ca0d1524f88677eb2d8b5c3b14ea592d9cd1626fb8a172ddfe474b",
     "data/dossiers/hard/openai-chat/manifest.json": "ddcd1a6c74ac98e215f60eac101da6bf0088c7c8f82035bc75077a082a93f770",
     "data/dossiers/hard/postgres-drizzle/manifest.json": "fc02d275f239b0ff11dab97ae465265d39bf30766bda14804aa33a15ad9d5743",
-    "data/dossiers/hard/resend-contact-form/manifest.json": "a651bd554828f80d2515a706406e747beaa887fd15b5c379def197e67a9a1fd4",
-    "data/dossiers/hard/stripe-checkout/manifest.json": "c2df05949f51f4e08d9a6865ef78c6f2f8c376e5e18f28d525c3464df3f8f532",
+    "data/dossiers/hard/resend-contact-form/manifest.json": "79622c651c3ecc512f6e7d23c0bcd53fdcc3bc16fc95c061e59d7e965c2518c3",
+    "data/dossiers/hard/stripe-checkout/manifest.json": "f90aa1e167c62eb5a125c796f02d33c62078199669efdd95d096047e3db3ba28",
     "data/dossiers/hard/supabase-auth/manifest.json": "c8be57d590029d8c5d839c6e2fb77f14c899da4a0d55ae958086202e7cc2a530",
     "data/dossiers/hard/vercel-analytics/manifest.json": "dc317a2a9442d01e7a489e8c9ed3d25535c9e3f4e335b716074894e6fb85d8db",
     "data/dossiers/hard/vercel-blob-media/manifest.json": "1b0a984ba76ac84442073a290c6f6650eb36874395786268efeb0528b70dc5f4",
