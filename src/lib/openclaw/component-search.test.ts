@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { classifyAgentMessage, describeInternalAgentTurn, isAgentLookupTurn } from "./agent-message-kind";
 import {
   buildComponentSearchLimitTurn,
@@ -6,13 +6,17 @@ import {
   buildComponentSearchUnavailableTurn,
   COMPONENT_SEARCH_MAX_HITS_PER_QUERY,
   COMPONENT_SEARCH_MAX_QUERIES,
+  COMPONENT_SEARCH_MAX_REGISTRIES,
   COMPONENT_SEARCH_TURN_PREFIX,
   parseComponentSearchResults,
+  parseIgnoredRegistries,
   parseSearchComponentsAction,
   type ComponentSearchHit,
 } from "./component-search";
-import { buildComponentProposalSystemPrompt } from "./component-proposal-prompt";
+import { buildComponentProposalSystemPrompt, buildRegistrySkillLines } from "./component-proposal-prompt";
 import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "./message-validation";
+import { REGISTRY_DIRECTORY_TURN_PREFIX } from "./registry-directory-search";
+import { COMPONENT_PROPOSAL_NAMESPACES } from "./registry-item-id";
 import { parseOpenClawMessage } from "./text-field-actions";
 
 const hit = (overrides: Partial<ComponentSearchHit> = {}): ComponentSearchHit => ({
@@ -30,6 +34,19 @@ describe("search_components action", () => {
       type: "search_components", queries: ["bar chart", "pricing", "timeline"], reason: "Letar efter diagram",
     });
     expect(COMPONENT_SEARCH_MAX_QUERIES).toBe(3);
+  });
+
+  it("keeps up to six well-formed registry names to search within, and drops the rest", () => {
+    expect(parseSearchComponentsAction({
+      type: "search_components",
+      queries: ["pricing"],
+      registries: [" @Tailark-OSS ", "@tailark-oss", "tailark", "https://evil.example/r/{name}.json", 4, "@a1", "@a2", "@a3", "@a4", "@a5", "@a6"],
+    })?.registries).toEqual(["@tailark-oss", "@a1", "@a2", "@a3", "@a4", "@a5"]);
+    expect(parseSearchComponentsAction({ type: "search_components", queries: ["pricing"], registries: ["nope"] })?.registries)
+      .toBeUndefined();
+    expect(parseSearchComponentsAction({ type: "search_components", queries: ["pricing"], registries: "@shadcn" })?.registries)
+      .toBeUndefined();
+    expect(COMPONENT_SEARCH_MAX_REGISTRIES).toBe(6);
   });
 
   it.each([
@@ -63,6 +80,17 @@ describe("[Registerträffar] turn", () => {
     expect(turn).toContain('Sökfras "zzz": inga träffar.');
     expect(turn).toContain("candidates");
     expect(turn).toContain("customization");
+  });
+
+  it("says which requested registries are not switched on", () => {
+    const withHits = buildComponentSearchTurn([{ query: "pricing", hits: [hit()] }], { ignoredRegistries: ["@magicui"] });
+    expect(withHits).toContain("Inte påslagna i Sajtmaskin, så sökningen hoppade över dem: @magicui.");
+    const empty = buildComponentSearchTurn([{ query: "pricing", hits: [] }], { ignoredRegistries: ["@magicui"] });
+    expect(empty).toContain("@magicui");
+    expect(empty).toContain("utan registries");
+    expect(parseIgnoredRegistries(["@magicui"])).toEqual(["@magicui"]);
+    expect(parseIgnoredRegistries(["https://evil"])).toEqual([]);
+    expect(parseIgnoredRegistries(undefined)).toEqual([]);
   });
 
   it("tells the agent what to do when nothing matched or the catalog is down", () => {
@@ -114,9 +142,34 @@ describe("proposal system prompt", () => {
     for (const block of prompt.match(/<openclaw-action>\n([^\n]+)\n<\/openclaw-action>/g) ?? []) {
       expect(parseOpenClawMessage(`Text\n${block}`).action).not.toBeNull();
     }
-    // search_components, propose_components och view_component (B4).
-    expect(prompt.match(/<openclaw-action>/g)).toHaveLength(3);
+    // search_components, propose_components, view_component (B4) och search_registries.
+    expect(prompt.match(/<openclaw-action>/g)).toHaveLength(4);
     expect(prompt).toContain('"type":"view_component"');
     expect(prompt).toContain("skriv aldrig ut licensierad källkod för kunden");
+    expect(prompt).toContain('"type":"search_registries"');
+    expect(prompt).toContain(REGISTRY_DIRECTORY_TURN_PREFIX);
+    expect(prompt).toContain("Föreslå aldrig block därifrån");
+  });
+
+  it("lists exactly the registries that can be searched here, from the registry descriptors", () => {
+    const lines = buildRegistrySkillLines();
+    const listed = lines.map((line) => line.slice(0, line.indexOf(" ")));
+    expect([...listed].sort()).toEqual([...COMPONENT_PROPOSAL_NAMESPACES].sort());
+    expect(lines.find((line) => line.startsWith("@shadcnblocks "))).toContain("Pro-block: källan stannar på servern");
+    expect(lines.find((line) => line.startsWith("@sajtmaskin "))).toContain("kan installeras exakt");
+    const prompt = buildComponentProposalSystemPrompt();
+    for (const line of lines) expect(prompt).toContain(`- ${line}`);
+  });
+
+  it("drops a preview-only registry from the list in production", () => {
+    vi.stubEnv("VERCEL_ENV", "production");
+    try {
+      const listed = buildRegistrySkillLines().join("\n");
+      expect(listed).not.toContain("@klarhimmel");
+      expect(listed).not.toContain("@weinc");
+      expect(listed).toContain("@shadcnblocks");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

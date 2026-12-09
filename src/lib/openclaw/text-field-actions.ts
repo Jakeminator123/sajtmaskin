@@ -8,6 +8,7 @@ import { parseAgentBuildReferences, type AgentBuildReferences } from "./agent-bu
 import { parseActionSourceImageUrls } from "./source-page";
 import { parseProposeComponentsAction, type OpenClawProposeComponentsAction } from "./component-proposal";
 import { parseSearchComponentsAction, type OpenClawSearchComponentsAction } from "./component-search";
+import { parseSearchRegistriesAction, type OpenClawSearchRegistriesAction } from "./registry-directory-search";
 import { isWebLookupActionType, parseWebLookupAction, type OpenClawWebLookupAction } from "./web-lookup";
 import { parseViewComponentAction, type OpenClawViewComponentAction } from "./component-source";
 
@@ -132,6 +133,7 @@ export type OpenClawAction =
   | OpenClawApplyQuickEditAction
   | OpenClawProposeComponentsAction
   | OpenClawSearchComponentsAction
+  | OpenClawSearchRegistriesAction
   | OpenClawViewComponentAction
   | OpenClawWebLookupAction;
 
@@ -374,6 +376,13 @@ function parseOpenClawAction(value: unknown): OpenClawActionParseResult {
     return parsed
       ? { action: parsed, error: null }
       : { action: null, error: "Registersökningen saknar sökfraser." };
+  }
+  if (type === "search_registries") {
+    // Ren läsning: servern söker i shadcn-katalogen över register och svaret kommer som en intern tur.
+    const parsed = parseSearchRegistriesAction(value);
+    return parsed
+      ? { action: parsed, error: null }
+      : { action: null, error: "Katalogsökningen saknar sökfraser." };
   }
   if (type === "view_component") {
     // Ren läsning (B4): servern läser blockets källa och svarar med en intern tur.

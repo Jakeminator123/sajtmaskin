@@ -100,7 +100,8 @@ describe("resolveAgentActionConsent", () => {
   });
 
   // #2025 F2: text från en främmande sida får aldrig starta något av sig självt.
-  it.each(["[Webbsida]", "[Webbsökning]"])(
+  // Registerkatalogens beskrivningar är tredje parts text och följer samma regel.
+  it.each(["[Webbsida]", "[Webbsökning]", "[Registerkatalog]"])(
     "turns a reply after a %s lookup into a proposal",
     (prefix) => {
       const messages = [

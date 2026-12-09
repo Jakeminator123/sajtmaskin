@@ -86,6 +86,8 @@ Slå upp produktord i **Kärntermer**, adresser i **Publicering och URL-nivåer*
 | Internt `@sajtmaskin`-register | Sajtmaskins kuraterade, självbärande register för shadcn-kompatibla block. |
 | Registry Discovery | Söker i officiella och externa shadcn-register via HTTP. |
 | Komponentförslag | `propose_components` eller **Föreslå** visar 1–4 verkliga registerblock. Alina söker först med `search_components` och ser träffarna. Kunden kan anpassa, välja plats eller peka på sajten; bara kundens val skapar byggordern. |
+| Påslaget register | Ett register i `config/community-registries.json` med ytan `propose`, plus det officiella `@shadcn`. Bara dem kan Alina söka block i och föra vidare till bygget. |
+| Registerkatalogen | shadcn:s lista över andras register (`registries.json`, cirka 650). Alina söker i den med `search_registries`. Katalogen ger namn och beskrivning, ingen kod. |
 | Scout (agentroll) | `/scout` läser och föreslår ändringar. |
 | Builder (agentroll) | `/builder` skriver kod och lämnar PR. |
 | Steward (agentroll) | `/steward` landar färdiga PR:er och städar med `tidy`. |

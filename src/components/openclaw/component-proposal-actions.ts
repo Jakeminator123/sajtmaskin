@@ -24,7 +24,13 @@ import {
   buildComponentSearchTurn,
   buildComponentSearchUnavailableTurn,
   parseComponentSearchResults,
+  parseIgnoredRegistries,
 } from "@/lib/openclaw/component-search";
+import {
+  buildRegistryDirectoryTurn,
+  buildRegistryDirectoryUnavailableTurn,
+  parseRegistryDirectorySearch,
+} from "@/lib/openclaw/registry-directory-search";
 import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "@/lib/openclaw/message-validation";
 import { buildComponentSourceUnavailableTurn } from "@/lib/openclaw/component-source";
 import { REFINE_PROPOSAL_PREFIX } from "@/lib/openclaw/registry-advice";
@@ -104,20 +110,47 @@ export async function requestComponentProposal(input: {
 export async function requestComponentSearchTurn(
   chatId: string,
   queries: readonly string[],
-  signal?: AbortSignal,
+  options: { registries?: readonly string[]; signal?: AbortSignal } = {},
 ): Promise<string> {
   try {
     const response = await fetch(`${engineChatBaseUrl(chatId)}/component-search`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: options.signal,
+      body: JSON.stringify({ queries, ...(options.registries?.length ? { registries: options.registries } : {}) }),
+    });
+    const data = (await response.json().catch(() => null)) as
+      { ok?: unknown; results?: unknown; ignoredRegistries?: unknown } | null;
+    const results = response.ok && data?.ok === true ? parseComponentSearchResults(data.results) : null;
+    return results
+      ? buildComponentSearchTurn(results, { ignoredRegistries: parseIgnoredRegistries(data?.ignoredRegistries) })
+      : buildComponentSearchUnavailableTurn();
+  } catch {
+    return buildComponentSearchUnavailableTurn();
+  }
+}
+
+/**
+ * Alinas `search_registries`: shadcn-katalogens register som matchar
+ * sökfraserna, som intern tur. Kastar aldrig.
+ */
+export async function requestRegistryDirectoryTurn(
+  chatId: string,
+  queries: readonly string[],
+  signal?: AbortSignal,
+): Promise<string> {
+  try {
+    const response = await fetch(`${engineChatBaseUrl(chatId)}/registry-directory`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       signal,
       body: JSON.stringify({ queries }),
     });
-    const data = (await response.json().catch(() => null)) as { ok?: unknown; results?: unknown } | null;
-    const results = response.ok && data?.ok === true ? parseComponentSearchResults(data.results) : null;
-    return results ? buildComponentSearchTurn(results) : buildComponentSearchUnavailableTurn();
+    const data = (await response.json().catch(() => null)) as { ok?: unknown; search?: unknown } | null;
+    const search = response.ok && data?.ok === true ? parseRegistryDirectorySearch(data.search) : null;
+    return search ? buildRegistryDirectoryTurn(search) : buildRegistryDirectoryUnavailableTurn();
   } catch {
-    return buildComponentSearchUnavailableTurn();
+    return buildRegistryDirectoryUnavailableTurn();
   }
 }
 
