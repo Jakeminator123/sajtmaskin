@@ -28,6 +28,8 @@ describe("getMatchStrategy (manifest matching block)", () => {
       variantSelection: "embedding",
       domainInference: "keyword",
       routePlan: "keyword",
+      alinaTools: "keyword",
+      alinaContextModel: "keyword",
     };
     for (const point of MATCH_POINTS) {
       expect(getMatchStrategy(point)).toBe(expected[point]);
@@ -74,6 +76,8 @@ describe("SAJTMASKIN_MATCH_<POINT> and the interpretation axis (tolkningsplanen 
       "SAJTMASKIN_MATCH_VARIANT_SELECTION",
       "SAJTMASKIN_MATCH_DOMAIN_INFERENCE",
       "SAJTMASKIN_MATCH_ROUTE_PLAN",
+      "SAJTMASKIN_MATCH_ALINA_TOOLS",
+      "SAJTMASKIN_MATCH_ALINA_CONTEXT_MODEL",
     ]);
     expect(MATCH_FOLLOW_UP_INTENT_ENV_KEY).toBe("SAJTMASKIN_MATCH_FOLLOW_UP_INTENT");
   });
@@ -129,4 +133,21 @@ describe("SAJTMASKIN_MATCH_<POINT> and the interpretation axis (tolkningsplanen 
       expect(getInterpretationMode("capabilityDetection")).toBe("keyword");
     },
   );
+
+  it.each(["shadow", "interpretation"] as const)("lets one deployment put alinaTools in %s (PR-10)", (mode) => {
+    process.env[matchStrategyEnvKey("alinaTools")] = mode;
+    expect(getInterpretationMode("alinaTools")).toBe(mode);
+    for (const point of MATCH_POINTS) {
+      if (point === "alinaTools") continue;
+      expect(getInterpretationMode(point)).toBe("keyword");
+    }
+  });
+
+  it("gives alinaContextModel the shadow only: the model choice (H23) is not handed over (D10)", () => {
+    process.env[matchStrategyEnvKey("alinaContextModel")] = "shadow";
+    expect(getInterpretationMode("alinaContextModel")).toBe("shadow");
+    process.env[matchStrategyEnvKey("alinaContextModel")] = "interpretation";
+    expect(getMatchStrategy("alinaContextModel")).toBe("keyword");
+    expect(getInterpretationMode("alinaContextModel")).toBe("keyword");
+  });
 });

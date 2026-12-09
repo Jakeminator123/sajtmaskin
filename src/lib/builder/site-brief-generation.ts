@@ -740,6 +740,13 @@ export async function generateSiteBriefObject(
      * starter points on today's path the schema and prompt are unchanged.
      */
     requestStarter?: boolean;
+    /**
+     * Planning hints for the separate shadow starter call: the Byggval choices
+     * without the keyword-ranked design shortlist, as an interpreted brief
+     * gets them, so the shortlist cannot anchor the starter it is compared
+     * with. Undefined = no hints.
+     */
+    starterVariantHints?: string;
   },
 ): Promise<SiteBriefGenerationResult> {
   const {
@@ -771,18 +778,21 @@ export async function generateSiteBriefObject(
   const starterInBrief = starterPlacement === "brief";
   const starterGuidance = starterInBrief ? `\n\n${formatStarterCatalogForBrief()}` : "";
   const maxTokens = resolveMaxTokens(requestedMaxTokens);
-  const briefPrompt = buildBriefUserPrompt(
-    prompt,
-    imageGenerations,
-    variantHints,
-    priorDesignContext,
-    auditContext,
-    businessFactsBlock,
-  );
-  const planningContext = originalCustomerPrompt.trim() === prompt.trim()
-    ? briefPrompt.slice(prompt.length).trim()
-    : briefPrompt;
-  const userPrompt = `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(originalCustomerPrompt)}\n\nSUPPLEMENTAL PLANNING CONTEXT:\n${planningContext}`;
+  const orderMessage = (hints: string | undefined) => {
+    const fullPrompt = buildBriefUserPrompt(
+      prompt,
+      imageGenerations,
+      hints,
+      priorDesignContext,
+      auditContext,
+      businessFactsBlock,
+    );
+    const planningContext = originalCustomerPrompt.trim() === prompt.trim()
+      ? fullPrompt.slice(prompt.length).trim()
+      : fullPrompt;
+    return { fullPrompt, text: `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(originalCustomerPrompt)}\n\nSUPPLEMENTAL PLANNING CONTEXT:\n${planningContext}` };
+  };
+  const { fullPrompt: briefPrompt, text: userPrompt } = orderMessage(variantHints);
   const promptLength = briefPrompt.length;
   const dynamicMaxTokens =
     promptLength < 200
@@ -869,11 +879,13 @@ export async function generateSiteBriefObject(
     ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, true),
   });
 
-  // Runs beside the brief on the same order, so shadow adds no wait and the
-  // brief stays exactly what `keyword` delivers. Never fails the brief.
+  // Runs beside the brief on the same order (without the keyword shortlist),
+  // so shadow adds no wait and the brief stays exactly what `keyword`
+  // delivers. Never fails the brief.
   const separateStarter = starterPlacement === "separate"
     ? generateSeparateStarter({
-      model: directModel, userPrompt, abortSignal, modelId, provider: resolvedProvider, normalizedModel,
+      model: directModel, userPrompt: orderMessage(input.starterVariantHints).text, abortSignal, modelId,
+      provider: resolvedProvider, normalizedModel,
     })
     : null;
   let attemptStartedAt = Date.now();
@@ -1079,6 +1091,8 @@ export async function tryGenerateServerAutoBrief(params: {
   allowExpansion?: boolean;
   /** First build in Scaffold: Auto only; see `generateSiteBriefObject`. */
   requestStarter?: boolean;
+  /** See `generateSiteBriefObject`. */
+  starterVariantHints?: string;
 }): Promise<{ brief: Record<string, unknown>; modelUsed: string; trace: BriefTrace } | null> {
   const normalized = resolveServerAutoBriefPreferredModel(params);
   const runnable = resolveRunnableBriefModel(normalized);
@@ -1097,7 +1111,7 @@ export async function tryGenerateServerAutoBrief(params: {
       priorDesignContext: params.priorDesignContext,
       auditContext: params.auditContext,
       allowExpansion: params.allowExpansion,
-      ...(params.requestStarter && { requestStarter: true }),
+      ...(params.requestStarter && { requestStarter: true, starterVariantHints: params.starterVariantHints }),
     });
     return { brief, modelUsed: normalizedModel, trace };
   } catch (e) {

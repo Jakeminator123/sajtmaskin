@@ -102,8 +102,9 @@ export async function runCampaignFirstBuildPhase(params: {
     scaffold, designRequest, briefBuildChoices, { starterRequested: requestStarter },
   );
   const variantHints = buildVariantHintsForBrief(scaffold, pinned, designRequest);
+  const buildChoicesText = formatBriefBuildChoicesForPrompt(briefBuildChoices, variantHints);
   const variantHintsText = [
-    formatBriefBuildChoicesForPrompt(briefBuildChoices, variantHints),
+    buildChoicesText,
     formatDesignVariantChoices(candidates),
   ].filter(Boolean).join("\n\n") || undefined;
 
@@ -116,7 +117,7 @@ export async function runCampaignFirstBuildPhase(params: {
     imageGenerations: params.resolvedImageGenerations,
     signal: createServerAutoBriefSignal(generationAbortSignal(params.req)),
     variantHints: variantHintsText,
-    ...(requestStarter && { requestStarter: true }),
+    ...(requestStarter && { requestStarter: true, starterVariantHints: buildChoicesText }),
   });
   if (generated) {
     parsedMeta.brief = generated.brief;

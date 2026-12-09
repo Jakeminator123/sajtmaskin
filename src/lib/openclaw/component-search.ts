@@ -45,11 +45,15 @@ export const searchComponentsActionSchema = z.object({
   }).refine((queries) => queries.length > 0),
   /**
    * Valfritt: sök bara i dessa register ("@shadcn", "@tailark-oss" …). Servern
-   * söker bara i påslagna register och säger vilka den hoppade över.
+   * söker bara i påslagna register och säger vilka den hoppade över. Ett ensamt
+   * namn och namn utan @ tas emot; en lång lista kortas i stället för att
+   * kastas. Saknas användbara namn söker servern i alla påslagna register.
    */
-  registries: z.array(z.unknown()).max(12).optional().catch(undefined).transform((entries) => {
-    const valid = (entries ?? []).flatMap((entry) => {
-      const namespace = typeof entry === "string" ? entry.trim().toLowerCase() : "";
+  registries: z.union([z.string(), z.array(z.unknown())]).optional().catch(undefined).transform((value) => {
+    const entries = typeof value === "string" ? [value] : (value ?? []).slice(0, 12);
+    const valid = entries.flatMap((entry) => {
+      const name = typeof entry === "string" ? entry.trim().toLowerCase() : "";
+      const namespace = name.startsWith("@") ? name : `@${name}`;
       return REGISTRY_NAMESPACE.test(namespace) ? [namespace] : [];
     });
     const unique = [...new Set(valid)].slice(0, COMPONENT_SEARCH_MAX_REGISTRIES);

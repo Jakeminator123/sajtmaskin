@@ -22,6 +22,7 @@ avvika med några rader (§9).
 | 2–3 | PR-4 till PR-11 | Väntar på skugga (≥ 30 byggen per punkt) och betald live-eval (§7) |
 | 3 | PR-7: briefens `starter` väljer mall och variant, branschen ur briefen | Gren `claude/ordval3-pr7-starter`. `scaffoldSelection` och `variantSelection` tar emot `embedding`, `shadow` och `interpretation`; `domainInference` `keyword`, `shadow` och `interpretation`. Manifestet oförändrat. Scaffoldlanen räknar `selectedTop1Accuracy` |
 | 3 | PR-8: sidor, kvalitet, rörelse och säsong ur brieffälten | Gren `claude/ordval3-pr8-sidor` (staplad på PR-7). Ny punkt `routePlan` (`keyword`, `shadow`, `interpretation`; standard `keyword`); rörelse och säsong under `domainInference` |
+| 3 | PR-10: Alinas verktyg och kontext/modell | Gren `alina-ordval-pr10`. `alinaTools` tar emot `shadow` och `interpretation`, `alinaContextModel` bara `shadow`; standard `keyword`, ingen beteendeändring |
 
 **Så byggs växeln (PR-1, avvikelse från §5.9):** en punkt tar bara emot de
 värden den har kod för. `getInterpretationMode` ger `keyword` för `shadow`
@@ -70,8 +71,10 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
   mallbygge). I `interpretation` är det ett fält i **samma** init-anrop som
   briefen. I ren `shadow` är briefanropet exakt som i `keyword` (samma
   systemprompt, schema och brief), och `starter` kommer ur ett eget anrop
-  bredvid med samma beställning och bara katalogen (cirka 2–4k indatatoken,
-  skrivs inte till `llm_usage`). Så snedvrider skuggan inte briefen den mäter.
+  bredvid med samma beställning, Byggval och katalogen men utan den
+  keyword-rankade variantlistan (cirka 2–4k indatatoken, skrivs inte till
+  `llm_usage`). Så snedvrider skuggan varken briefen den mäter eller
+  starterns jämförelse med dagens val.
   Fältet heter `scaffoldId`/`variantId`/`reason` (katalog-id:n); schemat tar
   fri text och koden validerar, så ett påhittat id ger reserven, inte ett fel.
 - `SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH` slås ihop som alias i
@@ -109,6 +112,21 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
 - Rad 43 (sv↔en-hint i embeddingfrågan) behålls: embeddings är mallens reserv.
 - Skuggloggen för `routePlan` kommer två gånger per bygge (sidplan och
   budget) med id:n `route:`, `quality:` och `context:`.
+
+**Alinas punkter (PR-10, avvikelser från §4.4 och §6):**
+
+- `alinaTools` täcker rad 56 och 58. I `interpretation` hoppas genvägen över
+  bara där Alina har verktyget själv (`search_web`, `check_domain`): inloggad
+  ägare i en egen builderchatt med version, inte röstspåret. Där hon saknar
+  verktyget (röstspåret, bubblan utanför byggaren) ligger genvägen kvar.
+- `alinaContextModel` (rad 60, 61, 63) tar bara emot `shadow`. Modellvalet
+  (H23) byts sist (D10), och kontexten följer med modellvalet i samma punkt.
+  Skuggan räknar en hälsning som "ingen kontext" på båda sidor, eftersom
+  kontextblocket hoppas över för hälsningar.
+- Utanför PR-10: rad 57 (verbet öppnar bara en väljare i klienten; läsningen
+  kräver kundens klick), rad 59 (`review_site` finns inte), rad 62 (kräver
+  `turn.kind`, PR-6/PR-9). Klientens egna ordvägar (komposern,
+  `resolveOpenClawReadTask`) läser inte växeln; servern bestämmer.
 
 Öppna PR:er som planen bygger vidare på men inte förutsätter: #2025–#2027
 (Alinas verktyg). PR-4 och senare tar ställning till dem när de är mergade.

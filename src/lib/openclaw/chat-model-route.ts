@@ -207,6 +207,60 @@ export function decideOpenClawTurnNeed(input: {
 }
 
 /**
+ * PR-10 i ordvalsplanen (`alinaContextModel`, rad 61): turtypen ur
+ * strukturerade signaler, utan kundens ord, för skuggloggen. Ändrar inget val:
+ * modellvalet (H23) byts sist (D10). Signalerna: reparationsuppdrag
+ * (misslyckat bygge), mandatets väckning (fast prefix), kundens medgivande
+ * för turen, öppna fynd för versionen och bilder som följer med.
+ */
+export function decideOpenClawTurnNeedFromSignals(input: {
+  messages: readonly OpenClawChatMessageLike[];
+  repairOnly?: boolean;
+  armedAutonomy?: boolean;
+  buildConsent?: boolean;
+  hasOpenFindings?: boolean;
+  hasAttachment?: boolean;
+}): OpenClawTurnNeed {
+  if (input.repairOnly) return "repair";
+  const text = latestOpenClawCustomerTurn(input.messages).trim();
+  if (text && input.armedAutonomy && isArmedWakeTurn(text)) return "change";
+  if (input.buildConsent) return "change";
+  if (input.hasOpenFindings) return "review";
+  if (input.hasAttachment) return "attachment";
+  return "simple";
+}
+
+/**
+ * PR-10: {@link resolveOpenClawChatModelRoute} utan kundens ord, för
+ * skuggloggen. Samma tak och samma gäströute; turen räknas som en vanlig fråga
+ * (`general`) och turtypen kommer ur {@link decideOpenClawTurnNeedFromSignals}.
+ */
+export function resolveOpenClawChatModelRouteFromSignals(input: {
+  enabled: boolean;
+  guest: boolean;
+  messages: readonly OpenClawChatMessageLike[];
+  codeContextMode?: OpenClawCodeContextMode;
+  debug?: boolean;
+  canAct?: boolean;
+  buildConsent?: boolean;
+  repairOnly?: boolean;
+  hasAttachment?: boolean;
+  hasOpenFindings?: boolean;
+  armedAutonomy?: boolean;
+}): OpenClawModelRoute {
+  if (input.guest) return OPENCLAW_GUEST_ROUTE;
+  return resolveOpenClawModelRoute({
+    enabled: input.enabled,
+    surface: "chat",
+    routingIntent: "general",
+    codeContextMode: input.codeContextMode,
+    debug: input.debug,
+    canAct: input.canAct || input.armedAutonomy,
+    turnNeed: decideOpenClawTurnNeedFromSignals(input),
+  });
+}
+
+/**
  * The whole rule for one chat turn. `canAct` is an edit power the server
  * already resolved; `buildConsent` comes from the client and only ever picks a
  * model, never a power.

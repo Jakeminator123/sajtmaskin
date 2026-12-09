@@ -72,6 +72,12 @@ import { buildComponentProposalSystemPrompt } from "@/lib/openclaw/component-pro
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
 import { COMPONENT_SEARCH_TURN_PREFIX } from "@/lib/openclaw/component-search";
 import { buildOpenClawWebLookupSystemPrompt } from "@/lib/openclaw/web-lookup";
+import {
+  alinaContextModelWithoutWords,
+  isWordSearchOnlyReadTask,
+  logAlinaContextModelShadow,
+  shouldRunAlinaLookupShortcut,
+} from "@/lib/openclaw/alina-interpretation";
 import { queryDebugFindings } from "@/lib/db/services/debug-findings";
 import {
   getAppProjectByIdForRequest,
@@ -320,10 +326,28 @@ export async function POST(req: NextRequest) {
         }
       }
     }
-    if (body.readTask !== undefined) {
+    // PR-10 (`alinaTools`, rad 56): `search` is the client's word shortcut. In
+    // `interpretation` a read task that is only that search goes to Alina where
+    // she has `search_web` herself, the same gate as her web-lookup prompt
+    // below (signed-in owner of a chat with a version, not the voice lane).
+    // With attachments, a source page or a live review the read task answers
+    // the turn and keeps its search.
+    let readTask = body.readTask;
+    if (isWordSearchOnlyReadTask(readTask) && !(await shouldRunAlinaLookupShortcut("search_web", async () => {
+      const chatId = body.context?.chatId;
+      if (labVoice || !requester || typeof chatId !== "string" || !chatId.trim()) return false;
+      const versionId = body.context?.activeVersionId;
+      const owned = typeof versionId === "string"
+        ? await getEngineVersionForChatByIdForRequest(req, chatId, versionId)
+        : await getLatestEngineVersionForChatForRequest(req, chatId);
+      return Boolean(owned);
+    }))) {
+      readTask = undefined;
+    }
+    if (readTask !== undefined) {
       const { answerOpenClawReadTask } = await import("@/lib/openclaw/read-task");
       const question = clientMessages.findLast((message) => message.role === "user")?.content ?? "";
-      const readAnswer = await answerOpenClawReadTask(req, body.readTask, question, {
+      const readAnswer = await answerOpenClawReadTask(req, readTask, question, {
         history: clientMessages.slice(0, -1),
         context: body.context,
         onProviderDispatch: () => { gatewayDispatched = true; },
@@ -412,6 +436,17 @@ export async function POST(req: NextRequest) {
     let codeContextMode: OpenClawCodeContextMode = "none";
     let fullCode: OpenClawFullCodeContext = null;
     const versionHeaders: Record<string, string> = {};
+    // PR-10 (`alinaContextModel`): what the context block decided and the
+    // structured signals it had, for the shadow log after the model route.
+    let contextSignals: {
+      contextDebug: boolean;
+      edit: boolean;
+      navigate: boolean;
+      hasOpenFindings: boolean;
+      reviewBlock: boolean;
+      reviewBlockWithoutWords: () => boolean;
+      voiceFacts?: { eligible: boolean; keyword: boolean };
+    } | null = null;
 
     const expectedFilesRevision = body.context?.expectedFilesRevision;
     if ((!greeting || fastMode || expectedFilesRevision !== undefined) && body.context && typeof body.context === "object") {
@@ -500,10 +535,12 @@ export async function POST(req: NextRequest) {
       const navigateOwned = Boolean(scopedVersion);
       // The builder already owns its read_files flow. For Alina's data questions,
       // describe the selected stored version without querying a customer's live database.
-      if (labVoice && scopedUser && scopedVersion &&
-          /databas|database|schema|tabell|table|kolumn|column/i.test(
-            clientMessages.findLast((message) => message.role === "user")?.content ?? "",
-          )) {
+      const voiceFactsEligible = labVoice && Boolean(scopedUser) && Boolean(scopedVersion);
+      const voiceFactsAsked = voiceFactsEligible &&
+        /databas|database|schema|tabell|table|kolumn|column/i.test(
+          clientMessages.findLast((message) => message.role === "user")?.content ?? "",
+        );
+      if (voiceFactsAsked && scopedVersion) {
         const { alinaVersionFacts } = await import("@/lib/openclaw/alina-project-context");
         messages.push({ role: "user", content:
           "Ägarverifierad version. Databastabeller nedan är deklarationer i projektkoden. " +
@@ -513,7 +550,10 @@ export async function POST(req: NextRequest) {
       if (navigateOwned && reviewChatId) {
         const { domainAdvice, isDomainQuestion } = await import("@/lib/domains/alina-domain-advice");
         const question = clientMessages.findLast((message) => message.role === "user")?.content;
-        if (question && isDomainQuestion(question)) {
+        // PR-10 (`alinaTools`, rad 58): she has `check_domain` herself where
+        // her web-lookup prompt is added below.
+        if (question && isDomainQuestion(question) &&
+            await shouldRunAlinaLookupShortcut("check_domain", () => !labVoice && !guest)) {
           const user = alinaUser ?? requester;
           if (user) messages.push({ role: "system", content: await domainAdvice(question, reviewChatId, user.id) });
         }
@@ -565,14 +605,14 @@ export async function POST(req: NextRequest) {
         scopedVersion && reviewChatId
           ? await readLiveReviewGrant(reviewChatId).catch(() => null)
           : null;
-      const reviewContextWanted = shouldAttachOpenClawLiveReviewContext({
-        routingIntent,
+      const reviewAccess = {
         debug,
         flagEnabled: isLiveReviewEnabled(),
         editEnabled: OPENCLAW.editEnabled,
         autoGrantEnabled: isLiveReviewAutoGrantEnabled(),
         grant: persistedGrant,
-      });
+      };
+      const reviewContextWanted = shouldAttachOpenClawLiveReviewContext({ routingIntent, ...reviewAccess });
       // Fas 1 (findings) + Fas 4 (timeline) share a single DB read, keyed by
       // the OWNERSHIP-VERIFIED version id. Live-reviewresultatet är info-nivå
       // i error-loggen och måste läsas från claim-raden.
@@ -583,6 +623,15 @@ export async function POST(req: NextRequest) {
             filesRevision: scopedVersion.version.files_revision,
           })
         : null;
+      contextSignals = {
+        contextDebug: debugOwned,
+        edit: editOwned,
+        navigate: navigateOwned,
+        hasOpenFindings: Boolean(reviewContext?.findings),
+        reviewBlock: reviewContextWanted,
+        reviewBlockWithoutWords: () => shouldAttachOpenClawLiveReviewContext({ routingIntent: "general", ...reviewAccess }),
+        ...(labVoice ? { voiceFacts: { eligible: voiceFactsEligible, keyword: voiceFactsAsked } } : {}),
+      };
       // Fynden följer med varje ägarverifierad tur, inte bara när ett
       // granskningsord träffar. `request_repair` står i grundreglerna och kräver
       // [BUGGFYND]; med ordmatchningen som grind kunde Alina inte välja
@@ -683,6 +732,36 @@ export async function POST(req: NextRequest) {
           repairOnly: body.repairOnly === true,
           hasAttachment: Boolean(carriedImages),
         });
+    // PR-10 (`alinaContextModel`, rad 60, 61 och 63): shadow only. The choice
+    // above stands; the log says what structured signals alone would pick.
+    const signals = contextSignals;
+    logAlinaContextModelShadow(() => ({
+      keyword: {
+        lane: modelRoute.lane,
+        codeContext: codeContextMode,
+        reviewBlock: signals?.reviewBlock ?? false,
+        ...(signals?.voiceFacts ? { voiceFacts: signals.voiceFacts.keyword } : {}),
+      },
+      wordless: alinaContextModelWithoutWords({
+        messages: clientMessages,
+        context: signals ? body.context : null,
+        debug,
+        contextDebug: signals?.contextDebug ?? false,
+        edit: signals?.edit ?? false,
+        navigate: signals?.navigate ?? false,
+        guest,
+        routingEnabled: OPENCLAW.modelRoutingEnabled,
+        canAct: powers.any,
+        armedAutonomy: powers.armedAutonomy,
+        buildConsent: body.buildConsent === true,
+        repairOnly: body.repairOnly === true,
+        hasAttachment: Boolean(carriedImages),
+        hasOpenFindings: signals?.hasOpenFindings ?? false,
+        reviewBlock: signals?.reviewBlockWithoutWords() ?? false,
+        ...(signals?.voiceFacts ? { voiceFactsEligible: signals.voiceFacts.eligible } : {}),
+        ...(labVoice ? { fixedLane: modelRoute.lane } : {}),
+      }),
+    }));
 
     // This is the interactive answer, not the builder's background generation.
     // Stopping the answer must also cancel a gateway still waiting for headers.

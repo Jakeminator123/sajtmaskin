@@ -270,6 +270,8 @@ export const MATCH_POINTS = [
   "variantSelection",
   "domainInference",
   "routePlan",
+  "alinaTools",
+  "alinaContextModel",
 ] as const;
 export type MatchPoint = (typeof MATCH_POINTS)[number];
 
@@ -280,6 +282,8 @@ const matchingSchema = z.object({
   variantSelection: matchStrategyEnum.optional(),
   domainInference: matchStrategyEnum.optional(),
   routePlan: matchStrategyEnum.optional(),
+  alinaTools: matchStrategyEnum.optional(),
+  alinaContextModel: matchStrategyEnum.optional(),
   notes: z.string().optional(),
 });
 
@@ -585,6 +589,8 @@ const MATCH_STRATEGY_DEFAULTS: Record<MatchPoint, MatchStrategy> = {
   variantSelection: "embedding",
   domainInference: "keyword",
   routePlan: "keyword",
+  alinaTools: "keyword",
+  alinaContextModel: "keyword",
 };
 
 /**
@@ -620,6 +626,11 @@ const MATCH_ENV_STRATEGIES: Record<MatchPoint, readonly MatchStrategy[]> = {
   domainInference: ["keyword", "shadow", "interpretation"],
   // PR-8: pages and quality from the first-build brief (route-plan/route-interpretation.ts).
   routePlan: ["keyword", "shadow", "interpretation"],
+  // PR-10: Alina's lookup shortcuts and the wordless context/model shadow
+  // (src/lib/openclaw/alina-interpretation.ts). The model choice (H23) only
+  // gets the shadow (D10).
+  alinaTools: ["keyword", "shadow", "interpretation"],
+  alinaContextModel: ["keyword", "shadow"],
 };
 
 /**
@@ -662,7 +673,8 @@ export type InterpretationMode = "keyword" | "shadow" | "interpretation";
  * PR-7 wires the starter points (`starter` in the first-build brief) and
  * `domainInference` (the brief's `domainProfile`, `motionLevel`,
  * `seasonalHints`). PR-8 wires `routePlan` (the brief's `pages` and
- * `qualityBar` on the first build).
+ * `qualityBar` on the first build). PR-10 wires `alinaTools` (shadow,
+ * interpretation) and `alinaContextModel` (shadow only).
  */
 const INTERPRETATION_MODES_WIRED: Record<MatchPoint, readonly InterpretationMode[]> = {
   followUpIntent: [],
@@ -671,6 +683,8 @@ const INTERPRETATION_MODES_WIRED: Record<MatchPoint, readonly InterpretationMode
   variantSelection: ["shadow", "interpretation"],
   domainInference: ["shadow", "interpretation"],
   routePlan: ["shadow", "interpretation"],
+  alinaTools: ["shadow", "interpretation"],
+  alinaContextModel: ["shadow"],
 };
 
 /**
