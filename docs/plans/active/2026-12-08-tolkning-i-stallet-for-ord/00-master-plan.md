@@ -104,8 +104,11 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
   komplexitet styr som i dag.
 - Rad 45: prompt-orkestreringens strategi (komprimering av långa prompter)
   behålls. Det som ändras är att komplexitetspoängens bonus i kontextpolicyn
-  (den läser design- och kravordlistor) inte räknas; briefens `qualityBar`,
-  `motionLevel`, sidantal och Byggvals komplexitet bär vikten.
+  inte räknas; briefens `qualityBar`, `motionLevel`, sidantal och Byggvals
+  komplexitet bär vikten. Poängen blandar struktur (rader, punkter, rubriker,
+  länkar, bilagor) med design- och kravordlistor och finns bara som summa, så
+  hela bonusen faller, även strukturdelen. Strukturen styr fortfarande
+  orkestreringens strategi. Skuggans `context:`-diff visar vad det kostar.
 - Rad 39 ligger under `domainInference`: briefens `motionLevel` (annars
   balanserad) och bara briefens `seasonalHints`. Strikta "static"-ord vinner
   inte längre över briefen, och `includes("jul")` (träffar "juli") läses inte.

@@ -451,9 +451,11 @@ function scoreContextPolicy(params: {
 
   // Q5b: high prompt complexity (many bullets, sections, requirement keywords,
   // attachments) gets a heavy-bias bump. analyzeComplexity returns 0–9.
-  // Plan 2026-12-08 PR-8: under `routePlan` = `interpretation` the score's
-  // design and requirement word lists do not count; the brief's qualityBar,
-  // motionLevel and pages and the Byggval complexity click carry the weight.
+  // Plan 2026-12-08 PR-8: under `routePlan` = `interpretation` the bump is
+  // dropped. The score sums structure (lines, bullets, headings, links,
+  // attachments) with design and requirement word lists, so the whole bump
+  // goes; the brief's qualityBar, motionLevel and pages and the Byggval
+  // complexity click carry the weight.
   if (
     params.promptComplexityBias !== false &&
     typeof promptStrategyMeta?.complexityScore === "number" &&
