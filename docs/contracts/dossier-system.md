@@ -786,7 +786,15 @@ This is build acceptance, not proof that Clerk login, Stripe checkout or a
 provider webhook actually completed. The credentialed provider/webhook layer
 stays explicit until the repository has isolated sandbox accounts and narrowly
 scoped secrets for that provider; a skipped or unavailable live test is never
-treated as green evidence. Materialize one case locally with
+treated as green evidence. For group I (`stripe-checkout`,
+`resend-contact-form`, `calcom-booking`, `visitor-counter`) the manual
+`.github/workflows/provider-live.yml` runs that layer against Sajtmaskin's own
+test accounts in the GitHub environment `provider-live`
+(`scripts/dossiers/provider-live.mjs`): each block is materialized and built
+without secrets, then its own API routes are called in demo, live and
+wrong-key mode. Cal.com has no route in the block, so only the event link is
+checked against cal.com, not that the embed shows times. The run uploads
+evidence-record drafts; a record is committed by hand after review. Materialize one case locally with
 `npm run dossiers:acceptance:materialize -- --id=<id> --out=<empty-dir>`.
 
 ### Ny LEVERANTÖR under en befintlig capability (den billiga vägen)
