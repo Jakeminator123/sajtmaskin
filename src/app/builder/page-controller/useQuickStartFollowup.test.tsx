@@ -597,6 +597,8 @@ describe("useQuickStartFollowup", () => {
       baseVersionId: "version_1",
       guide: GUIDE,
       phase: "building",
+      answers: { questions: {}, step: 0 },
+      shownAt: expect.any(Number),
     });
     await act(async () => finish({ status: "started", via: "stream" }));
     expect(useAlinaBuildGuideStore.getState().current?.phase).toBe("finished");

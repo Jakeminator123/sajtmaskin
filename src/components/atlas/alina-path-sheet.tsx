@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ALINA_REGISTER_PATH, type AlinaPathOption, type AlinaPathSheet, type AlinaPathStep } from "@/lib/atlas/alina-path";
+import { ALINA_BUILD_ANSWER_MAX } from "@/lib/kostnadsfri/alina-build-guide";
 import { SourceLink } from "./source-link";
 
 /**
@@ -237,6 +238,22 @@ function StepContent({ step }: { step: AlinaPathStep }) {
                 <span>{goal.advice}</span>
                 <span className="vag-request">
                   Nästa ändring: <q>{goal.request}</q>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <h3>Följdfrågorna, en i taget</h3>
+          <ul className="vag-tips">
+            {step.guide.questions.map((question) => (
+              <li key={question.id}>
+                <strong>{question.prompt}</strong>
+                {question.choices.length > 0 ? (
+                  <span>Val: {question.choices.map((choice) => choice.label).join(", ")}, eller egna ord</span>
+                ) : (
+                  <span>Egna ord, högst {ALINA_BUILD_ANSWER_MAX} tecken</span>
+                )}
+                <span className="vag-request">
+                  Rad i förslaget: <q>{question.request}</q>
                 </span>
               </li>
             ))}

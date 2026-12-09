@@ -469,9 +469,9 @@ export function buildAlinaPathSheet(input: AlinaPathInput = {}): AlinaPathSheet 
     {
       id: "rad",
       number: 6,
-      title: "Alinas råd under bygget",
+      title: "Alinas råd och frågor under bygget",
       summary:
-        "Medan bygget pågår visar byggaren Alinas kort: råd om affären utifrån svaret och planens delar, och en fråga om vad sajten ska hjälpa till med först. Varje mål har ett förslag på nästa ändring som kunden själv skickar.",
+        "Medan bygget pågår visar byggaren Alinas kort: råd om affären utifrån svaret och planens delar, och korta frågor om affären, en i taget, som alla går att hoppa över: vad sajten ska hjälpa till med först och sedan följdfrågorna nedan. Svaren stannar i webbläsaren. När första versionen finns blir alla svar ett förslag på första ändringen, som kunden själv skickar.",
       computed: true,
       guide,
       sources: [
