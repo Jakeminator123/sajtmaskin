@@ -112,9 +112,17 @@ const VOCABULARY: ReadonlyArray<readonly [string, string, string?]> = [
 // «städer» (cities), «bröder», «koppar» (cups or copper), «borde», «boka», «såg»
 // (saw, the verb). An unknown word is better than a wrong one.
 const NEVER = new Set([
-  "städer", "bröder", "koppar", "väger", "röra", "röran", "rörde", "borde", "träna", "såg",
-  "boka", "bokar", "bokas", "bokat", "bokade", "vass", "vassa",
+  "städer", "städerna", "städernas", "bröder", "bröderna", "brödernas", "koppar", "väger", "väga", "vägde", "vägas",
+  "röra", "röran", "rörde", "röre", "borde", "träna", "såg", "boka", "bokar", "bokas", "bokat", "bokade", "vass", "vassa",
 ]);
+// Prepositions and relative words that end the subject's head: «Körsångare
+// repeterar i en sal med höga fönster» is about singers, not windows.
+const HEAD_END = new Set([
+  "i", "på", "vid", "mot", "under", "bakom", "framför", "bredvid", "längs", "ovanför", "utanför", "hos", "kring",
+  "runt", "som", "där", "när", "medan", "innan", "efter",
+]);
+// «Närbild på …»: a picture word before the first preposition is art direction.
+const PICTURE = /(?:bild|foto|motiv|illustration|stilleben)$/u;
 
 // Exclusions written out in English as well, for photo descriptions in English.
 const EXCLUSIONS: ReadonlyArray<readonly [RegExp, string]> = [
@@ -136,8 +144,8 @@ const OWN_PHOTO = new RegExp(
     `${START}om (?:ett|en) sådan(?:t)? finns${END}`,
     `${START}(?:från|av) (?:företaget|bolaget|företagets|bolagets)${END}`,
     `${START}(?:företagets|bolagets|kundens|studions|butikens)${END}`,
-    // «egna bilder», «eget foto»; not «med egna händer».
-    `${START}(?:egna|egen|eget)\\s+(?:\\p{L}+\\s+)?(?:bild|foto|fotografi|material|produktion|lokal|verksamhet|personal|produkt|miljö)`,
+    // «egna bilder», «ägarens egna keramik»; not «med egna händer».
+    `${START}(?:egna|egen|eget)${END}(?!\\s+h[aä]nd(?:er)?${END})`,
     `${START}(?:riktiga|verkliga|faktiska)${END}`,
     // «vår butik», and the definite form of a place or team: the customer's own.
     // «vår» and «min» also mean spring and a minute, so a noun must follow.
@@ -200,6 +208,38 @@ function matchWord(word: string): Entry | null {
   return (best as Match | null)?.entry ?? null;
 }
 
+/**
+ * The vocabulary entries of a piece of text, in order. A capitalized word that
+ * is not the first word, or that starts a run of capitalized words, is a name
+ * («Bröderna Karlsson», «Aions hall») and is never translated.
+ */
+function entriesOf(piece: string): Array<{ entry: Entry; index: number }> {
+  const words = piece.match(/\p{L}+/gu) ?? [];
+  const found: Array<{ entry: Entry; index: number }> = [];
+  words.forEach((word, index) => {
+    const capital = /^\p{Lu}/u.test(word);
+    if (capital && (index > 0 || /^\p{Lu}/u.test(words[index + 1] ?? ""))) return;
+    const lower = word.toLocaleLowerCase("sv-SE");
+    const entry = FRAMING.test(lower) ? null : matchWord(lower);
+    if (entry) found.push({ entry, index });
+  });
+  return found;
+}
+
+/**
+ * Whether the vocabulary knows the head of the subject: a word before the
+ * first preposition, or before the second one when the first follows only a
+ * picture word («Närbild på en koppling mot …»). A side word alone («höga
+ * fönster») matches any window photo, so it is not searched.
+ */
+function headKnown(piece: string, found: ReadonlyArray<{ index: number }>): boolean {
+  const words = (piece.match(/\p{L}+/gu) ?? []).map((word) => word.toLocaleLowerCase("sv-SE"));
+  const ends = [...words.flatMap((word, index) => HEAD_END.has(word) ? [index] : []), words.length];
+  const known = (limit: number) => found.some(({ index }) => index < limit);
+  if (known(ends[0])) return true;
+  return words.slice(0, ends[0]).some((word) => PICTURE.test(word)) && known(ends[1] ?? words.length);
+}
+
 function looksSwedish(text: string) {
   return /[åäö]/iu.test(text) ||
     /(?<![\p{L}])(?:och|med|en|ett|av|på|för|som|utan|eller|i|till|från|den|det|bild|foto)(?![\p{L}])/iu.test(text);
@@ -222,22 +262,19 @@ export function openingPhotoSearch(subject: string): OpeningPhotoSearch {
   const clauses = text.split(CLAUSES).map((clause) => clause?.trim()).filter(Boolean);
   const scenes = clauses.filter((clause) => !OWN_PHOTO.test(clause));
   if (!scenes.length) return { kind: "skip", reason: "customer-photo" };
-  // The relevance check's own reading of what is wanted and what is excluded.
-  const wanted: string[] = [];
-  const excluded: string[] = [];
-  for (const clause of scenes) {
-    const order = stockPhotoOrder(clause.replace(EJ, "inte"));
-    wanted.push(order.positive);
-    excluded.push(...order.excluded);
-  }
+  // The relevance check's own reading of what is wanted.
+  const wanted = scenes.map((clause) => stockPhotoOrder(clause.replace(EJ, "inte")).positive);
   if (wanted.some((positive) => NOT_PHOTOGRAPHIC.test(positive))) return { kind: "skip", reason: "not-photographic" };
   const objects: string[] = [];
   const settings: string[] = [];
-  for (const word of wanted.join(" ").toLocaleLowerCase("sv-SE").match(/\p{L}+/gu) ?? []) {
-    const entry = FRAMING.test(word) ? null : matchWord(word);
-    if (!entry) continue;
-    const list = entry.setting ? settings : objects;
-    if (!objects.includes(entry.english) && !settings.includes(entry.english)) list.push(entry.english);
+  for (const piece of wanted) {
+    const found = entriesOf(piece);
+    // Without a known head the subject stays as it was before this translation.
+    if (!headKnown(piece, found)) continue;
+    for (const { entry } of found) {
+      const list = entry.setting ? settings : objects;
+      if (!objects.includes(entry.english) && !settings.includes(entry.english)) list.push(entry.english);
+    }
   }
   // At most three words, so the relevance check needs two of them in the
   // photo's description, or every word of a shorter subject.
@@ -250,12 +287,19 @@ export function openingPhotoSearch(subject: string): OpeningPhotoSearch {
     // An own-photo clause with nothing generic beside it is still the customer's photo.
     return scenes.length < clauses.length ? { kind: "skip", reason: "customer-photo" } : { kind: "keep" };
   }
-  const english = EXCLUSIONS.filter(([pattern]) => excluded.some((clause) => pattern.test(clause))).map(([, word]) => word);
+  // Every exclusion in the whole subject, «ej» read as «inte», also in English:
+  // Unsplash describes its photos in English, so «utan båtar» must say «boat».
+  const omitted = stockPhotoOrder(text.replace(EJ, "inte")).excluded;
+  const english: string[] = [];
+  const add = (word: string) => { if (!english.includes(word)) english.push(word); };
+  for (const [pattern, word] of EXCLUSIONS) if (omitted.some((clause) => pattern.test(clause))) add(word);
+  for (const clause of omitted) for (const { entry } of entriesOf(clause)) entry.english.split(" ").forEach(add);
+  // Before this translation the relevance check read the exclusions in the
+  // Swedish subject. Each one still applies, joined: the check matches any part.
+  const avoid = [...stockPhotoOrder(subject).excluded, ...omitted].map((clause) => clause.trim()).filter(Boolean);
   return {
     kind: "search",
     subject: english.length ? `${terms.join(" ")} without ${english.join(" ")}` : terms.join(" "),
-    // Before this translation the relevance check read these in the Swedish
-    // subject. Each one still applies, joined: the check matches any part.
-    avoid: stockPhotoOrder(subject).excluded.map((clause) => clause.trim()).filter(Boolean).join(" ; "),
+    avoid: [...new Set(avoid)].join(" ; "),
   };
 }

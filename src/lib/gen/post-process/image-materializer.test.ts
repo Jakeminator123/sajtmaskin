@@ -922,6 +922,22 @@ export default function HomePage() {
     expect(searchedQueries(fetchMock)).toEqual(["concert"]);
   });
 
+  it("rejects a photo of something the brief excluded in Swedish", async () => {
+    const fetchMock = stubSearch([photo("boats", "boats on a sandy beach by the sea")]);
+    const page = file("app/page.tsx", hero(""));
+    const build = imageLedBuild("init", "Bygg en sajt.", null, "Strand och hav, utan båtar.");
+    expect((await finalizeImages([page], build)).get("app/page.tsx")).toBe(page.content);
+    expect(searchedQueries(fetchMock)).toEqual(["beach sea"]);
+  });
+
+  it("still reaches the verified choir photo when the head of the subject is not in the vocabulary", async () => {
+    stubSearch([]);
+    const build = imageLedBuild("init", "Bygg en sajt för kören.", null, "Körsångare repeterar i en ljus sal med höga fönster.");
+    const final = (await finalizeImages([file("app/page.tsx", hero(""))], build, undefined,
+      "Bygg en sajt för kören. Visa kören under en repetition.")).get("app/page.tsx")!;
+    expect(final).toContain("upload.wikimedia.org");
+  });
+
   it("does not search stock for a subject that asks for the company's own photo", async () => {
     const fetchMock = stubSearch([photo("hall", "indoor climbing hall")]);
     const page = file("app/page.tsx", hero(""));

@@ -58,8 +58,8 @@ describe("openingPhotoSearch", () => {
   });
 
   it("does not search for what the brief excludes with «inte» or «ej»", () => {
-    expect(search("Ett kontor med skrivbord, inte en verkstad.")).toBe("office desk");
-    expect(search("Ett kontor med skrivbord, ej verkstad.")).toBe("office desk");
+    expect(search("Ett kontor med skrivbord, inte en verkstad.")).toBe("office desk without workshop");
+    expect(search("Ett kontor med skrivbord, ej verkstad.")).toBe("office desk without workshop");
   });
 
   it.each([
@@ -85,7 +85,7 @@ describe("openingPhotoSearch", () => {
     expect(search("Ett äppelträd en tidig vår, med blommor.")).toBe("flowers");
     expect(search("Fem minuter till stranden, 5 min promenad.")).toBe("beach");
     expect(search("Keramik formad med egna händer på en drejskiva.")).toBe("ceramics pottery");
-    expect(search("En ikonisk fyr vid en kust.")).toBe("coast");
+    expect(search("Ikonisk kust med en fyr.")).toBe("coast");
   });
 
   it("drops a word rather than translate it wrong", () => {
@@ -93,10 +93,48 @@ describe("openingPhotoSearch", () => {
     expect(search("En stolt hund på en gård.")).toBe("dog");
     expect(search("Hårt arbetande händer med en hammare.")).toBe("hammer");
     expect(search("Ett nyckelfärdigt hus vid en äng.")).toBe("house meadow");
-    expect(search("Två koppar på ett bord.")).toBe("table");
-    expect(search("Gamla städer och bröder vid ett bord.")).toBe("table");
-    expect(search("En köksarmatur i ett ljust badrum.")).toBe("bathroom");
-    expect(search("Designelement i ett vardagsrum.")).toBe("living room");
+    expect(search("Ett bord med två koppar.")).toBe("table");
+    expect(search("Ett bord bland gamla städer och bröder.")).toBe("table");
+    expect(search("Ett badrum med köksarmatur.")).toBe("bathroom");
+    expect(search("Ett vardagsrum med designelement.")).toBe("living room");
+  });
+
+  // Mergvakten on 6d630efbe, N1–N5.
+  const rejects = (subject: string, description: string) => {
+    const result = openingPhotoSearch(subject);
+    if (result.kind !== "search") throw new Error(`no search for «${subject}»`);
+    // As image-materializer.ts passes them: `avoid`, plus the subject's own «without» part.
+    const exclusions = [result.avoid, ...stockPhotoOrder(result.subject).excluded];
+    return photoMatchesExclusion(description, exclusions, photoIsDescribedAsEmpty(description));
+  };
+
+  it("N1: reads «ej» as an exclusion the relevance check applies", () => {
+    expect(rejects("Konsertlokal med tom scen, ej publik.", "concert audience in front of a lit stage")).toBe(true);
+  });
+
+  it("N2: excludes a Swedish thing in the English words of the photo's description", () => {
+    expect(search("Strand och hav, utan båtar.")).toBe("beach sea without boat");
+    expect(rejects("Strand och hav, utan båtar.", "boats on a sandy beach by the sea")).toBe(true);
+    expect(rejects("Strand och hav, utan båtar.", "empty sandy beach by the sea")).toBe(false);
+    expect(rejects("Gata i en stad, inte några bilar.", "cars parked on a city street")).toBe(true);
+  });
+
+  it("N3: never translates a name", () => {
+    expect(openingPhotoSearch("Hantverkare från Bröderna Karlsson i arbete.")).toEqual({ kind: "keep" });
+    expect(search("Snickare från Bröderna Ek bygger en trappa.")).toBe("carpentry stairs");
+    expect(search("Bröderna Ek visar ett bord.")).toBe("table");
+  });
+
+  it("N4: «egna» before any noun is the company's own", () => {
+    expect(openingPhotoSearch("Foto av ägarens egna keramik på en hylla.")).toEqual({ kind: "skip", reason: "customer-photo" });
+    expect(openingPhotoSearch("Stallets egna hästar i hagen.")).toEqual({ kind: "skip", reason: "customer-photo" });
+  });
+
+  it("N5: keeps the subject as before when the head of it is unknown", () => {
+    // «höga fönster» and «en stol» are side words: alone they match any window or chair photo.
+    expect(openingPhotoSearch("Körsångare repeterar i en ljus sal med höga fönster.")).toEqual({ kind: "keep" });
+    expect(openingPhotoSearch("Sjuksköterska hjälper en patient i en stol.")).toEqual({ kind: "keep" });
+    expect(search("Närbild på en mässingskoppling och ett kopparrör mot en ljus, matt yta.")).toBe("pipe fitting");
   });
 
   it("does not search a photo for a diagram or an abstract drawing", () => {
