@@ -981,6 +981,7 @@
     "scaffoldSelection": "embedding",
     "variantSelection": "embedding",
     "domainInference": "keyword",
+    "routePlan": "keyword",
     "notes": "Backoffice 2.0 fas 6 — per matching-point strategy switch. Allowed values: keyword | embedding | small-llm | shadow | interpretation. Each point defaults to the method used today, so runtime behavior is unchanged until a value is explicitly changed. Only points wired in code consume this; setting a wired point to small-llm enables the manifest-gated LLM classifier (workloads.match_classifier) with fail-safe fallback to the deterministic keyword/embedding result on any error or timeout. shadow keeps today's path and logs [interpretation] diff; interpretation lets the validated interpretation decide. A point that has not wired shadow/interpretation treats them as keyword (getInterpretationMode). Env override per point: SAJTMASKIN_MATCH_<POINT>, only for values the point accepts. Plan: docs/plans/active/2026-12-08-tolkning-i-stallet-for-ord/00-master-plan.md §5.9."
   },
   "generatedSiteIntegrationPlaceholders": {

@@ -394,6 +394,7 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
     ...renderGuidanceBlocks({
       excludedCapabilities: exclusions,
       storefrontSelected,
+      firstBuild: !isFollowUp,
       userPrompt,
       intent,
       brief,

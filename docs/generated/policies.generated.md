@@ -8,7 +8,7 @@
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
 <!-- source-fingerprint: config/ai_models/manifest.json#qualityGateTiers sha256:35ec9a07b2bbf971 -->
-<!-- source-fingerprint: config/env-policy.json sha256:15a7b981b26143fe -->
+<!-- source-fingerprint: config/env-policy.json sha256:be829031943e3c1d -->
 <!-- source-fingerprint: data/dossiers/{hard,soft}/*/manifest.json#env-policy sha256:362037f9dbc3de92 -->
 <!-- source-fingerprint: config/control-plane/*-registry.json sha256:b6ccfdbe3d93ffd8 -->
 
@@ -150,6 +150,7 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `SAJTMASKIN_MATCH_CAPABILITY_DETECTION`              | `environment_specific` | `preview`                              | Yes           | No           |
 | `SAJTMASKIN_MATCH_DOMAIN_INFERENCE`                  | `environment_specific` | `preview`                              | Yes           | No           |
 | `SAJTMASKIN_MATCH_FOLLOW_UP_INTENT`                  | `environment_specific` | `preview`                              | Yes           | No           |
+| `SAJTMASKIN_MATCH_ROUTE_PLAN`                        | `environment_specific` | `preview`                              | Yes           | No           |
 | `SAJTMASKIN_MATCH_SCAFFOLD_SELECTION`                | `environment_specific` | `preview`                              | Yes           | No           |
 | `SAJTMASKIN_MATCH_VARIANT_SELECTION`                 | `environment_specific` | `preview`                              | Yes           | No           |
 | `SAJTMASKIN_MAX_AI_BRIEF_PROMPT_CHARS`               | `environment_specific` | `production`                           | No            | No           |
