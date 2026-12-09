@@ -89,6 +89,40 @@ describe("runCampaignFirstBuildPhase", () => {
     expect(parsedMeta.brief).toBeFalsy();
   });
 
+  it("turns the style chosen on Alina's cube into the builder's own style choice, which picks the design variant", async () => {
+    inputMock.mockResolvedValue({ ...stored, style: "editorial" });
+    const { result, parsedMeta } = await run();
+
+    expect(parsedMeta.styleChoiceHint).toBe("editorial");
+    expect(parsedMeta.styleKeywordsHint).toEqual(expect.arrayContaining(["editorial", "magazine"]));
+    // The landing page scaffold has a variant for this choice. It is pinned: the
+    // brief gets that one direction, and no shortlist to choose from.
+    expect(parsedMeta.variantBriefCandidateIds).toEqual([]);
+    const hints = briefMock.mock.calls[0][0].variantHints ?? "";
+    expect(hints).toContain("- Style choice: editorial");
+    expect(hints).toContain("Signature motif: editorial framing");
+    expect(result?.context).toContain("(shown to them as «Redaktionell»)");
+
+    // Without a style nothing is set: the draft's look leads and the matcher chooses freely.
+    inputMock.mockResolvedValue(stored);
+    const plain = await run();
+    expect(plain.parsedMeta.styleChoiceHint).toBeNull();
+    expect(plain.parsedMeta.styleKeywordsHint).toEqual([]);
+  });
+
+  it("lets a style choice the request already carries win over the cube's", async () => {
+    inputMock.mockResolvedValue({ ...stored, style: "editorial" });
+    const { parsedMeta } = await run(parseChatRequestMeta({ buildIntent: "website", styleChoiceHint: "minimal", styleKeywordsHint: ["minimal"] }));
+    expect(parsedMeta.styleChoiceHint).toBe("minimal");
+    expect(parsedMeta.styleKeywordsHint).toEqual(["minimal"]);
+  });
+
+  it("steps aside when the stored draft cannot be described, instead of failing the turn", async () => {
+    inputMock.mockResolvedValue({ ...stored, site: null as never });
+    expect((await run()).result).toBeNull();
+    expect(briefMock).not.toHaveBeenCalled();
+  });
+
   it("steps aside for a chat no invitation points at, or when the draft cannot be read", async () => {
     inputMock.mockResolvedValue(null);
     expect((await run()).result).toBeNull();

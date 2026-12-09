@@ -323,6 +323,21 @@ describe("private demo endpoint", () => {
       expect((await startWith(["Om oss"])).status).toBe(400);
     });
 
+    it("keeps the cube's style only as one of the server's own ids, and only with the mail token", async () => {
+      const startWith = async (style: unknown) => {
+        api.builder.mockImplementationOnce(async () => ({ marker: { projectId: "demo-project", chatId: "demo-chat" }, draft, quickStartId: null }));
+        const response = await send({ kind: "builder", start: { answers: [], style } }, { key: mailToken });
+        return { status: response.status, start: api.builder.mock.lastCall?.[0].start };
+      };
+      expect((await startWith("editorial")).start).toEqual({ answers: [], style: "editorial" });
+      // A well-formed id the server does not have is no choice: the draft's look leads.
+      expect((await startWith("sneaky")).start).toEqual({ answers: [] });
+      expect((await startWith("Varm & lokal")).status).toBe(400);
+      // Any other key ignores the whole start, the style included.
+      expect((await send({ kind: "builder", editKey, start: { answers: [], style: "editorial" } })).status).toBe(200);
+      expect(api.builder).toHaveBeenLastCalledWith(expect.objectContaining({ editKey, start: undefined }));
+    });
+
     // H30 PR B: Alina's voice on the mail link's page, only where her questions show.
     describe("Alina's voice pass", () => {
       const passOf = (response: Response) =>

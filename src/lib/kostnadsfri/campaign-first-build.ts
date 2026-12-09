@@ -1,5 +1,6 @@
 import { alinaPlanBuildHints } from "./alina-plan";
 import { buildAlinaQuestions } from "./alina-questions";
+import { readAlinaStyle, type AlinaStyleId } from "./alina-style";
 import {
   capText,
   cleanText,
@@ -28,6 +29,8 @@ export type CampaignFirstBuildInput = {
   answers: NormalizedAlinaAnswer[];
   /** The sections the company chose in Alina's plan. Empty for a start without a plan. */
   sections: string[];
+  /** The style the company chose on the cube. Absent when the draft's look leads. */
+  style?: AlinaStyleId;
 };
 
 const ACTIVITY_MAX = 600;
@@ -121,11 +124,15 @@ export function buildCampaignFirstBuildContext(input: CampaignFirstBuildInput): 
   // The labels and instructions are the server's own (`alina-plan.ts`), not customer text.
   const plan = alinaPlanBuildHints(site, input.answers, input.sections)
     .map((section) => `- ${section.label}: ${section.hint}`);
+  // The cue and the label are the server's own (`alina-style.ts`), not customer text.
+  const style = readAlinaStyle(input.style);
   const primaryAction = input.answers.find((answer) => answer.questionId === "action" && answer.kind !== "skipped");
   const rules = [
     "- Write all visible copy in plain, concrete Swedish.",
     "- Never invent facts about the company: no prices, reviews, opening hours, staff, history, phone numbers, e-mail addresses or street addresses. Where the company must fill something in, show a clearly marked placeholder.",
-    "- Keep the draft's colour family and tone so the company recognises its site, but do not copy the draft's markup: build proper sections, real layout depth and imagery from the scaffold.",
+    style
+      ? `- The company chose the style «${style.cue}» (shown to them as «${style.label}»). Let it lead layout, typography, spacing and mood. Keep the draft's colour family only where it suits that style, and do not copy the draft's markup: build proper sections, real layout depth and imagery from the scaffold.`
+      : "- Keep the draft's colour family and tone so the company recognises its site, but do not copy the draft's markup: build proper sections, real layout depth and imagery from the scaffold.",
     primaryAction
       ? `- Make the answer under «Besökaren ska kunna» the primary call to action in the header, the hero and the closing section.${plan.length > 0 ? " When the chosen parts have no part for it, the call to action leads to the contact part." : ""}`
       : null,

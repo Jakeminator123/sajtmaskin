@@ -7,6 +7,7 @@
  */
 import type { AlinaQuestionId } from "./alina-questions";
 import type { NormalizedAlinaAnswer } from "./alina-start-prompt";
+import { readAlinaStyle, type AlinaStyleId } from "./alina-style";
 
 export const QUICK_START_PARAM = "quickStart";
 export const QUICK_START_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -30,6 +31,8 @@ export type QuickStartRecord = {
   answers: NormalizedAlinaAnswer[];
   /** The sections chosen in Alina's plan (`alina-plan.ts`), as the server normalized them. */
   sections?: string[];
+  /** The style chosen on the cube (`alina-style.ts`). Absent when the draft's look leads. */
+  style?: AlinaStyleId;
   /** Referrer form `kostnadsfri-klick/<variant>/<mailId>`. */
   correlation?: string;
   createdAt: number;
@@ -84,7 +87,8 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
         (typeof record.firstConsumedAt !== "number" || !Number.isSafeInteger(record.firstConsumedAt))) ||
       (record.correlation !== undefined && !isText(record.correlation, 120)) ||
       (record.sections !== undefined && (!Array.isArray(record.sections) || record.sections.length > 20 ||
-        record.sections.some((id) => typeof id !== "string" || !SECTION_ID.test(id))))) return null;
+        record.sections.some((id) => typeof id !== "string" || !SECTION_ID.test(id)))) ||
+      (record.style !== undefined && !readAlinaStyle(record.style))) return null;
   const answers = record.answers.map(readAnswer);
   if (answers.some((answer) => answer === null)) return null;
   // Each question once, in the order shown: strictly ascending positions.
@@ -99,6 +103,7 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
     initialVersionId: record.initialVersionId,
     answers: read,
     ...(record.sections !== undefined ? { sections: record.sections } : {}),
+    ...(record.style !== undefined ? { style: record.style } : {}),
     ...(record.correlation !== undefined ? { correlation: record.correlation } : {}),
     createdAt: record.createdAt,
     consumedAt: record.consumedAt,

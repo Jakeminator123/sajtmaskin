@@ -31,6 +31,7 @@ import {
 import {
   DEFAULT_INIT_BUILD_CHOICES,
   MAX_PAGE_COUNT_CHOICE,
+  STYLE_CHOICE_LABELS,
   getCurrentInitBuildChoices,
   isSiteTypeAllowedForTarget,
   setCurrentInitBuildChoices,
@@ -95,15 +96,14 @@ const COMPLEXITY_OPTIONS: Array<{ value: ComplexityChoice; label: string }> = [
   { value: "complex", label: "Komplex" },
 ];
 
-// Svenska etiketter (UX-06). Värdena på tråden är oförändrade: `styleChoiceHint`
-// och nyckelorden i `init-build-choices.ts` utgår från value, aldrig label.
+// Svenska etiketter (UX-06) ur `STYLE_CHOICE_LABELS`, som Alinas kub på
+// förslagssidan också visar. Värdena på tråden är oförändrade.
 const STYLE_OPTIONS: Array<{ value: StyleChoice; label: string }> = [
   { value: "auto", label: "Auto" },
-  { value: "warm", label: "Varm & lokal" },
-  { value: "corporate", label: "Affärsmässig" },
-  { value: "bold", label: "Uttrycksfull" },
-  { value: "editorial", label: "Redaktionell" },
-  { value: "minimal", label: "Minimalistisk" },
+  ...(Object.keys(STYLE_CHOICE_LABELS) as Array<keyof typeof STYLE_CHOICE_LABELS>).map((value) => ({
+    value,
+    label: STYLE_CHOICE_LABELS[value],
+  })),
 ];
 
 const TONE_OPTIONS: Array<{ value: ToneChoice; label: string }> = [

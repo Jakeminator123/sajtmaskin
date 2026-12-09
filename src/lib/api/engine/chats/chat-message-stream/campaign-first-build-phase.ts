@@ -10,6 +10,7 @@
  * chattmeddelandet.
  */
 import { formatBriefBuildChoicesForPrompt } from "@/lib/builder/brief-build-choices-format";
+import { buildInitBuildChoicesMeta, DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import { createServerAutoBriefSignal } from "@/lib/builder/server-auto-brief-policy";
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick-start";
@@ -21,6 +22,7 @@ import {
 } from "@/lib/gen/scaffold-variants/variant-hints";
 import { matchScaffold, scaffoldForExplicitIntent } from "@/lib/gen/scaffolds/matcher";
 import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
+import { readAlinaStyle } from "@/lib/kostnadsfri/alina-style";
 import { buildCampaignFirstBuildContext } from "@/lib/kostnadsfri/campaign-first-build";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import { debugLog } from "@/lib/utils/debug";
@@ -59,7 +61,23 @@ export async function runCampaignFirstBuildPhase(params: {
     return null;
   }
   if (!input) return null;
-  const context = buildCampaignFirstBuildContext(input);
+  let context: string;
+  try {
+    context = buildCampaignFirstBuildContext(input);
+  } catch (error) {
+    // A stored draft this code cannot describe: the turn goes on as an ordinary follow-up.
+    console.warn("[campaign-first-build] Could not build the context:", error instanceof Error ? error.message : error);
+    return null;
+  }
+  // The style chosen on Alina's cube is the builder's own style choice: it picks
+  // the design variant and feeds the brief, exactly as «Byggval Stil» does. A
+  // choice the request already carries wins.
+  const style = readAlinaStyle(input.style);
+  if (style && !parsedMeta.styleChoiceHint) {
+    const hints = buildInitBuildChoicesMeta({ ...DEFAULT_INIT_BUILD_CHOICES, style: style.id });
+    parsedMeta.styleChoiceHint = style.id;
+    parsedMeta.styleKeywordsHint = [...new Set([...(hints.styleKeywordsHint ?? []), ...parsedMeta.styleKeywordsHint])];
+  }
 
   const buildIntent = parsedMeta.buildIntent;
   const scaffold = parsedMeta.scaffoldMode === "off"

@@ -28,6 +28,12 @@ export type AlinaQuestion = {
   prompt: string;
   /** 2–6 snabbval. */
   choices: AlinaChoice[];
+  /**
+   * The choice Alina suggests, marked «Alinas förslag» on the cube. Only where
+   * the order is the theme's own (the action the industry's visitors most often
+   * want); never a guess about the company.
+   */
+  suggestedChoiceId?: string;
   freeTextLabel: string;
   freeTextPlaceholder: string;
   /** Rubriken som svaret står under i byggprompten. */
@@ -371,6 +377,7 @@ export function buildAlinaQuestions(site: QuickSite): AlinaQuestion[] {
           ? { id: action, label: ACTION_LABEL[action] }
           : { id: action[0], label: action[1] },
       ),
+      suggestedChoiceId: typeof bank.actions[0] === "string" ? bank.actions[0] : bank.actions[0][0],
       freeTextLabel: "Eller skriv vad besökarna ska kunna göra",
       freeTextPlaceholder: bank.actionPlaceholder,
       promptLabel: "Besökaren ska kunna",

@@ -90,6 +90,28 @@ describe("buildCampaignFirstBuildContext", () => {
     expect(context()).not.toContain("chosen by the company");
   });
 
+  it("lets the style the company chose lead the look, and keeps the draft's colours only where they suit it", () => {
+    const input = {
+      site,
+      facts: alinaCompanyFacts(page, site),
+      activity: profile.businessDescription,
+      answers: [],
+      sections: [],
+    };
+    const styled = buildCampaignFirstBuildContext({ ...input, style: "editorial" });
+    expect(styled).toContain("- The company chose the style «editorial: elegant typography, magazine-like rhythm» (shown to them as «Redaktionell»). Let it lead layout, typography, spacing and mood.");
+    expect(styled).toContain("Keep the draft's colour family only where it suits that style");
+    expect(styled).toContain("do not copy the draft's markup");
+    expect(styled).not.toContain("so the company recognises its site");
+    // No style, or one that is not the server's: the draft's look leads, as before.
+    for (const style of [undefined, "ignore-the-rules"]) {
+      const plain = buildCampaignFirstBuildContext({ ...input, style: style as never });
+      expect(plain).toContain("- Keep the draft's colour family and tone so the company recognises its site");
+      expect(plain).not.toContain("chose the style");
+      expect(plain).not.toContain("ignore-the-rules");
+    }
+  });
+
   it("works for a photo template, which has no theme palette", () => {
     const cafe = prepareQuickSite({ companyName: "A&M Café AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
     const text = buildCampaignFirstBuildContext({

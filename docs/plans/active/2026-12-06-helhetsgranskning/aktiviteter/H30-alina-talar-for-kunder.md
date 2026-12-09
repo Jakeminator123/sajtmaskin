@@ -117,10 +117,10 @@ Två delar gäller oavsett: B10 (den neutrala välkomsten, som gäller redan med
 - PR B: blir ytan för låg och sedan hög igen (telefonen vrids) monteras
   scenen om och säger den aktuella raden en gång till, med en ny talbegäran.
   Taket per sida begränsar kostnaden.
-- PR B: två delar saknar test som kan falla: loggens fästning mot senaste
-  repliken (`alina-start-panel.tsx`) och två grenar i `cookieStripPending`
+- PR B: två grenar i `cookieStripPending` saknar test som kan falla
   (publicerad höjd, och bredd från `md`).
-- PR B: scenens ram ger ett extra tabbsteg i startpanelen.
+- PR B: scenens ram ger ett extra tabbsteg på Alinas sida av kuben
+  (`alina-cube.tsx`, som ersatte startpanelen 2026-12-09).
 
 ## Risk
 

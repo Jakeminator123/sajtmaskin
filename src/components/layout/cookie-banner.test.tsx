@@ -103,6 +103,24 @@ describe("CookieBanner", () => {
     expect(document.documentElement.style.getPropertyValue(COOKIE_BANNER_HEIGHT_VAR)).toBe("");
   });
 
+  it("är remsan i alla bredder på en förslagssida, så kortet aldrig ligger över Alinas kub", () => {
+    restoreViewport = stubViewport(false);
+    pathname = "/kostnadsfri/jalles-taxi-ab";
+    const strip = showBanner();
+
+    expect(strip.getAttribute("aria-modal")).toBe("false");
+    expect(strip.className).toContain("inset-x-0");
+    expect(strip.className).toContain("bottom-0");
+    expect(strip.className).not.toContain("left-4");
+    // Remsan tar egen plats: höjden publiceras även på en bred skärm.
+    expect(document.documentElement.style.getPropertyValue(COOKIE_BANNER_HEIGHT_VAR)).toMatch(/^\d+px$/);
+    // Samma två val som överallt annars.
+    expect(screen.getByRole("button", { name: "Acceptera alla" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Endast nödvändiga" }));
+    expect(localStorage.getItem(CONSENT_KEY)).toBe("declined");
+    expect(document.documentElement.style.getPropertyValue(COOKIE_BANNER_HEIGHT_VAR)).toBe("");
+  });
+
   it("lämnar startsidan åt LanyardExperience (flip-kortet på desktop, remsan på mobil)", () => {
     pathname = "/";
     render(<CookieBanner />);

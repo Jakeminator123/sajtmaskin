@@ -20,6 +20,7 @@ import { quickMailCorrelationFromView } from "@/lib/kostnadsfri/quick-mail-link"
 import { isInviteSlug, kostnadsfriEventPath, kostnadsfriStepEventPath, quickMailCorrelationReferrer, type KostnadsfriAnalyticsEvent } from "@/lib/kostnadsfri/analytics-paths";
 import { normalizeAlinaPlan } from "@/lib/kostnadsfri/alina-plan";
 import { alinaStartInputSchema, normalizeAlinaAnswers } from "@/lib/kostnadsfri/alina-start-prompt";
+import { readAlinaStyle } from "@/lib/kostnadsfri/alina-style";
 import { QUICK_START_PARAM } from "@/lib/kostnadsfri/quick-start";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
@@ -167,7 +168,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         // A choice that is not the plan's own ids is dropped whole: the build then runs without a plan.
         const sections = answers && command.start?.sections
           ? normalizeAlinaPlan(draft.site, answers, command.start.sections) ?? undefined : undefined;
-        const start = answers ? { answers, ...(sections ? { sections } : {}) } : undefined;
+        // The style counts only as one of the server's own ids; anything else is no choice.
+        const style = answers ? readAlinaStyle(command.start?.style)?.id : undefined;
+        const start = answers ? { answers, ...(sections ? { sections } : {}), ...(style ? { style } : {}) } : undefined;
         const opened = await openQuickBuilder({ slug, userId: user.id, sessionId: session.sessionId, viewKey,
           editKey: command.editKey, sessionKey: cookie, correlation, userAgent, start });
         const secure = request.nextUrl.protocol === "https:";

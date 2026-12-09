@@ -90,7 +90,7 @@ sidladdning), så samma mejl kan ge flera rader.
 |---|---|
 | `alina` | Alinas frågor visades för en sida som får starta bygget. Skrivs på sidans första statusanrop per sidladdning, bara när sidan öppnades med mejlets korta länk (27 tecken) och inget byggprojekt finns än. Statusanropet har ingen egen handling att dela transaktion med, så raden skrivs direkt efter svaret. |
 | `fraga1-besvarad`, `fraga2-besvarad`, `fraga3-besvarad` | Frågan på plats 1–3 i den lista mottagaren såg besvarades med ett snabbval eller egen text. Skrivs i samma transaktion som `bygge`. |
-| `fraga1-hoppad`, `fraga2-hoppad`, `fraga3-hoppad` | Frågan på plats 1–3 i den lista mottagaren såg hoppades över. Skrivs i samma transaktion som `bygge`. |
+| `fraga1-hoppad`, `fraga2-hoppad`, `fraga3-hoppad` | Frågan på plats 1–3 i den lista mottagaren såg hoppades över. Skrivs i samma transaktion som `bygge`. En fråga som lämnades orörd när bygget startades (kuben, 2026-12-09) skriver ingen rad: summan av `besvarad` och `hoppad` för en plats kan vara lägre än `bygge`. |
 | `bygge` | Mottagaren tryckte på knappen som startar bygget, och den väntande engångsstarten skapades i samma transaktion som projektet, grundversionen och kampanjbindningen (kampanjkontot skapas strax före, i ett eget steg). Svaren tas bara emot från sidan med mejlets korta länk. |
 | `byggstart` | Byggaren hämtade den väntande starten för första gången. Skrivs i samma transaktion som starten förbrukas första gången, med korrelationen som sparades vid `bygge`. Raden betyder inte att bygget skickades eller lyckades: om sändningen inte kommer i gång lämnas starten tillbaka, och en ny förbrukning skriver ingen ny rad. |
 
@@ -122,7 +122,10 @@ före tolkningen till utkastets erbjudande, och för verksamhetstexten, rubriken
 inledningen, erbjudandet och svarsvalen i underlaget och i kundens första
 meddelande, även för utkast sparade före ändringen. Årtal, belopp, mått,
 klockslag, koder och vägnamn står kvar. Ett personnamn i en mening utan
-kontaktuppgift känns inte igen.
+kontaktuppgift känns inte igen. Ett vägnamn som också är ett vanligt ord
+(«…vägen», «…leden», «…backen», «…torget») räknas som adress bara när numret
+avslutar frasen eller följs av postnummer eller «i» och en ort: «Lager på
+Hamnvägen 5 med 400 kvm» står kvar.
 Reglerna står först i underlaget, så en längdgräns aldrig klipper bort dem.
 Källa:
 `src/lib/kostnadsfri/campaign-first-build.ts` och
@@ -139,8 +142,28 @@ svarets `message` och läser `reason` som ett slutgiltigt nej. Återställer kun
 själv utkastet i versionshistoriken blir kopian en vanlig version som nästa
 ändring bygger vidare på.
 
-Alinas byggplan (ägarbeslut 2026-12-08): när frågorna är klara och ett bygge
-kommer att starta visar Alina vilka delar sajten får, förvalda efter branschtema
+Alinas kub (ägarbeslut 2026-12-09): frågorna, stilen och planen ligger som
+byggarens kub utvikt över utkastet, i samma ordning som
+`src/components/builder/cube/cube-model.ts`: Alina överst, hennes högst tre
+frågor (D2) och stilen runt om, ritningen med sajtens delar och byggknappen
+underst. Alla sidor syns på en gång från 640 px; på mobil visas en sida i
+taget i ett bottenark. Svaren tas i valfri ordning och går att ändra, och
+bygget går att starta när som helst: en orörd fråga skickas inte, och Alina
+väljer då själv. Sidan säger att utkastet är en ritning och att sajten byggs
+från grunden. När bygget startar viks sidorna ihop till kuben i överlämningen.
+Källa: `src/components/kostnadsfri/alina-cube.tsx`.
+
+Stilen är byggarens eget stilval («Byggval Stil»: varm & lokal, affärsmässig,
+uttrycksfull, redaktionell, minimalistisk) eller «Som utkastet», som är
+förvalt. Valet skickas som `start.style`; servern behåller bara sina egna id:n.
+Det står i kundens första meddelande («Stil: …»), blir byggets
+`styleChoiceHint` (som väljer designvariant, som i byggaren) och en regel i
+underlaget. Utan val leder utkastets färger och ton. Stilen visas inte när
+ingen fri ändring finns kvar, eftersom inget bygge då startar. Källa:
+`src/lib/kostnadsfri/alina-style.ts`.
+
+Alinas byggplan (ägarbeslut 2026-12-08): när ett bygge kommer att starta visar
+Alina på ritningens sida vilka delar sajten får, förvalda efter branschtema
 och svaret på vad besökarna ska göra. Kunden tar bort eller lägger till med ett
 tryck; startsidan och kontakten finns alltid med. Planen är fast per tema och,
 där temats egen plan inte passar, per undertyp (`tema/variant`, till exempel
@@ -151,6 +174,11 @@ namnger en del planen inte längre har. Etiketterna står i kundens första
 meddelande («Sajten ska ha: …») och delarnas instruktioner i byggets underlag.
 Medan byggaren öppnas visar sidan en överlämning med planen och att första
 versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.
+Alinas bild på kuben är en liten stillbild (`public/images/alina-portratt.webp`),
+öppen för alla som har sidan; hennes scen med röst ligger kvar bakom spärren i
+`src/proxy.ts` (H30). I frågan om vad besökarna ska göra är temats första
+handling märkt «Alinas förslag» (`suggestedChoiceId`): ordningen är temats
+egen, aldrig en gissning om företaget.
 Under hälsningen visar Alina vad hon vet ur registret, så som utkastet visar
 det: bransch, ort, registreringsår och verksamhet (`AlinaIntro.facts`), aldrig
 organisationsnummer, adress eller kontaktuppgifter, och inte utkastets

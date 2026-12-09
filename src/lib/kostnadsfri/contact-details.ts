@@ -47,10 +47,11 @@ const PHONE_MIN_DIGITS = 8;
 /** «070.123.45.67»: four groups, which neither a time («09.00») nor a date («01.07.2023») has. */
 const DOTTED_PHONE = /(?<![\d.,])0[1-9]\d{0,2}\.\d{2,3}\.\d{2}\.\d{2}(?![\d.])/gu;
 /**
- * Organisation and personal identity numbers («556000-0000», «19800101-1234»)
- * and other runs of ten to twelve digits, but not a round amount («1000000000»).
+ * Organisation and personal identity numbers («556000-0000», «556000–0000»,
+ * «19800101-1234») and other runs of ten to twelve digits, but not a round
+ * amount («1000000000»).
  */
-const ID_NUMBER = /(?<!\d)(?:(?:\d{6}|\d{8})[-\s]\d{4}|\d{10,12})(?!\d)/gu;
+const ID_NUMBER = new RegExp(String.raw`(?<!\d)(?:(?:\d{6}|\d{8})[\s${DASH}]\d{4}|\d{10,12})(?!\d)`, "gu");
 /** «Storgatan 12», in any case and wherever it stands: these endings are street names. */
 const STREET = /(?<![\p{L}])\p{L}{2,}(?:gatan|gränd|gränden|allén|esplanaden)\s\d{1,4}(?!\d)/giu;
 /**

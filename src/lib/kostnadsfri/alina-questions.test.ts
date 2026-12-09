@@ -132,6 +132,15 @@ describe("buildAlinaQuestions", () => {
     }
   });
 
+  it("föreslår temats första handling, och inget i de frågor där ordningen inte säger något om företaget", () => {
+    for (const template of QUICK_THEME_IDS) {
+      const [focus, action, edge] = buildAlinaQuestions(themed({ template: template as ThemedQuickSite["template"] }));
+      expect(action.suggestedChoiceId, template).toBe(action.choices[0].id);
+      expect(focus.suggestedChoiceId, template).toBeUndefined();
+      expect(edge.suggestedChoiceId, template).toBeUndefined();
+    }
+  });
+
   it("har en egen frågebank för varje branschtema", () => {
     const generic = buildAlinaQuestions(themed({ template: "original" }));
     for (const template of QUICK_THEME_IDS) {

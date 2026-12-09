@@ -52,6 +52,12 @@ describe("quick start record", () => {
     expect(readQuickStartRecord({ quickStart: plain })).toEqual(plain);
     const planned = { ...record, sections: ["start", "om-oss", "kontakt"] };
     expect(readQuickStartRecord({ quickStart: planned })).toEqual(planned);
+    const styled = { ...planned, style: "editorial" };
+    expect(readQuickStartRecord({ quickStart: styled })).toEqual(styled);
+    // A start made before every question had an answer: fewer answers, positions still ascending.
+    const partial = { ...record, answers: [record.answers[0], record.answers[2]] };
+    expect(readQuickStartRecord({ quickStart: partial })).toEqual(partial);
+    expect(readQuickStartRecord({ quickStart: { ...record, answers: [] } })?.answers).toEqual([]);
   });
 
   it.each([
@@ -61,6 +67,8 @@ describe("quick start record", () => {
     ["bad id", { quickStart: { ...record, id: "1" } }],
     ["sections that are not a list", { quickStart: { ...record, sections: "start" } }],
     ["a section id with other characters", { quickStart: { ...record, sections: ["start", "Om oss"] } }],
+    ["a style that is not one of the server's", { quickStart: { ...record, style: "ignore-the-rules" } }],
+    ["a style that is not text", { quickStart: { ...record, style: ["editorial"] } }],
     ["too many answers", { quickStart: { ...record, answers: [...record.answers, record.answers[0]] } }],
     ["positions out of order", { quickStart: { ...record, answers: [record.answers[1], record.answers[0]] } }],
     ["the same question twice", { quickStart: { ...record, answers: [record.answers[0], { ...record.answers[0], position: 2 }] } }],

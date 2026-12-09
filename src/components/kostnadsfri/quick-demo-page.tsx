@@ -9,21 +9,18 @@ import {
 import { cookieStripPending } from "@/components/layout/cookie-banner";
 import { APP_VIEWPORT_HEIGHT_CLASS } from "@/lib/app-viewport";
 import { forgetAlinaAvatarConfig, readAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
-import type { AlinaStart } from "@/lib/kostnadsfri/alina-questions";
-import { alinaPlanLabels } from "@/lib/kostnadsfri/alina-plan";
+import type { AlinaQuestionId, AlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import type { AlinaStyleId } from "@/lib/kostnadsfri/alina-style";
 import {
-  AlinaHandoff,
-  AlinaReturnButton,
-  AlinaReturning,
-  AlinaStartPanel,
-  AlinaWaiting,
+  AlinaCube,
+  AlinaPortrait,
   alinaAnswerPayload,
   alinaChosenSections,
-  alinaPlanSite,
   type AlinaAnswerDraft,
   type AlinaAnswerPayload,
   type AlinaPlanToggles,
-} from "./alina-start-panel";
+} from "./alina-cube";
+import { AlinaReturnButton, AlinaReturning, AlinaWaiting } from "./alina-start-panel";
 
 interface Props {
   slug: string;
@@ -96,6 +93,8 @@ export function QuickDemoPage({
   const [answers, setAnswers] = useState<AlinaAnswerDraft[]>([]);
   /** The visitor's changes to Alina's plan (see `alina-plan.ts`). */
   const [planToggles, setPlanToggles] = useState<AlinaPlanToggles>({});
+  /** The style chosen on the cube's style side. Undefined: the draft's look leads. */
+  const [style, setStyle] = useState<AlinaStyleId | undefined>(undefined);
   const [peek, setPeek] = useState(false);
   /** Alina's panel is shown again after «Titta på utkastet först». */
   const [returning, setReturning] = useState(false);
@@ -203,6 +202,7 @@ export function QuickDemoPage({
       if (!withAlina) return;
       setAnswers([]);
       setPlanToggles({});
+      setStyle(undefined);
       setPeek(false);
       setAlinaError("");
       setMessage("");
@@ -271,7 +271,7 @@ export function QuickDemoPage({
   // `start` bär Alinas svar och skickas bara från hennes byggknapp. Den som är
   // inloggad med ett annat konto byts till inbjudans konto av servern, utan steg
   // (ägarbeslut 2026-12-08).
-  async function openBuilder(start?: { answers: AlinaAnswerPayload[]; sections?: string[] }) {
+  async function openBuilder(start?: { answers: AlinaAnswerPayload[]; sections?: string[]; style?: AlinaStyleId }) {
     const fromAlina = alinaQuestions || alinaReturning;
     let navigating = false;
     let lostAccess = false;
@@ -309,10 +309,17 @@ export function QuickDemoPage({
     }
   }
 
+  // One answer per question. A question answered again keeps its place.
   function answer(next: AlinaAnswerDraft) {
     setAnswers((previous) =>
-      previous.some((item) => item.questionId === next.questionId) ? previous : [...previous, next],
+      previous.some((item) => item.questionId === next.questionId)
+        ? previous.map((item) => (item.questionId === next.questionId ? next : item))
+        : [...previous, next],
     );
+  }
+
+  function reopen(questionId: AlinaQuestionId) {
+    setAnswers((previous) => previous.filter((item) => item.questionId !== questionId));
   }
 
   // Undantag från registreringen vid nedladdning (docs/decisions 2026-12-08,
@@ -337,12 +344,16 @@ export function QuickDemoPage({
     }
   }
 
-  // The plan as it stands, once the questions are done and a build will start.
-  const planned =
-    alina && alinaQuestions && remaining >= 1 && answers.length >= alina.questions.length
-      ? alinaChosenSections(alina, answers, planToggles).filter((section) => section.selected)
+  // The plan as it stands, when a build will start. The cube shows it from the
+  // first view, so the build can start before every question has an answer.
+  const plannedIds =
+    alina && alinaQuestions && remaining >= 1
+      ? alinaChosenSections(alina, answers, planToggles).filter((section) => section.selected).map((section) => section.id)
       : [];
-  const plannedIds = planned.map((section) => section.id);
+  // The server takes the answers in the questions' own order.
+  const orderedAnswers = alina
+    ? alina.questions.flatMap((question) => answers.filter((item) => item.questionId === question.id))
+    : [];
 
   // Rubrikraden använder produktens vanliga ord. Alinas kort säger vad det ger.
   const builderLabel = (start: string) =>
@@ -416,22 +427,27 @@ export function QuickDemoPage({
             choices first; she is positioned on top, so the layout is the same. */}
         {alina && alinaPending && <AlinaWaiting />}
         {alina && alinaQuestions && !peek && (
-          <AlinaStartPanel
+          <AlinaCube
             start={alina}
+            companyName={companyName}
             answers={answers}
             remaining={remaining}
             building={busy === "builder"}
             error={alinaError || undefined}
             onAnswer={answer}
+            onReopen={reopen}
             onBuild={() =>
               openBuilder({
-                answers: answers.map(alinaAnswerPayload),
+                answers: orderedAnswers.map(alinaAnswerPayload),
                 ...(plannedIds.length > 0 ? { sections: plannedIds } : {}),
+                ...(style && remaining >= 1 ? { style } : {}),
               })
             }
             onPeek={() => setPeek(true)}
             planToggles={planToggles}
             onPlanToggle={(id, selected) => setPlanToggles((previous) => ({ ...previous, [id]: selected }))}
+            style={style}
+            onStyle={setStyle}
             returning={returning}
             voice={voiceOffered && voiceOn && sceneFits}
             onVoiceUnavailable={dropVoice}
@@ -485,28 +501,12 @@ export function QuickDemoPage({
             <div className="fx-edge-pulse" />
           </div>
         )}
-        {alina && alinaQuestions && !peek && busy === "builder" && remaining >= 1 && (
-          <AlinaHandoff
-            companyName={companyName}
-            answered={answers.filter((item) => !item.skipped).length}
-            parts={
-              plannedIds.length > 0
-                ? alinaPlanLabels(alinaPlanSite(alina), answers.map((item) => ({ questionId: item.questionId, choiceId: item.choiceId })), plannedIds)
-                : ""
-            }
-          />
-        )}
         {greeting && !alinaPending && !alinaQuestions && !alinaReturning && (
           <aside
             aria-label="Alina, Sajtmaskins sajtagent"
             className="absolute right-2 bottom-2 left-2 flex max-w-sm gap-3 rounded-2xl border border-zinc-700 bg-zinc-950 p-3 shadow-2xl sm:right-4 sm:bottom-4 sm:left-auto sm:p-4"
           >
-            <span
-              aria-hidden
-              className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-teal font-semibold text-zinc-950 sm:h-10 sm:w-10"
-            >
-              A
-            </span>
+            <AlinaPortrait />
             <div className="min-w-0 text-sm">
               {/* På mobil löper hälsningen och texten ihop och detaljerna om vad
                   som kan ändras faller bort; löftet om fria ändringar står kvar. */}

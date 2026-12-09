@@ -155,6 +155,7 @@ export async function consumeQuickStart(input: {
       facts: alinaCompanyFacts(locked, draft.site),
       answers: current.answers,
       sections: current.sections,
+      style: current.style,
     });
     return { status: "started", prompt, modelTier: "premium", baseVersionId: marker.initialVersionId, httpStatus: 200 };
   });
@@ -264,5 +265,6 @@ export async function readCampaignFirstBuildInput(input: {
     activity: typeof profile?.businessDescription === "string" ? profile.businessDescription : null,
     answers: record?.answers ?? [],
     sections: record?.sections ?? [],
+    style: record?.style,
   };
 }

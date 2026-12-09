@@ -33,6 +33,11 @@ describe("withoutContacts", () => {
     "Hemsida snickarn.net",
     "Org.nr 556000-0000",
     "Org.nr 556000 0000",
+    // En dash, em dash and non-breaking hyphen, as a word processor writes them.
+    "Org.nr 556000–0000",
+    "Org.nr 556000—0000",
+    "Org.nr 556000‑0000",
+    "Personnummer 19800101–1234",
     "Org.nr 16556000-0000",
     "Personnummer 19800101-1234",
     "5560000000",
@@ -112,6 +117,10 @@ describe("withoutContacts", () => {
     "t.ex. snickeri, bl.a. kök m.m.",
     "Bolaget säljer möbler.Se även inredning.",
     "Handel med kläder.de flesta säljs i butik.",
+    // A range of amounts with an en dash is no identity number.
+    "omsättning 100000–200000 kr",
+    // The limit of the road pattern: a number that does not end the phrase stays.
+    "Lager på Hamnvägen 5 med 400 kvm",
     "Kungsleden 40 mil",
     "Bohusleden 3 dagar",
     "vid Stortorget 2 dagar",

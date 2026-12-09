@@ -7,6 +7,7 @@ import {
   type AlinaQuestionId,
 } from "./alina-questions";
 import { alinaPlanLabels } from "./alina-plan";
+import { ALINA_STYLE_ID_PATTERN, readAlinaStyle, type AlinaStyleId } from "./alina-style";
 import { withoutContacts } from "./contact-details";
 import type { QuickSite } from "./quick-site";
 
@@ -29,10 +30,15 @@ export const alinaAnswerInputSchema = z
   .strict()
   .refine((answer) => [answer.choiceId, answer.text, answer.skipped].filter((value) => value !== undefined).length === 1);
 
-/** `sections` is the visitor's choice in Alina's plan (`alina-plan.ts`); the server keeps only the plan's own ids. */
+/**
+ * `sections` is the visitor's choice in Alina's plan (`alina-plan.ts`) and
+ * `style` the one on the cube's style side (`alina-style.ts`); the server keeps
+ * only its own ids.
+ */
 export const alinaStartInputSchema = z.object({
   answers: z.array(alinaAnswerInputSchema).max(3),
   sections: z.array(z.string().regex(/^[a-z-]{1,24}$/)).max(20).optional(),
+  style: z.string().regex(ALINA_STYLE_ID_PATTERN).optional(),
 }).strict();
 
 export type AlinaAnswerInput = z.infer<typeof alinaAnswerInputSchema>;
@@ -164,6 +170,8 @@ export function composeAlinaStartPrompt(input: {
   answers: NormalizedAlinaAnswer[];
   /** The plan's ids as the server normalized them. Absent for a start without a plan. */
   sections?: string[];
+  /** The style chosen on the cube. Absent when the draft's look leads. */
+  style?: AlinaStyleId;
 }): string {
   const { facts } = input;
   const labels = new Map(buildAlinaQuestions(input.site).map((question) => [question.id, question.promptLabel]));
@@ -179,6 +187,9 @@ export function composeAlinaStartPrompt(input: {
     .filter((line): line is string => Boolean(line));
   const parts = input.sections?.length ? alinaPlanLabels(input.site, input.answers, input.sections) : "";
   if (parts) wishes.push(`Sajten ska ha: ${parts}`);
+  // The label is the server's own, never the visitor's text.
+  const style = readAlinaStyle(input.style);
+  if (style) wishes.push(`Stil: ${style.label}`);
   const prompt = wishes.length ? [intro, ["Våra önskemål", ...wishes].join("\n")].join("\n\n") : intro;
   return prompt.length <= PROMPT_MAX ? prompt : capText(prompt, PROMPT_MAX);
 }
