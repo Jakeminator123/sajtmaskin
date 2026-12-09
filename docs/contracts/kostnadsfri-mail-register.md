@@ -216,8 +216,8 @@ utkastet) och godkänner för kampanjlänkens pass bara de raderna, för sidans
 eget första bygge och högst två timmar efter byggstarten; allt annat nekas
 före debitering. Varje uppläst rad debiteras sidans dygnstak, som förut.
 Inloggade konton som `ALINA_AVATAR_AUDIENCE` släpper in talar som förut, på
-kontots tak; med `accounts` gäller det också kampanjkontot i byggaren. När
-scenen står framme lämnar kortet sitt porträtt. Källa:
+kontots tak; med `accounts` gäller det också kampanjkontot i byggaren. Medan
+scenen syns för kunden lämnar kortet sitt porträtt. Källa:
 `src/lib/kostnadsfri/alina-build-voice.ts` och `src/app/api/alina/[...path]/route.ts`.
 
 Alinas byggplan (ägarbeslut 2026-12-08): när ett bygge kommer att starta visar

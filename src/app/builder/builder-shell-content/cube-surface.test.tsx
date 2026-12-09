@@ -35,7 +35,7 @@ vi.mock("@/components/builder/chat/sajtagent/SajtagentAvatar", async (importOrig
       variant?: string;
       composerBelow?: boolean;
       cube?: {
-        shown: boolean; host: boolean; busy: boolean; stopped: boolean; voice: boolean; speech: string;
+        shown: boolean; host: boolean; busy: boolean; stopped: boolean; voice: boolean; speech: string; seen: boolean;
         onUnavailable: () => void; onBusyChange: (busy: boolean) => void;
       };
     }) => {
@@ -56,6 +56,7 @@ vi.mock("@/components/builder/chat/sajtagent/SajtagentAvatar", async (importOrig
           data-busy={String(cube?.busy)}
           data-voice={String(cube?.voice)}
           data-speech={cube?.speech}
+          data-seen={String(cube?.seen)}
           data-stopped={String(cube?.stopped)}
         />
       );
@@ -576,6 +577,24 @@ describe("2026-12-09: Alina at the top of Chatt by default, folded down by the c
       expect(speech()[1]).toBe("off");
       fireEvent.click(within(face("avatar")).getByRole("button", { name: "Fäll ut Alina" }));
       expect(speech()[1]).toBe("on");
+    });
+
+    it("tells each scene whether she is seen, with her voice off too (the build card's portrait follows it)", () => {
+      withAlina();
+      const seen = () => [top()?.dataset.seen, within(face("avatar")).getByTestId("avatar").dataset.seen];
+      const { rerender } = render(<Harness />);
+      expect(speech()).toEqual(["off", "off"]);
+      expect(seen()).toEqual(["true", "false"]);
+      fireEvent.click(tab(/^Svar/));
+      expect(seen()).toEqual(["false", "false"]);
+      fireEvent.click(tab("Alina"));
+      expect(seen()).toEqual(["false", "true"]);
+      fireEvent.click(within(face("avatar")).getByRole("button", { name: "Fäll ihop Alina" }));
+      expect(seen()[1]).toBe("false");
+      fireEvent.click(within(face("avatar")).getByRole("button", { name: "Fäll ut Alina" }));
+      expect(seen()[1]).toBe("true");
+      rerender(<Harness visible={false} />);
+      expect(seen()).toEqual(["false", "false"]);
     });
 
     it("has no scene, no switch and so no speech while folded", () => {

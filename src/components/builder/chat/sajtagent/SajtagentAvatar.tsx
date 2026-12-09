@@ -43,6 +43,11 @@ export interface SajtagentAvatarCube {
   onVoiceChange: (on: boolean) => void;
   /** Om svaren blir tal just här och nu (rösten, och om scenen syns). */
   speech: AlinaSpeech;
+  /**
+   * Scenen syns för kunden just nu, med eller utan röst: kuben syns, sidan står
+   * fram och scenen är inte hopfälld. Byggguidens kort lämnar bara då sitt porträtt.
+   */
+  seen: boolean;
   /** Scenen kunde inte tala tidigare under besöket: kuben svarar i text. */
   stopped: boolean;
   onUnavailable: () => void;
@@ -147,6 +152,7 @@ export function SajtagentAvatar({
           skipWelcome
           speech={cube.speech}
           buildGuide
+          seen={cube.seen}
           onBusyChange={cube.onBusyChange}
           onUnavailable={stop}
         />
@@ -172,6 +178,7 @@ export function SajtagentAvatar({
             skipWelcome={skipWelcome}
             speech={cube?.speech}
             buildGuide={Boolean(cube)}
+            seen={Boolean(cube?.seen)}
             voice={cube ? { on: cube.voice, onChange: cube.onVoiceChange } : undefined}
             onBusyChange={cube?.onBusyChange}
             onTextOnly={() => setEnabled(false)}
@@ -239,6 +246,7 @@ function ActiveAlina({
   skipWelcome = false,
   speech = "on",
   buildGuide = false,
+  seen = false,
   voice,
   onBusyChange,
   onTextOnly,
@@ -255,6 +263,8 @@ function ActiveAlina({
    * säger kortets fasta rader på samma villkor som svaren (`speech`).
    */
   buildGuide?: boolean;
+  /** Kuben: scenen syns (`SajtagentAvatarCube.seen`). Bara då lämnar kortet sitt porträtt. */
+  seen?: boolean;
   /** Bara scenvarianten i kuben: röstreglaget under scenen. */
   voice?: { on: boolean; onChange: (on: boolean) => void };
   /** Kuben: scenen talar eller förbereder ett svar (`AlinaStage.onBusyChange`). */
@@ -288,7 +298,7 @@ function ActiveAlina({
   // rad som fanns när scenen startade sägs inte (`AlinaStage`). Samma rad som
   // kommer tillbaka (kortet fälls ihop och upp, ett nekat förslag) är inte ny:
   // varje uppläst rad är ett betalt taljobb.
-  const guideLine = useAlinaBuildScene(buildGuide);
+  const guideLine = useAlinaBuildScene(buildGuide, seen);
   const turnId = userTurn?.id ?? null;
   const replyId = reply?.id ?? null;
   const guideKey = guideLine ? `${guideLine.chatId}|${guideLine.id}` : null;

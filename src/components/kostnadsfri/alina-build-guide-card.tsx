@@ -37,8 +37,8 @@ import { AlinaPortrait } from "./alina-portrait";
  *
  * Rösten (J2): står byggkubens scen med Alina framme läser hon kortets frågor
  * och att förslaget är klart (`alina-build-voice.ts`) när kunden har slagit på
- * rösten med kubens reglage, och kortet lämnar då sitt porträtt. Råden och
- * svaren läses aldrig upp. Annars står allt bara i text.
+ * rösten med kubens reglage. Medan scenen syns lämnar kortet sitt porträtt. Råden
+ * och svaren läses aldrig upp. Annars står allt bara i text.
  */
 
 /**
@@ -191,7 +191,7 @@ export function AlinaBuildGuideCard({
       voiceKey === null ? null : voiceKey === "klar" ? ALINA_BUILD_DONE_LINE : alinaBuildQuestionLine(guide, voiceStep),
     );
   }, [voiceChat, guide, voiceKey, voiceStep]);
-  // Byggkubens scen står framme: den är Alina på skärmen, så kortet visar inget eget porträtt.
+  // Byggkubens scen syns: den är Alina på skärmen, så kortet visar inget eget porträtt.
   const sceneOnScreen = useAlinaBuildGuideStore((state) => state.scenes > 0);
 
   if (!active || !guide) return null;

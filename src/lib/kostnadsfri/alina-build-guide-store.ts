@@ -57,7 +57,7 @@ export const useAlinaBuildGuideStore = create<{
    * only when the customer has turned the voice on and the scene is on screen.
    */
   voiceLine: AlinaBuildSceneLine | null;
-  /** Byggkubens scener med Alina som står framme just nu (`useAlinaBuildScene`). */
+  /** Byggkubens scener med Alina som syns för kunden just nu (`useAlinaBuildScene`). */
   scenes: number;
 }>(() => ({ current: null, voiceLine: null, scenes: 0 }));
 
@@ -75,17 +75,20 @@ export function setAlinaBuildVoiceLine(chatId: string, line: AlinaBuildVoiceLine
 }
 
 /**
- * Byggkubens scen med Alina (`SajtagentAvatar`, J2). Medan den står framme
- * lämnar kortet sitt porträtt, så att det finns en Alina på skärmen, och scenen
- * får kortets rad för rösten. Raden gäller bara guiden som visas just nu.
- * `false`: scenen är inte kubens (komposerns remsa), och kortet rörs inte.
+ * Byggkubens scen med Alina (`SajtagentAvatar`, J2). Scenen får kortets rad för
+ * rösten; raden gäller bara guiden som visas just nu. Medan scenen syns för
+ * kunden (`seen`) lämnar kortet sitt porträtt, så att det finns en Alina på
+ * skärmen; en monterad scen på en bortvriden sida, i en dold kub eller
+ * hopfälld räknas inte. `active` `false`: scenen är inte kubens (komposerns
+ * remsa), och kortet rörs inte.
  */
-export function useAlinaBuildScene(active: boolean): AlinaBuildSceneLine | null {
+export function useAlinaBuildScene(active: boolean, seen: boolean): AlinaBuildSceneLine | null {
+  const onScreen = active && seen;
   useEffect(() => {
-    if (!active) return;
+    if (!onScreen) return;
     useAlinaBuildGuideStore.setState((state) => ({ scenes: state.scenes + 1 }));
     return () => useAlinaBuildGuideStore.setState((state) => ({ scenes: Math.max(0, state.scenes - 1) }));
-  }, [active]);
+  }, [onScreen]);
   return useAlinaBuildGuideStore((state) =>
     active && state.voiceLine && state.current?.chatId === state.voiceLine.chatId ? state.voiceLine : null,
   );

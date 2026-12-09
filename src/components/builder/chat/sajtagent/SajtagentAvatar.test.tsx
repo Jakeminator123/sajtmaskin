@@ -216,6 +216,7 @@ describe("SajtagentAvatar — kuben äger scenen (ägarbeslut 2026-12-09)", () =
     voice: false,
     onVoiceChange: vi.fn(),
     speech: "off",
+    seen: true,
     stopped: false,
     onUnavailable: vi.fn(),
     ...extra,
@@ -359,6 +360,7 @@ describe("SajtagentAvatar — byggguidens frågor genom kubens scen (J2)", () =>
     voice: true,
     onVoiceChange: vi.fn(),
     speech: "on",
+    seen: true,
     stopped: false,
     onUnavailable: vi.fn(),
     ...extra,
@@ -420,6 +422,22 @@ describe("SajtagentAvatar — byggguidens frågor genom kubens scen (J2)", () =>
     say(1);
     rerender(<SajtagentAvatar />);
     expect(state.stage?.reply?.id).toBe("old");
+  });
+
+  it("räknar en monterad scen som inte syns (bortvriden sida, dold kub, hopfälld) som ingen Alina på skärmen, röst eller inte", () => {
+    const { rerender, unmount } = render(<SajtagentAvatar variant="top" cube={cube({ seen: false, speech: "finish" })} />);
+    expect(useAlinaBuildGuideStore.getState().scenes).toBe(0);
+    rerender(<SajtagentAvatar variant="top" cube={cube({ seen: true, voice: false, speech: "off" })} />);
+    expect(useAlinaBuildGuideStore.getState().scenes).toBe(1);
+    rerender(<SajtagentAvatar variant="stage" cube={cube({ seen: false, speech: "off" })} />);
+    expect(useAlinaBuildGuideStore.getState().scenes).toBe(0);
+    // Raden följer ändå scenen, och talet följer `speech` som förut.
+    say(1);
+    rerender(<SajtagentAvatar variant="stage" cube={cube({ seen: false, speech: "off" })} />);
+    expect(state.stage?.reply?.text).toBe(guide.questions[0].prompt);
+    expect(state.stage?.speech).toBe("off");
+    unmount();
+    expect(useAlinaBuildGuideStore.getState().scenes).toBe(0);
   });
 
   it("säger inte samma fråga en gång till när kortet fälls ihop och upp: varje rad är ett betalt taljobb", () => {
