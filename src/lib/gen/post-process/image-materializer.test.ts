@@ -1079,6 +1079,31 @@ describe("the brief's English search for the opening", () => {
     expect(searches(fetchMock)).toEqual([]);
   });
 
+  it("carries the brief's search from the design plan through the finalize image phase", async () => {
+    const fetchMock = stub((query) => query.startsWith("coffee") ? [photo("coffee", "coffee cup on a table")] : []);
+    const plan = resolveBuildDesignPlan({
+      brief: { imagery: { needsImages: true, suggestedSubjects: ["Kaffe på ett bord i morgonljus"], openingPhotoQuery: "coffee cup" } },
+      decisions: [], excludedCapabilities: [], routes: ["/"], mode: "init", considerCompositions: true,
+    })!;
+    expect(plan.composition?.direction).toBe("image-led");
+    const buildSpec = {
+      ...deriveBuildSpec({
+        prompt: "Bygg en sajt för vårt kafé.", buildIntent: "website", generationMode: "init", resolvedScaffold: null,
+        routePlan: {
+          provenance: { primarySource: "prompt", sources: ["prompt"] }, siteType: "one-page", reason: "fixture",
+          routes: [{ path: "/", name: "Home", intent: "Landing page", required: true }],
+        },
+        preGenerationContracts: { contracts: { dataMode: "none", integrations: [], envVars: [] }, unresolvedDecisions: [] },
+      }),
+      designPlan: plan,
+    };
+    const content = serializeCodeProject([{ path: "app/page.tsx", language: "tsx",
+      content: `export default function HomePage() {\n  return <section><h1>Kaffe</h1>${slot}</section>;\n}` }]);
+    const result = await runDeepImageMaterialization({ content, buildSpec, originalPrompt: "Bygg en sajt för vårt kafé.", maxReplacements: 3 });
+    expect(result.content).toContain("photo-coffee");
+    expect(searches(fetchMock).at(-1)).toBe("coffee cup");
+  });
+
   it("keeps the verified photo the requested subject reaches", async () => {
     const fetchMock = stub((query) => query.startsWith("choir") ? [photo("stock-choir", "choir singing in a church")] : []);
     const result = await materializeImages(slot, {
