@@ -2,24 +2,36 @@
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
-import { ALINA_BUILD_WAIT_NOTE, type AlinaBuildGoal } from "@/lib/kostnadsfri/alina-build-guide";
+import {
+  ALINA_BUILD_ANSWER_MAX,
+  ALINA_BUILD_WAIT_NOTE,
+  composeAlinaBuildRequest,
+  type AlinaBuildAnswer,
+  type AlinaBuildAnswers,
+  type AlinaBuildGuide,
+} from "@/lib/kostnadsfri/alina-build-guide";
 import {
   clearAlinaBuildGuide,
   restoreAlinaBuildGuide,
+  restoreAlinaBuildGuideFromSession,
+  updateAlinaBuildAnswers,
   useAlinaBuildGuideStore,
 } from "@/lib/kostnadsfri/alina-build-guide-store";
 import { AlinaPortrait } from "./alina-portrait";
 
 /**
  * Alinas kort i byggaren under det första kampanjbygget (ägarbeslut 2026-12-09).
- * Medan bygget pågår visar hon råd om affären, ett i taget, och frågar vad
- * sajten ska hjälpa till med först. När den första versionen finns föreslår hon
- * nästa ändring utifrån svaret, och kunden skickar den själv med ett tryck.
+ * Medan bygget pågår visar hon råd om affären, ett i taget, och ställer korta
+ * frågor om affären, en i taget: vad sajten ska hjälpa till med först, sedan
+ * högst fyra till. När den första versionen finns blir alla svar ETT förslag på
+ * första ändringen, och kunden skickar det själv med ett tryck.
  *
  * Kortet läser guiden ur `alina-build-guide-store`; texterna kommer färdiga från
- * servern (`alina-build-guide.ts`). Inget modellanrop görs här, och inget
- * skickas förrän kunden trycker på «Skicka som nästa ändring». Knappen följer
- * byggarens eget lås, som skrivfältet, och ett nekat förslag kommer tillbaka.
+ * servern (`alina-build-guide.ts`). Kundens egna ord stannar i lagret och
+ * fliken: kortet skickar inga händelser, och inget skickas förrän kunden
+ * trycker på «Skicka som nästa ändring». Under bygget finns ingen sådan knapp.
+ * Knappen följer byggarens eget lås, som skrivfältet, och ett nekat förslag
+ * kommer tillbaka med svaren.
  */
 
 /**
@@ -83,7 +95,6 @@ export function AlinaBuildGuideCard({
   const active = current && current.chatId === chatId ? current : null;
   const headingId = useId();
   const bodyId = useId();
-  const goalId = useId();
   const [index, setIndex] = useState(0);
   /** The customer stepped through the tips or answered the question: the tips stop changing by themselves for good. */
   const [held, setHeld] = useState(false);
@@ -93,23 +104,32 @@ export function AlinaBuildGuideCard({
   const [pointing, setPointing] = useState(false);
   const pointerRest = useRef<number | null>(null);
   const hidden = useSyncExternalStore(subscribeVisibility, isPageHidden, isPageHiddenOnServer);
-  const [goal, setGoal] = useState<AlinaBuildGoal | null>(null);
   const [collapsed, setCollapsed] = useState<boolean | null>(null);
   const isCollapsed = collapsed ?? startCollapsed;
 
-  // A new guide (a retried first build) starts from its first tip. The same
-  // guide coming back after a refused proposal keeps the chosen goal.
+  // After a reload: the guide and the answers come back from this tab.
+  useEffect(() => {
+    restoreAlinaBuildGuideFromSession(chatId);
+  }, [chatId]);
+
+  // A new guide (a retried first build) starts from its first tip. The answers
+  // live in the store, so a refused proposal comes back with them.
   const guide = active?.guide;
   const [shownGuide, setShownGuide] = useState(guide);
   if (guide && guide !== shownGuide) {
     setShownGuide(guide);
     setIndex(0);
     setHeld(false);
-    setGoal(null);
   }
 
   const finished = active?.phase === "finished";
-  const built = Boolean(finished && latestVersionId && latestVersionId !== active?.baseVersionId);
+  // A guide read back after a reload has no turn to follow in this page load:
+  // a newer version than the draft is the finished build, once nothing runs.
+  const built = Boolean(
+    (finished || (active?.restored && !locked)) &&
+    latestVersionId &&
+    latestVersionId !== active?.baseVersionId,
+  );
   const lastTip = Math.max((guide?.tips.length ?? 0) - 1, 0);
   const shownIndex = Math.min(index, lastTip);
 
@@ -117,8 +137,21 @@ export function AlinaBuildGuideCard({
   // starting over. Each pause starts the wait again from the beginning. With
   // reduced motion the tips still change, only without the fade (globals.css).
   useEffect(() => {
-    if (!active || finished || held || focused || pointing || hidden || isCollapsed || shownIndex >= lastTip) return;
-    const timer = window.setTimeout(() => setIndex((value) => Math.min(value + 1, lastTip)), ALINA_BUILD_TIP_MS);
+    if (
+      !active ||
+      finished ||
+      held ||
+      focused ||
+      pointing ||
+      hidden ||
+      isCollapsed ||
+      shownIndex >= lastTip
+    )
+      return;
+    const timer = window.setTimeout(
+      () => setIndex((value) => Math.min(value + 1, lastTip)),
+      ALINA_BUILD_TIP_MS,
+    );
     return () => window.clearTimeout(timer);
   }, [active, finished, held, focused, pointing, hidden, isCollapsed, shownIndex, lastTip]);
 
@@ -145,7 +178,10 @@ export function AlinaBuildGuideCard({
   // so Alina has nothing to add. The wait covers the version list catching up.
   useEffect(() => {
     if (!finished || built || locked) return;
-    const timer = window.setTimeout(() => clearAlinaBuildGuide(chatId ?? undefined), ALINA_BUILD_RESULT_GRACE_MS);
+    const timer = window.setTimeout(
+      () => clearAlinaBuildGuide(chatId ?? undefined),
+      ALINA_BUILD_RESULT_GRACE_MS,
+    );
     return () => window.clearTimeout(timer);
   }, [finished, built, locked, chatId]);
 
@@ -154,6 +190,8 @@ export function AlinaBuildGuideCard({
   if (finished && !built) return null;
 
   const tip = guide.tips[shownIndex];
+  // All answers as one proposal, made here and sent only by the customer's press.
+  const request = composeAlinaBuildRequest(guide, active.answers);
   const step = (delta: number) => {
     setHeld(true);
     setIndex((value) => (value + delta + guide.tips.length) % guide.tips.length);
@@ -203,7 +241,10 @@ export function AlinaBuildGuideCard({
           aria-label={isCollapsed ? "Visa Alinas råd" : "Fäll ihop Alinas råd"}
           onClick={() => setCollapsed(!isCollapsed)}
         >
-          <ChevronDown aria-hidden="true" className={`size-4 transition-transform motion-reduce:transition-none ${isCollapsed ? "rotate-180" : ""}`} />
+          <ChevronDown
+            aria-hidden="true"
+            className={`size-4 transition-transform motion-reduce:transition-none ${isCollapsed ? "rotate-180" : ""}`}
+          />
         </button>
         <button
           type="button"
@@ -215,7 +256,9 @@ export function AlinaBuildGuideCard({
         </button>
       </div>
 
-      <div id={bodyId} className={
+      <div
+        id={bodyId}
+        className={
           isCollapsed
             ? "hidden"
             : `flex max-h-[min(32rem,calc(100dvh-14rem))] flex-col gap-3 overflow-y-auto overscroll-contain border-t border-zinc-800 px-3 pt-3 pb-3 ${
@@ -228,23 +271,47 @@ export function AlinaBuildGuideCard({
                       "lg:max-h-[min(32rem,calc(100dvh-24rem))]"
                     : ""
               }`
-        }>
+        }
+      >
         {built ? (
           <p className="text-sm text-zinc-200">
             Titta igenom den i lugn och ro. Det som behöver era egna uppgifter är markerat.
           </p>
-        ) : (
-          <div>
+        ) : null}
+
+        {/* Frågan först: under bygget är den det enda kunden kan göra, så den ska synas utan rullning. */}
+        <AlinaBuildQuestions
+          guide={guide}
+          answers={active.answers}
+          built={built}
+          onChange={(update) => {
+            setHeld(true);
+            updateAlinaBuildAnswers(active.chatId, update);
+          }}
+        />
+
+        {built ? null : (
+          <div className="border-t border-zinc-800 pt-3">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium tracking-wide text-brand-teal uppercase">
+              <p className="text-brand-teal text-xs font-medium tracking-wide uppercase">
                 Råd {shownIndex + 1} av {guide.tips.length}
               </p>
               {guide.tips.length > 1 ? (
                 <div className="flex items-center">
-                  <button type="button" className={icon} aria-label="Förra rådet" onClick={() => step(-1)}>
+                  <button
+                    type="button"
+                    className={icon}
+                    aria-label="Förra rådet"
+                    onClick={() => step(-1)}
+                  >
                     <ChevronLeft aria-hidden="true" className="size-4" />
                   </button>
-                  <button type="button" className={icon} aria-label="Nästa råd" onClick={() => step(1)}>
+                  <button
+                    type="button"
+                    className={icon}
+                    aria-label="Nästa råd"
+                    onClick={() => step(1)}
+                  >
                     <ChevronRight aria-hidden="true" className="size-4" />
                   </button>
                 </div>
@@ -258,63 +325,201 @@ export function AlinaBuildGuideCard({
           </div>
         )}
 
-        <div role="group" aria-labelledby={goalId} className="flex flex-col gap-2 border-t border-zinc-800 pt-3">
-          <p id={goalId} className="text-sm font-medium text-zinc-100">
-            {guide.goalPrompt}
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {guide.goals.map((item) => (
+        {built && request ? (
+          <div aria-live="polite" className="flex flex-col gap-2 border-t border-zinc-800 pt-3">
+            <p className="text-brand-teal text-xs font-medium tracking-wide uppercase">
+              Det här blir er första ändring
+            </p>
+            <p
+              data-testid="alina-build-request"
+              className="rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm whitespace-pre-line text-zinc-100"
+            >
+              {request}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                key={item.id}
                 type="button"
-                aria-pressed={goal?.id === item.id}
-                className={chip(goal?.id === item.id)}
+                disabled={locked}
+                className={`bg-brand-teal hover:bg-brand-teal/90 rounded-full px-4 py-2 text-sm font-semibold text-zinc-950 disabled:opacity-60 ${focus}`}
                 onClick={() => {
-                  setHeld(true);
-                  setGoal(goal?.id === item.id ? null : item);
+                  const shown = active;
+                  clearAlinaBuildGuide(shown.chatId);
+                  void Promise.resolve(onRequest(request)).then((ran) => {
+                    if (ran === false) restoreAlinaBuildGuide(shown);
+                  });
                 }}
               >
-                {item.label}
+                Skicka som nästa ändring
               </button>
-            ))}
+              <span className="text-xs text-zinc-400">
+                Räknas som en ändring. Ni kan också skriva själva i chatten.
+              </span>
+            </div>
           </div>
-          <div aria-live="polite" className="flex flex-col gap-2">
-            {goal ? (
-              <>
-                <p className="text-sm text-zinc-300">{goal.advice}</p>
-                {built ? (
-                  <>
-                    <p className="rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-zinc-100">
-                      {goal.request}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={locked}
-                        className={`rounded-full bg-brand-teal px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-brand-teal/90 disabled:opacity-60 ${focus}`}
-                        onClick={() => {
-                          const shown = active;
-                          clearAlinaBuildGuide(shown.chatId);
-                          void Promise.resolve(onRequest(goal.request)).then((ran) => {
-                            if (ran === false) restoreAlinaBuildGuide(shown);
-                          });
-                        }}
-                      >
-                        Skicka som nästa ändring
-                      </button>
-                      <span className="text-xs text-zinc-400">Räknas som en ändring. Ni kan också skriva själva i chatten.</span>
-                    </div>
-                  </>
-                ) : (
-                  <p className="text-xs text-zinc-400">
-                    När den första versionen är klar föreslår jag en ändring för det, som ni skickar med ett tryck.
-                  </p>
-                )}
-              </>
-            ) : null}
-          </div>
-        </div>
+        ) : null}
       </div>
     </aside>
+  );
+}
+
+const link = `rounded-full px-2 py-1 text-sm text-zinc-300 underline-offset-4 hover:text-white hover:underline ${focus}`;
+const next = `shrink-0 rounded-full border border-brand-teal/60 px-3 py-1 text-sm font-medium text-zinc-50 hover:bg-brand-teal/15 ${focus}`;
+const small = (selected: boolean) => chip(selected).replace("py-1.5", "py-1");
+
+/** Bygget som pågår har fått sina instruktioner: svaren används i nästa version. */
+export const ALINA_BUILD_QUESTIONS_NOTE =
+  "Bygget som pågår har redan sina instruktioner. Era svar blir en ändring som ni skickar med ett tryck när första versionen är klar.";
+
+/**
+ * Frågorna en i taget: målfrågan och sedan följdfrågorna. Varje fråga går att
+ * hoppa över. Svaren sparas i lagret direkt, så en omladdning eller ett nekat
+ * förslag inte tappar dem; de lämnar aldrig webbläsaren härifrån.
+ *
+ * Tätt med flit: frågan, valen och knappen vidare ska rymmas utan rullning i
+ * kortets kropp under bygget också i ett fönster på 1280×720. Därför står
+ * räknaren och «Tillbaka» på frågans rad och knappen vidare i valens eller
+ * fältets rad.
+ */
+function AlinaBuildQuestions({
+  guide,
+  answers,
+  built,
+  onChange,
+}: {
+  guide: AlinaBuildGuide;
+  answers: AlinaBuildAnswers;
+  built: boolean;
+  onChange: (update: (answers: AlinaBuildAnswers) => AlinaBuildAnswers) => void;
+}) {
+  const promptId = useId();
+  const total = 1 + guide.questions.length;
+  const current = Math.min(Math.max(answers.step, 0), total);
+  const goal = answers.goalId ? guide.goals.find((item) => item.id === answers.goalId) : undefined;
+  const go = (target: number) => onChange((value) => ({ ...value, step: target }));
+  const frame = "flex flex-col gap-1.5 border-zinc-800 not-first:border-t not-first:pt-3";
+  const note = built ? null : <p className="text-xs text-zinc-400">{ALINA_BUILD_QUESTIONS_NOTE}</p>;
+
+  if (current >= total) {
+    return (
+      <div className={frame} data-question="klar">
+        {built ? null : (
+          <p className="text-sm text-zinc-200">Tack. Fler frågor har jag inte just nu.</p>
+        )}
+        {note}
+        <button type="button" className={`self-start ${link}`} onClick={() => go(0)}>
+          Ändra svaren
+        </button>
+      </div>
+    );
+  }
+
+  const item = current === 0 ? null : guide.questions[current - 1];
+  const answer: AlinaBuildAnswer | undefined =
+    item && Object.hasOwn(answers.questions, item.id) ? answers.questions[item.id] : undefined;
+  const answered = item ? Boolean(answer) : Boolean(goal);
+  const choices = item ? item.choices : guide.goals;
+  const chosen = item
+    ? answer && "choiceId" in answer
+      ? answer.choiceId
+      : null
+    : (goal?.id ?? null);
+  const setAnswer = (value: AlinaBuildAnswer | null) => {
+    if (!item) return;
+    onChange((previous) => {
+      const questions = { ...previous.questions };
+      if (value) questions[item.id] = value;
+      else delete questions[item.id];
+      return { ...previous, questions };
+    });
+  };
+  const choose = (id: string) => {
+    if (!item)
+      onChange((previous) => ({ ...previous, goalId: previous.goalId === id ? undefined : id }));
+    else setAnswer(chosen === id ? null : { choiceId: id });
+  };
+  const last = current === total - 1;
+  const onward = (
+    <button type="button" className={next} onClick={() => go(current + 1)}>
+      {answered ? (last ? "Klar" : "Nästa fråga") : "Hoppa över"}
+    </button>
+  );
+
+  return (
+    <div
+      role="group"
+      aria-labelledby={promptId}
+      className={frame}
+      data-question={item ? item.id : "mal"}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <p id={promptId} aria-live="polite" className="text-sm font-medium text-zinc-100">
+          {item ? item.prompt : guide.goalPrompt}
+        </p>
+        <div className="flex shrink-0 items-center gap-0.5 text-xs text-zinc-400">
+          {current > 0 ? (
+            <button
+              type="button"
+              className={`${icon} size-6`}
+              aria-label="Förra frågan"
+              onClick={() => go(current - 1)}
+            >
+              <ChevronLeft aria-hidden="true" className="size-3.5" />
+            </button>
+          ) : null}
+          {total > 1 ? (
+            <span>
+              <span className="sr-only">Fråga </span>
+              {current + 1} av {total}
+            </span>
+          ) : null}
+        </div>
+      </div>
+      {choices.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {choices.map((choice) => (
+            <button
+              key={choice.id}
+              type="button"
+              aria-pressed={chosen === choice.id}
+              className={small(chosen === choice.id)}
+              onClick={() => choose(choice.id)}
+            >
+              {choice.label}
+            </button>
+          ))}
+          {item ? null : onward}
+        </div>
+      ) : null}
+      {item ? (
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            aria-label={item.freeTextLabel}
+            maxLength={ALINA_BUILD_ANSWER_MAX}
+            autoComplete="off"
+            enterKeyHint={last ? "done" : "next"}
+            placeholder={item.placeholder}
+            value={answer && "text" in answer ? answer.text : ""}
+            onChange={(event) => {
+              const value = event.target.value.slice(0, ALINA_BUILD_ANSWER_MAX);
+              setAnswer(value.trim() ? { text: value } : null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                go(current + 1);
+              }
+            }}
+            className={`min-w-0 flex-1 rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 text-sm text-zinc-50 placeholder:text-zinc-500 ${focus}`}
+          />
+          {onward}
+        </div>
+      ) : goal ? (
+        <p aria-live="polite" className="text-sm text-zinc-300">
+          {goal.advice}
+        </p>
+      ) : null}
+      {note}
+    </div>
   );
 }

@@ -165,25 +165,43 @@ underlaget. Utan val leder utkastets färger och ton. Stilen visas inte när
 ingen fri ändring finns kvar, eftersom inget bygge då startar. Källa:
 `src/lib/kostnadsfri/alina-style.ts`.
 
-Alinas råd under bygget (ägarbeslut 2026-12-09): medan det första bygget pågår
-i byggaren visar Alina ett kort med råd om affären i stället för att byggaren
-bara säger att den arbetar: vad som brukar avgöra om sajten ger kunder, utifrån
-vad företaget ville att besökarna ska göra och vilka delar som valdes, och att
-resultatet är en startpunkt. Hon frågar också vad sajten ska hjälpa till med
-först. När den första versionen finns föreslår hon nästa ändring för det målet,
-och kunden skickar den själv med ett tryck; den räknas som en vanlig ändring.
-Inget skickas av sig självt. Råden är fast manus (högst fyra, ett mål av fyra),
-utan modellanrop och utan kostnad, och byggs bara av planens delar och svarens
-id:n: aldrig fritext eller registeruppgifter (D3), och inga siffror utlovas.
-Servern lägger dem i byggstartens svar (`guide` i
-`POST /api/kostnadsfri/quick-start`); byggaren håller dem bara i minnet, så en
-omladdning under bygget tar bort kortet men inte bygget. Kortet tiger när bygget
-inte kom i gång eller inte gav någon ny version, eftersom chatten då redan har
-sagt vad som hände. Rådet om målet och målet «Fler bokningar» utgår om kunden
-tog bort målets egen del ur planen. Skickaknappen följer byggarens lås, som
+Alinas råd och frågor under bygget (ägarbeslut 2026-12-09, två rader):
+medan det första bygget pågår i byggaren visar Alina ett kort med råd om
+affären i stället för att byggaren bara säger att den arbetar: vad som brukar
+avgöra om sajten ger kunder, utifrån vad företaget ville att besökarna ska göra
+och vilka delar som valdes, och att resultatet är en startpunkt. Hon ställer
+också korta frågor om affären, en i taget, och varje fråga går att hoppa över:
+först vad sajten ska hjälpa till med (fyra mål), sedan högst fyra till ur
+planens delar: vad som säljer mest (i delens ord: tjänster, utbud, sortiment),
+vilka kunderna är (privatpersoner, företag, båda eller egna ord), orter när
+«Var vi arbetar» finns, öppettider när «Hitta hit och öppettider» finns, och
+sist telefon och e-post. Finns både orter och öppettider utgår frågan om
+kunderna. Förslagssidans frågor ställs inte igen. Under bygget står frågan
+först i kortet, före råden, och kortet säger att bygget som pågår redan har
+sina instruktioner. När den första versionen finns blir alla svar ETT förslag
+på första ändringen («Det här blir er första ändring»): målets mening och en
+rad per svar, sist «Behåll resten av sajten som den är.» Kunden skickar det
+själv med ett tryck; det räknas som en vanlig ändring. Inget skickas av sig
+självt, och under bygget finns ingen knapp att skicka med.
+
+Råden och frågorna är fast manus utan modellanrop och utan kostnad, byggt av
+planens delar och svarens id:n: aldrig registeruppgifter (D3), och inga siffror
+utlovas. Kundens egna svar (högst 200 tecken per svar) är kundens ord om sitt
+eget företag och hamnar bara i kundens eget meddelande till byggaren: de
+stannar i webbläsaren (`sessionStorage`, bara fliken, högst två timmar) tills
+kunden trycker, och går aldrig till servern före det, till analyshändelser,
+till loggar eller till Alinas röst. Servern lägger guiden i byggstartens svar
+(`guide` i `POST /api/kostnadsfri/quick-start`); byggaren sparar guiden och
+svaren i fliken, så en omladdning under bygget tappar dem inte. En guide som
+lästs tillbaka efter en omladdning räknar en nyare version än utkastet som det
+färdiga bygget när byggaren inte är låst. Kortet tiger när bygget inte kom i
+gång eller inte gav någon ny version, eftersom chatten då redan har sagt vad
+som hände. Rådet om målet och målet «Fler bokningar» utgår om kunden tog bort
+målets egen del ur planen. Skickaknappen följer byggarens lås, som
 skrivfältet. När kunden skickar förslaget eller en egen ändring efter bygget
-tas kortet bort; nekas turen innan något skrivits visas kortet igen. Källa:
-`src/lib/kostnadsfri/alina-build-guide.ts` och
+tas kortet bort ur sidan och fliken; nekas turen innan något skrivits visas
+kortet igen med svaren. Källa: `src/lib/kostnadsfri/alina-build-guide.ts`,
+`src/lib/kostnadsfri/alina-build-guide-store.ts` och
 `src/components/kostnadsfri/alina-build-guide-card.tsx`.
 
 Alinas byggplan (ägarbeslut 2026-12-08): när ett bygge kommer att starta visar
