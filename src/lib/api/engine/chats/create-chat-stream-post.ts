@@ -338,10 +338,13 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         // selects capabilities (`capabilityDetection = interpretation`), or the
         // seeds would be lost on today's path.
         const auditCapabilitiesMode = auditPayload ? getInterpretationMode("auditCapabilities") : "keyword";
-        const auditInterpreted = auditCapabilitiesMode === "interpretation" && !skipsInterpretationForTurn &&
+        const auditDecidable = !skipsInterpretationForTurn &&
           getInterpretationMode("capabilityDetection") === "interpretation";
+        const auditInterpreted = auditCapabilitiesMode === "interpretation" && auditDecidable;
         const auditSeedsCapabilities = !auditInterpreted;
-        if (auditPayload && auditCapabilitiesMode === "shadow") {
+        // The shadow logs only what `interpretation` would really drop: on a
+        // technical or preserved turn, or without the decision, the seeds stay.
+        if (auditPayload && auditCapabilitiesMode === "shadow" && auditDecidable) {
           logInterpretationShadowDiff({
             point: "auditCapabilities",
             source: "fallback",

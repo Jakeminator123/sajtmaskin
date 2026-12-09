@@ -112,6 +112,18 @@ describe("provider contracts from the interpretation", () => {
     expect(ctx.contracts.envVars.some(({ key }) => key.includes("CLERK"))).toBe(false);
   });
 
+  it("lets a negated reference stay negative even though its quote names it (Swish, inte Stripe)", () => {
+    const ctx = inferPreGenerationContracts({
+      prompt: "Kunderna ska betala med Swish, inte Stripe.",
+      buildIntent: "website",
+      capabilities: flags({ needsPayments: true }),
+      interpretation: { ...none(), selected: ["payments"], namedProviders: ["Swish", "Stripe"] },
+    });
+    expect(ctx.contracts.integrations.some(({ providerKey }) => providerKey === "stripe")).toBe(false);
+    expect(ctx.contracts.envVars.some(({ key }) => key.includes("STRIPE"))).toBe(false);
+    expect(ctx.contracts.integrations).toContainEqual(expect.objectContaining({ provider: "Swish" }));
+  });
+
   it("keeps a Supabase no scoped to its capability under a chosen provider", () => {
     const ctx = inferPreGenerationContracts({
       prompt: "Use Supabase for the database. Do not use Supabase auth.",
@@ -149,6 +161,26 @@ describe("dataMode from the interpretation", () => {
     });
     expect(ctx.contracts.dataMode).toBe("persisted");
     expect(chosen(ctx)).toEqual(["database:postgres"]);
+  });
+
+  it.each([
+    ["an inherited database contract", {
+      inheritedIntegrations: [{
+        kind: "database" as const, providerKey: "postgres", dossierCapability: "database", selectionSource: "explicit" as const,
+        provider: "Postgres", name: "Postgres", reason: "", status: "chosen" as const, envVars: [],
+      }],
+    }],
+    ["the project's own database evidence", {
+      projectProviderEvidence: [{ kind: "database" as const, providerKey: "postgres", dossierCapability: "database", packageRoot: "drizzle-orm" }],
+    }],
+  ])("keeps persisted on a neutral follow-up with %s, and a grounded removal still drops it", (_name, project) => {
+    const run = (interpretation: ContractInterpretation, buildIntent: "website" | "app") =>
+      inferPreGenerationContracts({
+        prompt: "Gör rubriken större.", buildIntent, capabilities: flags(), interpretation, ...project,
+      }).contracts.dataMode;
+    expect(run(none(), "website")).toBe("persisted");
+    expect(run({ ...none(), dataMode: "static" }, "app")).toBe("persisted");
+    expect(run({ ...none(), removed: ["database"] }, "website")).toBe("none");
   });
 
   it("maps static and mocked, and falls back by build intent", () => {

@@ -122,9 +122,31 @@ describe("integrationContracts = interpretation", () => {
     vi.stubEnv(CONTRACTS_KEY, "shadow");
     const shadow = await resolve(f8());
     expect(authProviders(shadow)).toEqual(authProviders(keyword));
+    expect(shadow.preGenerationContracts).toEqual(keyword.preGenerationContracts);
+    expect(shadow.dossierSelection?.selected.map(({ entry }) => entry.id))
+      .toEqual(keyword.dossierSelection?.selected.map(({ entry }) => entry.id));
     const [diff] = diffLogs().filter((payload) => (payload as { point: string }).point === "integrationContracts");
     expect(diff).toMatchObject({ point: "integrationContracts", source: "intent" });
     expect((diff as { interpretationOnly: string[] }).interpretationOnly).toContain("auth:supabase");
+  });
+
+  it.each([
+    ["portal words", { originalCustomerPrompt: "Länka till vår portal på en annan sajt från menyn.", generationMode: "init" as const }],
+    ["a provider no", { originalCustomerPrompt: "Build login, but do not use Clerk", generationMode: "init" as const }],
+    ["checkout words in the brief", {
+      originalCustomerPrompt: "En enkel sajt för vår butik.", generationMode: "init" as const,
+      brief: { mustHave: ["Stripe checkout för onlinebetalning"], oneSentencePitch: "Spara kunddata i en portal" },
+    }],
+  ])("shadow keeps every contract field of keyword: %s", async (_name, input) => {
+    const turn = (): Partial<OrchestrationInput> => ({
+      ...input,
+      interpretationCandidate: { source: "brief", value: answer({ dataMode: "persisted" }) },
+    });
+    vi.stubEnv(CONTRACTS_KEY, "keyword");
+    const keyword = await resolve(turn());
+    vi.stubEnv(CONTRACTS_KEY, "shadow");
+    const shadow = await resolve(turn());
+    expect(shadow.preGenerationContracts).toEqual(keyword.preGenerationContracts);
   });
 
   it("stays on today's path without a decision (capabilityDetection keyword)", async () => {
@@ -156,6 +178,34 @@ describe("integrationContracts = interpretation", () => {
     });
     expect(stored.preGenerationContracts.contracts.dataMode).toBe("persisted");
     expect(stored.preGenerationContracts.contracts.integrations.map(({ providerKey }) => providerKey)).toContain("postgres");
+  });
+
+  it("keeps persisted on a neutral follow-up for a site that has a database (mergvakt finding 5)", async () => {
+    const prompt = "Gör rubriken större.";
+    const previousFilePaths = filesOf("postgres-drizzle");
+    const turn = (): Partial<OrchestrationInput> => ({
+      originalCustomerPrompt: prompt, generationMode: "followUp", lifecycleStage: "integrations",
+      brief: { mustHave: ["Bokningar sparas i en databas"], oneSentencePitch: "Frisör med onlinebokning" },
+      previousFilePaths, previousFilesCount: previousFilePaths.length, existingRoutePaths: ["/"],
+      followUpContract: {
+        baseVersionId: null, snapshotBrief: null, scaffoldId: null, variantId: null,
+        routePlan: { existingRoutePaths: ["/"], existingShellRoutePaths: [] },
+        capabilities: ["database"], removedCapabilities: [], qualityTarget: null, previewSessionId: null,
+        inheritedProviderContracts: [{
+          kind: "database", providerKey: "postgres", dossierCapability: "database", selectionSource: "explicit",
+          provider: "Postgres", name: "Postgres", reason: "", status: "chosen", envVars: [],
+        }],
+      },
+      interpretationCandidate: { source: "intent", value: answer({}) },
+    });
+    vi.stubEnv(CAPABILITY_KEY, "keyword");
+    vi.stubEnv(CONTRACTS_KEY, "keyword");
+    const keyword = await resolve(turn());
+    vi.stubEnv(CAPABILITY_KEY, "interpretation");
+    vi.stubEnv(CONTRACTS_KEY, "interpretation");
+    const interpreted = await resolve(turn());
+    expect(keyword.preGenerationContracts.contracts.dataMode).toBe("persisted");
+    expect(interpreted.preGenerationContracts.contracts.dataMode).toBe("persisted");
   });
 });
 

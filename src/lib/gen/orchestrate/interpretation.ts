@@ -315,11 +315,14 @@ export function contractInterpretationFromDecision(
 
 /** A catalog id, optionally with a validator reason: `booking`, `map-display:ungrounded`, `unknown:unknown_id`. */
 const LOGGABLE_ENTRY = /^([a-z0-9]+(?:-[a-z0-9]+)*|\*)(?::([a-z_]+))?$/;
+/** Validator fields that are not catalog ids but carry a reason (`data-mode:ungrounded`). */
+const LOGGABLE_FIELD_IDS = new Set([UNKNOWN_ID, "*", "data-mode"]);
 
 /**
- * Only catalog ids (and `unknown`/`*` with a reason) may reach the shadow
- * log. The diff fields are free strings, so this is the one place that keeps
- * customer text out of `[interpretation] diff`, whatever the callers pass.
+ * Only catalog ids (and `unknown`/`*`/`data-mode` with a reason) may reach
+ * the shadow log. The diff fields are free strings, so this is the one place
+ * that keeps customer text out of `[interpretation] diff`, whatever the
+ * callers pass.
  */
 export function loggableInterpretationIds(values: Iterable<string>, { withReason = false } = {}): string[] {
   return [...values].filter((value) => {
@@ -327,7 +330,7 @@ export function loggableInterpretationIds(values: Iterable<string>, { withReason
     if (!match) return false;
     const [, id, reason] = match;
     if (withReason !== Boolean(reason)) return false;
-    return id === "*" || id === UNKNOWN_ID ? withReason : isCustomerCapabilityId(id!);
+    return LOGGABLE_FIELD_IDS.has(id!) ? withReason : isCustomerCapabilityId(id!);
   });
 }
 

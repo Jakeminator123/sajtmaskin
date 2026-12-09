@@ -371,13 +371,20 @@ function inferDataMode(
   return "none";
 }
 
-/** `dataMode` from the interpretation; the validator lets `persisted` through only with a selected database. */
+/**
+ * `dataMode` from the interpretation; the validator lets `persisted` through
+ * only with a selected database. A database the project already has (a chosen
+ * inherited database contract, or the project's own provider evidence) keeps
+ * `persisted`: a neutral follow-up does not drop it, and only a grounded
+ * removal (suppressBackend) does. Today's path reads it from the brief's words.
+ */
 function interpretedDataMode(
   buildIntent: BuildIntent,
   interpretation: ContractInterpretation,
   capabilities: InferredCapabilities,
+  projectHasDatabase: boolean,
 ): PlanContracts["dataMode"] {
-  if (interpretation.dataMode === "persisted" || capabilities.needsDatabase) return "persisted";
+  if (interpretation.dataMode === "persisted" || capabilities.needsDatabase || projectHasDatabase) return "persisted";
   if (interpretation.dataMode === "mocked") return "mocked";
   if (interpretation.dataMode === "static") return "none";
   return buildIntent === "app" ? "mocked" : "none";
@@ -440,12 +447,17 @@ export function inferPreGenerationContracts(params: {
   const integrations: PlanIntegrationContract[] = [];
   const envVars: PlanEnvVarContract[] = [];
   const unresolvedDecisions: PreGenerationContractContext["unresolvedDecisions"] = [];
+  const projectHasDatabase =
+    inheritedIntegrations.some((contract) =>
+      contract.status === "chosen" &&
+      (contract.dossierCapability ?? (contract.kind === "database" ? "database" : undefined)) === "database") ||
+    projectProviderEvidence.some((evidence) => evidence.dossierCapability === "database");
 
   const contracts: PlanContracts = {
     dataMode: suppressBackend
       ? "none"
       : interpreted
-        ? interpretedDataMode(buildIntent, interpreted, effectiveCapabilities)
+        ? interpretedDataMode(buildIntent, interpreted, effectiveCapabilities, projectHasDatabase)
         : inferDataMode(buildIntent, corpus, effectiveCapabilities),
     integrations,
     envVars,
