@@ -211,6 +211,10 @@ function sideOf(panel: HTMLElement, name: string) {
 const skip = (panel: HTMLElement, questionId: string) =>
   fireEvent.click(within(sideOf(panel, questionId)).getByRole("button", { name: "Hoppa över" }));
 const skipAll = (panel: HTMLElement) => alina.questions.forEach((question) => skip(panel, question.id));
+/** Testmiljöns `matchMedia` svarar nej på allt, alltså en telefon. Det här är en skärm från 640 px. */
+const wideScreen = () =>
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(min-width: 40rem)", media: query,
+    addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
 
 describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
   it("visar den grå grundsidan med skannerlinje och «Alina skriver» innan tillståndet kommer", async () => {
@@ -607,6 +611,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
   });
 
   it("rapporterar trattsteg med mejlets token: sidvisning, visade och besvarade frågor med tid, sidtid", async () => {
+    wideScreen();
     const fetchMock = answerFlow({ remaining: 3, canStart: true, inBuilder: false });
     render(<QuickDemoPage {...mailProps} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
@@ -646,9 +651,8 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
   });
 
   it("räknar på mobil en fråga som visad först när dess sida bläddras fram, och bara det första utfallet", async () => {
-    // Arket på en telefon: sidorna ligger på rad och en i taget är i bild.
-    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(2340);
-    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(390);
+    // Arket på en telefon (under 640 px, som testmiljöns `matchMedia` svarar):
+    // sidorna ligger på rad och en i taget är i bild.
     try {
       const fetchMock = answerFlow({ remaining: 3, canStart: true, inBuilder: false });
       render(<QuickDemoPage {...mailProps} />);
@@ -675,6 +679,45 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     } finally {
       vi.restoreAllMocks();
     }
+  });
+
+  // Granskningsfynd: under utvikningen sticker sidorna ut ur nätet, så nätets
+  // mätta bredd fick en surfplatta att se ut som det bläddrade arket.
+  it("räknar alla frågor som visade från 640 px även när nätet mäts bredare än sin ruta", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(815);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(736);
+    wideScreen();
+    try {
+      const fetchMock = answerFlow({ remaining: 3, canStart: true, inBuilder: false });
+      render(<QuickDemoPage {...mailProps} />);
+      await screen.findByRole("heading", { name: alina.questions[0].prompt });
+      const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+      await waitFor(() => expect(within(panel).getByTestId("alina-cube").dataset.cube).toBe("open"));
+      act(() => {
+        window.dispatchEvent(new Event("pagehide"));
+      });
+      const events = fetchMock.mock.calls
+        .filter((call) => String(call[0]) === "/api/kostnadsfri/jalles-taxi-ab/steg")
+        .flatMap((call) => bodyOf(call).events) as Array<{ event: string }>;
+      expect(events.map((item) => item.event)).toEqual([
+        "sidvisning", "fraga1-visad", "fraga2-visad", "fraga3-visad", "sidtid",
+      ]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("flyttar fokus till frågan när ett svar tas tillbaka med «Ändra svaret»", async () => {
+    answerFlow({ remaining: 3, canStart: true, inBuilder: false });
+    render(<QuickDemoPage {...mailProps} />);
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    fireEvent.click(within(sideOf(panel, "action")).getByRole("button", { name: "Hoppa över" }));
+    const change = await within(sideOf(panel, "action")).findByRole("button", { name: "Ändra svaret" });
+    change.focus();
+    fireEvent.click(change);
+    const question = within(sideOf(panel, "action")).getByRole("heading", { name: alina.questions[1].prompt });
+    await waitFor(() => expect(document.activeElement).toBe(question));
   });
 
   // Granskningsfynd på #2021: loggen behåller största värdet per besök, så ett

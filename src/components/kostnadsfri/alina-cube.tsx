@@ -49,6 +49,9 @@ import { alinaCurrentVoiceLine } from "@/lib/kostnadsfri/alina-voice-lines";
  */
 
 export const ALINA_PANEL_LABEL = "Alina, Sajtmaskins sajtagent";
+
+/** Tailwind's `sm`: from here the net is a grid (`sm:grid`), below it the paged sheet. */
+const NET_GRID_QUERY = "(min-width: 40rem)";
 const ALINA_PORTRAIT_SRC = "/images/alina-portratt.webp";
 
 /** Ett svar som det visas på sin sida. `label` är det kunden ser. */
@@ -703,6 +706,7 @@ export function AlinaCube({
   const buildRef = useRef<HTMLButtonElement>(null);
   const netRef = useRef<HTMLDivElement>(null);
   const answeredCount = useRef(returning ? -1 : answers.length);
+  const answeredIds = useRef<AlinaQuestionId[]>(answers.map((item) => item.questionId));
   /** The side shown in the phone's sheet. */
   const [shown, setShown] = useState(0);
 
@@ -733,20 +737,20 @@ export function AlinaCube({
   }
 
   // Which questions the visitor has had on screen (the page's funnel log). The
-  // net is paged when it scrolls sideways; otherwise every side is in view.
+  // net is a grid with every side in view from `sm`; below that it is the paged
+  // sheet. The breakpoint decides, not the net's measured width: while the sides
+  // unfold they stick out of the net and would look like a scrolling row.
   const questionCount = questions.length;
   useEffect(() => {
     if (!onQuestionsShown || !unfolded) return;
+    const grid = typeof window.matchMedia === "function" ? window.matchMedia(NET_GRID_QUERY) : null;
     const report = () => {
-      const net = netRef.current;
-      if (!net) return;
-      const paged = net.scrollWidth > net.clientWidth + 1;
-      if (!paged) onQuestionsShown(Array.from({ length: questionCount }, (_, index) => index + 1));
+      if (!grid || grid.matches) onQuestionsShown(Array.from({ length: questionCount }, (_, index) => index + 1));
       else if (shown >= 1 && shown <= questionCount) onQuestionsShown([shown]);
     };
     report();
-    window.addEventListener("resize", report);
-    return () => window.removeEventListener("resize", report);
+    grid?.addEventListener("change", report);
+    return () => grid?.removeEventListener("change", report);
   }, [onQuestionsShown, unfolded, shown, questionCount]);
 
   // Focus follows the answers, but is never taken at the first view. Back from a
@@ -756,8 +760,17 @@ export function AlinaCube({
     if (answeredCount.current === answers.length) return;
     const fewer = answers.length < answeredCount.current;
     answeredCount.current = answers.length;
-    // An answer taken back leaves focus on its own side, where the choices now are.
-    if (fewer) return;
+    const before = answeredIds.current;
+    answeredIds.current = answers.map((item) => item.questionId);
+    if (fewer) {
+      // «Ändra svaret» is gone with the answer: focus goes to that side's
+      // question, where the choices now are.
+      const reopened = before.find((id) => !answeredIds.current.includes(id));
+      if (reopened) {
+        netRef.current?.querySelector<HTMLElement>(`[data-side="${reopened}"] h2`)?.focus({ preventScroll: true });
+      }
+      return;
+    }
     (done ? buildRef.current : currentRef.current)?.focus({ preventScroll: true });
     const next = done ? total - 1 : 1 + questions.findIndex((question) => question.id === current?.id);
     showSide(next);
