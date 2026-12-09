@@ -132,7 +132,8 @@ updates:
           # manually, never grouped as "low-risk" (see "Baseline-pinnade paket").
           - "lucide-react"
     # Majors are handled manually per domain (see docs/dependency-policy.md).
-    # Security updates are exempt from version-update ignores and still surface.
+    # Security updates are exempt from `update-types` ignores and still surface.
+    # A name-only ignore (the two rows below the majors rule) blocks them too.
     ignore:
       - dependency-name: "*"
         update-types:
@@ -143,7 +144,9 @@ updates:
       # Höjs bara för hand tillsammans med `@sparticuz/chromium` på samma
       # Chromium-major (docs/dependency-policy.md, «Playwright — två spår»).
       # En ensam höjning byter Chromium-major och gör browser.test.ts rött;
-      # #750 och #2046 stängdes av det skälet.
+      # #750 och #2046 stängdes av det skälet. Raden stoppar även säkerhets-PR
+      # för paketet; ett larm syns under Security → Dependabot och åtgärdas för
+      # hand tillsammans med Sparticuz.
       - dependency-name: "playwright-core"
 
   - package-ecosystem: "github-actions"

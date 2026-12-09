@@ -19,8 +19,13 @@ import { componentIdSchema } from "./registry-item-id";
 
 export const COMPONENT_SEARCH_MAX_QUERIES = 3;
 export const COMPONENT_SEARCH_MAX_HITS_PER_QUERY = 6;
+/** Register som en sökning kan begränsas till (`registries`). */
+export const COMPONENT_SEARCH_MAX_REGISTRIES = 6;
 const QUERY_MAX_CHARS = 80;
 const HIT_DESCRIPTION_MAX_CHARS = 140;
+const REGISTRY_NAMESPACE = /^@[a-z0-9][a-z0-9_-]{0,63}$/u;
+
+export const componentSearchRegistrySchema = z.string().regex(REGISTRY_NAMESPACE);
 
 /** Prefix för den interna turen; `agent-message-kind.ts` visar den som statusrad. */
 export const COMPONENT_SEARCH_TURN_PREFIX = "[Registerträffar]";
@@ -38,6 +43,18 @@ export const searchComponentsActionSchema = z.object({
     });
     return [...new Set(valid)].slice(0, COMPONENT_SEARCH_MAX_QUERIES);
   }).refine((queries) => queries.length > 0),
+  /**
+   * Valfritt: sök bara i dessa register ("@shadcn", "@tailark-oss" …). Servern
+   * söker bara i påslagna register och säger vilka den hoppade över.
+   */
+  registries: z.array(z.unknown()).max(12).optional().catch(undefined).transform((entries) => {
+    const valid = (entries ?? []).flatMap((entry) => {
+      const namespace = typeof entry === "string" ? entry.trim().toLowerCase() : "";
+      return REGISTRY_NAMESPACE.test(namespace) ? [namespace] : [];
+    });
+    const unique = [...new Set(valid)].slice(0, COMPONENT_SEARCH_MAX_REGISTRIES);
+    return unique.length ? unique : undefined;
+  }),
   reason: z.string().trim().max(200).optional().catch(undefined),
 });
 
@@ -98,19 +115,33 @@ function hitLine(hit: ComponentSearchHit): string {
  * begränsat av schemat, så turen ryms under chat-transportens tak per
  * meddelande; klippningen sist är bara ett skydd och låses av ett test.
  */
-export function buildComponentSearchTurn(results: readonly ComponentSearchResult[]): string {
+export function buildComponentSearchTurn(
+  results: readonly ComponentSearchResult[],
+  options: { ignoredRegistries?: readonly string[] } = {},
+): string {
+  const ignored = options.ignoredRegistries?.length
+    ? `Inte påslagna i Sajtmaskin, så sökningen hoppade över dem: ${options.ignoredRegistries.join(", ")}. ` +
+      "Föreslå inga block därifrån."
+    : null;
   const total = results.reduce((sum, result) => sum + result.hits.length, 0);
   if (total === 0) {
-    return `${COMPONENT_SEARCH_TURN_PREFIX} Inga träffar i registren för ${results
-      .map((result) => `"${result.query}"`).join(", ") || "sökfraserna"}. ` +
-      "Pröva en gång till med kortare engelska ord för blocktypen (till exempel \"bar chart\", \"pricing\", \"timeline\"), " +
-      "eller säg rakt ut att registren saknar ett passande block och erbjud ett vanligt bygge.";
+    return [`${COMPONENT_SEARCH_TURN_PREFIX} Inga träffar i registren för ${results
+      .map((result) => `"${result.query}"`).join(", ") || "sökfraserna"}.`, ignored,
+    "Pröva en gång till med kortare engelska ord för blocktypen (till exempel \"bar chart\", \"pricing\", \"timeline\") " +
+      "eller utan registries, eller säg rakt ut att registren saknar ett passande block och erbjud ett vanligt bygge."]
+      .filter(Boolean).join(" ");
   }
   const sections = results.map((result) =>
     result.hits.length
       ? [`Sökfras "${result.query}":`, ...result.hits.map(hitLine)].join("\n")
       : `Sökfras "${result.query}": inga träffar.`);
-  return [TURN_INTRO, ...sections].join("\n\n").slice(0, OPENCLAW_CHAT_MAX_CONTENT_CHARS);
+  return [TURN_INTRO, ...(ignored ? [ignored] : []), ...sections].join("\n\n").slice(0, OPENCLAW_CHAT_MAX_CONTENT_CHARS);
+}
+
+/** Svarets `ignoredRegistries`: bara giltiga registernamn, annars inget. */
+export function parseIgnoredRegistries(value: unknown): string[] {
+  const parsed = z.array(componentSearchRegistrySchema).max(COMPONENT_SEARCH_MAX_REGISTRIES).safeParse(value);
+  return parsed.success ? parsed.data : [];
 }
 
 /** Beskedet när katalogen inte gick att nå: agenten får föreslå med sökfraser i stället. */
