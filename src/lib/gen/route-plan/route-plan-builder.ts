@@ -3,6 +3,7 @@ import { outsidePageSubject } from "@/lib/builder/page-subject";
 import { stripFocusPointAppendix } from "@/lib/builder/focus-point-prompt";
 import type { ScaffoldContractRoute, ScaffoldManifest } from "../scaffolds/types";
 import { dedupePlannedRoutesInPlaceByLocale } from "./locale-dedupe";
+import { MAX_ROUTES_PER_GENERATION } from "./page-ceiling";
 import { countsTowardPageCeiling, normalizeRoutePath } from "./path-utils";
 import {
   applyPromptPatterns,
@@ -25,23 +26,8 @@ import {
 import { APP_ROUTE_PATTERNS, WEBSITE_ROUTE_PATTERNS } from "./route-patterns";
 import type { PlannedRoute, RoutePlan, RoutePlanSiteType, RoutePlanSource } from "./route-plan-types";
 
-/**
- * Soft ceiling on how many level-1/2 routes a single generation round may plan
- * (ägarbeslut 2026-08-14). Level 3 (deeper or dynamic) does not count.
- *
- * Byggval's slider still tops out at 3 (token-budget/quality, 2026-07-31), but
- * three other sources could each push past this ceiling on their own: prompt
- * text ("5 sidor"), a Deep Brief with up to ten pages, and scaffold defaults.
- * The ceiling therefore lives here, after every source has been merged.
- *
- * Follow-ups measure only NEW level-1/2 routes against it. A site may grow
- * past four such pages across several rounds — it just cannot get there in one.
- *
- * Init rounds may keep pages above this number when the user named them in the
- * prompt or a scaffold requires them; {@link ABSOLUTE_MAX_ROUTES_PER_GENERATION}
- * is the hard stop for that exemption.
- */
-export const MAX_ROUTES_PER_GENERATION = 4;
+/** The per-round page ceiling; it lives in `page-ceiling.ts` so client code can read it. */
+export { MAX_ROUTES_PER_GENERATION };
 
 /**
  * Absolute brake on routes per init round, even with named/required exemptions.
