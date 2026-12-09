@@ -255,7 +255,7 @@
     "resend": "^6.42.0",
     "semver": "7.8.6",
     "sonner": "2.0.8",
-    "streamdown": "^2.7.1",
+    "streamdown": "^2.8.1",
     "stripe": "^20.4.1",
     "swr": "^2.5.1",
     "tailwind-merge": "3.7.3",
