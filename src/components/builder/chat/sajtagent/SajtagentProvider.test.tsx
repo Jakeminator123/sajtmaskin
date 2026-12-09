@@ -38,7 +38,10 @@ type ProviderProps = {
   digestEnabled: boolean;
 };
 
-function saveBuild(versionId: string, origin?: Pick<BuilderVersionSavedDetail, "actionId" | "turnId" | "baseVersionId">) {
+function saveBuild(
+  versionId: string,
+  origin?: Pick<BuilderVersionSavedDetail, "actionId" | "turnId" | "baseVersionId" | "changeNotApplied">,
+) {
   act(() => window.dispatchEvent(new CustomEvent(BUILDER_VERSION_SAVED_EVENT, {
     detail: { chatId: "chat_1", versionId, ...origin },
   })));
@@ -1330,6 +1333,31 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     rerenderWith({ activeVersionStatus: "promoted" });
     await waitFor(() => expect(useOpenClawStore.getState().messages).toContainEqual(expect.objectContaining({
       id: "build-outcome:v1", originatingTurnId: "T1", content: expect.stringContaining("klar och godkänd"),
+    })));
+    expect(chatCalls).toHaveLength(0);
+  });
+
+  // Spår O, bygge 1: vakten backade hela ändringen men raden sa «Versionen är
+  // klar men med anmärkningar».
+  it("does not call a reverted follow-up done in the outcome row", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    fetchMock.mockImplementation(healthOkFetch(chatCalls));
+    const { seen, rerenderWith } = renderProvider("chat_1", { activeVersionStatus: "verifying", digestEnabled: false });
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+    act(() => useOpenClawStore.setState({
+      editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"],
+      messages: [{ id: "T1", role: "user", allowBuild: true, content: "Ta bort alla rader där det står «anges senare».", timestamp: Date.now() }],
+    }));
+    markMissionAwaitingResult("T1", useOpenClawStore.getState().scopeKey, undefined, "A1");
+    saveBuild("v1", {
+      actionId: "A1", turnId: "T1", baseVersionId: "v0",
+      changeNotApplied: { reason: "Ändringsskyddet stoppade den eftersom den tog bort ett formulär, och jag kunde inte bekräfta att du bad om det." },
+    });
+    rerenderWith({ activeVersionStatus: "degraded" });
+    await waitFor(() => expect(useOpenClawStore.getState().messages).toContainEqual(expect.objectContaining({
+      id: "build-outcome:v1",
+      content: "Byggresultat för version v1. Versionen är densamma som förut eftersom ändringen inte kunde genomföras. Bygget utgick från v0.",
     })));
     expect(chatCalls).toHaveLength(0);
   });
