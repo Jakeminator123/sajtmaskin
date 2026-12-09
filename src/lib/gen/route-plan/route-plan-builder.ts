@@ -228,6 +228,13 @@ export function buildRoutePlan(params: {
    * 1–20 range as the prompt-text path; out-of-range values are ignored.
    */
   pageCountHint?: number | null;
+  /**
+   * `false` (plan 2026-12-08 PR-8, `matching.routePlan` = `interpretation`,
+   * first build): page-word banks and named-page phrases in the order are not
+   * read. Pages come from the brief, Byggval and literal `/paths`; without
+   * brief pages the plan is the home page plus scaffold defaults.
+   */
+  promptPages?: boolean;
 }): RoutePlan {
   const { prompt: rawPrompt, buildIntent, brief, resolvedScaffold, generationMode, existingRoutePaths = [], locale = "sv", pageCountHint = null } = params;
   // Focus-point appendix identifies *which element* was marked (e.g. link text
@@ -251,15 +258,16 @@ export function buildRoutePlan(params: {
       }],
     };
   }
+  const readsPromptPages = params.promptPages !== false;
   const explicitPathPages = extractExplicitPathPages(stripFocusPointAppendix(params.originalCustomerPrompt ?? prompt));
   const routes: PlannedRoute[] = [];
   const { briefRoutes, explicitNamedPages } = canonicalizeSoleInitEquivalentPaths(
     buildRoutesFromBrief(brief),
     [
-      ...extractExplicitNamedPages(prompt, {
+      ...(readsPromptPages ? extractExplicitNamedPages(prompt, {
         includeSubjects: generationMode === "followUp" && hasExplicitAddRouteIntent(prompt),
         buildIntent,
-      }),
+      }) : []),
       ...explicitPathPages,
     ],
     resolvedScaffold,
@@ -365,7 +373,7 @@ export function buildRoutePlan(params: {
         explicitNamedPages.map((page) => page.name),
       );
       promptAddedRoutes =
-        applyPromptPatterns(patternPrompt, APP_ROUTE_PATTERNS, routes) || promptAddedRoutes;
+        (readsPromptPages && applyPromptPatterns(patternPrompt, APP_ROUTE_PATTERNS, routes)) || promptAddedRoutes;
     }
   } else {
     if (!useFollowUpFreeze && !hasBriefRoutes) {
@@ -392,7 +400,7 @@ export function buildRoutePlan(params: {
         explicitNamedPages.map((page) => page.name),
       );
       promptAddedRoutes =
-        applyPromptPatterns(patternPrompt, WEBSITE_ROUTE_PATTERNS, routes) || promptAddedRoutes;
+        (readsPromptPages && applyPromptPatterns(patternPrompt, WEBSITE_ROUTE_PATTERNS, routes)) || promptAddedRoutes;
     }
   }
 

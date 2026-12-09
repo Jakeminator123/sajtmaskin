@@ -61,7 +61,7 @@ import {
 import { resolveDossierCapabilitiesFromInferredCapabilities } from "../capability-dossier-bridge";
 import { detectFollowUpCapabilities, excludesImageGallery } from "@/lib/builder/follow-up-capability-detection";
 import { CAPABILITY_VOCABULARY } from "@/lib/builder/follow-up-capability-vocabulary";
-import { buildRoutePlan, collectExplicitRouteRemovals, normalizeRoutePath } from "../route-plan";
+import { collectExplicitRouteRemovals, normalizeRoutePath, planRoutes } from "../route-plan";
 import type { PlannedRoute } from "../route-plan";
 import {
   inferPreGenerationContracts,
@@ -760,7 +760,8 @@ export async function resolveOrchestrationBase(
       : null;
   const resolvedLocale = input.locale ?? briefLocale ?? "sv";
 
-  const routePlan = buildRoutePlan({
+  // Plan 2026-12-08 PR-8: `matching.routePlan` (first build) in route-interpretation.ts.
+  const routePlan = planRoutes({
     prompt: routePlanPrompt ?? prompt,
     originalCustomerPrompt: intentSourcePrompt,
     excludedFeatureRoutePaths,

@@ -187,6 +187,14 @@ export function inferChangeScope(params: {
   return "local-layout";
 }
 
+/**
+ * `qualityWords: false` (plan 2026-12-08 PR-8, `matching.routePlan` =
+ * `interpretation`): `QUALITY_PREMIUM_KEYWORDS` is not read; the brief's
+ * `qualityBar` and the Byggval complexity click remain. `log: false` computes
+ * the shadow comparison without repeating the promotion logs.
+ */
+export type QualityTargetOptions = { qualityWords?: boolean; log?: boolean };
+
 export function inferQualityTarget(params: {
   prompt: string;
   buildIntent: BuildIntent;
@@ -201,7 +209,8 @@ export function inferQualityTarget(params: {
   brief?: BuildSpecBriefSignals;
   /** Byggval (init controls): structured complexity choice. */
   complexityHint?: BuildSpecComplexityHint | null;
-}): BuildSpecQualityTarget {
+}, options: QualityTargetOptions = {}): BuildSpecQualityTarget {
+  const log: (...args: unknown[]) => void = options.log === false ? () => undefined : console.info;
   const {
     prompt,
     buildIntent,
@@ -222,7 +231,7 @@ export function inferQualityTarget(params: {
   // multipage-/signal-promotions skyddar flersidiga byggen från att en
   // enkel-flagga sänker budgeten under vad routes/integrationer kräver.
   if (generationMode === "init" && complexityHint === "complex") {
-    console.info("[build-spec] quality_target_promoted_for_complexity_hint", {
+    log("[build-spec] quality_target_promoted_for_complexity_hint", {
       complexityHint,
       generationMode,
       buildIntent,
@@ -238,7 +247,7 @@ export function inferQualityTarget(params: {
     generationMode === "init" &&
     (briefQualityBar === "premium" || briefQualityBar === "bold-dramatic")
   ) {
-    console.info("[build-spec] quality_target_promoted_for_brief_quality_bar", {
+    log("[build-spec] quality_target_promoted_for_brief_quality_bar", {
       qualityBar: briefQualityBar,
       generationMode,
       buildIntent,
@@ -275,7 +284,7 @@ export function inferQualityTarget(params: {
   // polish or cross-route consistency. Promote when we're rendering more
   // than one route at init.
   if (!premiumSignals && routeCount > 1) {
-    console.info("[build-spec] quality_target_promoted_for_multipage", {
+    log("[build-spec] quality_target_promoted_for_multipage", {
       routeCount,
       buildIntent,
       generationMode,
@@ -287,9 +296,9 @@ export function inferQualityTarget(params: {
   }
 
   const matchedWord =
-    generationMode === "init" ? matchQualityPremiumKeyword(prompt) : null;
+    generationMode === "init" && options.qualityWords !== false ? matchQualityPremiumKeyword(prompt) : null;
   if (matchedWord) {
-    console.info("[build-spec] quality_target_promoted_for_keyword", {
+    log("[build-spec] quality_target_promoted_for_keyword", {
       matchedWord,
       generationMode,
       scaffoldId: resolvedScaffold?.id ?? null,
@@ -404,6 +413,8 @@ function scoreContextPolicy(params: {
   isFirstCodeGeneration?: boolean | null;
   brief?: BuildSpecBriefSignals;
   complexityHint?: BuildSpecComplexityHint | null;
+  /** `false` drops the prompt-complexity bump (word-derived); default today. */
+  promptComplexityBias?: boolean;
 }): number {
   const {
     generationMode,
@@ -440,7 +451,11 @@ function scoreContextPolicy(params: {
 
   // Q5b: high prompt complexity (many bullets, sections, requirement keywords,
   // attachments) gets a heavy-bias bump. analyzeComplexity returns 0–9.
+  // Plan 2026-12-08 PR-8: under `routePlan` = `interpretation` the score's
+  // design and requirement word lists do not count; the brief's qualityBar,
+  // motionLevel and pages and the Byggval complexity click carry the weight.
   if (
+    params.promptComplexityBias !== false &&
     typeof promptStrategyMeta?.complexityScore === "number" &&
     promptStrategyMeta.complexityScore >= COMPLEXITY_SCORE_HEAVY_BIAS_THRESHOLD
   ) {
@@ -485,6 +500,8 @@ export function inferContextPolicy(params: {
   brief?: BuildSpecBriefSignals;
   /** Byggval (init controls): structured complexity choice. */
   complexityHint?: BuildSpecComplexityHint | null;
+  /** See `scoreContextPolicy`; `false` under `routePlan` = `interpretation`. */
+  promptComplexityBias?: boolean;
 }): { policy: BuildSpecContextPolicy; score: number } {
   const {
     prompt,

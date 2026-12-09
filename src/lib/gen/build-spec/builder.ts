@@ -8,8 +8,10 @@
  * API is re-exported through `./index.ts`.
  */
 
+import { getInterpretationMode } from "@/lib/ai-models/load-manifest";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { InferredCapabilities } from "../capability-inference";
+import { logInterpretationShadowDiff } from "../orchestrate/interpretation-shadow";
 import type { PreGenerationContractContext } from "../contract/pre-generation-contracts";
 import type { RoutePlan } from "../route-plan";
 import type { ScaffoldManifest } from "../scaffolds/types";
@@ -93,6 +95,29 @@ type DeriveBuildSpecParams = {
   complexityHint?: BuildSpecComplexityHint | null;
 };
 
+/**
+ * `routePlan` shadow for the build budget: quality target and context policy
+ * with and without the word lists. Enum values only, never prompt text.
+ */
+function logBuildSpecShadow(input: {
+  brief: BuildSpecBriefSignals | null | undefined;
+  today: { qualityTarget: string; contextPolicy: string };
+  interpretation: { qualityTarget: string; contextPolicy: string };
+}): void {
+  const ids = (value: { qualityTarget: string; contextPolicy: string }) =>
+    [`quality:${value.qualityTarget}`, `context:${value.contextPolicy}`];
+  try {
+    logInterpretationShadowDiff({
+      point: "routePlan",
+      source: input.brief ? "brief" : "fallback",
+      keyword: ids(input.today),
+      interpretation: ids(input.interpretation),
+    });
+  } catch (error) {
+    console.warn("[interpretation] build-spec shadow skipped:", error instanceof Error ? error.name : "unknown");
+  }
+}
+
 export function deriveBuildSpec(params: DeriveBuildSpecParams): BuildSpec {
   const {
     prompt,
@@ -132,7 +157,11 @@ export function deriveBuildSpec(params: DeriveBuildSpecParams): BuildSpec {
   // F3 (`integrations`) is opt-in only via `stageOverride` (the
   // "Bygg integrationer" trigger); never auto-promoted from prompt content.
   const stage = stageOverride ?? "design";
-  const qualityTarget = inferQualityTarget({
+  // Plan 2026-12-08 PR-8: on the first build `matching.routePlan` decides
+  // whether quality and context read word lists or only the brief and clicks.
+  const briefSignals = generationMode === "init" ? getInterpretationMode("routePlan") : "keyword";
+  const readsWords = briefSignals !== "interpretation";
+  const qualityInput = {
     prompt,
     buildIntent,
     generationMode,
@@ -144,7 +173,8 @@ export function deriveBuildSpec(params: DeriveBuildSpecParams): BuildSpec {
     isFirstCodeGeneration,
     brief,
     complexityHint,
-  });
+  };
+  const qualityTarget = inferQualityTarget(qualityInput, { qualityWords: readsWords });
   const verificationPolicy = inferVerificationPolicy({
     generationMode,
     changeScope,
@@ -152,7 +182,7 @@ export function deriveBuildSpec(params: DeriveBuildSpecParams): BuildSpec {
     capabilityHeavy,
     scaffoldUnlockedForMatch,
   });
-  const { policy: contextPolicy, score: contextPolicyScore } = inferContextPolicy({
+  const contextInput = {
     prompt,
     generationMode,
     changeScope,
@@ -166,7 +196,21 @@ export function deriveBuildSpec(params: DeriveBuildSpecParams): BuildSpec {
     isFirstCodeGeneration,
     brief,
     complexityHint,
+  };
+  const { policy: contextPolicy, score: contextPolicyScore } = inferContextPolicy({
+    ...contextInput,
+    promptComplexityBias: readsWords,
   });
+  if (briefSignals === "shadow") {
+    logBuildSpecShadow({
+      brief,
+      today: { qualityTarget, contextPolicy },
+      interpretation: {
+        qualityTarget: inferQualityTarget(qualityInput, { qualityWords: false, log: false }),
+        contextPolicy: inferContextPolicy({ ...contextInput, promptComplexityBias: false }).policy,
+      },
+    });
+  }
 
   const styleResult = inferStylePack(prompt, buildIntent, resolvedScaffold, changeScope, brief);
 
