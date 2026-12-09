@@ -1,0 +1,249 @@
+/**
+ * Validator for the structured interpretation (plan
+ * docs/plans/active/2026-12-08-tolkning-i-stallet-for-ord §5.5).
+ *
+ * Code validates, it does not choose: every claim is checked on its own
+ * (catalog id, provider sibling, verbatim quote, file evidence for
+ * `modify`/`keep`, policy), so one ungrounded line drops that line instead of
+ * the whole interpretation. `readCustomerIntentForPrompt` keeps its
+ * all-or-nothing rule for today's path; this validator only feeds the shadow
+ * diff until a point is wired to `interpretation`.
+ *
+ * Pure: no I/O apart from the dossier registry and the committed policy.
+ */
+import { getInterpretationMode } from "@/lib/ai-models/load-manifest";
+import {
+  customerInterpretationSchema,
+  type CustomerDataMode,
+  type CustomerTurn,
+} from "@/lib/builder/customer-intent";
+import { getCapabilityPolicy, isCustomerCapabilityId } from "@/lib/builder/customer-intent-capabilities";
+import { getDossierById } from "../dossiers";
+import { resolveCustomerCapabilityId } from "./customer-intent";
+import {
+  logInterpretationShadowDiff,
+  type InterpretationDiff,
+  type InterpretationSource,
+} from "./interpretation-shadow";
+
+export const MAX_INTERPRETATION_SUGGESTIONS = 2;
+
+/** Stands in for an id outside the catalog in `dropped`, so model strings never reach a log. */
+const UNKNOWN_ID = "unknown";
+
+export interface ValidatedInterpretation {
+  source: InterpretationSource;
+  /** New on the site this turn. */
+  add: string[];
+  /** Already on the site (file evidence) and changed this turn. */
+  modify: string[];
+  /** Already on the site and explicitly kept. */
+  keep: string[];
+  /** Grounded exclusions. */
+  remove: string[];
+  /** Ungrounded exclusions: never added this turn, but nothing present is removed. */
+  vetoed: string[];
+  /** Capability id → provider dossier id, only when the provider is a sibling under that id. */
+  providers: Record<string, string>;
+  /** Suggestion cards; never selected without a click (D6). */
+  suggestions: string[];
+  turn: CustomerTurn | null;
+  dataMode: CustomerDataMode | null;
+  /** `<id>:<reason>` for every claim the validator did not accept. */
+  dropped: string[];
+}
+
+export interface ValidateInterpretationInput {
+  /** Raw model output (schema v2 or v1); `null` when the interpreter did not answer. */
+  candidate: unknown;
+  originalCustomerPrompt: string;
+  source: InterpretationSource;
+  /** Capabilities whose dossier files exist in the version being edited. */
+  presentCapabilities?: Iterable<string>;
+  /** Byggval, Byggblock ids and suggestion cards; clicks win over the interpretation. */
+  clickedCapabilities?: Iterable<string>;
+}
+
+function sortedUnique(values: Iterable<string>): string[] {
+  return [...new Set(values)].sort();
+}
+
+/** The ids the interpretation selects for this turn (dossiers to inject). */
+export function selectedInterpretationIds(result: Pick<ValidatedInterpretation, "add" | "modify">): string[] {
+  return sortedUnique([...result.add, ...result.modify]);
+}
+
+export function validateInterpretation(input: ValidateInterpretationInput): ValidatedInterpretation {
+  const clicked = [...(input.clickedCapabilities ?? [])].flatMap((value) => resolveCustomerCapabilityId(value) ?? []);
+  const parsed = input.originalCustomerPrompt.trim()
+    ? customerInterpretationSchema.safeParse(input.candidate)
+    : null;
+  if (!parsed?.success) {
+    // §5.6 safe default: no interpretation selects nothing; only clicks count.
+    return {
+      source: "fallback",
+      add: sortedUnique(clicked),
+      modify: [], keep: [], remove: [], vetoed: [], providers: {}, suggestions: [],
+      turn: null, dataMode: null,
+      dropped: input.candidate == null ? [] : ["*:unparsed"],
+    };
+  }
+
+  const policy = getCapabilityPolicy().capabilities;
+  const present = new Set([...(input.presentCapabilities ?? [])].flatMap((value) => resolveCustomerCapabilityId(value) ?? []));
+  const order = input.originalCustomerPrompt.normalize("NFC");
+  const grounded = (evidence: string) => order.includes(evidence.normalize("NFC"));
+  const interpretation = parsed.data;
+  const dropped: string[] = [];
+  const add = new Set<string>();
+  const modify = new Set<string>();
+  const keep = new Set<string>();
+  const remove = new Set<string>();
+  const vetoed = new Set<string>();
+  const suggested = new Set<string>();
+  const providers = new Map<string, string>();
+
+  for (const claim of interpretation.excluded) {
+    if (!claim.capability) continue;
+    const id = resolveCustomerCapabilityId(claim.capability);
+    if (!id) {
+      // Never echo the model's string: it can carry customer text.
+      dropped.push(`${UNKNOWN_ID}:unknown_id`);
+    } else if (grounded(claim.evidence)) {
+      remove.add(id);
+    } else {
+      vetoed.add(id);
+      dropped.push(`${id}:ungrounded_exclusion`);
+    }
+  }
+
+  for (const claim of interpretation.requested) {
+    if (!claim.capability) continue;
+    const id = resolveCustomerCapabilityId(claim.capability);
+    if (!id) {
+      dropped.push(`${UNKNOWN_ID}:unknown_id`);
+      continue;
+    }
+    const provider = claim.provider?.trim().toLowerCase() || null;
+    if (provider && getDossierById(provider)?.capability !== id) {
+      dropped.push(`${id}:provider_mismatch`);
+      continue;
+    }
+    if (!grounded(claim.evidence)) {
+      if (policy[id]?.suggestable) suggested.add(id);
+      dropped.push(`${id}:ungrounded`);
+      continue;
+    }
+    // modify/keep need file evidence; otherwise the claim is an add with the same quote.
+    const operation = claim.operation && claim.operation !== "add" && present.has(id) ? claim.operation : "add";
+    (operation === "modify" ? modify : operation === "keep" ? keep : add).add(id);
+    if (provider) providers.set(id, provider);
+  }
+
+  for (const suggestion of interpretation.suggestions ?? []) {
+    const id = resolveCustomerCapabilityId(suggestion.capability);
+    if (!id || !policy[id]?.suggestable) {
+      dropped.push(`${id ?? UNKNOWN_ID}:${id ? "not_suggestable" : "unknown_id"}`);
+      continue;
+    }
+    suggested.add(id);
+  }
+
+  // Same conflict rules as today's resolver: an explicit no wins, and the 3D
+  // and shop couplings follow (resolveCustomerIntentSignals).
+  if (remove.has("ecommerce") && !add.has("payments") && !modify.has("payments")) remove.add("payments");
+  if (remove.has("visual-3d")) remove.add("physics-3d");
+  if (vetoed.has("visual-3d")) vetoed.add("physics-3d");
+  for (const id of [...remove, ...vetoed]) {
+    add.delete(id);
+    modify.delete(id);
+    keep.delete(id);
+    providers.delete(id);
+  }
+  // After the no's: an excluded physics-3d must not pull in visual-3d.
+  if ((add.has("physics-3d") || modify.has("physics-3d")) && !remove.has("visual-3d") && !vetoed.has("visual-3d") &&
+      !modify.has("visual-3d") && !keep.has("visual-3d")) {
+    add.add("visual-3d");
+  }
+
+  for (const id of clicked) {
+    remove.delete(id);
+    vetoed.delete(id);
+    if (!modify.has(id) && !keep.has(id)) add.add(id);
+  }
+
+  const selected = new Set([...add, ...modify, ...keep]);
+  const suggestions = [...suggested]
+    .filter((id) => !selected.has(id) && !remove.has(id) && !vetoed.has(id) && !present.has(id))
+    .slice(0, MAX_INTERPRETATION_SUGGESTIONS);
+
+  return {
+    source: input.source,
+    add: sortedUnique(add),
+    modify: sortedUnique(modify),
+    keep: sortedUnique(keep),
+    remove: sortedUnique(remove),
+    vetoed: sortedUnique(vetoed),
+    providers: Object.fromEntries([...providers].sort(([a], [b]) => a.localeCompare(b))),
+    suggestions,
+    turn: interpretation.turn ?? null,
+    dataMode: interpretation.dataMode ?? null,
+    dropped: sortedUnique(dropped),
+  };
+}
+
+/** A catalog id, optionally with a validator reason: `booking`, `map-display:ungrounded`, `unknown:unknown_id`. */
+const LOGGABLE_ENTRY = /^([a-z0-9]+(?:-[a-z0-9]+)*|\*)(?::([a-z_]+))?$/;
+
+/**
+ * Only catalog ids (and `unknown`/`*` with a reason) may reach the shadow
+ * log. The diff fields are free strings, so this is the one place that keeps
+ * customer text out of `[interpretation] diff`, whatever the callers pass.
+ */
+export function loggableInterpretationIds(values: Iterable<string>, { withReason = false } = {}): string[] {
+  return [...values].filter((value) => {
+    const match = LOGGABLE_ENTRY.exec(value);
+    if (!match) return false;
+    const [, id, reason] = match;
+    if (withReason !== Boolean(reason)) return false;
+    return id === "*" || id === UNKNOWN_ID ? withReason : isCustomerCapabilityId(id!);
+  });
+}
+
+/**
+ * The shadow for `capabilityDetection` (PR-3): validate the interpretation and
+ * log how it differs from today's selection. Today's path keeps deciding; a
+ * failure here is logged by name and never reaches the build.
+ */
+export function logCapabilityInterpretationShadow(
+  input: {
+    candidate: { value: unknown; source: InterpretationSource } | null;
+    originalCustomerPrompt: string;
+    presentCapabilities: Iterable<string>;
+    clickedCapabilities: Iterable<string>;
+    /** Today's selection: interpretation ids plus keyword additions, or the keyword fallback. */
+    keyword: Iterable<string>;
+  },
+  deps: Parameters<typeof logInterpretationShadowDiff>[1] = {},
+): InterpretationDiff | null {
+  if ((deps.mode ?? getInterpretationMode)("capabilityDetection") !== "shadow") return null;
+  try {
+    const validated = validateInterpretation({
+      candidate: input.candidate?.value ?? null,
+      originalCustomerPrompt: input.originalCustomerPrompt,
+      source: input.candidate?.source ?? "fallback",
+      presentCapabilities: input.presentCapabilities,
+      clickedCapabilities: input.clickedCapabilities,
+    });
+    return logInterpretationShadowDiff({
+      point: "capabilityDetection",
+      source: validated.source,
+      keyword: loggableInterpretationIds(input.keyword),
+      interpretation: loggableInterpretationIds(selectedInterpretationIds(validated)),
+      dropped: loggableInterpretationIds(validated.dropped, { withReason: true }),
+    }, deps);
+  } catch (error) {
+    console.warn("[interpretation] shadow skipped:", error instanceof Error ? error.name : "unknown");
+    return null;
+  }
+}

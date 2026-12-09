@@ -1,0 +1,171 @@
+{
+  "_meta": {
+    "purpose": "Recorded interpretations (schema v2) for the follow-up cases F1-F14 in docs/plans/active/2026-12-08-tolkning-i-stallet-for-ord/00-master-plan.md §7. Each case runs through validateInterpretation (interpretation.replay.test.ts). The candidates are hand-recorded model answers, not live model output; a live eval replaces them in etapp 2.",
+    "fields": "prompt = ORIGINAL CUSTOMER ORDER; present = capabilities with files in the edited version; clicked = Byggval/Byggblock ids; candidate = raw model output or null for a timeout; expect = validated decision (omitted lists must be empty)."
+  },
+  "cases": [
+    {
+      "id": "F1",
+      "prompt": "Ändra bokningsformuläret så att man väljer frisör",
+      "present": ["booking"],
+      "candidate": {
+        "subject": null,
+        "requested": [{ "capability": "booking", "operation": "modify", "provider": null, "reason": "Bokningen finns och ska låta besökaren välja frisör.", "description": "Let visitors pick a hairdresser in the booking form", "evidence": "Ändra bokningsformuläret så att man väljer frisör" }],
+        "excluded": [], "preserve": [], "references": [], "structuralEdits": [], "designDecisions": [], "suggestions": [],
+        "turn": { "kind": "feature-change", "forbidsChanges": false, "addsUi": false, "changesStarter": false, "pages": { "add": [], "remove": [] }, "acceptsProposalId": null, "evidence": "Ändra bokningsformuläret" },
+        "dataMode": null
+      },
+      "expect": { "modify": ["booking"], "turnKind": "feature-change" }
+    },
+    {
+      "id": "F2",
+      "prompt": "Behåll karusellen, gör rubriken större",
+      "present": ["carousel"],
+      "candidate": {
+        "subject": null,
+        "requested": [{ "capability": "carousel", "operation": "keep", "provider": null, "reason": "Karusellen finns och ska vara kvar.", "description": "Keep the existing carousel", "evidence": "Behåll karusellen" }],
+        "excluded": [], "preserve": [{ "description": "Keep the carousel", "evidence": "Behåll karusellen" }], "references": [], "structuralEdits": [], "designDecisions": [], "suggestions": [],
+        "turn": { "kind": "copy", "forbidsChanges": false, "addsUi": false, "changesStarter": false, "pages": { "add": [], "remove": [] }, "acceptsProposalId": null, "evidence": "gör rubriken större" },
+        "dataMode": null
+      },
+      "expect": { "keep": ["carousel"], "turnKind": "copy" }
+    },
+    {
+      "id": "F3",
+      "prompt": "Vi säljer och servar 3D-skrivare",
+      "present": [],
+      "candidate": {
+        "subject": { "description": "Sells and services 3D printers", "evidence": "Vi säljer och servar 3D-skrivare" },
+        "requested": [], "excluded": [], "preserve": [], "references": [], "structuralEdits": [], "designDecisions": [], "suggestions": [],
+        "turn": { "kind": "other-edit", "forbidsChanges": false, "addsUi": false, "changesStarter": false, "pages": { "add": [], "remove": [] }, "acceptsProposalId": null, "evidence": "Vi säljer och servar 3D-skrivare" },
+        "dataMode": null
+      },
+      "expect": {}
+    },
+    {
+      "id": "F4",
+      "prompt": "Vi har grillat hamburgare i över 20 år",
+      "present": [],
+      "candidate": {
+        "subject": { "description": "Has grilled hamburgers for over 20 years", "evidence": "Vi har grillat hamburgare i över 20 år" },
+        "requested": [], "excluded": [], "preserve": [], "references": [], "structuralEdits": [], "designDecisions": [], "suggestions": [],
+        "turn": { "kind": "copy", "forbidsChanges": false, "addsUi": false, "changesStarter": false, "pages": { "add": [], "remove": [] }, "acceptsProposalId": null, "evidence": "Vi har grillat hamburgare i över 20 år" },
+        "dataMode": null
+      },
+      "expect": { "turnKind": "copy" }
+    },
+    {
+      "id": "F5",
+      "prompt": "Gör knapparna rundare och lägg till lite luft",
+      "present": [],
+      "candidate": {
+        "subject": null, "requested": [], "excluded": [], "preserve": [], "references": [], "structuralEdits": [], "designDecisions": [], "suggestions": [],
+        "turn": { "kind": "local-layout", "forbidsChanges": false, "addsUi": false, "changesStarter": false, "pages": { "add": [], "remove": [] }, "acceptsProposalId": null, "evidence": "Gör knapparna rundare och lägg till lite luft" },
+        "dataMode": null
+      },
+      "expect": { "turnKind": "local-layout", "addsUi": false }
+    },
+    {
+      "id": "F6",
+      "prompt": "Jag vill visa kundomdömen under heron",
+      "present": [],
+      "candidate": {
+        "subject": null,
+        "requested": [{ "capability": "testimonials-section", "operation": "add", "provider": null, "reason": "Kunden vill visa riktiga omdömen.", "description": "Show customer testimonials below the hero", "evidence": "visa kundomdömen under heron" }],
+        "excluded": [], "preserve": [], "references": [], "structuralEdits": [], "designDecisions": [], "suggestions": [],
+        "turn": { "kind": "page-change", "forbidsChanges": false, "addsUi": true, "changesStarter": false, "pages": { "add": [], "remove": [] }, "acceptsProposalId": null, "evidence": "Jag vill visa kundomdömen under heron" },
+        "dataMode": null
+      },
+      "expect": { "add": ["testimonials-section"], "turnKind": "page-change", "addsUi": true }
+    },
+    {
+      "id": "F7",
+      "prompt": "Kan rubriken vara större?",
+      "present": [],
+      "candidate": {
+        "subject": null, "requested": [], "excluded": [], "preserve": [], "references": [], "structuralEdits": [], "designDecisions": [], "suggestions": [],
+        "turn": { "kind": "question", "forbidsChanges": false, "addsUi": false, "changesStarter": false, "pages": { "add": [], "remove": [] }, "acceptsProposalId": null, "evidence": "Kan rubriken vara större?" },
+        "dataMode": null
+      },
+      "expect": { "turnKind": "question" }
+    },
+    {
+      "id": "F8",
+      "prompt": "Byt från Clerk till Supabase för inloggningen",
+      "present": ["auth"],
+      "candidate": {
+        "subject": null,
+        "requested": [{ "capability": "auth", "operation": "modify", "provider": "supabase-auth", "reason": "Inloggningen ska byta leverantör till Supabase.", "description": "Switch login from Clerk to Supabase", "evidence": "Byt från Clerk till Supabase för inloggningen" }],
+        "excluded": [], "preserve": [], "references": [{ "kind": "provider", "name": "Supabase", "evidence": "Byt från Clerk till Supabase" }], "structuralEdits": [], "designDecisions": [], "suggestions": [],
+        "turn": { "kind": "feature-change", "forbidsChanges": false, "addsUi": false, "changesStarter": false, "pages": { "add": [], "remove": [] }, "acceptsProposalId": null, "evidence": "Byt från Clerk till Supabase för inloggningen" },
+        "dataMode": null
+      },
+      "expect": { "modify": ["auth"], "providers": { "auth": "supabase-auth" }, "turnKind": "feature-change" }
+    },
+    {
+      "id": "F9",
+      "prompt": "Ta bort kartan",
+      "present": ["map-display"],
+      "candidate": {
+        "subject": null, "requested": [],
+        "excluded": [{ "capability": "map-display", "description": "Remove the map", "evidence": "Ta bort kartan" }],
+        "preserve": [], "references": [], "structuralEdits": [], "designDecisions": [], "suggestions": [],
+        "turn": { "kind": "feature-change", "forbidsChanges": false, "addsUi": false, "changesStarter": false, "pages": { "add": [], "remove": [] }, "acceptsProposalId": null, "evidence": "Ta bort kartan" },
+        "dataMode": null
+      },
+      "expect": { "remove": ["map-display"], "turnKind": "feature-change" }
+    },
+    {
+      "id": "F10",
+      "prompt": "Analysera vår sajt och bygg en ny. Adress: Storgatan 1, 222 22 Lund.",
+      "present": [],
+      "candidate": {
+        "subject": null,
+        "requested": [{ "capability": "map-display", "operation": "add", "provider": null, "reason": "En karta visar var verksamheten ligger.", "description": "Show a map to the address", "evidence": "Hitta hit" }],
+        "excluded": [], "preserve": [], "references": [], "structuralEdits": [], "designDecisions": [], "suggestions": [],
+        "turn": null, "dataMode": null
+      },
+      "expect": { "suggestions": ["map-display"], "dropped": ["map-display:ungrounded"] }
+    },
+    {
+      "id": "F11",
+      "prompt": "Vi har en kundportal på en annan sajt",
+      "present": [],
+      "candidate": {
+        "subject": null, "requested": [], "excluded": [], "preserve": [], "references": [], "structuralEdits": [], "designDecisions": [], "suggestions": [],
+        "turn": { "kind": "copy", "forbidsChanges": false, "addsUi": false, "changesStarter": false, "pages": { "add": [], "remove": [] }, "acceptsProposalId": null, "evidence": "Vi har en kundportal på en annan sajt" },
+        "dataMode": null
+      },
+      "expect": { "turnKind": "copy", "dataMode": null }
+    },
+    {
+      "id": "F12",
+      "prompt": "Ja, gör punkt 2",
+      "present": [],
+      "candidate": {
+        "subject": null, "requested": [], "excluded": [], "preserve": [], "references": [], "structuralEdits": [], "designDecisions": [], "suggestions": [],
+        "turn": { "kind": "feature-change", "forbidsChanges": false, "addsUi": true, "changesStarter": false, "pages": { "add": [], "remove": [] }, "acceptsProposalId": "P2", "evidence": "Ja, gör punkt 2" },
+        "dataMode": null
+      },
+      "expect": { "turnKind": "feature-change", "addsUi": true, "acceptsProposalId": "P2" }
+    },
+    {
+      "id": "F13",
+      "prompt": "Ändra inget, vad tycker du om färgerna?",
+      "present": [],
+      "candidate": {
+        "subject": null, "requested": [], "excluded": [], "preserve": [], "references": [], "structuralEdits": [], "designDecisions": [], "suggestions": [],
+        "turn": { "kind": "question", "forbidsChanges": true, "addsUi": false, "changesStarter": false, "pages": { "add": [], "remove": [] }, "acceptsProposalId": null, "evidence": "Ändra inget, vad tycker du om färgerna?" },
+        "dataMode": null
+      },
+      "expect": { "turnKind": "question", "forbidsChanges": true }
+    },
+    {
+      "id": "F14",
+      "prompt": "Lägg till en karta och ett nyhetsbrev",
+      "present": ["booking"],
+      "candidate": null,
+      "expect": { "source": "fallback" }
+    }
+  ]
+}

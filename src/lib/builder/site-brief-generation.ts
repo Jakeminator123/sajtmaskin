@@ -4,6 +4,7 @@
  */
 import {
     getBriefingEnvKeysFromManifest,
+    getInterpretationMode,
     getPerTierBriefingFromManifest,
     type BuildProfileId,
 } from "@/lib/ai-models/load-manifest";
@@ -40,9 +41,11 @@ import {
   buildCustomerIntentGuidance,
   customerIntentOutputSchema,
   customerIntentSchema,
+  customerIntentV2OutputSchema,
   readCustomerIntentForPrompt,
   type CustomerIntent,
 } from "./customer-intent";
+import { formatSiteCapabilitiesNow } from "./customer-intent-capabilities";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
@@ -1007,12 +1010,126 @@ export async function tryGenerateServerAutoBrief(params: {
   }
 }
 
-/** Lightweight interpretation for orders that did not generate a current brief. */
+/** Own limits for the shadow call; it never shares the v1 call's budget. */
+const SHADOW_INTERPRETATION_TIMEOUT_MS = 8_000;
+const SHADOW_INTERPRETATION_MAX_OUTPUT_TOKENS = 3_000;
+/**
+ * How long the turn waits for the shadow, counted from the shadow's start.
+ * Just above its abort timeout, so a call that ignores abort cannot hold the
+ * turn; a shadow that misses it gives no candidate.
+ */
+export const SHADOW_INTERPRETATION_WAIT_MS = SHADOW_INTERPRETATION_TIMEOUT_MS + 500;
+
+function isCapabilityShadowOn(): boolean {
+  try {
+    return getInterpretationMode("capabilityDetection") === "shadow";
+  } catch {
+    return false;
+  }
+}
+
+/** Token counts of an AI SDK usage object, numbers only. */
+function shadowUsageCounts(usage: unknown): Record<string, number> {
+  const counts: Record<string, number> = {};
+  if (!usage || typeof usage !== "object") return counts;
+  for (const key of ["inputTokens", "outputTokens", "reasoningTokens", "totalTokens"] as const) {
+    const value = (usage as Record<string, unknown>)[key];
+    if (typeof value === "number" && Number.isFinite(value)) counts[key] = value;
+  }
+  return counts;
+}
+
+/**
+ * The v2 interpretation for matching.capabilityDetection = `shadow`: its own
+ * model call (schema v2, policy catalog, SITE NOW) next to today's v1 call.
+ * It never rejects and never touches today's result; a failure logs only the
+ * error name. The raw answer goes to `onInterpretation` before grounding,
+ * unless the turn has stopped waiting (`gate.open` false).
+ *
+ * Its usage is deliberately NOT written to `llm_usage`: every row there that
+ * reaches the version is priced into the customer's generation charge
+ * (`buildGenerationQuote`), and the shadow is our measurement, not the
+ * customer's order. It is one log line instead (model, token counts, time).
+ */
+async function runCustomerInterpretationShadow(args: {
+  prompt: string;
+  normalized: string;
+  provider: ReturnType<typeof resolvePromptAssistProvider>;
+  modelId: string;
+  signal?: AbortSignal;
+  previousFilePaths?: readonly string[];
+  onInterpretation: (candidate: unknown) => void;
+  gate: { open: boolean };
+}): Promise<void> {
+  const startedAt = Date.now();
+  try {
+    const order = `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(args.prompt)}`;
+    const siteNow = formatSiteCapabilitiesNow(args.previousFilePaths);
+    const result = await generateObject({
+      model: createDirectModel(args.modelId),
+      schema: customerIntentV2OutputSchema,
+      system: buildCustomerIntentGuidance({ catalog: "policy", schema: "v2" }),
+      prompt: siteNow ? `${order}\n\n${siteNow}` : order,
+      maxOutputTokens: SHADOW_INTERPRETATION_MAX_OUTPUT_TOKENS,
+      maxRetries: 0,
+      ...(args.provider === "openai" && supportsOpenAIReasoningSummary(args.normalized)
+        ? { providerOptions: { openai: { reasoningEffort: "low" } } }
+        : {}),
+      abortSignal: args.signal
+        ? AbortSignal.any([args.signal, AbortSignal.timeout(SHADOW_INTERPRETATION_TIMEOUT_MS)])
+        : AbortSignal.timeout(SHADOW_INTERPRETATION_TIMEOUT_MS),
+      ...getTemperatureConfig(args.normalized, 0),
+    });
+    console.info("[customer-intent] shadow usage (not billed)", {
+      model: args.modelId,
+      ...shadowUsageCounts(result.usage),
+      durationMs: Date.now() - startedAt,
+    });
+    if (args.gate.open) args.onInterpretation(result.object);
+  } catch (error) {
+    if (!args.signal?.aborted) {
+      console.warn("[customer-intent] Shadow interpretation unavailable:", error instanceof Error ? error.name : "unknown");
+    }
+  }
+}
+
+/** Waits for the shadow until SHADOW_INTERPRETATION_WAIT_MS after its start, then closes the gate. */
+async function waitForInterpretationShadow(
+  shadow: Promise<void>,
+  startedAt: number,
+  gate: { open: boolean },
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, Math.max(0, startedAt + SHADOW_INTERPRETATION_WAIT_MS - Date.now()));
+  });
+  try {
+    await Promise.race([shadow, deadline]);
+  } finally {
+    clearTimeout(timer);
+    gate.open = false;
+  }
+}
+
+/**
+ * Lightweight interpretation for orders that did not generate a current brief.
+ *
+ * The v1 call below is the same in every mode. With
+ * matching.capabilityDetection on `shadow` and an `onInterpretation`
+ * callback, a second call (v2) runs in parallel with its own timeout. The
+ * function waits for it at most SHADOW_INTERPRETATION_WAIT_MS from its start,
+ * so the callback has run before it returns or not at all. A failing or slow
+ * v2 call never changes the v1 result.
+ */
 export async function tryGenerateCustomerIntent(params: {
   originalCustomerPrompt: string;
   modelTier?: BuildProfileId | null;
   assistModelHint?: string | null;
   signal?: AbortSignal;
+  /** Files of the version the order edits; read only by the shadow call. */
+  previousFilePaths?: readonly string[];
+  /** Raw v2 answer before grounding; called only in `shadow`. */
+  onInterpretation?: (candidate: unknown) => void;
 }): Promise<CustomerIntent | null> {
   const prompt = params.originalCustomerPrompt.trim();
   if (!prompt || prompt.length > MAX_AI_BRIEF_PROMPT_CHARS || params.signal?.aborted) return null;
@@ -1026,6 +1143,20 @@ export async function tryGenerateCustomerIntent(params: {
   const modelId = provider === "anthropic"
     ? `anthropic/${resolveAnthropicBriefModelId(normalized)}`
     : normalized;
+  const shadowGate = { open: true };
+  const shadowStartedAt = Date.now();
+  const shadow = params.onInterpretation && isCapabilityShadowOn()
+    ? runCustomerInterpretationShadow({
+      prompt,
+      normalized,
+      provider,
+      modelId,
+      signal: params.signal,
+      previousFilePaths: params.previousFilePaths,
+      onInterpretation: params.onInterpretation,
+      gate: shadowGate,
+    })
+    : null;
   const startedAt = Date.now();
   try {
     const result = await generateObject({
@@ -1058,5 +1189,7 @@ export async function tryGenerateCustomerIntent(params: {
       console.warn("[customer-intent] Interpretation unavailable:", error instanceof Error ? error.name : "unknown");
     }
     return null;
+  } finally {
+    if (shadow) await waitForInterpretationShadow(shadow, shadowStartedAt, shadowGate);
   }
 }

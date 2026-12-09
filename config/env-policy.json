@@ -57,6 +57,7 @@
     "SAJTMASKIN_RATE_LIMIT_ALLOW_MEMORY_IN_PROD",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_MS",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS",
+    "SAJTMASKIN_MATCH_CAPABILITY_DETECTION",
     "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
     "SAJTMASKIN_METRICS_TOKEN",
     "SAJTMASKIN_PREVIEW_HMR_PROXY",
@@ -244,6 +245,7 @@
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_MS",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS",
     "SAJTMASKIN_LIVE_SITE_DOMAIN",
+    "SAJTMASKIN_MATCH_CAPABILITY_DETECTION",
     "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
     "SAJTMASKIN_MODEL_ANTHROPIC",
     "SAJTMASKIN_MODEL_CODEX",
@@ -1290,6 +1292,12 @@
       "classification": "environment_specific",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "Timeout for the reduced-budget LLM-fixer retry attempt in milliseconds. Default 120000 so retries get enough wall time after an abort."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_CAPABILITY_DETECTION",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.capabilityDetection (SAJTMASKIN_MATCH_<POINT>). Values: keyword | shadow. shadow keeps today's v1 customer-intent call unchanged and adds a second, parallel model call per interpretation (tryGenerateCustomerIntent; v2 schema, own 8 s timeout; the turn waits at most 8.5 s from its start) whose failure never reaches the build. Its tokens are not written to llm_usage, so the customer is never charged for them (buildGenerationQuote prices every row on the version); they are logged as [customer-intent] shadow usage (not billed). The v2 answer is validated per claim and only capability ids are logged as [interpretation] diff; generation still uses today's selection (v1 interpretation plus keyword additions). interpretation is not accepted yet. Set shadow only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
     },
     {
       "key": "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",

@@ -98,6 +98,210 @@ describe("AI customer intent", () => {
   });
 });
 
+describe("customer intent under matching.capabilityDetection (tolkningsplanen PR-3)", () => {
+  const ORIGINAL = "Byt bokningsknappen till grön.";
+  const ORDER = `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(ORIGINAL)}`;
+  const BOOKING_FILE = "components/booking-calendar.tsx";
+  const V2_ANSWER = {
+    subject: null,
+    excluded: [],
+    preserve: [],
+    references: [],
+    requested: [{
+      capability: "booking",
+      description: "Green booking button",
+      evidence: "bokningsknappen",
+      operation: "modify",
+      provider: null,
+      reason: "Bokningen finns och får en grön knapp.",
+    }],
+    suggestions: [],
+    turn: null,
+    dataMode: null,
+  };
+
+  const V1_ANSWER = {
+    subject: null, excluded: [], preserve: [], references: [],
+    requested: [{ capability: "booking", description: "Green booking button", evidence: "bokningsknappen" }],
+  };
+  const USAGE = { inputTokens: 1_200, outputTokens: 150, totalTokens: 1_350 };
+
+  /** Runs one order and returns the intent, the callback mock and the calls by schema. */
+  async function run(mode: string, answers: { v1: () => unknown; v2: () => unknown },
+    original = ORIGINAL, files: string[] | null = [BOOKING_FILE]) {
+    const previousFilePaths = files ?? undefined;
+    vi.stubEnv("OPENAI_API_KEY", "fake-test-key");
+    vi.stubEnv("SAJTMASKIN_MATCH_CAPABILITY_DETECTION", mode);
+    const { tryGenerateCustomerIntent } = await loadModule();
+    const intentModule = await import("./customer-intent");
+    generateObjectMock.mockImplementation(async (call: { schema: unknown }) => ({
+      object: call.schema === intentModule.customerIntentV2OutputSchema ? answers.v2() : answers.v1(),
+      usage: USAGE,
+    }));
+    const onInterpretation = vi.fn();
+    const intent = await tryGenerateCustomerIntent({
+      originalCustomerPrompt: original, assistModelHint: "openai/gpt-6.2-sol", previousFilePaths, onInterpretation,
+    });
+    const calls = generateObjectMock.mock.calls.map(([call]) => call);
+    return {
+      intent, onInterpretation, calls, intentModule,
+      usageRows: recordLlmUsageMock.mock.calls.map(([row]) => row),
+      v1: calls.filter((call) => call.schema === intentModule.customerIntentOutputSchema),
+      v2: calls.filter((call) => call.schema === intentModule.customerIntentV2OutputSchema),
+    };
+  }
+
+  it("makes one call with today's request on keyword, even with files and a callback", async () => {
+    const { calls, v1, onInterpretation, intent, intentModule } = await run("", { v1: () => V1_ANSWER, v2: () => V2_ANSWER });
+    expect(calls).toHaveLength(1);
+    expect(v1[0].system).toBe(intentModule.buildCustomerIntentGuidance());
+    expect(v1[0].system).not.toContain("CAPABILITY RULES");
+    expect(v1[0].prompt).toBe(ORDER);
+    expect(v1[0].maxOutputTokens).toBe(2_500);
+    expect(onInterpretation).not.toHaveBeenCalled();
+    expect(intent).toEqual(intentModule.readCustomerIntentForPrompt(V1_ANSWER, ORIGINAL));
+  });
+
+  it("keeps the same v1 call in shadow and asks for v2 in a second call of its own", async () => {
+    const keyword = await run("", { v1: () => V1_ANSWER, v2: () => V2_ANSWER });
+    const shadow = await run("shadow", { v1: () => V1_ANSWER, v2: () => V2_ANSWER });
+
+    expect(shadow.calls).toHaveLength(2);
+    expect(shadow.v1).toHaveLength(1);
+    // Each run loads the module anew, so compare everything but the per-run
+    // schema instance (matched by identity above) and the abort signal.
+    const { abortSignal: _keywordSignal, schema: _keywordSchema, ...keywordCall } = keyword.v1[0];
+    const { abortSignal: _shadowSignal, schema: _shadowSchema, ...shadowV1Call } = shadow.v1[0];
+    expect(shadowV1Call).toEqual(keywordCall);
+    expect(shadow.intent).toEqual(keyword.intent);
+
+    expect(shadow.v2[0].system).toContain("CAPABILITY RULES");
+    expect(shadow.v2[0].prompt.startsWith(`${ORDER}\n\nSITE NOW`)).toBe(true);
+    expect(shadow.v2[0].prompt).toContain("booking (calcom-booking)");
+    expect(shadow.v2[0].abortSignal).not.toBe(shadow.v1[0].abortSignal);
+    expect(shadow.onInterpretation).toHaveBeenCalledExactlyOnceWith(V2_ANSWER);
+  });
+
+  it.each([
+    ["an invalid v2 answer", () => ({ requested: "not an array" })],
+    ["a throwing v2 call", () => { throw new Error("Lasse 070-123 45 67"); }],
+  ])("gives today's intent in shadow despite %s, and logs only the error name", async (_name, v2) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const keyword = await run("", { v1: () => V1_ANSWER, v2: () => V2_ANSWER });
+    const shadow = await run("shadow", { v1: () => V1_ANSWER, v2 });
+    expect(shadow.intent).toEqual(keyword.intent);
+    expect(shadow.intent).not.toBeNull();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("Lasse");
+    warn.mockRestore();
+  });
+
+  it("does not turn a kept booking into an order on today's path in shadow", async () => {
+    // S1(b): v2 puts `keep` in requested; today's path must read only the v1 answer.
+    const original = "Behåll bokningen men byt rubriken.";
+    const v1 = () => ({
+      subject: null, excluded: [], requested: [], references: [],
+      preserve: [{ description: "Keep the booking", evidence: "Behåll bokningen" }],
+    });
+    const v2 = () => ({
+      subject: null, excluded: [], preserve: [], references: [], suggestions: [], turn: null, dataMode: null,
+      requested: [{ capability: "booking", description: "Keep booking", evidence: "Behåll bokningen",
+        operation: "keep", provider: null, reason: "Bokningen finns kvar." }],
+    });
+    const shadow = await run("shadow", { v1, v2 }, original);
+    expect(shadow.intent?.requested).toEqual([]);
+    expect(shadow.intent?.preserve).toHaveLength(1);
+    expect(shadow.onInterpretation).toHaveBeenCalledOnce();
+  });
+
+  it("sends no SITE NOW block in the shadow call when no files are known", async () => {
+    const shadow = await run("shadow", { v1: () => V1_ANSWER, v2: () => V2_ANSWER }, ORIGINAL, null);
+    expect(shadow.v2[0].prompt).toBe(ORDER);
+  });
+
+  it("writes today's usage row only: keyword as on the base, shadow adds no billable row (S1-B)", async () => {
+    // Every llm_usage row that reaches the version is priced into the
+    // customer's charge (buildGenerationQuote), so the shadow writes none.
+    const TODAY_ROW = {
+      phase: "brief", workload: "customer_intent", model: "openai/gpt-6.2-sol", usage: USAGE, durationMs: expect.any(Number),
+    };
+    const keyword = await run("", { v1: () => V1_ANSWER, v2: () => V2_ANSWER });
+    expect(keyword.usageRows).toEqual([TODAY_ROW]);
+
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const shadow = await run("shadow", { v1: () => V1_ANSWER, v2: () => V2_ANSWER });
+    expect(shadow.v2).toHaveLength(1);
+    expect(shadow.usageRows).toEqual([TODAY_ROW]);
+    const shadowLines = info.mock.calls.filter(([message]) => message === "[customer-intent] shadow usage (not billed)");
+    expect(shadowLines).toEqual([["[customer-intent] shadow usage (not billed)", {
+      model: "openai/gpt-6.2-sol", ...USAGE, durationMs: expect.any(Number),
+    }]]);
+    expect(JSON.stringify(shadowLines)).not.toContain("bokningsknappen");
+    info.mockRestore();
+  });
+
+  describe("waiting for the shadow (S1-H)", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function start(v2Answer: () => Promise<unknown>) {
+      vi.stubEnv("OPENAI_API_KEY", "fake-test-key");
+      vi.stubEnv("SAJTMASKIN_MATCH_CAPABILITY_DETECTION", "shadow");
+      const mod = await loadModule();
+      const intentModule = await import("./customer-intent");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      generateObjectMock.mockImplementation((call: { schema: unknown }) =>
+        call.schema === intentModule.customerIntentV2OutputSchema
+          ? v2Answer()
+          : Promise.resolve({ object: V1_ANSWER, usage: USAGE }));
+      const onInterpretation = vi.fn();
+      const state = { settled: false };
+      const pending = mod.tryGenerateCustomerIntent({
+        originalCustomerPrompt: ORIGINAL, assistModelHint: "openai/gpt-6.2-sol", onInterpretation,
+      }).then((intent) => {
+        state.settled = true;
+        return intent;
+      });
+      return { pending, state, onInterpretation, waitMs: mod.SHADOW_INTERPRETATION_WAIT_MS, intentModule };
+    }
+
+    it("waits for a shadow that answers within the limit and hands over its candidate", async () => {
+      const { pending, state, onInterpretation } = await start(() =>
+        new Promise((resolve) => setTimeout(() => resolve({ object: V2_ANSWER, usage: USAGE }), 3_000)));
+      await vi.advanceTimersByTimeAsync(2_900);
+      expect(state.settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(state.settled).toBe(true);
+      await pending;
+      expect(onInterpretation).toHaveBeenCalledExactlyOnceWith(V2_ANSWER);
+    });
+
+    it("stops waiting at the limit for a shadow that ignores abort, and a late answer gives no candidate", async () => {
+      let answerLate: (value: unknown) => void = () => undefined;
+      const { pending, state, onInterpretation, waitMs, intentModule } = await start(() =>
+        new Promise((resolve) => { answerLate = resolve; }));
+      expect(waitMs).toBe(8_500);
+      await vi.advanceTimersByTimeAsync(waitMs - 100);
+      expect(state.settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(state.settled).toBe(true);
+      expect(await pending).toEqual(intentModule.readCustomerIntentForPrompt(V1_ANSWER, ORIGINAL));
+      answerLate({ object: V2_ANSWER, usage: USAGE });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(onInterpretation).not.toHaveBeenCalled();
+    });
+  });
+
+  it("skips the shadow call when nobody receives the interpretation", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "fake-test-key");
+    vi.stubEnv("SAJTMASKIN_MATCH_CAPABILITY_DETECTION", "shadow");
+    const { tryGenerateCustomerIntent } = await loadModule();
+    generateObjectMock.mockResolvedValue({ object: V1_ANSWER, usage: {} });
+    await tryGenerateCustomerIntent({ originalCustomerPrompt: ORIGINAL, assistModelHint: "openai/gpt-6.2-sol" });
+    expect(generateObjectMock).toHaveBeenCalledOnce();
+  });
+});
+
 describe("generateSiteBriefObject expansion", () => {
   const assumptions = [{ area: "sections", text: "Vi lade till en del om vanliga rörjobb." }];
   // Över ordgränsen (cirka 80 ord, H09) och med egna sidor och sektioner.
