@@ -30,7 +30,8 @@ const VOCABULARY: ReadonlyArray<readonly [string, string, string?]> = [
   // Animals
   ["hund|valp", "dog"], ["katt|kattung", "cat"], ["häst|ponny|föl", "horse"], ["kossa|kalv|nötkreatur", "cow"],
   ["lamm", "lamb"], ["gris", "pig", "x"], ["höns|höna|kyckling", "chicken"], ["fågel|fåglar", "bird"],
-  ["fisk", "fish", "h"], ["bikupa|honung", "honey"],
+  // «fisk» in a brief is food: «fish» alone found a clownfish for a fish shop.
+  ["fisk", "fresh fish", "h"], ["bikupa|honung", "honey"],
   // Vehicles and transport
   ["lastbil|långtradare|trailer", "truck"], ["flyttbil", "moving truck"], ["husbil", "camper van"],
   ["bil", "car", "x"], ["buss", "bus", "x"], ["traktor", "tractor"], ["grävmaskin|grävare", "excavator"],

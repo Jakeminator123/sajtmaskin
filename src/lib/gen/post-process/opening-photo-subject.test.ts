@@ -97,6 +97,8 @@ describe("openingPhotoSearch", () => {
     expect(search("Ett bord bland gamla städer och bröder.")).toBe("table");
     expect(search("Ett badrum med köksarmatur.")).toBe("bathroom");
     expect(search("Ett vardagsrum med designelement.")).toBe("living room");
+    // Control sample 2026-12-09: «fish» alone found a clownfish in an aquarium for a fish shop.
+    expect(search("Färsk fisk på is i en disk, utan prislappar.")).toBe("fresh fish");
   });
 
   // Mergvakten on 6d630efbe, N1–N5.
