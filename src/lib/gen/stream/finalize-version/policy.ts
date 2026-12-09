@@ -117,7 +117,12 @@ export function resolveFinalizePathPolicy(params: {
     buildSpec.contextPolicy === "light" &&
     (buildSpec.changeScope === "copy" || buildSpec.changeScope === "local-layout");
   if (isLightFollowUp) {
-    if (params.resolvedTier === "premium" || params.resolvedTier === "ultra") {
+    if (
+      params.resolvedTier === "premium" ||
+      params.resolvedTier === "ultra" ||
+      params.resolvedTier === "ultra-opus" ||
+      params.resolvedTier === "super"
+    ) {
       return { runDeepPath: true, reason: "high_quality_profile" };
     }
     // Light path skips `materialize_images`. If the user explicitly asked for

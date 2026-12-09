@@ -36,6 +36,16 @@ updates:
         patterns:
           - "playwright"
           - "@playwright/test"
+      # `ai` and `@ai-sdk/*` move together: `@ai-sdk/react` depends on an exact
+      # `ai` version, so a lone `ai` PR left a second copy of `ai` in the tree
+      # (closed #1988, replaced by the combined bump #1998). Still core: the
+      # group is not in config/dependabot-automerge.json and gets manual review.
+      # No dependency-type: `@ai-sdk/react` is a devDependency, `ai` is not.
+      # Majors stay ignored below. Security updates are not grouped here.
+      ai-sdk:
+        patterns:
+          - "ai"
+          - "@ai-sdk/*"
       npm-production-patch:
         dependency-type: "production"
         update-types:
@@ -44,7 +54,8 @@ updates:
           - "*"
         # Two reasons a package is excluded from the grouped patch bundle:
         #
-        # 1. CORE packages always come as ISOLATED manual PRs
+        # 1. CORE packages always come as ISOLATED manual PRs, except `ai` and
+        #    `@ai-sdk/*`, which share the `ai-sdk` group above
         #    (docs/dependency-policy.md). Without this the grouped patch PR swept
         #    them in — #408 bundled next/react/react-dom/ai patches together with
         #    19 other bumps, defeating the "one reviewed core package per PR"

@@ -43,6 +43,12 @@ describe("resolveChatModelTier — shared Sol build model", () => {
     expect(
       resolveChatModelTier({ model: "gpt-5.6-sol", orchestration_snapshot: { modelTier: "pro" } }),
     ).toBe("pro");
+    expect(
+      resolveChatModelTier({
+        model: "claude-fable-5.2",
+        orchestration_snapshot: { modelTier: "super" },
+      }),
+    ).toBe("super");
   });
 
   it("falls back to the model heuristic without a usable snapshot tier", () => {

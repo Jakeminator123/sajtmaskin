@@ -66,6 +66,8 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   "openclaw:chat:account-day": { maxRequests: 300, windowMs: 24 * 60 * 60 * 1000 },
   "openclaw:source-page": { maxRequests: 8, windowMs: 60 * 1000 },
   "openclaw:read-task": { maxRequests: 6, windowMs: 60 * 60 * 1000 },
+  // B1: Alinas egna webbsökningar (betalt OpenAI-anrop), utöver taket per kundfråga.
+  "openclaw:agent-web-search": { maxRequests: 10, windowMs: 60 * 60 * 1000 },
   "openclaw:tips": { maxRequests: 20, windowMs: 60 * 1000 },
   // Sajtagentens beständiga historik i buildern: en läsning per chattbyte och
   // en skrivning per avslutad tur, så bucketen är rymligare än chat-routen.

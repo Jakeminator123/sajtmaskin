@@ -116,8 +116,29 @@ describe("deriveAuditInitHints", () => {
     expect(hints.colorModeHint).toBe("light");
     expect(hints.pageCountHint).toBe(3);
     expect(hints.requestedCapabilities).toEqual(
-      expect.arrayContaining(["contact-form", "gallery-lightbox", "map-display", "booking"]),
+      expect.arrayContaining(["contact-form", "gallery-lightbox", "booking"]),
     );
+    // The sample has an address but no map wording.
+    expect(hints.requestedCapabilities).not.toContain("map-display");
+  });
+
+  it("ägarbeslut 2026-12-08: an address alone seeds no map, and its street name is not read as wording", () => {
+    const withAddress = (address: string, sectionContent = "Välkommen till oss.") => {
+      const result = sampleResult();
+      result.site_content!.description = "Vi levererar natursten.";
+      result.site_content!.services = ["Stenleverans"];
+      result.site_content!.sections = [{ name: "Om oss", content: sectionContent, type: "about" }];
+      result.site_content!.contact = { address };
+      result.content_strategy!.key_pages = ["Startsida", "Om oss"];
+      result.template_data!.must_have_sections = ["hero", "about"];
+      return deriveAuditInitHints(extractAuditHandoffPayload(result)).requestedCapabilities;
+    };
+
+    expect(withAddress("Storgatan 1, Kalmar")).toEqual([]);
+    expect(withAddress("Kartvägen 2, Mapleby")).not.toContain("map-display");
+    expect(withAddress("Bokagatan 3, Kalmar")).not.toContain("booking");
+    // Map wording in the analysed site still seeds the map.
+    expect(withAddress("Storgatan 1, Kalmar", "Hitta hit med vår karta.")).toContain("map-display");
   });
 
   it("H05: seeds contact-form only from form wording, not from a contact section or 'kontakt'", () => {

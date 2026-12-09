@@ -26,6 +26,7 @@ import {
   parseComponentSearchResults,
 } from "@/lib/openclaw/component-search";
 import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "@/lib/openclaw/message-validation";
+import { buildComponentSourceUnavailableTurn } from "@/lib/openclaw/component-source";
 import { REFINE_PROPOSAL_PREFIX } from "@/lib/openclaw/registry-advice";
 import {
   acceptedRegistryChoiceSchema,
@@ -118,6 +119,23 @@ export async function requestComponentSearchTurn(
   } catch {
     return buildComponentSearchUnavailableTurn();
   }
+}
+
+/** B4: blockets källa (eller, för ett licensierat block, dess uppbyggnad) som intern tur. */
+export async function requestComponentSourceTurn(chatId: string, id: string, signal?: AbortSignal): Promise<string> {
+  try {
+    const response = await fetch(`${engineChatBaseUrl(chatId)}/component-source`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify({ id }),
+    });
+    const data = (await response.json().catch(() => null)) as { ok?: unknown; turn?: unknown } | null;
+    if (response.ok && data?.ok === true && typeof data.turn === "string" && data.turn.trim()) return data.turn;
+  } catch {
+    // faller till beskedet nedan
+  }
+  return buildComponentSourceUnavailableTurn(id);
 }
 
 /**

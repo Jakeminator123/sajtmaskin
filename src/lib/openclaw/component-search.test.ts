@@ -114,6 +114,9 @@ describe("proposal system prompt", () => {
     for (const block of prompt.match(/<openclaw-action>\n([^\n]+)\n<\/openclaw-action>/g) ?? []) {
       expect(parseOpenClawMessage(`Text\n${block}`).action).not.toBeNull();
     }
-    expect(prompt.match(/<openclaw-action>/g)).toHaveLength(2);
+    // search_components, propose_components och view_component (B4).
+    expect(prompt.match(/<openclaw-action>/g)).toHaveLength(3);
+    expect(prompt).toContain('"type":"view_component"');
+    expect(prompt).toContain("skriv aldrig ut licensierad källkod för kunden");
   });
 });

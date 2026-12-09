@@ -369,6 +369,16 @@ export async function handleMessageStreamRequest(
             message: "Blockets källa gick inte att läsa från registret just nu. Välj ett annat alternativ eller försök igen om en stund.",
           }, { status: 409 }));
         }
+        // B4: Alinas förlagor i start_build. Läses här, före lås och krediter,
+        // och bara på servern: en licensierad källa når aldrig kundens webbläsare.
+        // Ett oläsbart block hoppas över; det är ett förslag, inte kundens blockval.
+        const agentComponentSeeds = !acceptedRegistryChoice && !acceptedRegistryReference &&
+            registryOrder?.references?.components?.length
+          ? await import("@/lib/openclaw/component-source.server")
+            .then(({ buildAgentComponentSeeds }) =>
+              buildAgentComponentSeeds(registryOrder.references?.components, { signal: generationAbortSignal(req) }))
+            .catch(() => null)
+          : null;
         const heroCorrectionRevision = meta?.heroCorrectionFilesRevision;
         const postBuildRepairRevision = meta?.postBuildRepairFilesRevision;
         const repairExecution = meta?.postBuildRepairExecution;
@@ -1116,7 +1126,8 @@ export async function handleMessageStreamRequest(
             ? [optimizedMessage, registryBlockInstructions(acceptedRegistryBlock, registryOrder?.registryImageRedactions)].join("\n\n")
             : registryReferenceInstructions
               ? [optimizedMessage, registryReferenceInstructions].join("\n\n")
-              : appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null),
+              : [appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null), agentComponentSeeds]
+                .filter(Boolean).join("\n\n"),
           followUpIntentMessage,
           originalCustomerPrompt,
           customerIntent,

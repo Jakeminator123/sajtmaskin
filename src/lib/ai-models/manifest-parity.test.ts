@@ -111,6 +111,8 @@ describe("config/ai_models/manifest.json parity", () => {
       codex: "gpt-6.2-sol",
       anthropic: "claude-opus-5.5",
       ultra: "gpt-6.2-astra",
+      "ultra-opus": "claude-opus-5.5",
+      super: "claude-fable-5.2",
     });
     expect(getBuildProfileDefaultOwnEngineModel("premium")).toBe(m.buildProfiles.defaults.premium);
     expect(getBuildProfileDefaultOwnEngineModel("pro")).toBe(m.buildProfiles.defaults.pro);
@@ -120,6 +122,10 @@ describe("config/ai_models/manifest.json parity", () => {
       m.buildProfiles.defaults.anthropic,
     );
     expect(getBuildProfileDefaultOwnEngineModel("ultra")).toBe(m.buildProfiles.defaults.ultra);
+    expect(getBuildProfileDefaultOwnEngineModel("super")).toBe(m.buildProfiles.defaults.super);
+    expect(getBuildProfileDefaultOwnEngineModel("ultra-opus")).toBe(
+      m.buildProfiles.defaults["ultra-opus"],
+    );
     expect(DEFAULT_OWN_MODEL_ID).toBe(m.buildProfiles.defaults.max);
   });
 
@@ -131,6 +137,8 @@ describe("config/ai_models/manifest.json parity", () => {
       "SAJTMASKIN_MODEL_CODEX",
       "SAJTMASKIN_MODEL_ANTHROPIC",
       "SAJTMASKIN_MODEL_ULTRA",
+      "SAJTMASKIN_MODEL_SUPER",
+      "SAJTMASKIN_MODEL_ULTRA_OPUS",
     ] as const;
     if (keys.some((k) => process.env[k]?.trim())) return;
     expect(canonicalModelIdToOwnModelId("premium")).toBe(
@@ -146,6 +154,12 @@ describe("config/ai_models/manifest.json parity", () => {
     );
     expect(canonicalModelIdToOwnModelId("ultra")).toBe(
       getBuildProfileDefaultOwnEngineModel("ultra"),
+    );
+    expect(canonicalModelIdToOwnModelId("super")).toBe(
+      getBuildProfileDefaultOwnEngineModel("super"),
+    );
+    expect(canonicalModelIdToOwnModelId("ultra-opus")).toBe(
+      getBuildProfileDefaultOwnEngineModel("ultra-opus"),
     );
   });
 
@@ -384,14 +398,31 @@ describe("config/ai_models/manifest.json parity", () => {
     expect(thinking.pro["deploy-assistant"].reasoningEffort).toBe("medium");
     expect(thinking.premium.generator.reasoningEffort).toBe("xhigh");
     expect(thinking.pro.generator.reasoningEffort).toBe("high");
-    expect(thinking.ultra.generator.reasoningEffort).toBe("max");
-    expect(thinking.ultra.planner.reasoningEffort).toBe("max");
+    // Extra hög: Astra och Opus 5.5 bygger båda på xhigh (Astra max är borta).
+    expect(thinking.ultra.generator.reasoningEffort).toBe("xhigh");
+    expect(thinking.ultra.planner.reasoningEffort).toBe("xhigh");
+    expect(m.buildProfiles.defaults["ultra-opus"]).toBe("claude-opus-5.5");
+    for (const phase of ["planner", "generator"] as const) {
+      expect(thinking["ultra-opus"][phase], phase).toEqual({ thinking: true, reasoningEffort: "xhigh" });
+    }
+    for (const phase of ["fixer", "verifier"] as const) {
+      expect(m.phaseRouting.defaultByTier["ultra-opus"][phase], phase).toBe("selected_build_model");
+      expect(thinking["ultra-opus"][phase], phase).toEqual({ thinking: true, reasoningEffort: "high" });
+    }
     for (const phase of ["fixer", "verifier"] as const) {
       expect(m.phaseRouting.defaultByTier.ultra[phase]).toBe("selected_build_model");
       expect(thinking.ultra[phase]).toMatchObject({ thinking: true, reasoningEffort: "high" });
     }
     expect(thinking.premium.fixer.reasoningEffort).toBe("high");
     expect(m.buildProfiles.defaults.ultra).toBe("gpt-6.2-astra");
+    // Super: Claude Fable 5.2 på high i alla Claude-faser, aldrig högre.
+    expect(m.buildProfiles.defaults.super).toBe("claude-fable-5.2");
+    for (const phase of ["planner", "generator", "fixer", "verifier"] as const) {
+      expect(m.phaseRouting.defaultByTier.super[phase], phase).toBe("selected_build_model");
+      expect(thinking.super[phase], phase).toEqual({ thinking: true, reasoningEffort: "high" });
+    }
+    expect(m.phaseRouting.defaultByTier.super["deploy-assistant"]).toBe("gpt-6.2-sol");
+    expect(m.perTierBriefing?.super.briefingModel).toBe("openai/gpt-6.2-sol");
   });
 
   it("prices every model the manifest routes to", () => {
