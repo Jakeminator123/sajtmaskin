@@ -115,21 +115,27 @@ describe("Claude-projektionen", () => {
       expect(CLAUDE_ASK_RULES, rule).toContain(rule);
     }
     // Ägarbeslut 2026-12-09: frågan finns kvar där en tyst ändring kan köra
-    // kod eller läcka en nyckel. Plugins kan bära hooks och kod; shell-snapshots
-    // källas före Bash; ide har IDE-kopplingens port och token.
+    // kod eller läcka en nyckel. Plugins kan bära hooks och kod; commands kan
+    // köra skal med `!` och förgodkänna verktyg; skills kan förgodkänna verktyg
+    // och bära skript; agents anger verktyg (tillbaka efter granskningen på
+    // #2050); shell-snapshots källas före Bash; ide har IDE-kopplingens port
+    // och token.
     const claudeRules = CLAUDE_ASK_RULES.filter((rule) => rule.startsWith("Edit(~/.claude/"));
     expect(claudeRules).toEqual([
       "Edit(~/.claude/*.json)",
       "Edit(~/.claude/hooks/**)",
       "Edit(~/.claude/plugins/**)",
+      "Edit(~/.claude/commands/**)",
+      "Edit(~/.claude/skills/**)",
+      "Edit(~/.claude/agents/**)",
       "Edit(~/.claude/shell-snapshots/**)",
       "Edit(~/.claude/ide/**)",
     ]);
-    // Ren instruktionstext frågar inte längre (2026-12-09), och minnet under
-    // ~/.claude/projects frågar inte (2026-12-08); ett brett ~/.claude-mönster
-    // skulle fråga för allt det.
+    // Ren text frågar inte (2026-12-09): global CLAUDE.md, rules och
+    // output-styles. Minnet under ~/.claude/projects frågar inte (2026-12-08);
+    // ett brett ~/.claude-mönster skulle fråga för allt det.
     for (const rule of claudeRules) {
-      expect(rule).not.toMatch(/projects|\*\.md|rules|skills|agents|commands|output-styles/u);
+      expect(rule).not.toMatch(/projects|\*\.md|rules|output-styles/u);
     }
     const settings = JSON.parse(readFileSync(join(repoRoot, ".claude/settings.json"), "utf8"));
     expect(settings.permissions.ask).toEqual([...CLAUDE_ASK_RULES]);
