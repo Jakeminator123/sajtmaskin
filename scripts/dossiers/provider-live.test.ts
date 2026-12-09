@@ -67,7 +67,8 @@ describe("provider-live: hemligheter och grindar", () => {
     for (const dossierId of PROVIDER_LIVE_DOSSIERS) {
       const scoped = envForDossier({ ...fullEnv, PATH: "/bin" }, dossierId);
       const secretKeys = Object.keys(scoped).filter((key) => key !== "PATH").sort();
-      expect(secretKeys).toEqual([...PROVIDER_LIVE_SECRETS[dossierId]].sort());
+      const expected: readonly string[] = (PROVIDER_LIVE_SECRETS as Record<string, readonly string[]>)[dossierId];
+      expect(secretKeys).toEqual([...expected].sort());
     }
     expect(missingSecrets("visitor-counter", { UPSTASH_REDIS_REST_URL: "https://x", UPSTASH_REDIS_REST_TOKEN: " " }))
       .toEqual(["UPSTASH_REDIS_REST_TOKEN"]);
