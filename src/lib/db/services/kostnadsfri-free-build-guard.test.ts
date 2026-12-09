@@ -46,11 +46,12 @@ describe("readKostnadsfriDailyFreeBuildLimit", () => {
 describe("decideQuickFreeBuildBlock", () => {
   const open = { limit: 150, usedToday: 0, failedAttempts: 0 };
 
-  it("lets Låg, Mellan and Hög through and blocks Extra hög", () => {
+  it("lets Låg, Mellan and Hög through and blocks Extra hög and Super", () => {
     for (const modelTier of ["pro", "max", "premium", undefined, null]) {
       expect(decideQuickFreeBuildBlock({ ...open, modelTier })).toBeNull();
     }
     expect(decideQuickFreeBuildBlock({ ...open, modelTier: "ultra" })).toBe("tier");
+    expect(decideQuickFreeBuildBlock({ ...open, modelTier: "super" })).toBe("tier");
   });
 
   it("refuses the fourth attempt after three failed free attempts", () => {

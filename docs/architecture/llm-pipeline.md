@@ -109,7 +109,7 @@ av requestlagret.
 
 Alina kan besvara en fråga, föreslå en snabbändring eller beställa en ny byggtur med `start_build`. En byggorder innehåller prompt, etikett och motivering. Byggmotorn använder valt byggläge, validerad brief, tidigare version och sparad variant för att välja scaffold, variant, dossier och tillägg i systemprompten. En order går genom samma orkestrering som ett manuellt bygge. Direkt snabbändring har en separat, avgränsad filväg med chattens medgivande.
 
-Modellreglaget väljer resursnivå. **Extra hög** använder Astra i byggmotorn. En vanlig hälsning går till gatewayens snabba Sol när modellroutning är på. En granskning av fel går till Astra. En uttrycklig fråga om sajtens utseende kan i stället gå direkt till Responses med versionsägda skärmbilder. Kodgranskning, skärmbildsbedömning och verifierad interaktion är olika underlag. [Modellöversikt](../../config/ai_models/00-overview.md)
+Modellreglaget väljer resursnivå. **Extra hög** använder Astra eller Claude Opus 5.5 i byggmotorn och **Super** Claude Fable 5.2. En vanlig hälsning går till gatewayens snabba Sol när modellroutning är på. En granskning av fel går till Astra. En uttrycklig fråga om sajtens utseende kan i stället gå direkt till Responses med versionsägda skärmbilder. Kodgranskning, skärmbildsbedömning och verifierad interaktion är olika underlag. [Modellöversikt](../../config/ai_models/00-overview.md)
 
 ### Parallella underagenter via Responses
 

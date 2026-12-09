@@ -55,12 +55,14 @@ MODEL_LABELS = {
 }
 
 # Tier order (cheapest first). `codex` and `anthropic` are hidden from the builder slider.
-BUILD_PROFILE_ORDER = ("pro", "max", "premium", "ultra", "codex", "anthropic")
+BUILD_PROFILE_ORDER = ("pro", "max", "premium", "ultra-opus", "ultra", "super", "codex", "anthropic")
 TIER_LABELS_SV = {
     "pro": "Låg (pro)",
     "max": "Mellan (max)",
     "premium": "Hög (premium)",
-    "ultra": "Extra hög (ultra)",
+    "ultra-opus": "Extra hög · Opus (ultra-opus)",
+    "ultra": "Extra hög · Astra (ultra)",
+    "super": "Super (super)",
     "codex": "Kod Max (codex, dold)",
     "anthropic": "Anthropic (dold)",
 }
@@ -136,8 +138,22 @@ DEFAULT_PHASE_THINKING_BY_TIER: dict[str, dict[str, dict[str, Any]]] = {
         "deploy-assistant": {"thinking": False, "reasoningEffort": "medium"},
     },
     "ultra": {
-        "planner": {"thinking": True, "reasoningEffort": "max", "reasoningMode": "standard"},
-        "generator": {"thinking": True, "reasoningEffort": "max", "reasoningMode": "standard"},
+        "planner": {"thinking": True, "reasoningEffort": "xhigh", "reasoningMode": "standard"},
+        "generator": {"thinking": True, "reasoningEffort": "xhigh", "reasoningMode": "standard"},
+        "fixer": {"thinking": True, "reasoningEffort": "high"},
+        "verifier": {"thinking": True, "reasoningEffort": "high"},
+        "deploy-assistant": {"thinking": False, "reasoningEffort": "medium"},
+    },
+    "ultra-opus": {
+        "planner": {"thinking": True, "reasoningEffort": "xhigh"},
+        "generator": {"thinking": True, "reasoningEffort": "xhigh"},
+        "fixer": {"thinking": True, "reasoningEffort": "high"},
+        "verifier": {"thinking": True, "reasoningEffort": "high"},
+        "deploy-assistant": {"thinking": False, "reasoningEffort": "medium"},
+    },
+    "super": {
+        "planner": {"thinking": True, "reasoningEffort": "high"},
+        "generator": {"thinking": True, "reasoningEffort": "high"},
         "fixer": {"thinking": True, "reasoningEffort": "high"},
         "verifier": {"thinking": True, "reasoningEffort": "high"},
         "deploy-assistant": {"thinking": False, "reasoningEffort": "medium"},

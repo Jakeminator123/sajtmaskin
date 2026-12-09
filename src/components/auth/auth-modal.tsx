@@ -24,15 +24,18 @@ interface AuthModalProps {
   /** Runs only after an inline e-postlogin has updated the auth store. */
   onSuccess?: (user: AuthUser) => void | Promise<void>;
   /**
-   * Registreringen hör till ett kampanjprojekt (inbjudan eller «Spara kontot»).
-   * Där gäller inbjudans egna steg och inte kontots tre gratisversioner (H25),
-   * så rutan visar raden och märket från före H25, ordagrant: mejlkampanjen
-   * är jämförelsegrupp i en mätning, och första bygget är kostnadsfritt där.
+   * Registreringen hör till ett kampanjprojekt (inbjudans inloggningskrav
+   * eller en åtgärd i byggaren). Där gäller inbjudans egna steg och inte
+   * kontots tre gratisversioner (H25), så rutan visar raden och märket från
+   * före H25, ordagrant: mejlkampanjen är jämförelsegrupp i en mätning, och
+   * första bygget är kostnadsfritt där.
    */
   campaignProject?: boolean;
   /**
    * Rubrik och text när rutan öppnas av en åtgärd som kräver konto, t.ex.
    * «Registrera dig för att ladda ner» (kampanjkonto, ägarbeslut 2026-12-08).
+   * Texten ersätter raden under rubriken. I ett kampanjprojekt döljs också
+   * gratismärket, eftersom kunden redan har byggt (ägarbeslut 2026-12-08).
    */
   purpose?: { register: string; login: string; text: string };
 }
@@ -267,6 +270,11 @@ export function AuthModal({
     window.location.href = googleOAuthStartHref(redirectTarget);
   };
 
+  // Märket lovar gratis versioner (H25) eller, i ett kampanjprojekt, den
+  // kostnadsfria första genereringen. När en åtgärd i ett kampanjprojekt
+  // öppnar rutan har kunden redan byggt, och märket visas inte.
+  const showFreeBadge = mode === "register" && !(campaignProject && purpose);
+
   return (
     <div className="fixed inset-0 z-100 flex items-center justify-center p-4">
       {/* Backdrop */}
@@ -304,7 +312,7 @@ export function AuthModal({
         <div className="relative z-10 p-6 pb-4 text-center">
           <h2
             id="auth-modal-title"
-            className="text-foreground text-2xl font-(--font-heading) tracking-tight"
+            className="text-foreground px-8 text-2xl font-(--font-heading) tracking-tight"
           >
             {mode === "login"
               ? (purpose?.login ?? "Välkommen tillbaka!")
@@ -321,7 +329,7 @@ export function AuthModal({
           </p>
 
           {/* Account-bound free versions (H25); kampanjprojekt behåller märket från före H25 */}
-          {mode === "register" && (
+          {showFreeBadge && (
             <div className="border-primary/25 bg-primary/10 mt-4 inline-flex items-center gap-2 rounded-full border px-4 py-2">
               <Wand2 className="text-primary h-4 w-4" />
               <span className="text-primary text-sm font-medium">

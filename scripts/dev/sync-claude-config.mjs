@@ -59,6 +59,15 @@ const bothShells = (pattern) => [`Bash(${pattern})`, `PowerShell(${pattern})`];
  * `master` ägs av `pr-merge.mdc` och GitHubs rulesets. Frågan för
  * `~/.cursor/**` gäller bara agentkonfigurationen där, inte worktrees under
  * `~/.cursor/worktrees`, där varje filändring annars gav en ja-ruta.
+ *
+ * Ägarbeslut 2026-12-08 (Jakob): Claudes minnesanteckningar under
+ * `~/.claude/projects/**` ska inte ge frågor. Ask går före allow, så ett
+ * undantag går inte att skriva; frågan räknar i stället upp Claudes
+ * konfiguration: inställningar och andra JSON-filer i roten, global
+ * `CLAUDE.md` och dess importer, rules, hooks, skills, plugins, agents,
+ * commands och output-styles. Dessutom två körtidsytor som påverkar körning:
+ * `shell-snapshots` (källas före varje Bash-kommando i sessionen) och `ide`
+ * (IDE-MCP:ns port och token i låsfilerna).
  */
 export const CLAUDE_ASK_RULES = Object.freeze([
   ...bothShells("npm run db:*"),
@@ -72,7 +81,17 @@ export const CLAUDE_ASK_RULES = Object.freeze([
   "Edit(~/.cursor/plugins/**)",
   "Edit(~/.cursor/hooks/**)",
   "Edit(~/.codex/**)",
-  "Edit(~/.claude/**)",
+  "Edit(~/.claude/*.json)",
+  "Edit(~/.claude/*.md)",
+  "Edit(~/.claude/rules/**)",
+  "Edit(~/.claude/hooks/**)",
+  "Edit(~/.claude/skills/**)",
+  "Edit(~/.claude/plugins/**)",
+  "Edit(~/.claude/agents/**)",
+  "Edit(~/.claude/commands/**)",
+  "Edit(~/.claude/output-styles/**)",
+  "Edit(~/.claude/shell-snapshots/**)",
+  "Edit(~/.claude/ide/**)",
 ]);
 
 export const CLAUDE_ENV = Object.freeze({ CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" });

@@ -13,7 +13,7 @@ pekades inte om till den nya gästbilden.
 | Insats | M |
 | Påverkan (1-5) | 4 |
 | Gäller | Fly-gästens installation av beroenden (baslagret, arbetsytorna `live` och `verify-*`), hostens installationsmått, bildens självtest och deploykommandots rökprov |
-| Ägarbeslut | 2026-12-07, ordagrant: «JA fixa så deta abra blir idiotsäkert» och «framfrallt att fly körs». Ändringen rör inte betalning, behörighet, databas eller CI-behörigheter. Varje Fly-deploy görs bara av Jakob eller på hans uttryckliga begäran. |
+| Ägarbeslut | 2026-12-07, ordagrant: «JA fixa så deta abra blir idiotsäkert» och «framfrallt att fly körs». Ändringen rör inte betalning, behörighet, databas eller CI-behörigheter. Varje Fly-deploy görs av Jakob, på hans uttryckliga begäran eller (sedan 2026-12-08) av en agent när promoten kräver den och `--plan` är granskad ([ägarbeslut](../../../../decisions/README.md)). |
 
 ## Mål
 

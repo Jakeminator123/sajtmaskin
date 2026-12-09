@@ -531,7 +531,9 @@ describe("buildPromoteRemainingSteps", () => {
     expect(steps).toContain("förfader till origin/preview eller origin/master");
     expect(steps).toContain("git merge-base --is-ancestor <sourceSha> origin/preview");
     expect(steps).toContain("git diff --quiet <sourceSha> origin/preview -- preview-host/");
-    expect(steps).toMatch(/Deploya inte hosten själv/);
+    expect(steps).toContain("npm --prefix preview-host run deploy -- --plan");
+    expect(steps).toContain("ägarbeslut 2026-12-08");
+    expect(steps).toContain("Andra Fly-, Vercel-, Render- eller env-ändringar kräver fortfarande ägarens ja");
   });
 
   it("H18: Fly-punktens git-kommandon godtar en deploy från master-squashen och larmar när preview har en nyare hoständring", () => {
