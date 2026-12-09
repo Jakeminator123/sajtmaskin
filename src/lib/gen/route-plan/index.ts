@@ -6,6 +6,7 @@ export {
 } from "./route-plan-types";
 export { getRoutePlanPrimarySource, parseRoutePlanFromUnknown } from "./route-plan-parse";
 export { buildRoutePlan } from "./route-plan-builder";
+export { planRoutes, planRoutesWithShadow } from "./route-interpretation";
 export { findMissingPlannedRoutes } from "./route-plan-verify";
 
 export {

@@ -62,6 +62,7 @@
     "SAJTMASKIN_MATCH_CAPABILITY_DETECTION",
     "SAJTMASKIN_MATCH_DOMAIN_INFERENCE",
     "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
+    "SAJTMASKIN_MATCH_ROUTE_PLAN",
     "SAJTMASKIN_MATCH_SCAFFOLD_SELECTION",
     "SAJTMASKIN_MATCH_VARIANT_SELECTION",
     "SAJTMASKIN_METRICS_TOKEN",
@@ -255,6 +256,7 @@
     "SAJTMASKIN_MATCH_CAPABILITY_DETECTION",
     "SAJTMASKIN_MATCH_DOMAIN_INFERENCE",
     "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
+    "SAJTMASKIN_MATCH_ROUTE_PLAN",
     "SAJTMASKIN_MATCH_SCAFFOLD_SELECTION",
     "SAJTMASKIN_MATCH_VARIANT_SELECTION",
     "SAJTMASKIN_MODEL_ANTHROPIC",
@@ -1337,7 +1339,13 @@
       "key": "SAJTMASKIN_MATCH_DOMAIN_INFERENCE",
       "classification": "environment_specific",
       "recommendedVercelTargets": ["preview"],
-      "notes": "Deployment-scoped override of matching.domainInference (SAJTMASKIN_MATCH_<POINT>). Values: keyword | shadow | interpretation. No extra model call: the brief already sets domainProfile. shadow logs the difference between inferDomain(prompt) and the brief's profile as [interpretation] diff once per generation. interpretation uses the brief's profile for the variant score and the domain guidance, and general without one. Set only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+      "notes": "Deployment-scoped override of matching.domainInference (SAJTMASKIN_MATCH_<POINT>). Values: keyword | shadow | interpretation. No extra model call: the brief already sets domainProfile, motionLevel and seasonalHints. shadow logs the difference between inferDomain(prompt) and the brief's profile, and the motion profile and seasonal palette with and without the word lists (motion:/season: ids), as [interpretation] diff. interpretation uses the brief's profile for the variant score and the domain guidance (general without one), the brief's motionLevel (balanced without one; strict static words no longer override it) and only the brief's seasonalHints for the seasonal palette; motion and season only on the first build (follow-ups reload the brief and keep today's path until PR-6). Set only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_ROUTE_PLAN",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.routePlan (SAJTMASKIN_MATCH_<POINT>). Values: keyword | shadow | interpretation. First builds only, no extra model call: the brief already sets pages and qualityBar. shadow keeps today's route plan, quality target and context bias and logs the difference as [interpretation] diff with route:/quality:/context: ids. interpretation plans pages from the brief, Byggval and literal /paths in the order (no page-word banks or named-page phrases), and quality and context policy from brief.qualityBar, motionLevel and Byggval complexity instead of quality and design word lists; without brief pages the plan is the home page plus scaffold defaults. Follow-ups stay on today's path until the turn interpretation (PR-6). Set only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
     },
     {
       "key": "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",

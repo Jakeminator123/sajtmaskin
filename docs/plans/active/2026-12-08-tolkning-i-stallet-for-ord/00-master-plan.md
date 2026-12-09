@@ -20,7 +20,8 @@ avvika med några rader (§9).
 | 1 | PR-2: `config/capability-policy.json` (R1–R7, när/inte när per kapabilitet), schema, renderare och täckningstest | #2035 (gren `claude/ordval-etapp1-policy`, staplad på #2032). Renderas inte i någon prompt vid `keyword`. Rättar också F1 från #2031: en böjd kassa lägger till betalning bara som kassasteget ("gå (vidare) till kassan", "fortsätt till kassan"); negation och borttagning läser alla former |
 | 1 | PR-3: schema v2 med validerare och skugga | #2040 (gren `claude/ordval-etapp1-skugga`, staplad på #2035). `capabilityDetection` tar emot `keyword` och `shadow`; standardläget är `keyword` och ändrar inget |
 | 2–3 | PR-4 till PR-11 | Väntar på skugga (≥ 30 byggen per punkt) och betald live-eval (§7) |
-| 3 | PR-7: briefens `starter` väljer mall och variant, branschen ur briefen | Gren `claude/ordval3-pr7-starter`. `scaffoldSelection` och `variantSelection` tar emot `embedding`, `shadow` och `interpretation`; `domainInference` `keyword`, `shadow` och `interpretation`. Manifestet oförändrat. Scaffoldlanen räknar `selectedTop1Accuracy` |
+| 3 | PR-7: briefens `starter` väljer mall och variant, branschen ur briefen | #2062, mergad (3db002e5f). `scaffoldSelection` och `variantSelection` tar emot `embedding`, `shadow` och `interpretation`; `domainInference` `keyword`, `shadow` och `interpretation`. Manifestet oförändrat. Scaffoldlanen räknar `selectedTop1Accuracy` |
+| 3 | PR-8: sidor, kvalitet, rörelse och säsong ur brieffälten | Gren `claude/ordval3-pr8-sidor`. Ny punkt `routePlan` (`keyword`, `shadow`, `interpretation`; standard `keyword`); rörelse och säsong under `domainInference` |
 | 3 | PR-10: Alinas verktyg och kontext/modell | Gren `alina-ordval-pr10`. `alinaTools` tar emot `shadow` och `interpretation`, `alinaContextModel` bara `shadow`; standard `keyword`, ingen beteendeändring |
 
 **Så byggs växeln (PR-1, avvikelse från §5.9):** en punkt tar bara emot de
@@ -89,6 +90,38 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
 - Gratis eval: ett fall i `data/scaffold-eval/prompts.json` kan bära en
   inspelad `starter`; utan inspelning mäter `interpretation` reserven
   (lokalt 2026-12-09: `selected_top1` 98,46 %, ett fel: `photoshop_02`).
+
+**Sidor och byggbudget (PR-8, avvikelser från §4 rad 26, 28, 39, 45):**
+
+- Rad 26: i `interpretation` (bara första bygget) läses inte sidordlistorna
+  i `route-patterns.ts`, och sidnamnsfraserna (`extractExplicitNamedPages`)
+  lägger inte till sidor. Sidorna kommer ur briefens `pages`, Byggvals
+  sidantal och bokstavliga `/sökvägar` i beställningen. En briefsida som
+  beställningen namnger behåller takundantaget för namngivna sidor (upp till
+  åtta). Sidantal ur texten ("3 sidor") och
+  ensidesorden ligger kvar oförändrade (ett uttryckligt antal, ingen
+  sidordlista); de tas med i PR-6 eller PR-11. Utan briefsidor blir planen
+  startsidan plus mallens standardsidor.
+- Rad 28: `QUALITY_PREMIUM_KEYWORDS` läses inte; `qualityBar` och Byggvals
+  komplexitet styr som i dag.
+- Rad 45: prompt-orkestreringens strategi (komprimering av långa prompter)
+  behålls. Det som ändras är att komplexitetspoängens bonus i kontextpolicyn
+  inte räknas; briefens `qualityBar`, `motionLevel`, sidantal och Byggvals
+  komplexitet bär vikten. Poängen blandar struktur (rader, punkter, rubriker,
+  länkar, bilagor) med design- och kravordlistor och finns bara som summa, så
+  hela bonusen faller, även strukturdelen. Strukturen styr fortfarande
+  orkestreringens strategi. Skuggans `context:`-diff visar vad det kostar.
+- Rad 39 ligger under `domainInference`: briefens `motionLevel` (annars
+  balanserad) och bara briefens `seasonalHints`. Strikta "static"-ord vinner
+  inte längre över briefen, och `includes("jul")` (träffar "juli") läses inte.
+  Bara första bygget: i en uppföljning är briefen återläst och tolkar inte
+  den aktuella instruktionen ("inga animationer"), så dagens väg gäller där
+  till PR-6.
+- Rad 43 (sv↔en-hint i embeddingfrågan) behålls: embeddings är mallens reserv.
+- Skuggloggen för `routePlan` kommer två gånger per bygge (sidplan och
+  budget) med id:n `route:`, `quality:` och `context:`. Budgetskuggan räknas
+  på den tolkade sidplanen (`planRoutesWithShadow`), så den visar budgeten som
+  `interpretation` faktiskt skulle välja.
 
 **Alinas punkter (PR-10, avvikelser från §4.4 och §6):**
 

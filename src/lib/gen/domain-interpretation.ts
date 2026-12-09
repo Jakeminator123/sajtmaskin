@@ -6,7 +6,9 @@
  * - `keyword` (default): `inferDomain(prompt)` keeps steering the variant
  *   score and is the guidance fallback when the brief has no profile.
  * - `shadow`: the same, and the difference to the brief's `domainProfile` is
- *   logged as `[interpretation] diff` once per generation.
+ *   logged as `[interpretation] diff` once per generation (profile ids).
+ *   Motion and season log their own `domainInference` diff on the first
+ *   build (`motion:`/`season:` ids, guidance-resolvers.ts); count them apart.
  * - `interpretation`: the brief's `domainProfile` is the industry everywhere;
  *   without one it is `general`. No word list chooses an industry.
  */
