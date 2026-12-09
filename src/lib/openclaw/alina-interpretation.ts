@@ -81,21 +81,20 @@ export async function shouldRunAlinaLookupShortcut(
 
 /**
  * I byggarens chatt kommer `readTask.search` bara från klientens ordgenväg
- * (`resolveOpenClawReadTask`). Bilagor och en vald sidkälla är klick.
+ * (`resolveOpenClawReadTask`). Bilagor, en vald sidkälla och granskningen
+ * live besvaras av läsuppgiften, som bara söker när `search` är satt och
+ * aldrig når Alina. Genvägen kan därför bara lämnas åt henne när sökningen
+ * är hela läsuppgiften.
  */
-export function isWordSearchReadTask(raw: unknown): raw is Record<string, unknown> {
-  return typeof raw === "object" && raw !== null && (raw as { search?: unknown }).search === true;
-}
-
-/** Läsuppgiften utan ordsökningen; `undefined` när inget annat är kvar. */
-export function withoutWordSearch(raw: Record<string, unknown>): Record<string, unknown> | undefined {
-  const rest = { ...raw };
-  delete rest.search;
-  const keeps =
-    (Array.isArray(rest.attachmentIds) && rest.attachmentIds.length > 0) ||
-    rest.source !== undefined ||
-    rest.reviewCurrentSite === true;
-  return keeps ? rest : undefined;
+export function isWordSearchOnlyReadTask(raw: unknown): boolean {
+  if (typeof raw !== "object" || raw === null) return false;
+  const task = raw as { search?: unknown; attachmentIds?: unknown; source?: unknown; reviewCurrentSite?: unknown };
+  return (
+    task.search === true &&
+    !(Array.isArray(task.attachmentIds) && task.attachmentIds.length > 0) &&
+    task.source === undefined &&
+    task.reviewCurrentSite !== true
+  );
 }
 
 /** Ett val av kontext och modell för en tur, som id:n i skuggloggen. */

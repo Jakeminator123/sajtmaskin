@@ -392,10 +392,12 @@ describe("PR-10: Alina's word shortcuts and the context/model shadow", () => {
     expect(gatewaySystem()).toContain(buildOpenClawWebLookupSystemPrompt());
   });
 
-  it.each<[Record<string, unknown>, Record<string, unknown> | null]>([
-    [{ search: true }, null],
-    [{ search: true, attachmentIds: [42] }, { attachmentIds: [42] }],
-  ])("drops the word search %o in an owned builder chat in interpretation", async (readTask, kept) => {
+  it.each<[Record<string, unknown>, boolean]>([
+    [{ search: true }, false],
+    // The read task answers a turn with an attachment and only searches when
+    // `search` is set, so the search stays (Codex P2 on #2067).
+    [{ search: true, attachmentIds: [42] }, true],
+  ])("in interpretation in an owned builder chat, the read task %o keeps its word search: %s", async (readTask, kept) => {
     process.env[TOOLS_KEY] = "interpretation";
     mocks.latestVersion.mockResolvedValue(ownedVersion);
     mocks.answerReadTask.mockResolvedValueOnce(Response.json({ answer: "En stol.", sources: [] }));
@@ -403,7 +405,7 @@ describe("PR-10: Alina's word shortcuts and the context/model shadow", () => {
     mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
     await POST(request(JSON.stringify({ messages, context: { chatId: "my-chat", page: "builder" }, readTask })));
     if (kept) {
-      expect(mocks.answerReadTask).toHaveBeenCalledWith(expect.any(Request), kept, messages[0].content, expect.any(Object));
+      expect(mocks.answerReadTask).toHaveBeenCalledWith(expect.any(Request), readTask, messages[0].content, expect.any(Object));
       expect(mocks.gateway).not.toHaveBeenCalled();
     } else {
       expect(mocks.answerReadTask).not.toHaveBeenCalled();

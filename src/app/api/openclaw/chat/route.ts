@@ -74,10 +74,9 @@ import { COMPONENT_SEARCH_TURN_PREFIX } from "@/lib/openclaw/component-search";
 import { buildOpenClawWebLookupSystemPrompt } from "@/lib/openclaw/web-lookup";
 import {
   alinaContextModelWithoutWords,
-  isWordSearchReadTask,
+  isWordSearchOnlyReadTask,
   logAlinaContextModelShadow,
   shouldRunAlinaLookupShortcut,
-  withoutWordSearch,
 } from "@/lib/openclaw/alina-interpretation";
 import { queryDebugFindings } from "@/lib/db/services/debug-findings";
 import {
@@ -328,11 +327,13 @@ export async function POST(req: NextRequest) {
       }
     }
     // PR-10 (`alinaTools`, rad 56): `search` is the client's word shortcut. In
-    // `interpretation` it is dropped where Alina has `search_web` herself, the
-    // same gate as her web-lookup prompt below (signed-in owner of a chat with
-    // a version, not the voice lane); she then chooses the lookup.
+    // `interpretation` a read task that is only that search goes to Alina where
+    // she has `search_web` herself, the same gate as her web-lookup prompt
+    // below (signed-in owner of a chat with a version, not the voice lane).
+    // With attachments, a source page or a live review the read task answers
+    // the turn and keeps its search.
     let readTask = body.readTask;
-    if (isWordSearchReadTask(readTask) && !(await shouldRunAlinaLookupShortcut("search_web", async () => {
+    if (isWordSearchOnlyReadTask(readTask) && !(await shouldRunAlinaLookupShortcut("search_web", async () => {
       const chatId = body.context?.chatId;
       if (labVoice || !requester || typeof chatId !== "string" || !chatId.trim()) return false;
       const versionId = body.context?.activeVersionId;
@@ -341,7 +342,7 @@ export async function POST(req: NextRequest) {
         : await getLatestEngineVersionForChatForRequest(req, chatId);
       return Boolean(owned);
     }))) {
-      readTask = withoutWordSearch(readTask);
+      readTask = undefined;
     }
     if (readTask !== undefined) {
       const { answerOpenClawReadTask } = await import("@/lib/openclaw/read-task");

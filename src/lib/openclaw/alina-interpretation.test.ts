@@ -2,10 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { InterpretationMode } from "@/lib/ai-models/load-manifest";
 import {
   alinaContextModelWithoutWords,
-  isWordSearchReadTask,
+  isWordSearchOnlyReadTask,
   logAlinaContextModelShadow,
   shouldRunAlinaLookupShortcut,
-  withoutWordSearch,
   type AlinaTurnSignals,
 } from "./alina-interpretation";
 import { decideOpenClawCodeContextMode, decideOpenClawCodeContextModeWithoutWords } from "./chat-context-policy";
@@ -58,22 +57,17 @@ describe("alinaTools: the customer's lookup shortcuts (PR-10, rad 56 och 58)", (
     }, { mode: inMode("interpretation") })).resolves.toBe(true);
   });
 
-  it("recognises only the word search in a read task", () => {
-    expect(isWordSearchReadTask({ search: true })).toBe(true);
-    expect(isWordSearchReadTask({ search: false })).toBe(false);
-    expect(isWordSearchReadTask({ attachmentIds: [1] })).toBe(false);
-    expect(isWordSearchReadTask(null)).toBe(false);
-    expect(isWordSearchReadTask("search")).toBe(false);
-  });
-
-  it("drops the word search but keeps what the customer clicked", () => {
-    expect(withoutWordSearch({ search: true })).toBeUndefined();
-    expect(withoutWordSearch({ search: true, attachmentIds: [] })).toBeUndefined();
-    expect(withoutWordSearch({ search: true, attachmentIds: [7] })).toEqual({ attachmentIds: [7] });
-    expect(withoutWordSearch({ search: true, source: { url: "https://example.org", passage: "x" } })).toEqual({
-      source: { url: "https://example.org", passage: "x" },
-    });
-    expect(withoutWordSearch({ search: true, reviewCurrentSite: true })).toEqual({ reviewCurrentSite: true });
+  it("hands only a read task that is nothing but the word search to Alina", () => {
+    expect(isWordSearchOnlyReadTask({ search: true })).toBe(true);
+    expect(isWordSearchOnlyReadTask({ search: true, attachmentIds: [] })).toBe(true);
+    // The read task answers these turns and only searches when `search` is set.
+    expect(isWordSearchOnlyReadTask({ search: true, attachmentIds: [7] })).toBe(false);
+    expect(isWordSearchOnlyReadTask({ search: true, source: { url: "https://example.org", passage: "x" } })).toBe(false);
+    expect(isWordSearchOnlyReadTask({ search: true, reviewCurrentSite: true })).toBe(false);
+    expect(isWordSearchOnlyReadTask({ search: false })).toBe(false);
+    expect(isWordSearchOnlyReadTask({ attachmentIds: [1] })).toBe(false);
+    expect(isWordSearchOnlyReadTask(null)).toBe(false);
+    expect(isWordSearchOnlyReadTask("search")).toBe(false);
   });
 });
 
