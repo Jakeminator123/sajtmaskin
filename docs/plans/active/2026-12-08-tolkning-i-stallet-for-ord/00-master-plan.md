@@ -20,10 +20,11 @@ avvika med några rader (§9).
 | 1 | PR-2: `config/capability-policy.json` (R1–R7, när/inte när per kapabilitet), schema, renderare och täckningstest | Mergad, #2035. Renderas inte i någon prompt vid `keyword`. Rättar också F1 från #2031: en böjd kassa lägger till betalning bara som kassasteget ("gå (vidare) till kassan", "fortsätt till kassan"); negation och borttagning läser alla former |
 | 1 | PR-3: schema v2 med validerare och skugga | Mergad, #2040. Skuggläget är på för staging (`SAJTMASKIN_MATCH_CAPABILITY_DETECTION=shadow`, Vercel Preview, gren `preview`) sedan 2026-12-09 |
 | 2 | PR-4: tolkningen styr kapabiliteter vid `interpretation`, plus den betalda live-evalen (`npm run eval -- --interpretation-live`) | #2068. Live-evalen (43 fall × 3) uppfyller nivå L i §7. Manifestets standard är fortfarande `keyword`, så produktion ändras inte. Växlingen på staging kräver också nivå S (skugga från 30 riktiga byggen) |
-| 2 | PR-5: kontrakt och `dataMode` ur tolkningen (`integrationContracts`), sajtanalysens frön blir förslag (`auditCapabilities`) | Gren `claude/ordval-etapp2-pr5` ovanpå PR-4. Båda punkterna står på `keyword` |
+| 2 | PR-5: kontrakt och `dataMode` ur tolkningen (`integrationContracts`), sajtanalysens frön blir förslag (`auditCapabilities`) | #2073, ovanpå PR-4 (#2068). Båda punkterna står på `keyword` |
 | 2 | PR-6 | Väntar |
-| 3 | PR-8, PR-9, PR-11 | PR-8 pågår i ett eget spår; PR-9 och PR-11 väntar |
+| 3 | PR-9, PR-11 | Väntar |
 | 3 | PR-7: briefens `starter` väljer mall och variant, branschen ur briefen | Mergad, #2062. `scaffoldSelection` och `variantSelection` tar emot `embedding`, `shadow` och `interpretation`; `domainInference` `keyword`, `shadow` och `interpretation`. Manifestet oförändrat. Scaffoldlanen räknar `selectedTop1Accuracy` |
+| 3 | PR-8: sidor, kvalitet, rörelse och säsong ur brieffälten | Mergad, #2072. Ny punkt `routePlan` (`keyword`, `shadow`, `interpretation`; standard `keyword`); rörelse och säsong under `domainInference` |
 | 3 | PR-10: Alinas verktyg och kontext/modell | Mergad, #2067. `alinaTools` tar emot `shadow` och `interpretation`, `alinaContextModel` bara `shadow`; standard `keyword`, ingen beteendeändring |
 
 **PR-4 (avvikelser och gränser):**
@@ -115,6 +116,38 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
 - Gratis eval: ett fall i `data/scaffold-eval/prompts.json` kan bära en
   inspelad `starter`; utan inspelning mäter `interpretation` reserven
   (lokalt 2026-12-09: `selected_top1` 98,46 %, ett fel: `photoshop_02`).
+
+**Sidor och byggbudget (PR-8, avvikelser från §4 rad 26, 28, 39, 45):**
+
+- Rad 26: i `interpretation` (bara första bygget) läses inte sidordlistorna
+  i `route-patterns.ts`, och sidnamnsfraserna (`extractExplicitNamedPages`)
+  lägger inte till sidor. Sidorna kommer ur briefens `pages`, Byggvals
+  sidantal och bokstavliga `/sökvägar` i beställningen. En briefsida som
+  beställningen namnger behåller takundantaget för namngivna sidor (upp till
+  åtta). Sidantal ur texten ("3 sidor") och
+  ensidesorden ligger kvar oförändrade (ett uttryckligt antal, ingen
+  sidordlista); de tas med i PR-6 eller PR-11. Utan briefsidor blir planen
+  startsidan plus mallens standardsidor.
+- Rad 28: `QUALITY_PREMIUM_KEYWORDS` läses inte; `qualityBar` och Byggvals
+  komplexitet styr som i dag.
+- Rad 45: prompt-orkestreringens strategi (komprimering av långa prompter)
+  behålls. Det som ändras är att komplexitetspoängens bonus i kontextpolicyn
+  inte räknas; briefens `qualityBar`, `motionLevel`, sidantal och Byggvals
+  komplexitet bär vikten. Poängen blandar struktur (rader, punkter, rubriker,
+  länkar, bilagor) med design- och kravordlistor och finns bara som summa, så
+  hela bonusen faller, även strukturdelen. Strukturen styr fortfarande
+  orkestreringens strategi. Skuggans `context:`-diff visar vad det kostar.
+- Rad 39 ligger under `domainInference`: briefens `motionLevel` (annars
+  balanserad) och bara briefens `seasonalHints`. Strikta "static"-ord vinner
+  inte längre över briefen, och `includes("jul")` (träffar "juli") läses inte.
+  Bara första bygget: i en uppföljning är briefen återläst och tolkar inte
+  den aktuella instruktionen ("inga animationer"), så dagens väg gäller där
+  till PR-6.
+- Rad 43 (sv↔en-hint i embeddingfrågan) behålls: embeddings är mallens reserv.
+- Skuggloggen för `routePlan` kommer två gånger per bygge (sidplan och
+  budget) med id:n `route:`, `quality:` och `context:`. Budgetskuggan räknas
+  på den tolkade sidplanen (`planRoutesWithShadow`), så den visar budgeten som
+  `interpretation` faktiskt skulle välja.
 
 **Alinas punkter (PR-10, avvikelser från §4.4 och §6):**
 

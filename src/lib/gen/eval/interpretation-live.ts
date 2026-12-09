@@ -431,13 +431,18 @@ export interface InterpretationLiveReport {
   reportPath: string | null;
 }
 
+/**
+ * A run whose production chain threw has an empty outcome, which would
+ * otherwise pass every "selects nothing" check; any caught error fails.
+ */
 export function resolveInterpretationLiveOutcome(
   scores: LiveScores,
   aborted: "budget" | null,
+  errorCount = 0,
 ): CanonicalTopOutcome {
   const tally = scores.fallback.interpretation;
   if (tally.runs > 0 && tally.fallbacks === tally.runs) return "provider_error";
-  if (aborted) return "fail";
+  if (aborted || errorCount > 0) return "fail";
   return Object.values(scores.requirements).every(({ pass }) => pass) ? "pass" : "fail";
 }
 
@@ -541,7 +546,7 @@ export async function runInterpretationLiveSuite(
   const metrics = summarizeInterpretationLiveMetrics(cases, results, deps.usdToSek);
   const report: InterpretationLiveReport = {
     timestamp: (deps.now?.() ?? new Date()).toISOString(),
-    outcome: resolveInterpretationLiveOutcome(scores, aborted),
+    outcome: resolveInterpretationLiveOutcome(scores, aborted, metrics.errors.length),
     aborted,
     note: "Not real builds: the production interpretation and orchestration functions up to code generation, without database, codegen, preview or verifier.",
     runs,

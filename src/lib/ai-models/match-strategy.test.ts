@@ -27,6 +27,7 @@ describe("getMatchStrategy (manifest matching block)", () => {
       scaffoldSelection: "embedding",
       variantSelection: "embedding",
       domainInference: "keyword",
+      routePlan: "keyword",
       alinaTools: "keyword",
       alinaContextModel: "keyword",
       integrationContracts: "keyword",
@@ -76,6 +77,7 @@ describe("SAJTMASKIN_MATCH_<POINT> and the interpretation axis (tolkningsplanen 
       "SAJTMASKIN_MATCH_SCAFFOLD_SELECTION",
       "SAJTMASKIN_MATCH_VARIANT_SELECTION",
       "SAJTMASKIN_MATCH_DOMAIN_INFERENCE",
+      "SAJTMASKIN_MATCH_ROUTE_PLAN",
       "SAJTMASKIN_MATCH_ALINA_TOOLS",
       "SAJTMASKIN_MATCH_ALINA_CONTEXT_MODEL",
       "SAJTMASKIN_MATCH_INTEGRATION_CONTRACTS",
@@ -84,8 +86,8 @@ describe("SAJTMASKIN_MATCH_<POINT> and the interpretation axis (tolkningsplanen 
     expect(MATCH_FOLLOW_UP_INTENT_ENV_KEY).toBe("SAJTMASKIN_MATCH_FOLLOW_UP_INTENT");
   });
 
-  it.each(["scaffoldSelection", "variantSelection", "domainInference"] as const)(
-    "lets one deployment put %s in shadow or interpretation without touching other points (PR-7)",
+  it.each(["scaffoldSelection", "variantSelection", "domainInference", "routePlan"] as const)(
+    "lets one deployment put %s in shadow or interpretation without touching other points (PR-7, PR-8)",
     (point) => {
       for (const mode of ["shadow", "interpretation"] as const) {
         process.env[matchStrategyEnvKey(point)] = ` ${mode.toUpperCase()} `;
@@ -102,6 +104,7 @@ describe("SAJTMASKIN_MATCH_<POINT> and the interpretation axis (tolkningsplanen 
     ["scaffoldSelection", "keyword", "embedding"],
     ["variantSelection", "small-llm", "embedding"],
     ["domainInference", "embedding", "keyword"],
+    ["routePlan", "small-llm", "keyword"],
   ] as const)("leaves %s on the manifest for the env value %j it has no path for", (point, value, manifest) => {
     process.env[matchStrategyEnvKey(point)] = value;
     expect(getMatchStrategy(point)).toBe(manifest);

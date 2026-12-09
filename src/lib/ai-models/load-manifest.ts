@@ -269,6 +269,7 @@ export const MATCH_POINTS = [
   "scaffoldSelection",
   "variantSelection",
   "domainInference",
+  "routePlan",
   "alinaTools",
   "alinaContextModel",
   "integrationContracts",
@@ -282,6 +283,7 @@ const matchingSchema = z.object({
   scaffoldSelection: matchStrategyEnum.optional(),
   variantSelection: matchStrategyEnum.optional(),
   domainInference: matchStrategyEnum.optional(),
+  routePlan: matchStrategyEnum.optional(),
   alinaTools: matchStrategyEnum.optional(),
   alinaContextModel: matchStrategyEnum.optional(),
   integrationContracts: matchStrategyEnum.optional(),
@@ -590,6 +592,7 @@ const MATCH_STRATEGY_DEFAULTS: Record<MatchPoint, MatchStrategy> = {
   scaffoldSelection: "embedding",
   variantSelection: "embedding",
   domainInference: "keyword",
+  routePlan: "keyword",
   alinaTools: "keyword",
   alinaContextModel: "keyword",
   integrationContracts: "keyword",
@@ -627,6 +630,8 @@ const MATCH_ENV_STRATEGIES: Record<MatchPoint, readonly MatchStrategy[]> = {
   scaffoldSelection: ["embedding", "shadow", "interpretation"],
   variantSelection: ["embedding", "shadow", "interpretation"],
   domainInference: ["keyword", "shadow", "interpretation"],
+  // PR-8: pages and quality from the first-build brief (route-plan/route-interpretation.ts).
+  routePlan: ["keyword", "shadow", "interpretation"],
   // PR-10: Alina's lookup shortcuts and the wordless context/model shadow
   // (src/lib/openclaw/alina-interpretation.ts). The model choice (H23) only
   // gets the shadow (D10).
@@ -675,13 +680,15 @@ export type InterpretationMode = "keyword" | "shadow" | "interpretation";
  * site-brief-generation.ts, shadow diff in resolve-base.ts); PR-4 adds
  * `interpretation` for it (the validated interpretation selects capabilities,
  * safe default without one). PR-7 wires the starter points (`starter` in the
- * first-build brief) and `domainInference` (the brief's `domainProfile`).
- * PR-10 wires `alinaTools` (shadow, interpretation) and `alinaContextModel`
- * (shadow only). PR-5 wires `integrationContracts` (provider contracts and
- * `dataMode` from the decision; it reads the decision that
- * `capabilityDetection = interpretation` makes and stays on today's path
- * without one) and `auditCapabilities` (a site analysis seeds no capability
- * from its words; the seeds become suggestions).
+ * first-build brief) and `domainInference` (the brief's `domainProfile`,
+ * `motionLevel`, `seasonalHints`). PR-8 wires `routePlan` (the brief's
+ * `pages` and `qualityBar` on the first build). PR-10 wires `alinaTools`
+ * (shadow, interpretation) and `alinaContextModel` (shadow only). PR-5 wires
+ * `integrationContracts` (provider contracts and `dataMode` from the
+ * decision; it reads the decision that `capabilityDetection = interpretation`
+ * makes and stays on today's path without one) and `auditCapabilities` (a
+ * site analysis seeds no capability from its words; the seeds become
+ * suggestions).
  */
 const INTERPRETATION_MODES_WIRED: Record<MatchPoint, readonly InterpretationMode[]> = {
   followUpIntent: [],
@@ -689,6 +696,7 @@ const INTERPRETATION_MODES_WIRED: Record<MatchPoint, readonly InterpretationMode
   scaffoldSelection: ["shadow", "interpretation"],
   variantSelection: ["shadow", "interpretation"],
   domainInference: ["shadow", "interpretation"],
+  routePlan: ["shadow", "interpretation"],
   alinaTools: ["shadow", "interpretation"],
   alinaContextModel: ["shadow"],
   integrationContracts: ["shadow", "interpretation"],

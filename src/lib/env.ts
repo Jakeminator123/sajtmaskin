@@ -232,6 +232,7 @@ export const serverSchema = z.object({
   SAJTMASKIN_MATCH_SCAFFOLD_SELECTION: z.string().optional(),
   SAJTMASKIN_MATCH_VARIANT_SELECTION: z.string().optional(),
   SAJTMASKIN_MATCH_DOMAIN_INFERENCE: z.string().optional(),
+  SAJTMASKIN_MATCH_ROUTE_PLAN: z.string().optional(),
   SAJTMASKIN_MATCH_ALINA_TOOLS: z.string().optional(),
   SAJTMASKIN_MATCH_ALINA_CONTEXT_MODEL: z.string().optional(),
   SAJTMASKIN_MATCH_INTEGRATION_CONTRACTS: z.string().optional(),
