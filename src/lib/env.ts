@@ -235,6 +235,8 @@ export const serverSchema = z.object({
   SAJTMASKIN_MATCH_ROUTE_PLAN: z.string().optional(),
   SAJTMASKIN_MATCH_ALINA_TOOLS: z.string().optional(),
   SAJTMASKIN_MATCH_ALINA_CONTEXT_MODEL: z.string().optional(),
+  SAJTMASKIN_MATCH_INTEGRATION_CONTRACTS: z.string().optional(),
+  SAJTMASKIN_MATCH_AUDIT_CAPABILITIES: z.string().optional(),
   SAJTMASKIN_ASSIST_MAX_OUTPUT_TOKENS: z.string().optional(),
   SAJTMASKIN_MAX_PROMPT_HANDOFF_CHARS: z.string().optional(),
   SAJTMASKIN_VERIFIER_MAX_OUTPUT_TOKENS: z.string().optional(),

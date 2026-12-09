@@ -512,7 +512,16 @@ export function buildAuditCodegenPrompt(payload: AuditHandoffPayload): string {
   return lines.join("\n");
 }
 
-export function buildAuditBriefContext(payload: AuditHandoffPayload): string {
+/**
+ * `seedCapabilities: false` (matching.auditCapabilities = interpretation)
+ * leaves out the capability ids read from the analysis's words: the brief
+ * decides from the facts above, and a hard integration from an analysis is
+ * only ever a suggestion (plan 2026-12-08 §4.2 row 25).
+ */
+export function buildAuditBriefContext(
+  payload: AuditHandoffPayload,
+  { seedCapabilities = true }: { seedCapabilities?: boolean } = {},
+): string {
   const lines: string[] = ["Audit context (structured; treat as source of truth for brand and pages):"];
   const domain = resolveAuditHandoffDomain(payload);
   if (domain) lines.push(`- Domain: ${domain}`);
@@ -539,7 +548,7 @@ export function buildAuditBriefContext(payload: AuditHandoffPayload): string {
       `- Sections: ${payload.site_content.sections.map((section) => `${section.name} (${section.type})`).join("; ")}`,
     );
   }
-  const capabilities = deriveAuditInitHints(payload).requestedCapabilities;
+  const capabilities = seedCapabilities ? deriveAuditInitHints(payload).requestedCapabilities : [];
   if (capabilities.length) {
     lines.push(`- Seed requestedCapabilities: ${capabilities.join(", ")}`);
   }

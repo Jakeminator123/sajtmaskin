@@ -129,9 +129,9 @@ describe("follow-up claims read the site's files", () => {
     expect(base.dossierRequestedCapabilities).not.toContain("map-display");
   });
 
-  // The provider contract still follows the project's files until contracts
-  // read the interpretation (PR-5, `integrationContracts`); the dossier
-  // selection already pins the new sibling and never the vetoed one.
+  // Contracts read the interpretation only on `integrationContracts =
+  // interpretation` (contract-interpretation.test.ts); the dossier selection
+  // pins the new sibling and never the vetoed one either way.
   it("F8: a provider switch pins the new sibling and does not remove the capability", async () => {
     const prompt = "Byt från Clerk till Supabase för inloggningen.";
     const base = await resolve({

@@ -164,6 +164,12 @@ describe("buildAuditBriefContext", () => {
     expect(context).toContain("#4b5563");
     expect(context).toContain("contact-form");
   });
+
+  it("seeds no capability ids on auditCapabilities = interpretation, and keeps the facts", () => {
+    const context = buildAuditBriefContext(extractAuditHandoffPayload(sampleResult()), { seedCapabilities: false });
+    expect(context).toContain("Granit & Co");
+    expect(context).not.toContain("Seed requestedCapabilities");
+  });
 });
 
 describe("publicAuditHandoffView", () => {

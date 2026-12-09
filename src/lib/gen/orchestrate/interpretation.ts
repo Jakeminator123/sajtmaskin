@@ -20,6 +20,7 @@ import {
   type CustomerTurn,
 } from "@/lib/builder/customer-intent";
 import { getCapabilityPolicy, isCustomerCapabilityId } from "@/lib/builder/customer-intent-capabilities";
+import type { ContractInterpretation, ContractProviderChoice } from "../contract/pre-generation-contracts";
 import { getDossierById } from "../dossiers";
 import { resolveCustomerCapabilityId } from "./customer-intent";
 import {
@@ -74,6 +75,12 @@ export interface ValidateInterpretationInput {
    * also over the model's provider (§5.5, finding F2 on #2068).
    */
   clickedCapabilities?: Iterable<string>;
+  /**
+   * Capabilities another source proposes without the customer's words (a site
+   * analysis, `auditCapabilities = interpretation`). They only ever become
+   * suggestions, and only when the policy marks them suggestable (D6).
+   */
+  suggestedCapabilities?: Iterable<string>;
 }
 
 function sortedUnique(values: Iterable<string>): string[] {
@@ -120,6 +127,7 @@ export function selectedInterpretationIds(result: Pick<ValidatedInterpretation, 
 }
 
 export function validateInterpretation(input: ValidateInterpretationInput): ValidatedInterpretation {
+  const policy = getCapabilityPolicy().capabilities;
   const clicked: string[] = [];
   const clickedProviders = new Map<string, string>();
   for (const value of input.clickedCapabilities ?? []) {
@@ -129,23 +137,27 @@ export function validateInterpretation(input: ValidateInterpretationInput): Vali
     const dossier = namedProviderDossier(value, id);
     if (dossier) clickedProviders.set(id, dossier);
   }
+  const proposed = [...(input.suggestedCapabilities ?? [])]
+    .flatMap((value) => resolveCustomerCapabilityId(value) ?? [])
+    .filter((id) => policy[id]?.suggestable);
   const parsed = input.originalCustomerPrompt.trim()
     ? customerInterpretationSchema.safeParse(input.candidate)
     : null;
   if (!parsed?.success) {
     // §5.6 safe default: no interpretation selects nothing; only clicks count.
+    const add = sortedUnique(clicked);
     return {
       source: "fallback",
-      add: sortedUnique(clicked),
+      add,
       modify: [], keep: [], remove: [], vetoed: [],
       providers: Object.fromEntries([...clickedProviders].sort(([a], [b]) => a.localeCompare(b))),
-      vetoedProviders: [], suggestions: [],
+      vetoedProviders: [],
+      suggestions: sortedUnique(proposed).filter((id) => !add.includes(id)).slice(0, MAX_INTERPRETATION_SUGGESTIONS),
       turn: null, dataMode: null,
       dropped: input.candidate == null ? [] : ["*:unparsed"],
     };
   }
 
-  const policy = getCapabilityPolicy().capabilities;
   const present = new Set([...(input.presentCapabilities ?? [])].flatMap((value) => resolveCustomerCapabilityId(value) ?? []));
   // S3: whole words and a minimum length, so a fragment never grounds a claim.
   const grounded = (evidence: string) => isGroundedCustomerQuote(evidence, input.originalCustomerPrompt);
@@ -215,6 +227,7 @@ export function validateInterpretation(input: ValidateInterpretationInput): Vali
     }
     suggested.add(id);
   }
+  for (const id of proposed) suggested.add(id);
 
   // Same conflict rules as today's resolver: an explicit no wins, and the 3D
   // and shop couplings follow (resolveCustomerIntentSignals).
@@ -251,6 +264,10 @@ export function validateInterpretation(input: ValidateInterpretationInput): Vali
   const suggestions = [...suggested]
     .filter((id) => !selected.has(id) && !remove.has(id) && !vetoed.has(id) && !present.has(id))
     .slice(0, MAX_INTERPRETATION_SUGGESTIONS);
+  // The schema carries no quote for dataMode, so `persisted` (a database
+  // default in the contracts, PR-5) stands only with a selected database.
+  const persistedWithoutDatabase = interpretation.dataMode === "persisted" && !selected.has("database");
+  if (persistedWithoutDatabase) dropped.push("data-mode:ungrounded");
 
   return {
     source: input.source,
@@ -263,8 +280,36 @@ export function validateInterpretation(input: ValidateInterpretationInput): Vali
     vetoedProviders: sortedUnique(vetoedProviders),
     suggestions,
     turn: interpretation.turn ?? null,
-    dataMode: interpretation.dataMode ?? null,
+    dataMode: persistedWithoutDatabase ? null : interpretation.dataMode ?? null,
     dropped: sortedUnique(dropped),
+  };
+}
+
+/** A provider dossier id as the contracts key it: capability plus the manifest's providerKey. */
+function providerChoices(dossierIds: Iterable<string>): ContractProviderChoice[] {
+  return [...dossierIds].flatMap((id) => {
+    const dossier = getDossierById(id);
+    return dossier ? (dossier.providers ?? []).map((providerKey) => ({ capability: dossier.capability, providerKey })) : [];
+  });
+}
+
+/**
+ * The decision's part in the provider contracts (`integrationContracts =
+ * interpretation`, PR-5). `namedReferences` are the grounded reference names
+ * of the same interpretation (Swish, Google Analytics, Prisma): providers the
+ * catalog has no dossier for.
+ */
+export function contractInterpretationFromDecision(
+  decision: ValidatedInterpretation,
+  namedReferences: readonly string[] = [],
+): ContractInterpretation {
+  return {
+    selected: sortedUnique([...decision.add, ...decision.modify, ...decision.keep]),
+    removed: decision.remove,
+    providers: providerChoices(Object.values(decision.providers)),
+    vetoedProviders: providerChoices(decision.vetoedProviders),
+    namedProviders: decision.source === "fallback" ? [] : [...namedReferences],
+    dataMode: decision.dataMode,
   };
 }
 

@@ -107,3 +107,43 @@ describe("validateInterpretation: provider vetoes (F8)", () => {
     expect(result).toMatchObject({ add: ["auth"], providers: {}, vetoedProviders: ["clerk-auth"] });
   });
 });
+
+describe("validateInterpretation: dataMode and proposed suggestions (PR-5)", () => {
+  const base = {
+    subject: null, excluded: [], preserve: [], references: [], suggestions: [], turn: null,
+  };
+
+  it("lets persisted stand only with a selected database", () => {
+    const prompt = "Spara alla bokningar i en databas.";
+    const without = validateInterpretation({
+      candidate: { ...base, requested: [], dataMode: "persisted" }, originalCustomerPrompt: prompt, source: "brief",
+    });
+    expect(without).toMatchObject({ dataMode: null, dropped: ["data-mode:ungrounded"] });
+    const withDatabase = validateInterpretation({
+      candidate: {
+        ...base, dataMode: "persisted",
+        requested: [{ capability: "database", description: "a", evidence: "Spara alla bokningar i en databas" }],
+      },
+      originalCustomerPrompt: prompt, source: "brief",
+    });
+    expect(withDatabase).toMatchObject({ add: ["database"], dataMode: "persisted", dropped: [] });
+    const mocked = validateInterpretation({
+      candidate: { ...base, requested: [], dataMode: "mocked" }, originalCustomerPrompt: prompt, source: "brief",
+    });
+    expect(mocked.dataMode).toBe("mocked");
+  });
+
+  it("turns proposed capabilities into suggestions only, also on the safe default", () => {
+    const proposed = ["contact-form", "booking", "map-display"];
+    const fallback = validateInterpretation({
+      candidate: null, originalCustomerPrompt: "Bygg en förbättrad sajt för exempel.se", source: "fallback",
+      suggestedCapabilities: proposed,
+    });
+    expect(fallback).toMatchObject({ source: "fallback", add: [], suggestions: ["booking", "map-display"] });
+    const interpreted = validateInterpretation({
+      candidate: { ...base, requested: [], dataMode: null }, originalCustomerPrompt: "Bygg en förbättrad sajt för exempel.se",
+      source: "brief", suggestedCapabilities: proposed,
+    });
+    expect(interpreted).toMatchObject({ add: [], suggestions: ["booking", "map-display"] });
+  });
+});
