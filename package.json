@@ -209,7 +209,7 @@
     "@tanstack/react-table": "^8.21.3",
     "@tanstack/react-virtual": "3.14.32",
     "@types/react-syntax-highlighter": "^15.5.13",
-    "@upstash/ratelimit": "^2.0.8",
+    "@upstash/ratelimit": "^2.2.4",
     "@upstash/redis": "^1.38.4",
     "@vercel/analytics": "^1.6.1",
     "@vercel/blob": "^2.8.2",
