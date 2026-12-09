@@ -608,7 +608,8 @@ export const MATCH_FOLLOW_UP_INTENT_ENV_KEY = matchStrategyEnvKey("followUpInten
  */
 const MATCH_ENV_STRATEGIES: Record<MatchPoint, readonly MatchStrategy[]> = {
   followUpIntent: ["keyword", "small-llm"],
-  capabilityDetection: [],
+  // PR-3: the shadow diff (resolve-base.ts) and v2 interpretation are wired.
+  capabilityDetection: ["keyword", "shadow"],
   scaffoldSelection: [],
   variantSelection: [],
   domainInference: [],
@@ -648,12 +649,13 @@ export type InterpretationMode = "keyword" | "shadow" | "interpretation";
 
 /**
  * Which of `shadow`/`interpretation` each point has wired in code. Etapp 1
- * (PR-1 to PR-3) wires only `capabilityDetection: ["shadow"]`, in PR-3;
- * `interpretation` arrives point by point from PR-4 onwards.
+ * (PR-1 to PR-3) wires only `capabilityDetection: ["shadow"]`, in PR-3
+ * (v2 follow-up interpretation in site-brief-generation.ts, shadow diff in
+ * resolve-base.ts); `interpretation` arrives point by point from PR-4 onwards.
  */
 const INTERPRETATION_MODES_WIRED: Record<MatchPoint, readonly InterpretationMode[]> = {
   followUpIntent: [],
-  capabilityDetection: [],
+  capabilityDetection: ["shadow"],
   scaffoldSelection: [],
   variantSelection: [],
   domainInference: [],

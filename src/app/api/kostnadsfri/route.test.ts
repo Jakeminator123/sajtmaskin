@@ -697,6 +697,7 @@ describe("POST /api/kostnadsfri", () => {
           recipient: "hej@acme.se",
           smtpAcceptedAt: "2026-10-03T08:30:00.000Z",
           outcome: "accepted",
+          campaign: "Direktlänken",
         },
       }),
     );
@@ -705,6 +706,73 @@ describe("POST /api/kostnadsfri", () => {
     expect(res.status).toBe(200);
     expect(body.mailEvent).toEqual({ messageId: "9".repeat(32), status: "created" });
     expect(body.page).toMatchObject({ id: 7, slug: "acme-ab", sentAt: "2026-10-03T08:30:00.000Z" });
+    // Trattloggen (2026-12-08): the label and the optional campaign go with the mail for the breakdown.
+    expect(createKostnadsfriPageWithMailEvent.mock.lastCall?.[1]).toMatchObject({
+      industry: "IT – AI/Data",
+      campaign: "Direktlänken",
+    });
+  });
+
+  // Granskningsfynd på #2021: en avsändare utan kampanjetikett skickar `null`
+  // eller tom sträng; mejlet ska registreras ändå, utan etikett.
+  it.each([
+    ["null", null],
+    ["en tom sträng", ""],
+    ["bara blanksteg", "   "],
+  ])("registrerar mejlet utan kampanjetikett när campaign är %s", async (_label, campaign) => {
+    getKostnadsfriPageBySlug.mockResolvedValueOnce(null);
+    createKostnadsfriPageWithMailEvent.mockResolvedValueOnce({
+      status: "created",
+      page: pageRow({ id: 7, sent_at: new Date("2026-10-03T08:30:00.000Z") }),
+      event: { message_id: "6".repeat(32) },
+    });
+
+    const res = await POST(
+      postRequest({
+        companyName: "Acme AB",
+        sentAt: "2026-10-03T08:30:00.000Z",
+        source: "render-mail-flow:text",
+        mailEvent: {
+          messageId: "6".repeat(32),
+          flowId: "flow_1",
+          step: "first",
+          variant: "text",
+          sender: "hej@sajtmaskin.se",
+          recipient: "hej@acme.se",
+          smtpAcceptedAt: "2026-10-03T08:30:00.000Z",
+          outcome: "accepted",
+          campaign,
+        },
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(createKostnadsfriPageWithMailEvent.mock.lastCall?.[1]).toMatchObject({ campaign: null });
+  });
+
+  it("avvisar en kampanjetikett över 80 tecken", async () => {
+    const res = await POST(
+      postRequest({
+        companyName: "Acme AB",
+        sentAt: "2026-10-03T08:30:00.000Z",
+        source: "render-mail-flow:text",
+        mailEvent: {
+          messageId: "6".repeat(32),
+          flowId: "flow_1",
+          step: "first",
+          variant: "text",
+          sender: "hej@sajtmaskin.se",
+          recipient: "hej@acme.se",
+          smtpAcceptedAt: "2026-10-03T08:30:00.000Z",
+          outcome: "accepted",
+          campaign: "x".repeat(81),
+        },
+      }),
+    );
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("Validation failed");
+    expect(createKostnadsfriPageWithMailEvent).not.toHaveBeenCalled();
   });
 
   it("keeps the first recorded sentAt/source when a later step=first arrives", async () => {

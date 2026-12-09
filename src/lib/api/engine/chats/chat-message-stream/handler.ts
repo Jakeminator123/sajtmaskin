@@ -92,6 +92,7 @@ import { parseChatRequestMeta } from "../parse-chat-request-meta";
 import { buildStreamErrorResponse } from "../stream-error-response";
 import { readCustomerIntentForPrompt, readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
 import { tryGenerateCustomerIntent } from "@/lib/builder/site-brief-generation";
+import type { OrchestrationInput } from "@/lib/gen/orchestrate";
 import { runCodegenTurn } from "./codegen-turn";
 import { runCampaignFirstBuildPhase } from "./campaign-first-build-phase";
 import { runClearRedesignDeltaBriefPhase } from "./delta-brief-phase";
@@ -1008,6 +1009,8 @@ export async function handleMessageStreamRequest(
         const explicitOriginal = readOriginalCustomerPrompt(parsedMeta, "");
         const originalCustomerPrompt = explicitOriginal || followUpIntentMessage;
         const isPlanContinuation = !hasFollowUpBase && !metaPlanMode && Boolean(persistedScaffoldId);
+        // Filled only outside `keyword` (tryGenerateCustomerIntent calls back then).
+        const interpretationShadow: Pick<OrchestrationInput, "interpretationCandidate"> = {};
         const customerIntent = metaPromptSourceTechnical || confirmedHeroOrder || acceptedRegistryBlock ||
           registryReferenceInstructions ||
           (!explicitOriginal && (metaPromptSourcePreservePayload || isPlanContinuation))
@@ -1020,6 +1023,10 @@ export async function handleMessageStreamRequest(
               modelTier: resolvedModelTier,
               assistModelHint: metaPromptAssistModel,
               signal: generationAbortSignal(req),
+              previousFilePaths: previousFiles.map(({ path }) => path),
+              onInterpretation: (value) => {
+                interpretationShadow.interpretationCandidate = { value, source: "intent" };
+              },
             });
 
         if (metaPlanMode) {
@@ -1131,6 +1138,7 @@ export async function handleMessageStreamRequest(
           followUpIntentMessage,
           originalCustomerPrompt,
           customerIntent,
+          ...interpretationShadow,
           metaBuildIntent,
           metaBuildMethod,
           metaPromptSourceKind,

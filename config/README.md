@@ -21,6 +21,7 @@ Varje rad anger vem som läser filen; ändra läsaren och filen i samma diff.
 | `variant-template-addenda.json` | `src/lib/gen/scaffold-variants/variant-template-addendum.ts` | Genererad av `npm run templates:addenda`; handredigeras inte. `templates:addenda:check` stoppar drift. Runtime. |
 | `domain-rules.json` | `src/lib/builder/domain-inference.ts`, `src/lib/builder/domain-keywords.ts` | Domänmatchning. Delade grupper ger också signaler till capability- och scaffoldmatchning för e-handel. |
 | `prompt-heuristic-tokens.json` | `src/lib/builder/prompt-heuristics.ts` | Tokenlistor för promptheuristik. Runtime. |
+| `capability-policy.json` | `src/lib/builder/customer-intent-capabilities.ts` | Projektreglerna R1–R7 och när, inte när och standard per kapabilitet för tolkningen. Hård/mjuk, nycklar och leverantörer härleds ur dossiermanifesten. Renderas inte i någon prompt vid `keyword`. Schema i `docs/schemas/strict/`. |
 | `community-registries.json` | `src/lib/shadcn/registry-descriptors.ts`, `npm run shadcn:health` | Registerdeskriptorer: URL, index, nyckel, ytor, installationsläge, tak, seed och överstyrningar per register. Läses av resolver, sökning, item-/indexrutter och byggarens katalog. |
 | `domain-pricing.json` | `src/lib/domains/pricing.ts` | Referenspriser per TLD samt standardvärden för `pricing_settings`. Databasen äger aktiva inställningar och registraren ger bindande offerter. |
 | `domain-connect/` | `src/lib/domains/domain-connect.ts` | Domain Connect-mallen `sajtmaskin.se.website.json`. Runtime. |

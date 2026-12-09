@@ -3,10 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getCurrentUser = vi.hoisted(() => vi.fn());
 const transferKostnadsfriCampaignAccount = vi.hoisted(() => vi.fn());
+const findKostnadsfriCampaignUserClaimedBy = vi.hoisted(() => vi.fn());
 const trackCampaignRegister = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser }));
-vi.mock("@/lib/db/services/kostnadsfri-account", () => ({ transferKostnadsfriCampaignAccount }));
+vi.mock("@/lib/db/services/kostnadsfri-account", () => ({
+  findKostnadsfriCampaignUserClaimedBy,
+  transferKostnadsfriCampaignAccount,
+}));
 vi.mock("@/lib/data/redis", () => ({ getRedis: () => null }));
 vi.mock("@/lib/analytics/track-campaign-register", () => ({ trackCampaignRegister }));
 vi.mock("@/lib/rate-limit", () => ({
@@ -215,12 +219,53 @@ describe("POST /api/kostnadsfri/claim", () => {
       claimRequest({ action: "complete", intent: "publish" }, claimCookies(SLUG, ticket)),
     );
     expect(response.status).toBe(200);
+    // Raden bär kampanjkontot (ur den signerade biljetten), så admin kan knyta den till inbjudan.
     expect(trackCampaignRegister).toHaveBeenCalledWith(
       expect.anything(),
       "klar",
       "publish",
-      "user_own",
+      "user_campaign",
     );
+  });
+
+  // Trattloggen 2026-12-08: byggaren säger att den fortsatte med åtgärden.
+  it("mäter en återupptagen åtgärd när inbjudans kampanjkonto är sparat till anroparen", async () => {
+    getCurrentUser.mockResolvedValue(ownUser);
+    findKostnadsfriCampaignUserClaimedBy.mockResolvedValue("user_campaign");
+    const response = await POST(
+      claimRequest({ action: "resumed", intent: "github", campaignUserId: "victim" }, receiptCookie(SLUG)),
+    );
+
+    expect(response.status).toBe(200);
+    expect(findKostnadsfriCampaignUserClaimedBy).toHaveBeenCalledWith({
+      email: kostnadsfriCampaignEmail(SLUG),
+      slug: SLUG,
+      ownerUserId: "user_own",
+    });
+    expect(trackCampaignRegister).toHaveBeenCalledWith(
+      expect.anything(),
+      "aterupptagen",
+      "github",
+      "user_campaign",
+    );
+    expect(transferKostnadsfriCampaignAccount).not.toHaveBeenCalled();
+    expect(response.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("mäter ingen återupptagen åtgärd utan bevis", async () => {
+    getCurrentUser.mockResolvedValue(ownUser);
+    findKostnadsfriCampaignUserClaimedBy.mockResolvedValue(null);
+    // Inte sparat till anroparen.
+    expect((await POST(claimRequest({ action: "resumed", intent: "download" }, receiptCookie(SLUG)))).status).toBe(409);
+    // Inget kampanjkvitto.
+    expect((await POST(claimRequest({ action: "resumed", intent: "download" }))).status).toBe(409);
+    // Ingen åtgärd.
+    findKostnadsfriCampaignUserClaimedBy.mockResolvedValue("user_campaign");
+    expect((await POST(claimRequest({ action: "resumed" }, receiptCookie(SLUG)))).status).toBe(409);
+    // Fortfarande inloggad som kampanjkontot.
+    getCurrentUser.mockResolvedValue(campaignUser);
+    expect((await POST(claimRequest({ action: "resumed", intent: "download" }, receiptCookie(SLUG)))).status).toBe(409);
+    expect(trackCampaignRegister).not.toHaveBeenCalled();
   });
 
   it("reports an invitation that someone already saved", async () => {

@@ -644,6 +644,8 @@ export function AlinaCube({
   returning = false,
   voice = false,
   onVoiceUnavailable,
+  onVoiceOff,
+  onQuestionsShown,
 }: {
   start: AlinaStart;
   companyName: string;
@@ -673,6 +675,13 @@ export function AlinaCube({
   voice?: boolean;
   /** The scene cannot speak (cap, talserver error): the page goes on in text. */
   onVoiceUnavailable?: () => void;
+  /** The visitor chose «Stäng av rösten». Without it the button calls `onVoiceUnavailable`. */
+  onVoiceOff?: () => void;
+  /**
+   * The questions now on screen, as positions from 1: every question when the
+   * net lies open as a grid, the side in view when it is paged (a phone).
+   */
+  onQuestionsShown?: (positions: readonly number[]) => void;
 }) {
   const { intro, questions } = start;
   const free = remaining >= 1;
@@ -722,6 +731,23 @@ export function AlinaCube({
     }
     setShown(index);
   }
+
+  // Which questions the visitor has had on screen (the page's funnel log). The
+  // net is paged when it scrolls sideways; otherwise every side is in view.
+  const questionCount = questions.length;
+  useEffect(() => {
+    if (!onQuestionsShown || !unfolded) return;
+    const report = () => {
+      const net = netRef.current;
+      if (!net) return;
+      const paged = net.scrollWidth > net.clientWidth + 1;
+      if (!paged) onQuestionsShown(Array.from({ length: questionCount }, (_, index) => index + 1));
+      else if (shown >= 1 && shown <= questionCount) onQuestionsShown([shown]);
+    };
+    report();
+    window.addEventListener("resize", report);
+    return () => window.removeEventListener("resize", report);
+  }, [onQuestionsShown, unfolded, shown, questionCount]);
 
   // Focus follows the answers, but is never taken at the first view. Back from a
   // look at the draft (`returning`, count starts at -1) it returns at once to
@@ -786,7 +812,7 @@ export function AlinaCube({
                   type="button"
                   // The button goes away with the scene, so focus moves to what applies now.
                   onClick={() => {
-                    onVoiceUnavailable?.();
+                    (onVoiceOff ?? onVoiceUnavailable)?.();
                     (done ? buildRef.current : currentRef.current)?.focus();
                   }}
                   className={`mt-1 rounded-full text-xs font-medium text-zinc-300 underline-offset-4 hover:text-white hover:underline ${tap} ${focus}`}

@@ -274,6 +274,29 @@ describe("detectFollowUpCapabilities — payments", () => {
     );
     expect(result.capabilityIds).toContain("payments");
   });
+
+  it.each(["lägg till en knapp så att man kan gå till kassan", "besökaren ska kunna gå vidare till kassan", "lägg till en kassa"])(
+    "detects the checkout step and the bare word kassa: %s",
+    (message) => {
+      expect(detectFollowUpCapabilities(message).capabilityIds).toContain("payments");
+    },
+  );
+
+  it.each([
+    "skriv att man betalar i kassan när man hämtar maten",
+    "visa två kassor",
+    "gör kassorna tydligare",
+    "skriv att medlemsavgiften går till kassan",
+    "ta bort kassan",
+  ])("does not add payments for an inflected kassa outside the checkout step: %s", (message) => {
+    // K1 (review of #2035): "kassan" alone is the till or a fund as often as a checkout.
+    expect(detectFollowUpCapabilities(message).capabilityIds).not.toContain("payments");
+  });
+
+  it("does not detect kassa compounds", () => {
+    expect(detectFollowUpCapabilities("lägg till en bild på ett kassaskåp och en kassabok").capabilityIds)
+      .not.toContain("payments");
+  });
 });
 
 describe("detectFollowUpCapabilities — vague access wording", () => {

@@ -54,6 +54,15 @@ export interface OrchestrationInput {
    * exclusions, F2 mute and the 3D grounding still apply (`resolve-base.ts`).
    */
   agentCapabilityIds?: string[];
+  /**
+   * Raw model interpretation before grounding (schema v2) and where it came
+   * from. Set only when matching.capabilityDetection is not `keyword`; read
+   * only by the shadow diff in `resolve-base.ts`. Never persisted or rendered.
+   */
+  interpretationCandidate?: {
+    value: unknown;
+    source: import("./interpretation-shadow").InterpretationSource;
+  };
   priorDesignPlan?: import("@/lib/builder/design-plan").DesignPlan | null;
   /**
    * User's original message before any wrapping/optimization. Used downstream

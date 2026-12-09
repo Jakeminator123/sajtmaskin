@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const store = vi.hoisted(() => ({ user: null as unknown }));
 vi.mock("@/lib/auth/auth-store", () => ({
@@ -20,8 +20,26 @@ import {
 } from "./campaign-register-gate";
 
 const download: CampaignRegisterResume = { intent: "download", chatId: "chat_1", versionId: "ver_1" };
+const fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+/** Åtgärderna som byggaren rapporterade som återupptagna (trattmätningen 2026-12-08). */
+function reportedResumes(): string[] {
+  return fetchMock.mock.calls.map((call) => {
+    const [url, init] = call as unknown as [string, RequestInit];
+    expect(url).toBe("/api/kostnadsfri/claim");
+    const body = JSON.parse(String(init.body)) as { action: string; intent: string };
+    expect(body.action).toBe("resumed");
+    return body.intent;
+  });
+}
 
 afterEach(() => {
+  vi.unstubAllGlobals();
+  fetchMock.mockClear();
   cleanup();
   useCampaignRegisterGate.setState({ request: null, resume: null });
   window.localStorage.clear();
@@ -106,6 +124,7 @@ describe("useCampaignRegisterResume", () => {
       expect(clicks).toHaveLength(1);
       expect(clicks[0]).toContain("/chat_1/versions/ver_1/download?format=zip");
       expect(useCampaignRegisterGate.getState().resume).toBeNull();
+      expect(reportedResumes()).toEqual(["download"]);
     } finally {
       click.mockRestore();
     }
@@ -116,12 +135,15 @@ describe("useCampaignRegisterResume", () => {
     act(() => queueCampaignRegisterResume({ intent: "publish", chatId: "chat_1", versionId: null }));
     expect(onPublish).not.toHaveBeenCalled();
 
+    expect(reportedResumes()).toEqual([]);
+
     view.rerender({ chatId: "chat_1" });
     expect(onPublish).toHaveBeenCalledTimes(1);
     expect(onPublish).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_active" });
     expect(onGithub).not.toHaveBeenCalled();
     view.rerender({ chatId: "chat_1" });
     expect(onPublish).toHaveBeenCalledTimes(1);
+    expect(reportedResumes()).toEqual(["publish"]);
   });
 
   it("publicerar versionen kunden valde, inte den som är aktiv efter omladdningen", () => {
@@ -162,6 +184,7 @@ describe("useCampaignRegisterResume", () => {
     expect(onPublish).not.toHaveBeenCalled();
     expect(onGithub).not.toHaveBeenCalled();
     expect(useCampaignRegisterGate.getState().resume).toBeNull();
+    expect(reportedResumes()).toEqual([]);
   });
 
   it("öppnar GitHub-exporten för exakt den version kunden valde", () => {
@@ -171,6 +194,7 @@ describe("useCampaignRegisterResume", () => {
     expect(onGithub).toHaveBeenCalledTimes(1);
     expect(onGithub).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_old" });
     expect(onPublish).not.toHaveBeenCalled();
+    expect(reportedResumes()).toEqual(["github"]);
   });
 
   it("öppnar GitHub-exporten av den aktiva versionen när ingen version sparades", () => {

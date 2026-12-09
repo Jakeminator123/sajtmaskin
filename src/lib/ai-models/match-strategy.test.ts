@@ -77,12 +77,15 @@ describe("SAJTMASKIN_MATCH_<POINT> and the interpretation axis (tolkningsplanen 
   });
 
   it("ignores env keys for points that accept no env value yet", () => {
-    for (const point of MATCH_POINTS) {
-      if (point === "followUpIntent") continue;
+    for (const point of ["scaffoldSelection", "variantSelection", "domainInference"] as const) {
       process.env[matchStrategyEnvKey(point)] = "shadow";
     }
-    expect(getMatchStrategy("capabilityDetection")).toBe("keyword");
     expect(getMatchStrategy("scaffoldSelection")).toBe("embedding");
+    expect(getMatchStrategy("variantSelection")).toBe("embedding");
+    expect(getMatchStrategy("domainInference")).toBe("keyword");
+    expect(getInterpretationMode("scaffoldSelection")).toBe("keyword");
+    expect(getInterpretationMode("variantSelection")).toBe("keyword");
+    expect(getInterpretationMode("domainInference")).toBe("keyword");
   });
 
   it("keeps every point on the keyword axis by default, so etapp 1 changes no behaviour", () => {
@@ -90,4 +93,25 @@ describe("SAJTMASKIN_MATCH_<POINT> and the interpretation axis (tolkningsplanen 
       expect(getInterpretationMode(point)).toBe("keyword");
     }
   });
+
+  it("lets one deployment put capabilityDetection in shadow without touching other points", () => {
+    process.env[matchStrategyEnvKey("capabilityDetection")] = " Shadow ";
+    expect(getMatchStrategy("capabilityDetection")).toBe("shadow");
+    expect(getInterpretationMode("capabilityDetection")).toBe("shadow");
+    for (const point of MATCH_POINTS) {
+      if (point === "capabilityDetection") continue;
+      expect(getInterpretationMode(point)).toBe("keyword");
+    }
+  });
+
+  it.each(["interpretation", "small-llm", "embedding", "", "shdow"])(
+    "keeps capabilityDetection on keyword for the env value %j it does not accept",
+    (value) => {
+      // PR-3 wires shadow only; interpretation must not leak through env before
+      // the validated interpretation may decide (PR-4+).
+      process.env[matchStrategyEnvKey("capabilityDetection")] = value;
+      expect(getMatchStrategy("capabilityDetection")).toBe("keyword");
+      expect(getInterpretationMode("capabilityDetection")).toBe("keyword");
+    },
+  );
 });

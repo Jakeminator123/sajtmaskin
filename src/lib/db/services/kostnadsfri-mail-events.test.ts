@@ -110,9 +110,11 @@ vi.mock("@/lib/db/client", async () => {
   };
 });
 
+import { quickThemeForIndustry } from "@/lib/kostnadsfri/quick-site-themes";
 import {
   createKostnadsfriPageWithMailEvent,
   getKostnadsfriGenerationBySlug,
+  kostnadsfriMailDimensions,
   recordKostnadsfriMailEventForSubscribedPage,
   countFirstAcceptedCohorts,
   isAllowedMailOutcomeTransition,
@@ -166,6 +168,42 @@ describe("createKostnadsfriPageWithMailEvent (mock transaction, never live DB)",
     expect(result).toEqual({ status: "conflict" });
     expect(state.pages).toEqual([]);
     expect(state.events).toHaveLength(1);
+  });
+});
+
+describe("bransch, tema och kampanj per mejl (trattloggen 2026-12-08)", () => {
+  it("normalises the label, derives the mail path's theme and keeps an unknown label on the neutral theme", () => {
+    const cafe = quickThemeForIndustry("Restaurang/Café");
+    expect(cafe).not.toBeNull();
+    expect(kostnadsfriMailDimensions({ industry: "  Restaurang/Café ", campaign: " Direktlänken  vecka 50 " })).toEqual({
+      industry: "Restaurang/Café", industry_theme: cafe, campaign: "Direktlänken vecka 50",
+    });
+    expect(kostnadsfriMailDimensions({ industry: "Övrigt" }).industry_theme).toBe("original");
+    expect(kostnadsfriMailDimensions({ industry: "Helt okänd verksamhet" }).industry_theme).toBe("original");
+    // No label: nothing is guessed.
+    expect(kostnadsfriMailDimensions({ industry: null, campaign: "" })).toEqual({ industry: null, industry_theme: null, campaign: null });
+    expect(kostnadsfriMailDimensions({ campaign: "x".repeat(200) }).campaign).toHaveLength(80);
+  });
+
+  it("stores the page's label and the sender's campaign with a new mail", async () => {
+    await createKostnadsfriPageWithMailEvent({ ...page, industry: "Restaurang/Café" }, { ...mailEvent, campaign: "Direktlänken" });
+    expect(state.events[0]).toMatchObject({
+      industry: "Restaurang/Café",
+      industry_theme: quickThemeForIndustry("Restaurang/Café"),
+      campaign: "Direktlänken",
+    });
+  });
+
+  it("falls back to the locked company row's label when the call carries none", async () => {
+    state.lockedPage = { id: 1, sent_at: null, source: null, industry: "Restaurang/Café" };
+    await recordKostnadsfriMailEventForSubscribedPage({ ...mailEvent, pageId: 1, slug: "acme-ab" });
+    expect(state.events[0]).toMatchObject({ industry: "Restaurang/Café", campaign: null });
+  });
+
+  it("does not make a retry with a campaign label a conflicting fact", async () => {
+    const input = { ...mailEvent, pageId: 1, slug: "acme-ab" };
+    expect((await recordKostnadsfriMailEventForSubscribedPage(input)).status).toBe("created");
+    expect((await recordKostnadsfriMailEventForSubscribedPage({ ...input, campaign: "Direktlänken" })).status).toBe("duplicate");
   });
 });
 

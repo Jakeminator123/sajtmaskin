@@ -11,6 +11,8 @@ import { APP_VIEWPORT_HEIGHT_CLASS } from "@/lib/app-viewport";
 import { forgetAlinaAvatarConfig, readAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
 import type { AlinaQuestionId, AlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import type { AlinaStyleId } from "@/lib/kostnadsfri/alina-style";
+import type { KostnadsfriPageFunnelEvent } from "@/lib/kostnadsfri/funnel-events";
+import { useFunnelTracker } from "@/lib/kostnadsfri/funnel-tracker";
 import {
   AlinaCube,
   AlinaPortrait,
@@ -127,6 +129,18 @@ export function QuickDemoPage({
   const viewed = useRef(false);
   const initialized = useRef(false);
   const editKey = useRef<string | undefined>(undefined);
+  // Trattloggen (2026-12-08): only the mail token's page (the one with Alina)
+  // reports; the server takes the mail id from the token. Nothing is stored in
+  // the browser. See src/lib/kostnadsfri/funnel-events.ts.
+  const funnel = useFunnelTracker<KostnadsfriPageFunnelEvent>({
+    enabled: withAlina,
+    endpoint: `/api/kostnadsfri/${slug}/steg`,
+    headers: { "x-quick-view": viewKey },
+    openEvent: "sidvisning",
+    timeEvent: "sidtid",
+  });
+  /** When each question position was first shown, for the time to answer. */
+  const questionShownAt = useRef(new Map<number, number>());
   const action = useCallback(
     (data: object) =>
       fetch(`/api/kostnadsfri/${slug}/demo`, {
@@ -268,11 +282,35 @@ export function QuickDemoPage({
   const alinaReturning = Boolean(alina) && stateLoaded && canStart && inBuilder;
   const greyed = (alinaPending || alinaQuestions) && !peek;
 
+  // The cube reports the questions on screen (positions 1–3): every question at
+  // once from 640 px, the side in view on a phone. Once per question and page load.
+  const questionsShown = useCallback(
+    (positions: readonly number[]) => {
+      for (const position of positions) {
+        if (position < 1 || position > 3) continue;
+        if (!questionShownAt.current.has(position)) questionShownAt.current.set(position, funnel.sinceStart());
+        funnel.trackOnce(`fraga${position as 1 | 2 | 3}-visad`);
+      }
+    },
+    [funnel],
+  );
+
+  // Alina's scene with her voice is on screen: once per page load.
+  const voicePlaying = alinaQuestions && !peek && voiceOffered && voiceOn && sceneFits;
+  useEffect(() => {
+    if (voicePlaying) funnel.trackOnce("alina-rost");
+  }, [voicePlaying, funnel]);
+
   // `start` bär Alinas svar och skickas bara från hennes byggknapp. Den som är
   // inloggad med ett annat konto byts till inbjudans konto av servern, utan steg
   // (ägarbeslut 2026-12-08).
   async function openBuilder(start?: { answers: AlinaAnswerPayload[]; sections?: string[]; style?: AlinaStyleId }) {
     const fromAlina = alinaQuestions || alinaReturning;
+    // Sent before the request: the page navigates away on success. Once per
+    // page load: a retry after `bygg-fel` must not replace the time to the
+    // first press (the log keeps the largest value per visit).
+    if (start) funnel.trackOnce("bygg-klick", funnel.sinceStart());
+    funnel.flush();
     let navigating = false;
     let lostAccess = false;
     setBusy("builder");
@@ -301,6 +339,7 @@ export function QuickDemoPage({
       window.location.assign(target.href);
     } catch (error) {
       const text = error instanceof Error ? error.message : "Försök igen.";
+      funnel.track("bygg-fel");
       if (fromAlina && !lostAccess) setAlinaError(text);
       else setMessage(text);
     } finally {
@@ -311,6 +350,14 @@ export function QuickDemoPage({
 
   // One answer per question. A question answered again keeps its place.
   function answer(next: AlinaAnswerDraft) {
+    const position = (alina?.questions.findIndex((question) => question.id === next.questionId) ?? -1) + 1;
+    if (position >= 1 && position <= 3) {
+      const shownAt = questionShownAt.current.get(position);
+      const outcome = next.skipped ? "hopp" : "svar";
+      // Once per question and page load: an answer changed later keeps its first outcome.
+      funnel.trackOnce(`fraga${position as 1 | 2 | 3}-${outcome}`,
+        shownAt === undefined ? undefined : funnel.sinceStart() - shownAt, `fraga${position}-utfall`);
+    }
     setAnswers((previous) =>
       previous.some((item) => item.questionId === next.questionId)
         ? previous.map((item) => (item.questionId === next.questionId ? next : item))
@@ -325,6 +372,7 @@ export function QuickDemoPage({
   // Undantag från registreringen vid nedladdning (docs/decisions 2026-12-08,
   // punkt 6): förslagets HTML-fil finns före byggaren och kampanjkontot.
   async function download() {
+    funnel.track("cta-ladda-ned");
     setBusy("download");
     setMessage("");
     try {
@@ -388,7 +436,10 @@ export function QuickDemoPage({
             type="button"
             className={toggle(device === "mobile")}
             aria-pressed={device === "mobile"}
-            onClick={() => setDevice("mobile")}
+            onClick={() => {
+              setDevice("mobile");
+              funnel.trackOnce("visa-mobil");
+            }}
           >
             Mobil
           </button>
@@ -411,7 +462,10 @@ export function QuickDemoPage({
             <button
               className={`${primary}${greeting ? " max-sm:hidden" : ""}`}
               type="button"
-              onClick={() => openBuilder()}
+              onClick={() => {
+                funnel.track(inBuilder ? "cta-fortsatt" : "cta-byggaren");
+                void openBuilder();
+              }}
               disabled={Boolean(busy)}
             >
               {builderLabel("Öppna i byggaren")}
@@ -436,6 +490,7 @@ export function QuickDemoPage({
             error={alinaError || undefined}
             onAnswer={answer}
             onReopen={reopen}
+            onQuestionsShown={questionsShown}
             onBuild={() =>
               openBuilder({
                 answers: orderedAnswers.map(alinaAnswerPayload),
@@ -443,19 +498,30 @@ export function QuickDemoPage({
                 ...(style && remaining >= 1 ? { style } : {}),
               })
             }
-            onPeek={() => setPeek(true)}
+            onPeek={() => {
+              funnel.track("alina-titta");
+              setPeek(true);
+            }}
             planToggles={planToggles}
             onPlanToggle={(id, selected) => setPlanToggles((previous) => ({ ...previous, [id]: selected }))}
             style={style}
             onStyle={setStyle}
             returning={returning}
-            voice={voiceOffered && voiceOn && sceneFits}
-            onVoiceUnavailable={dropVoice}
+            voice={voicePlaying}
+            onVoiceUnavailable={() => {
+              funnel.trackOnce("alina-rost-fel");
+              dropVoice();
+            }}
+            onVoiceOff={() => {
+              funnel.trackOnce("alina-rost-av");
+              dropVoice();
+            }}
           />
         )}
         {alina && alinaQuestions && peek && (
           <AlinaReturnButton
             onReturn={() => {
+              funnel.track("alina-tillbaka");
               setReturning(true);
               setPeek(false);
             }}
@@ -466,8 +532,14 @@ export function QuickDemoPage({
             companyName={companyName}
             busy={busy === "builder"}
             error={alinaError || undefined}
-            onContinue={() => openBuilder()}
-            onDismiss={() => setGreeting(false)}
+            onContinue={() => {
+              funnel.track("cta-fortsatt");
+              void openBuilder();
+            }}
+            onDismiss={() => {
+              funnel.track("cta-titta-forst");
+              setGreeting(false);
+            }}
           />
         )}
         <iframe
@@ -543,7 +615,10 @@ export function QuickDemoPage({
                   <button
                     className={primary}
                     type="button"
-                    onClick={() => openBuilder()}
+                    onClick={() => {
+                      funnel.track(inBuilder ? "cta-fortsatt" : "cta-byggaren");
+                      void openBuilder();
+                    }}
                     disabled={Boolean(busy)}
                   >
                     {builderLabel("Gör den till er egen")}
@@ -555,11 +630,25 @@ export function QuickDemoPage({
                   </button>
                 )}
                 {!canBuild && alina && !stateFailed && (
-                  <Link className={`${primary} inline-flex items-center`} href="/projects">
+                  <Link
+                    className={`${primary} inline-flex items-center`}
+                    href="/projects"
+                    onClick={() => {
+                      funnel.track("cta-projekt");
+                      funnel.flush();
+                    }}
+                  >
                     Gå till Projekt
                   </Link>
                 )}
-                <button className={secondary} type="button" onClick={() => setGreeting(false)}>
+                <button
+                  className={secondary}
+                  type="button"
+                  onClick={() => {
+                    funnel.track("cta-titta-forst");
+                    setGreeting(false);
+                  }}
+                >
                   {canBuild ? "Titta först" : "Stäng"}
                 </button>
               </div>

@@ -79,6 +79,8 @@ export async function runCodegenTurn(params: {
   followUpIntentMessage: string;
   originalCustomerPrompt?: string;
   customerIntent?: import("@/lib/builder/customer-intent").CustomerIntent | null;
+  /** Raw interpretation for the capabilityDetection shadow; unset at `keyword`. */
+  interpretationCandidate?: import("@/lib/gen/orchestrate").OrchestrationInput["interpretationCandidate"];
   metaBuildIntent: string | null;
   metaBuildMethod: string | null;
   metaPromptSourceKind: string | null;
@@ -330,6 +332,7 @@ export async function runCodegenTurn(params: {
     message: followUpIntentMessage,
     originalCustomerPrompt: params.originalCustomerPrompt,
     customerIntent: params.customerIntent,
+    interpretationCandidate: params.interpretationCandidate,
     priorDesignPlan,
     buildIntent: engineIntent,
     parsedMeta,

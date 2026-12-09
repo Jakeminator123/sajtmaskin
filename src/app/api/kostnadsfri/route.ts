@@ -123,6 +123,14 @@ const createSchema = z.object({
       deliveredAt: z.string().datetime({ offset: true }).nullable().optional(),
       repliedAt: z.string().datetime({ offset: true }).nullable().optional(),
       outcome: z.enum(["scheduled", "accepted", "uncertain", "failed"]),
+      /**
+       * Optional campaign label for the funnel breakdown (2026-12-08), e.g. the
+       * dash campaign's name. Not part of the message's identity: a retry with
+       * or without it is the same mail. `null`, an empty or a blank string mean
+       * no label (stored as null), so a sender without one never fails the
+       * whole registration.
+       */
+      campaign: z.string().trim().max(80).nullable().optional(),
     })
     .optional(),
 });
@@ -423,6 +431,8 @@ export async function POST(request: NextRequest) {
               repliedAt: mailEvent.repliedAt ? new Date(mailEvent.repliedAt) : null,
               outcome: mailEvent.outcome,
               source: source || expectedMailSource || DEFAULT_SEND_SOURCE,
+              industry: industry || null,
+              campaign: mailEvent.campaign || null,
             },
             { firstSend, metadata },
           )
@@ -554,6 +564,8 @@ export async function POST(request: NextRequest) {
         repliedAt: mailEvent.repliedAt ? new Date(mailEvent.repliedAt) : null,
         outcome: mailEvent.outcome,
         source: source || expectedMailSource || DEFAULT_SEND_SOURCE,
+        industry: industry || null,
+        campaign: mailEvent.campaign || null,
       });
       if (created.status === "conflict") {
         return NextResponse.json(

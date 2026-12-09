@@ -6,7 +6,15 @@ import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { quickMailCorrelationFromView } from "@/lib/kostnadsfri/quick-mail-link";
 import { sameKostnadsfriPageId } from "@/lib/kostnadsfri/page-id";
 
-const state = vi.hoisted(() => ({ page: null as KostnadsfriPage | null, reads: 0, writes: 0 }));
+const state = vi.hoisted(() => ({ page: null as KostnadsfriPage | null, reads: 0, writes: 0, clicks: [] as unknown[] }));
+// The click row (trattloggen) is written after the response; it never touches the invitation.
+vi.mock("next/server", async (original) => ({
+  ...(await original<typeof import("next/server")>()),
+  after: (fn: () => unknown) => void fn(),
+}));
+vi.mock("./kostnadsfri-funnel-events", () => ({
+  recordKostnadsfriFunnelEvents: async (rows: unknown[]) => { state.clicks.push(...rows); return rows.length; },
+}));
 vi.mock("@/lib/db/client", () => ({
   db: { select: () => ({ from: () => ({ where: () => ({ limit: async () => { state.reads++; return [state.page]; } }) }) }) },
 }));
@@ -40,6 +48,7 @@ beforeEach(() => {
   } as unknown as KostnadsfriPage;
   state.reads = 0;
   state.writes = 0;
+  state.clicks = [];
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -91,8 +100,10 @@ describe("short first-party mail links", () => {
     expect(response.headers.get("cache-control")).toContain("no-store");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
     expect(state.writes).toBe(1);
+    expect(state.clicks).toEqual([{ slug, messageId: trace.mailId, visitId: null, event: "klick" }]);
     expect((await visit("invalid")).status).toBe(404);
     expect(state.reads).toBe(1);
+    expect(state.clicks).toHaveLength(1);
   });
 
   it("revokes both scopes for an expired, unsubscribed, reassigned or disabled invite", async () => {

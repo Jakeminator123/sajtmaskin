@@ -17,7 +17,9 @@ avvika med några rader (§9).
 |---|---|---|
 | 1 | PR-0: två bevisade felträffar bort (rad 23 och 25) | #2031 (gren `claude/ordval-etapp1`) |
 | 1 | PR-1: växeln får `shadow` och `interpretation`, `SAJTMASKIN_MATCH_<PUNKT>` och diff-loggaren `[interpretation] diff` | #2032 (gren `claude/ordval-etapp1-vaxel`, staplad på #2031) |
-| 1 | PR-2 och PR-3: katalog och regler, schema v2 med validerare och skugga | Inte påbörjade. Ändrar inget beteende; standardläget är `keyword` |
+| 1 | PR-2: `config/capability-policy.json` (R1–R7, när/inte när per kapabilitet), schema, renderare och täckningstest | #2035 (gren `claude/ordval-etapp1-policy`, staplad på #2032). Renderas inte i någon prompt vid `keyword`. Rättar också F1 från #2031: en böjd kassa lägger till betalning bara som kassasteget ("gå (vidare) till kassan", "fortsätt till kassan"); negation och borttagning läser alla former |
+| 1 | PR-3: schema v2 med validerare och skugga | #2040 (gren `claude/ordval-etapp1-skugga`, staplad på #2035). `capabilityDetection` tar emot `keyword` och `shadow`; standardläget är `keyword` och ändrar inget |
+| 2–3 | PR-4 till PR-11 | Väntar på skugga (≥ 30 byggen per punkt) och betald live-eval (§7) |
 
 **Så byggs växeln (PR-1, avvikelse från §5.9):** en punkt tar bara emot de
 värden den har kod för. `getInterpretationMode` ger `keyword` för `shadow`
@@ -26,7 +28,38 @@ och `interpretation` tills punkten kopplats, och env-nyckeln
 PR som kopplar punkten (PR-3 för `capabilityDetection`). De nya punkterna i
 §5.9 (`integrationContracts` m.fl.) läggs till i `MATCH_POINTS` i sina egna
 PR:er, inte i förväg.
-| 2–3 | PR-4 till PR-11 | Väntar på skugga (≥ 30 byggen per punkt) och betald live-eval (§7) |
+
+**Policyn (PR-2, avvikelser från §5.4):** briefen och Alinas katalogblock
+(#2026) får inte renderingen i PR-2; regelsträngen i `site-brief-generation.ts`
+gäller vid `keyword`. Utöver de fem fälten har varje post `rules` (vilka av
+R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
+
+**Skuggan (PR-3, avvikelser från §5.2–§5.5 och §6):**
+
+- Tolkningen flyttas inte före delta-briefen i `handler.ts`; flytten hör till
+  PR-6, där `turn` får styra turtyp.
+- Schema v2 gäller bara kundintention-anropet (`tryGenerateCustomerIntent`),
+  inte briefens schema. Briefens tolkning läses som v1 (bara tillägg).
+- Sajtens nuläge (SITE NOW) innehåller bara kapabiliteter med leverantör ur
+  filerna, inte sidor eller läge.
+- Kandidaten följer med i codegen-uppföljningar och i första bygget, men inte i
+  planläget.
+- `requiresExplicitAsk` prövas genom citatkravet: ett anspråk utan citat ur
+  kundens text väljs aldrig. `suggestable` avgör om det blir ett förslag eller
+  faller bort.
+- Skuggan är ett eget modellanrop (granskningen S1). Dagens v1-anrop är
+  detsamma i `shadow` som i `keyword`. v2 körs parallellt med egen timeout
+  på 8 s, och ett fel där når aldrig bygget. Turen väntar högst 8,5 s
+  från v2:s start (S1-H). Det kostar ett extra tolkningsanrop per bygge i
+  `shadow`. Användningen skrivs inte i `llm_usage`, eftersom varje rad där
+  som når versionen debiteras kunden (S1-B). Den loggas i stället som
+  `[customer-intent] shadow usage (not billed)`. Vill vi ha skuggans kostnad
+  i `llm_usage` krävs att kostnadsräkningen kan utesluta rader, vilket är ett
+  ägarbeslut.
+- Öppen punkt till PR-4 (granskningen S3): citatkravet godtar i dag vilken
+  delsträng som helst (evidensen "b" grundar ett anspråk). Före PR-4, när
+  valideraren blir den enda grinden för `requiresExplicitAsk`, ska citatet
+  kräva hela ord och en minsta längd.
 
 Öppna PR:er som planen bygger vidare på men inte förutsätter: #2025–#2027
 (Alinas verktyg). PR-4 och senare tar ställning till dem när de är mergade.
@@ -155,14 +188,14 @@ Tolkningsfälten (`requested[]`, `turn`, `starter` m.fl.) beskrivs i §5.3. "Sä
 
 | # | Var (fil:rad) | Vad orden avgör | Kl | Varför | Status | Risk om borttaget | Tolkad ersättning | Kost | Verif |
 |---|---|---|---|---|---|---|---|---|---|
-| 23 | `pre-generation-contracts.ts:54-71, 443-518` + `manifest.json:484-721` `matchPatterns` (t.ex. `"\\bcheckout\\b"` → Stripe, `:650`) | Integrationskontrakt (nycklar, integrationsscope) ur kundtext **och briefens prosa** | A | "Invariant (preview-first)" | del. (PR-0: `checkout` borttaget ur Stripe-regeln) | Ingen F3-kontraktsplan när kunden ber om Stripe | `requested[]` med `capability: payments` och `provider: stripe` → kontrakt. Aldrig ur briefens prosa | 0 | O, S |
+| 23 | `pre-generation-contracts.ts:54-71, 443-518` + `manifest.json:484-721` `matchPatterns` (t.ex. `"\\bcheckout\\b"` → Stripe, `:650`) | Integrationskontrakt (nycklar, integrationsscope) ur kundtext **och briefens prosa** | A | "Invariant (preview-first)" | del. (PR-0: `checkout` borttaget ur Stripe-regeln; PR-2: böjd kassa bara som "gå/fortsätt (vidare) till kassan") | Ingen F3-kontraktsplan när kunden ber om Stripe | `requested[]` med `capability: payments` och `provider: stripe` → kontrakt. Aldrig ur briefens prosa. Öppet till PR-4 (granskningen av #2035): imperativet "Gå till kassan och betala" om en fysisk kassa ger Stripe (N2), och presens ("Kunden lägger varor i varukorgen och går till kassan") ger ingen betalning på ordvägen sedan PR-0. Tolkningen avgör båda | 0 | O, S |
 | 24 | `pre-generation-contracts.ts:313-343, 925` | `dataMode = persisted` på "save", "portal", "crm" → databasstandard | B | Datapersistens | orörd | – | `interpretation.dataMode` med citat | 0 | O, S |
 | 25 | `audit-handoff.ts:599-622` | Sajtanalysen: formulär → `contact-form`; galleri; **en adress ensam → karta**; `includes("boka")` → bokning | A | H05 (formulär) | del. (H05; PR-0: adressen ger ingen karta och läses inte som ord) | Analyserade funktioner följer inte med | Analysfakta går in i briefen (`auditContext`), som avgör. Hårda integrationer ur en analys blir bara förslag | 0 | O, S |
 | 26 | `route-plan/route-patterns.ts:30-90` → `planning-helpers.ts:1073-1087`, namngivna sidor `:596-690`, sidantal `:891-936`, lägg till sida `:314-316` (borttagning `:274-310` = V) | Obligatoriska sidor (`/booking`, `/work`, `/login` …), ASCII `\b` | A | Union med briefen | orörd | Sidor saknas | `brief.pages` (finns), `turn.pages.add/remove` | 0 | O, E |
 | 27 | `build-spec/policy-inference.ts:134-188` `inferChangeScope` + `prompt-patterns.ts:22-150` | `changeScope` → snabb verifiering (`:322-327`), lätt kontext (`:332-365`), recept, finalize-policy | B | Kostnad och fart | orörd | Lätt kontext eller snabb verifiering på fel tur | `turn.kind` | 0 | O, E, S |
 | 28 | `policy-inference.ts:120-132, 290` `QUALITY_PREMIUM_KEYWORDS` | `qualityTarget = premium` (större budget) | C | Kvalitet | orörd | – | `brief.qualityBar` (finns) + Byggval `complexityHint` (klick) | 0 | O |
 | 29 | `prompt-patterns.ts:106, 156` `TARGETED_REPAIR_PATTERNS` (`resolve-base.ts:72, 920`) | Riktad reparation: frys recept, normal kontext | B | A4 | orörd | – | Maskinturer bär redan meta; kundtur → `turn.kind = "repair"` | 0 | O |
-| 30 | `own-engine/follow-up-clarification.ts:335-383` `classifyFollowUpIntent` | Turtyp (redesign, capability-add, refine, neutral) | B | QW-3 | orörd; LLM-klassare finns men är av | Delta-brief, mallupplåsning och recept på fel tur | `turn.kind` (samma anrop; tolkningen måste flyttas före delta-briefen i `handler.ts:758-813`) | 0 | O, S |
+| 30 | `own-engine/follow-up-clarification.ts:335-383` `classifyFollowUpIntent` | Turtyp (redesign, capability-add, refine, neutral) | B | QW-3 | orörd; LLM-klassare finns men är av | Delta-brief, mallupplåsning och recept på fel tur | `turn.kind` (samma anrop; tolkningen måste flyttas före delta-briefen i `handler.ts:758-813`, PR-6) | 0 | O, S |
 | 31 | `follow-up-clarification.ts:233-275` `shouldIgnorePersistedScaffoldForMatch` | Får startmallen bytas | B | Mallen ligger normalt fast | orörd | – | `turn.changesStarter` | 0 | O |
 | 32 | `follow-up-clarification.ts:102-113` `hasDesignFollowUpSignal` | Temafil in i kontext | C | SM-135 | orörd | – | `turn.kind = "restyle"` | 0 | O |
 | 33 | `follow-up-file-context.ts:198-203` | Tung kapabilitet → kontextpolicy | C | Kostnad | orörd | – | Tolkningens kapabiliteter | 0 | E |
@@ -226,7 +259,7 @@ Tolkningsfälten (`requested[]`, `turn`, `starter` m.fl.) beskrivs i §5.3. "Sä
 | Tur | Tolkare (befintlig) | Vad som läggs till | Anrop |
 |---|---|---|---|
 | Första bygget | Serverns brief, `tryGenerateServerAutoBrief` (`site-brief-generation.ts:961`), tak 70 s | `customerIntent` v2 + `starter` + `dataMode`. Katalog, regler och mallkatalog i systemprompten | 0 nya |
-| Uppföljning från komposern | `tryGenerateCustomerIntent` (`:1011`). Flyttas före delta-briefen och följdklassningen i `handler.ts:758-813` | v2 + `turn` + sajtens nuläge (§5.4) | 0 nya (körs redan i de flesta byggturer) |
+| Uppföljning från komposern | `tryGenerateCustomerIntent` (`:1011`). Flyttas före delta-briefen och följdklassningen i `handler.ts:758-813` (PR-6) | v2 + `turn` + sajtens nuläge (§5.4) | 0 nya (körs redan i de flesta byggturer) |
 | Uppföljning som Alina startar (`start_build`) | **Alina.** Hennes åtgärd bär `references.interpretation` med samma schema; servern prövar den med samma validerare mot `originalCustomerPrompt` | Ersätter #2026:s `references.capabilities` | −1 när den godkänns; annars tolkar motorn själv |
 | Fråga i Auto (D4) | Samma uppföljningstolkning | `turn.kind = "question"` → till Alina, ingen debitering | +1 litet (bara frågor) |
 | Sajtanalys | Briefen med `auditContext` (i dag hoppas tolkningen över för analys) | Analysens fynd som fakta; hårda integrationer bara som förslag | 0 |
@@ -390,11 +423,11 @@ Env-överstyrningen generaliseras från `SAJTMASKIN_MATCH_FOLLOW_UP_INTENT` till
 | PR-0 (valfri, direkt) | Ta bort de två farligaste ordträffarna utan ersättning: `"\\bcheckout\\b"` i Stripe-regeln (`manifest.json:650`, körs även på briefens prosa) och "adress ensam → karta" (`audit-handoff.ts:615-618`). Bara borttagning | 23, 25 | ingen | låg | ~2 USD |
 | PR-1 | Växeln: värdena `shadow`/`interpretation`, `SAJTMASKIN_MATCH_<PUNKT>`, diff-loggare, env-policy, docs | – | alla | låg | ~3 USD |
 | PR-2 | `config/capability-policy.json` + schema + renderare (brief, tolkning, Alinas katalog). Täckningstest. Den gamla regelsträngen gäller vid `keyword` | 1–3 | `capabilityDetection` | låg | ~5 USD |
-| PR-3 | Schema v2 (§5.3), validerare (§5.5), grundning per anspråk, sajtens nuläge i uppföljningstolkningen. Tolkningen flyttas före delta-briefen. Skuggdiff i `resolve-base.ts` | 1–9, 13–16 | `capabilityDetection=shadow` | medel (handler-ordning) | ~8 USD |
+| PR-3 | Schema v2 (§5.3), validerare (§5.5), grundning per anspråk, sajtens nuläge i uppföljningstolkningen. Skuggdiff i `resolve-base.ts` | 1–9, 13–16 | `capabilityDetection=shadow` | låg | ~8 USD |
 | **Etapp 2: kapabiliteter, kontrakt och turtyp styr** (efter skugga ≥ 30 byggen och live-eval) | | | | | |
-| PR-4 | Tolkningen styr kapabiliteter. Ordkandidater, vokabulär, spekulativa dossiers, 3D-uppföljning och borttagning tas ur beslutet. Säker standard. Alinas `references.interpretation`. **Ägarbeslutet 2026-12-03 upphävs (D1)** | 1–9, 13–22, 37, 38 | `capabilityDetection=interpretation` | medel–hög | ~6 USD + live-eval 3–5 USD |
+| PR-4 | Tolkningen styr kapabiliteter. Ordkandidater, vokabulär, spekulativa dossiers, 3D-uppföljning och borttagning tas ur beslutet. Säker standard. Alinas `references.interpretation`. Citatkravet skärps (hela ord, minsta längd; granskningen S3 av #2040). **Ägarbeslutet 2026-12-03 upphävs (D1)** | 1–9, 13–22, 37, 38 | `capabilityDetection=interpretation` | medel–hög | ~6 USD + live-eval 3–5 USD |
 | PR-5 | Kontrakt och `dataMode` ur tolkningen; sajtanalysen via briefen | 23–25 | `integrationContracts`, `auditCapabilities` | medel | ~5 USD |
-| PR-6 | `turn` styr turtyp, `changeScope`, kontextpolicy, reparation och mallupplåsning. F3-godkännande blir klick | 27, 29–36 | `followUpIntent` | medel | ~8 USD |
+| PR-6 | Tolkningen flyttas före delta-briefen och följdklassningen i `handler.ts`. `turn` styr turtyp, `changeScope`, kontextpolicy, reparation och mallupplåsning. F3-godkännande blir klick | 27, 29–36 | `followUpIntent` | medel (handler-ordning) | ~8 USD |
 | **Etapp 3: mall, sidor, komposer och Alina** | | | | | |
 | PR-7 | `starter` i briefen; embeddings som reserv; scaffoldlanen mäter valt utfall i stället för `keywordTop1Accuracy` | 10–12, 43 | `scaffoldSelection`, `variantSelection`, `domainInference` | medel | ~5 USD + live-eval 1–2 USD |
 | PR-8 | Sidor, kvalitet, rörelse och säsong ur brieffälten | 26, 28, 39, 45 | `routePlan`, `domainInference` | låg | ~4 USD |

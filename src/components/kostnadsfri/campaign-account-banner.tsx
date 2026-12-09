@@ -20,6 +20,8 @@ import {
   queueCampaignRegisterResume,
   useCampaignRegisterGate,
 } from "@/lib/kostnadsfri/campaign-register-gate";
+import type { KostnadsfriBuilderFunnelEvent } from "@/lib/kostnadsfri/funnel-events";
+import { useFunnelTracker } from "@/lib/kostnadsfri/funnel-tracker";
 
 type ClaimResult = { ok: boolean; status: number; error?: string; slug?: string };
 
@@ -90,6 +92,16 @@ export function CampaignAccountBanner() {
   const [completeAttempt, setCompleteAttempt] = useState(0);
   const completingRef = useRef(false);
   const startingRef = useRef(false);
+  // Trattloggen (2026-12-08): time in the builder for an unsaved campaign
+  // account. The server counts only builders opened from the mail's own link
+  // and takes the mail id from the invitation, not from here. The registration
+  // steps are written by `/api/kostnadsfri/claim` (`/registrering-kampanj/*`).
+  const funnel = useFunnelTracker<KostnadsfriBuilderFunnelEvent>({
+    enabled: isUnclaimedCampaignAccount(user),
+    endpoint: "/api/kostnadsfri/steg",
+    openEvent: "byggare-visad",
+    timeEvent: "byggare-tid",
+  });
 
   useEffect(() => {
     if (!user || isCampaignAccountProvider(user.provider) || completingRef.current) return;
@@ -143,6 +155,10 @@ export function CampaignAccountBanner() {
         if (result.slug) {
           writeCampaignClaimPending({ slug: result.slug, campaignUserId, resume: request });
         }
+        // The time in the builder goes now, while the campaign account is
+        // still signed in: a login in the box switches the session, and the
+        // server takes the builder's events only from the campaign account.
+        funnel.checkpoint();
         setAuthIntent(request.intent);
         setAuthOpen(true);
       } catch {
@@ -151,7 +167,7 @@ export function CampaignAccountBanner() {
         startingRef.current = false;
       }
     })();
-  }, [request, user]);
+  }, [request, user, funnel]);
 
   if (!authOpen) return null;
 
