@@ -144,7 +144,7 @@ describe("follow-up claims read the site's files", () => {
     expect(base.interpretationDecision).toMatchObject({ providers: { auth: "supabase-auth" }, vetoedProviders: ["clerk-auth"], remove: [] });
     expect(base.removedCapabilities).not.toContain("auth");
     expect(base.dossierRequestedCapabilities).toEqual(["auth"]);
-    expect(base.dossierIntegrationDecisions.map(({ dossierId }) => dossierId)).toEqual(["supabase-auth"]);
+    expect(base.dossierIntegrationDecisions?.map(({ dossierId }) => dossierId)).toEqual(["supabase-auth"]);
     expect(base.dossierSelection?.selected.map(({ entry }) => entry.id)).not.toContain("clerk-auth");
   });
 });

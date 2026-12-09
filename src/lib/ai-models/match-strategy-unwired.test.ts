@@ -30,8 +30,10 @@ describe("unwired shadow/interpretation values", () => {
   });
 
   it("resolve to keyword on the interpretation axis until a point wires them", () => {
-    for (const point of MATCH_POINTS) {
+    for (const point of MATCH_POINTS.filter((name) => name !== "capabilityDetection")) {
       expect(getInterpretationMode(point)).toBe("keyword");
     }
+    // PR-4 wired both values for capabilityDetection.
+    expect(getInterpretationMode("capabilityDetection")).toBe("interpretation");
   });
 });
