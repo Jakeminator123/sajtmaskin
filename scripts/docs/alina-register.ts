@@ -27,6 +27,7 @@ import {
   COMPONENT_PROPOSAL_MAX_ITEMS,
 } from "../../src/lib/openclaw/component-proposal";
 import { COMPONENT_SEARCH_MAX_QUERIES } from "../../src/lib/openclaw/component-search";
+import { REGISTRY_DIRECTORY_MAX_QUERIES } from "../../src/lib/openclaw/registry-directory-search";
 import { MAX_FOLLOWUP_COUNT } from "../../src/lib/openclaw/debug/armed-mandate";
 import {
   OPENCLAW_CHAT_MAX_CONTENT_CHARS,
@@ -100,6 +101,7 @@ interface Limits {
   readFilesPerRound: number;
   codeSearchHits: number;
   componentQueries: number;
+  directoryQueries: number;
   proposalItems: number;
   webPerQuestion: number;
   webSearchPerHour: number;
@@ -170,12 +172,24 @@ const TOOLS = {
   },
   search_components: {
     group: "Läsa och söka i sajten",
-    what: "Söker byggblock i registren, utan modellanrop.",
+    what: "Söker byggblock i de påslagna registren, utan modellanrop. Kan begränsas till vissa register (`registries`).",
     power: null,
     direct: "Alltid.",
     cost: "Ingen för kunden",
     limit: (l) => `${l.componentQueries} sökfraser per runda, delar rundtaket`,
-    sources: ["src/lib/openclaw/component-search.ts"],
+    sources: ["src/lib/openclaw/component-search.ts", "src/lib/openclaw/component-proposal-prompt.ts"],
+    decisions: [],
+  },
+  search_registries: {
+    group: "Läsa och söka i sajten",
+    what:
+      "Söker i shadcn:s katalog över andras register (fast adress, cachad på servern, utan modellanrop) och ser vilka som är påslagna. " +
+      "Ger namn och beskrivning, ingen kod; beskrivningarna märks som extern text.",
+    power: null,
+    direct: "Alltid. Ett svar efter turen blir ett kort i stället för en direkt åtgärd.",
+    cost: "Ingen för kunden",
+    limit: (l) => `${l.directoryQueries} sökfraser per runda, delar rundtaket`,
+    sources: ["src/lib/openclaw/registry-directory-search.ts", "src/lib/shadcn/registry-directory.ts"],
     decisions: [],
   },
   view_component: {
@@ -394,6 +408,18 @@ const FORBIDDEN: ForbiddenEntry[] = [
     sources: ["src/lib/openclaw/agent-action-consent.ts", "src/lib/openclaw/web-lookup.ts"],
     decisions: [],
     missingDecision: "B1 2026-12-08",
+  },
+  {
+    rule: "Ta block eller kod ur ett register som inte är påslaget",
+    how:
+      "Servern hämtar bara ur registren i `config/community-registries.json` och läser katalogen från en fast adress. Ett id utanför listan avvisas. " +
+      "Katalogens beskrivningar är extern text, och ett svar som följer på dem blir alltid ett kort.",
+    sources: [
+      "src/lib/openclaw/registry-item-id.ts",
+      "src/lib/shadcn/registry-directory.ts",
+      "src/lib/openclaw/agent-message-kind.ts",
+    ],
+    decisions: [],
   },
   {
     rule: "Läsa en främmande webbadress utan kundens ja",
@@ -674,6 +700,7 @@ function limitsFromCode(): Limits {
     readFilesPerRound: READ_FILES_MAX_PATHS,
     codeSearchHits: CODE_SEARCH_MAX_HITS,
     componentQueries: COMPONENT_SEARCH_MAX_QUERIES,
+    directoryQueries: REGISTRY_DIRECTORY_MAX_QUERIES,
     proposalItems: COMPONENT_PROPOSAL_MAX_ITEMS,
     webPerQuestion: WEB_LOOKUP_MAX_PER_QUESTION,
     webSearchPerHour: webSearch.maxRequests,

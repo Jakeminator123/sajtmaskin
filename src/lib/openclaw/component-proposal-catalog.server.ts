@@ -129,13 +129,14 @@ export function createComponentCatalog(): ComponentCatalog {
     async read(id) {
       return (await catalog()).byId.get(id) ?? null;
     },
-    async search(rawQuery, { limit }) {
+    async search(rawQuery, { limit, registries: only }) {
       const query = proposalSearchQuery(rawQuery);
       if (!query) return [];
       const { registries, officialBlocks, byId } = await catalog();
+      const within = only ? new Set(only) : null;
       return [
-        ...matchCommunityItems(registries, [query], limit),
-        ...matchOfficialIndex(officialBlocks, [query], limit),
+        ...matchCommunityItems(within ? registries.filter(({ namespace }) => within.has(namespace)) : registries, [query], limit),
+        ...(!within || within.has(OFFICIAL_REGISTRY) ? matchOfficialIndex(officialBlocks, [query], limit) : []),
       ]
         .sort((a, b) => b.score - a.score)
         .flatMap((hit) => byId.get(`${hit.registry}/${hit.name}`) ?? [])

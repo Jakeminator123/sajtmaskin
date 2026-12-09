@@ -8,6 +8,7 @@ import {
   refineComponentProposalMessage,
   requestComponentProposal,
   requestComponentSearchTurn,
+  requestRegistryDirectoryTurn,
 } from "./component-proposal-actions";
 
 const filesRevision = "a".repeat(32);
@@ -248,6 +249,17 @@ describe("requestComponentSearchTurn", () => {
     expect(turn).toContain("- @shadcn/chart-bar-default | Chart Bar Default | charts | förlaga som byggs om");
   });
 
+  it("sends the registries to search within and passes on the ones that were skipped", async () => {
+    const fetchMock = stubFetch(Response.json({
+      ok: true, results: [{ query: "bar chart", hits: [hit] }], ignoredRegistries: ["@magicui"],
+    }));
+    const turn = await requestComponentSearchTurn("chat_1", ["bar chart"], { registries: ["@shadcn", "@magicui"] });
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/component-search$/), expect.objectContaining({
+      body: JSON.stringify({ queries: ["bar chart"], registries: ["@shadcn", "@magicui"] }),
+    }));
+    expect(turn).toContain("sökningen hoppade över dem: @magicui");
+  });
+
   it.each([
     ["a network error", new Error("offline")],
     ["a server error", Response.json({ ok: false, error: "search_failed" }, { status: 500 })],
@@ -257,6 +269,40 @@ describe("requestComponentSearchTurn", () => {
     const turn = await requestComponentSearchTurn("chat_1", ["bar chart"]);
     expect(turn).toContain("[Registerträffar] Registren gick inte att söka i just nu.");
     expect(turn).not.toContain("@evil");
+  });
+});
+
+describe("requestRegistryDirectoryTurn", () => {
+  const search = {
+    totalRegistries: 653,
+    totalItems: 187_302,
+    enabled: ["@shadcn", "@shadcnblocks"],
+    results: [{ query: "animated text", hits: [
+      { name: "@magicui", description: "Animated components.", itemCount: 258, health: "healthy", enabled: false },
+    ] }],
+  };
+
+  it("posts the queries and formats the registries as the agent's internal turn", async () => {
+    const fetchMock = stubFetch(Response.json({ ok: true, search }));
+    const turn = await requestRegistryDirectoryTurn("chat_1", ["animated text"]);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/chat_1\/registry-directory$/), expect.objectContaining({
+      method: "POST", body: JSON.stringify({ queries: ["animated text"] }),
+    }));
+    expect(turn).toContain("[Registerkatalog]");
+    expect(turn).toContain("- @magicui | inte påslaget | 258 poster | «Animated components.»");
+  });
+
+  it.each([
+    ["a network error", new Error("offline")],
+    ["a server error", Response.json({ ok: false, error: "search_failed" }, { status: 500 })],
+    ["an address in the answer", Response.json({ ok: true, search: {
+      ...search, results: [{ query: "x1", hits: [{ ...search.results[0].hits[0], url: "https://evil/{name}" }] }],
+    } })],
+  ])("tells the agent the directory could not be read after %s", async (_label, response) => {
+    stubFetch(response);
+    const turn = await requestRegistryDirectoryTurn("chat_1", ["animated text"]);
+    expect(turn).toContain("[Registerkatalog] Katalogen gick inte att läsa just nu.");
+    expect(turn).not.toContain("evil");
   });
 });
 
