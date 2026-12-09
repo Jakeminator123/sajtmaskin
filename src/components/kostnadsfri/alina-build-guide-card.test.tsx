@@ -201,6 +201,9 @@ describe("AlinaBuildGuideCard", () => {
     expect(top.dataset.place).toBe("top");
     expect(top.className).toContain("lg:top-20");
     expect(top.className).not.toContain("lg:bottom-");
+    // Kortets kropp slutar ovanför skrivfältets plats också i ett lågt fönster.
+    const body = document.getElementById(within(top).getByRole("button", { name: "Fäll ihop Alinas råd" }).getAttribute("aria-controls")!)!;
+    expect(body.className).toContain("lg:max-h-[min(32rem,calc(100dvh-24rem))]");
   });
 
   it("går att fälla ihop och stänga, och börjar ihopfälld på mobil", () => {

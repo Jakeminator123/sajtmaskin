@@ -10,7 +10,7 @@ import type { BuilderViewModel } from "../useBuilderPageController";
 import type { PreviewSurfaceState } from "@/components/builder/preview-panel/usePreviewSurfaceMode";
 
 const lifecycle = vi.hoisted(() => ({ mount: vi.fn(), unmount: vi.fn() }));
-const followup = vi.hoisted(() => ({ sendMessage: vi.fn(), locked: false }));
+const followup = vi.hoisted(() => ({ sendMessage: vi.fn(), locked: false, chatCollapsed: false }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
 vi.mock("@/components/builder/chat/ChatInterface", async () => {
   const { useEffect } = await import("react");
@@ -109,7 +109,7 @@ vi.mock("./use-preview-layout", async (original) => {
         previewUrl: "https://example.test", canShowCode: true, inspectorEnabled: true,
       }),
       chatOutputCollapse: { expand: vi.fn(), toggle: vi.fn() },
-      isChatOutputCollapsed: false,
+      isChatOutputCollapsed: followup.chatCollapsed,
     }),
   };
 });
@@ -144,6 +144,7 @@ beforeEach(() => {
   followup.sendMessage.mockReset();
   followup.sendMessage.mockResolvedValue({ status: "started", via: "stream" });
   followup.locked = false;
+  followup.chatCollapsed = false;
   useAlinaBuildGuideStore.setState({ current: null });
   localStorage.clear();
   resetBuilderCubePreferenceForTests();
@@ -322,6 +323,24 @@ describe("BuilderShellContent och Alinas råd efter första kampanjbygget", () =
     followup.sendMessage.mockResolvedValueOnce({ status: "rejected", reason: "f3_env_gate", turnRecorded: true });
     await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "Skicka egen ändring" })[0]); });
     expect(screen.queryByTestId("alina-build-guide")).toBeNull();
+  });
+
+  it("ställer kortet uppe när chatten är hopfälld och skrivfältet svävar, men inte när kuben är framme", () => {
+    mobileViewport(900);
+    const { unmount } = render(<BuilderShellContent {...built()} />);
+    showDone();
+    expect(screen.getByTestId("alina-build-guide").dataset.place).toBe("bottom");
+    unmount();
+
+    followup.chatCollapsed = true;
+    const collapsed = render(<BuilderShellContent {...built()} />);
+    expect(screen.getByTestId("alina-build-guide").dataset.place).toBe("top");
+    collapsed.unmount();
+
+    // Med kuben svävar inget skrivfält, så kortet står kvar nere.
+    setBuilderCubeEnabled(true);
+    render(<BuilderShellContent {...built()} />);
+    expect(screen.getByTestId("alina-build-guide").dataset.place).toBe("bottom");
   });
 
   it("låser kortets skickaknapp med byggarens lås", () => {

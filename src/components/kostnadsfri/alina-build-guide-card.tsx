@@ -54,7 +54,8 @@ export function AlinaBuildGuideCard({
   startCollapsed?: boolean;
   /**
    * The chat is folded down and its composer floats along the bottom edge
-   * (desktop): the card sits under the header instead, so the two never meet.
+   * (desktop): the card sits under the header instead and ends 15rem above the
+   * bottom edge, which is the room the composer has in its default place.
    */
   avoidBottom?: boolean;
   /**
@@ -167,7 +168,10 @@ export function AlinaBuildGuideCard({
       <div id={bodyId} className={
           isCollapsed
             ? "hidden"
-            : "flex max-h-[min(32rem,calc(100dvh-14rem))] flex-col gap-3 overflow-y-auto overscroll-contain border-t border-zinc-800 px-3 pt-3 pb-3"
+            : `flex max-h-[min(32rem,calc(100dvh-14rem))] flex-col gap-3 overflow-y-auto overscroll-contain border-t border-zinc-800 px-3 pt-3 pb-3 ${
+                // Uppe under sidhuvudet: 5rem ovanför, kortets huvud och 15rem fritt nedanför.
+                avoidBottom ? "lg:max-h-[min(32rem,calc(100dvh-24rem))]" : ""
+              }`
         }>
         {built ? (
           <p className="text-sm text-zinc-200">
