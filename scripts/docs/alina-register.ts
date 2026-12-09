@@ -438,8 +438,12 @@ const FORBIDDEN: ForbiddenEntry[] = [
   },
   {
     rule: "Köra något igen efter en omladdning",
-    how: "Rader ur historiken är kvitton utan knappar.",
-    sources: ["src/components/openclaw/OpenClawMessage.tsx", "src/lib/openclaw/agent-history.ts"],
+    how: "Inget ur historiken körs av sig självt. Ett förslag kunden inte godkänt går att godkänna med knappen bara när dess version fortfarande är den senaste och servern prövar basen igen; annars säger kortet att det gällde en äldre version.",
+    sources: [
+      "src/components/openclaw/OpenClawMessage.tsx",
+      "src/lib/openclaw/agent-history.ts",
+      "src/lib/openclaw/historic-proposal.ts",
+    ],
     decisions: [DECISION.enChatt],
   },
   {
