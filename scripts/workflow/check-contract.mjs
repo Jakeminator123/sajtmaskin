@@ -11,6 +11,7 @@ import {
 } from "node:path/posix";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { PROVIDER_LIVE_SECRETS } from "../dossiers/provider-live.mjs";
 import { SAFE_DOCS_COMMANDS } from "./ci-scope.mjs";
 import { PATH_GROUP_FLOORS } from "./path-impact.mjs";
 import {
@@ -1774,6 +1775,145 @@ export function evaluateSecretWorkflowDispatches(dbBlobSource, dbParitySource) {
   return errors;
 }
 
+export const PROVIDER_LIVE_WORKFLOW = "provider-live.yml";
+export const PROVIDER_LIVE_ENVIRONMENT = "provider-live";
+const PROVIDER_LIVE_TRUSTED_REF =
+  "${{ github.ref == 'refs/heads/preview' || github.ref == 'refs/heads/master' }}";
+const PROVIDER_LIVE_REJECT_REF =
+  "${{ github.ref != 'refs/heads/preview' && github.ref != 'refs/heads/master' }}";
+const PROVIDER_LIVE_PROBE_IF = "${{ !cancelled() && steps.prepare.outcome == 'success' }}";
+
+function environmentName(job) {
+  const environment = job?.environment;
+  if (typeof environment === "string") return environment;
+  if (environment && typeof environment === "object") return String(environment.name ?? "");
+  return "";
+}
+
+/**
+ * Liveprovet med leverantörernas testnycklar (H14). Hemligheter i miljön
+ * `provider-live` får bara nås av en manuell körning från preview eller master,
+ * med läsrätt, efter Stripe-testlägesgrinden, och varje provsteg bara med sitt
+ * eget blocks hemligheter (`PROVIDER_LIVE_SECRETS`). Installation och bygge får
+ * inga hemligheter. Inget annat arbetsflöde får använda miljön.
+ *
+ * @param {{ name: string, source: string }[]} workflowSources
+ * @param {Readonly<Record<string, readonly string[]>>} secretsByDossier
+ */
+export function evaluateProviderLiveWorkflow(workflowSources, secretsByDossier) {
+  const errors = [];
+  for (const workflow of workflowSources) {
+    if (workflow.name === PROVIDER_LIVE_WORKFLOW) continue;
+    let document;
+    try {
+      document = yaml.load(workflow.source);
+    } catch {
+      continue;
+    }
+    for (const [jobName, job] of Object.entries(document?.jobs ?? {})) {
+      if (environmentName(job) === PROVIDER_LIVE_ENVIRONMENT) {
+        errors.push(`${workflow.name} job ${jobName} may not use the provider-live environment`);
+      }
+    }
+  }
+
+  const source = workflowSources.find(({ name }) => name === PROVIDER_LIVE_WORKFLOW)?.source;
+  if (source === undefined) return errors;
+  let document;
+  try {
+    document = yaml.load(source);
+  } catch (error) {
+    return [...errors, `${PROVIDER_LIVE_WORKFLOW} is not valid YAML: ${error instanceof Error ? error.message : String(error)}`];
+  }
+
+  if (!isDeepStrictEqual(document?.on, { workflow_dispatch: {} })) {
+    errors.push("provider-live may only start by manual workflow_dispatch without inputs");
+  }
+  if (!isDeepStrictEqual(document?.permissions, { contents: "read" })) {
+    errors.push("provider-live workflow permissions must be exactly contents: read");
+  }
+  if (containsSecretExpression({ ...(document ?? {}), jobs: {} })) {
+    errors.push("provider-live may not expose secrets at workflow level");
+  }
+  const jobNames = Object.keys(document?.jobs ?? {}).sort();
+  if (!isDeepStrictEqual(jobNames, ["provider-live", "reject-untrusted-manual-ref"])) {
+    errors.push("provider-live must have exactly the reject job and the provider-live job");
+  }
+
+  const reject = document?.jobs?.["reject-untrusted-manual-ref"];
+  const rejectRuns = (reject?.steps ?? []).map((step) => String(step?.run ?? "").trim());
+  if (
+    !hasExactExpression(reject?.if, PROVIDER_LIVE_REJECT_REF) ||
+    environmentName(reject) !== "" ||
+    containsSecretExpression(reject) ||
+    !rejectRuns.some((run) => run.endsWith("exit 1"))
+  ) {
+    errors.push("provider-live must fail visibly before a dispatch outside preview/master reaches secrets");
+  }
+
+  const job = document?.jobs?.["provider-live"];
+  if (
+    !hasExactExpression(job?.if, PROVIDER_LIVE_TRUSTED_REF) ||
+    environmentName(job) !== PROVIDER_LIVE_ENVIRONMENT ||
+    !isDeepStrictEqual(job?.permissions, { contents: "read" }) ||
+    typeof job?.["timeout-minutes"] !== "number" ||
+    Object.hasOwn(job ?? {}, "continue-on-error") ||
+    containsSecretExpression({ ...(job ?? {}), steps: [] })
+  ) {
+    errors.push("provider-live job must be ref-guarded, read-only, time-limited and use the provider-live environment without job-level secrets");
+  }
+
+  const steps = job?.steps ?? [];
+  const guard = steps[0];
+  const guardRun = String(guard?.run ?? "");
+  if (
+    !hasExactEnv(guard?.env, { STRIPE_SECRET_KEY: "${{ secrets.STRIPE_SECRET_KEY }}" }) ||
+    guard?.if !== undefined ||
+    Object.hasOwn(guard ?? {}, "continue-on-error") ||
+    !guardRun.includes("sk_test_*)") ||
+    !guardRun.includes("exit 1")
+  ) {
+    errors.push("provider-live must refuse a non-test Stripe key in its first step");
+  }
+
+  for (const step of steps) {
+    if (String(step?.uses ?? "").startsWith("actions/checkout@") && step?.with?.["persist-credentials"] !== false) {
+      errors.push("provider-live checkout must set persist-credentials: false");
+    }
+  }
+
+  const probes = new Map();
+  for (const [dossierId, names] of Object.entries(secretsByDossier)) {
+    const probe = steps.find(
+      (step) => String(step?.run ?? "").trim() === `node scripts/dossiers/provider-live.mjs probe ${dossierId}`,
+    );
+    probes.set(probe, dossierId);
+    if (
+      !probe ||
+      !hasExactExpression(probe.if, PROVIDER_LIVE_PROBE_IF) ||
+      Object.hasOwn(probe, "continue-on-error") ||
+      !hasExactEnv(probe.env, Object.fromEntries(names.map((name) => [name, `\${{ secrets.${name} }}`])))
+    ) {
+      errors.push(`provider-live probe for ${dossierId} must run after prepare with exactly its own secrets`);
+    }
+  }
+  for (const step of steps) {
+    if (step === guard || probes.has(step) || !containsSecretExpression(step)) continue;
+    errors.push(`provider-live step "${step?.name ?? step?.run ?? "?"}" may not read secrets`);
+  }
+  const prepare = steps.find((step) => step?.id === "prepare");
+  if (String(prepare?.run ?? "").trim() !== "node scripts/dossiers/provider-live.mjs prepare") {
+    errors.push("provider-live must build the blocks in a secretless prepare step");
+  }
+  const reportStep = steps.find(
+    (step) => String(step?.run ?? "").trim() === "node scripts/dossiers/provider-live.mjs report",
+  );
+  if (!reportStep || !hasExactExpression(reportStep.if, "${{ always() }}")) {
+    errors.push("provider-live must always report, so a skipped probe is red");
+  }
+  return errors;
+}
+
 export function evaluatePolicyFloors(policy) {
   const errors = [];
   const requireValues = (label, actual, floor) => {
@@ -2070,6 +2210,7 @@ export function evaluateWorkflowContract(root = REPO_ROOT, env = process.env) {
   errors.push(...evaluateCiScopeWorkflow(ci, pkg.scripts));
   errors.push(...evaluateDossierAcceptanceWorkflow(dossierAcceptance));
   errors.push(...evaluateSecretWorkflowDispatches(dbBlobSync, dbSchemaParity));
+  errors.push(...evaluateProviderLiveWorkflow(workflowSources, PROVIDER_LIVE_SECRETS));
   if (!ci.includes("workflow_dispatch: {}") || !dbBlobSync.includes("workflow_dispatch: {}")) {
     errors.push("post-merge CI and DB/blob verification must remain workflow-dispatchable");
   }

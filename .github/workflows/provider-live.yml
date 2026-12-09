@@ -1,0 +1,123 @@
+name: Provider live probe
+
+# Liveprov av de kopplade blocken i grupp I (H14 åtgärd 4 och 6):
+# stripe-checkout, resend-contact-form, calcom-booking och visitor-counter.
+# Varje block byggs som ett genererat kundprojekt och provas genom sina egna
+# API-routes mot Sajtmaskins testkonton i GitHub-miljön `provider-live`.
+# Ägare: scripts/dossiers/provider-live.mjs. Kontrakt:
+# evaluateProviderLiveWorkflow i scripts/workflow/check-contract.mjs.
+#
+# SÄKERHET:
+# - Startas bara för hand. Inga PR-, push- eller schemahändelser, så kod från
+#   en PR eller fork når aldrig hemligheterna.
+# - Bara `preview` och `master` får starta provet. En annan gren nekas i ett
+#   eget rött jobb innan något checkas ut eller någon hemlighet läses.
+# - Tokenet har bara läsrätt till innehållet. Bevisposter checkas in för hand.
+# - Stripe-nyckeln måste börja med `sk_test_`, annars stoppar jobbet direkt.
+# - Installation och bygge (där paketens skript kör) får inga hemligheter. Varje
+#   provsteg får bara sitt eget blocks hemligheter.
+# - Ingen utskrift av svarskroppar, serverloggar eller nycklar.
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: provider-live
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  reject-untrusted-manual-ref:
+    if: ${{ github.ref != 'refs/heads/preview' && github.ref != 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Reject secret-bearing dispatch outside preview and master
+        run: |
+          echo "::error::Liveprovet med leverantörsnycklar får bara startas från preview eller master."
+          exit 1
+
+  provider-live:
+    if: ${{ github.ref == 'refs/heads/preview' || github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: provider-live
+    permissions:
+      contents: read
+    env:
+      PROVIDER_LIVE_ROOT: ${{ runner.temp }}/provider-live
+      PROVIDER_LIVE_RESULT: ${{ runner.temp }}/provider-live-result.json
+    steps:
+      - name: Require Stripe test mode
+        env:
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+        run: |
+          case "$STRIPE_SECRET_KEY" in
+            sk_test_*) echo "Stripe-nyckeln är en testnyckel." ;;
+            *) echo "::error::STRIPE_SECRET_KEY börjar inte med sk_test_. Liveprovet körs bara mot Stripe i testläge."; exit 1 ;;
+          esac
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+          package-manager-cache: false
+
+      - name: Install repository dependencies
+        run: npm ci
+
+      - name: Materialize, install and build the four blocks without secrets
+        id: prepare
+        run: node scripts/dossiers/provider-live.mjs prepare
+
+      - name: Probe stripe-checkout
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        env:
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_TEST_PRICE_ID: ${{ secrets.STRIPE_TEST_PRICE_ID }}
+        run: node scripts/dossiers/provider-live.mjs probe stripe-checkout
+
+      - name: Probe resend-contact-form
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          CONTACT_EMAIL_TO: ${{ secrets.CONTACT_EMAIL_TO }}
+        run: node scripts/dossiers/provider-live.mjs probe resend-contact-form
+
+      - name: Probe calcom-booking
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        env:
+          NEXT_PUBLIC_CALCOM_LINK: ${{ secrets.NEXT_PUBLIC_CALCOM_LINK }}
+        run: node scripts/dossiers/provider-live.mjs probe calcom-booking
+
+      - name: Probe visitor-counter
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        env:
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+        run: node scripts/dossiers/provider-live.mjs probe visitor-counter
+
+      # Rött om något prov saknas eller misslyckades; ett prov som inte kördes
+      # räknas aldrig som grönt.
+      - name: Summarize and draft evidence records
+        if: ${{ always() }}
+        run: node scripts/dossiers/provider-live.mjs report
+
+      # Bara kontrollnamn, utfall, HTTP-status och förslag på bevisposter.
+      - name: Upload result and evidence drafts
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: provider-live-result
+          path: ${{ runner.temp }}/provider-live-result.json
+          if-no-files-found: warn
+          retention-days: 30
