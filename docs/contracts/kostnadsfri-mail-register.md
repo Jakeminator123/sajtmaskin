@@ -126,8 +126,9 @@ meddelande, även för utkast sparade före ändringen. Årtal, belopp, mått,
 klockslag, koder och vägnamn står kvar. Ett personnamn i en mening utan
 kontaktuppgift känns inte igen. Ett vägnamn som också är ett vanligt ord
 («…vägen», «…leden», «…backen», «…torget») räknas som adress bara när numret
-avslutar frasen eller följs av postnummer eller «i» och en ort: «Lager på
-Hamnvägen 5 med 400 kvm» står kvar.
+avslutar frasen eller följs av postnummer eller «i» och ett ord, som i regel
+är en ort: «Lager på Hamnvägen 5 med 400 kvm» står kvar, medan «Lager på
+Hamnvägen 5 i två våningar» rensas (hellre för mycket än en adress kvar).
 Reglerna står först i underlaget, så en längdgräns aldrig klipper bort dem.
 Källa:
 `src/lib/kostnadsfri/campaign-first-build.ts` och
@@ -350,7 +351,7 @@ samma kohort:
 
 - steg till steg: accepterat, klick, laddat, fråga, Bygg vår sajt, byggstart, första bygget klart, tryckte på Ladda ner, GitHub eller Publicera (registreringsrutans `visad`) och sparat konto, med andel av steget före och av accepterade;
 - var mottagarna stannade (sista nådda steget);
-- frågorna: visad, besvarad, hoppad över, lämnade här och median tid till svar. I kuben räknas en fråga som visad när dess sida är i bild: alla frågor på en gång från 640 px, den sida som bläddrats fram på mobil. Tiden till svar räknas därifrån, så den andra och tredje frågans tid på en bred skärm innehåller tiden för frågorna före. Ett ändrat svar skriver inget nytt utfall, och den som tryckte på byggknappen med en fråga obesvarad räknas inte som att den lämnade frågan;
+- frågorna: visad, besvarad, hoppad över, lämnade här och median tid till svar. I kuben räknas en fråga som visad när dess sida är i bild: alla frågor på en gång från 640 px (brytpunkten avgör, inte nätets mätta bredd), den sida som bläddrats fram på mobil. Tiden till svar räknas därifrån, så den andra och tredje frågans tid på en bred skärm innehåller tiden för frågorna före. Ett ändrat svar skriver inget nytt utfall, och den som tryckte på byggknappen med en fråga obesvarad räknas inte som att den lämnade frågan;
 - engagemang: synlig tid, återbesök (minst 30 minuter efter första besöket), röst, byggaren, misslyckade byggen och byggtid;
 - knapptryck och samma tratt per kampanj, bransch och dag.
 
