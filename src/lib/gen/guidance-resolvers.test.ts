@@ -82,7 +82,11 @@ describe("domain guidance for everyday industries", () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
     try {
       const order = { ...baseInput, userPrompt: "En static site för vår sommarfest i juli", briefMotionLevel: "lively" as const };
+      const today = resolveGuidanceBlocks({ ...order, domainInference: "keyword" });
+      info.mockClear();
       const shadow = resolveGuidanceBlocks({ ...order, domainInference: "shadow" });
+      // Shadow delivers exactly the keyword guidance; only the log differs.
+      expect(shadow).toEqual(today);
       expect(shadow.motionProfile).toBe("static");
       const diff = info.mock.calls.find(([message]) => message === "[interpretation] diff")?.[1];
       expect(diff).toMatchObject({

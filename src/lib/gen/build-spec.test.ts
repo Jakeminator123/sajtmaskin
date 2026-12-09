@@ -1124,10 +1124,16 @@ describe("build budget under matching.routePlan (tolkningsplanen PR-8)", () => {
   });
 
   it("keeps today's budget in shadow and logs enum ids", () => {
-    vi.stubEnv("SAJTMASKIN_MATCH_ROUTE_PLAN", "shadow");
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
     try {
-      expect(deriveBuildSpec(init)).toMatchObject({ qualityTarget: "premium", contextPolicy: "heavy" });
+      vi.stubEnv("SAJTMASKIN_MATCH_ROUTE_PLAN", "keyword");
+      const today = deriveBuildSpec(init);
+      info.mockClear();
+      vi.stubEnv("SAJTMASKIN_MATCH_ROUTE_PLAN", "shadow");
+      const shadow = deriveBuildSpec(init);
+      // Shadow delivers exactly the keyword BuildSpec; only the log differs.
+      expect(shadow).toEqual(today);
+      expect(shadow).toMatchObject({ qualityTarget: "premium", contextPolicy: "heavy" });
       const diff = info.mock.calls.find(([message]) => message === "[interpretation] diff")?.[1];
       expect(diff).toMatchObject({
         point: "routePlan",

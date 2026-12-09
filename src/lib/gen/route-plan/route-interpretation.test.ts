@@ -43,7 +43,8 @@ describe("planRoutes under matching.routePlan (tolkningsplanen PR-8)", () => {
     const log = vi.fn();
     const today = planRoutes(BASE, { mode: () => "keyword" });
     const shadow = planRoutes(BASE, { mode: () => "shadow", log });
-    expect(paths(shadow)).toEqual(paths(today));
+    // Shadow delivers exactly what keyword delivers: the whole plan, not only its paths.
+    expect(shadow).toEqual(today);
     expect(log).toHaveBeenCalledOnce();
     const [message, diff] = log.mock.calls[0]!;
     expect(message).toBe("[interpretation] diff");
