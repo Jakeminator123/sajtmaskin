@@ -297,7 +297,7 @@
     "playwright": "^1.65.0",
     "prettier": "^3.10.2",
     "prettier-plugin-tailwindcss": "^0.8.1",
-    "tsx": "^4.20.5",
+    "tsx": "^4.23.15",
     "vitest": "^4.1.12"
   },
   "overrides": {
