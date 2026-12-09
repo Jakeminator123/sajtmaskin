@@ -42,8 +42,10 @@ describe("provider-live: hemligheter och grindar", () => {
       "calcom-booking",
       "visitor-counter",
     ]);
-    for (const dossierId of Object.keys(WRONG_KEY_ENV)) {
+    for (const [dossierId, fake] of Object.entries(WRONG_KEY_ENV)) {
       expect(PROVIDER_LIVE_DOSSIERS).toContain(dossierId);
+      // Låg entropi: prefix plus nollor, så att ingen skanner tar dem för nycklar.
+      for (const value of Object.values(fake)) expect(value).toMatch(/^[a-z_]*0{32}$/u);
     }
   });
 
@@ -92,6 +94,9 @@ describe("provider-live: hemligheter och grindar", () => {
     expect(provenLevels([ok("build"), ok("demo"), ok("live"), bad("wrong-key")])).toEqual(["build", "demo"]);
     expect(provenLevels([ok("build"), ok("live"), bad("live")])).toEqual(["build"]);
     expect(provenLevels([bad("setup")])).toEqual([]);
+    // Ett avbrutet prov bevisar inget, och live utan felnyckelprov räknas inte.
+    expect(provenLevels([ok("build"), ok("live"), ok("wrong-key"), bad("setup")])).toEqual([]);
+    expect(provenLevels([ok("build"), ok("live")])).toEqual(["build"]);
   });
 });
 

@@ -32,12 +32,14 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { computeDossierContentHashFromDir } from "./verification-evidence.mjs";
 
-const REPO_ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+// Samma sökvägsberäkning som check-contract.mjs: den globala URL:en är jsdoms i
+// Vitests standardmiljö och ger ingen file-URL.
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 /** Blocken i fast ordning, med de hemligheter varje provsteg får. */
 export const PROVIDER_LIVE_SECRETS = Object.freeze({
@@ -54,11 +56,15 @@ export const ALL_PROVIDER_SECRET_NAMES = Object.freeze([
   ...new Set([...Object.values(PROVIDER_LIVE_SECRETS).flat(), "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY"]),
 ]);
 
-/** Påhittade nycklar med rätt form, så att blocket når leverantören och nekas där. */
+/**
+ * Påhittade nycklar med rätt prefix, så att blocket når leverantören och nekas
+ * där. Byggs av ett prefix och nollor, så att de inte liknar en riktig hemlighet.
+ */
+const fakeKey = (prefix) => `${prefix}${"0".repeat(32)}`;
 export const WRONG_KEY_ENV = Object.freeze({
-  "stripe-checkout": Object.freeze({ STRIPE_SECRET_KEY: "sk_test_sajtmaskinLiveprovFelNyckel0000000000" }),
-  "resend-contact-form": Object.freeze({ RESEND_API_KEY: "re_sajtmaskinLiveprovFelNyckel000000" }),
-  "visitor-counter": Object.freeze({ UPSTASH_REDIS_REST_TOKEN: "sajtmaskin-liveprov-fel-nyckel" }),
+  "stripe-checkout": Object.freeze({ STRIPE_SECRET_KEY: fakeKey("sk_test_") }),
+  "resend-contact-form": Object.freeze({ RESEND_API_KEY: fakeKey("re_") }),
+  "visitor-counter": Object.freeze({ UPSTASH_REDIS_REST_TOKEN: fakeKey("") }),
 });
 
 const BROWSER_UA =
@@ -113,9 +119,12 @@ export function stripeSessionIdFromUrl(raw) {
 
 /**
  * Nivåerna ett block bevisade: ett läge räknas bara när det hade minst en
- * kontroll och alla var gröna. Cal.com-blocket har ingen route med demoläge.
+ * kontroll och alla var gröna. Ett avbrutet prov (`setup`-fel) bevisar ingen
+ * nivå, och live kräver att även felnyckelprovet kördes och var grönt. Cal.com-
+ * blocket har ingen route med demoläge.
  */
 export function provenLevels(checks) {
+  if (checks.some((c) => c.mode === "setup" && !c.ok)) return [];
   const passed = (mode) => {
     const inMode = checks.filter((c) => c.mode === mode);
     return inMode.length > 0 && inMode.every((c) => c.ok);
@@ -123,9 +132,7 @@ export function provenLevels(checks) {
   const levels = [];
   if (passed("build")) levels.push("build");
   if (passed("demo")) levels.push("demo");
-  if (passed("live") && (!checks.some((c) => c.mode === "wrong-key") || passed("wrong-key"))) {
-    levels.push("live");
-  }
+  if (passed("live") && passed("wrong-key")) levels.push("live");
   return levels;
 }
 
@@ -287,16 +294,25 @@ const ROUTE_PROBES = {
   },
 };
 
+/** HTTP-status för en sida, eller felets namn; ett avbrutet anrop blir en röd kontroll. */
+async function pageStatus(url) {
+  try {
+    const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(30_000) });
+    await res.arrayBuffer();
+    return { status: res.status, detail: `HTTP ${res.status}` };
+  } catch (error) {
+    return { status: null, detail: error instanceof Error ? error.name : "fel" };
+  }
+}
+
 async function probeCalcom({ env, check }) {
   const link = normalizeCalLink(env.NEXT_PUBLIC_CALCOM_LINK);
   check("live", "NEXT_PUBLIC_CALCOM_LINK har formen användare/händelse", Boolean(link));
   if (!link) return;
-  const page = await fetch(`https://cal.com/${link}`, { redirect: "follow", signal: AbortSignal.timeout(30_000) });
-  await page.arrayBuffer();
-  check("live", "Cal.com-händelsen finns (sidan svarar 200)", page.status === 200, `HTTP ${page.status}`);
-  const missing = await fetch(`https://cal.com/${link}-sajtmaskin-finns-inte`, { redirect: "follow", signal: AbortSignal.timeout(30_000) });
-  await missing.arrayBuffer();
-  check("wrong-key", "påhittad händelse: Cal.com svarar 404", missing.status === 404, `HTTP ${missing.status}`);
+  const page = await pageStatus(`https://cal.com/${link}`);
+  check("live", "Cal.com-händelsen finns (sidan svarar 200)", page.status === 200, page.detail);
+  const missing = await pageStatus(`https://cal.com/${link}-sajtmaskin-finns-inte`);
+  check("wrong-key", "påhittad händelse: Cal.com svarar 404", missing.status === 404, missing.detail);
 }
 
 // ---------- kommandon ----------

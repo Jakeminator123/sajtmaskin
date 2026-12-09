@@ -17,6 +17,10 @@ name: Provider live probe
 # - Installation och bygge (där paketens skript kör) får inga hemligheter. Varje
 #   provsteg får bara sitt eget blocks hemligheter.
 # - Ingen utskrift av svarskroppar, serverloggar eller nycklar.
+# - Grenspärren här och kontraktet låser bara den här filen. En gren som ändrar
+#   filen kan inte stoppas härifrån, så miljön `provider-live` ska ha regeln
+#   «Deployment branches: preview, master» i GitHub innan provet körs första
+#   gången. Resend har inget testläge: nyckeln kan skicka riktig post.
 
 on:
   workflow_dispatch: {}
