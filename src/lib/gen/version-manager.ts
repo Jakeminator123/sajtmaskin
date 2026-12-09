@@ -9,6 +9,7 @@ import type {
   EngineVersionReleaseState,
   EngineVersionVerificationState,
 } from "@/lib/db/engine-version-lifecycle";
+import { KOSTNADSFRI_DRAFT_EDIT_KIND } from "@/lib/kostnadsfri/draft-version";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { incIngressEvent } from "@/lib/observability/metrics";
 import { parseCodeProject, type CodeFile } from "./parser";
@@ -160,6 +161,16 @@ function readSelectedDossierEnvKeys(version: Version | null | undefined): string
     : [];
 }
 
+/**
+ * The campaign draft a company saw before its first build is a reference for
+ * the look, never code to build on: the build that follows runs as the chat's
+ * first code generation (brief, scaffold and variant), not as an edit of the
+ * draft's markup.
+ */
+function isReferenceOnlyVersion(version: Version): boolean {
+  return version.edit_kind === KOSTNADSFRI_DRAFT_EDIT_KIND;
+}
+
 function emptyFollowUpBase(): FollowUpPreviousBase {
   return { files: [], versionId: null, selectedDossierEnvKeys: [] };
 }
@@ -192,7 +203,9 @@ export async function resolveFollowUpPreviousBase(
   const id = typeof engineBaseVersionId === "string" ? engineBaseVersionId.trim() : "";
   if (id) {
     const version = await getVersionById(id);
-    if (version && version.chat_id === chatId) {
+    // A reference-only version is never the base, also when the customer has
+    // it selected: the build then stands on the preferred or latest version.
+    if (version && version.chat_id === chatId && !isReferenceOnlyVersion(version)) {
       const parsed = parseStoredVersionFiles(version.files_json, {
         versionId: version.id,
         chatId: version.chat_id,
@@ -246,7 +259,7 @@ export async function resolveFollowUpPreviousBase(
       versionId: version?.id ?? null,
     });
   } catch {}
-  if (!version?.files_json) return emptyFollowUpBase();
+  if (!version?.files_json || isReferenceOnlyVersion(version)) return emptyFollowUpBase();
   const parsed = parseStoredVersionFiles(version.files_json, {
     versionId: version.id,
     chatId: version.chat_id,

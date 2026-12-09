@@ -1,3 +1,4 @@
+import { withoutContacts } from "./contact-details";
 import type { QuickSite } from "./quick-site";
 import type { ThemedQuickSite } from "./quick-site-themed";
 
@@ -7,8 +8,9 @@ import type { ThemedQuickSite } from "./quick-site-themed";
  * kostnad. Frågorna byggs ur det sparade förslaget, så den första frågan kan
  * erbjuda företagets egna registrerade verksamheter som snabbval.
  *
- * Modulen är klientsäker: den importerar bara typer från förslagsmodulerna, så
- * bilddata och renderare aldrig följer med till webbläsaren. Servern bygger
+ * Modulen är klientsäker: den importerar bara typer från förslagsmodulerna (och
+ * den importfria `contact-details.ts`), så bilddata och renderare aldrig följer
+ * med till webbläsaren. Servern bygger
  * samma frågor igen när svaren kommer (`alina-start-prompt.ts`) och litar bara
  * på sina egna id:n och etiketter.
  */
@@ -26,6 +28,12 @@ export type AlinaQuestion = {
   prompt: string;
   /** 2–6 snabbval. */
   choices: AlinaChoice[];
+  /**
+   * The choice Alina suggests, marked «Alinas förslag» on the cube. Only where
+   * the order is the theme's own (the action the industry's visitors most often
+   * want); never a guess about the company.
+   */
+  suggestedChoiceId?: string;
   freeTextLabel: string;
   freeTextPlaceholder: string;
   /** Rubriken som svaret står under i byggprompten. */
@@ -37,10 +45,20 @@ export type AlinaIntro = {
   place: string | null;
   /** 1–2 meningar: hälsning med namnet och vad hon vet ur registret. */
   lines: string[];
+  /**
+   * What Alina knows from the register, as the draft shows it: industry, place,
+   * registration year and the registered activities. Shown under the greeting,
+   * never said aloud. Never org number, address or contact details.
+   */
+  facts: Array<{ label: string; value: string }>;
 };
 export type AlinaStart = {
   intro: AlinaIntro;
   questions: AlinaQuestion[];
+  /** The draft's template id: what Alina's plan (`alina-plan.ts`) is chosen from. */
+  planTheme: string;
+  /** The theme's subtype, when the draft has one. */
+  planVariant?: string;
   /**
    * Alina's personal wording on the campaign mail's page (H30 PR B), only
    * when `ALINA_AVATAR_AUDIENCE` includes `campaign`: the contact's first name
@@ -293,6 +311,20 @@ function isThemed(site: QuickSite): site is ThemedQuickSite {
   return typeof (site as Partial<ThemedQuickSite>).category === "string";
 }
 
+/**
+ * The draft's stand-ins when the register says nothing (`quick-site-themed.ts`):
+ * the placeholder offer and the neutral theme's label. The test holds them together.
+ */
+const PLACEHOLDER_OFFERING = "Vårt erbjudande";
+const NEUTRAL_CATEGORY = "Företag";
+
+/** «Bygg» under the industry «Bygg & snickeri»: the draft's offer made from the industry label itself. */
+function saysNothingNew(title: string, category: string | null): boolean {
+  if (category === null) return false;
+  const [label, word] = [category.toLocaleLowerCase("sv-SE"), title.toLocaleLowerCase("sv-SE")];
+  return label === word || label.split(/[^\p{L}\d-]+/u).includes(word);
+}
+
 function oneLine(text: string, max: number): string {
   const clean = text.replace(/\s+/g, " ").trim();
   return clean.length <= max ? clean : `${clean.slice(0, max - 1).trimEnd()}…`;
@@ -307,7 +339,8 @@ function focusChoices(site: QuickSite, bank: Bank): AlinaChoice[] {
   const choices: AlinaChoice[] = [];
   const seen = new Set<string>();
   site.offerings.slice(0, 4).forEach((offering, index) => {
-    const label = oneLine(offering.title ?? "", 80);
+    // A draft stored before contact details were kept out of the offer can carry one in a title.
+    const label = oneLine(withoutContacts(offering.title ?? ""), 80);
     const key = label.toLocaleLowerCase("sv-SE");
     if (!label || seen.has(key)) return;
     seen.add(key);
@@ -344,6 +377,7 @@ export function buildAlinaQuestions(site: QuickSite): AlinaQuestion[] {
           ? { id: action, label: ACTION_LABEL[action] }
           : { id: action[0], label: action[1] },
       ),
+      suggestedChoiceId: typeof bank.actions[0] === "string" ? bank.actions[0] : bank.actions[0][0],
       freeTextLabel: "Eller skriv vad besökarna ska kunna göra",
       freeTextPlaceholder: bank.actionPlaceholder,
       promptLabel: "Besökaren ska kunna",
@@ -382,11 +416,28 @@ export function buildAlinaIntro(site: QuickSite, options?: AlinaStartOptions): A
       : place
         ? `${draft}, där ni finns i ${place}.`
         : `${draft}.`;
-  return { companyName, categoryLabel, place, lines: [`Hej ${firstName ?? brand}, jag är Alina.`, known] };
+  const founded = isThemed(site) && site.founded ? oneLine(site.founded, 10) : null;
+  // Only what the register said: not the draft's placeholder, and not the industry once more.
+  const activities = site.offerings
+    .map((offering) => oneLine(withoutContacts(offering.title ?? ""), 40))
+    .filter((title) => title && title !== PLACEHOLDER_OFFERING && !saysNothingNew(title, categoryLabel))
+    .slice(0, 3);
+  const facts = [
+    categoryLabel && !(String(site.template) === "original" && categoryLabel === NEUTRAL_CATEGORY) ? { label: "Bransch", value: categoryLabel } : null,
+    place ? { label: "Ort", value: place } : null,
+    founded ? { label: "Registrerat", value: founded } : null,
+    activities.length > 0 ? { label: "Verksamhet", value: activities.join(", ") } : null,
+  ].filter((fact): fact is { label: string; value: string } => fact !== null);
+  return { companyName, categoryLabel, place, lines: [`Hej ${firstName ?? brand}, jag är Alina.`, known], facts };
 }
 
 export function buildAlinaStart(site: QuickSite, options?: AlinaStartOptions): AlinaStart {
-  const start: AlinaStart = { intro: buildAlinaIntro(site, options), questions: buildAlinaQuestions(site) };
+  const start: AlinaStart = {
+    intro: buildAlinaIntro(site, options),
+    questions: buildAlinaQuestions(site),
+    planTheme: String(site.template),
+    ...(isThemed(site) && site.variant ? { planVariant: site.variant } : {}),
+  };
   return options?.personal ? { ...start, personal: true } : start;
 }
 

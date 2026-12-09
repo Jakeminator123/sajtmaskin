@@ -65,6 +65,18 @@ export type StyleChoice =
   | "editorial"
   | "minimal";
 
+/**
+ * Swedish labels for the style choices (UX-06). The wire values never change:
+ * `styleChoiceHint` and the keyword hints below go by the value, never the label.
+ */
+export const STYLE_CHOICE_LABELS: Record<Exclude<StyleChoice, "auto">, string> = {
+  warm: "Varm & lokal",
+  corporate: "Affärsmässig",
+  bold: "Uttrycksfull",
+  editorial: "Redaktionell",
+  minimal: "Minimalistisk",
+};
+
 export type ColorModeChoice = "auto" | "light" | "dark";
 
 export type ToneChoice = "auto" | "professional" | "warm" | "playful";

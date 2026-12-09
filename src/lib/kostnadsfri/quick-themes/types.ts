@@ -130,6 +130,14 @@ export type QuickThemeDefinition<Id extends string = string> = {
   readonly slots?: QuickThemeSlots;
 };
 
+/**
+ * Klassen på ett tjänstekort som bara har en rubrik. I ett rutnät av fristående
+ * kort blir kortet så högt som sin rubrik, i stället för att sträckas till radens
+ * högsta kort och lämna en tom yta (`quick-site-themed-styles.ts`). Ingen text
+ * hittas på för att fylla det. Teman med egna `cards` sätter den själva.
+ */
+export const QUICK_BARE_CARD = "bare";
+
 /** Håller temats id som literal typ, så registret kan härleda `QuickThemeId`. */
 export function defineQuickTheme<const Id extends string>(theme: QuickThemeDefinition<Id>): QuickThemeDefinition<Id> {
   return theme;

@@ -13,13 +13,33 @@ import type {
   KostnadsfriQuickBuilderStats,
   KostnadsfriRegisterSteps,
 } from "@/lib/kostnadsfri/mail-register-contract";
+import {
+  buildKostnadsfriFunnelDetail,
+  type FunnelDetailCohortMail,
+  type FunnelDetailMailOutcome,
+} from "@/lib/kostnadsfri/funnel-detail";
 import { readQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
+import {
+  CAMPAIGN_REGISTER_PATH_PREFIX,
+  parseCampaignRegisterEventPath,
+} from "@/lib/analytics/campaign-register-events";
+import {
+  buildKostnadsfriRegistrationFunnel,
+  registerOpenedSlugs,
+  type CampaignRegisterFact,
+} from "@/lib/kostnadsfri/registration-funnel";
 import type {
   KostnadsfriFunnelGroup,
   KostnadsfriFunnelStep,
   KostnadsfriFunnelVariant,
   KostnadsfriStepFunnel,
 } from "@/lib/kostnadsfri/step-funnel-contract";
+import {
+  readKostnadsfriBuildLogs,
+  readKostnadsfriFunnelFacts,
+  type KostnadsfriBuildLog,
+  type KostnadsfriFunnelFact,
+} from "./kostnadsfri-funnel-events";
 import type { KostnadsfriPage } from "./shared";
 
 /**
@@ -221,6 +241,46 @@ export async function getKostnadsfriAccountSavedBySlug(slugs: readonly string[])
 }
 
 /**
+ * Registreringens steg (`/registrering-kampanj/*` i `page_views`) grupperade per
+ * sökväg och konto. Kontot knyts till inbjudan genom kampanjkontots e-post
+ * (`slugByEmail`, byggd ur `kostnadsfriCampaignEmail`); andra konton ger
+ * `slug: null`. Kastar vid DB-fel.
+ */
+export async function readCampaignRegisterFacts(input: {
+  days: number;
+  slugByEmail: ReadonlyMap<string, string>;
+  limit?: number;
+}): Promise<{ facts: CampaignRegisterFact[]; complete: boolean }> {
+  const limit = input.limit ?? KOSTNADSFRI_STEP_GROUP_LIMIT;
+  const rows = await db
+    .select({
+      path: pageViews.path,
+      email: users.email,
+      rows: sql<number>`count(*)`.mapWith(Number),
+    })
+    .from(pageViews)
+    .leftJoin(users, eq(users.id, pageViews.user_id))
+    .where(and(
+      like(pageViews.path, `${CAMPAIGN_REGISTER_PATH_PREFIX}/%`),
+      gt(pageViews.created_at, windowStart(input.days)),
+    ))
+    .groupBy(pageViews.path, pageViews.user_id, users.email)
+    .orderBy(desc(sql`min(${pageViews.created_at})`))
+    .limit(limit + 1);
+  const facts: CampaignRegisterFact[] = [];
+  for (const row of rows.slice(0, limit)) {
+    const parsed = parseCampaignRegisterEventPath(row.path);
+    if (!parsed) continue;
+    facts.push({
+      ...parsed,
+      slug: (row.email && input.slugByEmail.get(row.email)) ?? null,
+      rows: Number(row.rows) || 0,
+    });
+  }
+  return { facts, complete: rows.length <= limit };
+}
+
+/**
  * Mail ids that got a prepared `/q` link for this invitation
  * (`extra.quickDemo.mailTraces`, see quick-mail-link.ts). Reads the raw stored
  * value on purpose: readQuickDemo returns null for an expired, unsubscribed or
@@ -243,18 +303,36 @@ export function readDirectLinkMailIds(extra: unknown): Set<string> {
   return ids;
 }
 
-type KostnadsfriCohortMail = { messageId: string; slug: string; variant: "text" | "animated" };
+type KostnadsfriCohortMail = { messageId: string; slug: string; variant: "text" | "animated"; source: AcceptedFirstMail };
 
-function readAcceptedFirstMails(start: Date) {
-  return db
-    .select({ messageId: mail.message_id, slug: mail.slug, variant: mail.variant })
-    .from(mail)
-    .where(and(
-      eq(mail.outcome, "accepted"),
-      eq(mail.step, "first"),
-      isNotNull(mail.smtp_accepted_at),
-      gt(mail.smtp_accepted_at, start),
-    ));
+const acceptedFirstMailFields = {
+  messageId: mail.message_id, slug: mail.slug, variant: mail.variant, flowId: mail.flow_id, acceptedAt: mail.smtp_accepted_at,
+};
+
+function acceptedFirstMailsWhere(start: Date) {
+  return and(
+    eq(mail.outcome, "accepted"),
+    eq(mail.step, "first"),
+    isNotNull(mail.smtp_accepted_at),
+    gt(mail.smtp_accepted_at, start),
+  );
+}
+
+/**
+ * Bransch, tema och kampanj (add-kostnadsfri-funnel-events.sql) läses med en
+ * reserv: innan migrationen är applicerad faller läsningen tillbaka till de
+ * gamla kolumnerna, så stegtratten fungerar som förut och detaljdelen härleder
+ * bransch ur förslaget och kampanj ur flödet.
+ */
+async function readAcceptedFirstMails(start: Date): Promise<AcceptedFirstMail[]> {
+  try {
+    return await db
+      .select({ ...acceptedFirstMailFields, campaign: mail.campaign, industry: mail.industry, industryTheme: mail.industry_theme })
+      .from(mail)
+      .where(acceptedFirstMailsWhere(start));
+  } catch {
+    return db.select(acceptedFirstMailFields).from(mail).where(acceptedFirstMailsWhere(start));
+  }
 }
 
 const VARIANTS: readonly KostnadsfriFunnelVariant[] = ["all", "text", "animated"];
@@ -263,8 +341,17 @@ function emptyStepRecord(): Record<KostnadsfriStepEvent, number> {
   return Object.fromEntries(KOSTNADSFRI_STEP_EVENTS.map((step) => [step, 0])) as Record<KostnadsfriStepEvent, number>;
 }
 
-type FunnelPage = Pick<KostnadsfriPage, "slug" | "extra_data">;
-type AcceptedFirstMail = { messageId: string; slug: string; variant: string };
+type FunnelPage = Pick<KostnadsfriPage, "slug" | "extra_data"> & { industry?: string | null };
+type AcceptedFirstMail = {
+  messageId: string;
+  slug: string;
+  variant: string;
+  flowId?: string;
+  acceptedAt?: Date | null;
+  campaign?: string | null;
+  industry?: string | null;
+  industryTheme?: string | null;
+};
 
 /** Accepted first mails whose message id got a prepared `/q` link for the same invitation. */
 function selectDirectLinkCohort(
@@ -276,7 +363,7 @@ function selectDirectLinkCohort(
     if (!MAIL_ID.test(row.messageId) || (row.variant !== "text" && row.variant !== "animated")) continue;
     const page = pagesBySlug.get(row.slug);
     if (!page || !readDirectLinkMailIds(page.extra_data).has(row.messageId)) continue;
-    cohort.set(row.messageId, { messageId: row.messageId, slug: row.slug, variant: row.variant });
+    cohort.set(row.messageId, { messageId: row.messageId, slug: row.slug, variant: row.variant, source: row });
   }
   return cohort;
 }
@@ -288,6 +375,16 @@ function attributedMailId(
 ): string | null {
   return qb?.mailMessageId ?? readQuickBuilderCampaignMarker(page?.extra_data)?.activationMailId ?? null;
 }
+
+/**
+ * Trattloggen till detaljdelen: `null` när läsningen misslyckades (t.ex. innan
+ * migrationen är applicerad). Utelämnad = ingen detaljdel alls.
+ */
+export type KostnadsfriFunnelDetailInput = {
+  facts: { facts: readonly KostnadsfriFunnelFact[]; complete: boolean } | null;
+  /** Genereringsloggen per byggarchatt; null när den inte kunde läsas. */
+  buildLogs: ReadonlyMap<string, readonly KostnadsfriBuildLog[]> | null;
+};
 
 /**
  * Pure aggregation behind getKostnadsfriStepFunnel. `claimedBySlug` is null
@@ -302,14 +399,22 @@ export function buildKostnadsfriStepFunnel(input: {
   pages: readonly FunnelPage[];
   quickBuilders: ReadonlyMap<string, KostnadsfriQuickBuilderStats | null>;
   claimedBySlug: ReadonlyMap<string, boolean> | null;
+  detail?: KostnadsfriFunnelDetailInput;
+  /** Registreringens steg; null när de inte kunde läsas. Utelämnad = ingen registreringsdel alls. */
+  registration?: { facts: readonly CampaignRegisterFact[]; complete: boolean } | null;
 }): KostnadsfriStepFunnel {
   const pagesBySlug = new Map(input.pages.map((page) => [page.slug, page]));
   const cohort = selectDirectLinkCohort(input.acceptedFirstMails, pagesBySlug);
+  // Inbjudningar vars byggprojekt hör till ett kohortmejl: samma regel som kontot.
+  const attributedSlugs = new Set([...cohort.values()].flatMap((m) =>
+    attributedMailId(input.quickBuilders.get(m.slug), pagesBySlug.get(m.slug)) === m.messageId ? [m.slug] : []));
+  const openedSlugs = registerOpenedSlugs(input.registration?.facts ?? []);
 
   // Distinct mail ids per step, inside and outside the cohort; distinct slugs for rows without a mail id.
   const reached = new Map<KostnadsfriStepEvent, Set<string>>();
   const outside = new Map<KostnadsfriStepEvent, Set<string>>();
   const unlinked = new Map<KostnadsfriStepEvent, Set<string>>();
+  const firstAt = new Map<string, Map<KostnadsfriStepEvent, Date>>();
   const add = (map: Map<KostnadsfriStepEvent, Set<string>>, step: KostnadsfriStepEvent, key: string) => {
     let set = map.get(step);
     if (!set) map.set(step, (set = new Set()));
@@ -317,8 +422,12 @@ export function buildKostnadsfriStepFunnel(input: {
   };
   for (const fact of input.facts) {
     if (!fact.mail) add(unlinked, fact.step, fact.slug);
-    else if (cohort.get(fact.mail.messageId)?.slug === fact.slug) add(reached, fact.step, fact.mail.messageId);
-    else add(outside, fact.step, fact.mail.messageId);
+    else if (cohort.get(fact.mail.messageId)?.slug === fact.slug) {
+      add(reached, fact.step, fact.mail.messageId);
+      const steps = firstAt.get(fact.mail.messageId) ?? new Map<KostnadsfriStepEvent, Date>();
+      steps.set(fact.step, minDate(steps.get(fact.step), fact.firstAt));
+      firstAt.set(fact.mail.messageId, steps);
+    } else add(outside, fact.step, fact.mail.messageId);
   }
   const has = (step: KostnadsfriStepEvent, id: string) => reached.get(step)?.has(id) === true;
 
@@ -376,6 +485,49 @@ export function buildKostnadsfriStepFunnel(input: {
     groups,
     outsideCohort: toRecord(outside),
     unlinked: toRecord(unlinked),
+    ...(input.detail ? {
+      detail: buildKostnadsfriFunnelDetail({
+        cohort: [...cohort.values()].map(toDetailMail),
+        stepFirstAt: (messageId, step) => firstAt.get(messageId)?.get(step),
+        facts: input.detail.facts?.facts ?? [],
+        available: input.detail.facts !== null,
+        complete: input.complete && (input.detail.facts?.complete ?? false),
+        outcomes: new Map([...cohort.values()].map((m) => {
+          const qb = input.quickBuilders.get(m.slug);
+          const page = pagesBySlug.get(m.slug);
+          const startedAttributed = attributedMailId(qb, page) === m.messageId && has("byggstart", m.messageId);
+          const outcome: FunnelDetailMailOutcome = {
+            startedAttributed,
+            firstBuildDone: startedAttributed && qb?.activated === true && qb.completedEdits >= 1,
+            registerOpened: startedAttributed && openedSlugs.has(m.slug),
+            accountSaved: startedAttributed && input.claimedBySlug?.get(m.slug) === true,
+            chatId: readQuickBuilderCampaignMarker(page?.extra_data)?.chatId ?? null,
+          };
+          return [m.messageId, outcome];
+        })),
+        buildLogs: input.detail.buildLogs,
+        pages: pagesBySlug,
+      }),
+    } : {}),
+    ...(input.registration !== undefined ? {
+      registration: buildKostnadsfriRegistrationFunnel({
+        facts: input.registration?.facts ?? null,
+        complete: input.registration?.complete ?? false,
+        cohortSlugs: attributedSlugs,
+      }),
+    } : {}),
+  };
+}
+
+function toDetailMail(m: KostnadsfriCohortMail): FunnelDetailCohortMail {
+  return {
+    messageId: m.messageId,
+    slug: m.slug,
+    flowId: m.source.flowId ?? "",
+    campaign: m.source.campaign ?? null,
+    industry: m.source.industry ?? null,
+    industryTheme: m.source.industryTheme ?? null,
+    acceptedAt: m.source.acceptedAt ?? null,
   };
 }
 
@@ -408,15 +560,26 @@ export async function getKostnadsfriStepFunnel(input: {
 
   // Only invitations with an attributed cohort mail can add to accountSaved, so only they are read.
   const pagesBySlug = new Map(input.pages.map((page) => [page.slug, page]));
-  const attributedSlugs = [...new Set([...selectDirectLinkCohort(acceptedFirstMails, pagesBySlug).values()]
-    .filter((m) => attributedMailId(input.quickBuilders.get(m.slug), pagesBySlug.get(m.slug)) === m.messageId)
-    .map((m) => m.slug))];
-  let claimedBySlug: ReadonlyMap<string, boolean> | null = new Map();
-  if (attributedSlugs.length > 0) {
-    claimedBySlug = await getKostnadsfriAccountSavedBySlug(attributedSlugs).catch(() => null);
-  }
+  const attributed = [...selectDirectLinkCohort(acceptedFirstMails, pagesBySlug).values()]
+    .filter((m) => attributedMailId(input.quickBuilders.get(m.slug), pagesBySlug.get(m.slug)) === m.messageId);
+  const attributedSlugs = [...new Set(attributed.map((m) => m.slug))];
+  const chatIds = attributed.flatMap((m) => readQuickBuilderCampaignMarker(pagesBySlug.get(m.slug)?.extra_data)?.chatId ?? []);
+  const slugByEmail = new Map(input.pages.map((page) => [kostnadsfriCampaignEmail(page.slug), page.slug]));
+  // Trattloggen, genereringsloggen och registreringen är tillägg: ett fel där fäller aldrig stegtratten.
+  const [claimedBySlug, funnelFacts, buildLogs, registration] = await Promise.all([
+    attributedSlugs.length > 0
+      ? getKostnadsfriAccountSavedBySlug(attributedSlugs).catch(() => null)
+      : Promise.resolve(new Map<string, boolean>()),
+    readKostnadsfriFunnelFacts({ days: input.days }).catch(() => null),
+    chatIds.length > 0 ? readKostnadsfriBuildLogs(chatIds).catch(() => null) : Promise.resolve(new Map()),
+    input.pages.length > 0
+      ? readCampaignRegisterFacts({ days: input.days, slugByEmail }).catch(() => null)
+      : Promise.resolve({ facts: [], complete: true }),
+  ]);
   return buildKostnadsfriStepFunnel({
     days: input.days, checkedAt: input.checkedAt, facts, complete, acceptedFirstMails,
     pages: input.pages, quickBuilders: input.quickBuilders, claimedBySlug,
+    detail: { facts: funnelFacts, buildLogs },
+    registration,
   });
 }

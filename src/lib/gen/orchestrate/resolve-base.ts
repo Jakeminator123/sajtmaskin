@@ -3,16 +3,19 @@
  * dossier selection without building the full system prompt. Moved verbatim
  * from `src/lib/gen/orchestrate.ts` (structural split, no behavior change).
  */
-import { readCustomerIntentForPrompt } from "@/lib/builder/customer-intent";
+import { readCustomerIntentForPrompt, readCustomerIntentPerClaim } from "@/lib/builder/customer-intent";
 import { explicitlyRequestsPlayableGame } from "@/lib/builder/playable-game-intent";
 import { resolveBuildDesignPlan } from "../build-spec/design-plan";
 import { imagesRemovedFrom, projectDesignBrief } from "../build-spec/design-exclusions";
 import {
   detectLiteralCustomerExclusions,
   isGlobalVideoExclusion,
+  plannerRequestsNewUi,
   readGlobalVideoExclusion,
   resolveCustomerCapabilityId,
+  resolveAgentCapabilityCandidates,
   resolveCustomerIntentSignals,
+  resolveInterpretationSignals,
   resolveKeywordCapabilityCandidates,
   resolveScopedStructuralCapabilities,
   suppressCustomerCapabilityFlags,
@@ -38,6 +41,7 @@ import {
   scaffoldForIntent,
   type ScaffoldSelectionMeta,
 } from "../scaffolds";
+import { logStarterShadow, planStarter, starterSelectionMeta } from "../scaffolds/starter";
 import {
   resolveScaffoldSerializeMode,
   serializeScaffoldForPrompt,
@@ -58,15 +62,25 @@ import {
 import { resolveDossierCapabilitiesFromInferredCapabilities } from "../capability-dossier-bridge";
 import { detectFollowUpCapabilities, excludesImageGallery } from "@/lib/builder/follow-up-capability-detection";
 import { CAPABILITY_VOCABULARY } from "@/lib/builder/follow-up-capability-vocabulary";
-import { buildRoutePlan, collectExplicitRouteRemovals, normalizeRoutePath } from "../route-plan";
+import { collectExplicitRouteRemovals, normalizeRoutePath, planRoutesWithShadow } from "../route-plan";
 import type { PlannedRoute } from "../route-plan";
 import {
   inferPreGenerationContracts,
   resolveProviderSwitchRemovedCapabilities,
+  type ContractInterpretation,
+  type PreGenerationContractContext,
 } from "../contract/pre-generation-contracts";
 import { buildDossierIntegrationPlan } from "../contract/provider-compatibility";
 import { detectProjectProviderEvidence } from "../contract/project-provider-evidence";
-import { getPreGenerationContractsConfigFromManifest } from "@/lib/ai-models/load-manifest";
+import { getInterpretationMode, getPreGenerationContractsConfigFromManifest } from "@/lib/ai-models/load-manifest";
+import {
+  contractInterpretationFromDecision,
+  logCapabilityInterpretationShadow,
+  logInterpretationDecision,
+  selectedInterpretationIds,
+  validateInterpretation,
+} from "./interpretation";
+import { logInterpretationShadowDiff } from "./interpretation-shadow";
 import { buildOrchestrationContract } from "../orchestration-contract";
 import { deriveBuildSpec } from "../build-spec";
 import { isTargetedRepairPrompt } from "../build-spec/prompt-patterns";
@@ -120,6 +134,15 @@ function routeNameForRestoredPath(path: string, buildIntent: BuildIntent): strin
     .join(" ")
     .trim();
   return label ? label.charAt(0).toUpperCase() + label.slice(1) : "Route";
+}
+
+/** Contract entries for the `integrationContracts` shadow diff: manifest keys only, never customer text. */
+function contractShadowEntries({ contracts }: PreGenerationContractContext): string[] {
+  return [
+    ...contracts.integrations.map((integration) =>
+      `${integration.dossierCapability ?? integration.kind ?? "integration"}:${integration.providerKey ?? "unresolved"}`),
+    `data-mode:${contracts.dataMode}`,
+  ];
 }
 
 /**
@@ -178,7 +201,15 @@ export async function resolveOrchestrationBase(
   const intentSourcePrompt = input.originalCustomerPrompt ?? input.capabilitiesPrompt ?? input.rawPrompt ?? prompt;
   const literalCustomerExclusions = detectLiteralCustomerExclusions(intentSourcePrompt);
   const globalVideoExclusion = readGlobalVideoExclusion(intentSourcePrompt);
-  const parsedIntent = readCustomerIntentForPrompt(input.customerIntent, intentSourcePrompt);
+  // PR-4: on `interpretation` a turn that skips the customer interpretation on
+  // purpose keeps today's path (`interpretationExempt`, F1 on #2068). A site
+  // analysis is exempt unless `auditCapabilities` is `interpretation` too
+  // (create-chat-stream-post.ts).
+  const interpreting = !input.interpretationExempt &&
+    getInterpretationMode("capabilityDetection") === "interpretation";
+  const parsedIntent = interpreting
+    ? readCustomerIntentPerClaim(input.customerIntent, intentSourcePrompt)
+    : readCustomerIntentForPrompt(input.customerIntent, intentSourcePrompt);
   // OMTAG Fas 2·A / E2: a single predicate decides follow-up semantics.
   // When the caller passes an explicit `generationMode` (stream-post does),
   // respect it. Otherwise, fall back to the unified predicate using
@@ -197,10 +228,28 @@ export async function resolveOrchestrationBase(
   const priorGlobalVideoExclusion = input.priorDesignPlan?.sectionDecisions?.find(isGlobalVideoExclusion);
   const initBuildChoices = resolvedMode === "init" && !input.importedRepoMode ? input.initBuildChoices : undefined;
   const explicitDossierIds = detectRequestedDossierIds(intentSourcePrompt);
-  const catalogChoices = [...explicitDossierIds, ...(initBuildChoices?.dossierIds ?? [])]
-    .flatMap((id) => getDossierById(id)?.capability ?? []);
+  const clickedDossierIds = [...explicitDossierIds, ...(initBuildChoices?.dossierIds ?? [])];
+  const catalogChoices = clickedDossierIds.flatMap((id) => getDossierById(id)?.capability ?? []);
   const explicit3DChoice = catalogChoices.some(isThreeDCapability);
-  const followUp3D = resolvedMode === "followUp" ? resolveFollowUp3DRequest(
+  // PR-4 (plan 2026-12-08 §5.1, D1): on `interpretation` the validated
+  // interpretation is the only source of capability ids. Clicks win, every
+  // claim needs a whole-word quote, and without an interpretation the safe
+  // default (§5.6) adds nothing and removes nothing. Words never add.
+  const interpretationDecision = interpreting
+    ? validateInterpretation({
+        candidate: input.interpretationCandidate?.value ?? parsedIntent,
+        source: input.interpretationCandidate?.source ??
+          (parsedIntent ? (inputBrief?.customerIntent ? "brief" : "intent") : "fallback"),
+        originalCustomerPrompt: intentSourcePrompt,
+        presentCapabilities: resolvedMode === "followUp"
+          ? resolveCapabilitiesPresentInVersion(input.previousFilePaths ?? []) : [],
+        // Dossier ids, so a clicked sibling also wins the provider (F2 on #2068).
+        clickedCapabilities: clickedDossierIds,
+        suggestedCapabilities: input.interpretationSuggestions,
+      })
+    : null;
+  const interpretedIds = new Set(interpretationDecision ? selectedInterpretationIds(interpretationDecision) : []);
+  const followUp3D = resolvedMode === "followUp" && !interpretationDecision ? resolveFollowUp3DRequest(
     intentSourcePrompt,
     (parsedIntent?.requested ?? []).flatMap(({ capability, evidence }) => {
       const id = resolveCustomerCapabilityId(capability);
@@ -211,12 +260,29 @@ export async function resolveOrchestrationBase(
   for (const capability of followUp3D ? catalogChoices : []) {
     if (isThreeDCapability(capability)) requestedFollowUp3D.add(capability);
   }
+  // A follow-up scene needs a grounded 3D claim (or a click); the validator
+  // already pairs physics with its renderer.
+  const interpretedFollowUp = interpretationDecision !== null && resolvedMode === "followUp";
+  for (const id of interpretedFollowUp ? interpretedIds : []) {
+    if (isThreeDCapability(id)) requestedFollowUp3D.add(id);
+  }
   if (requestedFollowUp3D.has("physics-3d")) requestedFollowUp3D.add("visual-3d");
   // The model's positive claims and references can quote the name of a scene
   // the user asked to keep. Preserve those existing elements in the prompt,
   // but do not relay the claim as an instruction to install a new stack.
-  const orderedGame = catalogChoices.includes("interactive-game") || explicitlyRequestsPlayableGame(intentSourcePrompt);
-  const customerIntent = parsedIntent ? {
+  const orderedGame = catalogChoices.includes("interactive-game") || (interpretationDecision
+    ? interpretedIds.has("interactive-game")
+    : explicitlyRequestsPlayableGame(intentSourcePrompt));
+  // On `interpretation` the order block carries exactly what was decided:
+  // free-text requests (no catalog id) and the selected or kept capabilities.
+  const keptOrSelected = new Set([...interpretedIds, ...(interpretationDecision?.keep ?? [])]);
+  const customerIntent = parsedIntent && interpretationDecision ? {
+    ...parsedIntent,
+    requested: parsedIntent.requested.filter(({ capability }) => {
+      const id = resolveCustomerCapabilityId(capability);
+      return !id || (keptOrSelected.has(id) && !literalCustomerExclusions.includes(id));
+    }),
+  } : parsedIntent ? {
     ...parsedIntent,
     requested: parsedIntent.requested.filter(({ capability, description, evidence }) => {
       const id = resolveCustomerCapabilityId(capability);
@@ -235,23 +301,65 @@ export async function resolveOrchestrationBase(
   // Owner decision 2026-12-03: an unambiguous vocabulary hit in the customer's
   // own words adds a capability the interpretation missed; the interpretation
   // keeps owning exclusions. Speculative, 3D and demo filters still apply below.
-  const keywordCapabilityCandidates = customerIntent
+  // D1 (PR-4): on `interpretation` no vocabulary hit adds anything.
+  const keywordCapabilityCandidates = customerIntent && !interpretationDecision
     ? resolveKeywordCapabilityCandidates(customerIntent, rawCustomerDetection, intentSourcePrompt)
         .filter((id) => !literalCustomerExclusions.includes(id) &&
           (id !== "interactive-game" || orderedGame) && (!followUp3D || !isThreeDCapability(id)))
     : [];
-  const semantic = customerIntent ? resolveCustomerIntentSignals({ ...customerIntent,
-    excluded: customerIntent.excluded.filter(({ capability }) =>
-      !scopedStructuralCapabilities.has(resolveCustomerCapabilityId(capability) ?? "")),
-  }, keywordCapabilityCandidates) : null;
+  // B3 (owner decision 2026-12-08): Alina's catalog choice in start_build
+  // joins the same channel as the vocabulary hits, so the interpretation's
+  // exclusions win and the F2 mute applies below. 3D always needs the
+  // customer's own grounded words (known WebGL crashes), and a game needs an
+  // ordered game. Without a grounded interpretation the choice is ignored.
+  // On `interpretation` Alina's catalog ids are not a second channel: the
+  // engine interprets her original customer order itself (logged as ignored).
+  const agentCapabilityCandidates = customerIntent && !interpretationDecision
+    ? resolveAgentCapabilityCandidates(input.agentCapabilityIds, { literalCustomerExclusions, orderedGame })
+    : [];
+  const semantic = interpretationDecision
+    ? resolveInterpretationSignals(interpretationDecision, customerIntent, {
+        scopedStructural: scopedStructuralCapabilities,
+        literalExclusions: literalCustomerExclusions,
+      })
+    : customerIntent ? resolveCustomerIntentSignals({ ...customerIntent,
+      excluded: customerIntent.excluded.filter(({ capability }) =>
+        !scopedStructuralCapabilities.has(resolveCustomerCapabilityId(capability) ?? "")),
+    }, [...keywordCapabilityCandidates, ...agentCapabilityCandidates]) : null;
+  const agentAddedCapabilities = agentCapabilityCandidates.filter((id) => semantic?.keywordAddedIds.has(id));
   console.info("[orchestrate] capability_intent", {
-    intent: semantic ? "llm" : "fallback",
+    intent: interpretationDecision
+      ? interpretationDecision.source === "fallback" ? "safe-default" : "interpretation"
+      : semantic ? "llm" : "fallback",
     keywordAdded: semantic?.keywordAddedIds.size ?? 0,
-    capabilitySources: semantic ? {
+    capabilitySources: interpretationDecision ? { interpretation: [...(semantic?.requestedIds ?? [])] } : semantic ? {
       llm: [...semantic.requestedIds],
-      keyword: [...semantic.keywordAddedIds],
+      keyword: [...semantic.keywordAddedIds].filter((id) => !agentAddedCapabilities.includes(id)),
+      agent: agentAddedCapabilities,
     } : { keyword: rawCustomerDetection.capabilityIds },
+    ...(input.agentCapabilityIds?.length && (!semantic || interpretationDecision) && { agentIgnored: input.agentCapabilityIds }),
   });
+  if (interpretationDecision) logInterpretationDecision(interpretationDecision);
+  // Plan 2026-12-08 §5.9 (PR-3): in `shadow` the validated interpretation is
+  // computed next to today's selection and only the id diff is logged. Today's
+  // path keeps deciding; nothing below reads the result.
+  if (getInterpretationMode("capabilityDetection") === "shadow") {
+    logCapabilityInterpretationShadow({
+      candidate: input.interpretationCandidate ??
+        (parsedIntent ? { value: parsedIntent, source: inputBrief?.customerIntent ? "brief" : "intent" } : null),
+      originalCustomerPrompt: intentSourcePrompt,
+      presentCapabilities: resolvedMode === "followUp" ? resolveCapabilitiesPresentInVersion(input.previousFilePaths ?? []) : [],
+      clickedCapabilities: clickedDossierIds,
+      // Alina's catalog choice is its own channel, not a word hit; counting it
+      // here made it read as a keyword-side disagreement (finding on #2040).
+      keyword: [
+        ...(semantic
+          ? [...semantic.requestedIds, ...[...semantic.keywordAddedIds].filter((id) => !agentAddedCapabilities.includes(id))]
+          : rawCustomerDetection.capabilityIds),
+        ...catalogChoices,
+      ],
+    });
+  }
   const featurePrompt = semantic?.searchPrompt ?? intentSourcePrompt;
   const inferredCapabilities = semantic?.capabilities ??
     ((!input.originalCustomerPrompt && providedCapabilities) || inferCapabilities(intentSourcePrompt));
@@ -270,8 +378,10 @@ export async function resolveOrchestrationBase(
   const activeGlobalVideoExclusion = globalVideoExclusion ??
     (readdedCapabilities.includes("video-embed") ? null : priorGlobalVideoExclusion);
   const instructionOnlyCapabilities = getInstructionOnlyCapabilities();
+  // On `interpretation` a provider switch is a provider claim plus a provider
+  // veto in the interpretation, not a from/to pattern in the words.
   const providerSwitchRemovedCapabilities =
-    resolvedMode === "followUp"
+    resolvedMode === "followUp" && !interpretationDecision
       ? resolveProviderSwitchRemovedCapabilities(capabilityRemovalPrompt)
       : [];
   const customerRemovedCapabilities = [
@@ -301,9 +411,13 @@ export async function resolveOrchestrationBase(
       ? semantic.requestedIds.has("map-display") || semantic.keywordAddedIds.has("map-display")
       : rawCustomerDetection.capabilityIds.includes("map-display"));
   const hasSavedMap = resolvedMode === "followUp" && fileEvidenceCapabilities.includes("map-display");
+  // Which order-evidence capabilities this turn supports. On `interpretation`
+  // that is the decision (plus clicks and the files), never a vocabulary hit;
+  // `requiresOrderEvidence` is read as catalog metadata only.
   const supportedCustomerCapabilities = new Set([
-    ...rawCustomerDetection.capabilityIds,
+    ...(interpretationDecision ? interpretationDecision.keep : rawCustomerDetection.capabilityIds),
     ...(semantic?.requestedIds ?? []),
+    ...agentAddedCapabilities,
     ...catalogChoices,
     ...(resolvedMode === "followUp" ? fileEvidenceCapabilities : []),
   ]);
@@ -313,13 +427,16 @@ export async function resolveOrchestrationBase(
     )
     .map(({ capability }) => capability);
   if (!mapRequested && !hasSavedMap) speculativeDossiers.push("map-display");
+  // An ungrounded exclusion is never added this turn; what the files carry stays.
+  speculativeDossiers.push(...(interpretationDecision?.vetoed ?? [])
+    .filter((id) => !(resolvedMode === "followUp" && fileEvidenceCapabilities.includes(id))));
   // The previous files already carry any delivered scene and its dependencies.
   // A floor or a model suggestion can describe it, but cannot select a new shell.
-  if (followUp3D) {
+  if (followUp3D || interpretedFollowUp) {
     speculativeDossiers.push(...THREE_D_CAPABILITIES.filter((id) => !requestedFollowUp3D.has(id)));
   }
   const speculativeInit3D = resolvedMode === "init" && !explicit3DChoice &&
-    !semantic?.requestedIds.has("visual-3d") && !explicitlyRequests3D(intentSourcePrompt)
+    !semantic?.requestedIds.has("visual-3d") && (interpretationDecision !== null || !explicitlyRequests3D(intentSourcePrompt))
     ? ["visual-3d", "physics-3d"]
     : [];
   // The provider contract resolver understands the source and target of a
@@ -486,11 +603,24 @@ export async function resolveOrchestrationBase(
     // message, not the wrapped optimizedMessage. See `scaffoldMatchPrompt`
     // doc on `OrchestrationInput` for the full failure mode.
     const scaffoldMatcherPrompt = input.scaffoldMatchPrompt ?? prompt;
-    const autoSelection = await matchScaffoldAuto(scaffoldMatcherPrompt, buildIntent, {
-      useEmbeddings: embeddingScaffoldMatch,
-      queryContext: scaffoldQueryContext,
-      capabilities,
+    // Plan 2026-12-08 PR-7: in `interpretation` the first-build brief's
+    // validated `starter` decides; without one the matcher below is the
+    // reserve and reads no keywords (`isScaffoldKeywordMatchDisabled`).
+    // Only an explicit Hemsida/App choice binds the starter; otherwise the
+    // website→app promotion below treats it like any other Auto pick.
+    const starter = planStarter("scaffoldSelection", {
+      brief: inputBrief,
+      buildIntent: input.buildIntentExplicit === true ? buildIntent : null,
+      firstBuild: resolvedMode === "init" && buildIntent !== "template",
     });
+    const starterScaffold = starter.mode === "interpretation" ? starter.choice.scaffold : null;
+    const autoSelection = starterScaffold
+      ? { scaffold: starterScaffold, meta: starterSelectionMeta(starterScaffold) }
+      : await matchScaffoldAuto(scaffoldMatcherPrompt, buildIntent, {
+          useEmbeddings: embeddingScaffoldMatch,
+          queryContext: scaffoldQueryContext,
+          capabilities,
+        });
     resolvedScaffold = autoSelection.scaffold;
     scaffoldSelection = autoSelection.meta;
 
@@ -518,6 +648,15 @@ export async function resolveOrchestrationBase(
             : [],
         };
       }
+    }
+    if (starter.mode === "shadow") {
+      logStarterShadow({
+        point: "scaffoldSelection",
+        today: resolvedScaffold?.id,
+        interpretation: starter.choice.scaffold?.id,
+        briefHasStarter: starter.briefHasStarter,
+        dropped: starter.choice.dropped,
+      });
     }
 
     if (scaffoldSelection.semanticUnavailableReason) {
@@ -706,7 +845,9 @@ export async function resolveOrchestrationBase(
       : null;
   const resolvedLocale = input.locale ?? briefLocale ?? "sv";
 
-  const routePlan = buildRoutePlan({
+  // Plan 2026-12-08 PR-8: `matching.routePlan` (first build) in route-interpretation.ts.
+  // In `shadow` the interpreted plan feeds the build budget's shadow only.
+  const { plan: routePlan, shadowPlan: shadowRoutePlan } = planRoutesWithShadow({
     prompt: routePlanPrompt ?? prompt,
     originalCustomerPrompt: intentSourcePrompt,
     excludedFeatureRoutePaths,
@@ -825,18 +966,36 @@ export async function resolveOrchestrationBase(
     input.previousFiles ?? [],
     getPreGenerationContractsConfigFromManifest().providerRules,
   );
-  const preGenerationContracts = filterRemovedCapabilitiesFromContracts(
+  // PR-5 (`integrationContracts`): the contracts read the decision that
+  // `capabilityDetection = interpretation` made; without a decision they keep
+  // today's path. The prompt then serves only the stop-only safety net (D3),
+  // so it is the customer's own order, not the claims' descriptions.
+  const contractsMode = getInterpretationMode("integrationContracts");
+  const contractInterpretation = interpretationDecision && contractsMode !== "keyword"
+    ? contractInterpretationFromDecision(interpretationDecision, (customerIntent?.references ?? []).map(({ name }) => name))
+    : null;
+  const inferContracts = (interpretation: ContractInterpretation | null) => filterRemovedCapabilitiesFromContracts(
     inferPreGenerationContracts({
-      prompt: providerPrompt,
+      prompt: interpretation ? intentSourcePrompt : providerPrompt,
       buildIntent: effectiveBuildIntent,
       brief,
       capabilities,
       inheritedIntegrations: input.followUpContract?.inheritedProviderContracts,
       projectProviderEvidence,
+      interpretation,
     }),
     [...customerRemovedCapabilities, ...inheritedRemovals],
     excluded.ids.size ? excluded.excludesIntegration : undefined,
   );
+  const preGenerationContracts = inferContracts(contractsMode === "interpretation" ? contractInterpretation : null);
+  if (contractsMode === "shadow" && contractInterpretation && interpretationDecision) {
+    logInterpretationShadowDiff({
+      point: "integrationContracts",
+      source: interpretationDecision.source,
+      keyword: contractShadowEntries(preGenerationContracts),
+      interpretation: contractShadowEntries(inferContracts(contractInterpretation)),
+    });
+  }
   const clearRedesign = input.followUpIntent === "clear-redesign";
   const openInitialComposition = resolvedMode === "init" &&
     !initBuildChoices?.variantId && !initBuildChoices?.heroChoice;
@@ -880,6 +1039,7 @@ export async function resolveOrchestrationBase(
         generationMode: resolvedMode,
         resolvedScaffold,
         routePlan,
+        shadowRoutePlan,
         preGenerationContracts,
         promptStrategyMeta,
         capabilities,
@@ -909,11 +1069,21 @@ export async function resolveOrchestrationBase(
     designPlan?.assets.some(({ kind, url }) => kind === "image" && Boolean(url)) === true
   );
   // Copy edits and small local-layout edits keep their existing sections. A follow-up
-  // gets the catalog for a redesign, a new page or capability, or an explicit addition.
+  // gets the catalog for a redesign, a new page or capability, or a new element the
+  // planner's interpretation asks for (B6). The add-verb only decides without one.
   const followUpAddsUi = clearRedesign || (buildSpec.changeScope !== "copy" && buildSpec.changeScope !== "integration" && (
     buildSpec.changeScope === "redesign" || buildSpec.changeScope === "page-addition" ||
     input.followUpIntent === "capability-add" ||
-    /(?:^|[^\p{L}])(?:lägg till|lägg in|infoga|add|insert|introduce)(?!\p{L})/iu.test(intentSourcePrompt)
+    (interpretationDecision
+      // Safe default without an interpretation: the catalog stays closed (§5.6).
+      ? interpretationDecision.source !== "fallback" && semantic !== null && (
+          interpretationDecision.turn?.addsUi === true ||
+          (customerIntent
+            ? plannerRequestsNewUi(customerIntent, semantic, { localLayout: buildSpec.changeScope === "local-layout" })
+            : semantic.requestedIds.size > 0))
+      : customerIntent && semantic
+        ? plannerRequestsNewUi(customerIntent, semantic, { localLayout: buildSpec.changeScope === "local-layout" })
+        : /(?:^|[^\p{L}])(?:lägg till|lägg in|infoga|add|insert|introduce)(?!\p{L})/iu.test(intentSourcePrompt))
   ));
   const canBrowseRecipes = includeRemoteUiRecipes && !importedRepoMode &&
     input.lifecycleStage !== "integrations" && effectiveBuildIntent !== "template" &&
@@ -935,15 +1105,26 @@ export async function resolveOrchestrationBase(
       const rawDossierPrompt = semantic
         ? featurePrompt
         : input.originalCustomerPrompt ?? input.rawPrompt ?? input.capabilitiesPrompt ?? input.prompt;
-      const dossierProviderPrompt = providerSwitchRemovedCapabilities.length > 0 ? providerPrompt : rawDossierPrompt;
+      // On `interpretation` a provider comes from the claim (pinned via
+      // `semantic.referencedDossiers`) or a click, never from relevance words,
+      // and a provider the customer left is not selected.
+      const dossierProviderPrompt = interpretationDecision
+        ? ""
+        : providerSwitchRemovedCapabilities.length > 0 ? providerPrompt : rawDossierPrompt;
+      const excludedDossierIds = interpretationDecision?.vetoedProviders.length
+        ? new Set([...excluded.ids, ...interpretationDecision.vetoedProviders])
+        : excluded.ids;
       const directDetection = rawDossierPrompt === intentSourcePrompt
         ? rawCustomerDetection
         : detectFollowUpCapabilities(rawDossierPrompt, { mode: resolvedMode });
       const explicitCapabilityIds = semantic
         ? [...semantic.requestedIds, ...semantic.keywordAddedIds]
         : directDetection.capabilityIds;
+      // On `interpretation` the bridge flags mirror the selected ids, so the
+      // claim's capability (auth vs contact-form) already tells the forms apart.
       const inferredCapabilityIds = resolveDossierCapabilitiesFromInferredCapabilities(capabilities, {
-        formsAreAuthOnly: !explicitCapabilityIds.includes("contact-form") && hasOnlyAuthenticationForms(rawDossierPrompt),
+        formsAreAuthOnly: !interpretationDecision && !explicitCapabilityIds.includes("contact-form") &&
+          hasOnlyAuthenticationForms(rawDossierPrompt),
       });
       const briefCapsRaw = (brief as { requestedCapabilities?: unknown } | null | undefined)
         ?.requestedCapabilities;
@@ -961,16 +1142,22 @@ export async function resolveOrchestrationBase(
       // A selected media-library video can arrive with a prompt like "use this".
       const attachmentCapabilityIds =
         input.requestAttachments?.some(isVideoRequestAttachment) &&
-        !isCapabilityNegated(rawDossierPrompt, "video-embed")
+        (interpretationDecision
+          ? !interpretationDecision.remove.includes("video-embed") && !interpretationDecision.vetoed.includes("video-embed")
+          : !isCapabilityNegated(rawDossierPrompt, "video-embed"))
           ? ["video-embed"]
           : [];
       const pickedDossiers = (initBuildChoices?.dossierIds ?? [])
         .map((id) => getDossierById(id)).filter((entry) => entry !== null);
       const directlyRequestedDossiers = explicitDossierIds.flatMap((id) => getDossierById(id) ?? []);
-      const pinnedDossierIds = [...pickedDossiers, ...directlyRequestedDossiers, ...(semantic?.referencedDossiers ?? [])]
+      // The last pin per capability wins. On `interpretation` a click beats the
+      // model's provider (§5.5, F2 on #2068); `keyword` keeps today's order.
+      const clickedPins = [...pickedDossiers, ...directlyRequestedDossiers];
+      const referencedPins = semantic?.referencedDossiers ?? [];
+      const pinnedDossierIds = (interpretationDecision ? [...referencedPins, ...clickedPins] : [...clickedPins, ...referencedPins])
         .filter(({ capability }) => !activeRemovals.includes(normalizeCapabilityId(capability)))
         .map(({ id }) => id);
-      const pickedCapabilities = [...pickedDossiers, ...directlyRequestedDossiers].map((entry) => entry.capability);
+      const pickedCapabilities = clickedPins.map((entry) => entry.capability);
       // Physics uses the existing renderer dossier as its shell.
       if (pickedCapabilities.includes("physics-3d")) pickedCapabilities.push("visual-3d");
       const explicitInstructionCapabilities = new Set([
@@ -1011,6 +1198,8 @@ export async function resolveOrchestrationBase(
         explicitCapabilities: [
           ...pickedCapabilities, ...(semantic?.requestedIds ?? []), ...(semantic?.keywordAddedIds ?? []), ...requestedFollowUp3D,
         ],
+        plannerOwnsIntent: semantic !== null,
+        presentCapabilities: resolvedMode === "followUp" ? fileEvidenceCapabilities : [],
         prompt: rawDossierPrompt,
         stage: buildSpec.stage,
       });
@@ -1033,7 +1222,7 @@ export async function resolveOrchestrationBase(
         mutedDossierIds = selectDossiersForRequest({
           requestedCapabilities: mutedCapabilities,
           pinnedDossierIds,
-          excludedDossierIds: excluded.ids,
+          excludedDossierIds,
           disableBriefFallback: true,
           promptText: dossierProviderPrompt,
           configuredEnvKeys: input.configuredEnvKeys,
@@ -1143,7 +1332,7 @@ export async function resolveOrchestrationBase(
         // the floor set on F2/design rounds.
         requestedCapabilities: dossierRequestedCapabilities,
         pinnedDossierIds,
-        excludedDossierIds: excluded.ids,
+        excludedDossierIds,
         // The brief has already been considered when building the resolved
         // list. Even an empty list is authoritative after filtering and scope.
         disableBriefFallback: true,
@@ -1238,6 +1427,7 @@ export async function resolveOrchestrationBase(
     effectiveBrief: brief && resolvedMode === "followUp" && designPlan
       ? { ...brief, primaryCallToAction: designPlan.primaryAction } : brief,
     customerIntent,
+    ...(interpretationDecision && { interpretationDecision }),
     buildSpec,
     serializeMode: resolvedSerializeMode,
     uiRecipes: [],
@@ -1256,7 +1446,16 @@ export async function resolveOrchestrationBase(
     dossierIntegrationDecisions,
     requestedCapabilityTiers: input.requestedCapabilityTiers,
     scaffoldVariantId: resolvedMode === "followUp" ? input.persistedVariantId ?? null : null,
-    capabilityModifyHint: input.capabilityModifyHint
+    // On `interpretation` "change the existing X" is a grounded `modify`
+    // claim with file evidence, not a word that names an existing capability.
+    capabilityModifyHint: interpretationDecision
+      ? interpretationDecision.modify.some((id) => !activeRemovals.includes(id))
+        ? {
+            capabilityIds: interpretationDecision.modify.filter((id) => !activeRemovals.includes(id)),
+            references: input.capabilityModifyHint?.references ?? [],
+          }
+        : null
+      : input.capabilityModifyHint
       ? {
           ...input.capabilityModifyHint,
           capabilityIds: input.capabilityModifyHint.capabilityIds.filter((id) =>

@@ -72,7 +72,7 @@ Två delar gäller oavsett: B10 (den neutrala välkomsten, som gäller redan med
 | Ska `ALINA_GLOBAL_DAILY_USD` sänkas så att talet räcker månaden ut? | Besvarat 2026-12-07: nödbromsen `ALINA_MONTHLY_STOP_USD` höjs inte över 200 USD ([ägarbeslut](../../../../decisions/README.md)). Det gemensamma taket på 10 USD per dygn kan ge 310 USD i reservationer en månad med 31 dygn, och nödbromsen räknar även administratörernas prov på GPU. Då stoppar bromsen talet för alla, även admin, före månadens slut. Högst bromsen delad med 31 (6 vid 200 USD) räcker månaden ut. Poddens timkostnad räknas inte av bromsen. |
 | När sätts `ALINA_STUDIO_URL` och `ALINA_BRIDGE_TOKEN` i Vercels Production? | 2026-12-07 finns de bara i Preview (`vercel env ls`). Utan dem är byggaren i produktionen ren text, oavsett publik. |
 | När sätts `ALINA_AVATAR_AUDIENCE=accounts` i Vercel, först i preview? | Standardvärdet `admin` gör mergen ofarlig. Aktiveringen är ägarens steg: variabeln ändras i Vercel och gäller från nästa deploy (en omdeploy räcker). Ingen kodändring behövs. |
-| När sätts `ALINA_AVATAR_AUDIENCE=accounts,campaign` (PR B)? | Utan `campaign` hälsar Alina inte på mejllänkens sida. Aktiveringen är samma Vercel-steg. `ALINA_CAMPAIGN_PAGE_DAILY_USD` behöver bara sättas för ett annat tak än 1 USD. |
+| När sätts `ALINA_AVATAR_AUDIENCE=accounts,campaign` (PR B)? | Ägarbeslut 2026-12-08: publiken är `campaign` tills röst-Alina är provad i produktion; om `accounts` ska läggas till avgörs därefter. Utan `campaign` hälsar Alina inte på mejllänkens sida. Aktiveringen är samma Vercel-steg. `ALINA_CAMPAIGN_PAGE_DAILY_USD` behöver bara sättas för ett annat tak än 1 USD. |
 | Hur ofta är första ordet i `contact_name` ett förnamn i produktionens rader? | Regeln i B4 kan inte skilja ett efternamn som står först («Svensson Anna»), eller ett rollord utanför listan, från ett förnamn. Alina säger då fel namn högt. Räkna raderna innan `campaign` slås på. |
 | Är det godtaget att kontaktens förnamn skickas till ElevenLabs? | Hälsningen «Hej Jakob, jag är Alina.» är text som talservern läser upp, så förnamnet går till ElevenLabs som en del av repliken. Förnamnet når aldrig byggprompten. |
 
@@ -117,10 +117,10 @@ Två delar gäller oavsett: B10 (den neutrala välkomsten, som gäller redan med
 - PR B: blir ytan för låg och sedan hög igen (telefonen vrids) monteras
   scenen om och säger den aktuella raden en gång till, med en ny talbegäran.
   Taket per sida begränsar kostnaden.
-- PR B: två delar saknar test som kan falla: loggens fästning mot senaste
-  repliken (`alina-start-panel.tsx`) och två grenar i `cookieStripPending`
+- PR B: två grenar i `cookieStripPending` saknar test som kan falla
   (publicerad höjd, och bredd från `md`).
-- PR B: scenens ram ger ett extra tabbsteg i startpanelen.
+- PR B: scenens ram ger ett extra tabbsteg på Alinas sida av kuben
+  (`alina-cube.tsx`, som ersatte startpanelen 2026-12-09).
 
 ## Risk
 

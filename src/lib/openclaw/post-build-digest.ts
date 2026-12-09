@@ -72,9 +72,31 @@ const STATUS_LABEL: Record<string, string> = {
   superseded: "ersatt av en nyare version",
 };
 
-export function describePostBuildOutcome(versionId: string, versionStatus: TerminalStatus | "superseded", baseVersionId?: string): string {
+/**
+ * Ändringsskyddet backade hela följdändringen och versionen är en kopia av
+ * basen (`describeRevertedChange` i `turn-summary.ts`, via `done`). Statusen
+ * säger bara hur kopian klarade kontrollerna; «klar» om den var fel besked
+ * (nattbyggena 1 och 27, 2026-12-09).
+ */
+export type ChangeNotApplied = { reason: string };
+
+const UNCHANGED_LABEL = "densamma som förut eftersom ändringen inte kunde genomföras";
+
+function outcomeLabel(versionStatus: string, changeNotApplied?: ChangeNotApplied | null): string {
+  if (changeNotApplied && (versionStatus === "ready" || versionStatus === "promoted" || versionStatus === "degraded")) {
+    return UNCHANGED_LABEL;
+  }
+  return STATUS_LABEL[versionStatus] ?? versionStatus;
+}
+
+export function describePostBuildOutcome(
+  versionId: string,
+  versionStatus: TerminalStatus | "superseded",
+  baseVersionId?: string,
+  changeNotApplied?: ChangeNotApplied | null,
+): string {
   const base = baseVersionId ? ` Bygget utgick från ${baseVersionId}.` : "";
-  return `Byggresultat för version ${versionId}. Versionen är ${STATUS_LABEL[versionStatus]}.${base}`;
+  return `Byggresultat för version ${versionId}. Versionen är ${outcomeLabel(versionStatus, changeNotApplied)}.${base}`;
 }
 
 /**
@@ -112,14 +134,24 @@ export function buildPostBuildDigestPrompt(input: {
   actionId?: string;
   turnId?: string;
   repairDiagnosis?: string | null;
+  changeNotApplied?: ChangeNotApplied | null;
 }): string {
-  const label = STATUS_LABEL[input.versionStatus] ?? input.versionStatus;
+  const label = outcomeLabel(input.versionStatus, input.changeNotApplied);
   const target = input.versionId ? ` Versionen är ${input.versionId}.` : "";
   const source = input.baseVersionId ? ` Basversionen var ${input.baseVersionId}.` : "";
   const attribution = input.actionId ? ` Åtgärds-ID ${input.actionId}${input.turnId ? ` för kundtur ${input.turnId}` : ""}.` : "";
   const head = `${POST_BUILD_DIGEST_PREFIX} Builderturen är ${label} (status: ${input.versionStatus}).${target}${source}${attribution}` +
     " Beskriv bara utfallet för den här versionen och turen. Börja med att ange versionen när den finns." +
     " Håll dig till den angivna statusen och de uppgifter byggkontexten visar.";
+  if (label === UNCHANGED_LABEL && input.changeNotApplied) {
+    // Kunden bad om en ändring och fick en kopia av basen. Inget beröm och
+    // ingen fråga om nästa rättning: beskedet är att ändringen inte gjordes.
+    return head +
+      ` Byggkvittots förklaring: «${input.changeNotApplied.reason}»` +
+      " Säg på svenska, högst tre meningar, att ändringen inte genomfördes och varför, och fråga om kunden vill försöka på ett annat sätt." +
+      " Beröm inget och påstå inte att något på sajten blev annorlunda." +
+      " Gör ingenting själv. Starta inget bygge och fyll inget fält nu. Svara utan action-block.";
+  }
   if (!canConsiderPostBuildRepair(input.versionStatus)) {
     // En lyckad version: en kort genomläsning med konkret beröm och en eller
     // två frågor om vad som kan rättas härnäst. Hon gör inget själv. Orden är

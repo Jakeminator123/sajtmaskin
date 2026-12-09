@@ -6,9 +6,11 @@
 | [`workflows/db-blob-sync-check.yml`](workflows/db-blob-sync-check.yml)             | Read-only DB-/Blob-kontroll; PR-kod får inga produktionshemligheter.                                                                                                              |
 | [`workflows/db-schema-parity.yml`](workflows/db-schema-parity.yml)                 | Daglig read-only-jämförelse av LEVANDE dev↔prod-schema (`npm run db:schema-parity`); push-vägen täcks av `db-schema-parity`-jobbet i ci.yml.                                      |
 | [Buggpass](../docs/runbooks/buggpass.md) | Oberoende granskning före direktpreview-push; PR-vägen återanvänder relevant extern review. Ingen separat betald API-review-workflow. |
+| [`workflows/provider-live.yml`](workflows/provider-live.yml) | Manuellt liveprov av de kopplade blocken i grupp I mot testkonton i miljön `provider-live`. Bara från `preview`/`master`, läsrätt, Stripe måste vara `sk_test_`, bygget får inga hemligheter och varje provsteg bara sitt blocks. Kontrakt: `evaluateProviderLiveWorkflow`. |
 | [`workflows/dependabot-automerge.yml`](workflows/dependabot-automerge.yml)         | Betrodd default-branch-controller som innehållsvaliderar allowlistade npm-patchar och aktiverar GitHubs native auto-merge; PR-head-kod körs aldrig med skrivtoken.                 |
 | [`workflows/pr-base-guard.yml`](workflows/pr-base-guard.yml) | Betrodd vakt på `pull_request_target: edited`: vid basbyte görs PR:en till draft och får en kommentar, så att `ready_for_review` kör om CI med den nya basens profil. Ingen checkout, ingen PR-kod och ingen required check. |
-| [`dependabot.yml`](dependabot.yml)                                                 | Veckovisa uppdateringar för npm och GitHub Actions.                                                                                                                               |
+| [`dependabot.yml`](dependabot.yml)                                                 | Veckovisa uppdateringar för npm och GitHub Actions; `ai` och `@ai-sdk/*` lyfts i samma grupp.                                                                                     |
+| [`rulesets/`](rulesets/) + [`workflows/master-ruleset-drift.yml`](workflows/master-ruleset-drift.yml) | Projektioner av live-rulesets: `protect-master`, `protect-working-branches` och `inga-borttagningar-av-bottar`. Den nattliga read-only-kontrollen (`scripts/ci/check-master-ruleset.mjs`, `scripts/ci/check-working-branches-ruleset.mjs`) larmar när live avviker. Ändra live och projektionen tillsammans. «Protect preview» och BRA-skydden har ingen projektion. |
 
 Workflow-filerna äger GitHub-körningen. Canonical checknamn och deras
 workflowkälla (`.github/workflows/ci.yml` + `pull_request`) ägs av
@@ -28,7 +30,9 @@ workflow får `checks: write`. Dependabot-controllerns jobb startar bara efter C
 `dependabot/`-grenar.
 
 Required checks publiceras en gång per aktuell PR-head. Strict/up-to-date i
-ruleset gör gamla basresultat ogiltiga. PR-head-workflows är explicit read-only;
+`master`-rulesetet gör gamla basresultat ogiltiga. `preview` är inte strict
+(ägarbeslut 2026-12-09): det samlade resultatet prövas av push-CI på `preview`
+och av full CI på promote-PR:n. PR-head-workflows är explicit read-only;
 skrivande automation måste köra betrodd default-branch-kod, och varje
 `pull_request_target`-workflow har ett eget kontrakt i `check-contract.mjs`.
 `ci.yml` lyssnar inte på `edited`, så ett basbyte kör inte om CI; basvakten

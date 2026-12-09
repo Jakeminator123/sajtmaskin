@@ -285,6 +285,57 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
     expect(donePayload()).not.toHaveProperty("creditNotice");
   });
 
+  // Spår O, bygge 27: vakten backade page.tsx och den sparade versionen är en
+  // kopia av basen. `done` säger det, så chatten inte kallar den klar.
+  describe("a follow-up whose every change the guard reverted", () => {
+    const base = [
+      { path: "app/page.tsx", content: "export default function Page() { return <main><SurveyMap /></main>; }" },
+      { path: "components/survey-illustrations.tsx", content: "export function SurveyMap() { return <svg />; }" },
+    ];
+    const reverted = {
+      ...finalized,
+      filesJson: JSON.stringify(base),
+      rejectedStructural: [{ file: "app/page.tsx", droppedElements: [{ kind: "svg-block", label: "inline SVG illustration" }] }],
+    };
+    const run = (overrides: Partial<Parameters<typeof runOwnEngineStreamPostFinalize>[0]>) =>
+      runOwnEngineStreamPostFinalize({
+        sse: { enc: new TextEncoder(), safeEnqueue: () => {} },
+        chatId: "chat_1",
+        finalized: reverted as never,
+        accumulatedContent: "prefix",
+        toolSignaledProviders: new Set(),
+        engineStartedAt: Date.now(),
+        requestDeadlineEpochMs: 1_700_000_900_000,
+        commitCredits: async () => {},
+        buildSpec: { ...billingOrderBuildSpec, generationMode: "followUp", changeScope: "local-layout" },
+        previousFiles: base,
+        ...overrides,
+      });
+    const donePayload = () =>
+      formatSSEEventMock.mock.calls.filter(([event]) => event === "done").at(-1)?.[1] as Record<string, unknown>;
+
+    it("carries the customer reason on done", async () => {
+      await run({});
+      expect(donePayload()).toMatchObject({
+        versionId: "ver_1",
+        changeNotApplied: {
+          reason: "Ändringsskyddet stoppade den eftersom den tog bort en illustration, och jag kunde inte bekräfta att du bad om det.",
+        },
+      });
+    });
+
+    it.each([
+      ["a saved change", { previousFiles: [{ ...base[0], content: "old" }, base[1]] }],
+      ["no guard revert", { finalized: { ...reverted, rejectedStructural: [] } as never }],
+      ["a repair pass", { repairPassIndex: 1 }],
+      ["an unknown base", { previousFiles: undefined }],
+      ["a first build, as in the receipt", { buildSpec: billingOrderBuildSpec }],
+    ])("leaves it out for %s", async (_label, overrides) => {
+      await run(overrides);
+      expect(donePayload()).not.toHaveProperty("changeNotApplied");
+    });
+  });
+
   it("does not emit done when the durable billing marker cannot be established", async () => {
     const onDoneEmitted = vi.fn();
     await expect(

@@ -40,6 +40,10 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   // credential: durable per-IP bucket across instances.
   "kostnadsfri:verify": { maxRequests: 10, windowMs: 15 * 60 * 1000 },
   "kostnadsfri:demo": { maxRequests: 45, windowMs: 60 * 1000 },
+  // Trattloggen (2026-12-08): förslagssidan och byggaren skickar händelser i
+  // små omgångar. Egen bucket, så att statistiken aldrig tar demo-routens
+  // budget (bygget) eller tvärtom.
+  "kostnadsfri:steg": { maxRequests: 60, windowMs: 60 * 1000 },
   "kostnadsfri:claim": { maxRequests: 10, windowMs: 15 * 60 * 1000 },
   "contact:submit": { maxRequests: 10, windowMs: 10 * 60 * 1000 },
   "audit:create": { maxRequests: 4, windowMs: 10 * 60 * 1000 },
@@ -66,6 +70,8 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   "openclaw:chat:account-day": { maxRequests: 300, windowMs: 24 * 60 * 60 * 1000 },
   "openclaw:source-page": { maxRequests: 8, windowMs: 60 * 1000 },
   "openclaw:read-task": { maxRequests: 6, windowMs: 60 * 60 * 1000 },
+  // B1: Alinas egna webbsökningar (betalt OpenAI-anrop), utöver taket per kundfråga.
+  "openclaw:agent-web-search": { maxRequests: 10, windowMs: 60 * 60 * 1000 },
   "openclaw:tips": { maxRequests: 20, windowMs: 60 * 1000 },
   // Sajtagentens beständiga historik i buildern: en läsning per chattbyte och
   // en skrivning per avslutad tur, så bucketen är rymligare än chat-routen.

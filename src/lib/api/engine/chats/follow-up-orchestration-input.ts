@@ -23,6 +23,10 @@ export interface BuildFollowUpOrchestrationInputParams {
   message: string;
   originalCustomerPrompt?: string;
   customerIntent?: OrchestrationInput["customerIntent"];
+  /** Set only outside `keyword` (shadow); see {@link OrchestrationInput.interpretationCandidate}. */
+  interpretationCandidate?: OrchestrationInput["interpretationCandidate"];
+  /** See {@link OrchestrationInput.interpretationExempt} (F1 on #2068). */
+  interpretationExempt?: boolean;
   buildIntent: BuildIntent;
   parsedMeta: Pick<
     ParsedChatRequestMeta,
@@ -42,7 +46,7 @@ export interface BuildFollowUpOrchestrationInputParams {
     | "complexityHint"
     | "buildIntentExplicit"
   > &
-    Partial<Pick<ParsedChatRequestMeta, "buildMethod" | "initBuildChoices" | "variantBriefCandidateIds">>;
+    Partial<Pick<ParsedChatRequestMeta, "buildMethod" | "initBuildChoices" | "variantBriefCandidateIds" | "buildOrder">>;
   resolvedImageGenerations: boolean;
   designReferences: OrchestrationInput["designReferences"];
   /**
@@ -219,6 +223,9 @@ export function buildFollowUpOrchestrationInput(
     rawPrompt: params.message,
     originalCustomerPrompt: params.originalCustomerPrompt,
     customerIntent: params.customerIntent,
+    agentCapabilityIds: params.parsedMeta.buildOrder?.references?.capabilities,
+    ...(params.interpretationCandidate && { interpretationCandidate: params.interpretationCandidate }),
+    ...(params.interpretationExempt && { interpretationExempt: true }),
     priorDesignPlan: params.priorDesignPlan,
     routePlanPrompt,
     buildSpecPrompt: params.message,

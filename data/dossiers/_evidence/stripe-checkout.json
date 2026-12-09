@@ -1,0 +1,9 @@
+{
+  "id": "stripe-checkout",
+  "date": "2026-12-09",
+  "commit": "ab00301a42b87453e882653ac00ea7261df9e443",
+  "contentHash": "sha256:b6be5be5dd20f27c276904c4ddc2f5d0b220533ccbf17157bde7b5fe31426876",
+  "levels": ["build", "demo", "live"],
+  "runUrl": "https://github.com/Jakeminator123/sajtmaskin/actions/runs/48245896256",
+  "notes": "Arbetsflödet provider-live, Stripes testläge. ok build: projektet byggdes med next build; ok demo: utan nyckel: 503 payments-not-configured; ok live: checkout-session skapad på checkout.stripe.com; ok live: sessionen är mode=payment och livemode=false; ok live: provsessionen avslutad (expire); ok wrong-key: fel nyckel: 500 checkout-failed. Inget webhook-flöde i dossiern (punkt 5 gäller inte). setupUrl-länkarna svarade 200 samma dag. Inte prövat: knappens demoruta i en webbläsare och en betalning genomförd på Stripes sida."
+}

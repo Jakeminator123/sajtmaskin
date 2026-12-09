@@ -1,6 +1,6 @@
 import { serviceSteps } from "../fonts";
 import { html } from "../html";
-import { defineQuickTheme, type QuickFeature, type QuickFont, type ThemedRenderContext } from "../types";
+import { QUICK_BARE_CARD, defineQuickTheme, type QuickFeature, type QuickFont, type ThemedRenderContext } from "../types";
 
 /**
  * Natur & fritid: gårdar, stall, båtliv, djuromsorg och kliniker på landet.
@@ -23,7 +23,7 @@ function cards(ctx: ThemedRenderContext) {
   const widths = count === 1 ? ["w3", "w3"] : count === 2 ? ["w2", "w2", "w2"] : Array.from({ length: count }, () => "w2");
   if (count >= 3 && count % 3 === 2) widths.splice(count - 2, 2, "w3", "w3");
   if (count >= 3 && count % 3 === 1) widths.splice(count - 4, 4, "w3", "w3", "w3", "w3");
-  const rows = ctx.offerings.map((item, index) => html`<li class="${widths[index]}${item.title.length > 48 ? " long" : ""}"><h3>${item.title}</h3>${item.description ? html`<p>${item.description}</p>` : ""}</li>`);
+  const rows = ctx.offerings.map((item, index) => html`<li class="${widths[index]}${item.title.length > 48 ? " long" : ""}${item.description ? "" : ` ${QUICK_BARE_CARD}`}"><h3>${item.title}</h3>${item.description ? html`<p>${item.description}</p>` : ""}</li>`);
   const add = count <= 2 ? html`<li class="add-card ${widths.at(-1)}"><h3>Plats för mer</h3><p>Fler delar av verksamheten lägger ni till i byggaren.</p></li>` : "";
   return html`${rows}${add}`;
 }

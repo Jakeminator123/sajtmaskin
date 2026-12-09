@@ -62,7 +62,7 @@
     }
   ],
   "promptInstructionMode": "selected-sections",
-  "lastVerified": "2026-04-21",
-  "verificationStatus": "unverified",
+  "lastVerified": "2026-12-09",
+  "verificationStatus": "accepted",
   "sourceRepoUrl": "https://github.com/resend/resend-node"
 }

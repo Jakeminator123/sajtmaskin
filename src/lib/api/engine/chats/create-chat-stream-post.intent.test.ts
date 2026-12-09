@@ -1,7 +1,7 @@
 // Drive the real create handler through its pre-brief boundary. Only external
 // admission/context and downstream generation are stubbed; scaffold matching,
 // request intent, variants and hint formatting remain the production owners.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 const buildOrders = vi.hoisted(() => ({ replay: vi.fn(async () => null as Response | null), accept: vi.fn<(order: unknown) => Promise<Response | null>>(async () => null), fail: vi.fn(async () => {}) }));
 vi.mock("@/lib/db/services/build-request", async (original) => ({
   ...await original<typeof import("@/lib/db/services/build-request")>(),
@@ -166,6 +166,9 @@ import { buildInitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
 import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
 import { buildRoutePlan } from "@/lib/gen/route-plan";
 import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
+import { resolveAuditHandoffForOwner } from "@/lib/builder/audit-handoff-resolve";
+import { deriveAuditInitHints, extractAuditHandoffPayload } from "@/lib/builder/audit-handoff";
+import { matchStrategyEnvKey } from "@/lib/ai-models/load-manifest";
 
 const landingPrompt = "Bygg en landing page med hero och call to action för ett lokalt företag";
 const dashboardPrompt = "Bygg en dashboard med analytics, charts, metrics, kpi och reports";
@@ -475,6 +478,108 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
     for (const id of offeredIds) {
       expect(getVariantById(scaffold?.id, id)?.scaffoldId).toBe(expectedScaffold);
     }
+  });
+});
+
+// F1 on #2068 and plan PR-5: a turn that skips the customer interpretation on
+// purpose is exempt; a site analysis goes through the decision only when both
+// points are `interpretation`, so its seeds are never lost on today's path.
+describe("create handler — which turns the interpretation decides", () => {
+  const auditPayload = () => extractAuditHandoffPayload({
+    audit_type: "website_audit", company: "Granit & Co", domain: "granit.se",
+    site_content: {
+      company_name: "Granit & Co", description: "Vi levererar natursten.", industry: "Bygg",
+      services: ["Bokning av konsultation"],
+      sections: [
+        { name: "Kontakt", content: "Skicka ett formulär så hör vi av oss.", type: "contact" },
+        { name: "Galleri", content: "Se våra projekt.", type: "portfolio" },
+      ],
+    },
+  } as never);
+
+  const orchestrationInputFor = async (meta: Record<string, unknown>, env: Record<string, string>) => {
+    for (const [point, mode] of Object.entries(env)) vi.stubEnv(matchStrategyEnvKey(point as never), mode);
+    vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(null as never);
+    vi.mocked(resolveConfiguredEnvKeys).mockResolvedValueOnce(new Set());
+    vi.mocked(resolveOrchestrationBase).mockRejectedValueOnce(new Error("orchestration boundary"));
+    try {
+      await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: landingPrompt, thinking: false, meta: { buildMethod: "freeform", ...meta } }),
+      }));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    return vi.mocked(resolveOrchestrationBase).mock.calls[0][0];
+  };
+
+  it("an ordinary first build is interpreted", async () => {
+    const input = await orchestrationInputFor({}, { capabilityDetection: "interpretation" });
+    expect(input.interpretationExempt).toBeUndefined();
+  });
+
+  it.each([
+    ["technical prompt (approved plan)", { promptSourceTechnical: true }],
+    ["preserved payload without the customer's order", { promptSourcePreservePayload: true }],
+  ])("%s is exempt", async (_name, meta) => {
+    const input = await orchestrationInputFor(meta, { capabilityDetection: "interpretation" });
+    expect(input.interpretationExempt).toBe(true);
+    expect(input.interpretationCandidate).toBeUndefined();
+  });
+
+  it("a site analysis is exempt while auditCapabilities is keyword", async () => {
+    vi.mocked(resolveAuditHandoffForOwner).mockResolvedValueOnce(auditPayload());
+    const input = await orchestrationInputFor({}, { capabilityDetection: "interpretation" });
+    expect(input.interpretationExempt).toBe(true);
+    expect(input.interpretationSuggestions).toBeUndefined();
+  });
+
+  it("a site analysis keeps its seeds when only auditCapabilities is interpretation", async () => {
+    vi.mocked(resolveAuditHandoffForOwner).mockResolvedValueOnce(auditPayload());
+    const input = await orchestrationInputFor({}, { capabilityDetection: "keyword", auditCapabilities: "interpretation" });
+    expect(input.interpretationExempt).toBe(true);
+    expect(input.interpretationSuggestions).toBeUndefined();
+    expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].auditContext).toContain("Seed requestedCapabilities");
+  });
+
+  it("with both points on interpretation the analysis's seeds become suggestions", async () => {
+    vi.mocked(resolveAuditHandoffForOwner).mockResolvedValueOnce(auditPayload());
+    const input = await orchestrationInputFor({}, { capabilityDetection: "interpretation", auditCapabilities: "interpretation" });
+    expect(input.interpretationExempt).toBeUndefined();
+    expect(input.interpretationSuggestions).toEqual(expect.arrayContaining(["contact-form", "gallery-lightbox", "booking"]));
+    expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].auditContext).not.toContain("Seed requestedCapabilities");
+  });
+
+  describe("auditCapabilities = shadow logs only what interpretation would drop (mergvakt finding 2)", () => {
+    const auditDiffs = (info: MockInstance<typeof console.info>) => info.mock.calls
+      .filter(([message, payload]) => message === "[interpretation] diff" &&
+        (payload as { point?: string } | undefined)?.point === "auditCapabilities")
+      .map(([, payload]) => payload as { keywordOnly: string[] });
+
+    it("logs the seeds when the decision would select capabilities", async () => {
+      const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+      vi.mocked(resolveAuditHandoffForOwner).mockResolvedValueOnce(auditPayload());
+      await orchestrationInputFor({}, { capabilityDetection: "interpretation", auditCapabilities: "shadow" });
+      const diffs = auditDiffs(info);
+      expect(diffs).toHaveLength(1);
+      expect(diffs[0]?.keywordOnly).toEqual(expect.arrayContaining(["contact-form", "gallery-lightbox", "booking"]));
+    });
+
+    it.each([
+      ["capabilityDetection is not interpretation", {}, { capabilityDetection: "shadow", auditCapabilities: "shadow" }],
+      ["a technical turn", { promptSourceTechnical: true }, { capabilityDetection: "interpretation", auditCapabilities: "shadow" }],
+    ])("logs nothing when %s, since the seeds would stay", async (_name, meta, env) => {
+      const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+      vi.mocked(resolveAuditHandoffForOwner).mockResolvedValueOnce(auditPayload());
+      await orchestrationInputFor(meta, env);
+      expect(auditDiffs(info)).toEqual([]);
+      expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].auditContext).toContain("Seed requestedCapabilities");
+    });
+  });
+
+  it("the fixture's analysis seeds capabilities on today's path", () => {
+    expect(deriveAuditInitHints(auditPayload()).requestedCapabilities)
+      .toEqual(expect.arrayContaining(["contact-form", "gallery-lightbox", "booking"]));
   });
 });
 

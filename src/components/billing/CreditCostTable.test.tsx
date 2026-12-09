@@ -31,12 +31,19 @@ describe("H03: prissidan visar startkrav och typisk kostnad", () => {
       "Generering (Låg)",
       "Generering (Mellan)",
       "Generering (Hög)",
-      "Generering (Extra hög)",
+      "Generering (Extra hög · Opus)",
+      "Generering (Extra hög · Astra)",
+      "Generering (Super)",
       "Förfining (Låg)",
       "Förfining (Mellan)",
       "Förfining (Hög)",
-      "Förfining (Extra hög)",
+      "Förfining (Extra hög · Opus)",
+      "Förfining (Extra hög · Astra)",
+      "Förfining (Super)",
     ]);
+    const superCreate = rows.find((row) => row.label === "Generering (Super)");
+    expect(superCreate?.start).toBe(GENERATION_START_CREDITS.promptCreate.super);
+    expect(superCreate?.typical).toEqual(TYPICAL_GENERATION_CREDITS.promptCreate.super);
     const premiumCreate = rows.find((row) => row.label === "Generering (Hög)");
     expect(premiumCreate?.start).toBe(GENERATION_START_CREDITS.promptCreate.premium);
     expect(premiumCreate?.typical).toEqual(TYPICAL_GENERATION_CREDITS.promptCreate.premium);
@@ -50,7 +57,7 @@ describe("H03: prissidan visar startkrav och typisk kostnad", () => {
       ...DEFAULT_CREDIT_ACTION_PRICES,
       promptCreate: { ...DEFAULT_CREDIT_ACTION_PRICES.promptCreate, ultra: 140 },
     });
-    expect(rows.find((row) => row.label === "Generering (Extra hög)")?.start).toBe(140);
+    expect(rows.find((row) => row.label === "Generering (Extra hög · Astra)")?.start).toBe(140);
   });
 
   it("names the lowest fixed price for plan mode and clarifying questions", () => {

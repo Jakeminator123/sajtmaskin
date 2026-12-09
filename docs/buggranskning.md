@@ -55,6 +55,8 @@ gh api --method POST repos/Jakeminator123/sajtmaskin/statuses/<full head-SHA> -f
 Statusen hör till en SHA. Varje ny push, även en merge av basen in i grenen,
 ger en ny head utan status. Granska igen och sätt statusen på den nya SHA:n.
 Efter en ren basuppdatering räcker en kort koll av delta och integration.
+Mot `preview` behövs ingen basuppdatering före merge när grenen saknar
+textkonflikt (ägarbeslut 2026-12-09); `master` kräver uppdaterad gren.
 
 ## 5. Vem fixar
 

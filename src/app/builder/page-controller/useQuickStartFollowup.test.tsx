@@ -3,6 +3,8 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STALLED_BUILD_MESSAGES } from "@/lib/hooks/chat/build-request";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
+import { buildAlinaBuildGuide } from "@/lib/kostnadsfri/alina-build-guide";
+import { useAlinaBuildGuideStore } from "@/lib/kostnadsfri/alina-build-guide-store";
 import type { QuickStartConsumeResponse } from "@/lib/kostnadsfri/quick-start";
 import {
   QUICK_START_RETRY_LABEL,
@@ -97,6 +99,7 @@ describe("useQuickStartFollowup", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     setUrl("");
+    useAlinaBuildGuideStore.setState({ current: null });
   });
 
   it("consumes once and sends the prompt as a plain follow-up on the marker chat", async () => {
@@ -574,5 +577,53 @@ describe("useQuickStartFollowup", () => {
     expect(mocks.toast).not.toHaveBeenCalled();
     expect(props.sendMessage).not.toHaveBeenCalled();
     expect(new URLSearchParams(window.location.search).get("quickStart")).toBeNull();
+  });
+
+  // Alinas råd under bygget (2026-12-09): guiden visas när bygget skickas.
+  const GUIDE = buildAlinaBuildGuide({ site: { template: "bygg" }, answers: [] });
+
+  it("shows Alina's guide while the first build runs and marks it finished when the turn has run", async () => {
+    mockConsume({ ...STARTED, guide: GUIDE });
+    let finish: (outcome: SendMessageOutcome) => void = () => {};
+    const sendMessage = vi.fn(() => new Promise<SendMessageOutcome>((resolve) => (finish = resolve)));
+    const props = baseProps({ sendMessage });
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    rerender({ ...props });
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+
+    expect(useAlinaBuildGuideStore.getState().current).toEqual({
+      chatId: "chat_marker",
+      baseVersionId: "version_1",
+      guide: GUIDE,
+      phase: "building",
+      answers: { questions: {}, step: 0 },
+      shownAt: expect.any(Number),
+    });
+    await act(async () => finish({ status: "started", via: "stream" }));
+    expect(useAlinaBuildGuideStore.getState().current?.phase).toBe("finished");
+  });
+
+  it("takes the guide away when the build did not get going, and shows none for an answer without one", async () => {
+    mockConsumeAndRelease({ ...STARTED, guide: GUIDE });
+    const sendMessage = vi.fn(async (): Promise<SendMessageOutcome> => ({ status: "failed", message: "Nätverksfel" }));
+    const props = baseProps({ sendMessage });
+    const { rerender, unmount } = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    rerender({ ...props });
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(useAlinaBuildGuideStore.getState().current).toBeNull();
+    unmount();
+
+    // A malformed guide is dropped; the build is sent all the same.
+    setUrl(`?project=project_1&chatId=chat_marker&quickStart=${QUICK_START_ID}`);
+    mockConsume({ ...STARTED, guide: { tips: "nej" } });
+    const plain = baseProps();
+    const second = renderHook(useQuickStartFollowup, { initialProps: plain });
+    await flush();
+    second.rerender({ ...plain });
+    await waitFor(() => expect(plain.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    expect(useAlinaBuildGuideStore.getState().current).toBeNull();
   });
 });

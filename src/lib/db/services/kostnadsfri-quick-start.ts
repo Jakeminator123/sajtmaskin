@@ -2,11 +2,14 @@ import { and, eq, gt, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { appProjects, engineVersions, kostnadsfriCampaignEntitlements, kostnadsfriPages, users } from "@/lib/db/schema";
 import { kostnadsfriStepEventPath } from "@/lib/kostnadsfri/analytics-paths";
+import { buildAlinaBuildGuide } from "@/lib/kostnadsfri/alina-build-guide";
 import { alinaCompanyFacts, composeAlinaStartPrompt } from "@/lib/kostnadsfri/alina-start-prompt";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
 import { sameKostnadsfriPageId } from "@/lib/kostnadsfri/page-id";
-import { readQuickDemo } from "@/lib/kostnadsfri/quick-access";
+import type { CampaignFirstBuildInput } from "@/lib/kostnadsfri/campaign-first-build";
+import { readQuickDemo, readQuickDemoForReentry } from "@/lib/kostnadsfri/quick-access";
+import { readQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
 import {
   readQuickStartRecord,
   type QuickStartConsumeResponse,
@@ -152,8 +155,12 @@ export async function consumeQuickStart(input: {
       site: draft.site,
       facts: alinaCompanyFacts(locked, draft.site),
       answers: current.answers,
+      sections: current.sections,
+      style: current.style,
     });
-    return { status: "started", prompt, modelTier: "premium", baseVersionId: marker.initialVersionId, httpStatus: 200 };
+    // Fixed script from the theme, the answers' ids and the chosen sections: no model call, no register text.
+    const guide = buildAlinaBuildGuide({ site: draft.site, answers: current.answers, sections: current.sections });
+    return { status: "started", prompt, modelTier: "premium", baseVersionId: marker.initialVersionId, guide, httpStatus: 200 };
   });
 }
 
@@ -228,4 +235,39 @@ export async function releaseQuickStart(input: {
     await writeQuickStart(tx, locked.id, { ...current, consumedAt: null });
     return { status: "released", httpStatus: 200 };
   });
+}
+
+/**
+ * What the first build after Alina's questions is made from: the saved draft,
+ * the allowlisted company facts, the register's activity text and her answers.
+ * Read for the chat the invitation's builder marker points at; `null` for any
+ * other chat. It decides nothing about cost or access: the caller already owns
+ * the chat and the credit gate has run.
+ */
+export async function readCampaignFirstBuildInput(input: {
+  projectId: string;
+  chatId: string;
+}): Promise<CampaignFirstBuildInput | null> {
+  assertDbConfigured();
+  const [entitlement] = await db
+    .select({ pageId: kostnadsfriCampaignEntitlements.kostnadsfri_page_id })
+    .from(kostnadsfriCampaignEntitlements)
+    .where(eq(kostnadsfriCampaignEntitlements.project_id, input.projectId))
+    .limit(1);
+  if (!entitlement?.pageId) return null;
+  const [page] = await db.select().from(kostnadsfriPages).where(eq(kostnadsfriPages.id, entitlement.pageId)).limit(1);
+  const marker = page && readQuickBuilderCampaignMarker(page.extra_data);
+  const draft = page && readQuickDemoForReentry(page);
+  if (!page || !draft || marker?.projectId !== input.projectId || marker.chatId !== input.chatId) return null;
+  const stored = readQuickStartRecord(page.extra_data);
+  const record = stored && stored.chatId === input.chatId ? stored : null;
+  const profile = (page.extra_data as { profile?: { businessDescription?: unknown } } | null)?.profile;
+  return {
+    site: draft.site,
+    facts: alinaCompanyFacts(page, draft.site),
+    activity: typeof profile?.businessDescription === "string" ? profile.businessDescription : null,
+    answers: record?.answers ?? [],
+    sections: record?.sections ?? [],
+    style: record?.style,
+  };
 }

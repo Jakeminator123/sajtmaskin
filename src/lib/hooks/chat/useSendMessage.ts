@@ -877,6 +877,7 @@ export function useSendMessage(
           chatId, versionId, baseVersionId: trimmedVersionId || undefined,
           actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
           turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
+          ...(streamResult?.changeNotApplied && { changeNotApplied: streamResult.changeNotApplied }),
         });
         return { status: "started", via: "stream", ...(versionId && { versionId }) };
       } catch (error) {

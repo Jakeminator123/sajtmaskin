@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import { emailLiterals, phoneLiterals } from "./customer-contact-order";
-import { formatCustomerCapabilityCatalog } from "./customer-intent-capabilities";
+import { formatCustomerCapabilityCatalog, formatCustomerCapabilityPolicyCatalog } from "./customer-intent-capabilities";
 import { customerDesignDecisionsSchema, DESIGN_DECISION_GUIDANCE } from "./design-plan";
 
 const groundedTextSchema = z.object({
@@ -68,6 +68,73 @@ export const customerIntentOutputSchema = customerIntentSchema.extend({
   designDecisions: customerDesignDecisionsSchema,
 });
 
+/*
+ * Schema v2 (plan docs/plans/active/2026-12-08-tolkning-i-stallet-for-ord
+ * §5.3). The model gets it only when matching.capabilityDetection is not
+ * `keyword`; `customerIntentSchema` above stays the reader for today's path,
+ * and zod strips the v2 fields there. The fields are optional on read, so v1
+ * objects and saved briefs parse as v2 too (`customerInterpretationSchema`).
+ */
+const claimOperationSchema = z.enum(["add", "modify", "keep"])
+  .describe("add = not on the site yet; modify = SITE NOW lists it and the order changes it; keep = SITE NOW lists it and the customer asks to keep it. A removal belongs in excluded");
+const claimProviderSchema = z.string().trim().max(64).nullable()
+  .describe("Dossier id of the provider within the capability when the customer names one (for example supabase-auth under auth), otherwise null");
+const claimReasonSchema = z.string().trim().max(200)
+  .describe("One short Swedish sentence for the customer: what the visitor gets and why. Never the word dossier");
+
+const capabilityClaimV2Schema = capabilityClaimSchema.extend({
+  operation: claimOperationSchema,
+  provider: claimProviderSchema,
+  reason: claimReasonSchema,
+});
+
+const capabilitySuggestionSchema = z.object({
+  capability: z.string().trim().min(1).max(64),
+  reason: claimReasonSchema,
+});
+
+const pageRefSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  path: z.string().trim().max(80).nullable(),
+  evidence: groundedTextSchema.shape.evidence,
+});
+
+const customerTurnSchema = z.object({
+  kind: z.enum(["question", "review", "copy", "local-layout", "restyle", "redesign",
+    "page-change", "feature-change", "repair", "other-edit"]),
+  forbidsChanges: z.boolean().describe("The customer says not to change anything yet"),
+  addsUi: z.boolean().describe("The order adds a new section or component"),
+  changesStarter: z.boolean().describe("The customer asks for a different starting template"),
+  pages: z.object({ add: z.array(pageRefSchema).max(6), remove: z.array(pageRefSchema).max(6) }),
+  acceptsProposalId: z.string().trim().max(64).nullable()
+    .describe("Id of an open proposal the customer accepts by number or name, otherwise null"),
+  evidence: groundedTextSchema.shape.evidence,
+});
+export type CustomerTurn = z.infer<typeof customerTurnSchema>;
+
+const customerDataModeSchema = z.enum(["static", "mocked", "persisted"]);
+export type CustomerDataMode = z.infer<typeof customerDataModeSchema>;
+
+/** What the model returns in v2 (strict structured output: every field present). */
+export const customerIntentV2OutputSchema = customerIntentOutputSchema.extend({
+  requested: z.array(capabilityClaimV2Schema).max(16),
+  suggestions: z.array(capabilitySuggestionSchema).max(2),
+  turn: customerTurnSchema.nullable().describe("Follow-up turns only; null for a first build"),
+  dataMode: customerDataModeSchema.nullable(),
+});
+
+/** Reader for v2 and v1 alike: the v2 fields are optional. */
+export const customerInterpretationSchema = customerIntentSchema.extend({
+  requested: z.array(capabilityClaimSchema.extend({
+    operation: claimOperationSchema.optional(),
+    provider: claimProviderSchema.optional(),
+    reason: claimReasonSchema.optional(),
+  })).max(16),
+  suggestions: z.array(capabilitySuggestionSchema).max(2).optional(),
+  turn: customerTurnSchema.nullable().optional(),
+  dataMode: customerDataModeSchema.nullable().optional(),
+});
+
 const CUSTOMER_INTENT_RULES = [
   "Interpret the ORIGINAL CUSTOMER ORDER as a whole, including negation, contrasts, and the difference between subject matter and site features.",
   "Report the subject separately. A studio that produces audio for films and games does not request a playable game or a film player.",
@@ -86,9 +153,30 @@ const CUSTOMER_INTENT_RULES = [
   DESIGN_DECISION_GUIDANCE,
 ];
 
-/** Rules plus the registry-derived capability catalog; rendered lazily from the dossier pool. */
-export function buildCustomerIntentGuidance(): string {
-  return [...CUSTOMER_INTENT_RULES, formatCustomerCapabilityCatalog()].join("\n");
+/** Extra rules for the v2 fields (plan §5.3); only sent with `customerIntentV2OutputSchema`. */
+const CUSTOMER_INTENT_V2_RULES = [
+  "For each requested capability set operation: add when the site does not have it yet, modify when SITE NOW lists it and the order changes it, keep when SITE NOW lists it and the customer asks to keep it. A removal belongs in excluded.",
+  "Set provider only when the customer names a provider; use the dossier id listed for that capability in the catalog. Otherwise null.",
+  "suggestions: at most two capabilities marked 'kan föreslås' that would clearly help this order although the customer did not ask for them. Never also list them in requested.",
+  "turn: for a follow-up order on SITE NOW, the kind of turn and its flags; null when there is no SITE NOW. dataMode: persisted only when the customer asks to save data on a server, static or mocked only when they say so, otherwise null.",
+  "SITE NOW is a fact list from the files, not part of the order. Never quote it as evidence.",
+];
+
+/**
+ * Rules plus the registry-derived capability catalog; rendered lazily from the
+ * dossier pool. `catalog: "policy"` renders the catalog with
+ * `config/capability-policy.json` and manifest facts, and `schema: "v2"` adds
+ * the rules for the v2 fields; the defaults (`ids`, `v1`) are what every
+ * `keyword` prompt uses.
+ */
+export function buildCustomerIntentGuidance(
+  { catalog = "ids", schema = "v1" }: { catalog?: "ids" | "policy"; schema?: "v1" | "v2" } = {},
+): string {
+  return [
+    ...CUSTOMER_INTENT_RULES,
+    ...(schema === "v2" ? CUSTOMER_INTENT_V2_RULES : []),
+    catalog === "policy" ? formatCustomerCapabilityPolicyCatalog() : formatCustomerCapabilityCatalog(),
+  ].join("\n");
 }
 
 /** The route parser supplies this field for agent-prepared orders. */
@@ -133,6 +221,64 @@ export function readCustomerStructuralEditForPrompt(edit: CustomerStructuralEdit
       !structuralQuotesMatch(edit) || (edit.action === "remove" ? edit.destination !== null : edit.destination === null)) return null;
   if (edit.contactLinks && customerPreservesContactForm(edit.evidence, prompt, edit.instance)) return null;
   return edit.contactLinks && !readGroundedContactLinks(edit) ? { ...edit, contactLinks: null } : edit;
+}
+
+/** S3 (review of #2040): fewer letters or digits than this never ground a claim. */
+export const MIN_GROUNDED_QUOTE_WORD_CHARS = 3;
+const QUOTE_WORD_CHAR = /[\p{L}\p{N}]/u;
+
+/**
+ * Whether a model quote grounds a claim in the interpretation (plan
+ * 2026-12-08 §5.5, S3): verbatim (NFC) in the order, as whole words, and with
+ * at least {@link MIN_GROUNDED_QUOTE_WORD_CHARS} letters or digits. A word
+ * fragment ("b", "kart" inside "kartong") grounds nothing.
+ */
+export function isGroundedCustomerQuote(evidence: string, originalCustomerPrompt: string): boolean {
+  const quote = evidence.normalize("NFC").trim();
+  const order = originalCustomerPrompt.normalize("NFC");
+  const wordChars = [...quote].filter((char) => QUOTE_WORD_CHAR.test(char)).length;
+  if (wordChars < MIN_GROUNDED_QUOTE_WORD_CHARS) return false;
+  const opensWord = QUOTE_WORD_CHAR.test([...quote][0] ?? "");
+  const closesWord = QUOTE_WORD_CHAR.test([...quote].at(-1) ?? "");
+  for (let index = order.indexOf(quote); index !== -1; index = order.indexOf(quote, index + 1)) {
+    // Two code units cover a surrogate pair on either side.
+    const before = [...order.slice(Math.max(0, index - 2), index)].at(-1) ?? "";
+    const after = [...order.slice(index + quote.length, index + quote.length + 2)][0] ?? "";
+    if ((!opensWord || !QUOTE_WORD_CHAR.test(before)) && (!closesWord || !QUOTE_WORD_CHAR.test(after))) return true;
+  }
+  return false;
+}
+
+/**
+ * Reader for `interpretation` (PR-4): every claim is grounded on its own with
+ * {@link isGroundedCustomerQuote} and an ungrounded one is dropped, instead of
+ * failing the whole object like {@link readCustomerIntentForPrompt}. The
+ * selection itself comes from `validateInterpretation`; this is the
+ * prompt-facing order (design decisions, structural edits, preserve).
+ */
+export function readCustomerIntentPerClaim(
+  value: unknown,
+  originalCustomerPrompt: string,
+): CustomerIntent | null {
+  const result = customerIntentSchema.safeParse(value);
+  if (!result.success || !originalCustomerPrompt.trim()) return null;
+  const order = originalCustomerPrompt.normalize("NFC");
+  const grounded = (item: { evidence: string }) => isGroundedCustomerQuote(item.evidence, order);
+  const intent = result.data;
+  return {
+    ...intent,
+    subject: intent.subject && grounded(intent.subject) ? intent.subject : null,
+    requested: intent.requested.filter(grounded),
+    excluded: intent.excluded.filter(grounded),
+    preserve: intent.preserve.filter(grounded),
+    ...(intent.designDecisions && { designDecisions: intent.designDecisions.filter(grounded) }),
+    references: intent.references.filter((reference) => grounded(reference) &&
+      reference.evidence.normalize("NFC").toLowerCase().includes(reference.name.normalize("NFC").toLowerCase())),
+    ...(intent.structuralEdits && {
+      structuralEdits: intent.structuralEdits.flatMap((edit) =>
+        grounded(edit) ? readCustomerStructuralEditForPrompt(edit, order) ?? [] : []),
+    }),
+  };
 }
 
 export function readCustomerIntentForPrompt(

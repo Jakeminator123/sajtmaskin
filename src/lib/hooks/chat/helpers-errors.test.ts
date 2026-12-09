@@ -109,6 +109,31 @@ describe("buildApiErrorMessage auth mapping", () => {
     ).toBe("Skapa ett konto eller logga in för att generera.");
   });
 
+  it("shows the customer's text, not the machine code, when a refusal carries both", () => {
+    expect(
+      buildApiErrorMessage({
+        response: jsonResponse(409),
+        errorData: { error: "draft_needs_first_build", message: "Be först om en första version av sajten." },
+        fallbackMessage: "Failed to send message",
+      }),
+    ).toBe("Be först om en första version av sajten. (HTTP 409)");
+    // A plain error text stays the message, with or without a `message` beside it.
+    expect(
+      buildApiErrorMessage({
+        response: jsonResponse(409),
+        errorData: { error: "Chatten är upptagen.", message: "detaljer" },
+        fallbackMessage: "Failed to send message",
+      }),
+    ).toBe("Chatten är upptagen. (HTTP 409)");
+    expect(
+      buildApiErrorMessage({
+        response: jsonResponse(409),
+        errorData: { error: "generation_in_progress" },
+        fallbackMessage: "Failed to send message",
+      }),
+    ).toBe("generation_in_progress (HTTP 409)");
+  });
+
   it("still maps a provider 401 / unauthorized to the API-key text", () => {
     expect(
       buildApiErrorMessage({

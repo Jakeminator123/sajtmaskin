@@ -1,5 +1,5 @@
 import { detachGenerationFromClient, generationAbortSignal, keepGenerationCleanupAlive, runWithGenerationWork, watchGenerationStop } from "@/lib/gen/stream/generation-work";
-import { getAiModelsManifest } from "@/lib/ai-models/load-manifest";
+import { getAiModelsManifest, getInterpretationMode } from "@/lib/ai-models/load-manifest";
 import { ENGINE_ROUTE_MAX_DURATION_SECONDS } from "@/lib/gen/defaults";
 import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
 import { withPromptToDoneMetricResponse } from "@/lib/observability/prompt-to-done-stream";
@@ -29,6 +29,9 @@ import {
 } from "@/lib/builder/server-auto-brief-policy";
 import { readCustomerIntentForPrompt, readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
 import { tryGenerateCustomerIntent, tryGenerateServerAutoBrief, type BriefTrace } from "@/lib/builder/site-brief-generation";
+import type { OrchestrationInput } from "@/lib/gen/orchestrate";
+import { skipsCustomerInterpretation } from "@/lib/gen/orchestrate/interpretation";
+import { logInterpretationShadowDiff } from "@/lib/gen/orchestrate/interpretation-shadow";
 import { splitStudioPageCopy, STUDIO_PAGE_COPY_GUIDANCE } from "@/lib/builder/studio-page-outline";
 import { resolveAppProjectIdForRequest } from "@/lib/tenant";
 import {
@@ -109,6 +112,7 @@ import {
 import { startTracedCreateChatPlanModeResponse } from "./create-chat-plan-mode-trace";
 import { matchScaffold, scaffoldForExplicitIntent } from "@/lib/gen/scaffolds/matcher";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
+import { shouldRequestBriefStarter } from "@/lib/gen/scaffolds/starter";
 import { SCAFFOLD_OFF_BASELINE_ID } from "@/lib/gen/scaffolds/types";
 import {
   createPreviewPrewarmLeaseKey,
@@ -321,7 +325,36 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               sessionId,
             });
         const auditHints = auditPayload ? deriveAuditInitHints(auditPayload) : null;
-        const auditContext = auditPayload ? buildAuditBriefContext(auditPayload) : undefined;
+        // A technical or preserved payload skips the customer interpretation on
+        // purpose and keeps today's capability path (F1 on #2068).
+        const skipsInterpretationForTurn = skipsCustomerInterpretation({
+          technical: Boolean(parsedMeta.promptSourceTechnical),
+          preservePayload: Boolean(parsedMeta.promptSourcePreservePayload),
+          explicitOriginal: Boolean(explicitOriginal),
+        });
+        // PR-5 (`auditCapabilities`): on `interpretation` the analysis seeds no
+        // capability from its words; the brief reads the analysis facts, and the
+        // seeds only become suggestions in the decision. Only when the decision
+        // selects capabilities (`capabilityDetection = interpretation`), or the
+        // seeds would be lost on today's path.
+        const auditCapabilitiesMode = auditPayload ? getInterpretationMode("auditCapabilities") : "keyword";
+        const auditDecidable = !skipsInterpretationForTurn &&
+          getInterpretationMode("capabilityDetection") === "interpretation";
+        const auditInterpreted = auditCapabilitiesMode === "interpretation" && auditDecidable;
+        const auditSeedsCapabilities = !auditInterpreted;
+        // The shadow logs only what `interpretation` would really drop: on a
+        // technical or preserved turn, or without the decision, the seeds stay.
+        if (auditPayload && auditCapabilitiesMode === "shadow" && auditDecidable) {
+          logInterpretationShadowDiff({
+            point: "auditCapabilities",
+            source: "fallback",
+            keyword: auditHints?.requestedCapabilities ?? [],
+            interpretation: [],
+          });
+        }
+        const auditContext = auditPayload
+          ? buildAuditBriefContext(auditPayload, { seedCapabilities: auditSeedsCapabilities })
+          : undefined;
         const codegenMessage = auditPayload ? buildAuditCodegenPrompt(auditPayload) : proposedMessage;
         if (auditHints) {
           parsedMeta = {
@@ -493,13 +526,18 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           designThemePreset: parsedMeta.designThemePreset ?? "off",
           themeColors: parsedMeta.themeColors,
         };
+        // PR-7: the brief chooses the starter only when Auto chooses it.
+        const requestStarter = shouldRequestBriefStarter({
+          scaffoldMode: parsedMeta.scaffoldMode, buildIntent: metaBuildIntent,
+        });
         const { pinned, candidates: designCandidates } = prepareInitDesignChoices(
-          preMatchScaffold, designRequest, briefBuildChoices,
+          preMatchScaffold, designRequest, briefBuildChoices, { starterRequested: requestStarter },
         );
         const preMatchVariant = pinned ?? designCandidates[0] ?? null;
         const variantHints = buildVariantHintsForBrief(preMatchScaffold, pinned, designRequest);
+        const buildChoicesText = formatBriefBuildChoicesForPrompt(briefBuildChoices, variantHints);
         const variantHintsText = [
-          formatBriefBuildChoicesForPrompt(briefBuildChoices, variantHints),
+          buildChoicesText,
           formatDesignVariantChoices(designCandidates),
         ].filter(Boolean).join("\n\n") || undefined;
         const initCapabilities = inferCapabilities(customerMessage);
@@ -511,6 +549,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         let serverAutoBrief: Record<string, unknown> | null = null;
         let serverAutoBriefModel: string | null = null;
         let serverAutoBriefTrace: BriefTrace | null = null;
+        let serverAutoBriefCandidate: unknown;
         if (
           shouldRunServerAutoBrief({
             hasClientBrief: Boolean(clientBriefFromMeta),
@@ -542,11 +581,13 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             variantHints: variantHintsText,
             auditContext,
             ...(hasAttachedDocument ? { allowExpansion: false } : {}),
+            ...(requestStarter && { requestStarter: true, starterVariantHints: buildChoicesText }),
           });
           if (generated) {
             serverAutoBrief = generated.brief;
             serverAutoBriefModel = generated.modelUsed;
             serverAutoBriefTrace = generated.trace;
+            serverAutoBriefCandidate = generated.interpretationCandidate;
             debugLog("orchestration", "Server auto brief applied", {
               durationMs: Date.now() - autoBriefStartedAt,
               modelUsed: serverAutoBriefModel,
@@ -575,17 +616,36 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             });
           }
         }
-        const customerIntent = !metaPromptSourceTechnical && (!metaPromptSourcePreservePayload || explicitOriginal) && !auditPayload
+        // Filled only outside `keyword` (tryGenerateCustomerIntent calls back then;
+        // on `interpretation` the brief's raw v2 customerIntent comes first).
+        // A technical or preserved payload keeps today's capability path (the
+        // safe default is for a failed interpretation, D2), and so does a site
+        // analysis unless its seeds go through the decision; then they are
+        // suggestions only and no customer order is interpreted (plan PR-5).
+        const interpretsCustomer = !skipsInterpretationForTurn && !auditPayload;
+        const interpretationShadow: Pick<
+          OrchestrationInput,
+          "interpretationCandidate" | "interpretationExempt" | "interpretationSuggestions"
+        > = auditInterpreted
+          ? { interpretationSuggestions: auditHints?.requestedCapabilities ?? [] }
+          : interpretsCustomer ? {} : { interpretationExempt: true };
+        if (interpretsCustomer && serverAutoBriefCandidate !== undefined) {
+          interpretationShadow.interpretationCandidate = { value: serverAutoBriefCandidate, source: "brief" };
+        }
+        const customerIntent = interpretsCustomer
           ? readCustomerIntentForPrompt(serverAutoBrief?.customerIntent, originalCustomerPrompt) ??
             await tryGenerateCustomerIntent({
               originalCustomerPrompt,
               modelTier: resolvedModelTier,
               assistModelHint,
               signal: generationAbortSignal(req),
+              onInterpretation: (value) => {
+                interpretationShadow.interpretationCandidate = { value, source: "intent" };
+              },
             })
           : null;
         let effectiveBrief = clientBriefFromMeta ?? serverAutoBrief;
-        if (effectiveBrief && auditHints?.requestedCapabilities.length) {
+        if (effectiveBrief && auditSeedsCapabilities && auditHints?.requestedCapabilities.length) {
           effectiveBrief = mergeRequestedCapabilities(
             effectiveBrief,
             auditHints.requestedCapabilities,
@@ -989,6 +1049,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             rawPrompt: customerMessage,
             originalCustomerPrompt,
             customerIntent,
+            ...interpretationShadow,
             // Bug 07#1 (2026-04-22 audit): init tappade tidigare alla rå-prompt-
             // fält som follow-up skickar explicit. Det innebar att route-plan,
             // build-spec och contract-inferens i init gick på `optimizedMessage`

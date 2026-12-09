@@ -26,11 +26,13 @@ const repairPolicies = getRepairPoliciesFromManifest();
 // All model choices are centralized here. Override via .env.local:
 //
 //   # ── Byggmodeller (kodgenerering, direkt mot OpenAI) ──────────
-//   SAJTMASKIN_MODEL_PREMIUM=gpt-6.2-sol
+//   SAJTMASKIN_MODEL_PREMIUM=gpt-6.2-astra
 //   SAJTMASKIN_MODEL_PRO=gpt-6.2-sol
 //   SAJTMASKIN_MODEL_MAX=gpt-6.2-sol
 //   SAJTMASKIN_MODEL_CODEX=gpt-6.2-sol
 //   SAJTMASKIN_MODEL_ULTRA=gpt-6.2-astra
+//   SAJTMASKIN_MODEL_ULTRA_OPUS=claude-opus-5.5   (Extra hög · Opus, Anthropic)
+//   SAJTMASKIN_MODEL_SUPER=claude-fable-5.2       (Super, Anthropic)
 //
 //   # ── Briefing / Deep Brief (provider/model, se config/ai_models) ─
 //   SAJTMASKIN_ASSIST_MODEL=openai/gpt-6.2-sol

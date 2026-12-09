@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
 } from "react";
@@ -16,6 +17,7 @@ import {
   Check,
   ChevronRight,
   FileSearch,
+  Globe,
   Hammer,
   History,
   Loader2,
@@ -44,14 +46,23 @@ import {
   type OpenClawStartBuildAction,
 } from "@/lib/openclaw/text-field-actions";
 import type { OpenClawSearchComponentsAction } from "@/lib/openclaw/component-search";
+import type { OpenClawSearchRegistriesAction } from "@/lib/openclaw/registry-directory-search";
+import type { OpenClawWebLookupAction } from "@/lib/openclaw/web-lookup";
+import { decideSourcePage, useSourcePageApprovalPending } from "@/components/openclaw/web-lookup-client";
+import type { OpenClawViewComponentAction } from "@/lib/openclaw/component-source";
 import { getBuilderBridge } from "@/lib/openclaw/builder-bridge";
-import { classifyAgentMessage, isAgentLookupTurn } from "@/lib/openclaw/agent-message-kind";
+import { classifyAgentMessage, isAgentLookupTurn, isAgentWebTextTurn } from "@/lib/openclaw/agent-message-kind";
 import { resolveAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import {
   describeOpenClawQuickEditOp,
   type OpenClawApplyQuickEditAction,
 } from "@/lib/openclaw/quick-edit-action";
-import { describeQuickEditHardError, quickEditChatFiles, QUICK_EDIT_PREVIEW_WARNING } from "@/lib/builder/engine-files-patch";
+import {
+  describeQuickEditHardError,
+  quickEditChatFiles,
+  QUICK_EDIT_PREVIEW_WARNING,
+  AGENT_QUICK_EDIT_BUILD_IN_PROGRESS_MESSAGE,
+} from "@/lib/builder/engine-files-patch";
 import { recordQuickEditReceipt } from "@/lib/openclaw/agent-history";
 import { describeQuickEditReceipt, type QuickEditReceipt as BoundQuickEditReceipt } from "@/lib/openclaw/quick-edit-receipt";
 import { dispatchQuickEditAppliedEvent } from "@/lib/builder/quick-edit-applied-event";
@@ -60,6 +71,8 @@ import {
   readBuilderTurnSnapshot,
   type OpenClawBuilderTarget,
 } from "@/lib/openclaw/builder-target";
+import { historicProposalState, type LiveBuilderView } from "@/lib/openclaw/historic-proposal";
+import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvider";
 import { createArmedContinuationWatch } from "@/lib/openclaw/debug/armed-continuation";
 import { dispatchAutoFixEvent } from "@/lib/hooks/chat/auto-fix-events";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
@@ -254,6 +267,8 @@ function armedReplyAllowsBuild(messages: readonly Msg[], messageId: string): boo
     const candidate = messages[cursor];
     if (candidate.role !== "user") continue;
     if (classifyAgentMessage(candidate) === "internal") {
+      // Främmande webbtext får inte skicka builderprompten av sig själv (#2025 F2).
+      if (isAgentWebTextTurn(candidate.content)) return false;
       if (isAgentLookupTurn(candidate.content)) continue;
       return true;
     }
@@ -437,10 +452,13 @@ export function OpenClawMessage({
     !isUser &&
     msg.hydrated &&
     action &&
-    (action.type === "fill_text_field" ||
-      action.type === "request_repair" ||
-      action.type === "start_build" ||
-      action.type === "apply_quick_edit")
+    (action.type === "fill_text_field" || action.type === "request_repair")
+      ? action
+      : null;
+  // A proposal from an earlier session can still be approved when its version
+  // is the latest one (`historic-proposal.ts`); otherwise the card says why not.
+  const historicProposal =
+    !isUser && msg.hydrated && (action?.type === "start_build" || action?.type === "apply_quick_edit")
       ? action
       : null;
 
@@ -519,6 +537,15 @@ export function OpenClawMessage({
 
         {historicAction ? (
           <OpenClawHistoricActionChip key="historic_action" action={historicAction} />
+        ) : null}
+
+        {historicProposal ? (
+          <OpenClawHistoricProposal
+            key={`historic_proposal:${msg.id}`}
+            action={historicProposal}
+            msg={msg}
+            quickEditGranted={powers.quickEdit}
+          />
         ) : null}
 
         {!isUser && !msg.hydrated && msg.delivery === "interrupted" && action ? (
@@ -606,8 +633,17 @@ export function OpenClawMessage({
           <OpenClawSearchCodeChip key="search_code" action={action} />
         ) : null}
 
-        {!isUser && action?.type === "search_components" ? (
-          <OpenClawSearchComponentsChip key="search_components" action={action} />
+        {!isUser && (action?.type === "search_components" || action?.type === "search_registries") ? (
+          <OpenClawSearchComponentsChip key={action.type} action={action} />
+        ) : null}
+
+        {!isUser && action?.type === "view_component" ? (
+          <OpenClawViewComponentChip key="view_component" action={action} />
+        ) : null}
+
+        {!isUser && (action?.type === "search_web" || action?.type === "read_source_page" ||
+          action?.type === "check_domain") ? (
+          <OpenClawWebLookupChip key={action.type} action={action} messageId={msg.id} />
         ) : null}
 
         {interactive && action?.type === "apply_quick_edit" ? (
@@ -624,7 +660,7 @@ export function OpenClawMessage({
           />
         ) : null}
 
-        {msg.hydrated && msg.quickEditReceipt?.actionId === msg.id ? (
+        {msg.hydrated && !historicProposal && msg.quickEditReceipt?.actionId === msg.id ? (
           <ActionCardStatus tone={msg.quickEditReceipt.outcome.status === "saved" ? "neutral" : "error"}>
             {describeQuickEditReceipt(msg.quickEditReceipt)}
           </ActionCardStatus>
@@ -922,12 +958,180 @@ function OpenClawHistoricActionChip({ action }: { action: OpenClawAction }) {
   );
 }
 
+const BUILDER_CONTEXT_EVENT = "sajtmaskin:context-updated";
+
+function subscribeBuilderView(onChange: () => void) {
+  window.addEventListener(BUILDER_CONTEXT_EVENT, onChange);
+  return () => window.removeEventListener(BUILDER_CONTEXT_EVENT, onChange);
+}
+
+/** Primitiv ögonblicksbild så `useSyncExternalStore` inte renderar i onödan. */
+function builderViewSnapshot(): string {
+  const turn = readBuilderTurnSnapshot();
+  return turn
+    ? JSON.stringify([turn.chatId, turn.activeVersionId, turn.versionIsLatest, turn.isStreaming])
+    : "";
+}
+
+function parseBuilderView(snapshot: string): LiveBuilderView | null {
+  if (!snapshot) return null;
+  const [chatId, activeVersionId, versionIsLatest, isStreaming] = JSON.parse(snapshot) as [
+    string | null,
+    string | null,
+    boolean,
+    boolean,
+  ];
+  return { chatId, activeVersionId, versionIsLatest, isStreaming };
+}
+
+export const HISTORIC_PROPOSAL_STALE_COPY =
+  "Förslaget gällde en äldre version av sajten och kan inte godkännas längre.";
+export const HISTORIC_PROPOSAL_BUSY_COPY =
+  "Byggaren arbetar just nu. Förslaget går att pröva igen när bygget är klart.";
+
+export function historicProposalRedoMessage(label: string): string {
+  return `Gör om förslaget «${label}» mot sajtens nuvarande version.`;
+}
+
 /**
- * Registersökning: agenten bad om träffar ur förslagskatalogen. Sökningen
- * utförs av `SajtagentProvider`; det här är kvittensen på vad som söktes.
+ * The redo turn only asks for a new proposal. The label is the model's own
+ * text, so it must never arm a follow-up mandate or carry build consent
+ * (`useOpenClawChat`: no arming ⇒ no `allowBuild`).
  */
-function OpenClawSearchComponentsChip({ action }: { action: OpenClawSearchComponentsAction }) {
+export const HISTORIC_PROPOSAL_REDO_OPTIONS = { allowArming: false } as const;
+
+/**
+ * Förslag (`start_build`, `apply_quick_edit`) från en tidigare session. Kör
+ * aldrig av sig självt. Gäller det fortfarande (`historicProposalState`) blir
+ * det samma kort som i sessionen, med knapp; servern prövar basen igen. Annars
+ * säger kortet varför det inte går och erbjuder att be Alina göra om det.
+ */
+function OpenClawHistoricProposal({
+  action,
+  msg,
+  quickEditGranted,
+}: {
+  action: OpenClawStartBuildAction | OpenClawApplyQuickEditAction;
+  msg: Msg;
+  quickEditGranted: boolean;
+}) {
+  const view = parseBuilderView(useSyncExternalStore(subscribeBuilderView, builderViewSnapshot, () => ""));
+  const target = msg.builderTarget ?? null;
+  const state = historicProposalState(target, view);
+  const receipt =
+    action.type === "apply_quick_edit" && msg.quickEditReceipt?.actionId === msg.id ? msg.quickEditReceipt : null;
+  // A card the customer already used stays a card until its receipt arrives:
+  // its own approval moves the version, and it must keep showing that run. An
+  // untouched card follows the live state, so a newer version or a running
+  // build takes its button. A receipt always wins (below).
+  const engaged =
+    action.type === "apply_quick_edit"
+      ? quickEditTargets.has(`apply_quick_edit:${msg.id}`) || quickEditReceipts.has(`apply_quick_edit:${msg.id}`)
+      : startBuildRuns.has(msg.id) || consumedStartBuilds.has(msg.id);
+
+  if (!receipt && (engaged || state === "valid") && target) {
+    return action.type === "apply_quick_edit" ? (
+      <OpenClawQuickEditCard
+        action={action}
+        messageId={msg.id}
+        quickEditGranted={quickEditGranted}
+        autoRun={false}
+        mission={null}
+        budgetSpent={false}
+        builderTarget={target}
+        turnId={msg.turnId}
+      />
+    ) : (
+      <OpenClawStartBuildCard
+        action={action}
+        messageId={msg.id}
+        autoRun={false}
+        mission={null}
+        budgetSpent={false}
+        builderTarget={target}
+      />
+    );
+  }
+
+  if (receipt) {
+    return (
+      <>
+        <OpenClawHistoricActionChip action={action} />
+        <ActionCardStatus tone={receipt.outcome.status === "saved" ? "neutral" : "error"}>
+          {describeQuickEditReceipt(receipt)}
+        </ActionCardStatus>
+      </>
+    );
+  }
+  // A past build that is no longer the latest version may well have run: the
+  // history keeps no receipt for it, so the chip stays neutral.
+  if (action.type === "start_build" || state === "unknown") {
+    return <OpenClawHistoricActionChip action={action} />;
+  }
+  return <OpenClawStaleProposalCard label={action.label || "Liten kodändring på sajten"} busy={state === "busy"} />;
+}
+
+function OpenClawStaleProposalCard({ label, busy }: { label: string; busy: boolean }) {
+  const agent = useSajtagent();
+  const [sendState, setSendState] = useState<"idle" | "sent" | "busy">("idle");
+  const canAsk = Boolean(agent?.available) && !busy;
+  const askAgain = () => {
+    if (!agent || useOpenClawStore.getState().isStreaming) {
+      setSendState("busy");
+      return;
+    }
+    setSendState("sent");
+    void agent.send(historicProposalRedoMessage(label), {
+      ...HISTORIC_PROPOSAL_REDO_OPTIONS,
+      onDispatchOutcome: (outcome) => {
+        if (outcome === "not-started") setSendState("busy");
+      },
+    });
+  };
+  return (
+    <ActionCard
+      panelClassName="min-w-0 rounded-2xl border border-white/10 bg-slate-900/50 p-3 text-slate-300"
+      data-testid="openclaw-stale-proposal"
+    >
+      <ActionCardLabel
+        icon={History}
+        panelClassName="text-[11px] font-medium tracking-[0.16em] text-slate-400 uppercase"
+      >
+        Från tidigare session
+      </ActionCardLabel>
+      <ActionCardTitle>{label}</ActionCardTitle>
+      <ActionCardText>{busy ? HISTORIC_PROPOSAL_BUSY_COPY : HISTORIC_PROPOSAL_STALE_COPY}</ActionCardText>
+      {busy ? null : canAsk ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {sendState === "sent" ? (
+            <ActionCardStatus tone="neutral">Alina gör om förslaget.</ActionCardStatus>
+          ) : (
+            <ActionCardButton kind="secondary" onClick={askAgain}>
+              Be Alina göra om det
+            </ActionCardButton>
+          )}
+          {sendState === "busy" ? (
+            <ActionCardStatus tone="warning">Alina svarar på något annat just nu. Försök igen om en stund.</ActionCardStatus>
+          ) : null}
+        </div>
+      ) : (
+        <ActionCardText>Be Alina om ändringen igen, så lägger hon ett nytt förslag mot dagens version.</ActionCardText>
+      )}
+    </ActionCard>
+  );
+}
+
+/**
+ * Registersökning: agenten bad om träffar ur förslagskatalogen, eller om
+ * shadcn-katalogens register (`search_registries`). Sökningen utförs av
+ * `SajtagentProvider`; det här är kvittensen på vad som söktes.
+ */
+function OpenClawSearchComponentsChip({
+  action,
+}: { action: OpenClawSearchComponentsAction | OpenClawSearchRegistriesAction }) {
   const isBuilder = useIsBuilderAppearance();
+  const directory = action.type === "search_registries";
+  const scope = !directory && action.registries?.length ? ` (${action.registries.join(", ")})` : "";
   return (
     <div
       className={
@@ -935,7 +1139,7 @@ function OpenClawSearchComponentsChip({ action }: { action: OpenClawSearchCompon
           ? BUILDER_CHIP_CLASS
           : "min-w-0 rounded-xl border border-white/10 bg-slate-900/60 px-3 py-2 text-slate-200"
       }
-      data-testid="openclaw-search-components"
+      data-testid={directory ? "openclaw-search-registries" : "openclaw-search-components"}
     >
       <p
         className={
@@ -945,7 +1149,7 @@ function OpenClawSearchComponentsChip({ action }: { action: OpenClawSearchCompon
         }
       >
         {isBuilder ? <FileSearch aria-hidden="true" className="size-3.5 shrink-0" /> : null}
-        Söker i registren
+        {directory ? "Söker i registerkatalogen" : "Söker i registren"}
       </p>
       <p
         className={
@@ -954,7 +1158,7 @@ function OpenClawSearchComponentsChip({ action }: { action: OpenClawSearchCompon
             : "mt-0.5 truncate text-[11px] leading-5 text-slate-200"
         }
       >
-        {action.queries.join(", ")}
+        {action.queries.join(", ")}{scope}
       </p>
     </div>
   );
@@ -1005,6 +1209,71 @@ function OpenClawReadFilesChip({ action }: { action: OpenClawReadFilesAction }) 
         >
           {action.reason}
         </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** B4: kvittensen på att Alina läser ett blocks källa. Källan själv visas aldrig här. */
+function OpenClawViewComponentChip({ action }: { action: OpenClawViewComponentAction }) {
+  const isBuilder = useIsBuilderAppearance();
+  return (
+    <div
+      className={isBuilder ? BUILDER_CHIP_CLASS : "min-w-0 rounded-xl border border-white/10 bg-slate-900/60 px-3 py-2 text-slate-200"}
+      data-testid="openclaw-view-component"
+    >
+      <p className={isBuilder ? BUILDER_CHIP_LABEL_CLASS : "text-[11px] font-medium tracking-[0.16em] text-slate-300/80 uppercase"}>
+        {isBuilder ? <FileSearch aria-hidden="true" className="size-3.5 shrink-0" /> : null}
+        Läser blockets källa
+      </p>
+      <p className={isBuilder ? "text-foreground mt-0.5 truncate font-mono text-[11px] leading-5" : "mt-0.5 truncate font-mono text-[11px] leading-5 text-slate-200"}>
+        {action.id}
+      </p>
+    </div>
+  );
+}
+
+const WEB_LOOKUP_LABEL: Record<OpenClawWebLookupAction["type"], string> = {
+  search_web: "Söker på webben",
+  read_source_page: "Läser en webbsida",
+  check_domain: "Kollar domännamn",
+};
+
+/**
+ * B1/B5: Alinas webb- och domänuppslag. `SajtagentProvider` gör uppslaget;
+ * en sidläsning som kunden inte själv pekat ut väntar här på kundens val.
+ */
+function OpenClawWebLookupChip({ action, messageId }: { action: OpenClawWebLookupAction; messageId: string }) {
+  const isBuilder = useIsBuilderAppearance();
+  const awaitsApproval = useSourcePageApprovalPending(messageId);
+  const detail = action.type === "search_web" ? action.query
+    : action.type === "read_source_page" ? action.url : action.domains.join(", ");
+  return (
+    <div
+      className={isBuilder ? BUILDER_CHIP_CLASS : "min-w-0 rounded-xl border border-white/10 bg-slate-900/60 px-3 py-2 text-slate-200"}
+      data-testid="openclaw-web-lookup"
+    >
+      <p className={isBuilder ? BUILDER_CHIP_LABEL_CLASS : "text-[11px] font-medium tracking-[0.16em] text-slate-300/80 uppercase"}>
+        {isBuilder ? <Globe aria-hidden="true" className="size-3.5 shrink-0" /> : null}
+        {awaitsApproval ? "Alina vill läsa en webbsida" : WEB_LOOKUP_LABEL[action.type]}
+      </p>
+      <p className={isBuilder ? "text-foreground mt-0.5 truncate font-mono text-[11px] leading-5" : "mt-0.5 truncate font-mono text-[11px] leading-5 text-slate-200"}>
+        {detail}
+      </p>
+      {action.reason ? (
+        <p className={isBuilder ? "text-muted-foreground mt-0.5 text-xs leading-5" : "mt-0.5 text-xs leading-5 text-slate-300"}>
+          {action.reason}
+        </p>
+      ) : null}
+      {awaitsApproval ? (
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button type="button" size="sm" onClick={() => decideSourcePage(messageId, true)}>
+            Läs sidan
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => decideSourcePage(messageId, false)}>
+            Hoppa över
+          </Button>
+        </div>
       ) : null}
     </div>
   );
@@ -2267,6 +2536,22 @@ function OpenClawQuickEditCard({
       return reject(cancelledMessage);
     }
 
+    // Skicka aldrig medan byggaren arbetar i samma chatt: bygget sparar sin
+    // version från sin gamla bas och skulle tappa ändringen (servern svarar
+    // ändå 409 generation_in_progress). En automatisk körning väntar lika
+    // länge som base_busy-försöken nedan. Därefter ingen «Försök igen»: ops:en
+    // är bundna till den gamla versionen, så efter bygget måste Alina se den
+    // nya versionen och föreslå ändringen igen.
+    const builderBusy = () => {
+      const bridge = getBuilderBridge();
+      return bridge !== null && bridge.getChatId() === current.chatId && !bridge.canSend();
+    };
+    for (let wait = 0; automatic && builderBusy() && wait < QUICK_EDIT_MAX_RETRIES; wait += 1) {
+      await new Promise((resolve) => setTimeout(resolve, QUICK_EDIT_RETRY_INTERVAL_MS));
+      if (lostAuthority()) return reject(cancelledMessage);
+    }
+    if (builderBusy()) return reject(AGENT_QUICK_EDIT_BUILD_IN_PROGRESS_MESSAGE);
+
     // Kontraktsvakt (Bugbot): replace_content på en okänd path skulle SKAPA en
     // ny fil server-side, men OC-kontraktet lovar "endast befintliga filer".
     // Verifiera därför mot versionens fillista innan något skrivs. Fail-closed:
@@ -2344,6 +2629,7 @@ function OpenClawQuickEditCard({
         quickEditTargets.set(autoRunKey, { ...current, filesRevision: baseFilesRevision });
       }
       if (result.uncertain) return reject("Kunde inte bekräfta om ändringen sparades. Kontrollera versionshistoriken.", false, true);
+      if (result.reason === "generation_in_progress") return reject(AGENT_QUICK_EDIT_BUILD_IN_PROGRESS_MESSAGE);
       const busy = result.reason === "base_busy";
       return reject(busy ? "Versionen verifieras just nu. Försök igen när kontrollen är klar." : describeQuickEditHardError(result),
         (busy && baseFilesRevision !== undefined) || result.retryable === true && !busy);

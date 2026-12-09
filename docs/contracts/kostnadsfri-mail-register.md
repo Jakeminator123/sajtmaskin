@@ -23,7 +23,9 @@ ger fortfarande 409.
   som förut. Lägg inte till ett fragment själv.
 - En okänd, utgången eller återkallad `/q/`-länk visar en kort svensk sida (404,
   HTML) som säger att länken inte längre fungerar och att ett svar på mejlet ger
-  en ny länk. `GET /q/` skriver aldrig något.
+  en ny länk. En okänd länk skriver inget. En giltig länk skriver sedan
+  2026-12-08 en `klick`-rad i trattloggen efter omdirigeringen; ett fel där
+  fäller aldrig omdirigeringen (se [Trattloggen](#trattloggen-sedan-2026-12-08)).
 - `quickPreviewImageUrl` finns när en faktisk skärmbild är redo. Den har en
   separat nyckel under `/q-image/`. Bildhämtning skapar varken klick, demokonto eller projekt.
 - `quickPreviewImagePending: true` betyder att skärmbilden fortfarande förbereds på servern.
@@ -90,16 +92,140 @@ sidladdning), så samma mejl kan ge flera rader.
 |---|---|
 | `alina` | Alinas frågor visades för en sida som får starta bygget. Skrivs på sidans första statusanrop per sidladdning, bara när sidan öppnades med mejlets korta länk (27 tecken) och inget byggprojekt finns än. Statusanropet har ingen egen handling att dela transaktion med, så raden skrivs direkt efter svaret. |
 | `fraga1-besvarad`, `fraga2-besvarad`, `fraga3-besvarad` | Frågan på plats 1–3 i den lista mottagaren såg besvarades med ett snabbval eller egen text. Skrivs i samma transaktion som `bygge`. |
-| `fraga1-hoppad`, `fraga2-hoppad`, `fraga3-hoppad` | Frågan på plats 1–3 i den lista mottagaren såg hoppades över. Skrivs i samma transaktion som `bygge`. |
+| `fraga1-hoppad`, `fraga2-hoppad`, `fraga3-hoppad` | Frågan på plats 1–3 i den lista mottagaren såg hoppades över. Skrivs i samma transaktion som `bygge`. En fråga som lämnades orörd när bygget startades (kuben, 2026-12-09) skriver ingen rad: summan av `besvarad` och `hoppad` för en plats kan vara lägre än `bygge`. |
 | `bygge` | Mottagaren tryckte på knappen som startar bygget, och den väntande engångsstarten skapades i samma transaktion som projektet, grundversionen och kampanjbindningen (kampanjkontot skapas strax före, i ett eget steg). Svaren tas bara emot från sidan med mejlets korta länk. |
 | `byggstart` | Byggaren hämtade den väntande starten för första gången. Skrivs i samma transaktion som starten förbrukas första gången, med korrelationen som sparades vid `bygge`. Raden betyder inte att bygget skickades eller lyckades: om sändningen inte kommer i gång lämnas starten tillbaka, och en ny förbrukning skriver ingen ny rad. |
 
 Det första byggmeddelandet sätts ihop på servern när starten förbrukas och blir
 kundens eget första meddelande i chatten, på nivån Hög. Det innehåller företagets
 namn, bransch och ort och mottagarens svar (under en egen rubrik, citerade som
-data; överhoppade frågor utelämnas). Registrets verksamhetstext, grundår och
-webbplats används inte, och aldrig org.nr, e-post, telefon, kontaktperson eller
-adress. Källa: `src/lib/kostnadsfri/alina-start-prompt.ts`.
+data; överhoppade frågor utelämnas). Meddelandet innehåller aldrig registrets
+verksamhetstext, org.nr, e-post, telefon, kontaktperson eller adress.
+Källa: `src/lib/kostnadsfri/alina-start-prompt.ts`.
+
+Första bygget är en riktig första generering (ägarbeslut 2026-12-08). Utkastet
+sparas som chattens första version med `edit_kind = "kostnadsfri_draft"` och är
+en förlaga för utseendet, aldrig kod att bygga vidare på
+(`src/lib/kostnadsfri/draft-version.ts`, `resolveFollowUpPreviousBase`). Turen
+körs därför med brief, scaffold, designriktning och byggblock, som ett vanligt
+första bygge. Servern lägger ett underlag till briefen och kodgenereringen, och
+det sparas aldrig i chattmeddelandet: namn, bransch, ort, registrets
+verksamhetstext och registreringsår (uppgifterna utkastet är gjort av), svaren,
+de delar kunden valde i Alinas plan, och utkastets tema, rubrik, inledning,
+erbjudande och färger (också för de tre fotomallarna). All företags- och
+kundtext står citerad som data. Org.nr, e-post, telefon, kontaktperson, adress
+och webbplats följer aldrig med. Står en kontaktuppgift i registrets fria
+verksamhetstext (e-post, webbadress, telefon, organisations- och personnummer,
+gatu- eller boxadress) tas hela meningen med uppgiften bort, så varken en
+etikett, ett namn eller en halv parentes intill den blir kvar. Står uppgiften i
+textens enda mening finns inget kvar, och utkastets erbjudande görs då av
+branschen. Det sker på ett ställe, `src/lib/kostnadsfri/contact-details.ts`:
+före tolkningen till utkastets erbjudande, och för verksamhetstexten, rubriken,
+inledningen, erbjudandet och svarsvalen i underlaget och i kundens första
+meddelande, även för utkast sparade före ändringen. Årtal, belopp, mått,
+klockslag, koder och vägnamn står kvar. Ett personnamn i en mening utan
+kontaktuppgift känns inte igen. Ett vägnamn som också är ett vanligt ord
+(«…vägen», «…leden», «…backen», «…torget») räknas som adress bara när numret
+avslutar frasen eller följs av postnummer eller «i» och ett ord, som i regel
+är en ort: «Lager på Hamnvägen 5 med 400 kvm» står kvar, medan «Lager på
+Hamnvägen 5 i två våningar» rensas (hellre för mycket än en adress kvar).
+Reglerna står först i underlaget, så en längdgräns aldrig klipper bort dem.
+Källa:
+`src/lib/kostnadsfri/campaign-first-build.ts` och
+`src/lib/api/engine/chats/chat-message-stream/campaign-first-build-phase.ts`.
+Kan inbjudan inte läsas, eller misslyckas briefen, går bygget ändå: då på
+meddelandet ensamt, respektive utan brief men med underlaget.
+Den klassiska vägen (mejlets långa reservadress och koden) sparar utkastet som
+`imported_repo` som förut och bygger vidare på det.
+
+Utkastet kan inte repareras eller få integrationer: en sådan begäran mot
+utkastet, eller i en chatt som bara har utkastet, får 409
+`draft_needs_first_build` (`KOSTNADSFRI_DRAFT_NEEDS_BUILD`); byggaren visar
+svarets `message` och läser `reason` som ett slutgiltigt nej. Återställer kunden
+själv utkastet i versionshistoriken blir kopian en vanlig version som nästa
+ändring bygger vidare på.
+
+Alinas kub (ägarbeslut 2026-12-09): frågorna, stilen och planen ligger som
+byggarens kub utvikt över utkastet, i samma ordning som
+`src/components/builder/cube/cube-model.ts`: Alina överst, hennes högst tre
+frågor (D2) och stilen runt om, ritningen med sajtens delar och byggknappen
+underst. Alla sidor syns på en gång från 640 px; på mobil visas en sida i
+taget i ett bottenark. Svaren tas i valfri ordning och går att ändra, och
+bygget går att starta när som helst: en orörd fråga skickas inte, och Alina
+väljer då själv. Sidan säger att utkastet är en ritning och att sajten byggs
+från grunden. När bygget startar viks sidorna ihop till kuben i överlämningen.
+Källa: `src/components/kostnadsfri/alina-cube.tsx`.
+
+Stilen är byggarens eget stilval («Byggval Stil»: varm & lokal, affärsmässig,
+uttrycksfull, redaktionell, minimalistisk) eller «Som utkastet», som är
+förvalt. Valet skickas som `start.style`; servern behåller bara sina egna id:n.
+Det står i kundens första meddelande («Stil: …»), blir byggets
+`styleChoiceHint` (som väljer designvariant, som i byggaren) och en regel i
+underlaget. Utan val leder utkastets färger och ton. Stilen visas inte när
+ingen fri ändring finns kvar, eftersom inget bygge då startar. Källa:
+`src/lib/kostnadsfri/alina-style.ts`.
+
+Alinas råd och frågor under bygget (ägarbeslut 2026-12-09, två rader):
+medan det första bygget pågår i byggaren visar Alina ett kort med råd om
+affären i stället för att byggaren bara säger att den arbetar: vad som brukar
+avgöra om sajten ger kunder, utifrån vad företaget ville att besökarna ska göra
+och vilka delar som valdes, och att resultatet är en startpunkt. Hon ställer
+också korta frågor om affären, en i taget, och varje fråga går att hoppa över:
+först vad sajten ska hjälpa till med (fyra mål), sedan högst fyra till ur
+planens delar: vad som säljer mest (i delens ord: tjänster, utbud, sortiment),
+vilka kunderna är (privatpersoner, företag, båda eller egna ord), orter när
+«Var vi arbetar» finns, öppettider när «Hitta hit och öppettider» finns, och
+sist telefon och e-post. Finns både orter och öppettider utgår frågan om
+kunderna. Förslagssidans frågor ställs inte igen. Under bygget står frågan
+först i kortet, före råden, och kortet säger att bygget som pågår redan har
+sina instruktioner. När den första versionen finns blir alla svar ETT förslag
+på första ändringen («Det här blir er första ändring»): målets mening och en
+rad per svar, sist «Behåll resten av sajten som den är.» Kunden skickar det
+själv med ett tryck; det räknas som en vanlig ändring. Inget skickas av sig
+självt, och under bygget finns ingen knapp att skicka med.
+
+Råden och frågorna är fast manus utan modellanrop och utan kostnad, byggt av
+planens delar och svarens id:n: aldrig registeruppgifter (D3), och inga siffror
+utlovas. Kundens egna svar (högst 200 tecken per svar) är kundens ord om sitt
+eget företag och hamnar bara i kundens eget meddelande till byggaren: de
+stannar i webbläsaren (`sessionStorage`, bara fliken, högst två timmar från
+att kortet visades; svar och omladdningar förlänger inte tiden) tills
+kunden trycker, och går aldrig till servern före det, till analyshändelser,
+till loggar eller till Alinas röst. Servern lägger guiden i byggstartens svar
+(`guide` i `POST /api/kostnadsfri/quick-start`); byggaren sparar guiden och
+svaren i fliken, så en omladdning under bygget tappar dem inte. En guide som
+lästs tillbaka efter en omladdning räknar en nyare version än utkastet som det
+färdiga bygget när byggaren inte är låst. Kortet tiger när bygget inte kom i
+gång eller inte gav någon ny version, eftersom chatten då redan har sagt vad
+som hände. Rådet om målet och målet «Fler bokningar» utgår om kunden tog bort
+målets egen del ur planen. Skickaknappen följer byggarens lås, som
+skrivfältet. När kunden skickar förslaget eller en egen ändring efter bygget
+tas kortet bort ur sidan och fliken; nekas turen innan något skrivits visas
+kortet igen med svaren. Källa: `src/lib/kostnadsfri/alina-build-guide.ts`,
+`src/lib/kostnadsfri/alina-build-guide-store.ts` och
+`src/components/kostnadsfri/alina-build-guide-card.tsx`.
+
+Alinas byggplan (ägarbeslut 2026-12-08): när ett bygge kommer att starta visar
+Alina på ritningens sida vilka delar sajten får, förvalda efter branschtema
+och svaret på vad besökarna ska göra. Kunden tar bort eller lägger till med ett
+tryck; startsidan och kontakten finns alltid med. Planen är fast per tema och,
+där temats egen plan inte passar, per undertyp (`tema/variant`, till exempel
+`utbildning/bemanning`), utan modellanrop, som frågorna (D2). Valet skickas som `start.sections`. Servern
+bygger samma plan igen och behåller bara dess egna id:n; ett val med okänt id
+släpps helt och bygget går utan plan; detsamma gäller ett sparat val som
+namnger en del planen inte längre har. Etiketterna står i kundens första
+meddelande («Sajten ska ha: …») och delarnas instruktioner i byggets underlag.
+Medan byggaren öppnas visar sidan en överlämning med planen och att första
+versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.
+Alinas bild på kuben är en liten stillbild (`public/images/alina-portratt.webp`),
+öppen för alla som har sidan; hennes scen med röst ligger kvar bakom spärren i
+`src/proxy.ts` (H30). I frågan om vad besökarna ska göra är temats första
+handling märkt «Alinas förslag» (`suggestedChoiceId`): ordningen är temats
+egen, aldrig en gissning om företaget.
+Under hälsningen visar Alina vad hon vet ur registret, så som utkastet visar
+det: bransch, ort, registreringsår och verksamhet (`AlinaIntro.facts`), aldrig
+organisationsnummer, adress eller kontaktuppgifter, och inte utkastets
+platshållare när registret inget säger.
 Kontaktpersonens förnamn används bara i Alinas hälsning på mejllänkens sida när
 `ALINA_AVATAR_AUDIENCE` innehåller `campaign` (H30 PR B), aldrig i byggprompten.
 Källa: `alinaContactFirstName` i `src/lib/kostnadsfri/alina-questions.ts`.
@@ -197,6 +323,85 @@ tratten aldrig visar fler byggen än starter; kopplade byggen utan `byggstart`-r
 (till exempel gjorda innan stegen fanns, eller en start som aldrig kördes) redovisas
 som ett eget tal.
 
+### Trattloggen (sedan 2026-12-08)
+
+Finmaskiga händelser för mejlvägen sparas i den additiva tabellen
+`kostnadsfri_funnel_events` (`add-kostnadsfri-funnel-events.sql`), inte i
+`page_views`: tabellen har en värdekolumn för tider och blåser inte upp den
+allmänna besöksstatistiken. Stegen ovan i `page_views` är oförändrade. En rad
+har `slug`, `message_id` (bara serververifierat), `visit_id` (32 hextecken,
+slumpat per sidladdning i webbläsarens minne och aldrig sparat på enheten),
+`event`, `value` (ms, bara för tidshändelser, högst sex timmar), `env`
+(`production`/`preview`/`development` ur `VERCEL_ENV`) och `created_at`. Ingen
+IP, user agent, e-post eller cookie sparas. Vokabulären ägs av
+`src/lib/kostnadsfri/funnel-events.ts`.
+
+| Skrivväg | Händelser | Bevis för mejl-id |
+|---|---|---|
+| `GET /q/<token>` | `klick` (räknar även länkskannrar) | Mejlets korta länk (27 tecken) |
+| `POST /api/kostnadsfri/<slug>/steg` från förslagssidan | `sidvisning`, `sidtid`, `fragaN-visad/svar/hopp` (svar och hopp med tid sedan frågan visades), `alina-rost`, `alina-rost-av`, `alina-rost-fel`, `alina-titta`, `alina-tillbaka`, `bygg-klick` (tid sedan sidladdningen till första trycket, en gång per sidladdning), `bygg-fel`, `cta-*`, `visa-mobil` | Headern `x-quick-view` med mejlets korta länk; svarar 403 utan den |
+| `POST /api/kostnadsfri/steg` från byggaren | `byggare-visad`, `byggare-tid` (synlig tid; skickas också när registreringsrutan öppnas, innan en inloggning i rutan byter session) | Inloggat osparat kampanjkonto och kampanjkvittot för samma slug; aktiveringsmejlets id ur inbjudans markör, bara när byggaren öppnades från mejlets länk |
+
+Den klassiska vägen och mejlets längre reservadress skickar inga händelser.
+Klientens händelser buntas (högst 20 per anrop, 4 kB) och skickas med
+`keepalive` när sidan döljs. Båda ändpunkterna har rate limit-nyckeln
+`kostnadsfri:steg` och svarar 204. Ett DB-fel ger 503 och sidan går vidare.
+Händelserna skickas utan cookie-samtycke, som stegen på mejlvägen (beslut D6),
+och integritetspolicyns avsnitt 3a räknar upp dem (ägarbeslut 2026-12-08).
+
+**Registreringen vid åtgärd.** Raden «Spara kontot» finns inte längre;
+kampanjkontot registreras när kunden trycker på Ladda ner, Exportera till GitHub
+eller Publicera (beslutet 2026-12-08). De stegen skriver servern i `page_views`,
+inte i trattloggen, under `/registrering-kampanj/<steg>[/<åtgärd>]`
+(`campaign-register-events.ts`; åtgärd `ladda-ner`, `github` eller `publicera`,
+där versionshistorikens Exportera räknas som `ladda-ner`):
+
+| Steg | Skrivs av | När |
+|---|---|---|
+| `visad/<åtgärd>` | `POST /api/kostnadsfri/claim` `start` | Registreringsrutan öppnas för ett osparat kampanjkonto |
+| `klar[/<åtgärd>]` | `POST /api/kostnadsfri/claim` `complete` | Projekten har flyttats till kundens konto; utan åtgärd när webbläsaren saknade sparbegäran |
+| `aterupptagen/<åtgärd>` | `POST /api/kostnadsfri/claim` `resumed` | Byggaren startade nedladdningen eller öppnade GitHub-exporten eller publiceringsrutan efter registreringen. Servern skriver bara när kampanjkvittot finns och inbjudans sparade kampanjkonto har sin förmån på den inloggades konto; inget annat ändras |
+
+Radens `user_id` är alltid kampanjkontot (för `klar` ur den signerade
+biljetten), så kampanjkontots e-post (`kostnadsfriCampaignEmail`) pekar ut
+inbjudan. `klar`-rader som skrevs med kundens eget id före 2026-12-08 kan inte
+knytas och redovisas som okopplade. Webbläsarens beacon nekas hela trädet.
+
+Läsningen grupperar i SQL per besök och använder samma verifierade join som
+stegen: accepterat mejl, samma slug, rad skriven efter `smtp_accepted_at`.
+Adminens stegtratt (`GET /api/admin/kostnadsfri`, `stepFunnel.detail`) visar för
+samma kohort:
+
+- steg till steg: accepterat, klick, laddat, fråga, Bygg vår sajt, byggstart, första bygget klart, tryckte på Ladda ner, GitHub eller Publicera (registreringsrutans `visad`) och sparat konto, med andel av steget före och av accepterade;
+- var mottagarna stannade (sista nådda steget);
+- frågorna: visad, besvarad, hoppad över, lämnade här och median tid till svar. I kuben räknas en fråga som visad när dess sida är i bild: alla frågor på en gång från 640 px (brytpunkten avgör, inte nätets mätta bredd), den sida som bläddrats fram på mobil. Tiden till svar räknas därifrån, så den andra och tredje frågans tid på en bred skärm innehåller tiden för frågorna före. Ett ändrat svar skriver inget nytt utfall, och den som tryckte på byggknappen med en fråga obesvarad räknas inte som att den lämnade frågan;
+- engagemang: synlig tid, återbesök (minst 30 minuter efter första besöket), röst, byggaren, misslyckade byggen och byggtid;
+- knapptryck och samma tratt per kampanj, bransch och dag.
+
+Ett steg räknas som nått när mottagaren nått det eller ett senare steg. Första
+bygget klart räknas när genereringsloggen (`engine_generation_logs`) har en
+lyckad körning efter mejlets `byggstart` för byggarchatten, eller när
+`completedEdits` är minst 1. Kunde trattloggen inte läsas är
+`detail.available=false` och stegtratten visas som förut.
+
+`stepFunnel.registration` visar registreringens steg per åtgärd (rutan öppnades,
+registrerade sig, åtgärden fortsatte), räknade som distinkta kampanjkonton, dels
+för kampanjkonton vars bygge hör till ett mejl i kohorten, dels för alla
+kampanjkonton (även den klassiska vägen). Det läses ur `page_views` och kräver
+ingen migration; kunde stegen inte läsas är `registration.available=false`.
+Sparat konto i stegtratten är fortfarande tillståndet (`users.provider`), medan
+`klar` är händelsen och säger vilken åtgärd som ledde dit.
+
+**Kampanj, bransch och dag.** `kostnadsfri_mail_events` har additiva kolumner
+`industry` (registrets etikett vid utskicket), `industry_theme` (temat ur
+`quickThemeForIndustry`, eller `original`) och `campaign` (avsändarens valfria
+etikett, se `mailEvent.campaign` nedan). De fylls för nya mejl och, när de saknas,
+när samma mejl går vidare (till exempel till `accepted`); historiken backfylls inte.
+Kampanj är `campaign`, annars `flow_id`. Bransch är mejlets `industry_theme`,
+annars förslagets sparade tema (`quickDemo.site.template`), annars temat ur
+inbjudans `industry` (deterministiskt, inget skrivs). Dag är svenskt datum för
+`smtp_accepted_at`.
+
 ## Registrera ett accepterat mejl
 
 `POST /api/kostnadsfri` kräver `x-api-key`. Det befintliga underlaget behålls.
@@ -223,6 +428,15 @@ Ett nytt utskick kan dessutom skicka:
   }
 }
 ```
+
+Sedan 2026-12-08 kan `mailEvent` också ha `campaign` (högst 80 tecken), en fri
+etikett för kampanjen som adminens tratt grupperar på, till exempel
+`"Direktlänken"`. `null`, tom sträng och bara blanksteg betyder ingen etikett
+och sparas som `null`; mejlet registreras ändå. Fältet är inte en del av
+mejlets identitet: ett omprov med eller utan `campaign` är fortfarande
+`duplicate`. Ett saknat värde fylls i när
+samma mejl går vidare, till exempel från `scheduled` till `accepted`. Bransch
+sparas från requestens `industry`, annars inbjudans.
 
 `messageId` är de 32 hextecknen från
 `sha256("render-mail-flow-v1:" + flowId + ":" + jobId).slice(0, 32)`.

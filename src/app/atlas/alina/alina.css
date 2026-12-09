@@ -1,0 +1,372 @@
+/* «Alinas väg till byggaren» (/atlas/alina): the atlas's dark rose look, one reading column. */
+.vag-shell {
+  --vag-bg: #161318;
+  --vag-panel: #211c23;
+  --vag-line: #453944;
+  --vag-muted: #beb1bf;
+  --vag-rose: #ffaccb;
+  --vag-green: #a6e3c4;
+  --vag-mono: ui-monospace, "Cascadia Code", monospace;
+  color-scheme: dark;
+  min-height: 100dvh;
+  border: 3px solid #cb749c;
+  color: #fff4f8;
+  background: radial-gradient(ellipse at 16% 0%, #34232d 0%, transparent 49%), var(--vag-bg);
+  font-family: var(--font-geist-sans, Inter), system-ui, sans-serif;
+  line-height: 1.5;
+}
+.vag-shell *,
+.vag-shell *::before,
+.vag-shell *::after {
+  box-sizing: border-box;
+}
+.vag-shell a {
+  color: var(--vag-rose);
+}
+.vag-shell :is(a, pre):focus-visible {
+  outline: 2px solid var(--vag-rose);
+  outline-offset: 3px;
+}
+.vag-shell q {
+  quotes: "«" "»";
+}
+.vag-shell code {
+  font-family: var(--vag-mono);
+  font-size: 0.86em;
+  overflow-wrap: anywhere;
+}
+.vag-bar,
+.vag-body {
+  max-width: 64rem;
+  margin-inline: auto;
+  padding-inline: clamp(12px, 4vw, 40px);
+}
+.vag-bar {
+  min-height: 56px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  border-bottom: 1px solid #ffffff12;
+}
+.vag-brand {
+  font-size: 14px;
+  font-weight: 650;
+  text-decoration: none;
+  padding-block: 8px;
+}
+.vag-shell .vag-brand {
+  color: #fff4f8;
+}
+.vag-brand i {
+  color: #826f7d;
+  font-style: normal;
+  font-weight: 400;
+}
+.vag-brand span {
+  color: var(--vag-muted);
+  font-weight: 450;
+}
+.vag-back {
+  font-size: 13px;
+  padding-block: 8px;
+}
+.vag-body {
+  padding-block: clamp(20px, 4vh, 44px) 48px;
+  display: grid;
+  gap: 24px;
+}
+.vag-heading h1 {
+  margin: 0 0 8px;
+  font-size: clamp(1.8rem, 5vw, 2.6rem);
+  line-height: 1.1;
+}
+.vag-heading p {
+  margin: 0;
+  max-width: 66ch;
+  color: var(--vag-muted);
+}
+.vag-shell h2,
+.vag-shell h3,
+.vag-shell h4 {
+  margin: 0;
+  line-height: 1.25;
+}
+.vag-shell h2 {
+  font-size: 1.25rem;
+}
+.vag-shell h3 {
+  font-size: 0.95rem;
+  color: var(--vag-rose);
+  margin-top: 6px;
+}
+.vag-shell h4 {
+  font-size: 1rem;
+}
+.vag-shell p {
+  margin: 0;
+  max-width: 72ch;
+}
+.vag-panel,
+.vag-step {
+  display: grid;
+  gap: 12px;
+  padding: clamp(14px, 3vw, 24px);
+  border: 1px solid var(--vag-line);
+  border-radius: 12px;
+  background: var(--vag-panel);
+  min-width: 0;
+}
+.vag-small {
+  font-size: 0.86rem;
+  color: var(--vag-muted);
+}
+.vag-muted {
+  color: var(--vag-muted);
+  font-size: 0.88em;
+}
+.vag-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  gap: 8px;
+}
+.vag-facts > div {
+  padding: 8px 12px;
+  border: 1px solid var(--vag-line);
+  border-radius: 8px;
+  min-width: 0;
+}
+.vag-facts .vag-wide {
+  grid-column: 1 / -1;
+}
+.vag-facts dt {
+  font-size: 0.76rem;
+  color: var(--vag-muted);
+}
+.vag-facts dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+.vag-chipgroup {
+  display: grid;
+  gap: 6px;
+}
+.vag-chiplabel {
+  font-size: 0.82rem;
+  color: var(--vag-muted);
+}
+.vag-chipgroup ul,
+.vag-toc ol,
+.vag-steps,
+.vag-sources ul,
+.vag-choices,
+.vag-tips,
+.vag-events,
+.vag-route,
+.vag-questions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.vag-chipgroup ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.vag-shell .vag-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid #6b5263;
+  border-radius: 999px;
+  color: #fff4f8;
+  text-decoration: none;
+  font-size: 0.88rem;
+}
+.vag-shell .vag-chip:hover {
+  border-color: var(--vag-rose);
+}
+.vag-shell .vag-chip[aria-current="true"] {
+  background: var(--vag-rose);
+  border-color: var(--vag-rose);
+  color: #3d172a;
+  font-weight: 600;
+}
+.vag-toc ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 0.88rem;
+}
+.vag-toc a {
+  display: inline-block;
+  padding-block: 4px;
+}
+.vag-steps {
+  display: grid;
+  gap: 16px;
+}
+.vag-step {
+  scroll-margin-top: 12px;
+}
+.vag-stephead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.vag-number {
+  display: inline-grid;
+  place-items: center;
+  width: 1.8rem;
+  height: 1.8rem;
+  margin-right: 6px;
+  border-radius: 8px;
+  background: var(--vag-rose);
+  color: #3d172a;
+  font-size: 0.95rem;
+}
+.vag-mark {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border: 1px solid var(--vag-line);
+  border-radius: 999px;
+  font-size: 0.74rem;
+  color: var(--vag-muted);
+  white-space: nowrap;
+}
+.vag-stephead .vag-mark {
+  margin-left: 0;
+}
+.vag-mark-accent {
+  border-color: #3f7a5f;
+  color: var(--vag-green);
+}
+.vag-mark-chosen {
+  border-color: var(--vag-rose);
+  color: var(--vag-rose);
+}
+.vag-limit {
+  font-size: 0.86rem;
+  padding: 6px 12px;
+  border-left: 3px solid #826f7d;
+  color: var(--vag-muted);
+}
+.vag-quote {
+  padding-left: 12px;
+  border-left: 3px solid var(--vag-rose);
+}
+.vag-route {
+  display: grid;
+  gap: 6px;
+}
+.vag-route li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+.vag-route li + li::before {
+  content: "→";
+  color: var(--vag-muted);
+}
+.vag-route span {
+  color: var(--vag-muted);
+  font-size: 0.88rem;
+}
+.vag-questions {
+  display: grid;
+  gap: 14px;
+}
+.vag-questions > li {
+  display: grid;
+  gap: 6px;
+}
+.vag-choices {
+  display: grid;
+  gap: 4px;
+}
+.vag-choices li {
+  padding: 4px 0;
+  border-bottom: 1px solid #ffffff0d;
+}
+.vag-choices code {
+  color: var(--vag-muted);
+  margin-left: 6px;
+}
+.vag-pre {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.vag-pre figcaption {
+  font-size: 0.82rem;
+  color: var(--vag-muted);
+}
+.vag-pre pre {
+  margin: 0;
+  max-height: 26rem;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--vag-line);
+  border-radius: 8px;
+  background: #120f14;
+  font-family: var(--vag-mono);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.vag-tips {
+  display: grid;
+  gap: 10px;
+}
+.vag-tips li {
+  display: grid;
+  gap: 2px;
+}
+.vag-tips span {
+  color: var(--vag-muted);
+}
+.vag-shell .vag-request {
+  color: #fff4f8;
+  font-size: 0.9rem;
+}
+.vag-group {
+  display: grid;
+  gap: 6px;
+}
+.vag-events {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.vag-events li {
+  padding: 3px 8px;
+  border: 1px solid var(--vag-line);
+  border-radius: 6px;
+  font-size: 0.86rem;
+}
+.vag-sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 8px 20px;
+  padding-top: 10px;
+  border-top: 1px solid var(--vag-line);
+  font-size: 0.84rem;
+}
+.vag-sources ul {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+}
+.vag-sources a {
+  display: inline-block;
+  padding-block: 2px;
+}

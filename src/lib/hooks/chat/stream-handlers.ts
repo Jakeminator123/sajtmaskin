@@ -215,5 +215,6 @@ export async function handleSseStream(
     hasRecoveredArtifact: state.recoveredArtifactSignal,
     versionIdFromStream: state.versionIdFromStream,
     ...(state.savedVersionId && { savedVersionId: state.savedVersionId }),
+    ...(state.savedVersionId && state.changeNotApplied && { changeNotApplied: state.changeNotApplied }),
   };
 }

@@ -38,7 +38,10 @@ type ProviderProps = {
   digestEnabled: boolean;
 };
 
-function saveBuild(versionId: string, origin?: Pick<BuilderVersionSavedDetail, "actionId" | "turnId" | "baseVersionId">) {
+function saveBuild(
+  versionId: string,
+  origin?: Pick<BuilderVersionSavedDetail, "actionId" | "turnId" | "baseVersionId" | "changeNotApplied">,
+) {
   act(() => window.dispatchEvent(new CustomEvent(BUILDER_VERSION_SAVED_EVENT, {
     detail: { chatId: "chat_1", versionId, ...origin },
   })));
@@ -586,6 +589,75 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     });
     expect(searchBodies).toHaveLength(1);
     expect(chatCalls).toHaveLength(1);
+  });
+
+  it("söker i registerkatalogen åt agenten och svarar med en intern tur", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    const directoryBodies: string[] = [];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/openclaw/health")) {
+        return new Response(
+          JSON.stringify({ status: "ok", readiness: "ready", surfaceEnabled: true, editEnabled: false, debugEnabled: false }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/agent-messages")) {
+        return new Response(JSON.stringify({ messages: [] }), { status: 200 });
+      }
+      if (url.endsWith("/registry-directory")) {
+        directoryBodies.push(String(init?.body ?? ""));
+        return new Response(JSON.stringify({
+          ok: true,
+          search: {
+            totalRegistries: 653, totalItems: 187_302, enabled: ["@shadcn", "@shadcnblocks"],
+            results: [{ query: "animated text", hits: [
+              { name: "@magicui", description: "Animated components.", itemCount: 258, health: "healthy", enabled: false },
+            ] }],
+          },
+        }), { status: 200 });
+      }
+      if (url === "/api/openclaw/chat") {
+        chatCalls.push(String(init?.body ?? ""));
+        return new Response("", { status: 503 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const { seen } = renderProvider();
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+
+    act(() => {
+      useOpenClawStore.getState().addMessage({
+        id: "u1", role: "user", content: "Finns det något bibliotek med animerade rubriker?", timestamp: Date.now(), kind: "chat",
+      });
+      useOpenClawStore.getState().addMessage({
+        id: "a1",
+        role: "assistant",
+        timestamp: Date.now(),
+        kind: "chat",
+        content: [
+          "Jag tittar i registerkatalogen.",
+          "<openclaw-action>",
+          JSON.stringify({ type: "search_registries", queries: ["animated text"] }),
+          "</openclaw-action>",
+        ].join("\n"),
+      });
+    });
+
+    await waitFor(() => {
+      const turn = useOpenClawStore
+        .getState()
+        .messages.find((message) => message.content.startsWith("[Registerkatalog]"));
+      expect(turn?.kind).toBe("internal");
+      expect(turn?.content).toContain("- @magicui | inte påslaget | 258 poster | «Animated components.»");
+    });
+    expect(directoryBodies).toEqual([JSON.stringify({ queries: ["animated text"] })]);
+    await waitFor(() => expect(chatCalls.length).toBe(1));
+    expect(useOpenClawStore.getState().messages.at(-1)?.originatingTurnId).toBe("u1");
+    // Bara katalogen: ingen filläsning och ingen blocksökning.
+    expect(fetchMock.mock.calls.some((call) => /\/files|\/component-search/u.test(String(call[0])))).toBe(false);
   });
 
   it("väcker en digest bara efter ett sparat byggresultat", async () => {
@@ -1261,6 +1333,31 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     rerenderWith({ activeVersionStatus: "promoted" });
     await waitFor(() => expect(useOpenClawStore.getState().messages).toContainEqual(expect.objectContaining({
       id: "build-outcome:v1", originatingTurnId: "T1", content: expect.stringContaining("klar och godkänd"),
+    })));
+    expect(chatCalls).toHaveLength(0);
+  });
+
+  // Spår O, bygge 1: vakten backade hela ändringen men raden sa «Versionen är
+  // klar men med anmärkningar».
+  it("does not call a reverted follow-up done in the outcome row", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    fetchMock.mockImplementation(healthOkFetch(chatCalls));
+    const { seen, rerenderWith } = renderProvider("chat_1", { activeVersionStatus: "verifying", digestEnabled: false });
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+    act(() => useOpenClawStore.setState({
+      editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"],
+      messages: [{ id: "T1", role: "user", allowBuild: true, content: "Ta bort alla rader där det står «anges senare».", timestamp: Date.now() }],
+    }));
+    markMissionAwaitingResult("T1", useOpenClawStore.getState().scopeKey, undefined, "A1");
+    saveBuild("v1", {
+      actionId: "A1", turnId: "T1", baseVersionId: "v0",
+      changeNotApplied: { reason: "Ändringsskyddet stoppade den eftersom den tog bort ett formulär, och jag kunde inte bekräfta att du bad om det." },
+    });
+    rerenderWith({ activeVersionStatus: "degraded" });
+    await waitFor(() => expect(useOpenClawStore.getState().messages).toContainEqual(expect.objectContaining({
+      id: "build-outcome:v1",
+      content: "Byggresultat för version v1. Versionen är densamma som förut eftersom ändringen inte kunde genomföras. Bygget utgick från v0.",
     })));
     expect(chatCalls).toHaveLength(0);
   });

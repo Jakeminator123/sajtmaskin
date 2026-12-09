@@ -146,6 +146,12 @@ describe("consumeQuickStart", () => {
     expect(first.prompt).toContain("Provekafé AB");
     expect(first.prompt).toContain("«Vi bakar allt själva»");
     for (const hidden of ["556000-0000", "kontakt@provekafe.example", "Pia Provsson", "Kafégatan"]) expect(first.prompt).not.toContain(hidden);
+    // Alinas råd under bygget följer med svaret: fast manus, inga registeruppgifter.
+    expect(first.guide?.tips.at(-1)?.id).toBe("startpunkt");
+    expect(first.guide?.goals.length).toBeGreaterThan(1);
+    for (const hidden of ["Provekafé", "556000-0000", "kontakt@provekafe.example", "Pia Provsson", "Kafégatan", "Vi bakar allt själva"]) {
+      expect(JSON.stringify(first.guide)).not.toContain(hidden);
+    }
     expect(effects.policy).toHaveBeenCalledWith({ projectId, userId: ownerId, chatId, phase: "continuation" });
     expect(fixture.locks).toContain("kostnadsfri_pages");
     expect(storedRecord()?.consumedAt).toEqual(expect.any(Number));

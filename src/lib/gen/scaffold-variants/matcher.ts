@@ -182,6 +182,7 @@ function scoreVariant(
   styleKeywordsLower: string[],
   toneKeywordsLower: string[],
   promptDomain: DomainProfile,
+  wordScoring = true,
 ): number {
   // Tidigare: `let score = variant.default ? 1 : 0;` — gav default-varianten
   // en poäng-fördel även när inga keywords matchade. Konsekvens: för prompts
@@ -195,10 +196,12 @@ function scoreVariant(
   // config/domain-rules.json; utan det här fick "Snickare i Umeå" poäng 0 och
   // en slumpad variant, eftersom inget variant-keyword nämner hantverk.
   let keywordHits = variant.domainProfiles?.includes(promptDomain) ? 1 : 0;
+  // Plan 2026-12-08 PR-7: the interpretation reserve reads no words from the
+  // order. Structured style and tone (the brief's and Byggval's) still count.
   for (const keyword of variant.keywords) {
     const lower = keyword.toLowerCase();
     const wordBoundary = buildKeywordWordPattern(lower);
-    if (wordBoundary.test(promptLower)) {
+    if (wordScoring && wordBoundary.test(promptLower)) {
       keywordHits += 1;
       continue;
     }
@@ -216,7 +219,7 @@ function scoreVariant(
   // Färglägesboosten läser prompt + strukturerade style/tone-keywords: Byggval
   // skickar "dark mode"/"light mode" via styleKeywordsHint i stället för
   // prompt-text, och brief-keywords kan bära samma signal.
-  const colorSignalText = [promptLower, ...styleKeywordsLower, ...toneKeywordsLower].join(" ");
+  const colorSignalText = [...(wordScoring ? [promptLower] : []), ...styleKeywordsLower, ...toneKeywordsLower].join(" ");
   if (
     variant.colorMode === "dark" &&
     /\b(dark|mörk|noir|black|svart|terminal)\b/i.test(colorSignalText)
@@ -358,9 +361,9 @@ export function shortlistDesignVariants(
     .filter((variant) => variant.id !== excludeVariantId);
   const first = pickScaffoldVariant({ ...input, styleKeywords: style });
   const tone = (input.toneKeywords ?? []).map((value) => value.toLowerCase());
-  const domain = inferDomain(input.prompt);
+  const domain = input.domainProfile ?? inferDomain(input.prompt);
   const ranked = candidates
-    .map((variant) => ({ variant, score: scoreVariant(variant, prompt, style, tone, domain) }))
+    .map((variant) => ({ variant, score: scoreVariant(variant, prompt, style, tone, domain, input.wordScoring !== false) }))
     .sort((a, b) => b.score - a.score || a.variant.id.localeCompare(b.variant.id));
   // Give two alternatives even when jargon yields no signal. Rotate zero-score
   // candidates deterministically instead of always surfacing the first ids.
@@ -390,12 +393,14 @@ export function pickScaffoldVariantWithReceipt(input: PickScaffoldVariantInput):
   const promptLower = input.prompt.toLowerCase();
   const styleKeywordsLower = (input.styleKeywords ?? []).map((value) => value.toLowerCase());
   const toneKeywordsLower = (input.toneKeywords ?? []).map((value) => value.toLowerCase());
-  const promptDomain = inferDomain(input.prompt);
+  const promptDomain = input.domainProfile ?? inferDomain(input.prompt);
 
   const ranked = variants
     .map((variant) => ({
       variant,
-      score: scoreVariant(variant, promptLower, styleKeywordsLower, toneKeywordsLower, promptDomain),
+      score: scoreVariant(
+        variant, promptLower, styleKeywordsLower, toneKeywordsLower, promptDomain, input.wordScoring !== false,
+      ),
     }))
     .sort((a, b) => b.score - a.score || a.variant.id.localeCompare(b.variant.id));
 

@@ -1,0 +1,9 @@
+{
+  "id": "resend-contact-form",
+  "date": "2026-12-09",
+  "commit": "ab00301a42b87453e882653ac00ea7261df9e443",
+  "contentHash": "sha256:e5e3022a490219576b1200019813d2290302bb38d604d62147d10b2b3afc0bb5",
+  "levels": ["build", "demo", "live"],
+  "runUrl": "https://github.com/Jakeminator123/sajtmaskin/actions/runs/48245896256",
+  "notes": "Arbetsflödet provider-live. ok build: projektet byggdes med next build; ok demo: utan nyckel: ok med demo=true, inget utskick; ok live: provmejl skickat via Resend till CONTACT_EMAIL_TO (Resend tog emot utskicket); ok wrong-key: fel nyckel: 502 send-failed. setupUrl-länken svarade 200 samma dag. Inte prövat: att mejlet kom fram i inkorgen."
+}

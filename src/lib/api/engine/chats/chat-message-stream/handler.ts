@@ -52,6 +52,7 @@ import {
   resolveChatPreferredVersionId,
   resolveFollowUpPreviousBase,
 } from "@/lib/gen/version-manager";
+import { KOSTNADSFRI_DRAFT_EDIT_KIND, KOSTNADSFRI_DRAFT_NEEDS_BUILD } from "@/lib/kostnadsfri/draft-version";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { PROMPT_SOURCE_UI_PART_TYPE } from "@/lib/builder/types";
 import { readRunStatusForChat } from "@/lib/logging/run-status-reader";
@@ -91,7 +92,10 @@ import { parseChatRequestMeta } from "../parse-chat-request-meta";
 import { buildStreamErrorResponse } from "../stream-error-response";
 import { readCustomerIntentForPrompt, readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
 import { tryGenerateCustomerIntent } from "@/lib/builder/site-brief-generation";
+import type { OrchestrationInput } from "@/lib/gen/orchestrate";
+import { skipsCustomerInterpretation } from "@/lib/gen/orchestrate/interpretation";
 import { runCodegenTurn } from "./codegen-turn";
+import { runCampaignFirstBuildPhase } from "./campaign-first-build-phase";
 import { runClearRedesignDeltaBriefPhase } from "./delta-brief-phase";
 import {
   consumeF3MarkerPhaseB,
@@ -367,6 +371,16 @@ export async function handleMessageStreamRequest(
             message: "Blockets källa gick inte att läsa från registret just nu. Välj ett annat alternativ eller försök igen om en stund.",
           }, { status: 409 }));
         }
+        // B4: Alinas förlagor i start_build. Läses här, före lås och krediter,
+        // och bara på servern: en licensierad källa når aldrig kundens webbläsare.
+        // Ett oläsbart block hoppas över; det är ett förslag, inte kundens blockval.
+        const agentComponentSeeds = !acceptedRegistryChoice && !acceptedRegistryReference &&
+            registryOrder?.references?.components?.length
+          ? await import("@/lib/openclaw/component-source.server")
+            .then(({ buildAgentComponentSeeds }) =>
+              buildAgentComponentSeeds(registryOrder.references?.components, { signal: generationAbortSignal(req) }))
+            .catch(() => null)
+          : null;
         const heroCorrectionRevision = meta?.heroCorrectionFilesRevision;
         const postBuildRepairRevision = meta?.postBuildRepairFilesRevision;
         const repairExecution = meta?.postBuildRepairExecution;
@@ -445,6 +459,17 @@ export async function handleMessageStreamRequest(
 
         const previousBase = await resolveFollowUpPreviousBase(chatId, metaEngineBaseVersionId);
         const previousFiles = previousBase.files;
+        // Kampanjens utkast är en förlaga (`draft-version.ts`). En reparation
+        // skriver över sin målversion och ett integrationsbygge ärver sin
+        // designversion, så båda kräver en byggd version: aldrig utkastet som
+        // mål, och aldrig en tom bas i en chatt som bara har utkastet.
+        if (metaPromptSourceKind === "autofix" || parsedMeta.lifecycleStage === "integrations") {
+          const drafts = existingVersionsForChat.filter((v) => v.edit_kind === KOSTNADSFRI_DRAFT_EDIT_KIND);
+          if (drafts.length > 0 &&
+              (!previousBase.versionId || drafts.some((v) => v.id === metaEngineBaseVersionId))) {
+            return attachSessionCookie(NextResponse.json(KOSTNADSFRI_DRAFT_NEEDS_BUILD, { status: 409 }));
+          }
+        }
         // Kundens sida och placering binds mot den sparade versionens filer:
         // instruktionen namnger sidfilen och filkontexten fäster den nedan.
         const registryReferenceBuild = acceptedRegistryReference && registryReferenceSource
@@ -829,6 +854,29 @@ export async function handleMessageStreamRequest(
           parsedMeta,
         });
         metaBrief = deltaBriefPhase.brief;
+        // Kampanjens första bygge efter Alinas frågor: chattens enda version är
+        // utkastet, som är en referens och ingen bas. Servern skriver briefen
+        // och lägger företagets uppgifter, svaren och utkastets utseende till
+        // kodgenereringen (se `campaign-first-build-phase.ts`).
+        const campaignFirstBuild =
+          !hasFollowUpBase && versionsQuerySucceeded && !metaPlanMode && metaPromptSourceKind !== "autofix" &&
+          !parsedMeta.brief && engineChat.project_id &&
+          existingVersionsForChat.some((v) => v.edit_kind === KOSTNADSFRI_DRAFT_EDIT_KIND)
+            ? await runCampaignFirstBuildPhase({
+                chatId,
+                projectId: engineChat.project_id,
+                message: followUpIntentMessage,
+                metaPromptAssistModel,
+                resolvedModelTier,
+                resolvedImageGenerations,
+                req,
+                parsedMeta,
+              })
+            : null;
+        if (campaignFirstBuild) {
+          metaBrief = campaignFirstBuild.brief ?? metaBrief;
+          optimizedMessage = [optimizedMessage, campaignFirstBuild.context].join("\n\n");
+        }
         let versionExcerptBudget = 0;
         if (hasFollowUpBase) {
           const followUpFileContext = buildFollowUpFileContextDecision({
@@ -962,9 +1010,25 @@ export async function handleMessageStreamRequest(
         const explicitOriginal = readOriginalCustomerPrompt(parsedMeta, "");
         const originalCustomerPrompt = explicitOriginal || followUpIntentMessage;
         const isPlanContinuation = !hasFollowUpBase && !metaPlanMode && Boolean(persistedScaffoldId);
-        const customerIntent = metaPromptSourceTechnical || confirmedHeroOrder || acceptedRegistryBlock ||
-          registryReferenceInstructions ||
-          (!explicitOriginal && (metaPromptSourcePreservePayload || isPlanContinuation))
+        // Filled only outside `keyword` (tryGenerateCustomerIntent calls back then;
+        // on `interpretation` a fresh delta brief's raw v2 customerIntent comes first).
+        const interpretationShadow: Pick<OrchestrationInput, "interpretationCandidate" | "interpretationExempt"> = {};
+        const skipsCustomerIntent = skipsCustomerInterpretation({
+          technical: Boolean(metaPromptSourceTechnical),
+          confirmedHeroOrder: Boolean(confirmedHeroOrder),
+          acceptedRegistryBlock: Boolean(acceptedRegistryBlock),
+          registryReferenceInstructions: Boolean(registryReferenceInstructions),
+          explicitOriginal: Boolean(explicitOriginal),
+          preservePayload: Boolean(metaPromptSourcePreservePayload),
+          planContinuation: isPlanContinuation,
+        });
+        // A turn that skips the customer interpretation on purpose keeps
+        // today's capability path on `interpretation` (finding F1 on #2068).
+        if (skipsCustomerIntent) interpretationShadow.interpretationExempt = true;
+        if (!skipsCustomerIntent && deltaBriefPhase.interpretationCandidate !== undefined) {
+          interpretationShadow.interpretationCandidate = { value: deltaBriefPhase.interpretationCandidate, source: "brief" };
+        }
+        const customerIntent = skipsCustomerIntent
           ? null
           : readCustomerIntentForPrompt(
               deltaBriefPhase.skipReason === "structured_prompt" ? null : deltaBriefPhase.brief?.customerIntent,
@@ -974,6 +1038,10 @@ export async function handleMessageStreamRequest(
               modelTier: resolvedModelTier,
               assistModelHint: metaPromptAssistModel,
               signal: generationAbortSignal(req),
+              previousFilePaths: previousFiles.map(({ path }) => path),
+              onInterpretation: (value) => {
+                interpretationShadow.interpretationCandidate = { value, source: "intent" };
+              },
             });
 
         if (metaPlanMode) {
@@ -987,6 +1055,7 @@ export async function handleMessageStreamRequest(
             followUpIntentMessage,
             originalCustomerPrompt,
             customerIntent,
+            interpretationExempt: interpretationShadow.interpretationExempt,
             metaBuildIntent,
             metaScaffoldMode,
             parsedMeta,
@@ -1080,10 +1149,15 @@ export async function handleMessageStreamRequest(
             ? [optimizedMessage, registryBlockInstructions(acceptedRegistryBlock, registryOrder?.registryImageRedactions)].join("\n\n")
             : registryReferenceInstructions
               ? [optimizedMessage, registryReferenceInstructions].join("\n\n")
-              : appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null),
+              : [appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null), agentComponentSeeds]
+                .filter(Boolean).join("\n\n"),
           followUpIntentMessage,
           originalCustomerPrompt,
           customerIntent,
+          // Named fields, not a spread, so the compiler checks that the codegen
+          // turn carries both (finding 1 on #2068, 51a151697).
+          interpretationCandidate: interpretationShadow.interpretationCandidate,
+          interpretationExempt: interpretationShadow.interpretationExempt,
           metaBuildIntent,
           metaBuildMethod,
           metaPromptSourceKind,

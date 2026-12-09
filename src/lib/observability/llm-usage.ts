@@ -387,10 +387,36 @@ export async function flushPendingUsageWrites(): Promise<void> {
   }
 }
 
+/**
+ * Lyssnare i processen (eval-lanen `--interpretation-live` mäter kostnaden per
+ * tolkning utan databas). Får aldrig fälla en skrivning: varje lyssnare körs i
+ * try/catch, och utan lyssnare är detta en tom loop.
+ */
+const usageListeners = new Set<(record: CreateLlmUsageRecord) => void>();
+
+/** Lyssna på varje byggd förbrukningsrad i processen. Returnerar avregistreringen. */
+export function observeLlmUsage(listener: (record: CreateLlmUsageRecord) => void): () => void {
+  usageListeners.add(listener);
+  return () => {
+    usageListeners.delete(listener);
+  };
+}
+
+function notifyUsageListeners(record: CreateLlmUsageRecord): void {
+  for (const listener of usageListeners) {
+    try {
+      listener(record);
+    } catch {
+      // En trasig lyssnare får aldrig påverka loggningen.
+    }
+  }
+}
+
 /** Samma sak men väntbar — för tester och för `after()`-kontexter. */
 export async function recordLlmUsageAsync(input: RecordLlmUsageInput): Promise<void> {
   try {
     const record = buildLlmUsageRecord(input);
+    if (record) notifyUsageListeners(record);
     if (!record || !dbEnvPresent()) return;
     const { dbConfigured } = await import("@/lib/db/client");
     if (!dbConfigured) return;

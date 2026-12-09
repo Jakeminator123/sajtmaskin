@@ -7,11 +7,14 @@
  * Embeddings still override generic defaults (`landing-page` / `base-nextjs`)
  * when similarity clears the floor and safety guards pass.
  *
- * `SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH=off` skips keyword *selection* (defaults
- * to intent baseline) so experiments can lean on embeddings + brief.
+ * `scaffoldSelection=interpretation` (or the older
+ * `SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH=off`) skips keyword *selection*: the
+ * brief's `starter` decides (`starter.ts`) and this matcher is the reserve,
+ * intent baseline plus embeddings ({@link isScaffoldKeywordMatchDisabled}).
  *
  * Only matches against internal scaffolds in registry.ts.
  */
+import { getInterpretationMode } from "@/lib/ai-models/load-manifest";
 import type { ScaffoldManifest } from "./types";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import {
@@ -119,7 +122,9 @@ export type ScaffoldSelectionMethod =
   | "keyword"
   | "embedding"
   | "agreement"
-  | "default";
+  | "default"
+  /** The first-build brief's validated `starter` (scaffoldSelection=interpretation). */
+  | "interpretation";
 
 export type ScaffoldSelectionConfidence = "high" | "medium" | "low";
 
@@ -497,8 +502,16 @@ const KEYWORD_STRENGTH_CAP = 12;
  */
 const DEFAULT_EMBED_VS_KEYWORD_BIAS = 0.65;
 
-/** True → `matchScaffold()` does not use keyword lists; returns intent baseline only. */
+/**
+ * True → keyword lists select no scaffold: `matchScaffold()` returns the
+ * intent baseline and `matchScaffoldAuto()` lets only embeddings challenge it.
+ * One switch owns this (plan 2026-12-08 §5.9): `scaffoldSelection` in
+ * `interpretation`, where the brief's `starter` decides and this is the
+ * reserve. `SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH=off` is the older spelling of
+ * the same reserve and stays an alias until PR-11 removes the keyword path.
+ */
 export function isScaffoldKeywordMatchDisabled(): boolean {
+  if (getInterpretationMode("scaffoldSelection") === "interpretation") return true;
   const v = process.env.SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH?.trim().toLowerCase();
   if (!v) return false;
   return v === "0" || v === "false" || v === "off" || v === "disabled";

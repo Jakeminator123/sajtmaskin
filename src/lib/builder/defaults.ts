@@ -52,11 +52,14 @@ const MODEL_TIER_HINTS: Partial<Record<ModelTier, string>> = {
   max: "rekommenderad",
   premium: "mest genomarbetad",
   anthropic: "jämför",
-  ultra: "starkast",
+  "ultra-opus": "Claude Opus",
+  ultra: "GPT Astra",
+  super: "starkast",
 };
 
 /**
- * Builder-selectable tiers in slider order (Låg → Mellan → Hög → Extra hög).
+ * Builder-selectable tiers in ladder order (Låg → Mellan → Hög → Extra hög
+ * Opus/Astra → Super). The slider groups them by `MODEL_TIER_LEVELS`.
  * Labels/descriptions come from the catalog so UI, pricing and backoffice
  * cannot drift apart. `codex` and `anthropic` are not offered (hidden tiers).
  */

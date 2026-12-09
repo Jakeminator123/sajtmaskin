@@ -48,7 +48,7 @@ import { permitsStorefrontGuidance } from "@/lib/builder/domain-inference";
 import { debugLog } from "@/lib/utils/debug";
 import { SCAFFOLD_PROTECTED_PATHS } from "../scaffolds/protected-paths";
 import { pickScaffoldVariant } from "../scaffold-variants";
-import { BUILD_INTENT_GUIDANCE } from "../intent-guidance";
+import { resolveBuildIntentRules } from "../intent-guidance";
 import { buildBudgetedSystemPrompt } from "../tokens";
 import { MAX_UI_RECIPES_PER_GENERATION } from "../data/shadcn-ui-recipe-limits";
 import { splitContextIntoBudgetBlocks, DEFAULT_DYNAMIC_CONTEXT_BUDGET_TOKENS } from "./budget";
@@ -197,7 +197,10 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
       .filter(Boolean)
       .join(" ")
       .trim() ||
-    BUILD_INTENT_GUIDANCE[intent].rules.join(" ");
+    resolveBuildIntentRules(
+      intent,
+      buildSpec?.stage === "integrations" ? "integrations" : "design",
+    ).join(" ");
   // resolvedVariant is the embedding-driven pick from resolveOrchestrationBase
   // (orchestrate.ts → pickScaffoldVariantAsync). The keyword fallback below
   // only runs when buildDynamicContext is called outside the standard
@@ -231,7 +234,7 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
   parts.push(
     ...renderF2ContractBlock(buildSpec, options.mutedCapabilities, options.builtSdkModules),
   );
-  parts.push(...renderBuildIntentBlock(intent));
+  parts.push(...renderBuildIntentBlock(intent, buildSpec));
   parts.push(...renderGenerationProfileBlock(buildSpec));
   parts.push(
     ...renderFileSurfaceBudgetBlock({
@@ -391,6 +394,7 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
     ...renderGuidanceBlocks({
       excludedCapabilities: exclusions,
       storefrontSelected,
+      firstBuild: !isFollowUp,
       userPrompt,
       intent,
       brief,

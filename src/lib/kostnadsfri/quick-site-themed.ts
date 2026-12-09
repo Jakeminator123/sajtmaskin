@@ -11,7 +11,7 @@ import {
   type QuickThemeId,
 } from "./quick-site-themes";
 import { escapeHtml, html, isSafeHtml, type SafeHtml } from "./quick-themes/html";
-import type { QuickFeature, QuickOffering, QuickThemeVariant, ThemedRenderContext } from "./quick-themes/types";
+import { QUICK_BARE_CARD, type QuickFeature, type QuickOffering, type QuickThemeVariant, type ThemedRenderContext } from "./quick-themes/types";
 
 export { escapeHtml } from "./quick-themes/html";
 export { quickActivities, quickOfferings } from "./quick-site-activities";
@@ -285,7 +285,8 @@ function defaultCards(ctx: ThemedRenderContext): SafeHtml {
   const extra = items.length <= 2;
   const widths = items.length === 1 ? ["w3", "w3"] : items.length === 2 ? ["w2", "w2", "w2"] : quickCardWidths(items.length);
   const cards = items.map((item, index) => {
-    const classes = [widths[index], item.title.length > LONG_TITLE ? "long" : ""].filter(Boolean).join(" ");
+    const classes = [widths[index], item.title.length > LONG_TITLE ? "long" : "", item.description ? "" : QUICK_BARE_CARD]
+      .filter(Boolean).join(" ");
     return html`<li class="${classes}"><h3>${item.title}</h3>${item.description ? html`<p>${item.description}</p>` : ""}</li>`;
   });
   const add = extra ? html`<li class="add-card ${widths.at(-1)}"><h3>Plats för mer</h3><p>Fler rader lägger ni till i byggaren.</p></li>` : "";

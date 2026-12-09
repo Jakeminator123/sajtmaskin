@@ -124,6 +124,29 @@ export function resolveKeywordCapabilityCandidates(
     .map(({ capability }) => capability);
 }
 
+/**
+ * Kräver kundens egna, förankrade ord: 3D-skalet och dess fysik (WebGL-krascher)
+ * och bokning, som bygger Cal.com-blocket direkt i designläget och behöver
+ * kundens egen bokningslänk (ägarbeslut 2026-12-08, katalogval för Alina).
+ */
+const AGENT_UNGROUNDED_CAPABILITIES: ReadonlySet<string> = new Set([
+  "visual-3d", "physics-3d", "spatial-canvas", "booking",
+]);
+
+/**
+ * B3: Alinas katalogval (`start_build.references.capabilities`). Bara id:n
+ * som katalogen känner, inget kunden bokstavligen valt bort, aldrig 3D eller
+ * bokning (kräver kundens egna ord) och ett spel bara när kunden beställt ett.
+ */
+export function resolveAgentCapabilityCandidates(
+  ids: readonly string[] | undefined,
+  context: { literalCustomerExclusions: readonly string[]; orderedGame: boolean },
+): string[] {
+  return [...new Set((ids ?? []).flatMap((value) => resolveCustomerCapabilityId(value) ?? []))]
+    .filter((id) => !context.literalCustomerExclusions.includes(id) &&
+      !AGENT_UNGROUNDED_CAPABILITIES.has(id) && (id !== "interactive-game" || context.orderedGame));
+}
+
 export function resolveCustomerIntentSignals(intent: CustomerIntent, keywordCapabilityIds: readonly string[] = []) {
   const requested = intent.requested.flatMap(({ capability }) => resolveCustomerCapabilityId(capability) ?? []);
   const referencedDossiers = intent.references
@@ -166,6 +189,77 @@ export function resolveCustomerIntentSignals(intent: CustomerIntent, keywordCapa
     if (excludedIds.has(id)) capabilities[flag] = false;
   }
   return { capabilities, requestedIds, keywordAddedIds, excludedIds, referencedDossiers, searchPrompt };
+}
+
+/**
+ * PR-4 (plan 2026-12-08 §5.1): the same signals as
+ * {@link resolveCustomerIntentSignals}, but the validated interpretation is the
+ * only source of capability ids. Nothing is added from the customer's words
+ * (`keywordAddedIds` stays empty), a provider comes from the claim, and an
+ * exclusion that only edits one structural instance does not remove the
+ * capability site-wide. Flags without a dossier (motion, charts, …) are still
+ * read from the model's own descriptions of the selected claims.
+ */
+export function resolveInterpretationSignals(
+  decision: { add: readonly string[]; modify: readonly string[]; remove: readonly string[]; providers: Record<string, string> },
+  intent: CustomerIntent | null,
+  { scopedStructural = new Set<string>(), literalExclusions = [] }: {
+    scopedStructural?: ReadonlySet<string>;
+    literalExclusions?: readonly string[];
+  } = {},
+) {
+  const excludedIds = new Set(decision.remove.filter((id) => !scopedStructural.has(id)));
+  for (const id of literalExclusions) excludedIds.add(id);
+  const requestedIds = new Set([...decision.add, ...decision.modify].filter((id) => !excludedIds.has(id)));
+  const referencedDossiers = Object.entries(decision.providers)
+    .flatMap(([capability, id]) => requestedIds.has(capability) ? getDossierById(id) ?? [] : []);
+  const searchPrompt = [
+    ...(intent?.requested ?? [])
+      .filter(({ capability }) => {
+        const id = resolveCustomerCapabilityId(capability);
+        return id ? requestedIds.has(id) : true;
+      })
+      .map(({ description }) => description),
+    ...(intent?.references ?? []).map(({ name }) => name),
+  ].join("\n");
+  const capabilities = inferCapabilities(searchPrompt);
+  for (const { flag, dossierCapabilities } of INFERRED_CAPABILITY_DOSSIER_BRIDGE) {
+    capabilities[flag] = dossierCapabilities.some((id) => requestedIds.has(id));
+  }
+  capabilities.needsContactForm = requestedIds.has("contact-form");
+  for (const [id, flag] of Object.entries(inferredFlags)) {
+    if (requestedIds.has(id)) capabilities[flag] = true;
+    if (excludedIds.has(id)) capabilities[flag] = false;
+  }
+  return {
+    capabilities,
+    requestedIds,
+    keywordAddedIds: new Set<string>(),
+    excludedIds,
+    referencedDossiers,
+    searchPrompt,
+  };
+}
+
+/**
+ * B6 (2026-12-08): whether a follow-up asks for new UI, read from the
+ * planner's interpretation instead of an add-verb in the customer's text. A
+ * catalog capability, a named component or library, or a replacement with a
+ * destination counts. A request outside the catalog (a team section, a new
+ * block) counts unless the edit is local layout, so small visual tweaks keep
+ * their existing sections.
+ */
+export function plannerRequestsNewUi(
+  intent: CustomerIntent,
+  signals: Pick<ReturnType<typeof resolveCustomerIntentSignals>, "requestedIds" | "keywordAddedIds">,
+  { localLayout }: { localLayout: boolean },
+): boolean {
+  if (signals.requestedIds.size > 0 || signals.keywordAddedIds.size > 0) return true;
+  if (intent.references.some(({ kind }) => kind === "component" || kind === "library")) return true;
+  if ((intent.structuralEdits ?? []).some(({ action, destination }) => action === "replace" && destination !== null)) {
+    return true;
+  }
+  return !localLayout && intent.requested.some(({ capability }) => !resolveCustomerCapabilityId(capability));
 }
 
 export function filterRecipesForCustomerExclusions<T extends Pick<ShadcnUiRecipe, "name" | "dependencies" | "registryDependencies">>(

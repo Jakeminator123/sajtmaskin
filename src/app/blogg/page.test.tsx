@@ -16,11 +16,11 @@ vi.mock("@/components/layout/footer", () => ({ Footer: () => null }));
 
 describe("/blogg", () => {
   it("lists published posts and is indexable on the canonical origin", () => {
-    expect(metadata.title).toBe("Blogg");
+    expect(metadata.title).toBe("Blogg – guider om hemsidor för småföretag");
     expect(metadata.alternates).toEqual({ canonical: `${PUBLIC_CANONICAL_ORIGIN}/blogg` });
 
     render(<BloggPage />);
-    expect(screen.getByRole("heading", { level: 1, name: "Blogg" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Blogg – guider om hemsidor för småföretag" })).toBeTruthy();
     for (const post of PUBLISHED_BLOG_POSTS) {
       expect(screen.getByRole("link", { name: post.title }).getAttribute("href")).toBe(
         `/blogg/${post.slug}`,

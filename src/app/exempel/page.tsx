@@ -5,7 +5,7 @@ import { EXEMPEL_CANONICAL_URL, EXEMPEL_DISCLOSURE } from "@/lib/exempel/showcas
 import { publicIndexRobots } from "@/lib/public-canonical-url";
 
 export const metadata: Metadata = {
-  title: "Exempel på hemsidor",
+  title: "Exempel på hemsidor – visuella riktningar",
   description:
     "Tio exempel på hemsidor: egna projekt som DG97 Kontorsguiden och Scout Gaming samt rekonstruktioner som Palma. Inte kundomdömen och inte exakt output.",
   alternates: { canonical: EXEMPEL_CANONICAL_URL },

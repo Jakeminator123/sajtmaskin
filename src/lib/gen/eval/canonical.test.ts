@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  SCAFFOLD_LANE_MIN_KEYWORD_TOP1_PERCENT,
+  SCAFFOLD_LANE_MIN_SELECTED_TOP1_PERCENT,
   canonicalExitCode,
   codegenLaneFromRun,
   followupLaneFromResults,
@@ -17,6 +17,7 @@ import type { FollowUpEvalResult } from "./follow-up-context";
 import type { ScaffoldEvalReport } from "@/lib/gen/scaffolds/scaffold-eval";
 import type { EvalReport } from "./runner";
 import type { AuditLatencyReport } from "./audit-latency";
+import type { InterpretationLiveReport } from "./interpretation-live";
 
 describe("parseCanonicalEvalArgs", () => {
   it("requires an explicit URL list for paid audit latency", () => {
@@ -130,6 +131,65 @@ describe("opt-in audit latency lane", () => {
   });
 });
 
+describe("opt-in interpretation live lane", () => {
+  const liveReport = { outcome: "pass", aborted: null } as unknown as InterpretationLiveReport;
+
+  function deps(scaffoldPass = true, hasKey = true) {
+    return {
+      ...fakeEvalDeps({ followupPass: true, scaffoldPass, runCodegen: vi.fn() }),
+      runInterpretationLive: vi.fn(async () => liveReport),
+      hasInterpretationModelKey: () => hasKey,
+    };
+  }
+
+  it("parses the flag and its options, and refuses paid combinations", () => {
+    expect(parseCanonicalEvalArgs(["--interpretation-live", "--interpretation-live-runs=2", "--interpretation-live-budget=7.5",
+      "--interpretation-live-cases=f1-booking-modify,i1-booking", "--interpretation-live-concurrency=3", "--json"])).toMatchObject({
+      mode: "interpretation-live", json: true,
+      interpretationLive: { runs: 2, budgetUsd: 7.5, caseIds: ["f1-booking-modify", "i1-booking"], concurrency: 3 },
+    });
+    expect(parseCanonicalEvalArgs(["--interpretation-live"]).interpretationLive).toEqual({
+      runs: undefined, budgetUsd: undefined, caseIds: null, concurrency: undefined,
+    });
+    for (const flag of ["--codegen", "--smoke", "--full", "--prompts=coffee-shop", "--force", "--audit-latency=https://example.com"]) {
+      expect(() => parseCanonicalEvalArgs(["--interpretation-live", flag])).toThrow(/cannot be combined/);
+    }
+    expect(() => parseCanonicalEvalArgs(["--interpretation-live-runs=2"])).toThrow(/require --interpretation-live/);
+    expect(() => parseCanonicalEvalArgs(["--interpretation-live", "--interpretation-live-runs=0"])).toThrow(/positive integer/);
+    expect(() => parseCanonicalEvalArgs(["--interpretation-live", "--interpretation-live-budget=500"])).toThrow(/up to 100/);
+    expect(() => parseCanonicalEvalArgs(["--interpretation-live", "--interpretation-live-cases="])).toThrow(/at least one case/);
+    expect(() => parseCanonicalEvalArgs(["--interpretation-live", "--interpretation-live-typo=1"])).toThrow(/Unknown option/);
+  });
+
+  it("runs alone after free lanes pass and forwards the options", async () => {
+    const dependencies = deps();
+    const { result } = await runCanonicalEval({ mode: "interpretation-live", interpretationLive: { runs: 2 }, deps: dependencies, print: () => undefined });
+    expect(dependencies.runCodegen).not.toHaveBeenCalled();
+    expect(dependencies.runInterpretationLive).toHaveBeenCalledWith(expect.objectContaining({ runs: 2 }));
+    expect(result.lanes.codegen).toMatchObject({ outcome: "skipped", skipReason: "interpretation_live_mode" });
+    expect(toCanonicalJson(result)).toMatchObject({ outcome: "PASS", lanes: { interpretationLive: { outcome: "PASS", skipReason: null } } });
+  });
+
+  it("spends nothing after a failed free lane or without a model key", async () => {
+    const blocked = deps(false);
+    const first = await runCanonicalEval({ mode: "interpretation-live", deps: blocked, print: () => undefined });
+    expect(blocked.runInterpretationLive).not.toHaveBeenCalled();
+    expect(first.result.lanes.interpretationLive).toMatchObject({ outcome: "skipped", skipReason: "blocked_by_failed_free_lane" });
+    expect(first.result.outcome).toBe("fail");
+
+    const keyless = deps(true, false);
+    const second = await runCanonicalEval({ mode: "interpretation-live", deps: keyless, print: () => undefined });
+    expect(keyless.runInterpretationLive).not.toHaveBeenCalled();
+    expect(second.result.lanes.interpretationLive).toMatchObject({ outcome: "infra_error", skipReason: "missing_model_key" });
+    expect(canonicalExitCode(second.result.outcome)).toBe(2);
+  });
+
+  it("lets a live-lane provider error and fail reach the top outcome", () => {
+    expect(resolveCanonicalOutcome({ followup: "pass", scaffold: "pass", codegen: "skipped", interpretationLive: "provider_error" })).toBe("provider_error");
+    expect(resolveCanonicalOutcome({ followup: "pass", scaffold: "pass", codegen: "skipped", interpretationLive: "fail" })).toBe("fail");
+  });
+});
+
 describe("resolveCanonicalOutcome / canonicalExitCode", () => {
   it("lets a codegen provider error outrank free-lane results", () => {
     expect(
@@ -173,6 +233,9 @@ function scaffoldReport(
     results: [],
     summary: {
       total: 65,
+      selectionMode: "keyword",
+      selectedTop1Accuracy: 96.92,
+      starterDecided: 0,
       keywordTop1Accuracy: 96.92,
       semanticTop1Accuracy: 96.92,
       semanticTop3Accuracy: 96.92,
@@ -188,10 +251,11 @@ function scaffoldReport(
 describe("scaffoldLaneFromReport", () => {
   const reportPath = "data/scaffold-eval/reports/scaffold-selection-latest.json";
 
-  it("passes when keyword top-1 meets the owner policy, even if semantic ranking degraded", () => {
+  it("passes when the selected top-1 meets the owner policy, whatever keyword-only and semantic ranking say", () => {
     const lane = scaffoldLaneFromReport(
       scaffoldReport({
-        keywordTop1Accuracy: SCAFFOLD_LANE_MIN_KEYWORD_TOP1_PERCENT,
+        selectedTop1Accuracy: SCAFFOLD_LANE_MIN_SELECTED_TOP1_PERCENT,
+        keywordTop1Accuracy: 12,
         semanticTop1Accuracy: 12,
         semanticUnavailableRate: 100,
       }),
@@ -199,15 +263,21 @@ describe("scaffoldLaneFromReport", () => {
     );
 
     expect(lane.outcome).toBe("pass");
+    expect(lane.selectedTop1Accuracy).toBe(SCAFFOLD_LANE_MIN_SELECTED_TOP1_PERCENT);
   });
 
-  it("fails when keyword top-1 is below the owner policy", () => {
+  it("fails when the selected top-1 is below the owner policy, even with a perfect keyword matcher", () => {
     const lane = scaffoldLaneFromReport(
-      scaffoldReport({ keywordTop1Accuracy: 12 }),
+      scaffoldReport({ selectedTop1Accuracy: 12, keywordTop1Accuracy: 100 }),
       reportPath,
     );
 
     expect(lane.outcome).toBe("fail");
+  });
+
+  it("reports the switch mode it measured", () => {
+    const lane = scaffoldLaneFromReport(scaffoldReport({ selectionMode: "interpretation" }), reportPath);
+    expect(lane.selectionMode).toBe("interpretation");
   });
 });
 
@@ -230,6 +300,8 @@ describe("lane + json projection", () => {
         scaffold: {
           name: "scaffold",
           outcome: "pass",
+          selectionMode: "keyword",
+          selectedTop1Accuracy: 92,
           keywordTop1Accuracy: 80,
           semanticTop1Accuracy: 70,
           semanticTop3Accuracy: 90,
@@ -285,8 +357,8 @@ function fakeEvalDeps(options: {
       [{ id: "copy-hero-title", passed: options.followupPass } as FollowUpEvalResult],
     runScaffold: async () => ({
       report: scaffoldReport({
-        keywordTop1Accuracy: options.scaffoldPass
-          ? SCAFFOLD_LANE_MIN_KEYWORD_TOP1_PERCENT
+        selectedTop1Accuracy: options.scaffoldPass
+          ? SCAFFOLD_LANE_MIN_SELECTED_TOP1_PERCENT
           : 12,
       }),
       reportPath: "data/scaffold-eval/reports/scaffold-selection-latest.json",

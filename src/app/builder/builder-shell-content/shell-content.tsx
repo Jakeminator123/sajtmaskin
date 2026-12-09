@@ -18,6 +18,8 @@ import { SajtagentProvider } from "@/components/builder/chat/sajtagent/Sajtagent
 import { RequireAuthModal } from "@/components/auth/require-auth-modal";
 import { registerBuilderBridge } from "@/lib/openclaw/builder-bridge";
 import { revokeOpenClawBuildConsent, useOpenClawStore } from "@/lib/openclaw/openclaw-store";
+import { AlinaBuildGuideCard } from "@/components/kostnadsfri/alina-build-guide-card";
+import { dismissFinishedAlinaBuildGuide, restoreAlinaBuildGuide } from "@/lib/kostnadsfri/alina-build-guide-store";
 import { CampaignAccountBanner } from "@/components/kostnadsfri/campaign-account-banner";
 import {
   requireCampaignRegistration,
@@ -104,8 +106,24 @@ export function BuilderShellContent(vm: BuilderViewModel) {
     activeVersionStatus,
     preferredVersionStatus,
     followUpBaseInfo,
-    sendMessage,
+    sendMessage: sendTurn,
   } = useShellVersionFollowup(vm);
+  // Every turn the customer writes or picks in the shell goes through here.
+  // After the first campaign build such a turn ends Alina's card, which spoke
+  // about that build. A turn refused before anything was written brings the
+  // card back, as the composer keeps its draft. Repair turns («Fixa preview»
+  // and the automatic ones) are sent below the shell and leave the card alone.
+  const guideChatId = vm.chatId;
+  const guideLatestVersionId = vm.latestVersionId;
+  const sendMessage = useCallback<typeof sendTurn>(
+    async (...args) => {
+      const shown = dismissFinishedAlinaBuildGuide(guideChatId, guideLatestVersionId);
+      const outcome = await sendTurn(...args);
+      if (shown && outcome.status === "rejected" && !outcome.turnRecorded) restoreAlinaBuildGuide(shown);
+      return outcome;
+    },
+    [sendTurn, guideChatId, guideLatestVersionId],
+  );
 
   const {
     isDeployActionBusy,
@@ -489,6 +507,20 @@ export function BuilderShellContent(vm: BuilderViewModel) {
       />
 
       <CampaignAccountBanner />
+      {/* Alina's advice during the first campaign build; nothing is rendered otherwise. */}
+      <AlinaBuildGuideCard
+        chatId={vm.chatId}
+        latestVersionId={vm.latestVersionId}
+        locked={isInteractionLocked}
+        startCollapsed={!isDesktopShell}
+        avoidBottom={isChatOutputCollapsed && !cubeActive}
+        onRequest={async (text) => {
+          const outcome = await sendMessage(text);
+          // Refused before anything was written: the card shows the proposal again,
+          // as the composer keeps its draft.
+          return !(outcome.status === "rejected" && !outcome.turnRecorded);
+        }}
+      />
 
       {/* Mobile tab bar (visible < lg) */}
       <div className="border-border bg-background flex border-b lg:hidden" role="tablist" aria-label="Byggarvyer">

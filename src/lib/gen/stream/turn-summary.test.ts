@@ -249,6 +249,21 @@ describe("buildTurnSummary", () => {
     expect(summary).not.toContain("Klart");
   });
 
+  // Bugbot på #2087: en borttagen fil är en ändring, så kvittot får inte säga
+  // att sajten är kvar som förut eller ge vaktens skäl för hela ändringen.
+  it("does not call the site unchanged when a file was dropped while a guard fired", () => {
+    const previous = [file("app/page.tsx", "same"), file("components/old.tsx", "old")];
+    const summary = buildTurnSummary({
+      generationMode: "followUp",
+      files: [file("app/page.tsx", "same")],
+      previousFiles: previous,
+      rejectedStructural: [{ file: "app/page.tsx", droppedElements: [{ kind: "form" }] }],
+    });
+    expect(summary).not.toContain("Sajten är kvar som förut");
+    expect(summary).not.toContain("Ändringsskyddet stoppade den");
+    expect(summary).toContain("Jag utelämnade ändringarna i page.tsx");
+  });
+
   it("says so when nothing changed", () => {
     const previous = [file("app/page.tsx", "same")];
     const summary = buildTurnSummary({
@@ -461,7 +476,10 @@ describe("composePersistedAssistantContent", () => {
       rebuiltContent: `${EXPLANATION}\n\n${repaired}`,
       ...receipt,
     });
-    expect(turnSummary).toContain("utelämnade ändringarna i page.tsx");
+    // Allt backades: orsaken står i klartext, filnamnet i detaljerna.
+    expect(turnSummary).toContain("Jag kunde inte genomföra ändringen. Sajten är kvar som förut.");
+    expect(turnSummary).toContain("Ändringsskyddet stoppade den för att skydda befintligt innehåll.");
+    expect(turnSummary).toContain(`${TURN_SUMMARY_TECHNICAL_PREFIX} Återställda filer: page.tsx.`);
     expect(turnSummary).not.toContain("inga filer behövde ändras");
     expect(content.trimEnd().endsWith(turnSummary as string)).toBe(true);
     expect(times(content, EXPLANATION)).toBe(1);

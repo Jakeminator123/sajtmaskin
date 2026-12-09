@@ -31,11 +31,21 @@ updates:
       # CLI loads a different Playwright instance than the test files.
       # `playwright-core` is deliberately absent and exact-pinned: it drives the
       # `@sparticuz/chromium` binary in production and must move with it
-      # (src/lib/capture/browser.ts).
+      # (src/lib/capture/browser.ts). It is ignored below.
       playwright-test-runner:
         patterns:
           - "playwright"
           - "@playwright/test"
+      # `ai` and `@ai-sdk/*` move together: `@ai-sdk/react` depends on an exact
+      # `ai` version, so a lone `ai` PR left a second copy of `ai` in the tree
+      # (closed #1988, replaced by the combined bump #1998). Still core: the
+      # group is not in config/dependabot-automerge.json and gets manual review.
+      # No dependency-type: `@ai-sdk/react` is a devDependency, `ai` is not.
+      # Majors stay ignored below. Security updates are not grouped here.
+      ai-sdk:
+        patterns:
+          - "ai"
+          - "@ai-sdk/*"
       npm-production-patch:
         dependency-type: "production"
         update-types:
@@ -44,7 +54,8 @@ updates:
           - "*"
         # Two reasons a package is excluded from the grouped patch bundle:
         #
-        # 1. CORE packages always come as ISOLATED manual PRs
+        # 1. CORE packages always come as ISOLATED manual PRs, except `ai` and
+        #    `@ai-sdk/*`, which share the `ai-sdk` group above
         #    (docs/dependency-policy.md). Without this the grouped patch PR swept
         #    them in — #408 bundled next/react/react-dom/ai patches together with
         #    19 other bumps, defeating the "one reviewed core package per PR"
@@ -121,7 +132,8 @@ updates:
           # manually, never grouped as "low-risk" (see "Baseline-pinnade paket").
           - "lucide-react"
     # Majors are handled manually per domain (see docs/dependency-policy.md).
-    # Security updates are exempt from version-update ignores and still surface.
+    # Security updates are exempt from `update-types` ignores and still surface.
+    # A name-only ignore (the two rows below the majors rule) blocks them too.
     ignore:
       - dependency-name: "*"
         update-types:
@@ -129,6 +141,13 @@ updates:
       # 7.1.1 (#1680) gav 132 nya lintvarningar. Pausad tills hook-migreringen
       # beställs; ta bort raden i samma PR som migreringen.
       - dependency-name: "eslint-plugin-react-hooks"
+      # Höjs bara för hand tillsammans med `@sparticuz/chromium` på samma
+      # Chromium-major (docs/dependency-policy.md, «Playwright — två spår»).
+      # En ensam höjning byter Chromium-major och gör browser.test.ts rött;
+      # #750 och #2046 stängdes av det skälet. Raden stoppar även säkerhets-PR
+      # för paketet; ett larm syns under Security → Dependabot och åtgärdas för
+      # hand tillsammans med Sparticuz.
+      - dependency-name: "playwright-core"
 
   - package-ecosystem: "github-actions"
     directory: "/"

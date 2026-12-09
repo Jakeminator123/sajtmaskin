@@ -12,6 +12,7 @@ import {
   type ScaffoldVariant,
   type VariantSelection,
 } from "../scaffold-variants";
+import type { PickScaffoldVariantInput } from "../scaffold-variants/types";
 
 export async function resolveScaffoldVariantWithReceipt(
   scaffoldId: string | null | undefined,
@@ -23,6 +24,8 @@ export async function resolveScaffoldVariantWithReceipt(
   extraToneKeywords?: string[],
   rawPrompt?: string,
   hintId?: string,
+  /** Plan 2026-12-08 PR-7: interpreted industry and the word-free reserve. */
+  interpretation: Pick<PickScaffoldVariantInput, "domainProfile" | "wordScoring"> = {},
 ): Promise<{ variant: ScaffoldVariant | null; selection: VariantSelection }> {
   const briefStyleKeywords = Array.isArray(
     (brief as { visualDirection?: { styleKeywords?: unknown } } | null)?.visualDirection
@@ -81,5 +84,6 @@ export async function resolveScaffoldVariantWithReceipt(
     toneKeywords,
     generationMode,
     sessionSeed,
+    ...interpretation,
   });
 }

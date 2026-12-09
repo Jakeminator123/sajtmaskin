@@ -512,7 +512,16 @@ export function buildAuditCodegenPrompt(payload: AuditHandoffPayload): string {
   return lines.join("\n");
 }
 
-export function buildAuditBriefContext(payload: AuditHandoffPayload): string {
+/**
+ * `seedCapabilities: false` (matching.auditCapabilities = interpretation)
+ * leaves out the capability ids read from the analysis's words: the brief
+ * decides from the facts above, and a hard integration from an analysis is
+ * only ever a suggestion (plan 2026-12-08 §4.2 row 25).
+ */
+export function buildAuditBriefContext(
+  payload: AuditHandoffPayload,
+  { seedCapabilities = true }: { seedCapabilities?: boolean } = {},
+): string {
   const lines: string[] = ["Audit context (structured; treat as source of truth for brand and pages):"];
   const domain = resolveAuditHandoffDomain(payload);
   if (domain) lines.push(`- Domain: ${domain}`);
@@ -539,7 +548,7 @@ export function buildAuditBriefContext(payload: AuditHandoffPayload): string {
       `- Sections: ${payload.site_content.sections.map((section) => `${section.name} (${section.type})`).join("; ")}`,
     );
   }
-  const capabilities = deriveAuditInitHints(payload).requestedCapabilities;
+  const capabilities = seedCapabilities ? deriveAuditInitHints(payload).requestedCapabilities : [];
   if (capabilities.length) {
     lines.push(`- Seed requestedCapabilities: ${capabilities.join(", ")}`);
   }
@@ -589,7 +598,6 @@ export function deriveAuditInitHints(payload: AuditHandoffPayload): AuditInitHin
     payload.site_content?.sections.map((section) => `${section.name} ${section.type} ${section.content}`).join(" "),
     payload.content_strategy?.key_pages?.join(" "),
     payload.template_data?.must_have_sections.join(" "),
-    payload.site_content?.contact?.address,
   ]
     .filter(Boolean)
     .join(" ")
@@ -611,10 +619,9 @@ export function deriveAuditInitHints(payload: AuditHandoffPayload): AuditInitHin
   ) {
     addCapability("gallery-lightbox");
   }
-  if (
-    asTrimmed(payload.site_content?.contact?.address) ||
-    mentions(haystack, ["karta", "map", "hitta hit", "google maps"])
-  ) {
+  // A postal address is contact information, not an order for a map
+  // (ägarbeslut 2026-12-08).
+  if (mentions(haystack, ["karta", "map", "hitta hit", "google maps"])) {
     addCapability("map-display");
   }
   if (mentions(haystack, ["boka", "bokning", "booking", "cal.com"])) {

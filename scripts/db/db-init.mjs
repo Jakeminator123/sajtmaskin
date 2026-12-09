@@ -380,7 +380,20 @@ const setupQueries = [
     outcome TEXT NOT NULL CHECK (outcome IN ('scheduled', 'accepted', 'uncertain', 'failed')),
     source TEXT NOT NULL,
     created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
-    updated_at TIMESTAMPTZ DEFAULT NOW() NOT NULL
+    updated_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
+    industry TEXT,
+    industry_theme TEXT,
+    campaign TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS kostnadsfri_funnel_events (
+    id BIGSERIAL PRIMARY KEY,
+    slug TEXT NOT NULL,
+    message_id TEXT CHECK (message_id IS NULL OR message_id ~ '^[a-f0-9]{32}$'),
+    visit_id TEXT CHECK (visit_id IS NULL OR visit_id ~ '^[a-f0-9]{32}$'),
+    event TEXT NOT NULL CHECK (event ~ '^[a-z0-9-]{1,40}$'),
+    value INTEGER CHECK (value IS NULL OR value >= 0),
+    env TEXT NOT NULL CHECK (env IN ('production', 'preview', 'development')),
+    created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS kostnadsfri_mail_feedback (
     message_id TEXT NOT NULL REFERENCES kostnadsfri_mail_events(message_id) ON DELETE CASCADE,
@@ -789,6 +802,8 @@ const schemaQueries = [
   `CREATE INDEX IF NOT EXISTS idx_kostnadsfri_campaign_user_id ON kostnadsfri_campaign_entitlements(user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_kostnadsfri_mail_events_slug_created ON kostnadsfri_mail_events(slug, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_kostnadsfri_mail_events_flow_id ON kostnadsfri_mail_events(flow_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_kostnadsfri_funnel_events_created ON kostnadsfri_funnel_events(created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_kostnadsfri_funnel_events_message_created ON kostnadsfri_funnel_events(message_id, created_at)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS user_integrations_owner_project_type_idx ON user_integrations(user_id, project_id, integration_type)`,
   `CREATE INDEX IF NOT EXISTS idx_user_integrations_user_id ON user_integrations(user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_user_integrations_project_id ON user_integrations(project_id)`,
@@ -960,6 +975,7 @@ const ALL_TABLES = [
   "kostnadsfri_mail_feedback",
   "kostnadsfri_mailbox_checks",
   "kostnadsfri_campaign_entitlements",
+  "kostnadsfri_funnel_events",
   "domain_orders",
   "engine_chats",
   "engine_messages",

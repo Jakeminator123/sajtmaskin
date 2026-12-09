@@ -153,6 +153,32 @@ describe("parseCreditActionPrices", () => {
     expect(parseCreditActionPrices({ wizard: 100_000 })).toEqual({});
     expect(parseCreditActionPrices({ wizard: 11.5 })).toEqual({});
   });
+
+  it("keeps the known tiers of a group that holds an unknown or broken tier", () => {
+    // A tier saved by newer code (read after a rollback) must not drop every
+    // other operator-set price in the same group back to the code constants.
+    const prices = parseCreditActionPrices({
+      auditBasic: 20,
+      promptCreate: { premium: 12, ultra: 45, "future-tier": 200 },
+      promptRefine: { pro: 5, max: -1 },
+    });
+    expect(prices).toEqual({
+      auditBasic: 20,
+      promptCreate: { premium: 12, ultra: 45 },
+      promptRefine: { pro: 5 },
+    });
+    expect(getCreditCost("prompt.create", { modelId: "ultra" }, prices)).toBe(45);
+    expect(getCreditCost("prompt.refine", { modelId: "max" }, prices)).toBe(
+      DEFAULT_CREDIT_ACTION_PRICES.promptRefine.max,
+    );
+  });
+
+  it("drops a group whose tiers are all unknown or broken", () => {
+    expect(
+      parseCreditActionPrices({ wizard: 9, promptCreate: { "future-tier": 200, pro: 2_000 } }),
+    ).toEqual({ wizard: 9 });
+    expect(parseCreditActionPrices({ wizard: 9, promptRefine: [5] })).toEqual({ wizard: 9 });
+  });
 });
 
 describe("resolvePricingSettings", () => {
@@ -259,6 +285,18 @@ describe("updatePricingSettings patch semantics", () => {
     });
     // Regression: en ersättande .set() skrev {wizard:14} och raderade resten.
     expect(getCreditCost("audit.basic", {}, settings.creditActionPrices)).toBe(20);
+    expect(getCreditCost("prompt.create", { modelId: "premium" }, settings.creditActionPrices)).toBe(12);
+  });
+
+  it("keeps the known tiers of a stored group with an unknown tier when patching another field", async () => {
+    seedRow({ promptCreate: { premium: 12, "future-tier": 200 }, wizard: 9 });
+
+    const settings = await updatePricingSettings({ creditActionPrices: { wizard: 14 }, updatedBy: "jakob" });
+
+    expect(dbState.lastUpdate?.credit_action_prices).toEqual({
+      promptCreate: { premium: 12 },
+      wizard: 14,
+    });
     expect(getCreditCost("prompt.create", { modelId: "premium" }, settings.creditActionPrices)).toBe(12);
   });
 

@@ -10,6 +10,8 @@
  * inramningen och gör om resten till rader som går att läsa.
  */
 
+import { withoutContacts } from "./contact-details";
+
 export type QuickParsedOffering = { title: string; description: string };
 
 const MAX_OFFERINGS = 6;
@@ -354,7 +356,8 @@ function endsWithObjectPhrase(text: string): boolean {
  * fastigheter, som är kärnan för fastighetsbolag.
  */
 export function quickOfferings(description: string | null | undefined, keepHolding = false): QuickParsedOffering[] {
-  const text = normalizeText(description ?? "");
+  // Kontaktuppgifter i registertexten är inte tjänster: de tas bort före tolkningen.
+  const text = normalizeText(withoutContacts(description ?? ""));
   if (!text || text.length > 2000) return [];
   const drafts: Draft[] = [];
   const push = (title: string, details: string[] = [], source = title) => {

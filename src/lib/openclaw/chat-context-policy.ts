@@ -298,3 +298,31 @@ export function decideOpenClawCodeContextMode(params: {
 
   return "none";
 }
+
+/**
+ * PR-10 i ordvalsplanen (`alinaContextModel`, rad 60): samma beslut som
+ * {@link decideOpenClawCodeContextMode} men utan kundens ord, för skuggloggen.
+ * Ändrar inget val. Golvet är manifestet för en ägarverifierad chatt (resten
+ * läser Alina med `read_files`); hela koden bara i debug, eller när sajten är
+ * liten (H23, storlek, avgörs senare i `buildOpenClawContextSystemMessage`).
+ * Utan ord känns en hälsning inte igen.
+ */
+export function decideOpenClawCodeContextModeWithoutWords(params: {
+  hasCustomerText: boolean;
+  page?: unknown;
+  chatId?: unknown;
+  currentCode?: unknown;
+  debug?: boolean;
+  edit?: boolean;
+  navigate?: boolean;
+}): OpenClawCodeContextMode {
+  const { hasCustomerText, page, chatId, currentCode, debug, edit, navigate } = params;
+  if (!hasCustomerText) return "none";
+  const hasChatId = typeof chatId === "string" && chatId.trim().length > 0;
+  const hasCurrentCode = typeof currentCode === "string" && currentCode.trim().length > 0;
+  if (page !== "builder" || (!hasChatId && !hasCurrentCode)) return "none";
+  if (debug) return hasChatId ? "full" : "light";
+  if ((navigate || edit) && hasChatId) return "manifest";
+  if (edit && hasCurrentCode) return "light";
+  return "none";
+}

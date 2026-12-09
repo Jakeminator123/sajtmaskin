@@ -4,6 +4,7 @@ import { trackCampaignRegister } from "@/lib/analytics/track-campaign-register";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { expireCookieSetOptions, requestUsesSecureCookies } from "@/lib/auth/host-cookies";
 import {
+  findKostnadsfriCampaignUserClaimedBy,
   transferKostnadsfriCampaignAccount,
   type CampaignAccountTransferResult,
 } from "@/lib/db/services/kostnadsfri-account";
@@ -42,9 +43,13 @@ import { withRateLimit } from "@/lib/rate-limit";
  * vanligt; `complete` kräver ett eget (icke-kampanj) konto plus biljetten och
  * flyttar kampanjkontots projekt dit. Båda identiteterna bevisas av
  * serversignerade cookies i samma webbläsare — inget id kommer från bodyn.
+ *
+ * `resumed` ändrar ingenting: byggaren säger att den fortsatte med åtgärden
+ * efter registreringen, och servern mäter det när inbjudans kampanjkonto är
+ * sparat till anroparen (kampanjkvittot plus förmånen på anroparens konto).
  */
 const bodySchema = z.object({
-  action: z.enum(["start", "complete"]),
+  action: z.enum(["start", "complete", "resumed"]),
   intent: z.enum(CAMPAIGN_REGISTER_INTENTS).optional(),
 });
 
@@ -146,6 +151,25 @@ export async function POST(request: NextRequest) {
           { status: 409 },
         );
       }
+
+      if (parsed.data.action === "resumed") {
+        const receipt = readSignedKostnadsfriCampaignReceipt(
+          request.cookies.get(KOSTNADSFRI_CAMPAIGN_COOKIE)?.value,
+        );
+        const campaignUserId =
+          parsed.data.intent && receipt
+            ? await findKostnadsfriCampaignUserClaimedBy({
+                email: kostnadsfriCampaignEmail(receipt.slug),
+                slug: receipt.slug,
+                ownerUserId: user.id,
+              })
+            : null;
+        if (!campaignUserId || !parsed.data.intent) {
+          return NextResponse.json({ success: false, code: "not_claimed" }, { status: 409 });
+        }
+        trackCampaignRegister(request, "aterupptagen", parsed.data.intent, campaignUserId);
+        return NextResponse.json({ success: true });
+      }
       const ticket = readCampaignClaimTicket(
         request.cookies.get(campaignClaimCookieName(secure))?.value,
       );
@@ -201,7 +225,7 @@ export async function POST(request: NextRequest) {
           secure,
         );
       }
-      trackCampaignRegister(request, "klar", parsed.data.intent ?? null, user.id);
+      trackCampaignRegister(request, "klar", parsed.data.intent ?? null, ticket.campaignUserId);
       return withExpiredTicket(
         NextResponse.json({ success: true, projects: result.projects }),
         secure,

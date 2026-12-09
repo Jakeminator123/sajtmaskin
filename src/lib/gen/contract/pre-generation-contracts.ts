@@ -34,6 +34,35 @@ export interface PreGenerationContractContext {
   }>;
 }
 
+/** A provider within one capability, keyed like the manifest's provider rules. */
+export interface ContractProviderChoice {
+  capability: string;
+  providerKey: string;
+}
+
+/**
+ * The validated interpretation's part in the contracts (plan
+ * docs/plans/active/2026-12-08-tolkning-i-stallet-for-ord §5.9,
+ * `integrationContracts = interpretation`, PR-5). With it, a provider becomes
+ * a contract only when the interpretation chose it (a provider dossier, or a
+ * grounded named reference under a selected capability); no rule pattern runs
+ * on the brief's prose, and the data mode comes from the interpretation.
+ * Negations in the customer's own words stay a stop-only safety net (D3).
+ */
+export interface ContractInterpretation {
+  /** Capability ids the turn adds, changes or keeps. */
+  selected: readonly string[];
+  /** Grounded exclusions. */
+  removed: readonly string[];
+  /** Providers of the dossiers the interpretation chose. */
+  providers: readonly ContractProviderChoice[];
+  /** Providers the customer left by name ("byt från Clerk"). */
+  vetoedProviders: readonly ContractProviderChoice[];
+  /** Grounded names of technologies the customer named (the interpretation's references). */
+  namedProviders: readonly string[];
+  dataMode: "static" | "mocked" | "persisted" | null;
+}
+
 type ProviderRule = {
   kind: "database" | "auth" | "payment" | "integration";
   providerKey: string;
@@ -343,6 +372,25 @@ function inferDataMode(
 }
 
 /**
+ * `dataMode` from the interpretation; the validator lets `persisted` through
+ * only with a selected database. A database the project already has (a chosen
+ * inherited database contract, or the project's own provider evidence) keeps
+ * `persisted`: a neutral follow-up does not drop it, and only a grounded
+ * removal (suppressBackend) does. Today's path reads it from the brief's words.
+ */
+function interpretedDataMode(
+  buildIntent: BuildIntent,
+  interpretation: ContractInterpretation,
+  capabilities: InferredCapabilities,
+  projectHasDatabase: boolean,
+): PlanContracts["dataMode"] {
+  if (interpretation.dataMode === "persisted" || capabilities.needsDatabase || projectHasDatabase) return "persisted";
+  if (interpretation.dataMode === "mocked") return "mocked";
+  if (interpretation.dataMode === "static") return "none";
+  return buildIntent === "app" ? "mocked" : "none";
+}
+
+/**
  * Infer pre-generation contracts from prompt, brief, and capabilities.
  *
  * **Invariant (preview-first):** `unresolvedDecisions` is always returned empty
@@ -357,6 +405,8 @@ export function inferPreGenerationContracts(params: {
   capabilities: InferredCapabilities;
   inheritedIntegrations?: readonly PlanIntegrationContract[];
   projectProviderEvidence?: readonly ProjectProviderEvidence[];
+  /** `integrationContracts = interpretation`: provider decisions come from here, not from patterns. */
+  interpretation?: ContractInterpretation | null;
 }): PreGenerationContractContext {
   const {
     prompt,
@@ -366,12 +416,16 @@ export function inferPreGenerationContracts(params: {
     inheritedIntegrations = [],
     projectProviderEvidence = [],
   } = params;
+  const interpreted = params.interpretation ?? null;
+  const selectedCapabilities = new Set(interpreted?.selected ?? []);
   const corpus = getPromptCorpus(prompt, brief);
   const briefCorpus = getPromptCorpus("", brief);
-  const promptSwitchResolution = resolveProviderSwitch(prompt);
-  const switchRemovedCapabilities = new Set(
-    promptSwitchResolution?.removedCapabilities ?? [],
-  );
+  // On `interpretation` a switch is a provider choice plus a provider veto, not a from/to pattern.
+  const promptSwitchResolution = interpreted ? null : resolveProviderSwitch(prompt);
+  const switchRemovedCapabilities = new Set([
+    ...(promptSwitchResolution?.removedCapabilities ?? []),
+    ...(interpreted?.removed ?? []),
+  ]);
   const visualOnly = isVisualOnlyFollowUpPrompt(corpus);
   const suppressAuth =
     visualOnly || hasNegatedAuthIntent(corpus) || switchRemovedCapabilities.has("auth");
@@ -393,9 +447,18 @@ export function inferPreGenerationContracts(params: {
   const integrations: PlanIntegrationContract[] = [];
   const envVars: PlanEnvVarContract[] = [];
   const unresolvedDecisions: PreGenerationContractContext["unresolvedDecisions"] = [];
+  const projectHasDatabase =
+    inheritedIntegrations.some((contract) =>
+      contract.status === "chosen" &&
+      (contract.dossierCapability ?? (contract.kind === "database" ? "database" : undefined)) === "database") ||
+    projectProviderEvidence.some((evidence) => evidence.dossierCapability === "database");
 
   const contracts: PlanContracts = {
-    dataMode: suppressBackend ? "none" : inferDataMode(buildIntent, corpus, effectiveCapabilities),
+    dataMode: suppressBackend
+      ? "none"
+      : interpreted
+        ? interpretedDataMode(buildIntent, interpreted, effectiveCapabilities, projectHasDatabase)
+        : inferDataMode(buildIntent, corpus, effectiveCapabilities),
     integrations,
     envVars,
   };
@@ -459,16 +522,42 @@ export function inferPreGenerationContracts(params: {
       ? "negative"
       : "positive";
   };
+  const isChoice = (rule: ProviderRule, choice: ContractProviderChoice): boolean =>
+    rule.providerKey === choice.providerKey && capabilityForRule(rule) === choice.capability;
+  const capabilitiesWithChoice = new Set(interpreted?.providers.map(({ capability }) => capability));
+  // Order: the customer's own no first (D3: it only stops, so neither the
+  // model's provider nor a named reference brings back what the customer ruled
+  // out in words; Codex P2 on #2073), then a chosen provider dossier, then a
+  // provider veto, then a grounded named reference under a selected capability
+  // without a chosen dossier (Swish, Google Analytics, Prisma …).
+  const interpretedRuleDecision = (
+    interpretation: ContractInterpretation,
+    rule: ProviderRule,
+  ): RuleDecision | undefined => {
+    if (ruleDecisionInSource(rule, prompt, promptSupabaseDecisions) === "negative") return "negative";
+    if (interpretation.providers.some((choice) => isChoice(rule, choice))) return "positive";
+    if (interpretation.vetoedProviders.some((choice) => isChoice(rule, choice))) return "negative";
+    const capability = capabilityForRule(rule);
+    const named = interpretation.namedProviders.some((name) =>
+      rule.patterns.some((pattern) => positivePatternMatch(pattern, name)));
+    if (named && (!capability || (selectedCapabilities.has(capability) && !capabilitiesWithChoice.has(capability)))) {
+      return "positive";
+    }
+    return undefined;
+  };
   const promptRuleDecisions = new Map(
     PROVIDER_RULES.map((rule) => [
       rule,
-      ruleDecisionInSource(rule, prompt, promptSupabaseDecisions),
+      interpreted
+        ? interpretedRuleDecision(interpreted, rule)
+        : ruleDecisionInSource(rule, prompt, promptSupabaseDecisions),
     ] as const),
   );
+  // Never from the brief's prose on `interpretation` (plan §4.2 row 23).
   const briefRuleDecisions = new Map(
     PROVIDER_RULES.map((rule) => [
       rule,
-      ruleDecisionInSource(rule, briefCorpus, briefSupabaseDecisions),
+      interpreted ? undefined : ruleDecisionInSource(rule, briefCorpus, briefSupabaseDecisions),
     ] as const),
   );
   const promptDecisionScopes = new Set(
@@ -489,7 +578,7 @@ export function inferPreGenerationContracts(params: {
     (rule) => decisionForRule(rule) === "positive",
   );
   const briefSwitchResolution =
-    promptDecisionScopes.size === 0 ? resolveProviderSwitch(briefCorpus) : null;
+    !interpreted && promptDecisionScopes.size === 0 ? resolveProviderSwitch(briefCorpus) : null;
   const activeSwitchResolution = promptSwitchResolution ?? briefSwitchResolution;
   const capabilityPatternForRule = (rule: ProviderRule): RegExp | null => {
     const capability = capabilityForRule(rule);
@@ -506,6 +595,10 @@ export function inferPreGenerationContracts(params: {
     rule: ProviderRule,
     source: string,
   ): boolean => {
+    if (interpreted) {
+      const capability = capabilityForRule(rule);
+      return Boolean(capability && selectedCapabilities.has(capability));
+    }
     const patterns =
       rule.purposePatterns.length > 0
         ? rule.purposePatterns
@@ -772,6 +865,9 @@ export function inferPreGenerationContracts(params: {
   // then preserved only when their provider/capability is unambiguous.
   const legacyCandidates: PlanIntegrationContract[] = [];
   for (const inherited of inheritedIntegrations) {
+    if (inherited.dossierCapability && interpreted?.removed.includes(inherited.dossierCapability)) {
+      continue;
+    }
     if (
       promptSwitchResolution &&
       (Boolean(
@@ -921,8 +1017,11 @@ export function inferPreGenerationContracts(params: {
     addDefault("payments", CONTRACT_DEFAULTS.fallbackPaymentProvider, "payment");
   }
 
+  const wantsPersistence = interpreted
+    ? contracts.dataMode === "persisted"
+    : mentionsDataPersistence(corpus, effectiveCapabilities);
   if (
-    (mentionsDataPersistence(corpus, effectiveCapabilities) ||
+    (wantsPersistence ||
       (capabilities.needsDatabase &&
         negatedRules.some((rule) => capabilityForRule(rule) === "database"))) &&
     (!suppressBackend || negatedRules.some((rule) => capabilityForRule(rule) === "database"))

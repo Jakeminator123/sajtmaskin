@@ -57,7 +57,16 @@
     "SAJTMASKIN_RATE_LIMIT_ALLOW_MEMORY_IN_PROD",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_MS",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS",
+    "SAJTMASKIN_MATCH_ALINA_CONTEXT_MODEL",
+    "SAJTMASKIN_MATCH_ALINA_TOOLS",
+    "SAJTMASKIN_MATCH_AUDIT_CAPABILITIES",
+    "SAJTMASKIN_MATCH_CAPABILITY_DETECTION",
+    "SAJTMASKIN_MATCH_DOMAIN_INFERENCE",
     "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
+    "SAJTMASKIN_MATCH_INTEGRATION_CONTRACTS",
+    "SAJTMASKIN_MATCH_ROUTE_PLAN",
+    "SAJTMASKIN_MATCH_SCAFFOLD_SELECTION",
+    "SAJTMASKIN_MATCH_VARIANT_SELECTION",
     "SAJTMASKIN_METRICS_TOKEN",
     "SAJTMASKIN_PREVIEW_HMR_PROXY",
     "SAJTMASKIN_PREVIEW_HOST_API_KEY",
@@ -244,13 +253,24 @@
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_MS",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS",
     "SAJTMASKIN_LIVE_SITE_DOMAIN",
+    "SAJTMASKIN_MATCH_ALINA_CONTEXT_MODEL",
+    "SAJTMASKIN_MATCH_ALINA_TOOLS",
+    "SAJTMASKIN_MATCH_AUDIT_CAPABILITIES",
+    "SAJTMASKIN_MATCH_CAPABILITY_DETECTION",
+    "SAJTMASKIN_MATCH_DOMAIN_INFERENCE",
     "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
+    "SAJTMASKIN_MATCH_INTEGRATION_CONTRACTS",
+    "SAJTMASKIN_MATCH_ROUTE_PLAN",
+    "SAJTMASKIN_MATCH_SCAFFOLD_SELECTION",
+    "SAJTMASKIN_MATCH_VARIANT_SELECTION",
     "SAJTMASKIN_MODEL_ANTHROPIC",
     "SAJTMASKIN_MODEL_CODEX",
     "SAJTMASKIN_MODEL_PREMIUM",
     "SAJTMASKIN_MODEL_MAX",
     "SAJTMASKIN_MODEL_PRO",
+    "SAJTMASKIN_MODEL_SUPER",
     "SAJTMASKIN_MODEL_ULTRA",
+    "SAJTMASKIN_MODEL_ULTRA_OPUS",
     "SAJTMASKIN_MAX_AI_BRIEF_PROMPT_CHARS",
     "SAJTMASKIN_MAX_PROMPT_HANDOFF_CHARS",
     "SAJTMASKIN_MAX_SYSTEM_LENGTH",
@@ -447,13 +467,25 @@
       "key": "SAJTMASKIN_MODEL_ANTHROPIC",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Optional Anthropic profile override used by capability routing and legacy fallback paths. Leave unset so the manifest default (Claude Opus 4.8) applies in every environment."
+      "notes": "Optional Anthropic profile override used by capability routing and legacy fallback paths. Leave unset so the manifest default (Claude Opus 5.5) applies in every environment."
     },
     {
       "key": "SAJTMASKIN_MODEL_ULTRA",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Optional override for the Extra hög (ultra) profile model used by own-engine model resolution. Default is the manifest's GPT-6 Astra."
+      "notes": "Optional override for the Extra hög · Astra (ultra) profile model used by own-engine model resolution. Default is the manifest's GPT-6.2 Astra."
+    },
+    {
+      "key": "SAJTMASKIN_MODEL_ULTRA_OPUS",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["development", "preview", "production"],
+      "notes": "Optional override for the Extra hög · Opus (ultra-opus) profile model used by own-engine model resolution. Default is the manifest's Claude Opus 5.5 on xhigh; requires ANTHROPIC_API_KEY, otherwise the builder hides the choice and runs Extra hög · Astra."
+    },
+    {
+      "key": "SAJTMASKIN_MODEL_SUPER",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["development", "preview", "production"],
+      "notes": "Optional override for the Super (super) profile model used by own-engine model resolution. Default is the manifest's Claude Fable 5.2 on high effort; requires ANTHROPIC_API_KEY, otherwise the builder hides Super and runs Extra hög · Astra. Leave unset so the manifest default applies in every environment."
     },
     {
       "key": "SAJTMASKIN_ASSIST_MODEL",
@@ -861,13 +893,13 @@
       "key": "ALINA_STUDIO_URL",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["preview", "production"],
-      "notes": "HTTPS origin of Alina's talserver (RunPod CPU pod, infra/alina/README.md). Together with ALINA_BRIDGE_TOKEN this is the only switch for Alina's face and voice: /api/alina/config answers enabled only when both are valid, and the builder and chat panel stay plain text otherwise. Who may use hosted speech is ALINA_AVATAR_AUDIENCE (default admin only): alina-local.ts, the private /video/alina/presenter-v2 gate in proxy.ts and labVoice in /api/openclaw/chat follow it. Replaces the removed D-ID NEXT_PUBLIC_AVATAR_* keys (2026-12-03)."
+      "notes": "HTTPS origin of Alina's talserver (RunPod CPU pod, infra/alina/README.md). Together with ALINA_BRIDGE_TOKEN this is the only switch for Alina's face and voice: /api/alina/config answers enabled only when both are valid, and the builder and chat panel stay plain text otherwise. Who may use hosted speech is ALINA_AVATAR_AUDIENCE (default admin only): alina-local.ts, the private /video/alina/presenter-v2 gate in proxy.ts and labVoice in /api/openclaw/chat follow it."
     },
     {
       "key": "ALINA_AVATAR_AUDIENCE",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["preview", "production"],
-      "notes": "Who gets Alina's hosted face and voice (H30, owner decision 2026-12-07). Comma list: admin (default, administrators only), accounts (every signed-in account, including the campaign's unsaved account), campaign (H30 PR B: the anonymous visitor on the campaign mail's link gets a signed two-hour pass from the page's state call and hears Alina say the page's own greeting and questions, within ALINA_CAMPAIGN_PAGE_DAILY_USD; it admits no account). Administrators are always included; an unknown value is ignored. Read in src/lib/avatar/alina-audience.ts, also by src/proxy.ts for the scene's files."
+      "notes": "Who gets Alina's hosted face and voice (H30, owner decision 2026-12-07). Comma list: admin (default, administrators only), accounts (every signed-in account, including the campaign's unsaved account), campaign (H30 PR B: the anonymous visitor on the campaign mail's link gets a signed two-hour pass from the page's state call and hears Alina say the page's own greeting and questions, within ALINA_CAMPAIGN_PAGE_DAILY_USD; it admits no account). Administrators are always included; an unknown value is ignored. Owner decision 2026-12-08: the deployed audience is campaign until voice Alina has been tried in production; whether to add accounts is decided after that. Read in src/lib/avatar/alina-audience.ts, also by src/proxy.ts for the scene's files."
     },
     {
       "key": "ALINA_USER_DAILY_USD",
@@ -1233,7 +1265,7 @@
       "key": "SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Set to 0/false/off/disabled to skip keyword-based scaffold selection (matchScaffold returns the intent baseline only). Default on. Source: src/lib/gen/scaffolds/matcher.ts."
+      "notes": "Deprecated alias (plan 2026-12-08 §5.9): SAJTMASKIN_MATCH_SCAFFOLD_SELECTION=interpretation owns this reserve and adds the brief's starter. Set to 0/false/off/disabled to skip keyword-based scaffold selection (matchScaffold returns the intent baseline only). Default on. Removed with the keyword path in PR-11. Source: src/lib/gen/scaffolds/matcher.ts isScaffoldKeywordMatchDisabled."
     },
     {
       "key": "SAJTMASKIN_SCAFFOLD_EMBED_VS_KEYWORD_BIAS",
@@ -1278,10 +1310,64 @@
       "notes": "Timeout for the reduced-budget LLM-fixer retry attempt in milliseconds. Default 120000 so retries get enough wall time after an abort."
     },
     {
+      "key": "SAJTMASKIN_MATCH_ALINA_CONTEXT_MODEL",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.alinaContextModel (SAJTMASKIN_MATCH_<POINT>, plan PR-10). Values: keyword | shadow. shadow keeps Alina's code context, review block, model lane and voice project facts exactly as today and logs [interpretation] diff with what structured signals alone would pick (src/lib/openclaw/alina-interpretation.ts). No extra model call. interpretation is not accepted: the model choice (owner decision H23) changes last (D10). Set shadow only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_ALINA_TOOLS",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.alinaTools (SAJTMASKIN_MATCH_<POINT>, plan PR-10). Values: keyword | shadow | interpretation. Covers the customer's word shortcuts for web search (readTask.search from the builder client) and domain advice (isDomainQuestion). shadow runs them as today and logs [interpretation] diff. interpretation skips a shortcut when Alina has the tool herself (search_web, check_domain: a signed-in owner in an owned builder chat, not the voice lane); elsewhere the shortcut stays. No extra model call. Set only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_AUDIT_CAPABILITIES",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.auditCapabilities (PR-5). Values: keyword | shadow | interpretation. keyword: a site analysis seeds requestedCapabilities from words in the analysis (form, gallery, map, booking) and keeps today's capability path even when capabilityDetection is interpretation. shadow: the same, plus an [interpretation] diff (point auditCapabilities, ids only) of the seeds that interpretation would drop. interpretation (only together with capabilityDetection = interpretation; otherwise, and on a technical or preserved turn, as keyword): no seeds in the brief context or the brief; the brief decides from the analysis facts, and with capabilityDetection = interpretation the build goes through the decision (no customer order to quote, so nothing is selected) and the seeds become at most two suggestions where the capability policy marks them suggestable (never selected without a click). No model call is added. Set shadow or interpretation only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_CAPABILITY_DETECTION",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.capabilityDetection (SAJTMASKIN_MATCH_<POINT>). Values: keyword | shadow | interpretation. shadow keeps today's v1 customer-intent call unchanged and adds a second, parallel model call per interpretation (tryGenerateCustomerIntent; v2 schema, own 8 s timeout; the turn waits at most 8.5 s from its start) whose failure never reaches the build. Its tokens are not written to llm_usage, so the customer is never charged for them (buildGenerationQuote prices every row on the version); they are logged as [customer-intent] shadow usage (not billed). The v2 answer is validated per claim and only capability ids are logged as [interpretation] diff; generation still uses today's selection (v1 interpretation plus keyword additions). interpretation (PR-4) makes the validated interpretation the only source of capability ids: the first build's brief and the follow-up interpretation use schema v2 with the policy catalog (one call, no v1 call, usage recorded in llm_usage as workload customer_interpretation), every claim needs a whole-word quote of at least three letters or digits, vocabulary hits and Alina's catalog ids add nothing, and without an interpretation nothing is added or removed (only clicks count). Turns that skip the customer interpretation on purpose (approved plan, plan continuation, preserved payload, hero, Byggblock, and a site analysis unless SAJTMASKIN_MATCH_AUDIT_CAPABILITIES is interpretation too) keep today's path; a clicked sibling dossier wins the provider; provider contracts follow the decision only with SAJTMASKIN_MATCH_INTEGRATION_CONTRACTS. Logged as [interpretation] decision (ids only). Set shadow or interpretation only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_INTEGRATION_CONTRACTS",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.integrationContracts (PR-5). Values: keyword | shadow | interpretation. Reads the decision that capabilityDetection = interpretation makes; without that decision (capabilityDetection keyword or shadow, or a site analysis on today's path) the contracts stay on today's path whatever this says. interpretation: a provider becomes a contract only when the interpretation chose it (a provider dossier such as supabase-auth, or a grounded named reference such as Swish under a selected capability); a provider veto (byt från Clerk) negates that sibling; no provider-rule pattern runs on the brief's prose and no from/to pattern decides a switch; dataMode comes from the interpretation (persisted only with a selected database, so words like portal or save no longer add a database default). The customer's own no stays a stop-only safety net. Inherited contracts and project evidence apply as before. shadow keeps today's contracts and logs an [interpretation] diff (point integrationContracts) of capability:providerKey entries and data-mode, manifest keys only. No model call is added. Set shadow or interpretation only on the intended Preview deployment, after capabilityDetection = interpretation. Unset, empty or unrecognised = manifest value."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_SCAFFOLD_SELECTION",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.scaffoldSelection (SAJTMASKIN_MATCH_<POINT>). Values: embedding | shadow | interpretation. interpretation asks the first-build brief in Scaffold: Auto for `starter` (one more field in the same brief call; the starter catalog adds about 2k input tokens). shadow leaves the brief call exactly as today and asks the same model for `starter` alone in a separate call beside it (the catalog plus the order and Byggval, without the keyword-ranked design shortlist, about 2-4k input tokens; not written to llm_usage, logged as [brief-starter] shadow usage), keeps today's keyword+embedding pick and logs the scaffold id difference as [interpretation] diff. interpretation lets the validated starter decide; without one, keyword lists select nothing and embeddings or the intent baseline decide. It replaces SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH=off, which stays an alias until PR-11. Set only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_VARIANT_SELECTION",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.variantSelection (SAJTMASKIN_MATCH_<POINT>). Values: embedding | shadow | interpretation. Like scaffoldSelection it reads the first-build `starter` (in the brief call in interpretation, a separate call in pure shadow). shadow keeps today's variant pick and logs the variant id difference as [interpretation] diff. interpretation lets the brief's starter variant decide after clicks and an exact variant id, drops the keyword-ranked design shortlist from the starter brief's prompt, and the reserve picker reads no words from the order (embeddings, the brief's industry or general, the brief's and Byggval's style and tone keywords, and the seeded rotation). First builds in Scaffold: Auto only; a manual scaffold keeps today's path; a follow-up restyle stays on today's path until the turn interpretation (PR-6). Set only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_DOMAIN_INFERENCE",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.domainInference (SAJTMASKIN_MATCH_<POINT>). Values: keyword | shadow | interpretation. No extra model call: the brief already sets domainProfile, motionLevel and seasonalHints. shadow logs the difference between inferDomain(prompt) and the brief's profile, and the motion profile and seasonal palette with and without the word lists (motion:/season: ids), as [interpretation] diff. interpretation uses the brief's profile for the variant score and the domain guidance (general without one), the brief's motionLevel (balanced without one; strict static words no longer override it) and only the brief's seasonalHints for the seasonal palette; motion and season only on the first build (follow-ups reload the brief and keep today's path until PR-6). Set only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_ROUTE_PLAN",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.routePlan (SAJTMASKIN_MATCH_<POINT>). Values: keyword | shadow | interpretation. First builds only, no extra model call: the brief already sets pages and qualityBar. shadow keeps today's route plan, quality target and context bias and logs the difference as [interpretation] diff with route:/quality:/context: ids. interpretation plans pages from the brief, Byggval and literal /paths in the order (no page-word banks or named-page phrases), and quality and context policy from brief.qualityBar, motionLevel and Byggval complexity instead of quality and design word lists; without brief pages the plan is the home page plus scaffold defaults. Follow-ups stay on today's path until the turn interpretation (PR-6). Set only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+    },
+    {
       "key": "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
       "classification": "environment_specific",
       "recommendedVercelTargets": ["preview"],
-      "notes": "Deployment-scoped override of matching.followUpIntent. Set small-llm only on the intended Preview deployment for a trial. Values: keyword | small-llm. Successful match_classifier responses store llmIntent and keywordIntent in llm_usage.meta, even without token counts. Failures use the keyword classifier and record ok=false with keywordIntent. Unset, empty or unrecognised = manifest value."
+      "notes": "Deployment-scoped override of matching.followUpIntent; first key of the SAJTMASKIN_MATCH_<POINT> pattern (matchStrategyEnvKey), where each point accepts only the values it has wired. Set small-llm only on the intended Preview deployment for a trial. Values: keyword | small-llm. Successful match_classifier responses store llmIntent and keywordIntent in llm_usage.meta, even without token counts. Failures use the keyword classifier and record ok=false with keywordIntent. Unset, empty or unrecognised = manifest value."
     },
     {
       "key": "ADMIN_CREDENTIALS",

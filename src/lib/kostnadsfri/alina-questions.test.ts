@@ -11,7 +11,8 @@ import {
   buildPersonalAlinaStart,
   type AlinaQuestion,
 } from "./alina-questions";
-import type { PhotoQuickSite, QuickSite } from "./quick-site";
+import { alinaPlanDefaults, buildAlinaPlan, normalizeAlinaPlan } from "./alina-plan";
+import { prepareQuickSite, type PhotoQuickSite, type QuickSite } from "./quick-site";
 import type { ThemedQuickSite } from "./quick-site-themed";
 import { QUICK_THEME_IDS } from "./quick-site-themes";
 
@@ -131,6 +132,15 @@ describe("buildAlinaQuestions", () => {
     }
   });
 
+  it("föreslår temats första handling, och inget i de frågor där ordningen inte säger något om företaget", () => {
+    for (const template of QUICK_THEME_IDS) {
+      const [focus, action, edge] = buildAlinaQuestions(themed({ template: template as ThemedQuickSite["template"] }));
+      expect(action.suggestedChoiceId, template).toBe(action.choices[0].id);
+      expect(focus.suggestedChoiceId, template).toBeUndefined();
+      expect(edge.suggestedChoiceId, template).toBeUndefined();
+    }
+  });
+
   it("har en egen frågebank för varje branschtema", () => {
     const generic = buildAlinaQuestions(themed({ template: "original" }));
     for (const template of QUICK_THEME_IDS) {
@@ -228,6 +238,59 @@ describe("buildAlinaIntro", () => {
     expect(text).not.toContain("!");
   });
 
+  it("visar vad hon vet ur registret, utan org.nr, och aldrig som tal", () => {
+    const intro = buildAlinaIntro(themed());
+    expect(intro.facts.map((fact) => fact.label)).toEqual(["Bransch", "Ort", "Registrerat", "Verksamhet"]);
+    expect(intro.facts.find((fact) => fact.label === "Ort")?.value).toBe("Umeå");
+    expect(intro.facts.find((fact) => fact.label === "Registrerat")?.value).toBe("1998");
+    expect(JSON.stringify(intro.facts)).not.toContain("556677");
+    // The scene says the lines only; the facts are shown.
+    expect(intro.lines.join(" ")).not.toContain("1998");
+    expect(buildAlinaIntro(photo).facts.map((fact) => fact.label)).toEqual(["Bransch", "Verksamhet"]);
+  });
+
+  it("visar aldrig kontaktuppgifter ur ett sparat utkasts erbjudande, varken som fakta eller svarsval", () => {
+    // Ett utkast sparat innan kontaktuppgifter hölls utanför erbjudandet.
+    const stored = themed({
+      offerings: [
+        { title: "Snickeri", description: "" },
+        { title: "Tel 0701234567 och info@snickarn.se", description: "" },
+        { title: "Renovering (www.snickarn.se)", description: "" },
+        { title: "Köksrenovering", description: "" },
+      ],
+    });
+    // «Snickeri» står redan i branschen («Snickeri & inredning») och upprepas inte.
+    expect(buildAlinaIntro(stored).facts.find((fact) => fact.label === "Verksamhet")?.value).toBe("Köksrenovering");
+    const [focus] = buildAlinaQuestions(stored);
+    expect(focus.choices.slice(0, 2)).toEqual([{ id: "offering-0", label: "Snickeri" }, { id: "offering-3", label: "Köksrenovering" }]);
+    expect(JSON.stringify(focus.choices)).not.toMatch(/snickarn|0701234567|@/iu);
+  });
+
+  it("visar inte utkastets platshållare eller branschen en gång till som registerfakta", () => {
+    const bare = prepareQuickSite({ companyName: "Okänt Bolag AB" })!;
+    expect(buildAlinaIntro(bare).facts).toEqual([]);
+    const industryOnly = prepareQuickSite({ companyName: "Bygget AB", industry: "Bygg" })!;
+    expect(buildAlinaIntro(industryOnly).facts).toEqual([{ label: "Bransch", value: "Bygg" }]);
+    const labelParts = prepareQuickSite({ companyName: "Bygget AB", industry: "Bygg/Snickeri" })!;
+    expect(buildAlinaIntro(labelParts).facts.map((fact) => fact.label)).toEqual(["Bransch"]);
+  });
+
+  it("ger sidan samma plan som servern bygger för ett utkast med undertyp", () => {
+    const staffing = prepareQuickSite({
+      companyName: "Norrbemanning AB",
+      industry: "Bemanning/Rekrytering",
+      businessDescription: "Bolaget ska bedriva bemanning och rekrytering av personal.",
+      city: "Sundsvall",
+    })!;
+    const start = buildAlinaStart(staffing);
+    // What the page knows: the theme and its subtype, never the whole draft.
+    const page = { template: start.planTheme, variant: start.planVariant };
+    expect(start.planVariant).toBe("bemanning");
+    expect(buildAlinaPlan(page)).toEqual(buildAlinaPlan(staffing));
+    expect(normalizeAlinaPlan(staffing, [], alinaPlanDefaults(page))).toEqual(alinaPlanDefaults(staffing));
+    expect(alinaPlanDefaults(page)).toContain("kunder");
+  });
+
   it("använder fotomallens kategori", () => {
     const intro = buildAlinaIntro(photo);
     expect(intro.categoryLabel).toBe("Kafé");
@@ -237,7 +300,7 @@ describe("buildAlinaIntro", () => {
 
   it("buildAlinaStart samlar intro och frågor", () => {
     const site: QuickSite = themed();
-    expect(buildAlinaStart(site)).toEqual({ intro: buildAlinaIntro(site), questions: buildAlinaQuestions(site) });
+    expect(buildAlinaStart(site)).toEqual({ intro: buildAlinaIntro(site), questions: buildAlinaQuestions(site), planTheme: "bygg" });
   });
 });
 

@@ -9,7 +9,9 @@
  * client-side addendum. Now they are server-side only.
  */
 
+import { getInterpretationMode, type InterpretationMode } from "@/lib/ai-models/load-manifest";
 import { hasRawPaletteDirection } from "./system-prompt/init-variant";
+import { logInterpretationShadowDiff } from "./orchestrate/interpretation-shadow";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
 import {
@@ -406,6 +408,14 @@ export interface GuidanceBlocksInput {
   briefMotionLevel?: "minimal" | "moderate" | "lively";
   briefQualityBar?: "clean" | "premium" | "bold-dramatic";
   briefSeasonalHints?: string[];
+  /** `matching.domainInference`; read from the manifest/env when absent. */
+  domainInference?: InterpretationMode;
+  /**
+   * `false` on follow-ups: motion and season stay on today's path there,
+   * because a reloaded brief does not interpret the current instruction
+   * ("no animations") until the turn interpretation (PR-6).
+   */
+  firstBuild?: boolean;
 }
 
 export interface GuidanceBlocks {
@@ -460,20 +470,30 @@ export function resolveGuidanceBlocks(input: GuidanceBlocksInput): GuidanceBlock
   // all domain-specific structure/contract hints.
   const storefrontRequested = permitsStorefrontGuidance(userPrompt, storefrontSelected, excludedCapabilities);
   const acceptsDomain = (domain: DomainProfile) => domain !== "ecommerce" || storefrontRequested;
-  const inferredDomain = inferDomain(userPrompt, acceptsDomain);
+  const briefDomain = briefDomainProfile && isDomainProfile(briefDomainProfile) && acceptsDomain(briefDomainProfile)
+    ? briefDomainProfile : null;
+  // Plan 2026-12-08 PR-7/PR-8: in `interpretation` the brief's profile,
+  // motion level and seasonal hints decide and no word list infers them
+  // (`general`, balanced motion and no seasonal palette without a brief).
+  const domainMode = input.domainInference ?? getInterpretationMode("domainInference");
+  const interpreted = domainMode === "interpretation";
+  const inferredDomain = interpreted ? "general" : inferDomain(userPrompt, acceptsDomain);
   const domainProfile: DomainProfile = storefrontSelected && storefrontRequested ? "ecommerce"
-    : briefDomainProfile && isDomainProfile(briefDomainProfile) && acceptsDomain(briefDomainProfile)
-      ? briefDomainProfile : inferredDomain === "general" && storefrontRequested ? "ecommerce" : inferredDomain;
+    : briefDomain ?? (!interpreted && inferredDomain === "general" && storefrontRequested ? "ecommerce" : inferredDomain);
   const domainStructureHints = buildDomainStructureHints(domainProfile);
   const domainContractHints = buildDomainContractHints(domainProfile);
 
   // Motion: brief override (Level 1) > deterministic inference (Level 3)
-  const motionProfile: MotionProfile =
+  const motionFromWords = (): MotionProfile =>
     extractKeywordMatches(userPrompt, MOTION_STATIC_STRICT_KEYWORDS).length > 0
       ? "static"
       : briefMotionLevel
         ? mapBriefMotionLevel(briefMotionLevel)
         : inferMotionProfile({ prompt: userPrompt, tone, styleKeywords, buildIntent, preferLively: false });
+  const motionFromBrief = (): MotionProfile => briefMotionLevel ? mapBriefMotionLevel(briefMotionLevel) : "balanced";
+  // Motion and season read the brief only on the first build (see `firstBuild`).
+  const briefDecidesLook = interpreted && input.firstBuild !== false;
+  const motionProfile: MotionProfile = briefDecidesLook ? motionFromBrief() : motionFromWords();
   const motionGuidance = resolveMotionGuidance(tone, styleKeywords, "detailed", motionProfile);
 
   // Quality bar: brief override (Level 1) > deterministic inference (Level 3)
@@ -487,13 +507,30 @@ export function resolveGuidanceBlocks(input: GuidanceBlocksInput): GuidanceBlock
     Object.values(input.briefPalette ?? {}).some(Boolean) ||
     Object.values(input.themeOverride ?? {}).some(Boolean) ||
     hasRawPaletteDirection(userPrompt);
-  const seasonalPaletteGuidance = hasChosenPalette ? [] :
-    briefSeasonalHints && briefSeasonalHints.length > 0
-      ? [
-          "Use a subject-led palette instead of default SaaS blue. Seasonal/cultural themes should borrow color cues from the actual subject matter.",
-          `Seasonal themes detected from brief: ${briefSeasonalHints.join(", ")}.`,
-        ]
-      : resolveSeasonalPaletteGuidance(effectiveTopicSignal);
+  const briefSeasonGuidance = briefSeasonalHints && briefSeasonalHints.length > 0
+    ? [
+        "Use a subject-led palette instead of default SaaS blue. Seasonal/cultural themes should borrow color cues from the actual subject matter.",
+        `Seasonal themes detected from brief: ${briefSeasonalHints.join(", ")}.`,
+      ]
+    : null;
+  // `includes("jul")` also matches "juli"; the word path stays only as today's default.
+  const seasonFromWords = () => briefSeasonGuidance ?? resolveSeasonalPaletteGuidance(effectiveTopicSignal);
+  const seasonalPaletteGuidance = hasChosenPalette ? [] : briefDecidesLook ? briefSeasonGuidance ?? [] : seasonFromWords();
+
+  if (domainMode === "shadow" && input.firstBuild !== false) {
+    const ids = (motion: MotionProfile, season: readonly string[]) =>
+      [`motion:${motion}`, `season:${season.length > 0 ? "on" : "off"}`];
+    try {
+      logInterpretationShadowDiff({
+        point: "domainInference",
+        source: briefMotionLevel || briefSeasonGuidance ? "brief" : "fallback",
+        keyword: ids(motionProfile, seasonalPaletteGuidance),
+        interpretation: ids(motionFromBrief(), hasChosenPalette ? [] : briefSeasonGuidance ?? []),
+      }, { mode: () => "shadow" });
+    } catch (error) {
+      console.warn("[interpretation] guidance shadow skipped:", error instanceof Error ? error.name : "unknown");
+    }
+  }
 
   return {
     domainProfile,

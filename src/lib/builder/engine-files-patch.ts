@@ -156,6 +156,9 @@ export function describeQuickEditHardError(result: { error: string; reason?: str
   if (result.error === "stale_base_version") {
     return "En nyare version finns redan. Ladda om för att fortsätta från den senaste versionen.";
   }
+  if (result.reason === "generation_in_progress" || result.error === "generation_in_progress") {
+    return QUICK_EDIT_BUILD_IN_PROGRESS_MESSAGE;
+  }
   // /quick-edit carries the token in `reason` ("base_busy") — `error` is the
   // English sentence (Bugbot on #507: matching on `error` never fired).
   if (result.reason === "base_busy" || result.error === "base_busy") {
@@ -166,6 +169,20 @@ export function describeQuickEditHardError(result: { error: string; reason?: str
   }
   return result.error;
 }
+
+/**
+ * A build is running in the chat (client: the builder is busy; server: the 409
+ * `generation_in_progress` from the chat lock). The edit is not sent then: the
+ * build saves its version from its old base and would drop it. The edit is
+ * bound to the old version, so the same edit cannot simply be sent again once
+ * the build has made a new one: the copy promises no automatic retry.
+ */
+export const QUICK_EDIT_BUILD_IN_PROGRESS_MESSAGE =
+  "Byggaren arbetar just nu, så ändringen sparades inte. Gör om den när bygget är klart.";
+
+/** Alinas card: she has to see the build's new version before she proposes the edit again. */
+export const AGENT_QUICK_EDIT_BUILD_IN_PROGRESS_MESSAGE =
+  "Byggaren arbetar just nu och gör en ny version, så ändringen sparades inte. Alina behöver se den nya versionen först: be henne om ändringen igen när bygget är klart.";
 
 /**
  * Swedish user-copy for the retryable verify/repair lock (409 `version_busy`

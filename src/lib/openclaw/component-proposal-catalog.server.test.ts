@@ -71,6 +71,20 @@ describe("createComponentCatalog", () => {
     expect(hits.map((hit) => hit.id).filter((id) => !id.startsWith(prefix))).toEqual([]);
   });
 
+  it("searches only within the requested registries", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "test-key");
+    const catalog = createComponentCatalog();
+    const official = await catalog.search("pricing", { limit: 8, registries: [OFFICIAL_REGISTRY] });
+    expect(official.every((hit) => hit.id.startsWith(`${OFFICIAL_REGISTRY}/`))).toBe(true);
+    const blocks = await catalog.search("pricing", { limit: 8, registries: ["@shadcnblocks"] });
+    expect(blocks.length).toBeGreaterThan(0);
+    expect(blocks.every((hit) => hit.id.startsWith("@shadcnblocks/"))).toBe(true);
+    const charts = await catalog.search("bar chart", { limit: 4, registries: ["@sajtmaskin", OFFICIAL_REGISTRY] });
+    expect(charts.length).toBeGreaterThan(0);
+    expect(charts.every((hit) => hit.id.startsWith("@shadcn/chart-bar-"))).toBe(true);
+    expect(await catalog.search("pricing", { limit: 8, registries: ["@magicui"] })).toEqual([]);
+  });
+
   it("drops function words and adds the singular of English plurals", () => {
     expect(proposalSearchQuery("A chart with three bars")).toBe("chart three bars bar");
     expect(proposalSearchQuery("Prislista med paket och pris")).toBe("prislista paket pris");

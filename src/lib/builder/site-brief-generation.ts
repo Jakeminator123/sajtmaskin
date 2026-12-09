@@ -4,6 +4,7 @@
  */
 import {
     getBriefingEnvKeysFromManifest,
+    getInterpretationMode,
     getPerTierBriefingFromManifest,
     type BuildProfileId,
 } from "@/lib/ai-models/load-manifest";
@@ -40,9 +41,18 @@ import {
   buildCustomerIntentGuidance,
   customerIntentOutputSchema,
   customerIntentSchema,
+  customerIntentV2OutputSchema,
   readCustomerIntentForPrompt,
+  readCustomerIntentPerClaim,
   type CustomerIntent,
 } from "./customer-intent";
+import { formatSiteCapabilitiesNow } from "./customer-intent-capabilities";
+import {
+  briefStarterCacheKey,
+  briefStarterPlacement,
+  briefStarterSchema,
+  formatStarterCatalogForBrief,
+} from "@/lib/gen/scaffolds/starter";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
@@ -574,6 +584,15 @@ export function briefExpansionCacheExtras(input: Parameters<typeof shouldAssessB
   return shouldAssessBriefScope(input) ? { briefExpansion: BRIEF_EXPANSION_VERSION } : {};
 }
 
+/**
+ * Cache identity for a brief that carries `starter` (PR-7); empty otherwise,
+ * so today's keys stay. The key follows the starter modes, because the catalog
+ * wording (record-only or variant-decides) changes with them.
+ */
+export function briefStarterCacheExtras(requested: boolean | undefined): Record<string, string> {
+  return requested ? { briefStarter: briefStarterCacheKey() } : {};
+}
+
 /** Keep the model's report only for a call that asked for it. */
 export function readBriefExpansion(value: unknown, requested: boolean): BriefExpansion | null {
   if (!requested) return null;
@@ -613,6 +632,8 @@ export type SiteBriefGenerationResult = {
   provider: "openai" | "anthropic";
   normalizedModel: string;
   trace: BriefTrace;
+  /** PR-4: raw v2 `customerIntent` before grounding, only in `interpretation`. */
+  interpretationCandidate?: unknown;
 };
 
 export type SiteBriefHttpError = {
@@ -716,6 +737,19 @@ export async function generateSiteBriefObject(
      * Only an owner-checked project's facts may be passed here.
      */
     businessFacts?: BusinessFactsPersisted | null;
+    /**
+     * PR-7 (plan 2026-12-08 §5.3): ask a first-build brief in Scaffold: Auto
+     * for `starter`. Callers pass `shouldRequestBriefStarter()`, so with the
+     * starter points on today's path the schema and prompt are unchanged.
+     */
+    requestStarter?: boolean;
+    /**
+     * Planning hints for the separate shadow starter call: the Byggval choices
+     * without the keyword-ranked design shortlist, as an interpreted brief
+     * gets them, so the shortlist cannot anchor the starter it is compared
+     * with. Undefined = no hints.
+     */
+    starterVariantHints?: string;
   },
 ): Promise<SiteBriefGenerationResult> {
   const {
@@ -740,19 +774,34 @@ export async function generateSiteBriefObject(
     prompt, originalCustomerPrompt, priorDesignContext, auditContext, allowExpansion,
   });
   const expansionGuidance = assessScope ? `\n\n${BRIEF_EXPANSION_GUIDANCE}` : "";
+  // PR-4: in `interpretation` the brief's customerIntent is the first build's
+  // interpreter (plan §5.2): schema v2 and the policy catalog, grounded per claim.
+  const interpreting = isCapabilityInterpretationOn();
+  const customerIntentGuidance = interpreting
+    ? buildCustomerIntentGuidance({ catalog: "policy", schema: "v2" })
+    : buildCustomerIntentGuidance();
+  const requestStarter = input.requestStarter === true;
+  // In shadow the brief call keeps today's prompt and schema, and the starter
+  // comes from its own call (`briefStarterPlacement`).
+  const starterPlacement = requestStarter ? briefStarterPlacement() : null;
+  const starterInBrief = starterPlacement === "brief";
+  const starterGuidance = starterInBrief ? `\n\n${formatStarterCatalogForBrief()}` : "";
   const maxTokens = resolveMaxTokens(requestedMaxTokens);
-  const briefPrompt = buildBriefUserPrompt(
-    prompt,
-    imageGenerations,
-    variantHints,
-    priorDesignContext,
-    auditContext,
-    businessFactsBlock,
-  );
-  const planningContext = originalCustomerPrompt.trim() === prompt.trim()
-    ? briefPrompt.slice(prompt.length).trim()
-    : briefPrompt;
-  const userPrompt = `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(originalCustomerPrompt)}\n\nSUPPLEMENTAL PLANNING CONTEXT:\n${planningContext}`;
+  const orderMessage = (hints: string | undefined) => {
+    const fullPrompt = buildBriefUserPrompt(
+      prompt,
+      imageGenerations,
+      hints,
+      priorDesignContext,
+      auditContext,
+      businessFactsBlock,
+    );
+    const planningContext = originalCustomerPrompt.trim() === prompt.trim()
+      ? fullPrompt.slice(prompt.length).trim()
+      : fullPrompt;
+    return { fullPrompt, text: `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(originalCustomerPrompt)}\n\nSUPPLEMENTAL PLANNING CONTEXT:\n${planningContext}` };
+  };
+  const { fullPrompt: briefPrompt, text: userPrompt } = orderMessage(variantHints);
   const promptLength = briefPrompt.length;
   const dynamicMaxTokens =
     promptLength < 200
@@ -775,7 +824,9 @@ export async function generateSiteBriefObject(
       auditContext: auditContext ?? null,
       variantHints: variantHints ?? null,
       ...(assessScope ? { briefExpansion: BRIEF_EXPANSION_VERSION } : {}),
+      ...briefStarterCacheExtras(requestStarter),
       ...(businessFactsBlock ? { businessFacts: businessFactsBlock } : {}),
+      ...(interpreting ? { customerIntentSchema: "v2" } : {}),
     },
   });
 
@@ -821,21 +872,40 @@ export async function generateSiteBriefObject(
     maxRetries: 1,
     ...getTemperatureConfig(normalizedModel, temperature),
   };
+  const fullSchema = assessScope ? expandingSiteBriefOutputSchema : siteBriefOutputSchema;
+  const simplifiedSchema = assessScope ? expandingSimplifiedBriefSchema : simplifiedBriefSchema;
   const fullBrief = (cap: number) => generateObject({
     ...common,
-    schema: assessScope ? expandingSiteBriefOutputSchema : siteBriefOutputSchema,
-    system: `${BRIEF_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}${expansionGuidance}\n\nFor customerIntent, apply these rules:\n${buildCustomerIntentGuidance()}`,
+    schema: interpreting
+      ? starterInBrief
+        ? fullSchema.extend({ customerIntent: customerIntentV2OutputSchema, starter: briefStarterSchema() })
+        : fullSchema.extend({ customerIntent: customerIntentV2OutputSchema })
+      : starterInBrief ? fullSchema.extend({ starter: briefStarterSchema() }) : fullSchema,
+    system: `${BRIEF_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}${expansionGuidance}\n\nFor customerIntent, apply these rules:\n${customerIntentGuidance}${starterGuidance}`,
     maxOutputTokens: cap,
     ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, false),
   });
   const simplifiedBrief = () => generateObject({
     ...common,
-    schema: assessScope ? expandingSimplifiedBriefSchema : simplifiedBriefSchema,
-    system: `${BRIEF_SIMPLIFIED_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}${expansionGuidance}\n\nFor customerIntent, apply these rules:\n${buildCustomerIntentGuidance()}`,
+    schema: interpreting
+      ? starterInBrief
+        ? simplifiedSchema.extend({ customerIntent: customerIntentV2OutputSchema.optional(), starter: briefStarterSchema().optional() })
+        : simplifiedSchema.extend({ customerIntent: customerIntentV2OutputSchema.optional() })
+      : starterInBrief ? simplifiedSchema.extend({ starter: briefStarterSchema().optional() }) : simplifiedSchema,
+    system: `${BRIEF_SIMPLIFIED_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}${expansionGuidance}\n\nFor customerIntent, apply these rules:\n${customerIntentGuidance}${starterGuidance}`,
     maxOutputTokens: Math.min(outputTokenCap, 40_960),
     ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, true),
   });
 
+  // Runs beside the brief on the same order (without the keyword shortlist),
+  // so shadow adds no wait and the brief stays exactly what `keyword`
+  // delivers. Never fails the brief.
+  const separateStarter = starterPlacement === "separate"
+    ? generateSeparateStarter({
+      model: directModel, userPrompt: orderMessage(input.starterVariantHints).text, abortSignal, modelId,
+      provider: resolvedProvider, normalizedModel,
+    })
+    : null;
   let attemptStartedAt = Date.now();
   let usedSimplified = false;
   let result;
@@ -872,12 +942,16 @@ export async function generateSiteBriefObject(
   });
   const { customerIntent: ungroundedIntent, expansion: reportedExpansion, ...briefFields } =
     result.object as typeof result.object & { expansion?: unknown };
-  const customerIntent = readCustomerIntentForPrompt(ungroundedIntent, originalCustomerPrompt);
+  const customerIntent = interpreting
+    ? readCustomerIntentPerClaim(ungroundedIntent, originalCustomerPrompt)
+    : readCustomerIntentForPrompt(ungroundedIntent, originalCustomerPrompt);
   const expansion = readBriefExpansion(reportedExpansion, assessScope);
+  const separateStarterValue = separateStarter ? await separateStarter : null;
   const briefObject = {
     ...briefFields,
     ...(customerIntent && { customerIntent }),
     ...(expansion && { expansion }),
+    ...(separateStarterValue && { starter: separateStarterValue }),
   };
   const reasoningSummary = extractGenerateObjectReasoning(result);
   const pages = Array.isArray(briefObject.pages) ? briefObject.pages.length : 0;
@@ -902,7 +976,62 @@ export async function generateSiteBriefObject(
     provider: resolvedProvider,
     normalizedModel,
     trace,
+    ...(interpreting && ungroundedIntent != null && { interpretationCandidate: ungroundedIntent }),
   };
+}
+
+/** The starter-only shadow call: small output, bounded so the brief never waits long on it. */
+const SEPARATE_STARTER_MAX_OUTPUT_TOKENS = 3_000;
+const SEPARATE_STARTER_TIMEOUT_MS = 20_000;
+
+/**
+ * Shadow only (`briefStarterPlacement` = `separate`): ask the same model for
+ * `starter` alone, on the same order and planning context as the brief, while
+ * the brief call runs with today's prompt and schema. It never rejects: a
+ * failure leaves the brief without a starter, which the shadow log reports as
+ * the fallback.
+ *
+ * Like the capability shadow below, its usage is NOT written to `llm_usage`
+ * (rows there are priced into the customer's generation charge); it is one
+ * log line instead.
+ */
+async function generateSeparateStarter(input: {
+  model: ReturnType<typeof createDirectModel>;
+  userPrompt: string;
+  abortSignal?: AbortSignal;
+  modelId: string;
+  provider: "openai" | "anthropic";
+  normalizedModel: string;
+}): Promise<Record<string, unknown> | null> {
+  const startedAt = Date.now();
+  try {
+    const result = await generateObject({
+      model: input.model,
+      messages: [{ role: "user" as const, content: input.userPrompt }],
+      schema: z.object({ starter: briefStarterSchema() }),
+      system: formatStarterCatalogForBrief({ standalone: true }),
+      maxOutputTokens: SEPARATE_STARTER_MAX_OUTPUT_TOKENS,
+      maxRetries: 0,
+      ...(input.provider === "openai" && supportsOpenAIReasoningSummary(input.normalizedModel)
+        ? { providerOptions: { openai: { reasoningEffort: "low" } } }
+        : {}),
+      abortSignal: input.abortSignal
+        ? AbortSignal.any([input.abortSignal, AbortSignal.timeout(SEPARATE_STARTER_TIMEOUT_MS)])
+        : AbortSignal.timeout(SEPARATE_STARTER_TIMEOUT_MS),
+      ...getTemperatureConfig(input.normalizedModel, 0),
+    });
+    console.info("[brief-starter] shadow usage (not billed)", {
+      model: input.modelId,
+      ...shadowUsageCounts(result.usage),
+      durationMs: Date.now() - startedAt,
+    });
+    return result.object.starter as Record<string, unknown>;
+  } catch (error) {
+    if (!input.abortSignal?.aborted) {
+      console.warn("[brief-starter] Separate starter unavailable:", error instanceof Error ? error.name : "unknown");
+    }
+    return null;
+  }
 }
 
 function resolveRunnableBriefModel(preferred: string): string | null {
@@ -981,13 +1110,27 @@ export async function tryGenerateServerAutoBrief(params: {
    * document (H09); see `shouldAssessBriefScope`.
    */
   allowExpansion?: boolean;
-}): Promise<{ brief: Record<string, unknown>; modelUsed: string; trace: BriefTrace } | null> {
+  /** First build in Scaffold: Auto only; see `generateSiteBriefObject`. */
+  requestStarter?: boolean;
+  /** See `generateSiteBriefObject`. */
+  starterVariantHints?: string;
+}): Promise<{
+  brief: Record<string, unknown>;
+  modelUsed: string;
+  trace: BriefTrace;
+  /**
+   * PR-4: the brief's raw `customerIntent` (schema v2) before grounding, only
+   * when matching.capabilityDetection is `interpretation`. The validator in
+   * `resolve-base.ts` grounds it claim by claim. Never persisted.
+   */
+  interpretationCandidate?: unknown;
+} | null> {
   const normalized = resolveServerAutoBriefPreferredModel(params);
   const runnable = resolveRunnableBriefModel(normalized);
   if (!runnable) return null;
 
   try {
-    const { brief, normalizedModel, trace } = await generateSiteBriefObject({
+    const { brief, normalizedModel, trace, interpretationCandidate } = await generateSiteBriefObject({
       prompt: params.prompt,
       originalCustomerPrompt: params.originalCustomerPrompt,
       normalizedModel: runnable,
@@ -999,20 +1142,202 @@ export async function tryGenerateServerAutoBrief(params: {
       priorDesignContext: params.priorDesignContext,
       auditContext: params.auditContext,
       allowExpansion: params.allowExpansion,
+      ...(params.requestStarter && { requestStarter: true, starterVariantHints: params.starterVariantHints }),
     });
-    return { brief, modelUsed: normalizedModel, trace };
+    return {
+      brief, modelUsed: normalizedModel, trace,
+      ...(interpretationCandidate !== undefined && { interpretationCandidate }),
+    };
   } catch (e) {
     console.warn("[server-auto-brief] Generation failed:", e instanceof Error ? e.message : e);
     return null;
   }
 }
 
-/** Lightweight interpretation for orders that did not generate a current brief. */
+/** Own limits for the shadow call; it never shares the v1 call's budget. */
+const SHADOW_INTERPRETATION_TIMEOUT_MS = 8_000;
+const SHADOW_INTERPRETATION_MAX_OUTPUT_TOKENS = 3_000;
+/**
+ * How long the turn waits for the shadow, counted from the shadow's start.
+ * Just above its abort timeout, so a call that ignores abort cannot hold the
+ * turn; a shadow that misses it gives no candidate.
+ */
+export const SHADOW_INTERPRETATION_WAIT_MS = SHADOW_INTERPRETATION_TIMEOUT_MS + 500;
+
+function isCapabilityShadowOn(): boolean {
+  try {
+    return getInterpretationMode("capabilityDetection") === "shadow";
+  } catch {
+    return false;
+  }
+}
+
+/** PR-4: the validated v2 interpretation decides (matching.capabilityDetection = `interpretation`). */
+function isCapabilityInterpretationOn(): boolean {
+  try {
+    return getInterpretationMode("capabilityDetection") === "interpretation";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `interpretation` (PR-4): the v2 call is the turn's only interpretation, with
+ * the shadow's limits (8 s, 3 000 output tokens) so staging's shadow numbers
+ * describe it. It is the customer's interpretation now, so its usage is
+ * recorded like the v1 call's. The raw answer goes to `onInterpretation`
+ * before this returns; the returned intent is grounded per claim.
+ */
+async function generateCustomerInterpretation(args: {
+  prompt: string;
+  normalized: string;
+  provider: ReturnType<typeof resolvePromptAssistProvider>;
+  modelId: string;
+  signal?: AbortSignal;
+  previousFilePaths?: readonly string[];
+  onInterpretation?: (candidate: unknown) => void;
+}): Promise<CustomerIntent | null> {
+  const startedAt = Date.now();
+  try {
+    const order = `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(args.prompt)}`;
+    const siteNow = formatSiteCapabilitiesNow(args.previousFilePaths);
+    const result = await generateObject({
+      model: createDirectModel(args.modelId),
+      schema: customerIntentV2OutputSchema,
+      system: buildCustomerIntentGuidance({ catalog: "policy", schema: "v2" }),
+      prompt: siteNow ? `${order}\n\n${siteNow}` : order,
+      maxOutputTokens: SHADOW_INTERPRETATION_MAX_OUTPUT_TOKENS,
+      maxRetries: 0,
+      ...(args.provider === "openai" && supportsOpenAIReasoningSummary(args.normalized)
+        ? { providerOptions: { openai: { reasoningEffort: "low" } } }
+        : {}),
+      abortSignal: args.signal
+        ? AbortSignal.any([args.signal, AbortSignal.timeout(SHADOW_INTERPRETATION_TIMEOUT_MS)])
+        : AbortSignal.timeout(SHADOW_INTERPRETATION_TIMEOUT_MS),
+      ...getTemperatureConfig(args.normalized, 0),
+    });
+    recordLlmUsage({
+      phase: "brief",
+      workload: "customer_interpretation",
+      model: args.modelId,
+      usage: result.usage,
+      durationMs: Date.now() - startedAt,
+    });
+    args.onInterpretation?.(result.object);
+    const intent = readCustomerIntentPerClaim(result.object, args.prompt);
+    if (!intent) debugLog("AI", "Customer interpretation fallback", { reason: "unparsed_output" });
+    return intent;
+  } catch (error) {
+    if (!args.signal?.aborted) {
+      console.warn("[customer-intent] Interpretation unavailable:", error instanceof Error ? error.name : "unknown");
+    }
+    return null;
+  }
+}
+
+/** Token counts of an AI SDK usage object, numbers only. */
+function shadowUsageCounts(usage: unknown): Record<string, number> {
+  const counts: Record<string, number> = {};
+  if (!usage || typeof usage !== "object") return counts;
+  for (const key of ["inputTokens", "outputTokens", "reasoningTokens", "totalTokens"] as const) {
+    const value = (usage as Record<string, unknown>)[key];
+    if (typeof value === "number" && Number.isFinite(value)) counts[key] = value;
+  }
+  return counts;
+}
+
+/**
+ * The v2 interpretation for matching.capabilityDetection = `shadow`: its own
+ * model call (schema v2, policy catalog, SITE NOW) next to today's v1 call.
+ * It never rejects and never touches today's result; a failure logs only the
+ * error name. The raw answer goes to `onInterpretation` before grounding,
+ * unless the turn has stopped waiting (`gate.open` false).
+ *
+ * Its usage is deliberately NOT written to `llm_usage`: every row there that
+ * reaches the version is priced into the customer's generation charge
+ * (`buildGenerationQuote`), and the shadow is our measurement, not the
+ * customer's order. It is one log line instead (model, token counts, time).
+ */
+async function runCustomerInterpretationShadow(args: {
+  prompt: string;
+  normalized: string;
+  provider: ReturnType<typeof resolvePromptAssistProvider>;
+  modelId: string;
+  signal?: AbortSignal;
+  previousFilePaths?: readonly string[];
+  onInterpretation: (candidate: unknown) => void;
+  gate: { open: boolean };
+}): Promise<void> {
+  const startedAt = Date.now();
+  try {
+    const order = `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(args.prompt)}`;
+    const siteNow = formatSiteCapabilitiesNow(args.previousFilePaths);
+    const result = await generateObject({
+      model: createDirectModel(args.modelId),
+      schema: customerIntentV2OutputSchema,
+      system: buildCustomerIntentGuidance({ catalog: "policy", schema: "v2" }),
+      prompt: siteNow ? `${order}\n\n${siteNow}` : order,
+      maxOutputTokens: SHADOW_INTERPRETATION_MAX_OUTPUT_TOKENS,
+      maxRetries: 0,
+      ...(args.provider === "openai" && supportsOpenAIReasoningSummary(args.normalized)
+        ? { providerOptions: { openai: { reasoningEffort: "low" } } }
+        : {}),
+      abortSignal: args.signal
+        ? AbortSignal.any([args.signal, AbortSignal.timeout(SHADOW_INTERPRETATION_TIMEOUT_MS)])
+        : AbortSignal.timeout(SHADOW_INTERPRETATION_TIMEOUT_MS),
+      ...getTemperatureConfig(args.normalized, 0),
+    });
+    console.info("[customer-intent] shadow usage (not billed)", {
+      model: args.modelId,
+      ...shadowUsageCounts(result.usage),
+      durationMs: Date.now() - startedAt,
+    });
+    if (args.gate.open) args.onInterpretation(result.object);
+  } catch (error) {
+    if (!args.signal?.aborted) {
+      console.warn("[customer-intent] Shadow interpretation unavailable:", error instanceof Error ? error.name : "unknown");
+    }
+  }
+}
+
+/** Waits for the shadow until SHADOW_INTERPRETATION_WAIT_MS after its start, then closes the gate. */
+async function waitForInterpretationShadow(
+  shadow: Promise<void>,
+  startedAt: number,
+  gate: { open: boolean },
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, Math.max(0, startedAt + SHADOW_INTERPRETATION_WAIT_MS - Date.now()));
+  });
+  try {
+    await Promise.race([shadow, deadline]);
+  } finally {
+    clearTimeout(timer);
+    gate.open = false;
+  }
+}
+
+/**
+ * Lightweight interpretation for orders that did not generate a current brief.
+ *
+ * The v1 call below is the same in every mode. With
+ * matching.capabilityDetection on `shadow` and an `onInterpretation`
+ * callback, a second call (v2) runs in parallel with its own timeout. The
+ * function waits for it at most SHADOW_INTERPRETATION_WAIT_MS from its start,
+ * so the callback has run before it returns or not at all. A failing or slow
+ * v2 call never changes the v1 result. On `interpretation` (PR-4) only the v2
+ * call runs ({@link generateCustomerInterpretation}).
+ */
 export async function tryGenerateCustomerIntent(params: {
   originalCustomerPrompt: string;
   modelTier?: BuildProfileId | null;
   assistModelHint?: string | null;
   signal?: AbortSignal;
+  /** Files of the version the order edits; read only by the shadow call. */
+  previousFilePaths?: readonly string[];
+  /** Raw v2 answer before grounding; called only in `shadow` and `interpretation`. */
+  onInterpretation?: (candidate: unknown) => void;
 }): Promise<CustomerIntent | null> {
   const prompt = params.originalCustomerPrompt.trim();
   if (!prompt || prompt.length > MAX_AI_BRIEF_PROMPT_CHARS || params.signal?.aborted) return null;
@@ -1026,6 +1351,28 @@ export async function tryGenerateCustomerIntent(params: {
   const modelId = provider === "anthropic"
     ? `anthropic/${resolveAnthropicBriefModelId(normalized)}`
     : normalized;
+  if (isCapabilityInterpretationOn()) {
+    return generateCustomerInterpretation({
+      prompt, normalized, provider, modelId,
+      signal: params.signal,
+      previousFilePaths: params.previousFilePaths,
+      onInterpretation: params.onInterpretation,
+    });
+  }
+  const shadowGate = { open: true };
+  const shadowStartedAt = Date.now();
+  const shadow = params.onInterpretation && isCapabilityShadowOn()
+    ? runCustomerInterpretationShadow({
+      prompt,
+      normalized,
+      provider,
+      modelId,
+      signal: params.signal,
+      previousFilePaths: params.previousFilePaths,
+      onInterpretation: params.onInterpretation,
+      gate: shadowGate,
+    })
+    : null;
   const startedAt = Date.now();
   try {
     const result = await generateObject({
@@ -1058,5 +1405,7 @@ export async function tryGenerateCustomerIntent(params: {
       console.warn("[customer-intent] Interpretation unavailable:", error instanceof Error ? error.name : "unknown");
     }
     return null;
+  } finally {
+    if (shadow) await waitForInterpretationShadow(shadow, shadowStartedAt, shadowGate);
   }
 }

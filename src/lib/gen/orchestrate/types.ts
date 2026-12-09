@@ -47,6 +47,37 @@ export interface OrchestrationInput {
   originalCustomerPrompt?: string;
   /** Current order, grounded against originalCustomerPrompt by the server. */
   customerIntent?: CustomerIntent | null;
+  /**
+   * B3 (owner decision 2026-12-08): capability ids Alina chose from the
+   * catalog in `start_build`. Validated against the catalog and treated like
+   * requested capabilities: the interpretation's exclusions, literal
+   * exclusions, F2 mute and the 3D grounding still apply (`resolve-base.ts`).
+   */
+  agentCapabilityIds?: string[];
+  /**
+   * Raw model interpretation before grounding (schema v2) and where it came
+   * from. Set only when matching.capabilityDetection is not `keyword`; read
+   * by the shadow diff and, in `interpretation`, by the decision in
+   * `resolve-base.ts` (validated there). Never persisted or rendered.
+   */
+  interpretationCandidate?: {
+    value: unknown;
+    source: import("./interpretation-shadow").InterpretationSource;
+  };
+  /**
+   * PR-4: this turn keeps today's capability path even when
+   * matching.capabilityDetection is `interpretation`. Set for every turn that
+   * skips the customer interpretation on purpose (`skipsCustomerInterpretation`:
+   * approved plan, plan continuation, preserved payload, hero, Byggblock, and a
+   * site analysis while matching.auditCapabilities is `keyword` or `shadow`);
+   * the safe default is only for an interpretation that failed.
+   */
+  interpretationExempt?: boolean;
+  /**
+   * Capabilities a site analysis found (`auditCapabilities = interpretation`).
+   * The decision turns them into suggestions only, never a selection (D6).
+   */
+  interpretationSuggestions?: readonly string[];
   priorDesignPlan?: import("@/lib/builder/design-plan").DesignPlan | null;
   /**
    * User's original message before any wrapping/optimization. Used downstream
@@ -365,6 +396,13 @@ export interface OrchestrationInput {
 
 export interface OrchestrationBase {
   customerIntent?: CustomerIntent | null;
+  /**
+   * PR-4 (plan 2026-12-08 §5.5): what the validated interpretation decided
+   * when matching.capabilityDetection is `interpretation`; `source: "fallback"`
+   * is the safe default (§5.6). Absent in `keyword` and `shadow`. Carries
+   * catalog ids only, never customer text.
+   */
+  interpretationDecision?: import("./interpretation").ValidatedInterpretation;
   resolvedScaffold: ScaffoldManifest | null;
   scaffoldSelection?: ScaffoldSelectionMeta;
   orchestrationContract: OrchestrationContract;

@@ -8,9 +8,9 @@
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
 <!-- source-fingerprint: config/ai_models/manifest.json#qualityGateTiers sha256:35ec9a07b2bbf971 -->
-<!-- source-fingerprint: config/env-policy.json sha256:d2c130915fe1c6b6 -->
+<!-- source-fingerprint: config/env-policy.json sha256:ee61807347224bd6 -->
 <!-- source-fingerprint: data/dossiers/{hard,soft}/*/manifest.json#env-policy sha256:362037f9dbc3de92 -->
-<!-- source-fingerprint: config/control-plane/*-registry.json sha256:9e8f0f239ab04b7f -->
+<!-- source-fingerprint: config/control-plane/*-registry.json sha256:b6ccfdbe3d93ffd8 -->
 
 # Policies
 
@@ -145,7 +145,16 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `SAJTMASKIN_LIVE_SITE_DOMAIN`                        | `environment_specific` | `development`, `preview`, `production` | No            | No           |
 | `SAJTMASKIN_LLM_FIXER_TIMEOUT_MS`                    | `environment_specific` | `development`, `preview`, `production` | Yes           | No           |
 | `SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS`              | `environment_specific` | `development`, `preview`, `production` | Yes           | No           |
+| `SAJTMASKIN_MATCH_ALINA_CONTEXT_MODEL`               | `environment_specific` | `preview`                              | Yes           | No           |
+| `SAJTMASKIN_MATCH_ALINA_TOOLS`                       | `environment_specific` | `preview`                              | Yes           | No           |
+| `SAJTMASKIN_MATCH_AUDIT_CAPABILITIES`                | `environment_specific` | `preview`                              | Yes           | No           |
+| `SAJTMASKIN_MATCH_CAPABILITY_DETECTION`              | `environment_specific` | `preview`                              | Yes           | No           |
+| `SAJTMASKIN_MATCH_DOMAIN_INFERENCE`                  | `environment_specific` | `preview`                              | Yes           | No           |
 | `SAJTMASKIN_MATCH_FOLLOW_UP_INTENT`                  | `environment_specific` | `preview`                              | Yes           | No           |
+| `SAJTMASKIN_MATCH_INTEGRATION_CONTRACTS`             | `environment_specific` | `preview`                              | Yes           | No           |
+| `SAJTMASKIN_MATCH_ROUTE_PLAN`                        | `environment_specific` | `preview`                              | Yes           | No           |
+| `SAJTMASKIN_MATCH_SCAFFOLD_SELECTION`                | `environment_specific` | `preview`                              | Yes           | No           |
+| `SAJTMASKIN_MATCH_VARIANT_SELECTION`                 | `environment_specific` | `preview`                              | Yes           | No           |
 | `SAJTMASKIN_MAX_AI_BRIEF_PROMPT_CHARS`               | `environment_specific` | `production`                           | No            | No           |
 | `SAJTMASKIN_MAX_PROMPT_HANDOFF_CHARS`                | `environment_specific` | `production`                           | No            | No           |
 | `SAJTMASKIN_MAX_SYSTEM_LENGTH`                       | `environment_specific` | `production`                           | No            | No           |
@@ -155,7 +164,9 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `SAJTMASKIN_MODEL_MAX`                               | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `SAJTMASKIN_MODEL_PREMIUM`                           | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `SAJTMASKIN_MODEL_PRO`                               | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
+| `SAJTMASKIN_MODEL_SUPER`                             | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `SAJTMASKIN_MODEL_ULTRA`                             | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
+| `SAJTMASKIN_MODEL_ULTRA_OPUS`                        | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `SAJTMASKIN_PHASE_FORCE_AUDIT_CHARS`                 | `environment_specific` | `production`                           | No            | No           |
 | `SAJTMASKIN_PHASE_FORCE_CHARS`                       | `environment_specific` | `production`                           | No            | No           |
 | `SAJTMASKIN_POSTCHECKS_SCHEDULE_ENABLED`             | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
@@ -239,7 +250,7 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 
 ## Control-plane registry
 
-This index contains 64 control-plane entries. It is a map to canonical owners, not a runtime policy layer.
+This index contains 66 control-plane entries. It is a map to canonical owners, not a runtime policy layer.
 
 | ID                                            | Type                | Canonical source                                                  | Validator                  | CI status | Runtime status  | Runtime enforced |
 | --------------------------------------------- | ------------------- | ----------------------------------------------------------------- | -------------------------- | --------- | --------------- | ---------------- |
@@ -248,6 +259,7 @@ This index contains 64 control-plane entries. It is a map to canonical owners, n
 | `ai-model-pricing`                            | `policy`            | `config/ai_models/pricing.json`                                   | `test:ci`                  | `hard`    | `wired`         | Yes              |
 | `backoffice-domain-map`                       | `rule`              | `config/backoffice/domain-map.json`                               | `test:ci`                  | `hard`    | `n/a`           | No               |
 | `build-spec-policy-inference`                 | `policy`            | `src/lib/gen/build-spec/policy-inference.ts`                      | `test:ci`                  | `hard`    | `wired`         | Yes              |
+| `capability-policy`                           | `policy`            | `config/capability-policy.json`                                   | `test:ci`                  | `hard`    | `declared-only` | No               |
 | `community-registries`                        | `policy`            | `config/community-registries.json`                                | `test:ci`                  | `hard`    | `wired`         | Yes              |
 | `db-targets`                                  | `policy`            | `config/db-targets.json`                                          | `db:check-target`          | `hard`    | `n/a`           | No               |
 | `dependabot-automerge-policy`                 | `rule`              | `config/dependabot-automerge.json`                                | `workflow:contract`        | `hard`    | `n/a`           | No               |
@@ -279,6 +291,7 @@ This index contains 64 control-plane entries. It is a map to canonical owners, n
 | `ai-models-manifest`                          | `schema`            | `config/ai_models/manifest.json`                                  | `test:ci`                  | `hard`    | `wired`         | Yes              |
 | `ai-models-manifest-jsonschema`               | `schema`            | `config/ai_models/manifest.schema.json`                           | —                          | `none`    | `n/a`           | No               |
 | `backoffice-domain-map-schema`                | `schema`            | `docs/schemas/strict/backoffice-domain-map.schema.json`           | `test:ci`                  | `hard`    | `n/a`           | No               |
+| `capability-policy-schema`                    | `schema`            | `docs/schemas/strict/capability-policy.schema.json`               | `test:ci`                  | `hard`    | `n/a`           | No               |
 | `chat-request-schemas`                        | `runtime-authority` | `src/lib/validations/chat-schemas.ts`                             | `test:ci`                  | `hard`    | `wired`         | Yes              |
 | `control-plane-registry-schema`               | `schema`            | `docs/schemas/strict/control-plane-registry.schema.json`          | `control-plane:check`      | `hard`    | `n/a`           | No               |
 | `db-health-report-schema`                     | `schema`            | `docs/schemas/strict/db-health-check-report.schema.json`          | `test:ci`                  | `hard`    | `declared-only` | No               |

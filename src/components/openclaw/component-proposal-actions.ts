@@ -24,8 +24,15 @@ import {
   buildComponentSearchTurn,
   buildComponentSearchUnavailableTurn,
   parseComponentSearchResults,
+  parseIgnoredRegistries,
 } from "@/lib/openclaw/component-search";
+import {
+  buildRegistryDirectoryTurn,
+  buildRegistryDirectoryUnavailableTurn,
+  parseRegistryDirectorySearch,
+} from "@/lib/openclaw/registry-directory-search";
 import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "@/lib/openclaw/message-validation";
+import { buildComponentSourceUnavailableTurn } from "@/lib/openclaw/component-source";
 import { REFINE_PROPOSAL_PREFIX } from "@/lib/openclaw/registry-advice";
 import {
   acceptedRegistryChoiceSchema,
@@ -103,21 +110,65 @@ export async function requestComponentProposal(input: {
 export async function requestComponentSearchTurn(
   chatId: string,
   queries: readonly string[],
-  signal?: AbortSignal,
+  options: { registries?: readonly string[]; signal?: AbortSignal } = {},
 ): Promise<string> {
   try {
     const response = await fetch(`${engineChatBaseUrl(chatId)}/component-search`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      signal,
-      body: JSON.stringify({ queries }),
+      signal: options.signal,
+      body: JSON.stringify({ queries, ...(options.registries?.length ? { registries: options.registries } : {}) }),
     });
-    const data = (await response.json().catch(() => null)) as { ok?: unknown; results?: unknown } | null;
+    const data = (await response.json().catch(() => null)) as
+      { ok?: unknown; results?: unknown; ignoredRegistries?: unknown } | null;
     const results = response.ok && data?.ok === true ? parseComponentSearchResults(data.results) : null;
-    return results ? buildComponentSearchTurn(results) : buildComponentSearchUnavailableTurn();
+    return results
+      ? buildComponentSearchTurn(results, { ignoredRegistries: parseIgnoredRegistries(data?.ignoredRegistries) })
+      : buildComponentSearchUnavailableTurn();
   } catch {
     return buildComponentSearchUnavailableTurn();
   }
+}
+
+/**
+ * Alinas `search_registries`: shadcn-katalogens register som matchar
+ * sökfraserna, som intern tur. Kastar aldrig.
+ */
+export async function requestRegistryDirectoryTurn(
+  chatId: string,
+  queries: readonly string[],
+  signal?: AbortSignal,
+): Promise<string> {
+  try {
+    const response = await fetch(`${engineChatBaseUrl(chatId)}/registry-directory`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify({ queries }),
+    });
+    const data = (await response.json().catch(() => null)) as { ok?: unknown; search?: unknown } | null;
+    const search = response.ok && data?.ok === true ? parseRegistryDirectorySearch(data.search) : null;
+    return search ? buildRegistryDirectoryTurn(search) : buildRegistryDirectoryUnavailableTurn();
+  } catch {
+    return buildRegistryDirectoryUnavailableTurn();
+  }
+}
+
+/** B4: blockets källa (eller, för ett licensierat block, dess uppbyggnad) som intern tur. */
+export async function requestComponentSourceTurn(chatId: string, id: string, signal?: AbortSignal): Promise<string> {
+  try {
+    const response = await fetch(`${engineChatBaseUrl(chatId)}/component-source`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify({ id }),
+    });
+    const data = (await response.json().catch(() => null)) as { ok?: unknown; turn?: unknown } | null;
+    if (response.ok && data?.ok === true && typeof data.turn === "string" && data.turn.trim()) return data.turn;
+  } catch {
+    // faller till beskedet nedan
+  }
+  return buildComponentSourceUnavailableTurn(id);
 }
 
 /**

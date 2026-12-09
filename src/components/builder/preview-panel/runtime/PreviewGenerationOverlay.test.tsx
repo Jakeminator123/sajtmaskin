@@ -294,6 +294,10 @@ describe("globals.css — fx-klassernas kontrakt", () => {
       "fx-version-sweep",
       "fx-edge-pulse",
       "fx-fade-in",
+      // Alinas kub på förslagssidan: nätet, dess sidor och den lilla kuben.
+      "fx-cube-net",
+      "fx-cube-side",
+      "fx-cube-box",
     ]) {
       expect(block, name).toContain(`.${name}`);
     }
@@ -309,6 +313,7 @@ describe("globals.css — fx-klassernas kontrakt", () => {
       if (/\banimation\s*:/.test(rule[2] ?? "")) animated.add(rule[1]!);
     }
     expect([...animated].sort()).toEqual([
+      ".fx-cube-box",
       ".fx-edge-pulse",
       ".fx-fade-in",
       ".fx-scan",
@@ -318,6 +323,8 @@ describe("globals.css — fx-klassernas kontrakt", () => {
     for (const selector of animated) {
       expect(reduced, selector).toContain(selector);
     }
+    // Kubens sidor viks inte: de tonas bara, utan förflyttning.
+    expect(reduced).toMatch(/\[data-cube="folded"\] \.fx-cube-side\s*\{\s*transform:\s*none;/);
     // De rent rörliga lagren försvinner helt.
     expect(reduced).toMatch(/\.fx-scan,\s*\.fx-version-sweep\s*\{\s*display:\s*none;/);
   });

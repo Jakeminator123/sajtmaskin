@@ -72,6 +72,7 @@ const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const voicePlayer = new Audio();
 const mouth = el("mouth");
 let trackPlaying = null, answerPending = false, currentTurn = null, waitTimer, waitScheduled = false;
+let busyReported = false;
 let pendingExpression = null;
 let mouthFrame = 0, dissolve = null;
 const anchor = new Image();
@@ -95,9 +96,24 @@ function reportState(value) {
   el("sleep-preview").textContent =
     value === "A-SOVA" || value === "SOMNAR" ? "Väck Alina" : "A-SOVA";
   if (parent !== window) parent.postMessage({ type: "alina:state", state: value }, location.origin);
+  reportBusy();
+}
+function reportBusy(confirm = false) {
+  // The builder cube moves its one scene to another face only when she is not
+  // speaking: a move reloads the scene, and a cut-off reply is never said again.
+  // `confirm`: the page counted her busy when it sent a reply; answer either way.
+  const busy = speechInFlight !== null || readySpeech.length > 0 || phase === "A-TALK";
+  if (busy === busyReported && !confirm) return;
+  busyReported = busy;
+  if (parent !== window) parent.postMessage({ type: "alina:busy", busy }, location.origin);
 }
 function paintFilm(mediaTime = film.currentTime) {
-  if (film.readyState < 2) return;
+  if (film.readyState < 2) {
+    // The still idle (`holdStill`) follows the stage when it is resized.
+    if (phase === "A-IDLE" && sourceVersion > 0 && !film.currentSrc && anchor.complete && anchor.naturalWidth)
+      draw(anchor);
+    return;
+  }
   let ledgeHands = null;
   if (phase === "SOMNAR" || phase === "VAKNAR") {
     const poseTime = phase === "SOMNAR" ? film.currentTime : film.duration - film.currentTime;
@@ -233,9 +249,23 @@ async function play(url, state, withSound = false, startAt = 0) {
     if (error.name === "NotAllowedError") el("listen").hidden = false;
   }
 }
+function holdStill() {
+  // Reduced motion: idle is the still frame, not the breathing loop. An empty
+  // film never paints over it; the next spoken reply loads its own clip.
+  ++sourceVersion;
+  film.pause();
+  film.removeAttribute("src");
+  film.load();
+  mouth.hidden = true;
+  el("listen").hidden = true;
+  reportState("A-IDLE");
+  if (anchor.complete && anchor.naturalWidth) draw(anchor);
+}
 function playIdle(clip = "breath") {
   stopTrack();
   idle = clip;
+  // The director still auditions every clip.
+  if (reduced.matches && clip === "breath" && !editing) return holdStill();
   const src = Object.hasOwn(expressions, clip) ? "../UTTRYCK/" + clip + ".mp4" : "../IDLE/" + idlePaths[clip];
   void play(src, "A-IDLE");
 }
@@ -387,6 +417,7 @@ function cancelSpeech() {
   for (const track of readySpeech.splice(0)) track.finished?.(false);
   if (phase === "A-TALK" || phase === "ENTRÉ" || (phase === "A-IDLE" && Object.hasOwn(expressions, idle))) playIdle();
   el("line").textContent = "";
+  reportBusy();
 }
 function captureGesture() {
   if (reduced.matches || !["A-IDLE", "A-DATOR", "VAKNAR"].includes(phase) || film.readyState < 2) return false;
@@ -560,6 +591,7 @@ async function queueSpeech(body, {method = config.method, readyAt = Date.now(), 
   const current = ++epoch;
   answerPending = false;
   speechInFlight = current;
+  reportBusy();
   for (const old of readySpeech.splice(0)) old.finished?.(false);
   const requests = body.kind === "reply" && !waitForEnd
     ? speechParts(body.text).map((text) => ({ kind: "reply", text, method }))
@@ -632,6 +664,7 @@ async function queueSpeech(body, {method = config.method, readyAt = Date.now(), 
     return false;
   } finally {
     if (speechInFlight === current) speechInFlight = null;
+    reportBusy();
   }
 }
 function greet(audition = false) {
@@ -799,11 +832,13 @@ window.addEventListener("message", (event) => {
     }, 2500);
   }
   if (event.data?.type === "alina:reply" && typeof event.data.text === "string") {
-    if (event.data.turn !== currentTurn || !answerPending) return;
-    clearTimeout(waitTimer);
-    if (trackPlaying?.helper === "vantar") playIdle();
-    markActivity(false);
-    void queueSpeech({ kind: "reply", text: event.data.text }, {readyAt: event.data.readyAt ?? Date.now()});
+    if (event.data.turn === currentTurn && answerPending) {
+      clearTimeout(waitTimer);
+      if (trackPlaying?.helper === "vantar") playIdle();
+      markActivity(false);
+      void queueSpeech({ kind: "reply", text: event.data.text }, {readyAt: event.data.readyAt ?? Date.now()});
+    }
+    reportBusy(true);
   }
 });
 function startScene() {

@@ -7,7 +7,7 @@ import { publicIndexRobots, publicPageAlternates } from "@/lib/public-canonical-
 const hasPosts = hasPublishedBlogPosts();
 
 export const metadata: Metadata = {
-  title: "Blogg",
+  title: "Blogg – guider om hemsidor för småföretag",
   description: hasPosts
     ? "Guider från Sajtmaskin för svenska småföretag: vad en hemsida kostar, hemsida för enskild firma och en checklista för er som bygger hemsidan med AI."
     : "Artiklar om Sajtmaskin, webb bästa praxis och produktnyheter — första inlägg publiceras när redaktionen är igång.",
@@ -35,7 +35,9 @@ export default function BloggPage() {
             &larr; Tillbaka
           </Link>
 
-          <h1 className="mb-2 text-3xl font-(--font-heading) tracking-tight">Blogg</h1>
+          <h1 className="mb-2 text-3xl font-(--font-heading) tracking-tight">
+            Blogg – guider om hemsidor för småföretag
+          </h1>
           <p className="text-muted-foreground mb-10 text-sm">
             Korta guider för den som ska skapa en hemsida. Inga påhittade kundcase och inga
             hittepå-statistik.

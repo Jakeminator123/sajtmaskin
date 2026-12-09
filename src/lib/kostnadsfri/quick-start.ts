@@ -5,8 +5,10 @@
  *
  * Client-safe: no Node imports (the builder bundles this file).
  */
+import type { AlinaBuildGuide } from "./alina-build-guide";
 import type { AlinaQuestionId } from "./alina-questions";
 import type { NormalizedAlinaAnswer } from "./alina-start-prompt";
+import { readAlinaStyle, type AlinaStyleId } from "./alina-style";
 
 export const QUICK_START_PARAM = "quickStart";
 export const QUICK_START_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -14,7 +16,14 @@ export const QUICK_START_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 /** `release` hands a consumed start back when the builder's send did not get going. */
 export type QuickStartConsumeRequest = { id: string; projectId: string; chatId: string; action?: "release" };
 export type QuickStartConsumeResponse =
-  | { status: "started"; prompt: string; modelTier: "premium"; baseVersionId: string }
+  | {
+      status: "started";
+      prompt: string;
+      modelTier: "premium";
+      baseVersionId: string;
+      /** Alina's advice while the build runs (`alina-build-guide.ts`). Shown, never sent anywhere. */
+      guide?: AlinaBuildGuide;
+    }
   | { status: "capped"; reason: "daily_cap" | "disabled"; message: string }
   | { status: "unavailable"; reason: "not_found" | "consumed" | "moved_on" | "no_free_build"; message: string };
 export type QuickStartReleaseResponse =
@@ -28,6 +37,10 @@ export type QuickStartRecord = {
   chatId: string;
   initialVersionId: string;
   answers: NormalizedAlinaAnswer[];
+  /** The sections chosen in Alina's plan (`alina-plan.ts`), as the server normalized them. */
+  sections?: string[];
+  /** The style chosen on the cube (`alina-style.ts`). Absent when the draft's look leads. */
+  style?: AlinaStyleId;
   /** Referrer form `kostnadsfri-klick/<variant>/<mailId>`. */
   correlation?: string;
   createdAt: number;
@@ -37,6 +50,7 @@ export type QuickStartRecord = {
 };
 
 const CHOICE_ID = /^[a-z0-9-]{1,60}$/;
+const SECTION_ID = /^[a-z-]{1,24}$/;
 const TEXT_MAX = 400;
 
 function isText(value: unknown, max: number): value is string {
@@ -79,7 +93,10 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
       !(record.consumedAt === null || (typeof record.consumedAt === "number" && Number.isSafeInteger(record.consumedAt))) ||
       (record.firstConsumedAt !== undefined &&
         (typeof record.firstConsumedAt !== "number" || !Number.isSafeInteger(record.firstConsumedAt))) ||
-      (record.correlation !== undefined && !isText(record.correlation, 120))) return null;
+      (record.correlation !== undefined && !isText(record.correlation, 120)) ||
+      (record.sections !== undefined && (!Array.isArray(record.sections) || record.sections.length > 20 ||
+        record.sections.some((id) => typeof id !== "string" || !SECTION_ID.test(id)))) ||
+      (record.style !== undefined && !readAlinaStyle(record.style))) return null;
   const answers = record.answers.map(readAnswer);
   if (answers.some((answer) => answer === null)) return null;
   // Each question once, in the order shown: strictly ascending positions.
@@ -93,6 +110,8 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
     chatId: record.chatId,
     initialVersionId: record.initialVersionId,
     answers: read,
+    ...(record.sections !== undefined ? { sections: record.sections } : {}),
+    ...(record.style !== undefined ? { style: record.style } : {}),
     ...(record.correlation !== undefined ? { correlation: record.correlation } : {}),
     createdAt: record.createdAt,
     consumedAt: record.consumedAt,

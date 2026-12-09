@@ -12,7 +12,7 @@ describe("/exempel metadata", () => {
   });
 
   it("uses the environment policy with the production canonical and social cards", () => {
-    expect(metadata.title).toBe("Exempel på hemsidor");
+    expect(metadata.title).toBe("Exempel på hemsidor – visuella riktningar");
     expect(metadata.description).toMatch(/rekonstruktion/i);
     expect(metadata.description).not.toMatch(/kundcase/i);
     expect(metadata.alternates).toEqual({ canonical: EXEMPEL_CANONICAL_URL });

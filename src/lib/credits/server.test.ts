@@ -290,7 +290,7 @@ describe("prepareCredits kostnadsfri campaign", () => {
 
   it.each([
     ["prompt.create", "premium", 10],
-    ["prompt.refine", "ultra", 30],
+    ["prompt.refine", "ultra", 25],
   ] as const)(
     "still gates and charges a plan-mode %s in a campaign project on the fixed price alone",
     async (action, modelId, fixedPrice) => {
@@ -600,7 +600,7 @@ describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
 
   it.each([
     ["prompt.create", "premium", 10],
-    ["prompt.refine", "ultra", 30],
+    ["prompt.refine", "super", 30],
   ] as const)(
     "gates a plan-mode %s on %s on the fixed price it draws, not the build start requirement",
     async (action, modelId, fixedPrice) => {

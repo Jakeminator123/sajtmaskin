@@ -89,7 +89,7 @@ export function bindPendingBuildChat(scope: string, id: string, chatId: string) 
 
 export function isDefiniteBuildRejection(status: number, data: Record<string, unknown> | null) {
   if ([400, 401, 403, 404, 412].includes(status)) return true;
-  return status === 409 && ["stale_base_version", "build_request_failed"].includes(String(data?.reason));
+  return status === 409 && ["stale_base_version", "build_request_failed", "draft_needs_first_build"].includes(String(data?.reason));
 }
 
 export function finishBuildRequest(scope: string, id: string) {

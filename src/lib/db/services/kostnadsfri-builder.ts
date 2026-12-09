@@ -19,6 +19,7 @@ import {
   readQuickMailCorrelation,
 } from "@/lib/kostnadsfri/analytics-paths";
 import type { NormalizedAlinaAnswer } from "@/lib/kostnadsfri/alina-start-prompt";
+import type { AlinaStyleId } from "@/lib/kostnadsfri/alina-style";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
 import {
@@ -34,6 +35,7 @@ import {
   readQuickBuilderCampaignMarker,
   type QuickBuilderCampaignMarker,
 } from "@/lib/kostnadsfri/quick-builder-campaign";
+import { KOSTNADSFRI_DRAFT_EDIT_KIND } from "@/lib/kostnadsfri/draft-version";
 import { buildQuickBuilderFiles } from "@/lib/kostnadsfri/quick-builder-files";
 import { quickMailCorrelationFromView } from "@/lib/kostnadsfri/quick-mail-link";
 import { readQuickStartRecord, type QuickStartRecord } from "@/lib/kostnadsfri/quick-start";
@@ -72,7 +74,7 @@ type Input = {
    * Alina's answers. Stored as a one-time pending start only when this call
    * creates the project and `viewKey` is the mail's own 27-char token.
    */
-  start?: { answers: NormalizedAlinaAnswer[] };
+  start?: { answers: NormalizedAlinaAnswer[]; sections?: string[]; style?: AlinaStyleId };
 };
 
 /** The existing pending start, if it is still unconsumed and belongs to this chat. */
@@ -175,6 +177,8 @@ export async function openQuickBuilder(input: Input) {
     const now = new Date();
     const site = draft.site;
     const files = buildQuickBuilderFiles(site);
+    // Only the mail token's own page may store a start (see `quickStart` below).
+    const alinaStart = Boolean(input.start && isQuickMailViewToken(page, draft, input.viewKey));
     await tx
       .insert(appProjects)
       .values({
@@ -192,36 +196,43 @@ export async function openQuickBuilder(input: Input) {
       database: tx,
       modelTier: DEFAULT_MODEL_ID,
     });
-    const introduction = `Här är sajtförslaget för ${site.companyName}. Beskriv vad du vill ändra i designen, innehållet eller funktionerna – till exempel «lägg in vårt telefonnummer och vår e-post», «byt till blå färger» eller «skriv om rubriken».`;
+    // Alinas start (ägarbeslut 2026-12-08): utkastet är en referens, och bygget
+    // som följer är chattens första riktiga generering. Utan hennes svar är
+    // utkastet som förut ett importerat repo som kunden ändrar i.
+    const introduction = alinaStart
+      ? `Här är utkastet för ${site.companyName}. Det första bygget gör en riktig första version av sajten utifrån era svar. Se den som en ren startpunkt: säg sedan vad ni vill ändra, lägga till eller ta bort, så bygger vi vidare.`
+      : `Här är sajtförslaget för ${site.companyName}. Beskriv vad du vill ändra i designen, innehållet eller funktionerna – till exempel «lägg in vårt telefonnummer och vår e-post», «byt till blå färger» eller «skriv om rubriken».`;
     const { version } = await chatRepo.addAssistantMessageAndCreateDraftVersion(
       chat.id,
       introduction,
       JSON.stringify(files),
-      { editKind: "imported_repo" },
+      { editKind: alinaStart ? KOSTNADSFRI_DRAFT_EDIT_KIND : "imported_repo" },
       tx,
     );
-    const origin = { kind: "kostnadsfri" as const, templateId: site.template };
-    const initialization = {
-      chatId: chat.id,
-      versionId: version.id,
-      filesRevision: version.files_revision,
-      model,
-      modelTier: DEFAULT_MODEL_ID,
-      buildIntent: "website",
-      files,
-      origin,
-      baseline: buildImportedRepoBaselineSnapshot({
+    if (!alinaStart) {
+      const origin = { kind: "kostnadsfri" as const, templateId: site.template };
+      const initialization = {
+        chatId: chat.id,
+        versionId: version.id,
+        filesRevision: version.files_revision,
+        model,
+        modelTier: DEFAULT_MODEL_ID,
+        buildIntent: "website",
         files,
         origin,
-        versionId: version.id,
-        filesRevision: version.files_revision ?? null,
-      }),
-    };
-    await tx
-      .update(engineChats)
-      .set({ orchestrationSnapshot: buildImportedInitializationSnapshot(initialization) })
-      .where(eq(engineChats.id, chat.id));
-    await createGenerationTelemetryRecord(buildImportedInitializationTelemetry(initialization), tx);
+        baseline: buildImportedRepoBaselineSnapshot({
+          files,
+          origin,
+          versionId: version.id,
+          filesRevision: version.files_revision ?? null,
+        }),
+      };
+      await tx
+        .update(engineChats)
+        .set({ orchestrationSnapshot: buildImportedInitializationSnapshot(initialization) })
+        .where(eq(engineChats.id, chat.id));
+      await createGenerationTelemetryRecord(buildImportedInitializationTelemetry(initialization), tx);
+    }
     const serverTrace = quickMailCorrelationFromView(input.viewKey, page, draft);
     const activationMailId = readQuickMailCorrelation(serverTrace ?? null, null)?.messageId;
     const marker: QuickBuilderCampaignMarker = {
@@ -274,7 +285,7 @@ export async function openQuickBuilder(input: Input) {
     };
     // Only the mail token's own page may store a start, and its step rows carry
     // only the mail id the server verified from that token, never a client header.
-    const quickStart: QuickStartRecord | null = input.start && isQuickMailViewToken(page, draft, input.viewKey)
+    const quickStart: QuickStartRecord | null = input.start && alinaStart
       ? {
           version: 1,
           id: randomUUID(),
@@ -282,6 +293,8 @@ export async function openQuickBuilder(input: Input) {
           chatId: chat.id,
           initialVersionId: version.id,
           answers: input.start.answers,
+          ...(input.start.sections ? { sections: input.start.sections } : {}),
+          ...(input.start.style ? { style: input.start.style } : {}),
           ...(serverTrace ? { correlation: serverTrace } : {}),
           createdAt: Date.now(),
           consumedAt: null,

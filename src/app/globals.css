@@ -458,6 +458,49 @@
     }
   }
 
+  /* --- Alinas kub på förslagssidan (fx-cube-*) ---
+     Sex sidor som ligger utvikta i ett nät och viks ihop mot mitten när bygget
+     startar. Varje sida bär sin egen riktning i `--cube-*` (sätts av
+     `alina-cube.tsx`); bara transform och opacity ändras, så kompositorn ritar
+     det. `data-cube="folded"` på nätet viker ihop, annars ligger det utvikt. */
+  .fx-cube-net {
+    perspective: 1400px;
+  }
+
+  .fx-cube-side {
+    transition:
+      transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1),
+      opacity 0.35s ease;
+    transition-delay: calc(var(--cube-i, 0) * 55ms);
+  }
+
+  [data-cube="folded"] .fx-cube-side {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* På mobil ligger sidorna i en rullande rad med fästpunkter, och en
+     transform flyttar fästpunkten. Där tonas de bara. */
+  @media (min-width: 40rem) {
+    [data-cube="folded"] .fx-cube-side {
+      transform: translate3d(var(--cube-x, 0), var(--cube-y, 0), 0) rotateX(var(--cube-rx, 0deg))
+        rotateY(var(--cube-ry, 0deg)) scale(0.5);
+    }
+  }
+
+  /* Den lilla kuben: sex sidor runt en gemensam mitt, i långsam vridning. */
+  .fx-cube-box {
+    transform-style: preserve-3d;
+    transform: rotateX(-22deg) rotateY(-32deg);
+    animation: fx-cube-spin 7s linear infinite;
+  }
+
+  @keyframes fx-cube-spin {
+    to {
+      transform: rotateX(-22deg) rotateY(328deg);
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .fx-scan,
     .fx-version-sweep {
@@ -466,8 +509,18 @@
 
     .fx-shimmer-text,
     .fx-edge-pulse,
-    .fx-fade-in {
+    .fx-fade-in,
+    .fx-cube-box {
       animation: none;
+    }
+
+    .fx-cube-side {
+      transition: opacity 0.2s ease;
+      transition-delay: 0s;
+    }
+
+    [data-cube="folded"] .fx-cube-side {
+      transform: none;
     }
   }
 
