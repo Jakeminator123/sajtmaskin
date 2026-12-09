@@ -93,10 +93,12 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
 
 **Sidor och byggbudget (PR-8, avvikelser från §4 rad 26, 28, 39, 45):**
 
-- Rad 26: i `interpretation` (bara första bygget) läses varken sidordlistorna
-  i `route-patterns.ts` eller sidnamnsfraserna (`extractExplicitNamedPages`).
-  Sidorna kommer ur briefens `pages`, Byggvals sidantal och bokstavliga
-  `/sökvägar` i beställningen. Sidantal ur texten ("3 sidor") och
+- Rad 26: i `interpretation` (bara första bygget) läses inte sidordlistorna
+  i `route-patterns.ts`, och sidnamnsfraserna (`extractExplicitNamedPages`)
+  lägger inte till sidor. Sidorna kommer ur briefens `pages`, Byggvals
+  sidantal och bokstavliga `/sökvägar` i beställningen. En briefsida som
+  beställningen namnger behåller takundantaget för namngivna sidor (upp till
+  åtta). Sidantal ur texten ("3 sidor") och
   ensidesorden ligger kvar oförändrade (ett uttryckligt antal, ingen
   sidordlista); de tas med i PR-6 eller PR-11. Utan briefsidor blir planen
   startsidan plus mallens standardsidor.
@@ -112,9 +114,14 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
 - Rad 39 ligger under `domainInference`: briefens `motionLevel` (annars
   balanserad) och bara briefens `seasonalHints`. Strikta "static"-ord vinner
   inte längre över briefen, och `includes("jul")` (träffar "juli") läses inte.
+  Bara första bygget: i en uppföljning är briefen återläst och tolkar inte
+  den aktuella instruktionen ("inga animationer"), så dagens väg gäller där
+  till PR-6.
 - Rad 43 (sv↔en-hint i embeddingfrågan) behålls: embeddings är mallens reserv.
 - Skuggloggen för `routePlan` kommer två gånger per bygge (sidplan och
-  budget) med id:n `route:`, `quality:` och `context:`.
+  budget) med id:n `route:`, `quality:` och `context:`. Budgetskuggan räknas
+  på den tolkade sidplanen (`planRoutesWithShadow`), så den visar budgeten som
+  `interpretation` faktiskt skulle välja.
 
 **Alinas punkter (PR-10, avvikelser från §4.4 och §6):**
 

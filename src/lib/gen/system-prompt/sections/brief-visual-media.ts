@@ -368,6 +368,8 @@ export function renderGuidanceBlocks(params: {
   styleKeywords: string[];
   excludedCapabilities?: readonly string[];
   storefrontSelected?: boolean;
+  /** `false` on follow-ups; see `GuidanceBlocksInput.firstBuild`. */
+  firstBuild?: boolean;
 }): string[] {
   const { userPrompt, intent, brief, themeOverride, toneKeywords, styleKeywords } = params;
   // ── Guidance blocks (domain, motion, quality bar) ────────────────────────
@@ -412,6 +414,7 @@ export function renderGuidanceBlocks(params: {
     briefMotionLevel: brief?.motionLevel,
     briefQualityBar: brief?.qualityBar,
     briefSeasonalHints: brief?.seasonalHints?.filter(Boolean),
+    firstBuild: params.firstBuild,
   });
 
   const parts: string[] = [];

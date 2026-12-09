@@ -230,9 +230,11 @@ export function buildRoutePlan(params: {
   pageCountHint?: number | null;
   /**
    * `false` (plan 2026-12-08 PR-8, `matching.routePlan` = `interpretation`,
-   * first build): page-word banks and named-page phrases in the order are not
-   * read. Pages come from the brief, Byggval and literal `/paths`; without
-   * brief pages the plan is the home page plus scaffold defaults.
+   * first build): page-word banks are not read and named-page phrases in the
+   * order add no routes. Pages come from the brief, Byggval and literal
+   * `/paths`; a brief page the order names keeps the ceiling exemption for
+   * named pages. Without brief pages the plan is the home page plus scaffold
+   * defaults.
    */
   promptPages?: boolean;
 }): RoutePlan {
@@ -261,13 +263,24 @@ export function buildRoutePlan(params: {
   const readsPromptPages = params.promptPages !== false;
   const explicitPathPages = extractExplicitPathPages(stripFocusPointAppendix(params.originalCustomerPrompt ?? prompt));
   const routes: PlannedRoute[] = [];
+  const rawBriefRoutes = buildRoutesFromBrief(brief);
+  const promptNamedPages = extractExplicitNamedPages(prompt, {
+    includeSubjects: generationMode === "followUp" && hasExplicitAddRouteIntent(prompt),
+    buildIntent,
+  });
+  // Without prompt pages a named page never adds a route, but a brief page the
+  // customer named keeps its "named" class, so the soft ceiling's exemption for
+  // explicitly ordered pages still holds.
+  const briefPathKeys = new Set(rawBriefRoutes.map((route) => normalizeRoutePath(route.path)));
+  const briefNameKeys = new Set(rawBriefRoutes.map((route) => route.name.trim().toLowerCase()));
+  const namedPages = readsPromptPages
+    ? promptNamedPages
+    : promptNamedPages.filter((page) =>
+        briefPathKeys.has(normalizeRoutePath(page.path)) || briefNameKeys.has(page.name.trim().toLowerCase()));
   const { briefRoutes, explicitNamedPages } = canonicalizeSoleInitEquivalentPaths(
-    buildRoutesFromBrief(brief),
+    rawBriefRoutes,
     [
-      ...(readsPromptPages ? extractExplicitNamedPages(prompt, {
-        includeSubjects: generationMode === "followUp" && hasExplicitAddRouteIntent(prompt),
-        buildIntent,
-      }) : []),
+      ...namedPages,
       ...explicitPathPages,
     ],
     resolvedScaffold,

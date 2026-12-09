@@ -48,6 +48,12 @@ type DeriveBuildSpecParams = {
   generationMode: BuildSpecGenerationMode;
   resolvedScaffold: ScaffoldManifest | null;
   routePlan: RoutePlan;
+  /**
+   * `matching.routePlan` = `shadow`: the plan `interpretation` would have
+   * chosen (`planRoutesWithShadow`). Only the budget shadow reads it; today's
+   * budget uses `routePlan`.
+   */
+  shadowRoutePlan?: RoutePlan | null;
   preGenerationContracts: PreGenerationContractContext;
   promptStrategyMeta?: PromptStrategyMetaForBuildSpec | null;
   capabilities?: InferredCapabilities | null;
@@ -202,12 +208,24 @@ export function deriveBuildSpec(params: DeriveBuildSpecParams): BuildSpec {
     promptComplexityBias: readsWords,
   });
   if (briefSignals === "shadow") {
+    // The interpreted budget is computed on the interpreted pages, with the
+    // route policy and change scope derived from them, as in `interpretation`.
+    const shadowPlan = params.shadowRoutePlan ?? routePlan;
+    const shadowRealization = shadowPlan === routePlan ? routeRealization : deriveRouteRealizationPolicy({
+      generationMode, buildIntent, prompt, routePlan: shadowPlan, isFirstCodeGeneration, existingShellRoutePaths,
+    });
+    const shadowScope = shadowPlan === routePlan ? changeScope : inferChangeScope({
+      prompt, generationMode, routePlan: shadowPlan, preGenerationContracts,
+    });
+    const shadowRoutes = { routePlan: shadowPlan, routeRealization: shadowRealization };
     logBuildSpecShadow({
       brief,
       today: { qualityTarget, contextPolicy },
       interpretation: {
-        qualityTarget: inferQualityTarget(qualityInput, { qualityWords: false, log: false }),
-        contextPolicy: inferContextPolicy({ ...contextInput, promptComplexityBias: false }).policy,
+        qualityTarget: inferQualityTarget({ ...qualityInput, ...shadowRoutes }, { qualityWords: false, log: false }),
+        contextPolicy: inferContextPolicy({
+          ...contextInput, ...shadowRoutes, changeScope: shadowScope, promptComplexityBias: false,
+        }).policy,
       },
     });
   }

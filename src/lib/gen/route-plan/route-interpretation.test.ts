@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { getScaffoldById } from "../scaffolds/registry";
-import { planRoutes } from "./route-interpretation";
+import { planRoutes, planRoutesWithShadow } from "./route-interpretation";
 
 // "boka" and "kontakt" are page words in route-patterns.ts.
 const PROMPT = "Hemsida för frisören Klipp & Fön. Kunder ringer för att boka; kontakt via telefon.";
@@ -51,6 +51,41 @@ describe("planRoutes under matching.routePlan (tolkningsplanen PR-8)", () => {
     expect(diff).toMatchObject({ point: "routePlan", source: "brief" });
     expect(diff.keywordOnly).toContain("route:/booking");
     expect(JSON.stringify(diff)).not.toMatch(/Klipp|frisör/);
+  });
+
+  it("hands the interpreted plan to the budget shadow, only in shadow", () => {
+    const interpreted = planRoutes(BASE, { mode: () => "interpretation" });
+    const shadow = planRoutesWithShadow(BASE, { mode: () => "shadow", log: vi.fn() });
+    expect(shadow.plan).toEqual(planRoutes(BASE, { mode: () => "keyword" }));
+    expect(shadow.shadowPlan).toEqual(interpreted);
+    expect(planRoutesWithShadow(BASE, { mode: () => "keyword" }).shadowPlan).toBeNull();
+    expect(planRoutesWithShadow(BASE, { mode: () => "interpretation" }).shadowPlan).toBeNull();
+  });
+
+  it("keeps the ceiling exemption for brief pages the order names, without adding named pages", () => {
+    const order = "Bygg en webbplats. Sidor: Start, Historik, Personal, Utbildningar, Referenser, Nyheter.";
+    const names = ["Historik", "Personal", "Utbildningar", "Referenser", "Nyheter"];
+    const named = {
+      ...BASE,
+      prompt: order,
+      originalCustomerPrompt: order,
+      brief: {
+        pages: [
+          { path: "/", name: "Start" },
+          ...names.map((name) => ({ path: `/${name.toLowerCase()}`, name })),
+        ],
+      },
+    };
+    const today = planRoutes(named, { mode: () => "keyword" });
+    const interpreted = planRoutes(named, { mode: () => "interpretation" });
+    expect(paths(interpreted)).toEqual(paths(today));
+    expect(paths(interpreted)).toEqual(expect.arrayContaining(["/referenser", "/nyheter"]));
+
+    // A named page the brief lacks is not added without prompt pages.
+    const extra = planRoutes({ ...named, brief: { pages: named.brief.pages.slice(0, 3) } }, {
+      mode: () => "interpretation",
+    });
+    expect(paths(extra)).not.toContain("/nyheter");
   });
 
   it("does not interpret follow-ups (turn.pages belongs to PR-6)", () => {

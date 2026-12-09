@@ -78,6 +78,29 @@ describe("domain guidance for everyday industries", () => {
     }).seasonalPaletteGuidance.join(" ")).toContain("midsommar");
   });
 
+  it("keeps motion and season on today's path for follow-ups, where the brief is reloaded", () => {
+    const followUp = {
+      ...baseInput,
+      userPrompt: "Inga animationer, tack. Lägg till sommarfesten i juli.",
+      briefMotionLevel: "lively" as const,
+      firstBuild: false,
+    };
+    const today = resolveGuidanceBlocks({ ...followUp, domainInference: "keyword" });
+    const interpreted = resolveGuidanceBlocks({ ...followUp, domainInference: "interpretation" });
+    expect(interpreted.motionProfile).toBe(today.motionProfile);
+    expect(interpreted.motionProfile).not.toBe("lively");
+    expect(interpreted.seasonalPaletteGuidance).toEqual(today.seasonalPaletteGuidance);
+    expect(resolveGuidanceBlocks({ ...followUp, firstBuild: true, domainInference: "interpretation" }).motionProfile)
+      .toBe("lively");
+    const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    try {
+      resolveGuidanceBlocks({ ...followUp, domainInference: "shadow" });
+      expect(log.mock.calls.filter(([message]) => message === "[interpretation] diff")).toHaveLength(0);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("logs motion and season ids in domainInference shadow and keeps today's guidance", () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
     try {

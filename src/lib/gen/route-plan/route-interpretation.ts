@@ -33,21 +33,33 @@ function routeIds(plan: RoutePlan): string[] {
 
 /** Route plan for one generation under `matching.routePlan`. */
 export function planRoutes(params: RoutePlanParams, deps: RouteInterpretationDeps = {}): RoutePlan {
+  return planRoutesWithShadow(params, deps).plan;
+}
+
+/**
+ * Like `planRoutes`, and in `shadow` also returns the plan `interpretation`
+ * would have chosen, so the build budget's shadow (`deriveBuildSpec`) is
+ * computed on the same pages instead of today's.
+ */
+export function planRoutesWithShadow(
+  params: RoutePlanParams,
+  deps: RouteInterpretationDeps = {},
+): { plan: RoutePlan; shadowPlan: RoutePlan | null } {
   const mode = params.generationMode === "init" ? (deps.mode ?? getInterpretationMode)("routePlan") : "keyword";
-  if (mode === "interpretation") return buildRoutePlan({ ...params, promptPages: false });
+  if (mode === "interpretation") return { plan: buildRoutePlan({ ...params, promptPages: false }), shadowPlan: null };
   const plan = buildRoutePlan(params);
-  if (mode === "shadow") {
-    try {
-      const interpreted = buildRoutePlan({ ...params, promptPages: false });
-      logInterpretationShadowDiff({
-        point: "routePlan",
-        source: buildRoutesFromBrief(params.brief).length > 0 ? "brief" : "fallback",
-        keyword: routeIds(plan),
-        interpretation: routeIds(interpreted),
-      }, { mode: () => "shadow", log: deps.log });
-    } catch (error) {
-      console.warn("[interpretation] route shadow skipped:", error instanceof Error ? error.name : "unknown");
-    }
+  if (mode !== "shadow") return { plan, shadowPlan: null };
+  try {
+    const interpreted = buildRoutePlan({ ...params, promptPages: false });
+    logInterpretationShadowDiff({
+      point: "routePlan",
+      source: buildRoutesFromBrief(params.brief).length > 0 ? "brief" : "fallback",
+      keyword: routeIds(plan),
+      interpretation: routeIds(interpreted),
+    }, { mode: () => "shadow", log: deps.log });
+    return { plan, shadowPlan: interpreted };
+  } catch (error) {
+    console.warn("[interpretation] route shadow skipped:", error instanceof Error ? error.name : "unknown");
+    return { plan, shadowPlan: null };
   }
-  return plan;
 }

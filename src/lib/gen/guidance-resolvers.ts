@@ -410,6 +410,12 @@ export interface GuidanceBlocksInput {
   briefSeasonalHints?: string[];
   /** `matching.domainInference`; read from the manifest/env when absent. */
   domainInference?: InterpretationMode;
+  /**
+   * `false` on follow-ups: motion and season stay on today's path there,
+   * because a reloaded brief does not interpret the current instruction
+   * ("no animations") until the turn interpretation (PR-6).
+   */
+  firstBuild?: boolean;
 }
 
 export interface GuidanceBlocks {
@@ -485,7 +491,9 @@ export function resolveGuidanceBlocks(input: GuidanceBlocksInput): GuidanceBlock
         ? mapBriefMotionLevel(briefMotionLevel)
         : inferMotionProfile({ prompt: userPrompt, tone, styleKeywords, buildIntent, preferLively: false });
   const motionFromBrief = (): MotionProfile => briefMotionLevel ? mapBriefMotionLevel(briefMotionLevel) : "balanced";
-  const motionProfile: MotionProfile = interpreted ? motionFromBrief() : motionFromWords();
+  // Motion and season read the brief only on the first build (see `firstBuild`).
+  const briefDecidesLook = interpreted && input.firstBuild !== false;
+  const motionProfile: MotionProfile = briefDecidesLook ? motionFromBrief() : motionFromWords();
   const motionGuidance = resolveMotionGuidance(tone, styleKeywords, "detailed", motionProfile);
 
   // Quality bar: brief override (Level 1) > deterministic inference (Level 3)
@@ -507,9 +515,9 @@ export function resolveGuidanceBlocks(input: GuidanceBlocksInput): GuidanceBlock
     : null;
   // `includes("jul")` also matches "juli"; the word path stays only as today's default.
   const seasonFromWords = () => briefSeasonGuidance ?? resolveSeasonalPaletteGuidance(effectiveTopicSignal);
-  const seasonalPaletteGuidance = hasChosenPalette ? [] : interpreted ? briefSeasonGuidance ?? [] : seasonFromWords();
+  const seasonalPaletteGuidance = hasChosenPalette ? [] : briefDecidesLook ? briefSeasonGuidance ?? [] : seasonFromWords();
 
-  if (domainMode === "shadow") {
+  if (domainMode === "shadow" && input.firstBuild !== false) {
     const ids = (motion: MotionProfile, season: readonly string[]) =>
       [`motion:${motion}`, `season:${season.length > 0 ? "on" : "off"}`];
     try {

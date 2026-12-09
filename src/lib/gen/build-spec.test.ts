@@ -1148,4 +1148,33 @@ describe("build budget under matching.routePlan (tolkningsplanen PR-8)", () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it("computes the shadow budget on the interpreted pages, not today's", () => {
+    // Today's plan got extra pages from page words; the interpreted plan is the home page only.
+    const plain = {
+      ...init,
+      prompt: "En hemsida för en frisör.",
+      brief: { qualityBar: "clean" },
+      routePlan: multiPageWebsiteRoutePlan,
+      promptStrategyMeta: { strategy: "direct" as const, promptType: "freeform" as const, complexityScore: 0 },
+    };
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    try {
+      vi.stubEnv("SAJTMASKIN_MATCH_ROUTE_PLAN", "interpretation");
+      const interpreted = deriveBuildSpec({ ...plain, routePlan: marketingRoutePlan });
+      vi.stubEnv("SAJTMASKIN_MATCH_ROUTE_PLAN", "shadow");
+      info.mockClear();
+      const shadow = deriveBuildSpec({ ...plain, shadowRoutePlan: marketingRoutePlan });
+      expect(shadow.qualityTarget).toBe("premium");
+      const diff = info.mock.calls.find(([message]) => message === "[interpretation] diff")?.[1] as
+        { keywordOnly: string[]; interpretationOnly: string[]; agreed: string[] } | undefined;
+      expect([...(diff?.interpretationOnly ?? []), ...(diff?.agreed ?? [])])
+        .toContain(`quality:${interpreted.qualityTarget}`);
+      expect(interpreted.qualityTarget).toBe("standard");
+      expect(diff?.keywordOnly).toContain("quality:premium");
+    } finally {
+      info.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
 });
