@@ -218,6 +218,9 @@
       "Edit(~/.claude/*.json)",
       "Edit(~/.claude/hooks/**)",
       "Edit(~/.claude/plugins/**)",
+      "Edit(~/.claude/commands/**)",
+      "Edit(~/.claude/skills/**)",
+      "Edit(~/.claude/agents/**)",
       "Edit(~/.claude/shell-snapshots/**)",
       "Edit(~/.claude/ide/**)"
     ],

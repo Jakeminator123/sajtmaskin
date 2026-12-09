@@ -74,11 +74,17 @@ const bothShells = (pattern) => [`Bash(${pattern})`, `PowerShell(${pattern})`];
  * Princip: frågan finns kvar där en tyst ändring kan köra kod eller läcka en
  * nyckel; ren instruktionstext frågar inte längre. Kvar under `~/.claude`:
  * inställningsfilerna (`*.json` i roten), `hooks` och `plugins` (plugins kan
- * bära hooks och kod som körs), `shell-snapshots` (källas före varje
- * Bash-kommando i sessionen) och `ide` (IDE-kopplingens port och token i
- * låsfilerna). Global `CLAUDE.md` och dess importer, rules, skills, agents,
- * commands och output-styles frågar inte; där skyddar auto-lägets granskning
+ * bära hooks och kod som körs), `commands` (kan köra skalkommandon med `!` och
+ * förgodkänna verktyg med `allowed-tools`), `skills` (kan förgodkänna verktyg
+ * och bära skript), `agents` (anger agentens verktyg), `shell-snapshots`
+ * (källas före varje Bash-kommando i sessionen) och `ide` (IDE-kopplingens
+ * port och token i låsfilerna). Global `CLAUDE.md` och dess importer, rules och
+ * output-styles är text och frågar inte; där skyddar auto-lägets granskning
  * och git-historiken.
+ *
+ * Ägarbeslut 2026-12-09 (Jakob, cirka 04:10, «Ang ja/nej: = ja» på frågan om
+ * att lägga tillbaka frågan för commands, skills och agents): de tre frågar
+ * igen. Groks buggranskning på #2050 visade att de kan köra kod.
  */
 export const CLAUDE_ASK_RULES = Object.freeze([
   ...bothShells("npm run db:*"),
@@ -95,6 +101,9 @@ export const CLAUDE_ASK_RULES = Object.freeze([
   "Edit(~/.claude/*.json)",
   "Edit(~/.claude/hooks/**)",
   "Edit(~/.claude/plugins/**)",
+  "Edit(~/.claude/commands/**)",
+  "Edit(~/.claude/skills/**)",
+  "Edit(~/.claude/agents/**)",
   "Edit(~/.claude/shell-snapshots/**)",
   "Edit(~/.claude/ide/**)",
 ]);
