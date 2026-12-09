@@ -30,8 +30,13 @@ describe("unwired shadow/interpretation values", () => {
   });
 
   it("resolve to keyword on the interpretation axis until a point wires them", () => {
+    // PR-7 wires both modes for the starter points and domainInference.
+    const wired = new Set(["scaffoldSelection", "variantSelection", "domainInference"]);
     for (const point of MATCH_POINTS) {
-      expect(getInterpretationMode(point)).toBe("keyword");
+      if (!wired.has(point)) expect(getInterpretationMode(point)).toBe("keyword");
     }
+    expect(getInterpretationMode("scaffoldSelection")).toBe("shadow");
+    expect(getInterpretationMode("variantSelection")).toBe("interpretation");
+    expect(getInterpretationMode("domainInference")).toBe("shadow");
   });
 });

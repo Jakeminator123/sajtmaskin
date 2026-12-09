@@ -610,9 +610,11 @@ const MATCH_ENV_STRATEGIES: Record<MatchPoint, readonly MatchStrategy[]> = {
   followUpIntent: ["keyword", "small-llm"],
   // PR-3: the shadow diff (resolve-base.ts) and v2 interpretation are wired.
   capabilityDetection: ["keyword", "shadow"],
-  scaffoldSelection: [],
-  variantSelection: [],
-  domainInference: [],
+  // PR-7: the brief's `starter` and `domainProfile` (scaffolds/starter.ts,
+  // domain-interpretation.ts). `embedding`/`keyword` name today's path.
+  scaffoldSelection: ["embedding", "shadow", "interpretation"],
+  variantSelection: ["embedding", "shadow", "interpretation"],
+  domainInference: ["keyword", "shadow", "interpretation"],
 };
 
 /**
@@ -652,13 +654,15 @@ export type InterpretationMode = "keyword" | "shadow" | "interpretation";
  * (PR-1 to PR-3) wires only `capabilityDetection: ["shadow"]`, in PR-3
  * (v2 follow-up interpretation in site-brief-generation.ts, shadow diff in
  * resolve-base.ts); `interpretation` arrives point by point from PR-4 onwards.
+ * PR-7 wires the starter points (`starter` in the first-build brief) and
+ * `domainInference` (the brief's `domainProfile`).
  */
 const INTERPRETATION_MODES_WIRED: Record<MatchPoint, readonly InterpretationMode[]> = {
   followUpIntent: [],
   capabilityDetection: ["shadow"],
-  scaffoldSelection: [],
-  variantSelection: [],
-  domainInference: [],
+  scaffoldSelection: ["shadow", "interpretation"],
+  variantSelection: ["shadow", "interpretation"],
+  domainInference: ["shadow", "interpretation"],
 };
 
 /**

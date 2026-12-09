@@ -36,11 +36,15 @@ Topputfall: `PASS` / `FAIL` / `PROVIDER_ERROR` / `INFRA_ERROR`. Exit 0 / 1 / 2 f
 
 Ett godtagbart förstaval är den förväntade mallen eller ett uttryckligen godkänt alternativ för beställningen. En exakt träff kräver den förväntade mallen. Den avgiftsfria körningen mäter mallval och kontext för följdändringar. Visuell kvalitet kräver granskning av ett faktiskt bygge.
 
-Scaffold-lanens utfall härleds ur `keywordTop1Accuracy` mot
-`SCAFFOLD_LANE_MIN_KEYWORD_TOP1_PERCENT` i `canonical.ts` (ägbar policy,
-inte en naturlag). Semantisk ranking (`semanticTop1Accuracy`) rapporteras
-men styr inte utfallet — saknas embeddings lokalt degraderar semantiken
-till keyword, vilket är förväntat och inte en fail.
+Scaffold-lanens utfall härleds ur `selectedTop1Accuracy`, mallen som
+faktiskt väljs, mot `SCAFFOLD_LANE_MIN_SELECTED_TOP1_PERCENT` i
+`canonical.ts` (ägbar policy, inte en naturlag). Valet följer
+`matching.scaffoldSelection` (`selectionMode` i rapporten): på dagens väg är
+det `matchScaffoldAuto()`; i `interpretation` avgör ett fall med inspelad
+`starter` i `data/scaffold-eval/prompts.json` (räknas som `starterDecided`),
+annars reserven utan ordlista. `keywordTop1Accuracy` och
+`semanticTop1Accuracy` rapporteras men styr inte utfallet; saknas
+embeddings lokalt degraderar semantiken till keyword, vilket inte är en fail.
 
 `--json` skriver **bara** JSON på stdout (mänsklig text på stderr). Formen är stabil för Backoffice: `timestamp`, `mode`, `outcome`, `exitCode`, `lanes.{followup,scaffold,codegen}`. Codegen-lanen bär `skipReason` (`free_mode` | `blocked_by_failed_free_lane` | `null`) och `forced` så «läget var free», «gratislane failade så jag spenderade inte» och «kördes» inte kan förväxlas.
 
@@ -95,7 +99,7 @@ Fasta prompts i `prompts.ts`: `coffee-shop`, `dashboard`, `editorial-workspace`,
 
 En failad gratislane **stoppar** den betalda codegen-lanen. Follow-up och scaffold är maskineriet codegen bygger på — är de trasiga mäter en körning för 20–25 USD skräp. Topputfallet är då `FAIL` (exit 1); codegen blir `SKIPPED` med `skipReason: "blocked_by_failed_free_lane"`, inte ett tyst vanligt skip. `--force` kör den betalda lanen ändå och sätter `forced: true` i JSON/utskrift.
 
-`SCAFFOLD_LANE_MIN_KEYWORD_TOP1_PERCENT` (90) kan alltså blockera en betald körning när keyword-top1 dippar under policyn. Det är avsiktligt, inte en bugg. `--force` är utvägen.
+`SCAFFOLD_LANE_MIN_SELECTED_TOP1_PERCENT` (90) kan alltså blockera en betald körning när det valda top1-utfallet dippar under policyn. Det är avsiktligt, inte en bugg. `--force` är utvägen.
 
 Baseline-jämförelsen (`compareWithBaseline` + `eval-baseline.json`) är **informativ utskrift**. Det finns ingen `--gate` och ingen `--save-baseline`. Vill du uppdatera den committade baselinen: kör `--full`, läs deltat, redigera/commita `eval-baseline.json` medvetet.
 

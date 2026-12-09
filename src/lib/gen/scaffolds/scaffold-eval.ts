@@ -1,7 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { BuildIntent } from "@/lib/builder/build-intent";
+import { getInterpretationMode, type InterpretationMode } from "@/lib/ai-models/load-manifest";
 import { matchScaffold, matchScaffoldAuto, type ScaffoldQueryContext } from "./matcher";
+import { readBriefStarter } from "./starter";
 import { inferCapabilities } from "../capability-inference";
 
 export interface ScaffoldEvalCase {
@@ -20,11 +22,21 @@ export interface ScaffoldEvalCase {
    * reflect real selection behaviour, not a stripped-down baseline.
    */
   queryContext?: ScaffoldQueryContext;
+  /**
+   * Plan 2026-12-08 PR-7: a starter recorded from a real brief (live eval).
+   * Read only when `scaffoldSelection` runs in `interpretation`, as in
+   * `resolve-base`; otherwise the matcher's pick is the selected outcome.
+   */
+  starter?: { scaffoldId: string; variantId?: string | null };
 }
 
 export interface ScaffoldEvalCaseResult {
   id: string;
   expected: string;
+  /** What the build would use: the starter in `interpretation`, else the Auto matcher. */
+  selectedTop1: string | null;
+  selectedSource: "starter" | "matcher";
+  selectedTop1Correct: boolean;
   keywordTop1: string | null;
   semanticTop1: string | null;
   semanticTop3: string[];
@@ -38,6 +50,12 @@ export interface ScaffoldEvalCaseResult {
 
 export interface ScaffoldEvalSummary {
   total: number;
+  /** `matching.scaffoldSelection` as the build reads it (`keyword` = today's matcher). */
+  selectionMode: InterpretationMode;
+  /** Decides the eval lane (plan 2026-12-08 PR-7): the outcome the build would select. */
+  selectedTop1Accuracy: number;
+  /** Cases whose recorded starter decided (interpretation only). */
+  starterDecided: number;
   keywordTop1Accuracy: number;
   semanticTop1Accuracy: number;
   semanticTop3Accuracy: number;
@@ -83,6 +101,9 @@ export async function runScaffoldSelectionEval(
   cases: ScaffoldEvalCase[],
 ): Promise<ScaffoldEvalReport> {
   const results: ScaffoldEvalCaseResult[] = [];
+  const selectionMode = getInterpretationMode("scaffoldSelection");
+  let selectedTop1Hits = 0;
+  let starterDecided = 0;
   let keywordTop1Hits = 0;
   let semanticTop1Hits = 0;
   let semanticTop3Hits = 0;
@@ -116,6 +137,15 @@ export async function runScaffoldSelectionEval(
     const semanticTop3Correct =
       semanticTop3.includes(entry.expectedScaffold) ||
       acceptable.some((candidate) => semanticTop3.includes(candidate));
+    // Same rule as resolve-base: a valid starter decides in `interpretation`;
+    // otherwise the Auto matcher (keyword-free there) is the outcome.
+    const starter = selectionMode === "interpretation" && entry.starter
+      ? readBriefStarter({ starter: entry.starter }).scaffold
+      : null;
+    const selectedTop1 = starter?.id ?? semanticTop1;
+    const selectedTop1Correct = matchesExpectation(selectedTop1, entry.expectedScaffold, acceptable);
+    if (selectedTop1Correct) selectedTop1Hits += 1;
+    if (starter) starterDecided += 1;
 
     if (keywordTop1Correct) keywordTop1Hits += 1;
     if (semanticTop1Correct) semanticTop1Hits += 1;
@@ -143,6 +173,9 @@ export async function runScaffoldSelectionEval(
     results.push({
       id: entry.id,
       expected: entry.expectedScaffold,
+      selectedTop1,
+      selectedSource: starter ? "starter" : "matcher",
+      selectedTop1Correct,
       keywordTop1,
       semanticTop1,
       semanticTop3,
@@ -160,6 +193,9 @@ export async function runScaffoldSelectionEval(
     results,
     summary: {
       total: cases.length,
+      selectionMode,
+      selectedTop1Accuracy: asPercentage(selectedTop1Hits, cases.length),
+      starterDecided,
       keywordTop1Accuracy: asPercentage(keywordTop1Hits, cases.length),
       semanticTop1Accuracy: asPercentage(semanticTop1Hits, cases.length),
       semanticTop3Accuracy: asPercentage(semanticTop3Hits, cases.length),

@@ -40,6 +40,7 @@ import {
   scaffoldForIntent,
   type ScaffoldSelectionMeta,
 } from "../scaffolds";
+import { logStarterShadow, planStarter, starterSelectionMeta } from "../scaffolds/starter";
 import {
   resolveScaffoldSerializeMode,
   serializeScaffoldForPrompt,
@@ -517,11 +518,24 @@ export async function resolveOrchestrationBase(
     // message, not the wrapped optimizedMessage. See `scaffoldMatchPrompt`
     // doc on `OrchestrationInput` for the full failure mode.
     const scaffoldMatcherPrompt = input.scaffoldMatchPrompt ?? prompt;
-    const autoSelection = await matchScaffoldAuto(scaffoldMatcherPrompt, buildIntent, {
-      useEmbeddings: embeddingScaffoldMatch,
-      queryContext: scaffoldQueryContext,
-      capabilities,
+    // Plan 2026-12-08 PR-7: in `interpretation` the first-build brief's
+    // validated `starter` decides; without one the matcher below is the
+    // reserve and reads no keywords (`isScaffoldKeywordMatchDisabled`).
+    // Only an explicit Hemsida/App choice binds the starter; otherwise the
+    // website→app promotion below treats it like any other Auto pick.
+    const starter = planStarter("scaffoldSelection", {
+      brief: inputBrief,
+      buildIntent: input.buildIntentExplicit === true ? buildIntent : null,
+      firstBuild: resolvedMode === "init",
     });
+    const starterScaffold = starter.mode === "interpretation" ? starter.choice.scaffold : null;
+    const autoSelection = starterScaffold
+      ? { scaffold: starterScaffold, meta: starterSelectionMeta(starterScaffold) }
+      : await matchScaffoldAuto(scaffoldMatcherPrompt, buildIntent, {
+          useEmbeddings: embeddingScaffoldMatch,
+          queryContext: scaffoldQueryContext,
+          capabilities,
+        });
     resolvedScaffold = autoSelection.scaffold;
     scaffoldSelection = autoSelection.meta;
 
@@ -549,6 +563,15 @@ export async function resolveOrchestrationBase(
             : [],
         };
       }
+    }
+    if (starter.mode === "shadow") {
+      logStarterShadow({
+        point: "scaffoldSelection",
+        today: resolvedScaffold?.id,
+        interpretation: starter.choice.scaffold?.id,
+        briefHasStarter: starter.briefHasStarter,
+        dropped: starter.choice.dropped,
+      });
     }
 
     if (scaffoldSelection.semanticUnavailableReason) {

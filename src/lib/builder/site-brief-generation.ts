@@ -46,6 +46,11 @@ import {
   type CustomerIntent,
 } from "./customer-intent";
 import { formatSiteCapabilitiesNow } from "./customer-intent-capabilities";
+import {
+  BRIEF_STARTER_VERSION,
+  briefStarterSchema,
+  formatStarterCatalogForBrief,
+} from "@/lib/gen/scaffolds/starter";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
@@ -577,6 +582,11 @@ export function briefExpansionCacheExtras(input: Parameters<typeof shouldAssessB
   return shouldAssessBriefScope(input) ? { briefExpansion: BRIEF_EXPANSION_VERSION } : {};
 }
 
+/** Cache identity for a brief that carries `starter` (PR-7); empty otherwise, so today's keys stay. */
+export function briefStarterCacheExtras(requested: boolean | undefined): Record<string, string> {
+  return requested ? { briefStarter: BRIEF_STARTER_VERSION } : {};
+}
+
 /** Keep the model's report only for a call that asked for it. */
 export function readBriefExpansion(value: unknown, requested: boolean): BriefExpansion | null {
   if (!requested) return null;
@@ -719,6 +729,12 @@ export async function generateSiteBriefObject(
      * Only an owner-checked project's facts may be passed here.
      */
     businessFacts?: BusinessFactsPersisted | null;
+    /**
+     * PR-7 (plan 2026-12-08 §5.3): ask a first-build brief in Scaffold: Auto
+     * for `starter`. Callers pass `isBriefStarterRequested()`, so with the
+     * starter points on today's path the schema and prompt are unchanged.
+     */
+    requestStarter?: boolean;
   },
 ): Promise<SiteBriefGenerationResult> {
   const {
@@ -743,6 +759,8 @@ export async function generateSiteBriefObject(
     prompt, originalCustomerPrompt, priorDesignContext, auditContext, allowExpansion,
   });
   const expansionGuidance = assessScope ? `\n\n${BRIEF_EXPANSION_GUIDANCE}` : "";
+  const requestStarter = input.requestStarter === true;
+  const starterGuidance = requestStarter ? `\n\n${formatStarterCatalogForBrief()}` : "";
   const maxTokens = resolveMaxTokens(requestedMaxTokens);
   const briefPrompt = buildBriefUserPrompt(
     prompt,
@@ -778,6 +796,7 @@ export async function generateSiteBriefObject(
       auditContext: auditContext ?? null,
       variantHints: variantHints ?? null,
       ...(assessScope ? { briefExpansion: BRIEF_EXPANSION_VERSION } : {}),
+      ...briefStarterCacheExtras(requestStarter),
       ...(businessFactsBlock ? { businessFacts: businessFactsBlock } : {}),
     },
   });
@@ -824,17 +843,19 @@ export async function generateSiteBriefObject(
     maxRetries: 1,
     ...getTemperatureConfig(normalizedModel, temperature),
   };
+  const fullSchema = assessScope ? expandingSiteBriefOutputSchema : siteBriefOutputSchema;
+  const simplifiedSchema = assessScope ? expandingSimplifiedBriefSchema : simplifiedBriefSchema;
   const fullBrief = (cap: number) => generateObject({
     ...common,
-    schema: assessScope ? expandingSiteBriefOutputSchema : siteBriefOutputSchema,
-    system: `${BRIEF_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}${expansionGuidance}\n\nFor customerIntent, apply these rules:\n${buildCustomerIntentGuidance()}`,
+    schema: requestStarter ? fullSchema.extend({ starter: briefStarterSchema() }) : fullSchema,
+    system: `${BRIEF_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}${expansionGuidance}\n\nFor customerIntent, apply these rules:\n${buildCustomerIntentGuidance()}${starterGuidance}`,
     maxOutputTokens: cap,
     ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, false),
   });
   const simplifiedBrief = () => generateObject({
     ...common,
-    schema: assessScope ? expandingSimplifiedBriefSchema : simplifiedBriefSchema,
-    system: `${BRIEF_SIMPLIFIED_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}${expansionGuidance}\n\nFor customerIntent, apply these rules:\n${buildCustomerIntentGuidance()}`,
+    schema: requestStarter ? simplifiedSchema.extend({ starter: briefStarterSchema().optional() }) : simplifiedSchema,
+    system: `${BRIEF_SIMPLIFIED_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}${expansionGuidance}\n\nFor customerIntent, apply these rules:\n${buildCustomerIntentGuidance()}${starterGuidance}`,
     maxOutputTokens: Math.min(outputTokenCap, 40_960),
     ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, true),
   });
@@ -984,6 +1005,8 @@ export async function tryGenerateServerAutoBrief(params: {
    * document (H09); see `shouldAssessBriefScope`.
    */
   allowExpansion?: boolean;
+  /** First build in Scaffold: Auto only; see `generateSiteBriefObject`. */
+  requestStarter?: boolean;
 }): Promise<{ brief: Record<string, unknown>; modelUsed: string; trace: BriefTrace } | null> {
   const normalized = resolveServerAutoBriefPreferredModel(params);
   const runnable = resolveRunnableBriefModel(normalized);
@@ -1002,6 +1025,7 @@ export async function tryGenerateServerAutoBrief(params: {
       priorDesignContext: params.priorDesignContext,
       auditContext: params.auditContext,
       allowExpansion: params.allowExpansion,
+      ...(params.requestStarter && { requestStarter: true }),
     });
     return { brief, modelUsed: normalizedModel, trace };
   } catch (e) {

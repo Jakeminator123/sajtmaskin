@@ -13,6 +13,7 @@ import {
   buildBriefTrace,
   briefRequestSchema,
   briefExpansionCacheExtras,
+  briefStarterCacheExtras,
   generateSiteBriefObject,
   validateBriefModelForHttp,
 } from "@/lib/builder/site-brief-generation";
@@ -28,6 +29,7 @@ import {
 } from "@/lib/gen/scaffold-variants/variant-hints";
 import { matchScaffold, scaffoldForExplicitIntent } from "@/lib/gen/scaffolds/matcher";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
+import { isBriefStarterRequested } from "@/lib/gen/scaffolds/starter";
 import {
   buildBriefCacheKey,
   readBriefCache,
@@ -187,9 +189,12 @@ export async function POST(req: Request) {
       const { pinned, candidates } = prepareInitDesignChoices(scaffold, prompt, buildChoices);
       const businessFacts = await loadOwnedBusinessFacts(req, parsed.data.projectId);
       const designVariantOptions = pinned ? [pinned.id] : candidates.map(({ id }) => id);
+      // PR-7: the brief chooses the starter only when Auto chooses it (no scaffold click).
+      const requestStarter = !scaffoldId && isBriefStarterRequested();
       const buildChoicesExtras = {
         ...briefBuildChoicesCacheExtras(buildChoices),
         ...briefExpansionCacheExtras({ prompt, ...expansionInput }),
+        ...briefStarterCacheExtras(requestStarter),
         ...(attachedDocument && { attachedDocument: "true" }),
         ...(designVariantOptions.length > 0 && { designVariantOptions: JSON.stringify(designVariantOptions) }),
         // The cache is keyed by prompt, not by account: facts must be part of
@@ -272,6 +277,7 @@ export async function POST(req: Request) {
           variantHints: buildChoicesHints,
           extraHashFields: buildChoicesExtras,
           ...expansionInput,
+          ...(requestStarter && { requestStarter: true }),
         });
         if (!result) {
           return NextResponse.json(

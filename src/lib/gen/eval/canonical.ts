@@ -31,6 +31,8 @@ export interface CanonicalFollowupLane {
 export interface CanonicalScaffoldLane {
   name: "scaffold";
   outcome: Exclude<CanonicalLaneOutcome, "skipped" | "provider_error" | "infra_error">;
+  selectionMode: ScaffoldEvalReport["summary"]["selectionMode"];
+  selectedTop1Accuracy: number;
   keywordTop1Accuracy: number;
   semanticTop1Accuracy: number;
   semanticTop3Accuracy: number;
@@ -197,11 +199,14 @@ export function followupLaneFromResults(results: FollowUpEvalResult[]): Canonica
 }
 
 /**
- * Owner-adjustable policy, not a law of nature. Keyword top-1 is the matcher
- * that always runs locally. Semantic ranking is reported but never decides
- * the lane — missing embeddings degrade to keyword, which is expected.
+ * Owner-adjustable policy, not a law of nature. The lane measures the
+ * scaffold the build would select (plan 2026-12-08 PR-7, D8): the Auto
+ * matcher on today's path, the recorded starter or the keyword-free reserve
+ * in `interpretation`. Keyword-only and semantic ranking are reported but no
+ * longer decide; missing embeddings degrade the matcher to keyword, which is
+ * expected locally.
  */
-export const SCAFFOLD_LANE_MIN_KEYWORD_TOP1_PERCENT = 90;
+export const SCAFFOLD_LANE_MIN_SELECTED_TOP1_PERCENT = 90;
 
 export function scaffoldLaneFromReport(
   report: ScaffoldEvalReport,
@@ -210,9 +215,11 @@ export function scaffoldLaneFromReport(
   return {
     name: "scaffold",
     outcome:
-      report.summary.keywordTop1Accuracy >= SCAFFOLD_LANE_MIN_KEYWORD_TOP1_PERCENT
+      report.summary.selectedTop1Accuracy >= SCAFFOLD_LANE_MIN_SELECTED_TOP1_PERCENT
         ? "pass"
         : "fail",
+    selectionMode: report.summary.selectionMode,
+    selectedTop1Accuracy: report.summary.selectedTop1Accuracy,
     keywordTop1Accuracy: report.summary.keywordTop1Accuracy,
     semanticTop1Accuracy: report.summary.semanticTop1Accuracy,
     semanticTop3Accuracy: report.summary.semanticTop3Accuracy,
@@ -265,6 +272,8 @@ export function toCanonicalJson(result: CanonicalEvalResult): Record<string, unk
       },
       scaffold: {
         outcome: result.lanes.scaffold.outcome.toUpperCase(),
+        selectionMode: result.lanes.scaffold.selectionMode,
+        selectedTop1Accuracy: result.lanes.scaffold.selectedTop1Accuracy,
         keywordTop1Accuracy: result.lanes.scaffold.keywordTop1Accuracy,
         semanticTop1Accuracy: result.lanes.scaffold.semanticTop1Accuracy,
         semanticTop3Accuracy: result.lanes.scaffold.semanticTop3Accuracy,
@@ -335,7 +344,7 @@ export async function runCanonicalEval(options: {
         const report = await runScaffoldSelectionEval(evalCases);
         const written = await writeScaffoldSelectionReport(report);
         print(
-          `[scaffold] cases=${report.summary.total} keyword_top1=${report.summary.keywordTop1Accuracy}% semantic_top1=${report.summary.semanticTop1Accuracy}% wrote ${written.latestPath}`,
+          `[scaffold] cases=${report.summary.total} mode=${report.summary.selectionMode} selected_top1=${report.summary.selectedTop1Accuracy}% (starter ${report.summary.starterDecided}) keyword_top1=${report.summary.keywordTop1Accuracy}% semantic_top1=${report.summary.semanticTop1Accuracy}% wrote ${written.latestPath}`,
         );
         return { report, reportPath: written.latestPath };
       })();

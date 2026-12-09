@@ -1,5 +1,6 @@
 import type { BriefBuildChoicesInput } from "@/lib/builder/brief-build-choices";
 import type { ScaffoldVariant, ScaffoldVariantThemeTokens } from "./types";
+import { offersKeywordVariantShortlist } from "../scaffolds/starter";
 import { SCAFFOLD_OFF_BASELINE_ID, type ScaffoldManifest } from "../scaffolds/types";
 import { resolveExplicitDesignVariant, shortlistDesignVariants } from "./matcher";
 import { getVariantById } from "./registry";
@@ -183,7 +184,9 @@ export function prepareInitDesignChoices(
   const pinned = (choices.variantId ? getVariantById(scaffoldId, choices.variantId) : null) ??
     resolveVariantForStyleChoice(scaffoldId, choices.styleChoiceHint) ??
     resolveExplicitDesignVariant(request, scaffoldId);
-  const candidates = pinned ? [] : shortlistDesignVariants({
+  // PR-7: in `interpretation` the brief picks the variant from the full
+  // starter catalog, so it is not offered a keyword-ranked shortlist.
+  const candidates = pinned || !offersKeywordVariantShortlist() ? [] : shortlistDesignVariants({
     prompt: request,
     scaffoldId,
     styleKeywords: choices.styleKeywordsHint,

@@ -121,6 +121,17 @@ export interface PickScaffoldVariantInput {
   sessionSeed?: string;
   /** Preliminary variant identity for diagnostics only. */
   hintId?: string;
+  /**
+   * The interpreted industry (the brief's `domainProfile`) when
+   * `domainInference` runs in `interpretation`; absent → `inferDomain(prompt)`.
+   */
+  domainProfile?: DomainProfile;
+  /**
+   * false when `variantSelection` runs in `interpretation` without a starter
+   * variant: the reserve scores no keywords or color words, only the
+   * structured industry, embeddings and the seeded rotation.
+   */
+  wordScoring?: boolean;
 }
 
 export type VariantSelectionSource =

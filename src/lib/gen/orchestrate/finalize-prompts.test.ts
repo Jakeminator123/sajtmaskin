@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { InferredCapabilities } from "../capability-inference";
 import type { FollowUpIntentMode } from "../follow-up-intent-types";
@@ -656,6 +656,66 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
 
     expect(merged.variantTemplateId).toBe("k3-redesign-fixture");
     expect(merged.variantTemplateId).not.toBe("stale-init-template");
+  });
+});
+
+describe("variantSelection starter (tolkningsplanen PR-7)", () => {
+  const STARTER = { scaffoldId: "landing-page", variantId: "corporate-grid", reason: "Saklig ton." };
+  const init = {
+    prompt: "Hemsida för en keramikateljé i Lund",
+    buildIntent: "website" as const,
+    generationMode: "init" as const,
+    embeddingScaffoldMatch: false,
+    capabilities: noCapabilities,
+    brief: { projectTitle: "Ateljé", pages: [], starter: STARTER },
+  };
+
+  async function finalizeInit(overrides: Record<string, unknown> = {}) {
+    const input = { ...init, ...overrides };
+    return finalizeOrchestrationPrompts(await resolveOrchestrationBase(input), input);
+  }
+
+  beforeEach(() => {
+    vi.stubEnv("SAJTMASKIN_MATCH_SCAFFOLD_SELECTION", "interpretation");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("uses the brief's starter variant in interpretation", async () => {
+    vi.stubEnv("SAJTMASKIN_MATCH_VARIANT_SELECTION", "interpretation");
+    const finalized = await finalizeInit();
+    expect(finalized.variantSelection).toMatchObject({ source: "brief-design", finalId: "corporate-grid" });
+  });
+
+  it("lets a Byggval style click beat the starter", async () => {
+    vi.stubEnv("SAJTMASKIN_MATCH_VARIANT_SELECTION", "interpretation");
+    const finalized = await finalizeInit({ initBuildChoices: { variantId: "warm-local" } });
+    expect(finalized.variantId).toBe("warm-local");
+  });
+
+  it("scores no words in the reserve when the starter has no variant", async () => {
+    vi.stubEnv("SAJTMASKIN_MATCH_VARIANT_SELECTION", "interpretation");
+    const corporate = "professional b2b consulting corporate enterprise";
+    const finalized = await finalizeInit({
+      prompt: corporate, rawPrompt: corporate, brief: { ...init.brief, starter: { ...STARTER, variantId: null } },
+    });
+    expect(finalized.variantSelection?.source).not.toBe("keyword");
+  });
+
+  it("keeps today's choice in shadow and logs the brief's variant beside it", async () => {
+    vi.stubEnv("SAJTMASKIN_MATCH_VARIANT_SELECTION", "shadow");
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const shadow = await finalizeInit();
+    vi.stubEnv("SAJTMASKIN_MATCH_VARIANT_SELECTION", "embedding");
+    const today = await finalizeInit();
+    expect(shadow.variantId).toBe(today.variantId);
+    const diff = info.mock.calls.find(([message, payload]) => message === "[interpretation] diff" &&
+      (payload as { point?: string }).point === "variantSelection")?.[1];
+    expect(diff).toMatchObject({ source: "brief" });
+    expect([...(diff as { agreed: string[]; interpretationOnly: string[] }).agreed,
+      ...(diff as { interpretationOnly: string[] }).interpretationOnly]).toContain("corporate-grid");
   });
 });
 

@@ -21,6 +21,7 @@ import {
   prepareInitDesignChoices,
 } from "@/lib/gen/scaffold-variants/variant-hints";
 import { matchScaffold, scaffoldForExplicitIntent } from "@/lib/gen/scaffolds/matcher";
+import { isBriefStarterRequested } from "@/lib/gen/scaffolds/starter";
 import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
 import { readAlinaStyle } from "@/lib/kostnadsfri/alina-style";
 import { buildCampaignFirstBuildContext } from "@/lib/kostnadsfri/campaign-first-build";
@@ -111,6 +112,9 @@ export async function runCampaignFirstBuildPhase(params: {
     imageGenerations: params.resolvedImageGenerations,
     signal: createServerAutoBriefSignal(generationAbortSignal(params.req)),
     variantHints: variantHintsText,
+    // PR-7: the brief chooses the starter only when Auto chooses it.
+    ...(parsedMeta.scaffoldMode !== "off" && parsedMeta.scaffoldMode !== "manual" &&
+      isBriefStarterRequested() && { requestStarter: true }),
   });
   if (generated) {
     parsedMeta.brief = generated.brief;

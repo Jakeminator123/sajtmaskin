@@ -110,6 +110,7 @@ import {
 import { startTracedCreateChatPlanModeResponse } from "./create-chat-plan-mode-trace";
 import { matchScaffold, scaffoldForExplicitIntent } from "@/lib/gen/scaffolds/matcher";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
+import { isBriefStarterRequested } from "@/lib/gen/scaffolds/starter";
 import { SCAFFOLD_OFF_BASELINE_ID } from "@/lib/gen/scaffolds/types";
 import {
   createPreviewPrewarmLeaseKey,
@@ -543,6 +544,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             variantHints: variantHintsText,
             auditContext,
             ...(hasAttachedDocument ? { allowExpansion: false } : {}),
+            // PR-7: the brief chooses the starter only when Auto chooses it.
+            ...(!scaffoldModeIsOff && parsedMeta.scaffoldMode !== "manual" && metaBuildIntent !== "template" &&
+              isBriefStarterRequested() && { requestStarter: true }),
           });
           if (generated) {
             serverAutoBrief = generated.brief;

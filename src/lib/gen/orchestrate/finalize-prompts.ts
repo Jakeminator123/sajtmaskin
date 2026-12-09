@@ -30,6 +30,8 @@ import type { VariantTemplateSelectionContext } from "../scaffold-variants/templ
 import { SCAFFOLD_OFF_BASELINE_ID } from "../scaffolds/types";
 import { resolveVariantForStyleChoice } from "../scaffold-variants/style-choice-variants";
 import { resolveScaffoldVariantWithReceipt } from "./scaffold-variant-resolver";
+import { logStarterShadow, planStarter, starterVariantForScaffold } from "../scaffolds/starter";
+import { interpretedDomainForVariant, logDomainInterpretationShadow } from "../domain-interpretation";
 import {
   lockedVariantForFollowUp,
   resolveExplicitDesignVariant,
@@ -173,6 +175,21 @@ export async function finalizeOrchestrationPrompts(
     !input.importedRepoMode && briefVariantId && input.variantBriefCandidateIds?.includes(briefVariantId)
       ? getVariantById(scaffoldIdForVariant, briefVariantId)
       : null;
+  // Plan 2026-12-08 PR-7: the first-build brief's `starter` variant decides in
+  // `interpretation` (after clicks and an exact variant id); the reserve below
+  // then scores no words. `domainInference` supplies the interpreted industry.
+  const starter = planStarter("variantSelection", {
+    brief: inputBrief as Record<string, unknown> | null,
+    firstBuild: !followingUp && !input.importedRepoMode,
+  });
+  const starterVariant = starter.mode === "interpretation"
+    ? starterVariantForScaffold(starter.choice, scaffoldIdForVariant)
+    : null;
+  const interpretedDomain = interpretedDomainForVariant(inputBrief);
+  const variantInterpretation = {
+    ...(interpretedDomain && { domainProfile: interpretedDomain }),
+    ...(starter.mode === "interpretation" && { wordScoring: false }),
+  };
   const unnamedStyleChangeFallback = followUpDesignChange && !followUpDesignChange.variant
     ? shortlistDesignVariants({ prompt: designRequest, scaffoldId: scaffoldIdForVariant }, priorVariantId)[0] ??
       getVariantById(scaffoldIdForVariant, priorVariantId ?? "")
@@ -188,6 +205,7 @@ export async function finalizeOrchestrationPrompts(
     { variant: requestedVariant, source: "explicit" },
     { variant: persistedVariant, source: "follow-up-lock" },
     { variant: briefVariant, source: "brief-design" },
+    { variant: starterVariant, source: "brief-design" },
     { variant: unnamedStyleChangeFallback, source: "keyword" },
   ] satisfies { variant: ScaffoldVariant | null | undefined; source: VariantSelection["source"] }[];
   const selected = overrides.find(({ variant }) => variant);
@@ -208,6 +226,7 @@ export async function finalizeOrchestrationPrompts(
           // never previous-file context or brief text embedded in `prompt`.
           designRequest,
           hintedVariant?.id,
+          variantInterpretation,
         );
   let resolvedVariant = selected?.variant ?? matched?.variant ?? hintedVariant ?? null;
   const hintId = input.variantHintId ?? null;
@@ -258,6 +277,18 @@ export async function finalizeOrchestrationPrompts(
       variantSelection.margin = null;
     }
   }
+  // A click or an exact variant id decided; the brief's choice is not compared.
+  if (starter.mode === "shadow" && !exactVariant && !styleChoiceVariant && !requestedVariant &&
+      (input.scaffoldMode ?? "auto") === "auto") {
+    logStarterShadow({
+      point: "variantSelection",
+      today: resolvedVariant?.id,
+      interpretation: starter.choice.variant?.id,
+      briefHasStarter: starter.briefHasStarter,
+      dropped: starter.choice.dropped,
+    });
+  }
+  logDomainInterpretationShadow({ prompt: designRequest || prompt, brief: inputBrief });
 
   const chosenComposition = base.buildSpec.designPlan?.composition;
   const templateSelectionBrief = chosenComposition
