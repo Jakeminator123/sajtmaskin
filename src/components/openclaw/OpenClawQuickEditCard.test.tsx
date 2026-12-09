@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OpenClawMessage, resetOpenClawActionLedgersForTests } from "./OpenClawMessage";
 import { useOpenClawStore, type OpenClawMessage as Msg } from "@/lib/openclaw/openclaw-store";
-import { quickEditChatFiles, QUICK_EDIT_WAITS_FOR_BUILD_MESSAGE } from "@/lib/builder/engine-files-patch";
+import { AGENT_QUICK_EDIT_BUILD_IN_PROGRESS_MESSAGE, quickEditChatFiles } from "@/lib/builder/engine-files-patch";
 import { registerBuilderBridge } from "@/lib/openclaw/builder-bridge";
 import {
   QUICK_EDIT_APPLIED_EVENT_NAME,
@@ -522,13 +522,15 @@ describe("OpenClawQuickEditCard — execution", () => {
     expect(quickEditMock).toHaveBeenCalledTimes(1);
   });
 
-  it("does not send while the builder is busy, says the edit waits for the build, and sends on retry once it is free", async () => {
+  // The ops are bound to the version Alina saw. A build makes a new one, so a
+  // retry of the same edit afterwards could only end in stale_base_version:
+  // the busy state offers no «Försök igen», the copy sends the customer back to her.
+  it("does not send while the builder is busy and offers no retry, only the ask-Alina-again copy", async () => {
     grantQuickEdit();
-    let builderFree = false;
     const unregister = registerBuilderBridge({
       getChatId: () => "chat-1",
       getActiveVersionId: () => "v-1",
-      canSend: () => builderFree,
+      canSend: () => false,
       sendMessage: vi.fn(),
       cancelGeneration: vi.fn(),
     });
@@ -536,35 +538,52 @@ describe("OpenClawQuickEditCard — execution", () => {
       render(<OpenClawMessage msg={quickEditMessage()} />);
       fireEvent.click(screen.getByRole("button", { name: "Godkänn och genomför" }));
       await waitFor(() => {
-        expect(screen.getByText(QUICK_EDIT_WAITS_FOR_BUILD_MESSAGE)).toBeTruthy();
+        expect(screen.getByText(AGENT_QUICK_EDIT_BUILD_IN_PROGRESS_MESSAGE)).toBeTruthy();
       });
       expect(quickEditMock).not.toHaveBeenCalled();
-
-      // The server's chat lock answers the same way if a build slipped in.
-      builderFree = true;
-      quickEditMock.mockResolvedValueOnce({
-        ok: false, error: "generation_in_progress", reason: "generation_in_progress",
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
-      await waitFor(() => {
-        expect(quickEditMock).toHaveBeenCalledTimes(1);
-      });
-      await waitFor(() => {
-        expect(screen.getByText(QUICK_EDIT_WAITS_FOR_BUILD_MESSAGE)).toBeTruthy();
-      });
-
-      quickEditMock.mockResolvedValueOnce({
-        ok: true, versionId: "v-2", changedFiles: ["app/page.tsx"],
-        previewUrl: null, previewSessionId: null, lifecycleToken: null, previewMode: null,
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
-      await waitFor(() => {
-        expect(screen.getByText(/Klart — ny version skapad \(v-2\)/)).toBeTruthy();
-      });
-      expect(quickEditMock).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("button", { name: "Försök igen" })).toBeNull();
     } finally {
       unregister();
     }
+  });
+
+  it("shows the same copy without retry when the server's chat lock answers 409 generation_in_progress", async () => {
+    grantQuickEdit();
+    quickEditMock.mockResolvedValueOnce({
+      ok: false, error: "generation_in_progress", reason: "generation_in_progress",
+    });
+    render(<OpenClawMessage msg={quickEditMessage()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Godkänn och genomför" }));
+    await waitFor(() => {
+      expect(screen.getByText(AGENT_QUICK_EDIT_BUILD_IN_PROGRESS_MESSAGE)).toBeTruthy();
+    });
+    expect(quickEditMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Försök igen" })).toBeNull();
+  });
+
+  it("keeps «Försök igen» where a retry can succeed: verification held the same base, no new version", async () => {
+    grantQuickEdit();
+    quickEditMock.mockResolvedValueOnce({
+      ok: false, error: "Base version is busy", reason: "base_busy", retryable: true, baseFilesRevision: "r-1",
+    });
+    render(<OpenClawMessage msg={quickEditMessage()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Godkänn och genomför" }));
+    await waitFor(() => {
+      expect(screen.getByText(/Versionen verifieras just nu/)).toBeTruthy();
+    });
+
+    quickEditMock.mockResolvedValueOnce({
+      ok: true, versionId: "v-2", changedFiles: ["app/page.tsx"],
+      previewUrl: null, previewSessionId: null, lifecycleToken: null, previewMode: null,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    await waitFor(() => {
+      expect(screen.getByText(/Klart — ny version skapad \(v-2\)/)).toBeTruthy();
+    });
+    expect(quickEditMock).toHaveBeenCalledTimes(2);
+    expect(quickEditMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      baseVersionId: "v-1", baseFilesRevision: "r-1",
+    }));
   });
 
   it("declines without calling quickEditChatFiles", () => {
