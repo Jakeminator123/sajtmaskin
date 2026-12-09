@@ -1,0 +1,470 @@
+#!/usr/bin/env node
+/**
+ * Liveprov av de fyra kopplade blocken i grupp I (H14 åtgärd 4 och 6):
+ * `stripe-checkout`, `resend-contact-form`, `calcom-booking` och
+ * `visitor-counter`, mot Sajtmaskins egna testkonton.
+ *
+ * Körs av `.github/workflows/provider-live.yml` (bara manuell start, miljön
+ * `provider-live`) i tre steg:
+ *
+ * 1. `prepare`: materialiserar varje block som ett genererat kundprojekt (samma
+ *    väg som den nyckellösa matrisen), installerar och bygger. Steget får inga
+ *    hemligheter, eftersom paketens installationsskript kör här.
+ * 2. `probe <block>`: ett steg per block, med bara det blockets hemligheter.
+ *    Projektet startas med `next start` och provas genom sina egna API-routes:
+ *    - demo: utan nycklar ska blocket svara med sitt ärliga demoläge;
+ *    - live: testkontots nycklar, ett riktigt anrop till leverantören;
+ *    - fel nyckel: en påhittad nyckel ska ge blockets lugna felsvar.
+ *    Cal.com har ingen route i blocket; där provas länken mot cal.com.
+ * 3. `report`: sammanfattning, förslag på bevisposter och rött om något prov
+ *    saknas eller misslyckades. Ett prov som inte kördes räknas aldrig som
+ *    grönt (docs/contracts/dossier-system.md).
+ *
+ * Säkerhet:
+ * - Stripe-nyckeln måste börja med `sk_test_`; annars körs inget Stripe-prov.
+ * - Inga svarskroppar, serverloggar eller nyckelvärden skrivs ut. Utskriften är
+ *   kontrollnamn, ja/nej och HTTP-status; serverloggarna stannar på runnern.
+ * - Provmejlet går bara till `CONTACT_EMAIL_TO` (routen skickar dit), och
+ *   svarsadressen är samma adress, så ingen tredje adress berörs.
+ * - Stripe-sessionen som provet skapar avslutas (`expire`) direkt.
+ * - Bevisposten (`data/dossiers/_evidence/<id>.json`) checkas in för hand i en
+ *   egen PR efter granskning; jobbet har bara läsrätt.
+ */
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { computeDossierContentHashFromDir } from "./verification-evidence.mjs";
+
+// Samma sökvägsberäkning som check-contract.mjs: den globala URL:en är jsdoms i
+// Vitests standardmiljö och ger ingen file-URL.
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+/** Blocken i fast ordning, med de hemligheter varje provsteg får. */
+export const PROVIDER_LIVE_SECRETS = Object.freeze({
+  "stripe-checkout": Object.freeze(["STRIPE_SECRET_KEY", "STRIPE_TEST_PRICE_ID"]),
+  "resend-contact-form": Object.freeze(["RESEND_API_KEY", "EMAIL_FROM", "CONTACT_EMAIL_TO"]),
+  "calcom-booking": Object.freeze(["NEXT_PUBLIC_CALCOM_LINK"]),
+  "visitor-counter": Object.freeze(["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"]),
+});
+
+export const PROVIDER_LIVE_DOSSIERS = Object.freeze(Object.keys(PROVIDER_LIVE_SECRETS));
+
+/** Alla namn som aldrig får nå installation, bygge eller demoläget. */
+export const ALL_PROVIDER_SECRET_NAMES = Object.freeze([
+  ...new Set([...Object.values(PROVIDER_LIVE_SECRETS).flat(), "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY"]),
+]);
+
+/**
+ * Påhittade nycklar med rätt prefix, så att blocket når leverantören och nekas
+ * där. Byggs av ett prefix och nollor, så att de inte liknar en riktig hemlighet.
+ */
+const fakeKey = (prefix) => `${prefix}${"0".repeat(32)}`;
+export const WRONG_KEY_ENV = Object.freeze({
+  "stripe-checkout": Object.freeze({ STRIPE_SECRET_KEY: fakeKey("sk_test_") }),
+  "resend-contact-form": Object.freeze({ RESEND_API_KEY: fakeKey("re_") }),
+  "visitor-counter": Object.freeze({ UPSTASH_REDIS_REST_TOKEN: fakeKey("") }),
+});
+
+const BROWSER_UA =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
+
+/** Stripe i testläge är ett krav, inte ett val. Värdet skrivs aldrig ut. */
+export function assertStripeTestMode(key) {
+  if (typeof key !== "string" || !key.startsWith("sk_test_")) {
+    throw new Error("STRIPE_SECRET_KEY börjar inte med sk_test_; liveprovet körs bara mot Stripe i testläge.");
+  }
+}
+
+/** Saknade hemligheter för ett block, i fast ordning. */
+export function missingSecrets(dossierId, env) {
+  return PROVIDER_LIVE_SECRETS[dossierId].filter((name) => !String(env[name] ?? "").trim());
+}
+
+/** Miljön utan någon av provets hemligheter. */
+export function envWithoutSecrets(env) {
+  const clean = { ...env };
+  for (const name of ALL_PROVIDER_SECRET_NAMES) delete clean[name];
+  return clean;
+}
+
+/** Den rena miljön plus bara det egna blockets hemligheter. */
+export function envForDossier(env, dossierId) {
+  const scoped = envWithoutSecrets(env);
+  for (const name of PROVIDER_LIVE_SECRETS[dossierId]) scoped[name] = env[name];
+  return scoped;
+}
+
+/**
+ * Samma regler som `normalizeCalLink` i blockets `booking-calendar.tsx`: ett
+ * värde som komponenten avvisar (full adress, platshållare, fel tecken) lämnar
+ * kundens kalender i demoläge och ska därför ge ett rött prov, inte lagas här.
+ * `anna/30min` och `/anna/30min/` blir `anna/30min`; annat blir null.
+ */
+export function normalizeCalLink(value) {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (/^(?:https?:)?\/\//iu.test(raw)) return null;
+  const normalized = raw.replace(/^\/+|\/+$/gu, "");
+  if (
+    !normalized ||
+    /placeholder|preview_not_real|dummy|changeme|your[_-]/iu.test(normalized) ||
+    /[?#:%\s]/u.test(normalized)
+  ) {
+    return null;
+  }
+  const segments = normalized.split("/");
+  if (segments.length > 4) return null;
+  if (/^(?:www\.|app\.)?cal\.com$/iu.test(segments[0] ?? "")) return null;
+  if (
+    segments.some(
+      (segment) =>
+        segment === "." || segment === ".." || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u.test(segment),
+    )
+  ) {
+    return null;
+  }
+  return segments.join("/");
+}
+
+/** Sessionens id ur Stripes hostade checkout-adress, eller null. */
+export function stripeSessionIdFromUrl(raw) {
+  let url;
+  try {
+    url = new URL(String(raw ?? ""));
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.hostname !== "checkout.stripe.com") return null;
+  return /(cs_test_[A-Za-z0-9]+)/u.exec(url.pathname)?.[1] ?? null;
+}
+
+/**
+ * Nivåerna ett block bevisade: ett läge räknas bara när det hade minst en
+ * kontroll och alla var gröna. Ett avbrutet prov (`setup`-fel) bevisar ingen
+ * nivå, och live kräver att även felnyckelprovet kördes och var grönt. Cal.com-
+ * blocket har ingen route med demoläge.
+ */
+export function provenLevels(checks) {
+  if (checks.some((c) => c.mode === "setup" && !c.ok)) return [];
+  const passed = (mode) => {
+    const inMode = checks.filter((c) => c.mode === mode);
+    return inMode.length > 0 && inMode.every((c) => c.ok);
+  };
+  const levels = [];
+  if (passed("build")) levels.push("build");
+  if (passed("demo")) levels.push("demo");
+  if (passed("live") && passed("wrong-key")) levels.push("live");
+  return levels;
+}
+
+// ---------- körning ----------
+
+function workRoot(env) {
+  return resolve(env.PROVIDER_LIVE_ROOT || join(env.RUNNER_TEMP || tmpdir(), "provider-live"));
+}
+
+function resultPath(root, dossierId) {
+  return join(root, `${dossierId}.result.json`);
+}
+
+function run(command, args, { cwd, env, label, shell = false }) {
+  console.log(`> ${label}`);
+  const result = spawnSync(command, args, { cwd, env, stdio: "inherit", shell });
+  if (result.error || result.status !== 0) throw new Error(`${label} misslyckades`);
+}
+
+/** npm är en .cmd-fil på Windows och kräver skal där; argumenten är egna sökvägar. */
+function runNpm(args, options) {
+  return run("npm", args, { ...options, shell: process.platform === "win32" });
+}
+
+async function startServer({ projectRoot, env, port, logPath }) {
+  const log = openSync(logPath, "a");
+  const nextBin = join(projectRoot, "node_modules", "next", "dist", "bin", "next");
+  const child = spawn(process.execPath, [nextBin, "start", "-p", String(port)], {
+    cwd: projectRoot,
+    env: { ...env, PORT: String(port), NEXT_TELEMETRY_DISABLED: "1" },
+    stdio: ["ignore", log, log],
+    shell: false,
+  });
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline && child.exitCode === null) {
+    try {
+      const res = await fetch(baseUrl, { signal: AbortSignal.timeout(2_000) });
+      await res.arrayBuffer();
+      return { baseUrl, stop: () => stopServer(child) };
+    } catch {
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  await stopServer(child);
+  throw new Error("servern startade inte (loggen stannar på runnern)");
+}
+
+function stopServer(child) {
+  if (child.exitCode !== null) return Promise.resolve();
+  return new Promise((resolveStop) => {
+    child.once("exit", () => resolveStop());
+    child.kill("SIGTERM");
+    setTimeout(() => child.kill("SIGKILL"), 5_000).unref();
+  });
+}
+
+async function call(baseUrl, path, { method = "GET", body } = {}) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: {
+      "user-agent": BROWSER_UA,
+      origin: baseUrl,
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
+  });
+  let json = null;
+  try {
+    json = await res.json();
+  } catch {
+    json = null;
+  }
+  return { status: res.status, json };
+}
+
+function recorder(dossierId) {
+  const checks = [];
+  return {
+    checks,
+    check(mode, name, ok, detail = "") {
+      checks.push({ mode, name, ok: Boolean(ok), detail });
+      console.log(`${ok ? "OK " : "FEL"} ${dossierId} [${mode}] ${name}${detail ? ` (${detail})` : ""}`);
+    },
+  };
+}
+
+// ---------- prov per block ----------
+
+const ROUTE_PROBES = {
+  async "stripe-checkout"({ baseUrl, mode, env, check }) {
+    const res = await call(baseUrl, "/api/checkout-session", {
+      method: "POST",
+      body: { priceId: mode === "live" ? env.STRIPE_TEST_PRICE_ID : "price_sajtmaskinLiveprov" },
+    });
+    if (mode === "demo") {
+      check(mode, "utan nyckel: 503 payments-not-configured", res.status === 503 && res.json?.error === "payments-not-configured", `HTTP ${res.status}`);
+      return;
+    }
+    if (mode === "wrong-key") {
+      check(mode, "fel nyckel: 500 checkout-failed", res.status === 500 && res.json?.error === "checkout-failed", `HTTP ${res.status}`);
+      return;
+    }
+    const sessionId = stripeSessionIdFromUrl(res.json?.url);
+    check(mode, "checkout-session skapad på checkout.stripe.com", res.status === 200 && Boolean(sessionId), `HTTP ${res.status}`);
+    if (!sessionId) return;
+    const headers = { authorization: `Bearer ${env.STRIPE_SECRET_KEY}` };
+    const read = await fetch(`https://api.stripe.com/v1/checkout/sessions/${sessionId}`, {
+      headers,
+      signal: AbortSignal.timeout(30_000),
+    });
+    const session = read.ok ? await read.json() : (await read.arrayBuffer(), null);
+    check(mode, "sessionen är mode=payment och livemode=false", session?.mode === "payment" && session?.livemode === false, `HTTP ${read.status}`);
+    const expire = await fetch(`https://api.stripe.com/v1/checkout/sessions/${sessionId}/expire`, {
+      method: "POST",
+      headers,
+      signal: AbortSignal.timeout(30_000),
+    });
+    await expire.arrayBuffer();
+    check(mode, "provsessionen avslutad (expire)", expire.ok, `HTTP ${expire.status}`);
+  },
+
+  async "resend-contact-form"({ baseUrl, mode, env, check, runLabel }) {
+    const res = await call(baseUrl, "/api/contact", {
+      method: "POST",
+      body: {
+        name: "Sajtmaskin liveprov",
+        // Svarsadressen är mottagaren själv; i demoläget finns ingen mottagare.
+        email: env.CONTACT_EMAIL_TO || "liveprov@example.com",
+        subject: `Sajtmaskin liveprov ${runLabel}`,
+        message: `Automatiskt liveprov av blocket resend-contact-form (${runLabel}). Inget att göra.`,
+        elapsedMs: 10_000,
+      },
+    });
+    if (mode === "demo") {
+      check(mode, "utan nyckel: ok med demo=true, inget utskick", res.status === 200 && res.json?.ok === true && res.json?.demo === true, `HTTP ${res.status}`);
+    } else if (mode === "wrong-key") {
+      check(mode, "fel nyckel: 502 send-failed", res.status === 502 && res.json?.error === "send-failed", `HTTP ${res.status}`);
+    } else {
+      check(mode, "provmejl skickat via Resend till CONTACT_EMAIL_TO", res.status === 200 && res.json?.ok === true && res.json?.demo !== true, `HTTP ${res.status}`);
+    }
+  },
+
+  async "visitor-counter"({ baseUrl, mode, check }) {
+    const before = await call(baseUrl, "/api/visits");
+    if (mode === "wrong-key") {
+      check(mode, "fel nyckel: 502 visits-read-failed", before.status === 502 && before.json?.error === "visits-read-failed", `HTTP ${before.status}`);
+      return;
+    }
+    const demo = mode === "demo";
+    check(mode, demo ? "utan nyckel: demo=true" : "läser Upstash: demo=false", before.status === 200 && before.json?.demo === demo, `HTTP ${before.status}`);
+    const beacon = await call(baseUrl, "/api/visits", { method: "POST", body: { newVisitor: true } });
+    check(mode, "besöket räknas (counted=true)", beacon.status === 200 && beacon.json?.counted === true, `HTTP ${beacon.status}`);
+    const after = await call(baseUrl, "/api/visits");
+    const viewsBefore = Number(before.json?.stats?.total?.views ?? Number.NaN);
+    const viewsAfter = Number(after.json?.stats?.total?.views ?? Number.NaN);
+    check(mode, demo ? "demoräknaren ökade" : "räknaren ökade i Upstash (INCR, GET)", after.status === 200 && Number.isFinite(viewsAfter) && viewsAfter >= viewsBefore + 1, `HTTP ${after.status}`);
+  },
+};
+
+/** HTTP-status för en sida, eller felets namn; ett avbrutet anrop blir en röd kontroll. */
+async function pageStatus(url) {
+  try {
+    const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(30_000) });
+    await res.arrayBuffer();
+    return { status: res.status, detail: `HTTP ${res.status}` };
+  } catch (error) {
+    return { status: null, detail: error instanceof Error ? error.name : "fel" };
+  }
+}
+
+async function probeCalcom({ env, check }) {
+  const link = normalizeCalLink(env.NEXT_PUBLIC_CALCOM_LINK);
+  check("live", "NEXT_PUBLIC_CALCOM_LINK godtas av blocket (samma regler som komponenten)", Boolean(link));
+  if (!link) return;
+  const page = await pageStatus(`https://cal.com/${link}`);
+  check("live", "Cal.com-händelsen finns (sidan svarar 200)", page.status === 200, page.detail);
+  const missing = await pageStatus(`https://cal.com/${link}-sajtmaskin-finns-inte`);
+  check("wrong-key", "påhittad händelse: Cal.com svarar 404", missing.status === 404, missing.detail);
+}
+
+// ---------- kommandon ----------
+
+function prepare(env) {
+  const root = workRoot(env);
+  mkdirSync(root, { recursive: true });
+  const cleanEnv = { ...envWithoutSecrets(env), NEXT_TELEMETRY_DISABLED: "1" };
+  for (const dossierId of PROVIDER_LIVE_DOSSIERS) {
+    const projectRoot = join(root, dossierId);
+    if (existsSync(projectRoot)) throw new Error(`${projectRoot} finns redan; provet kräver en tom mapp`);
+    run(process.execPath, [
+      "--import", "tsx", "scripts/dossiers/materialize-acceptance-project.ts",
+      `--id=${dossierId}`, `--out=${projectRoot}`,
+    ], { cwd: REPO_ROOT, env: cleanEnv, label: `materialisera ${dossierId}` });
+    runNpm(["--prefix", projectRoot, "install", "--no-audit", "--no-fund"], { cwd: REPO_ROOT, env: cleanEnv, label: `installera ${dossierId}` });
+    runNpm(["--prefix", projectRoot, "run", "build"], { cwd: REPO_ROOT, env: cleanEnv, label: `bygga ${dossierId}` });
+    writeFileSync(join(projectRoot, ".provider-live-built"), "ok\n");
+  }
+}
+
+async function probe(dossierId, env) {
+  if (!PROVIDER_LIVE_DOSSIERS.includes(dossierId)) throw new Error(`okänt block: ${dossierId}`);
+  const root = workRoot(env);
+  const { checks, check } = recorder(dossierId);
+  const runLabel = env.GITHUB_RUN_ID ? `körning ${env.GITHUB_RUN_ID}` : `lokal ${new Date().toISOString()}`;
+  try {
+    const missing = missingSecrets(dossierId, env);
+    if (missing.length > 0) throw new Error(`hemligheter saknas i miljön provider-live: ${missing.join(", ")}`);
+    if (dossierId === "stripe-checkout") assertStripeTestMode(env.STRIPE_SECRET_KEY);
+    const projectRoot = join(root, dossierId);
+    check("build", "projektet byggdes med next build", existsSync(join(projectRoot, ".provider-live-built")));
+
+    if (dossierId === "calcom-booking") {
+      await probeCalcom({ env, check });
+    } else {
+      const port = 3401 + PROVIDER_LIVE_DOSSIERS.indexOf(dossierId);
+      const modes = [
+        ["demo", envWithoutSecrets(env)],
+        ["live", envForDossier(env, dossierId)],
+        ["wrong-key", { ...envForDossier(env, dossierId), ...WRONG_KEY_ENV[dossierId] }],
+      ];
+      for (const [mode, serverEnv] of modes) {
+        let server = null;
+        try {
+          server = await startServer({ projectRoot, env: serverEnv, port, logPath: join(root, `${dossierId}-${mode}.log`) });
+          await ROUTE_PROBES[dossierId]({ baseUrl: server.baseUrl, mode, env, check, runLabel });
+        } catch (error) {
+          check(mode, "provet kördes klart", false, error instanceof Error ? error.message : "fel");
+        } finally {
+          await server?.stop();
+        }
+      }
+    }
+  } catch (error) {
+    check("setup", "provet kunde startas", false, error instanceof Error ? error.message : "fel");
+  }
+  writeFileSync(resultPath(root, dossierId), `${JSON.stringify({ dossierId, checks }, null, 2)}\n`);
+  if (checks.some((c) => !c.ok)) process.exitCode = 1;
+}
+
+function report(env) {
+  const root = workRoot(env);
+  const date = new Date().toISOString().slice(0, 10);
+  const commit = env.GITHUB_SHA || spawnSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).stdout.trim();
+  const runUrl = env.GITHUB_RUN_ID
+    ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`
+    : "lokal körning";
+  const results = PROVIDER_LIVE_DOSSIERS.map((dossierId) => {
+    const path = resultPath(root, dossierId);
+    if (!existsSync(path)) {
+      return { dossierId, checks: [{ mode: "setup", name: "provet kördes inte", ok: false, detail: "" }] };
+    }
+    return JSON.parse(readFileSync(path, "utf8"));
+  });
+  const evidenceDrafts = results.map(({ dossierId, checks }) => {
+    const dir = join(REPO_ROOT, "data", "dossiers", "hard", dossierId);
+    const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+    return {
+      id: dossierId,
+      date,
+      commit,
+      contentHash: computeDossierContentHashFromDir(dir, manifest),
+      levels: provenLevels(checks),
+      runUrl,
+      notes: checks.map((c) => `${c.ok ? "ok" : "FEL"} ${c.mode}: ${c.name}`).join("; "),
+    };
+  });
+  const output = env.PROVIDER_LIVE_RESULT || join(root, "provider-live-result.json");
+  writeFileSync(output, `${JSON.stringify({ date, commit, runUrl, results, evidenceDrafts }, null, 2)}\n`);
+
+  const summary = [
+    "## Liveprov av kopplade block",
+    "",
+    "| Block | Läge | Kontroll | Utfall | Svar |",
+    "|---|---|---|---|---|",
+    ...results.flatMap(({ dossierId, checks }) =>
+      checks.map((c) => `| ${dossierId} | ${c.mode} | ${c.name} | ${c.ok ? "ok" : "**FEL**"} | ${c.detail} |`),
+    ),
+    "",
+    "| Block | Bevisade nivåer |",
+    "|---|---|",
+    ...evidenceDrafts.map((d) => `| ${d.id} | ${d.levels.join(", ") || "inga"} |`),
+    "",
+    "Förslag på bevisposter ligger i artefakten `provider-live-result`. De checkas in för hand efter granskning.",
+  ].join("\n");
+  console.log(summary);
+  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${summary}\n`);
+
+  const failed = results.flatMap(({ dossierId, checks }) =>
+    checks.filter((c) => !c.ok).map((c) => `${dossierId} [${c.mode}] ${c.name}`),
+  );
+  if (failed.length > 0) {
+    console.error(`::error::Liveprovet hade ${failed.length} röda kontroller: ${failed.join("; ")}`);
+    process.exitCode = 1;
+  }
+}
+
+async function main(argv, env) {
+  const [command, dossierId] = argv;
+  if (command === "prepare") return prepare(env);
+  if (command === "probe") return probe(dossierId, env);
+  if (command === "report") return report(env);
+  throw new Error("Användning: provider-live.mjs prepare | probe <block> | report");
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2), process.env).catch((error) => {
+    console.error(`::error::${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  });
+}
