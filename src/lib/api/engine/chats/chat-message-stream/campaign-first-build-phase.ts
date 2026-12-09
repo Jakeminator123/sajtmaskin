@@ -21,6 +21,7 @@ import {
   prepareInitDesignChoices,
 } from "@/lib/gen/scaffold-variants/variant-hints";
 import { matchScaffold, scaffoldForExplicitIntent } from "@/lib/gen/scaffolds/matcher";
+import { shouldRequestBriefStarter } from "@/lib/gen/scaffolds/starter";
 import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
 import { readAlinaStyle } from "@/lib/kostnadsfri/alina-style";
 import { buildCampaignFirstBuildContext } from "@/lib/kostnadsfri/campaign-first-build";
@@ -95,10 +96,15 @@ export async function runCampaignFirstBuildPhase(params: {
     designThemePreset: parsedMeta.designThemePreset ?? "off",
     themeColors: parsedMeta.themeColors,
   };
-  const { pinned, candidates } = prepareInitDesignChoices(scaffold, designRequest, briefBuildChoices);
+  // PR-7: the brief chooses the starter only when Auto chooses it.
+  const requestStarter = shouldRequestBriefStarter({ scaffoldMode: parsedMeta.scaffoldMode, buildIntent });
+  const { pinned, candidates } = prepareInitDesignChoices(
+    scaffold, designRequest, briefBuildChoices, { starterRequested: requestStarter },
+  );
   const variantHints = buildVariantHintsForBrief(scaffold, pinned, designRequest);
+  const buildChoicesText = formatBriefBuildChoicesForPrompt(briefBuildChoices, variantHints);
   const variantHintsText = [
-    formatBriefBuildChoicesForPrompt(briefBuildChoices, variantHints),
+    buildChoicesText,
     formatDesignVariantChoices(candidates),
   ].filter(Boolean).join("\n\n") || undefined;
 
@@ -111,6 +117,7 @@ export async function runCampaignFirstBuildPhase(params: {
     imageGenerations: params.resolvedImageGenerations,
     signal: createServerAutoBriefSignal(generationAbortSignal(params.req)),
     variantHints: variantHintsText,
+    ...(requestStarter && { requestStarter: true, starterVariantHints: buildChoicesText }),
   });
   if (generated) {
     parsedMeta.brief = generated.brief;

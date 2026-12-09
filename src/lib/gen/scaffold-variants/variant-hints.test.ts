@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildVariantHintsForBrief, formatVariantHintsForPrompt, prepareInitDesignChoices } from "./variant-hints";
 import { pickScaffoldVariantWithReceipt } from "./matcher";
 import { getVariantById } from "./registry";
@@ -162,6 +162,21 @@ describe("prepareInitDesignChoices for trades (H08)", () => {
     expect(candidates.map(({ id }) => id)).toContain("warm-local");
     expect(pick.selection.score).toBeGreaterThan(0);
     expect(pick.selection.source).not.toBe("hash");
+  });
+});
+
+describe("prepareInitDesignChoices under variantSelection interpretation (PR-7)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("drops the keyword shortlist only for a brief that is asked for a starter", () => {
+    vi.stubEnv("SAJTMASKIN_MATCH_VARIANT_SELECTION", "interpretation");
+    const scaffold = getScaffoldById("landing-page");
+    if (!scaffold) throw new Error("landing-page scaffold not registered");
+    const prompt = "Snickare i Umeå, visa tjänster och kontakt";
+    expect(prepareInitDesignChoices(scaffold, prompt, {}, { starterRequested: true }).candidates).toEqual([]);
+    expect(prepareInitDesignChoices(scaffold, prompt, {}).candidates.length).toBeGreaterThan(0);
   });
 });
 

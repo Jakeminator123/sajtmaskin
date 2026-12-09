@@ -9,6 +9,7 @@
  * client-side addendum. Now they are server-side only.
  */
 
+import { getInterpretationMode, type InterpretationMode } from "@/lib/ai-models/load-manifest";
 import { hasRawPaletteDirection } from "./system-prompt/init-variant";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
@@ -406,6 +407,8 @@ export interface GuidanceBlocksInput {
   briefMotionLevel?: "minimal" | "moderate" | "lively";
   briefQualityBar?: "clean" | "premium" | "bold-dramatic";
   briefSeasonalHints?: string[];
+  /** `matching.domainInference`; read from the manifest/env when absent. */
+  domainInference?: InterpretationMode;
 }
 
 export interface GuidanceBlocks {
@@ -460,10 +463,14 @@ export function resolveGuidanceBlocks(input: GuidanceBlocksInput): GuidanceBlock
   // all domain-specific structure/contract hints.
   const storefrontRequested = permitsStorefrontGuidance(userPrompt, storefrontSelected, excludedCapabilities);
   const acceptsDomain = (domain: DomainProfile) => domain !== "ecommerce" || storefrontRequested;
-  const inferredDomain = inferDomain(userPrompt, acceptsDomain);
+  const briefDomain = briefDomainProfile && isDomainProfile(briefDomainProfile) && acceptsDomain(briefDomainProfile)
+    ? briefDomainProfile : null;
+  // Plan 2026-12-08 PR-7: in `interpretation` the brief's profile is the
+  // industry and no word list infers one (`general` without a brief).
+  const interpreted = (input.domainInference ?? getInterpretationMode("domainInference")) === "interpretation";
+  const inferredDomain = interpreted ? "general" : inferDomain(userPrompt, acceptsDomain);
   const domainProfile: DomainProfile = storefrontSelected && storefrontRequested ? "ecommerce"
-    : briefDomainProfile && isDomainProfile(briefDomainProfile) && acceptsDomain(briefDomainProfile)
-      ? briefDomainProfile : inferredDomain === "general" && storefrontRequested ? "ecommerce" : inferredDomain;
+    : briefDomain ?? (!interpreted && inferredDomain === "general" && storefrontRequested ? "ecommerce" : inferredDomain);
   const domainStructureHints = buildDomainStructureHints(domainProfile);
   const domainContractHints = buildDomainContractHints(domainProfile);
 

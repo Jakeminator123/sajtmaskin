@@ -21,7 +21,8 @@ avvika med några rader (§9).
 | 1 | PR-3: schema v2 med validerare och skugga | Mergad, #2040. Skuggläget är på för staging (`SAJTMASKIN_MATCH_CAPABILITY_DETECTION=shadow`, Vercel Preview, gren `preview`) sedan 2026-12-09 |
 | 2 | PR-4: tolkningen styr kapabiliteter vid `interpretation`, plus den betalda live-evalen (`npm run eval -- --interpretation-live`) | Gren `claude/ordval-etapp2-pr4`. Manifestets standard är fortfarande `keyword`, så produktion ändras inte. Växlingen på staging kräver §7 (skugga från 30 riktiga byggen och live-evalen) |
 | 2 | PR-5, PR-6 | Väntar på PR-4 |
-| 3 | PR-7 till PR-11 | PR-7 och PR-8 pågår i ett eget spår; PR-9 och PR-11 väntar |
+| 3 | PR-8, PR-9, PR-11 | PR-8 pågår i ett eget spår; PR-9 och PR-11 väntar |
+| 3 | PR-7: briefens `starter` väljer mall och variant, branschen ur briefen | Mergad, #2062. `scaffoldSelection` och `variantSelection` tar emot `embedding`, `shadow` och `interpretation`; `domainInference` `keyword`, `shadow` och `interpretation`. Manifestet oförändrat. Scaffoldlanen räknar `selectedTop1Accuracy` |
 | 3 | PR-10: Alinas verktyg och kontext/modell | Mergad, #2067. `alinaTools` tar emot `shadow` och `interpretation`, `alinaContextModel` bara `shadow`; standard `keyword`, ingen beteendeändring |
 
 **PR-4 (avvikelser och gränser):**
@@ -75,6 +76,33 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
   ägarbeslut.
 - Granskningen S3 (citatet godtog vilken delsträng som helst) är rättad i
   PR-4: hela ord och minst tre bokstäver eller siffror.
+
+**Startmallen (PR-7, avvikelser från §5.3, §5.9 och §6):**
+
+- `starter` frågas bara när `scaffoldSelection` eller `variantSelection`
+  lämnar dagens väg i Scaffold: Auto (aldrig vid klick, Scaffold: Av eller
+  mallbygge). I `interpretation` är det ett fält i **samma** init-anrop som
+  briefen. I ren `shadow` är briefanropet exakt som i `keyword` (samma
+  systemprompt, schema och brief), och `starter` kommer ur ett eget anrop
+  bredvid med samma beställning, Byggval och katalogen men utan den
+  keyword-rankade variantlistan (cirka 2–4k indatatoken, skrivs inte till
+  `llm_usage`). Så snedvrider skuggan varken briefen den mäter eller
+  starterns jämförelse med dagens val.
+  Fältet heter `scaffoldId`/`variantId`/`reason` (katalog-id:n); schemat tar
+  fri text och koden validerar, så ett påhittat id ger reserven, inte ett fel.
+- `SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH` slås ihop som alias i
+  `isScaffoldKeywordMatchDisabled()`: `interpretation` stänger keyword-valet,
+  det gamla `off` gör detsamma. Aliaset tas bort i PR-11.
+- Varianten ur tolkningen gäller bara första bygget. Restyle i en uppföljning
+  (`turn` med `variantId`) hör till PR-6.
+- I `interpretation` får en brief som väljer starter ingen keyword-rankad
+  variantlista, och reserven läser inga ord ur beställningen: embeddings för
+  mallen (intent-baseline utan dem); variantväljaren räknar briefens bransch
+  (annars `general`) och strukturerade stil- och tonord (brief, Byggval).
+  En manuell mall behåller dagens väg.
+- Gratis eval: ett fall i `data/scaffold-eval/prompts.json` kan bära en
+  inspelad `starter`; utan inspelning mäter `interpretation` reserven
+  (lokalt 2026-12-09: `selected_top1` 98,46 %, ett fel: `photoshop_02`).
 
 **Alinas punkter (PR-10, avvikelser från §4.4 och §6):**
 

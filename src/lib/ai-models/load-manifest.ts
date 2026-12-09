@@ -616,9 +616,11 @@ const MATCH_ENV_STRATEGIES: Record<MatchPoint, readonly MatchStrategy[]> = {
   followUpIntent: ["keyword", "small-llm"],
   // PR-3 wired the shadow diff; PR-4 lets the validated interpretation decide.
   capabilityDetection: ["keyword", "shadow", "interpretation"],
-  scaffoldSelection: [],
-  variantSelection: [],
-  domainInference: [],
+  // PR-7: the brief's `starter` and `domainProfile` (scaffolds/starter.ts,
+  // domain-interpretation.ts). `embedding`/`keyword` name today's path.
+  scaffoldSelection: ["embedding", "shadow", "interpretation"],
+  variantSelection: ["embedding", "shadow", "interpretation"],
+  domainInference: ["keyword", "shadow", "interpretation"],
   // PR-10: Alina's lookup shortcuts and the wordless context/model shadow
   // (src/lib/openclaw/alina-interpretation.ts). The model choice (H23) only
   // gets the shadow (D10).
@@ -663,16 +665,17 @@ export type InterpretationMode = "keyword" | "shadow" | "interpretation";
  * `capabilityDetection: ["shadow"]` (v2 follow-up interpretation in
  * site-brief-generation.ts, shadow diff in resolve-base.ts); PR-4 adds
  * `interpretation` for it (the validated interpretation selects capabilities,
- * safe default without one). PR-10 wires `alinaTools` (shadow,
- * interpretation) and `alinaContextModel` (shadow only). Other points follow
- * from PR-5 onwards.
+ * safe default without one). PR-7 wires the starter points (`starter` in the
+ * first-build brief) and `domainInference` (the brief's `domainProfile`).
+ * PR-10 wires `alinaTools` (shadow, interpretation) and `alinaContextModel`
+ * (shadow only). Other points follow from PR-5 onwards.
  */
 const INTERPRETATION_MODES_WIRED: Record<MatchPoint, readonly InterpretationMode[]> = {
   followUpIntent: [],
   capabilityDetection: ["shadow", "interpretation"],
-  scaffoldSelection: [],
-  variantSelection: [],
-  domainInference: [],
+  scaffoldSelection: ["shadow", "interpretation"],
+  variantSelection: ["shadow", "interpretation"],
+  domainInference: ["shadow", "interpretation"],
   alinaTools: ["shadow", "interpretation"],
   alinaContextModel: ["shadow"],
 };

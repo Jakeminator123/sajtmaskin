@@ -111,6 +111,7 @@ import {
 import { startTracedCreateChatPlanModeResponse } from "./create-chat-plan-mode-trace";
 import { matchScaffold, scaffoldForExplicitIntent } from "@/lib/gen/scaffolds/matcher";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
+import { shouldRequestBriefStarter } from "@/lib/gen/scaffolds/starter";
 import { SCAFFOLD_OFF_BASELINE_ID } from "@/lib/gen/scaffolds/types";
 import {
   createPreviewPrewarmLeaseKey,
@@ -495,13 +496,18 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           designThemePreset: parsedMeta.designThemePreset ?? "off",
           themeColors: parsedMeta.themeColors,
         };
+        // PR-7: the brief chooses the starter only when Auto chooses it.
+        const requestStarter = shouldRequestBriefStarter({
+          scaffoldMode: parsedMeta.scaffoldMode, buildIntent: metaBuildIntent,
+        });
         const { pinned, candidates: designCandidates } = prepareInitDesignChoices(
-          preMatchScaffold, designRequest, briefBuildChoices,
+          preMatchScaffold, designRequest, briefBuildChoices, { starterRequested: requestStarter },
         );
         const preMatchVariant = pinned ?? designCandidates[0] ?? null;
         const variantHints = buildVariantHintsForBrief(preMatchScaffold, pinned, designRequest);
+        const buildChoicesText = formatBriefBuildChoicesForPrompt(briefBuildChoices, variantHints);
         const variantHintsText = [
-          formatBriefBuildChoicesForPrompt(briefBuildChoices, variantHints),
+          buildChoicesText,
           formatDesignVariantChoices(designCandidates),
         ].filter(Boolean).join("\n\n") || undefined;
         const initCapabilities = inferCapabilities(customerMessage);
@@ -545,6 +551,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             variantHints: variantHintsText,
             auditContext,
             ...(hasAttachedDocument ? { allowExpansion: false } : {}),
+            ...(requestStarter && { requestStarter: true, starterVariantHints: buildChoicesText }),
           });
           if (generated) {
             serverAutoBrief = generated.brief;
