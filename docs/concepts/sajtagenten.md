@@ -154,6 +154,24 @@ Servern löser det till ett förslag med ett till fyra registerblock.
 [Sökningen](../../src/lib/openclaw/component-search.ts) ·
 [Förslagskatalogen](../../src/lib/openclaw/component-proposal-catalog.server.ts)
 
+Instruktionen ([`component-proposal-prompt.ts`](../../src/lib/openclaw/component-proposal-prompt.ts))
+listar de påslagna registren med vad var och ett innehåller. Listan byggs ur
+`config/community-registries.json` för miljön, så ett register som läggs till
+där lärs ut utan kodändring. Alina kan begränsa en sökning till vissa register
+(`registries`). Ett namn som inte är påslaget söks inte, och träffturen säger
+det.
+
+shadcn listar också runt 650 andra register i en katalog
+(`https://ui.shadcn.com/r/registries.json`). Med `search_registries` ser Alina
+namn, beskrivning, antal poster och om registret är påslaget här. Servern läser
+bara katalogens fasta adress och cachar den i sex timmar. Svaret innehåller
+ingen kod och inga adresser. Ett register som inte är påslaget kan Alina bara
+berätta om; hon erbjuder då ett eget bygge. Beskrivningarna är skrivna av
+registrens ägare. Därför märks de som extern text, och ett svar efter turen
+ärver inte kundens byggmedgivande.
+[Katalogen](../../src/lib/shadcn/registry-directory.ts) ·
+[Turen](../../src/lib/openclaw/registry-directory-search.ts)
+
 I förslagsytan kan kunden:
 
 | Kunden vill | Gör så | Vad händer |
@@ -198,8 +216,9 @@ Agenten svarar med text och högst ett `<openclaw-action>`-block per svar.
 Parsern i [`text-field-actions.ts`](../../src/lib/openclaw/text-field-actions.ts)
 är enda vägen in; allt den inte känner igen blir ett synligt «kunde inte tolkas».
 Läsning och sökning (`read_files`, `search_code`, `search_components`,
-`view_component`) kommer tillbaka som en intern tur, och agenten svarar med
-underlaget framför sig. Webbens text märks som extern.
+`search_registries`, `view_component`) kommer tillbaka som en intern tur, och
+agenten svarar med underlaget framför sig. Webbens text och registerkatalogens
+beskrivningar märks som extern text.
 
 Vilka åtgärder som finns, vad varje åtgärd gör, när den körs utan klick,
 vad den kostar och vilka tak som gäller står i
@@ -265,7 +284,7 @@ Under ett armerat mandat äger continuation-slingan väckningen i stället
 | Innehåll | Visas som |
 |---|---|
 | Din fråga och agentens svar | Vanliga rader med etiketten «Alina» / «Till Alina». |
-| `[Automatisk fortsättning]`, `[Automatisk väckning]`, `[Byggresultat]`, `[Filinnehåll]`, `[Registerträffar]` | En kort statusrad — aldrig en användarbubbla. |
+| `[Automatisk fortsättning]`, `[Automatisk väckning]`, `[Byggresultat]`, `[Filinnehåll]`, `[Registerträffar]`, `[Registerkatalog]` | En kort statusrad — aldrig en användarbubbla. |
 | Byggen, reparationer och småändringar | En kvittens när de kört direkt («Direktbygg», «Reparation», «Snabbändring»), annars ett kort med en knapp. |
 | Byggmotorns svar, kontroller och filer | Byggkortet som förut; detaljer under «Visa detaljer». |
 | Builderns körordrar: reparationsprompten, integrationsbyggets start och Alinas byggorder | En rad som säger vad som kördes. Ordertexten finns bara i den fulla loggen. Byggunderlag från kundens egna svar och audit går fortfarande att visa för alla. |

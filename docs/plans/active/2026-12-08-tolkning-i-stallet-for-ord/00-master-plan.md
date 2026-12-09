@@ -65,11 +65,15 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
 
 **Startmallen (PR-7, avvikelser från §5.3, §5.9 och §6):**
 
-- `starter` är ett fält i **samma** init-anrop som briefen, och bara när
-  `scaffoldSelection` eller `variantSelection` lämnar dagens väg i Scaffold:
-  Auto. Vid `keyword` är schema, systemprompt och cache-id oförändrade. I
-  `shadow` blir systemprompten längre (katalogen) än i `keyword`; inget extra
-  anrop. Fältet heter `scaffoldId`/`variantId`/`reason` (katalog-id:n).
+- `starter` frågas bara när `scaffoldSelection` eller `variantSelection`
+  lämnar dagens väg i Scaffold: Auto (aldrig vid klick, Scaffold: Av eller
+  mallbygge). I `interpretation` är det ett fält i **samma** init-anrop som
+  briefen. I ren `shadow` är briefanropet exakt som i `keyword` (samma
+  systemprompt, schema och brief), och `starter` kommer ur ett eget anrop
+  bredvid med samma beställning och bara katalogen (cirka 2–4k indatatoken,
+  skrivs inte till `llm_usage`). Så snedvrider skuggan inte briefen den mäter.
+  Fältet heter `scaffoldId`/`variantId`/`reason` (katalog-id:n); schemat tar
+  fri text och koden validerar, så ett påhittat id ger reserven, inte ett fel.
 - `SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH` slås ihop som alias i
   `isScaffoldKeywordMatchDisabled()`: `interpretation` stänger keyword-valet,
   det gamla `off` gör detsamma. Aliaset tas bort i PR-11.

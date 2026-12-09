@@ -21,7 +21,7 @@ import {
   prepareInitDesignChoices,
 } from "@/lib/gen/scaffold-variants/variant-hints";
 import { matchScaffold, scaffoldForExplicitIntent } from "@/lib/gen/scaffolds/matcher";
-import { isBriefStarterRequested } from "@/lib/gen/scaffolds/starter";
+import { shouldRequestBriefStarter } from "@/lib/gen/scaffolds/starter";
 import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
 import { readAlinaStyle } from "@/lib/kostnadsfri/alina-style";
 import { buildCampaignFirstBuildContext } from "@/lib/kostnadsfri/campaign-first-build";
@@ -97,8 +97,7 @@ export async function runCampaignFirstBuildPhase(params: {
     themeColors: parsedMeta.themeColors,
   };
   // PR-7: the brief chooses the starter only when Auto chooses it.
-  const requestStarter = parsedMeta.scaffoldMode !== "off" && parsedMeta.scaffoldMode !== "manual" &&
-    isBriefStarterRequested();
+  const requestStarter = shouldRequestBriefStarter({ scaffoldMode: parsedMeta.scaffoldMode, buildIntent });
   const { pinned, candidates } = prepareInitDesignChoices(
     scaffold, designRequest, briefBuildChoices, { starterRequested: requestStarter },
   );

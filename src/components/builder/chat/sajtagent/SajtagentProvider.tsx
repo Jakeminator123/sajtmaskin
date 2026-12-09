@@ -64,7 +64,15 @@ import {
 } from "@/lib/openclaw/read-files";
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
 import { buildComponentSearchLimitTurn, buildComponentSearchUnavailableTurn } from "@/lib/openclaw/component-search";
-import { requestComponentSearchTurn, requestComponentSourceTurn } from "@/components/openclaw/component-proposal-actions";
+import {
+  buildRegistryDirectoryLimitTurn,
+  buildRegistryDirectoryUnavailableTurn,
+} from "@/lib/openclaw/registry-directory-search";
+import {
+  requestComponentSearchTurn,
+  requestComponentSourceTurn,
+  requestRegistryDirectoryTurn,
+} from "@/components/openclaw/component-proposal-actions";
 import {
   WEB_LOOKUP_MAX_PER_QUESTION,
   buildSourcePageDeclinedTurn,
@@ -393,7 +401,8 @@ export function SajtagentProvider({
   // intern `[Filinnehåll]`-tur. Rundor räknas per användarfråga så en modell
   // som ber om fil efter fil inte kan loopa; hydrerade rader körs aldrig.
   // Registersökning (`search_components`) går samma väg med en
-  // `[Registerträffar]`-tur och delar rundtaket. Kodsökning (`search_code`,
+  // `[Registerträffar]`-tur och delar rundtaket, liksom registerkatalogen
+  // (`search_registries`, `[Registerkatalog]`). Kodsökning (`search_code`,
   // H11) hämtar exakt samma filer som `read_files` (samma API, version och
   // revisionskontroll) och söker bara i dem.
   //
@@ -448,7 +457,8 @@ export function SajtagentProvider({
     const webAction: OpenClawWebLookupAction | null =
       action && isWebLookupActionType(action.type) ? action as OpenClawWebLookupAction : null;
     if (!action || (action.type !== "read_files" && action.type !== "search_code" &&
-        action.type !== "search_components" && action.type !== "view_component" && !webAction)) return;
+        action.type !== "search_components" && action.type !== "search_registries" &&
+        action.type !== "view_component" && !webAction)) return;
     const agentMessages = agentMessagesNow;
 
     // Rundräknare nollställs vid varje riktig användarfråga.
@@ -497,8 +507,9 @@ export function SajtagentProvider({
         readRoundsRef.current.limitSent = true;
         void sendRef.current(
           webAction ? buildWebLookupLimitTurn(webAction.type)
-            : action.type === "search_components" || action.type === "view_component"
-              ? buildComponentSearchLimitTurn() : buildReadFilesLimitTurn(),
+            : action.type === "search_registries" ? buildRegistryDirectoryLimitTurn()
+              : action.type === "search_components" || action.type === "view_component"
+                ? buildComponentSearchLimitTurn() : buildReadFilesLimitTurn(),
           internalOptions,
         );
       }
@@ -519,7 +530,10 @@ export function SajtagentProvider({
           else searchTurn = outcome.turn;
         } else if (action.type === "search_components") {
           // Registersökning: träffarna kommer ur förslagskatalogen (ägarverifierat).
-          searchTurn = await requestComponentSearchTurn(chatId, action.queries);
+          searchTurn = await requestComponentSearchTurn(chatId, action.queries, { registries: action.registries });
+        } else if (action.type === "search_registries") {
+          // shadcn-katalogen över register: bara metadata, fast adress på servern.
+          searchTurn = await requestRegistryDirectoryTurn(chatId, action.queries);
         } else if (action.type === "view_component") {
           // B4: blockets källa, eller bara uppbyggnaden för ett licensierat block.
           searchTurn = await requestComponentSourceTurn(chatId, action.id);
@@ -561,6 +575,7 @@ export function SajtagentProvider({
         return;
       }
       const turn = webAction ? searchTurn ?? buildWebLookupUnavailableTurn(webAction.type)
+        : action.type === "search_registries" ? searchTurn ?? buildRegistryDirectoryUnavailableTurn()
         : action.type === "search_components" || action.type === "view_component"
           ? searchTurn ?? buildComponentSearchUnavailableTurn()
           : action.type === "search_code"

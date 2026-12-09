@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { getVariantsForScaffold } from "../scaffold-variants/registry";
 import { getAllScaffolds } from "./registry";
 import {
+  briefStarterCacheKey,
+  briefStarterPlacement,
   briefStarterSchema,
   formatStarterCatalogForBrief,
   isBriefStarterRequested,
@@ -9,6 +11,7 @@ import {
   offersKeywordVariantShortlist,
   planStarter,
   readBriefStarter,
+  shouldRequestBriefStarter,
   starterScaffolds,
   starterSelectionMeta,
   starterVariantForScaffold,
@@ -43,11 +46,42 @@ describe("starter catalog (plan 2026-12-08 §5.3, PR-7)", () => {
     expect(formatStarterCatalogForBrief()).toMatch(/does not decide the starter on its own/);
   });
 
-  it("accepts only catalog scaffold ids in the provider schema", () => {
+  it("keeps the provider schema loose so one invented id cannot fail the whole brief", () => {
     const schema = briefStarterSchema();
     expect(schema.safeParse({ scaffoldId: "portfolio", variantId: null, reason: "Visar verk." }).success).toBe(true);
-    expect(schema.safeParse({ scaffoldId: SCAFFOLD_OFF_BASELINE_ID, variantId: null, reason: "x" }).success).toBe(false);
-    expect(schema.safeParse({ scaffoldId: "webshop", variantId: null, reason: "x" }).success).toBe(false);
+    // Providers without strict mode would reject the brief on an enum miss;
+    // readBriefStarter drops the id instead.
+    expect(schema.safeParse({ scaffoldId: "webshop", variantId: null, reason: "x" }).success).toBe(true);
+    expect(readBriefStarter({ starter: { scaffoldId: "webshop", variantId: null } }).scaffold).toBeNull();
+    expect(schema.safeParse({ scaffoldId: "x".repeat(65), variantId: null, reason: "x" }).success).toBe(false);
+  });
+
+  it("lets only an interpreted variant pull visualDirection toward the starter", () => {
+    const variantOnly = (point: string) => point === "variantSelection" ? "interpretation" as const : "keyword" as const;
+    expect(formatStarterCatalogForBrief({ mode: variantOnly })).toMatch(/Keep `visualDirection` coherent/);
+    expect(formatStarterCatalogForBrief({ mode: mode("interpretation") })).toMatch(/Keep `visualDirection` coherent/);
+    const scaffoldOnly = (point: string) => point === "scaffoldSelection" ? "interpretation" as const : "shadow" as const;
+    expect(formatStarterCatalogForBrief({ mode: scaffoldOnly })).not.toMatch(/visualDirection/);
+  });
+
+  it("puts the starter in the brief only when a point is interpreted; pure shadow uses its own call", () => {
+    expect(briefStarterPlacement({ mode: mode("shadow") })).toBe("separate");
+    expect(briefStarterPlacement({ mode: mode("keyword") })).toBe("separate");
+    expect(briefStarterPlacement({ mode: (point) => point === "scaffoldSelection" ? "interpretation" : "shadow" })).toBe("brief");
+    expect(briefStarterPlacement({ mode: (point) => point === "variantSelection" ? "interpretation" : "keyword" })).toBe("brief");
+    const standalone = formatStarterCatalogForBrief({ mode: mode("interpretation"), standalone: true });
+    expect(standalone).toMatch(/fill `starter` only/);
+    expect(standalone).not.toMatch(/visualDirection/);
+  });
+
+  it("keys the brief cache by how the catalog may shape the brief", () => {
+    const keys = new Set([
+      briefStarterCacheKey({ mode: mode("shadow") }),
+      briefStarterCacheKey({ mode: mode("interpretation") }),
+      briefStarterCacheKey({ mode: (point) => point === "scaffoldSelection" ? "interpretation" : "shadow" }),
+    ]);
+    expect(keys.size).toBe(3);
+    expect(briefStarterCacheKey({ mode: mode("shadow") })).toMatch(/^v2:/);
   });
 });
 
@@ -105,6 +139,17 @@ describe("the switch", () => {
     expect(isBriefStarterRequested({ mode: mode("keyword") })).toBe(false);
     expect(isBriefStarterRequested({ mode: mode("shadow") })).toBe(true);
     expect(isBriefStarterRequested({ mode: (point) => point === "variantSelection" ? "interpretation" : "keyword" })).toBe(true);
+  });
+
+  it("asks only a first build in Scaffold: Auto, never for a click, Scaffold: Av or a template", () => {
+    const on = { mode: mode("shadow") };
+    expect(shouldRequestBriefStarter({}, on)).toBe(true);
+    expect(shouldRequestBriefStarter({ scaffoldMode: "auto", buildIntent: "website" }, on)).toBe(true);
+    expect(shouldRequestBriefStarter({ scaffoldMode: "off" }, on)).toBe(false);
+    expect(shouldRequestBriefStarter({ scaffoldMode: "manual" }, on)).toBe(false);
+    expect(shouldRequestBriefStarter({ scaffoldId: "portfolio" }, on)).toBe(false);
+    expect(shouldRequestBriefStarter({ buildIntent: "template" }, on)).toBe(false);
+    expect(shouldRequestBriefStarter({}, { mode: mode("keyword") })).toBe(false);
   });
 
   it("offers the keyword shortlist except when the variant point is interpreted", () => {

@@ -110,7 +110,7 @@ import {
 import { startTracedCreateChatPlanModeResponse } from "./create-chat-plan-mode-trace";
 import { matchScaffold, scaffoldForExplicitIntent } from "@/lib/gen/scaffolds/matcher";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
-import { isBriefStarterRequested } from "@/lib/gen/scaffolds/starter";
+import { shouldRequestBriefStarter } from "@/lib/gen/scaffolds/starter";
 import { SCAFFOLD_OFF_BASELINE_ID } from "@/lib/gen/scaffolds/types";
 import {
   createPreviewPrewarmLeaseKey,
@@ -496,8 +496,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           themeColors: parsedMeta.themeColors,
         };
         // PR-7: the brief chooses the starter only when Auto chooses it.
-        const requestStarter = !scaffoldModeIsOff && parsedMeta.scaffoldMode !== "manual" &&
-          metaBuildIntent !== "template" && isBriefStarterRequested();
+        const requestStarter = shouldRequestBriefStarter({
+          scaffoldMode: parsedMeta.scaffoldMode, buildIntent: metaBuildIntent,
+        });
         const { pinned, candidates: designCandidates } = prepareInitDesignChoices(
           preMatchScaffold, designRequest, briefBuildChoices, { starterRequested: requestStarter },
         );

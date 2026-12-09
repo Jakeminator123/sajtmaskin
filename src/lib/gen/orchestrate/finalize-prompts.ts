@@ -183,10 +183,11 @@ export async function finalizeOrchestrationPrompts(
   // `interpretation` (after clicks and an exact variant id); the reserve below
   // then reads no words from the order, so the industry comes from the brief
   // (`general` without one). Only a first build in Scaffold: Auto asks the
-  // brief for a starter; a manual scaffold keeps today's path.
+  // brief for a starter; a manual scaffold and a template build keep today's path.
   const starter = planStarter("variantSelection", {
     brief: inputBrief as Record<string, unknown> | null,
-    firstBuild: !followingUp && !input.importedRepoMode && (input.scaffoldMode ?? "auto") === "auto",
+    firstBuild: !followingUp && !input.importedRepoMode && (input.scaffoldMode ?? "auto") === "auto" &&
+      base.buildSpec.buildIntent !== "template",
   });
   const starterVariant = starter.mode === "interpretation"
     ? starterVariantForScaffold(starter.choice, scaffoldIdForVariant)

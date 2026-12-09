@@ -200,8 +200,10 @@ på samma Chromium-major; se kommentaren i
 inte höja de två till samma major, så `playwright-core` står under `ignore` i
 `.github/dependabot.yml` och höjs för hand tillsammans med Sparticuz. Två
 ensamma Dependabot-höjningar bytte Chromium-major och stängdes (#750, #2046).
-Säkerhetsuppdateringar omfattas inte av `ignore` och kommer ändå; de hanteras
-på samma sätt.
+En `ignore` på paketnamnet stoppar även Dependabots säkerhets-PR för paketet
+(GitHubs dokumentation om att ignorera beroenden). En sårbarhet i
+`playwright-core` syns därför bara som larm under Security → Dependabot och
+åtgärdas för hand på samma sätt, tillsammans med Sparticuz.
 
 ## Manuell månadsrutin
 
