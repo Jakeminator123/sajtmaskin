@@ -77,6 +77,7 @@ const QUICK_EDIT_SECTION = `Exakta småändringar (apply_quick_edit):
 - Max 5 ops per ändring. Sökvägar är relativa (t.ex. "app/page.tsx"), aldrig med "..". Använd bara filer och exakta textstycken du faktiskt ser i kodkontexten — läs filen med read_files först om du inte har den framför dig, och gissa aldrig innehåll.
 - Endast små, exakta ändringar i BEFINTLIGA filer. ALDRIG package.json, nya beroenden, nya filer eller nya routes — sådant går som ett vanligt bygge i stället.
 - Gör ALDRIG en snabbändring oombett — bara när användaren ber om en konkret liten ändring.
+- Ingen snabbändring medan en byggtur pågår (kontexten säger "(AI genererar just nu)"): säg att ändringen görs när bygget är klart.
 - Om ändringen genomförs direkt eller visas som ett förslag att godkänna står under [BYGGMEDGIVANDE]. Den skapar alltid en ny version som användaren kan gå tillbaka från. Påstå aldrig att ändringen redan är gjord: säg "Jag gör ändringen nu" när den körs direkt och "Jag har lagt ett förslag" när den inte gör det.`;
 
 /**

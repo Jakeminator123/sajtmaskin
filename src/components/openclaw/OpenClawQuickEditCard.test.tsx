@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OpenClawMessage, resetOpenClawActionLedgersForTests } from "./OpenClawMessage";
 import { useOpenClawStore, type OpenClawMessage as Msg } from "@/lib/openclaw/openclaw-store";
-import { quickEditChatFiles } from "@/lib/builder/engine-files-patch";
+import { quickEditChatFiles, QUICK_EDIT_WAITS_FOR_BUILD_MESSAGE } from "@/lib/builder/engine-files-patch";
+import { registerBuilderBridge } from "@/lib/openclaw/builder-bridge";
 import {
   QUICK_EDIT_APPLIED_EVENT_NAME,
   readQuickEditAppliedEventPayload,
@@ -519,6 +520,51 @@ describe("OpenClawQuickEditCard — execution", () => {
       expect(screen.getByText(/Klart — ny version skapad/)).toBeTruthy();
     });
     expect(quickEditMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not send while the builder is busy, says the edit waits for the build, and sends on retry once it is free", async () => {
+    grantQuickEdit();
+    let builderFree = false;
+    const unregister = registerBuilderBridge({
+      getChatId: () => "chat-1",
+      getActiveVersionId: () => "v-1",
+      canSend: () => builderFree,
+      sendMessage: vi.fn(),
+      cancelGeneration: vi.fn(),
+    });
+    try {
+      render(<OpenClawMessage msg={quickEditMessage()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Godkänn och genomför" }));
+      await waitFor(() => {
+        expect(screen.getByText(QUICK_EDIT_WAITS_FOR_BUILD_MESSAGE)).toBeTruthy();
+      });
+      expect(quickEditMock).not.toHaveBeenCalled();
+
+      // The server's chat lock answers the same way if a build slipped in.
+      builderFree = true;
+      quickEditMock.mockResolvedValueOnce({
+        ok: false, error: "generation_in_progress", reason: "generation_in_progress",
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+      await waitFor(() => {
+        expect(quickEditMock).toHaveBeenCalledTimes(1);
+      });
+      await waitFor(() => {
+        expect(screen.getByText(QUICK_EDIT_WAITS_FOR_BUILD_MESSAGE)).toBeTruthy();
+      });
+
+      quickEditMock.mockResolvedValueOnce({
+        ok: true, versionId: "v-2", changedFiles: ["app/page.tsx"],
+        previewUrl: null, previewSessionId: null, lifecycleToken: null, previewMode: null,
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+      await waitFor(() => {
+        expect(screen.getByText(/Klart — ny version skapad \(v-2\)/)).toBeTruthy();
+      });
+      expect(quickEditMock).toHaveBeenCalledTimes(2);
+    } finally {
+      unregister();
+    }
   });
 
   it("declines without calling quickEditChatFiles", () => {

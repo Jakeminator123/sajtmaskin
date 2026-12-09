@@ -4,6 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getPreferredVersion, type Version } from "@/lib/db/chat-repository-pg";
 import { runQuickEdit } from "@/lib/gen/quick-edit";
 import { getVersionFilesSnapshot } from "@/lib/gen/version-manager";
+import {
+  acquireChatGenerationLock,
+  releaseChatGenerationLock,
+  resetChatGenerationLocksForTests,
+} from "@/lib/gen/stream/generation-lock";
 
 const getEngineChatByIdForRequest = vi.hoisted(() => vi.fn());
 
@@ -37,6 +42,52 @@ import { runQuickEdit as runRealQuickEdit } from "@/lib/gen/quick-edit/service";
 describe("POST quick-edit", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetChatGenerationLocksForTests();
+  });
+
+  it("refuses a quick edit with the build's 409 while the chat's build holds the lock, and never takes the lock itself", async () => {
+    const revision = "1".repeat(32);
+    const base = { id: "v1", files_revision: revision } as Version;
+    const files = [{ path: "app/page.tsx", content: "<main>Current</main>", language: "tsx" }];
+    getEngineChatByIdForRequest.mockResolvedValue({ id: "chat-1", project_id: null });
+    vi.mocked(getPreferredVersion).mockResolvedValue(base);
+    vi.mocked(getVersionFilesSnapshot).mockResolvedValue({
+      files, filesRevision: revision,
+    } as NonNullable<Awaited<ReturnType<typeof getVersionFilesSnapshot>>>);
+    vi.mocked(runQuickEdit).mockResolvedValue({
+      ok: true, versionId: "v2", filesRevision: "2".repeat(32), messageId: "m2",
+      changedPaths: ["app/page.tsx"], structuralChange: false, previewUrl: null,
+      previewSessionId: null, lifecycleToken: null, previewMode: null,
+    } as unknown as Awaited<ReturnType<typeof runQuickEdit>>);
+    const send = () => POST(
+      new Request("http://localhost/api/engine/chats/chat-1/quick-edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          baseVersionId: "v1", engineLatestKnownVersionId: "v1", baseFilesRevision: revision,
+          ops: [{ kind: "replace_text", path: "app/page.tsx", find: "Current", replace: "New" }],
+        }),
+      }),
+      { params: Promise.resolve({ chatId: "chat-1" }) },
+    );
+    vi.mocked(getEngineVersionForChatByIdForRequest).mockResolvedValue({ version: base } as NonNullable<Awaited<ReturnType<typeof getEngineVersionForChatByIdForRequest>>>);
+
+    // A build is streaming in this chat: it will save its version from its old
+    // base, so an edit saved now would be missing from the newest version.
+    const build = await acquireChatGenerationLock("chat-1");
+    if (build.status !== "acquired") throw new Error("test setup: lock not acquired");
+    const refused = await send();
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ reason: "generation_in_progress" });
+    expect(runQuickEdit).not.toHaveBeenCalled();
+
+    // Once the build is done the same edit goes through, and the check only
+    // read the lock: a new build can still take it afterwards.
+    await releaseChatGenerationLock(build.lock);
+    const accepted = await send();
+    expect(accepted.status).toBe(200);
+    expect(runQuickEdit).toHaveBeenCalledOnce();
+    expect((await acquireChatGenerationLock("chat-1")).status).toBe("acquired");
   });
 
   it("does not expose unexpected internal errors", async () => {
