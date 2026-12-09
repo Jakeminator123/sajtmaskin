@@ -20,6 +20,7 @@ avvika med några rader (§9).
 | 1 | PR-2: `config/capability-policy.json` (R1–R7, när/inte när per kapabilitet), schema, renderare och täckningstest | #2035 (gren `claude/ordval-etapp1-policy`, staplad på #2032). Renderas inte i någon prompt vid `keyword`. Rättar också F1 från #2031: en böjd kassa lägger till betalning bara som kassasteget ("gå (vidare) till kassan", "fortsätt till kassan"); negation och borttagning läser alla former |
 | 1 | PR-3: schema v2 med validerare och skugga | #2040 (gren `claude/ordval-etapp1-skugga`, staplad på #2035). `capabilityDetection` tar emot `keyword` och `shadow`; standardläget är `keyword` och ändrar inget |
 | 2–3 | PR-4 till PR-11 | Väntar på skugga (≥ 30 byggen per punkt) och betald live-eval (§7) |
+| 3 | PR-10: Alinas verktyg och kontext/modell | Gren `alina-ordval-pr10`. `alinaTools` tar emot `shadow` och `interpretation`, `alinaContextModel` bara `shadow`; standard `keyword`, ingen beteendeändring |
 
 **Så byggs växeln (PR-1, avvikelse från §5.9):** en punkt tar bara emot de
 värden den har kod för. `getInterpretationMode` ger `keyword` för `shadow`
@@ -60,6 +61,21 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
   delsträng som helst (evidensen "b" grundar ett anspråk). Före PR-4, när
   valideraren blir den enda grinden för `requiresExplicitAsk`, ska citatet
   kräva hela ord och en minsta längd.
+
+**Alinas punkter (PR-10, avvikelser från §4.4 och §6):**
+
+- `alinaTools` täcker rad 56 och 58. I `interpretation` hoppas genvägen över
+  bara där Alina har verktyget själv (`search_web`, `check_domain`): inloggad
+  ägare i en egen builderchatt med version, inte röstspåret. Där hon saknar
+  verktyget (röstspåret, bubblan utanför byggaren) ligger genvägen kvar.
+- `alinaContextModel` (rad 60, 61, 63) tar bara emot `shadow`. Modellvalet
+  (H23) byts sist (D10), och kontexten följer med modellvalet i samma punkt.
+  Skuggan räknar en hälsning som "ingen kontext" på båda sidor, eftersom
+  kontextblocket hoppas över för hälsningar.
+- Utanför PR-10: rad 57 (verbet öppnar bara en väljare i klienten; läsningen
+  kräver kundens klick), rad 59 (`review_site` finns inte), rad 62 (kräver
+  `turn.kind`, PR-6/PR-9). Klientens egna ordvägar (komposern,
+  `resolveOpenClawReadTask`) läser inte växeln; servern bestämmer.
 
 Öppna PR:er som planen bygger vidare på men inte förutsätter: #2025–#2027
 (Alinas verktyg). PR-4 och senare tar ställning till dem när de är mergade.
