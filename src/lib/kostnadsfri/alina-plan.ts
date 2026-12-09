@@ -14,12 +14,15 @@
  * följer med till webbläsaren.
  *
  * Delarna blir egna sidor eller avsnitt på startsidan. Första bygget gör högst
- * så många sidor som ruttplanens tak per runda (`MAX_ROUTES_PER_GENERATION`),
- * startsidan inräknad. Har kunden valt fler delar än så säger planen det
- * (`alinaPlanLine`) och bygget lägger resten på startsidan
- * (`campaign-first-build.ts`), så ingen del försvinner när taket skär.
+ * så många sidor som byggvalets tak (`MAX_PAGE_COUNT_CHOICE`, 3), startsidan
+ * inräknad: kampanjsajter följer samma tak som buildern (beslut 2026-09-14,
+ * bekräftat för Alinas första bygge 2026-12-10). Bygget skickar talet till
+ * briefen och ruttplanen (`campaign-first-build-phase.ts`). Har kunden valt
+ * fler delar än så säger planen det (`alinaPlanLine`) och bygget lägger resten
+ * på startsidan (`campaign-first-build.ts`), så ingen del försvinner när taket
+ * skär.
  */
-import { MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/page-ceiling";
+import { MAX_PAGE_COUNT_CHOICE } from "@/lib/gen/route-plan/page-ceiling";
 
 /** The draft's template id and, for a theme with subtypes, its variant (`ThemedQuickSite.variant`). */
 export type AlinaPlanSite = { template: string; variant?: string };
@@ -249,8 +252,12 @@ export function alinaPlanLabels(site: AlinaPlanSite, answers: ReadonlyArray<Alin
   return labels.length > 1 ? `${labels.slice(0, -1).join(", ")} och ${labels.at(-1)}` : (labels[0] ?? "");
 }
 
-/** How many of the parts the first build can make into pages, the start page included: the route plan's ceiling per round. */
-export const ALINA_PLAN_PAGE_LIMIT = MAX_ROUTES_PER_GENERATION;
+/**
+ * How many of the parts the first build makes into pages, the start page
+ * included: the builder's page choice ceiling, which the first build sends as
+ * its page count.
+ */
+export const ALINA_PLAN_PAGE_LIMIT = MAX_PAGE_COUNT_CHOICE;
 
 const NUMBER_WORDS: Record<number, string> = { 2: "två", 3: "tre", 4: "fyra", 5: "fem", 6: "sex", 7: "sju", 8: "åtta" };
 

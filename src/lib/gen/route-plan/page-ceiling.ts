@@ -15,8 +15,20 @@
  * prompt or a scaffold requires them; `ABSOLUTE_MAX_ROUTES_PER_GENERATION` in
  * `route-plan-builder.ts` is the hard stop for that exemption.
  *
- * Its own module without imports, so client code can read the number: Alina's
- * plan on the free-site page tells the visitor how many of the site's parts the
- * first build can make into pages (`alina-plan.ts`).
+ * Its own module without imports, so client code can read both numbers.
  */
 export const MAX_ROUTES_PER_GENERATION = 4;
+
+/**
+ * Max page count Byggval's slider offers. Deliberately 3 (ägarbeslut
+ * 2026-07-31): larger initial builds spread the token budget thin and lower
+ * per-page quality. Campaign sites follow it too (2026-09-14, confirmed for
+ * Alina's first build 2026-12-10): the builder's campaign handoff fills it
+ * (`useBuilderAutoStartGeneration`), Alina's first build sends it
+ * (`campaign-first-build-phase.ts`), and her plan tells the visitor how many of
+ * the site's parts that build makes into pages (`alina-plan.ts`).
+ *
+ * As an explicit page count it is strict in `buildRoutePlan`: below the
+ * per-round ceiling, no named-page exemption applies.
+ */
+export const MAX_PAGE_COUNT_CHOICE = 3;

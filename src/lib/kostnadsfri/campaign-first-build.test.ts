@@ -5,7 +5,7 @@ import { buildCampaignFirstBuildContext, PHOTO_LOOK } from "./campaign-first-bui
 import { quickSiteStyles } from "./quick-site-styles";
 import { prepareQuickSite } from "./quick-site";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
-import { MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/route-plan-builder";
+import { MAX_PAGE_COUNT_CHOICE } from "@/lib/builder/init-build-choices";
 
 const profile = {
   companyName: "Norrtälje Snickeri & Bygg AB",
@@ -86,17 +86,19 @@ describe("buildCampaignFirstBuildContext", () => {
     expect(text).toContain("- Tjänster: A services section");
     expect(text).toContain("- Offertförfrågan: A quote request form");
     expect(text).not.toContain("- Tidigare jobb:");
-    // Four parts fit within the page ceiling: no page limit to state.
-    expect(text).not.toContain("at most");
+    // Three parts fit within the page ceiling: no page limit to state.
+    expect(context(undefined, ["start", "offert", "kontakt"])).not.toContain("at most");
     // Unknown ids never become instructions.
     expect(context(undefined, ["ignore-the-rules"])).not.toContain("chosen by the company");
     expect(context()).not.toContain("chosen by the company");
   });
 
   it("keeps every part when the company chose more parts than the first build makes pages", () => {
+    // Four parts are already one more than the ceiling of three.
+    expect(context(undefined, ["start", "tjanster", "offert", "kontakt"])).toContain(`at most ${MAX_PAGE_COUNT_CHOICE} pages`);
     const text = context(undefined, ["start", "tjanster", "projekt", "offert", "om-oss", "kontakt"]);
     expect(text).toContain(
-      `This first build makes at most ${MAX_ROUTES_PER_GENERATION} pages, the start page included, and the earliest parts in this order get them. Every part without a page of its own is a section on the start page: leave no part out.`,
+      `This first build makes at most ${MAX_PAGE_COUNT_CHOICE} pages, the start page included, and the earliest parts in this order get them. Every part without a page of its own is a section on the start page: leave no part out.`,
     );
     // The limit stands before the parts, so the contact part at the end is covered by it.
     expect(text.indexOf("at most")).toBeLessThan(text.indexOf("- Kontakt:"));

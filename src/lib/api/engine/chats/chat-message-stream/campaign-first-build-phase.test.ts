@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { MAX_PAGE_COUNT_CHOICE } from "@/lib/builder/init-build-choices";
+import { ALINA_PLAN_PAGE_LIMIT } from "@/lib/kostnadsfri/alina-plan";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { parseChatRequestMeta } from "../parse-chat-request-meta";
 import { runCampaignFirstBuildPhase } from "./campaign-first-build-phase";
@@ -115,6 +117,20 @@ describe("runCampaignFirstBuildPhase", () => {
     const { parsedMeta } = await run(parseChatRequestMeta({ buildIntent: "website", styleChoiceHint: "minimal", styleKeywordsHint: ["minimal"] }));
     expect(parsedMeta.styleChoiceHint).toBe("minimal");
     expect(parsedMeta.styleKeywordsHint).toEqual(["minimal"]);
+  });
+
+  it("caps the first build at the builder's page choice, the number the cube and the context state", async () => {
+    // Beslut 2026-09-14, bekräftat 2026-12-10: kampanjsajter följer byggvalets tak.
+    // The chat already has the draft as its version, so the client sends no
+    // page count; the phase fills it, and the brief and the route plan read it.
+    const { parsedMeta } = await run();
+    expect(parsedMeta.pageCountHint).toBe(MAX_PAGE_COUNT_CHOICE);
+    expect(ALINA_PLAN_PAGE_LIMIT).toBe(MAX_PAGE_COUNT_CHOICE);
+    expect(briefMock.mock.calls[0][0].variantHints).toContain(`- Page count ceiling (this round): ${MAX_PAGE_COUNT_CHOICE}`);
+
+    // A count the request already carries wins, as in the builder's own campaign handoff.
+    const explicit = await run(parseChatRequestMeta({ buildIntent: "website", pageCountHint: 1 }));
+    expect(explicit.parsedMeta.pageCountHint).toBe(1);
   });
 
   it("steps aside when the stored draft cannot be described, instead of failing the turn", async () => {

@@ -31,6 +31,7 @@
 import { z } from "zod";
 import { PREVIEW_BACKDROP_VIDEO_SOURCES } from "./preview-backdrop-media";
 import { SCAFFOLD_CLIENT_LIST } from "@/lib/gen/scaffolds/scaffold-client-list.generated";
+import { MAX_PAGE_COUNT_CHOICE } from "@/lib/gen/route-plan/page-ceiling";
 
 /**
  * Hemsida vs App. Maps onto the existing `BuildIntent` (`website` | `app`), which
@@ -176,13 +177,14 @@ export const DEFAULT_INIT_BUILD_CHOICES: InitBuildChoices = {
 };
 
 /**
- * Max page count the control offers. Deliberately 3 (ägarbeslut 2026-07-31):
- * larger initial builds spread the token budget thin and lower per-page
- * quality. The route plan uses a per-round ceiling of 4 level-1/2 pages
- * (2026-08-14) and keeps pages the user named in the prompt and required
- * scaffold companions; an absolute brake of 8 still caps a long name-list.
+ * Max page count the control offers: 3 (ägarbeslut 2026-07-31). It lives next
+ * to the route plan's per-round ceiling in `page-ceiling.ts`, so Alina's plan
+ * can read it without this module. The route plan uses a per-round ceiling of
+ * 4 level-1/2 pages (2026-08-14) and keeps pages the user named in the prompt
+ * and required scaffold companions; an absolute brake of 8 still caps a long
+ * name-list.
  */
-export const MAX_PAGE_COUNT_CHOICE = 3;
+export { MAX_PAGE_COUNT_CHOICE };
 
 /** Scaffold ids per site-type choice (must resolve in the scaffold registry). */
 export const SITE_TYPE_SCAFFOLD_IDS: Record<Exclude<SiteTypeChoice, "auto">, string> = {
