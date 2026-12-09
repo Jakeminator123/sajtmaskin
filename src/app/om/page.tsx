@@ -4,7 +4,7 @@ import { Footer } from "@/components/layout/footer";
 import { publicPageAlternates } from "@/lib/public-canonical-url";
 
 export const metadata: Metadata = {
-  title: "Om oss",
+  title: "Om oss – svensk AI-hemsidebyggare för företag",
   description:
     "Sajtmaskin är en svensk AI-hemsidebyggare för småföretag: beskriv verksamheten, granska utkastet och publicera. Drivs av Pretty Good B.V. i Nederländerna.",
   alternates: publicPageAlternates("/om"),

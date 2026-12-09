@@ -350,7 +350,7 @@ export const SEO_LANDING_PAGES: readonly SeoLandingPageEntry[] = [
     slug: "squarespace-alternativ",
     title: "Squarespace-alternativ – jämför arbetssätt med Sajtmaskin",
     description:
-      "Squarespace-alternativ: mall och visuell design versus beskrivning till utkast. Jämför hosting, kontroll och betalmodell — utan konkurrentbelopp. Skriven av Sajtmaskin.",
+      "Squarespace-alternativ: designmall versus beskrivning till utkast. Jämför hosting, kontroll och betalmodell utan konkurrentbelopp. Skriven av Sajtmaskin.",
     plannedH1: "Squarespace-alternativ – när passar ett annat arbetssätt?",
     intent: "Saklig Squarespace-jämförelse utifrån designmallar vs utkast",
     relatedSlugs: ["hemsideprogram", "wordpress-alternativ", "wix-alternativ", "one-com-alternativ"],

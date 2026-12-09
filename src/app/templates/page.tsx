@@ -60,7 +60,7 @@ export default function TemplatesPage() {
           {/* Hero */}
           <div className="mb-12 text-center">
             <h1 className="text-foreground mb-4 text-4xl font-semibold tracking-tight">
-              Hemsidemallar
+              Hemsidemallar för småföretag – välj och anpassa med AI
             </h1>
             <p className="text-foreground/80 mx-auto max-w-xl text-lg leading-relaxed">
               Färdiga hemsidemallar för småföretag: landningssidor, webbplatsmallar, portfolio och
