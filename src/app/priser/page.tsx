@@ -52,7 +52,7 @@ export default function PriserPage() {
           </Link>
 
           <h1 className="mb-3 text-3xl font-(--font-heading) tracking-tight md:text-5xl">
-            Priser
+            Priser – credits som engångsköp, utan prenumeration
           </h1>
           <p className="mb-10 max-w-2xl text-sm leading-relaxed text-muted-foreground md:text-base">
             Credits köps som engångspaket och går inte ut. I Startpaketet kostar en credit 1 kr,
@@ -95,6 +95,7 @@ export default function PriserPage() {
                   </ul>
                   <Link
                     href={`/buy-credits?package=${pkg.id}`}
+                    rel="nofollow"
                     className={`inline-flex items-center justify-center rounded-lg px-5 py-2.5 text-sm font-medium transition-colors ${
                       pkg.popular
                         ? "bg-primary text-primary-foreground hover:bg-primary-hover"
@@ -143,6 +144,7 @@ export default function PriserPage() {
             </Link>
             <Link
               href="/buy-credits"
+              rel="nofollow"
               className="inline-flex items-center rounded-lg border border-border/40 px-5 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-muted/50"
             >
               Köp credits

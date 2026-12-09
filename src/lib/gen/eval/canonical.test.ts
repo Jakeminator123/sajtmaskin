@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  SCAFFOLD_LANE_MIN_KEYWORD_TOP1_PERCENT,
+  SCAFFOLD_LANE_MIN_SELECTED_TOP1_PERCENT,
   canonicalExitCode,
   codegenLaneFromRun,
   followupLaneFromResults,
@@ -233,6 +233,9 @@ function scaffoldReport(
     results: [],
     summary: {
       total: 65,
+      selectionMode: "keyword",
+      selectedTop1Accuracy: 96.92,
+      starterDecided: 0,
       keywordTop1Accuracy: 96.92,
       semanticTop1Accuracy: 96.92,
       semanticTop3Accuracy: 96.92,
@@ -248,10 +251,11 @@ function scaffoldReport(
 describe("scaffoldLaneFromReport", () => {
   const reportPath = "data/scaffold-eval/reports/scaffold-selection-latest.json";
 
-  it("passes when keyword top-1 meets the owner policy, even if semantic ranking degraded", () => {
+  it("passes when the selected top-1 meets the owner policy, whatever keyword-only and semantic ranking say", () => {
     const lane = scaffoldLaneFromReport(
       scaffoldReport({
-        keywordTop1Accuracy: SCAFFOLD_LANE_MIN_KEYWORD_TOP1_PERCENT,
+        selectedTop1Accuracy: SCAFFOLD_LANE_MIN_SELECTED_TOP1_PERCENT,
+        keywordTop1Accuracy: 12,
         semanticTop1Accuracy: 12,
         semanticUnavailableRate: 100,
       }),
@@ -259,15 +263,21 @@ describe("scaffoldLaneFromReport", () => {
     );
 
     expect(lane.outcome).toBe("pass");
+    expect(lane.selectedTop1Accuracy).toBe(SCAFFOLD_LANE_MIN_SELECTED_TOP1_PERCENT);
   });
 
-  it("fails when keyword top-1 is below the owner policy", () => {
+  it("fails when the selected top-1 is below the owner policy, even with a perfect keyword matcher", () => {
     const lane = scaffoldLaneFromReport(
-      scaffoldReport({ keywordTop1Accuracy: 12 }),
+      scaffoldReport({ selectedTop1Accuracy: 12, keywordTop1Accuracy: 100 }),
       reportPath,
     );
 
     expect(lane.outcome).toBe("fail");
+  });
+
+  it("reports the switch mode it measured", () => {
+    const lane = scaffoldLaneFromReport(scaffoldReport({ selectionMode: "interpretation" }), reportPath);
+    expect(lane.selectionMode).toBe("interpretation");
   });
 });
 
@@ -290,6 +300,8 @@ describe("lane + json projection", () => {
         scaffold: {
           name: "scaffold",
           outcome: "pass",
+          selectionMode: "keyword",
+          selectedTop1Accuracy: 92,
           keywordTop1Accuracy: 80,
           semanticTop1Accuracy: 70,
           semanticTop3Accuracy: 90,
@@ -345,8 +357,8 @@ function fakeEvalDeps(options: {
       [{ id: "copy-hero-title", passed: options.followupPass } as FollowUpEvalResult],
     runScaffold: async () => ({
       report: scaffoldReport({
-        keywordTop1Accuracy: options.scaffoldPass
-          ? SCAFFOLD_LANE_MIN_KEYWORD_TOP1_PERCENT
+        selectedTop1Accuracy: options.scaffoldPass
+          ? SCAFFOLD_LANE_MIN_SELECTED_TOP1_PERCENT
           : 12,
       }),
       reportPath: "data/scaffold-eval/reports/scaffold-selection-latest.json",

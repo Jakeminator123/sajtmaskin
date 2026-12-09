@@ -62,6 +62,16 @@ describe("domain guidance for everyday industries", () => {
     expect(buildDomainContractHints("publishing").length).toBeGreaterThan(0);
   });
 
+  it("reads no words for the industry under matching.domainInference interpretation (PR-7)", () => {
+    const plumber = { ...baseInput, userPrompt: "Hemsida för en rörmokare i Göteborg med jour dygnet runt" };
+    expect(resolveGuidanceBlocks({ ...plumber, domainInference: "keyword" }).domainProfile).toBe("trades");
+    expect(resolveGuidanceBlocks({ ...plumber, domainInference: "shadow" }).domainProfile).toBe("trades");
+    expect(resolveGuidanceBlocks({ ...plumber, domainInference: "interpretation" }).domainProfile).toBe("general");
+    expect(resolveGuidanceBlocks({
+      ...plumber, domainInference: "interpretation", briefDomainProfile: "publishing",
+    }).domainProfile).toBe("publishing");
+  });
+
   it("names every form as a contact form in a hint of its own, so the exclusion filter can drop exactly those", () => {
     // `renderGuidanceBlocks` drops hints matching this pattern when the
     // customer excluded a contact form. A hint that proposes a form in other

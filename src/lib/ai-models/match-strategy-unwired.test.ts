@@ -30,10 +30,15 @@ describe("unwired shadow/interpretation values", () => {
   });
 
   it("resolve to keyword on the interpretation axis until a point wires them", () => {
-    for (const point of MATCH_POINTS.filter((name) => name !== "capabilityDetection")) {
-      expect(getInterpretationMode(point)).toBe("keyword");
+    // PR-4 wires both values for capabilityDetection, PR-7 for the starter
+    // points and domainInference.
+    const wired = new Set(["capabilityDetection", "scaffoldSelection", "variantSelection", "domainInference"]);
+    for (const point of MATCH_POINTS) {
+      if (!wired.has(point)) expect(getInterpretationMode(point)).toBe("keyword");
     }
-    // PR-4 wired both values for capabilityDetection.
     expect(getInterpretationMode("capabilityDetection")).toBe("interpretation");
+    expect(getInterpretationMode("scaffoldSelection")).toBe("shadow");
+    expect(getInterpretationMode("variantSelection")).toBe("interpretation");
+    expect(getInterpretationMode("domainInference")).toBe("shadow");
   });
 });

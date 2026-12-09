@@ -8,8 +8,10 @@ import { PUBLIC_CANONICAL_ORIGIN } from "@/lib/public-canonical-url";
 import PriserPage, { metadata } from "./page";
 
 vi.mock("next/link", () => ({
-  default: ({ children, href }: { children: ReactNode; href: string }) => (
-    <a href={href}>{children}</a>
+  default: ({ children, href, rel }: { children: ReactNode; href: string; rel?: string }) => (
+    <a href={href} rel={rel}>
+      {children}
+    </a>
   ),
 }));
 
@@ -25,7 +27,12 @@ describe("/priser", () => {
     expect(metadata.description).not.toMatch(/1 kr = 1 credit/i);
 
     render(<PriserPage />);
-    expect(screen.getByRole("heading", { level: 1, name: "Priser" })).toBeTruthy();
+    expect(
+      screen.getByRole("heading", {
+        level: 1,
+        name: "Priser – credits som engångsköp, utan prenumeration",
+      }),
+    ).toBeTruthy();
     expect(
       screen.getByText(/I Startpaketet kostar en credit 1 kr, och de större paketen ger fler credits per krona/),
     ).toBeTruthy();
@@ -35,10 +42,12 @@ describe("/priser", () => {
       expect(screen.getByText(`${pkg.credits} credits`)).toBeTruthy();
       expect(screen.getByText(creditPackagePriceNote(pkg))).toBeTruthy();
       // Varje paket har en egen köpväg (inloggning skickar tillbaka hit).
-      expect(
-        screen.getByRole("link", { name: creditPackageCopy[pkg.id].cta }).getAttribute("href"),
-      ).toBe(`/buy-credits?package=${pkg.id}`);
+      const buyLink = screen.getByRole("link", { name: creditPackageCopy[pkg.id].cta });
+      expect(buyLink.getAttribute("href")).toBe(`/buy-credits?package=${pkg.id}`);
+      // Köpvägen leder in i inloggningen; crawlers ska inte följa den.
+      expect(buyLink.getAttribute("rel")).toBe("nofollow");
     }
+    expect(screen.getByRole("link", { name: "Köp credits" }).getAttribute("rel")).toBe("nofollow");
     // Kostnadstabellen finns nu även på /priser, inte bara på /buy-credits.
     expect(screen.getByRole("heading", { name: "Vad kostar det?" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Kom igång" }).getAttribute("href")).toBe(
