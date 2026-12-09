@@ -57,12 +57,19 @@ export interface OrchestrationInput {
   /**
    * Raw model interpretation before grounding (schema v2) and where it came
    * from. Set only when matching.capabilityDetection is not `keyword`; read
-   * only by the shadow diff in `resolve-base.ts`. Never persisted or rendered.
+   * by the shadow diff and, in `interpretation`, by the decision in
+   * `resolve-base.ts` (validated there). Never persisted or rendered.
    */
   interpretationCandidate?: {
     value: unknown;
     source: import("./interpretation-shadow").InterpretationSource;
   };
+  /**
+   * PR-4: this turn keeps today's capability path even when
+   * matching.capabilityDetection is `interpretation`. Set for a site analysis
+   * until `auditCapabilities` is wired (PR-5).
+   */
+  interpretationExempt?: boolean;
   priorDesignPlan?: import("@/lib/builder/design-plan").DesignPlan | null;
   /**
    * User's original message before any wrapping/optimization. Used downstream
@@ -381,6 +388,13 @@ export interface OrchestrationInput {
 
 export interface OrchestrationBase {
   customerIntent?: CustomerIntent | null;
+  /**
+   * PR-4 (plan 2026-12-08 §5.5): what the validated interpretation decided
+   * when matching.capabilityDetection is `interpretation`; `source: "fallback"`
+   * is the safe default (§5.6). Absent in `keyword` and `shadow`. Carries
+   * catalog ids only, never customer text.
+   */
+  interpretationDecision?: import("./interpretation").ValidatedInterpretation;
   resolvedScaffold: ScaffoldManifest | null;
   scaffoldSelection?: ScaffoldSelectionMeta;
   orchestrationContract: OrchestrationContract;

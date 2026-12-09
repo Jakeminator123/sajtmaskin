@@ -49,6 +49,8 @@ export interface ClearRedesignDeltaBriefPhaseResult {
    * `comm.request.followup` timeline event.
    */
   skipReason: "structured_prompt" | null;
+  /** PR-4: the fresh brief's raw v2 customerIntent, only on `interpretation`. */
+  interpretationCandidate?: unknown;
 }
 
 /**
@@ -123,6 +125,7 @@ export async function runClearRedesignDeltaBriefPhase(params: {
     parsedMeta,
   } = params;
   let metaBrief: Record<string, unknown> | null = null;
+  let interpretationCandidate: unknown;
   const designRequest = canonicalDesignRequest(parsedMeta, followUpIntentMessage);
   const persistedScaffoldIdForDelta = importedRepoMode ? null : engineChat.scaffold_id;
   const deltaContract = buildFollowUpContract({
@@ -240,6 +243,7 @@ export async function runClearRedesignDeltaBriefPhase(params: {
     });
     if (deltaBriefResult) {
       metaBrief = deltaBriefResult.brief;
+      interpretationCandidate = deltaBriefResult.interpretationCandidate;
       // 5-4 (F1): route the freshly generated delta-brief into orchestration.
       // Without this write-back the fresh delta was computed and logged,
       // then ignored by orchestration. Neutral follow-ups never reach this
@@ -262,7 +266,10 @@ export async function runClearRedesignDeltaBriefPhase(params: {
       });
     }
   }
-  return { brief: metaBrief, skipReason: null };
+  return {
+    brief: metaBrief, skipReason: null,
+    ...(interpretationCandidate !== undefined && { interpretationCandidate }),
+  };
 }
 
 /** Parse current-message decisions, without treating stale meta/snapshot as a fresh brief. */

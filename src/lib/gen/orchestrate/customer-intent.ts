@@ -192,6 +192,56 @@ export function resolveCustomerIntentSignals(intent: CustomerIntent, keywordCapa
 }
 
 /**
+ * PR-4 (plan 2026-12-08 §5.1): the same signals as
+ * {@link resolveCustomerIntentSignals}, but the validated interpretation is the
+ * only source of capability ids. Nothing is added from the customer's words
+ * (`keywordAddedIds` stays empty), a provider comes from the claim, and an
+ * exclusion that only edits one structural instance does not remove the
+ * capability site-wide. Flags without a dossier (motion, charts, …) are still
+ * read from the model's own descriptions of the selected claims.
+ */
+export function resolveInterpretationSignals(
+  decision: { add: readonly string[]; modify: readonly string[]; remove: readonly string[]; providers: Record<string, string> },
+  intent: CustomerIntent | null,
+  { scopedStructural = new Set<string>(), literalExclusions = [] }: {
+    scopedStructural?: ReadonlySet<string>;
+    literalExclusions?: readonly string[];
+  } = {},
+) {
+  const excludedIds = new Set(decision.remove.filter((id) => !scopedStructural.has(id)));
+  for (const id of literalExclusions) excludedIds.add(id);
+  const requestedIds = new Set([...decision.add, ...decision.modify].filter((id) => !excludedIds.has(id)));
+  const referencedDossiers = Object.entries(decision.providers)
+    .flatMap(([capability, id]) => requestedIds.has(capability) ? getDossierById(id) ?? [] : []);
+  const searchPrompt = [
+    ...(intent?.requested ?? [])
+      .filter(({ capability }) => {
+        const id = resolveCustomerCapabilityId(capability);
+        return id ? requestedIds.has(id) : true;
+      })
+      .map(({ description }) => description),
+    ...(intent?.references ?? []).map(({ name }) => name),
+  ].join("\n");
+  const capabilities = inferCapabilities(searchPrompt);
+  for (const { flag, dossierCapabilities } of INFERRED_CAPABILITY_DOSSIER_BRIDGE) {
+    capabilities[flag] = dossierCapabilities.some((id) => requestedIds.has(id));
+  }
+  capabilities.needsContactForm = requestedIds.has("contact-form");
+  for (const [id, flag] of Object.entries(inferredFlags)) {
+    if (requestedIds.has(id)) capabilities[flag] = true;
+    if (excludedIds.has(id)) capabilities[flag] = false;
+  }
+  return {
+    capabilities,
+    requestedIds,
+    keywordAddedIds: new Set<string>(),
+    excludedIds,
+    referencedDossiers,
+    searchPrompt,
+  };
+}
+
+/**
  * B6 (2026-12-08): whether a follow-up asks for new UI, read from the
  * planner's interpretation instead of an add-verb in the customer's text. A
  * catalog capability, a named component or library, or a replacement with a

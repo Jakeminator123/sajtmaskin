@@ -1009,11 +1009,16 @@ export async function handleMessageStreamRequest(
         const explicitOriginal = readOriginalCustomerPrompt(parsedMeta, "");
         const originalCustomerPrompt = explicitOriginal || followUpIntentMessage;
         const isPlanContinuation = !hasFollowUpBase && !metaPlanMode && Boolean(persistedScaffoldId);
-        // Filled only outside `keyword` (tryGenerateCustomerIntent calls back then).
+        // Filled only outside `keyword` (tryGenerateCustomerIntent calls back then;
+        // on `interpretation` a fresh delta brief's raw v2 customerIntent comes first).
         const interpretationShadow: Pick<OrchestrationInput, "interpretationCandidate"> = {};
-        const customerIntent = metaPromptSourceTechnical || confirmedHeroOrder || acceptedRegistryBlock ||
+        const skipsCustomerIntent = Boolean(metaPromptSourceTechnical || confirmedHeroOrder || acceptedRegistryBlock ||
           registryReferenceInstructions ||
-          (!explicitOriginal && (metaPromptSourcePreservePayload || isPlanContinuation))
+          (!explicitOriginal && (metaPromptSourcePreservePayload || isPlanContinuation)));
+        if (!skipsCustomerIntent && deltaBriefPhase.interpretationCandidate !== undefined) {
+          interpretationShadow.interpretationCandidate = { value: deltaBriefPhase.interpretationCandidate, source: "brief" };
+        }
+        const customerIntent = skipsCustomerIntent
           ? null
           : readCustomerIntentForPrompt(
               deltaBriefPhase.skipReason === "structured_prompt" ? null : deltaBriefPhase.brief?.customerIntent,

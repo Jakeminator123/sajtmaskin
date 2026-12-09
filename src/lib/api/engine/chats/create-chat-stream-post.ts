@@ -512,6 +512,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         let serverAutoBrief: Record<string, unknown> | null = null;
         let serverAutoBriefModel: string | null = null;
         let serverAutoBriefTrace: BriefTrace | null = null;
+        let serverAutoBriefCandidate: unknown;
         if (
           shouldRunServerAutoBrief({
             hasClientBrief: Boolean(clientBriefFromMeta),
@@ -548,6 +549,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             serverAutoBrief = generated.brief;
             serverAutoBriefModel = generated.modelUsed;
             serverAutoBriefTrace = generated.trace;
+            serverAutoBriefCandidate = generated.interpretationCandidate;
             debugLog("orchestration", "Server auto brief applied", {
               durationMs: Date.now() - autoBriefStartedAt,
               modelUsed: serverAutoBriefModel,
@@ -576,9 +578,16 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             });
           }
         }
-        // Filled only outside `keyword` (tryGenerateCustomerIntent calls back then).
-        const interpretationShadow: Pick<OrchestrationInput, "interpretationCandidate"> = {};
-        const customerIntent = !metaPromptSourceTechnical && (!metaPromptSourcePreservePayload || explicitOriginal) && !auditPayload
+        // Filled only outside `keyword` (tryGenerateCustomerIntent calls back then;
+        // on `interpretation` the brief's raw v2 customerIntent comes first).
+        // A site analysis keeps today's capability path until PR-5.
+        const interpretationShadow: Pick<OrchestrationInput, "interpretationCandidate" | "interpretationExempt"> =
+          auditPayload ? { interpretationExempt: true } : {};
+        const interpretsCustomer = !metaPromptSourceTechnical && (!metaPromptSourcePreservePayload || explicitOriginal) && !auditPayload;
+        if (interpretsCustomer && serverAutoBriefCandidate !== undefined) {
+          interpretationShadow.interpretationCandidate = { value: serverAutoBriefCandidate, source: "brief" };
+        }
+        const customerIntent = interpretsCustomer
           ? readCustomerIntentForPrompt(serverAutoBrief?.customerIntent, originalCustomerPrompt) ??
             await tryGenerateCustomerIntent({
               originalCustomerPrompt,

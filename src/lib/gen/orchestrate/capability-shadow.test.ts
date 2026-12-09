@@ -94,7 +94,7 @@ describe("capabilityDetection: keyword is unchanged", () => {
     expect(diffLogs()).toEqual([]);
   });
 
-  it("ignores the value interpretation, which no point has wired yet", async () => {
+  it("logs no diff on interpretation, where the decision line replaces it", async () => {
     vi.stubEnv(ENV_KEY, "interpretation");
     await resolve(cases[0]!.input);
     expect(diffLogs()).toEqual([]);

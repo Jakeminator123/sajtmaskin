@@ -17,6 +17,7 @@ import type { FollowUpEvalResult } from "./follow-up-context";
 import type { ScaffoldEvalReport } from "@/lib/gen/scaffolds/scaffold-eval";
 import type { EvalReport } from "./runner";
 import type { AuditLatencyReport } from "./audit-latency";
+import type { InterpretationLiveReport } from "./interpretation-live";
 
 describe("parseCanonicalEvalArgs", () => {
   it("requires an explicit URL list for paid audit latency", () => {
@@ -127,6 +128,65 @@ describe("opt-in audit latency lane", () => {
     }
     expect(dependencies.runFollowUp).not.toHaveBeenCalled();
     expect(dependencies.runAuditLatency).not.toHaveBeenCalled();
+  });
+});
+
+describe("opt-in interpretation live lane", () => {
+  const liveReport = { outcome: "pass", aborted: null } as unknown as InterpretationLiveReport;
+
+  function deps(scaffoldPass = true, hasKey = true) {
+    return {
+      ...fakeEvalDeps({ followupPass: true, scaffoldPass, runCodegen: vi.fn() }),
+      runInterpretationLive: vi.fn(async () => liveReport),
+      hasInterpretationModelKey: () => hasKey,
+    };
+  }
+
+  it("parses the flag and its options, and refuses paid combinations", () => {
+    expect(parseCanonicalEvalArgs(["--interpretation-live", "--interpretation-live-runs=2", "--interpretation-live-budget=7.5",
+      "--interpretation-live-cases=f1-booking-modify,i1-booking", "--interpretation-live-concurrency=3", "--json"])).toMatchObject({
+      mode: "interpretation-live", json: true,
+      interpretationLive: { runs: 2, budgetUsd: 7.5, caseIds: ["f1-booking-modify", "i1-booking"], concurrency: 3 },
+    });
+    expect(parseCanonicalEvalArgs(["--interpretation-live"]).interpretationLive).toEqual({
+      runs: undefined, budgetUsd: undefined, caseIds: null, concurrency: undefined,
+    });
+    for (const flag of ["--codegen", "--smoke", "--full", "--prompts=coffee-shop", "--force", "--audit-latency=https://example.com"]) {
+      expect(() => parseCanonicalEvalArgs(["--interpretation-live", flag])).toThrow(/cannot be combined/);
+    }
+    expect(() => parseCanonicalEvalArgs(["--interpretation-live-runs=2"])).toThrow(/require --interpretation-live/);
+    expect(() => parseCanonicalEvalArgs(["--interpretation-live", "--interpretation-live-runs=0"])).toThrow(/positive integer/);
+    expect(() => parseCanonicalEvalArgs(["--interpretation-live", "--interpretation-live-budget=500"])).toThrow(/up to 100/);
+    expect(() => parseCanonicalEvalArgs(["--interpretation-live", "--interpretation-live-cases="])).toThrow(/at least one case/);
+    expect(() => parseCanonicalEvalArgs(["--interpretation-live", "--interpretation-live-typo=1"])).toThrow(/Unknown option/);
+  });
+
+  it("runs alone after free lanes pass and forwards the options", async () => {
+    const dependencies = deps();
+    const { result } = await runCanonicalEval({ mode: "interpretation-live", interpretationLive: { runs: 2 }, deps: dependencies, print: () => undefined });
+    expect(dependencies.runCodegen).not.toHaveBeenCalled();
+    expect(dependencies.runInterpretationLive).toHaveBeenCalledWith(expect.objectContaining({ runs: 2 }));
+    expect(result.lanes.codegen).toMatchObject({ outcome: "skipped", skipReason: "interpretation_live_mode" });
+    expect(toCanonicalJson(result)).toMatchObject({ outcome: "PASS", lanes: { interpretationLive: { outcome: "PASS", skipReason: null } } });
+  });
+
+  it("spends nothing after a failed free lane or without a model key", async () => {
+    const blocked = deps(false);
+    const first = await runCanonicalEval({ mode: "interpretation-live", deps: blocked, print: () => undefined });
+    expect(blocked.runInterpretationLive).not.toHaveBeenCalled();
+    expect(first.result.lanes.interpretationLive).toMatchObject({ outcome: "skipped", skipReason: "blocked_by_failed_free_lane" });
+    expect(first.result.outcome).toBe("fail");
+
+    const keyless = deps(true, false);
+    const second = await runCanonicalEval({ mode: "interpretation-live", deps: keyless, print: () => undefined });
+    expect(keyless.runInterpretationLive).not.toHaveBeenCalled();
+    expect(second.result.lanes.interpretationLive).toMatchObject({ outcome: "infra_error", skipReason: "missing_model_key" });
+    expect(canonicalExitCode(second.result.outcome)).toBe(2);
+  });
+
+  it("lets a live-lane provider error and fail reach the top outcome", () => {
+    expect(resolveCanonicalOutcome({ followup: "pass", scaffold: "pass", codegen: "skipped", interpretationLive: "provider_error" })).toBe("provider_error");
+    expect(resolveCanonicalOutcome({ followup: "pass", scaffold: "pass", codegen: "skipped", interpretationLive: "fail" })).toBe("fail");
   });
 });
 

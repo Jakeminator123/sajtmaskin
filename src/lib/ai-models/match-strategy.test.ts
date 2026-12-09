@@ -104,11 +104,19 @@ describe("SAJTMASKIN_MATCH_<POINT> and the interpretation axis (tolkningsplanen 
     }
   });
 
-  it.each(["interpretation", "small-llm", "embedding", "", "shdow"])(
+  it("lets one deployment let the interpretation decide capabilityDetection (PR-4)", () => {
+    process.env[matchStrategyEnvKey("capabilityDetection")] = "interpretation";
+    expect(getMatchStrategy("capabilityDetection")).toBe("interpretation");
+    expect(getInterpretationMode("capabilityDetection")).toBe("interpretation");
+    for (const point of MATCH_POINTS) {
+      if (point === "capabilityDetection") continue;
+      expect(getInterpretationMode(point)).toBe("keyword");
+    }
+  });
+
+  it.each(["small-llm", "embedding", "", "shdow", "interpret"])(
     "keeps capabilityDetection on keyword for the env value %j it does not accept",
     (value) => {
-      // PR-3 wires shadow only; interpretation must not leak through env before
-      // the validated interpretation may decide (PR-4+).
       process.env[matchStrategyEnvKey("capabilityDetection")] = value;
       expect(getMatchStrategy("capabilityDetection")).toBe("keyword");
       expect(getInterpretationMode("capabilityDetection")).toBe("keyword");
