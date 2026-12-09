@@ -223,6 +223,64 @@ export function readCustomerStructuralEditForPrompt(edit: CustomerStructuralEdit
   return edit.contactLinks && !readGroundedContactLinks(edit) ? { ...edit, contactLinks: null } : edit;
 }
 
+/** S3 (review of #2040): fewer letters or digits than this never ground a claim. */
+export const MIN_GROUNDED_QUOTE_WORD_CHARS = 3;
+const QUOTE_WORD_CHAR = /[\p{L}\p{N}]/u;
+
+/**
+ * Whether a model quote grounds a claim in the interpretation (plan
+ * 2026-12-08 §5.5, S3): verbatim (NFC) in the order, as whole words, and with
+ * at least {@link MIN_GROUNDED_QUOTE_WORD_CHARS} letters or digits. A word
+ * fragment ("b", "kart" inside "kartong") grounds nothing.
+ */
+export function isGroundedCustomerQuote(evidence: string, originalCustomerPrompt: string): boolean {
+  const quote = evidence.normalize("NFC").trim();
+  const order = originalCustomerPrompt.normalize("NFC");
+  const wordChars = [...quote].filter((char) => QUOTE_WORD_CHAR.test(char)).length;
+  if (wordChars < MIN_GROUNDED_QUOTE_WORD_CHARS) return false;
+  const opensWord = QUOTE_WORD_CHAR.test([...quote][0] ?? "");
+  const closesWord = QUOTE_WORD_CHAR.test([...quote].at(-1) ?? "");
+  for (let index = order.indexOf(quote); index !== -1; index = order.indexOf(quote, index + 1)) {
+    // Two code units cover a surrogate pair on either side.
+    const before = [...order.slice(Math.max(0, index - 2), index)].at(-1) ?? "";
+    const after = [...order.slice(index + quote.length, index + quote.length + 2)][0] ?? "";
+    if ((!opensWord || !QUOTE_WORD_CHAR.test(before)) && (!closesWord || !QUOTE_WORD_CHAR.test(after))) return true;
+  }
+  return false;
+}
+
+/**
+ * Reader for `interpretation` (PR-4): every claim is grounded on its own with
+ * {@link isGroundedCustomerQuote} and an ungrounded one is dropped, instead of
+ * failing the whole object like {@link readCustomerIntentForPrompt}. The
+ * selection itself comes from `validateInterpretation`; this is the
+ * prompt-facing order (design decisions, structural edits, preserve).
+ */
+export function readCustomerIntentPerClaim(
+  value: unknown,
+  originalCustomerPrompt: string,
+): CustomerIntent | null {
+  const result = customerIntentSchema.safeParse(value);
+  if (!result.success || !originalCustomerPrompt.trim()) return null;
+  const order = originalCustomerPrompt.normalize("NFC");
+  const grounded = (item: { evidence: string }) => isGroundedCustomerQuote(item.evidence, order);
+  const intent = result.data;
+  return {
+    ...intent,
+    subject: intent.subject && grounded(intent.subject) ? intent.subject : null,
+    requested: intent.requested.filter(grounded),
+    excluded: intent.excluded.filter(grounded),
+    preserve: intent.preserve.filter(grounded),
+    ...(intent.designDecisions && { designDecisions: intent.designDecisions.filter(grounded) }),
+    references: intent.references.filter((reference) => grounded(reference) &&
+      reference.evidence.normalize("NFC").toLowerCase().includes(reference.name.normalize("NFC").toLowerCase())),
+    ...(intent.structuralEdits && {
+      structuralEdits: intent.structuralEdits.flatMap((edit) =>
+        grounded(edit) ? readCustomerStructuralEditForPrompt(edit, order) ?? [] : []),
+    }),
+  };
+}
+
 export function readCustomerIntentForPrompt(
   value: unknown,
   originalCustomerPrompt: string,

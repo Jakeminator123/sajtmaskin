@@ -93,6 +93,7 @@ import { buildStreamErrorResponse } from "../stream-error-response";
 import { readCustomerIntentForPrompt, readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
 import { tryGenerateCustomerIntent } from "@/lib/builder/site-brief-generation";
 import type { OrchestrationInput } from "@/lib/gen/orchestrate";
+import { skipsCustomerInterpretation } from "@/lib/gen/orchestrate/interpretation";
 import { runCodegenTurn } from "./codegen-turn";
 import { runCampaignFirstBuildPhase } from "./campaign-first-build-phase";
 import { runClearRedesignDeltaBriefPhase } from "./delta-brief-phase";
@@ -1009,11 +1010,25 @@ export async function handleMessageStreamRequest(
         const explicitOriginal = readOriginalCustomerPrompt(parsedMeta, "");
         const originalCustomerPrompt = explicitOriginal || followUpIntentMessage;
         const isPlanContinuation = !hasFollowUpBase && !metaPlanMode && Boolean(persistedScaffoldId);
-        // Filled only outside `keyword` (tryGenerateCustomerIntent calls back then).
-        const interpretationShadow: Pick<OrchestrationInput, "interpretationCandidate"> = {};
-        const customerIntent = metaPromptSourceTechnical || confirmedHeroOrder || acceptedRegistryBlock ||
-          registryReferenceInstructions ||
-          (!explicitOriginal && (metaPromptSourcePreservePayload || isPlanContinuation))
+        // Filled only outside `keyword` (tryGenerateCustomerIntent calls back then;
+        // on `interpretation` a fresh delta brief's raw v2 customerIntent comes first).
+        const interpretationShadow: Pick<OrchestrationInput, "interpretationCandidate" | "interpretationExempt"> = {};
+        const skipsCustomerIntent = skipsCustomerInterpretation({
+          technical: Boolean(metaPromptSourceTechnical),
+          confirmedHeroOrder: Boolean(confirmedHeroOrder),
+          acceptedRegistryBlock: Boolean(acceptedRegistryBlock),
+          registryReferenceInstructions: Boolean(registryReferenceInstructions),
+          explicitOriginal: Boolean(explicitOriginal),
+          preservePayload: Boolean(metaPromptSourcePreservePayload),
+          planContinuation: isPlanContinuation,
+        });
+        // A turn that skips the customer interpretation on purpose keeps
+        // today's capability path on `interpretation` (finding F1 on #2068).
+        if (skipsCustomerIntent) interpretationShadow.interpretationExempt = true;
+        if (!skipsCustomerIntent && deltaBriefPhase.interpretationCandidate !== undefined) {
+          interpretationShadow.interpretationCandidate = { value: deltaBriefPhase.interpretationCandidate, source: "brief" };
+        }
+        const customerIntent = skipsCustomerIntent
           ? null
           : readCustomerIntentForPrompt(
               deltaBriefPhase.skipReason === "structured_prompt" ? null : deltaBriefPhase.brief?.customerIntent,
@@ -1040,6 +1055,7 @@ export async function handleMessageStreamRequest(
             followUpIntentMessage,
             originalCustomerPrompt,
             customerIntent,
+            interpretationExempt: interpretationShadow.interpretationExempt,
             metaBuildIntent,
             metaScaffoldMode,
             parsedMeta,
@@ -1138,7 +1154,10 @@ export async function handleMessageStreamRequest(
           followUpIntentMessage,
           originalCustomerPrompt,
           customerIntent,
-          ...interpretationShadow,
+          // Named fields, not a spread, so the compiler checks that the codegen
+          // turn carries both (finding 1 on #2068, 51a151697).
+          interpretationCandidate: interpretationShadow.interpretationCandidate,
+          interpretationExempt: interpretationShadow.interpretationExempt,
           metaBuildIntent,
           metaBuildMethod,
           metaPromptSourceKind,

@@ -81,6 +81,8 @@ export async function runCodegenTurn(params: {
   customerIntent?: import("@/lib/builder/customer-intent").CustomerIntent | null;
   /** Raw interpretation for the capabilityDetection shadow; unset at `keyword`. */
   interpretationCandidate?: import("@/lib/gen/orchestrate").OrchestrationInput["interpretationCandidate"];
+  /** A turn that skips the customer interpretation on purpose (F1 on #2068). */
+  interpretationExempt?: boolean;
   metaBuildIntent: string | null;
   metaBuildMethod: string | null;
   metaPromptSourceKind: string | null;
@@ -333,6 +335,7 @@ export async function runCodegenTurn(params: {
     originalCustomerPrompt: params.originalCustomerPrompt,
     customerIntent: params.customerIntent,
     interpretationCandidate: params.interpretationCandidate,
+    interpretationExempt: params.interpretationExempt,
     priorDesignPlan,
     buildIntent: engineIntent,
     parsedMeta,

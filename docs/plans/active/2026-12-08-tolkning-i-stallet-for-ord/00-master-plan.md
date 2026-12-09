@@ -15,14 +15,30 @@ avvika med några rader (§9).
 
 | Etapp | PR | Läge |
 |---|---|---|
-| 1 | PR-0: två bevisade felträffar bort (rad 23 och 25) | #2031 (gren `claude/ordval-etapp1`) |
-| 1 | PR-1: växeln får `shadow` och `interpretation`, `SAJTMASKIN_MATCH_<PUNKT>` och diff-loggaren `[interpretation] diff` | #2032 (gren `claude/ordval-etapp1-vaxel`, staplad på #2031) |
-| 1 | PR-2: `config/capability-policy.json` (R1–R7, när/inte när per kapabilitet), schema, renderare och täckningstest | #2035 (gren `claude/ordval-etapp1-policy`, staplad på #2032). Renderas inte i någon prompt vid `keyword`. Rättar också F1 från #2031: en böjd kassa lägger till betalning bara som kassasteget ("gå (vidare) till kassan", "fortsätt till kassan"); negation och borttagning läser alla former |
-| 1 | PR-3: schema v2 med validerare och skugga | #2040 (gren `claude/ordval-etapp1-skugga`, staplad på #2035). `capabilityDetection` tar emot `keyword` och `shadow`; standardläget är `keyword` och ändrar inget |
-| 2–3 | PR-4 till PR-11 | Väntar på skugga (≥ 30 byggen per punkt) och betald live-eval (§7) |
-| 3 | PR-7: briefens `starter` väljer mall och variant, branschen ur briefen | #2062, mergad (3db002e5f). `scaffoldSelection` och `variantSelection` tar emot `embedding`, `shadow` och `interpretation`; `domainInference` `keyword`, `shadow` och `interpretation`. Manifestet oförändrat. Scaffoldlanen räknar `selectedTop1Accuracy` |
-| 3 | PR-8: sidor, kvalitet, rörelse och säsong ur brieffälten | Gren `claude/ordval3-pr8-sidor`. Ny punkt `routePlan` (`keyword`, `shadow`, `interpretation`; standard `keyword`); rörelse och säsong under `domainInference` |
-| 3 | PR-10: Alinas verktyg och kontext/modell | Gren `alina-ordval-pr10`. `alinaTools` tar emot `shadow` och `interpretation`, `alinaContextModel` bara `shadow`; standard `keyword`, ingen beteendeändring |
+| 1 | PR-0: två bevisade felträffar bort (rad 23 och 25) | Mergad, #2031 |
+| 1 | PR-1: växeln får `shadow` och `interpretation`, `SAJTMASKIN_MATCH_<PUNKT>` och diff-loggaren `[interpretation] diff` | Mergad, #2032 |
+| 1 | PR-2: `config/capability-policy.json` (R1–R7, när/inte när per kapabilitet), schema, renderare och täckningstest | Mergad, #2035. Renderas inte i någon prompt vid `keyword`. Rättar också F1 från #2031: en böjd kassa lägger till betalning bara som kassasteget ("gå (vidare) till kassan", "fortsätt till kassan"); negation och borttagning läser alla former |
+| 1 | PR-3: schema v2 med validerare och skugga | Mergad, #2040. Skuggläget är på för staging (`SAJTMASKIN_MATCH_CAPABILITY_DETECTION=shadow`, Vercel Preview, gren `preview`) sedan 2026-12-09 |
+| 2 | PR-4: tolkningen styr kapabiliteter vid `interpretation`, plus den betalda live-evalen (`npm run eval -- --interpretation-live`) | Gren `claude/ordval-etapp2-pr4`. Manifestets standard är fortfarande `keyword`, så produktion ändras inte. Växlingen på staging kräver §7 (skugga från 30 riktiga byggen och live-evalen) |
+| 2 | PR-5, PR-6 | Väntar på PR-4 |
+| 3 | PR-9, PR-11 | Väntar |
+| 3 | PR-7: briefens `starter` väljer mall och variant, branschen ur briefen | Mergad, #2062. `scaffoldSelection` och `variantSelection` tar emot `embedding`, `shadow` och `interpretation`; `domainInference` `keyword`, `shadow` och `interpretation`. Manifestet oförändrat. Scaffoldlanen räknar `selectedTop1Accuracy` |
+| 3 | PR-8: sidor, kvalitet, rörelse och säsong ur brieffälten | Mergad, #2072. Ny punkt `routePlan` (`keyword`, `shadow`, `interpretation`; standard `keyword`); rörelse och säsong under `domainInference` |
+| 3 | PR-10: Alinas verktyg och kontext/modell | Mergad, #2067. `alinaTools` tar emot `shadow` och `interpretation`, `alinaContextModel` bara `shadow`; standard `keyword`, ingen beteendeändring |
+
+**PR-4 (avvikelser och gränser):**
+
+- Vid `interpretation` är den prövade tolkningen (`validateInterpretation`) enda källan till kapabilitets-id i `resolve-base.ts`. Första byggets brief och uppföljningens tolkning får schema v2 och policykatalogen; uppföljningen gör ett enda anrop (v2, 8 s som skuggan) i stället för v1. Briefens råa tolkning följer med som kandidat (`interpretationCandidate`, källa `brief`), även från delta-briefen.
+- Borta ur beslutet vid `interpretation`: ordkandidaterna (rad 2), vokabulärens tillägg och borttagning (rad 1, 15), init-detektionen och `inferCapabilities` som anropare skickar (rad 4, 5), ordbaserad 3D-uppföljning (rad 14), ordgrinden för 3D vid första bygget och spelordet (rad 13), leverantör ur `relevanceKeywords` (rad 9), formulärordet för inloggning (rad 20), negationsordet för en bifogad video (rad 19) och verbet som öppnar receptkatalogen (rad 8). Spekulativa dossiers (rad 7) räknas ur beslutet, klicken och filerna.
+- Kvar som säkerhetsnät (D3): de bokstavliga uteslutningarna (rad 16) och galleriets nej vid första bygget. De kan bara ta bort.
+- Citatkravet (S3): hela ord och minst tre bokstäver eller siffror (`isGroundedCustomerQuote`), både i valideraren och i den per anspråk grundade ordern (`readCustomerIntentPerClaim`).
+- Leverantörsbyte (F8): ett uteslutet leverantörs-id (`clerk-auth`) är ett veto mot det syskonet, inte mot kapabiliteten. Urvalet nålar det nya syskonet. Kontraktet följer ännu projektets filer; det rättas när kontrakten läser tolkningen (PR-5).
+- Säker standard (§5.6, F14): utan tolkning läggs inget till och inget tas bort, receptkatalogen är stängd och bara klick räknas. **Kortet till kunden finns inte än**; reservvägen loggas (`[orchestrate] capability_intent` med `safe-default` och `[interpretation] decision`).
+- Alina: vid `interpretation` är hennes katalog-id ingen andra kanal; motorn tolkar hennes `originalCustomerPrompt` själv. `references.interpretation` (sparar ett anrop) görs med Alinas verktyg (PR-10).
+- Turer som hoppar över kundtolkningen med avsikt behåller dagens väg (`interpretationExempt`, `skipsCustomerInterpretation`): godkänt förslag och andra tekniska turer, plan-fortsättning och bevarad payload utan kundens egen order, bekräftad hero, accepterat byggblock, byggblockets referensinstruktioner och sajtanalysen (tills `auditCapabilities` kopplas i PR-5). Den säkra standarden gäller en tolkning som misslyckas, inte en som aldrig körs (F1 på #2068).
+- Klick vinner även på syskonnivå: ett klickat syskon (`supabase-auth`) blir leverantören och nålas sist, så det vinner över modellens leverantör och modellens veto (F2). Ett leverantörsveto kräver kundens citat precis som annan uteslutning; annars loggas `<förmåga>:ungrounded_provider_veto` (F3).
+- Rad 3 delvis: flaggor med dossier följer de valda id:na; flaggor utan dossier (rörelse, diagram, premium) läses fortfarande ur modellens egna beskrivningar av de valda anspråken, aldrig ur kundens text. Briefens fria `requestedCapabilities` väljer aldrig vid `interpretation`.
+- Skuggloggen räknar inte längre Alinas katalogval som ordträff (påverkan 1, fynd efter #2040).
 
 **Så byggs växeln (PR-1, avvikelse från §5.9):** en punkt tar bara emot de
 värden den har kod för. `getInterpretationMode` ger `keyword` för `shadow`
@@ -59,10 +75,8 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
   `[customer-intent] shadow usage (not billed)`. Vill vi ha skuggans kostnad
   i `llm_usage` krävs att kostnadsräkningen kan utesluta rader, vilket är ett
   ägarbeslut.
-- Öppen punkt till PR-4 (granskningen S3): citatkravet godtar i dag vilken
-  delsträng som helst (evidensen "b" grundar ett anspråk). Före PR-4, när
-  valideraren blir den enda grinden för `requiresExplicitAsk`, ska citatet
-  kräva hela ord och en minsta längd.
+- Granskningen S3 (citatet godtog vilken delsträng som helst) är rättad i
+  PR-4: hela ord och minst tre bokstäver eller siffror.
 
 **Startmallen (PR-7, avvikelser från §5.3, §5.9 och §6):**
 

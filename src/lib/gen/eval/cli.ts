@@ -33,6 +33,8 @@ async function main(): Promise<void> {
 
   if (args.mode === "free") {
     print("Canonical eval (free lanes only — no OPENAI_API_KEY, no POSTGRES_URL).");
+  } else if (args.mode === "interpretation-live") {
+    print("Canonical eval (PAID interpretation live-eval: real brief and interpretation calls). Free lanes first; no codegen or database writes.");
   } else if (args.mode === "audit-latency") {
     print(`Canonical eval (PAID audit latency: ${(args.auditUrls?.length ?? 0) * 2} advanced audits). Free lanes first; no codegen or database writes.`);
   } else {
@@ -47,6 +49,7 @@ async function main(): Promise<void> {
     force: args.force,
     promptIds: args.promptIds,
     auditUrls: args.auditUrls,
+    interpretationLive: args.interpretationLive,
     print,
   });
 
@@ -66,7 +69,10 @@ async function main(): Promise<void> {
         ` — followup ${result.lanes.followup.outcome.toUpperCase()},` +
         ` scaffold ${result.lanes.scaffold.outcome.toUpperCase()},` +
         ` codegen ${codegenLabel}` +
-        (result.lanes.auditLatency ? `, audit-latency ${result.lanes.auditLatency.outcome.toUpperCase()}` : ""),
+        (result.lanes.auditLatency ? `, audit-latency ${result.lanes.auditLatency.outcome.toUpperCase()}` : "") +
+        (result.lanes.interpretationLive
+          ? `, interpretation-live ${[result.lanes.interpretationLive.outcome.toUpperCase(), result.lanes.interpretationLive.skipReason].filter(Boolean).join(" ")}`
+          : ""),
     );
   }
 

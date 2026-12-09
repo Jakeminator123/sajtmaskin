@@ -18,6 +18,7 @@ Ett guidat prov kan köra Deep Brief, kodgenerering och fotoval för en namngive
 | En namngiven prompt + dump failande filer | `npm run eval -- --prompts=arcade-with-klarna --dump-files` | ~1–4 min | OPENAI-quota för den prompten + DB |
 | Maskinläsbar utskrift (Backoffice) | lägg till `--json` | samma | samma som läget ovan |
 | Jämföra avancerad audit, current vs low verbosity | `npm run eval -- --audit-latency=https://example.se --dump-files=all` | två avancerade audits per URL | Betalda Responses-anrop, ingen DB |
+| Mäta tolkningen mot planens krav (nivå L) | `npm run eval -- --interpretation-live` | ~10–25 min | Betalda brief- och tolkningsanrop, ≈ 5–10 USD, tak 20 USD; ingen kodgenerering, ingen DB |
 
 Default **utan flaggor kostar noll**. Codegen-lanen startar bara efter `--codegen`, `--full` eller `--prompts=…`. Den separata betalda audit-lanen kräver uttryckligen `--audit-latency=<url>[,<url>]`.
 
@@ -92,6 +93,23 @@ den frysta `WebsiteContent`-indatan för manuell faktagranskning, plus en inneh�
 auditlanen inte passerar; `off` sparar inget. Inga råa prompts eller nycklar dumpas.
 Vanlig stdout/telemetri innehåller inga rapport- eller scrape-texter.
 Miljövariabeln för codegen-dump aktiverar inte audit-dumpen.
+
+## Interpretation live (uttryckligt betalt experiment)
+
+`npm run eval -- --interpretation-live [--interpretation-live-runs=3] [--interpretation-live-budget=20] [--interpretation-live-cases=f1-booking-modify,i1-booking] [--interpretation-live-concurrency=1] [--json]`
+
+Nivå L i planen [Tolkning i stället för ordmatchning](../../../../docs/plans/active/2026-12-08-tolkning-i-stallet-for-ord/00-master-plan.md) §7. Gratislanerna körs först; en failad gratislane stoppar lanen. Kombinationer med `--codegen`, `--smoke`, `--full`, `--prompts`, `--force` eller `--audit-latency` avvisas. Utan `OPENAI_API_KEY` eller `ANTHROPIC_API_KEY` blir lanen `INFRA_ERROR` utan anrop.
+
+**Inte riktiga byggen.** Varje fall (`interpretation-live-cases.ts`, cirka 40 påhittade beställningar med planens F1–F13) går genom samma produktionsfunktioner som byggrutterna fram till kodgenereringen: `tryGenerateServerAutoBrief` vid första bygget, `tryGenerateCustomerIntent` med sajtens nuläge vid uppföljning, sedan `resolveOrchestrationBase`. Ingen kodgenerering, preview, verifierare eller databas: lanen tar bort DB-nycklarna ur sin process, så `recordLlmUsage` inte skriver rader.
+
+| Sida | Läge (`SAJTMASKIN_MATCH_CAPABILITY_DETECTION` i processen) | Körningar | Mäter |
+|---|---|---|---|
+| `interpretation` | `interpretation` | N per fall (standard 3) | `base.interpretationDecision` mot de hårda kraven |
+| `today` | `shadow` | 1 per fall | dagens val (v1 + ord), skuggans `[interpretation] diff`, dagens kostnad |
+
+Hårda krav (alla måste hålla för `PASS`): 0 hårda integrationer utan uttrycklig beställning (hård dossierklass plus webbshop), 0 3D på stämnings- eller ämnesord, ≥ 95 % recall på uttryckliga beställningar och rätt `turn.kind` på frågor ≥ 95 %. Rapporten visar dessutom fel per fall, reservandel per sida, timeouts, latens p50/p95 per tolkningsanrop och kostnad per steg (brief, tolkning, skugga), per körning och skillnaden per bygge mot i dag. `PROVIDER_ERROR` när tolkningen aldrig svarade.
+
+**Kostnad och tak:** priserna kommer ur `config/ai_models/pricing.json` via `calculateModelCost`. Efter tre körningar skrivs en prognos för hela sviten. Före varje körning stoppar lanen om redan förbrukat plus förväntad kostnad skulle passera taket (`--interpretation-live-budget`, standard 20 USD); rapporten får då `aborted: "budget"` och utfallet `FAIL`. Rapporten skrivs till `data/eval-runs/interpretation-live/<tid>/report.json` (gitignorerad).
 
 ## Codegen-lanen
 

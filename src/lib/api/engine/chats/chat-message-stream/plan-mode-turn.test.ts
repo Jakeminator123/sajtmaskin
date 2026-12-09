@@ -179,6 +179,15 @@ describe("runPlanModeTurn — persistering av planner-svaret", () => {
     expect(loadBusinessFactsForProject).toHaveBeenCalled();
   });
 
+  it("för vidare interpretationExempt till orkestreringen (fynd 1 på #2068)", async () => {
+    vi.mocked(createPlanModePipelineStream).mockReturnValue(
+      pipelineStream([{ event: "done", data: {} }]) as unknown as ReturnType<typeof createPlanModePipelineStream>,
+    );
+    const response = await runPlanModeTurn({ ...turnParams(), interpretationExempt: true });
+    await response.text();
+    expect(vi.mocked(buildFollowUpOrchestrationInput).mock.calls[0][0]).toMatchObject({ interpretationExempt: true });
+  });
+
   it("persisterar planner-prosan när utdatan INTE är en plan", async () => {
     const body = await runTurn([
       { event: "content", data: { text: "Bygget är klart, men previewen svarar inte." } },

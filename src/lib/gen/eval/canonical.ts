@@ -4,10 +4,11 @@ import { resolveEvalRunOutcome, type EvalRunOutcome } from "./outcome";
 import type { FollowUpEvalResult } from "./follow-up-context";
 import type { ScaffoldEvalReport } from "@/lib/gen/scaffolds/scaffold-eval";
 import type { AuditLatencyReport } from "./audit-latency";
+import type { InterpretationLiveReport } from "./interpretation-live";
 
 export const SMOKE_PROMPT_IDS = ["coffee-shop", "restaurant", "portfolio"] as const;
 
-export type CanonicalEvalMode = "free" | "codegen-smoke" | "codegen-full" | "audit-latency";
+export type CanonicalEvalMode = "free" | "codegen-smoke" | "codegen-full" | "audit-latency" | "interpretation-live";
 
 export type CanonicalLaneOutcome =
   | "pass"
@@ -19,7 +20,7 @@ export type CanonicalLaneOutcome =
 export type CanonicalTopOutcome = "pass" | "fail" | "provider_error" | "infra_error";
 
 /** Why codegen did not run. `null` means the paid lane actually executed. */
-export type CodegenSkipReason = "free_mode" | "blocked_by_failed_free_lane" | "audit_latency_mode";
+export type CodegenSkipReason = "free_mode" | "blocked_by_failed_free_lane" | "audit_latency_mode" | "interpretation_live_mode";
 
 export interface CanonicalFollowupLane {
   name: "followup";
@@ -62,7 +63,21 @@ export interface CanonicalEvalResult {
       skipReason: "blocked_by_failed_free_lane" | null;
       report: AuditLatencyReport | null;
     };
+    interpretationLive?: {
+      name: "interpretation-live";
+      outcome: CanonicalLaneOutcome;
+      skipReason: "blocked_by_failed_free_lane" | "missing_model_key" | null;
+      report: InterpretationLiveReport | null;
+    };
   };
+}
+
+/** Options for the paid interpretation live-eval (`--interpretation-live`). */
+export interface InterpretationLiveArgs {
+  runs?: number;
+  budgetUsd?: number;
+  caseIds?: string[] | null;
+  concurrency?: number;
 }
 
 export interface CanonicalEvalArgs {
@@ -72,6 +87,7 @@ export interface CanonicalEvalArgs {
   force: boolean;
   promptIds: string[] | null;
   auditUrls?: string[];
+  interpretationLive?: InterpretationLiveArgs;
 }
 
 export interface CanonicalEvalDeps {
@@ -82,6 +98,8 @@ export interface CanonicalEvalDeps {
     dumpMode?: EvalDumpMode;
   }) => Promise<EvalReport>;
   runAuditLatency?: (args: { urls: string[]; dumpMode?: EvalDumpMode; print: (line: string) => void }) => Promise<AuditLatencyReport>;
+  runInterpretationLive?: (args: InterpretationLiveArgs & { print: (line: string) => void }) => Promise<InterpretationLiveReport>;
+  hasInterpretationModelKey?: () => boolean;
 }
 
 export function parseCanonicalEvalArgs(args: string[]): CanonicalEvalArgs {
@@ -97,6 +115,16 @@ export function parseCanonicalEvalArgs(args: string[]): CanonicalEvalArgs {
   const promptIds = parsePromptFilter(args);
   const dumpMode = parseDumpModeFlag(args);
   const auditFlags = args.filter((arg) => arg === "--audit-latency" || arg.startsWith("--audit-latency="));
+  const liveFlags = args.filter((arg) => arg === "--interpretation-live" || arg.startsWith("--interpretation-live-"));
+  if (liveFlags.length) {
+    if (!args.includes("--interpretation-live")) {
+      throw new Error("--interpretation-live-* options require --interpretation-live.");
+    }
+    if (wantsFull || wantsCodegen || promptIds || force || auditFlags.length) {
+      throw new Error("--interpretation-live cannot be combined with --codegen, --smoke, --full, --prompts, --force or --audit-latency.");
+    }
+    return { mode: "interpretation-live", json, dumpMode, force, promptIds, interpretationLive: parseInterpretationLiveArgs(args) };
+  }
   if (auditFlags.length) {
     if (auditFlags.length !== 1) throw new Error("Use --audit-latency once with one or two explicit URLs.");
     if (wantsFull || wantsCodegen || promptIds || force) {
@@ -116,6 +144,37 @@ export function parseCanonicalEvalArgs(args: string[]): CanonicalEvalArgs {
   else if (wantsCodegen || promptIds) mode = "codegen-smoke";
 
   return { mode, json, dumpMode, force, promptIds };
+}
+
+function liveOption(args: string[], name: string): string | undefined {
+  const prefix = `--interpretation-live-${name}=`;
+  const flag = args.find((arg) => arg.startsWith(prefix));
+  return flag?.slice(prefix.length).trim();
+}
+
+function positiveNumber(raw: string | undefined, name: string, { integer = false, max = Infinity } = {}): number | undefined {
+  if (raw === undefined) return undefined;
+  const value = Number(raw);
+  if (!raw || !Number.isFinite(value) || value <= 0 || value > max || (integer && !Number.isInteger(value))) {
+    throw new Error(`--interpretation-live-${name} needs a positive ${integer ? "integer" : "number"}${Number.isFinite(max) ? ` up to ${max}` : ""}.`);
+  }
+  return value;
+}
+
+function parseInterpretationLiveArgs(args: string[]): InterpretationLiveArgs {
+  const known = new Set(["runs", "budget", "cases", "concurrency"]);
+  const unknown = args.filter((arg) => arg.startsWith("--interpretation-live-") &&
+    !known.has(arg.slice("--interpretation-live-".length).split("=")[0]!));
+  if (unknown.length) throw new Error(`Unknown option(s): ${unknown.join(", ")}.`);
+  const cases = liveOption(args, "cases");
+  const caseIds = cases === undefined ? null : cases.split(",").map((id) => id.trim()).filter(Boolean);
+  if (caseIds && caseIds.length === 0) throw new Error("--interpretation-live-cases needs at least one case id.");
+  return {
+    runs: positiveNumber(liveOption(args, "runs"), "runs", { integer: true, max: 10 }),
+    budgetUsd: positiveNumber(liveOption(args, "budget"), "budget", { max: 100 }),
+    caseIds,
+    concurrency: positiveNumber(liveOption(args, "concurrency"), "concurrency", { integer: true, max: 8 }),
+  };
 }
 
 function parsePromptFilter(args: string[]): string[] | null {
@@ -157,10 +216,12 @@ export function resolveCanonicalOutcome(lanes: {
   scaffold: CanonicalLaneOutcome;
   codegen: CanonicalLaneOutcome;
   auditLatency?: CanonicalLaneOutcome;
+  interpretationLive?: CanonicalLaneOutcome;
 }): CanonicalTopOutcome {
-  if (lanes.codegen === "provider_error" || lanes.auditLatency === "provider_error") return "provider_error";
-  if (lanes.codegen === "infra_error" || lanes.auditLatency === "infra_error") return "infra_error";
-  if (lanes.followup === "fail" || lanes.scaffold === "fail" || lanes.codegen === "fail" || lanes.auditLatency === "fail") {
+  const paid = [lanes.codegen, lanes.auditLatency, lanes.interpretationLive];
+  if (paid.includes("provider_error")) return "provider_error";
+  if (paid.includes("infra_error")) return "infra_error";
+  if (lanes.followup === "fail" || lanes.scaffold === "fail" || paid.includes("fail")) {
     return "fail";
   }
   return "pass";
@@ -182,6 +243,7 @@ export function resolveCodegenPlan(options: {
 }): { run: true; forced: boolean } | { run: false; skipReason: CodegenSkipReason } {
   if (options.mode === "free") return { run: false, skipReason: "free_mode" };
   if (options.mode === "audit-latency") return { run: false, skipReason: "audit_latency_mode" };
+  if (options.mode === "interpretation-live") return { run: false, skipReason: "interpretation_live_mode" };
   if (options.freeLaneFailed && !options.force) {
     return { run: false, skipReason: "blocked_by_failed_free_lane" };
   }
@@ -291,6 +353,11 @@ export function toCanonicalJson(result: CanonicalEvalResult): Record<string, unk
         skipReason: result.lanes.auditLatency.skipReason,
         report: result.lanes.auditLatency.report,
       } } : {}),
+      ...(result.lanes.interpretationLive ? { interpretationLive: {
+        outcome: result.lanes.interpretationLive.outcome.toUpperCase(),
+        skipReason: result.lanes.interpretationLive.skipReason,
+        report: result.lanes.interpretationLive.report,
+      } } : {}),
     },
   };
 }
@@ -301,6 +368,7 @@ export async function runCanonicalEval(options: {
   force?: boolean;
   promptIds?: string[] | null;
   auditUrls?: string[];
+  interpretationLive?: InterpretationLiveArgs;
   print?: (line: string) => void;
   deps?: CanonicalEvalDeps;
 }): Promise<{ result: CanonicalEvalResult; codegenReport: EvalReport | null }> {
@@ -311,6 +379,9 @@ export async function runCanonicalEval(options: {
     normalizeAuditLatencyUrls(options.auditUrls ?? []);
   } else if (options.auditUrls?.length) {
     throw new Error("Audit URLs require the explicit audit-latency mode.");
+  }
+  if (options.mode === "interpretation-live" && (options.force || options.promptIds)) {
+    throw new Error("The interpretation live-eval cannot force failed free lanes or run codegen prompts.");
   }
   const followupResults = options.deps?.runFollowUp
     ? await options.deps.runFollowUp()
@@ -455,11 +526,32 @@ export async function runCanonicalEval(options: {
     }
   }
 
+  let interpretationLive: CanonicalEvalResult["lanes"]["interpretationLive"];
+  if (options.mode === "interpretation-live") {
+    const hasKey = options.deps?.hasInterpretationModelKey ??
+      (await import("./interpretation-live")).hasInterpretationLiveModelKey;
+    if (followup.outcome === "fail" || scaffold.outcome === "fail") {
+      interpretationLive = { name: "interpretation-live", outcome: "skipped", skipReason: "blocked_by_failed_free_lane", report: null };
+      print("Lane interpretation-live skipped — a free lane failed. No paid calls ran.");
+    } else if (!hasKey()) {
+      interpretationLive = { name: "interpretation-live", outcome: "infra_error", skipReason: "missing_model_key", report: null };
+      print("Lane interpretation-live unavailable: OPENAI_API_KEY or ANTHROPIC_API_KEY is required. No paid calls ran.");
+    } else {
+      print("Lane interpretation-live (PAID: real brief and interpretation calls, no codegen, no database writes)...");
+      const runLive = options.deps?.runInterpretationLive ??
+        (async (args: InterpretationLiveArgs & { print: (line: string) => void }) =>
+          (await import("./interpretation-live")).runInterpretationLiveEval(args));
+      const report = await runLive({ ...options.interpretationLive, print });
+      interpretationLive = { name: "interpretation-live", outcome: report.outcome, skipReason: null, report };
+    }
+  }
+
   const outcome = resolveCanonicalOutcome({
     followup: followup.outcome,
     scaffold: scaffold.outcome,
     codegen: codegen.outcome,
     auditLatency: auditLatency?.outcome,
+    interpretationLive: interpretationLive?.outcome,
   });
 
   return {
@@ -467,7 +559,11 @@ export async function runCanonicalEval(options: {
       timestamp: new Date().toISOString(),
       mode: options.mode,
       outcome,
-      lanes: { followup, scaffold, codegen, ...(auditLatency ? { auditLatency } : {}) },
+      lanes: {
+        followup, scaffold, codegen,
+        ...(auditLatency ? { auditLatency } : {}),
+        ...(interpretationLive ? { interpretationLive } : {}),
+      },
     },
     codegenReport,
   };

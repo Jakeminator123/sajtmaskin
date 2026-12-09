@@ -617,8 +617,8 @@ export const MATCH_FOLLOW_UP_INTENT_ENV_KEY = matchStrategyEnvKey("followUpInten
  */
 const MATCH_ENV_STRATEGIES: Record<MatchPoint, readonly MatchStrategy[]> = {
   followUpIntent: ["keyword", "small-llm"],
-  // PR-3: the shadow diff (resolve-base.ts) and v2 interpretation are wired.
-  capabilityDetection: ["keyword", "shadow"],
+  // PR-3 wired the shadow diff; PR-4 lets the validated interpretation decide.
+  capabilityDetection: ["keyword", "shadow", "interpretation"],
   // PR-7: the brief's `starter` and `domainProfile` (scaffolds/starter.ts,
   // domain-interpretation.ts). `embedding`/`keyword` name today's path.
   scaffoldSelection: ["embedding", "shadow", "interpretation"],
@@ -666,19 +666,20 @@ export function getMatchStrategy(point: MatchPoint): MatchStrategy {
 export type InterpretationMode = "keyword" | "shadow" | "interpretation";
 
 /**
- * Which of `shadow`/`interpretation` each point has wired in code. Etapp 1
- * (PR-1 to PR-3) wires only `capabilityDetection: ["shadow"]`, in PR-3
- * (v2 follow-up interpretation in site-brief-generation.ts, shadow diff in
- * resolve-base.ts); `interpretation` arrives point by point from PR-4 onwards.
- * PR-7 wires the starter points (`starter` in the first-build brief) and
- * `domainInference` (the brief's `domainProfile`, `motionLevel`,
- * `seasonalHints`). PR-8 wires `routePlan` (the brief's `pages` and
- * `qualityBar` on the first build). PR-10 wires `alinaTools` (shadow,
- * interpretation) and `alinaContextModel` (shadow only).
+ * Which of `shadow`/`interpretation` each point has wired in code. PR-3 wired
+ * `capabilityDetection: ["shadow"]` (v2 follow-up interpretation in
+ * site-brief-generation.ts, shadow diff in resolve-base.ts); PR-4 adds
+ * `interpretation` for it (the validated interpretation selects capabilities,
+ * safe default without one). PR-7 wires the starter points (`starter` in the
+ * first-build brief) and `domainInference` (the brief's `domainProfile`,
+ * `motionLevel`, `seasonalHints`). PR-8 wires `routePlan` (the brief's
+ * `pages` and `qualityBar` on the first build). PR-10 wires `alinaTools`
+ * (shadow, interpretation) and `alinaContextModel` (shadow only). Other
+ * points follow from PR-5 onwards.
  */
 const INTERPRETATION_MODES_WIRED: Record<MatchPoint, readonly InterpretationMode[]> = {
   followUpIntent: [],
-  capabilityDetection: ["shadow"],
+  capabilityDetection: ["shadow", "interpretation"],
   scaffoldSelection: ["shadow", "interpretation"],
   variantSelection: ["shadow", "interpretation"],
   domainInference: ["shadow", "interpretation"],
