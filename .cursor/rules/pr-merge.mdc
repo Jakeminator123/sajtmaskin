@@ -22,8 +22,11 @@ oberoende granskare kan utföra den. Ett produktnamn är inget eget krav.
    Ta aldrig bort `ci-tung` efter en röd tung körning; det är false-green.
    Lokalt körs plan och riktade kontroller, inte samma fulla profil en gång till.
 2. Läs GitHubs merge box, required GitHub-checks, reviews, kommentarer och deployment
-   för aktuell head. Ny head gör äldre resultat stale; strict/up-to-date-ruleset
-   binder merge till aktuell integrationsbas.
+   för aktuell head. Ny head gör äldre resultat stale och kräver ny CI och ny
+   `buggranskning`. `preview` är inte strict (ägarbeslut 2026-12-09): grenen
+   behöver inte vara uppdaterad mot `preview`, men textkonflikt kräver
+   uppdatering. `master` är strict/up-to-date och binder merge till aktuell
+   integrationsbas.
 3. Vanlig kod kräver relevant oberoende review. Säkerhet, betalning, databas och
    CI-behörigheter kräver riktad review och nödvändigt ownerbeslut registrerat
    som GitHub-review eller PR-kommentar. Requested changes, olösta trådar mot
@@ -39,7 +42,10 @@ oberoende granskare kan utföra den. Ett produktnamn är inget eget krav.
 5. En agent som utför en vanlig manuell preview-merge använder
    `gh pr merge --squash --match-head-commit <granskad head>`; ny head kräver
    ny review. Bara Dependabot-vägen använder native auto-merge. Aldrig
-   `--admin`. Kontrollera efteråt att push-CI och deployment startade.
+   `--admin`. Kontrollera efteråt att push-CI och deployment startade. Det
+   samlade resultatet prövas av push-CI på `preview` och av full CI på
+   promote-PR:n mot `master`; den som mergar flera PR i följd kontrollerar att
+   push-CI på `preview` är grön.
 
 ## Bug-koll i ChatGPT (före merge)
 
