@@ -502,7 +502,7 @@ vi.mock("@/lib/gen/stream/shared-own-engine-helpers", () => ({
   looksLikeIncompleteJson: vi.fn(() => false),
 }));
 
-import { buildBriefTrace, siteBriefSchema, tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
+import { buildBriefTrace, siteBriefSchema, tryGenerateCustomerIntent, tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { buildFollowUpBriefFromSnapshot } from "@/lib/gen/orchestration-snapshot";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { buildF3AwaitingInputUiPart } from "@/lib/gen/stream/f3-continuation";
@@ -2445,6 +2445,35 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(prompt).toContain("CAMPAIGN_CONTEXT_SENTINEL");
       // The draft is not handed over as files to edit.
       expect(buildFileContext).not.toHaveBeenCalled();
+    });
+
+    it("reads the interpretation from the campaign brief instead of making a call of its own", async () => {
+      // Spår E:s 30 kampanjbyggen: the phase dropped the brief's interpretation,
+      // so the handler made its own interpretation call (8 s limit), which
+      // timed out on 8 of 30 first builds in shadow.
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+      resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      const customerIntent = {
+        subject: { description: "Snickeri", evidence: "Snickarglädje AB" },
+        requested: [], excluded: [], preserve: [], references: [],
+      };
+      const brief = { projectTitle: "CAMPAIGN_BRIEF_SENTINEL", customerIntent };
+      const rawIntent = { version: 2, claims: "RAW_V2_SENTINEL" };
+      runCampaignFirstBuildPhase.mockImplementationOnce(async (...args: unknown[]) => {
+        (args[0] as { parsedMeta: { brief?: unknown } }).parsedMeta.brief = brief;
+        return { brief, context: "## First build for an invited company", interpretationCandidate: rawIntent };
+      });
+      pipeline();
+
+      const response = await post();
+
+      expect(response.status).toBe(200);
+      expect(vi.mocked(tryGenerateCustomerIntent)).not.toHaveBeenCalled();
+      expect(resolveOrchestrationBase).toHaveBeenCalledWith(expect.objectContaining({
+        brief,
+        customerIntent: expect.objectContaining({ subject: customerIntent.subject }),
+        interpretationCandidate: { value: rawIntent, source: "brief" },
+      }));
     });
 
     it("keeps the build going on the message alone when the invitation cannot be read", async () => {

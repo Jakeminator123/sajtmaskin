@@ -1025,15 +1025,20 @@ export async function handleMessageStreamRequest(
         // A turn that skips the customer interpretation on purpose keeps
         // today's capability path on `interpretation` (finding F1 on #2068).
         if (skipsCustomerIntent) interpretationShadow.interpretationExempt = true;
-        if (!skipsCustomerIntent && deltaBriefPhase.interpretationCandidate !== undefined) {
-          interpretationShadow.interpretationCandidate = { value: deltaBriefPhase.interpretationCandidate, source: "brief" };
+        // The turn's fresh brief: a delta brief on a follow-up, or the
+        // campaign's first-build brief (never both: the campaign phase needs a
+        // chat without a build). Its interpretation is read as on the ordinary
+        // first build, so the turn makes no interpretation call of its own.
+        const freshBriefCandidate = deltaBriefPhase.interpretationCandidate ?? campaignFirstBuild?.interpretationCandidate;
+        if (!skipsCustomerIntent && freshBriefCandidate !== undefined) {
+          interpretationShadow.interpretationCandidate = { value: freshBriefCandidate, source: "brief" };
         }
+        const freshBriefIntent = deltaBriefPhase.skipReason === "structured_prompt"
+          ? null
+          : (deltaBriefPhase.brief ?? campaignFirstBuild?.brief)?.customerIntent;
         const customerIntent = skipsCustomerIntent
           ? null
-          : readCustomerIntentForPrompt(
-              deltaBriefPhase.skipReason === "structured_prompt" ? null : deltaBriefPhase.brief?.customerIntent,
-              originalCustomerPrompt,
-            ) ?? await tryGenerateCustomerIntent({
+          : readCustomerIntentForPrompt(freshBriefIntent, originalCustomerPrompt) ?? await tryGenerateCustomerIntent({
               originalCustomerPrompt,
               modelTier: resolvedModelTier,
               assistModelHint: metaPromptAssistModel,
