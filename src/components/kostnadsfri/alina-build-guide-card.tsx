@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
-import { usePrefersReducedMotion } from "@/components/landing-v2/landing-hooks";
-import type { AlinaBuildGoal } from "@/lib/kostnadsfri/alina-build-guide";
+import { ALINA_BUILD_WAIT_NOTE, type AlinaBuildGoal } from "@/lib/kostnadsfri/alina-build-guide";
 import {
   clearAlinaBuildGuide,
   restoreAlinaBuildGuide,
@@ -23,10 +22,26 @@ import { AlinaPortrait } from "./alina-portrait";
  * byggarens eget lås, som skrivfältet, och ett nekat förslag kommer tillbaka.
  */
 
-/** Så länge visas ett råd innan nästa kommer av sig självt. */
-export const ALINA_BUILD_TIP_MS = 12_000;
+/**
+ * Så länge visas ett råd innan nästa kommer av sig självt. Lugn takt: fyra råd
+ * räcker drygt två minuter, och kortet stannar sedan på det sista.
+ */
+export const ALINA_BUILD_TIP_MS = 40_000;
+/**
+ * En pekare som vilar i kortet utan att röra sig håller råden stilla så här
+ * länge. Annars fastnar kortet på första rådet när det dyker upp under en
+ * pekare som bara råkar stå där (mätt 2026-12-09: «Råd 1 av 4» efter tre minuter).
+ */
+export const ALINA_BUILD_POINTER_REST_MS = 40_000;
 /** Efter turen: så länge väntar kortet på att byggarens nya version ska synas. */
 export const ALINA_BUILD_RESULT_GRACE_MS = 8_000;
+
+function subscribeVisibility(onChange: () => void): () => void {
+  document.addEventListener("visibilitychange", onChange);
+  return () => document.removeEventListener("visibilitychange", onChange);
+}
+const isPageHidden = () => document.visibilityState === "hidden";
+const isPageHiddenOnServer = () => false;
 
 const focus =
   "focus-visible:ring-2 focus-visible:ring-brand-teal focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 focus-visible:outline-none";
@@ -69,11 +84,15 @@ export function AlinaBuildGuideCard({
   const headingId = useId();
   const bodyId = useId();
   const goalId = useId();
-  const reducedMotion = usePrefersReducedMotion();
   const [index, setIndex] = useState(0);
-  /** The customer chose a tip, or is reading: the tips stop changing by themselves. */
+  /** The customer stepped through the tips or answered the question: the tips stop changing by themselves for good. */
   const [held, setHeld] = useState(false);
-  const [paused, setPaused] = useState(false);
+  /** Focus is inside the card. */
+  const [focused, setFocused] = useState(false);
+  /** The pointer moved inside the card within the last `ALINA_BUILD_POINTER_REST_MS`. */
+  const [pointing, setPointing] = useState(false);
+  const pointerRest = useRef<number | null>(null);
+  const hidden = useSyncExternalStore(subscribeVisibility, isPageHidden, isPageHiddenOnServer);
   const [goal, setGoal] = useState<AlinaBuildGoal | null>(null);
   const [collapsed, setCollapsed] = useState<boolean | null>(null);
   const isCollapsed = collapsed ?? startCollapsed;
@@ -91,13 +110,36 @@ export function AlinaBuildGuideCard({
 
   const finished = active?.phase === "finished";
   const built = Boolean(finished && latestVersionId && latestVersionId !== active?.baseVersionId);
-  const tipCount = guide?.tips.length ?? 0;
+  const lastTip = Math.max((guide?.tips.length ?? 0) - 1, 0);
+  const shownIndex = Math.min(index, lastTip);
 
+  // One tip at a time, at a calm pace, and it stops on the last tip instead of
+  // starting over. Each pause starts the wait again from the beginning. With
+  // reduced motion the tips still change, only without the fade (globals.css).
   useEffect(() => {
-    if (!active || finished || held || paused || reducedMotion || isCollapsed || tipCount < 2) return;
-    const timer = window.setInterval(() => setIndex((value) => (value + 1) % tipCount), ALINA_BUILD_TIP_MS);
-    return () => window.clearInterval(timer);
-  }, [active, finished, held, paused, reducedMotion, isCollapsed, tipCount]);
+    if (!active || finished || held || focused || pointing || hidden || isCollapsed || shownIndex >= lastTip) return;
+    const timer = window.setTimeout(() => setIndex((value) => Math.min(value + 1, lastTip)), ALINA_BUILD_TIP_MS);
+    return () => window.clearTimeout(timer);
+  }, [active, finished, held, focused, pointing, hidden, isCollapsed, shownIndex, lastTip]);
+
+  useEffect(
+    () => () => {
+      if (pointerRest.current !== null) window.clearTimeout(pointerRest.current);
+    },
+    [],
+  );
+  const stopPointing = () => {
+    if (pointerRest.current !== null) window.clearTimeout(pointerRest.current);
+    pointerRest.current = null;
+    setPointing(false);
+  };
+  // Only a pointer that moves counts: a card that appears under a pointer
+  // standing still (where «Bygg vår sajt» was) is not being read.
+  const notePointer = () => {
+    setPointing(true);
+    if (pointerRest.current !== null) window.clearTimeout(pointerRest.current);
+    pointerRest.current = window.setTimeout(stopPointing, ALINA_BUILD_POINTER_REST_MS);
+  };
 
   // The turn is over but no new version came: the chat has said what happened,
   // so Alina has nothing to add. The wait covers the version list catching up.
@@ -111,29 +153,34 @@ export function AlinaBuildGuideCard({
   // Between the end of the turn and the new version there is nothing to say.
   if (finished && !built) return null;
 
-  const tip = guide.tips[Math.min(index, guide.tips.length - 1)];
+  const tip = guide.tips[shownIndex];
   const step = (delta: number) => {
     setHeld(true);
     setIndex((value) => (value + delta + guide.tips.length) % guide.tips.length);
   };
+  // Datorn under bygget: uppe till höger, under förhandsvisningens verktygsrad.
+  // Förhandsvisningens startruta («Sajten startar») står mitt i, och kortets
+  // kropp slutar ovanför den även i ett lägre fönster. Klart bygge: nere till
+  // höger, eller uppe under sidhuvudet när chattens skrivfält svävar längs
+  // nederkanten. Mobil: under flikraden, så att chattens skrivfält och
+  // cookie-remsan är fria.
+  const place = built ? (avoidBottom ? "top" : "bottom") : "building";
 
   return (
     <aside
       aria-labelledby={headingId}
       data-testid="alina-build-guide"
       data-phase={built ? "done" : "building"}
-      // Datorn: nere till höger över förhandsvisningen, bredvid högerkantens list.
-      // Med hopfälld chatt svävar skrivfältet längs nederkanten, och då står
-      // kortet uppe under sidhuvudet. Mobil: under flikraden, så att chattens
-      // skrivfält och cookie-remsan är fria.
-      data-place={avoidBottom ? "top" : "bottom"}
+      data-place={place === "bottom" ? "bottom" : "top"}
       className={`fx-fade-in fixed right-3 z-30 flex w-[min(24rem,calc(100vw-1.5rem))] flex-col rounded-2xl border border-zinc-700 bg-zinc-950/95 text-zinc-100 shadow-2xl backdrop-blur-sm max-lg:top-24 lg:right-14 ${
-        avoidBottom ? "lg:top-20" : "lg:bottom-4"
+        place === "building" ? "lg:top-24" : place === "top" ? "lg:top-20" : "lg:bottom-4"
       }`}
-      onPointerEnter={() => setPaused(true)}
-      onPointerLeave={() => setPaused(false)}
-      onFocusCapture={() => setPaused(true)}
-      onBlurCapture={() => setPaused(false)}
+      onPointerMove={notePointer}
+      onPointerLeave={stopPointing}
+      onFocusCapture={() => setFocused(true)}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
+      }}
     >
       <div className="flex items-center gap-3 px-3 py-2.5">
         <AlinaPortrait />
@@ -141,9 +188,12 @@ export function AlinaBuildGuideCard({
           <h2 id={headingId} className="text-sm font-semibold text-zinc-50">
             Alina
           </h2>
-          <p className="truncate text-xs text-zinc-400">
-            {built ? "Första versionen är klar" : "Medan jag bygger er sajt"}
-          </p>
+          {built ? (
+            <p className="truncate text-xs text-zinc-400">Första versionen är klar</p>
+          ) : (
+            // Syns också i den hopfällda listen: utkastet är inte resultatet.
+            <p className="mt-0.5 text-xs text-zinc-300">{ALINA_BUILD_WAIT_NOTE}</p>
+          )}
         </div>
         <button
           type="button"
@@ -169,8 +219,14 @@ export function AlinaBuildGuideCard({
           isCollapsed
             ? "hidden"
             : `flex max-h-[min(32rem,calc(100dvh-14rem))] flex-col gap-3 overflow-y-auto overscroll-contain border-t border-zinc-800 px-3 pt-3 pb-3 ${
-                // Uppe under sidhuvudet: 5rem ovanför, kortets huvud och 15rem fritt nedanför.
-                avoidBottom ? "lg:max-h-[min(32rem,calc(100dvh-24rem))]" : ""
+                place === "building"
+                  ? // Under bygget: 6rem ovanför och kortets huvud (cirka 6rem); kroppen
+                    // slutar en bit ovanför fönstrets mitt, där startrutan börjar.
+                    "lg:max-h-[max(8rem,min(32rem,calc(50dvh-13.5rem)))]"
+                  : place === "top"
+                    ? // Uppe under sidhuvudet: 5rem ovanför, kortets huvud och 15rem fritt nedanför.
+                      "lg:max-h-[min(32rem,calc(100dvh-24rem))]"
+                    : ""
               }`
         }>
         {built ? (
@@ -181,7 +237,7 @@ export function AlinaBuildGuideCard({
           <div>
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium tracking-wide text-brand-teal uppercase">
-                Råd {Math.min(index, guide.tips.length - 1) + 1} av {guide.tips.length}
+                Råd {shownIndex + 1} av {guide.tips.length}
               </p>
               {guide.tips.length > 1 ? (
                 <div className="flex items-center">
@@ -194,7 +250,7 @@ export function AlinaBuildGuideCard({
                 </div>
               ) : null}
             </div>
-            {/* Råden byts av sig själva, så de läses inte upp varje gång; knapparna når alla. */}
+            {/* Råden byts av sig själva, så de läses inte upp varje gång (ingen aria-live); knapparna når alla. */}
             <div key={tip.id} className="fx-fade-in min-h-24">
               <p className="text-sm font-semibold text-zinc-50">{tip.title}</p>
               <p className="mt-1 text-sm text-zinc-300">{tip.text}</p>
