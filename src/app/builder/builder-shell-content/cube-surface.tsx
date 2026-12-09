@@ -357,6 +357,11 @@ export function BuilderCubeSurface({
         : "finish";
   const alinaChatSpeech = alinaSpeech("chat");
   const alinaFaceSpeech = alinaSpeech("avatar");
+  // Samma villkor utan rösten: scenen syns för kunden (byggguidens porträtt).
+  const alinaSeen = (where: "chat" | "avatar"): boolean =>
+    visible && !(where === "avatar" && alinaHiddenOnFace) && (cardsMode || activeFace === where);
+  const alinaChatSeen = alinaSeen("chat");
+  const alinaFaceSeen = alinaSeen("avatar");
   const alinaChatCube = useMemo<SajtagentAvatarCube>(
     () => ({
       shown: alinaShown,
@@ -367,14 +372,26 @@ export function BuilderCubeSurface({
       voice: alinaVoice,
       onVoiceChange: setAlinaVoice,
       speech: alinaChatSpeech,
+      seen: alinaChatSeen,
       stopped: alinaStopped,
       onUnavailable: stopAlina,
     }),
-    [alinaShown, setAlinaShown, alinaHost, alinaBusy, alinaVoice, setAlinaVoice, alinaChatSpeech, alinaStopped, stopAlina],
+    [
+      alinaShown,
+      setAlinaShown,
+      alinaHost,
+      alinaBusy,
+      alinaVoice,
+      setAlinaVoice,
+      alinaChatSpeech,
+      alinaChatSeen,
+      alinaStopped,
+      stopAlina,
+    ],
   );
   const alinaFaceCube = useMemo<SajtagentAvatarCube>(
-    () => ({ ...alinaChatCube, host: alinaHost === "avatar", speech: alinaFaceSpeech }),
-    [alinaChatCube, alinaHost, alinaFaceSpeech],
+    () => ({ ...alinaChatCube, host: alinaHost === "avatar", speech: alinaFaceSpeech, seen: alinaFaceSeen }),
+    [alinaChatCube, alinaHost, alinaFaceSpeech, alinaFaceSeen],
   );
   const answersVisible = visible &&
     (cardsMode ? !layout.folded.includes("answers") : activeFace === "answers" || (inlineConversation && activeFace === "chat"));

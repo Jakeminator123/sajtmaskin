@@ -1,4 +1,4 @@
-import { alinaPlanBuildHints } from "./alina-plan";
+import { ALINA_PLAN_PAGE_LIMIT, alinaPlanBuildHints } from "./alina-plan";
 import { buildAlinaQuestions } from "./alina-questions";
 import { readAlinaStyle, type AlinaStyleId } from "./alina-style";
 import {
@@ -124,6 +124,11 @@ export function buildCampaignFirstBuildContext(input: CampaignFirstBuildInput): 
   // The labels and instructions are the server's own (`alina-plan.ts`), not customer text.
   const plan = alinaPlanBuildHints(site, input.answers, input.sections)
     .map((section) => `- ${section.label}: ${section.hint}`);
+  // The route plan cuts pages over its ceiling from the end, so without this the
+  // last parts (contact among them) could vanish. The cube says the same (`alinaPlanLine`).
+  const pageLimit = plan.length > ALINA_PLAN_PAGE_LIMIT
+    ? `This first build makes at most ${ALINA_PLAN_PAGE_LIMIT} pages, the start page included, and the earliest parts in this order get them. Every part without a page of its own is a section on the start page: leave no part out.`
+    : null;
   // The cue and the label are the server's own (`alina-style.ts`), not customer text.
   const style = readAlinaStyle(input.style);
   const primaryAction = input.answers.find((answer) => answer.questionId === "action" && answer.kind !== "skipped");
@@ -144,7 +149,12 @@ export function buildCampaignFirstBuildContext(input: CampaignFirstBuildInput): 
     ["### Company (public register)", ...company].join("\n"),
     answers.length > 0 ? ["### The company's answers", ...answers].join("\n") : null,
     plan.length > 0
-      ? ["### The site's parts, chosen by the company", "Build exactly these parts, in this order, each as its own section or page. Add no other main parts, unless the customer's own message asks for one.", ...plan].join("\n")
+      ? [
+          "### The site's parts, chosen by the company",
+          "Build exactly these parts, in this order, each as its own section or page. Add no other main parts, unless the customer's own message asks for one.",
+          ...(pageLimit ? [pageLimit] : []),
+          ...plan,
+        ].join("\n")
       : null,
     ["### The draft the company saw (design reference, not code)", ...draftLines(site)].join("\n"),
   ].filter((block): block is string => Boolean(block)).join("\n\n");
