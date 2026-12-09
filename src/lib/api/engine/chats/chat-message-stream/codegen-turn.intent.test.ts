@@ -323,6 +323,22 @@ describe("codegen consumes the same effective metadata without late promotion", 
       expect(vi.mocked(resolveOrchestrationBase).mock.calls[0][1]).toEqual({ includeRemoteUiRecipes: false });
     },
   );
+  // Finding 1 on #2068 (51a151697): handler → codegen turn → follow-up input
+  // dropped the flag, so a skipped turn still got the safe default.
+  it("forwards interpretationExempt and the candidate to the orchestration", async () => {
+    const candidate = { value: { requested: [] }, source: "intent" as const };
+    await expect(runCodegenTurn({ ...params("freeform"), interpretationExempt: true, interpretationCandidate: candidate }))
+      .rejects.toBe(stopAtBoundary);
+    expect(vi.mocked(resolveOrchestrationBase).mock.calls[0][0]).toMatchObject({
+      interpretationExempt: true, interpretationCandidate: candidate,
+    });
+  });
+
+  it("an interpreted turn carries no exemption", async () => {
+    await expect(runCodegenTurn(params("freeform"))).rejects.toBe(stopAtBoundary);
+    expect(vi.mocked(resolveOrchestrationBase).mock.calls[0][0]).not.toHaveProperty("interpretationExempt");
+  });
+
   it("H07: an ordinary follow-up keeps the default catalog access", async () => {
     await expect(runCodegenTurn(params("audit"))).rejects.toBe(stopAtBoundary);
     expect(vi.mocked(resolveOrchestrationBase).mock.calls[0]).toHaveLength(1);

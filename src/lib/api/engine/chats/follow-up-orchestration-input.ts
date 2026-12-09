@@ -25,6 +25,8 @@ export interface BuildFollowUpOrchestrationInputParams {
   customerIntent?: OrchestrationInput["customerIntent"];
   /** Set only outside `keyword` (shadow); see {@link OrchestrationInput.interpretationCandidate}. */
   interpretationCandidate?: OrchestrationInput["interpretationCandidate"];
+  /** See {@link OrchestrationInput.interpretationExempt} (F1 on #2068). */
+  interpretationExempt?: boolean;
   buildIntent: BuildIntent;
   parsedMeta: Pick<
     ParsedChatRequestMeta,
@@ -223,6 +225,7 @@ export function buildFollowUpOrchestrationInput(
     customerIntent: params.customerIntent,
     agentCapabilityIds: params.parsedMeta.buildOrder?.references?.capabilities,
     ...(params.interpretationCandidate && { interpretationCandidate: params.interpretationCandidate }),
+    ...(params.interpretationExempt && { interpretationExempt: true }),
     priorDesignPlan: params.priorDesignPlan,
     routePlanPrompt,
     buildSpecPrompt: params.message,

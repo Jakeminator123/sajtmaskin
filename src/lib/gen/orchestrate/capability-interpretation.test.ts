@@ -188,8 +188,10 @@ describe("an exclusion of a provider needs a quote (§5.5)", () => {
       ...candidate(answer({ excluded: [claim("clerk-auth", "byt bort Clerk")] })),
     });
     expect(base.interpretationDecision).toMatchObject({ vetoedProviders: [], remove: [] });
-    expect(base.interpretationDecision?.dropped).toContain("clerk-auth:ungrounded_provider_veto");
+    expect(base.interpretationDecision?.dropped).toContain("auth:ungrounded_provider_veto");
     expect(base.removedCapabilities).not.toContain("auth");
+    // The reason reaches the decision log (finding 3 on #2068, 51a151697).
+    expect(decisionLogs()).toEqual([expect.objectContaining({ dropped: expect.arrayContaining(["auth:ungrounded_provider_veto"]) })]);
   });
 });
 

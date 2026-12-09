@@ -47,6 +47,8 @@ export async function runPlanModeTurn(params: {
   followUpIntentMessage: string;
   originalCustomerPrompt?: string;
   customerIntent?: import("@/lib/builder/customer-intent").CustomerIntent | null;
+  /** A turn that skips the customer interpretation on purpose (F1 on #2068). */
+  interpretationExempt?: boolean;
   metaBuildIntent: string | null;
   metaScaffoldMode: ScaffoldMode;
   parsedMeta: ParsedChatRequestMeta;
@@ -120,6 +122,7 @@ export async function runPlanModeTurn(params: {
       message: followUpIntentMessage,
       originalCustomerPrompt: params.originalCustomerPrompt,
       customerIntent: params.customerIntent,
+      interpretationExempt: params.interpretationExempt,
       buildIntent: parsedMeta.buildIntent,
       parsedMeta,
       resolvedImageGenerations,
