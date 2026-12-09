@@ -402,9 +402,12 @@ export function createCodeGenSSEStream(
           : knownUsage;
         // The served tier when no step reported it. Resolves together with the
         // usage: either awaited just above, or by the done path before it
-        // passes knownUsage.
-        const providerMetadata = result.providerMetadata != null
-          ? await Promise.resolve(result.providerMetadata).catch(() => null)
+        // passes knownUsage. The AI SDK getter returns a new promise on every
+        // read, and it rejects when the stream was aborted: read it once and
+        // catch that same promise, or the rejection goes unhandled.
+        const pendingProviderMetadata = result.providerMetadata;
+        const providerMetadata = pendingProviderMetadata != null
+          ? await Promise.resolve(pendingProviderMetadata).catch(() => null)
           : undefined;
         recordLlmUsage({
           ...common,
