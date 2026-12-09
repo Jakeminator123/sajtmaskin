@@ -20,6 +20,10 @@ import { readExplicitUnsplashPhotoIds, trustedUnsplashUrl } from "./unsplash-sto
 import type { StockPhotoCredit } from "./verified-stock-photos";
 import type { PriorityPhotoBinding } from "./image-materializer";
 import { homepagePhotoFiles, homepagePhotoScope } from "./homepage-photo-scope";
+import {
+  findJsxNode, firstViewHasOwnVisual, headingIntroGap, INSERTED_OPENING_ATTRIBUTE, insertedOpeningFrame,
+  isChildless, jsxAttributeValue, jsxTag, openingHeadingContainer, opensTextBlock,
+} from "./opening-placement";
 
 type LiteralEdit = { span: ImageLiteralSpan; value?: ImageResolvedAttribute["value"]; raw?: string };
 type StockSlot = NonNullable<ImageSourceSpan["stockSlot"]>;
@@ -148,7 +152,9 @@ export function markDirectPriorityStockPhotos(
 }
 
 /** An explicit opening request can still be placed if the model only wrote
- * the text. Insert at the single unambiguous heading owned by the homepage. */
+ * the text. Insert at the single unambiguous heading owned by the homepage,
+ * unless that first view already shows its own image or illustration. A
+ * photo the customer chose or uploaded is placed either way. */
 export function ensureRequestedOpeningPhoto(
   content: string,
   openingImage: OpeningImagePlan | undefined,
@@ -191,7 +197,7 @@ export function ensureRequestedOpeningPhoto(
       return priority && !/(?:\blogo\b|\blogotyp\b|\bemblem\b)/i.test(alt);
     })) return content;
   }
-  const headings: Array<{ file: CodeFile; end: number }> = [];
+  const headings: Array<{ file: CodeFile; heading: ts.JsxElement; source: ts.SourceFile }> = [];
   for (const file of emitted) {
     const mounted = mountedByPath.get(file.path.replace(/\\/g, "/"));
     if (!mounted?.size) continue;
@@ -200,16 +206,24 @@ export function ensureRequestedOpeningPhoto(
       if (ts.isJsxElement(node) && node.openingElement.tagName.getText(source) === "h1" &&
           mounted?.get(node.end) === 1 &&
           (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))) {
-        headings.push({ file, end: node.end });
+        headings.push({ file, heading: node, source });
       }
       ts.forEachChild(node, visit);
     }
     visit(source);
   }
   if (headings.length !== 1) return content;
-  const { file, end } = headings[0];
+  const { file, heading, source } = headings[0];
+  const customerPhoto = openingImage.selected?.source === "customer-choice" || openingImage.selected?.source === "customer-upload";
+  const container = openingHeadingContainer(heading, source);
+  if (!customerPhoto && firstViewHasOwnVisual({
+    home, homepageFiles, files: merged, headingPath: file.path.replace(/\\/g, "/"),
+    heading: { start: heading.getStart(source), end: heading.end },
+    container: { start: container.getStart(source), end: container.end },
+  })) return content;
+  const { end } = heading;
   const params = new URLSearchParams({ role: "hero", text: openingImage.requestedSubject });
-  const markup = `<figure data-stock-photo-frame><img src={${JSON.stringify(`/placeholder.svg?${params}`)}} alt={${JSON.stringify(openingImage.requestedSubject)}} data-stock-photo-role="hero" /></figure>`;
+  const markup = `<figure data-stock-photo-frame ${INSERTED_OPENING_ATTRIBUTE}><img src={${JSON.stringify(`/placeholder.svg?${params}`)}} alt={${JSON.stringify(openingImage.requestedSubject)}} data-stock-photo-role="hero" /></figure>`;
   return replaceCodeProjectFileContent(content, file, file.content.slice(0, end) + markup + file.content.slice(end));
 }
 
@@ -223,6 +237,19 @@ export function priorityPhotoUrls(file: { name: string; content: string }) {
     isBoundPhotoSlot(stockSlot) ? [url] : []);
 }
 
+// A quiet panel in the surrounding text color keeps the layout's photo area
+// without a fixed dark color that ignores the site's palette.
+const FALLBACK_GRAPHIC = `<div aria-hidden="true" data-stock-photo-fallback="graphic" style={{minHeight:"clamp(10rem, 26vw, 23rem)", width:"100%", backgroundColor:"color-mix(in srgb, currentColor 6%, transparent)", backgroundImage:"repeating-linear-gradient(135deg, color-mix(in srgb, currentColor 9%, transparent) 0 1px, transparent 1px 18px)"}} />`;
+// Saved before 2026-12-09. Settled on the next finalize that emits the file.
+const LEGACY_FALLBACK_GRAPHIC = `<div aria-hidden="true" data-stock-photo-fallback="graphic" style={{minHeight:"clamp(10rem, 26vw, 23rem)", width:"100%", backgroundColor:"#192724", backgroundImage:${JSON.stringify(`url("${STOCK_PHOTO_FALLBACK}")`)}, backgroundPosition:"center", backgroundSize:"cover"}} />`;
+const withoutSpace = (value: string) => value.replace(/\s+/g, "");
+
+/** Remove the node only where JSX children can lose it without changing syntax. */
+function removableSpan(node: ts.Node | undefined, source: ts.SourceFile) {
+  return node && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))
+    ? { start: node.getStart(source), end: node.end } : undefined;
+}
+
 export function applyStockPhotoFallback(
   content: string,
   failedUrls?: ReadonlySet<string>,
@@ -231,21 +258,68 @@ export function applyStockPhotoFallback(
   if (!content.includes(STOCK_PHOTO_FALLBACK) && (!failedUrls?.size || !/data-stock-photo-(?:crop|role)=/.test(content))) return content;
   return editJsx(content, (file, refs) => {
     const edits = new Map<number, LiteralEdit>();
+    let source: ts.SourceFile | undefined;
     for (const { url, stockSlot } of refs) {
       if (!stockSlot || (url !== STOCK_PHOTO_FALLBACK && (!failedUrls?.has(url) || !isBoundPhotoSlot(stockSlot)))) continue;
       const { fallbackFrame, media } = stockSlot;
       const span = fallbackFrame ?? media;
       if (edits.has(span.start)) continue;
       onReplaced?.(url);
+      // An opening this phase inserted, or any photo slot between the heading
+      // and the intro, leaves no trace. Elsewhere the layout keeps its area.
+      source ??= createTsxSourceFile(file.name, file.content);
+      const node = findJsxNode(source, span);
+      const removed = node && removableSpan(insertedOpeningFrame(node) ?? headingIntroGap(node, source), source);
+      if (removed) {
+        edits.set(removed.start, { span: removed, raw: "" });
+        continue;
+      }
       // The title and action stay in the normal document flow. The replacement
       // needs no external image, Javascript, alt text or invented caption.
-      const graphic = `<div aria-hidden="true" data-stock-photo-fallback="graphic" style={{minHeight:"clamp(10rem, 26vw, 23rem)", width:"100%", backgroundColor:"#192724", backgroundImage:${JSON.stringify(`url("${STOCK_PHOTO_FALLBACK}")`)}, backgroundPosition:"center", backgroundSize:"cover"}} />`;
       const captions = fallbackFrame?.captions.map(({ start, end }) => file.content.slice(start, end)
         .replace(/^<figcaption\b/, "<div").replace(/<\/figcaption(?=\s*>$)/, "</div")).join("") ?? "";
-      edits.set(span.start, { span, raw: captions ? `<>${graphic}${captions}</>` : graphic });
+      edits.set(span.start, { span, raw: captions ? `<>${FALLBACK_GRAPHIC}${captions}</>` : FALLBACK_GRAPHIC });
     }
     return [...edits.values()];
   });
+}
+
+/** Saved fallback graphics: drop the ones between the heading and the intro
+ * and give the remaining older ones the current panel. A model that rebuilt
+ * the hero can carry the old box along in its own markup to where the heading
+ * stood (campaign build 25); that copy goes too when it opens a text block. */
+export function settleOpeningFallbacks(content: string): string {
+  if (!content.includes("data-stock-photo-fallback")) return content;
+  const settle = (name: string, text: string) => {
+    if (!text.includes("data-stock-photo-fallback")) return text;
+    const source = createTsxSourceFile(name, text);
+    const edits: LiteralEdit[] = [];
+    function visit(node: ts.Node) {
+      if ((ts.isJsxSelfClosingElement(node) || ts.isJsxElement(node)) && jsxTag(node, source) === "div" &&
+          jsxAttributeValue(node, "data-stock-photo-fallback") === "graphic") {
+        if (!isChildless(node)) return;
+        const markup = withoutSpace(node.getText(source));
+        const current = markup === withoutSpace(FALLBACK_GRAPHIC);
+        const modelCopy = !current && markup !== withoutSpace(LEGACY_FALLBACK_GRAPHIC);
+        const removed = removableSpan(headingIntroGap(node, source) ??
+          (modelCopy && opensTextBlock(node, source) ? node : undefined), source);
+        if (removed) edits.push({ span: removed, raw: "" });
+        else if (!current) edits.push({ span: { start: node.getStart(source), end: node.end }, raw: FALLBACK_GRAPHIC });
+        return;
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+    return rewrite(text, edits);
+  };
+  const project = parseCodeProject(content);
+  if (!project.files.length) return settle("source.tsx", content);
+  for (const file of project.files) {
+    if (!JSX_FILE.test(file.path)) continue;
+    const next = settle(file.path, file.content);
+    if (next !== file.content) content = replaceCodeProjectFileContent(content, file, next);
+  }
+  return content;
 }
 
 // Keep the subject fixed across responsive layouts. Next's fill mode takes
