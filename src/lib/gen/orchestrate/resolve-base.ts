@@ -66,16 +66,20 @@ import type { PlannedRoute } from "../route-plan";
 import {
   inferPreGenerationContracts,
   resolveProviderSwitchRemovedCapabilities,
+  type ContractInterpretation,
+  type PreGenerationContractContext,
 } from "../contract/pre-generation-contracts";
 import { buildDossierIntegrationPlan } from "../contract/provider-compatibility";
 import { detectProjectProviderEvidence } from "../contract/project-provider-evidence";
 import { getInterpretationMode, getPreGenerationContractsConfigFromManifest } from "@/lib/ai-models/load-manifest";
 import {
+  contractInterpretationFromDecision,
   logCapabilityInterpretationShadow,
   logInterpretationDecision,
   selectedInterpretationIds,
   validateInterpretation,
 } from "./interpretation";
+import { logInterpretationShadowDiff } from "./interpretation-shadow";
 import { buildOrchestrationContract } from "../orchestration-contract";
 import { deriveBuildSpec } from "../build-spec";
 import { isTargetedRepairPrompt } from "../build-spec/prompt-patterns";
@@ -129,6 +133,15 @@ function routeNameForRestoredPath(path: string, buildIntent: BuildIntent): strin
     .join(" ")
     .trim();
   return label ? label.charAt(0).toUpperCase() + label.slice(1) : "Route";
+}
+
+/** Contract entries for the `integrationContracts` shadow diff: manifest keys only, never customer text. */
+function contractShadowEntries({ contracts }: PreGenerationContractContext): string[] {
+  return [
+    ...contracts.integrations.map((integration) =>
+      `${integration.dossierCapability ?? integration.kind ?? "integration"}:${integration.providerKey ?? "unresolved"}`),
+    `data-mode:${contracts.dataMode}`,
+  ];
 }
 
 /**
@@ -187,8 +200,8 @@ export async function resolveOrchestrationBase(
   const intentSourcePrompt = input.originalCustomerPrompt ?? input.capabilitiesPrompt ?? input.rawPrompt ?? prompt;
   const literalCustomerExclusions = detectLiteralCustomerExclusions(intentSourcePrompt);
   const globalVideoExclusion = readGlobalVideoExclusion(intentSourcePrompt);
-  // PR-4: on `interpretation` a site analysis keeps today's path until its own
-  // point is wired (PR-5, `auditCapabilities`).
+  // A site analysis keeps today's path (`interpretationExempt`) unless
+  // `auditCapabilities` is `interpretation` too (create-chat-stream-post.ts).
   const interpreting = !input.interpretationExempt &&
     getInterpretationMode("capabilityDetection") === "interpretation";
   const parsedIntent = interpreting
@@ -228,6 +241,7 @@ export async function resolveOrchestrationBase(
         presentCapabilities: resolvedMode === "followUp"
           ? resolveCapabilitiesPresentInVersion(input.previousFilePaths ?? []) : [],
         clickedCapabilities: catalogChoices,
+        suggestedCapabilities: input.interpretationSuggestions,
       })
     : null;
   const interpretedIds = new Set(interpretationDecision ? selectedInterpretationIds(interpretationDecision) : []);
@@ -924,18 +938,36 @@ export async function resolveOrchestrationBase(
     input.previousFiles ?? [],
     getPreGenerationContractsConfigFromManifest().providerRules,
   );
-  const preGenerationContracts = filterRemovedCapabilitiesFromContracts(
+  // PR-5 (`integrationContracts`): the contracts read the decision that
+  // `capabilityDetection = interpretation` made; without a decision they keep
+  // today's path. The prompt then serves only the stop-only safety net (D3),
+  // so it is the customer's own order, not the claims' descriptions.
+  const contractsMode = getInterpretationMode("integrationContracts");
+  const contractInterpretation = interpretationDecision && contractsMode !== "keyword"
+    ? contractInterpretationFromDecision(interpretationDecision, (customerIntent?.references ?? []).map(({ name }) => name))
+    : null;
+  const inferContracts = (interpretation: ContractInterpretation | null) => filterRemovedCapabilitiesFromContracts(
     inferPreGenerationContracts({
-      prompt: providerPrompt,
+      prompt: interpretation ? intentSourcePrompt : providerPrompt,
       buildIntent: effectiveBuildIntent,
       brief,
       capabilities,
       inheritedIntegrations: input.followUpContract?.inheritedProviderContracts,
       projectProviderEvidence,
+      interpretation,
     }),
     [...customerRemovedCapabilities, ...inheritedRemovals],
     excluded.ids.size ? excluded.excludesIntegration : undefined,
   );
+  const preGenerationContracts = inferContracts(contractsMode === "interpretation" ? contractInterpretation : null);
+  if (contractsMode === "shadow" && contractInterpretation && interpretationDecision) {
+    logInterpretationShadowDiff({
+      point: "integrationContracts",
+      source: interpretationDecision.source,
+      keyword: contractShadowEntries(preGenerationContracts),
+      interpretation: contractShadowEntries(inferContracts(contractInterpretation)),
+    });
+  }
   const clearRedesign = input.followUpIntent === "clear-redesign";
   const openInitialComposition = resolvedMode === "init" &&
     !initBuildChoices?.variantId && !initBuildChoices?.heroChoice;

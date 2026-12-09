@@ -27,6 +27,8 @@ describe("getMatchStrategy (manifest matching block)", () => {
       scaffoldSelection: "embedding",
       variantSelection: "embedding",
       domainInference: "keyword",
+      integrationContracts: "keyword",
+      auditCapabilities: "keyword",
     };
     for (const point of MATCH_POINTS) {
       expect(getMatchStrategy(point)).toBe(expected[point]);
@@ -72,6 +74,8 @@ describe("SAJTMASKIN_MATCH_<POINT> and the interpretation axis (tolkningsplanen 
       "SAJTMASKIN_MATCH_SCAFFOLD_SELECTION",
       "SAJTMASKIN_MATCH_VARIANT_SELECTION",
       "SAJTMASKIN_MATCH_DOMAIN_INFERENCE",
+      "SAJTMASKIN_MATCH_INTEGRATION_CONTRACTS",
+      "SAJTMASKIN_MATCH_AUDIT_CAPABILITIES",
     ]);
     expect(MATCH_FOLLOW_UP_INTENT_ENV_KEY).toBe("SAJTMASKIN_MATCH_FOLLOW_UP_INTENT");
   });
@@ -113,6 +117,21 @@ describe("SAJTMASKIN_MATCH_<POINT> and the interpretation axis (tolkningsplanen 
       expect(getInterpretationMode(point)).toBe("keyword");
     }
   });
+
+  it.each(["integrationContracts", "auditCapabilities"] as const)(
+    "lets one deployment set %s to shadow or interpretation on its own (PR-5)",
+    (point) => {
+      for (const value of ["shadow", "interpretation"] as const) {
+        process.env[matchStrategyEnvKey(point)] = value;
+        expect(getInterpretationMode(point)).toBe(value);
+        for (const other of MATCH_POINTS) {
+          if (other !== point) expect(getInterpretationMode(other)).toBe("keyword");
+        }
+      }
+      process.env[matchStrategyEnvKey(point)] = "small-llm";
+      expect(getMatchStrategy(point)).toBe("keyword");
+    },
+  );
 
   it.each(["small-llm", "embedding", "", "shdow", "interpret"])(
     "keeps capabilityDetection on keyword for the env value %j it does not accept",

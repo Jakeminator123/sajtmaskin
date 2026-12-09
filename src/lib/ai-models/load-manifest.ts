@@ -269,6 +269,8 @@ export const MATCH_POINTS = [
   "scaffoldSelection",
   "variantSelection",
   "domainInference",
+  "integrationContracts",
+  "auditCapabilities",
 ] as const;
 export type MatchPoint = (typeof MATCH_POINTS)[number];
 
@@ -278,6 +280,8 @@ const matchingSchema = z.object({
   scaffoldSelection: matchStrategyEnum.optional(),
   variantSelection: matchStrategyEnum.optional(),
   domainInference: matchStrategyEnum.optional(),
+  integrationContracts: matchStrategyEnum.optional(),
+  auditCapabilities: matchStrategyEnum.optional(),
   notes: z.string().optional(),
 });
 
@@ -582,6 +586,8 @@ const MATCH_STRATEGY_DEFAULTS: Record<MatchPoint, MatchStrategy> = {
   scaffoldSelection: "embedding",
   variantSelection: "embedding",
   domainInference: "keyword",
+  integrationContracts: "keyword",
+  auditCapabilities: "keyword",
 };
 
 /**
@@ -613,6 +619,9 @@ const MATCH_ENV_STRATEGIES: Record<MatchPoint, readonly MatchStrategy[]> = {
   scaffoldSelection: [],
   variantSelection: [],
   domainInference: [],
+  // PR-5: provider contracts and dataMode, and the site analysis's capability seeds.
+  integrationContracts: ["keyword", "shadow", "interpretation"],
+  auditCapabilities: ["keyword", "shadow", "interpretation"],
 };
 
 /**
@@ -652,7 +661,11 @@ export type InterpretationMode = "keyword" | "shadow" | "interpretation";
  * `capabilityDetection: ["shadow"]` (v2 follow-up interpretation in
  * site-brief-generation.ts, shadow diff in resolve-base.ts); PR-4 adds
  * `interpretation` for it (the validated interpretation selects capabilities,
- * safe default without one). Other points follow from PR-5 onwards.
+ * safe default without one). PR-5 wires `integrationContracts` (provider
+ * contracts and `dataMode` from the decision; it reads the decision that
+ * `capabilityDetection = interpretation` makes and stays on today's path
+ * without one) and `auditCapabilities` (a site analysis seeds no capability
+ * from its words; the seeds become suggestions).
  */
 const INTERPRETATION_MODES_WIRED: Record<MatchPoint, readonly InterpretationMode[]> = {
   followUpIntent: [],
@@ -660,6 +673,8 @@ const INTERPRETATION_MODES_WIRED: Record<MatchPoint, readonly InterpretationMode
   scaffoldSelection: [],
   variantSelection: [],
   domainInference: [],
+  integrationContracts: ["shadow", "interpretation"],
+  auditCapabilities: ["shadow", "interpretation"],
 };
 
 /**

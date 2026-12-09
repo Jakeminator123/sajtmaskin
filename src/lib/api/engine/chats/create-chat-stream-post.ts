@@ -1,5 +1,5 @@
 import { detachGenerationFromClient, generationAbortSignal, keepGenerationCleanupAlive, runWithGenerationWork, watchGenerationStop } from "@/lib/gen/stream/generation-work";
-import { getAiModelsManifest } from "@/lib/ai-models/load-manifest";
+import { getAiModelsManifest, getInterpretationMode } from "@/lib/ai-models/load-manifest";
 import { ENGINE_ROUTE_MAX_DURATION_SECONDS } from "@/lib/gen/defaults";
 import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
 import { withPromptToDoneMetricResponse } from "@/lib/observability/prompt-to-done-stream";
@@ -30,6 +30,7 @@ import {
 import { readCustomerIntentForPrompt, readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
 import { tryGenerateCustomerIntent, tryGenerateServerAutoBrief, type BriefTrace } from "@/lib/builder/site-brief-generation";
 import type { OrchestrationInput } from "@/lib/gen/orchestrate";
+import { logInterpretationShadowDiff } from "@/lib/gen/orchestrate/interpretation-shadow";
 import { splitStudioPageCopy, STUDIO_PAGE_COPY_GUIDANCE } from "@/lib/builder/studio-page-outline";
 import { resolveAppProjectIdForRequest } from "@/lib/tenant";
 import {
@@ -322,7 +323,22 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               sessionId,
             });
         const auditHints = auditPayload ? deriveAuditInitHints(auditPayload) : null;
-        const auditContext = auditPayload ? buildAuditBriefContext(auditPayload) : undefined;
+        // PR-5 (`auditCapabilities`): on `interpretation` the analysis seeds no
+        // capability from its words; the brief reads the analysis facts, and the
+        // seeds only become suggestions in the decision.
+        const auditCapabilitiesMode = auditPayload ? getInterpretationMode("auditCapabilities") : "keyword";
+        const auditSeedsCapabilities = auditCapabilitiesMode !== "interpretation";
+        if (auditPayload && auditCapabilitiesMode === "shadow") {
+          logInterpretationShadowDiff({
+            point: "auditCapabilities",
+            source: "fallback",
+            keyword: auditHints?.requestedCapabilities ?? [],
+            interpretation: [],
+          });
+        }
+        const auditContext = auditPayload
+          ? buildAuditBriefContext(auditPayload, { seedCapabilities: auditSeedsCapabilities })
+          : undefined;
         const codegenMessage = auditPayload ? buildAuditCodegenPrompt(auditPayload) : proposedMessage;
         if (auditHints) {
           parsedMeta = {
@@ -580,9 +596,16 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         }
         // Filled only outside `keyword` (tryGenerateCustomerIntent calls back then;
         // on `interpretation` the brief's raw v2 customerIntent comes first).
-        // A site analysis keeps today's capability path until PR-5.
-        const interpretationShadow: Pick<OrchestrationInput, "interpretationCandidate" | "interpretationExempt"> =
-          auditPayload ? { interpretationExempt: true } : {};
+        // A site analysis keeps today's capability path unless
+        // auditCapabilities is `interpretation`; then its seeds are suggestions.
+        const interpretationShadow: Pick<
+          OrchestrationInput,
+          "interpretationCandidate" | "interpretationExempt" | "interpretationSuggestions"
+        > = !auditPayload
+          ? {}
+          : auditSeedsCapabilities
+            ? { interpretationExempt: true }
+            : { interpretationSuggestions: auditHints?.requestedCapabilities ?? [] };
         const interpretsCustomer = !metaPromptSourceTechnical && (!metaPromptSourcePreservePayload || explicitOriginal) && !auditPayload;
         if (interpretsCustomer && serverAutoBriefCandidate !== undefined) {
           interpretationShadow.interpretationCandidate = { value: serverAutoBriefCandidate, source: "brief" };
@@ -600,7 +623,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             })
           : null;
         let effectiveBrief = clientBriefFromMeta ?? serverAutoBrief;
-        if (effectiveBrief && auditHints?.requestedCapabilities.length) {
+        if (effectiveBrief && auditSeedsCapabilities && auditHints?.requestedCapabilities.length) {
           effectiveBrief = mergeRequestedCapabilities(
             effectiveBrief,
             auditHints.requestedCapabilities,

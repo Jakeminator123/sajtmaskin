@@ -229,6 +229,8 @@ export const serverSchema = z.object({
   SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS: z.string().optional(),
   SAJTMASKIN_MATCH_FOLLOW_UP_INTENT: z.string().optional(),
   SAJTMASKIN_MATCH_CAPABILITY_DETECTION: z.string().optional(),
+  SAJTMASKIN_MATCH_INTEGRATION_CONTRACTS: z.string().optional(),
+  SAJTMASKIN_MATCH_AUDIT_CAPABILITIES: z.string().optional(),
   SAJTMASKIN_ASSIST_MAX_OUTPUT_TOKENS: z.string().optional(),
   SAJTMASKIN_MAX_PROMPT_HANDOFF_CHARS: z.string().optional(),
   SAJTMASKIN_VERIFIER_MAX_OUTPUT_TOKENS: z.string().optional(),

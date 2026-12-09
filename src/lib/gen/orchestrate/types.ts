@@ -65,11 +65,16 @@ export interface OrchestrationInput {
     source: import("./interpretation-shadow").InterpretationSource;
   };
   /**
-   * PR-4: this turn keeps today's capability path even when
+   * This turn keeps today's capability path even when
    * matching.capabilityDetection is `interpretation`. Set for a site analysis
-   * until `auditCapabilities` is wired (PR-5).
+   * while matching.auditCapabilities is `keyword` or `shadow`.
    */
   interpretationExempt?: boolean;
+  /**
+   * Capabilities a site analysis found (`auditCapabilities = interpretation`).
+   * The decision turns them into suggestions only, never a selection (D6).
+   */
+  interpretationSuggestions?: readonly string[];
   priorDesignPlan?: import("@/lib/builder/design-plan").DesignPlan | null;
   /**
    * User's original message before any wrapping/optimization. Used downstream
