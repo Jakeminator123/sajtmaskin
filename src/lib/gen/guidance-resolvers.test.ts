@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { DOMAIN_PROFILES } from "@/lib/builder/domain-inference";
 import {
@@ -60,6 +60,41 @@ describe("domain guidance for everyday industries", () => {
         .domainProfile,
     ).toBe("trades");
     expect(buildDomainContractHints("publishing").length).toBeGreaterThan(0);
+  });
+
+  it("takes motion and season from the brief under domainInference interpretation (PR-8)", () => {
+    // "static site" is a strict static word; "juli" contains "jul".
+    const order = { ...baseInput, userPrompt: "En static site för vår sommarfest i juli" };
+    const today = resolveGuidanceBlocks({ ...order, briefMotionLevel: "lively", domainInference: "keyword" });
+    expect(today.motionProfile).toBe("static");
+    expect(today.seasonalPaletteGuidance.length).toBeGreaterThan(0);
+
+    const interpreted = resolveGuidanceBlocks({ ...order, briefMotionLevel: "lively", domainInference: "interpretation" });
+    expect(interpreted.motionProfile).toBe("lively");
+    expect(interpreted.seasonalPaletteGuidance).toEqual([]);
+    expect(resolveGuidanceBlocks({ ...order, domainInference: "interpretation" }).motionProfile).toBe("balanced");
+    expect(resolveGuidanceBlocks({
+      ...order, domainInference: "interpretation", briefSeasonalHints: ["midsommar"],
+    }).seasonalPaletteGuidance.join(" ")).toContain("midsommar");
+  });
+
+  it("logs motion and season ids in domainInference shadow and keeps today's guidance", () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    try {
+      const order = { ...baseInput, userPrompt: "En static site för vår sommarfest i juli", briefMotionLevel: "lively" as const };
+      const shadow = resolveGuidanceBlocks({ ...order, domainInference: "shadow" });
+      expect(shadow.motionProfile).toBe("static");
+      const diff = info.mock.calls.find(([message]) => message === "[interpretation] diff")?.[1];
+      expect(diff).toMatchObject({
+        point: "domainInference",
+        source: "brief",
+        keywordOnly: ["motion:static", "season:on"],
+        interpretationOnly: ["motion:lively", "season:off"],
+      });
+      expect(JSON.stringify(diff)).not.toMatch(/sommarfest|juli/);
+    } finally {
+      info.mockRestore();
+    }
   });
 
   it("reads no words for the industry under matching.domainInference interpretation (PR-7)", () => {

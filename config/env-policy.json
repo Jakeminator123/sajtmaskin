@@ -1323,7 +1323,7 @@
       "key": "SAJTMASKIN_MATCH_DOMAIN_INFERENCE",
       "classification": "environment_specific",
       "recommendedVercelTargets": ["preview"],
-      "notes": "Deployment-scoped override of matching.domainInference (SAJTMASKIN_MATCH_<POINT>). Values: keyword | shadow | interpretation. No extra model call: the brief already sets domainProfile. shadow logs the difference between inferDomain(prompt) and the brief's profile as [interpretation] diff once per generation. interpretation uses the brief's profile for the variant score and the domain guidance, and general without one. Set only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+      "notes": "Deployment-scoped override of matching.domainInference (SAJTMASKIN_MATCH_<POINT>). Values: keyword | shadow | interpretation. No extra model call: the brief already sets domainProfile, motionLevel and seasonalHints. shadow logs the difference between inferDomain(prompt) and the brief's profile, and the motion profile and seasonal palette with and without the word lists (motion:/season: ids), as [interpretation] diff. interpretation uses the brief's profile for the variant score and the domain guidance (general without one), the brief's motionLevel (balanced without one; strict static words no longer override it) and only the brief's seasonalHints for the seasonal palette. Set only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
     },
     {
       "key": "SAJTMASKIN_MATCH_ROUTE_PLAN",

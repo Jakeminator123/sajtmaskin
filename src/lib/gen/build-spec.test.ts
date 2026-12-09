@@ -1083,3 +1083,63 @@ describe("deriveBuildSpec — Byggval complexityHint", () => {
     expect(withHint.contextPolicyScore).toBe(without.contextPolicyScore);
   });
 });
+
+describe("build budget under matching.routePlan (tolkningsplanen PR-8)", () => {
+  const init = {
+    prompt: "Bygg en snygg hemsida för ett arkitektkontor.",
+    buildIntent: "website" as const,
+    generationMode: "init" as const,
+    resolvedScaffold: null,
+    routePlan: marketingRoutePlan,
+    preGenerationContracts: emptyContracts,
+    promptStrategyMeta: { strategy: "direct" as const, promptType: "freeform" as const, complexityScore: 5 },
+    brief: { motionLevel: "lively" },
+  };
+
+  it("reads quality and complexity words on the default path", () => {
+    const spec = deriveBuildSpec(init);
+    expect(spec).toMatchObject({ qualityTarget: "premium", contextPolicy: "heavy" });
+  });
+
+  it("uses only the brief and Byggval in interpretation", () => {
+    vi.stubEnv("SAJTMASKIN_MATCH_ROUTE_PLAN", "interpretation");
+    try {
+      expect(deriveBuildSpec(init)).toMatchObject({ qualityTarget: "standard", contextPolicy: "normal" });
+      expect(deriveBuildSpec({ ...init, brief: { motionLevel: "lively", qualityBar: "premium" } }))
+        .toMatchObject({ qualityTarget: "premium", contextPolicy: "heavy" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps follow-ups on today's path", () => {
+    const followUp = { ...init, generationMode: "followUp" as const, prompt: "Gör om hela sajten från grunden." };
+    const today = deriveBuildSpec(followUp).contextPolicyScore;
+    vi.stubEnv("SAJTMASKIN_MATCH_ROUTE_PLAN", "interpretation");
+    try {
+      expect(deriveBuildSpec(followUp).contextPolicyScore).toBe(today);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps today's budget in shadow and logs enum ids", () => {
+    vi.stubEnv("SAJTMASKIN_MATCH_ROUTE_PLAN", "shadow");
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    try {
+      expect(deriveBuildSpec(init)).toMatchObject({ qualityTarget: "premium", contextPolicy: "heavy" });
+      const diff = info.mock.calls.find(([message]) => message === "[interpretation] diff")?.[1];
+      expect(diff).toMatchObject({
+        point: "routePlan",
+        source: "brief",
+        keywordOnly: ["context:heavy", "quality:premium"],
+        interpretationOnly: ["context:normal", "quality:standard"],
+      });
+      expect(info.mock.calls.filter(([message]) => message === "[build-spec] quality_target_promoted_for_keyword"))
+        .toHaveLength(1);
+    } finally {
+      info.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+});

@@ -85,6 +85,24 @@ describe("inferQualityTarget prompt keyword promotion", () => {
     ).toBe("standard");
   });
 
+  it("reads no quality words under matching.routePlan interpretation (PR-8), only the brief and the click", () => {
+    const input = {
+      prompt: "Bygg en snygg landing page för en hifi-butik",
+      buildIntent: "website" as const,
+      generationMode: "init" as const,
+      resolvedScaffold: null,
+      routePlan: singleRoutePlan,
+      routeRealization: fullRouteRealization,
+      preGenerationContracts: emptyContracts,
+      stage: "design" as const,
+    };
+    expect(inferQualityTarget(input, { qualityWords: false, log: false })).toBe("standard");
+    expect(inferQualityTarget({ ...input, brief: { qualityBar: "premium" } }, { qualityWords: false, log: false }))
+      .toBe("premium");
+    expect(inferQualityTarget({ ...input, complexityHint: "complex" }, { qualityWords: false, log: false }))
+      .toBe("premium");
+  });
+
   it("makes an integrations build premium even without quality keywords", () => {
     const prompt = "Lägg till en kontaktsida";
     expect(inferQualityForPrompt({ prompt, generationMode: "followUp" })).toBe("standard");
