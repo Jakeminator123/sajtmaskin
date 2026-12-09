@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Maximize2, Minimize2, Video, VideoOff } from "lucide-react";
-import { AlinaStage } from "@/components/avatar/alina-stage";
+import { Maximize2, Minimize2, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
+import { AlinaStage, type AlinaSpeech } from "@/components/avatar/alina-stage";
 import { Button } from "@/components/ui/button";
 import { requestedAlinaExpression } from "@/lib/avatar/alina-expression";
 import { forgetAlinaAvatarConfig, useAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
@@ -31,9 +31,66 @@ export interface SajtagentAvatarCube {
   onShownChange: (shown: boolean) => void;
   /** Kubens enda scen står här just nu. Annars står den på en annan sida. */
   host: boolean;
+  /**
+   * Scenen talar (eller förbereder ett svar). Kuben flyttar den inte förrän hon
+   * talat klart; sidan utan scenen säger det under tiden.
+   */
+  busy: boolean;
+  onBusyChange: (busy: boolean) => void;
+  /** Kundens val: Alinas röst är på. Av som standard; då läser hon inte upp något. */
+  voice: boolean;
+  onVoiceChange: (on: boolean) => void;
+  /** Om svaren blir tal just här och nu (rösten, och om scenen syns). */
+  speech: AlinaSpeech;
   /** Scenen kunde inte tala tidigare under besöket: kuben svarar i text. */
   stopped: boolean;
   onUnavailable: () => void;
+}
+
+/**
+ * Reglaget för Alinas röst. Av som standard: ett uppläst svar är ett betalt
+ * taljobb och ljud, och det kräver kundens eget val.
+ */
+export function AlinaVoiceButton({
+  on,
+  onChange,
+  className,
+}: {
+  on: boolean;
+  onChange: (on: boolean) => void;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={() => onChange(!on)}
+      data-testid="alina-voice-toggle"
+      className={cn(
+        "focus-visible:ring-ring inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none",
+        on
+          ? "bg-primary/10 text-foreground hover:bg-primary/15"
+          : "text-muted-foreground hover:bg-muted hover:text-foreground",
+        className,
+      )}
+    >
+      {on ? <Volume2 className="size-3.5" aria-hidden="true" /> : <VolumeX className="size-3.5" aria-hidden="true" />}
+      {on ? "Stäng av rösten" : "Slå på Alinas röst"}
+    </button>
+  );
+}
+
+/** Sidan som väntar på scenen medan Alina talar klart på en annan sida. */
+function FinishingElsewhere() {
+  return (
+    <p
+      className="text-muted-foreground flex h-full items-center justify-center text-center text-xs"
+      role="status"
+      data-testid="sajtagent-avatar-finishing"
+    >
+      Alina pratar klart …
+    </p>
+  );
 }
 
 /**
@@ -77,11 +134,20 @@ export function SajtagentAvatar({
     else setOwnStopped(true);
   };
 
+  const finishingElsewhere = Boolean(cube && enabled && !cube.host && cube.busy);
+
   if (variant === "top") {
-    if (!cube || !available || !running) return null;
+    if (!cube || !available) return null;
+    if (!running) return finishingElsewhere ? <FinishingElsewhere /> : null;
     return (
       <div className="h-full" data-testid="sajtagent-avatar" data-avatar-variant="top">
-        <ActiveAlina variant="top" skipWelcome onUnavailable={stop} />
+        <ActiveAlina
+          variant="top"
+          skipWelcome
+          speech={cube.speech}
+          onBusyChange={cube.onBusyChange}
+          onUnavailable={stop}
+        />
       </div>
     );
   }
@@ -102,9 +168,14 @@ export function SajtagentAvatar({
             variant="stage"
             composerBelow={composerBelow}
             skipWelcome={skipWelcome}
+            speech={cube?.speech}
+            voice={cube ? { on: cube.voice, onChange: cube.onVoiceChange } : undefined}
+            onBusyChange={cube?.onBusyChange}
             onTextOnly={() => setEnabled(false)}
             onUnavailable={stop}
           />
+        ) : finishingElsewhere ? (
+          <FinishingElsewhere />
         ) : enabled ? null : (
           <>
             <span className="bg-primary/10 text-primary flex size-14 items-center justify-center rounded-full">
@@ -163,6 +234,9 @@ function ActiveAlina({
   variant,
   composerBelow = false,
   skipWelcome = false,
+  speech = "on",
+  voice,
+  onBusyChange,
   onTextOnly,
   onUnavailable,
 }: {
@@ -170,6 +244,12 @@ function ActiveAlina({
   composerBelow?: boolean;
   /** Scenen hoppar över sin egen välkomsthälsning (`greet=0`). */
   skipWelcome?: boolean;
+  /** Kuben: om svaren blir tal (`AlinaStage.speech`). Utan kub alltid `on`. */
+  speech?: AlinaSpeech;
+  /** Bara scenvarianten i kuben: röstreglaget under scenen. */
+  voice?: { on: boolean; onChange: (on: boolean) => void };
+  /** Kuben: scenen talar eller förbereder ett svar (`AlinaStage.onBusyChange`). */
+  onBusyChange?: (busy: boolean) => void;
   /** Bara scenvarianten: där finns ingen knapp utanför scenen som stänger av. */
   onTextOnly?: () => void;
   onUnavailable: () => void;
@@ -204,6 +284,8 @@ function ActiveAlina({
       // den en kompakt remsa som kan förstoras.
       maxHeight={variant === "inline" ? (expanded ? "16rem" : "9rem") : "100cqh"}
       skipWelcome={skipWelcome}
+      speech={speech}
+      onBusyChange={onBusyChange}
       onUnavailable={onUnavailable}
     />
   );
@@ -231,19 +313,22 @@ function ActiveAlina({
               ? "Skriv eller använd mikrofonen i textrutan nedanför."
               : "Skriv eller använd mikrofonen i textrutan på chattsidan."}
           </p>
-          {onTextOnly ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={onTextOnly}
-              title="Dölj Alina och fortsätt i text"
-              className="text-muted-foreground h-7"
-            >
-              <VideoOff className="size-3" aria-hidden="true" />
-              Endast text
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center justify-center gap-1">
+            {voice ? <AlinaVoiceButton on={voice.on} onChange={voice.onChange} /> : null}
+            {onTextOnly ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={onTextOnly}
+                title="Dölj Alina och fortsätt i text"
+                className="text-muted-foreground h-7"
+              >
+                <VideoOff className="size-3" aria-hidden="true" />
+                Endast text
+              </Button>
+            ) : null}
+          </div>
         </div>
       </div>
     );

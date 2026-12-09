@@ -38,6 +38,12 @@ export interface CubeLayoutState {
   /** Z-ordning, sista = överst. */
   order: CubeFaceId[];
   alina: CubeAlinaChoice;
+  /**
+   * Kunden har slagit på Alinas röst. Av som standard: scenen syns men läser
+   * inte upp något förrän kunden själv valt det (koordinatorns tolkning
+   * 2026-12-09). Gäller den här webbläsaren.
+   */
+  alinaVoice: boolean;
 }
 
 export const DEFAULT_CUBE_RECT: Rect = { x: 24, y: 24, width: 400, height: 560 };
@@ -50,6 +56,7 @@ export function defaultCubeLayout(): CubeLayoutState {
     folded: [...DEFAULT_FOLDED_CARDS],
     order: [...CUBE_FACE_IDS],
     alina: "shown",
+    alinaVoice: false,
   };
 }
 
@@ -96,7 +103,7 @@ export function parseCubeLayout(raw: string | null | undefined): CubeLayoutState
   const mode: CubeMode = d.mode === "cards" ? "cards" : "cube";
   // En layout sparad före valet fanns har inget fält: då gäller standarden.
   const alina: CubeAlinaChoice = d.alina === "folded" ? "folded" : "shown";
-  return { mode, cube, cards, folded, order, alina };
+  return { mode, cube, cards, folded, order, alina, alinaVoice: d.alinaVoice === true };
 }
 
 function storage(): Storage | null {
@@ -188,14 +195,17 @@ export function useCubeLayout() {
     current.current = layout;
   });
 
-  // «Samla till vänster» gäller var vyerna står. Alinas val gäller scenen och
-  // överlever: den som fällt ned henne får inte upp henne igen av en återställning.
+  // «Samla till vänster» gäller var vyerna står. Alinas val (scen och röst)
+  // överlever: den som fällt ned henne eller stängt av rösten får inte tillbaka
+  // dem av en återställning.
   const resetLayout = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     pending.current = null;
-    const next = { ...defaultCubeLayout(), alina: current.current.alina };
-    if (next.alina === defaultCubeLayout().alina) clearCubeLayout();
+    const { alina, alinaVoice } = current.current;
+    const fresh = defaultCubeLayout();
+    const next = { ...fresh, alina, alinaVoice };
+    if (alina === fresh.alina && alinaVoice === fresh.alinaVoice) clearCubeLayout();
     else writeCubeLayout(next);
     setLayoutState(next);
   }, []);

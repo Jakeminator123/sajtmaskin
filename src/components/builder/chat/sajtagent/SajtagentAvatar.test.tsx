@@ -10,6 +10,8 @@ type StageProps = {
   interrupted?: boolean;
   maxHeight?: string;
   skipWelcome?: boolean;
+  speech?: "on" | "finish" | "off";
+  onBusyChange?: (busy: boolean) => void;
   onUnavailable?: () => void;
 };
 
@@ -201,6 +203,11 @@ describe("SajtagentAvatar — kuben äger scenen (ägarbeslut 2026-12-09)", () =
     shown: true,
     onShownChange: vi.fn(),
     host: true,
+    busy: false,
+    onBusyChange: vi.fn(),
+    voice: false,
+    onVoiceChange: vi.fn(),
+    speech: "off",
     stopped: false,
     onUnavailable: vi.fn(),
     ...extra,
@@ -271,6 +278,59 @@ describe("SajtagentAvatar — kuben äger scenen (ägarbeslut 2026-12-09)", () =
     expect(screen.queryByTitle("Alina i studion")).toBeNull();
     expect(screen.queryByRole("button", { name: "Visa Alina" })).toBeNull();
     expect(state.mounts).toBe(0);
+  });
+
+  it("ger scenen kubens röstläge: utan kundens val blir inget svar tal", () => {
+    render(<SajtagentAvatar variant="top" cube={cube()} />);
+    expect(state.stage?.speech).toBe("off");
+    const { unmount } = render(<SajtagentAvatar variant="stage" cube={cube({ speech: "on", voice: true })} />);
+    expect(state.stage?.speech).toBe("on");
+    unmount();
+  });
+
+  it("Alina-sidan har röstreglaget under scenen, av från början", () => {
+    const control = cube();
+    const { rerender } = render(<SajtagentAvatar variant="stage" cube={control} />);
+    const voice = screen.getByRole("button", { name: "Slå på Alinas röst" });
+    expect(voice.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(voice);
+    expect(control.onVoiceChange).toHaveBeenCalledWith(true);
+    const on = cube({ voice: true, speech: "on" });
+    rerender(<SajtagentAvatar variant="stage" cube={on} />);
+    const off = screen.getByRole("button", { name: "Stäng av rösten" });
+    expect(off.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(off);
+    expect(on.onVoiceChange).toHaveBeenCalledWith(false);
+  });
+
+  it("vid komposern (utan kub) gäller dagens läge: kundens klick är valet och svaren läses upp", () => {
+    render(<SajtagentAvatar />);
+    fireEvent.click(screen.getByRole("button", { name: "Visa Alina" }));
+    expect(state.stage?.speech).toBe("on");
+    expect(screen.queryByTestId("alina-voice-toggle")).toBeNull();
+  });
+
+  it("ger kuben scenens tal-läge, på båda sidorna (Bugbot #2080)", () => {
+    for (const variant of ["top", "stage"] as const) {
+      const control = cube();
+      const { unmount } = render(<SajtagentAvatar variant={variant} cube={control} />);
+      act(() => state.stage!.onBusyChange!(true));
+      expect(control.onBusyChange).toHaveBeenCalledWith(true);
+      unmount();
+    }
+  });
+
+  it("sidan som väntar på scenen säger att Alina pratar klart, utan att starta en egen", () => {
+    for (const variant of ["top", "stage"] as const) {
+      const { unmount } = render(<SajtagentAvatar variant={variant} cube={cube({ host: false, busy: true })} />);
+      expect(screen.getByRole("status").textContent).toBe("Alina pratar klart …");
+      expect(screen.queryByTitle("Alina i studion")).toBeNull();
+      unmount();
+    }
+    expect(state.mounts).toBe(0);
+    // Nedfälld finns inget att vänta på.
+    const { container } = render(<SajtagentAvatar variant="top" cube={cube({ host: false, busy: true, shown: false })} />);
+    expect(container.firstChild).toBeNull();
   });
 
   it("Alina-sidan svarar i text när kubens scen redan har gått tillbaka till text", () => {

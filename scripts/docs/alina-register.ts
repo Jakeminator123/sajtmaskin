@@ -354,7 +354,7 @@ const SURFACES: SurfaceEntry[] = [
   {
     surface: "Scenen med röst och bild",
     who: "Se «Röst och bild» nedan",
-    what: "Läser upp hennes färdiga svar. Ingen egen chatt och inget eget modellval. I byggkuben står hon överst på Chatt-sidan från början och kunden fäller ned henne; att hon syns startar inget tal och kostar inget.",
+    what: "Läser upp hennes färdiga svar. Ingen egen chatt och inget eget modellval. I byggkuben står hon överst på Chatt-sidan från början och kunden fäller ned henne; att hon syns startar inget tal och kostar inget. Rösten är av tills kunden slår på den, och hon talar bara där hon syns.",
     sources: [
       "src/lib/avatar/alina-audience.ts",
       "src/app/api/alina/[...path]/route.ts",

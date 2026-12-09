@@ -21,22 +21,31 @@ const alinaState = vi.hoisted(() => ({
   configured: false,
   stageMounts: 0,
   onUnavailable: null as null | (() => void),
+  onBusyChange: null as null | ((busy: boolean) => void),
 }));
 vi.mock("@/lib/avatar/use-alina-config", () => ({
   useAlinaAvatarEnabled: () => alinaState.configured,
 }));
-vi.mock("@/components/builder/chat/sajtagent/SajtagentAvatar", async () => {
+vi.mock("@/components/builder/chat/sajtagent/SajtagentAvatar", async (importOriginal) => {
   const { useEffect } = await import("react");
+  const { AlinaVoiceButton } = await importOriginal<typeof import("@/components/builder/chat/sajtagent/SajtagentAvatar")>();
   return {
+    AlinaVoiceButton,
     SajtagentAvatar: ({ variant, composerBelow, cube }: {
       variant?: string;
       composerBelow?: boolean;
-      cube?: { shown: boolean; host: boolean; stopped: boolean; onUnavailable: () => void };
+      cube?: {
+        shown: boolean; host: boolean; busy: boolean; stopped: boolean; voice: boolean; speech: string;
+        onUnavailable: () => void; onBusyChange: (busy: boolean) => void;
+      };
     }) => {
       useEffect(() => {
         if (variant === "stage") alinaState.stageMounts += 1;
       }, [variant]);
-      if (cube) alinaState.onUnavailable = cube.onUnavailable;
+      if (cube) {
+        alinaState.onUnavailable = cube.onUnavailable;
+        alinaState.onBusyChange = cube.onBusyChange;
+      }
       return (
         <div
           data-testid={variant === "top" ? "avatar-top" : "avatar"}
@@ -44,6 +53,9 @@ vi.mock("@/components/builder/chat/sajtagent/SajtagentAvatar", async () => {
           data-composer-below={String(Boolean(composerBelow))}
           data-shown={String(cube?.shown)}
           data-host={String(cube?.host)}
+          data-busy={String(cube?.busy)}
+          data-voice={String(cube?.voice)}
+          data-speech={cube?.speech}
           data-stopped={String(cube?.stopped)}
         />
       );
@@ -82,7 +94,7 @@ vi.mock("@/components/builder/cube/faces/CubeSitemapFace", () => ({
   ),
 }));
 
-import { BuilderCubeSurface, focusAfterLayoutSwitch } from "./cube-surface";
+import { ALINA_FINISH_MAX_MS, BuilderCubeSurface, focusAfterLayoutSwitch } from "./cube-surface";
 
 function message(id: string, role: "user" | "assistant" = "assistant"): ChatMessage {
   return { id, role, content: `Meddelande ${id}` } as ChatMessage;
@@ -122,6 +134,7 @@ interface HarnessProps {
   noticesPending?: boolean;
   composerTurns?: number;
   composerTurnsKept?: number;
+  visible?: boolean;
   onExit?: () => void;
 }
 
@@ -134,6 +147,7 @@ function Harness({
   noticesPending = false,
   composerTurns = 0,
   composerTurnsKept = 0,
+  visible = true,
   onExit = () => {},
 }: HarnessProps) {
   const openBuildLog = useRef<((id: string) => void) | null>(null);
@@ -163,6 +177,7 @@ function Harness({
         noticesPending={noticesPending}
         composerTurns={composerTurns}
         composerTurnsKept={composerTurnsKept}
+        visible={visible}
         onExit={onExit}
       />
     </>
@@ -490,15 +505,76 @@ describe("2026-12-09: Alina at the top of Chatt by default, folded down by the c
     expect(savedChoice()).toBe("folded");
   });
 
-  it("stays on Chatt after a send while she is shown there, and turns to Svar as before when she is folded", () => {
+  it("stays on Chatt after a send while she speaks there, and turns to Svar as before when silent or folded", () => {
     withAlina();
     const sent = makeVm({ messages: [message("u1", "user"), message("a1"), message("u2", "user")] });
     const { rerender } = render(<Harness />);
+    // Voice off (the default): the send turns to Svar as before.
     rerender(<Harness vm={sent} composerTurns={1} />);
+    expect(selected(/^Svar/)).toBe(true);
+    fireEvent.click(tab("Chatt"));
+    fireEvent.click(chatButton("Slå på Alinas röst"));
+    rerender(<Harness vm={sent} composerTurns={2} />);
     expect(selected("Chatt")).toBe(true);
     fireEvent.click(chatButton("Fäll ned Alina"));
-    rerender(<Harness vm={sent} composerTurns={2} />);
+    rerender(<Harness vm={sent} composerTurns={3} />);
     expect(selected(/^Svar/)).toBe(true);
+  });
+
+  describe("her voice needs the customer's own choice (coordinator 2026-12-09)", () => {
+    const speech = () => [top()?.dataset.speech, within(face("avatar")).getByTestId("avatar").dataset.speech];
+
+    it("is off by default: she is shown but says nothing, and the switch says so", () => {
+      withAlina();
+      render(<Harness />);
+      expect(top()?.dataset).toMatchObject({ shown: "true", host: "true", voice: "false" });
+      expect(speech()).toEqual(["off", "off"]);
+      const voice = chatButton("Slå på Alinas röst");
+      expect(voice.getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("speaks only where she is seen once switched on, and the choice is kept in this browser", () => {
+      withAlina();
+      const { unmount } = render(<Harness />);
+      fireEvent.click(chatButton("Slå på Alinas röst"));
+      expect(chatButton("Stäng av rösten").getAttribute("aria-pressed")).toBe("true");
+      // Chatt speaks; her face, out of sight, starts nothing.
+      expect(speech()).toEqual(["on", "finish"]);
+      fireEvent.click(tab(/^Svar/));
+      // The scene on Chatt finishes what she says but starts no new reply.
+      expect(speech()).toEqual(["finish", "finish"]);
+      fireEvent.click(tab("Alina"));
+      expect(speech()).toEqual(["finish", "on"]);
+      act(() => {
+        window.dispatchEvent(new Event("pagehide"));
+      });
+      expect(JSON.parse(window.localStorage.getItem(CUBE_LAYOUT_STORAGE_KEY) ?? "{}").alinaVoice).toBe(true);
+      unmount();
+      render(<Harness />);
+      expect(chatButton("Stäng av rösten").getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(chatButton("Stäng av rösten"));
+      expect(speech()).toEqual(["off", "off"]);
+    });
+
+    it("says nothing while the cube is hidden, as behind the phone's preview tab", () => {
+      withAlina();
+      window.localStorage.setItem(CUBE_LAYOUT_STORAGE_KEY, JSON.stringify({ ...defaultCubeLayout(), alinaVoice: true }));
+      const { rerender } = render(<Harness visible={false} />);
+      expect(speech()).toEqual(["off", "off"]);
+      rerender(<Harness visible />);
+      expect(speech()[0]).toBe("on");
+    });
+
+    it("has no scene, no switch and so no speech while folded", () => {
+      withAlina();
+      window.localStorage.setItem(
+        CUBE_LAYOUT_STORAGE_KEY,
+        JSON.stringify({ ...defaultCubeLayout(), alina: "folded", alinaVoice: true }),
+      );
+      render(<Harness />);
+      expect(top()).toBeNull();
+      expect(within(face("chat")).queryByTestId("alina-voice-toggle")).toBeNull();
+    });
   });
 
   it("keeps the one scene where she was last seen, Chatt or her face; other faces do not move it", () => {
@@ -514,6 +590,46 @@ describe("2026-12-09: Alina at the top of Chatt by default, folded down by the c
     expect(hosts()).toEqual(["true", "false"]);
     fireEvent.click(tab(/^Svar/));
     expect(hosts()).toEqual(["true", "false"]);
+  });
+
+  it("lets her finish speaking before the scene moves between Chatt and her face (Bugbot #2080)", () => {
+    withAlina();
+    render(<Harness />);
+    const avatar = () => within(face("avatar")).getByTestId("avatar");
+    const hosts = () => [top()?.dataset.host, avatar().dataset.host];
+    act(() => alinaState.onBusyChange!(true));
+    fireEvent.click(tab("Alina"));
+    // The scene on Chatt keeps speaking; her face waits and says so.
+    expect(hosts()).toEqual(["true", "false"]);
+    expect(avatar().dataset.busy).toBe("true");
+    // Through Svar and back to her face: still where she speaks.
+    fireEvent.click(tab(/^Svar/));
+    fireEvent.click(tab("Alina"));
+    expect(hosts()).toEqual(["true", "false"]);
+    act(() => alinaState.onBusyChange!(false));
+    expect(hosts()).toEqual(["false", "true"]);
+
+    // Back to Chatt while she speaks on her face: the same wait the other way.
+    act(() => alinaState.onBusyChange!(true));
+    fireEvent.click(tab("Chatt"));
+    expect(hosts()).toEqual(["false", "true"]);
+    act(() => alinaState.onBusyChange!(false));
+    expect(hosts()).toEqual(["true", "false"]);
+  });
+
+  it("moves the scene anyway when her speech never reports done", () => {
+    vi.useFakeTimers();
+    try {
+      withAlina();
+      render(<Harness />);
+      act(() => alinaState.onBusyChange!(true));
+      fireEvent.click(tab("Alina"));
+      expect(within(face("avatar")).getByTestId("avatar").dataset.host).toBe("false");
+      act(() => vi.advanceTimersByTime(ALINA_FINISH_MAX_MS));
+      expect(within(face("avatar")).getByTestId("avatar").dataset.host).toBe("true");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("gives her own card the scene as cards, none to the chat card, and none while her card is folded", () => {
@@ -609,6 +725,7 @@ beforeEach(() => {
   alinaState.configured = false;
   alinaState.stageMounts = 0;
   alinaState.onUnavailable = null;
+  alinaState.onBusyChange = null;
   // Reduced motion: the cube lands on a face at once instead of turning over
   // several animation frames, so a face is interactive as soon as it is chosen.
   vi.stubGlobal("matchMedia", (query: string) => ({

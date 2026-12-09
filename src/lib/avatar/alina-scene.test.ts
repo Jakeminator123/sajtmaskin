@@ -55,14 +55,20 @@ it("retries a temporary job-read 503 without submitting or paying for a new spee
   const readySpeech: Array<{url: string; text: string}> = [];
   const sleep = vi.fn().mockResolvedValue(undefined);
   const speakReady = vi.fn();
-  const queueSpeech = runInNewContext(functions + "\nqueueSpeech;", {
+  const scene = {
     fetch, config: {enabled: true, method: "visemes"}, connected: true,
-    epoch: 0, answerPending: true, speechInFlight: null, readySpeech,
+    epoch: 0, answerPending: true, speechInFlight: null as number | null, readySpeech,
     speechParts: (text: string) => [text], phase: "A-IDLE", editing: false,
     el: () => ({textContent: ""}), showTranscript: vi.fn(), sleep, speakReady, markActivity: vi.fn(),
-  }) as (body: {kind: string; text: string}) => Promise<boolean>;
+    // The cube waits for this before it moves the scene (Bugbot #2080).
+    reportBusy: vi.fn(() => inFlight.push(scene.speechInFlight)),
+  };
+  const inFlight: Array<number | null> = [];
+  const queueSpeech = runInNewContext(functions + "\nqueueSpeech;", scene) as (body: {kind: string; text: string}) => Promise<boolean>;
 
   expect(await queueSpeech({kind: "reply", text: "Hej!"})).toBe(true);
+  // Busy from the request on, and reported again when the request is done.
+  expect(inFlight).toEqual([1, null]);
   expect(fetch.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
     ["/api/alina/speech", "POST"],
     ["/api/alina/jobs/" + job + "?wait=1", "GET"],
@@ -80,7 +86,7 @@ it("hands a refused or failed reply back to the chat as text, never for a direct
   const fetch = vi.fn(async () => Response.json({error: "Alinas röst är inte tillgänglig just nu."}, {status: 429}));
   const queueSpeech = runInNewContext(functions + "\nqueueSpeech;", {
     fetch, config: {enabled: true, method: "visemes"}, connected: true, epoch: 0, readySpeech: [],
-    speechParts: (text: string) => [text], el: () => line, unavailable,
+    speechParts: (text: string) => [text], el: () => line, unavailable, reportBusy: vi.fn(),
   }) as (body: {kind: string; text: string}, options?: {audition: boolean}) => Promise<boolean>;
   expect(await queueSpeech({kind: "reply", text: "Hej!"})).toBe(false);
   expect(line.textContent).toBe("Alinas röst är inte tillgänglig just nu.");
@@ -176,6 +182,7 @@ it("is shown in the builder cube without a paid speech job: only the welcome wit
       epoch: 0, answerPending: false, speechInFlight: null, readySpeech: [], phase: "A-IDLE",
       markActivity: vi.fn(), play: vi.fn(), playIdle: vi.fn(), scheduleSleep: vi.fn(), startSleep: vi.fn(),
       showTranscript: vi.fn(), speakReady: vi.fn(), unavailable: vi.fn(), sleep: vi.fn(), el: () => ({value: ""}),
+      reportBusy: vi.fn(),
     };
     (runInNewContext(sceneFunctions("api", "queueSpeech", "greet", "startScene") + "\nstartScene;", scene) as () => void)();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -190,6 +197,35 @@ it("is shown in the builder cube without a paid speech job: only the welcome wit
   expect(shown.scene.playIdle).toHaveBeenCalledOnce();
   // The call a click started until now: the scene's own welcome, which the speech route charges.
   expect((await show("?embed=1")).calls).toEqual([["/api/alina/speech", "welcome"]]);
+});
+
+it("tells the embedding page when she starts and stops speaking, once per change (Bugbot #2080)", () => {
+  const parent = {postMessage: vi.fn()};
+  const scene = {
+    parent, window: {}, location: {origin: "https://site.example"},
+    busyReported: false, speechInFlight: null as number | null, readySpeech: [] as unknown[], phase: "A-IDLE",
+    el: () => ({textContent: "", hidden: false}), stage: {dataset: {} as Record<string, string>},
+  };
+  const {reportBusy, reportState} = runInNewContext(
+    sceneFunctions("reportState", "reportBusy") + "\n({reportBusy, reportState});", scene,
+  ) as {reportBusy: () => void; reportState: (value: string) => void};
+  const busy = () => parent.postMessage.mock.calls.filter(([data]) => data.type === "alina:busy").map(([data]) => data.busy);
+
+  reportBusy();
+  expect(busy()).toEqual([]);
+  scene.speechInFlight = 1;
+  reportBusy();
+  reportBusy();
+  expect(busy()).toEqual([true]);
+  scene.speechInFlight = null;
+  reportState("A-TALK");
+  expect(busy()).toEqual([true]);
+  reportState("A-IDLE");
+  expect(busy()).toEqual([true, false]);
+  scene.readySpeech.push({});
+  reportBusy();
+  expect(busy()).toEqual([true, false, true]);
+  expect(parent.postMessage).toHaveBeenCalledWith({type: "alina:busy", busy: true}, "https://site.example");
 });
 
 it("holds a still frame instead of the breathing loop with reduced motion, but not for the director", () => {

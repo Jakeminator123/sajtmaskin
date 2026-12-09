@@ -6,7 +6,7 @@
  *
  * | Sida | Innehåll | Ägare |
  * |---|---|---|
- * | Chatt | Alinas scen överst när hon finns (går att fälla ned), komposern och det senaste svaret | `SajtagentAvatar` (scen), `ChatInterface` (utlopp), `latest-reply.ts` |
+ * | Chatt | Alinas scen överst när hon finns (går att fälla ned; rösten av tills kunden slår på den), komposern och det senaste svaret | `SajtagentAvatar` (scen), `ChatInterface` (utlopp), `latest-reply.ts` |
  * | Svar | Den gemensamma tidslinjen | `MessageList` (utlopp) |
  * | Bygglogg | F3-ytorna, senaste byggets läge, filer och (full logg) arbetslogg | F3-ytorna (utlopp), `CubeBuildLogFace` |
  * | Verktyg | Befogenheter, modellnivå och byggval | `CubeToolsFace` |
@@ -19,7 +19,8 @@
  * bilagor och pågående uppladdningar ligger kvar.
  *
  * Ytan äger bara kubens egna val: vilken sida som står fram, hur många svar
- * som inte har visats och om Alinas scen visas (sparat med layouten).
+ * som inte har visats, om Alinas scen visas och om hennes röst är på (sparat
+ * med layouten).
  */
 
 import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
@@ -48,10 +49,12 @@ import { CubeSheetOutlet, useCubeSheetState } from "@/components/builder/cube/cu
 import { latestConversationReply, type LatestReply } from "@/components/builder/cube/latest-reply";
 import { RelocationOutlet, type RelocationSlot } from "@/components/builder/cube/relocation";
 import {
+  AlinaVoiceButton,
   SajtagentAvatar,
   type SajtagentAvatarCube,
 } from "@/components/builder/chat/sajtagent/SajtagentAvatar";
 import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvider";
+import type { AlinaSpeech } from "@/components/avatar/alina-stage";
 import {
   countIncomingConversationMessages,
   countVisibleConversationMessages,
@@ -131,6 +134,9 @@ export function focusAfterLayoutSwitch(root: ParentNode): void {
 
 /** Hur länge «Skriv ett nytt meddelande» väntar på att Chatt-sidan vridits fram. */
 const COMPOSER_FOCUS_WAIT_MS = 1500;
+
+/** Längst tid Alinas scen får tala klart innan den flyttar till sidan kunden bytt till. */
+export const ALINA_FINISH_MAX_MS = 90_000;
 
 /**
  * Det senaste svaret som ett kort ovanför komposern (Chatt-sidan, och Alinas
@@ -218,9 +224,13 @@ export function BuilderCubeSurface({
   const [alinaStopped, setAlinaStopped] = useState(false);
   const alinaReady = alinaConfigured && Boolean(agent?.available) && !alinaStopped;
   const alinaShown = layout.alina === "shown";
+  // Rösten kräver kundens eget val (koordinatorns tolkning 2026-12-09): ett
+  // uppläst svar är ett betalt taljobb och ljud. Av som standard; scenen syns
+  // ändå och svaren står som text i kortet under henne.
+  const alinaVoice = layout.alinaVoice;
   // Före hydreringen är valet okänt: en nedfälld scen ska inte hinna laddas.
   const alinaOnChat = hydrated && alinaReady && !cardsMode && !conversationTogether;
-  const alinaTalksOnChat = alinaOnChat && alinaShown;
+  const alinaTalksOnChat = alinaOnChat && alinaShown && alinaVoice;
 
   // Samma räkning som chattens «N meddelanden», utom agentens hydrerade
   // historik: den laddas efter monteringen och är inte nya svar.
@@ -303,12 +313,25 @@ export function BuilderCubeSurface({
   // betala för det två gånger. Den står där kunden senast såg henne, på Chatt
   // eller på Alinas sida; andra sidor flyttar den inte, så att byta mellan
   // Chatt och Svar startar inte om henne. Som kort har Alina sitt eget kort.
-  const [alinaHostFace, setAlinaHostFace] = useState<"chat" | "avatar">(
+  // Talar hon när kunden byter mellan Chatt och Alinas sida flyttar scenen
+  // först när hon talat klart: en flytt laddar om scenen, och ett avbrutet
+  // svar läses aldrig upp igen. Sidan hon ska till säger det under tiden.
+  const [alinaLastFace, setAlinaLastFace] = useState<"chat" | "avatar">(
     activeFace === "avatar" ? "avatar" : "chat",
   );
-  if ((activeFace === "chat" || activeFace === "avatar") && activeFace !== alinaHostFace) {
-    setAlinaHostFace(activeFace);
+  if ((activeFace === "chat" || activeFace === "avatar") && activeFace !== alinaLastFace) {
+    setAlinaLastFace(activeFace);
   }
+  const [alinaBusy, setAlinaBusy] = useState(false);
+  const [alinaHostFace, setAlinaHostFace] = useState(alinaLastFace);
+  if (!alinaBusy && alinaHostFace !== alinaLastFace) setAlinaHostFace(alinaLastFace);
+  // Ett tal som aldrig rapporteras klart (talserver som hänger) håller inte
+  // kvar scenen för alltid.
+  useEffect(() => {
+    if (!alinaBusy || alinaHostFace === alinaLastFace) return;
+    const timer = setTimeout(() => setAlinaBusy(false), ALINA_FINISH_MAX_MS);
+    return () => clearTimeout(timer);
+  }, [alinaBusy, alinaHostFace, alinaLastFace]);
   const alinaHost: "chat" | "avatar" | null = cardsMode
     ? layout.folded.includes("avatar") ? null : "avatar"
     : alinaHostFace === "avatar" ? "avatar" : alinaOnChat ? "chat" : null;
@@ -316,20 +339,36 @@ export function BuilderCubeSurface({
     (shown: boolean) => setLayout((current) => ({ ...current, alina: shown ? "shown" : "folded" })),
     [setLayout],
   );
+  const setAlinaVoice = useCallback(
+    (on: boolean) => setLayout((current) => ({ ...current, alinaVoice: on })),
+    [setLayout],
+  );
   const stopAlina = useCallback(() => setAlinaStopped(true), []);
+  // Tal bara där hon syns. Rösten av, eller kuben dold (mobilens flik
+  // Förhandsvisning): hon tystnar. Står scenen på en sida kunden vridit bort
+  // från talar hon klart men börjar inget nytt svar.
+  const alinaSpeech = (where: "chat" | "avatar"): AlinaSpeech =>
+    !alinaVoice || !visible ? "off" : cardsMode || activeFace === where ? "on" : "finish";
+  const alinaChatSpeech = alinaSpeech("chat");
+  const alinaFaceSpeech = alinaSpeech("avatar");
   const alinaChatCube = useMemo<SajtagentAvatarCube>(
     () => ({
       shown: alinaShown,
       onShownChange: setAlinaShown,
       host: alinaHost === "chat",
+      busy: alinaBusy,
+      onBusyChange: setAlinaBusy,
+      voice: alinaVoice,
+      onVoiceChange: setAlinaVoice,
+      speech: alinaChatSpeech,
       stopped: alinaStopped,
       onUnavailable: stopAlina,
     }),
-    [alinaShown, setAlinaShown, alinaHost, alinaStopped, stopAlina],
+    [alinaShown, setAlinaShown, alinaHost, alinaBusy, alinaVoice, setAlinaVoice, alinaChatSpeech, alinaStopped, stopAlina],
   );
   const alinaFaceCube = useMemo<SajtagentAvatarCube>(
-    () => ({ ...alinaChatCube, host: alinaHost === "avatar" }),
-    [alinaChatCube, alinaHost],
+    () => ({ ...alinaChatCube, host: alinaHost === "avatar", speech: alinaFaceSpeech }),
+    [alinaChatCube, alinaHost, alinaFaceSpeech],
   );
   const answersVisible = visible &&
     (cardsMode ? !layout.folded.includes("answers") : activeFace === "answers" || (inlineConversation && activeFace === "chat"));
@@ -473,8 +512,12 @@ export function BuilderCubeSurface({
           <div ref={chatFaceRef} className="flex h-full min-h-0 flex-col overflow-y-auto">
             {alinaOnChat ? (
               <>
-                {/* Samma knapp på samma ställe fäller ned och fäller upp. */}
-                <div className="flex shrink-0 justify-end px-3 pt-2">
+                {/* Samma knapp på samma ställe fäller ned och fäller upp.
+                    Rösten är ett eget val, av tills kunden slår på den. */}
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 px-3 pt-2">
+                  {alinaShown ? (
+                    <AlinaVoiceButton on={alinaVoice} onChange={setAlinaVoice} className="max-sm:h-11 max-sm:px-3" />
+                  ) : null}
                   <button
                     type="button"
                     aria-expanded={alinaShown}
@@ -693,6 +736,8 @@ export function BuilderCubeSurface({
       alinaShown,
       alinaChatSceneId,
       setAlinaShown,
+      alinaVoice,
+      setAlinaVoice,
       alinaChatCube,
       alinaFaceCube,
       sitemapVisible,

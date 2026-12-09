@@ -18,13 +18,33 @@ type Props = {
   skipWelcome?: boolean;
   /** Say the reply that is there at mount. By default it stays silent, as in the builder and chat panel. */
   speakInitialReply?: boolean;
+  /**
+   * The scene is speaking or preparing a reply (`alina:busy`). False again when
+   * it unmounts. The builder cube waits for false before it moves the scene.
+   */
+  onBusyChange?: (busy: boolean) => void;
+  /** Whether replies become speech. Default `on`; see `AlinaSpeech`. */
+  speech?: AlinaSpeech;
 };
+
+/**
+ * `on`: each new reply is said (a paid speech job). `finish`: what she is
+ * saying is finished, nothing new starts (the scene is out of sight in the
+ * builder cube). `off`: she stops and says nothing (voice switched off, scene
+ * hidden). A reply that arrives while not `on` is never said later.
+ */
+export type AlinaSpeech = "on" | "finish" | "off";
 
 export function AlinaStage({
   reply, draft, userTurn, expression, interrupted, waitingForModel, maxHeight = "40dvh", onUnavailable,
-  skipWelcome = false, speakInitialReply = false,
+  skipWelcome = false, speakInitialReply = false, onBusyChange, speech = "on",
 }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const busyChange = useRef(onBusyChange);
+  useEffect(() => {
+    busyChange.current = onBusyChange;
+  });
+  useEffect(() => () => busyChange.current?.(false), []);
   const [ready, setReady] = useState(false);
   const [ratio, setRatio] = useState(16 / 9);
   const silentAtMount = reply && !speakInitialReply;
@@ -37,6 +57,7 @@ export function AlinaStage({
       if (event.origin !== location.origin || event.source !== frame.current?.contentWindow) return;
       if (event.data?.type === "alina:ready") setReady(true);
       if (event.data?.type === "alina:unavailable") onUnavailable?.();
+      if (event.data?.type === "alina:busy") busyChange.current?.(event.data.busy === true);
       if (event.data?.type === "alina:format") {
         setRatio(
           event.data.format === "portrait" ? 3 / 4 : event.data.format === "square" ? 1 : 16 / 9,
@@ -60,22 +81,31 @@ export function AlinaStage({
     const target = frame.current?.contentWindow;
     if (lastTurn.current) target?.postMessage({ type: "alina:cancel", turn: lastTurn.current }, location.origin);
     lastTurn.current = userTurn;
-    if (userTurn) target?.postMessage({ type: "alina:question", turn: userTurn, expression }, location.origin);
-  }, [ready, userTurn, reply, expression]);
+    if (userTurn && speech === "on") target?.postMessage({ type: "alina:question", turn: userTurn, expression }, location.origin);
+  }, [ready, userTurn, reply, expression, speech]);
   useEffect(() => {
-    if (ready && userTurn && (interrupted || waitingForModel))
+    if (ready && userTurn && (interrupted || (waitingForModel && speech === "on")))
       frame.current?.contentWindow?.postMessage({
         type: interrupted ? "alina:cancel" : "alina:wait", turn: userTurn,
       }, location.origin);
-  }, [ready, userTurn, interrupted, waitingForModel]);
+  }, [ready, userTurn, interrupted, waitingForModel, speech]);
   useEffect(() => {
     if (!ready || !reply || lastSent.current === reply.id) return;
+    // Not `on`: the reply stays text and is never said later. A waiting line
+    // for its question stops.
     frame.current?.contentWindow?.postMessage(
-      { type: "alina:reply", text: reply.text, summary: reply.summary, turn: userTurn, readyAt: Date.now() },
+      speech === "on"
+        ? { type: "alina:reply", text: reply.text, summary: reply.summary, turn: userTurn, readyAt: Date.now() }
+        : { type: "alina:cancel", turn: userTurn },
       location.origin,
     );
     lastSent.current = reply.id;
-  }, [ready, reply, userTurn]);
+  }, [ready, reply, userTurn, speech]);
+  useEffect(() => {
+    // Voice off or scene hidden: she stops at once.
+    if (ready && speech === "off" && lastTurn.current)
+      frame.current?.contentWindow?.postMessage({ type: "alina:cancel", turn: lastTurn.current }, location.origin);
+  }, [ready, speech]);
   return (
     <div className="shrink-0 px-1">
       <iframe
