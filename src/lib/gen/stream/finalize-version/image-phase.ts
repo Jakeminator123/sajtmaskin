@@ -9,12 +9,15 @@ import {
   bindPriorityPhotoCrops,
   ensureRequestedOpeningPhoto,
   markDirectPriorityStockPhotos,
+  settleOpeningFallbacks,
 } from "@/lib/gen/post-process/stock-photo-sources";
 
 export type MaterializedPhotoCredits = Pick<MaterializeResult, "credits" | "galleryCredits" | "galleryFallbacks">;
 
+/** Runs on every finalize path, also without materialization. A saved
+ * fallback graphic under the heading therefore goes when the file is emitted again. */
 export function applyMaterializedPhotoCredits(content: string, result?: MaterializedPhotoCredits): string {
-  const withStockCredits = addStockPhotoCredits(content, result?.credits);
+  const withStockCredits = addStockPhotoCredits(settleOpeningFallbacks(content), result?.credits);
   return addGalleryPhotoCredits(withStockCredits, result?.galleryCredits, result?.galleryFallbacks);
 }
 
