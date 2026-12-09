@@ -15,6 +15,7 @@ import {
   shouldRecordCampaignFollowupInScope,
 } from "@/lib/kostnadsfri/agent-campaign-script";
 import { describeQuickEditReceipt } from "@/lib/openclaw/quick-edit-receipt";
+import { staleProposalModelNote } from "@/lib/openclaw/historic-proposal";
 import { collectOpenClawClientContext } from "@/lib/openclaw/client-context";
 import {
   consumeGatewayStream,
@@ -409,7 +410,10 @@ export function useOpenClawChat() {
           content: m.content + (m.id === userMsg.id ? selectedContext : "") +
             (m.quickEditReceipt && m.quickEditReceipt.actionId === m.id
               ? `\n\n[Utfall för åtgärd i den här turen] ${describeQuickEditReceipt(m.quickEditReceipt)}`
-              : ""),
+              : "") +
+            // A proposal made against an older version has no usable card; the
+            // model must not send the customer back to it.
+            staleProposalModelNote(m, clientContext?.activeVersionId),
         })),
         { maxMessages: OPENCLAW_CHAT_MAX_MESSAGES },
       ));

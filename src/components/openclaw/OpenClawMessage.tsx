@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
 } from "react";
@@ -70,6 +71,8 @@ import {
   readBuilderTurnSnapshot,
   type OpenClawBuilderTarget,
 } from "@/lib/openclaw/builder-target";
+import { historicProposalState, type LiveBuilderView } from "@/lib/openclaw/historic-proposal";
+import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvider";
 import { createArmedContinuationWatch } from "@/lib/openclaw/debug/armed-continuation";
 import { dispatchAutoFixEvent } from "@/lib/hooks/chat/auto-fix-events";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
@@ -449,10 +452,13 @@ export function OpenClawMessage({
     !isUser &&
     msg.hydrated &&
     action &&
-    (action.type === "fill_text_field" ||
-      action.type === "request_repair" ||
-      action.type === "start_build" ||
-      action.type === "apply_quick_edit")
+    (action.type === "fill_text_field" || action.type === "request_repair")
+      ? action
+      : null;
+  // A proposal from an earlier session can still be approved when its version
+  // is the latest one (`historic-proposal.ts`); otherwise the card says why not.
+  const historicProposal =
+    !isUser && msg.hydrated && (action?.type === "start_build" || action?.type === "apply_quick_edit")
       ? action
       : null;
 
@@ -531,6 +537,15 @@ export function OpenClawMessage({
 
         {historicAction ? (
           <OpenClawHistoricActionChip key="historic_action" action={historicAction} />
+        ) : null}
+
+        {historicProposal ? (
+          <OpenClawHistoricProposal
+            key={`historic_proposal:${msg.id}`}
+            action={historicProposal}
+            msg={msg}
+            quickEditGranted={powers.quickEdit}
+          />
         ) : null}
 
         {!isUser && !msg.hydrated && msg.delivery === "interrupted" && action ? (
@@ -645,7 +660,7 @@ export function OpenClawMessage({
           />
         ) : null}
 
-        {msg.hydrated && msg.quickEditReceipt?.actionId === msg.id ? (
+        {msg.hydrated && !historicProposal && msg.quickEditReceipt?.actionId === msg.id ? (
           <ActionCardStatus tone={msg.quickEditReceipt.outcome.status === "saved" ? "neutral" : "error"}>
             {describeQuickEditReceipt(msg.quickEditReceipt)}
           </ActionCardStatus>
@@ -940,6 +955,157 @@ function OpenClawHistoricActionChip({ action }: { action: OpenClawAction }) {
         {label}
       </p>
     </div>
+  );
+}
+
+const BUILDER_CONTEXT_EVENT = "sajtmaskin:context-updated";
+
+function subscribeBuilderView(onChange: () => void) {
+  window.addEventListener(BUILDER_CONTEXT_EVENT, onChange);
+  return () => window.removeEventListener(BUILDER_CONTEXT_EVENT, onChange);
+}
+
+/** Primitiv ögonblicksbild så `useSyncExternalStore` inte renderar i onödan. */
+function builderViewSnapshot(): string {
+  const turn = readBuilderTurnSnapshot();
+  return turn
+    ? JSON.stringify([turn.chatId, turn.activeVersionId, turn.versionIsLatest, turn.isStreaming])
+    : "";
+}
+
+function parseBuilderView(snapshot: string): LiveBuilderView | null {
+  if (!snapshot) return null;
+  const [chatId, activeVersionId, versionIsLatest, isStreaming] = JSON.parse(snapshot) as [
+    string | null,
+    string | null,
+    boolean,
+    boolean,
+  ];
+  return { chatId, activeVersionId, versionIsLatest, isStreaming };
+}
+
+export const HISTORIC_PROPOSAL_STALE_COPY =
+  "Förslaget gällde en äldre version av sajten och kan inte godkännas längre.";
+export const HISTORIC_PROPOSAL_BUSY_COPY =
+  "Byggaren arbetar just nu. Förslaget går att pröva igen när bygget är klart.";
+
+export function historicProposalRedoMessage(label: string): string {
+  return `Gör om förslaget «${label}» mot sajtens nuvarande version.`;
+}
+
+/**
+ * Förslag (`start_build`, `apply_quick_edit`) från en tidigare session. Kör
+ * aldrig av sig självt. Gäller det fortfarande (`historicProposalState`) blir
+ * det samma kort som i sessionen, med knapp; servern prövar basen igen. Annars
+ * säger kortet varför det inte går och erbjuder att be Alina göra om det.
+ */
+function OpenClawHistoricProposal({
+  action,
+  msg,
+  quickEditGranted,
+}: {
+  action: OpenClawStartBuildAction | OpenClawApplyQuickEditAction;
+  msg: Msg;
+  quickEditGranted: boolean;
+}) {
+  const view = parseBuilderView(useSyncExternalStore(subscribeBuilderView, builderViewSnapshot, () => ""));
+  const target = msg.builderTarget ?? null;
+  const state = historicProposalState(target, view);
+  const receipt =
+    action.type === "apply_quick_edit" && msg.quickEditReceipt?.actionId === msg.id ? msg.quickEditReceipt : null;
+  // Once it is a live card it stays one: its own approval moves the version,
+  // and the card must keep showing that result.
+  const [revived, setRevived] = useState(false);
+  if (!revived && !receipt && state === "valid" && target) setRevived(true);
+
+  if ((revived || (!receipt && state === "valid")) && target) {
+    return action.type === "apply_quick_edit" ? (
+      <OpenClawQuickEditCard
+        action={action}
+        messageId={msg.id}
+        quickEditGranted={quickEditGranted}
+        autoRun={false}
+        mission={null}
+        budgetSpent={false}
+        builderTarget={target}
+        turnId={msg.turnId}
+      />
+    ) : (
+      <OpenClawStartBuildCard
+        action={action}
+        messageId={msg.id}
+        autoRun={false}
+        mission={null}
+        budgetSpent={false}
+        builderTarget={target}
+      />
+    );
+  }
+
+  if (receipt) {
+    return (
+      <>
+        <OpenClawHistoricActionChip action={action} />
+        <ActionCardStatus tone={receipt.outcome.status === "saved" ? "neutral" : "error"}>
+          {describeQuickEditReceipt(receipt)}
+        </ActionCardStatus>
+      </>
+    );
+  }
+  // A past build that is no longer the latest version may well have run: the
+  // history keeps no receipt for it, so the chip stays neutral.
+  if (action.type === "start_build" || state === "unknown") {
+    return <OpenClawHistoricActionChip action={action} />;
+  }
+  return <OpenClawStaleProposalCard label={action.label || "Liten kodändring på sajten"} busy={state === "busy"} />;
+}
+
+function OpenClawStaleProposalCard({ label, busy }: { label: string; busy: boolean }) {
+  const agent = useSajtagent();
+  const [sendState, setSendState] = useState<"idle" | "sent" | "busy">("idle");
+  const canAsk = Boolean(agent?.available) && !busy;
+  const askAgain = () => {
+    if (!agent || useOpenClawStore.getState().isStreaming) {
+      setSendState("busy");
+      return;
+    }
+    setSendState("sent");
+    void agent.send(historicProposalRedoMessage(label), {
+      onDispatchOutcome: (outcome) => {
+        if (outcome === "not-started") setSendState("busy");
+      },
+    });
+  };
+  return (
+    <ActionCard
+      panelClassName="min-w-0 rounded-2xl border border-white/10 bg-slate-900/50 p-3 text-slate-300"
+      data-testid="openclaw-stale-proposal"
+    >
+      <ActionCardLabel
+        icon={History}
+        panelClassName="text-[11px] font-medium tracking-[0.16em] text-slate-400 uppercase"
+      >
+        Från tidigare session
+      </ActionCardLabel>
+      <ActionCardTitle>{label}</ActionCardTitle>
+      <ActionCardText>{busy ? HISTORIC_PROPOSAL_BUSY_COPY : HISTORIC_PROPOSAL_STALE_COPY}</ActionCardText>
+      {busy ? null : canAsk ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {sendState === "sent" ? (
+            <ActionCardStatus tone="neutral">Alina gör om förslaget.</ActionCardStatus>
+          ) : (
+            <ActionCardButton kind="secondary" onClick={askAgain}>
+              Be Alina göra om det
+            </ActionCardButton>
+          )}
+          {sendState === "busy" ? (
+            <ActionCardStatus tone="warning">Alina svarar på något annat just nu. Försök igen om en stund.</ActionCardStatus>
+          ) : null}
+        </div>
+      ) : (
+        <ActionCardText>Be Alina om ändringen igen, så lägger hon ett nytt förslag mot dagens version.</ActionCardText>
+      )}
+    </ActionCard>
   );
 }
 

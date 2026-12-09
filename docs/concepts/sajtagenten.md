@@ -240,7 +240,7 @@ ett kort ([`agent-action-consent.ts`](../../src/lib/openclaw/agent-action-consen
 | Hur långt får agenten gå? | Ett **uppdrag** = ditt meddelande. Högst tre automatiska åtgärder per uppdrag, och högst en per besvarad tur. Nästa åtgärd blir ett kort som säger varför. |
 | Får den fortsätta efter ett bygge? | Bara efter ett bygge den själv startade inom uppdraget: då säger `[Byggresultat]` att den får laga eller ta nästa uttalade steg. Efter ett bygge du själv beställde ger den bara ett besked. |
 | Hur stoppar jag? | Skriv «stopp», tryck Stoppa eller headerns Avbryt, eller välj Fråga. Alla återkallar medgivandet: inget mer körs förrän du ber om något nytt. |
-| Vad händer efter en omladdning? | Ingenting körs igen. Rader från historiken är kvitton utan knappar. |
+| Vad händer efter en omladdning? | Ingenting körs av sig självt. Ett förslag du inte hann godkänna går att godkänna om dess version fortfarande är den senaste (servern prövar igen); annars säger kortet att det gällde en äldre version, och Alina får samma besked. [`historic-proposal.ts`](../../src/lib/openclaw/historic-proposal.ts) |
 | Kan ett gammalt förslag köra i efterhand? | Nej. Beslutet fattas en gång, när kortet först visas. Ett förslag som visades med befogenheten av förblir ett förslag även om du slår på den igen. |
 
 Agenten har ingen egen skrivväg: varje ändring går genom builderns ordinarie
