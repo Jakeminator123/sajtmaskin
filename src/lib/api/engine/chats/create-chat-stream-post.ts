@@ -495,8 +495,11 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           designThemePreset: parsedMeta.designThemePreset ?? "off",
           themeColors: parsedMeta.themeColors,
         };
+        // PR-7: the brief chooses the starter only when Auto chooses it.
+        const requestStarter = !scaffoldModeIsOff && parsedMeta.scaffoldMode !== "manual" &&
+          metaBuildIntent !== "template" && isBriefStarterRequested();
         const { pinned, candidates: designCandidates } = prepareInitDesignChoices(
-          preMatchScaffold, designRequest, briefBuildChoices,
+          preMatchScaffold, designRequest, briefBuildChoices, { starterRequested: requestStarter },
         );
         const preMatchVariant = pinned ?? designCandidates[0] ?? null;
         const variantHints = buildVariantHintsForBrief(preMatchScaffold, pinned, designRequest);
@@ -544,9 +547,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             variantHints: variantHintsText,
             auditContext,
             ...(hasAttachedDocument ? { allowExpansion: false } : {}),
-            // PR-7: the brief chooses the starter only when Auto chooses it.
-            ...(!scaffoldModeIsOff && parsedMeta.scaffoldMode !== "manual" && metaBuildIntent !== "template" &&
-              isBriefStarterRequested() && { requestStarter: true }),
+            ...(requestStarter && { requestStarter: true }),
           });
           if (generated) {
             serverAutoBrief = generated.brief;

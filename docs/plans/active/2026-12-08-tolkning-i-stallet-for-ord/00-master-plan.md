@@ -74,9 +74,11 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
   det gamla `off` gör detsamma. Aliaset tas bort i PR-11.
 - Varianten ur tolkningen gäller bara första bygget. Restyle i en uppföljning
   (`turn` med `variantId`) hör till PR-6.
-- I `interpretation` får briefen ingen keyword-rankad variantlista, och
-  reserven läser inga ord: embeddings för mallen (intent-baseline utan dem)
-  och variantväljaren utan keyword-poäng, bara briefens bransch.
+- I `interpretation` får en brief som väljer starter ingen keyword-rankad
+  variantlista, och reserven läser inga ord ur beställningen: embeddings för
+  mallen (intent-baseline utan dem); variantväljaren räknar briefens bransch
+  (annars `general`) och strukturerade stil- och tonord (brief, Byggval).
+  En manuell mall behåller dagens väg.
 - Gratis eval: ett fall i `data/scaffold-eval/prompts.json` kan bära en
   inspelad `starter`; utan inspelning mäter `interpretation` reserven
   (lokalt 2026-12-09: `selected_top1` 98,46 %, ett fel: `photoshop_02`).

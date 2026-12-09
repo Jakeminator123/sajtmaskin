@@ -18,6 +18,7 @@ turning Markdown into a second implementation.
 | Models       | [`models.generated.md`](models.generated.md)             | AI-model manifest plus production `resolvePhaseModel` callers         |
 | Policies     | [`policies.generated.md`](policies.generated.md)         | Manifest, env-policy, dossier env and control-plane owner projections |
 | Schemas      | [`schemas.generated.md`](schemas.generated.md)           | Strict schema mirrors, validators and declared runtime/type owners    |
+| Alina        | [`alina.generated.md`](alina.generated.md)               | Alina's actions, powers, limits, model routing, voice audience and env keys read from code; Swedish explanations in `scripts/docs/alina-register.ts`; decisions referenced by date and area |
 
 BuildSpec, generation modes, full preview policy and terminology stay
 handwritten/owner-linked until a stable structured source can generate them

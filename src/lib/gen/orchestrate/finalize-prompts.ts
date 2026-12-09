@@ -31,7 +31,11 @@ import { SCAFFOLD_OFF_BASELINE_ID } from "../scaffolds/types";
 import { resolveVariantForStyleChoice } from "../scaffold-variants/style-choice-variants";
 import { resolveScaffoldVariantWithReceipt } from "./scaffold-variant-resolver";
 import { logStarterShadow, planStarter, starterVariantForScaffold } from "../scaffolds/starter";
-import { interpretedDomainForVariant, logDomainInterpretationShadow } from "../domain-interpretation";
+import {
+  interpretedDomainForVariant,
+  logDomainInterpretationShadow,
+  readBriefDomainProfile,
+} from "../domain-interpretation";
 import {
   lockedVariantForFollowUp,
   resolveExplicitDesignVariant,
@@ -177,15 +181,18 @@ export async function finalizeOrchestrationPrompts(
       : null;
   // Plan 2026-12-08 PR-7: the first-build brief's `starter` variant decides in
   // `interpretation` (after clicks and an exact variant id); the reserve below
-  // then scores no words. `domainInference` supplies the interpreted industry.
+  // then reads no words from the order, so the industry comes from the brief
+  // (`general` without one). Only a first build in Scaffold: Auto asks the
+  // brief for a starter; a manual scaffold keeps today's path.
   const starter = planStarter("variantSelection", {
     brief: inputBrief as Record<string, unknown> | null,
-    firstBuild: !followingUp && !input.importedRepoMode,
+    firstBuild: !followingUp && !input.importedRepoMode && (input.scaffoldMode ?? "auto") === "auto",
   });
   const starterVariant = starter.mode === "interpretation"
     ? starterVariantForScaffold(starter.choice, scaffoldIdForVariant)
     : null;
-  const interpretedDomain = interpretedDomainForVariant(inputBrief);
+  const interpretedDomain = interpretedDomainForVariant(inputBrief) ??
+    (starter.mode === "interpretation" ? readBriefDomainProfile(inputBrief) ?? "general" : undefined);
   const variantInterpretation = {
     ...(interpretedDomain && { domainProfile: interpretedDomain }),
     ...(starter.mode === "interpretation" && { wordScoring: false }),

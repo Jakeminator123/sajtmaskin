@@ -61,6 +61,14 @@ describe("pickScaffoldVariant", () => {
     });
     expect(structured.selection.source).toBe("keyword");
     expect(structured.variant?.domainProfiles).toContain(domain);
+
+    // Structured style keywords (the brief's or a Byggval click) still count.
+    const styled = pickScaffoldVariantWithReceipt({
+      prompt: "x", scaffoldId: "landing-page", sessionSeed: "reserve", domainProfile: "general", wordScoring: false,
+      styleKeywords: ["corporate", "b2b", "consulting"],
+    });
+    expect(styled.selection.source).toBe("keyword");
+    expect(styled.variant?.id).toBe("corporate-grid");
   });
 
   it("picks corporate-grid when the prompt carries strong b2b/consulting keywords", () => {

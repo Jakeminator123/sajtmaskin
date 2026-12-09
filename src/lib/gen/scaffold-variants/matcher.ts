@@ -196,13 +196,12 @@ function scoreVariant(
   // config/domain-rules.json; utan det här fick "Snickare i Umeå" poäng 0 och
   // en slumpad variant, eftersom inget variant-keyword nämner hantverk.
   let keywordHits = variant.domainProfiles?.includes(promptDomain) ? 1 : 0;
-  // Plan 2026-12-08 PR-7: the interpretation reserve reads no words, only the
-  // structured industry.
-  if (!wordScoring) return keywordHits * 3;
+  // Plan 2026-12-08 PR-7: the interpretation reserve reads no words from the
+  // order. Structured style and tone (the brief's and Byggval's) still count.
   for (const keyword of variant.keywords) {
     const lower = keyword.toLowerCase();
     const wordBoundary = buildKeywordWordPattern(lower);
-    if (wordBoundary.test(promptLower)) {
+    if (wordScoring && wordBoundary.test(promptLower)) {
       keywordHits += 1;
       continue;
     }
@@ -220,7 +219,7 @@ function scoreVariant(
   // Färglägesboosten läser prompt + strukturerade style/tone-keywords: Byggval
   // skickar "dark mode"/"light mode" via styleKeywordsHint i stället för
   // prompt-text, och brief-keywords kan bära samma signal.
-  const colorSignalText = [promptLower, ...styleKeywordsLower, ...toneKeywordsLower].join(" ");
+  const colorSignalText = [...(wordScoring ? [promptLower] : []), ...styleKeywordsLower, ...toneKeywordsLower].join(" ");
   if (
     variant.colorMode === "dark" &&
     /\b(dark|mörk|noir|black|svart|terminal)\b/i.test(colorSignalText)
