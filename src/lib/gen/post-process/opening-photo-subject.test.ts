@@ -188,6 +188,42 @@ describe("openingPhotoSearch", () => {
     expect(openingPhotoSearch(subject)).toEqual({ kind: "keep" });
   });
 
+  // Mergvakten on c1df1c8a9, F4: a word with another common meaning is not
+  // in the vocabulary, and «fisk» is food only beside a word that says so.
+  it.each([
+    "Höga pallar vid en bardisk.",
+    "Fisk som simmar i klart vatten.",
+    "Kärl av koppar i ett bryggeri.",
+    "Mottagningen i festsalen.",
+    "Ett uttag på banken.",
+    "En lyckad affär mellan två bolag.",
+    "Hållbar växt i en ny marknad.",
+    "Cyklister åker längs en väg.",
+    "Skolans flygel med stora fönster.",
+    "En tavla i ett klassrum.",
+    "Nyckeln till ett tryggt hem.",
+    "Ett högt tak i en hall.",
+    "En bok i höstskogen.",
+    "Ett vitt linne på en galge.",
+    "Gäster som skålar i en matsal.",
+  ])("does not translate a word with a second meaning: «%s»", (subject) => {
+    expect(openingPhotoSearch(subject)).toEqual({ kind: "keep" });
+  });
+
+  it("reads «fisk» as food only beside a word that confirms it", () => {
+    expect(search("Färsk fisk på is i en disk.")).toBe("fresh fish");
+    expect(search("Fisk i en fiskdisk.")).toBe("fresh fish");
+    expect(openingPhotoSearch("Fisk i ett akvarium.")).toEqual({ kind: "keep" });
+  });
+
+  // Mergvakten on c1df1c8a9, F3: a search term in its own exclusion lets no photo through.
+  it.each([
+    "Ensam segelbåt på havet, inga andra båtar i bild.",
+    "En vuxen hund på en äng, inga valpar.",
+  ])("never searches a term it also excludes: «%s»", (subject) => {
+    expect(openingPhotoSearch(subject)).toEqual({ kind: "keep" });
+  });
+
   it("matches a listed word and its listed inflections", () => {
     expect(search("Hundar i en park.")).toBe("dog park");
     expect(search("Hundarna leker i parken.")).toBe("dog park");

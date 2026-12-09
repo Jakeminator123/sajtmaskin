@@ -937,6 +937,10 @@ export default function HomePage() {
     "Körsångare repeterar i en kyrka. Mjukt ljus från höga fönster.",
     "Körsångare med noter, mjukt ljus genom höga fönster.",
     "Körsångare repeterar. Ljus sal med höga fönster.",
+    // Mergvakten on c1df1c8a9, F1: the translation knows the head, but the
+    // Swedish subject reaches the verified photo first, as on preview.
+    "Höga fönster i en kyrka där kören repeterar.",
+    "En flygel i en kyrka där kören repeterar.",
   ])("still reaches the verified choir photo when the head of the subject is not in the vocabulary: «%s»", async (subject) => {
     const fetchMock = stubSearch([photo("window", "tall windows in a bright hall")]);
     const build = imageLedBuild("init", "Bygg en sajt för kören.", null, subject);
@@ -975,6 +979,40 @@ export default function HomePage() {
     });
     vi.stubGlobal("fetch", fetchMock);
     const final = (await finalizeImages([file("app/page.tsx", hero(""))], imageLedBuild("init", "Bygg en sajt.", null, ownPhoto),
+      undefined, "Använd Unsplash-ID Dwu85P9SOIk som herobild.")).get("app/page.tsx")!;
+    expect(final).toContain("photo-chosen");
+    expect(searchedQueries(fetchMock)).toEqual([]);
+  });
+
+  // Mergvakten on c1df1c8a9, F2: with the customer's own Unsplash ID the
+  // translation is bypassed, so the same photo passes as on the base.
+  it.each([
+    "Ett kafé med bord, utan gäster.",
+    "Ett kafé med bord.",
+    "Kontor med skrivbord, utan skärmar.",
+    "Kontor med skrivbord.",
+    "Strand och hav, utan båtar.",
+    "Strand och hav.",
+    "Hundar i en park, utan barn.",
+    "Hundar i en park.",
+    "En butik med hyllor, utan skyltar eller text.",
+    "En butik med hyllor.",
+    "Gata i en stad, inte några bilar.",
+    "Flyttkartonger i ett ljust, neutralt rum, utan kunder.",
+    "Flyttkartonger i ett ljust, neutralt rum.",
+    "Konsert med tom scen, ej publik.",
+    "Färsk fisk på is i en disk, utan prislappar.",
+    "Körsångare repeterar i en kyrka.",
+  ])("places the photo the customer named exactly as the base would: «%s»", async (subject) => {
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const { hostname, pathname } = new URL(input);
+      if (hostname !== "api.unsplash.com") {
+        return new Response(Uint8Array.of(0xff, 0xd8, 0xff, ...Array(9).fill(0)), { headers: { "content-type": "image/jpeg" } });
+      }
+      return pathname === "/photos/Dwu85P9SOIk" ? Response.json(photo("chosen", "a cozy cafe interior")) : Response.json({ results: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const final = (await finalizeImages([file("app/page.tsx", hero(""))], imageLedBuild("init", "Bygg en sajt.", null, subject),
       undefined, "Använd Unsplash-ID Dwu85P9SOIk som herobild.")).get("app/page.tsx")!;
     expect(final).toContain("photo-chosen");
     expect(searchedQueries(fetchMock)).toEqual([]);

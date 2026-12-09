@@ -16,7 +16,7 @@ import {
   trustedUnsplashUrl,
   type UnsplashSearchFailReason,
 } from "./unsplash-stock-photos";
-import type { StockPhotoCredit } from "./verified-stock-photos";
+import { matchingVerifiedStockPhoto, type StockPhotoCredit } from "./verified-stock-photos";
 import {
   explicitStockPhotoChoices,
   readStockPhotoRole,
@@ -140,6 +140,8 @@ type PlaceholderMatch = {
   opening?: boolean;
   /** The opening asks for the company's own photo or a drawing: no stock search. */
   noStock?: boolean;
+  /** The opening's subject and avoid before the translation, as the base searched them. */
+  base?: { subject: string; avoid: string };
   file?: string;
   gallery?: GalleryPhotoLiteral & {
     avoid: string;
@@ -263,6 +265,9 @@ export async function materializeImages(
       height,
       opening,
       noStock: search?.kind === "skip",
+      base: search?.kind === "search"
+        ? { subject: requested || rawText, avoid: sanitizeQuery(params.avoid ?? "").slice(0, 100) }
+        : undefined,
       file,
       gallery: gallery && {
         ...gallery,
@@ -354,9 +359,18 @@ export async function materializeImages(
         const customer = !priority.explicitId && (approved?.source === "customer-choice" || approved?.source === "customer-upload")
           ? { url: approved.url, query: match.text, source: approved.source }
           : null;
+        const order = priority.role === "hero" && homeFiles && !homeFiles.has(match.file ?? "") ? "" : options.originalPrompt ?? "";
+        // The base search, untranslated: for a photo the customer named, and
+        // when the Swedish subject already reaches a verified open photo.
+        const base = match.base && (priority.explicitId || (priority.role === "hero" &&
+          matchingVerifiedStockPhoto(match.base.subject, match.base.avoid, order, [
+            { width: priority.width, height: priority.height },
+            { width: priority.mobileWidth, height: priority.mobileHeight },
+          ])))
+          ? { ...priority, ...match.base }
+          : priority;
         const selected = customer ?? (prioritySearchKeys.has(cacheKey)
-          ? await resolvePriorityStockPhoto(priority, accessKey,
-            priority.role === "hero" && homeFiles && !homeFiles.has(match.file ?? "") ? "" : options.originalPrompt ?? "")
+          ? await resolvePriorityStockPhoto(base, accessKey, order)
           : null);
         const binding: PriorityPhotoBinding | undefined = selected ? {
           role: priority.role,

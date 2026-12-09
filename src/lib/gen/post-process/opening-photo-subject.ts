@@ -30,33 +30,33 @@ const VOCABULARY: ReadonlyArray<readonly [string, string, string?]> = [
   // Animals
   ["hund|valp", "dog"], ["katt|kattunge|kattungar", "cat"], ["häst|ponny|föl", "horse"], ["kossa|kalv|nötkreatur", "cow"],
   ["lamm", "lamb"], ["gris", "pig"], ["höns|höna|kyckling", "chicken"], ["fågel|fåglar", "bird"],
-  // «fisk» in a brief is food: «fish» alone found a clownfish for a fish shop.
+  // «fish» alone found a clownfish for a fish shop; «fisk» counts only as food (`CONFIRMED`).
   ["fisk", "fresh fish"], ["bikupa|honung", "honey"],
   // Vehicles and transport
-  ["lastbil|långtradare|trailer", "truck"], ["flyttbil", "moving truck"], ["husbil", "camper van"],
+  ["lastbil|långtradare", "truck"], ["flyttbil", "moving truck"], ["husbil", "camper van"],
   ["bil", "car"], ["buss", "bus"], ["traktor", "tractor"], ["grävmaskin|grävare", "excavator"],
   ["motorcykel", "motorcycle"], ["cykelhjul", "bicycle wheel"], ["cykel|cyklar", "bicycle"], ["ekrar", "spokes"],
-  ["hjul", "wheel"], ["båt|segelbåt|eka", "boat"], ["flygplan", "airplane"], ["helikopter", "helicopter"],
-  ["drönare", "drone"], ["tåg", "train"], ["container", "container"], ["lastpall|pall", "pallet"],
+  ["hjul", "wheel"], ["båt|segelbåt", "boat"], ["flygplan", "airplane"], ["helikopter", "helicopter"],
+  ["drönare", "drone"], ["tåg", "train"], ["container", "container"], ["lastpall|lastpallar", "pallet"],
   ["flyttkartong|flyttlåda|flyttlådor", "moving boxes"], ["kartong|pappkartong", "cardboard boxes"], ["paket", "package"],
   // Building and trades
-  ["takyta|takpanna|takpannor|takplåt|taktegel|takfall|takläggning|tak", "roof"], ["golv|parkett", "floor"],
+  ["takyta|takpanna|takpannor|takplåt|taktegel|takfall|takläggning", "roof"], ["golv|parkett", "floor"],
   ["kakel|klinker|plattsättning", "tiles"], ["fasad|exteriör", "facade"],
   ["fönster", "window"], ["dörr", "door"], ["trappa|trappor|trapphus", "stairs"], ["badrum", "bathroom"],
-  ["kök", "kitchen"], ["rör", "pipe", "n"], ["rörledning|rörsystem|rördel|kopparrör|rörböj", "pipe"], ["koppling", "pipe fitting"],
+  ["kök", "kitchen"], ["rör", "pipe", "n"], ["rörledning|rörsystem|rördel|kopparrör|rörböj", "pipe"],
   ["värmepump", "heat pump"], ["solpanel|solcell", "solar panels"], ["radiator", "radiator"],
   ["elrör|elinstallation|elcentral|elskåp|elarbete|elkabel", "electrical"], ["kabel|kablar|sladd", "cables"],
-  ["eluttag|uttag|strömbrytare", "outlet"], ["lampa|lampor", "lamp"], ["verktyg", "tools"],
+  ["eluttag|strömbrytare", "outlet"], ["lampa|lampor", "lamp"], ["verktyg", "tools"],
   ["hammare", "hammer"], ["såg", "saw"], ["borrmaskin|skruvdragare", "drill"], ["stege", "ladder"],
-  ["byggställning", "scaffolding"], ["betong", "concrete"], ["tegel", "brick"], ["virke|planka|plankor|bräda", "lumber"],
+  ["byggställning", "scaffolding"], ["betong", "concrete"], ["tegel", "brick"], ["virke|planka|plankor", "lumber"],
   ["snickeri|snickare", "carpentry"], ["pensel|målarroller", "paintbrush"], ["målarfärg", "paint"],
   ["byggarbetsplats|byggplats|byggmiljö|bygge", "construction site"], ["ombyggnad|renovering|rivning", "renovation"],
   ["ritning", "blueprint"], ["linjal", "ruler"], ["måttband|tumstock", "tape measure"], ["hjälm", "helmet"],
-  ["lås", "lock"], ["nyckel|nycklar", "keys"], ["övervakningskamera|kamera", "camera"],
+  ["lås", "lock"], ["nycklar|nyckelknippa", "keys"], ["övervakningskamera|kamera", "camera"],
   // Industry
   ["maskindetalj|maskin", "machine"], ["verkstad|bilverkstad", "workshop"], ["fabrik", "factory"], ["industrihall|industrimiljö|industri", "industrial", "s"],
-  ["lagerhall|lagerlokal", "warehouse"], ["svets", "welding"], ["metall|plåt", "metal"], ["stål", "steel"],
-  ["robotarm|robot", "robot"], ["nätverksutrustning|serverhall|serverrum|server", "server"], ["nätverk", "network"],
+  ["lagerhall|lagerlokal", "warehouse"], ["svets", "welding"], ["metall", "metal"], ["stål", "steel"],
+  ["robotarm|robot", "robot"], ["nätverksutrustning|serverhall|serverrum|server", "server"],
   // Office and services
   ["kontor", "office"], ["skrivbord|arbetsbord", "desk"], ["dator|laptop", "laptop"], ["tangentbord", "keyboard"],
   ["papper|dokument", "paper"], ["pärm|pärmar", "binder"], ["blyertspenna|blyertspennor", "pencil"],
@@ -65,31 +65,31 @@ const VOCABULARY: ReadonlyArray<readonly [string, string, string?]> = [
   // Food and drink
   ["restaurang|krog", "restaurant"], ["matsal", "dining room"], ["kafé|café|kaffebar", "cafe"], ["kaffe|espresso", "coffee"],
   ["kopp|kaffekopp", "cup"], ["mässing", "brass"], ["bröd|limpa", "bread"], ["bageri", "bakery"], ["bakverk|bakelse|kanelbulle|kanelbullar|bulle|bullar", "pastry"],
-  ["tårta", "cake"], ["tallrik", "plate"], ["skål", "bowl"], ["bestick", "cutlery"], ["vinglas|vinflaska|vinflaskor|vin", "wine"],
+  ["tårta", "cake"], ["tallrik", "plate"], ["skålar", "bowl"], ["bestick", "cutlery"], ["vinglas|vinflaska|vinflaskor|vin", "wine"],
   ["vingård|vinranka|vinrankor|druva|druvor", "vineyard"], ["öl", "beer"], ["ost|ostar", "cheese"],
   ["mejeri", "dairy"], ["glasstrut|glasskula|glassbar|mjukglass", "ice cream"], ["mjölk", "milk"], ["glass", "ice cream"], ["grönsak", "vegetables"], ["frukt", "fruit"],
   ["äpple|äpplen", "apples"], ["kött", "meat"], ["pizza", "pizza"], ["kock", "chef"],
   // Retail and products
-  ["butik|affär|gårdsbutik", "shop"], ["hylla|hyllor", "shelves"], ["papperspåse|påse|påsar", "paper bag"],
+  ["butik|gårdsbutik", "shop"], ["hylla|hyllor", "shelves"], ["papperspåse|påse|påsar", "paper bag"],
   ["kläder|klädhängare", "clothes"], ["klänning", "dress"], ["skor|sko", "shoes"], ["väska", "handbag"],
   ["smycke|smycken", "jewelry"], ["parfym|doftflaska", "perfume"], ["doftljus|stearinljus", "candle"],
-  ["blomma|blommor|bukett|blomster", "flowers"], ["kruka|krukor|krukväxt", "plant pot"], ["växt|växter", "plants"],
-  ["bok|böcker|bokhylla", "books"], ["leksak", "toys"], ["glasögon", "glasses"], ["keramik", "ceramics"],
-  ["keramisk|keramiska", "ceramic"], ["vas|vaser", "vase"], ["kärl|drejad|handdrejad|drejskiva", "pottery"],
-  ["lera", "clay"], ["linne|linnetyg", "linen"], ["tyg|textil", "fabric"], ["garn", "yarn"],
+  ["blomma|blommor|bukett|blomster", "flowers"], ["kruka|krukor|krukväxt", "plant pot"], ["växter|krukväxter", "plants"],
+  ["böcker|bokhylla", "books"], ["leksak", "toys"], ["glasögon", "glasses"], ["keramik", "ceramics"],
+  ["keramisk|keramiska", "ceramic"], ["vas|vaser", "vase"], ["drejad|handdrejad|drejskiva", "pottery"],
+  ["lera", "clay"], ["linnetyg", "linen"], ["tyg|textil", "fabric"], ["garn", "yarn"],
   ["symaskin", "sewing machine"], ["glas", "glass"],
   // Beauty, health and sport
   ["frisörsalong|hårsalong|frisör|frisering|barberare", "hair salon"], ["salong", "salon"], ["hår", "hair"],
   ["sax", "scissors"], ["kam", "comb"], ["borste", "brush"], ["spegel", "mirror"], ["nagel|naglar", "nails"],
   ["smink", "makeup"], ["hudvård|hudkräm", "skincare"], ["massage", "massage"], ["handduk", "towel"], ["bastu", "sauna"],
-  ["tandläkare|tandvård", "dentist"], ["klinik|mottagning", "clinic"], ["stetoskop", "stethoscope"],
+  ["tandläkare|tandvård", "dentist"], ["klinik", "clinic"], ["stetoskop", "stethoscope"],
   ["gym|träningslokal", "gym"], ["hantel|hantlar|skivstång", "dumbbells"], ["yoga", "yoga"],
   ["klättervägg|klätter|klättring|bouldering", "climbing"], ["racket", "racket"], ["tennisbana|tennis", "tennis"],
   ["boll|bollar", "ball"], ["golfbana|golf", "golf"], ["fotboll", "football"], ["pool|simbassäng", "swimming pool"],
   // Nature and places
   ["skog", "forest", "s"], ["träd", "trees"], ["trädgård", "garden", "s"], ["gräsmatta|gräs", "grass", "s"],
-  ["äng", "meadow", "s"], ["åker|fält", "field", "s"], ["berg|fjäll", "mountain", "s"],
-  ["klippa|klippor|klippmiljö", "cliffs", "s"], ["hav|havsvik", "sea", "s"], ["sjö", "lake", "s"], ["strand", "beach", "s"],
+  ["äng", "meadow", "s"], ["berg|fjäll", "mountain", "s"],
+  ["klippor|klippmiljö", "cliffs", "s"], ["hav|havsvik", "sea", "s"], ["sjö", "lake", "s"], ["strand", "beach", "s"],
   ["kust", "coast", "s"], ["skärgård", "archipelago", "s"], ["älv|flod|bäck", "river", "s"], ["vatten", "water", "s"],
   ["solnedgång", "sunset", "s"], ["snö", "snow", "s"], ["landskap", "landscape", "s"], ["park", "park", "s"],
   ["flygvy|flygfoto|flygbild|drönarbild", "aerial view"], ["terräng", "terrain", "s"],
@@ -101,8 +101,8 @@ const VOCABULARY: ReadonlyArray<readonly [string, string, string?]> = [
   ["säng", "bed"], ["soffa", "sofa"], ["stol|stolar", "chair"], ["bord", "table"],
   ["reception", "reception"],
   // Culture, events and education
-  ["musik|musikstudio", "music"], ["gitarr", "guitar"], ["piano|flygel", "piano"], ["trummor|trumset", "drums"],
-  ["mikrofon", "microphone"], ["konsert", "concert"], ["teater", "theater"], ["tavla|tavlor|målning", "painting"],
+  ["musik|musikstudio", "music"], ["gitarr", "guitar"], ["piano", "piano"], ["trummor|trumset", "drums"],
+  ["mikrofon", "microphone"], ["konsert", "concert"], ["teater", "theater"], ["målning", "painting"],
   ["konstgalleri|galleri", "gallery"], ["bröllop", "wedding"], ["ballong", "balloons"], ["klassrum", "classroom"],
   ["bibliotek", "library"], ["filminspelning|filmkamera", "film camera"],
   // Cleaning and moving
@@ -117,6 +117,10 @@ const NEVER = new Set([
   "städer", "städerna", "städernas", "bröder", "bröderna", "brödernas", "koppar", "väger", "väga", "vägde", "vägas",
   "röra", "röran", "rörde", "röre", "borde", "träna", "såg", "boka", "bokar", "bokas", "bokat", "bokade", "vass", "vassa",
   "fiskar", "fiskarna", "flyttar", "musiker", "musikern", "musikerna", "keramiker", "keramikern", "keramikerna",
+]);
+// Translations that need a confirming word in the subject: «Fisk som simmar» is not food.
+const CONFIRMED: ReadonlyMap<string, RegExp> = new Map([
+  ["fresh fish", /fisk(?:handel|handlare|disk|affär)|(?<![\p{L}])på is(?![\p{L}])/iu],
 ]);
 // Prepositions and relative words that end the subject's head: «Körsångare
 // repeterar i en sal med höga fönster» is about singers, not windows.
@@ -369,6 +373,10 @@ export function openingPhotoSearch(subject: string): OpeningPhotoSearch {
   }
   // The first clause's head must be in the subject, or the search is not about it.
   if (!head.every((entry) => entry.english.split(" ").every((word) => terms.includes(word)))) return { kind: "keep" };
+  // A word with a second meaning counts only beside a word that confirms it.
+  for (const [english, confirm] of CONFIRMED) {
+    if (` ${terms.join(" ")} `.includes(` ${english} `) && !confirm.test(text)) return { kind: "keep" };
+  }
   // The exclusions in English: Unsplash describes its photos in English, so
   // «utan båtar» must say «boat». «ej» is read as «inte». An exclusion never
   // runs on into a fallback («utan kunder, annars en frisörsalong»).
@@ -381,6 +389,8 @@ export function openingPhotoSearch(subject: string): OpeningPhotoSearch {
       for (const entry of entriesOf(omitted)) entry.english.split(" ").forEach(add);
     }
   }
+  // A search term in its own exclusion («Segelbåt, inga andra båtar») lets no photo through.
+  if (english.some((word) => terms.includes(word))) return { kind: "keep" };
   // Before this translation the relevance check read the exclusions in the
   // Swedish subject. Each one still applies, unchanged and joined: the check matches any part.
   const avoid = [...stockPhotoOrder(subject).excluded, ...stockPhotoOrder(text.replace(EJ, "inte")).excluded]
