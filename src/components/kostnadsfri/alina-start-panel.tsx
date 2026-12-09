@@ -52,15 +52,23 @@ export function AlinaWaiting() {
   );
 }
 
-/** Återbesök när sajten redan ligger i byggaren: inga frågor, en tydlig väg in. */
+/**
+ * Sajten ligger redan i byggaren: inga frågor, en tydlig väg in. «Välkommen
+ * tillbaka» bara när `knownBrowser` är sann, alltså när den här webbläsaren själv
+ * har startat förslaget eller byggaren (serverns `canEdit`). Markören för byggaren
+ * hör till sidan, inte till besökaren: den som öppnar mejllänken första gången
+ * efter en kollega får den neutrala texten.
+ */
 export function AlinaReturning({
   companyName,
+  knownBrowser,
   busy,
   error,
   onContinue,
   onDismiss,
 }: {
   companyName: string;
+  knownBrowser: boolean;
   busy: boolean;
   error?: string;
   onContinue: () => void;
@@ -69,7 +77,9 @@ export function AlinaReturning({
   return (
     <AlinaSheet>
       <p aria-live="polite" className={bubble}>
-        Välkommen tillbaka. Sajten för {companyName} ligger i byggaren och väntar på er.
+        {knownBrowser
+          ? `Välkommen tillbaka. Sajten för ${companyName} ligger i byggaren och väntar på er.`
+          : `Sajten för ${companyName} är byggd och väntar på er i byggaren.`}
       </p>
       {error ? (
         <p role="alert" className="text-sm text-red-300">
@@ -78,7 +88,7 @@ export function AlinaReturning({
       ) : null}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={primary} onClick={onContinue} disabled={busy}>
-          {busy ? "Öppnar byggaren …" : "Fortsätt där ni slutade"}
+          {busy ? "Öppnar byggaren …" : knownBrowser ? "Fortsätt där ni slutade" : "Öppna sajten i byggaren"}
         </button>
         <button type="button" className={secondary} onClick={onDismiss} disabled={busy}>
           Titta på utkastet

@@ -506,14 +506,19 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     }
   });
 
-  it("erbjuder «Fortsätt där ni slutade» utan frågor när sajten redan ligger i byggaren", async () => {
+  // Jakob 2026-12-09: the builder marker belongs to the page. A first visit from the
+  // mail link, after someone else opened the builder, must not hear «Välkommen tillbaka».
+  it("säger inte «Välkommen tillbaka» vid första besöket när sajten redan ligger i byggaren", async () => {
     const fetchMock = answerFlow(
-      { remaining: 2, canStart: true, inBuilder: true },
+      { remaining: 2, canStart: true, canEdit: false, inBuilder: true },
       async () => new Response(JSON.stringify({ error: "Fortsätt redigera i byggaren." }), { status: 409 }),
     );
     render(<QuickDemoPage {...mailProps} />);
-    const proceed = await screen.findByRole("button", { name: "Fortsätt där ni slutade" });
+    const proceed = await screen.findByRole("button", { name: "Öppna sajten i byggaren" });
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    expect(panel.textContent).toContain(`Sajten för ${mailProps.companyName} är byggd och väntar på er i byggaren.`);
+    expect(panel.textContent).not.toMatch(/tillbaka/i);
+    expect(within(panel).queryByRole("button", { name: "Fortsätt där ni slutade" })).toBeNull();
     expect(within(panel).queryByRole("heading")).toBeNull();
     expect(screen.queryByTestId("alina-fx")).toBeNull();
     expect(frame().className).not.toMatch(/(?:^|\s)grayscale(?:\s|$)/);
@@ -524,18 +529,32 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect((await within(panel).findByRole("alert")).textContent).toBe("Fortsätt redigera i byggaren.");
   });
 
+  it("välkomnar tillbaka den webbläsare som själv har öppnat byggaren", async () => {
+    const fetchMock = answerFlow({ remaining: 2, canStart: true, canEdit: true, inBuilder: true });
+    render(<QuickDemoPage {...mailProps} />);
+    const proceed = await screen.findByRole("button", { name: "Fortsätt där ni slutade" });
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    expect(panel.textContent).toContain(
+      `Välkommen tillbaka. Sajten för ${mailProps.companyName} ligger i byggaren och väntar på er.`,
+    );
+    expect(within(panel).queryByRole("button", { name: "Öppna sajten i byggaren" })).toBeNull();
+    fireEvent.click(proceed);
+    await waitFor(() => expect(fetchMock.mock.calls.some((call) => bodyOf(call).kind === "builder")).toBe(true));
+    expect(bodyOf(fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder"))).toEqual({ kind: "builder" });
+  });
+
   // Återinträde (ägarbeslut 2026-12-07): past the proposal's time limit the server
   // refuses the download, so the page does not offer it.
   it("erbjuder ingen nedladdning efter förslagets tidsgräns, bara byggaren", async () => {
     answerFlow({ remaining: 0, canStart: true, inBuilder: true, live: true });
     render(<QuickDemoPage {...mailProps} />);
-    await screen.findByRole("button", { name: "Fortsätt där ni slutade" });
+    await screen.findByRole("button", { name: "Öppna sajten i byggaren" });
     expect(screen.getByRole("button", { name: "Ladda ned ursprungsförslaget" })).toBeTruthy();
     cleanup();
 
     answerFlow({ remaining: 0, canStart: true, inBuilder: true, live: false });
     render(<QuickDemoPage {...mailProps} />);
-    await screen.findByRole("button", { name: "Fortsätt där ni slutade" });
+    await screen.findByRole("button", { name: "Öppna sajten i byggaren" });
     expect(screen.queryByRole("button", { name: /Ladda ned/ })).toBeNull();
   });
 
@@ -592,7 +611,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
   it("lämnar plats för cookie-remsan på mobil så att Alinas knappar syns vid första besöket", async () => {
     answerFlow({ remaining: 2, canStart: true, inBuilder: true });
     const { container } = render(<QuickDemoPage {...mailProps} />);
-    await screen.findByRole("button", { name: "Fortsätt där ni slutade" });
+    await screen.findByRole("button", { name: "Öppna sajten i byggaren" });
     const main = container.querySelector("main")!;
     expect(main.className).toContain("var(--cookie-banner-h,0px)");
     expect(main.className).not.toMatch(/(?:^|\s)h-dvh(?:\s|$)/);
@@ -829,7 +848,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
   });
 
   it("läser in tillståndet igen och glömmer de gamla svaren när bakåtknappen visar sidan ur cachen", async () => {
-    const state = { remaining: 3, canStart: true, inBuilder: false };
+    const state = { remaining: 3, canStart: true, canEdit: false, inBuilder: false };
     const fetchMock = answerFlow(state, async () => new Response(JSON.stringify({ url: "/builder?project=p&chatId=c" }), { status: 200 }));
     const assign = vi.fn();
     const original = window.location;
@@ -842,8 +861,10 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
       fireEvent.click(await within(panel).findByRole("button", { name: "Bygg vår sajt" }));
       await waitFor(() => expect(assign).toHaveBeenCalledWith(expect.stringContaining("/builder?project=p&chatId=c")));
 
-      // The builder now exists. The browser restores the page from its cache.
+      // The builder now exists, and the builder call gave this browser its session
+      // key (`canEdit`). The browser restores the page from its cache.
       state.inBuilder = true;
+      state.canEdit = true;
       window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
       expect(await screen.findByRole("button", { name: "Fortsätt där ni slutade" })).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Bygg vår sajt" })).toBeNull();

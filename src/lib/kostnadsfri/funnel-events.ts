@@ -42,7 +42,7 @@ export const KOSTNADSFRI_PAGE_FUNNEL_EVENTS = [
   "bygg-klick", // value: ms från sidladdningen till trycket på Alinas byggknapp
   "bygg-fel", // byggaren kunde inte öppnas efter ett tryck
   "cta-byggaren", // «Öppna i byggaren» eller «Gör den till er egen»
-  "cta-fortsatt", // «Fortsätt där ni slutade» / «Fortsätt i byggaren»
+  "cta-fortsatt", // «Fortsätt där ni slutade» / «Öppna sajten i byggaren» / «Fortsätt i byggaren»
   "cta-ladda-ned", // «Ladda ned»
   "cta-projekt", // «Gå till Projekt»
   "cta-titta-forst", // hälsningens «Titta först» / «Stäng»
