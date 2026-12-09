@@ -704,6 +704,27 @@ describe("variantSelection starter (tolkningsplanen PR-7)", () => {
     expect(finalized.variantSelection?.source).not.toBe("keyword");
   });
 
+  it("takes the reserve's industry from the brief, not from the order's words", async () => {
+    vi.stubEnv("SAJTMASKIN_MATCH_VARIANT_SELECTION", "interpretation");
+    const trades = "Hemsida för en snickare i Umeå";
+    const starter = { ...STARTER, variantId: null };
+    const general = await finalizeInit({ prompt: trades, rawPrompt: trades, brief: { ...init.brief, starter } });
+    expect(general.variantSelection?.source).not.toBe("keyword");
+    const fromBrief = await finalizeInit({
+      prompt: trades, rawPrompt: trades, brief: { ...init.brief, starter, domainProfile: "trades" },
+    });
+    expect(fromBrief.variantSelection?.source).toBe("keyword");
+  });
+
+  it("keeps today's path for a manual scaffold, where the brief is never asked for a starter", async () => {
+    vi.stubEnv("SAJTMASKIN_MATCH_VARIANT_SELECTION", "interpretation");
+    const corporate = "professional b2b consulting corporate enterprise";
+    const finalized = await finalizeInit({
+      prompt: corporate, rawPrompt: corporate, scaffoldMode: "manual", scaffoldId: "landing-page", brief: null,
+    });
+    expect(finalized.variantSelection).toMatchObject({ source: "keyword", finalId: "corporate-grid" });
+  });
+
   it("keeps today's choice in shadow and logs the brief's variant beside it", async () => {
     vi.stubEnv("SAJTMASKIN_MATCH_VARIANT_SELECTION", "shadow");
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);

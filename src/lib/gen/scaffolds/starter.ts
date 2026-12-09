@@ -163,6 +163,7 @@ const NO_STARTER: BriefStarterChoice = { scaffold: null, variant: null, dropped:
 /**
  * Read the starter for one point. Only a first build in Scaffold: Auto asks
  * the brief for one, so follow-ups and clicks keep `keyword` here.
+ * `firstBuild` must therefore be true only for a first build in Scaffold: Auto.
  */
 export function planStarter(
   point: "scaffoldSelection" | "variantSelection",

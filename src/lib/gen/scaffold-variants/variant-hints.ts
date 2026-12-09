@@ -178,15 +178,19 @@ export function prepareInitDesignChoices(
   scaffold: ScaffoldManifest | null,
   request: string,
   choices: BriefBuildChoicesInput,
+  /** `starterRequested`: this brief is asked for `starter` (Scaffold: Auto, PR-7). */
+  options: { starterRequested?: boolean } = {},
 ) {
   const scaffoldId = scaffold?.id;
   if (scaffoldId === SCAFFOLD_OFF_BASELINE_ID) return { pinned: null, candidates: [] };
   const pinned = (choices.variantId ? getVariantById(scaffoldId, choices.variantId) : null) ??
     resolveVariantForStyleChoice(scaffoldId, choices.styleChoiceHint) ??
     resolveExplicitDesignVariant(request, scaffoldId);
-  // PR-7: in `interpretation` the brief picks the variant from the full
-  // starter catalog, so it is not offered a keyword-ranked shortlist.
-  const candidates = pinned || !offersKeywordVariantShortlist() ? [] : shortlistDesignVariants({
+  // PR-7: when the brief picks the starter variant from the full catalog
+  // (`interpretation`), it is not offered a keyword-ranked shortlist. A brief
+  // that is not asked for a starter (manual scaffold) keeps the shortlist.
+  const briefPicksVariant = options.starterRequested === true && !offersKeywordVariantShortlist();
+  const candidates = pinned || briefPicksVariant ? [] : shortlistDesignVariants({
     prompt: request,
     scaffoldId,
     styleKeywords: choices.styleKeywordsHint,

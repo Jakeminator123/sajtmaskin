@@ -122,14 +122,16 @@ export interface PickScaffoldVariantInput {
   /** Preliminary variant identity for diagnostics only. */
   hintId?: string;
   /**
-   * The interpreted industry (the brief's `domainProfile`) when
-   * `domainInference` runs in `interpretation`; absent → `inferDomain(prompt)`.
+   * The interpreted industry (the brief's `domainProfile`, `general` without
+   * one) when `domainInference` or `variantSelection` runs in
+   * `interpretation`; absent → `inferDomain(prompt)`.
    */
   domainProfile?: DomainProfile;
   /**
    * false when `variantSelection` runs in `interpretation` without a starter
-   * variant: the reserve scores no keywords or color words, only the
-   * structured industry, embeddings and the seeded rotation.
+   * variant: the reserve reads no words from the order. It scores the
+   * structured industry, the brief's and Byggval's style and tone keywords,
+   * embeddings and the seeded rotation.
    */
   wordScoring?: boolean;
 }

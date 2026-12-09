@@ -186,11 +186,11 @@ export async function POST(req: Request) {
       };
       const scaffoldMatch = scaffoldId ? getScaffoldById(scaffoldId) : matchScaffold(prompt, buildIntent);
       const scaffold = buildIntent ? scaffoldForExplicitIntent(scaffoldMatch, buildIntent) : scaffoldMatch;
-      const { pinned, candidates } = prepareInitDesignChoices(scaffold, prompt, buildChoices);
-      const businessFacts = await loadOwnedBusinessFacts(req, parsed.data.projectId);
-      const designVariantOptions = pinned ? [pinned.id] : candidates.map(({ id }) => id);
       // PR-7: the brief chooses the starter only when Auto chooses it (no scaffold click).
       const requestStarter = !scaffoldId && isBriefStarterRequested();
+      const { pinned, candidates } = prepareInitDesignChoices(scaffold, prompt, buildChoices, { starterRequested: requestStarter });
+      const businessFacts = await loadOwnedBusinessFacts(req, parsed.data.projectId);
+      const designVariantOptions = pinned ? [pinned.id] : candidates.map(({ id }) => id);
       const buildChoicesExtras = {
         ...briefBuildChoicesCacheExtras(buildChoices),
         ...briefExpansionCacheExtras({ prompt, ...expansionInput }),
