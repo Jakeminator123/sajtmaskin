@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect } from "react";
 import { create } from "zustand";
+import type { AlinaBuildVoiceLine } from "./alina-build-voice";
 import {
   readAlinaBuildAnswers,
   readAlinaBuildGuide,
@@ -17,8 +19,9 @@ import {
  * Svaren är kundens egna ord om sitt företag och stannar i webbläsaren tills
  * kunden själv skickar förslaget: lagret speglas i `sessionStorage` (bara den
  * här fliken, borta när fliken stängs), så att en omladdning under bygget inte
- * tappar guiden eller svaren. Inget här skickas till servern, till analys eller
- * till Alinas röst.
+ * tappar guiden eller svaren. Svaren skickas aldrig härifrån till servern, till
+ * analys eller till Alinas röst; rösten får bara kortets fasta rader
+ * (`voiceLine`, `alina-build-voice.ts`).
  */
 export type AlinaBuildGuideState = {
   chatId: string;
@@ -45,7 +48,51 @@ export const ALINA_BUILD_GUIDE_SESSION_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 
 const EMPTY_ANSWERS: AlinaBuildAnswers = { questions: {}, step: 0 };
 
-export const useAlinaBuildGuideStore = create<{ current: AlinaBuildGuideState | null }>(() => ({ current: null }));
+export const useAlinaBuildGuideStore = create<{
+  current: AlinaBuildGuideState | null;
+  /**
+   * The line Alina may say aloud for the card right now (`alina-build-voice.ts`):
+   * the question the open card stands on, or that the first version is done.
+   * Fixed text only, never the customer's answers. The scene says a new line
+   * only when the customer has turned the voice on and the scene is on screen.
+   */
+  voiceLine: AlinaBuildSceneLine | null;
+  /** Byggkubens scener med Alina som syns för kunden just nu (`useAlinaBuildScene`). */
+  scenes: number;
+}>(() => ({ current: null, voiceLine: null, scenes: 0 }));
+
+export type AlinaBuildSceneLine = AlinaBuildVoiceLine & { chatId: string };
+
+/** The card's line for Alina's voice; `null` says nothing new. */
+export function setAlinaBuildVoiceLine(chatId: string, line: AlinaBuildVoiceLine | null): void {
+  const previous = useAlinaBuildGuideStore.getState().voiceLine;
+  if (!line) {
+    if (previous?.chatId === chatId) useAlinaBuildGuideStore.setState({ voiceLine: null });
+    return;
+  }
+  if (previous?.chatId === chatId && previous.id === line.id && previous.text === line.text) return;
+  useAlinaBuildGuideStore.setState({ voiceLine: { chatId, id: line.id, text: line.text } });
+}
+
+/**
+ * Byggkubens scen med Alina (`SajtagentAvatar`, J2). Scenen får kortets rad för
+ * rösten; raden gäller bara guiden som visas just nu. Medan scenen syns för
+ * kunden (`seen`) lämnar kortet sitt porträtt, så att det finns en Alina på
+ * skärmen; en monterad scen på en bortvriden sida, i en dold kub eller
+ * hopfälld räknas inte. `active` `false`: scenen är inte kubens (komposerns
+ * remsa), och kortet rörs inte.
+ */
+export function useAlinaBuildScene(active: boolean, seen: boolean): AlinaBuildSceneLine | null {
+  const onScreen = active && seen;
+  useEffect(() => {
+    if (!onScreen) return;
+    useAlinaBuildGuideStore.setState((state) => ({ scenes: state.scenes + 1 }));
+    return () => useAlinaBuildGuideStore.setState((state) => ({ scenes: Math.max(0, state.scenes - 1) }));
+  }, [onScreen]);
+  return useAlinaBuildGuideStore((state) =>
+    active && state.voiceLine && state.current?.chatId === state.voiceLine.chatId ? state.voiceLine : null,
+  );
+}
 
 function sessionStore(): Storage | null {
   try {
@@ -56,8 +103,9 @@ function sessionStore(): Storage | null {
 }
 
 // The browser copy follows the store: a cleared guide (sent, closed, ended by
-// the customer's own turn) leaves nothing behind.
-useAlinaBuildGuideStore.subscribe(({ current }) => {
+// the customer's own turn) leaves nothing behind. The voice line is not kept.
+useAlinaBuildGuideStore.subscribe(({ current }, previous) => {
+  if (current === previous.current) return;
   const storage = sessionStore();
   if (!storage) return;
   try {
@@ -75,8 +123,14 @@ export function showAlinaBuildGuide(
   next: Omit<AlinaBuildGuideState, "phase" | "answers" | "shownAt" | "restored">,
   now = Date.now(),
 ): void {
-  useAlinaBuildGuideStore.setState({ current: { ...next, phase: "building", answers: EMPTY_ANSWERS, shownAt: now } });
+  useAlinaBuildGuideStore.setState({
+    current: { ...next, phase: "building", answers: EMPTY_ANSWERS, shownAt: now },
+    voiceLine: null,
+  });
 }
+
+/** Guiden är borta: Alina har inget kvar att säga om den. */
+const CLEARED = { current: null, voiceLine: null } as const;
 
 /** Turen är över. Om en ny version kom avgör kortet, som ser byggarens senaste version. */
 export function finishAlinaBuildGuide(chatId: string): void {
@@ -93,7 +147,7 @@ export function updateAlinaBuildAnswers(chatId: string, update: (answers: AlinaB
 /** Utan `chatId` tas guiden bort oavsett chatt. */
 export function clearAlinaBuildGuide(chatId?: string): void {
   const { current } = useAlinaBuildGuideStore.getState();
-  if (current && (chatId === undefined || current.chatId === chatId)) useAlinaBuildGuideStore.setState({ current: null });
+  if (current && (chatId === undefined || current.chatId === chatId)) useAlinaBuildGuideStore.setState(CLEARED);
 }
 
 /**
@@ -110,7 +164,7 @@ export function dismissFinishedAlinaBuildGuide(
   const done = current.phase === "finished" ||
     Boolean(current.restored && latestVersionId && latestVersionId !== current.baseVersionId);
   if (!done) return null;
-  useAlinaBuildGuideStore.setState({ current: null });
+  useAlinaBuildGuideStore.setState(CLEARED);
   return current;
 }
 

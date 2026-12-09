@@ -471,15 +471,17 @@ export function buildAlinaPathSheet(input: AlinaPathInput = {}): AlinaPathSheet 
       number: 6,
       title: "Alinas råd och frågor under bygget",
       summary:
-        "Medan bygget pågår visar byggaren Alinas kort: råd om affären utifrån svaret och planens delar, och korta frågor om affären, en i taget, som alla går att hoppa över: vad sajten ska hjälpa till med först och sedan följdfrågorna nedan. Svaren stannar i webbläsaren. När första versionen finns blir alla svar ett förslag på första ändringen, som kunden själv skickar.",
+        "Medan bygget pågår visar byggaren Alinas kort: råd om affären utifrån svaret och planens delar, och korta frågor om affären, en i taget, som alla går att hoppa över: vad sajten ska hjälpa till med först och sedan följdfrågorna nedan. Svaren stannar i webbläsaren. När första versionen finns blir alla svar ett förslag på första ändringen, som kunden själv skickar. Har kunden slagit på rösten och syns scenen överst på Chatt läser Alina frågorna, aldrig svaren.",
       computed: true,
       guide,
       sources: [
         "src/lib/kostnadsfri/alina-build-guide.ts",
+        "src/lib/kostnadsfri/alina-build-voice.ts",
         "src/components/kostnadsfri/alina-build-guide-card.tsx",
       ],
       tests: [
         "src/lib/kostnadsfri/alina-build-guide.test.ts",
+        "src/lib/kostnadsfri/alina-build-voice.test.ts",
         "src/components/kostnadsfri/alina-build-guide-card.test.tsx",
       ],
     },

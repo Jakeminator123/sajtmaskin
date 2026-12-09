@@ -6,6 +6,7 @@ import { AlinaStage, type AlinaSpeech } from "@/components/avatar/alina-stage";
 import { Button } from "@/components/ui/button";
 import { requestedAlinaExpression } from "@/lib/avatar/alina-expression";
 import { forgetAlinaAvatarConfig, useAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
+import { useAlinaBuildScene } from "@/lib/kostnadsfri/alina-build-guide-store";
 import { alinaSpeechVersion } from "@/lib/openclaw/alina-speech";
 import { parseOpenClawMessage } from "@/lib/openclaw/text-field-actions";
 import { cn } from "@/lib/utils";
@@ -42,6 +43,11 @@ export interface SajtagentAvatarCube {
   onVoiceChange: (on: boolean) => void;
   /** Om svaren blir tal just här och nu (rösten, och om scenen syns). */
   speech: AlinaSpeech;
+  /**
+   * Scenen syns för kunden just nu, med eller utan röst: kuben syns, sidan står
+   * fram och scenen är inte hopfälld. Byggguidens kort lämnar bara då sitt porträtt.
+   */
+  seen: boolean;
   /** Scenen kunde inte tala tidigare under besöket: kuben svarar i text. */
   stopped: boolean;
   onUnavailable: () => void;
@@ -145,6 +151,8 @@ export function SajtagentAvatar({
           variant="top"
           skipWelcome
           speech={cube.speech}
+          buildGuide
+          seen={cube.seen}
           onBusyChange={cube.onBusyChange}
           onUnavailable={stop}
         />
@@ -169,6 +177,8 @@ export function SajtagentAvatar({
             composerBelow={composerBelow}
             skipWelcome={skipWelcome}
             speech={cube?.speech}
+            buildGuide={Boolean(cube)}
+            seen={Boolean(cube?.seen)}
             voice={cube ? { on: cube.voice, onChange: cube.onVoiceChange } : undefined}
             onBusyChange={cube?.onBusyChange}
             onTextOnly={() => setEnabled(false)}
@@ -235,6 +245,8 @@ function ActiveAlina({
   composerBelow = false,
   skipWelcome = false,
   speech = "on",
+  buildGuide = false,
+  seen = false,
   voice,
   onBusyChange,
   onTextOnly,
@@ -246,6 +258,13 @@ function ActiveAlina({
   skipWelcome?: boolean;
   /** Kuben: om svaren blir tal (`AlinaStage.speech`). Utan kub alltid `on`. */
   speech?: AlinaSpeech;
+  /**
+   * Kubens scen (J2): den är Alina på skärmen medan byggguidens kort visas, och
+   * säger kortets fasta rader på samma villkor som svaren (`speech`).
+   */
+  buildGuide?: boolean;
+  /** Kuben: scenen syns (`SajtagentAvatarCube.seen`). Bara då lämnar kortet sitt porträtt. */
+  seen?: boolean;
   /** Bara scenvarianten i kuben: röstreglaget under scenen. */
   voice?: { on: boolean; onChange: (on: boolean) => void };
   /** Kuben: scenen talar eller förbereder ett svar (`AlinaStage.onBusyChange`). */
@@ -273,13 +292,51 @@ function ActiveAlina({
   const reply = spoken ? { id: latest!.id, ...alinaSpeechVersion(spoken, latest!.alinaSpoken) } : null;
   const isStage = variant === "stage";
 
+  // Byggguidens kort (J2) ger en fast rad när kunden rör sig i det. Det senaste
+  // talar: kundens egen tur och Alinas svar, eller kortets nya rad. Det som
+  // redan har haft ordet kommer aldrig tillbaka när det andra har talat, och en
+  // rad som fanns när scenen startade sägs inte (`AlinaStage`). Samma rad som
+  // kommer tillbaka (kortet fälls ihop och upp, ett nekat förslag) är inte ny:
+  // varje uppläst rad är ett betalt taljobb.
+  const guideLine = useAlinaBuildScene(buildGuide, seen);
+  const turnId = userTurn?.id ?? null;
+  const replyId = reply?.id ?? null;
+  const guideKey = guideLine ? `${guideLine.chatId}|${guideLine.id}` : null;
+  const [voiced, setVoiced] = useState({ turnId, replyId, guideKey, seq: 0, guideText: null as string | null });
+  if (
+    voiced.turnId !== turnId ||
+    voiced.replyId !== replyId ||
+    (guideKey !== null && voiced.guideKey !== guideKey)
+  ) {
+    const modelNew = turnId !== voiced.turnId || (replyId !== null && replyId !== voiced.replyId);
+    const guideNew = guideLine !== null && guideKey !== voiced.guideKey;
+    setVoiced({
+      turnId,
+      replyId,
+      // The last line the card gave, kept while the card has none.
+      guideKey: guideKey ?? voiced.guideKey,
+      seq: guideNew ? voiced.seq + 1 : voiced.seq,
+      guideText: modelNew ? null : guideNew ? guideLine.text : voiced.guideText,
+    });
+  }
+  const guideTurn = `alina-build-guide-${voiced.seq}`;
+  const said =
+    voiced.guideText !== null
+      ? { turn: guideTurn, reply: { id: guideTurn, text: voiced.guideText, summary: false }, expression: undefined, interrupted: false }
+      : {
+          turn: userTurn?.id,
+          reply,
+          expression: requestedAlinaExpression(userTurn?.content),
+          interrupted: latest?.role === "assistant" && latest.delivery === "interrupted",
+        };
+
   const stage = (
     <AlinaStage
-      reply={reply}
+      reply={said.reply}
       draft=""
-      userTurn={userTurn?.id}
-      expression={requestedAlinaExpression(userTurn?.content)}
-      interrupted={latest?.role === "assistant" && latest.delivery === "interrupted"}
+      userTurn={said.turn}
+      expression={said.expression}
+      interrupted={said.interrupted}
       // Kubsidan och Chatt-sidans yta ger scenen sin höjd; vid komposern är
       // den en kompakt remsa som kan förstoras.
       maxHeight={variant === "inline" ? (expanded ? "16rem" : "9rem") : "100cqh"}
