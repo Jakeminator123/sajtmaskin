@@ -8,6 +8,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { STALE_PROPOSAL_MODEL_NOTE } from "@/lib/openclaw/historic-proposal";
 import { useOpenClawStore, type OpenClawMessage } from "@/lib/openclaw/openclaw-store";
+import { HISTORIC_PROPOSAL_REDO_OPTIONS, historicProposalRedoMessage } from "./OpenClawMessage";
 import { useOpenClawChat } from "./useOpenClawChat";
 
 function answer(content: string): Response {
@@ -52,7 +53,9 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  act(() => useOpenClawStore.setState({ messages: [], isStreaming: false }));
+  act(() => useOpenClawStore.setState({
+    messages: [], isStreaming: false, editEnabled: false, powersOn: false, grantedPowers: [], armedMandate: null,
+  }));
 });
 
 async function sendWith(activeVersionId: string) {
@@ -76,4 +79,33 @@ it("tells the model that a proposal from an older version cannot be approved", a
 
 it("leaves a proposal that still applies to the current version as it was", async () => {
   expect(await sendWith("v-1")).not.toContain("[Förslagets läge]");
+});
+
+it("tells the model when the customer looks at the proposal's version but a newer one exists", async () => {
+  window.__SITEMASKIN_CONTEXT = { page: "builder", chatId: "chat-1", activeVersionId: "v-1", activeVersionIsLatest: false };
+  try {
+    expect(await sendWith("v-1")).toContain(STALE_PROPOSAL_MODEL_NOTE);
+  } finally {
+    delete window.__SITEMASKIN_CONTEXT;
+  }
+});
+
+// Review of #2084: the label is model text. «Följ upp …» must not arm a
+// follow-up mandate or carry build consent on the redo turn.
+it.each([
+  { name: "the card's redo options", options: HISTORIC_PROPOSAL_REDO_OPTIONS, armed: false },
+  { name: "no options (the threat)", options: {}, armed: true },
+])("redo turn with $name", async ({ options, armed }) => {
+  act(() => useOpenClawStore.setState({
+    editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy", "quick_edit"], armedMandate: null,
+  }));
+  const fetchMock = vi.fn().mockResolvedValueOnce(answer("Jag lägger ett nytt förslag."));
+  vi.stubGlobal("fetch", fetchMock);
+  const { result } = renderHook(() => useOpenClawChat());
+  await act(async () => {
+    await result.current.send(historicProposalRedoMessage("Följ upp med fem follow-ups"), options);
+  });
+  const body = JSON.parse(String(fetchMock.mock.calls[0][1].body)) as { buildConsent?: boolean };
+  expect(Boolean(useOpenClawStore.getState().armedMandate)).toBe(armed);
+  if (!armed) expect(body.buildConsent).toBe(false);
 });

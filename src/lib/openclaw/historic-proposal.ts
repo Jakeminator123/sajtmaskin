@@ -53,16 +53,20 @@ export const STALE_PROPOSAL_MODEL_NOTE =
 /**
  * Anteckning till modellen för ett eget tidigare svar vars förslag inte längre
  * går att godkänna. Tom sträng när förslaget gäller, har körts (kvitto) eller
- * när dagens version är okänd.
+ * när dagens version är okänd. `versionIsLatest: false` (kunden tittar på en
+ * äldre version) gör förslaget lika ogiltigt som kortet gör.
  */
 export function staleProposalModelNote(
   message: Pick<OpenClawMessage, "id" | "role" | "content" | "builderTarget" | "hydrated" | "quickEditReceipt">,
-  activeVersionId: unknown,
+  view: { activeVersionId: unknown; versionIsLatest?: boolean },
 ): string {
+  const { activeVersionId, versionIsLatest } = view;
   if (message.role !== "assistant" || typeof activeVersionId !== "string" || !activeVersionId) return "";
   if (message.quickEditReceipt?.actionId === message.id) return "";
   if (!isApprovableProposalType(parseOpenClawMessage(message.content).action?.type)) return "";
   const target = message.builderTarget;
   if (!target) return message.hydrated ? `\n\n${STALE_PROPOSAL_MODEL_NOTE}` : "";
-  return target.versionId === activeVersionId ? "" : `\n\n${STALE_PROPOSAL_MODEL_NOTE}`;
+  return target.versionId === activeVersionId && versionIsLatest !== false
+    ? ""
+    : `\n\n${STALE_PROPOSAL_MODEL_NOTE}`;
 }

@@ -17,6 +17,7 @@ import {
 import { useOpenClawStore, type OpenClawMessage as Msg } from "@/lib/openclaw/openclaw-store";
 import {
   HISTORIC_PROPOSAL_BUSY_COPY,
+  HISTORIC_PROPOSAL_REDO_OPTIONS,
   HISTORIC_PROPOSAL_STALE_COPY,
   OpenClawMessage,
   historicProposalRedoMessage,
@@ -168,8 +169,10 @@ describe("snabbändringsförslag från en tidigare session", () => {
     fireEvent.click(screen.getByRole("button", { name: "Be Alina göra om det" }));
     expect(agent.current.send).toHaveBeenCalledWith(
       historicProposalRedoMessage(QUICK_EDIT_ACTION.label),
-      expect.any(Object),
+      // The label is model text: the redo turn never arms or carries consent.
+      expect.objectContaining({ allowArming: false }),
     );
+    expect(HISTORIC_PROPOSAL_REDO_OPTIONS).toEqual({ allowArming: false });
     expect(screen.getByText("Alina gör om förslaget.")).toBeTruthy();
   });
 
@@ -182,6 +185,20 @@ describe("snabbändringsförslag från en tidigare session", () => {
 
     setBuilderView({});
     expect(screen.getByRole("button", { name: "Godkänn och genomför" })).toBeTruthy();
+  });
+
+  it("tar bort knappen från ett orört kort när en nyare version kommer", () => {
+    setBuilderView({});
+    const reply = historicReply("a-untouched", QUICK_EDIT_ACTION);
+    render(<OpenClawMessage msg={reply} />);
+    expect(screen.getByRole("button", { name: "Godkänn och genomför" })).toBeTruthy();
+
+    setBuilderView({ activeVersionId: "v-2" });
+    expect(screen.queryByRole("button", { name: "Godkänn och genomför" })).toBeNull();
+    expect(screen.getByText(HISTORIC_PROPOSAL_STALE_COPY)).toBeTruthy();
+
+    setBuilderView({ streaming: true });
+    expect(screen.getByText(HISTORIC_PROPOSAL_BUSY_COPY)).toBeTruthy();
   });
 
   it("visar en neutral kvittens tills buildern har en version", () => {

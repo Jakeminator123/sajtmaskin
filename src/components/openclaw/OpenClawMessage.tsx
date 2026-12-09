@@ -994,6 +994,13 @@ export function historicProposalRedoMessage(label: string): string {
 }
 
 /**
+ * The redo turn only asks for a new proposal. The label is the model's own
+ * text, so it must never arm a follow-up mandate or carry build consent
+ * (`useOpenClawChat`: no arming ⇒ no `allowBuild`).
+ */
+export const HISTORIC_PROPOSAL_REDO_OPTIONS = { allowArming: false } as const;
+
+/**
  * Förslag (`start_build`, `apply_quick_edit`) från en tidigare session. Kör
  * aldrig av sig självt. Gäller det fortfarande (`historicProposalState`) blir
  * det samma kort som i sessionen, med knapp; servern prövar basen igen. Annars
@@ -1013,12 +1020,16 @@ function OpenClawHistoricProposal({
   const state = historicProposalState(target, view);
   const receipt =
     action.type === "apply_quick_edit" && msg.quickEditReceipt?.actionId === msg.id ? msg.quickEditReceipt : null;
-  // Once it is a live card it stays one: its own approval moves the version,
-  // and the card must keep showing that result.
-  const [revived, setRevived] = useState(false);
-  if (!revived && !receipt && state === "valid" && target) setRevived(true);
+  // A card the customer already used stays a card until its receipt arrives:
+  // its own approval moves the version, and it must keep showing that run. An
+  // untouched card follows the live state, so a newer version or a running
+  // build takes its button. A receipt always wins (below).
+  const engaged =
+    action.type === "apply_quick_edit"
+      ? quickEditTargets.has(`apply_quick_edit:${msg.id}`) || quickEditReceipts.has(`apply_quick_edit:${msg.id}`)
+      : startBuildRuns.has(msg.id) || consumedStartBuilds.has(msg.id);
 
-  if ((revived || (!receipt && state === "valid")) && target) {
+  if (!receipt && (engaged || state === "valid") && target) {
     return action.type === "apply_quick_edit" ? (
       <OpenClawQuickEditCard
         action={action}
@@ -1071,6 +1082,7 @@ function OpenClawStaleProposalCard({ label, busy }: { label: string; busy: boole
     }
     setSendState("sent");
     void agent.send(historicProposalRedoMessage(label), {
+      ...HISTORIC_PROPOSAL_REDO_OPTIONS,
       onDispatchOutcome: (outcome) => {
         if (outcome === "not-started") setSendState("busy");
       },

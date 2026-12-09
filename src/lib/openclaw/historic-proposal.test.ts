@@ -61,11 +61,20 @@ describe("staleProposalModelNote", () => {
   });
 
   it("säger till modellen när förslaget gjordes mot en äldre version", () => {
-    expect(staleProposalModelNote(proposal(), "v-2")).toBe(`\n\n${STALE_PROPOSAL_MODEL_NOTE}`);
+    expect(staleProposalModelNote(proposal(), { activeVersionId: "v-2" })).toBe(`\n\n${STALE_PROPOSAL_MODEL_NOTE}`);
   });
 
   it("säger inget när förslaget gäller dagens version", () => {
-    expect(staleProposalModelNote(proposal({ hydrated: true }), "v-1")).toBe("");
+    expect(staleProposalModelNote(proposal({ hydrated: true }), { activeVersionId: "v-1" })).toBe("");
+  });
+
+  it("säger till modellen när kunden tittar på förslagets version men en nyare finns", () => {
+    expect(staleProposalModelNote(proposal(), { activeVersionId: "v-1", versionIsLatest: false })).toBe(
+      `
+
+${STALE_PROPOSAL_MODEL_NOTE}`,
+    );
+    expect(staleProposalModelNote(proposal(), { activeVersionId: "v-1", versionIsLatest: true })).toBe("");
   });
 
   it("säger inget när ändringen redan har ett kvitto", () => {
@@ -74,18 +83,18 @@ describe("staleProposalModelNote", () => {
       baseVersionId: "v-1",
       outcome: { status: "saved", versionId: "v-2" },
     } as never;
-    expect(staleProposalModelNote(proposal({ quickEditReceipt }), "v-2")).toBe("");
+    expect(staleProposalModelNote(proposal({ quickEditReceipt }), { activeVersionId: "v-2" })).toBe("");
   });
 
   it("märker ett förslag ur historiken utan versionsbindning", () => {
-    expect(staleProposalModelNote(proposal({ builderTarget: null, hydrated: true }), "v-1")).toContain(
+    expect(staleProposalModelNote(proposal({ builderTarget: null, hydrated: true }), { activeVersionId: "v-1" })).toContain(
       "[Förslagets läge]",
     );
   });
 
   it("rör inte svar utan förslag eller utan känd version", () => {
-    expect(staleProposalModelNote({ ...proposal(), content: "Bara text." }, "v-2")).toBe("");
-    expect(staleProposalModelNote(proposal(), undefined)).toBe("");
-    expect(staleProposalModelNote({ ...proposal(), role: "user" }, "v-2")).toBe("");
+    expect(staleProposalModelNote({ ...proposal(), content: "Bara text." }, { activeVersionId: "v-2" })).toBe("");
+    expect(staleProposalModelNote(proposal(), { activeVersionId: undefined })).toBe("");
+    expect(staleProposalModelNote({ ...proposal(), role: "user" }, { activeVersionId: "v-2" })).toBe("");
   });
 });
