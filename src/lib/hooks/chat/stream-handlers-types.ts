@@ -76,12 +76,15 @@ export type StreamHandlerResult = {
   versionIdFromStream: string | null;
   /** Explicitly finalized by this turn's done event, independent of preview hints. */
   savedVersionId?: string;
+  /** The saved version is a copy of its base: the guards reverted the whole change. */
+  changeNotApplied?: { reason: string };
 };
 
 /** Mutable per-stream run state shared across event handlers. */
 export type StreamRunState = {
   chatIdFromStream: string | null;
   savedVersionId?: string;
+  changeNotApplied?: { reason: string };
   versionIdFromStream: string | null;
   recoveredArtifactSignal: boolean;
   linkedProjectIdFromStream: string | null;

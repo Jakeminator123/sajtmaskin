@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decideOpenClawCodeContextMode, decideOpenClawRoutingIntent } from "./chat-context-policy";
+import { decideOpenClawTurnNeed } from "./chat-model-route";
 import { parseArmingDirective, parseStopDirective } from "./debug/armed-mandate";
 import {
   buildPostBuildDigestPrompt,
@@ -9,6 +10,10 @@ import {
   describeRejectedPostBuildAction,
   type PostBuildDigestSnapshot,
 } from "./post-build-digest";
+
+/** Bygge 1:s orsak, som `describeRevertedChange` skriver den. */
+const REVERTED_REASON =
+  "Ändringsskyddet stoppade den eftersom den tog bort ett formulär, och jag kunde inte bekräfta att du bad om det.";
 
 function snap(overrides: Partial<PostBuildDigestSnapshot> = {}): PostBuildDigestSnapshot {
   return {
@@ -147,6 +152,36 @@ describe("buildPostBuildDigestPrompt", () => {
     expect(decideOpenClawCodeContextMode({ messages, page: "builder", chatId: "chat_1", edit: true })).toBe("none");
   });
 
+  // Spår O: en följdändring som vakten backade helt får varken beröm eller
+  // «klar». Alina säger att ändringen inte gjordes och varför.
+  it.each(["ready", "promoted", "degraded"])("berömmer inte en backad ändring efter %s och säger varför", (versionStatus) => {
+    const prompt = buildPostBuildDigestPrompt({
+      versionStatus, versionId: "7c8627fd", baseVersionId: "8ff1ee01", changeNotApplied: { reason: REVERTED_REASON },
+    });
+    expect(prompt.startsWith("[Byggresultat]")).toBe(true);
+    expect(prompt).toContain("Builderturen är densamma som förut eftersom ändringen inte kunde genomföras");
+    expect(prompt).toContain(`«${REVERTED_REASON}»`);
+    expect(prompt).toContain("Beröm inget");
+    expect(prompt).not.toContain("konkret beröm");
+    expect(prompt).not.toContain("klar men med anmärkningar");
+    expect(prompt).not.toContain("Ska vi inte också rätta");
+    expect(prompt).toContain("Starta inget bygge och fyll inget fält nu");
+    expect(prompt).toContain("Svara utan action-block");
+    expect(parseArmingDirective(prompt)).toBeNull();
+    expect(parseStopDirective(prompt)).toBe(false);
+    const messages = [{ role: "user" as const, content: prompt }];
+    expect(decideOpenClawRoutingIntent({ messages })).toBe("general");
+    expect(decideOpenClawCodeContextMode({ messages, page: "builder", chatId: "chat_1", edit: true })).toBe("none");
+    expect(decideOpenClawTurnNeed({ messages })).toBe(
+      decideOpenClawTurnNeed({ messages: [{ role: "user", content: buildPostBuildDigestPrompt({ versionStatus, versionId: "7c8627fd" }) }] }),
+    );
+  });
+
+  it.each(["failed", "blocked"])("låter %s gå den vanliga vägen även för en backad ändring", (versionStatus) => {
+    const reverted = buildPostBuildDigestPrompt({ versionStatus, changeNotApplied: { reason: REVERTED_REASON } });
+    expect(reverted).toBe(buildPostBuildDigestPrompt({ versionStatus }));
+  });
+
   it.each(["ready", "promoted", "degraded"])("avslutar resultatet %s även om en reparation skulle begäras", (versionStatus) => {
     const prompt = buildPostBuildDigestPrompt({ versionStatus, repairDiagnosis: "Typecheck saknar SignalPanel." });
     expect(prompt).toContain("Svara utan action-block");
@@ -187,6 +222,24 @@ describe("customerFacingBuildOutcome", () => {
     expect(customerFacingBuildOutcome("Byggresultat för version ver_9f2c. Sajtagenten avvisade den föreslagna åtgärden."))
       .toBe("Sajtagenten avvisade den föreslagna åtgärden.");
   });
+
+  // Spår O, bygge 1 och 27: vakten backade hela ändringen och versionen är en
+  // kopia av basen. Raden sa «klar men med anmärkningar».
+  it.each(["ready", "promoted", "degraded"] as const)("kallar inte en backad ändring klar när statusen är %s", (status) => {
+    const line = describePostBuildOutcome("7c8627fd", status, "8ff1ee01", { reason: REVERTED_REASON });
+    expect(line).toBe(
+      "Byggresultat för version 7c8627fd. Versionen är densamma som förut eftersom ändringen inte kunde genomföras. Bygget utgick från 8ff1ee01.",
+    );
+    expect(customerFacingBuildOutcome(line)).toBe("Versionen är densamma som förut eftersom ändringen inte kunde genomföras.");
+  });
+
+  it.each([["failed", "misslyckad"], ["blocked", "stoppad av kontrollerna"], ["superseded", "ersatt av en nyare version"]] as const)(
+    "behåller beskedet %s även för en backad ändring",
+    (status, label) => {
+      expect(customerFacingBuildOutcome(describePostBuildOutcome("v3", status, "v2", { reason: REVERTED_REASON })))
+        .toBe(`Versionen är ${label}.`);
+    },
+  );
 
   it("rör inte ett vanligt svar från agenten", () => {
     expect(customerFacingBuildOutcome("Rubriken är bytt och bygget gick igenom.")).toBeNull();

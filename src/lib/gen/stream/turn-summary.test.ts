@@ -461,7 +461,10 @@ describe("composePersistedAssistantContent", () => {
       rebuiltContent: `${EXPLANATION}\n\n${repaired}`,
       ...receipt,
     });
-    expect(turnSummary).toContain("utelämnade ändringarna i page.tsx");
+    // Allt backades: orsaken står i klartext, filnamnet i detaljerna.
+    expect(turnSummary).toContain("Jag kunde inte genomföra ändringen. Sajten är kvar som förut.");
+    expect(turnSummary).toContain("Ändringsskyddet stoppade den för att skydda befintligt innehåll.");
+    expect(turnSummary).toContain(`${TURN_SUMMARY_TECHNICAL_PREFIX} Återställda filer: page.tsx.`);
     expect(turnSummary).not.toContain("inga filer behövde ändras");
     expect(content.trimEnd().endsWith(turnSummary as string)).toBe(true);
     expect(times(content, EXPLANATION)).toBe(1);

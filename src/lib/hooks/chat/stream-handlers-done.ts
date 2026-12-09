@@ -45,6 +45,11 @@ export function handleDoneEvent(
   const finalizedVersion = doneData.versionId ?? doneData.version_id;
   if (typeof finalizedVersion === "string" && finalizedVersion && !doneData.awaitingInput) {
     state.savedVersionId = finalizedVersion;
+    // The guards reverted the whole change: the agent chat must not call the
+    // copy done (generation-stream-post-finalize.ts).
+    const notApplied = doneData.changeNotApplied as { reason?: unknown } | null | undefined;
+    const reason = typeof notApplied?.reason === "string" ? notApplied.reason.trim().slice(0, 400) : "";
+    if (reason) state.changeNotApplied = { reason };
   }
   const doneV0ProjectId =
     doneData.projectId || doneData.v0ProjectId || doneData.v0_project_id || null;

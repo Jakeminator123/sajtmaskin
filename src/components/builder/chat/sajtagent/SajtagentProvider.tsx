@@ -708,7 +708,7 @@ export function SajtagentProvider({
         const row: OpenClawMessage = {
           id: `build-outcome:${receipt.versionId}`,
           role: "assistant", kind: "chat", timestamp: Date.now(),
-          content: describePostBuildOutcome(receipt.versionId, status, receipt.baseVersionId),
+          content: describePostBuildOutcome(receipt.versionId, status, receipt.baseVersionId, receipt.changeNotApplied),
           builderTarget: { chatId, versionId: receipt.versionId },
           turnId: receipt.turnId,
           originatingTurnId: receipt.turnId,

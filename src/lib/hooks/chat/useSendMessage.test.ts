@@ -563,6 +563,21 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
     }
   });
 
+  it("tells the agent chat when the guard reverted the whole change", async () => {
+    fetchMock.mockImplementation(async () => sseResponse());
+    const saved = vi.fn();
+    window.addEventListener("sajtmaskin:builder-version-saved", saved);
+    try {
+      const { result } = createHarness({ activeVersionId: "base" });
+      const changeNotApplied = { reason: "Ändringsskyddet stoppade den eftersom den tog bort ett formulär, och jag kunde inte bekräfta att du bad om det." };
+      handleSseStream.mockResolvedValue({ versionIdFromStream: "copy", savedVersionId: "copy", changeNotApplied });
+      await send(result, "Ta bort alla rader där det står «anges senare».");
+      expect(saved.mock.calls[0]?.[0].detail).toMatchObject({ chatId: "chat_1", versionId: "copy", baseVersionId: "base", changeNotApplied });
+    } finally {
+      window.removeEventListener("sajtmaskin:builder-version-saved", saved);
+    }
+  });
+
   it("still forwards promptMeta.promptSourceKind for an autofix send", async () => {
     fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
       capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
