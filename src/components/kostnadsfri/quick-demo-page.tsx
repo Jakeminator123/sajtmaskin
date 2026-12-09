@@ -102,6 +102,12 @@ export function QuickDemoPage({
   const [returning, setReturning] = useState(false);
   const [alinaError, setAlinaError] = useState("");
   const [inBuilder, setInBuilder] = useState(false);
+  /**
+   * The server's `canEdit`: this browser holds the session key that only the
+   * response to its own `start` or `builder` call sets. Alina says «Välkommen
+   * tillbaka» only then; the builder marker belongs to the page, not the visitor.
+   */
+  const [knownBrowser, setKnownBrowser] = useState(false);
   /** False past the proposal's time limit (återinträde): the server gives no download then. */
   const [live, setLive] = useState(true);
   const [busy, setBusy] = useState<"builder" | "download" | null>(null);
@@ -172,6 +178,7 @@ export function QuickDemoPage({
           setCanBuild(Boolean(state.canEdit || state.canStart));
           setCanStart(Boolean(state.canStart));
           setInBuilder(Boolean(state.inBuilder));
+          setKnownBrowser(state.canEdit === true);
           setLive(state.live !== false);
           setRemaining(state.remaining);
           setVerifying(state.verifying ?? 0);
@@ -229,6 +236,7 @@ export function QuickDemoPage({
       setCanStart(false);
       setCanBuild(false);
       setInBuilder(false);
+      setKnownBrowser(false);
       setStateFailed(false);
       setStateLoaded(false);
       void loadState({ kind: "state", editKey: editKey.current });
@@ -530,6 +538,7 @@ export function QuickDemoPage({
         {alina && alinaReturning && greeting && (
           <AlinaReturning
             companyName={companyName}
+            knownBrowser={knownBrowser}
             busy={busy === "builder"}
             error={alinaError || undefined}
             onContinue={() => {
