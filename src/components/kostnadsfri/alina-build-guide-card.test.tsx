@@ -190,6 +190,19 @@ describe("AlinaBuildGuideCard", () => {
     expect(useAlinaBuildGuideStore.getState().current).toBeNull();
   });
 
+  it("står uppe under sidhuvudet när chattens skrivfält svävar längs nederkanten", () => {
+    const { rerender, onRequest } = renderCard();
+    show();
+    const bottom = screen.getByTestId("alina-build-guide");
+    expect(bottom.dataset.place).toBe("bottom");
+    expect(bottom.className).toContain("lg:bottom-4");
+    rerender(<AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_1" locked avoidBottom onRequest={onRequest} />);
+    const top = screen.getByTestId("alina-build-guide");
+    expect(top.dataset.place).toBe("top");
+    expect(top.className).toContain("lg:top-20");
+    expect(top.className).not.toContain("lg:bottom-");
+  });
+
   it("går att fälla ihop och stänga, och börjar ihopfälld på mobil", () => {
     renderCard({ startCollapsed: true });
     show();

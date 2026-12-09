@@ -181,8 +181,8 @@ omladdning under bygget tar bort kortet men inte bygget. Kortet tiger när bygge
 inte kom i gång eller inte gav någon ny version, eftersom chatten då redan har
 sagt vad som hände. Rådet om målet och målet «Fler bokningar» utgår om kunden
 tog bort målets egen del ur planen. Skickaknappen följer byggarens lås, som
-skrivfältet. Nekas förslaget innan något skrivits visas det igen, och när
-kunden skickar en egen ändring efter bygget tas kortet bort. Källa:
+skrivfältet. När kunden skickar förslaget eller en egen ändring efter bygget
+tas kortet bort; nekas turen innan något skrivits visas kortet igen. Källa:
 `src/lib/kostnadsfri/alina-build-guide.ts` och
 `src/components/kostnadsfri/alina-build-guide-card.tsx`.
 

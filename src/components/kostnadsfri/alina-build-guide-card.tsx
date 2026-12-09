@@ -43,6 +43,7 @@ export function AlinaBuildGuideCard({
   latestVersionId,
   locked,
   startCollapsed = false,
+  avoidBottom = false,
   onRequest,
 }: {
   chatId: string | null;
@@ -51,6 +52,11 @@ export function AlinaBuildGuideCard({
   locked: boolean;
   /** On a phone the card starts as a small bar, so the chat and the preview stay visible. */
   startCollapsed?: boolean;
+  /**
+   * The chat is folded down and its composer floats along the bottom edge
+   * (desktop): the card sits under the header instead, so the two never meet.
+   */
+  avoidBottom?: boolean;
   /**
    * Sends the proposed next change as the customer's own message. `false`: the
    * turn was refused before anything was written, so the proposal is shown again.
@@ -116,10 +122,13 @@ export function AlinaBuildGuideCard({
       data-testid="alina-build-guide"
       data-phase={built ? "done" : "building"}
       // Datorn: nere till höger över förhandsvisningen, bredvid högerkantens list.
-      // Under 2xl står kortet ovanför det svävande skrivfältet, som ligger mitt i
-      // nederkanten när chatten är hopfälld. Mobil: under flikraden, så att
-      // chattens skrivfält och cookie-remsan är fria.
-      className="fx-fade-in fixed right-3 z-30 flex w-[min(24rem,calc(100vw-1.5rem))] flex-col rounded-2xl border border-zinc-700 bg-zinc-950/95 text-zinc-100 shadow-2xl backdrop-blur-sm max-lg:top-24 lg:right-14 lg:bottom-24 2xl:bottom-4"
+      // Med hopfälld chatt svävar skrivfältet längs nederkanten, och då står
+      // kortet uppe under sidhuvudet. Mobil: under flikraden, så att chattens
+      // skrivfält och cookie-remsan är fria.
+      data-place={avoidBottom ? "top" : "bottom"}
+      className={`fx-fade-in fixed right-3 z-30 flex w-[min(24rem,calc(100vw-1.5rem))] flex-col rounded-2xl border border-zinc-700 bg-zinc-950/95 text-zinc-100 shadow-2xl backdrop-blur-sm max-lg:top-24 lg:right-14 ${
+        avoidBottom ? "lg:top-20" : "lg:bottom-4"
+      }`}
       onPointerEnter={() => setPaused(true)}
       onPointerLeave={() => setPaused(false)}
       onFocusCapture={() => setPaused(true)}

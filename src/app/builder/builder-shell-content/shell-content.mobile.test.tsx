@@ -142,6 +142,7 @@ function mobileViewport(width: number) {
 
 beforeEach(() => {
   followup.sendMessage.mockReset();
+  followup.sendMessage.mockResolvedValue({ status: "started", via: "stream" });
   followup.locked = false;
   useAlinaBuildGuideStore.setState({ current: null });
   localStorage.clear();
@@ -289,19 +290,38 @@ describe("BuilderShellContent och Alinas råd efter första kampanjbygget", () =
     act(() => finishAlinaBuildGuide("local-chat"));
   }
 
-  it("tar bort kortet när kunden skickar en egen ändring, men inte medan första bygget pågår", () => {
+  it("tar bort kortet när kunden skickar en egen ändring, men inte medan första bygget pågår", async () => {
     mobileViewport(900);
     render(<BuilderShellContent {...built()} />);
+    const sendOwn = () => act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "Skicka egen ändring" })[0]); });
     act(() => showAlinaBuildGuide({ chatId: "local-chat", baseVersionId: "v1", guide }));
-    fireEvent.click(screen.getAllByRole("button", { name: "Skicka egen ändring" })[0]);
+    await sendOwn();
     expect(followup.sendMessage).toHaveBeenLastCalledWith("Byt färg på knapparna");
     expect(screen.getByTestId("alina-build-guide").dataset.phase).toBe("building");
 
     act(() => finishAlinaBuildGuide("local-chat"));
     expect(screen.getByTestId("alina-build-guide").dataset.phase).toBe("done");
-    fireEvent.click(screen.getAllByRole("button", { name: "Skicka egen ändring" })[0]);
+    await sendOwn();
     expect(screen.queryByTestId("alina-build-guide")).toBeNull();
     expect(useAlinaBuildGuideStore.getState().current).toBeNull();
+  });
+
+  it("låter kortet komma tillbaka när kundens egen ändring nekas innan något skrivits", async () => {
+    mobileViewport(900);
+    render(<BuilderShellContent {...built()} />);
+    showDone();
+    let answer: (outcome: unknown) => void = () => {};
+    followup.sendMessage.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Skicka egen ändring" })[0]);
+    // Medan turen prövas är kortet borta.
+    expect(screen.queryByTestId("alina-build-guide")).toBeNull();
+    await act(async () => answer({ status: "rejected", reason: "insufficient_credits", turnRecorded: false }));
+    expect(screen.getByTestId("alina-build-guide").dataset.phase).toBe("done");
+
+    // En nekad tur som ändå skrevs i tråden räknas som skickad.
+    followup.sendMessage.mockResolvedValueOnce({ status: "rejected", reason: "f3_env_gate", turnRecorded: true });
+    await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "Skicka egen ändring" })[0]); });
+    expect(screen.queryByTestId("alina-build-guide")).toBeNull();
   });
 
   it("låser kortets skickaknapp med byggarens lås", () => {
