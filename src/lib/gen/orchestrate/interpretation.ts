@@ -183,8 +183,10 @@ export function validateInterpretation(input: ValidateInterpretationInput): Vali
       // capability. Like any exclusion it needs the customer's own quote, or a
       // follow-up could swap the site's provider on the model's word (F3 on #2068).
       const dossier = namedProviderDossier(claim.capability, id)!;
+      // The capability id, not the dossier id: the decision log keeps only
+      // capability ids with a reason (`loggableInterpretationIds`).
       if (grounded(claim.evidence)) vetoedProviders.add(dossier);
-      else dropped.push(`${dossier}:ungrounded_provider_veto`);
+      else dropped.push(`${id}:ungrounded_provider_veto`);
     } else if (grounded(claim.evidence)) {
       remove.add(id);
     } else {

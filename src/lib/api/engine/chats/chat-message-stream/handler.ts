@@ -1055,6 +1055,7 @@ export async function handleMessageStreamRequest(
             followUpIntentMessage,
             originalCustomerPrompt,
             customerIntent,
+            interpretationExempt: interpretationShadow.interpretationExempt,
             metaBuildIntent,
             metaScaffoldMode,
             parsedMeta,
@@ -1153,7 +1154,10 @@ export async function handleMessageStreamRequest(
           followUpIntentMessage,
           originalCustomerPrompt,
           customerIntent,
-          ...interpretationShadow,
+          // Named fields, not a spread, so the compiler checks that the codegen
+          // turn carries both (finding 1 on #2068, 51a151697).
+          interpretationCandidate: interpretationShadow.interpretationCandidate,
+          interpretationExempt: interpretationShadow.interpretationExempt,
           metaBuildIntent,
           metaBuildMethod,
           metaPromptSourceKind,

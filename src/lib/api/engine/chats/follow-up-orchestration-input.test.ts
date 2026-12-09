@@ -108,6 +108,12 @@ function baseParams(
 }
 
 describe("buildFollowUpOrchestrationInput — plan/codegen parity", () => {
+  // Finding 1 on #2068 (51a151697): the flag never reached resolveOrchestrationBase.
+  it.each(["plan", "codegen"] as const)("forwards interpretationExempt on %s mode", (mode) => {
+    expect(buildFollowUpOrchestrationInput(baseParams({ mode, interpretationExempt: true })).interpretationExempt).toBe(true);
+    expect(buildFollowUpOrchestrationInput(baseParams({ mode })).interpretationExempt).toBeUndefined();
+  });
+
   it.each(["plan", "codegen"] as const)(
     "forwards method precedence into %s orchestration",
     (mode) => {
