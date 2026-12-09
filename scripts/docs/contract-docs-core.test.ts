@@ -1,5 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { OPENCLAW_POWER_IDS, OPENCLAW_POWER_META } from "../../src/lib/openclaw/powers";
+import { parseDecisionRows } from "./alina-register";
 import {
   buildGeneratedDocs,
   EXPECTED_GENERATED_DOC_PATHS,
@@ -31,7 +33,7 @@ beforeAll(async () => {
 }, 60_000);
 
 describe("contract docs source coverage", () => {
-  it("declares and renders exactly the seven generated families", () => {
+  it("declares and renders exactly the eight generated families", () => {
     const declared = Object.values(GENERATED_DOC_FAMILIES)
       .map((entry) => entry.output)
       .sort();
@@ -371,6 +373,47 @@ describe("contract docs source coverage", () => {
     } finally {
       process.chdir(previousCwd);
     }
+  });
+
+  it("projects Alina's powers from powers.ts and her decisions from the decisions register", () => {
+    const register = baselineDocs.get(GENERATED_DOC_FAMILIES.alina.output) ?? "";
+
+    for (const id of OPENCLAW_POWER_IDS) {
+      expect(register).toContain(`**${OPENCLAW_POWER_META[id].label}** (\`${id}\`)`);
+    }
+    expect(register).toMatch(/\|\s*2026-11-20\s*\|\s*Sajtagenten \/ orkestrator\s*\|/u);
+  });
+
+  it("refuses an Alina register that cites a decision the decisions register no longer has", async () => {
+    const decisions = inputs.alinaRegister.decisions.filter(
+      (row: { key: string }) => row.key !== "2026-11-20 · Sajtagenten / orkestrator",
+    );
+
+    await expect(
+      buildGeneratedDocs({ alinaRegister: { ...inputs.alinaRegister, decisions } }),
+    ).rejects.toThrow(/cites a decision that is not in docs\/decisions\/README\.md/u);
+  });
+
+  it("refuses an Alina env-policy key that the register does not describe", async () => {
+    const envPolicy = structuredClone(inputs.alinaRegister.envPolicy);
+    envPolicy.rules = [...(envPolicy.rules ?? []), { key: "ALINA_NEW_SWITCH", classification: "optional_runtime" }];
+
+    await expect(
+      buildGeneratedDocs({ alinaRegister: { ...inputs.alinaRegister, envPolicy } }),
+    ).rejects.toThrow(/does not describe these env-policy keys: ALINA_NEW_SWITCH/u);
+  });
+
+  it("lists a new decision row about Alina without being told to", async () => {
+    const decisions = [
+      ...inputs.alinaRegister.decisions,
+      parseDecisionRows("| 2026-12-31 | Alina / ett nytt beslut | **Alina gör något nytt.** | x |")[0],
+    ];
+
+    const changed = await buildGeneratedDocs({ alinaRegister: { ...inputs.alinaRegister, decisions } });
+
+    expect(changed.get(GENERATED_DOC_FAMILIES.alina.output)).toMatch(
+      /\|\s*2026-12-31\s*\|\s*Alina \/ ett nytt beslut\s*\|\s*Nämner Alina\s*\|/u,
+    );
   });
 
   it("matches committed output and regenerates deterministically", async () => {

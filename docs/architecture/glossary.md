@@ -75,7 +75,7 @@ Slå upp produktord i **Kärntermer**, adresser i **Publicering och URL-nivåer*
 | Superseded ("Ersatt") | Neutral slutstatus när en nyare version tog över under verifieringen. |
 | Fast Edit Lane | Deterministisk filändring utan modellanrop, sparad som en minor-version. |
 | Minor-version | Snabbändring inom en major-version, till exempel `v3.1`. |
-| Alina (sajtagenten) / OpenClaw | Alina är Sajtmaskins assistent på OpenClaw. Hon delar chatt med byggmotorn i buildern och visas annars i en bubbla. `/api/alina/config` avgör om besökaren kan aktivera talserverns scen. Gatewayen behåller sina `sajtagenten`-id:n. |
+| Alina (sajtagenten) / OpenClaw | Alina är Sajtmaskins assistent på OpenClaw. Hon delar chatt med byggmotorn i buildern och visas annars i en bubbla. `/api/alina/config` avgör om besökaren kan aktivera talserverns scen. Gatewayen behåller sina `sajtagenten`-id:n. Vad hon får göra och besluten bakom: [Alinas register](../generated/alina.generated.md). |
 | Gemensam chatt (builder) | Byggmotorn och Alina delar inmatning och tidslinje. `composer-route.ts` väljer mottagare, `agent_messages` lagrar agenthistoriken och `start_build` startar bygget. |
 | Extra befogenheter (OpenClaw) | UI-opt-in ovanpå `OC_EDIT`: sköldknapp + `armed_autonomy` («Agerar direkt») / `quick_edit` / `live_review`; ny builderchatt får alla tre. |
 | Armerad autonomi | Alina får göra en serie Follow-ups efter uttrycklig armering. Övriga åtgärder följer det ordinarie handlingsmedgivandet. |

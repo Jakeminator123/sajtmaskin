@@ -55,6 +55,7 @@ async function loadRuntimeBindings() {
       import("../../src/lib/ai-models/load-manifest.ts"),
       import("../../src/lib/builder/dossier-groups.ts"),
       import("../../src/lib/gen/dossiers/f2-mute.ts"),
+      import("./alina-register.ts"),
     ]).then(
       ([
         dossierRegistryModule,
@@ -64,6 +65,7 @@ async function loadRuntimeBindings() {
         aiModelsRuntimeModule,
         dossierGroupsModule,
         f2MuteModule,
+        alinaRegisterModule,
       ]) => {
         const dossierRegistry = dossierRegistryModule.default ?? dossierRegistryModule;
         const dossierTypes = dossierTypesModule.default ?? dossierTypesModule;
@@ -72,7 +74,10 @@ async function loadRuntimeBindings() {
         const aiModelsRuntime = aiModelsRuntimeModule.default ?? aiModelsRuntimeModule;
         const dossierGroups = dossierGroupsModule.default ?? dossierGroupsModule;
         const f2Mute = f2MuteModule.default ?? f2MuteModule;
+        const alinaRegister = alinaRegisterModule.default ?? alinaRegisterModule;
         return {
+          loadAlinaRegisterInputs: alinaRegister.loadAlinaRegisterInputs,
+          renderAlinaRegister: alinaRegister.renderAlinaRegister,
           getAllDossiers: dossierRegistry.getAllDossiers,
           dossierRequiresF3: dossierTypes.dossierRequiresF3,
           getAllScaffolds: scaffoldRegistry.getAllScaffolds,
@@ -158,6 +163,20 @@ export const GENERATED_DOC_FAMILIES = Object.freeze({
   schemas: {
     sources: ["docs/schemas/strict/*.schema.json"],
     output: "docs/generated/schemas.generated.md",
+  },
+  alina: {
+    sources: [
+      "src/lib/openclaw/text-field-actions.ts#OpenClawAction",
+      "src/lib/openclaw/powers.ts",
+      "src/lib/openclaw/chat-model-route.ts#resolveOpenClawChatModelRoute",
+      "src/lib/rate-limit.ts#RATE_LIMITS",
+      "src/lib/avatar/alina-audience.ts",
+      "src/lib/env.ts#ServerEnv",
+      "config/env-policy.json",
+      "docs/decisions/README.md",
+      "scripts/docs/alina-register.ts",
+    ],
+    output: "docs/generated/alina.generated.md",
   },
 });
 
@@ -847,9 +866,13 @@ export async function loadContractDocInputs() {
     getAiModelsManifest,
     resolveDossierGroup,
     getF2MutedIntegrationCapabilities,
+    loadAlinaRegisterInputs,
+    renderAlinaRegister,
   } = await loadRuntimeBindings();
   const scaffoldIds = getScaffoldIds();
   return {
+    alinaRegister: loadAlinaRegisterInputs(),
+    renderAlinaRegister,
     dossiers: getAllDossiers(),
     scaffolds: getAllScaffolds(),
     scaffoldIds,
@@ -879,6 +902,8 @@ export async function buildGeneratedDocs(overrides = {}) {
     envPolicy,
     strictSchemas,
     phaseCallers,
+    alinaRegister,
+    renderAlinaRegister,
   } = inputs;
   if (dossiers.length === 0) {
     throw new Error("The runtime dossier registry returned no validated dossiers.");
@@ -901,6 +926,10 @@ export async function buildGeneratedDocs(overrides = {}) {
       renderPolicies(controlPlaneEntries, envPolicy, dossiers, modelManifest, strictSchemas),
     ],
     [GENERATED_DOC_FAMILIES.schemas.output, renderSchemas(strictSchemas, controlPlaneEntries)],
+    [
+      GENERATED_DOC_FAMILIES.alina.output,
+      renderAlinaRegister(alinaRegister, GENERATED_DOC_FAMILIES.alina.sources),
+    ],
   ]);
   const docs = new Map();
   for (const [path, contents] of rawDocs) {
