@@ -30,6 +30,9 @@ const INPUT = {
   imageGenerations: false,
 };
 
+const BYGGVAL = "- Build intent (user choice): website";
+const HINTS = `${BYGGVAL}\n\nCompare these design directions…\n- variant:corporate-grid · Corporate grid (light)`;
+
 type Call = { schema: { shape: Record<string, unknown> }; system: string; messages: unknown; maxOutputTokens: number };
 const calls = () => generateObjectMock.mock.calls.map(([call]) => call as Call);
 const isStarterOnly = (call: Call) => Object.keys(call.schema.shape).join() === "starter";
@@ -63,13 +66,15 @@ describe("brief starter (tolkningsplanen PR-7)", () => {
   it("gives the same brief in shadow as in keyword for the same input; the starter comes from its own call", async () => {
     const { generateSiteBriefObject } = await loadModule();
     answer(MINIMAL_BRIEF);
-    const keyword = await generateSiteBriefObject(INPUT);
+    const keyword = await generateSiteBriefObject({ ...INPUT, variantHints: HINTS });
     const [keywordCall] = calls();
 
     setStarterModes("shadow", "shadow");
     answer(MINIMAL_BRIEF);
     vi.spyOn(console, "info").mockImplementation(() => undefined);
-    const shadow = await generateSiteBriefObject({ ...INPUT, requestStarter: true });
+    const shadow = await generateSiteBriefObject({
+      ...INPUT, variantHints: HINTS, requestStarter: true, starterVariantHints: BYGGVAL,
+    });
 
     const shadowBriefCall = calls().slice(1).find((call) => !isStarterOnly(call));
     const starterCall = calls().slice(1).find(isStarterOnly);
@@ -83,8 +88,12 @@ describe("brief starter (tolkningsplanen PR-7)", () => {
     const { starter, ...shadowBrief } = shadow.brief;
     expect(shadowBrief).toEqual(keyword.brief);
     expect(starter).toEqual(STARTER);
-    // The starter call sees the same order and only the catalog.
-    expect(starterCall?.messages).toEqual(keywordCall.messages);
+    // The starter call sees the same order and Byggval, but not the keyword shortlist.
+    const starterMessage = JSON.stringify(starterCall?.messages);
+    expect(starterMessage).toContain("keramikateljé");
+    expect(starterMessage).toContain("Build intent (user choice): website");
+    expect(starterMessage).not.toContain("variant:corporate-grid");
+    expect(JSON.stringify(keywordCall.messages)).toContain("variant:corporate-grid");
     expect(starterCall?.system).toContain("STARTER CATALOG");
     expect(starterCall?.system).not.toContain("visualDirection` coherent");
   });

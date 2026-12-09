@@ -70,8 +70,10 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
   mallbygge). I `interpretation` är det ett fält i **samma** init-anrop som
   briefen. I ren `shadow` är briefanropet exakt som i `keyword` (samma
   systemprompt, schema och brief), och `starter` kommer ur ett eget anrop
-  bredvid med samma beställning och bara katalogen (cirka 2–4k indatatoken,
-  skrivs inte till `llm_usage`). Så snedvrider skuggan inte briefen den mäter.
+  bredvid med samma beställning, Byggval och katalogen men utan den
+  keyword-rankade variantlistan (cirka 2–4k indatatoken, skrivs inte till
+  `llm_usage`). Så snedvrider skuggan varken briefen den mäter eller
+  starterns jämförelse med dagens val.
   Fältet heter `scaffoldId`/`variantId`/`reason` (katalog-id:n); schemat tar
   fri text och koden validerar, så ett påhittat id ger reserven, inte ett fel.
 - `SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH` slås ihop som alias i

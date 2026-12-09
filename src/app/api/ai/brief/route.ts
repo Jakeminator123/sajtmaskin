@@ -201,8 +201,9 @@ export async function POST(req: Request) {
         // the key so one project's brief is never replayed for another.
         ...briefBusinessFactsCacheExtras(businessFacts),
       };
+      const buildChoicesText = formatBriefBuildChoicesForPrompt(buildChoices, buildVariantHintsForBrief(scaffold, pinned, prompt));
       const buildChoicesHints = [
-        formatBriefBuildChoicesForPrompt(buildChoices, buildVariantHintsForBrief(scaffold, pinned, prompt)),
+        buildChoicesText,
         formatDesignVariantChoices(candidates),
       ].filter(Boolean).join("\n\n") || undefined;
       const trace = buildBriefTrace({
@@ -277,7 +278,7 @@ export async function POST(req: Request) {
           variantHints: buildChoicesHints,
           extraHashFields: buildChoicesExtras,
           ...expansionInput,
-          ...(requestStarter && { requestStarter: true }),
+          ...(requestStarter && { requestStarter: true, starterVariantHints: buildChoicesText }),
         });
         if (!result) {
           return NextResponse.json(

@@ -504,8 +504,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         );
         const preMatchVariant = pinned ?? designCandidates[0] ?? null;
         const variantHints = buildVariantHintsForBrief(preMatchScaffold, pinned, designRequest);
+        const buildChoicesText = formatBriefBuildChoicesForPrompt(briefBuildChoices, variantHints);
         const variantHintsText = [
-          formatBriefBuildChoicesForPrompt(briefBuildChoices, variantHints),
+          buildChoicesText,
           formatDesignVariantChoices(designCandidates),
         ].filter(Boolean).join("\n\n") || undefined;
         const initCapabilities = inferCapabilities(customerMessage);
@@ -548,7 +549,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             variantHints: variantHintsText,
             auditContext,
             ...(hasAttachedDocument ? { allowExpansion: false } : {}),
-            ...(requestStarter && { requestStarter: true }),
+            ...(requestStarter && { requestStarter: true, starterVariantHints: buildChoicesText }),
           });
           if (generated) {
             serverAutoBrief = generated.brief;
