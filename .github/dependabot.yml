@@ -31,7 +31,7 @@ updates:
       # CLI loads a different Playwright instance than the test files.
       # `playwright-core` is deliberately absent and exact-pinned: it drives the
       # `@sparticuz/chromium` binary in production and must move with it
-      # (src/lib/capture/browser.ts).
+      # (src/lib/capture/browser.ts). It is ignored below.
       playwright-test-runner:
         patterns:
           - "playwright"
@@ -140,6 +140,11 @@ updates:
       # 7.1.1 (#1680) gav 132 nya lintvarningar. Pausad tills hook-migreringen
       # beställs; ta bort raden i samma PR som migreringen.
       - dependency-name: "eslint-plugin-react-hooks"
+      # Höjs bara för hand tillsammans med `@sparticuz/chromium` på samma
+      # Chromium-major (docs/dependency-policy.md, «Playwright — två spår»).
+      # En ensam höjning byter Chromium-major och gör browser.test.ts rött;
+      # #750 och #2046 stängdes av det skälet.
+      - dependency-name: "playwright-core"
 
   - package-ecosystem: "github-actions"
     directory: "/"
