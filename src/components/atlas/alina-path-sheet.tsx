@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import type { AlinaPathOption, AlinaPathSheet, AlinaPathStep } from "@/lib/atlas/alina-path";
+import { ALINA_REGISTER_PATH, type AlinaPathOption, type AlinaPathSheet, type AlinaPathStep } from "@/lib/atlas/alina-path";
 import { SourceLink } from "./source-link";
 
 /**
@@ -306,6 +306,9 @@ export function AlinaPathView({ sheet }: { sheet: AlinaPathSheet }) {
           <p>
             Det kostnadsfria flödet från mejlets länk till första bygget. Där ett steg kan räknas fram ur koden är det
             uträknat nu, för ett påhittat exempelföretag. Ändra valen nedan för att se hur stegen följer med.
+          </p>
+          <p className="vag-small">
+            Vad Alina får göra, för vem och besluten bakom: <SourceLink path={ALINA_REGISTER_PATH} />
           </p>
         </div>
 
