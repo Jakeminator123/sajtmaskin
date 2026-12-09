@@ -80,16 +80,28 @@ describe("SAJTMASKIN_MATCH_<POINT> and the interpretation axis (tolkningsplanen 
     expect(MATCH_FOLLOW_UP_INTENT_ENV_KEY).toBe("SAJTMASKIN_MATCH_FOLLOW_UP_INTENT");
   });
 
-  it("ignores env keys for points that accept no env value yet", () => {
-    for (const point of ["scaffoldSelection", "variantSelection", "domainInference"] as const) {
-      process.env[matchStrategyEnvKey(point)] = "shadow";
-    }
-    expect(getMatchStrategy("scaffoldSelection")).toBe("embedding");
-    expect(getMatchStrategy("variantSelection")).toBe("embedding");
-    expect(getMatchStrategy("domainInference")).toBe("keyword");
-    expect(getInterpretationMode("scaffoldSelection")).toBe("keyword");
-    expect(getInterpretationMode("variantSelection")).toBe("keyword");
-    expect(getInterpretationMode("domainInference")).toBe("keyword");
+  it.each(["scaffoldSelection", "variantSelection", "domainInference"] as const)(
+    "lets one deployment put %s in shadow or interpretation without touching other points (PR-7)",
+    (point) => {
+      for (const mode of ["shadow", "interpretation"] as const) {
+        process.env[matchStrategyEnvKey(point)] = ` ${mode.toUpperCase()} `;
+        expect(getMatchStrategy(point)).toBe(mode);
+        expect(getInterpretationMode(point)).toBe(mode);
+        for (const other of MATCH_POINTS) {
+          if (other !== point) expect(getInterpretationMode(other)).toBe("keyword");
+        }
+      }
+    },
+  );
+
+  it.each([
+    ["scaffoldSelection", "keyword", "embedding"],
+    ["variantSelection", "small-llm", "embedding"],
+    ["domainInference", "embedding", "keyword"],
+  ] as const)("leaves %s on the manifest for the env value %j it has no path for", (point, value, manifest) => {
+    process.env[matchStrategyEnvKey(point)] = value;
+    expect(getMatchStrategy(point)).toBe(manifest);
+    expect(getInterpretationMode(point)).toBe("keyword");
   });
 
   it("keeps every point on the keyword axis by default, so etapp 1 changes no behaviour", () => {

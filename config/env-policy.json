@@ -60,7 +60,10 @@
     "SAJTMASKIN_MATCH_ALINA_CONTEXT_MODEL",
     "SAJTMASKIN_MATCH_ALINA_TOOLS",
     "SAJTMASKIN_MATCH_CAPABILITY_DETECTION",
+    "SAJTMASKIN_MATCH_DOMAIN_INFERENCE",
     "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
+    "SAJTMASKIN_MATCH_SCAFFOLD_SELECTION",
+    "SAJTMASKIN_MATCH_VARIANT_SELECTION",
     "SAJTMASKIN_METRICS_TOKEN",
     "SAJTMASKIN_PREVIEW_HMR_PROXY",
     "SAJTMASKIN_PREVIEW_HOST_API_KEY",
@@ -250,7 +253,10 @@
     "SAJTMASKIN_MATCH_ALINA_CONTEXT_MODEL",
     "SAJTMASKIN_MATCH_ALINA_TOOLS",
     "SAJTMASKIN_MATCH_CAPABILITY_DETECTION",
+    "SAJTMASKIN_MATCH_DOMAIN_INFERENCE",
     "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
+    "SAJTMASKIN_MATCH_SCAFFOLD_SELECTION",
+    "SAJTMASKIN_MATCH_VARIANT_SELECTION",
     "SAJTMASKIN_MODEL_ANTHROPIC",
     "SAJTMASKIN_MODEL_CODEX",
     "SAJTMASKIN_MODEL_PREMIUM",
@@ -1253,7 +1259,7 @@
       "key": "SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Set to 0/false/off/disabled to skip keyword-based scaffold selection (matchScaffold returns the intent baseline only). Default on. Source: src/lib/gen/scaffolds/matcher.ts."
+      "notes": "Deprecated alias (plan 2026-12-08 §5.9): SAJTMASKIN_MATCH_SCAFFOLD_SELECTION=interpretation owns this reserve and adds the brief's starter. Set to 0/false/off/disabled to skip keyword-based scaffold selection (matchScaffold returns the intent baseline only). Default on. Removed with the keyword path in PR-11. Source: src/lib/gen/scaffolds/matcher.ts isScaffoldKeywordMatchDisabled."
     },
     {
       "key": "SAJTMASKIN_SCAFFOLD_EMBED_VS_KEYWORD_BIAS",
@@ -1314,6 +1320,24 @@
       "classification": "environment_specific",
       "recommendedVercelTargets": ["preview"],
       "notes": "Deployment-scoped override of matching.capabilityDetection (SAJTMASKIN_MATCH_<POINT>). Values: keyword | shadow. shadow keeps today's v1 customer-intent call unchanged and adds a second, parallel model call per interpretation (tryGenerateCustomerIntent; v2 schema, own 8 s timeout; the turn waits at most 8.5 s from its start) whose failure never reaches the build. Its tokens are not written to llm_usage, so the customer is never charged for them (buildGenerationQuote prices every row on the version); they are logged as [customer-intent] shadow usage (not billed). The v2 answer is validated per claim and only capability ids are logged as [interpretation] diff; generation still uses today's selection (v1 interpretation plus keyword additions). interpretation is not accepted yet. Set shadow only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_SCAFFOLD_SELECTION",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.scaffoldSelection (SAJTMASKIN_MATCH_<POINT>). Values: embedding | shadow | interpretation. interpretation asks the first-build brief in Scaffold: Auto for `starter` (one more field in the same brief call; the starter catalog adds about 2k input tokens). shadow leaves the brief call exactly as today and asks the same model for `starter` alone in a separate call beside it (the catalog plus the order and Byggval, without the keyword-ranked design shortlist, about 2-4k input tokens; not written to llm_usage, logged as [brief-starter] shadow usage), keeps today's keyword+embedding pick and logs the scaffold id difference as [interpretation] diff. interpretation lets the validated starter decide; without one, keyword lists select nothing and embeddings or the intent baseline decide. It replaces SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH=off, which stays an alias until PR-11. Set only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_VARIANT_SELECTION",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.variantSelection (SAJTMASKIN_MATCH_<POINT>). Values: embedding | shadow | interpretation. Like scaffoldSelection it reads the first-build `starter` (in the brief call in interpretation, a separate call in pure shadow). shadow keeps today's variant pick and logs the variant id difference as [interpretation] diff. interpretation lets the brief's starter variant decide after clicks and an exact variant id, drops the keyword-ranked design shortlist from the starter brief's prompt, and the reserve picker reads no words from the order (embeddings, the brief's industry or general, the brief's and Byggval's style and tone keywords, and the seeded rotation). First builds in Scaffold: Auto only; a manual scaffold keeps today's path; a follow-up restyle stays on today's path until the turn interpretation (PR-6). Set only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_DOMAIN_INFERENCE",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.domainInference (SAJTMASKIN_MATCH_<POINT>). Values: keyword | shadow | interpretation. No extra model call: the brief already sets domainProfile. shadow logs the difference between inferDomain(prompt) and the brief's profile as [interpretation] diff once per generation. interpretation uses the brief's profile for the variant score and the domain guidance, and general without one. Set only on the intended Preview deployment. Unset, empty or unrecognised = manifest value."
     },
     {
       "key": "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",

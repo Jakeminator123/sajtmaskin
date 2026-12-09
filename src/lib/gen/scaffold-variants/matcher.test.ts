@@ -43,6 +43,34 @@ describe("pickScaffoldVariant", () => {
     expect(first.selection.margin).toBe(0);
     expect(second.variant?.id).toBe(first.variant?.id);
   });
+  it("reads no words in the interpretation reserve, only the structured industry (PR-7)", () => {
+    const prompt = "professional b2b consulting corporate enterprise";
+    const words = pickScaffoldVariantWithReceipt({ prompt, scaffoldId: "landing-page", sessionSeed: "reserve" });
+    expect(words.selection.source).toBe("keyword");
+    const noWords = pickScaffoldVariantWithReceipt({
+      prompt, scaffoldId: "landing-page", sessionSeed: "reserve", domainProfile: "general", wordScoring: false,
+    });
+    expect(noWords.selection).toMatchObject({ source: "hash", score: 0 });
+
+    const withDomain = getVariantsForScaffold("landing-page").find((variant) =>
+      variant.domainProfiles?.some((profile) => profile !== "general"));
+    expect(withDomain).toBeDefined();
+    const domain = withDomain!.domainProfiles!.find((profile) => profile !== "general")!;
+    const structured = pickScaffoldVariantWithReceipt({
+      prompt: "x", scaffoldId: "landing-page", sessionSeed: "reserve", domainProfile: domain, wordScoring: false,
+    });
+    expect(structured.selection.source).toBe("keyword");
+    expect(structured.variant?.domainProfiles).toContain(domain);
+
+    // Structured style keywords (the brief's or a Byggval click) still count.
+    const styled = pickScaffoldVariantWithReceipt({
+      prompt: "x", scaffoldId: "landing-page", sessionSeed: "reserve", domainProfile: "general", wordScoring: false,
+      styleKeywords: ["corporate", "b2b", "consulting"],
+    });
+    expect(styled.selection.source).toBe("keyword");
+    expect(styled.variant?.id).toBe("corporate-grid");
+  });
+
   it("picks corporate-grid when the prompt carries strong b2b/consulting keywords", () => {
     const variant = pickScaffoldVariant({
       prompt: "Build a professional b2b consulting corporate landing page for an enterprise agency",
