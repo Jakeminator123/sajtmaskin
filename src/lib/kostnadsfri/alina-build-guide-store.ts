@@ -31,6 +31,11 @@ export type AlinaBuildGuideState = {
   phase: "building" | "finished";
   answers: AlinaBuildAnswers;
   /**
+   * När kortet visades. Kopian i fliken räknar sin ålder härifrån; svar och
+   * omladdningar förlänger den inte.
+   */
+  shownAt: number;
+  /**
    * Läst tillbaka efter en omladdning: ingen i den här sidladdningen följer
    * turen, så en nyare version än utkastet räknas som det färdiga bygget.
    */
@@ -38,7 +43,7 @@ export type AlinaBuildGuideState = {
 };
 
 export const ALINA_BUILD_GUIDE_SESSION_KEY = "sajtmaskin:alina-build-guide:v1";
-/** Äldre än så läses inte tillbaka: första bygget tar minuter, inte timmar. */
+/** Visad för längre sedan än så läses inte tillbaka: första bygget tar minuter, inte timmar. */
 export const ALINA_BUILD_GUIDE_SESSION_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 
 const EMPTY_ANSWERS: AlinaBuildAnswers = { questions: {}, step: 0 };
@@ -104,15 +109,21 @@ useAlinaBuildGuideStore.subscribe(({ current }, previous) => {
     if (!current) storage.removeItem(ALINA_BUILD_GUIDE_SESSION_KEY);
     else {
       const { restored: _restored, ...saved } = current;
-      storage.setItem(ALINA_BUILD_GUIDE_SESSION_KEY, JSON.stringify({ ...saved, savedAt: Date.now() }));
+      storage.setItem(ALINA_BUILD_GUIDE_SESSION_KEY, JSON.stringify(saved));
     }
   } catch {
     // Full or blocked storage: the card still works for this page load.
   }
 });
 
-export function showAlinaBuildGuide(next: Omit<AlinaBuildGuideState, "phase" | "answers" | "restored">): void {
-  useAlinaBuildGuideStore.setState({ current: { ...next, phase: "building", answers: EMPTY_ANSWERS }, voiceLine: null });
+export function showAlinaBuildGuide(
+  next: Omit<AlinaBuildGuideState, "phase" | "answers" | "shownAt" | "restored">,
+  now = Date.now(),
+): void {
+  useAlinaBuildGuideStore.setState({
+    current: { ...next, phase: "building", answers: EMPTY_ANSWERS, shownAt: now },
+    voiceLine: null,
+  });
 }
 
 /** Guiden är borta: Alina har inget kvar att säga om den. */
@@ -196,12 +207,13 @@ function readSavedGuide(raw: string, now: number): AlinaBuildGuideState | null {
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const saved = value as Record<string, unknown>;
-  const { chatId, baseVersionId, phase, savedAt } = saved;
-  if (typeof savedAt !== "number" || now - savedAt < 0 || now - savedAt > ALINA_BUILD_GUIDE_SESSION_MAX_AGE_MS) return null;
+  const { chatId, baseVersionId, phase, shownAt } = saved;
+  if (typeof shownAt !== "number" || !Number.isFinite(shownAt)) return null;
+  if (now - shownAt < 0 || now - shownAt > ALINA_BUILD_GUIDE_SESSION_MAX_AGE_MS) return null;
   if (typeof chatId !== "string" || !chatId || typeof baseVersionId !== "string" || !baseVersionId) return null;
   if (phase !== "building" && phase !== "finished") return null;
   const guide = readAlinaBuildGuide(saved.guide);
   const answers = guide ? readAlinaBuildAnswers(guide, saved.answers) : null;
   if (!guide || !answers) return null;
-  return { chatId, baseVersionId, guide, phase, answers, restored: true };
+  return { chatId, baseVersionId, guide, phase, answers, shownAt, restored: true };
 }

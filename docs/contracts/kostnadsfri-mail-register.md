@@ -188,7 +188,8 @@ Råden och frågorna är fast manus utan modellanrop och utan kostnad, byggt av
 planens delar och svarens id:n: aldrig registeruppgifter (D3), och inga siffror
 utlovas. Kundens egna svar (högst 200 tecken per svar) är kundens ord om sitt
 eget företag och hamnar bara i kundens eget meddelande till byggaren: de
-stannar i webbläsaren (`sessionStorage`, bara fliken, högst två timmar) tills
+stannar i webbläsaren (`sessionStorage`, bara fliken, högst två timmar från
+att kortet visades; svar och omladdningar förlänger inte tiden) tills
 kunden trycker, och går aldrig till servern före det, till analyshändelser,
 till loggar eller till Alinas röst. Servern lägger guiden i byggstartens svar
 (`guide` i `POST /api/kostnadsfri/quick-start`); byggaren sparar guiden och
