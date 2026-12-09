@@ -204,6 +204,21 @@ kortet igen med svaren. Källa: `src/lib/kostnadsfri/alina-build-guide.ts`,
 `src/lib/kostnadsfri/alina-build-guide-store.ts` och
 `src/components/kostnadsfri/alina-build-guide-card.tsx`.
 
+Kortets frågor med röst (J2, samma ägarbeslut): står byggkubens scen med Alina
+framme på Chatt läser hon frågan kortet står på, och när förslaget finns att
+första versionen är klar, men bara när kunden har slagit på rösten med scenens
+reglage och scenen syns. Med rösten av, med scenen nedfälld eller dold, eller
+med kortet hopfällt står allt bara i text. Råden, kundens svar och förslaget
+läses aldrig upp, och en fråga som stod i kortet när scenen startade sägs inte.
+Talrutten bygger om guiden ur det servern sparat (`extra_data.quickStart` och
+utkastet) och godkänner för kampanjlänkens pass bara de raderna, för sidans
+eget första bygge och högst två timmar efter byggstarten; allt annat nekas
+före debitering. Varje uppläst rad debiteras sidans dygnstak, som förut.
+Inloggade konton som `ALINA_AVATAR_AUDIENCE` släpper in talar som förut, på
+kontots tak; med `accounts` gäller det också kampanjkontot i byggaren. När
+scenen står framme lämnar kortet sitt porträtt. Källa:
+`src/lib/kostnadsfri/alina-build-voice.ts` och `src/app/api/alina/[...path]/route.ts`.
+
 Alinas byggplan (ägarbeslut 2026-12-08): när ett bygge kommer att starta visar
 Alina på ritningens sida vilka delar sajten får, förvalda efter branschtema
 och svaret på vad besökarna ska göra. Kunden tar bort eller lägger till med ett

@@ -71,6 +71,7 @@ import {
   ALINA_BUILD_QUESTION_MAX,
   ALINA_BUILD_TIP_MAX,
 } from "../../src/lib/kostnadsfri/alina-build-guide";
+import { ALINA_BUILD_GUIDE_VOICE_MS } from "../../src/lib/kostnadsfri/alina-build-voice";
 import { ALINA_PLAN_KEYS } from "../../src/lib/kostnadsfri/alina-plan";
 import { ALINA_FREE_TEXT_MAX, ALINA_MAX_QUESTIONS } from "../../src/lib/kostnadsfri/alina-questions";
 import { ALINA_STYLES } from "../../src/lib/kostnadsfri/alina-style";
@@ -876,7 +877,7 @@ function renderVoice(decisions: DecisionIndex): string[] {
     const audience = parseAlinaAudience(value);
     return `| ${value ? code(value) : "Inget värde"} | ${yes(alinaAudienceAdmits(audience, { signedIn: true, admin: true }))} | ${yes(
       alinaAudienceAdmits(audience, { signedIn: true, admin: false }),
-    )} | ${yes(alinaAudienceAdmits(audience, { signedIn: false, admin: false }))} | ${audience.campaign ? "Ja, sidans eget manus" : "Nej"} |`;
+    )} | ${yes(alinaAudienceAdmits(audience, { signedIn: false, admin: false }))} | ${audience.campaign ? "Ja, sidans eget manus och rådkortets frågor i första bygget" : "Nej"} |`;
   });
   return [
     "Röst och bild kräver att talservern är konfigurerad (`ALINA_STUDIO_URL`, `ALINA_BRIDGE_TOKEN`). Vem som får den styrs av `ALINA_AVATAR_AUDIENCE`. Tabellen är räknad med samma funktion som servern använder.",
@@ -907,6 +908,11 @@ function renderCampaign(decisions: DecisionIndex): string[] {
     ["Rådkortets första fråga", `«${ALINA_BUILD_GOAL_PROMPT}»`, "src/lib/kostnadsfri/alina-build-guide.ts"],
     ["Följdfrågor på rådkortet, efter den första", `högst ${formatNumber(ALINA_BUILD_QUESTION_MAX)}`, "src/lib/kostnadsfri/alina-build-guide.ts"],
     ["Tecken i ett eget svar på rådkortet (stannar i webbläsaren)", formatNumber(ALINA_BUILD_ANSWER_MAX), "src/lib/kostnadsfri/alina-build-guide.ts"],
+    [
+      "Rådkortets frågor med röst: kampanjlänkens pass efter byggstarten",
+      `högst ${formatNumber(ALINA_BUILD_GUIDE_VOICE_MS / 3_600_000)} timmar`,
+      "src/lib/kostnadsfri/alina-build-voice.ts",
+    ],
   ];
   return [
     "Allt på förslagssidan och rådkortet är fast manus per bransch: inget modellanrop och ingen kostnad. Hälsningen säger kontaktens förnamn bara när `campaign` finns i `ALINA_AVATAR_AUDIENCE`.",

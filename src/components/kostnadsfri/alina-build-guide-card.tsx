@@ -14,9 +14,11 @@ import {
   clearAlinaBuildGuide,
   restoreAlinaBuildGuide,
   restoreAlinaBuildGuideFromSession,
+  setAlinaBuildVoiceLine,
   updateAlinaBuildAnswers,
   useAlinaBuildGuideStore,
 } from "@/lib/kostnadsfri/alina-build-guide-store";
+import { ALINA_BUILD_DONE_LINE, alinaBuildQuestionLine } from "@/lib/kostnadsfri/alina-build-voice";
 import { AlinaPortrait } from "./alina-portrait";
 
 /**
@@ -32,6 +34,11 @@ import { AlinaPortrait } from "./alina-portrait";
  * trycker på «Skicka som nästa ändring». Under bygget finns ingen sådan knapp.
  * Knappen följer byggarens eget lås, som skrivfältet, och ett nekat förslag
  * kommer tillbaka med svaren.
+ *
+ * Rösten (J2): står byggkubens scen med Alina framme läser hon kortets frågor
+ * och att förslaget är klart (`alina-build-voice.ts`) när kunden har slagit på
+ * rösten med kubens reglage, och kortet lämnar då sitt porträtt. Råden och
+ * svaren läses aldrig upp. Annars står allt bara i text.
  */
 
 /**
@@ -169,6 +176,24 @@ export function AlinaBuildGuideCard({
     return () => window.clearTimeout(timer);
   }, [finished, built, locked, chatId]);
 
+  // What Alina may say aloud now (J2): the question the open card stands on,
+  // and once the first version is there, that the proposal is ready. Fixed
+  // lines only, never the answers. The scene in the builder cube says a new
+  // line only when the customer has turned the voice on and the scene shows.
+  const voiceChat = active?.chatId ?? null;
+  const voiceStep = active ? Math.min(Math.max(active.answers.step, 0), (guide?.questions.length ?? 0) + 1) : 0;
+  const hasRequest = Boolean(active && guide && composeAlinaBuildRequest(guide, active.answers) !== null);
+  const voiceKey = !voiceChat || !guide || isCollapsed ? null : built ? (hasRequest ? "klar" : null) : `fraga:${voiceStep}`;
+  useEffect(() => {
+    if (!voiceChat || !guide) return;
+    setAlinaBuildVoiceLine(
+      voiceChat,
+      voiceKey === null ? null : voiceKey === "klar" ? ALINA_BUILD_DONE_LINE : alinaBuildQuestionLine(guide, voiceStep),
+    );
+  }, [voiceChat, guide, voiceKey, voiceStep]);
+  // Byggkubens scen står framme: den är Alina på skärmen, så kortet visar inget eget porträtt.
+  const sceneOnScreen = useAlinaBuildGuideStore((state) => state.scenes > 0);
+
   if (!active || !guide) return null;
   // Between the end of the turn and the new version there is nothing to say.
   if (finished && !built) return null;
@@ -205,7 +230,7 @@ export function AlinaBuildGuideCard({
       }}
     >
       <div className="flex items-center gap-3 px-3 py-2">
-        <AlinaPortrait />
+        {sceneOnScreen ? null : <AlinaPortrait />}
         <div className="min-w-0 flex-1 leading-tight">
           <h2 id={headingId} className="text-sm font-semibold text-zinc-50">
             Alina

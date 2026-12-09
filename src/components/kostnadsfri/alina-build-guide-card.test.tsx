@@ -14,6 +14,7 @@ import {
   showAlinaBuildGuide,
   useAlinaBuildGuideStore,
 } from "@/lib/kostnadsfri/alina-build-guide-store";
+import { ALINA_BUILD_DONE_LINE, alinaBuildQuestionLine } from "@/lib/kostnadsfri/alina-build-voice";
 import {
   ALINA_BUILD_POINTER_REST_MS,
   ALINA_BUILD_QUESTIONS_NOTE,
@@ -57,7 +58,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  useAlinaBuildGuideStore.setState({ current: null });
+  useAlinaBuildGuideStore.setState({ current: null, voiceLine: null, scenes: 0 });
   window.sessionStorage.clear();
 });
 
@@ -504,5 +505,59 @@ describe("AlinaBuildGuideCard", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Stäng Alinas råd" }));
     expect(screen.queryByTestId("alina-build-guide")).toBeNull();
     expect(useAlinaBuildGuideStore.getState().current).toBeNull();
+  });
+
+  it("ger rösten frågan kortet står på och att förslaget är klart, aldrig svaren eller råden (J2)", () => {
+    const line = () => useAlinaBuildGuideStore.getState().voiceLine;
+    const { onRequest, rerender } = renderCard({ locked: false });
+    show();
+    expect(line()).toEqual({ chatId: "chat_1", ...alinaBuildQuestionLine(guide, 0)! });
+
+    // Ett råd som kunden bläddrar till läses inte upp.
+    fireEvent.click(screen.getByRole("button", { name: "Nästa råd" }));
+    expect(line()!.id).toBe("fraga:mal");
+
+    fireEvent.click(screen.getByRole("button", { name: guide.goals[0].label }));
+    expect(line()!.id).toBe("fraga:mal");
+    fireEvent.click(screen.getByRole("button", { name: "Nästa fråga" }));
+    expect(line()).toEqual({ chatId: "chat_1", ...alinaBuildQuestionLine(guide, 1)! });
+    fireEvent.change(screen.getByLabelText(guide.questions[0].freeTextLabel), { target: { value: "Altaner och fönsterbyten" } });
+    expect(JSON.stringify(line())).not.toContain("Altaner");
+
+    // Hopfällt kort: frågan syns inte, så Alina har inget att säga om den.
+    fireEvent.click(screen.getByRole("button", { name: "Fäll ihop Alinas råd" }));
+    expect(line()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Visa Alinas råd" }));
+    expect(line()!.id).toBe(`fraga:${guide.questions[0].id}`);
+
+    act(() => finishAlinaBuildGuide("chat_1"));
+    rerender(<AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_2" locked={false} onRequest={onRequest} />);
+    expect(line()).toEqual({ chatId: "chat_1", ...ALINA_BUILD_DONE_LINE });
+    expect(JSON.stringify(line())).not.toContain("Altaner");
+
+    // Skickat förslag: guiden är borta och rösten har inget kvar att säga.
+    fireEvent.click(screen.getByRole("button", { name: "Skicka som nästa ändring" }));
+    expect(line()).toBeNull();
+  });
+
+  it("säger inte att förslaget är klart när kunden inte svarat på något", () => {
+    const { onRequest, rerender } = renderCard({ locked: false });
+    show();
+    act(() => finishAlinaBuildGuide("chat_1"));
+    rerender(<AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_2" locked={false} onRequest={onRequest} />);
+    expect(screen.getByTestId("alina-build-guide").dataset.phase).toBe("done");
+    expect(useAlinaBuildGuideStore.getState().voiceLine).toBeNull();
+  });
+
+  it("lämnar sitt porträtt när byggkubens scen står framme, så att det finns en Alina på skärmen", () => {
+    renderCard();
+    show();
+    const card = screen.getByTestId("alina-build-guide");
+    expect(card.querySelector("img")).toBeTruthy();
+    act(() => useAlinaBuildGuideStore.setState({ scenes: 1 }));
+    expect(card.querySelector("img")).toBeNull();
+    expect(within(card).getByText(ALINA_BUILD_WAIT_NOTE)).toBeTruthy();
+    act(() => useAlinaBuildGuideStore.setState({ scenes: 0 }));
+    expect(card.querySelector("img")).toBeTruthy();
   });
 });

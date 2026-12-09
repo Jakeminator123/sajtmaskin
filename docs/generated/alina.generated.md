@@ -155,12 +155,12 @@ Hon eskalerar inte själv i dag: den starka modellen väljs av regeln ovan. Mode
 
 Röst och bild kräver att talservern är konfigurerad (`ALINA_STUDIO_URL`, `ALINA_BRIDGE_TOKEN`). Vem som får den styrs av `ALINA_AVATAR_AUDIENCE`. Tabellen är räknad med samma funktion som servern använder.
 
-| `ALINA_AVATAR_AUDIENCE` | Admin | Inloggat konto | Utloggad | Besökaren på kampanjmejlets länk |
-| ----------------------- | ----- | -------------- | -------- | -------------------------------- |
-| Inget värde             | Ja    | Nej            | Nej      | Nej                              |
-| `accounts`              | Ja    | Ja             | Nej      | Nej                              |
-| `campaign`              | Ja    | Nej            | Nej      | Ja, sidans eget manus            |
-| `accounts,campaign`     | Ja    | Ja             | Nej      | Ja, sidans eget manus            |
+| `ALINA_AVATAR_AUDIENCE` | Admin | Inloggat konto | Utloggad | Besökaren på kampanjmejlets länk                            |
+| ----------------------- | ----- | -------------- | -------- | ----------------------------------------------------------- |
+| Inget värde             | Ja    | Nej            | Nej      | Nej                                                         |
+| `accounts`              | Ja    | Ja             | Nej      | Nej                                                         |
+| `campaign`              | Ja    | Nej            | Nej      | Ja, sidans eget manus och rådkortets frågor i första bygget |
+| `accounts,campaign`     | Ja    | Ja             | Nej      | Ja, sidans eget manus och rådkortets frågor i första bygget |
 
 | Rösttak                                                                    | Standard    | Källa                                                                   |
 | -------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------- |
@@ -176,16 +176,17 @@ Når ett tak svarar hon i text. Beslut: [2026-12-07 · Alina / talande avatar f�
 
 Allt på förslagssidan och rådkortet är fast manus per bransch: inget modellanrop och ingen kostnad. Hälsningen säger kontaktens förnamn bara när `campaign` finns i `ALINA_AVATAR_AUDIENCE`.
 
-| Vad                                                         | Värde                                                                 | Källa                                                                    |
-| ----------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| Frågor på förslagssidan                                     | högst 3                                                               | [`alina-questions.ts`](../../src/lib/kostnadsfri/alina-questions.ts)     |
-| Tecken i ett fritextsvar                                    | 200                                                                   | [`alina-questions.ts`](../../src/lib/kostnadsfri/alina-questions.ts)     |
-| Stilar att välja (utöver «Som utkastet»)                    | Varm & lokal, Affärsmässig, Uttrycksfull, Redaktionell, Minimalistisk | [`alina-style.ts`](../../src/lib/kostnadsfri/alina-style.ts)             |
-| Branscher och varianter med egen plan                       | 34                                                                    | [`alina-plan.ts`](../../src/lib/kostnadsfri/alina-plan.ts)               |
-| Råd på rådkortet                                            | högst 4                                                               | [`alina-build-guide.ts`](../../src/lib/kostnadsfri/alina-build-guide.ts) |
-| Rådkortets första fråga                                     | «Vad ska sajten hjälpa er med först?»                                 | [`alina-build-guide.ts`](../../src/lib/kostnadsfri/alina-build-guide.ts) |
-| Följdfrågor på rådkortet, efter den första                  | högst 4                                                               | [`alina-build-guide.ts`](../../src/lib/kostnadsfri/alina-build-guide.ts) |
-| Tecken i ett eget svar på rådkortet (stannar i webbläsaren) | 200                                                                   | [`alina-build-guide.ts`](../../src/lib/kostnadsfri/alina-build-guide.ts) |
+| Vad                                                               | Värde                                                                 | Källa                                                                    |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Frågor på förslagssidan                                           | högst 3                                                               | [`alina-questions.ts`](../../src/lib/kostnadsfri/alina-questions.ts)     |
+| Tecken i ett fritextsvar                                          | 200                                                                   | [`alina-questions.ts`](../../src/lib/kostnadsfri/alina-questions.ts)     |
+| Stilar att välja (utöver «Som utkastet»)                          | Varm & lokal, Affärsmässig, Uttrycksfull, Redaktionell, Minimalistisk | [`alina-style.ts`](../../src/lib/kostnadsfri/alina-style.ts)             |
+| Branscher och varianter med egen plan                             | 34                                                                    | [`alina-plan.ts`](../../src/lib/kostnadsfri/alina-plan.ts)               |
+| Råd på rådkortet                                                  | högst 4                                                               | [`alina-build-guide.ts`](../../src/lib/kostnadsfri/alina-build-guide.ts) |
+| Rådkortets första fråga                                           | «Vad ska sajten hjälpa er med först?»                                 | [`alina-build-guide.ts`](../../src/lib/kostnadsfri/alina-build-guide.ts) |
+| Följdfrågor på rådkortet, efter den första                        | högst 4                                                               | [`alina-build-guide.ts`](../../src/lib/kostnadsfri/alina-build-guide.ts) |
+| Tecken i ett eget svar på rådkortet (stannar i webbläsaren)       | 200                                                                   | [`alina-build-guide.ts`](../../src/lib/kostnadsfri/alina-build-guide.ts) |
+| Rådkortets frågor med röst: kampanjlänkens pass efter byggstarten | högst 2 timmar                                                        | [`alina-build-voice.ts`](../../src/lib/kostnadsfri/alina-build-voice.ts) |
 
 Beslut: [2026-12-07 · Kostnadsfri / direktlänken till Alina (D1–D6, D8)](../decisions/README.md)<br>[2026-12-09 · Kostnadsfri / Alinas kub på förslagssidan](../decisions/README.md)<br>[2026-12-09 · Kostnadsfri / Alinas råd medan första bygget pågår](../decisions/README.md)<br>[2026-12-09 · Kostnadsfri / Alinas frågor om affären medan första bygget pågår](../decisions/README.md)<br>[2026-12-08 · Kostnadsfri / första bygget är en riktig första generering](../decisions/README.md)<br>[2026-12-07 · Alina / talande hälsning på mejllänken (H30 PR B)](../decisions/README.md). Vägen steg för steg, räknad ur koden: kartan `/atlas/alina`.
 

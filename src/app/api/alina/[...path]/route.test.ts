@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
 import { ALINA_CAMPAIGN_PASS_COOKIE, createAlinaCampaignPass } from "@/lib/avatar/alina-campaign-pass";
 import { alinaSpeechParts } from "@/lib/avatar/alina-speech-parts";
+import { ALINA_SPEECH_DEFAULT_CAMPAIGN_USD, alinaSpeechCostCents } from "@/lib/avatar/alina-speech-budget";
+import { buildAlinaBuildGuide, composeAlinaBuildRequest } from "@/lib/kostnadsfri/alina-build-guide";
+import { ALINA_BUILD_GUIDE_VOICE_MS, alinaBuildVoiceScript } from "@/lib/kostnadsfri/alina-build-voice";
 import { buildPersonalAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { alinaOpeningLine, alinaVoiceScript } from "@/lib/kostnadsfri/alina-voice-lines";
 import { newQuickDemo, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
@@ -486,5 +489,99 @@ describe("the campaign mail page's pass speaks only the page's script (H30 PR B)
       { kind: "reply", text: "Vad som helst.", method: "musetalk" }, undefined, admin);
     expect(budget.campaignCharge).not.toHaveBeenCalled();
     expect(db.page).not.toHaveBeenCalled();
+  });
+
+  describe("in the builder: the build guide's lines for the page's own first build (J2)", () => {
+    const ownWords = "Vi bakar allt själva på natten.";
+    const answers = [
+      { questionId: "action", position: 1, kind: "choice", choiceId: "boka", label: "Boka bord" },
+      { questionId: "edge", position: 2, kind: "text", text: ownWords },
+    ] as const;
+    let started: number;
+
+    function inBuilder(change: { started?: number; marker?: object; record?: object } = {}) {
+      started = change.started ?? Date.now() - 60_000;
+      row.extra_data = {
+        quickDemo: draft,
+        quickBuilder: { version: 1, projectId: "p1", chatId: "c1", initialVersionId: "v1", priorTextEdits: 0,
+          expiresAt: Date.now() + 24 * 60 * 60 * 1000, ...change.marker },
+        quickStart: { version: 1, id: "12345678-1234-4234-8234-123456789abc", projectId: "p1", chatId: "c1",
+          initialVersionId: "v1", answers, createdAt: started - 5_000, consumedAt: started, firstConsumedAt: started,
+          ...change.record },
+      };
+    }
+    const guide = () => buildAlinaBuildGuide({ site: draft.site, answers: [...answers] });
+    const parts = () => alinaBuildVoiceScript(guide()).flatMap(alinaSpeechParts);
+
+    it("says every part of the guide's script, charged to the page, while the first build is fresh", async () => {
+      inBuilder();
+      expect(parts().length).toBeGreaterThan(5);
+      for (const text of parts()) {
+        forwardAlina.mockClear();
+        expect((await speak({ kind: "reply", text })).status).toBe(200);
+        expect(forwardAlina).toHaveBeenCalledExactlyOnceWith(expect.anything(), "/api/alina/speech",
+          { kind: "reply", text, method: "visemes" }, undefined, campaign);
+        expect(budget.campaignCharge).toHaveBeenLastCalledWith(slug, Math.max(2, Math.ceil(Array.from(text).length / 10)));
+      }
+      expect(budget.charge).not.toHaveBeenCalled();
+    });
+
+    it("fits the mail page's script and the guide's whole script in the page's default daily cap", () => {
+      const cost = (texts: string[]) => texts.reduce((sum, text) => sum + alinaSpeechCostCents(text), 0);
+      const mailPage = cost(alinaVoiceScript(script()).flatMap(alinaSpeechParts));
+      // `ALINA_CAMPAIGN_PAGE_DAILY_USD` defaults to 1 USD: no new cap, and both pages' lines fit in it.
+      expect(mailPage + cost(parts())).toBeLessThanOrEqual(ALINA_SPEECH_DEFAULT_CAMPAIGN_USD * 100);
+    });
+
+    it.each([
+      ["the mail page's script", () => opening()],
+      ["the customer's own words from the mail page", () => ownWords],
+      ["an answer from the card", () => "Ring 070-111 22 33"],
+      ["the composed proposal", () => composeAlinaBuildRequest(guide(), { goalId: guide().goals[0]!.id, questions: {}, step: 0 })!],
+      ["a tip from the card", () => `${guide().tips[0]!.title}. ${guide().tips[0]!.text}`],
+      ["free text", () => "Köp aktier nu."],
+    ])("refuses %s in the builder before any charge", async (_label, text) => {
+      inBuilder();
+      expect((await speak({ kind: "reply", text: text() })).status).toBe(403);
+      expect(budget.campaignCharge).not.toHaveBeenCalled();
+      expect(forwardAlina).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["once the first build is older than the window", () => inBuilder({ started: Date.now() - ALINA_BUILD_GUIDE_VOICE_MS - 1000 })],
+      ["before the start has been consumed", () => inBuilder({ record: { consumedAt: null, firstConsumedAt: undefined } })],
+      ["while a start is handed back", () => inBuilder({ record: { consumedAt: null } })],
+      ["without a start record", () => {
+        inBuilder();
+        delete (row.extra_data as Record<string, unknown>).quickStart;
+      }],
+      ["after the free changes have ended", () => inBuilder({ marker: { expiresAt: Date.now() - 1000 } })],
+      ["with a broken builder marker", () => inBuilder({ marker: { version: 2 } })],
+      ["when the proposal is gone", () => {
+        inBuilder();
+        draft.expiresAt = Date.now() - 1000;
+      }],
+    ])("refuses the guide's lines %s", async (_label, setup) => {
+      setup();
+      const text = alinaSpeechParts(alinaBuildVoiceScript(guide())[0]!)[0]!;
+      expect((await speak({ kind: "reply", text })).status).toBe(403);
+      expect(budget.campaignCharge).not.toHaveBeenCalled();
+    });
+
+    it("counts the window from the start that runs now, also when an earlier start was handed back", async () => {
+      inBuilder({ record: { firstConsumedAt: Date.now() - ALINA_BUILD_GUIDE_VOICE_MS - 60_000 } });
+      expect((await speak({ kind: "reply", text: parts()[0]! })).status).toBe(200);
+      // The done line said late in the window: still the same build.
+      inBuilder({ started: Date.now() - ALINA_BUILD_GUIDE_VOICE_MS + 60_000 });
+      expect((await speak({ kind: "reply", text: parts().at(-1)! })).status).toBe(200);
+    });
+
+    it("reads the guide from the pass's own page: another page's first build lends it nothing", async () => {
+      inBuilder();
+      const other = { ...row, slug: "bageri-ab", id: 6, extra_data: { quickDemo: draft } } as unknown as KostnadsfriPage;
+      db.page.mockImplementation(async (wanted: string) => (wanted === slug ? other : row));
+      expect((await speak({ kind: "reply", text: parts()[0]! })).status).toBe(403);
+      expect(db.page).toHaveBeenCalledExactlyOnceWith(slug);
+    });
   });
 });
