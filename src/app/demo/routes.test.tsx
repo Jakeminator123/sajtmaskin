@@ -10,6 +10,8 @@ import { DemoSession } from "./_components/demo-session";
 import DemoBuilderPage from "./builder/page";
 import DemoLayout from "./layout";
 import AtlasLayout from "../atlas/layout";
+import AlinaPathPage from "../atlas/alina/page";
+import { AlinaPathView } from "@/components/atlas/alina-path-sheet";
 import CanvasBookmark from "./builder/canvas/page";
 import DemoPage from "./page";
 
@@ -37,6 +39,14 @@ describe("ingångar till byggaren och demon", () => {
     await expect(CanvasBookmark({ searchParams: Promise.resolve({ steg: "dossiers" }) })).rejects.toThrow("/atlas?steg=dossiers");
     expect((await DemoBuilderPage({ searchParams: Promise.resolve({ guide: "annan" }) })).type).toBe(DemoWorkspace);
     expect(access.admin).not.toHaveBeenCalled();
+  });
+  it("räknar fram Alinas väg på servern ur adressens val och faller tillbaka på exemplet", async () => {
+    const chosen = await AlinaPathPage({ searchParams: Promise.resolve({ tema: "mat", stil: ["minimal", "bold"] }) });
+    const view = chosen.props.children;
+    expect(view.type).toBe(AlinaPathView);
+    expect(view.props.sheet.choice).toEqual({ theme: "mat", action: "boka", style: "minimal" });
+    const fallback = await AlinaPathPage({ searchParams: Promise.resolve({ tema: "<b>", atgard: "x" }) });
+    expect(fallback.props.children.props.sheet.choice).toEqual({ theme: "bygg", action: "offert" });
   });
   it.each([
     ["preview", true, true, true],
