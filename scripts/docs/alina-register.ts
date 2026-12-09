@@ -187,6 +187,7 @@ const TOOLS = {
     limit: () => "Delar rundtaket",
     sources: ["src/lib/openclaw/component-source.ts"],
     decisions: [],
+    missingDecision: "B4 2026-12-08",
   },
   search_web: {
     group: "Söka på webben",
@@ -364,6 +365,8 @@ interface ForbiddenEntry {
   how: string;
   sources: string[];
   decisions: DecisionKey[];
+  /** The code cites an owner decision that has no row in the decisions register. */
+  missingDecision?: string;
 }
 
 const FORBIDDEN: ForbiddenEntry[] = [
@@ -390,12 +393,14 @@ const FORBIDDEN: ForbiddenEntry[] = [
     how: "Ett svar som följer på en webbsökning eller läst sida blir alltid ett kort. Webbtexten rensas ur samtalet vid nästa fråga.",
     sources: ["src/lib/openclaw/agent-action-consent.ts", "src/lib/openclaw/web-lookup.ts"],
     decisions: [],
+    missingDecision: "B1 2026-12-08",
   },
   {
     rule: "Läsa en främmande webbadress utan kundens ja",
     how: "Bara en adress kunden själv skrivit, eller projektets egen domän. Annars ett kort.",
     sources: ["src/lib/openclaw/web-lookup.ts"],
     decisions: [],
+    missingDecision: "B1 2026-12-08",
   },
   {
     rule: "Köra något igen efter en omladdning",
@@ -408,6 +413,7 @@ const FORBIDDEN: ForbiddenEntry[] = [
     how: "Hennes katalogval prövas mot katalogen; kundens bortval vinner.",
     sources: ["src/lib/gen/orchestrate/customer-intent.ts"],
     decisions: [],
+    missingDecision: "B3 2026-12-08 (katalogval)",
   },
   {
     rule: "Beställa video, köpa domän eller dra credits utanför byggarens vanliga väg",
@@ -426,6 +432,7 @@ const FORBIDDEN: ForbiddenEntry[] = [
     how: "Servern väljer modell per tur. Klienten kan inte välja modell eller agent.",
     sources: ["src/lib/openclaw/model-routing.ts"],
     decisions: [],
+    missingDecision: "H23 2026-12-07",
   },
   {
     rule: "Ta med kontaktpersonens namn i bygget",
@@ -905,12 +912,17 @@ function renderEnv(envPolicy: AlinaRegisterInputs["envPolicy"], decisions: Decis
 
 function renderForbidden(limits: Limits, decisions: DecisionIndex): string[] {
   return [
+    "Varje rad är en spärr som finns i koden i dag. Registret lägger inte till några egna. Där inget beslut står finns spärren bara i koden, utan rad i beslutsregistret.",
+    "",
     "| Alina får inte | Så hindras det | Källa | Beslut |",
     "|---|---|---|---|",
-    ...FORBIDDEN.map(
-      (entry) =>
-        `| ${cell(entry.rule)} | ${cell(entry.how.replace("{missionBudget}", formatNumber(limits.missionBudget)))} | ${sourceLinks(entry.sources)} | ${decisions.ref(entry.decisions, "Får inte")} |`,
-    ),
+    ...FORBIDDEN.map((entry) => {
+      const decision =
+        entry.decisions.length === 0 && !entry.missingDecision
+          ? "Inget beslut, bara koden"
+          : decisions.ref(entry.decisions, "Får inte", entry.missingDecision);
+      return `| ${cell(entry.rule)} | ${cell(entry.how.replace("{missionBudget}", formatNumber(limits.missionBudget)))} | ${sourceLinks(entry.sources)} | ${decision} |`;
+    }),
   ];
 }
 
@@ -968,6 +980,8 @@ export function renderAlinaRegister(inputs: AlinaRegisterInputs, sources: readon
     "## Vad hon kan göra",
     "",
     `Hon har ${toolCount} verktyg. Alla finns bara i byggarens chatt, för inloggad ägare av chatten. Hon använder högst ett verktyg per svar. Ett verktyg som inte får köras direkt visas som ett kort med en knapp.`,
+    "",
+    `Listan är typen \`OpenClawAction\` i ${sourceLink("src/lib/openclaw/text-field-actions.ts")}. Ett nytt verktyg där ger typfel tills det har en rad i \`TOOLS\` i [\`alina-register.ts\`](../../scripts/docs/alina-register.ts); sedan skriver \`npm run docs:generate\` in det här.`,
     "",
     ...renderTools(limits, decisions),
     "## Befogenheter",
