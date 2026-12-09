@@ -10,8 +10,10 @@ import { imagesRemovedFrom, projectDesignBrief } from "../build-spec/design-excl
 import {
   detectLiteralCustomerExclusions,
   isGlobalVideoExclusion,
+  plannerRequestsNewUi,
   readGlobalVideoExclusion,
   resolveCustomerCapabilityId,
+  resolveAgentCapabilityCandidates,
   resolveCustomerIntentSignals,
   resolveKeywordCapabilityCandidates,
   resolveScopedStructuralCapabilities,
@@ -241,17 +243,28 @@ export async function resolveOrchestrationBase(
         .filter((id) => !literalCustomerExclusions.includes(id) &&
           (id !== "interactive-game" || orderedGame) && (!followUp3D || !isThreeDCapability(id)))
     : [];
+  // B3 (owner decision 2026-12-08): Alina's catalog choice in start_build
+  // joins the same channel as the vocabulary hits, so the interpretation's
+  // exclusions win and the F2 mute applies below. 3D always needs the
+  // customer's own grounded words (known WebGL crashes), and a game needs an
+  // ordered game. Without a grounded interpretation the choice is ignored.
+  const agentCapabilityCandidates = customerIntent
+    ? resolveAgentCapabilityCandidates(input.agentCapabilityIds, { literalCustomerExclusions, orderedGame })
+    : [];
   const semantic = customerIntent ? resolveCustomerIntentSignals({ ...customerIntent,
     excluded: customerIntent.excluded.filter(({ capability }) =>
       !scopedStructuralCapabilities.has(resolveCustomerCapabilityId(capability) ?? "")),
-  }, keywordCapabilityCandidates) : null;
+  }, [...keywordCapabilityCandidates, ...agentCapabilityCandidates]) : null;
+  const agentAddedCapabilities = agentCapabilityCandidates.filter((id) => semantic?.keywordAddedIds.has(id));
   console.info("[orchestrate] capability_intent", {
     intent: semantic ? "llm" : "fallback",
     keywordAdded: semantic?.keywordAddedIds.size ?? 0,
     capabilitySources: semantic ? {
       llm: [...semantic.requestedIds],
-      keyword: [...semantic.keywordAddedIds],
+      keyword: [...semantic.keywordAddedIds].filter((id) => !agentAddedCapabilities.includes(id)),
+      agent: agentAddedCapabilities,
     } : { keyword: rawCustomerDetection.capabilityIds },
+    ...(input.agentCapabilityIds?.length && !semantic && { agentIgnored: input.agentCapabilityIds }),
   });
   // Plan 2026-12-08 §5.9 (PR-3): in `shadow` the validated interpretation is
   // computed next to today's selection and only the id diff is logged. Today's
@@ -321,6 +334,7 @@ export async function resolveOrchestrationBase(
   const supportedCustomerCapabilities = new Set([
     ...rawCustomerDetection.capabilityIds,
     ...(semantic?.requestedIds ?? []),
+    ...agentAddedCapabilities,
     ...catalogChoices,
     ...(resolvedMode === "followUp" ? fileEvidenceCapabilities : []),
   ]);
@@ -926,11 +940,14 @@ export async function resolveOrchestrationBase(
     designPlan?.assets.some(({ kind, url }) => kind === "image" && Boolean(url)) === true
   );
   // Copy edits and small local-layout edits keep their existing sections. A follow-up
-  // gets the catalog for a redesign, a new page or capability, or an explicit addition.
+  // gets the catalog for a redesign, a new page or capability, or a new element the
+  // planner's interpretation asks for (B6). The add-verb only decides without one.
   const followUpAddsUi = clearRedesign || (buildSpec.changeScope !== "copy" && buildSpec.changeScope !== "integration" && (
     buildSpec.changeScope === "redesign" || buildSpec.changeScope === "page-addition" ||
     input.followUpIntent === "capability-add" ||
-    /(?:^|[^\p{L}])(?:lägg till|lägg in|infoga|add|insert|introduce)(?!\p{L})/iu.test(intentSourcePrompt)
+    (customerIntent && semantic
+      ? plannerRequestsNewUi(customerIntent, semantic, { localLayout: buildSpec.changeScope === "local-layout" })
+      : /(?:^|[^\p{L}])(?:lägg till|lägg in|infoga|add|insert|introduce)(?!\p{L})/iu.test(intentSourcePrompt))
   ));
   const canBrowseRecipes = includeRemoteUiRecipes && !importedRepoMode &&
     input.lifecycleStage !== "integrations" && effectiveBuildIntent !== "template" &&
@@ -1028,6 +1045,8 @@ export async function resolveOrchestrationBase(
         explicitCapabilities: [
           ...pickedCapabilities, ...(semantic?.requestedIds ?? []), ...(semantic?.keywordAddedIds ?? []), ...requestedFollowUp3D,
         ],
+        plannerOwnsIntent: semantic !== null,
+        presentCapabilities: resolvedMode === "followUp" ? fileEvidenceCapabilities : [],
         prompt: rawDossierPrompt,
         stage: buildSpec.stage,
       });

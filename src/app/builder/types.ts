@@ -21,6 +21,8 @@ export const MODEL_TIER_TO_QUALITY: Partial<Record<string, QualityLevel>> = {
   ..._inverted,
   premium: "premium",
   ultra: "premium",
+  "ultra-opus": "premium",
+  super: "premium",
   fast: "premium",
   codex: "max",
   max: "max",

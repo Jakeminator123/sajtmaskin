@@ -54,16 +54,20 @@
       "max": "gpt-6.2-sol",
       "codex": "gpt-6.2-sol",
       "anthropic": "claude-opus-5.5",
-      "ultra": "gpt-6.2-astra"
+      "ultra": "gpt-6.2-astra",
+      "ultra-opus": "claude-opus-5.5",
+      "super": "claude-fable-5.2"
     },
-    "notes": "Låg bygger med Sol high, Mellan med Sol xhigh, Hög med Astra xhigh och Extra hög med Astra max. Planläge följer samma trappa. Extra hög reparerar och verifierar med Astra high. Deep Brief och deploy-assistenten använder Sol på OpenAI-nivåerna.",
+    "notes": "Låg bygger med Sol high, Mellan med Sol xhigh och Hög med Astra xhigh. Extra hög har två val: Astra xhigh (ultra) och Claude Opus 5.5 xhigh (ultra-opus); båda reparerar och verifierar med sin byggmodell på high. Super bygger med Claude Fable 5.2 high och reparerar och verifierar med Fable high (aldrig högre än high). Planläge följer samma trappa. Deep Brief och deploy-assistenten använder Sol på OpenAI-nivåerna, Extra hög och Super.",
     "envKeys": {
       "premium": "SAJTMASKIN_MODEL_PREMIUM",
       "pro": "SAJTMASKIN_MODEL_PRO",
       "max": "SAJTMASKIN_MODEL_MAX",
       "codex": "SAJTMASKIN_MODEL_CODEX",
       "anthropic": "SAJTMASKIN_MODEL_ANTHROPIC",
-      "ultra": "SAJTMASKIN_MODEL_ULTRA"
+      "ultra": "SAJTMASKIN_MODEL_ULTRA",
+      "ultra-opus": "SAJTMASKIN_MODEL_ULTRA_OPUS",
+      "super": "SAJTMASKIN_MODEL_SUPER"
     }
   },
   "qualityToOwnEngineModel": {
@@ -164,6 +168,20 @@
         "deploy-assistant": "selected_build_model"
       },
       "ultra": {
+        "planner": "selected_build_model",
+        "generator": "selected_build_model",
+        "fixer": "selected_build_model",
+        "verifier": "selected_build_model",
+        "deploy-assistant": "gpt-6.2-sol"
+      },
+      "ultra-opus": {
+        "planner": "selected_build_model",
+        "generator": "selected_build_model",
+        "fixer": "selected_build_model",
+        "verifier": "selected_build_model",
+        "deploy-assistant": "gpt-6.2-sol"
+      },
+      "super": {
         "planner": "selected_build_model",
         "generator": "selected_build_model",
         "fixer": "selected_build_model",
@@ -293,13 +311,57 @@
       "ultra": {
         "planner": {
           "thinking": true,
-          "reasoningEffort": "max",
+          "reasoningEffort": "xhigh",
           "reasoningMode": "standard"
         },
         "generator": {
           "thinking": true,
-          "reasoningEffort": "max",
+          "reasoningEffort": "xhigh",
           "reasoningMode": "standard"
+        },
+        "fixer": {
+          "thinking": true,
+          "reasoningEffort": "high"
+        },
+        "verifier": {
+          "thinking": true,
+          "reasoningEffort": "high"
+        },
+        "deploy-assistant": {
+          "thinking": false,
+          "reasoningEffort": "medium"
+        }
+      },
+      "ultra-opus": {
+        "planner": {
+          "thinking": true,
+          "reasoningEffort": "xhigh"
+        },
+        "generator": {
+          "thinking": true,
+          "reasoningEffort": "xhigh"
+        },
+        "fixer": {
+          "thinking": true,
+          "reasoningEffort": "high"
+        },
+        "verifier": {
+          "thinking": true,
+          "reasoningEffort": "high"
+        },
+        "deploy-assistant": {
+          "thinking": false,
+          "reasoningEffort": "medium"
+        }
+      },
+      "super": {
+        "planner": {
+          "thinking": true,
+          "reasoningEffort": "high"
+        },
+        "generator": {
+          "thinking": true,
+          "reasoningEffort": "high"
         },
         "fixer": {
           "thinking": true,
@@ -315,7 +377,7 @@
         }
       }
     },
-    "notes": "selected_build_model follows the selected tier and its env override. Ultra applies it to planning, generation, repair and verification. Use the stored tier for follow-ups and background verification."
+    "notes": "selected_build_model follows the selected tier and its env override. Ultra, ultra-opus and Super apply it to planning, generation, repair and verification. Claude phases always think (Opus 5.5 and Fable 5.2 reject disabled thinking); Super caps every Claude phase at high effort. Use the stored tier for follow-ups and background verification."
   },
   "perTierBriefing": {
     "premium": {
@@ -334,6 +396,12 @@
       "briefingModel": "anthropic/claude-opus-5.5"
     },
     "ultra": {
+      "briefingModel": "openai/gpt-6.2-sol"
+    },
+    "ultra-opus": {
+      "briefingModel": "openai/gpt-6.2-sol"
+    },
+    "super": {
       "briefingModel": "openai/gpt-6.2-sol"
     }
   },

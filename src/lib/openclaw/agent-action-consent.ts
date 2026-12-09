@@ -29,7 +29,12 @@
  * ofarliga och en omladdning börjar på noll.
  */
 import { composerAllowsAgentBuild } from "@/lib/builder/composer-route";
-import { classifyAgentMessage, isAgentLookupTurn, isPostBuildDigestTurn } from "@/lib/openclaw/agent-message-kind";
+import {
+  classifyAgentMessage,
+  isAgentLookupTurn,
+  isAgentWebTextTurn,
+  isPostBuildDigestTurn,
+} from "@/lib/openclaw/agent-message-kind";
 import type { OpenClawMessage } from "@/lib/openclaw/openclaw-store";
 
 /** Högst så här många automatiska åtgärder per användaruppdrag. */
@@ -51,6 +56,11 @@ export type AgentActionDenial =
   | "hydrated"
   /** En maskintur som inte hör till ett pågående uppdrag. */
   | "machine-turn"
+  /**
+   * Svaret följer på ett uppslag med främmande webbtext (`[Webbsökning]`,
+   * `[Webbsida]`). Åtgärden blir ett förslag som kunden klickar på.
+   */
+  | "web-text"
   /** Uppdragets automatiska åtgärder är slut. */
   | "budget-spent";
 
@@ -113,6 +123,9 @@ export function resolveAgentActionConsent(
     const candidate = messages[cursor];
     if (candidate.role !== "user") continue;
     const isChatTurn = classifyAgentMessage(candidate) === "chat";
+    // Främmande webbtext (sökresultat, läst sida) ärver aldrig medgivandet:
+    // en injicerad instruktion på en sida får inte starta något av sig självt.
+    if (!isChatTurn && isAgentWebTextTurn(candidate.content)) return denied("web-text", candidate.id);
     // En uppslagstur (filer, registerträffar) tjänar frågan före den: det
     // riktiga uppdraget ligger längre bak.
     if (!isChatTurn && isAgentLookupTurn(candidate.content)) continue;

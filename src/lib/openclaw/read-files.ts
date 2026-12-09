@@ -26,6 +26,7 @@
  */
 
 import { isAgentLookupTurn } from "./agent-message-kind";
+import { compactWebLookupTurn } from "./web-lookup";
 import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "./message-validation";
 
 export const READ_FILES_MAX_PATHS = 4;
@@ -565,7 +566,13 @@ export function compactOpenClawReadHistory<T extends { role: string; content: st
   }
   const stale = new Set<number>();
   const compacted = messages.map((message, index) => {
-    if (!isReadFilesTurn(message)) return message;
+    if (!isReadFilesTurn(message)) {
+      // Webbsökningar och sidläsningar (B1) följer bara med sin egen fråga.
+      const web = index < currentRoundStart && message.role === "user" ? compactWebLookupTurn(message.content) : null;
+      if (!web) return message;
+      stale.add(index);
+      return { ...message, content: web };
+    }
     const isStale = index < currentRoundStart || options.fullCodeAttached === true;
     if (!isStale) return message;
     if (index < currentRoundStart) stale.add(index);

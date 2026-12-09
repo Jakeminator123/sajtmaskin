@@ -16,7 +16,7 @@ import {
   renderTier3BuildPlanBlock,
   type Tier3BuildSpec,
 } from "@/lib/integrations/tier3-build-spec";
-import { BUILD_INTENT_GUIDANCE } from "../../intent-guidance";
+import { BUILD_INTENT_GUIDANCE, resolveBuildIntentRules } from "../../intent-guidance";
 import { F2_PAYMENT_MOCK_SURFACE } from "../../f2-visitor-copy";
 import type { BuildSpec } from "../../build-spec";
 import type { PreGenerationContractContext } from "../../contract/pre-generation-contracts";
@@ -210,7 +210,7 @@ export function renderF2ContractBlock(
   const builtLines =
     builtSdkModules && builtSdkModules.length > 0
       ? [
-          `- EXCEPTION — already built integrations: this project already imports ${builtSdkModules.map((mod) => `\`${mod}\``).join(", ")} from an earlier Integrations build. Keep those imports, their server files, routes and dependencies exactly as they are when you edit a file that uses them. Do not replace them with demo code. The ban above applies to every other package.`,
+          `- EXCEPTION — already built integrations: this project already imports ${builtSdkModules.map((mod) => `\`${mod}\``).join(", ")} from an earlier Integrations build. Keep those imports, their server files, routes, dependencies and the \`process.env\` keys those files read exactly as they are when you edit a file that uses them. Do not replace them with demo code. Every other ban in this list still applies, also to new routes for these packages.`,
         ]
       : [];
   return [
@@ -224,9 +224,10 @@ export function renderF2ContractBlock(
     // leaves the dossier out of the prompt. An exception in the text only made
     // the model write a route whose imports were then stripped. The guard
     // exempts one thing: packages an earlier Integrations build already
-    // imports, and `builtLines` lifts the import ban for those. The env-key
-    // and route bans below carry no such exemption, so the text is stricter
-    // than the guard there.
+    // imports, and `builtLines` lifts the import ban for those, plus the env
+    // keys their kept files read. New routes stay banned even for those
+    // packages, so the text is stricter than the guard there: Design keeps a
+    // built integration but never extends it.
     // Kept shorter than the text it replaced: every Design build pays for it.
     "**FORBIDDEN in F2 — even if a dossier example shows it, the prompt names a service, or this message asks for backend wiring (the host strips these imports in Design):**",
     "",
@@ -257,9 +258,21 @@ export function renderF2ContractBlock(
   ];
 }
 
-export function renderBuildIntentBlock(intent: BuildIntent): string[] {
-  const guidance = BUILD_INTENT_GUIDANCE[intent];
-  return [`## Build Intent: ${guidance.label}`, "", ...guidance.rules.map((r) => `- ${r}`), ""];
+/**
+ * Same stage test as `renderF2ContractBlock`: anything but Integrations gets
+ * the Design wording, so the two blocks never disagree about backend wiring.
+ */
+export function renderBuildIntentBlock(
+  intent: BuildIntent,
+  buildSpec: BuildSpec | null | undefined,
+): string[] {
+  const stage = buildSpec?.stage === "integrations" ? "integrations" : "design";
+  return [
+    `## Build Intent: ${BUILD_INTENT_GUIDANCE[intent].label}`,
+    "",
+    ...resolveBuildIntentRules(intent, stage).map((rule) => `- ${rule}`),
+    "",
+  ];
 }
 
 export function renderGenerationProfileBlock(buildSpec: BuildSpec | null | undefined): string[] {

@@ -48,6 +48,13 @@ export interface OrchestrationInput {
   /** Current order, grounded against originalCustomerPrompt by the server. */
   customerIntent?: CustomerIntent | null;
   /**
+   * B3 (owner decision 2026-12-08): capability ids Alina chose from the
+   * catalog in `start_build`. Validated against the catalog and treated like
+   * requested capabilities: the interpretation's exclusions, literal
+   * exclusions, F2 mute and the 3D grounding still apply (`resolve-base.ts`).
+   */
+  agentCapabilityIds?: string[];
+  /**
    * Raw model interpretation before grounding (schema v2) and where it came
    * from. Set only when matching.capabilityDetection is not `keyword`; read
    * only by the shadow diff in `resolve-base.ts`. Never persisted or rendered.

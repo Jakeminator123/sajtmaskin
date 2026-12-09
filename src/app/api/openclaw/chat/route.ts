@@ -71,6 +71,7 @@ import { formatCarriedSourceImages, parseCarriedSourceImageRefs } from "@/lib/op
 import { buildComponentProposalSystemPrompt } from "@/lib/openclaw/component-proposal-prompt";
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
 import { COMPONENT_SEARCH_TURN_PREFIX } from "@/lib/openclaw/component-search";
+import { buildOpenClawWebLookupSystemPrompt } from "@/lib/openclaw/web-lookup";
 import { queryDebugFindings } from "@/lib/db/services/debug-findings";
 import {
   getAppProjectByIdForRequest,
@@ -522,6 +523,15 @@ export async function POST(req: NextRequest) {
         // Förslag är ren visning och får därför beskrivas oavsett befogenheter.
         messages.push({ role: "system", content: buildComponentProposalSystemPrompt() });
         messages.push({ role: "system", content: OPENCLAW_VIDEO_PROPOSAL_PROMPT });
+        // B1/B5: webbsökning, sidläsning och domänkoll körs av builderns
+        // uppslagsslinga (`SajtagentProvider`), som röstspåret saknar. Bara
+        // inloggade ägare: uppslags-API:t kräver konto.
+        if (!labVoice && !guest) messages.push({ role: "system", content: buildOpenClawWebLookupSystemPrompt() });
+        // B3: Alina väljer start_build-kapabiliteter ur samma katalog som planeraren.
+        if (editOwned && powers.armedAutonomy && !labVoice) {
+          const { buildAgentCapabilityCatalogPrompt } = await import("@/lib/openclaw/capability-catalog-prompt");
+          messages.push({ role: "system", content: buildAgentCapabilityCatalogPrompt() });
+        }
       }
 
       const contextMessage = await buildOpenClawContextSystemMessage({

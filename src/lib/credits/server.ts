@@ -126,7 +126,7 @@ export async function evaluateCredits(
             phase: options.campaignPhase,
             chatId: options.campaignChatId,
             // Kampanjens gratisbyggen gäller bara Låg, Mellan och Hög, på alla
-            // vägar (ägarbeslut 2026-12-07). Extra hög prissätts som vanligt.
+            // vägar (ägarbeslut 2026-12-07). Extra hög och Super prissätts som vanligt.
             modelTier: context.modelId,
           })
         : null;
@@ -252,7 +252,7 @@ export type PreparedCredits =
       user: User;
       isTest: boolean;
       usingFreeGeneration: boolean;
-      /** False på Extra hög: versionen får inte ta någon av kontots gratisversioner. */
+      /** False på Extra hög och Super: versionen får inte ta någon av kontots gratisversioner. */
       freeGenerationTierAllowed: boolean;
       campaignBenefit: KostnadsfriCampaignBenefit | null;
       campaignProject: boolean;
