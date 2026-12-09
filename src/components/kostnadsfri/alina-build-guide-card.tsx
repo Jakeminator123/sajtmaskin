@@ -137,21 +137,8 @@ export function AlinaBuildGuideCard({
   // starting over. Each pause starts the wait again from the beginning. With
   // reduced motion the tips still change, only without the fade (globals.css).
   useEffect(() => {
-    if (
-      !active ||
-      finished ||
-      held ||
-      focused ||
-      pointing ||
-      hidden ||
-      isCollapsed ||
-      shownIndex >= lastTip
-    )
-      return;
-    const timer = window.setTimeout(
-      () => setIndex((value) => Math.min(value + 1, lastTip)),
-      ALINA_BUILD_TIP_MS,
-    );
+    if (!active || finished || held || focused || pointing || hidden || isCollapsed || shownIndex >= lastTip) return;
+    const timer = window.setTimeout(() => setIndex((value) => Math.min(value + 1, lastTip)), ALINA_BUILD_TIP_MS);
     return () => window.clearTimeout(timer);
   }, [active, finished, held, focused, pointing, hidden, isCollapsed, shownIndex, lastTip]);
 
@@ -178,10 +165,7 @@ export function AlinaBuildGuideCard({
   // so Alina has nothing to add. The wait covers the version list catching up.
   useEffect(() => {
     if (!finished || built || locked) return;
-    const timer = window.setTimeout(
-      () => clearAlinaBuildGuide(chatId ?? undefined),
-      ALINA_BUILD_RESULT_GRACE_MS,
-    );
+    const timer = window.setTimeout(() => clearAlinaBuildGuide(chatId ?? undefined), ALINA_BUILD_RESULT_GRACE_MS);
     return () => window.clearTimeout(timer);
   }, [finished, built, locked, chatId]);
 
@@ -220,7 +204,7 @@ export function AlinaBuildGuideCard({
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
       }}
     >
-      <div className="flex items-center gap-3 px-3 py-2.5">
+      <div className="flex items-center gap-3 px-3 py-2">
         <AlinaPortrait />
         <div className="min-w-0 flex-1 leading-tight">
           <h2 id={headingId} className="text-sm font-semibold text-zinc-50">
@@ -241,10 +225,7 @@ export function AlinaBuildGuideCard({
           aria-label={isCollapsed ? "Visa Alinas råd" : "Fäll ihop Alinas råd"}
           onClick={() => setCollapsed(!isCollapsed)}
         >
-          <ChevronDown
-            aria-hidden="true"
-            className={`size-4 transition-transform motion-reduce:transition-none ${isCollapsed ? "rotate-180" : ""}`}
-          />
+          <ChevronDown aria-hidden="true" className={`size-4 transition-transform motion-reduce:transition-none ${isCollapsed ? "rotate-180" : ""}`} />
         </button>
         <button
           type="button"
@@ -256,23 +237,22 @@ export function AlinaBuildGuideCard({
         </button>
       </div>
 
-      <div
-        id={bodyId}
-        className={
+      <div id={bodyId} className={
           isCollapsed
             ? "hidden"
-            : `flex max-h-[min(32rem,calc(100dvh-14rem))] flex-col gap-3 overflow-y-auto overscroll-contain border-t border-zinc-800 px-3 pt-3 pb-3 ${
+            : `flex max-h-[min(32rem,calc(100dvh-14rem))] flex-col gap-2.5 overflow-y-auto overscroll-contain border-t border-zinc-800 px-3 pt-2.5 pb-2.5 ${
                 place === "building"
-                  ? // Under bygget: 6rem ovanför och kortets huvud (cirka 6rem); kroppen
-                    // slutar en bit ovanför fönstrets mitt, där startrutan börjar.
-                    "lg:max-h-[max(8rem,min(32rem,calc(50dvh-13.5rem)))]"
+                  ? // Under bygget: 6rem ovanför och kortets huvud (cirka 4,25rem). Kroppen
+                    // slutar strax ovanför startrutans rubrik, som står cirka 3,2rem under
+                    // fönstrets mitt (mätt i fyra storlekar); kortet får täcka rutans övre
+                    // kant men aldrig rubriken eller brödtexten.
+                    "lg:max-h-[max(8rem,min(32rem,calc(50dvh-7.75rem)))]"
                   : place === "top"
                     ? // Uppe under sidhuvudet: 5rem ovanför, kortets huvud och 15rem fritt nedanför.
                       "lg:max-h-[min(32rem,calc(100dvh-24rem))]"
                     : ""
               }`
-        }
-      >
+        }>
         {built ? (
           <p className="text-sm text-zinc-200">
             Titta igenom den i lugn och ro. Det som behöver era egna uppgifter är markerat.
@@ -291,45 +271,33 @@ export function AlinaBuildGuideCard({
         />
 
         {built ? null : (
-          <div className="border-t border-zinc-800 pt-3">
+          <div className="border-t border-zinc-800 pt-2.5">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-brand-teal text-xs font-medium tracking-wide uppercase">
+              <p className="text-xs font-medium tracking-wide text-brand-teal uppercase">
                 Råd {shownIndex + 1} av {guide.tips.length}
               </p>
               {guide.tips.length > 1 ? (
-                <div className="flex items-center">
-                  <button
-                    type="button"
-                    className={icon}
-                    aria-label="Förra rådet"
-                    onClick={() => step(-1)}
-                  >
+                <div className="-my-1 flex items-center">
+                  <button type="button" className={icon} aria-label="Förra rådet" onClick={() => step(-1)}>
                     <ChevronLeft aria-hidden="true" className="size-4" />
                   </button>
-                  <button
-                    type="button"
-                    className={icon}
-                    aria-label="Nästa råd"
-                    onClick={() => step(1)}
-                  >
+                  <button type="button" className={icon} aria-label="Nästa råd" onClick={() => step(1)}>
                     <ChevronRight aria-hidden="true" className="size-4" />
                   </button>
                 </div>
               ) : null}
             </div>
             {/* Råden byts av sig själva, så de läses inte upp varje gång (ingen aria-live); knapparna når alla. */}
-            <div key={tip.id} className="fx-fade-in min-h-24">
+            <div key={tip.id} className="fx-fade-in min-h-16">
               <p className="text-sm font-semibold text-zinc-50">{tip.title}</p>
-              <p className="mt-1 text-sm text-zinc-300">{tip.text}</p>
+              <p className="mt-1 text-sm leading-snug text-zinc-300">{tip.text}</p>
             </div>
           </div>
         )}
 
         {built && request ? (
-          <div aria-live="polite" className="flex flex-col gap-2 border-t border-zinc-800 pt-3">
-            <p className="text-brand-teal text-xs font-medium tracking-wide uppercase">
-              Det här blir er första ändring
-            </p>
+          <div aria-live="polite" className="flex flex-col gap-2 border-t border-zinc-800 pt-2.5">
+            <p className="text-xs font-medium tracking-wide text-brand-teal uppercase">Det här blir er första ändring</p>
             <p
               data-testid="alina-build-request"
               className="rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm whitespace-pre-line text-zinc-100"
@@ -340,7 +308,7 @@ export function AlinaBuildGuideCard({
               <button
                 type="button"
                 disabled={locked}
-                className={`bg-brand-teal hover:bg-brand-teal/90 rounded-full px-4 py-2 text-sm font-semibold text-zinc-950 disabled:opacity-60 ${focus}`}
+                className={`rounded-full bg-brand-teal px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-brand-teal/90 disabled:opacity-60 ${focus}`}
                 onClick={() => {
                   const shown = active;
                   clearAlinaBuildGuide(shown.chatId);
@@ -351,9 +319,7 @@ export function AlinaBuildGuideCard({
               >
                 Skicka som nästa ändring
               </button>
-              <span className="text-xs text-zinc-400">
-                Räknas som en ändring. Ni kan också skriva själva i chatten.
-              </span>
+              <span className="text-xs text-zinc-400">Räknas som en ändring. Ni kan också skriva själva i chatten.</span>
             </div>
           </div>
         ) : null}
@@ -396,15 +362,13 @@ function AlinaBuildQuestions({
   const current = Math.min(Math.max(answers.step, 0), total);
   const goal = answers.goalId ? guide.goals.find((item) => item.id === answers.goalId) : undefined;
   const go = (target: number) => onChange((value) => ({ ...value, step: target }));
-  const frame = "flex flex-col gap-1.5 border-zinc-800 not-first:border-t not-first:pt-3";
+  const frame = "flex flex-col gap-1.5 border-zinc-800 not-first:border-t not-first:pt-2.5";
   const note = built ? null : <p className="text-xs text-zinc-400">{ALINA_BUILD_QUESTIONS_NOTE}</p>;
 
   if (current >= total) {
     return (
       <div className={frame} data-question="klar">
-        {built ? null : (
-          <p className="text-sm text-zinc-200">Tack. Fler frågor har jag inte just nu.</p>
-        )}
+        {built ? null : <p className="text-sm text-zinc-200">Tack. Fler frågor har jag inte just nu.</p>}
         {note}
         <button type="button" className={`self-start ${link}`} onClick={() => go(0)}>
           Ändra svaren
@@ -418,11 +382,7 @@ function AlinaBuildQuestions({
     item && Object.hasOwn(answers.questions, item.id) ? answers.questions[item.id] : undefined;
   const answered = item ? Boolean(answer) : Boolean(goal);
   const choices = item ? item.choices : guide.goals;
-  const chosen = item
-    ? answer && "choiceId" in answer
-      ? answer.choiceId
-      : null
-    : (goal?.id ?? null);
+  const chosen = item ? (answer && "choiceId" in answer ? answer.choiceId : null) : (goal?.id ?? null);
   const setAnswer = (value: AlinaBuildAnswer | null) => {
     if (!item) return;
     onChange((previous) => {
@@ -433,8 +393,7 @@ function AlinaBuildQuestions({
     });
   };
   const choose = (id: string) => {
-    if (!item)
-      onChange((previous) => ({ ...previous, goalId: previous.goalId === id ? undefined : id }));
+    if (!item) onChange((previous) => ({ ...previous, goalId: previous.goalId === id ? undefined : id }));
     else setAnswer(chosen === id ? null : { choiceId: id });
   };
   const last = current === total - 1;
@@ -445,12 +404,7 @@ function AlinaBuildQuestions({
   );
 
   return (
-    <div
-      role="group"
-      aria-labelledby={promptId}
-      className={frame}
-      data-question={item ? item.id : "mal"}
-    >
+    <div role="group" aria-labelledby={promptId} className={frame} data-question={item ? item.id : "mal"}>
       <div className="flex items-start justify-between gap-2">
         <p id={promptId} aria-live="polite" className="text-sm font-medium text-zinc-100">
           {item ? item.prompt : guide.goalPrompt}
