@@ -114,14 +114,15 @@ export function BuilderShellContent(vm: BuilderViewModel) {
   // card back, as the composer keeps its draft. Repair turns («Fixa preview»
   // and the automatic ones) are sent below the shell and leave the card alone.
   const guideChatId = vm.chatId;
+  const guideLatestVersionId = vm.latestVersionId;
   const sendMessage = useCallback<typeof sendTurn>(
     async (...args) => {
-      const shown = dismissFinishedAlinaBuildGuide(guideChatId);
+      const shown = dismissFinishedAlinaBuildGuide(guideChatId, guideLatestVersionId);
       const outcome = await sendTurn(...args);
       if (shown && outcome.status === "rejected" && !outcome.turnRecorded) restoreAlinaBuildGuide(shown);
       return outcome;
     },
-    [sendTurn, guideChatId],
+    [sendTurn, guideChatId, guideLatestVersionId],
   );
 
   const {

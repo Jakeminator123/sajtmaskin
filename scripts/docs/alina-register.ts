@@ -65,7 +65,12 @@ import {
   ALINA_SPEECH_DEFAULT_USER_USD,
   ALINA_SPEECH_MAX_CHARS,
 } from "../../src/lib/avatar/alina-speech-budget";
-import { ALINA_BUILD_GOAL_PROMPT, ALINA_BUILD_TIP_MAX } from "../../src/lib/kostnadsfri/alina-build-guide";
+import {
+  ALINA_BUILD_ANSWER_MAX,
+  ALINA_BUILD_GOAL_PROMPT,
+  ALINA_BUILD_QUESTION_MAX,
+  ALINA_BUILD_TIP_MAX,
+} from "../../src/lib/kostnadsfri/alina-build-guide";
 import { ALINA_PLAN_KEYS } from "../../src/lib/kostnadsfri/alina-plan";
 import { ALINA_FREE_TEXT_MAX, ALINA_MAX_QUESTIONS } from "../../src/lib/kostnadsfri/alina-questions";
 import { ALINA_STYLES } from "../../src/lib/kostnadsfri/alina-style";
@@ -147,6 +152,7 @@ const DECISION = {
   forstaBygget: "2026-12-08 · Kostnadsfri / första bygget är en riktig första generering",
   kub: "2026-12-09 · Kostnadsfri / Alinas kub på förslagssidan",
   rad: "2026-12-09 · Kostnadsfri / Alinas råd medan första bygget pågår",
+  fragor: "2026-12-09 · Kostnadsfri / Alinas frågor om affären medan första bygget pågår",
   tolkning: "2026-12-08 · Byggmotorn / tolkning i stället för ordmatchning",
   webbUppslag: "2026-12-08 · Alina / webbsökning, sidläsning och domänkoll (B1, B5)",
   katalogval: "2026-12-08 · Alina / katalogval i bygget (B3)",
@@ -347,9 +353,9 @@ const SURFACES: SurfaceEntry[] = [
   {
     surface: "Rådkortet i byggaren medan första bygget pågår",
     who: "Kampanjkunden",
-    what: "Råd om affären och en fråga om vad sajten ska hjälpa till med först. Svaret blir ett förslag som kunden skickar själv. Fast manus, inget modellanrop.",
+    what: "Råd om affären och korta frågor om affären, en i taget: vad sajten ska hjälpa till med först och sedan högst fyra till. Svaren stannar i webbläsaren och blir ett förslag som kunden skickar själv när första versionen är klar. Fast manus, inget modellanrop.",
     sources: ["src/lib/kostnadsfri/alina-build-guide.ts", "src/components/kostnadsfri/alina-build-guide-card.tsx"],
-    decisions: [DECISION.rad],
+    decisions: [DECISION.rad, DECISION.fragor],
   },
   {
     surface: "Scenen med röst och bild",
@@ -902,7 +908,9 @@ function renderCampaign(decisions: DecisionIndex): string[] {
     ["Stilar att välja (utöver «Som utkastet»)", ALINA_STYLES.map((style) => style.label).join(", "), "src/lib/kostnadsfri/alina-style.ts"],
     ["Branscher och varianter med egen plan", formatNumber(ALINA_PLAN_KEYS.length), "src/lib/kostnadsfri/alina-plan.ts"],
     ["Råd på rådkortet", `högst ${formatNumber(ALINA_BUILD_TIP_MAX)}`, "src/lib/kostnadsfri/alina-build-guide.ts"],
-    ["Rådkortets fråga", `«${ALINA_BUILD_GOAL_PROMPT}»`, "src/lib/kostnadsfri/alina-build-guide.ts"],
+    ["Rådkortets första fråga", `«${ALINA_BUILD_GOAL_PROMPT}»`, "src/lib/kostnadsfri/alina-build-guide.ts"],
+    ["Följdfrågor på rådkortet, efter den första", `högst ${formatNumber(ALINA_BUILD_QUESTION_MAX)}`, "src/lib/kostnadsfri/alina-build-guide.ts"],
+    ["Tecken i ett eget svar på rådkortet (stannar i webbläsaren)", formatNumber(ALINA_BUILD_ANSWER_MAX), "src/lib/kostnadsfri/alina-build-guide.ts"],
   ];
   return [
     "Allt på förslagssidan och rådkortet är fast manus per bransch: inget modellanrop och ingen kostnad. Hälsningen säger kontaktens förnamn bara när `campaign` finns i `ALINA_AVATAR_AUDIENCE`.",
@@ -911,7 +919,7 @@ function renderCampaign(decisions: DecisionIndex): string[] {
     "|---|---|---|",
     ...rows.map(([label, value, source]) => `| ${cell(label)} | ${cell(value)} | ${sourceLink(source)} |`),
     "",
-    `Beslut: ${decisions.ref([DECISION.direktlank, DECISION.kub, DECISION.rad, DECISION.forstaBygget, DECISION.rostMejl], "Kampanjsidan")}. Vägen steg för steg, räknad ur koden: kartan \`/atlas/alina\`.`,
+    `Beslut: ${decisions.ref([DECISION.direktlank, DECISION.kub, DECISION.rad, DECISION.fragor, DECISION.forstaBygget, DECISION.rostMejl], "Kampanjsidan")}. Vägen steg för steg, räknad ur koden: kartan \`/atlas/alina\`.`,
   ];
 }
 
