@@ -52,9 +52,10 @@ it("accepts legacy exact dossier ids in the approved-provider list", () => {
     provider: "stripe",
     featureRuntimeEnvKeys: ["STRIPE_SECRET_KEY"],
   });
-  expect(spec.requirements[0].buildInstructions.join("\n")).toContain(
-    "components/api/checkout-session/route.ts",
-  );
+  const instructions = spec.requirements[0].buildInstructions.join("\n");
+  // The project path the model must write, not the dossier folder's layout.
+  expect(instructions).toContain("`app/api/checkout-session/route.ts`");
+  expect(instructions).not.toContain("components/api/");
 });
 
 it("deduplicates mixed provider and legacy dossier identities", () => {
@@ -227,7 +228,7 @@ describe("deriveTier3BuildSpec", () => {
     expect(req.placeholderOkEnvKeys).toEqual([]);
     expect(req.buildInstructions.length).toBeGreaterThanOrEqual(4);
     expect(req.buildInstructions.join("\n")).toContain("stripe-checkout");
-    expect(req.buildInstructions.join("\n")).toContain("components/api/checkout-session/route.ts");
+    expect(req.buildInstructions.join("\n")).toContain("app/api/checkout-session/route.ts");
     expect(req.buildInstructions.join("\n")).not.toContain("STRIPE_WEBHOOK_SECRET");
   });
 

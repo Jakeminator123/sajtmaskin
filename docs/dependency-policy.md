@@ -47,7 +47,14 @@ openai
 recharts
 ```
 
-Dessa är exkluderade i `npm-low-risk-minor`-gruppen och finns inte i auto-merge-allowlisten ([`.github/workflows/dependabot-automerge.yml`](../.github/workflows/dependabot-automerge.yml)).
+Dessa är exkluderade i `npm-low-risk-minor`-gruppen och finns inte i auto-merge-allowlisten ([`config/dependabot-automerge.json`](../config/dependabot-automerge.json)).
+
+`ai` och `@ai-sdk/*` lyfts alltid tillsammans: Dependabot-gruppen `ai-sdk` ger en
+PR för hela AI SDK-domänen, för både produktions- och utvecklingsberoenden.
+`@ai-sdk/react` kräver en exakt `ai`-version, så en ensam `ai`-PR gav en andra
+kopia av `ai` i trädet (stängda #1988, ersatt av det samlade lyftet #1998).
+Gruppen granskas manuellt som andra corepaket. Säkerhetsuppdateringar grupperas
+inte; kommer en sådan för bara `ai`, lyft `@ai-sdk/*` i samma PR för hand.
 
 ## Baseline-pinnade paket — kräver alltid manuell PR
 
@@ -262,7 +269,7 @@ När controllern armerar auto-merge sätter den också commit-statusen
 ([buggranskning](buggranskning.md)); innehållsvalideringen ovan är granskningen.
 Vid osäkerhet, draft, major/minor, core-/baselinepaket, scriptändring eller
 blandad koddiff stängs eventuell auto-merge av. GitHub
-väntar sedan på strict/up-to-date required checks. Mergepushen startar samma
+väntar sedan på required checks för aktuell head. Mergepushen startar samma
 `push`-CI och deployment som en manuell GitHub-merge. Själva mergebegäran
 använder `DEPENDABOT_AUTOMERGE_TOKEN` (fine-grained PAT eller GitHub App-token),
 inte workflowets `GITHUB_TOKEN`, eftersom GitHub annars undertrycker följande

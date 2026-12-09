@@ -100,7 +100,7 @@ function isSourceUrl(address: string): boolean {
   return Boolean(url && (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password);
 }
 
-function sourceLinks(response: OpenAI.Responses.Response): string[] {
+export function sourceLinks(response: OpenAI.Responses.Response): string[] {
   const links = new Set<string>();
   for (const item of response.output ?? []) {
     if (item.type !== "message") continue;

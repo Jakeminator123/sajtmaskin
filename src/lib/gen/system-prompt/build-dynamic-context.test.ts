@@ -57,6 +57,26 @@ describe("buildDynamicContext", () => {
     expect(result.blocks.find((block) => block.key === "brief_locked_design_values"))
       .toMatchObject({ priority: 94, required: true, kept: true });
   });
+  it("renders the Build Intent wording of the BuildSpec stage next to the stage contract", () => {
+    const context = (stage: BuildSpec["stage"]) =>
+      buildDynamicContext({
+        intent: "app", generationMode: "init", userPrompt: "Bygg en bokningsapp",
+        buildSpec: {
+          buildIntent: "app", generationMode: "init", changeScope: "redesign",
+          contextPolicy: "normal", verificationPolicy: "standard", stage,
+          qualityTarget: "premium", scaffoldId: "dashboard", routePlanSummary: "1 route",
+          stylePack: "editorial", referenceCategories: [], forbiddenPatterns: [],
+          tokenBudgets: { scaffoldChars: 3_000, refsChars: 1_500, systemContextChars: 240_000, systemContextTokens: 60_000 },
+        },
+      }).context;
+    const design = context("design");
+    expect(design).toContain("## Generation Stage: F2 / Design (HARD CONTRACT)");
+    expect(design).toContain("Keep data flow in the browser for this Design preview");
+    expect(design).not.toContain("Full Next.js runtime is available");
+    const integrations = context("integrations");
+    expect(integrations).not.toContain("## Generation Stage: F2 / Design");
+    expect(integrations).toContain("Full Next.js runtime is available");
+  });
   it("legacy fallback explicitly disables directive parsing for wrapped/brief-derived text", () => {
     const spy = vi.spyOn(variants, "pickScaffoldVariant");
     try {

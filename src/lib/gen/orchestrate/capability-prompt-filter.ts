@@ -47,6 +47,14 @@ export function filterDossierCapabilitiesForPromptWithMutes(params: {
   capabilities: string[];
   /** The user selected these registry-backed capabilities directly. */
   explicitCapabilities?: string[];
+  /**
+   * B6 (2026-12-08): the planner's interpretation exists, so `explicitCapabilities`
+   * already carries its catalog choice. Carousel and 3D then pass only on that
+   * choice or on `presentCapabilities`; a word in the prompt no longer opens them.
+   */
+  plannerOwnsIntent?: boolean;
+  /** Capabilities whose dossier files the current version already carries. */
+  presentCapabilities?: string[];
   prompt: string;
   stage: BuildSpec["stage"];
 }): DossierCapabilityPromptFilterResult {
@@ -83,18 +91,17 @@ export function filterDossierCapabilitiesForPromptWithMutes(params: {
       return false;
     }
     if (params.explicitCapabilities?.includes(capability)) return true;
-    if (capability === "carousel" && !explicitlyRequestsCarousel(params.prompt)) {
-      return false;
-    }
+    if (capability !== "carousel" && capability !== "visual-3d") return true;
     // `visual-3d` can arrive from the Deep-Brief LLM on "cinematic"/"immersive"/
     // "dramatic" prompts that never asked for 3D, which produced WebGL heroes
     // that crashed with THREE.WebGLRenderer context-loss + CSP unsafe-eval.
-    // Drop it unless the prompt literally asks for 3D/WebGL/Canvas, mirroring
-    // the carousel gate above.
-    if (capability === "visual-3d" && !explicitlyRequests3D(params.prompt)) {
-      return false;
-    }
-    return true;
+    // With an interpretation only the planner's choice (above) or a capability
+    // the version already carries passes, so a topic word such as
+    // "3D-skrivare" cannot open a scene. Without one the literal word decides.
+    if (params.plannerOwnsIntent) return params.presentCapabilities?.includes(capability) === true;
+    return capability === "carousel"
+      ? explicitlyRequestsCarousel(params.prompt)
+      : explicitlyRequests3D(params.prompt);
   });
 
   // `physics-3d` depends on the same Three.js shell/deps that `visual-3d`

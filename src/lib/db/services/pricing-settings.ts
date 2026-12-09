@@ -38,16 +38,17 @@ const DEFAULT_DOMAIN_MARKUP_BASIS_POINTS = Math.round(DEFAULT_DOMAIN_PRICING.mar
 const DEFAULT_DOMAIN_USD_TO_SEK_ORE = Math.round(DEFAULT_DOMAIN_PRICING.usdToSek * 100);
 
 const creditPriceSchema = z.number().int().min(0).max(CREDIT_PRICE_MAX);
-const modelTierPricesSchema = z
-  .strictObject({
-    premium: creditPriceSchema,
-    pro: creditPriceSchema,
-    max: creditPriceSchema,
-    codex: creditPriceSchema,
-    anthropic: creditPriceSchema,
-    ultra: creditPriceSchema,
-  })
-  .partial();
+const MODEL_TIER_PRICE_FIELDS = {
+  premium: creditPriceSchema,
+  pro: creditPriceSchema,
+  max: creditPriceSchema,
+  codex: creditPriceSchema,
+  anthropic: creditPriceSchema,
+  ultra: creditPriceSchema,
+  "ultra-opus": creditPriceSchema,
+  super: creditPriceSchema,
+} as const;
+const modelTierPricesSchema = z.strictObject(MODEL_TIER_PRICE_FIELDS).partial();
 
 const CREDIT_ACTION_PRICE_FIELDS = {
   promptCreate: modelTierPricesSchema,
@@ -79,6 +80,8 @@ const modelTierPricesPatchSchema = z
     codex: creditPriceSchema.nullable(),
     anthropic: creditPriceSchema.nullable(),
     ultra: creditPriceSchema.nullable(),
+    "ultra-opus": creditPriceSchema.nullable(),
+    super: creditPriceSchema.nullable(),
   })
   .partial();
 
@@ -191,23 +194,50 @@ function clampedUsdToSekOre(value: unknown): number {
   return value;
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Räddar en nivågrupp nivå för nivå. En nivå som den här koden inte känner till
+ * (sparad av en nyare version, till exempel före en rollback) eller ett ogiltigt
+ * pris utelämnas, så övriga nivåers priser i gruppen gäller fortfarande.
+ */
+function salvageModelTierPrices(value: unknown): Record<string, number> | null {
+  if (!isPlainRecord(value)) return null;
+  const salvaged: Record<string, number> = {};
+  for (const [tier, schema] of Object.entries(MODEL_TIER_PRICE_FIELDS)) {
+    const tierResult = schema.safeParse(value[tier]);
+    if (tierResult.success) salvaged[tier] = tierResult.data;
+  }
+  return Object.keys(salvaged).length > 0 ? salvaged : null;
+}
+
 /**
  * Tolerant JSON-läsning för debiteringsvägen. En hel rad som inte validerar
- * räddas fält för fält, så ett enda skräpvärde inte tyst återställer hela
- * prislistan till koden — och ett fält som ändå inte går att rädda utelämnas,
- * varpå `getCreditCost` använder sin konstant.
+ * räddas fält för fält, och `promptCreate`/`promptRefine` nivå för nivå, så ett
+ * enda skräpvärde eller en okänd nivå inte tyst återställer resten av
+ * prislistan till koden. Det som ändå inte går att rädda utelämnas, varpå
+ * `getCreditCost` använder sin konstant.
  */
 export function parseCreditActionPrices(value: unknown): CreditPriceOverrides {
   const parsed = creditActionPricesSchema.safeParse(value);
   if (parsed.success) return parsed.data;
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  if (!isPlainRecord(value)) return {};
 
   const salvaged: Record<string, unknown> = {};
   for (const [field, schema] of Object.entries(CREDIT_ACTION_PRICE_FIELDS)) {
-    const fieldValue = (value as Record<string, unknown>)[field];
+    const fieldValue = value[field];
     if (fieldValue === undefined) continue;
     const fieldResult = schema.safeParse(fieldValue);
-    if (fieldResult.success) salvaged[field] = fieldResult.data;
+    if (fieldResult.success) {
+      salvaged[field] = fieldResult.data;
+      continue;
+    }
+    if (schema === modelTierPricesSchema) {
+      const tiers = salvageModelTierPrices(fieldValue);
+      if (tiers) salvaged[field] = tiers;
+    }
   }
   return salvaged as CreditPriceOverrides;
 }
