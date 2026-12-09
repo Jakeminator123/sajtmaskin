@@ -254,7 +254,7 @@ export const KNOWN_PACKAGES: Record<string, string> = {
   "sharp": "^0.33",
   "mapbox-gl": "^3",
   "react-map-gl": "^7",
-  "three": "0.185.1",
+  "three": "0.187.0",
   "@react-three/fiber": "9.8.2",
   "@react-three/drei": "10.7.9",
   "@react-three/rapier": "2.2.0",

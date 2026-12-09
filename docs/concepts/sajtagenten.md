@@ -51,11 +51,12 @@ och mikrofon använder samma input, och historiken ligger kvar i samma
 tidslinje. Endast nya, färdiga svar läses upp; action-block, avbrutna, interna
 och inlästa svar läses inte upp. «Endast text» och chattbyte tar bort scenen.
 
-`/api/alina/config` är enda brytaren. Den svarar `enabled` när Alinas
-talserver är konfigurerad (`ALINA_STUDIO_URL` + `ALINA_BRIDGE_TOKEN`) och
-anroparen är admin, eller när den lokala studion körs i dev. Annars syns ingen
-Alina-knapp, kubens Alina-sida säger att hon svarar i text, och chatten är ren
-text. D-ID-avataren är borttagen.
+`/api/alina/config` är enda brytaren. Vem som får scenen (admin, inloggade
+konton eller besökaren på kampanjmejlets länk) och dygnstaken står i
+[Alinas register](../generated/alina.generated.md#röst-och-bild). Lokalt i dev
+räcker den lokala studion. Utan scen syns ingen Alina-knapp, kubens Alina-sida
+säger att hon svarar i text, och chatten är ren text. D-ID-avataren är
+borttagen.
 
 | Builderns läge | Var Alina syns |
 |---|---|
@@ -214,27 +215,16 @@ dialog som förut.
 Agenten svarar med text och högst ett `<openclaw-action>`-block per svar.
 Parsern i [`text-field-actions.ts`](../../src/lib/openclaw/text-field-actions.ts)
 är enda vägen in; allt den inte känner igen blir ett synligt «kunde inte tolkas».
+Läsning och sökning (`read_files`, `search_code`, `search_components`,
+`search_registries`, `view_component`) kommer tillbaka som en intern tur, och
+agenten svarar med underlaget framför sig. Webbens text och registerkatalogens
+beskrivningar märks som extern text.
 
-| Action | Vad händer | Körs direkt när |
-|---|---|---|
-| `read_files` | Klienten hämtar de begärda filerna (ägarverifierat) och skickar tillbaka dem som en intern `[Filinnehåll]`-tur; agenten svarar med koden framför sig. Högst 4 filer per runda, 3 rundor per fråga; hela turen ryms under chat-transportens tak per meddelande. Stora filer klipps på hela rader och huvudet säger «rad a–b av N» och var nästa runda börjar; agenten läser vidare med `{"path","startLine","endLine"}`. Begärda filer som inte rymdes står som «Ej lästa». | Alltid — läsning kräver ingen befogenhet. |
-| `search_code` | Klienten söker i samma ägarverifierade filer som `read_files` (samma filer-API, version och filrevision) och skickar tillbaka högst 20 träffar som `sökväg:rad: utdrag` i en `[Filinnehåll]`-tur. Ren text utan skiftläge; `paths` kan begränsa till filer eller mappar. Delar rundtaket med `read_files`. | Alltid — sökning kräver ingen befogenhet. |
-| `search_components` | Klienten söker i förslagskatalogen (ägarverifierat, utan modellanrop) och skickar tillbaka träffarna som en intern `[Registerträffar]`-tur. Högst 3 sökfraser per runda; rundorna delar taket på 3 per fråga med `read_files` och `search_code`. `registries` begränsar till upp till 6 påslagna register. | Alltid — sökning kräver ingen befogenhet. |
-| `search_registries` | Servern söker i shadcn:s registerkatalog (fast adress, cache 6 h, utan modellanrop) och skickar tillbaka upp till 5 register per sökfras som en intern `[Registerkatalog]`-tur: namn, påslaget eller inte, antal poster och registrets egen beskrivning som extern text. Högst 2 sökfraser; delar rundtaket. | Alltid — läsning kräver ingen befogenhet. Ett svar efter turen blir ett kort i stället för en direkt åtgärd. |
-| `view_component` | Servern läser källan för ett block ur förslagskatalogen och skickar tillbaka den som en intern `[Blockkälla]`-tur, så att Alina kan anpassa blocket. Ett licensierat register (registernyckel krävs, i dag shadcnblocks Pro) ger bara blockets uppbyggnad: källtexten lämnar inte servern. Delar rundtaket. [`component-source.ts`](../../src/lib/openclaw/component-source.ts) | Alltid — läsning kräver ingen befogenhet. |
-| `search_web` | Servern gör en OpenAI-webbsökning med bara sökfrasen och skickar tillbaka en sammanfattning med källor som en intern `[Webbsökning]`-tur, märkt som extern text. Högst 2 webbsökningar eller sidläsningar per fråga, inom rundtaket på 3. | Alltid för inloggad ägare — betald läsning med tak per fråga och per timme. |
-| `read_source_page` | Servern läser en publik sida (SSRF-skyddad) och skickar tillbaka texten som en intern `[Webbsida]`-tur, märkt som extern text. | Direkt när kunden själv skrivit exakt den adressen (samma värd och sökväg, ingen ny frågesträng) i samtalet eller adressen är projektets egen domän utan frågesträng. Annars visar ett kort **Läs sidan** och **Hoppa över**. |
-| `check_domain` | Upp till 3 namn, valfri toppdomän, bara namn.toppdomän utan underdomän (ingen modellvald etikett når en främmande namnserver). Registrarens besked, annars RDAP via IANA:s bootstrap. Ledigt sägs bara med verifierat besked; `null` betyder okänt. Svaret kommer som en intern `[Domänkoll]`-tur. | Alltid för inloggad ägare — köp och koppling sker i byggaren. |
-| `propose_components` | Kortet hämtar det serverlösta förslaget och öppnar förslagsytan. | Alltid — visning ändrar ingenting; bara kundens val blir en order. |
-| `propose_video_generation` | Ett kort öppnar **Skapa media** med Alinas videoprompt, pris och val av startbild. Förslaget bär inget köpmandat. [`video-proposal.ts`](../../src/lib/openclaw/video-proposal.ts) | Aldrig — kunden beställer och godkänner priset i panelen. |
-| `start_build` | Startar en byggtur genom builder-bryggan (samma `sendMessage` som Skicka-knappen). `references.capabilities` är Alinas val ur kapabilitetskatalogen, som hon ser i ägd chatt med Agerar direkt. Planeraren prövar dem mot katalogen och behandlar dem som begärda: kundens uttryckliga bortval vinner, F2-mute gäller och 3D och bokning kräver kundens egna ord (Alina föreslår dem annars). `references.components` är högst två registerblock som motorn läser på servern och bygger om som förlaga. | **Agerar direkt** är beviljad och turen bär handlingsmedgivande. |
-| `request_repair` | Startar den befintliga autofix-vägen på aktiva versionen. Bara på den senaste versionen. | **Agerar direkt** är beviljad och turen bär handlingsmedgivande. |
-| `apply_quick_edit` | Exakta filoperationer genom Fast Edit Lane till en minor-version, bundna till versionen modellen såg. | **Snabbändringar** är beviljad och turen bär handlingsmedgivande. |
-| `fill_text_field` | Fyller komposern med en föreslagen prompt. Med `submit:true` under ett armerat follow-up-mandat skickas den också. | Aldrig utan mandat: ett kort att godkänna. |
-| `start_bug_hunt` | Bekräftar ett mandat användaren själv armerat («gör 3 follow-ups och buggranska»). | **Agerar direkt** är beviljad. |
-
-När en åtgärd inte körs direkt visas den som ett kort med en knapp — samma
-åtgärd, ett klick.
+Vilka åtgärder som finns, vad varje åtgärd gör, när den körs utan klick,
+vad den kostar och vilka tak som gäller står i
+[Alinas register](../generated/alina.generated.md#vad-hon-kan-göra), som
+genereras ur koden. När en åtgärd inte körs direkt visas den som ett kort med
+en knapp — samma åtgärd, ett klick.
 
 ### Handlingsmedgivande och uppdrag
 
@@ -269,7 +259,8 @@ En ny builderchatt utan persisterad grant får alla tre
 nya beteendet utan att göra något. Sköldknappen stänger av per chatt och ett
 uttryckligt av-val respekteras: utan den ger agenten bara råd och förslag.
 Läsning (`read_files`, `search_code`, manifest) är inte en befogenhet. Matrisen bor i
-[`powers.ts`](../../src/lib/openclaw/powers.ts).
+[`powers.ts`](../../src/lib/openclaw/powers.ts); vilka åtgärder varje befogenhet
+släpper fram står i [Alinas register](../generated/alina.generated.md#befogenheter).
 
 ## Efter ett bygge
 

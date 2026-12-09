@@ -157,7 +157,7 @@ describe("valbara funktioner för webbscaffolds", () => {
     expect(result.exported.map(({ path }) => path)).toContain("components/three-canvas-shell.tsx");
     expect(result.exported.map(({ path }) => path)).not.toContain("components/playable-piano.tsx");
     expect(result.dependencies).toMatchObject({
-      "three": "0.185.1",
+      "three": "0.187.0",
       "@react-three/fiber": "9.8.2",
       "@react-three/drei": "10.7.9",
     });
