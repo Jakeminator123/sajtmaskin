@@ -272,6 +272,8 @@ export const MATCH_POINTS = [
   "routePlan",
   "alinaTools",
   "alinaContextModel",
+  "integrationContracts",
+  "auditCapabilities",
 ] as const;
 export type MatchPoint = (typeof MATCH_POINTS)[number];
 
@@ -284,6 +286,8 @@ const matchingSchema = z.object({
   routePlan: matchStrategyEnum.optional(),
   alinaTools: matchStrategyEnum.optional(),
   alinaContextModel: matchStrategyEnum.optional(),
+  integrationContracts: matchStrategyEnum.optional(),
+  auditCapabilities: matchStrategyEnum.optional(),
   notes: z.string().optional(),
 });
 
@@ -591,6 +595,8 @@ const MATCH_STRATEGY_DEFAULTS: Record<MatchPoint, MatchStrategy> = {
   routePlan: "keyword",
   alinaTools: "keyword",
   alinaContextModel: "keyword",
+  integrationContracts: "keyword",
+  auditCapabilities: "keyword",
 };
 
 /**
@@ -631,6 +637,9 @@ const MATCH_ENV_STRATEGIES: Record<MatchPoint, readonly MatchStrategy[]> = {
   // gets the shadow (D10).
   alinaTools: ["keyword", "shadow", "interpretation"],
   alinaContextModel: ["keyword", "shadow"],
+  // PR-5: provider contracts and dataMode, and the site analysis's capability seeds.
+  integrationContracts: ["keyword", "shadow", "interpretation"],
+  auditCapabilities: ["keyword", "shadow", "interpretation"],
 };
 
 /**
@@ -674,8 +683,12 @@ export type InterpretationMode = "keyword" | "shadow" | "interpretation";
  * first-build brief) and `domainInference` (the brief's `domainProfile`,
  * `motionLevel`, `seasonalHints`). PR-8 wires `routePlan` (the brief's
  * `pages` and `qualityBar` on the first build). PR-10 wires `alinaTools`
- * (shadow, interpretation) and `alinaContextModel` (shadow only). Other
- * points follow from PR-5 onwards.
+ * (shadow, interpretation) and `alinaContextModel` (shadow only). PR-5 wires
+ * `integrationContracts` (provider contracts and `dataMode` from the
+ * decision; it reads the decision that `capabilityDetection = interpretation`
+ * makes and stays on today's path without one) and `auditCapabilities` (a
+ * site analysis seeds no capability from its words; the seeds become
+ * suggestions).
  */
 const INTERPRETATION_MODES_WIRED: Record<MatchPoint, readonly InterpretationMode[]> = {
   followUpIntent: [],
@@ -686,6 +699,8 @@ const INTERPRETATION_MODES_WIRED: Record<MatchPoint, readonly InterpretationMode
   routePlan: ["shadow", "interpretation"],
   alinaTools: ["shadow", "interpretation"],
   alinaContextModel: ["shadow"],
+  integrationContracts: ["shadow", "interpretation"],
+  auditCapabilities: ["shadow", "interpretation"],
 };
 
 /**

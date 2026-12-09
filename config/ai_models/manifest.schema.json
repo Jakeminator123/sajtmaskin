@@ -340,6 +340,8 @@
         "routePlan": { "$ref": "#/$defs/matchStrategy" },
         "alinaTools": { "$ref": "#/$defs/matchStrategy" },
         "alinaContextModel": { "$ref": "#/$defs/matchStrategy" },
+        "integrationContracts": { "$ref": "#/$defs/matchStrategy" },
+        "auditCapabilities": { "$ref": "#/$defs/matchStrategy" },
         "notes": { "type": "string" }
       }
     },

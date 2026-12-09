@@ -68,10 +68,16 @@ export interface OrchestrationInput {
    * PR-4: this turn keeps today's capability path even when
    * matching.capabilityDetection is `interpretation`. Set for every turn that
    * skips the customer interpretation on purpose (`skipsCustomerInterpretation`:
-   * approved plan, plan continuation, preserved payload, hero, Byggblock, site
-   * analysis); the safe default is only for an interpretation that failed.
+   * approved plan, plan continuation, preserved payload, hero, Byggblock, and a
+   * site analysis while matching.auditCapabilities is `keyword` or `shadow`);
+   * the safe default is only for an interpretation that failed.
    */
   interpretationExempt?: boolean;
+  /**
+   * Capabilities a site analysis found (`auditCapabilities = interpretation`).
+   * The decision turns them into suggestions only, never a selection (D6).
+   */
+  interpretationSuggestions?: readonly string[];
   priorDesignPlan?: import("@/lib/builder/design-plan").DesignPlan | null;
   /**
    * User's original message before any wrapping/optimization. Used downstream
