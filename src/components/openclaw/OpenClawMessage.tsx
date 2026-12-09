@@ -45,6 +45,7 @@ import {
   type OpenClawStartBuildAction,
 } from "@/lib/openclaw/text-field-actions";
 import type { OpenClawSearchComponentsAction } from "@/lib/openclaw/component-search";
+import type { OpenClawSearchRegistriesAction } from "@/lib/openclaw/registry-directory-search";
 import type { OpenClawWebLookupAction } from "@/lib/openclaw/web-lookup";
 import { decideSourcePage, useSourcePageApprovalPending } from "@/components/openclaw/web-lookup-client";
 import type { OpenClawViewComponentAction } from "@/lib/openclaw/component-source";
@@ -612,8 +613,8 @@ export function OpenClawMessage({
           <OpenClawSearchCodeChip key="search_code" action={action} />
         ) : null}
 
-        {!isUser && action?.type === "search_components" ? (
-          <OpenClawSearchComponentsChip key="search_components" action={action} />
+        {!isUser && (action?.type === "search_components" || action?.type === "search_registries") ? (
+          <OpenClawSearchComponentsChip key={action.type} action={action} />
         ) : null}
 
         {!isUser && action?.type === "view_component" ? (
@@ -938,11 +939,16 @@ function OpenClawHistoricActionChip({ action }: { action: OpenClawAction }) {
 }
 
 /**
- * Registersökning: agenten bad om träffar ur förslagskatalogen. Sökningen
- * utförs av `SajtagentProvider`; det här är kvittensen på vad som söktes.
+ * Registersökning: agenten bad om träffar ur förslagskatalogen, eller om
+ * shadcn-katalogens register (`search_registries`). Sökningen utförs av
+ * `SajtagentProvider`; det här är kvittensen på vad som söktes.
  */
-function OpenClawSearchComponentsChip({ action }: { action: OpenClawSearchComponentsAction }) {
+function OpenClawSearchComponentsChip({
+  action,
+}: { action: OpenClawSearchComponentsAction | OpenClawSearchRegistriesAction }) {
   const isBuilder = useIsBuilderAppearance();
+  const directory = action.type === "search_registries";
+  const scope = !directory && action.registries?.length ? ` (${action.registries.join(", ")})` : "";
   return (
     <div
       className={
@@ -950,7 +956,7 @@ function OpenClawSearchComponentsChip({ action }: { action: OpenClawSearchCompon
           ? BUILDER_CHIP_CLASS
           : "min-w-0 rounded-xl border border-white/10 bg-slate-900/60 px-3 py-2 text-slate-200"
       }
-      data-testid="openclaw-search-components"
+      data-testid={directory ? "openclaw-search-registries" : "openclaw-search-components"}
     >
       <p
         className={
@@ -960,7 +966,7 @@ function OpenClawSearchComponentsChip({ action }: { action: OpenClawSearchCompon
         }
       >
         {isBuilder ? <FileSearch aria-hidden="true" className="size-3.5 shrink-0" /> : null}
-        Söker i registren
+        {directory ? "Söker i registerkatalogen" : "Söker i registren"}
       </p>
       <p
         className={
@@ -969,7 +975,7 @@ function OpenClawSearchComponentsChip({ action }: { action: OpenClawSearchCompon
             : "mt-0.5 truncate text-[11px] leading-5 text-slate-200"
         }
       >
-        {action.queries.join(", ")}
+        {action.queries.join(", ")}{scope}
       </p>
     </div>
   );
