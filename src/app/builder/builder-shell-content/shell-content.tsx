@@ -19,6 +19,7 @@ import { RequireAuthModal } from "@/components/auth/require-auth-modal";
 import { registerBuilderBridge } from "@/lib/openclaw/builder-bridge";
 import { revokeOpenClawBuildConsent, useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import { AlinaBuildGuideCard } from "@/components/kostnadsfri/alina-build-guide-card";
+import { dismissFinishedAlinaBuildGuide } from "@/lib/kostnadsfri/alina-build-guide-store";
 import { CampaignAccountBanner } from "@/components/kostnadsfri/campaign-account-banner";
 import {
   requireCampaignRegistration,
@@ -105,8 +106,19 @@ export function BuilderShellContent(vm: BuilderViewModel) {
     activeVersionStatus,
     preferredVersionStatus,
     followUpBaseInfo,
-    sendMessage,
+    sendMessage: sendTurn,
   } = useShellVersionFollowup(vm);
+  // Every turn the customer starts from the shell goes through here. After the
+  // first campaign build such a turn ends Alina's card, which spoke about that
+  // build. Automatic repair turns are sent below the shell and leave it alone.
+  const guideChatId = vm.chatId;
+  const sendMessage = useCallback<typeof sendTurn>(
+    (...args) => {
+      dismissFinishedAlinaBuildGuide(guideChatId);
+      return sendTurn(...args);
+    },
+    [sendTurn, guideChatId],
+  );
 
   const {
     isDeployActionBusy,
@@ -494,9 +506,14 @@ export function BuilderShellContent(vm: BuilderViewModel) {
       <AlinaBuildGuideCard
         chatId={vm.chatId}
         latestVersionId={vm.latestVersionId}
-        isStreaming={vm.isAnyStreaming}
+        locked={isInteractionLocked}
         startCollapsed={!isDesktopShell}
-        onRequest={(text) => void sendMessage(text)}
+        onRequest={async (text) => {
+          const outcome = await sendMessage(text);
+          // Refused before anything was written: the card shows the proposal again,
+          // as the composer keeps its draft.
+          return !(outcome.status === "rejected" && !outcome.turnRecorded);
+        }}
       />
 
       {/* Mobile tab bar (visible < lg) */}

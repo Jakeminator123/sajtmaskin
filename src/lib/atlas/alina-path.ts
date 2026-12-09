@@ -65,7 +65,7 @@ export const ALINA_PATH_SAMPLE = {
 /**
  * The sample's register row per theme: an industry label the theme rules
  * recognise and a short activity text. No theme variant is matched from these
- * (the test holds both), so a variant is only ever the visitor's choice here.
+ * (the test holds both); a variant has its own row below.
  */
 const SAMPLE_REGISTER: Record<QuickThemeId, { industry: string; activity: string }> = {
   bygg: { industry: "Bygg – Snickeri", activity: "Bolaget ska bedriva snickeri, köksrenovering och platsbyggda inredningar." },
@@ -84,31 +84,75 @@ const SAMPLE_REGISTER: Record<QuickThemeId, { industry: string; activity: string
   vard: { industry: "Hälsa – Massage", activity: "Bolaget ska bedriva massage och friskvård." },
 };
 
-export function alinaPathSampleProfile(theme: QuickThemeId) {
+/**
+ * The sample's register row per theme variant, keyed `theme/variant`. The flow
+ * picks a variant from the register text, so each row is written to be picked
+ * as that variant by the flow's own rules (the test holds every row).
+ */
+const SAMPLE_VARIANT_REGISTER: Record<string, { industry: string; activity: string }> = {
+  "bygg/vvs": { industry: "Bygg – VVS", activity: "Bolaget ska bedriva rörinstallation och service av värmepumpar." },
+  "bygg/el": { industry: "Bygg – El", activity: "Bolaget ska bedriva elinstallation och service av elanläggningar." },
+  "bygg/maleri": { industry: "Bygg – Måleri", activity: "Bolaget ska bedriva måleri och tapetsering." },
+  "fastighet/formedling": { industry: "Fastighetsförmedling", activity: "Bolaget ska bedriva förmedling av bostäder och lokaler." },
+  "handel/e-handel": { industry: "Handel – E-handel", activity: "Bolaget ska bedriva e-handel med kläder och skor." },
+  "industri/produkt": { industry: "Industri – Tillverkning", activity: "Bolaget ska bedriva tillverkning av möbler och inredning." },
+  "industri/uthyrning": { industry: "Uthyrning", activity: "Bolaget ska bedriva uthyrning av maskiner och liftar." },
+  "industri/energi": { industry: "Energi", activity: "Bolaget ska bedriva installation av solceller och laddstolpar." },
+  "it/spel": { industry: "IT – Spelutveckling", activity: "Bolaget ska bedriva spelutveckling och utgivning av digitala spel." },
+  "kreativ/musik": { industry: "Kultur – Musik", activity: "Bolaget ska bedriva musikproduktion och ljudinspelning." },
+  "mat/upplevelse": { industry: "Hotell", activity: "Bolaget ska bedriva hotell och konferens." },
+  "mat/catering": { industry: "Catering", activity: "Bolaget ska bedriva catering till företag och fester." },
+  "natur/djuromsorg": { industry: "Djurvård", activity: "Bolaget ska bedriva hunddagis och hundpensionat." },
+  "natur/klinik": { industry: "Veterinär", activity: "Bolaget ska bedriva veterinärklinik för smådjur." },
+  "natur/konsult": { industry: "Lantbruk", activity: "Bolaget ska bedriva konsultverksamhet och analys inom lantbruk." },
+  "natur/marin": { industry: "Sjöfart", activity: "Bolaget ska bedriva båtvarv och vinterförvaring av båtar." },
+  "radgivning/regulatorisk": { industry: "Konsult – Regulatoriskt", activity: "Bolaget ska bedriva regulatorisk rådgivning åt företag inom läkemedel." },
+  "radgivning/juridik": { industry: "Juridik", activity: "Bolaget ska bedriva juridisk rådgivning åt företag." },
+  "radgivning/ekonomi": { industry: "Redovisning", activity: "Bolaget ska bedriva redovisning, bokslut och lönehantering." },
+  "service/bevakning": { industry: "Bevakning", activity: "Bolaget ska bedriva bevakning och larmtjänster." },
+  "transport/taxi": { industry: "Transport – Taxi", activity: "Bolaget ska bedriva taxi och persontransporter." },
+  "transport/verkstad": { industry: "Fordon – Verkstad", activity: "Bolaget ska bedriva bilverkstad och däckservice." },
+  "transport/bilhandel": { industry: "Fordon – Handel", activity: "Bolaget ska bedriva handel med bilar." },
+  "utbildning/bemanning": { industry: "Bemanning", activity: "Bolaget ska bedriva bemanning och rekrytering." },
+  "utbildning/coach": { industry: "Coaching", activity: "Bolaget ska bedriva coachning av chefer och ledningsgrupper." },
+  "vard/omsorg": { industry: "Omsorg", activity: "Bolaget ska bedriva hemtjänst och personlig assistans." },
+  "vard/kurs": { industry: "Hälsa – Yoga", activity: "Bolaget ska bedriva yoga och kurser i avslappning." },
+};
+
+function sampleRegister(theme: QuickThemeId, variant?: string): { industry: string; activity: string } {
+  const row = variant ? SAMPLE_VARIANT_REGISTER[`${theme}/${variant}`] : undefined;
+  return row ?? SAMPLE_REGISTER[theme];
+}
+
+export function alinaPathSampleProfile(theme: QuickThemeId, variant?: string) {
+  const row = sampleRegister(theme, variant);
   return {
     companyName: ALINA_PATH_SAMPLE.companyName,
-    industry: SAMPLE_REGISTER[theme].industry,
-    businessDescription: SAMPLE_REGISTER[theme].activity,
+    industry: row.industry,
+    businessDescription: row.activity,
     registeredOffice: ALINA_PATH_SAMPLE.place,
     registeredAt: ALINA_PATH_SAMPLE.registeredAt,
   };
 }
 
 /**
- * The sample's draft, made by the flow's own `prepareThemedQuickSite`. The three
- * photo templates are left out: they are chosen by name and activity, not by theme.
+ * The sample's draft, made by the flow's own `prepareThemedQuickSite`, variant
+ * and its headings included. The three photo templates are left out: they are
+ * chosen by name and activity, not by theme.
  */
 export function buildAlinaPathSite(theme: QuickThemeId, variant?: string): ThemedQuickSite {
-  const made = prepareThemedQuickSite(alinaPathSampleProfile(theme));
+  const made = prepareThemedQuickSite(alinaPathSampleProfile(theme, variant));
   if (!made) throw new Error(`The sample draft for ${theme} could not be made`);
-  // The test holds every sample to its own theme; this only keeps the page up if a rule moves.
+  // The test holds every sample to its own theme and variant; this only keeps the page up if a rule moves.
   const site = made.template === theme ? made : { ...made, template: theme, category: QUICK_THEMES[theme].label };
-  return variant ? { ...site, variant } : site;
+  if (site.variant === variant) return site;
+  const { variant: _matched, ...base } = site;
+  return variant ? { ...base, variant } : base;
 }
 
 /** Only the fields `alinaCompanyFacts` reads, as `readCampaignFirstBuildInput` passes the stored page. */
-function samplePage(theme: QuickThemeId): KostnadsfriPage {
-  const profile = alinaPathSampleProfile(theme);
+function samplePage(theme: QuickThemeId, variant?: string): KostnadsfriPage {
+  const profile = alinaPathSampleProfile(theme, variant);
   return { company_name: profile.companyName, extra_data: { profile } } as unknown as KostnadsfriPage;
 }
 
@@ -238,8 +282,8 @@ export function buildAlinaPathSheet(input: AlinaPathInput = {}): AlinaPathSheet 
   const variants = QUICK_THEMES[theme].variants ?? [];
   const variant = variants.some((item) => item.id === input.variant) ? input.variant : undefined;
   const site = buildAlinaPathSite(theme, variant);
-  const page = samplePage(theme);
-  const activity = SAMPLE_REGISTER[theme].activity;
+  const page = samplePage(theme, variant);
+  const activity = sampleRegister(theme, variant).activity;
 
   // Förslagssidan: hälsningen, frågorna, planen och stilen, som kuben får dem.
   const start = buildAlinaStart(site);

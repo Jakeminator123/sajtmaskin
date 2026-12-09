@@ -69,6 +69,20 @@ describe("Alinas väg till byggaren", () => {
     }
   });
 
+  it("gives every variant a sample the flow itself picks as that variant, with the variant's own heading", () => {
+    for (const theme of QUICK_THEME_IDS) {
+      for (const variant of QUICK_THEMES[theme].variants ?? []) {
+        const key = `${theme}/${variant.id}`;
+        const site = prepareThemedQuickSite(alinaPathSampleProfile(theme, variant.id));
+        expect(site?.template, key).toBe(theme);
+        expect(site?.variant, key).toBe(variant.id);
+        // The sheet shows that draft, not the base theme's with a variant id attached.
+        const sheet = buildAlinaPathSheet({ theme, variant: variant.id });
+        expect(step(sheet, "forsta-bygget").context, key).toContain(site!.heading.replace(/\n/g, " "));
+      }
+    }
+  });
+
   it("builds every theme and every variant without throwing, with a start the server accepts", () => {
     for (const theme of QUICK_THEME_IDS) {
       for (const variant of [undefined, ...(QUICK_THEMES[theme].variants ?? []).map((item) => item.id)]) {

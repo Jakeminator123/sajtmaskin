@@ -4,7 +4,11 @@ import { useEffect, useId, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { usePrefersReducedMotion } from "@/components/landing-v2/landing-hooks";
 import type { AlinaBuildGoal } from "@/lib/kostnadsfri/alina-build-guide";
-import { clearAlinaBuildGuide, useAlinaBuildGuideStore } from "@/lib/kostnadsfri/alina-build-guide-store";
+import {
+  clearAlinaBuildGuide,
+  restoreAlinaBuildGuide,
+  useAlinaBuildGuideStore,
+} from "@/lib/kostnadsfri/alina-build-guide-store";
 import { AlinaPortrait } from "./alina-portrait";
 
 /**
@@ -15,7 +19,8 @@ import { AlinaPortrait } from "./alina-portrait";
  *
  * Kortet läser guiden ur `alina-build-guide-store`; texterna kommer färdiga från
  * servern (`alina-build-guide.ts`). Inget modellanrop görs här, och inget
- * skickas förrän kunden trycker på «Skicka som nästa ändring».
+ * skickas förrän kunden trycker på «Skicka som nästa ändring». Knappen följer
+ * byggarens eget lås, som skrivfältet, och ett nekat förslag kommer tillbaka.
  */
 
 /** Så länge visas ett råd innan nästa kommer av sig självt. */
@@ -36,17 +41,21 @@ const chip = (selected: boolean) =>
 export function AlinaBuildGuideCard({
   chatId,
   latestVersionId,
-  isStreaming,
+  locked,
   startCollapsed = false,
   onRequest,
 }: {
   chatId: string | null;
   latestVersionId: string | null;
-  isStreaming: boolean;
+  /** The builder's own interaction lock: a turn streams, or a version is being checked or repaired. */
+  locked: boolean;
   /** On a phone the card starts as a small bar, so the chat and the preview stay visible. */
   startCollapsed?: boolean;
-  /** Sends the proposed next change as the customer's own message. */
-  onRequest: (text: string) => void;
+  /**
+   * Sends the proposed next change as the customer's own message. `false`: the
+   * turn was refused before anything was written, so the proposal is shown again.
+   */
+  onRequest: (text: string) => void | Promise<boolean | void>;
 }) {
   const current = useAlinaBuildGuideStore((state) => state.current);
   const active = current && current.chatId === chatId ? current : null;
@@ -62,10 +71,11 @@ export function AlinaBuildGuideCard({
   const [collapsed, setCollapsed] = useState<boolean | null>(null);
   const isCollapsed = collapsed ?? startCollapsed;
 
-  // A new guide (a retried first build) starts from its first tip.
+  // A new guide (a retried first build) starts from its first tip. The same
+  // guide coming back after a refused proposal keeps the chosen goal.
   const guide = active?.guide;
   const [shownGuide, setShownGuide] = useState(guide);
-  if (guide !== shownGuide) {
+  if (guide && guide !== shownGuide) {
     setShownGuide(guide);
     setIndex(0);
     setHeld(false);
@@ -85,10 +95,10 @@ export function AlinaBuildGuideCard({
   // The turn is over but no new version came: the chat has said what happened,
   // so Alina has nothing to add. The wait covers the version list catching up.
   useEffect(() => {
-    if (!finished || built || isStreaming) return;
+    if (!finished || built || locked) return;
     const timer = window.setTimeout(() => clearAlinaBuildGuide(chatId ?? undefined), ALINA_BUILD_RESULT_GRACE_MS);
     return () => window.clearTimeout(timer);
-  }, [finished, built, isStreaming, chatId]);
+  }, [finished, built, locked, chatId]);
 
   if (!active || !guide) return null;
   // Between the end of the turn and the new version there is nothing to say.
@@ -106,8 +116,10 @@ export function AlinaBuildGuideCard({
       data-testid="alina-build-guide"
       data-phase={built ? "done" : "building"}
       // Datorn: nere till höger över förhandsvisningen, bredvid högerkantens list.
-      // Mobil: under flikraden, så att chattens skrivfält och cookie-remsan är fria.
-      className="fx-fade-in fixed right-3 z-30 flex w-[min(24rem,calc(100vw-1.5rem))] flex-col rounded-2xl border border-zinc-700 bg-zinc-950/95 text-zinc-100 shadow-2xl backdrop-blur-sm max-lg:top-24 lg:right-14 lg:bottom-4"
+      // Under 2xl står kortet ovanför det svävande skrivfältet, som ligger mitt i
+      // nederkanten när chatten är hopfälld. Mobil: under flikraden, så att
+      // chattens skrivfält och cookie-remsan är fria.
+      className="fx-fade-in fixed right-3 z-30 flex w-[min(24rem,calc(100vw-1.5rem))] flex-col rounded-2xl border border-zinc-700 bg-zinc-950/95 text-zinc-100 shadow-2xl backdrop-blur-sm max-lg:top-24 lg:right-14 lg:bottom-24 2xl:bottom-4"
       onPointerEnter={() => setPaused(true)}
       onPointerLeave={() => setPaused(false)}
       onFocusCapture={() => setPaused(true)}
@@ -146,7 +158,7 @@ export function AlinaBuildGuideCard({
       <div id={bodyId} className={
           isCollapsed
             ? "hidden"
-            : "flex max-h-[min(32rem,calc(100dvh-12rem))] flex-col gap-3 overflow-y-auto overscroll-contain border-t border-zinc-800 px-3 pt-3 pb-3"
+            : "flex max-h-[min(32rem,calc(100dvh-14rem))] flex-col gap-3 overflow-y-auto overscroll-contain border-t border-zinc-800 px-3 pt-3 pb-3"
         }>
         {built ? (
           <p className="text-sm text-zinc-200">
@@ -209,11 +221,14 @@ export function AlinaBuildGuideCard({
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        disabled={isStreaming}
+                        disabled={locked}
                         className={`rounded-full bg-brand-teal px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-brand-teal/90 disabled:opacity-60 ${focus}`}
                         onClick={() => {
-                          onRequest(goal.request);
-                          clearAlinaBuildGuide(active.chatId);
+                          const shown = active;
+                          clearAlinaBuildGuide(shown.chatId);
+                          void Promise.resolve(onRequest(goal.request)).then((ran) => {
+                            if (ran === false) restoreAlinaBuildGuide(shown);
+                          });
                         }}
                       >
                         Skicka som nästa ändring

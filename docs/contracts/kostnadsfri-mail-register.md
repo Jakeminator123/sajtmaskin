@@ -179,7 +179,11 @@ Servern lägger dem i byggstartens svar (`guide` i
 `POST /api/kostnadsfri/quick-start`); byggaren håller dem bara i minnet, så en
 omladdning under bygget tar bort kortet men inte bygget. Kortet tiger när bygget
 inte kom i gång eller inte gav någon ny version, eftersom chatten då redan har
-sagt vad som hände. Källa: `src/lib/kostnadsfri/alina-build-guide.ts` och
+sagt vad som hände. Rådet om målet och målet «Fler bokningar» utgår om kunden
+tog bort målets egen del ur planen. Skickaknappen följer byggarens lås, som
+skrivfältet. Nekas förslaget innan något skrivits visas det igen, och när
+kunden skickar en egen ändring efter bygget tas kortet bort. Källa:
+`src/lib/kostnadsfri/alina-build-guide.ts` och
 `src/components/kostnadsfri/alina-build-guide-card.tsx`.
 
 Alinas byggplan (ägarbeslut 2026-12-08): när ett bygge kommer att starta visar

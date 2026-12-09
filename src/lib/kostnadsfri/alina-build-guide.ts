@@ -183,9 +183,13 @@ export function buildAlinaBuildGuide(input: {
   const parts = plan.filter((section) => (chosen ? chosen.has(section.id) : section.selected));
   const action = input.answers.find((answer) => answer.questionId === "action")?.choiceId;
 
-  const tips: AlinaBuildTip[] = [];
-  if (action && Object.hasOwn(ACTION_TIPS, action)) tips.push({ id: `mal-${action}`, ...ACTION_TIPS[action] });
   const said = action && Object.hasOwn(ACTION_SECTION, action) ? ACTION_SECTION[action] : undefined;
+  // The action's own section is in the plan for this theme but not on this site
+  // (the customer unticked it): advice about its form or its places would not hold.
+  const dropped = Boolean(said && plan.some((section) => section.id === said) && !parts.some((part) => part.id === said));
+
+  const tips: AlinaBuildTip[] = [];
+  if (action && Object.hasOwn(ACTION_TIPS, action) && !dropped) tips.push({ id: `mal-${action}`, ...ACTION_TIPS[action] });
   for (const part of parts) {
     if (tips.length >= ALINA_BUILD_TIP_MAX - 1 || tips.filter((tip) => tip.id.startsWith("del-")).length >= SECTION_TIP_MAX) break;
     if (part.id === said || !Object.hasOwn(SECTION_TIPS, part.id)) continue;
@@ -195,7 +199,7 @@ export function buildAlinaBuildGuide(input: {
   tips.push(CLEAN_START);
 
   // The goal the answer points to comes first; booking replaces enquiries when the company chose it.
-  const first = action === "boka" ? GOALS.bokningar : GOALS.forfragningar;
+  const first = action === "boka" && !dropped ? GOALS.bokningar : GOALS.forfragningar;
   return {
     tips,
     goalPrompt: ALINA_BUILD_GOAL_PROMPT,

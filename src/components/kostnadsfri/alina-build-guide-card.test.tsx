@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildAlinaBuildGuide } from "@/lib/kostnadsfri/alina-build-guide";
 import {
+  dismissFinishedAlinaBuildGuide,
   finishAlinaBuildGuide,
   showAlinaBuildGuide,
   useAlinaBuildGuideStore,
@@ -30,7 +31,7 @@ function show() {
 function renderCard(props: Partial<Parameters<typeof AlinaBuildGuideCard>[0]> = {}) {
   const onRequest = vi.fn();
   const view = render(
-    <AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_1" isStreaming onRequest={onRequest} {...props} />,
+    <AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_1" locked onRequest={onRequest} {...props} />,
   );
   return { onRequest, ...view };
 }
@@ -111,7 +112,7 @@ describe("AlinaBuildGuideCard", () => {
     expect(within(card).queryByText(goal.request)).toBeNull();
 
     act(() => finishAlinaBuildGuide("chat_1"));
-    rerender(<AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_2" isStreaming={false} onRequest={onRequest} />);
+    rerender(<AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_2" locked={false} onRequest={onRequest} />);
     const done = screen.getByTestId("alina-build-guide");
     expect(done.dataset.phase).toBe("done");
     expect(within(done).getByText("Första versionen är klar")).toBeTruthy();
@@ -124,11 +125,53 @@ describe("AlinaBuildGuideCard", () => {
     expect(screen.queryByTestId("alina-build-guide")).toBeNull();
   });
 
-  it("skickar ingenting medan något annat byggs", () => {
+  it("visar förslaget igen, med målet kvar, när turen nekas innan något skrivits", async () => {
+    let answer: (ran: boolean) => void = () => {};
+    const onRequest = vi.fn(() => new Promise<boolean>((resolve) => { answer = resolve; }));
+    const { rerender } = renderCard({ onRequest });
+    show();
+    act(() => finishAlinaBuildGuide("chat_1"));
+    rerender(<AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_2" locked={false} onRequest={onRequest} />);
+    const goal = guide.goals[2];
+    fireEvent.click(screen.getByRole("button", { name: goal.label }));
+    fireEvent.click(screen.getByRole("button", { name: "Skicka som nästa ändring" }));
+    // Medan svaret väntas är kortet borta, så samma förslag kan inte skickas två gånger.
+    expect(screen.queryByTestId("alina-build-guide")).toBeNull();
+    await act(async () => answer(false));
+    const back = screen.getByTestId("alina-build-guide");
+    expect(within(back).getByText(goal.request)).toBeTruthy();
+    expect(within(back).getByRole("button", { name: goal.label }).getAttribute("aria-pressed")).toBe("true");
+    expect(onRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("stannar borta när turen gick iväg", async () => {
+    const onRequest = vi.fn(() => Promise.resolve(true));
+    const { rerender } = renderCard({ onRequest });
+    show();
+    act(() => finishAlinaBuildGuide("chat_1"));
+    rerender(<AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_2" locked={false} onRequest={onRequest} />);
+    fireEvent.click(screen.getByRole("button", { name: guide.goals[0].label }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Skicka som nästa ändring" })); });
+    expect(screen.queryByTestId("alina-build-guide")).toBeNull();
+    expect(useAlinaBuildGuideStore.getState().current).toBeNull();
+  });
+
+  it("tas bort av kundens egen tur efter bygget, men inte under bygget eller i en annan chatt", () => {
+    show();
+    act(() => dismissFinishedAlinaBuildGuide("chat_1"));
+    expect(useAlinaBuildGuideStore.getState().current?.phase).toBe("building");
+    act(() => finishAlinaBuildGuide("chat_1"));
+    act(() => dismissFinishedAlinaBuildGuide("chat_2"));
+    expect(useAlinaBuildGuideStore.getState().current?.phase).toBe("finished");
+    act(() => dismissFinishedAlinaBuildGuide("chat_1"));
+    expect(useAlinaBuildGuideStore.getState().current).toBeNull();
+  });
+
+  it("skickar ingenting medan byggaren är låst", () => {
     const { onRequest, rerender } = renderCard();
     show();
     act(() => finishAlinaBuildGuide("chat_1"));
-    rerender(<AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_2" isStreaming onRequest={onRequest} />);
+    rerender(<AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_2" locked onRequest={onRequest} />);
     const card = screen.getByTestId("alina-build-guide");
     fireEvent.click(within(card).getByRole("button", { name: guide.goals[1].label }));
     expect(within(card).getByRole("button", { name: "Skicka som nästa ändring" })).toHaveProperty("disabled", true);
@@ -139,7 +182,7 @@ describe("AlinaBuildGuideCard", () => {
     const { onRequest, rerender } = renderCard();
     show();
     act(() => finishAlinaBuildGuide("chat_1"));
-    rerender(<AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_1" isStreaming={false} onRequest={onRequest} />);
+    rerender(<AlinaBuildGuideCard chatId="chat_1" latestVersionId="version_1" locked={false} onRequest={onRequest} />);
     expect(screen.queryByTestId("alina-build-guide")).toBeNull();
     // Guiden ligger kvar en stund, ifall versionslistan bara är sen.
     expect(useAlinaBuildGuideStore.getState().current).not.toBeNull();

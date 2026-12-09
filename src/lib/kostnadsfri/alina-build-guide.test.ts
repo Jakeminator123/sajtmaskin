@@ -47,6 +47,22 @@ describe("buildAlinaBuildGuide", () => {
     expect(guide.tips.map((tip) => tip.id)).toEqual(["del-omrade", "del-faq", "startpunkt"]);
   });
 
+  it("talar inte om en del som kunden tog bort ur planen", () => {
+    const answers = [{ questionId: "action", choiceId: "boka" }];
+    const plan = buildAlinaPlan({ template: "vard" }, answers);
+    expect(plan.some((section) => section.id === "bokning")).toBe(true);
+    const kept = plan.filter((section) => section.selected || section.locked).map((section) => section.id);
+    const withBooking = buildAlinaBuildGuide({ site: { template: "vard" }, answers, sections: [...new Set([...kept, "bokning"])] });
+    expect(withBooking.tips[0].id).toBe("mal-boka");
+    expect(withBooking.goals[0].id).toBe("bokningar");
+
+    const without = buildAlinaBuildGuide({ site: { template: "vard" }, answers, sections: kept.filter((id) => id !== "bokning") });
+    expect(without.tips.map((tip) => tip.id)).not.toContain("mal-boka");
+    expect(without.goals.map((goal) => goal.id)).not.toContain("bokningar");
+    expect(without.goals[0].id).toBe("forfragningar");
+    expect(without.tips.at(-1)?.id).toBe("startpunkt");
+  });
+
   it("ger råd utan ett enda svar och för ett okänt tema", () => {
     const guide = buildAlinaBuildGuide({ site: { template: "finns-inte" }, answers: [] });
     expect(guide.tips.at(-1)?.id).toBe("startpunkt");

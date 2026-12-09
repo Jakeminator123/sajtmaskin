@@ -34,3 +34,19 @@ export function clearAlinaBuildGuide(chatId?: string): void {
   const { current } = useAlinaBuildGuideStore.getState();
   if (current && (chatId === undefined || current.chatId === chatId)) useAlinaBuildGuideStore.setState({ current: null });
 }
+
+/**
+ * Kunden startar en egen tur efter det första bygget. Kortet talade om det
+ * bygget, så det tas bort. Under själva bygget (`building`) rörs det inte.
+ */
+export function dismissFinishedAlinaBuildGuide(chatId: string | null): void {
+  const { current } = useAlinaBuildGuideStore.getState();
+  if (current?.phase === "finished" && (chatId === null || current.chatId === chatId)) {
+    useAlinaBuildGuideStore.setState({ current: null });
+  }
+}
+
+/** Förslaget nekades innan något skrevs: kortet kommer tillbaka som det var. */
+export function restoreAlinaBuildGuide(shown: AlinaBuildGuideState): void {
+  if (!useAlinaBuildGuideStore.getState().current) useAlinaBuildGuideStore.setState({ current: shown });
+}

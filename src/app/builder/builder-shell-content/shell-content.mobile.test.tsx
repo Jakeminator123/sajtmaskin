@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -10,11 +10,12 @@ import type { BuilderViewModel } from "../useBuilderPageController";
 import type { PreviewSurfaceState } from "@/components/builder/preview-panel/usePreviewSurfaceMode";
 
 const lifecycle = vi.hoisted(() => ({ mount: vi.fn(), unmount: vi.fn() }));
+const followup = vi.hoisted(() => ({ sendMessage: vi.fn(), locked: false }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
 vi.mock("@/components/builder/chat/ChatInterface", async () => {
   const { useEffect } = await import("react");
   return {
-    ChatInterface: ({ onTurnSent }: { onTurnSent: () => void }) => {
+    ChatInterface: ({ onTurnSent, onSendMessage }: { onTurnSent: () => void; onSendMessage?: (text: string) => unknown }) => {
       useEffect(() => {
         lifecycle.mount();
         return () => lifecycle.unmount();
@@ -22,6 +23,7 @@ vi.mock("@/components/builder/chat/ChatInterface", async () => {
       return <>
         <textarea aria-label="Skriv till Alina" data-openclaw-text-target="builder.chat.primary" />
         <button onClick={onTurnSent}>Skicka provmeddelande</button>
+        <button onClick={() => void onSendMessage?.("Byt färg på knapparna")}>Skicka egen ändring</button>
       </>;
     },
   };
@@ -81,9 +83,9 @@ vi.mock("@/components/builder/cube/faces/CubeSitemapFace", () => ({
 vi.mock("./shell-dialogs", () => ({ BuilderShellDialogs: () => null }));
 vi.mock("./use-version-followup", () => ({
   useShellVersionFollowup: () => ({
-    isBusy: false, isInteractionLocked: false, isPreviewLoading: false,
+    isBusy: false, isInteractionLocked: followup.locked, isPreviewLoading: false,
     activeVersionStatusIdentity: null, activeVersionStatus: null, preferredVersionStatus: null,
-    sendMessage: vi.fn(),
+    sendMessage: followup.sendMessage,
   }),
 }));
 vi.mock("./use-deploy-domain", () => ({ useShellDeployDomain: () => ({ canDeploy: false, hasPublication: false, authUser: null }) }));
@@ -113,6 +115,12 @@ vi.mock("./use-preview-layout", async (original) => {
 });
 
 import { BuilderShellContent } from "./shell-content";
+import { buildAlinaBuildGuide } from "@/lib/kostnadsfri/alina-build-guide";
+import {
+  finishAlinaBuildGuide,
+  showAlinaBuildGuide,
+  useAlinaBuildGuideStore,
+} from "@/lib/kostnadsfri/alina-build-guide-store";
 
 function viewModel(chatId: string | null = "local-chat"): BuilderViewModel {
   return {
@@ -133,6 +141,9 @@ function mobileViewport(width: number) {
 }
 
 beforeEach(() => {
+  followup.sendMessage.mockReset();
+  followup.locked = false;
+  useAlinaBuildGuideStore.setState({ current: null });
   localStorage.clear();
   resetBuilderCubePreferenceForTests();
   lifecycle.mount.mockClear();
@@ -267,5 +278,63 @@ describe("BuilderShellContent mobile cube entry", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stäng kravmodal" }));
     expect(setAuthModalReason).toHaveBeenCalledWith(null);
     expect(router.push).not.toHaveBeenCalled();
+  });
+});
+
+describe("BuilderShellContent och Alinas råd efter första kampanjbygget", () => {
+  const guide = buildAlinaBuildGuide({ site: { template: "bygg" }, answers: [{ questionId: "action", choiceId: "offert" }] });
+  const built = () => ({ ...viewModel(), latestVersionId: "v2" }) as BuilderViewModel;
+  function showDone() {
+    act(() => showAlinaBuildGuide({ chatId: "local-chat", baseVersionId: "v1", guide }));
+    act(() => finishAlinaBuildGuide("local-chat"));
+  }
+
+  it("tar bort kortet när kunden skickar en egen ändring, men inte medan första bygget pågår", () => {
+    mobileViewport(900);
+    render(<BuilderShellContent {...built()} />);
+    act(() => showAlinaBuildGuide({ chatId: "local-chat", baseVersionId: "v1", guide }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Skicka egen ändring" })[0]);
+    expect(followup.sendMessage).toHaveBeenLastCalledWith("Byt färg på knapparna");
+    expect(screen.getByTestId("alina-build-guide").dataset.phase).toBe("building");
+
+    act(() => finishAlinaBuildGuide("local-chat"));
+    expect(screen.getByTestId("alina-build-guide").dataset.phase).toBe("done");
+    fireEvent.click(screen.getAllByRole("button", { name: "Skicka egen ändring" })[0]);
+    expect(screen.queryByTestId("alina-build-guide")).toBeNull();
+    expect(useAlinaBuildGuideStore.getState().current).toBeNull();
+  });
+
+  it("låser kortets skickaknapp med byggarens lås", () => {
+    mobileViewport(900);
+    followup.locked = true;
+    render(<BuilderShellContent {...built()} />);
+    showDone();
+    const card = screen.getByTestId("alina-build-guide");
+    fireEvent.click(within(card).getByRole("button", { name: "Visa Alinas råd" }));
+    fireEvent.click(within(card).getByRole("button", { name: guide.goals[0].label }));
+    expect(within(card).getByRole("button", { name: "Skicka som nästa ändring" })).toHaveProperty("disabled", true);
+  });
+
+  it("visar förslaget igen när byggaren nekar turen innan något skrivits, och inte när turen gick iväg", async () => {
+    mobileViewport(900);
+    render(<BuilderShellContent {...built()} />);
+    showDone();
+    const send = async () => {
+      const card = screen.getByTestId("alina-build-guide");
+      const toggle = within(card).queryByRole("button", { name: "Visa Alinas råd" });
+      if (toggle) fireEvent.click(toggle);
+      const goal = within(card).getByRole("button", { name: guide.goals[0].label });
+      if (goal.getAttribute("aria-pressed") !== "true") fireEvent.click(goal);
+      await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Skicka som nästa ändring" })); });
+    };
+
+    followup.sendMessage.mockResolvedValueOnce({ status: "rejected", reason: "generation_in_progress", turnRecorded: false });
+    await send();
+    expect(followup.sendMessage).toHaveBeenLastCalledWith(guide.goals[0].request);
+    expect(within(screen.getByTestId("alina-build-guide")).getByText(guide.goals[0].request)).toBeTruthy();
+
+    followup.sendMessage.mockResolvedValueOnce({ status: "started", via: "stream" });
+    await send();
+    expect(screen.queryByTestId("alina-build-guide")).toBeNull();
   });
 });
