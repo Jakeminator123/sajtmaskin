@@ -8,8 +8,10 @@
  *
  * The reader is the CUSTOMER, never the operator. The model key and its
  * account are Sajtmaskin's (there is no bring-your-own-key path), so a
- * provider fault gets one of two neutral texts: the fault is ours, a failed
- * attempt costs nothing, and whether trying again soon can help. The
+ * provider fault gets one of two neutral texts: the fault is ours, and whether
+ * trying again soon can help. They promise nothing about credits: the same
+ * text reaches a run that still saves a partial version after the error, and
+ * that version is charged as usual (`generation-stream.ts`). The
  * operator's detail is the `code` (`insufficient_quota`, …), which the server
  * keeps in its logs and in the failed generation row (`generation-stream.ts`).
  *
@@ -42,15 +44,13 @@ type Mapping = { sv: string; permanent: boolean; providerFault?: boolean };
 /**
  * Our fault, and it will not pass by itself (spent balance, revoked key,
  * missing permission, retired model): trying again right away cannot help.
- * "Ett försök som stoppas" is deliberate: a run that still delivers a version
- * after the error is charged as usual (`generation-stream.ts`).
  */
 const OUR_FAULT_PERMANENT_SV =
-  "Något gick fel hos Sajtmaskin, inte hos dig. Ett försök som stoppas av felet drar inget från ditt konto. Det hjälper inte att försöka igen direkt, eftersom vi först måste rätta felet. Försök igen senare.";
+  "Något gick fel hos Sajtmaskin, inte hos dig. Det hjälper inte att försöka igen direkt, eftersom vi först måste rätta felet. Försök igen senare.";
 
 /** Our fault, but passing (overload, timeout, a server error upstream). */
 const OUR_FAULT_TRANSIENT_SV =
-  "Något gick tillfälligt fel hos Sajtmaskin, inte hos dig. Ett försök som stoppas av felet drar inget från ditt konto. Försök igen om en liten stund.";
+  "Något gick tillfälligt fel hos Sajtmaskin, inte hos dig. Försök igen om en liten stund.";
 
 /** Public text for `output_truncated`; `stream-format.ts` emits it directly. */
 export const OUTPUT_TRUNCATED_SV =

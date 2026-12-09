@@ -218,6 +218,7 @@ describe("classifyProviderError (B3)", () => {
 // "OpenAI-kvoten slut. Fyll på i ditt OpenAI-konto." The key and the account
 // are Sajtmaskin's; the customer can do nothing about either.
 describe("customer text for a provider fault", () => {
+  const CREDIT_PROMISE = /drar inget|kostar inget|debiteras inte|ditt konto|credits?\b/i;
   const providerFaultErrors: Array<[string, unknown]> = [
     ...[
       "insufficient_quota",
@@ -238,7 +239,9 @@ describe("customer text for a provider fault", () => {
     expect(result.userMessage).not.toMatch(/OpenAI|API/);
     expect(result.userMessage).not.toMatch(/provider|kvot/i);
     expect(result.userMessage).toMatch(/hos Sajtmaskin, inte hos dig/);
-    expect(result.userMessage).toMatch(/drar inget från ditt konto/);
+    // No promise about credits: a 5xx/429 mid-stream can still save and charge
+    // a partial version, and it reaches the customer with this same text.
+    expect(result.userMessage).not.toMatch(CREDIT_PROMISE);
     expect(result.userMessage).toMatch(result.permanent ? OUR_FAULT_PERMANENT : OUR_FAULT_TRANSIENT);
   });
 
@@ -246,7 +249,16 @@ describe("customer text for a provider fault", () => {
     for (const row of PROVIDER_ERROR_CATALOG.filter((entry) => entry.providerFault === true)) {
       expect(row.sv).not.toMatch(/OpenAI|API/);
       expect(row.sv).not.toMatch(/provider|kvot/i);
+      expect(row.sv).not.toMatch(CREDIT_PROMISE);
     }
+  });
+
+  // Mergvakten 2026-12-09 (F1): the same text reaches a run that still saves
+  // and charges a partial version, so it may promise nothing about credits.
+  it("promises nothing about charges in any provider-fault text", () => {
+    const texts = new Set(PROVIDER_ERROR_CATALOG.filter((row) => row.providerFault === true).map((row) => row.sv));
+    expect(texts.size).toBe(2);
+    for (const text of texts) expect(text).not.toMatch(CREDIT_PROMISE);
   });
 
   it("keeps the operator's code for the logs", () => {
