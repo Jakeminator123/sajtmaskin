@@ -96,4 +96,15 @@ describe("AlinaStage", () => {
     unmount();
     expect(onBusyChange.mock.calls.at(-1)).toEqual([false]);
   });
+
+  it("counts her busy the moment it hands her a reply to say, and not when speech is off", () => {
+    const onBusyChange = vi.fn();
+    const { rerender } = render(<AlinaStage reply={null} draft="" userTurn="u1" skipWelcome onBusyChange={onBusyChange} />);
+    ready();
+    rerender(<AlinaStage reply={opening} draft="" userTurn="u1" skipWelcome onBusyChange={onBusyChange} />);
+    expect(onBusyChange.mock.calls).toEqual([[true]]);
+    const next = { id: "next", text: "Tack.", summary: false };
+    rerender(<AlinaStage reply={next} draft="" userTurn="u2" skipWelcome speech="off" onBusyChange={onBusyChange} />);
+    expect(onBusyChange.mock.calls).toEqual([[true]]);
+  });
 });

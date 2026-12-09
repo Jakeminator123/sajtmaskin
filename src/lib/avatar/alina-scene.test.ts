@@ -208,7 +208,7 @@ it("tells the embedding page when she starts and stops speaking, once per change
   };
   const {reportBusy, reportState} = runInNewContext(
     sceneFunctions("reportState", "reportBusy") + "\n({reportBusy, reportState});", scene,
-  ) as {reportBusy: () => void; reportState: (value: string) => void};
+  ) as {reportBusy: (confirm?: boolean) => void; reportState: (value: string) => void};
   const busy = () => parent.postMessage.mock.calls.filter(([data]) => data.type === "alina:busy").map(([data]) => data.busy);
 
   reportBusy();
@@ -225,6 +225,9 @@ it("tells the embedding page when she starts and stops speaking, once per change
   scene.readySpeech.push({});
   reportBusy();
   expect(busy()).toEqual([true, false, true]);
+  // A reply from the page is always answered, also when nothing changed.
+  reportBusy(true);
+  expect(busy()).toEqual([true, false, true, true]);
   expect(parent.postMessage).toHaveBeenCalledWith({type: "alina:busy", busy: true}, "https://site.example");
 });
 

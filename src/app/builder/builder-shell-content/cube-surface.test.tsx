@@ -565,6 +565,19 @@ describe("2026-12-09: Alina at the top of Chatt by default, folded down by the c
       expect(speech()[0]).toBe("on");
     });
 
+    it("says nothing while her scene is folded away on her own face, and speaks again when unfolded", () => {
+      withAlina();
+      window.localStorage.setItem(CUBE_LAYOUT_STORAGE_KEY, JSON.stringify({ ...defaultCubeLayout(), alinaVoice: true }));
+      render(<Harness />);
+      fireEvent.click(tab("Alina"));
+      expect(speech()[1]).toBe("on");
+      fireEvent.click(within(face("avatar")).getByRole("button", { name: "Fäll ihop Alina" }));
+      // Still mounted behind `hidden`, so it must be silent.
+      expect(speech()[1]).toBe("off");
+      fireEvent.click(within(face("avatar")).getByRole("button", { name: "Fäll ut Alina" }));
+      expect(speech()[1]).toBe("on");
+    });
+
     it("has no scene, no switch and so no speech while folded", () => {
       withAlina();
       window.localStorage.setItem(

@@ -344,11 +344,17 @@ export function BuilderCubeSurface({
     [setLayout],
   );
   const stopAlina = useCallback(() => setAlinaStopped(true), []);
-  // Tal bara där hon syns. Rösten av, eller kuben dold (mobilens flik
-  // Förhandsvisning): hon tystnar. Står scenen på en sida kunden vridit bort
+  // Tal bara där hon syns. Rösten av, kuben dold (mobilens flik
+  // Förhandsvisning) eller scenen hopfälld på hennes sida («Fäll ihop Alina»,
+  // monterad men dold): hon tystnar. Står scenen på en sida kunden vridit bort
   // från talar hon klart men börjar inget nytt svar.
+  const alinaHiddenOnFace = composerOnAlina && alinaFolded;
   const alinaSpeech = (where: "chat" | "avatar"): AlinaSpeech =>
-    !alinaVoice || !visible ? "off" : cardsMode || activeFace === where ? "on" : "finish";
+    !alinaVoice || !visible || (where === "avatar" && alinaHiddenOnFace)
+      ? "off"
+      : cardsMode || activeFace === where
+        ? "on"
+        : "finish";
   const alinaChatSpeech = alinaSpeech("chat");
   const alinaFaceSpeech = alinaSpeech("avatar");
   const alinaChatCube = useMemo<SajtagentAvatarCube>(
@@ -658,7 +664,7 @@ export function BuilderCubeSurface({
           <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-testid="cube-alina-face">
             {/* Alltid första barnet: scenen monteras aldrig om när komposern
                 kommer eller går, och ihopfälld är den dold men igång. */}
-            <div id={alinaStageId} hidden={composerOnAlina && alinaFolded} className="min-h-0 flex-1">
+            <div id={alinaStageId} hidden={alinaHiddenOnFace} className="min-h-0 flex-1">
               <SajtagentAvatar variant="stage" composerBelow={composerOnAlina} cube={alinaFaceCube} />
             </div>
             {composerOnAlina ? (
@@ -731,6 +737,7 @@ export function BuilderCubeSurface({
       answersLabel,
       composerOnAlina,
       alinaFolded,
+      alinaHiddenOnFace,
       alinaStageId,
       alinaOnChat,
       alinaShown,

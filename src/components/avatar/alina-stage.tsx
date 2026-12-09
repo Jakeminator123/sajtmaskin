@@ -92,7 +92,10 @@ export function AlinaStage({
   useEffect(() => {
     if (!ready || !reply || lastSent.current === reply.id) return;
     // Not `on`: the reply stays text and is never said later. A waiting line
-    // for its question stops.
+    // for its question stops. `on`: she counts as busy from this moment; the
+    // scene confirms or clears it (`alina:busy`), so a face switch in between
+    // cannot cut the reply.
+    if (speech === "on") busyChange.current?.(true);
     frame.current?.contentWindow?.postMessage(
       speech === "on"
         ? { type: "alina:reply", text: reply.text, summary: reply.summary, turn: userTurn, readyAt: Date.now() }

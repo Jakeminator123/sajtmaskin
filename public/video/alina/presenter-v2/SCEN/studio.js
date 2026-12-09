@@ -98,11 +98,12 @@ function reportState(value) {
   if (parent !== window) parent.postMessage({ type: "alina:state", state: value }, location.origin);
   reportBusy();
 }
-function reportBusy() {
+function reportBusy(confirm = false) {
   // The builder cube moves its one scene to another face only when she is not
   // speaking: a move reloads the scene, and a cut-off reply is never said again.
+  // `confirm`: the page counted her busy when it sent a reply; answer either way.
   const busy = speechInFlight !== null || readySpeech.length > 0 || phase === "A-TALK";
-  if (busy === busyReported) return;
+  if (busy === busyReported && !confirm) return;
   busyReported = busy;
   if (parent !== window) parent.postMessage({ type: "alina:busy", busy }, location.origin);
 }
@@ -831,11 +832,13 @@ window.addEventListener("message", (event) => {
     }, 2500);
   }
   if (event.data?.type === "alina:reply" && typeof event.data.text === "string") {
-    if (event.data.turn !== currentTurn || !answerPending) return;
-    clearTimeout(waitTimer);
-    if (trackPlaying?.helper === "vantar") playIdle();
-    markActivity(false);
-    void queueSpeech({ kind: "reply", text: event.data.text }, {readyAt: event.data.readyAt ?? Date.now()});
+    if (event.data.turn === currentTurn && answerPending) {
+      clearTimeout(waitTimer);
+      if (trackPlaying?.helper === "vantar") playIdle();
+      markActivity(false);
+      void queueSpeech({ kind: "reply", text: event.data.text }, {readyAt: event.data.readyAt ?? Date.now()});
+    }
+    reportBusy(true);
   }
 });
 function startScene() {
