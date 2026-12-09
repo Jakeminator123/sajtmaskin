@@ -194,6 +194,20 @@ describe("runInterpretationLiveSuite", () => {
     expect(report.timeouts.interpretation).toBe(1);
   });
 
+  it.each(["interpretation", "today"] as const)("fails when the production chain threw on the %s side", async (failingSide) => {
+    // A thrown run has an empty outcome, which alone would pass the no-hard and no-3D checks.
+    const report = await runInterpretationLiveSuite({ runs: 1, cases: [cases[1]!] }, {
+      capabilityClasses: classes, capabilityOfDossier, usdToSek: 10,
+      runTurn: async (_case, side) => outcome({
+        decision: side === "today" ? null : decision(),
+        error: side === failingSide ? "TypeError" : null,
+      }),
+    });
+    expect(Object.values(report.requirements).every(({ pass }) => pass)).toBe(true);
+    expect(report.errors).toEqual([{ caseId: "mood", side: failingSide, run: 1, error: "TypeError" }]);
+    expect(report.outcome).toBe("fail");
+  });
+
   it("orders interpretation runs run-major before today's side", () => {
     expect(planInterpretationLiveUnits(cases.slice(0, 2), 2).map(({ caseId, side, run }) => `${side}:${caseId}#${run}`)).toEqual([
       "interpretation:shop#1", "interpretation:mood#1", "interpretation:shop#2", "interpretation:mood#2",
