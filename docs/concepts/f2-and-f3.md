@@ -29,6 +29,13 @@ finalize-design-/integrationsflödet.
 Det skyddar både användarens avsikt och projektets scope. En designfråga om en
 checkout ska inte oavsiktligt kräva secrets, server-wiring och en full release.
 
+Designlägets prompt säger samma sak i alla block: stegkontraktet
+(`renderF2ContractBlock`) och Build Intent (`intent-guidance.ts`) ger ingen
+utväg till serverkod för att kunden ber om den. En integration som ett tidigare
+integrationsbygge redan lagt in behålls med importer, serverfiler och de nycklar
+filerna läser, men designläget bygger inte ut den med nya routes
+([beslut 2026-12-08](../decisions/README.md)).
+
 ## Mocks och placeholders i designläget
 
 Ett valt Kopplat Byggblocks `demoDescription` beskriver i fritext vad dess egen

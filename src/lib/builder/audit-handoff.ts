@@ -589,7 +589,6 @@ export function deriveAuditInitHints(payload: AuditHandoffPayload): AuditInitHin
     payload.site_content?.sections.map((section) => `${section.name} ${section.type} ${section.content}`).join(" "),
     payload.content_strategy?.key_pages?.join(" "),
     payload.template_data?.must_have_sections.join(" "),
-    payload.site_content?.contact?.address,
   ]
     .filter(Boolean)
     .join(" ")
@@ -611,10 +610,9 @@ export function deriveAuditInitHints(payload: AuditHandoffPayload): AuditInitHin
   ) {
     addCapability("gallery-lightbox");
   }
-  if (
-    asTrimmed(payload.site_content?.contact?.address) ||
-    mentions(haystack, ["karta", "map", "hitta hit", "google maps"])
-  ) {
+  // A postal address is contact information, not an order for a map
+  // (ägarbeslut 2026-12-08).
+  if (mentions(haystack, ["karta", "map", "hitta hit", "google maps"])) {
     addCapability("map-display");
   }
   if (mentions(haystack, ["boka", "bokning", "booking", "cal.com"])) {

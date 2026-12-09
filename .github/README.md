@@ -8,7 +8,8 @@
 | [Buggpass](../docs/runbooks/buggpass.md) | Oberoende granskning före direktpreview-push; PR-vägen återanvänder relevant extern review. Ingen separat betald API-review-workflow. |
 | [`workflows/dependabot-automerge.yml`](workflows/dependabot-automerge.yml)         | Betrodd default-branch-controller som innehållsvaliderar allowlistade npm-patchar och aktiverar GitHubs native auto-merge; PR-head-kod körs aldrig med skrivtoken.                 |
 | [`workflows/pr-base-guard.yml`](workflows/pr-base-guard.yml) | Betrodd vakt på `pull_request_target: edited`: vid basbyte görs PR:en till draft och får en kommentar, så att `ready_for_review` kör om CI med den nya basens profil. Ingen checkout, ingen PR-kod och ingen required check. |
-| [`dependabot.yml`](dependabot.yml)                                                 | Veckovisa uppdateringar för npm och GitHub Actions.                                                                                                                               |
+| [`dependabot.yml`](dependabot.yml)                                                 | Veckovisa uppdateringar för npm och GitHub Actions; `ai` och `@ai-sdk/*` lyfts i samma grupp.                                                                                     |
+| [`rulesets/`](rulesets/) + [`workflows/master-ruleset-drift.yml`](workflows/master-ruleset-drift.yml) | Projektioner av live-rulesets: `protect-master`, `protect-working-branches` och `inga-borttagningar-av-bottar`. Den nattliga read-only-kontrollen (`scripts/ci/check-master-ruleset.mjs`, `scripts/ci/check-working-branches-ruleset.mjs`) larmar när live avviker. Ändra live och projektionen tillsammans. «Protect preview» och BRA-skydden har ingen projektion. |
 
 Workflow-filerna äger GitHub-körningen. Canonical checknamn och deras
 workflowkälla (`.github/workflows/ci.yml` + `pull_request`) ägs av

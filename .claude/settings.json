@@ -215,7 +215,17 @@
       "Edit(~/.cursor/plugins/**)",
       "Edit(~/.cursor/hooks/**)",
       "Edit(~/.codex/**)",
-      "Edit(~/.claude/**)"
+      "Edit(~/.claude/*.json)",
+      "Edit(~/.claude/*.md)",
+      "Edit(~/.claude/rules/**)",
+      "Edit(~/.claude/hooks/**)",
+      "Edit(~/.claude/skills/**)",
+      "Edit(~/.claude/plugins/**)",
+      "Edit(~/.claude/agents/**)",
+      "Edit(~/.claude/commands/**)",
+      "Edit(~/.claude/output-styles/**)",
+      "Edit(~/.claude/shell-snapshots/**)",
+      "Edit(~/.claude/ide/**)"
     ],
     "deny": [
       "Read(**/.env)",

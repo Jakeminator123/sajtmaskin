@@ -75,6 +75,41 @@ describe("inferPreGenerationContracts — preview-first defaults", () => {
     );
   });
 
+  it("ägarbeslut 2026-12-08: the word checkout in the brief's prose selects no Stripe contract", () => {
+    const prompt = "Bygg en sajt för mitt kafé i Kalmar";
+    const ctx = inferPreGenerationContracts({
+      prompt,
+      buildIntent: "website",
+      brief: {
+        oneSentencePitch: "Kafé med snabb checkout vid disken",
+        mustHave: ["Tydlig checkout-knapp i menyn"],
+        pages: [{ name: "Checkout", path: "/checkout", purpose: "Checkout för beställningar" }],
+      },
+      capabilities: inferCapabilities(prompt),
+    });
+
+    expect(ctx.contracts.paymentProvider).toBeUndefined();
+    expect(ctx.contracts.integrations).not.toContainEqual(
+      expect.objectContaining({ provider: "Stripe" }),
+    );
+    expect(ctx.contracts.envVars).not.toContainEqual(
+      expect.objectContaining({ key: expect.stringContaining("STRIPE") }),
+    );
+  });
+
+  it.each(["Lägg till Stripe", "We need a checkout for the shop"])(
+    "keeps the customer's own payment order on Stripe after the checkout pattern is gone: %s",
+    (prompt) => {
+      const ctx = inferPreGenerationContracts({
+        prompt,
+        buildIntent: "website",
+        capabilities: inferCapabilities(prompt),
+      });
+
+      expect(ctx.contracts.paymentProvider).toBe("Stripe");
+    },
+  );
+
   it("keeps visual-only 3D follow-ups free from backend/auth/payment contracts despite negated keywords", () => {
     const ctx = inferPreGenerationContracts({
       prompt:

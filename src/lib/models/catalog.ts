@@ -15,7 +15,16 @@ import {
 import { getBuildProfileEnvKey } from "@/lib/gen/defaults";
 
 /** Internal canonical IDs for the builder's own model profiles. */
-export const CANONICAL_MODEL_IDS = ["premium", "pro", "max", "codex", "anthropic", "ultra"] as const;
+export const CANONICAL_MODEL_IDS = [
+  "premium",
+  "pro",
+  "max",
+  "codex",
+  "anthropic",
+  "ultra",
+  "ultra-opus",
+  "super",
+] as const;
 
 export type CanonicalModelId = (typeof CANONICAL_MODEL_IDS)[number];
 
@@ -36,7 +45,8 @@ export const LEGACY_FALLBACK_MODEL_ID: CanonicalModelId = "max";
 /**
  * Concrete model IDs for the own engine.
  *
- * GPT-6.2 Sol builds Låg/Mellan; GPT-6.2 Astra builds Hög/Extra hög. The GPT-5.6 family and older full-size IDs remain for persisted
+ * GPT-6.2 Sol builds Låg/Mellan; GPT-6.2 Astra builds Hög and Extra hög · Astra;
+ * Claude Opus 5.5 builds Extra hög · Opus; Claude Fable 5.2 builds Super. The GPT-5.6 family and older full-size IDs remain for persisted
  * chat/version rows and environment overrides.
  * GPT-5.3 Codex and GPT-4.1 are deprecated by OpenAI and alias to GPT-6.2 Sol
  * via {@link aliasRetiredModelId}.
@@ -172,6 +182,15 @@ export function canonicalizeModelId(value: string | null | undefined): Canonical
   return null;
 }
 
+/**
+ * Tiers the model-id heuristic may return. Extra hög · Opus and Super always
+ * carry their tier in the chat snapshot, so a tier-less Claude row stays on the
+ * cheaper hidden Anthropic tier and an old chat never silently gets dearer (H19).
+ */
+const MODEL_HEURISTIC_TIERS = CANONICAL_MODEL_IDS.filter(
+  (tier) => tier !== "super" && tier !== "ultra-opus",
+);
+
 /** Best-effort reverse lookup from resolved own-engine model id back to canonical tier. */
 export function ownModelIdToCanonicalModelId(
   value: string | null | undefined,
@@ -187,7 +206,7 @@ export function ownModelIdToCanonicalModelId(
   if (trimmed === "gpt-6.2-astra") return "ultra";
   if (SHARED_BUILD_MODEL_IDS.has(trimmed)) return "max";
 
-  for (const candidate of CANONICAL_MODEL_IDS) {
+  for (const candidate of MODEL_HEURISTIC_TIERS) {
     if (canonicalModelIdToOwnModelId(candidate) === trimmed) {
       return candidate;
     }
@@ -195,7 +214,7 @@ export function ownModelIdToCanonicalModelId(
 
   // Fall back to canonical manifest defaults when live env overrides have
   // changed since the chat was persisted.
-  for (const candidate of CANONICAL_MODEL_IDS) {
+  for (const candidate of MODEL_HEURISTIC_TIERS) {
     if (resolveOwnEngineModelId(getBuildProfileDefaultOwnEngineModel(candidate)) === trimmed) {
       return candidate;
     }
@@ -234,7 +253,10 @@ export function resolveChatModelTier(
  * User-facing labels for the builder profiles.
  *
  * Tier ladder (2026-09-02): `pro` = Låg, `max` = Mellan, `premium` = Hög;
- * `ultra` = Extra hög (2026-10-18). The internal ids are kept for persisted
+ * `ultra` = Extra hög (2026-10-18). 2026-12-08: Extra hög har två val,
+ * `ultra-opus` (Claude Opus 5.5 xhigh) och `ultra` (GPT-6.2 Astra, nu xhigh i
+ * stället för max), och `super` = Super (Claude Fable 5.2 high) är nytt toppsteg.
+ * The internal ids are kept for persisted
  * chats/URL params; only the labels and the manifest routing changed. `codex`
  * is a hidden compatibility tier.
  */
@@ -244,21 +266,55 @@ export const MODEL_LABELS: Record<CanonicalModelId, string> = {
   max: "Mellan",
   codex: "Kod Max",
   anthropic: "Anthropic",
-  ultra: "Extra hög",
+  ultra: "Extra hög · Astra",
+  "ultra-opus": "Extra hög · Opus",
+  super: "Super",
 };
 
 /**
- * Tiers the builder UI offers, in slider order (cheapest/fastest first).
+ * Tiers the builder UI offers, in ladder order (cheapest/fastest first). Extra
+ * hög has two choices on the same step: Opus just below Astra.
  * `codex` and `anthropic` are intentionally absent: persisted selections still
  * resolve and build with their own routing, but they are not a user choice.
  */
-export const SELECTABLE_MODEL_IDS = ["pro", "max", "premium", "ultra"] as const satisfies readonly CanonicalModelId[];
+export const SELECTABLE_MODEL_IDS = [
+  "pro",
+  "max",
+  "premium",
+  "ultra-opus",
+  "ultra",
+  "super",
+] as const satisfies readonly CanonicalModelId[];
 
 export type SelectableModelId = (typeof SELECTABLE_MODEL_IDS)[number];
 
 export function isSelectableModelId(value: string): value is SelectableModelId {
   return (SELECTABLE_MODEL_IDS as readonly string[]).includes(value);
 }
+
+/**
+ * Reglagets steg: en punkt per nivå. Extra hög är ett steg med två val
+ * (Opus 5.5 och Astra); förvalt på steget är Astra, som alltid finns.
+ */
+export type ModelTierLevel = {
+  label: string;
+  tiers: readonly [SelectableModelId, ...SelectableModelId[]];
+  defaultTier: SelectableModelId;
+};
+
+export const MODEL_TIER_LEVELS: readonly ModelTierLevel[] = [
+  { label: "Låg", tiers: ["pro"], defaultTier: "pro" },
+  { label: "Mellan", tiers: ["max"], defaultTier: "max" },
+  { label: "Hög", tiers: ["premium"], defaultTier: "premium" },
+  { label: "Extra hög", tiers: ["ultra-opus", "ultra"], defaultTier: "ultra" },
+  { label: "Super", tiers: ["super"], defaultTier: "super" },
+];
+
+/** Kort namn på valet inom ett delat steg (Extra hög). */
+export const MODEL_TIER_VARIANT_LABELS: Partial<Record<CanonicalModelId, string>> = {
+  "ultra-opus": "Opus",
+  ultra: "Astra",
+};
 
 /** Short helper text per tier for the builder slider / pricing table. */
 export const MODEL_TIER_DESCRIPTIONS: Record<CanonicalModelId, string> = {
@@ -267,12 +323,14 @@ export const MODEL_TIER_DESCRIPTIONS: Record<CanonicalModelId, string> = {
   premium: "GPT-6.2 Astra med extra högt resonemang för planering och kod.",
   codex: "Dold kompatibilitetsprofil (samma som Mellan).",
   anthropic: "Claude Opus 5.5 i alla faser.",
-  ultra: "GPT-6.2 Astra med maximalt resonemang för planering och kod. Astra granskar och reparerar med högt resonemang.",
+  ultra: "GPT-6.2 Astra med extra högt resonemang för planering och kod. Astra granskar och reparerar med högt resonemang.",
+  "ultra-opus": "Claude Opus 5.5 med extra högt resonemang för planering och kod. Opus granskar och reparerar med högt resonemang.",
+  super: "Claude Fable 5.2 med högt resonemang i planering, kod, granskning och reparation.",
 };
 
 export const BUILD_PROFILE_IDS: Record<
   CanonicalModelId,
-  "premium" | "pro" | "max" | "codex" | "anthropic" | "ultra"
+  "premium" | "pro" | "max" | "codex" | "anthropic" | "ultra" | "ultra-opus" | "super"
 > = {
   premium: "premium",
   pro: "pro",
@@ -280,6 +338,8 @@ export const BUILD_PROFILE_IDS: Record<
   codex: "codex",
   anthropic: "anthropic",
   ultra: "ultra",
+  "ultra-opus": "ultra-opus",
+  super: "super",
 };
 
 export type BuildProfileId = (typeof BUILD_PROFILE_IDS)[CanonicalModelId];
@@ -325,6 +385,12 @@ export function canonicalModelIdToOwnModelId(modelId: CanonicalModelId): OwnMode
     ultra:
       process.env[getBuildProfileEnvKey("ultra")]?.trim() ||
       getBuildProfileDefaultOwnEngineModel("ultra"),
+    "ultra-opus":
+      process.env[getBuildProfileEnvKey("ultra-opus")]?.trim() ||
+      getBuildProfileDefaultOwnEngineModel("ultra-opus"),
+    super:
+      process.env[getBuildProfileEnvKey("super")]?.trim() ||
+      getBuildProfileDefaultOwnEngineModel("super"),
   };
   const raw = tierMap[modelId] ?? getBuildProfileDefaultOwnEngineModel("pro");
   return resolveOwnEngineModelId(raw) as OwnModelId;
