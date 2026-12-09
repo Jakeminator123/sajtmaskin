@@ -30,6 +30,7 @@ import {
 import { readCustomerIntentForPrompt, readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
 import { tryGenerateCustomerIntent, tryGenerateServerAutoBrief, type BriefTrace } from "@/lib/builder/site-brief-generation";
 import type { OrchestrationInput } from "@/lib/gen/orchestrate";
+import { skipsCustomerInterpretation } from "@/lib/gen/orchestrate/interpretation";
 import { splitStudioPageCopy, STUDIO_PAGE_COPY_GUIDANCE } from "@/lib/builder/studio-page-outline";
 import { resolveAppProjectIdForRequest } from "@/lib/tenant";
 import {
@@ -580,10 +581,17 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         }
         // Filled only outside `keyword` (tryGenerateCustomerIntent calls back then;
         // on `interpretation` the brief's raw v2 customerIntent comes first).
-        // A site analysis keeps today's capability path until PR-5.
+        // A site analysis keeps today's capability path until PR-5, and so does
+        // a technical or preserved payload that skips the interpretation on
+        // purpose (the safe default is for a failed interpretation, D2).
+        const interpretsCustomer = !skipsCustomerInterpretation({
+          technical: Boolean(metaPromptSourceTechnical),
+          preservePayload: Boolean(metaPromptSourcePreservePayload),
+          explicitOriginal: Boolean(explicitOriginal),
+          siteAnalysis: Boolean(auditPayload),
+        });
         const interpretationShadow: Pick<OrchestrationInput, "interpretationCandidate" | "interpretationExempt"> =
-          auditPayload ? { interpretationExempt: true } : {};
-        const interpretsCustomer = !metaPromptSourceTechnical && (!metaPromptSourcePreservePayload || explicitOriginal) && !auditPayload;
+          interpretsCustomer ? {} : { interpretationExempt: true };
         if (interpretsCustomer && serverAutoBriefCandidate !== undefined) {
           interpretationShadow.interpretationCandidate = { value: serverAutoBriefCandidate, source: "brief" };
         }

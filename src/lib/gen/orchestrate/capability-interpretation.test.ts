@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { matchStrategyEnvKey } from "@/lib/ai-models/load-manifest";
 import { getAllDossiers } from "../dossiers/registry";
 import { resolveDossierFilePath } from "../dossiers/output-path";
+import { skipsCustomerInterpretation, type CustomerInterpretationTurn } from "./interpretation";
 import { resolveOrchestrationBase } from "./resolve-base";
 import type { OrchestrationInput } from "./types";
 
@@ -149,8 +150,51 @@ describe("follow-up claims read the site's files", () => {
   });
 });
 
+describe("clicks win (§5.5)", () => {
+  // Finding F2 on #2068: the model's provider pinned after the click and won.
+  it("F2: a clicked sibling beats the model's provider", async () => {
+    const prompt = "En medlemssida för vår klätterklubb där medlemmar loggar in.";
+    const base = await resolve({
+      originalCustomerPrompt: prompt, generationMode: "init",
+      initBuildChoices: { dossierIds: ["supabase-auth"] },
+      ...candidate(answer({ requested: [claim("auth", "medlemmar loggar in", { provider: "clerk-auth" })] }), "brief"),
+    });
+    expect(base.interpretationDecision).toMatchObject({ add: ["auth"], providers: { auth: "supabase-auth" } });
+    // A first build defers the integration; the deferred sibling is the clicked one.
+    expect(base.mutedDossierIds).toEqual(["supabase-auth"]);
+  });
+
+  it("F2: a clicked sibling is not lost to the model's provider veto", async () => {
+    const prompt = "En medlemssida för vår klätterklubb där medlemmar loggar in.";
+    const base = await resolve({
+      originalCustomerPrompt: prompt, generationMode: "init",
+      initBuildChoices: { dossierIds: ["supabase-auth"] },
+      ...candidate(answer({
+        requested: [claim("auth", "medlemmar loggar in")],
+        excluded: [claim("supabase-auth", "medlemssida för vår klätterklubb")],
+      }), "brief"),
+    });
+    expect(base.interpretationDecision).toMatchObject({ providers: { auth: "supabase-auth" }, vetoedProviders: [] });
+    expect(base.mutedDossierIds).toEqual(["supabase-auth"]);
+  });
+});
+
+describe("an exclusion of a provider needs a quote (§5.5)", () => {
+  // Finding F3 on #2068: a provider veto skipped the grounding check.
+  it("F3: an ungrounded provider veto keeps the site's provider and is logged", async () => {
+    const prompt = "Gör startsidan ljusare.";
+    const base = await resolve({
+      ...followUp(prompt, "clerk-auth"),
+      ...candidate(answer({ excluded: [claim("clerk-auth", "byt bort Clerk")] })),
+    });
+    expect(base.interpretationDecision).toMatchObject({ vetoedProviders: [], remove: [] });
+    expect(base.interpretationDecision?.dropped).toContain("clerk-auth:ungrounded_provider_veto");
+    expect(base.removedCapabilities).not.toContain("auth");
+  });
+});
+
 describe("safe default without an interpretation (§5.6, D2, F14)", () => {
-  it("adds nothing on a follow-up and keeps what the files carry", async () => {
+  it("adds nothing on a follow-up and removes nothing", async () => {
     const prompt = "Lägg till en karta och ett nyhetsbrev.";
     const base = await resolve({ ...followUp(prompt, "calcom-booking") });
     expect(base.interpretationDecision).toMatchObject({ source: "fallback", add: [], remove: [] });
@@ -177,8 +221,58 @@ describe("safe default without an interpretation (§5.6, D2, F14)", () => {
   });
 });
 
+// Finding F1 on #2068: a turn that skips the customer interpretation on purpose
+// (approved plan, plan continuation, preserved payload, hero, Byggblock, site
+// analysis) is exempt and keeps today's capabilities; D2 is for a failed one.
+const SKIPPED_TURNS: [string, CustomerInterpretationTurn][] = [
+  ["approved plan (technical prompt)", { technical: true }],
+  ["preserved payload without the customer's order", { preservePayload: true }],
+  ["plan continuation without the customer's order", { planContinuation: true }],
+  ["confirmed hero order", { confirmedHeroOrder: true }],
+  ["accepted Byggblock", { acceptedRegistryBlock: true }],
+  ["Byggblock reference instructions", { registryReferenceInstructions: true }],
+  ["site analysis", { siteAnalysis: true }],
+];
+
+describe("turns that skip the interpretation (F1)", () => {
+  it.each(SKIPPED_TURNS)("%s skips it", (_name, turn) => {
+    expect(skipsCustomerInterpretation(turn)).toBe(true);
+  });
+
+  it("the customer's own order next to a rewritten prompt is interpreted", () => {
+    expect(skipsCustomerInterpretation({})).toBe(false);
+    expect(skipsCustomerInterpretation({ preservePayload: true, explicitOriginal: true })).toBe(false);
+    expect(skipsCustomerInterpretation({ planContinuation: true, explicitOriginal: true })).toBe(false);
+  });
+
+  // The plan's brief and the caller's ids carry the functions of an approved plan.
+  const planTurn = (turn: CustomerInterpretationTurn): Partial<OrchestrationInput> => ({
+    originalCustomerPrompt: "Bygg den godkända planen för frisörsalongen.", generationMode: "init",
+    brief: { requestedCapabilities: ["booking"] },
+    requestedDossierCapabilities: ["booking", "carousel"],
+    interpretationExempt: skipsCustomerInterpretation(turn),
+  });
+
+  it.each(SKIPPED_TURNS)("%s: keyword and interpretation give the same capabilities", async (_name, turn) => {
+    vi.stubEnv(ENV_KEY, "keyword");
+    const keyword = await resolve(planTurn(turn));
+    vi.stubEnv(ENV_KEY, "interpretation");
+    const interpreted = await resolve(planTurn(turn));
+    expect(interpreted.interpretationDecision).toBeUndefined();
+    expect(interpreted.dossierRequestedCapabilities).toEqual(keyword.dossierRequestedCapabilities);
+    expect(interpreted.dossierRequestedCapabilities).toContain("booking");
+    expect(interpreted.removedCapabilities).toEqual(keyword.removedCapabilities);
+  });
+
+  it("without the exemption the same turn would lose the plan's functions", async () => {
+    const base = await resolve({ ...planTurn({}), interpretationExempt: false });
+    expect(base.interpretationDecision).toMatchObject({ source: "fallback" });
+    expect(base.dossierRequestedCapabilities).not.toContain("booking");
+  });
+});
+
 describe("the switch", () => {
-  it("keeps today's path for an exempt turn (site analysis until PR-5)", async () => {
+  it("keeps today's path for an exempt turn", async () => {
     const prompt = "Lägg till en karta.";
     const base = await resolve({ ...followUp(prompt), interpretationExempt: true });
     expect(base.interpretationDecision).toBeUndefined();
