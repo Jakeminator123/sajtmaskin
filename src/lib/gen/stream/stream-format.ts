@@ -8,7 +8,10 @@ import { formatSSEEvent } from "@/lib/streaming";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { recordLlmUsage } from "@/lib/observability/llm-usage";
 import { debugLog, errorLog } from "@/lib/utils/debug";
-import { classifyProviderError } from "@/lib/providers/own-engine/provider-error-messages";
+import {
+  classifyProviderError,
+  OUTPUT_TRUNCATED_SV,
+} from "@/lib/providers/own-engine/provider-error-messages";
 
 export interface StreamMeta {
   chatId?: string;
@@ -835,8 +838,7 @@ export function createCodeGenSSEStream(
             createBuilderStreamEvent("error", {
               code: "output_truncated",
               finishReason: "length",
-              message:
-                "Modellen nådde maxlängden och svaret kan vara trunkerat. Försök igen med mindre scope eller välj en starkare modell.",
+              message: OUTPUT_TRUNCATED_SV,
             }),
           );
           reportAccumulatedThinking();
