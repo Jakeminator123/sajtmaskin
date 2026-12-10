@@ -30,13 +30,35 @@ export interface PlannedRoute {
   required: boolean;
 }
 
+/**
+ * A planned page the first build did not make (ägarbeslut 2026-12-10). Its
+ * topic is a short section on the home page; a follow-up build can make it a
+ * page of its own. Customer-facing text, Swedish.
+ */
+export interface SuggestedPage {
+  path: string;
+  name: string;
+  /** Two or three sentences: what the page holds and how it is built. */
+  summary: string;
+  /** In-page anchor of the home page section that carries the topic today. */
+  anchor: string;
+}
+
 export interface RoutePlan {
   provenance: RoutePlanProvenance;
   siteType: RoutePlanSiteType;
   reason: string;
   routes: PlannedRoute[];
-  /** Set when the user explicitly stated a page count ("3 sidor"). */
+  /**
+   * Set when the user stated a page count ("3 sidor", Byggval), or when a
+   * website's first build fell back to `DEFAULT_FIRST_BUILD_PAGE_COUNT`
+   * (`pageCountSource` "default").
+   */
   explicitPageCount?: number;
+  /** "default" when `explicitPageCount` is the first build's default, not the customer's choice. */
+  pageCountSource?: "customer" | "default";
+  /** First build only: planned pages left out of this round, as suggestions. */
+  suggestedPages?: SuggestedPage[];
 }
 
 export function isExplicitOnePagePlan(plan: RoutePlan | null | undefined): boolean {

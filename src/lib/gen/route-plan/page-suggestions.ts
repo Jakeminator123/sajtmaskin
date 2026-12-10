@@ -1,0 +1,164 @@
+/**
+ * Suggested pages (ägarbeslut 2026-12-10): a website's first build makes
+ * `DEFAULT_FIRST_BUILD_PAGE_COUNT` pages. The pages the plan wanted beyond that
+ * are not lost. Each becomes a short section on the home page that the menu
+ * links to by anchor, and a suggestion that a follow-up build can make into a
+ * page of its own: in the build summary and in Alina's context.
+ *
+ * Pure and import-light, so the stream, the snapshot and Alina's chat route
+ * read the same shape.
+ */
+import { normalizeRoutePath } from "./path-utils";
+import { briefPagePath } from "./planning-helpers";
+import type { PlannedRoute, RoutePlan, SuggestedPage } from "./route-plan-types";
+
+/** Enough for any plan the soft ceiling and the brief can produce. */
+const MAX_SUGGESTED_PAGES = 8;
+const MAX_SUMMARY_CHARS = 360;
+
+type BriefSection = { type?: unknown; heading?: unknown; bullets?: unknown };
+type BriefPage = { path?: unknown; name?: unknown; purpose?: unknown; sections?: unknown };
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+}
+
+function briefPages(brief: Record<string, unknown> | null | undefined): BriefPage[] {
+  const pages = brief?.pages;
+  return Array.isArray(pages)
+    ? pages.filter((page): page is BriefPage => Boolean(page && typeof page === "object" && !Array.isArray(page)))
+    : [];
+}
+
+/** ASCII id from the route, so `/tjanster` is `#tjanster` and `/om-oss` is `#om-oss`. */
+export function suggestedPageAnchor(path: string): string {
+  const id = normalizeRoutePath(path)
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return id || "sida";
+}
+
+function sentence(value: string): string {
+  return /[.!?]$/.test(value) ? value : `${value}.`;
+}
+
+function summaryFor(route: PlannedRoute, page: BriefPage | undefined): string {
+  const purpose = text(page?.purpose);
+  const sections = Array.isArray(page?.sections) ? (page.sections as BriefSection[]) : [];
+  const headings = [...new Set(sections.map((section) => text(section?.heading)).filter(Boolean))].slice(0, 4);
+  const lines = [
+    purpose ? sentence(purpose) : `En egen sida för ${route.name.toLowerCase()}.`,
+    ...(headings.length ? [`Innehåll: ${headings.join(", ")}.`] : []),
+    "Byggs som ett följdbygge: avsnittet på startsidan blir en egen sida och menyn länkar dit.",
+  ];
+  const summary = lines.join(" ");
+  return summary.length > MAX_SUMMARY_CHARS ? `${summary.slice(0, MAX_SUMMARY_CHARS - 1).trimEnd()}…` : summary;
+}
+
+/** Routes the first build planned and then left out, in plan order, as suggestions. */
+export function describeSuggestedPages(
+  leftOut: readonly PlannedRoute[],
+  brief: Record<string, unknown> | null | undefined,
+): SuggestedPage[] {
+  const pages = briefPages(brief);
+  const seen = new Set<string>();
+  const suggestions: SuggestedPage[] = [];
+  for (const route of leftOut) {
+    const path = normalizeRoutePath(route.path);
+    if (path === "/" || path.includes("[") || seen.has(path)) continue;
+    seen.add(path);
+    const page = pages.find((entry) => briefPagePath(entry) === path);
+    // `buildRoutesFromBrief` names an unnamed brief page "Page"; the path reads better.
+    const segment = path.split("/").filter(Boolean).at(-1)?.replace(/[-_]+/g, " ") ?? "";
+    const fromPath = segment ? segment.charAt(0).toUpperCase() + segment.slice(1) : path;
+    const name = text(page?.name) || (route.name.trim() && route.name.trim() !== "Page" ? route.name.trim() : fromPath);
+    suggestions.push({ path, name, summary: summaryFor({ ...route, name }, page), anchor: suggestedPageAnchor(path) });
+    if (suggestions.length >= MAX_SUGGESTED_PAGES) break;
+  }
+  return suggestions;
+}
+
+/**
+ * The brief the code generation reads on a first build with suggestions:
+ * pages the plan left out are dropped from the brief's page list, and the home
+ * page gets one short section per left-out page, with the id the menu links to.
+ * Without suggestions the brief is returned as it is.
+ */
+export function scopeBriefToPlannedPages(
+  brief: Record<string, unknown> | null | undefined,
+  plan: RoutePlan | null | undefined,
+): Record<string, unknown> | null {
+  const suggestions = plan?.suggestedPages ?? [];
+  if (!brief || suggestions.length === 0) return brief ?? null;
+  const pages = briefPages(brief);
+  if (pages.length === 0) return brief;
+  const planned = new Set((plan?.routes ?? []).map((route) => normalizeRoutePath(route.path)));
+  const kept = pages.filter((page) => planned.has(briefPagePath(page)));
+  const home = kept.find((page) => briefPagePath(page) === "/") ?? { name: "Start", path: "/", purpose: "", sections: [] };
+  const teaserSections = suggestions.map((suggestion) => {
+    const page = pages.find((entry) => briefPagePath(entry) === suggestion.path);
+    return {
+      type: "custom",
+      heading: suggestion.name,
+      bullets: [
+        ...(text(page?.purpose) ? [text(page?.purpose)] : []),
+        `Short section on the home page with id="${suggestion.anchor}": a heading and two or three sentences. Menu and footer link to "#${suggestion.anchor}" ("/#${suggestion.anchor}" from other pages). The page ${suggestion.path} is not built in this round; never link to it.`,
+      ],
+    };
+  });
+  const homeSections = Array.isArray(home.sections) ? home.sections : [];
+  const nextHome = { ...home, path: "/", sections: [...homeSections, ...teaserSections] };
+  return {
+    ...brief,
+    pages: [nextHome, ...kept.filter((page) => page !== home)],
+  };
+}
+
+function joinNames(names: string[]): string {
+  return names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} och ${names[names.length - 1]}`;
+}
+
+/**
+ * The first build's summary: one sentence in the chat text and one detail line
+ * per suggestion for the details drawer. `null` without suggestions.
+ */
+export function formatSuggestedPagesForCustomer(
+  suggestions: readonly SuggestedPage[] | null | undefined,
+): { sentence: string; details: string } | null {
+  if (!suggestions?.length) return null;
+  const names = suggestions.map((page) => `${page.name} (${page.path})`);
+  return {
+    sentence:
+      `Övriga ämnen ligger som avsnitt på startsidan, och menyn går till dem. Förslag på fler sidor: ${joinNames(names)}. ` +
+      `Skriv till exempel «Bygg en ny sida på ${suggestions[0]!.path}» eller be Alina, så bygger jag den som nästa steg.`,
+    details: `Sidförslag: ${suggestions.map((page) => `${page.name} (${page.path}): ${page.summary}`).join(" ")}`,
+  };
+}
+
+/** The follow-up order that builds one suggested page, for Alina's `start_build` or the composer. */
+export function suggestedPageBuildPrompt(page: SuggestedPage): string {
+  // «Bygg en ny sida på /path» is the wording the route plan reads as an
+  // explicit page order (`extractExplicitPathPages`), so the follow-up adds it.
+  return `Bygg en ny sida på ${page.path} för «${page.name}». ${page.summary} Flytta innehållet från avsnittet #${page.anchor} på startsidan till den nya sidan och låt menyn länka till ${page.path}.`;
+}
+
+/** Reads suggestions back from a persisted snapshot or stream meta. Invalid entries are dropped. */
+export function readSuggestedPages(value: unknown): SuggestedPage[] {
+  if (!Array.isArray(value)) return [];
+  const pages: SuggestedPage[] = [];
+  for (const entry of value.slice(0, MAX_SUGGESTED_PAGES)) {
+    if (!entry || typeof entry !== "object") continue;
+    const { path, name, summary, anchor } = entry as Record<string, unknown>;
+    if (typeof path !== "string" || !path.startsWith("/") || typeof name !== "string" || !name.trim()) continue;
+    pages.push({
+      path: normalizeRoutePath(path),
+      name: name.trim(),
+      summary: typeof summary === "string" ? summary.trim() : "",
+      anchor: typeof anchor === "string" && anchor ? anchor : suggestedPageAnchor(path),
+    });
+  }
+  return pages;
+}

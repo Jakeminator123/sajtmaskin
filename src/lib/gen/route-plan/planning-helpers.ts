@@ -916,7 +916,7 @@ export function detectExplicitPageCount(prompt: string): number | null {
   return null;
 }
 
-function briefPagePath(page?: BriefPageLike | null) {
+export function briefPagePath(page?: BriefPageLike | null) {
   return normalizeRoutePath(asString(page?.path) || inferPathFromPageName(asString(page?.name)));
 }
 

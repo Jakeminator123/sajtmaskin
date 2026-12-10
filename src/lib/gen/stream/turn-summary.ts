@@ -1,6 +1,7 @@
 import { appendStreamWarning, splitTrailingStreamWarning } from "@/lib/builder/stream-warning";
 import { extractAppRoutePathsFromFilePaths, normalizeRoutePath } from "../route-plan/path-utils";
-import type { PlannedRoute } from "../route-plan/route-plan-types";
+import { formatSuggestedPagesForCustomer } from "../route-plan/page-suggestions";
+import type { PlannedRoute, SuggestedPage } from "../route-plan/route-plan-types";
 
 /**
  * Deterministic end-of-turn summary for the builder chat.
@@ -68,6 +69,8 @@ export type TurnSummaryInput = {
   previousFiles?: ReadonlyArray<TurnSummaryFile> | null;
   /** Optional display names for saved page paths (init). */
   plannedRoutes?: ReadonlyArray<Pick<PlannedRoute, "path" | "name">> | null;
+  /** First build: planned pages left for later (`RoutePlan.suggestedPages`). */
+  suggestedPages?: ReadonlyArray<SuggestedPage> | null;
   /** Human labels of building blocks (dossiers) selected for this turn. */
   dossierLabels?: ReadonlyArray<string> | null;
   /** Deterministic autofix count (mechanical repairs such as missing imports). */
@@ -453,6 +456,7 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     files,
     previousFiles,
     plannedRoutes,
+    suggestedPages,
     dossierLabels,
     autofixFixCount = 0,
     rejectedShrinks,
@@ -499,7 +503,8 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
       [normalizeRoutePath(path), swedishRouteName(name.trim())]));
     const pageFiles = files.map(({ path }) => normalizePath(path))
       .filter((path) => PAGE_FILE_RE.test(path.replace(/^src\//, "")));
-    const routes = extractAppRoutePathsFromFilePaths(pageFiles)
+    const routePaths = extractAppRoutePathsFromFilePaths(pageFiles);
+    const routes = routePaths
       .map((path) => plannedNames.get(path) || (path === "/" ? "Startsida" : path));
     const authored = files.filter((file) => !HOUSEKEEPING_FILE_RE.test(normalizePath(file.path)));
     sentences.push("Klart — jag har byggt en första version av sajten och sparat den.");
@@ -509,6 +514,16 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
       );
     }
     if (dossiers.length > 0) sentences.push(`Den använder ${dossierPhrase}.`);
+    // Ägarbeslut 2026-12-10: also after the model's own prose, so the customer
+    // always sees which pages can be built next.
+    const suggestions = formatSuggestedPagesForCustomer(
+      suggestedPages?.filter(({ path }) => !routePaths.includes(normalizeRoutePath(path))),
+    );
+    if (suggestions) {
+      addOutcome(suggestions.sentence);
+      technical.push(suggestions.details);
+      outcomeTechnical.push(suggestions.details);
+    }
     sentences.push(EXAMPLE_FACTS_NOTE);
     // Hela projektet, inte bara filerna i svaret: kortet räknar «N filer i
     // svaret», och de två siffrorna får inte läsas som samma sak (V-12).

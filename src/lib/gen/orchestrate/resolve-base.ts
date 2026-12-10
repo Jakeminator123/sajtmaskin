@@ -24,6 +24,7 @@ import { detectRequestedDossierIds } from "@/lib/builder/dossier-id-request";
 import { detectCapabilityRemoval } from "@/lib/builder/follow-up-capability-removal";
 import { getExcludedFeatureRoutePaths } from "../route-plan/route-patterns";
 import { hasExplicitOnePageWebsite, scopeExcludedFeaturePages, scopeOnePageBrief } from "../route-plan/planning-helpers";
+import { scopeBriefToPlannedPages } from "../route-plan/page-suggestions";
 import { resolveInitDossierExclusions } from "../dossiers/init-exclusions";
 import { isCapabilityNegated } from "@/lib/builder/prompt-negation";
 import {
@@ -1424,8 +1425,11 @@ export async function resolveOrchestrationBase(
     routePlan,
     preGenerationContracts,
     capabilities,
+    // First build with suggested pages: the brief's left-out pages become short
+    // home page sections, so the code generation does not build them as pages.
     effectiveBrief: brief && resolvedMode === "followUp" && designPlan
-      ? { ...brief, primaryCallToAction: designPlan.primaryAction } : brief,
+      ? { ...brief, primaryCallToAction: designPlan.primaryAction }
+      : resolvedMode === "init" ? scopeBriefToPlannedPages(brief, routePlan) : brief,
     customerIntent,
     ...(interpretationDecision && { interpretationDecision }),
     buildSpec,

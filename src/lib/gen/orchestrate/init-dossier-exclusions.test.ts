@@ -47,9 +47,15 @@ describe("guided init dossier exclusions", () => {
     expect(before.dossierSelection?.byCapability[gallery]).toEqual([gallery]);
     expect(after.dossierSelection?.byCapability[gallery]).toBeUndefined();
     expect(after.effectiveBrief?.requestedCapabilities).toEqual(["booking"]);
-    expect(after.effectiveBrief?.pages).toEqual([{ path: "/", sections: [{ type: "hero" }] }, { path: "/contact" }]);
-    expect(before.routePlan.routes.map((route) => route.path)).toContain("/galleri");
-    expect(after.routePlan.routes.map((route) => route.path)).toEqual(["/", "/contact"]);
+    // The first build is one page (ägarbeslut 2026-12-10): the kept contact page
+    // is a suggestion and a home page section; the deselected gallery is neither.
+    expect(after.effectiveBrief?.pages).toEqual([{ path: "/", sections: [
+      { type: "hero" },
+      expect.objectContaining({ type: "custom", heading: "Contact" }),
+    ] }]);
+    expect(before.routePlan.suggestedPages?.map(({ path }) => path)).toContain("/galleri");
+    expect(after.routePlan.routes.map((route) => route.path)).toEqual(["/"]);
+    expect(after.routePlan.suggestedPages?.map(({ path }) => path)).toEqual(["/contact"]);
     expect(after.buildSpec.initBuildChoices).toMatchObject({ dossierIds: [booking], excludedDossierIds: [gallery] });
     expect(renderGenerationProfileBlock(after.buildSpec).join("\n")).toContain(gallery);
     expect(after.dossierSelection?.byCapability.booking).toEqual([booking]);
@@ -67,8 +73,10 @@ describe("guided init dossier exclusions", () => {
       { path: "/portfolio", name: "Portfolio", sections: [story, photoGrid] },
       { path: "/kontakt", name: "Kontakt", sections: [contact, embed] },
     ];
+    // Section scoping across several pages: a chosen count of four keeps the
+    // per-round ceiling instead of the first build's default of one page.
     const run = (excludedDossierIds?: string[], sourcePages = pages) => resolveOrchestrationBase({
-      prompt: "Visa öppettiderna.", generationMode: "init", buildIntent: "website", scaffoldMode: "off",
+      prompt: "Visa öppettiderna.", generationMode: "init", buildIntent: "website", scaffoldMode: "off", pageCountHint: 4,
       embeddingScaffoldMatch: false, initBuildChoices: excludedDossierIds ? { excludedDossierIds } : undefined,
       brief: { pages: sourcePages },
     }, { includeRemoteUiRecipes: false });

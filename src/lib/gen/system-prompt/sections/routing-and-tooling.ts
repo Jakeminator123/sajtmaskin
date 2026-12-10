@@ -55,6 +55,22 @@ export function renderExistingRoutePagesBlock(params: {
   ];
 }
 
+/**
+ * First build only (ägarbeslut 2026-12-10): pages the plan left for later are
+ * short home page sections with fixed ids, and the menu links to those ids.
+ */
+function renderSuggestedPagesLines(routePlan: RoutePlan): string[] {
+  const pages = routePlan.suggestedPages ?? [];
+  if (pages.length === 0) return [];
+  return [
+    "",
+    "### Topics left for later pages (sections on `/` now)",
+    "",
+    ...pages.map((page) => `- ${page.name}: a short section on \`/\` with \`id="${page.anchor}"\`; menu and footer link to \`#${page.anchor}\` (\`/#${page.anchor}\` from other pages). Never link to \`${page.path}\` and do not create that page.`),
+    "- Keep each of these sections short: a heading, two or three sentences and at most one call to action that points to an in-page target.",
+  ];
+}
+
 export function renderRoutePlanBlock(params: {
   routePlan: RoutePlan | null | undefined;
   buildSpec: BuildSpec | null | undefined;
@@ -114,6 +130,7 @@ export function renderRoutePlanBlock(params: {
       "",
       "- Never invent paths outside this list.",
       "- Sub-routes must render their own content; do not redirect sub-routes to `/` on mount.",
+      ...(isFollowUp ? [] : renderSuggestedPagesLines(routePlan)),
       "",
     );
   } else {
@@ -192,6 +209,7 @@ export function renderRoutePlanBlock(params: {
   } else {
     parts.push("", "- Keep the route structure compact unless the prompt clearly requires extra pages.");
   }
+  if (!isFollowUp) parts.push(...renderSuggestedPagesLines(routePlan));
   parts.push(
     "- Generate routes in the project's primary language only. Do not emit both '/contact' and '/kontakt' — pick one based on the brief locale.",
   );

@@ -91,8 +91,47 @@ function hasDedicatedLayout(files: readonly CodeFile[], page: CodeFile, home: re
   });
 }
 
+/**
+ * First build with suggested pages (ägarbeslut 2026-12-10): a literal link to a
+ * suggested page that this round did not build points at its home page section
+ * instead (`/tjanster` → `/#tjanster`), so no menu or footer link is dead.
+ * A page file the model made anyway keeps its links.
+ */
+export function linkSuggestedPagesToAnchors(files: CodeFile[], plan: RoutePlan | null | undefined): CodeFile[] {
+  const anchors = new Map((plan?.suggestedPages ?? [])
+    .filter(({ path }) => findAppRouterPageFiles(files, path).length === 0)
+    .map(({ path, anchor }) => [normalizeRoutePath(path), anchor]));
+  if (anchors.size === 0) return files;
+  return files.map((file) => {
+    if (!/\.[jt]sx?$/.test(file.path) || !file.content.includes("href")) return file;
+    const source = createTsxSourceFile(file.path, file.content);
+    const targets: ts.StringLiteralLike[] = [];
+    walk(source, (node) => {
+      const value = hrefValue(node, source);
+      if (!value) return;
+      const literals = ts.isStringLiteralLike(value)
+        ? [value]
+        : ts.isConditionalExpression(value)
+          ? [value.whenTrue, value.whenFalse].filter(ts.isStringLiteralLike)
+          : [];
+      for (const literal of literals) {
+        const route = hrefRoute(literal.text);
+        if (route && anchors.has(route) && !/[?#]/.test(literal.text)) targets.push(literal);
+      }
+    });
+    if (targets.length === 0) return file;
+    let content = file.content;
+    for (const literal of targets.sort((a, b) => b.pos - a.pos)) {
+      const anchor = anchors.get(hrefRoute(literal.text)!)!;
+      content = content.slice(0, literal.getStart(source) + 1) + "/#" + anchor + content.slice(literal.end - 1);
+    }
+    return { ...file, content };
+  });
+}
+
 /** Only retire a route when its entire static content is already rendered at a unique homepage anchor. */
 export function scopeOnePageDelivery(files: CodeFile[], plan: RoutePlan | null | undefined): CodeFile[] {
+  files = linkSuggestedPagesToAnchors(files, plan);
   if (!isExplicitOnePagePlan(plan)) return files;
   const home = findAppRouterPageFiles(files, "/");
   if (home.length !== 1) return files;

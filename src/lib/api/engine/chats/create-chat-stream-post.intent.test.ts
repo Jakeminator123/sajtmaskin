@@ -258,7 +258,9 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
         "Besökare får lämna omdömen utan konto.",
       ].join("\n\n") : order.prompt;
       expect(detectFollowUpCapabilities(message, { mode: "init" }).capabilityIds.includes("booking")).toBe(requested || sketchBookingKeyword);
-      expect(buildRoutePlan({ prompt: message, resolvedScaffold: null, generationMode: "init", buildIntent: "website" })
+      // The page word alone plans /booking under the per-round ceiling (the
+      // first build's default of one page would hide that the word matched).
+      expect(buildRoutePlan({ prompt: message, resolvedScaffold: null, generationMode: "init", buildIntent: "website", firstBuildPageCount: null })
         .routes.map(({ path }) => path)).toContain("/booking");
 
       vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(null as never);

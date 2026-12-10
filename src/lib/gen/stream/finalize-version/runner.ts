@@ -697,6 +697,7 @@ export async function finalizeAndSaveVersion(
       files: turnSummaryFiles,
       previousFiles: previousFiles ?? null,
       plannedRoutes: routePlan?.routes ?? null,
+      suggestedPages: routePlan?.suggestedPages ?? null,
       dossierLabels: resolveTurnSummaryDossierLabels({
         isFollowUp: buildSpec?.generationMode === "followUp",
         selectedDossiers,

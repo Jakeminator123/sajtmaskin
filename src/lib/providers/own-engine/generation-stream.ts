@@ -124,6 +124,11 @@ export interface GenerationStreamMeta extends Record<string, unknown> {
   mutedCapabilities?: string[];
   /** Provider-specific dossier ids deferred by the F2 mute. */
   mutedDossierIds?: string[];
+  /**
+   * First build only: planned pages left for later (`RoutePlan.suggestedPages`).
+   * Persisted on the orchestration snapshot, where Alina's context reads them.
+   */
+  suggestedPages?: import("@/lib/gen/route-plan/route-plan-types").SuggestedPage[];
   /** Swedish user-facing names for `mutedCapabilities` (dossier labels). */
   mutedCapabilityLabels?: string[];
   /**
