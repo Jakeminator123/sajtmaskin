@@ -30,7 +30,8 @@ import { devLogAppend, devLogFinalizeSite } from "@/lib/logging/dev-log";
 import { errorLog, warnLog } from "@/lib/utils/debug";
 import { emitOwnEngineToolCallSse } from "./generation-stream-tools";
 import { runOwnEngineStreamPostFinalize } from "./generation-stream-post-finalize";
-import { classifyProviderError } from "./provider-error-messages";
+import { classifyProviderError, isOurFault } from "./provider-error-messages";
+import { OUR_FAULT_LOG_PREFIX } from "@/lib/db/chat-repository/generation-logs";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import type { CodeFile } from "@/lib/gen/parser";
@@ -353,6 +354,52 @@ export function createOwnEngineGenerationStream(
        * outside Vercel's logs.
        */
       let providerFault: { message: string; code: string | null } | null = null;
+      /**
+       * An exception outside the catalog was thrown in this stream: our own
+       * code failed (`isOurFault`). Like `providerFault`, the turn is not the
+       * customer's failure. A pipeline `error` event never sets it: those are
+       * the pipeline's diagnoses of the model's answer (silent output, an
+       * aborted answer), which stay the customer's turn as before.
+       */
+      let internalFault: { message: string; code: string | null } | null = null;
+      const noteStreamFault = (
+        classified: ReturnType<typeof classifyProviderError>,
+        options: { forcedProviderFault?: boolean; thrown?: boolean } = {},
+      ) => {
+        if (classified.providerFault || options.forcedProviderFault) {
+          providerFault = { message: classified.userMessage, code: classified.code };
+        } else if (options.thrown && isOurFault(classified) && !postFinalizeError) {
+          // A post-finalize failure is the campaign's own refusal of an
+          // ineligible version (`credits-handler.ts`) or a billing write; we
+          // cannot tell them apart here, so it keeps counting as before.
+          internalFault = { message: classified.userMessage, code: classified.code };
+        }
+      };
+      /**
+       * Jakobs beslut 2026-12-10: a turn that failed because of us must not
+       * count against the campaign's three failed attempts or its day cap.
+       * The failed generation row carries `OUR_FAULT_LOG_PREFIX`; one per turn.
+       */
+      let ourFaultRecorded = false;
+      const recordOurFault = async (fault: { message: string; code: string | null }) => {
+        if (ourFaultRecorded) return;
+        ourFaultRecorded = true;
+        await chatRepo
+          .logGeneration(
+            chatId,
+            engineModel,
+            {},
+            Date.now() - engineStartedAt,
+            false,
+            `${OUR_FAULT_LOG_PREFIX}${fault.code ? `${fault.message} (${fault.code})` : fault.message}`,
+          )
+          .catch((err: unknown) => {
+            warnLog("engine", "Could not persist our-fault generation log", {
+              chatId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          });
+      };
 
       /**
        * `endedAsDesigned` marks the terminal states the run CHOSE rather than
@@ -397,23 +444,8 @@ export function createOwnEngineGenerationStream(
         // Make the failure visible where generations are counted. Without this
         // row the run exists only as an `engine_chats` entry, which reads as
         // "user never generated" rather than "generation was impossible".
-        await chatRepo
-          .logGeneration(
-            chatId,
-            engineModel,
-            {},
-            Date.now() - engineStartedAt,
-            false,
-            providerFault.code
-              ? `${providerFault.message} (${providerFault.code})`
-              : providerFault.message,
-          )
-          .catch((err: unknown) => {
-            warnLog("engine", "Could not persist provider-fault generation log", {
-              chatId,
-              error: err instanceof Error ? err.message : String(err),
-            });
-          });
+        // The prefix keeps the turn out of the campaign's failed attempts.
+        await recordOurFault(providerFault);
       };
 
       const finishWithoutVersion = async (
@@ -475,6 +507,8 @@ export function createOwnEngineGenerationStream(
           message: options?.userMessage ?? null,
         });
         devLogFinalizeSite();
+        // Our own code failed and nothing was saved: not the customer's failure.
+        if (!awaitingInput && !providerFault && internalFault) await recordOurFault(internalFault);
         await commitCreditsUnlessProviderFault({ endedAsDesigned: awaitingInput });
         if (terminalMessagePersisted && !confirmedFailure && !artifactMayExist &&
             (awaitingInput || reason === F3_TOOL_ONLY_EXHAUSTED_REASON)) await confirmCompletion();
@@ -957,9 +991,7 @@ export function createOwnEngineGenerationStream(
                 errorLog("engine", "Pipeline stream failed", data);
                 // The pipeline already classified this once; trust its verdict
                 // when present so a fault cannot be lost in re-wrapping.
-                if (classified.providerFault || data?.providerFault === true) {
-                  providerFault = { message: classified.userMessage, code: classified.code };
-                }
+                noteStreamFault(classified, { forcedProviderFault: data?.providerFault === true });
                 fallbackVerificationSummary = `Återställd ofullständig version efter streamfel: ${classified.userMessage}`;
                 safeEnqueue(
                   enc.encode(
@@ -986,9 +1018,7 @@ export function createOwnEngineGenerationStream(
         hadPipelineError = true;
         errorLog("engine", "Engine streaming error", error);
         const classified = classifyProviderError(error, "Engine streaming failed");
-        if (classified.providerFault) {
-          providerFault = { message: classified.userMessage, code: classified.code };
-        }
+        noteStreamFault(classified, { thrown: true });
         fallbackVerificationSummary = `Återställd ofullständig version efter streamfel: ${classified.userMessage}`;
         safeEnqueue(
           enc.encode(
@@ -1080,6 +1110,10 @@ export function createOwnEngineGenerationStream(
                 handleCustomerFormScopeError,
               });
               if (fallbackFinalized) {
+                // A partial version saved after our fault never holds a free
+                // campaign slot, so mark the turn as ours (`recordOurFault`).
+                const fault = providerFault ?? internalFault;
+                if (fault) await recordOurFault(fault);
                 // The saved row is not a recovered failure until the mark is
                 // confirmed. Null and thrown marks leave passed/promoted
                 // untouched — emitting that stale version, or running

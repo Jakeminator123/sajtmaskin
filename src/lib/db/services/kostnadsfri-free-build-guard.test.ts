@@ -5,6 +5,8 @@ import { PgDialect } from "drizzle-orm/pg-core";
 
 vi.mock("@/lib/db/client", () => ({ db: {}, dbConfigured: false }));
 
+const { OUR_FAULT_LOG_PREFIX } = await import("@/lib/db/chat-repository/generation-logs");
+
 const {
   KOSTNADSFRI_DAILY_FREE_BUILDS_DEFAULT,
   KOSTNADSFRI_MAX_FAILED_FREE_ATTEMPTS,
@@ -95,6 +97,7 @@ describe("admission counters (SQL run against SQLite)", () => {
     sqlite.exec(`create table generation_billings (version_id text, chat_id text, campaign_entitlement_id text,
       campaign_phase text, free_generation_eligible integer, price_breakdown text, created_at text)`);
     sqlite.exec("create table engine_messages (id text, chat_id text, role text, created_at text)");
+    sqlite.exec("create table engine_generation_logs (id text, chat_id text, success integer, error_message text, created_at text)");
     sqlite.exec("create table kostnadsfri_pages (id integer, extra_data text)");
     const mail = (chatId: string) => ({ quickBuilder: { version: 1, chatId, origin: "mail" } });
     sqlite.prepare("insert into kostnadsfri_pages values (1, ?)").run(JSON.stringify(mail("mail-a")));
@@ -119,6 +122,10 @@ describe("admission counters (SQL run against SQLite)", () => {
   let seq = 0;
   function message(chat: string, at: string, role = "user") {
     sqlite.prepare("insert into engine_messages values (?, ?, ?, ?)").run(`m${++seq}`, chat, role, at);
+  }
+  /** The failed generation row `generation-stream.ts` writes for a turn. */
+  function failedLog(chat: string, at: string, errorMessage: string) {
+    sqlite.prepare("insert into engine_generation_logs values (?, ?, 0, ?, ?)").run(`l${++seq}`, chat, errorMessage, at);
   }
   /** Production writes `free_generation_eligible = false` for every row of a quick chat. */
   function bill(row: { chat: string; entitlement?: string | null; phase?: string | null; breakdown?: object | null; eligible?: boolean }) {
@@ -189,4 +196,49 @@ describe("admission counters (SQL run against SQLite)", () => {
     bill({ chat: "mail-a", entitlement: "ent", phase: "followup" });
     expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(3);
   });
+
+  // Jakobs beslut 2026-12-10: bara kundens egna misslyckanden räknas.
+  describe("a turn that failed because of us", () => {
+    const quota = `${OUR_FAULT_LOG_PREFIX}Något gick fel hos Sajtmaskin, inte hos dig. (insufficient_quota)`;
+
+    it("counts neither against the three failed attempts nor against the day", async () => {
+      const morning = new Date("2026-12-07T08:00:00.000Z");
+      message("mail-a", "2026-12-07T07:00:00.000Z"); // quota spent: ours
+      failedLog("mail-a", "2026-12-07T07:01:00.000Z", quota);
+      message("mail-a", "2026-12-07T07:10:00.000Z"); // our own code failed
+      failedLog("mail-a", "2026-12-07T07:11:00.000Z", `${OUR_FAULT_LOG_PREFIX}Engine streaming failed`);
+      message("mail-a", "2026-12-07T07:20:00.000Z"); // provider timeout: ours
+      failedLog("mail-a", "2026-12-07T07:21:00.000Z", `${OUR_FAULT_LOG_PREFIX}Något gick tillfälligt fel hos Sajtmaskin, inte hos dig. (504)`);
+      expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(0);
+      expect(await countQuickFreeBuildsToday(tx, morning)).toBe(0);
+      expect(decideQuickFreeBuildBlock({ limit: 150, usedToday: 0, failedAttempts: 0 })).toBeNull();
+    });
+
+    it("still counts the customer's own failures, and the third one blocks as before", async () => {
+      message("mail-a", "2026-12-07T07:00:00.000Z"); // ours
+      failedLog("mail-a", "2026-12-07T07:01:00.000Z", quota);
+      message("mail-a", "2026-12-07T07:10:00.000Z"); // the customer's: no mark
+      failedLog("mail-a", "2026-12-07T07:11:00.000Z", "Underlaget blev för långt för att bygga på en gång.");
+      message("mail-a", "2026-12-07T07:20:00.000Z"); // the customer's: aborted, no row
+      expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(2);
+      expect(decideQuickFreeBuildBlock({ limit: 150, usedToday: 3, failedAttempts: 2 })).toBeNull();
+
+      message("mail-a", "2026-12-07T07:30:00.000Z"); // third customer failure
+      const failed = await countFailedQuickFreeAttempts(tx, "mail-a");
+      expect(failed).toBe(KOSTNADSFRI_MAX_FAILED_FREE_ATTEMPTS);
+      expect(decideQuickFreeBuildBlock({ limit: 150, usedToday: 4, failedAttempts: failed })).toBe("failed_attempts");
+      expect(await countQuickFreeBuildsToday(tx, new Date("2026-12-07T08:00:00.000Z"))).toBe(3);
+    });
+
+    it("subtracts only marks of direct-link chats from the day, and only today's", async () => {
+      message("mail-b", "2026-12-07T07:00:00.000Z");
+      failedLog("mail-b", "2026-12-07T07:01:00.000Z", quota);
+      failedLog("mail-a", "2026-12-06T22:00:00.000Z", quota); // yesterday in Stockholm
+      failedLog("ordinary", "2026-12-07T07:05:00.000Z", quota); // not a direct-link builder
+      message("mail-a", "2026-12-07T07:10:00.000Z");
+      expect(await countQuickFreeBuildsToday(tx, new Date("2026-12-07T08:00:00.000Z"))).toBe(1);
+      expect(await countFailedQuickFreeAttempts(tx, "mail-b")).toBe(0);
+    });
+  });
 });
+

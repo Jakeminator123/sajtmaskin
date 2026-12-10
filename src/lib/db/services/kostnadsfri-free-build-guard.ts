@@ -1,8 +1,9 @@
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { isFreeGenerationModelTier } from "@/lib/credits/pricing";
 import type { db } from "@/lib/db/client";
-import { engineMessages, generationBillings, kostnadsfriPages } from "@/lib/db/schema";
+import { engineGenerationLogs, engineMessages, generationBillings, kostnadsfriPages } from "@/lib/db/schema";
 import { QUICK_BUILDER_CAMPAIGN_PHASES } from "@/lib/kostnadsfri/quick-builder-campaign";
+import { OUR_FAULT_LOG_PREFIX } from "@/lib/db/chat-repository/generation-logs";
 
 /**
  * Cost guards for campaign-free builds in builders opened from the mail's own
@@ -26,6 +27,12 @@ import { QUICK_BUILDER_CAMPAIGN_PHASES } from "@/lib/kostnadsfri/quick-builder-c
  * aborted, failed or ineligible run is counted as well (it cost provider
  * tokens) and a build still running counts toward the day. Answers to an
  * integration question write their row before the gate and count too.
+ *
+ * Except a turn that failed because of us (Jakobs beslut 2026-12-10): a
+ * provider fault (our account, quota, capacity, timeout) or our own code. The
+ * stream marks such a turn with one failed generation row carrying
+ * `OUR_FAULT_LOG_PREFIX` (`generation-stream.ts`, `isOurFault`), and both
+ * counters subtract those rows. The customer's own failures count as before.
  *
  * The classic campaign path (password, guide, login, and the quick proposal the
  * password leads to) carries no origin and is never counted or capped; only the
@@ -99,6 +106,11 @@ function toCount(rows: Array<{ count: number | string }>): number {
   return Number(rows[0]?.count ?? 0);
 }
 
+/** The failed generation row of a turn that failed because of us. */
+function ourFaultTurn() {
+  return sql`${engineGenerationLogs.errorMessage} like ${`${OUR_FAULT_LOG_PREFIX}%`}`;
+}
+
 /** Chats of builders opened from the mail's own link (`extra_data.quickBuilder.origin = "mail"`). */
 function mailQuickBuilderChatIds() {
   return sql`(select ${kostnadsfriPages.extra_data} -> 'quickBuilder' ->> 'chatId' from ${kostnadsfriPages} where ${kostnadsfriPages.extra_data} -> 'quickBuilder' ->> 'origin' = 'mail')`;
@@ -109,14 +121,24 @@ function mailQuickBuilderChatIds() {
  * invitations: one customer user row per admitted build, whatever its outcome.
  */
 export async function countQuickFreeBuildsToday(tx: GuardTransaction, now: Date = new Date()): Promise<number> {
-  return toCount(await tx
+  const dayStart = stockholmDayStart(now);
+  const turns = toCount(await tx
     .select({ count: sql<number | string>`count(*)` })
     .from(engineMessages)
     .where(and(
       eq(engineMessages.role, "user"),
-      gte(engineMessages.createdAt, stockholmDayStart(now)),
+      gte(engineMessages.createdAt, dayStart),
       sql`${engineMessages.chatId} in ${mailQuickBuilderChatIds()}`,
     )));
+  const ours = toCount(await tx
+    .select({ count: sql<number | string>`count(*)` })
+    .from(engineGenerationLogs)
+    .where(and(
+      gte(engineGenerationLogs.createdAt, dayStart),
+      sql`${engineGenerationLogs.chatId} in ${mailQuickBuilderChatIds()}`,
+      ourFaultTurn(),
+    )));
+  return Math.max(0, turns - ours);
 }
 
 /**
@@ -132,7 +154,7 @@ export async function countQuickFreeBuildsToday(tx: GuardTransaction, now: Date 
  * Conservative on purpose: a turn that never asked for a build (an answer to an
  * integration question, a plan-mode turn paid with credits) or a paid run also
  * counts as failed. All of them cost a turn; at most they end the free changes
- * early, never a paid run.
+ * early, never a paid run. A turn that failed because of us does not count.
  */
 export async function countFailedQuickFreeAttempts(tx: GuardTransaction, chatId: string): Promise<number> {
   const turns = toCount(await tx
@@ -147,5 +169,9 @@ export async function countFailedQuickFreeAttempts(tx: GuardTransaction, chatId:
       sql`${generationBillings.campaign_entitlement_id} is not null`,
       inArray(generationBillings.campaign_phase, [...QUICK_BUILDER_CAMPAIGN_PHASES]),
     )));
-  return Math.max(0, turns - kept);
+  const ours = toCount(await tx
+    .select({ count: sql<number | string>`count(*)` })
+    .from(engineGenerationLogs)
+    .where(and(eq(engineGenerationLogs.chatId, chatId), ourFaultTurn())));
+  return Math.max(0, turns - kept - ours);
 }

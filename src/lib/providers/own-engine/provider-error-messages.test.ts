@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   classifyProviderError,
+  isOurFault,
   OUTPUT_TRUNCATED_SV,
   PROVIDER_ERROR_CATALOG,
 } from "./provider-error-messages";
@@ -277,5 +278,21 @@ describe("customer text for a provider fault", () => {
       expect(result.userMessage).not.toMatch(/prompt|scope|trunkera|kontext|provider|OpenAI/i);
     }
     expect(classifyProviderError({ code: "output_truncated" }).userMessage).toBe(OUTPUT_TRUNCATED_SV);
+  });
+});
+
+// Jakobs beslut 2026-12-10: spärren räknar bara kundens egna misslyckanden.
+describe("isOurFault", () => {
+  it.each([
+    ["a spent quota", { code: "insufficient_quota" }, true],
+    ["a revoked key", { status: 401 }, true],
+    ["a provider timeout", { status: 504 }, true],
+    ["a capacity response", { code: "rate_limit_exceeded" }, true],
+    ["an exception outside the catalog", new Error("Failed query: insert"), true],
+    ["too long a prompt", { code: "context_length_exceeded" }, false],
+    ["a truncated answer", { code: "output_truncated" }, false],
+    ["too large an upload", { status: 413 }, false],
+  ])("%s", (_label, error, ours) => {
+    expect(isOurFault(classifyProviderError(error))).toBe(ours);
   });
 });

@@ -260,6 +260,14 @@ gratisplats: avbrutna och misslyckade byggen, en version som lämnade tillbaka
 platsen, men också svar på en integrationsfråga och betalda turer. Skyddet kan
 alltså ta slut på gratisändringarna tidigare, men det stoppar aldrig ett betalt
 bygge. En version som väntar på verifiering håller sin plats och räknas inte.
+En tur som misslyckades på grund av oss räknas varken mot de tre försöken eller
+mot dygnstaket (Jakobs beslut 2026-12-10). Det gäller leverantörsfel, slut
+kvot, timeout och kapacitetssvar (`providerFault`) och undantag i vår egen kod
+(`isOurFault` i `provider-error-messages.ts`). Strömmen märker en sådan tur
+med en misslyckad rad i `engine_generation_logs` som börjar med
+`OUR_FAULT_LOG_PREFIX`, och båda räknarna drar av de raderna. Kundens egna
+misslyckanden räknas som förut: för lång beställning, avklippt svar, en modell
+som inte svarade, en avbruten tur och en version som lämnade tillbaka platsen.
 Gratis gäller bara Låg, Mellan och Hög, och sedan 2026-12-07 på alla vägar:
 kreditgrinden skickar körningens nivå till kampanjpolicyn, och i en byggare från
 mejlets direktlänk lämnar uppföljningsströmmen dessutom kampanjen utanför

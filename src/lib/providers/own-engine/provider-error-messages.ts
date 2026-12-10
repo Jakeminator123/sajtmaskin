@@ -235,3 +235,16 @@ export function classifyProviderError(
   }
   return { userMessage: fallback, code, permanent: false, providerFault: false };
 }
+
+/**
+ * A turn that failed because of us, not the customer (Jakobs beslut
+ * 2026-12-10): a provider fault (`providerFault`: our account, quota, a
+ * capacity or timeout response) or an error outside the catalog, which is our
+ * own code. Catalog rows without `providerFault` (too long a prompt, a
+ * truncated answer, too large an upload) are the customer's request and are
+ * not ours.
+ */
+export function isOurFault(classified: ProviderErrorClassification): boolean {
+  return classified.providerFault ||
+    !PROVIDER_ERROR_CATALOG.some((mapping) => mapping.sv === classified.userMessage);
+}

@@ -53,6 +53,7 @@ vi.mock("@/lib/utils/debug", () => ({
 }));
 
 import { PartialFileOutputError } from "@/lib/gen/stream/finalize-version/errors";
+import { OUR_FAULT_LOG_PREFIX } from "@/lib/db/chat-repository/generation-logs";
 import { createOwnEngineGenerationStream } from "./generation-stream";
 import { runOwnEngineStreamPostFinalize } from "./generation-stream-post-finalize";
 import { devLogAppend } from "@/lib/logging/dev-log";
@@ -1230,6 +1231,59 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     expect(loggedModel).toBe("gpt-5.4");
     expect(success).toBe(false);
     expect(String(message)).toContain("invalid_api_key");
+    // Jakobs beslut 2026-12-10: the campaign's failed attempts skip our faults.
+    expect(String(message).startsWith(OUR_FAULT_LOG_PREFIX)).toBe(true);
+  });
+
+  // Jakobs beslut 2026-12-10: spärren räknar bara kundens egna misslyckanden.
+  // The stream marks a turn that failed because of us once; the customer's own
+  // failures and the pipeline's diagnoses of the model's answer stay unmarked.
+  describe("marks a turn that failed because of us for the campaign guard", () => {
+    const ourFaultRows = () => logGenerationMock.mock.calls
+      .filter((call) => String(call[5] ?? "").startsWith(OUR_FAULT_LOG_PREFIX));
+
+    it.each([
+      ["a spent quota", { message: "Quota", code: "insufficient_quota" }],
+      ["a provider timeout", { message: "Gateway timeout", status: 504 }],
+      ["a capacity response", { message: "Overloaded", code: "rate_limit_exceeded" }],
+    ])("%s", async (_label, error) => {
+      await collectSseEvents(createOwnEngineGenerationStream(providerFaultParams("chat_ours", error)));
+      expect(ourFaultRows()).toHaveLength(1);
+      expect(ourFaultRows()[0]?.[0]).toBe("chat_ours");
+    });
+
+    it("an exception in our own code", async () => {
+      const error = Object.assign(new Error("Failed query: insert into engine_versions"), { code: "DB_FAIL" });
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams("chat_our_code", {}),
+        pipelineStream: new ReadableStream({ start(controller) { controller.error(error); } }),
+      }));
+      expect(ourFaultRows()).toHaveLength(1);
+      expect(String(ourFaultRows()[0]?.[5])).toBe(`${OUR_FAULT_LOG_PREFIX}Engine streaming failed`);
+      expect(String(ourFaultRows()[0]?.[5])).not.toMatch(/Failed query|DB_FAIL/);
+    });
+
+    it("once for a partial version saved after a provider fault", async () => {
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams("chat_partial_ours", {}),
+        pipelineStream: pipelineStreamFromSsePayload(
+          formatSSEEvent("content", { text: "generated output" }) +
+            formatSSEEvent("error", { message: "Upstream 502", status: 502, providerFault: true }),
+        ),
+      }));
+      expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(1);
+      expect(ourFaultRows()).toHaveLength(1);
+    });
+
+    it.each([
+      ["too long a prompt", { message: "Too long", code: "context_length_exceeded" }],
+      ["a truncated answer", { message: "Truncated", code: "output_truncated" }],
+      ["a silent model", { message: "Model produced no text events (silent output)." }],
+      ["an aborted model answer", { message: "Modellens svar avbröts innan någon kod kom fram." }],
+    ])("not for %s", async (_label, error) => {
+      await collectSseEvents(createOwnEngineGenerationStream(providerFaultParams("chat_customer", error)));
+      expect(ourFaultRows()).toHaveLength(0);
+    });
   });
 
   it("does not expose raw pipeline diagnostics in public SSE or dev logs", async () => {

@@ -4,6 +4,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import {
   appProjects,
+  engineGenerationLogs,
   engineMessages,
   generationBillings,
   kostnadsfriCampaignEntitlements,
@@ -69,7 +70,7 @@ function useFixture(page: object, entitlement: object) {
     select: (fields?: Record<string, SQL>) => ({
       from: (table: unknown) => ({
         where: (where: SQL) => {
-          if (table === generationBillings || table === engineMessages) {
+          if (table === generationBillings || table === engineMessages || table === engineGenerationLogs) {
             const columns = sql.join(Object.entries(fields ?? {}).map(([key, value]) => sql`${value} as ${sql.identifier(key)}`), sql`, `);
             return Promise.resolve(runSql(sql`select ${columns} from ${table} where ${where}`));
           }
@@ -100,6 +101,11 @@ function turn(at: string, chat = "chat") {
   sqlite.prepare("insert into engine_messages values (?, ?, 'user', ?)").run(`m${++seq}`, chat, at);
 }
 
+/** The failed generation row `generation-stream.ts` writes for a turn. */
+function failedLog(at: string, errorMessage: string, chat = "chat") {
+  sqlite.prepare("insert into engine_generation_logs values (?, ?, 0, ?, ?)").run(`l${++seq}`, chat, errorMessage, at);
+}
+
 function storePage(id: number, extra: object) {
   sqlite.prepare("insert into kostnadsfri_pages values (?, ?)").run(id, JSON.stringify(extra));
 }
@@ -115,6 +121,7 @@ beforeEach(() => {
   sqlite.exec(`create table generation_billings (version_id text, chat_id text, campaign_entitlement_id text,
     campaign_phase text, campaign_free_applied integer, free_generation_eligible integer, price_breakdown text, created_at text)`);
   sqlite.exec("create table engine_messages (id text, chat_id text, role text, created_at text)");
+  sqlite.exec("create table engine_generation_logs (id text, chat_id text, success integer, error_message text, created_at text)");
   sqlite.exec("create table kostnadsfri_pages (id integer, extra_data text)");
   storePage(7, quickPage.extra_data);
   useFixture(quickPage, quickEntitlement);
@@ -190,6 +197,27 @@ describe("quick campaign policy with cost guards", () => {
 
     // Ineligible version: a turn that ended without any billing row.
     turn("2026-12-05T10:40:00.000Z");
+    await expect(quickPolicy()).resolves.toMatchObject({ benefit: null, quickBlocked: "failed_attempts" });
+  });
+
+  // Jakobs beslut 2026-12-10: spärren räknar bara kundens egna misslyckanden.
+  it("does not count turns that failed because of us, but blocks on the third customer failure", async () => {
+    const { OUR_FAULT_LOG_PREFIX } = await import("@/lib/db/chat-repository/generation-logs");
+    for (const [at, detail] of [
+      ["2026-12-05T10:00:00.000Z", "Något gick fel hos Sajtmaskin, inte hos dig. (insufficient_quota)"],
+      ["2026-12-05T10:10:00.000Z", "Något gick tillfälligt fel hos Sajtmaskin, inte hos dig. (504)"],
+      ["2026-12-05T10:20:00.000Z", "Engine streaming failed"],
+    ]) {
+      turn(at);
+      failedLog(at.replace(":00.000Z", ":30.000Z"), `${OUR_FAULT_LOG_PREFIX}${detail}`);
+    }
+    expect((await quickPolicy())?.benefit?.phase).toBe("quick_followup_1");
+
+    turn("2026-12-05T10:30:00.000Z");
+    failedLog("2026-12-05T10:30:30.000Z", "Underlaget blev för långt för att bygga på en gång.");
+    turn("2026-12-05T10:40:00.000Z");
+    expect((await quickPolicy())?.benefit?.phase).toBe("quick_followup_1");
+    turn("2026-12-05T10:50:00.000Z");
     await expect(quickPolicy()).resolves.toMatchObject({ benefit: null, quickBlocked: "failed_attempts" });
   });
 
