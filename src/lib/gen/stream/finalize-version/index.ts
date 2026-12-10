@@ -8,5 +8,5 @@
  */
 
 export type { FinalizeParams, FinalizeResult } from "./types";
-export { EmptyGenerationError, PartialFileOutputError } from "./errors";
+export { ChangeNotAppliedError, EmptyGenerationError, PartialFileOutputError } from "./errors";
 export { finalizeAndSaveVersion } from "./runner";

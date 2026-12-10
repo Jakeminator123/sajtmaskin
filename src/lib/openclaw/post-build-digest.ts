@@ -73,9 +73,10 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 /**
- * Ändringsskyddet backade hela följdändringen och versionen är en kopia av
- * basen (`describeRevertedChange` i `turn-summary.ts`, via `done`). Statusen
- * säger bara hur kopian klarade kontrollerna; «klar» om den var fel besked
+ * Ändringsskyddet backade hela följdändringen, så ingen ny version skapades
+ * och basen är kvar (`describeRevertedChange` i `turn-summary.ts`, via `done`,
+ * ägarbeslut 2026-12-10). Resultatraden gäller då basen; statusen
+ * säger bara hur basen klarade kontrollerna; «klar» om den var fel besked
  * (nattbyggena 1 och 27, 2026-12-09).
  */
 export type ChangeNotApplied = { reason: string };

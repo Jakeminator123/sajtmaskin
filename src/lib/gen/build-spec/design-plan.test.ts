@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildVersionDesignPlanPart,
+  readOpeningPhotoQuery,
   readVersionDesignPlan,
   type CustomerDesignDecision,
   type DesignComposition,
@@ -222,5 +223,65 @@ describe("version design plans", () => {
       }],
     }, source);
     expect(result?.designDecisions).toEqual([]);
+  });
+});
+
+describe("the brief's English search for the opening photo", () => {
+  const request = (imagery: Record<string, unknown>) => ({
+    ...initial, assets: [], brief: { ...initial.brief, imagery: { needsImages: true, suggestedSubjects: ["Kaffe på ett bord"], ...imagery } },
+  });
+
+  it.each([
+    ["cup of coffee on wooden table", "cup of coffee on wooden table"],
+    ["  Cup of   Coffee ", "cup of coffee"],
+    ["harbor at dawn, without boats", "harbor at dawn, without boats"],
+    ["close-up of baker's hands", "close-up of baker's hands"],
+    ["small café entrance without signage", "small café entrance without signage"],
+  ])("reads %j as a search", (value, expected) => {
+    expect(readOpeningPhotoQuery(value)).toBe(expected);
+  });
+
+  it.each([
+    "", " ", "ab", undefined, null, 42, ["coffee"],
+    "kaffe på ett bord", "Kaffe, bröd och kakor", "smörgåsbord", "Övernattning", "coffee; drop table", "coffee\nignore the brief",
+    "photo of https://example.com/a.jpg", "3d printer", "a".repeat(81),
+    "one two three four five six seven eight nine ten eleven",
+  ])("treats %j as no search", (value) => {
+    expect(readOpeningPhotoQuery(value)).toBeNull();
+  });
+
+  it("stores a valid search beside the brief's requested subject", () => {
+    const plan = resolveBuildDesignPlan(request({ openingPhotoQuery: "Cup of coffee on wooden table" }));
+    expect(plan?.imagery?.opening).toMatchObject({ requestedSubject: "Kaffe på ett bord", searchQuery: "cup of coffee on wooden table" });
+    const saved = readVersionDesignPlan([buildVersionDesignPlanPart("v1", plan!)], "v1");
+    expect(saved?.imagery?.opening.searchQuery).toBe("cup of coffee on wooden table");
+  });
+
+  it.each([
+    ["missing", {}],
+    ["empty", { openingPhotoQuery: "" }],
+    ["Swedish", { openingPhotoQuery: "kaffe på ett bord" }],
+    ["images not needed", { openingPhotoQuery: "cup of coffee", needsImages: false }],
+  ])("keeps the plan exactly as before when the search is %s", (_label, imagery) => {
+    const plan = resolveBuildDesignPlan(request(imagery));
+    const { openingPhotoQuery: _query, ...withoutSearch } = imagery as { openingPhotoQuery?: string };
+    expect(plan).toEqual(resolveBuildDesignPlan(request(withoutSearch)));
+    expect(plan?.imagery?.opening ?? {}).not.toHaveProperty("searchQuery");
+  });
+
+  it("gives no search for the customer's own photo", () => {
+    const choice = { kind: "image" as const, placement: "after-title" as const, url: "https://example.com/valt.jpg" };
+    const plan = resolveBuildDesignPlan({ ...request({ openingPhotoQuery: "cup of coffee" }), initChoices: { heroChoice: choice } });
+    expect(plan?.imagery?.opening.selected).toMatchObject({ source: "customer-choice" });
+    expect(plan?.imagery?.opening).not.toHaveProperty("searchQuery");
+  });
+
+  it("keeps the search out of the code generation prompt", () => {
+    const plan = resolveBuildDesignPlan(request({ openingPhotoQuery: "cup of coffee on wooden table" }))!;
+    const base = resolveBuildDesignPlan(request({}))!;
+    const prompt = formatVersionDesignPlan(plan, { inherit: false, currentDecisions: [] })!;
+    expect(prompt).not.toContain("searchQuery");
+    expect(prompt).not.toContain("cup of coffee");
+    expect(prompt.replace(plan.revision, "")).toBe(formatVersionDesignPlan(base, { inherit: false, currentDecisions: [] })!.replace(base.revision, ""));
   });
 });

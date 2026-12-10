@@ -18,6 +18,7 @@ export function buildHighlights(entries: StoredGenerationEntry[]): string[] {
       type === "site.empty_generation" ||
       type === "site.stream_without_version" ||
       type === "site.partial_file_output" ||
+      type === "site.change_not_applied" ||
       type === "site.awaiting_input"
     ) {
       const message = readString(entry.data.message) || readString(entry.data.reason) || type;

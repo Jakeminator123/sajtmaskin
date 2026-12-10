@@ -175,22 +175,31 @@ describe("handleSseStream", () => {
     expect(store.getMessages()[0]?.isStreaming).toBe(false);
   });
 
-  it("hands on a reverted follow-up's reason only with the version this turn saved", async () => {
+  // Ägarbeslut 2026-12-10: en helt backad följdändring ger ingen version.
+  it("closes a reverted follow-up calmly and hands on its reason and base", async () => {
     const reason = "Ändringsskyddet stoppade den eftersom den tog bort en illustration, och jag kunde inte bekräfta att du bad om det.";
+    const notApplied = { versionId: null, reason: "change_not_applied", changeNotApplied: { reason }, baseVersionId: "ver_2" };
     const run = async (done: Record<string, unknown>) => {
       consumeSseResponse.mockImplementation(async (_response, onEvent) => {
         onEvent("chatId", { id: "chat_1" }, "");
+        onEvent("content", "Jag tog bort illustrationen.", "");
         onEvent("done", { chatId: "chat_1", ...done }, "");
       });
       const store = createMessageStore();
-      return handleSseStream(new Response(null), createContext(store.setMessages).ctx, new AbortController().signal);
+      const { ctx, spies } = createContext(store.setMessages);
+      const result = await handleSseStream(new Response(null), ctx, new AbortController().signal);
+      return { result, store, spies };
     };
-    expect(await run({ versionId: "ver_3", changeNotApplied: { reason } }))
-      .toMatchObject({ savedVersionId: "ver_3", changeNotApplied: { reason } });
-    expect(await run({ versionId: "ver_3" })).not.toHaveProperty("changeNotApplied");
-    expect(await run({ versionId: "ver_3", changeNotApplied: { reason: 7 } })).not.toHaveProperty("changeNotApplied");
-    expect(await run({ awaitingInput: true, versionId: "ver_3", changeNotApplied: { reason } }))
-      .not.toHaveProperty("changeNotApplied");
+    const { result, store } = await run(notApplied);
+    expect(result).toMatchObject({ hasRecoveredArtifact: false, changeNotApplied: { reason, baseVersionId: "ver_2" } });
+    expect(result).not.toHaveProperty("savedVersionId");
+    expect(store.getMessages()[0]?.isStreaming).toBe(false);
+    expect(JSON.stringify(store.getMessages()[0]?.uiParts ?? [])).not.toContain("stream-without-version");
+    expect(toast.error).not.toHaveBeenCalled();
+    expect((await run({ ...notApplied, reason: "stream_ended_without_version" })).result).not.toHaveProperty("changeNotApplied");
+    expect((await run({ ...notApplied, changeNotApplied: { reason: 7 } })).result).not.toHaveProperty("changeNotApplied");
+    expect((await run({ versionId: "ver_3", changeNotApplied: { reason } })).result).not.toHaveProperty("changeNotApplied");
+    expect((await run({ ...notApplied, awaitingInput: true })).result).not.toHaveProperty("changeNotApplied");
   });
 
   it("observes a late server repair without starting client jobs", async () => {

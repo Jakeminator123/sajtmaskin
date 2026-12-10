@@ -271,9 +271,11 @@ beröm för något som blev bra och ställer en eller två korta frågor om det 
 fortfarande ser svagt ut («Ska vi inte också rätta …?»), högst fyra meningar
 och utan att göra något själv. Efter ett misslyckat eller stoppat bygge
 beskriver hon utfallet och erbjuder ett nästa steg. Har ändringsskyddet backat
-hela följdändringen är versionen en kopia av basen: då står det «Versionen är
+hela följdändringen skapas ingen ny version och inget debiteras (ägarbeslut
+2026-12-10); basen är kvar. Då står det «Versionen är
 densamma som förut eftersom ändringen inte kunde genomföras», och hon säger
-varför utan beröm (`changeNotApplied` på `done`). Orden i beskedet undviker
+varför utan beröm (`done` med `reason: "change_not_applied"` och
+`changeNotApplied`). Orden i beskedet undviker
 dem som `chat-context-policy.ts` läser, så turen behåller sin vanliga routning
 och kostnad. Styrs av
 inställningen «Alina kommenterar efter varje bygge». Startade agenten
