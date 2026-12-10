@@ -64,6 +64,23 @@ describe("/admin/grundval", () => {
     expect(html).toContain('href="/admin/grundval?sida=1"');
   });
 
+  it("shows the build's environment, commit and the campaign brief's outcome", async () => {
+    const telemetry = {
+      createdAt: "2026-12-10T18:04:00.000Z", scaffoldId: "landing-page", variantId: null, buildIntent: "website",
+      buildSpec: null, selectedDossierIds: null, interpretationFallback: null,
+      deployment: { env: "preview", commit: "c335dd252" },
+    };
+    const missingBrief = { applied: false, missing: "timeout", durationMs: 150_000, limitMs: 150_000 };
+    get.mockResolvedValueOnce({ ...stored, telemetry, campaignBrief: missingBrief });
+    const html = await render({ chat: "chat_abcd" });
+    expect(html).toContain("Miljö · commit");
+    expect(html).toContain("preview · c335dd252");
+    expect(html).toContain("Brief uteblev: tidsgränsen (efter 150 s, gräns 150 s)");
+
+    get.mockResolvedValueOnce({ ...stored, kostnadsfri: false, telemetry, campaignBrief: missingBrief });
+    expect(await render({ chat: "chat_abcd" })).not.toContain("Brief");
+  });
+
   it("looks up one build by chat id and rejects malformed ids without a query", async () => {
     await render({ chat: " chat_abcd " });
     expect(get).toHaveBeenCalledWith("chat_abcd");

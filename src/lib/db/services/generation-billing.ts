@@ -1188,9 +1188,43 @@ export type AdminGenerationBillingRow = {
   pricingVersion: string;
   priceBreakdown: unknown;
   promptExcerpt: string | null;
+  /** Our cost at the served tier; `null` = «nivå okänd» (see {@link readServedTierCost}). */
+  servedTier: ServedTierCost | null;
   createdAt: string;
   updatedAt: string;
 };
+
+export type ServedTierCost = {
+  costMicroUsd: number;
+  costOre: number;
+  /** Calls whose response gave no tier, or a tier without a price: counted at standard. */
+  uncertainCalls: number;
+};
+
+/**
+ * Our cost for one version at the tier the provider served (`llm_usage.meta`,
+ * #2130), for admin only. The billing snapshot is the standard price, which the
+ * customer's price is built on; this adds each priced call's difference to it.
+ * `null` when no call in the version recorded a priced tier (every build from
+ * before the tier was stored, #2094): the level is unknown, and the standard
+ * price may be too low.
+ */
+export function readServedTierCost(row: {
+  providerCostMicroUsd: number;
+  usdToSekOre: number;
+  servedTierPricedCalls: unknown;
+  servedTierUncertainCalls: unknown;
+  servedTierDeltaMicroUsd: unknown;
+}): ServedTierCost | null {
+  const pricedCalls = Number(row.servedTierPricedCalls) || 0;
+  if (pricedCalls <= 0) return null;
+  const costMicroUsd = Math.max(0, Number(row.providerCostMicroUsd) + (Number(row.servedTierDeltaMicroUsd) || 0));
+  return {
+    costMicroUsd,
+    costOre: Math.max(0, Math.round((costMicroUsd * Number(row.usdToSekOre)) / 1_000_000)),
+    uncertainCalls: Number(row.servedTierUncertainCalls) || 0,
+  };
+}
 
 export type GenerationBillingUserSummary = {
   userId: string | null;
@@ -1331,6 +1365,9 @@ export async function getGenerationBillingAdminData(
       gb.pricing_version AS "pricingVersion",
       gb.price_breakdown AS "priceBreakdown",
       LEFT(prompt.prompt_original, 500) AS "promptExcerpt",
+      served.priced_calls AS "servedTierPricedCalls",
+      served.uncertain_calls AS "servedTierUncertainCalls",
+      served.delta_microusd AS "servedTierDeltaMicroUsd",
       gb.created_at::text AS "createdAt",
       gb.updated_at::text AS "updatedAt"
     FROM generation_billings gb
@@ -1353,6 +1390,23 @@ export async function getGenerationBillingAdminData(
       ORDER BY pl.created_at DESC
       LIMIT 1
     ) prompt ON true
+    -- Our cost at the served service tier (#2130, llm_usage.meta). Read for admin
+    -- only; the snapshot above stays at the standard price the customer pays on.
+    -- Same rows as the settlement: this version, from usage_started_at, ok calls.
+    LEFT JOIN LATERAL (
+      SELECT
+        COUNT(lu.id) FILTER (WHERE lu.meta->>'priceTierStatus' = 'priced')::integer AS priced_calls,
+        COUNT(lu.id) FILTER (WHERE lu.meta->>'priceTierStatus' IN ('unknown', 'unpriced'))::integer AS uncertain_calls,
+        ROUND(COALESCE(SUM((lu.meta->>'tierCostMicroUsd')::numeric - lu.cost_microusd) FILTER (
+          WHERE lu.meta->>'priceTierStatus' = 'priced'
+            AND jsonb_typeof(lu.meta->'tierCostMicroUsd') = 'number'
+            AND lu.cost_microusd IS NOT NULL
+        ), 0))::bigint AS delta_microusd
+      FROM llm_usage lu
+      WHERE lu.version_id = gb.version_id
+        AND (gb.usage_started_at IS NULL OR lu.created_at >= gb.usage_started_at)
+        AND lu.ok IS NOT FALSE
+    ) served ON true
     WHERE gb.created_at >= ${windowStart}
       AND gb.created_at < ${normalizedWindowEnd}
     ORDER BY gb.created_at DESC
@@ -1417,13 +1471,27 @@ export async function getGenerationBillingAdminData(
   const rows = (
     (
       result as unknown as {
-        rows?: Array<AdminGenerationBillingRow & { firstUserPrompt?: string | null }>;
+        rows?: Array<
+          Omit<AdminGenerationBillingRow, "servedTier"> & {
+            firstUserPrompt?: string | null;
+            servedTierPricedCalls?: unknown;
+            servedTierUncertainCalls?: unknown;
+            servedTierDeltaMicroUsd?: unknown;
+          }
+        >;
       }
     ).rows ?? []
-  ).map((row) => {
-    const { firstUserPrompt, ...rest } = row;
+  ).map((row): AdminGenerationBillingRow => {
+    const { firstUserPrompt, servedTierPricedCalls, servedTierUncertainCalls, servedTierDeltaMicroUsd, ...rest } = row;
     return {
       ...rest,
+      servedTier: readServedTierCost({
+        providerCostMicroUsd: Number(rest.providerCostMicroUsd),
+        usdToSekOre: Number(rest.usdToSekOre),
+        servedTierPricedCalls,
+        servedTierUncertainCalls,
+        servedTierDeltaMicroUsd,
+      }),
       chatTitle: resolveChatDisplayTitle({
         title: rest.chatTitle,
         projectName: rest.projectName,
