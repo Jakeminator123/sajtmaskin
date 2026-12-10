@@ -18,7 +18,7 @@ import { warnLog } from "@/lib/utils/debug";
  * - `gpt-image-2`, kvalitet i `AI_OPENING_IMAGE_SETTINGS.quality` (medium som
  *   standard: $0,041 liggande/stående, $0,053 kvadrat; low $0,005/$0,006.
  *   OpenAI:s bildguide, «Historical output costs», 2026-12-10).
- * - Tak: högst `MAX_AI_OPENING_IMAGES_PER_BUILD` per finalize, och per sajt
+ * - Tak: högst `MAX_AI_OPENING_IMAGES_PER_BUILD` per bygge, och per sajt
  *   `AI_OPENING_IMAGE_SETTINGS.budgetOre` i vår kostnad före påslag, summerat
  *   ur `llm_usage` (fas `image`). Är taket nått blir det foto eller reservyta.
  * - Kostnaden skrivs i `llm_usage` (fas `image`) och ingår därför i byggets
@@ -27,6 +27,8 @@ import { warnLog } from "@/lib/utils/debug";
  *   reservytan som förut.
  * - Bilden ligger i finalizens kritiska väg. Medium liggande tog 25–27 s i tre
  *   mätningar (2026-12-10), så bilden får 45 s och uppladdningen 15 s.
+ * - BILD 2 B: känner planen motivet startas bilden redan med kodgenereringen
+ *   (`opening-image-prefetch.ts`) och finalize tar den färdig. Samma tak.
  */
 export const MAX_AI_OPENING_IMAGES_PER_BUILD = 2;
 export const AI_OPENING_IMAGE_TIMEOUT_MS = 45_000;
@@ -139,6 +141,37 @@ async function readBudgetLeftMicroUsd(chatId: string): Promise<number | null> {
   }
 }
 
+/** En bild som ligger i Blob men vars kostnadsrad väntar på besked: användes den? */
+type StoredImage = { url: string; query: string; settle: (used: boolean) => void };
+
+/**
+ * BILD 2 B: ett byggs bildskapare, delad av förhandsbilden och finalize.
+ * Taket per sajt och `MAX_AI_OPENING_IMAGES_PER_BUILD` gäller båda tillsammans.
+ */
+export type OpeningAiImageSession = {
+  /** Materializerns skapare. Samma motiv, format, stil och skäl som förhandsbilden ger förhandsbilden. */
+  generate: OpeningAiImage;
+  /**
+   * Startar förhandsbilden. `planned` avgör vilken bild (eller ingen); den
+   * registreras direkt, så en finalize som hinner före väntar på beskedet i
+   * stället för att beställa en egen. Högst en gång per bygge.
+   */
+  prefetch: (planned: Promise<OpeningAiImageRequest | null>) => void;
+  /**
+   * Körningens slut. En förhandsbild som ingen tog stoppas om den ännu inte
+   * är klar: körningen släpper sin spärr utan att vänta på bilden, och nästa
+   * bygge ska inte kunna läsa taket medan en oräknad bild fortfarande skapas.
+   * En bild som hann landa loggas `ok: false`, `opening_image_unused`, och en
+   * stoppad uppladdning `blob_put_failed`: båda räknas i taket men inte i
+   * kundens pris. Kastar aldrig.
+   */
+  settle: () => Promise<void>;
+};
+
+const sameImage = (a: OpeningAiImageRequest, b: OpeningAiImageRequest) =>
+  a.subject === b.subject && (a.style ?? "photo") === (b.style ?? "photo") && a.reason === b.reason &&
+  openingImageFormat(a.width, a.height) === openingImageFormat(b.width, b.height);
+
 /**
  * Returnerar en bildskapare för ett bygge, eller `undefined` när flaggan,
  * reglaget, nycklarna eller chatten saknas. Skaparen kastar aldrig.
@@ -147,22 +180,45 @@ export function createOpeningAiImage(input: {
   chatId?: string | null;
   imageGenerations?: boolean;
 }): OpeningAiImage | undefined {
+  return createOpeningAiImageSession(input)?.generate;
+}
+
+/**
+ * Samma skapare som `createOpeningAiImage`, med förhandsbild. `signal` är
+ * byggets: avbryts bygget avbryts bildanropet och uppladdningen.
+ */
+export function createOpeningAiImageSession(input: {
+  chatId?: string | null;
+  imageGenerations?: boolean;
+  signal?: AbortSignal;
+}): OpeningAiImageSession | undefined {
   if (!FEATURES.aiOpeningImage || input.imageGenerations !== true || !input.chatId) return undefined;
   const credentials = getImageGenerationCredentials();
   if (!credentials) return undefined;
   const chatId = input.chatId;
+  const buildSignal = input.signal;
+  // `settle` stops a prefetch nobody took; finalize's own image never outlives finalize.
+  const prefetchStop = new AbortController();
+  const stopped = (prefetch: boolean) => buildSignal?.aborted === true || (prefetch && prefetchStop.signal.aborted);
+  const withBuild = (timeout: AbortSignal, prefetch: boolean) => {
+    const stops = [buildSignal, prefetch ? prefetchStop.signal : undefined]
+      .filter((signal): signal is AbortSignal => signal !== undefined);
+    return stops.length ? AbortSignal.any([timeout, ...stops]) : timeout;
+  };
   const quality = AI_OPENING_IMAGE_SETTINGS.quality;
   let used = 0;
   let reservedMicroUsd = 0;
   let budgetLeft: Promise<number | null> | undefined;
+  let prefetched: { request: Promise<OpeningAiImageRequest | null>; image: Promise<StoredImage | null>; taken: boolean } | undefined;
 
-  return async (request) => {
-    if (used >= MAX_AI_OPENING_IMAGES_PER_BUILD || !request.subject.trim()) return null;
+  const produce = async (request: OpeningAiImageRequest, prefetch: boolean): Promise<StoredImage | null> => {
+    if (used >= MAX_AI_OPENING_IMAGES_PER_BUILD || !request.subject.trim() || stopped(prefetch)) return null;
     used += 1;
     const format = openingImageFormat(request.width, request.height);
     const estimate = estimateOpeningImageCostMicroUsd(quality, format);
     budgetLeft ??= readBudgetLeftMicroUsd(chatId);
     const left = await budgetLeft;
+    if (stopped(prefetch)) return null;
     if (left === null || left - reservedMicroUsd < estimate) {
       warnLog("images", "AI opening image skipped, the site's image budget is used up or unreadable", {
         reason: left === null ? "budget_unreadable" : "budget_reached",
@@ -173,32 +229,36 @@ export function createOpeningAiImage(input: {
     const prompt = buildOpeningImagePrompt(request);
     const owner = getLlmUsageContext().userId ?? chatId;
     const startedAt = Date.now();
+    let imageReturned = false;
     try {
       const image = await generateOpenAiImage(credentials.apiKey, {
         prompt,
         format,
         quality,
         userId: owner,
-        signal: AbortSignal.timeout(AI_OPENING_IMAGE_TIMEOUT_MS),
+        signal: withBuild(AbortSignal.timeout(AI_OPENING_IMAGE_TIMEOUT_MS), prefetch),
       });
+      imageReturned = true;
+      const durationMs = Date.now() - startedAt;
       // OpenAI har tagit betalt nu, så raden skrivs även om uppladdningen
-      // fallerar: den behövs för avstämningen mot OpenAI och för sajtens tak.
-      // En bild som aldrig når sidan skrivs med `ok: false`, och den raden
-      // räknas inte i kundens pris (`buildGenerationQuote` hoppar över
-      // `ok === false`).
-      const recordCost = (delivered: boolean) => recordLlmUsage({
+      // fallerar eller bilden aldrig används: den behövs för avstämningen mot
+      // OpenAI och för sajtens tak. En bild som aldrig når sidan skrivs med
+      // `ok: false`, och den raden räknas inte i kundens pris
+      // (`buildGenerationQuote` hoppar över `ok === false`).
+      const recordCost = (outcome: "delivered" | "blob_put_failed" | "opening_image_unused") => recordLlmUsage({
         phase: "image",
         model: image.model,
         priceModel: IMAGE_GENERATION_MODEL,
         chatId,
         usage: { inputTokens: image.usage.inputTokens, outputTokens: image.usage.outputTokens },
-        durationMs: Date.now() - startedAt,
-        ...(!delivered && { ok: false, errorCode: "blob_put_failed" }),
+        durationMs,
+        ...(outcome !== "delivered" && { ok: false, errorCode: outcome }),
         meta: {
           kind: request.reason === "preferred" ? "opening-preferred" : "opening-fallback",
           quality,
           style: request.style ?? "photo",
-          delivered,
+          delivered: outcome === "delivered",
+          ...(prefetch && { prefetched: true }),
         },
       });
       const digest = createHash("sha256").update(image.bytes).digest("hex").slice(0, 32);
@@ -214,19 +274,67 @@ export function createOpeningAiImage(input: {
           contentType: IMAGE_GENERATION_MIME_TYPE,
           addRandomSuffix: false,
           allowOverwrite: true,
-          abortSignal: AbortSignal.timeout(AI_OPENING_IMAGE_UPLOAD_TIMEOUT_MS),
+          abortSignal: withBuild(AbortSignal.timeout(AI_OPENING_IMAGE_UPLOAD_TIMEOUT_MS), prefetch),
         });
       } catch (error) {
-        recordCost(false);
+        recordCost("blob_put_failed");
         throw error;
       }
-      recordCost(true);
-      return { url: blob.url, query: request.subject };
+      let settled = false;
+      return {
+        url: blob.url,
+        query: request.subject,
+        settle: (imageUsed) => {
+          if (settled) return;
+          settled = true;
+          recordCost(imageUsed ? "delivered" : "opening_image_unused");
+        },
+      };
     } catch (error) {
+      // No image came back, so no cost row will be written: the estimate goes
+      // back to the site's budget for the build's other image. An image that
+      // came back has its row (`blob_put_failed`, or later in `settle`) and
+      // keeps its reservation.
+      if (!imageReturned) reservedMicroUsd -= estimate;
       warnLog("images", "AI opening image unavailable, keeping the fallback", {
-        reason: error instanceof ImageModerationError ? "moderation_blocked" : "failed",
+        reason: buildSignal?.aborted ? "build_aborted" : stopped(prefetch) ? "run_ended"
+          : error instanceof ImageModerationError ? "moderation_blocked" : "failed",
       });
       return null;
     }
+  };
+
+  const handOut = (image: StoredImage | null) => {
+    if (!image) return null;
+    image.settle(true);
+    return { url: image.url, query: image.query };
+  };
+
+  return {
+    generate: async (request) => {
+      if (prefetched && !prefetched.taken) {
+        const planned = await prefetched.request;
+        if (planned && !prefetched.taken && sameImage(planned, request)) {
+          prefetched.taken = true;
+          return handOut(await prefetched.image);
+        }
+      }
+      return handOut(await produce(request, false));
+    },
+    prefetch: (planned) => {
+      if (prefetched) return;
+      const request = planned.catch(() => null);
+      prefetched = {
+        request,
+        image: request.then((next) => next ? produce(next, true) : null),
+        taken: false,
+      };
+    },
+    settle: async () => {
+      if (!prefetched || prefetched.taken) return;
+      prefetched.taken = true;
+      prefetchStop.abort();
+      (await prefetched.image)?.settle(false);
+    },
   };
 }

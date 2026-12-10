@@ -17,6 +17,11 @@ const failVersionVerificationMock = vi.hoisted(() => vi.fn());
 const logGenerationMock = vi.hoisted(() => vi.fn());
 const establishGenerationBillingMock = vi.hoisted(() => vi.fn());
 const settleGenerationBillingMock = vi.hoisted(() => vi.fn());
+const keepGenerationCleanupAliveMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/gen/stream/generation-work", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/gen/stream/generation-work")>(),
+  keepGenerationCleanupAlive: keepGenerationCleanupAliveMock,
+}));
 vi.mock("@/lib/db/services/generation-billing", () => ({
   establishGenerationBilling: establishGenerationBillingMock,
   reattributeGenerationBillingUsage: vi.fn(),
@@ -440,6 +445,95 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       accumulatedThinking?: string | null;
     };
     expect(finalizeArg.accumulatedThinking).toBe("I picked the hero scaffold because…");
+  });
+
+  describe("BILD 2 B: the opening image started with the code", () => {
+    const streamParams = (chatId: string, payload: string) => ({
+      chatId,
+      pipelineStream: pipelineStreamFromSsePayload(payload),
+      meta: {
+        modelId: "gpt-5.4", modelTier: "pro", buildProfileId: "default", buildProfileLabel: "Default",
+        enginePath: "own-engine", thinking: false,
+      },
+      engineModel: "gpt-5.4",
+      requestDeadlineEpochMs: 1_700_000_900_000,
+      optimizedMessage: "build me a page",
+      engineIntent: "website" as const,
+      buildSpec: {
+        buildIntent: "website", generationMode: "init", changeScope: "redesign", scaffoldId: null,
+        routePlanSummary: "prompt:one-page:/", stylePack: "brand-led", qualityTarget: "standard", stage: "design",
+        verificationPolicy: "standard", contextPolicy: "normal", referenceCategories: ["marketing-sites"],
+        forbiddenPatterns: ["leave_bracket_placeholders"],
+        tokenBudgets: { scaffoldChars: 48_000, refsChars: 24_000, systemContextChars: 96_000 },
+      } as Parameters<typeof createOwnEngineGenerationStream>[0]["buildSpec"],
+      routePlan: null,
+      resolvedScaffold: null,
+      urlMap: {},
+      commitCredits,
+    });
+    const done = formatSSEEvent("content", { text: "code" }) + formatSSEEvent("done", { promptTokens: 1, completionTokens: 1 });
+
+    it("hands finalize the build's creator and settles the image once the run has ended", async () => {
+      const session = { generate: vi.fn(), prefetch: vi.fn(), settle: vi.fn(async () => {}) };
+      await collectSseEvents(createOwnEngineGenerationStream({ ...streamParams("chat_prefetch", done), openingAiImageSession: session }));
+      expect(finalizeAndSaveVersionMock.mock.calls[0]?.[0].openingAiImage).toBe(session.generate);
+      await vi.waitFor(() => expect(session.settle).toHaveBeenCalledOnce());
+    });
+
+    // The user's build lock and the build receipt are released when the
+    // build's tracked work has settled. An image still on its way must not
+    // hold them: the customer answering a question or pressing «Försök igen»
+    // would get «bygge pågår» for up to a minute.
+    it("releases the build when a run without a version ends, before the image has landed, and settles it after", async () => {
+      let landImage!: () => void;
+      const imageRow = vi.fn();
+      const settle = vi.fn(() => new Promise<void>((resolve) => { landImage = () => { imageRow(); resolve(); }; }));
+      const session = { generate: vi.fn(), prefetch: vi.fn(), settle };
+      const released = vi.fn();
+      await runWithGenerationWork(async (completion) => {
+        const out = createOwnEngineGenerationStream({ ...streamParams("chat_prefetch_early_end", ""), openingAiImageSession: session });
+        const events = await collectSseEvents(out);
+        expect(events.find((event) => event.event === "done")?.data).toMatchObject({ versionId: null });
+        await vi.waitFor(() => expect(settle).toHaveBeenCalledOnce());
+        void completion()?.then(released);
+        await vi.waitFor(() => expect(released).toHaveBeenCalledOnce());
+        expect(imageRow).not.toHaveBeenCalled();
+      });
+      // The platform keeps the invocation alive until the image has settled.
+      expect(keepGenerationCleanupAliveMock).toHaveBeenCalledOnce();
+      const kept = vi.fn();
+      void keepGenerationCleanupAliveMock.mock.calls[0][0].then(kept);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(kept).not.toHaveBeenCalled();
+      landImage();
+      await vi.waitFor(() => expect(kept).toHaveBeenCalledOnce());
+      expect(imageRow).toHaveBeenCalledOnce();
+    });
+
+    it("settles the image also when finalize fails", async () => {
+      finalizeAndSaveVersionMock.mockRejectedValue(new Error("finalize failed"));
+      const session = { generate: vi.fn(), prefetch: vi.fn(), settle: vi.fn(async () => {}) };
+      await collectSseEventsUntilError(createOwnEngineGenerationStream({ ...streamParams("chat_prefetch_fail", done), openingAiImageSession: session }))
+        .catch(() => undefined);
+      await vi.waitFor(() => expect(session.settle).toHaveBeenCalledOnce());
+    });
+
+    it("settles the image also when the run itself fails", async () => {
+      const billingDown = new Error("billing down");
+      const session = { generate: vi.fn(), prefetch: vi.fn(), settle: vi.fn(async () => {}) };
+      const result = await collectSseEventsUntilError(createOwnEngineGenerationStream({
+        ...streamParams("chat_prefetch_run_fail", ""),
+        commitCredits: vi.fn().mockRejectedValue(billingDown),
+        openingAiImageSession: session,
+      }));
+      expect(result.error).toBe(billingDown);
+      await vi.waitFor(() => expect(session.settle).toHaveBeenCalledOnce());
+    });
+
+    it("leaves a build without a prefetched image exactly as before", async () => {
+      await collectSseEvents(createOwnEngineGenerationStream(streamParams("chat_no_prefetch", done)));
+      expect(finalizeAndSaveVersionMock.mock.calls[0]?.[0]).not.toHaveProperty("openingAiImage");
+    });
   });
 
   it("turns tool-only suggestIntegration output into explicit awaiting input", async () => {

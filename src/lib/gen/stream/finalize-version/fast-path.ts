@@ -19,6 +19,7 @@
 
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { BuildSpec } from "@/lib/gen/build-spec";
+import type { OpeningAiImage } from "@/lib/gen/post-process/ai-opening-image";
 import type { OrchestrationContract } from "@/lib/gen/orchestration-contract";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
@@ -102,6 +103,8 @@ export async function runFinalizeFastPath(params: {
   chatId: string;
   /** The customer's «AI-bilder» switch (etapp B1). Absent means off. */
   imageGenerations?: boolean;
+  /** BILD 2 B: the build's image creator with its prefetched opening image. */
+  openingAiImage?: OpeningAiImage;
   model: string;
   resolvedTier?: CanonicalModelId;
   originalPrompt?: string;
@@ -360,6 +363,7 @@ export async function runFinalizeFastPath(params: {
       const imgResult = await runDeepImageMaterialization({
         content: contentForVersion, previousFiles, buildSpec, originalPrompt, maxReplacements,
         chatId, imageGenerations: params.imageGenerations === true,
+        ...(params.openingAiImage && { openingAiImage: params.openingAiImage }),
       });
       const imageCounts = {
         replacedCount: imgResult.replacedCount,

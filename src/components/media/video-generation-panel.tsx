@@ -13,6 +13,7 @@ import {
   VIDEO_GENERATION_PROMPT_MAX_LENGTH,
   VIDEO_GENERATION_SOURCE_MIME_TYPES,
   parseVideoGenerationMediaId,
+  videoQuoteCredits,
   type VideoGenerationJob,
   type VideoGenerationModel,
   type VideoGenerationOrder,
@@ -134,17 +135,20 @@ export function VideoGenerationPanel({
 
   const hasSource = Boolean(sourceId && context?.images.some((image) => image.id === sourceId));
   // The customer's choice while it works with the chosen input, otherwise the
-  // cheapest option that does (an image-only model needs a start image).
+  // default for that input (an image-only model needs a start image).
   const model = chosenModel && (hasSource || !VIDEO_GENERATION_OPTIONS[chosenModel].requiresSourceImage)
     ? chosenModel : defaultVideoGenerationModel(hasSource);
   const quote = context?.quotes.find((candidate) => candidate.model === model);
+  // A start image can cost extra at Runway, so the price follows the input.
+  const credits = quote ? videoQuoteCredits(quote, hasSource) : undefined;
 
   const submit = useCallback(async (maxCredits: number) => {
     const signal = scope.current?.signal;
     if (!signal || signal.aborted || !context?.enabled || !quote || posting.current || paidJobId.current) return;
     const source = context.images.find((image) => image.id === sourceId);
     if ((!source && quote.requiresSourceImage) || !prompt.trim() ||
-        prompt.trim().length > VIDEO_GENERATION_PROMPT_MAX_LENGTH || quote.credits > maxCredits) return;
+        prompt.trim().length > VIDEO_GENERATION_PROMPT_MAX_LENGTH ||
+        videoQuoteCredits(quote, Boolean(source)) > maxCredits) return;
     // After an ambiguous network failure, repeat precisely the same order ID.
     const next: VideoGenerationOrder = order.current ?? {
       projectId: context.projectId,
@@ -192,16 +196,16 @@ export function VideoGenerationPanel({
   useEffect(() => {
     // Only while the Video tab, with its price line, is what the customer sees.
     if (kind !== "video" || autoTried.current || approvedCredits === undefined || !context?.enabled ||
-        !quote || quote.credits > approvedCredits || !intent?.sourceMediaId ||
+        credits === undefined || credits > approvedCredits || !intent?.sourceMediaId ||
         sourceId !== intent.sourceMediaId || prompt !== intent.prompt || !prompt.trim()) return;
     // The budget is explicit in the user’s command. The price is shown before
     // sending and the API receives the same pre-approved cap.
     const timer = window.setTimeout(() => {
       autoTried.current = true;
-      void submit(quote.credits);
+      void submit(credits);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [approvedCredits, context, intent?.prompt, intent?.sourceMediaId, kind, prompt, quote, sourceId, submit]);
+  }, [approvedCredits, context, credits, intent?.prompt, intent?.sourceMediaId, kind, prompt, sourceId, submit]);
 
   useEffect(() => {
     if (!job || !isActive(job) || !context || job.projectId !== context.projectId) return;
@@ -286,16 +290,16 @@ export function VideoGenerationPanel({
       {error && <p role="alert">{error}</p>}
       {!context && !error && <p role="status">Hämtar pris och startbilder…</p>}
       {context && !context.enabled && <p role="status">Videogenerering är inte aktiverad i den här miljön.</p>}
-      {quote && (context?.enabled || job) && <p>{quote.durationSeconds} sekunders video · {job?.credits ?? quote.credits} krediter</p>}
-      {context?.enabled && quote && approvedCredits !== undefined && (!job || quote.credits <= approvedCredits) && (
-        <p>{quote.credits <= approvedCredits
+      {quote && credits !== undefined && (context?.enabled || job) && <p>{quote.durationSeconds} sekunders video · {job?.credits ?? credits} krediter</p>}
+      {context?.enabled && credits !== undefined && approvedCredits !== undefined && (!job || credits <= approvedCredits) && (
+        <p>{credits <= approvedCredits
           ? `Godkänt budgettak för videon ${approvedCredits} krediter`
           : `Videopriset överstiger ditt budgettak på ${approvedCredits} krediter. En ny beställning kräver ditt godkännande.`}</p>
       )}
-      {context?.enabled && quote && !job && (
+      {context?.enabled && quote && credits !== undefined && !job && (
         <form className="space-y-2" onSubmit={(event) => {
           event.preventDefault();
-          void submit(order.current?.maxCredits ?? quote.credits);
+          void submit(order.current?.maxCredits ?? credits);
         }}>
           {intent?.insert && <p>
             Du kan öppna ett avgiftsfritt byggutkast när videon är klar. Infogningen startar när du själv skickar en byggtur.
@@ -320,7 +324,7 @@ export function VideoGenerationPanel({
                     checked={model === option.model} disabled={unavailable}
                     onChange={() => setChosenModel(option.model)} />
                   <span>
-                    {details.label} · {option.durationSeconds} s · {option.credits} krediter
+                    {details.label} · {option.durationSeconds} s · {videoQuoteCredits(option, hasSource)} krediter
                     <span className="text-muted-foreground block text-xs">{details.description}</span>
                   </span>
                 </label>
@@ -333,7 +337,7 @@ export function VideoGenerationPanel({
               value={prompt} disabled={busy || retryOrder} onChange={(event) => setPrompt(event.currentTarget.value)} />
           </label>
           <Button type="submit" size="sm" className="max-sm:h-11" disabled={busy || (quote.requiresSourceImage && !hasSource) || !prompt.trim() || prompt.trim().length > VIDEO_GENERATION_PROMPT_MAX_LENGTH}>
-            {busy ? "Beställer…" : retryOrder ? "Kontrollera samma beställning" : `Beställ video för ${quote.credits} krediter`}
+            {busy ? "Beställer…" : retryOrder ? "Kontrollera samma beställning" : `Beställ video för ${credits} krediter`}
           </Button>
         </form>
       )}

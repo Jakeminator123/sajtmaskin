@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
 import type { AuditResult } from "@/types/audit";
 import type { PublicAnalysReport } from "@/lib/audit/public-report";
-import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
+import { UNICODE_WB_RIGHT, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 
 export const AUDIT_HANDOFF_PAYLOAD_KIND = "audit" as const;
 
@@ -555,9 +555,40 @@ export function buildAuditBriefContext(
   return lines.join("\n");
 }
 
-function mentions(haystack: string, needles: string[]): boolean {
-  return needles.some((needle) => haystack.includes(needle));
+/**
+ * ORDTRUBB 2026-12-10: a word counts when it ENDS with a keyword in one of the
+ * keyword's listed forms. In Swedish the last part of a compound is the head
+ * word, so "bordsbokning", "vägkarta" and "fotogalleriet" count, while a
+ * keyword that is only the first or a middle part ("bokaffär", "bokade",
+ * "kartong", "gallerian", "kartläggning") does not. One exception to "ends
+ * with": booking also counts as a first part in its joint form "boknings-"
+ * ("bokningssystem", "tidsbokningsformulär"), because that form only occurs
+ * in words about booking; the false friends came from the short stem "bok".
+ * English compounds ending in "map" that are not maps ("sitemap", "roadmap",
+ * …) are listed as exceptions. Each entry is a hand-written regex source.
+ */
+function auditWordEndPattern(sources: readonly string[]): RegExp {
+  return new RegExp(`(?:${sources.join("|")})${UNICODE_WB_RIGHT}`, "iu");
 }
+
+const AUDIT_GALLERY_PATTERN = auditWordEndPattern([
+  "galleri(?:et|er|erna)?",
+  "galler(?:y|ies)",
+  "portfolio(?:n|s)?",
+  "lightbox(?:en|ar|arna|es)?",
+]);
+const AUDIT_MAP_PATTERN = auditWordEndPattern([
+  "kart(?:a|an|or|orna)",
+  "(?<!site|road|mind|heat|bit)maps?",
+  "hitta hit",
+]);
+const AUDIT_BOOKING_PATTERN = auditWordEndPattern([
+  "boka",
+  "bokning(?:en|ar|arna)?",
+  "boknings\\p{L}+",
+  "bookings?",
+  "cal\\.com",
+]);
 
 /** Form wording in the analysis text, matched as whole words. */
 const AUDIT_SITE_FORM_PATTERN = uWordRegex(
@@ -615,16 +646,16 @@ export function deriveAuditInitHints(payload: AuditHandoffPayload): AuditInitHin
   }
   if (
     payload.site_content?.sections.some((section) => section.type === "portfolio") ||
-    mentions(haystack, ["galleri", "gallery", "portfolio", "lightbox"])
+    AUDIT_GALLERY_PATTERN.test(haystack)
   ) {
     addCapability("gallery-lightbox");
   }
   // A postal address is contact information, not an order for a map
   // (ägarbeslut 2026-12-08).
-  if (mentions(haystack, ["karta", "map", "hitta hit", "google maps"])) {
+  if (AUDIT_MAP_PATTERN.test(haystack)) {
     addCapability("map-display");
   }
-  if (mentions(haystack, ["boka", "bokning", "booking", "cal.com"])) {
+  if (AUDIT_BOOKING_PATTERN.test(haystack)) {
     addCapability("booking");
   }
 
