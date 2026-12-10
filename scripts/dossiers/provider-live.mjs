@@ -34,8 +34,10 @@
  * av `.github/workflows/dossier-acceptance.yml` direkt efter matrisens bygge,
  * för alla hårda block och utan någon hemlighet eller GitHub-miljö. Blocket
  * provas i demoläge och med påhittade värden (`KEYLESS_CONFIG_ENV`), som ska ge
- * blockets lugna fel. Ett godkänt prov ger nivåerna `build`, `demo` och
- * `config`; liveprovet ovan är ett eget märke ovanpå.
+ * blockets lugna fel (Cal.com: inbäddningen med den påhittade länken). Samma
+ * kontroll ska underkänna demolägets svar, så att ett grönt prov visar att
+ * värdet lästes. Ett godkänt prov ger nivåerna `build`, `demo` och `config`;
+ * liveprovet ovan är ett eget märke ovanpå.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -180,9 +182,13 @@ const zeros = (length) => "0".repeat(length);
  * kodväg, men inget är en riktig nyckel: nycklar är prefix plus nollor, och
  * adresser pekar på en stängd port på runnern eller på reserverade namn
  * (`example.com`, `.invalid`). Den leverantör som ändå nås nekar nyckeln.
- * Cal.com-länken är en hel adress, som blocket avvisar och då stannar i
- * demoläget. `vercel-analytics` har inga nycklar och saknas med avsikt.
+ * Cal.com-länken är välformad och godtas av blocket, som då ritar
+ * inbäddningen med en reservlänk till just den länken; utan webbläsare görs
+ * inget anrop till Cal.com. `vercel-analytics` har inga nycklar och saknas
+ * med avsikt.
  */
+export const CALCOM_PROBE_LINK = "sajtmaskin-prov/30min";
+
 export const KEYLESS_CONFIG_ENV = Object.freeze({
   "stripe-checkout": Object.freeze({ STRIPE_SECRET_KEY: fakeKey("sk_test_") }),
   "resend-contact-form": Object.freeze({
@@ -194,7 +200,7 @@ export const KEYLESS_CONFIG_ENV = Object.freeze({
     UPSTASH_REDIS_REST_URL: `https://${CLOSED_LOCAL_HOST}`,
     UPSTASH_REDIS_REST_TOKEN: fakeKey(""),
   }),
-  "calcom-booking": Object.freeze({ NEXT_PUBLIC_CALCOM_LINK: "https://cal.com/sajtmaskin-prov" }),
+  "calcom-booking": Object.freeze({ NEXT_PUBLIC_CALCOM_LINK: CALCOM_PROBE_LINK }),
   "openai-chat": Object.freeze({ OPENAI_API_KEY: fakeKey("sk-") }),
   "postgres-drizzle": Object.freeze({ DATABASE_URL: `postgres://prov:prov@${CLOSED_LOCAL_HOST}/prov?sslmode=disable` }),
   "vercel-blob-media": Object.freeze({ BLOB_READ_WRITE_TOKEN: `vercel_blob_rw_${zeros(16)}_${zeros(32)}` }),
@@ -212,6 +218,8 @@ export const KEYLESS_CONFIG_ENV = Object.freeze({
 /** Monteringssidan som acceptance-mounts.ts skriver för varje block. */
 export const ACCEPTANCE_PAGE_PATH = "/dossier-acceptance";
 const SAFE_CHAT_ERROR = "The assistant could not answer. Try again.";
+/** Skriptadresserna som `@vercel/analytics` och `@vercel/speed-insights` lägger in. */
+export const ANALYTICS_SCRIPT_MARKERS = Object.freeze(["/_vercel/insights/script.js", "/_vercel/speed-insights/script.js"]);
 
 const outcome = (name, ok) => Object.freeze({ name, ok });
 const isRedirect = (r) => r.status >= 300 && r.status < 400;
@@ -225,11 +233,14 @@ const redirectPath = (r) => {
 
 /**
  * Vad varje hårt block ska svara utan nyckel (`demo`) och med de falska
- * värdena (`config`, blockets lugna fel), genom blockets egen route
- * (`request`) eller på monteringssidan (`page`). Varje funktion får
- * `{ status, json, text, location }` och avgör bara utfallet; samma tabell
- * används av CI-provet och av enhetstesterna, som matar den med svar från
- * blockens riktiga route-filer.
+ * värdena (`config`: blockets lugna fel, eller för Cal.com inbäddningen med
+ * den påhittade länken), genom blockets egen route (`request`) eller på
+ * monteringssidan (`page`). Varje funktion får `{ status, json, text,
+ * location }`, och `scripts` när sidans post har `scripts: true`, och avgör
+ * bara utfallet. Varje `config` ska underkänna demolägets svar
+ * (`configDistinctFromDemo`), annars bevisar den inte att värdet lästes.
+ * Samma tabell används av CI-provet och av enhetstesterna, som matar den med
+ * svar från blockens riktiga filer.
  */
 export const KEYLESS_PROBES = Object.freeze({
   "stripe-checkout": {
@@ -254,7 +265,11 @@ export const KEYLESS_PROBES = Object.freeze({
   "calcom-booking": {
     page: {
       demo: outcome("utan länk: demoläget syns på sidan", (r) => r.status === 200 && r.text.includes("Demoläge") && r.text.includes("NEXT_PUBLIC_CALCOM_LINK")),
-      config: outcome("ogiltig länk: sidan stannar i demoläget", (r) => r.status === 200 && r.text.includes("Demoläge")),
+      // Reservlänken till just den påhittade länken finns bara om blocket läste värdet.
+      config: outcome(
+        "påhittad länk: sidan lämnar demoläget och länkar till just den länken",
+        (r) => r.status === 200 && !r.text.includes("NEXT_PUBLIC_CALCOM_LINK") && r.text.includes(`href="https://cal.com/${CALCOM_PROBE_LINK}"`),
+      ),
     },
   },
   "openai-chat": {
@@ -305,12 +320,36 @@ export const KEYLESS_PROBES = Object.freeze({
       config: outcome("med falska nycklar: sidan svarar utan demonotis", (r) => r.status === 200 && !r.text.includes("Inloggning i demoläge")),
     },
   },
+  // Komponenterna lägger in skripten i webbläsaren, så serverns HTML har ingen
+  // skripttagg för dem; provet läser i stället sidans egna Next-skript.
   "vercel-analytics": {
     page: {
-      demo: outcome("sidan renderar med analysskripten", (r) => r.status === 200),
+      scripts: true,
+      demo: outcome(
+        "sidans skript lägger in Vercel Analytics och Speed Insights",
+        (r) => r.status === 200 && ANALYTICS_SCRIPT_MARKERS.every((marker) => (r.scripts ?? "").includes(marker)),
+      ),
     },
   },
 });
+
+/**
+ * Ett konfigurationsprov bevisar att värdet lästes bara om samma kontroll
+ * underkänner svaret i demoläget: annars kan det gröna svaret ha kommit
+ * utan värdet.
+ */
+export function configDistinctFromDemo(config, demoResponse) {
+  return Boolean(config && demoResponse) && !config.ok(demoResponse);
+}
+
+/** Next-skripten som en sida laddar, ur skripttaggarna och sidans RSC-data. */
+export function pageScriptPaths(html) {
+  const paths = new Set();
+  for (const [, path] of String(html).matchAll(/(?:\/_next\/)?(static\/chunks\/[\w\-.~%[\]/]+?\.js)(?![\w.])/gu)) {
+    paths.add(`/_next/${path}`);
+  }
+  return [...paths].sort();
+}
 
 /** Sidan svarar 2xx, eller skickar vidare inom samma sajt (aldrig 5xx eller bort). */
 export function pageStaysOnSite(r, baseUrl) {
@@ -600,7 +639,7 @@ async function probe(dossierId, env) {
 function report(env) {
   const root = workRoot(env);
   const date = new Date().toISOString().slice(0, 10);
-  const commit = env.GITHUB_SHA || spawnSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).stdout.trim();
+  const commit = draftCommit(env);
   const runUrl = env.GITHUB_RUN_ID
     ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`
     : "lokal körning";
@@ -680,6 +719,33 @@ async function probeHttp(baseUrl, { path, method = "GET", body, page = false }) 
   return { status: res.status, json, text, location: res.headers.get("location") };
 }
 
+/** Texten i sidans egna Next-skript, hämtade från samma lokala server. */
+async function pageScripts(baseUrl, html) {
+  const texts = [];
+  for (const path of pageScriptPaths(html).slice(0, 120)) {
+    const res = await fetch(`${baseUrl}${path}`, { signal: AbortSignal.timeout(30_000) });
+    if (res.ok) texts.push(await res.text());
+  }
+  return texts.join("\n");
+}
+
+/**
+ * Commiten som ett utkast gäller. I en PR-körning är `GITHUB_SHA` GitHubs
+ * tillfälliga merge-commit, som inte finns på någon gren; då gäller PR:ens
+ * head ur händelsefilen.
+ */
+export function draftCommit(env, readEvent = (path) => JSON.parse(readFileSync(path, "utf8"))) {
+  if (env.GITHUB_EVENT_NAME === "pull_request" && env.GITHUB_EVENT_PATH) {
+    try {
+      const sha = readEvent(env.GITHUB_EVENT_PATH)?.pull_request?.head?.sha;
+      if (typeof sha === "string" && /^[0-9a-f]{40}$/u.test(sha)) return sha;
+    } catch {
+      // Utan läsbar händelsefil gäller commiten som kördes.
+    }
+  }
+  return env.GITHUB_SHA || spawnSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).stdout.trim();
+}
+
 /** Falska värden som bara servern ser; de får aldrig synas i ett svar. */
 function serverOnlyFakeValues(dossierId) {
   return Object.entries(KEYLESS_CONFIG_ENV[dossierId] ?? {})
@@ -687,31 +753,48 @@ function serverOnlyFakeValues(dossierId) {
     .map(([, value]) => value);
 }
 
-async function keylessMode({ dossierId, mode, projectRoot, serverEnv, root, check }) {
+/**
+ * Ett läge av det kontolösa provet mot den byggda sajten. Returnerar svaren
+ * (`request`, `page`) så att konfigurationsläget kan visa att samma kontroll
+ * underkänner demolägets svar, alltså att värdet lästes.
+ */
+async function keylessMode({ dossierId, mode, projectRoot, serverEnv, root, check, demoResponses = {} }) {
   const spec = KEYLESS_PROBES[dossierId];
   const key = mode === "demo" ? "demo" : "config";
+  const seen = {};
+  const readCheck = (config, target) => {
+    if (mode !== "wrong-key" || !config) return;
+    const demo = demoResponses[target];
+    check(mode, `${config.name}: demolägets svar underkänns av samma kontroll (värdet lästes)`, configDistinctFromDemo(config, demo), demo ? `demoläget: HTTP ${demo.status}` : "inget svar från demoläget");
+  };
   let server = null;
   try {
     server = await startServer({ projectRoot, env: serverEnv, port: 3420, logPath: join(root, `${dossierId}-keyless-${mode}.log`) });
-    const responses = [];
     if (spec.request && spec[key]) {
       const res = await probeHttp(server.baseUrl, spec.request);
-      responses.push(res);
+      seen.request = res;
       check(mode, spec[key].name, spec[key].ok(res), `HTTP ${res.status}`);
+      readCheck(spec.config, "request");
     }
     const page = await probeHttp(server.baseUrl, { path: ACCEPTANCE_PAGE_PATH, page: true });
-    responses.push(page);
+    if (spec.page?.scripts) page.scripts = await pageScripts(server.baseUrl, page.text);
+    seen.page = page;
     check(mode, `${ACCEPTANCE_PAGE_PATH} svarar utan 5xx och stannar på sajten`, pageStaysOnSite(page, server.baseUrl), `HTTP ${page.status}`);
-    if (spec.page?.[key]) check(mode, spec.page[key].name, spec.page[key].ok(page), `HTTP ${page.status}`);
+    if (spec.page?.[key]) {
+      const detail = spec.page.scripts ? `HTTP ${page.status}, ${pageScriptPaths(page.text).length} skript lästa` : `HTTP ${page.status}`;
+      check(mode, spec.page[key].name, spec.page[key].ok(page), detail);
+      readCheck(spec.page.config, "page");
+    }
     if (mode === "wrong-key") {
       const secrets = serverOnlyFakeValues(dossierId);
-      check(mode, "inget svar visar de falska nycklarna", responses.every((r) => secrets.every((value) => !r.text.includes(value))));
+      check(mode, "inget svar visar de falska nycklarna", Object.values(seen).every((r) => secrets.every((value) => !r.text.includes(value))));
     }
   } catch (error) {
     check(mode, "provet kördes klart", false, error instanceof Error ? error.message : "fel");
   } finally {
     await server?.stop();
   }
+  return seen;
 }
 
 /**
@@ -740,7 +823,7 @@ async function keyless(dossierId, projectRootArg, env) {
       throw new Error("KEYLESS_CONFIG_ENV stämmer inte med manifestets envVars");
     }
     check("build", "projektet byggdes med next build", existsSync(join(projectRoot, ".next", "BUILD_ID")));
-    await keylessMode({ dossierId, mode: "demo", projectRoot, serverEnv: cleanEnv, root, check });
+    const demoResponses = await keylessMode({ dossierId, mode: "demo", projectRoot, serverEnv: cleanEnv, root, check });
     if (fake) {
       const configEnv = { ...cleanEnv, ...fake };
       let built = true;
@@ -753,14 +836,14 @@ async function keyless(dossierId, projectRootArg, env) {
         }
         check("wrong-key", "projektet byggdes om med de falska publika värdena", built);
       }
-      if (built) await keylessMode({ dossierId, mode: "wrong-key", projectRoot, serverEnv: configEnv, root, check });
+      if (built) await keylessMode({ dossierId, mode: "wrong-key", projectRoot, serverEnv: configEnv, root, check, demoResponses });
     }
   } catch (error) {
     check("setup", "provet kunde startas", false, error instanceof Error ? error.message : "fel");
   }
 
   const date = new Date().toISOString().slice(0, 10);
-  const commit = env.GITHUB_SHA || spawnSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).stdout.trim();
+  const commit = draftCommit(env);
   const runUrl = env.GITHUB_RUN_ID
     ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`
     : "lokal körning";

@@ -1,6 +1,8 @@
 // @vitest-environment node
 // Blockens serverfiler körs som på servern; `test:workflow` väljer samma miljö.
 import { readdirSync, readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -10,8 +12,12 @@ import {
 } from "../workflow/check-contract.mjs";
 import {
   ALL_PROVIDER_SECRET_NAMES,
+  ANALYTICS_SCRIPT_MARKERS,
   assertStripeTestMode,
   blockingFailures,
+  CALCOM_PROBE_LINK,
+  configDistinctFromDemo,
+  draftCommit,
   envForDossier,
   envWithoutSecrets,
   KEYLESS_CONFIG_ENV,
@@ -20,6 +26,7 @@ import {
   keylessEnvNames,
   missingSecrets,
   normalizeCalLink,
+  pageScriptPaths,
   pageStaysOnSite,
   PROVIDER_LIVE_DOSSIERS,
   PROVIDER_LIVE_SECRETS,
@@ -151,13 +158,14 @@ const hardManifests: Record<string, Manifest> = Object.fromEntries(
     .map((entry) => [entry.name, JSON.parse(readFileSync(`${HARD_ROOT}/${entry.name}/manifest.json`, "utf8")) as Manifest]),
 );
 const fakeEnv = KEYLESS_CONFIG_ENV as Record<string, Record<string, string>>;
+type ProbeCheck = { name: string; ok: (r: ProbeResponse) => boolean };
 const probes = KEYLESS_PROBES as Record<string, {
   request?: { path: string; method?: string; body?: unknown };
-  demo?: { name: string; ok: (r: ProbeResponse) => boolean };
-  config?: { name: string; ok: (r: ProbeResponse) => boolean };
-  page?: Record<string, { name: string; ok: (r: ProbeResponse) => boolean }>;
+  demo?: ProbeCheck;
+  config?: ProbeCheck;
+  page?: { scripts?: boolean; demo?: ProbeCheck; config?: ProbeCheck };
 }>;
-type ProbeResponse = { status: number; json: unknown; text: string; location: string | null };
+type ProbeResponse = { status: number; json: unknown; text: string; location: string | null; scripts?: string };
 
 /** Blockets eget svar i samma form som CI-provet läser. */
 async function asProbeResponse(res: Response): Promise<ProbeResponse> {
@@ -205,7 +213,8 @@ describe("kontolöst läge: falska värden och väntade svar", () => {
           /@127\.0\.0\.1:9\/|^https?:\/\/127\.0\.0\.1:9$/u.test(value) ||
           /@example\.com>?$/u.test(value) ||
           decoded.endsWith(".invalid$") ||
-          (name === "NEXT_PUBLIC_CALCOM_LINK" && calLink(value) === null);
+          // Provets egen länk, som blocket godtar; utan webbläsare anropas inte Cal.com.
+          (name === "NEXT_PUBLIC_CALCOM_LINK" && value === CALCOM_PROBE_LINK && calLink(value) === value);
         expect(fake, `${id} ${name}`).toBe(true);
         expect(value, `${id} ${name}`).not.toMatch(/placeholder|not[_-]?a?[_-]?real|dummy|changeme/iu);
       }
@@ -249,7 +258,7 @@ describe("kontolöst läge: falska värden lämnar blockets demoläge", () => {
     vi.unstubAllEnvs();
   });
 
-  it("passerar varje blocks egen konfigurationsgrind, och Cal.com-länken stannar i demoläget", async () => {
+  it("passerar varje blocks egen konfigurationsgrind, också Cal.com-länkens", async () => {
     const withEnv = (id: string) => {
       for (const [name, value] of Object.entries(fakeEnv[id])) vi.stubEnv(name, value);
     };
@@ -267,7 +276,89 @@ describe("kontolöst läge: falska värden lämnar blockets demoläge", () => {
     withEnv("postgres-drizzle");
     const db = await import("../../data/dossiers/hard/postgres-drizzle/components/lib/db/index");
     expect(db.isDbConfigured()).toBe(true);
-    expect(blockNormalizeCalLink()(fakeEnv["calcom-booking"].NEXT_PUBLIC_CALCOM_LINK)).toBeNull();
+    expect(blockNormalizeCalLink()(fakeEnv["calcom-booking"].NEXT_PUBLIC_CALCOM_LINK)).toBe(CALCOM_PROBE_LINK);
+  });
+});
+
+describe("kontolöst läge: ett grönt konfigurationsprov visar att värdet lästes", () => {
+  const html = (text: string, scripts?: string): ProbeResponse => ({ status: 200, json: null, text, location: null, scripts });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("godkänner ett konfigurationsprov bara när samma kontroll underkänner demolägets svar", () => {
+    const always = { name: "alltid grön", ok: () => true };
+    const strict = { name: "kräver värdet", ok: (r: ProbeResponse) => r.text.includes("värdet") };
+    expect(configDistinctFromDemo(always, html("demo"))).toBe(false);
+    expect(configDistinctFromDemo(strict, html("demo"))).toBe(true);
+    expect(configDistinctFromDemo(strict, undefined)).toBe(false);
+  });
+
+  // Blockets riktiga komponent ritad som på servern, utan nätanrop. Grön bara
+  // om blocket läser NEXT_PUBLIC_CALCOM_LINK och ritar inbäddningen för den.
+  it("bokning (calcom-booking): den påhittade länken lämnar demoläget och syns i den ritade sidan", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      throw new Error("inget nätanrop i provet");
+    }));
+    const render = async (link: string) => {
+      vi.resetModules();
+      vi.stubEnv("NEXT_PUBLIC_CALCOM_LINK", link);
+      const { BookingCalendar } = await import("../../data/dossiers/hard/calcom-booking/components/booking-calendar");
+      return html(renderToString(createElement(BookingCalendar, { title: "Boka ett samtal", description: "Välj en tid som passar dig." })));
+    };
+    const page = probes["calcom-booking"].page!;
+    const demo = await render("");
+    const config = await render(fakeEnv["calcom-booking"].NEXT_PUBLIC_CALCOM_LINK);
+    expect(page.demo!.ok(demo)).toBe(true);
+    expect(page.config!.ok(config), config.text.slice(0, 300)).toBe(true);
+    expect(page.demo!.ok(config)).toBe(false);
+    expect(configDistinctFromDemo(page.config!, demo)).toBe(true);
+    expect(config.text).toContain(`href="https://cal.com/${CALCOM_PROBE_LINK}"`);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("analys (vercel-analytics): kräver att sidans skript lägger in båda analysskripten", () => {
+    const demo = probes["vercel-analytics"].page!.demo!;
+    // Paketens egen kod, som bundlern lägger i sidans skript.
+    const packages = [
+      readFileSync("node_modules/@vercel/analytics/dist/react/index.mjs", "utf8"),
+      readFileSync("node_modules/@vercel/speed-insights/dist/next/index.mjs", "utf8"),
+    ].join("\n");
+    for (const marker of ANALYTICS_SCRIPT_MARKERS) expect(packages).toContain(marker);
+    expect(demo.ok(html("<main><h1>Välkommen</h1></main>"))).toBe(false);
+    expect(demo.ok(html("<main><h1>Välkommen</h1></main>", ""))).toBe(false);
+    expect(demo.ok(html("<main></main>", readFileSync("node_modules/@vercel/analytics/dist/react/index.mjs", "utf8")))).toBe(false);
+    expect(demo.ok(html("<main><h1>Välkommen</h1></main>", packages))).toBe(true);
+    expect(demo.ok({ ...html("", packages), status: 500 })).toBe(false);
+  });
+
+  it("hittar sidans Next-skript i skripttaggarna och i RSC-datat, utan dubbletter", () => {
+    const page = [
+      '<script src="/_next/static/chunks/webpack-1a2b.js" async=""></script>',
+      '<script src="/_next/static/chunks/app/dossier-acceptance/page-9f8e.js" async=""></script>',
+      'self.__next_f.push([1,"2:I[4567,[\\"177\\",\\"static/chunks/app/dossier-acceptance/page-9f8e.js\\",\\"88\\",\\"static/chunks/88-c0ffee.js\\"],\\"AnalyticsProviders\\"]"])',
+      '<link rel="stylesheet" href="/_next/static/css/app.css">',
+    ].join("\n");
+    expect(pageScriptPaths(page)).toEqual([
+      "/_next/static/chunks/88-c0ffee.js",
+      "/_next/static/chunks/app/dossier-acceptance/page-9f8e.js",
+      "/_next/static/chunks/webpack-1a2b.js",
+    ]);
+    expect(pageScriptPaths("<main>ingen skripttagg</main>")).toEqual([]);
+  });
+
+  it("knyter utkastet till PR:ens head, inte GitHubs tillfälliga merge-commit", () => {
+    const head = "a".repeat(40);
+    const merge = "b".repeat(40);
+    const event = () => ({ pull_request: { head: { sha: head } } });
+    expect(draftCommit({ GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: "event.json", GITHUB_SHA: merge }, event)).toBe(head);
+    expect(draftCommit({ GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_EVENT_PATH: "event.json", GITHUB_SHA: merge }, event)).toBe(merge);
+    expect(draftCommit({ GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: "event.json", GITHUB_SHA: merge }, () => {
+      throw new Error("ingen fil");
+    })).toBe(merge);
   });
 });
 

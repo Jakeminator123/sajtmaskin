@@ -253,8 +253,9 @@ jobs:
 
       # Owner decision 2026-12-10: a hard dossier is proven without a provider
       # account, right after its build: demo mode without keys, then made-up
-      # values that must give the block's calm error (provider-live.mjs
-      # KEYLESS_CONFIG_ENV). No secret and no environment reach this step; a
+      # values that must give the block's calm error or configured path, in a
+      # way the demo answer cannot (provider-live.mjs KEYLESS_CONFIG_ENV,
+      # KEYLESS_PROBES). No secret and no environment reach this step; a
       # soft dossier exits at once. A failing config probe only blocks a dossier
       # that is already accepted.
       - name: Keyless config probe for hard dossiers (made-up values, no secrets)

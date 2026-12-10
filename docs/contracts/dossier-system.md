@@ -760,9 +760,11 @@ Do **not** bump `lastVerified` just to make CI green. A completed pass means:
 2. its key-less path (`demoDescription`) remains usable and honest with missing or
    placeholder values;
 3. for a hard dossier, made-up but well-formed values (a wrong key, an address
-   that answers nothing, a missing part) take the documented calm error or
-   degraded path, the page still answers without a 5xx, and no provider
-   response or secret leaks (level `config`);
+   that answers nothing, a made-up but accepted Cal.com link) take the
+   documented calm error, degraded or configured path, the page still answers
+   without a 5xx, and no provider response or secret leaks (level `config`);
+   the same check must reject the demo-mode answer, so a green check shows
+   that the value was read;
 4. only for the `live` badge: the primary F3 flow works with credentials from
    a dedicated provider sandbox/test account;
 5. only for the `live` badge: if the dossier ships a webhook route, signature
@@ -803,13 +805,19 @@ Right after the build, every hard dossier runs the keyless config probe
 built site is started without keys and its own route or acceptance page must
 answer in demo mode, then with the made-up values in `KEYLESS_CONFIG_ENV`
 (rebuilt first when a value is `NEXT_PUBLIC_*`, since those are baked in at
-build) it must give the calm error in `KEYLESS_PROBES`, keep the page on the
-site without a 5xx, and echo no made-up server key. The step reads no secret
+build) it must give the answer in `KEYLESS_PROBES`, keep the page on the
+site without a 5xx, and echo no made-up server key. Every config check must
+also reject the demo-mode answer (`configDistinctFromDemo`), so it cannot
+turn green without the value being read; Cal.com uses a made-up link that the
+block accepts and that must appear in the rendered page. `vercel-analytics`
+has no values, and its demo check requires that the page's own Next scripts
+inject both analytics scripts. The step reads no secret
 and uses no GitHub environment. Build and demo failures are red for every hard
 dossier; a red config probe is red only for an `accepted` dossier and a
 warning for an `unverified` one, which stays unconfirmed. The run uploads the
 result and an evidence-record draft per hard dossier
-(`keyless-evidence-<id>-<attempt>`); a record is committed by hand after
+(`keyless-evidence-<id>-<attempt>`; in a PR its `commit` is the PR head, not
+GitHub's temporary merge commit); a record is committed by hand after
 review. The same workflow checks every
 resolved dependency range against npm and runs the evidence/freshness gate.
 
