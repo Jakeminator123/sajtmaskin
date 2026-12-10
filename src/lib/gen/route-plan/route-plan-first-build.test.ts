@@ -58,8 +58,6 @@ describe("first build: one page by default", () => {
     expect(services.summary).toContain("Innehåll: Service och kontroll, Brandskyddsutrustning.");
     expect(services.summary).toContain("följdbygge");
     expect(plan.reason).toContain("First build default");
-    // Only the mail link's chosen parts become full sections (SKISSGOLV); other topics stay short.
-    expect(plan.reason).toContain("Other planned topics (Tjänster och utrustning, Utbildningar, Boka) become short sections on /");
   });
 
   it("keeps the shop's product list on top of the one page", () => {

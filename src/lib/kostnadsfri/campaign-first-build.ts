@@ -40,9 +40,11 @@ export type CampaignFirstBuildInput = {
    */
   look?: DraftLookId;
   /**
-   * The plan's tick «Bara en sida, som skissen». The build gets it as the
-   * builder's strict page count 1 (`campaign-first-build-phase.ts`); this text
-   * tells the brief and the code generation the same.
+   * One page, from an older client's tick: the plan no longer has the tick,
+   * since one page is the first build's default (ägarbeslut 2026-12-10). The
+   * build still gets it as the builder's strict page count 1
+   * (`campaign-first-build-phase.ts`); this text tells the brief and the code
+   * generation the same.
    */
   onePage?: true;
 };

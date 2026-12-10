@@ -837,10 +837,7 @@ export function buildRoutePlan(params: {
   const defaultCountReason = firstBuildDefault
     ? `First build default: ${requestedExplicitPageCount} page(s) unless the customer chose a count. ` +
       (suggestedPages.length > 0
-        // SKISSGOLV: the mail link's chosen parts are full, deep sections (the campaign context), never short ones.
-        ? savesTopics
-          ? `The chosen parts (${suggestedPages.map((page) => page.name).join(", ")}) become full sections on / with in-page anchors, as the build's context describes; they are suggestions for later pages, not pages now.`
-          : `Other planned topics (${suggestedPages.map((page) => page.name).join(", ")}) become short sections on / with in-page anchors; they are suggestions for later rounds, not pages now.`
+        ? `Other planned topics (${suggestedPages.map((page) => page.name).join(", ")}) become short sections on / with in-page anchors; they are suggestions for later rounds, not pages now.`
         : "Build the requested content as sections on / with in-page anchors.")
     : null;
   const baseReason = useFollowUpFreeze
