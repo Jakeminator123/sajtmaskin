@@ -149,6 +149,10 @@ describe("Alina start prompt", () => {
     expect(alinaStartInputSchema.safeParse({ answers: [], style: "editorial" }).success).toBe(true);
     expect(alinaStartInputSchema.safeParse({ answers: [], style: "Varm & lokal" }).success).toBe(false);
     expect(alinaStartInputSchema.safeParse({ answers: [], style: 3 }).success).toBe(false);
+    // The plan's one-page tick is only the literal true; the start prompt never states a page count.
+    expect(alinaStartInputSchema.safeParse({ answers: [], onePage: true }).success).toBe(true);
+    expect(alinaStartInputSchema.safeParse({ answers: [], onePage: false }).success).toBe(false);
+    expect(alinaStartInputSchema.safeParse({ answers: [], onePage: "ja" }).success).toBe(false);
   });
 
   it("removes control characters and lone surrogates, which Postgres JSON refuses, and keeps whole emoji", () => {

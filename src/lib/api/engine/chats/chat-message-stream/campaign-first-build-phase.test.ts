@@ -135,6 +135,22 @@ describe("runCampaignFirstBuildPhase", () => {
     expect(parsedMeta.styleKeywordsHint).toEqual(["minimal"]);
   });
 
+  it("turns the plan's one-page tick into the builder's strict page count 1, and leaves Auto otherwise", async () => {
+    const plain = await run();
+    expect(plain.parsedMeta.pageCountHint).toBeNull();
+    expect(briefMock.mock.calls[0][0].variantHints ?? "").not.toContain("Page count ceiling");
+
+    inputMock.mockResolvedValue({ ...stored, onePage: true });
+    const ticked = await run();
+    expect(ticked.parsedMeta.pageCountHint).toBe(1);
+    expect(briefMock.mock.calls[1][0].variantHints).toContain("- Page count ceiling (this round): 1");
+    expect(ticked.result?.context).toContain("The company chose one page, like the draft");
+
+    // A count the request already carries wins.
+    const explicit = await run(parseChatRequestMeta({ buildIntent: "website", pageCountHint: 2 }));
+    expect(explicit.parsedMeta.pageCountHint).toBe(2);
+  });
+
   it("steps aside when the stored draft cannot be described, instead of failing the turn", async () => {
     inputMock.mockResolvedValue({ ...stored, site: null as never });
     expect((await run()).result).toBeNull();

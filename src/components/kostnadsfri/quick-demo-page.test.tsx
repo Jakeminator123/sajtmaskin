@@ -325,6 +325,15 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(styleButton(/Redaktionell/).getAttribute("aria-pressed")).toBe("true");
     expect(styleButton(/Som utkastet/).getAttribute("aria-pressed")).toBe("false");
 
+    // En sida: rutan är urkryssad från början (byggarens Auto), och ett kryss ändrar planens löfte.
+    const onePage = within(panel).getByRole("checkbox", { name: /Bara en sida, som utkastet/ }) as HTMLInputElement;
+    expect(onePage.checked).toBe(false);
+    expect(sideOf(panel, "blueprint").textContent).toContain("Annars bygger Alina upp till fyra sidor och använder utkastet som inspiration.");
+    expect(sideOf(panel, "blueprint").textContent).not.toContain("Första bygget gör en sida");
+    fireEvent.click(onePage);
+    expect(onePage.checked).toBe(true);
+    expect(sideOf(panel, "blueprint").textContent).toContain("Första bygget gör en sida, som utkastet.");
+
     expect(screen.queryByTestId("alina-handoff")).toBeNull();
     fireEvent.click(build);
 
@@ -350,6 +359,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
         ],
         sections: ["start", "tjanster", "bokning", "om-oss", "kontakt"],
         style: "editorial",
+        onePage: true,
       },
     });
     expect(within(panel).getByRole("button", { name: "Startar bygget …" })).toHaveProperty("disabled", true);
@@ -366,6 +376,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(part("Om oss").getAttribute("aria-pressed")).toBe("true");
     expect(part("Var vi arbetar").getAttribute("aria-pressed")).toBe("false");
     expect(styleButton(/Redaktionell/).getAttribute("aria-pressed")).toBe("true");
+    expect(onePage.checked).toBe(true);
     expect(sideOf(panel, "edge").textContent).toContain("Vi kör dygnet runt");
   });
 

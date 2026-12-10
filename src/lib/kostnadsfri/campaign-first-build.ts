@@ -31,6 +31,12 @@ export type CampaignFirstBuildInput = {
   sections: string[];
   /** The style the company chose on the cube. Absent when the draft's look leads. */
   style?: AlinaStyleId;
+  /**
+   * The plan's tick «Bara en sida, som utkastet». The build gets it as the
+   * builder's strict page count 1 (`campaign-first-build-phase.ts`); this text
+   * tells the brief and the code generation the same.
+   */
+  onePage?: true;
 };
 
 const ACTIVITY_MAX = 600;
@@ -126,7 +132,8 @@ export function buildCampaignFirstBuildContext(input: CampaignFirstBuildInput): 
     .map((section) => `- ${section.label}: ${section.hint}`);
   // The route plan cuts pages over its ceiling from the end, so without this the
   // last parts (contact among them) could vanish. The cube says the same (`alinaPlanLine`).
-  const pageLimit = plan.length > ALINA_PLAN_PAGE_LIMIT
+  const onePage = input.onePage === true;
+  const pageLimit = !onePage && plan.length > ALINA_PLAN_PAGE_LIMIT
     ? `This first build makes at most ${ALINA_PLAN_PAGE_LIMIT} pages, the start page included, and the earliest parts in this order get them. Every part without a page of its own is a section on the start page: leave no part out.`
     : null;
   // The cue and the label are the server's own (`alina-style.ts`), not customer text.
@@ -141,6 +148,9 @@ export function buildCampaignFirstBuildContext(input: CampaignFirstBuildInput): 
     primaryAction
       ? `- Make the answer under «Besökaren ska kunna» the primary call to action in the header, the hero and the closing section.${plan.length > 0 ? " When the chosen parts have no part for it, the call to action leads to the contact part." : ""}`
       : null,
+    onePage
+      ? "- The company chose one page, like the draft: build the whole site on the start page (/), with navigation to its sections on that page. Add no other pages."
+      : null,
   ].filter((line): line is string => Boolean(line));
   const context = [
     "## First build for an invited company",
@@ -151,7 +161,9 @@ export function buildCampaignFirstBuildContext(input: CampaignFirstBuildInput): 
     plan.length > 0
       ? [
           "### The site's parts, chosen by the company",
-          "Build exactly these parts, in this order, each as its own section or page. Add no other main parts, unless the customer's own message asks for one.",
+          onePage
+            ? "Build exactly these parts, in this order, each as a section of the one page. Add no other main parts, unless the customer's own message asks for one."
+            : "Build exactly these parts, in this order, each as its own section or page. Add no other main parts, unless the customer's own message asks for one.",
           ...(pageLimit ? [pageLimit] : []),
           ...plan,
         ].join("\n")
