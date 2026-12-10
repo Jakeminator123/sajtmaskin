@@ -979,6 +979,24 @@ describe("Alinas kostnadsskydd (H04, ägarbeslut 2026-12-06)", () => {
     }));
   });
 
+  it("SKISSREF: tells Alina the open version is the draft only from the server-verified version, never from the client", async () => {
+    // The client claims a draft on a built version: no draft line.
+    await POST(ownedRequest("Vad är det här?", {
+      context: { chatId: "my-chat", page: "builder", draftVersion: true, editKind: "kostnadsfri_draft" },
+      draftVersion: true,
+    }));
+    expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ draftVersion: false }));
+
+    // The verified open version is the draft: the line, whatever the client says.
+    mocks.validateMessages.mockReturnValueOnce({ ok: true, messages: [{ role: "user", content: "Vad är det här?" }] });
+    mocks.latestVersion.mockResolvedValueOnce({ ...ownedVersion, version: { ...ownedVersion.version, edit_kind: "kostnadsfri_draft" } });
+    await POST(request(JSON.stringify({
+      messages: [{ role: "user", content: "Vad är det här?" }],
+      context: { chatId: "my-chat", page: "builder", draftVersion: false },
+    })));
+    expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ draftVersion: true }));
+  });
+
   it("H23: offers the whole small site only to a signed-in owner", async () => {
     await POST(ownedRequest("Vad står det i sidfoten?"));
     expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ smallSiteFullCode: true }));

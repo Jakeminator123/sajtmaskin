@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildUserPromptContent,
+  CAMPAIGN_DRAFT_REFERENCE_PURPOSE,
   extractComplexityHintFromMeta,
   extractDesignThemePresetFromMeta,
   extractPageCountHintFromMeta,
@@ -214,6 +215,54 @@ describe("buildUserPromptContent — attached media", () => {
     expect(textOf(buildUserPromptContent("bygg en sajt", normalized))).toContain(
       `${BLOB}/mine.jpg`,
     );
+  });
+});
+
+describe("buildUserPromptContent — the campaign draft's picture (SKISSREF)", () => {
+  const draft: RequestAttachment = {
+    type: "image",
+    url: "data:image/jpeg;base64,/9j/2Q==",
+    filename: "draft-first-screen.jpg",
+    mimeType: "image/jpeg",
+    purpose: CAMPAIGN_DRAFT_REFERENCE_PURPOSE,
+  };
+
+  it("puts the picture on the vision channel as the build's reference, never as an asset to embed", () => {
+    const content = buildUserPromptContent("Bygg sajten", [draft]);
+    expect(Array.isArray(content)).toBe(true);
+    const text = textOf(content);
+    expect(text).toContain("## The draft the company saw (system-supplied picture — do not embed)");
+    expect(text).toContain("It is the visual reference for this first build");
+    expect(text).not.toContain(draft.url);
+    expect(text).not.toContain("use these exact assets");
+    if (Array.isArray(content)) {
+      expect(content.filter((part) => part.type === "image")).toEqual([
+        { type: "image", image: draft.url, mediaType: "image/jpeg" },
+      ]);
+    }
+    expect(summarizeDesignReferences([draft])[0]).not.toHaveProperty("url");
+  });
+
+  it("goes after the user's own pictures and before the template reference in the vision budget", () => {
+    const template: RequestAttachment = { url: `${BLOB}/still.jpg`, mimeType: "image/jpeg", purpose: VARIANT_TEMPLATE_STYLE_REFERENCE_PURPOSE };
+    const mine: RequestAttachment = { url: `${BLOB}/mine.jpg`, mimeType: "image/jpeg" };
+    const content = buildUserPromptContent("Bygg", [template, draft, mine]);
+    if (!Array.isArray(content)) throw new Error("vision content expected");
+    expect(content.filter((part) => part.type === "image").map((part) => part.type === "image" && part.image))
+      .toEqual([mine.url, draft.url, template.url]);
+  });
+
+  it("never lets a client set the draft's marker", () => {
+    const normalized = normalizeRequestAttachments([{ url: `${BLOB}/mine.jpg`, mimeType: "image/jpeg", purpose: CAMPAIGN_DRAFT_REFERENCE_PURPOSE }]);
+    expect(normalized[0].purpose).toBeUndefined();
+    const text = textOf(buildUserPromptContent("bygg", normalized));
+    expect(text).not.toContain("The draft the company saw");
+    expect(text).toContain(`${BLOB}/mine.jpg`);
+  });
+
+  it("leaves a turn without the picture exactly as before", () => {
+    expect(buildUserPromptContent("Bygg sajten", [])).toBe("Bygg sajten");
+    expect(textOf(buildUserPromptContent("Bygg", [{ url: `${BLOB}/mine.jpg`, mimeType: "image/jpeg" }]))).not.toContain("The draft the company saw");
   });
 });
 
