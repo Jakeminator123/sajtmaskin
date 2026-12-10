@@ -13,10 +13,10 @@ import { describe, expect, it } from "vitest";
  * Undantag, uttryckligen:
  * - `alina-plan.ts` («Bara en sida, som utkastet» och raden under den) ändras av
  *   den öppna PR #2165 och tas efter den.
- * - `campaign-first-build.ts` och `quick-site-themed.ts` ändras av #2162/#2165;
- *   deras text läses av modellen, inte av kunden.
+ * - `campaign-first-build.ts`, `campaign-first-build-phase.ts` och Alinas
+ *   kontext i `server-context.ts` läses av modellen, inte av kunden.
  * - `src/app/api/openclaw/chat/route.ts` («Ditt utkast finns kvar» om kundens
- *   chattext) ändras av #2162/#2165 och tas efter dem.
+ *   chattext) ändras av #2165 och tas efter den.
  * - «Förslag» i andra betydelser står kvar: «Alinas förslag» (hennes
  *   rekommenderade val), förslag på en ändring och sidförslag.
  */

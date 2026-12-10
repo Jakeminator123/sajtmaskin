@@ -176,11 +176,11 @@ från grunden. När bygget startar viks sidorna ihop till kuben i överlämninge
 Källa: `src/components/kostnadsfri/alina-cube.tsx`.
 
 Stilen är byggarens eget stilval («Byggval Stil»: varm & lokal, affärsmässig,
-uttrycksfull, redaktionell, minimalistisk) eller «Som utkastet», som är
+uttrycksfull, redaktionell, minimalistisk) eller «Som skissen», som är
 förvalt. Valet skickas som `start.style`; servern behåller bara sina egna id:n.
 Det står i kundens första meddelande («Stil: …»), blir byggets
 `styleChoiceHint` (som väljer designvariant, som i byggaren) och en regel i
-underlaget. Utan val («Som utkastet») är utkastet förlagan för utseendet
+underlaget. Utan val («Som skissen») är utkastet förlagan för utseendet
 (`campaignDraftLeads`): underlaget beskriver dess färger, typsnitt (med
 närmaste webbtypsnitt), toppens upplägg, sektionernas ordning med rubriker och
 bilder. Regeln delar upp ansvaret (ägarbeslut 2026-12-10): UTSEENDET följer
