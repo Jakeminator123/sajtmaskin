@@ -199,8 +199,8 @@ export async function runCampaignFirstBuildPhase(params: {
   // sections and more, each in a component of its own, so this build gets a
   // larger file surface than other builds (`renderFileSurfaceBudgetBlock`).
   parsedMeta.campaignFirstBuild = true;
-  // The plan's tick «Bara en sida, som utkastet» is the builder's own strict page
-  // count 1, read by the brief and the route plan. Without it the builder's Auto holds.
+  // An older client's tick for one page is the builder's own strict page count 1,
+  // read by the brief and the route plan; it plans the same pages as the default.
   // The tick wins over a count the request carries, because the build text below
   // follows the tick and the plan must agree with it.
   if (input.onePage) parsedMeta.pageCountHint = 1;

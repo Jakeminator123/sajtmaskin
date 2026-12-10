@@ -3,9 +3,6 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_FIRST_BUILD_PAGE_COUNT } from "@/lib/gen/route-plan/page-ceiling";
 import {
   ALINA_PLAN_KEYS,
-  ALINA_ONE_PAGE_HINT,
-  ALINA_ONE_PAGE_LABEL,
-  ALINA_ONE_PAGE_PLAN_LINE,
   ALINA_PLAN_PAGE_LIMIT,
   alinaPlanBuildHints,
   alinaPlanDefaults,
@@ -152,19 +149,6 @@ describe("the plan's text", () => {
     expect(alinaPlanLine(bygg, [], ["tjanster", "projekt", "offert"])).toContain("egna sidor");
     // The reason for a part and the page line stand together.
     expect(alinaPlanLine(bygg, [{ questionId: "action", choiceId: "offert" }])).toMatch(/eftersom .*Första bygget gör startsidan/);
-  });
-
-  it("promises one page when the visitor ticked it, and names the Auto ceiling in the tick's hint", () => {
-    // Ägarbeslut 2026-12-10 (#2173): the page before the build is «skissen» in the customer's words.
-    expect(ALINA_ONE_PAGE_LABEL).toBe("Bara en sida, som skissen");
-    expect(ALINA_ONE_PAGE_HINT).toBe("Annars bygger Alina också en sida, med skissen som inspiration, plus de sidor en funktion kräver, och sparar förslag på fler sidor.");
-    // Ticked: the one-page line replaces the ceiling line, also for few parts.
-    expect(alinaPlanLine(bygg, [], undefined, true)).toContain(ALINA_ONE_PAGE_PLAN_LINE);
-    expect(alinaPlanLine(bygg, [], undefined, true)).not.toContain("Första bygget gör startsidan.");
-    expect(alinaPlanPagesLine(2, true)).toBe(ALINA_ONE_PAGE_PLAN_LINE);
-    expect(alinaPlanLine(bygg, [], ["start", "kontakt"], true)).toContain("Första bygget gör en sida, som skissen.");
-    // Unticked: as before.
-    expect(alinaPlanLine(bygg, [])).not.toContain("gör en sida");
   });
 
   it("asks for real structure in every part, never one or two sentences (SKISSGOLV)", () => {

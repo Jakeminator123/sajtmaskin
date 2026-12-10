@@ -220,6 +220,9 @@ export function buildFollowUpOrchestrationInput(
         ...(params.parsedMeta.pageTopics?.length && { pageTopics: params.parsedMeta.pageTopics }),
         // Set only by the campaign's first-build phase (SKISSGOLV): its own file surface.
         ...(params.parsedMeta.campaignFirstBuild && { campaignFirstBuild: true }),
+        // Samordnarbeslut 2026-12-10: a site analysis plans its pages as before
+        // the one-page default, also when it is built after an approved plan.
+        ...(params.parsedMeta.buildMethod === "audit" && { firstBuildPageCount: null }),
       };
 
   const commonInput: OrchestrationInput = {

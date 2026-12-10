@@ -3,6 +3,7 @@ import type { CodeFile } from "@/lib/gen/parser";
 import { createTsxSourceFile } from "@/lib/gen/autofix/rules/import-binding-ast";
 import { buildStructuralSnapshot, isConfirmedMarkup } from "@/lib/gen/context/structural-markup";
 import { normalizeFilePath, resolveLocalImportPath } from "@/lib/gen/preview/utils";
+import { localeAlternatePath } from "./locale-dedupe";
 import { extractAppRoutePathsFromFilePaths, findAppRouterPageFiles, normalizeRoutePath } from "./path-utils";
 import { isExplicitOnePagePlan, type RoutePlan } from "./route-plan-types";
 
@@ -95,12 +96,17 @@ function hasDedicatedLayout(files: readonly CodeFile[], page: CodeFile, home: re
  * First build with suggested pages (ägarbeslut 2026-12-10): a literal link to a
  * suggested page that this round did not build points at its home page section
  * instead (`/tjanster` → `/#tjanster`), so no menu or footer link is dead.
- * A page file the model made anyway keeps its links.
+ * The locale twin counts as the same page (`/contact` for `/kontakt`), since
+ * the model may write either. A page file the model made anyway keeps its links.
  */
 export function linkSuggestedPagesToAnchors(files: CodeFile[], plan: RoutePlan | null | undefined): CodeFile[] {
-  const anchors = new Map((plan?.suggestedPages ?? [])
-    .filter(({ path }) => findAppRouterPageFiles(files, path).length === 0)
-    .map(({ path, anchor }) => [normalizeRoutePath(path), anchor]));
+  const anchors = new Map<string, string>();
+  for (const { path, anchor } of plan?.suggestedPages ?? []) {
+    const twin = localeAlternatePath(path);
+    const variants = [normalizeRoutePath(path), ...(twin ? [normalizeRoutePath(twin)] : [])];
+    if (variants.some((variant) => findAppRouterPageFiles(files, variant).length > 0)) continue;
+    for (const variant of variants) if (!anchors.has(variant)) anchors.set(variant, anchor);
+  }
   if (anchors.size === 0) return files;
   return files.map((file) => {
     if (!/\.[jt]sx?$/.test(file.path) || !file.content.includes("href")) return file;

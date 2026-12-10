@@ -203,14 +203,19 @@ describe("AlinaBuildGuideCard", () => {
     expect(within(card).getByText(guide.tips[0].title)).toBeTruthy();
   });
 
-  it("säger under bygget att förhandsvisningen är skissen och hur länge bygget brukar ta", () => {
+  it("säger under bygget att förhandsvisningen är skissen, utan en tid som inte stämmer för nivån", () => {
     renderCard({ startCollapsed: true });
     show();
     const card = screen.getByTestId("alina-build-guide");
     // Också i den hopfällda listen på mobil.
     expect(within(card).getByText(ALINA_BUILD_WAIT_NOTE)).toBeTruthy();
     expect(ALINA_BUILD_WAIT_NOTE).toContain("skissen");
-    expect(ALINA_BUILD_WAIT_NOTE).toContain("6–8 minuter");
+    // Mellan + Fast tog 3,4 minuter (2026-12-10); «6–8 minuter» stämde bara för
+    // Hög. Kortet vet inte nivån, så huvudet lovar ingen tid alls.
+    const header = card.querySelector("h2")?.parentElement?.textContent ?? "";
+    expect(header).toContain(ALINA_BUILD_WAIT_NOTE);
+    expect(header).not.toMatch(/\d/);
+    expect(header).not.toMatch(/minut/i);
     // Högst två rader i huvudet, så att målfrågans val får plats under bygget.
     expect(ALINA_BUILD_WAIT_NOTE.length).toBeLessThanOrEqual(64);
   });

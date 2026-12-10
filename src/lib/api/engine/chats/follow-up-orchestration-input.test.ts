@@ -126,6 +126,21 @@ describe("buildFollowUpOrchestrationInput — plan/codegen parity", () => {
       expect(input).toHaveProperty("buildMethod", "audit");
     },
   );
+
+  // N6 on #2165: the build after an approved site-analysis plan plans its
+  // pages as before the one-page default; other first builds keep the default.
+  it.each(["plan", "codegen"] as const)("lets a site analysis's first %s turn plan as before the one-page default", (mode) => {
+    const audit = buildFollowUpOrchestrationInput(baseParams({
+      mode, hasFollowUpBase: false, parsedMeta: { ...followUpMeta(), buildMethod: "audit" as const },
+    }));
+    expect(audit.firstBuildPageCount).toBeNull();
+    const ordinary = buildFollowUpOrchestrationInput(baseParams({ mode, hasFollowUpBase: false }));
+    expect(ordinary).not.toHaveProperty("firstBuildPageCount");
+    const later = buildFollowUpOrchestrationInput(baseParams({
+      mode, hasFollowUpBase: true, parsedMeta: { ...followUpMeta(), buildMethod: "audit" as const },
+    }));
+    expect(later).not.toHaveProperty("firstBuildPageCount");
+  });
   it.each(["plan", "codegen"] as const)(
     "forwards exact project files and provider contracts in %s mode",
     (mode) => {

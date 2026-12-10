@@ -4,7 +4,7 @@ import { stripFocusPointAppendix } from "@/lib/builder/focus-point-prompt";
 import type { ScaffoldContractRoute, ScaffoldManifest } from "../scaffolds/types";
 import { dedupePlannedRoutesInPlaceByLocale, localeAlternatePath } from "./locale-dedupe";
 import { DEFAULT_FIRST_BUILD_PAGE_COUNT, MAX_ROUTES_PER_GENERATION } from "./page-ceiling";
-import { customerAskedForPages, isSitePageCount } from "./first-build-page-scope";
+import { customerAskedForPages } from "./first-build-page-scope";
 import { describeSuggestedPages } from "./page-suggestions";
 import { countsTowardPageCeiling, normalizeRoutePath } from "./path-utils";
 import {
@@ -498,18 +498,18 @@ export function buildRoutePlan(params: {
   // pages it leaves out become `suggestedPages`. Apps and follow-ups keep the ceiling.
   // A choice in the customer's own words is never dropped: pages they named
   // ("Sidor: Start, Historik, …", "/legal"), asked for ("en sida för priser",
-  // "flera sidor", "kontaktsidan"; `customerAskedForPages`) or counted as the
-  // site's structure turn the default off, and the order is planned as before.
+  // "flera sidor", "kontaktsidan"; `customerAskedForPages`) or counted ("3
+  // sidor", read exactly as before the default) turn the default off, and the
+  // order is planned as before.
   // `customerAskedForPages` reads page words (plan §4 rad 26), so it follows
   // `promptPages`: under `matching.routePlan: interpretation` only the brief,
-  // Byggval's count, literal `/paths` and brief pages the order names decide.
+  // Byggval's count, the text's count, literal `/paths` and brief pages the
+  // order names decide.
   const firstBuildPageCount = params.firstBuildPageCount === undefined
     ? DEFAULT_FIRST_BUILD_PAGE_COUNT
     : params.firstBuildPageCount;
   const customerWords = stripFocusPointAppendix(params.originalCustomerPrompt ?? prompt);
-  const customerChoseCount =
-    customerPageCount !== null &&
-    (structuredPageCount !== null || customerPageCount === 1 || isSitePageCount(customerWords) || isSitePageCount(prompt));
+  const customerChoseCount = customerPageCount !== null;
   const customerNamedPages =
     explicitNamedPages.some(({ path }) => normalizeRoutePath(path) !== "/") ||
     (readsPromptPages && customerAskedForPages(customerWords));
@@ -899,6 +899,7 @@ export function buildRoutePlan(params: {
       ? { explicitPageCount, pageCountSource: firstBuildDefault ? "default" as const : "customer" as const }
       : {}),
     ...(suggestedPages.length > 0 ? { suggestedPages } : {}),
+    ...(suggestedPages.length > 0 && savesTopics ? { suggestedPagesSource: "customer-parts" as const } : {}),
     ...(suggestedPages.length > 0 && Object.keys(briefPathAliases).length > 0 ? { briefPathAliases } : {}),
   };
 }

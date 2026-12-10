@@ -55,12 +55,17 @@ export const ALINA_BUILD_GOAL_PROMPT = "Vad ska sajten hjälpa er med först?";
 /**
  * Kortets huvud medan första bygget pågår. Förhandsvisningen visar skissen
  * som version 1 under nästan hela bygget, så kortet säger att det är ritningen
- * och ungefär hur länge det tar. Tiden är mätt: 6–8,5 minuter från klick till
- * färdigt bygge, median 7,8 (30 byggen 2026-12-09). Ändras byggtiden märkbart
- * ska texten följa med. Högst två rader i kortets huvud, så att målfrågans
- * val syns utan rullning.
+ * och att sajten kommer på samma plats.
+ *
+ * Ingen tid (2026-12-10): tiden beror på nivån och på OpenAI:s servicenivå,
+ * och ingen av dem finns där kortet visas. Uppmätt från klick till
+ * förhandsvisning: Hög + Fast cirka 5–6,5 min (n = 43), Hög + standard cirka
+ * 12 min (n = 5), Mellan + Fast 3 min 26 s (n = 1). Texten lovade 6–8 minuter
+ * och blev fel när Mellan blev förval (#2169). En text utan tid kan inte bli
+ * fel igen. Högst två rader i kortets huvud, så att målfrågans val syns utan
+ * rullning.
  */
-export const ALINA_BUILD_WAIT_NOTE = "Bilden är skissen. Den riktiga sajten byggs nu, 6–8 minuter.";
+export const ALINA_BUILD_WAIT_NOTE = "Bilden är skissen. Den riktiga sajten byggs nu och visas här.";
 
 type Copy = { title: string; text: string };
 

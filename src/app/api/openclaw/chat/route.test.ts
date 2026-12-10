@@ -937,7 +937,7 @@ it("ger Alina första byggets sidförslag ur den ägarverifierade chatten, utom 
     .map((m: { content: string }) => m.content)
     .join("\n");
   expect(prompt).toContain("Sidförslag från sajtens första bygge");
-  expect(prompt).toContain("Bygg en ny sida på /tjanster för «Tjänster».");
+  expect(prompt).toContain("Bygg en ny sida på /tjanster. Flytta innehållet från avsnittet #tjanster");
   expect(prompt).not.toContain('"path":"/kontakt"');
 });
 

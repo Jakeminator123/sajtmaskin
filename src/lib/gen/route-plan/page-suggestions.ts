@@ -123,7 +123,9 @@ export function scopeBriefToPlannedPages(
   };
   const kept = pages.filter(isPlanned);
   const home = kept.find((page) => briefPagePath(page) === "/") ?? { name: "Start", path: "/", purpose: "", sections: [] };
-  const teaserSections = suggestions.map((suggestion) => {
+  // The mail link's chosen parts are already full start page sections through
+  // the campaign context: no teaser sections are added for them.
+  const teaserSections = plan?.suggestedPagesSource === "customer-parts" ? [] : suggestions.map((suggestion) => {
     const page = briefPageFor(pages, suggestion.path, aliases);
     return {
       type: "custom",
@@ -165,14 +167,15 @@ export function formatSuggestedPagesForCustomer(
 
 /**
  * The follow-up order that builds one suggested page, for Alina's
- * `start_build` or the composer. It names the page and the home page section
- * only: the summary stays out, because the route plan reads topic words in an
- * order («galleri» would add `/bilder` too), and the section already holds the content.
+ * `start_build` or the composer. It names the path and the home page section
+ * only: the summary and the name stay out, because the route plan reads topic
+ * words in an order («galleri» would add `/bilder`, «Boka en tid» `/booking`),
+ * and the section already holds the content and its heading.
  */
 export function suggestedPageBuildPrompt(page: SuggestedPage): string {
   // «Bygg en ny sida på /path» is the wording the route plan reads as an
   // explicit page order (`extractExplicitPathPages`), so the follow-up adds it.
-  return `Bygg en ny sida på ${page.path} för «${page.name}». Flytta innehållet från avsnittet #${page.anchor} på startsidan till den nya sidan och låt menyn länka till ${page.path}.`;
+  return `Bygg en ny sida på ${page.path}. Flytta innehållet från avsnittet #${page.anchor} på startsidan till den nya sidan och låt menyn länka till ${page.path}.`;
 }
 
 /** Reads suggestions back from a persisted snapshot or stream meta. Invalid entries are dropped. */

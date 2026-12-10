@@ -141,6 +141,13 @@ export function PreviewPanelFrame({
 
   const topBarVisible = isLoading && !hardCapReached;
   const overlayVisible = isLoading && debounceElapsed && !hardCapReached;
+  // Laddningskortet («Laddar...») står bara över en tom ram. Över ett dokument
+  // som redan laddat blir det chippet «Verifierar preview…», men bara när inget
+  // byggs: medan appen bygger (t.ex. direkt efter klicket på byggknappen, när
+  // skissens förhandsvisning fortfarande startar) är det bygget som händer, så
+  // byggpillret får ytan i stället (MATBYGGE 2026-12-10).
+  const loadingCardVisible = overlayVisible && !hasLoadedCurrentSrc;
+  const verifyingChipVisible = overlayVisible && hasLoadedCurrentSrc && !isGenerating;
   // `preview_ready_timeout` är en misstanke och ritar ingen fel-overlay (se nedan).
   const errorOverlayVisible = iframeError && iframeDiagnosticCode !== "preview_ready_timeout";
 
@@ -251,7 +258,7 @@ export function PreviewPanelFrame({
         användaren klicka rakt igenom till sajten, och den lätta dimningen
         ersätter förra helskärms-dimman + blur som gjorde sidan oläslig.
       */}
-      {overlayVisible && hasLoadedCurrentSrc ? (
+      {verifyingChipVisible ? (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 top-1.5 z-10 flex justify-center"
@@ -260,7 +267,7 @@ export function PreviewPanelFrame({
             Verifierar preview…
           </div>
         </div>
-      ) : overlayVisible ? (
+      ) : loadingCardVisible ? (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/15 transition-opacity"
@@ -339,11 +346,12 @@ export function PreviewPanelFrame({
         versionsoverlayen (z-30). Pillret viker för laddningsytorna ovan, så
         ramen aldrig visar två statusrader samtidigt. Skannerlinjen följer
         laddningskortets fördröjning och hard-cap, så snabba byten inte blinkar.
+        Verifieringschippet viker i sin tur för pillret medan något byggs.
       */}
       {previewSrc && !errorOverlayVisible ? (
         <PreviewGenerationOverlay
-          scanning={overlayVisible && !hasLoadedCurrentSrc}
-          generating={isGenerating && !overlayVisible}
+          scanning={loadingCardVisible}
+          generating={isGenerating && !loadingCardVisible}
           label={generationLabel}
           versionId={versionId}
           versionOnScreen={versionOnScreen && !isGenerating}

@@ -58,10 +58,21 @@ export function renderExistingRoutePagesBlock(params: {
 /**
  * First build only (ägarbeslut 2026-12-10): pages the plan left for later are
  * short home page sections with fixed ids, and the menu links to those ids.
+ * The mail link's chosen parts (`suggestedPagesSource: "customer-parts"`) are
+ * full sections of the start page, described by the campaign context: they get
+ * the ids and the link rule, never the short-section rule.
  */
 function renderSuggestedPagesLines(routePlan: RoutePlan): string[] {
   const pages = routePlan.suggestedPages ?? [];
   if (pages.length === 0) return [];
+  if (routePlan.suggestedPagesSource === "customer-parts") {
+    return [
+      "",
+      "### The chosen parts are sections on `/` now (pages later)",
+      "",
+      ...pages.map((page) => `- ${page.name}: the section on \`/\` for this part, with \`id="${page.anchor}"\`; menu and footer link to \`#${page.anchor}\` (\`/#${page.anchor}\` from other pages). Never link to \`${page.path}\` and do not create that page.`),
+    ];
+  }
   return [
     "",
     "### Topics left for later pages (sections on `/` now)",

@@ -306,13 +306,12 @@ så att ingen vald del faller bort. Varje vald del utom startsidan sparas som
 sidförslag med planens svenska namn och beskrivning (`alinaPlanPageTopics`,
 `parsedMeta.pageTopics`). Inget sidantal skickas, så scaffoldens obligatoriska
 sidor (till exempel `/login`) läggs ovanpå den enda sidan.
-Under delarna finns rutan «Bara en sida, som skissen» (2026-12-10, Jakobs idé
-med koordinatorns förval): urkryssad gäller första byggets standard. Ikryssad skickas
-`start.onePage: true`, sparas i `extra_data.quickStart.onePage` och når första
-bygget som byggarens eget strikta sidantal 1 (`pageCountHint`), med ruttplanens
-regler för strikt sidantal; rutan vinner över ett sidantal som begäran redan
-har med sig; planen säger då att alla delar blir avsnitt på en
-sida.
+De valda delarna blir hela avsnitt på startsidan, inte korta. Kortet har ingen
+ruta för en sida längre: med en sida som standard ändrade den inget kunden
+kunde märka (#2165, 2026-12-10). Servern tar fortfarande emot
+`start.onePage: true` från äldre klienter, sparar den i
+`extra_data.quickStart.onePage` och bygger den som strikt sidantal 1
+(`pageCountHint`), vilket ger samma plan som standarden.
 Medan byggaren öppnas visar sidan en överlämning med planen och att första
 versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.
 Alinas bild på kuben är en liten stillbild (`public/images/alina-portratt.webp`),

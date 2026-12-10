@@ -24,8 +24,6 @@ import {
 } from "@/lib/kostnadsfri/alina-questions";
 import {
   ALINA_CLEAN_START_LINE,
-  ALINA_ONE_PAGE_HINT,
-  ALINA_ONE_PAGE_LABEL,
   alinaPlanLabels,
   alinaPlanLine,
   buildAlinaPlan,
@@ -644,42 +642,6 @@ function Blueprint({
   );
 }
 
-/** The plan's choice of one page, like the draft. Unticked, the first build follows the builder's Auto. */
-function OnePageChoice({
-  checked,
-  disabled,
-  onChange,
-}: {
-  checked: boolean;
-  disabled: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  const hintId = useId();
-  const inputId = useId();
-  return (
-    // The hint stays outside the label, so a screen reader reads it once, as the
-    // description, and not also as part of the checkbox's name.
-    <div className="flex items-start gap-2 text-sm text-zinc-200">
-      <input
-        id={inputId}
-        type="checkbox"
-        data-testid="alina-one-page"
-        className="mt-0.5 size-4 shrink-0 accent-brand-teal"
-        checked={checked}
-        disabled={disabled}
-        aria-describedby={hintId}
-        onChange={(event) => onChange(event.currentTarget.checked)}
-      />
-      <span className="flex flex-col gap-0.5">
-        <label htmlFor={inputId}>{ALINA_ONE_PAGE_LABEL}</label>
-        <span id={hintId} className="text-xs text-zinc-400">
-          {ALINA_ONE_PAGE_HINT}
-        </span>
-      </span>
-    </div>
-  );
-}
-
 /**
  * The line by the build button. `remaining` is the page's count of free changes
  * before the builder exists; the first build takes one of them, so the visitor
@@ -771,8 +733,6 @@ export function AlinaCube({
   onPlanToggle,
   style,
   onStyle,
-  onePage = false,
-  onOnePage,
   looks,
   returning = false,
   voice = false,
@@ -799,9 +759,6 @@ export function AlinaCube({
   /** The style chosen on the style side. Undefined: the draft's look leads. */
   style: AlinaStyleId | undefined;
   onStyle: (style: AlinaStyleId | undefined) => void;
-  /** The plan's tick «Bara en sida, som utkastet». Unticked: the builder's Auto. */
-  onePage?: boolean;
-  onOnePage?: (onePage: boolean) => void;
   /** The draft's looks, for a themed draft (`draft-look.ts`). Shown on the style side. */
   looks?: AlinaDraftLooks;
   /** Shown again after «Titta på skissen först»: take focus, do not re-announce the log. */
@@ -1095,8 +1052,7 @@ export function AlinaCube({
           {free ? (
             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
               <Blueprint sections={plan} disabled={building} onToggle={onPlanToggle} />
-              {onOnePage ? <OnePageChoice checked={onePage} disabled={building} onChange={onOnePage} /> : null}
-              <p className="text-xs text-zinc-400">{alinaPlanLine(alinaPlanSite(start), planAnswers(answers), chosenIds, onePage)}</p>
+              <p className="text-xs text-zinc-400">{alinaPlanLine(alinaPlanSite(start), planAnswers(answers), chosenIds)}</p>
             </div>
           ) : null}
         </Side>

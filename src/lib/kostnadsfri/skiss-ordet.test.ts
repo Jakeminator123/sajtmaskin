@@ -28,9 +28,8 @@ const MAIL_LINK_CUSTOMER_TEXT_FILES = [
   "src/components/kostnadsfri/alina-start-panel.tsx",
   "src/app/q/[token]/route.ts",
   "src/lib/kostnadsfri/alina-questions.ts",
-  "src/lib/kostnadsfri/alina-start-prompt.ts",
-  // «Bara en sida, som skissen» och raderna under den (SKISSGOLV, efter #2165).
   "src/lib/kostnadsfri/alina-plan.ts",
+  "src/lib/kostnadsfri/alina-start-prompt.ts",
   "src/lib/kostnadsfri/alina-build-guide.ts",
   "src/lib/kostnadsfri/alina-build-voice.ts",
   "src/lib/kostnadsfri/draft-version.ts",

@@ -315,13 +315,13 @@ const NUMBER_WORDS: Record<number, string> = { 2: "två", 3: "tre", 4: "fyra", 5
 const PAGE_LIMIT_WORD = NUMBER_WORDS[ALINA_PLAN_PAGE_LIMIT] ?? String(ALINA_PLAN_PAGE_LIMIT);
 
 /**
- * The plan's promise about pages: one page when the visitor ticked it,
- * otherwise a line only when the visitor has chosen more parts than the first
- * build can make into pages. The number is the ceiling's own, so the line
- * follows the ceiling if the owner changes it.
+ * The plan's promise about pages: a line only when the visitor has chosen more
+ * parts than the first build can make into pages. The number is the ceiling's
+ * own, so the line follows the ceiling if the owner changes it. The card has no
+ * tick for one page: one page is the default (ägarbeslut 2026-12-10), and the
+ * server still takes `start.onePage` from older clients.
  */
-export function alinaPlanPagesLine(chosenCount: number, onePage = false): string {
-  if (onePage) return ALINA_ONE_PAGE_PLAN_LINE;
+export function alinaPlanPagesLine(chosenCount: number): string {
   if (chosenCount <= ALINA_PLAN_PAGE_LIMIT) return "";
   if (ALINA_PLAN_PAGE_LIMIT === 1) {
     return "Första bygget gör startsidan. Övriga delar blir avsnitt på den och sparas som förslag på egna sidor, som ni kan bygga efteråt.";
@@ -330,32 +330,16 @@ export function alinaPlanPagesLine(chosenCount: number, onePage = false): string
 }
 
 /**
- * The plan's choice of one page (Jakob 2026-12-10, the coordinator's default):
- * unticked, the first build follows the builder's Auto (up to the ceiling's
- * pages, the draft as inspiration); ticked, it makes one page like the draft.
- * The choice travels as `start.onePage` and reaches the build as the builder's
- * own strict page count, `pageCountHint` 1 (`campaign-first-build-phase.ts`).
- */
-export const ALINA_ONE_PAGE_LABEL = "Bara en sida, som skissen";
-export const ALINA_ONE_PAGE_HINT = ALINA_PLAN_PAGE_LIMIT === 1
-  ? "Annars bygger Alina också en sida, med skissen som inspiration, plus de sidor en funktion kräver, och sparar förslag på fler sidor."
-  : `Annars bygger Alina upp till ${PAGE_LIMIT_WORD} sidor, plus de sidor en funktion kräver, och använder skissen som inspiration.`;
-/** What the plan says when the visitor has ticked one page. */
-export const ALINA_ONE_PAGE_PLAN_LINE = "Första bygget gör en sida, som skissen. Alla delar blir avsnitt på den, och ni kan göra dem till egna sidor efteråt. Kräver en funktion en egen sida, till exempel inloggning, byggs den också.";
-
-/**
  * Alina's line above the plan. It says why a section is in when the visitor's
  * own answer put it there, and stops saying so once the visitor has taken the
  * section out (`chosen`: the ids now selected). It ends with what the first
- * build does with the parts: one page when `onePage` is ticked, or what happens
- * to more parts than it can make into pages. Shown in the panel, never said
+ * build does with more parts than it can make into pages. Shown in the panel, never said
  * aloud.
  */
 export function alinaPlanLine(
   site: AlinaPlanSite,
   answers: ReadonlyArray<AlinaPlanAnswer>,
   chosen?: ReadonlyArray<string>,
-  onePage = false,
 ): string {
   const plan = buildAlinaPlan(site, answers);
   const action = answers.find((answer) => answer.questionId === "action")?.choiceId;
@@ -367,7 +351,7 @@ export function alinaPlanLine(
   const lines = [
     "Så här tänker jag lägga upp sajten. Tryck på en del för att ta bort eller lägga till den.",
     section ? `«${section.label}» är med eftersom ni vill att besökarna ska kunna det.` : "",
-    alinaPlanPagesLine(picked.length, onePage),
+    alinaPlanPagesLine(picked.length),
   ];
   return lines.filter(Boolean).join(" ");
 }
