@@ -108,7 +108,9 @@ sparas som chattens första version med `edit_kind = "kostnadsfri_draft"` och ä
 en förlaga för utseendet, aldrig kod att bygga vidare på
 (`src/lib/kostnadsfri/draft-version.ts`, `resolveFollowUpPreviousBase`). Turen
 körs därför med brief, scaffold, designriktning och byggblock, som ett vanligt
-första bygge. Servern lägger ett underlag till briefen och kodgenereringen, och
+första bygge. Bygget är alltid en hemsida (ägarbeslut 2026-12-10): servern
+sätter byggmetoden `kostnadsfri`, som sidan `/kostnadsfri` gör, så app-ord i
+texten befordrar det aldrig till app. Servern lägger ett underlag till briefen och kodgenereringen, och
 det sparas aldrig i chattmeddelandet: namn, bransch, ort, registrets
 verksamhetstext och registreringsår (uppgifterna utkastet är gjort av), svaren,
 de delar kunden valde i Alinas plan, och utkastets tema, rubrik, inledning,

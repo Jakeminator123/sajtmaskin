@@ -441,7 +441,7 @@ export function buildAlinaPathSheet(input: AlinaPathInput = {}): AlinaPathSheet 
         "Turen körs som en riktig första generering. Servern lägger ett underlag till briefen och kodgenereringen, men aldrig i chattmeddelandet. Stilen blir byggets stilval och kan låsa en designvariant.",
       computed: true,
       limit:
-        "Underlaget, scaffold och variant är lästa ur koden. Byggläget antas vara Hemsida och byggarens egna Byggval auto. Briefen och kodgenereringen är modellanrop och körs inte här.",
+        "Underlaget, scaffold och variant är lästa ur koden. Byggläget är alltid Hemsida: servern låser det i kampanjfasen, oavsett ord i texten. Byggarens egna Byggval antas vara auto. Briefen och kodgenereringen är modellanrop och körs inte här.",
       context,
       buildIntent,
       scaffold: scaffold ? { id: scaffold.id, label: scaffold.label } : null,
