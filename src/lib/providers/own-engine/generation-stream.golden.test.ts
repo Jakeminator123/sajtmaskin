@@ -495,6 +495,18 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       await vi.waitFor(() => expect(session.settle).toHaveBeenCalledOnce());
     });
 
+    it("settles the image also when the run itself fails", async () => {
+      const billingDown = new Error("billing down");
+      const session = { generate: vi.fn(), prefetch: vi.fn(), settle: vi.fn(async () => {}) };
+      const result = await collectSseEventsUntilError(createOwnEngineGenerationStream({
+        ...streamParams("chat_prefetch_run_fail", ""),
+        commitCredits: vi.fn().mockRejectedValue(billingDown),
+        openingAiImageSession: session,
+      }));
+      expect(result.error).toBe(billingDown);
+      await vi.waitFor(() => expect(session.settle).toHaveBeenCalledOnce());
+    });
+
     it("leaves a build without a prefetched image exactly as before", async () => {
       await collectSseEvents(createOwnEngineGenerationStream(streamParams("chat_no_prefetch", done)));
       expect(finalizeAndSaveVersionMock.mock.calls[0]?.[0]).not.toHaveProperty("openingAiImage");
