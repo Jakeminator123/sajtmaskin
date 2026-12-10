@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { PROMPT_ATLAS_SCENARIO } from "@/lib/atlas/prompt-atlas";
 import PromptAtlasPage from "./page";
 
 async function render(params: Record<string, string>) {
@@ -15,5 +16,12 @@ describe("/admin/promptatlas", () => {
     expect(html).toContain("Integrationer: vem bestämmer");
     expect(html).toContain("Herobild");
     expect(html).toMatch(/<option value="hero-fullbleed-bg"[^>]*selected=""/);
+  });
+
+  it("says which production scenario it renders", async () => {
+    const html = await render({});
+    expect(html).toContain(PROMPT_ATLAS_SCENARIO.label);
+    expect(html).toContain(`buildIntent: ${PROMPT_ATLAS_SCENARIO.buildIntent}`);
+    expect(html).toContain(`scaffoldMode: ${PROMPT_ATLAS_SCENARIO.scaffoldMode}`);
   });
 });

@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import {
   buildPromptAtlasPreview,
   listPromptAtlasOptions,
+  PROMPT_ATLAS_SCENARIO,
   resolvePromptAtlasSelection,
 } from "@/lib/atlas/prompt-atlas";
 import {
@@ -74,6 +75,21 @@ export default async function PromptAtlasPage({
           </CardDescription>
         </CardHeader>
         <CardContent>
+          <p className="mb-3 rounded-md border px-3 py-2 text-sm" data-testid="promptatlas-scenario">
+            <span className="font-medium">Scenario:</span> {PROMPT_ATLAS_SCENARIO.label}.{" "}
+            <code className="text-muted-foreground text-xs">
+              buildIntent: {PROMPT_ATLAS_SCENARIO.buildIntent} · generationMode: {PROMPT_ATLAS_SCENARIO.generationMode} ·
+              scaffoldMode: {PROMPT_ATLAS_SCENARIO.scaffoldMode} · lifecycleStage: {PROMPT_ATLAS_SCENARIO.lifecycleStage}
+            </code>{" "}
+            Andra lägen (uppföljning, automatiskt scaffoldval, integrationsfas) visas inte.
+            {preview.buildIntent !== PROMPT_ATLAS_SCENARIO.buildIntent && (
+              <>
+                {" "}
+                Vald scaffold är en app-scaffold, så bygget räknas som{" "}
+                <code className="text-xs">buildIntent: {preview.buildIntent}</code>, precis som i produktionen.
+              </>
+            )}
+          </p>
           <form method="get" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
             <label className="flex flex-col gap-1 text-xs">
               Scaffold
@@ -100,8 +116,8 @@ export default async function PromptAtlasPage({
           </form>
           <p className="text-muted-foreground mt-2 text-xs">
             Byter du scaffold väljs scaffoldens standardvariant. Scaffolden skickas i läget{" "}
-            <code className="text-xs">{preview.serializeMode}</code>. Dossierer (integrationer), kundtolkning och designplan kräver
-            modellsvar och ingår inte i förhandsvisningen.
+            <code className="text-xs">{preview.serializeMode}</code>. Dossierer (integrationer), kundtolkning och förblocken
+            (bland annat versionens designplan) ingår inte i förhandsvisningen.
           </p>
         </CardContent>
       </Card>
@@ -163,7 +179,7 @@ export default async function PromptAtlasPage({
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
           <div className="rounded-md border border-dashed px-3 py-2 text-xs">
-            <p className="font-medium">Förblock före sektionerna (kräver kundtolkningen, visas inte här)</p>
+            <p className="font-medium">Förblock före sektionerna (visas inte här)</p>
             <ul className="mt-1 list-disc pl-5">
               {PRE_BLOCKS.map((block) => (
                 <li key={block.label}>
