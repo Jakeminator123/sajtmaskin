@@ -61,11 +61,12 @@ const id = "ed18f13e-422c-4e4d-9c56-76fe6f8a2550";
 const requestId = "17f20503-6c24-4c16-946b-35dbbce2af2f";
 const base = "http://localhost/api/media/video-generations";
 const job = { id, projectId: "site", status: "pending", credits: 2 };
-const quote = { credits: 2, durationSeconds: 5, model: "gen4_turbo", requiresSourceImage: true };
+const quote = { credits: 2, creditsWithSourceImage: 2, durationSeconds: 5, model: "gen4_turbo", requiresSourceImage: true };
 const quotes = [
   quote,
-  { credits: 4, durationSeconds: 4, model: "veo3.1_fast", requiresSourceImage: false },
-  { credits: 6, durationSeconds: 5, model: "gen4.5", requiresSourceImage: false },
+  { credits: 4, creditsWithSourceImage: 4, durationSeconds: 4, model: "veo3.1_fast", requiresSourceImage: false },
+  { credits: 6, creditsWithSourceImage: 6, durationSeconds: 5, model: "gen4.5", requiresSourceImage: false },
+  { credits: 1, creditsWithSourceImage: 2, durationSeconds: 5, model: "grok_imagine_1_5_lite", requiresSourceImage: false },
 ];
 const order = { projectId: "site", sourceMediaId: "1", prompt: "Camera moves", maxCredits: 2, requestId };
 
@@ -149,6 +150,9 @@ describe("video generation API", () => {
       { ...order, sourceMediaId: "" },
       { ...order, sourceMediaId: null },
       { ...order, model: "gen3a_turbo" },
+      // The dearer full Grok Imagine 1.5 is deliberately not an option.
+      { ...order, model: "grok_imagine_1_5" },
+      { ...textOnly, model: "grok_imagine_1_5" },
       { ...textOnly, model: "gen4_turbo" },
     ]) {
       expect((await create(body)).status).toBe(400);
@@ -164,16 +168,36 @@ describe("video generation API", () => {
     mocks.getVideoGenerationPrice.mockResolvedValue(textPrice);
     const response = await create({ ...textOnly, maxCredits: 4 });
     expect(response.status).toBe(202);
-    expect(mocks.getVideoGenerationPrice).toHaveBeenCalledExactlyOnceWith("veo3.1_fast");
+    expect(mocks.getVideoGenerationPrice).toHaveBeenCalledExactlyOnceWith("veo3.1_fast", false);
     expect(mocks.orderVideoGeneration).toHaveBeenCalledExactlyOnceWith(
       "owner", { ...textOnly, maxCredits: 4, model: "veo3.1_fast" }, textPrice, true,
     );
 
     mocks.orderVideoGeneration.mockClear();
     expect((await create({ ...textOnly, maxCredits: 4, model: "gen4.5" })).status).toBe(202);
-    expect(mocks.getVideoGenerationPrice).toHaveBeenLastCalledWith("gen4.5");
+    expect(mocks.getVideoGenerationPrice).toHaveBeenLastCalledWith("gen4.5", false);
     expect(mocks.orderVideoGeneration).toHaveBeenCalledExactlyOnceWith(
       "owner", { ...textOnly, maxCredits: 4, model: "gen4.5" }, textPrice, true,
+    );
+  });
+
+  it("orders Grok Imagine 1.5 Lite with or without a start image at that input's price", async () => {
+    const { sourceMediaId: _omitted, ...textOnly } = order;
+    const textPrice = { quote: quotes[3], credits: 1, providerCostOre: 158, billableOre: 316 };
+    mocks.getVideoGenerationPrice.mockResolvedValue(textPrice);
+    const lite = "grok_imagine_1_5_lite";
+    expect((await create({ ...textOnly, maxCredits: 1, model: lite })).status).toBe(202);
+    expect(mocks.getVideoGenerationPrice).toHaveBeenLastCalledWith(lite, false);
+    expect(mocks.orderVideoGeneration).toHaveBeenLastCalledWith(
+      "owner", { ...textOnly, maxCredits: 1, model: lite }, textPrice, true,
+    );
+
+    const imagePrice = { quote: quotes[3], credits: 2, providerCostOre: 168, billableOre: 336 };
+    mocks.getVideoGenerationPrice.mockResolvedValue(imagePrice);
+    expect((await create({ ...order, model: lite })).status).toBe(202);
+    expect(mocks.getVideoGenerationPrice).toHaveBeenLastCalledWith(lite, true);
+    expect(mocks.orderVideoGeneration).toHaveBeenLastCalledWith(
+      "owner", { ...order, model: lite }, imagePrice, true,
     );
   });
 
@@ -184,7 +208,7 @@ describe("video generation API", () => {
     expect(mocks.orderVideoGeneration).toHaveBeenCalledExactlyOnceWith(
       "owner", { ...order, model: "gen4_turbo" }, expect.objectContaining({ credits: 2 }), true,
     );
-    expect(mocks.getVideoGenerationPrice).toHaveBeenCalledExactlyOnceWith("gen4_turbo");
+    expect(mocks.getVideoGenerationPrice).toHaveBeenCalledExactlyOnceWith("gen4_turbo", true);
     expect(mocks.getVideoGenerationJob).toHaveBeenCalledExactlyOnceWith("owner", "site", id);
     expect(mocks.startVideoGenerationWorker).not.toHaveBeenCalled();
     await mocks.after.mock.calls[0][0]();

@@ -50,6 +50,15 @@ describe("capability policy", () => {
     expect(hard.filter((id) => !policy.capabilities[id]?.requiresExplicitAsk)).toEqual([]);
   });
 
+  it("R4: the map's whenToUse asks for the customer's own ask and names no content section", () => {
+    const r4 = policy.projectRules.find(({ id }) => id.startsWith("R4"));
+    expect(r4?.text).toContain("hitta hit");
+    const map = policy.capabilities["map-display"];
+    expect(map?.rules).toContain(r4?.id);
+    expect(map?.whenToUse).toBe("En karta med markörer som kunden ber om (butiker, lokal).");
+    expect(map?.whenToUse).not.toMatch(/hitta\s+hit/i);
+  });
+
   it("derives class, keys and sibling providers from the manifests", () => {
     const auth = getCapabilityManifestFacts("auth");
     expect(auth.dossierClass).toBe("hard");

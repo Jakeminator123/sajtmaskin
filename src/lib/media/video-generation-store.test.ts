@@ -35,11 +35,11 @@ const input = {
 };
 const price = {
   credits: 2, providerCostOre: 245, billableOre: 490,
-  quote: { credits: 2, durationSeconds: 5, model: "gen4_turbo", requiresSourceImage: true } as const,
+  quote: { credits: 2, creditsWithSourceImage: 2, durationSeconds: 5, model: "gen4_turbo", requiresSourceImage: true } as const,
 };
 const textPrice = {
   credits: 4, providerCostOre: 392, billableOre: 784,
-  quote: { credits: 4, durationSeconds: 4, model: "veo3.1_fast", requiresSourceImage: false } as const,
+  quote: { credits: 4, creditsWithSourceImage: 4, durationSeconds: 4, model: "veo3.1_fast", requiresSourceImage: false } as const,
 };
 
 const tx = {

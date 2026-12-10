@@ -7,9 +7,9 @@ afterEach(() => vi.unstubAllGlobals());
 it("opens Skapa media in the ordinary media bank without placing an order", async () => {
   const fetchMock = vi.fn(async (input: string) => input.startsWith("/api/media/video-generations?")
     ? Response.json({ enabled: true, quotes: [
-      { model: "gen4_turbo", durationSeconds: 5, credits: 18, requiresSourceImage: true },
-      { model: "veo3.1_fast", durationSeconds: 4, credits: 24, requiresSourceImage: false },
-      { model: "gen4.5", durationSeconds: 5, credits: 30, requiresSourceImage: false },
+      { model: "gen4_turbo", durationSeconds: 5, credits: 18, creditsWithSourceImage: 18, requiresSourceImage: true },
+      { model: "veo3.1_fast", durationSeconds: 4, credits: 24, creditsWithSourceImage: 24, requiresSourceImage: false },
+      { model: "gen4.5", durationSeconds: 5, credits: 30, creditsWithSourceImage: 30, requiresSourceImage: false },
     ], jobs: [] })
     : Response.json({ success: true, projectId: "site-a", items: [], counts: { images: 0, videos: 0, other: 0 } }));
   vi.stubGlobal("fetch", fetchMock);
