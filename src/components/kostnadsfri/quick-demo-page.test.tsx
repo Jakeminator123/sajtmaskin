@@ -327,16 +327,10 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(styleButton(/Redaktionell/).getAttribute("aria-pressed")).toBe("true");
     expect(styleButton(/Som skissen/).getAttribute("aria-pressed")).toBe("false");
 
-    // En sida: rutan är urkryssad från början (byggarens Auto), och ett kryss ändrar planens löfte.
-    // Förklaringen läses upp en gång, som beskrivning, inte också som en del av namnet.
-    const onePage = within(panel).getByRole("checkbox", { name: "Bara en sida, som utkastet" }) as HTMLInputElement;
-    expect(document.getElementById(onePage.getAttribute("aria-describedby") ?? "")?.textContent).toBe("Annars bygger Alina också en sida, med utkastet som inspiration, plus de sidor en funktion kräver, och sparar förslag på fler sidor.");
-    expect(onePage.checked).toBe(false);
-    expect(sideOf(panel, "blueprint").textContent).toContain("Annars bygger Alina också en sida, med utkastet som inspiration, plus de sidor en funktion kräver, och sparar förslag på fler sidor.");
-    expect(sideOf(panel, "blueprint").textContent).not.toContain("Första bygget gör en sida");
-    fireEvent.click(onePage);
-    expect(onePage.checked).toBe(true);
-    expect(sideOf(panel, "blueprint").textContent).toContain("Första bygget gör en sida, som utkastet.");
+    // En sida är standard (ägarbeslut 2026-12-10), så kortet har ingen ruta för den:
+    // planen säger vad första bygget gör med delarna.
+    expect(within(panel).queryByRole("checkbox")).toBeNull();
+    expect(sideOf(panel, "blueprint").textContent).toContain("Första bygget gör startsidan. Övriga delar blir avsnitt på den och sparas som förslag på egna sidor");
 
     expect(screen.queryByTestId("alina-handoff")).toBeNull();
     fireEvent.click(build);
@@ -363,7 +357,6 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
         ],
         sections: ["start", "tjanster", "bokning", "om-oss", "kontakt"],
         style: "editorial",
-        onePage: true,
       },
     });
     expect(within(panel).getByRole("button", { name: "Startar bygget …" })).toHaveProperty("disabled", true);
@@ -380,7 +373,6 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(part("Om oss").getAttribute("aria-pressed")).toBe("true");
     expect(part("Var vi arbetar").getAttribute("aria-pressed")).toBe("false");
     expect(styleButton(/Redaktionell/).getAttribute("aria-pressed")).toBe("true");
-    expect(onePage.checked).toBe(true);
     expect(sideOf(panel, "edge").textContent).toContain("Vi kör dygnet runt");
   });
 
@@ -460,20 +452,6 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     fireEvent.click(await within(panel).findByRole("button", { name: "Titta på skissen först" }));
     fireEvent.click(screen.getByRole("button", { name: "Tillbaka till Alina" }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Bygg vår sajt" }));
-  });
-
-  it("kryssar ur «Bara en sida» när sidan kommer tillbaka från webbläsarens cache, som ritningen och stilen", async () => {
-    answerFlow({ remaining: 3, canStart: true, inBuilder: false });
-    render(<QuickDemoPage {...mailProps} />);
-    await screen.findByRole("heading", { name: alina.questions[0].prompt });
-    const panel = () => screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
-    const onePage = () => within(panel()).getByRole("checkbox", { name: /Bara en sida, som utkastet/ }) as HTMLInputElement;
-    fireEvent.click(onePage());
-    expect(onePage().checked).toBe(true);
-
-    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
-    await screen.findByRole("heading", { name: alina.questions[0].prompt });
-    await waitFor(() => expect(onePage().checked).toBe(false));
   });
 
   it("visar omladdningskortet, inte frågorna, när tillståndet inte kan hämtas efter bakåtknappen", async () => {

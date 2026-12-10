@@ -36,8 +36,10 @@ export const alinaAnswerInputSchema = z
  * `style` the one on the cube's style side (`alina-style.ts`); the server keeps
  * only its own ids. `look` is the draft's look picked on the same side
  * (`draft-look.ts`); the server keeps it only for a themed draft and only when
- * it is not the draft's own. `onePage` is the plan's tick «Bara en sida, som
- * utkastet»: only `true` is a choice, absent means the builder's Auto.
+ * it is not the draft's own. `onePage` comes only from older clients: the plan
+ * had a tick for one page until one page became the first build's default
+ * (ägarbeslut 2026-12-10). Only `true` is a choice; the server still builds it
+ * as `pageCountHint` 1, which gives the same plan as the default.
  */
 export const alinaStartInputSchema = z.object({
   answers: z.array(alinaAnswerInputSchema).max(3),

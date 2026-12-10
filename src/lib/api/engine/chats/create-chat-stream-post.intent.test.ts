@@ -155,7 +155,8 @@ import { handleCreateChatStreamPost } from "./create-chat-stream-post";
 import { createCommitCreditsOnce } from "./credits-handler";
 import { resolveAppProjectIdForRequest } from "@/lib/tenant";
 import { resolveConfiguredEnvKeys } from "./configured-env-keys";
-import { resolveOrchestrationBase, finalizeOrchestrationPrompts, buildGenerationInputPackage } from "@/lib/gen/orchestrate";
+import { resolveOrchestrationBase, finalizeOrchestrationPrompts, buildGenerationInputPackage, prepareGenerationContext } from "@/lib/gen/orchestrate";
+import { resolvePlanModePlannerSettings } from "@/lib/own-engine/session/own-engine-plan-mode";
 import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { appendHydratedTextAttachmentExcerpts } from "@/lib/gen/attachment-text-hydrate";
@@ -527,6 +528,25 @@ describe("create handler — which turns the interpretation decides", () => {
     vi.mocked(resolveOrchestrationBase).mockClear();
     const ordinary = await orchestrationInputFor({}, { capabilityDetection: "interpretation" });
     expect(ordinary).not.toHaveProperty("firstBuildPageCount");
+  });
+
+  it("a site analysis in plan mode also plans its pages as before the one-page default (N6)", async () => {
+    const planInputFor = async () => {
+      vi.mocked(resolvePlanModePlannerSettings).mockReturnValueOnce({ modelId: "plan-model" } as never);
+      vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(null as never);
+      vi.mocked(resolveConfiguredEnvKeys).mockResolvedValueOnce(new Set());
+      vi.mocked(prepareGenerationContext).mockRejectedValueOnce(new Error("plan boundary"));
+      await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: landingPrompt, thinking: false, meta: { buildMethod: "freeform", planMode: true } }),
+      }));
+      const input = vi.mocked(prepareGenerationContext).mock.calls.at(-1)?.[0];
+      expect(input).toBeDefined();
+      return input!;
+    };
+    vi.mocked(resolveAuditHandoffForOwner).mockResolvedValueOnce(auditPayload());
+    expect((await planInputFor()).firstBuildPageCount).toBeNull();
+    expect(await planInputFor()).not.toHaveProperty("firstBuildPageCount");
   });
 
   // D2, F2 on #2163: a failed interpretation call records why, beside the

@@ -1,41 +1,43 @@
 /**
- * When the customer's own words choose the pages (ägarbeslut 2026-12-10).
+ * When the customer's own words ask for pages (ägarbeslut 2026-12-10).
  *
  * A website's first build makes `DEFAULT_FIRST_BUILD_PAGE_COUNT` pages unless
- * the customer chose otherwise. This file belongs to the page-word site in the
- * interpretation plan (docs/plans/active/2026-12-08-tolkning-i-stallet-for-ord,
- * §4 rad 26) and brings no word list of its own: the topic test reads only the
- * route plan's existing `WEBSITE_ROUTE_PATTERNS`. What it adds is sentence
- * frames around them, the counterpart of the existing one-page words.
+ * the customer chose otherwise: a count (Byggval or «3 sidor» in the text, read
+ * as before the default), named pages, literal `/paths`, or words that ask for
+ * pages. This file is the last of those. It belongs to the page-word site in
+ * the interpretation plan (docs/plans/active/2026-12-08-tolkning-i-stallet-for-ord,
+ * §4 rad 26). Its topic test reads only the route plan's existing
+ * `WEBSITE_ROUTE_PATTERNS`; what it adds is the sentence frames below.
  *
  * `customerAskedForPages` is read only where the route plan reads page words
- * (`promptPages`, `keyword` and `shadow`); under `matching.routePlan:
- * interpretation` the brief, Byggval's count and literal `/paths` decide. The
- * customer's page wishes in free text are to come from the interpreter's fields
- * in PR-6 or PR-11, and this file is then removed.
+ * (`promptPages`: `keyword` and `shadow`); under `matching.routePlan:
+ * interpretation` it is bypassed. The customer's page wishes in free text are
+ * to come from the interpreter's fields in PR-6 or PR-11, and this file is
+ * then removed.
  *
- * Turns the default off:
+ * Frames that turn the default off:
  * - more than one page: «flera sidor», «separata sidor», «flersidig», «undersidor»
  * - a page of its own: «på en egen sida», «en separat sida», «en undersida»
  * - «lägg till … sida», «add … page»
  * - a page about a route-plan topic: «en sida för priser», «sidan Om oss»,
- *   «kontaktsidan», «bokningssida», «a pricing page»
+ *   «kontaktsidan», «en kontakt sida», «a pricing page»
  *
- * A phrase the frames or the patterns miss («Sidan för priserna») is not lost:
- * the default holds and the brief's page is saved as a suggestion.
- *
- * `isSitePageCount` sharpens the existing explicit count in the text («tre
- * sidor»): it counts only when the number is the site's.
+ * A phrase the frames or the patterns miss («Sidan för priserna») keeps the
+ * default: with a brief, its page is saved as a suggestion; without one it is
+ * not planned, as on `preview`.
  */
 import { WEBSITE_ROUTE_PATTERNS } from "./route-patterns";
 
 const L = String.raw`[\p{L}\p{N}_]`;
 const BEFORE = String.raw`(?<!${L})`;
 const AFTER = String.raw`(?!${L})`;
+/** One word, and up to three words: a frame never reaches past the next words, so it cannot swallow the next frame. */
+const WORD = String.raw`[\p{L}\p{N}-]+`;
+const UP_TO_THREE_WORDS = String.raw`${WORD}(?:[ \t]+${WORD}){0,2}`;
 
-/** The first one or two words name a route-plan topic (`WEBSITE_ROUTE_PATTERNS`). */
-function isPageTopic(phrase: string): boolean {
-  const head = phrase.toLowerCase().split(/[^\p{L}\p{N}-]+/u).filter(Boolean).slice(0, 2).join(" ");
+/** The phrase (at most three words) names a route-plan topic: `WEBSITE_ROUTE_PATTERNS`, nothing else. */
+export function isPageTopic(phrase: string): boolean {
+  const head = phrase.toLowerCase().split(/[^\p{L}\p{N}-]+/u).filter(Boolean).slice(0, 3).join(" ");
   return head.length > 0 && WEBSITE_ROUTE_PATTERNS.some((entry) => entry.match.test(head));
 }
 
@@ -55,17 +57,17 @@ const MULTI_PAGE_RE = new RegExp(
   "iu",
 );
 
-/** «en sida för priser», «a page about pricing»: the topic follows the preposition. */
+/** «en sida för priser», «en sida om oss», «a page about pricing»: the preposition and the words after it. */
 const PAGE_WITH_TOPIC_RE = new RegExp(
-  String.raw`${BEFORE}(?:sida|page)\s+(?:för|om|med|till|about|for|with|on)\s+([\p{L}\p{N} -]{1,40})`,
+  String.raw`${BEFORE}(?:sida|page)\s+((?:för|om|med|till|about|for|with|on)[ \t]+${UP_TO_THREE_WORDS})`,
   "giu",
 );
-/** «sidan Om oss», «sidan för priser»: the words after «sidan», preposition included. */
-const THE_PAGE_TOPIC_RE = new RegExp(String.raw`${BEFORE}sidan\s+([\p{L}\p{N} -]{1,40})`, "giu");
+/** «sidan Om oss», «sidan för priser». */
+const THE_PAGE_TOPIC_RE = new RegExp(String.raw`${BEFORE}sidan[ \t]+(${UP_TO_THREE_WORDS})`, "giu");
 /** «kontaktsida», «bokningssidan»: the compound word, and its first part. */
 const TOPIC_COMPOUND_RE = new RegExp(String.raw`${BEFORE}((\p{L}+?)-?(?:sidorna|sidan|sidor|sida))${AFTER}`, "giu");
-/** «the pricing page», «a contact page». */
-const ENGLISH_TOPIC_PAGE_RE = new RegExp(String.raw`${BEFORE}(\p{L}+)\s+pages?${AFTER}`, "giu");
+/** «en kontakt sida», «the pricing page»: the word before. */
+const TOPIC_BEFORE_PAGE_RE = new RegExp(String.raw`${BEFORE}(\p{L}+)[ \t]+(?:sida|sidan|pages?)${AFTER}`, "giu");
 
 function anyMatch(re: RegExp, text: string, test: (match: RegExpMatchArray) => boolean): boolean {
   re.lastIndex = 0;
@@ -82,33 +84,5 @@ export function customerAskedForPages(text: string): boolean {
   if (anyMatch(PAGE_WITH_TOPIC_RE, text, (m) => isPageTopic(m[1] ?? ""))) return true;
   if (anyMatch(THE_PAGE_TOPIC_RE, text, (m) => isPageTopic(m[1] ?? ""))) return true;
   if (anyMatch(TOPIC_COMPOUND_RE, text, (m) => isPageTopic(m[1] ?? "") || isPageTopic(m[2] ?? ""))) return true;
-  return anyMatch(ENGLISH_TOPIC_PAGE_RE, text, (m) => isPageTopic(m[1] ?? ""));
-}
-
-const COUNT_WORD = String.raw`(?:\d{1,2}|två|tre|fyra|fem|sex|sju|åtta|nio|tio|two|three|four|five|six|seven|eight|nine|ten)`;
-const PAGE_COUNT_RE = new RegExp(
-  String.raw`${BEFORE}${COUNT_WORD}\s+(?:under)?(?:sidor|sidorna|pages|views|vyer)${AFTER}`,
-  "giu",
-);
-/** A count of a document's pages, not the site's: «en meny på två sidor». */
-const DOCUMENT_BEFORE_RE = /(?<![\p{L}])(?:meny|menyn|broschyr|broschyren|pdf|pdf:en|dokument|dokumentet|katalog|katalogen|rapport|rapporten|folder|cv|tidning|bok|boken|menu|brochure|document|report|book)(?![\p{L}])/iu;
-/** What may follow a page count of the site: punctuation, the end or a linking word. */
-const SITE_COUNT_FOLLOW_RE = /^\s*(?:$|[,.;:!?)\-–]|(?:med|för|och|där|som|plus|i|på|totalt|inklusive|samt|om|till|with|for|and|in|total|including|that|where)(?![\p{L}]))/iu;
-
-/**
- * A page count in the text that reads as the site's structure: «fyra sidor»,
- * «en sajt med 3 sidor: …». Not «vi har 5 sidor erfarenhet» (the count
- * describes a following noun) or «en meny på två sidor» (a document's pages).
- */
-export function isSitePageCount(text: string): boolean {
-  PAGE_COUNT_RE.lastIndex = 0;
-  for (const match of text.matchAll(PAGE_COUNT_RE)) {
-    const index = match.index ?? 0;
-    const before = text.slice(Math.max(0, index - 30), index);
-    const after = text.slice(index + match[0].length);
-    if (DOCUMENT_BEFORE_RE.test(before)) continue;
-    if (!SITE_COUNT_FOLLOW_RE.test(after)) continue;
-    return true;
-  }
-  return false;
+  return anyMatch(TOPIC_BEFORE_PAGE_RE, text, (m) => isPageTopic(m[1] ?? ""));
 }

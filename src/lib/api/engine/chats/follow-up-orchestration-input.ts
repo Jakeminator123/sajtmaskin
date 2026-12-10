@@ -218,6 +218,9 @@ export function buildFollowUpOrchestrationInput(
         buildIntentExplicit: params.parsedMeta.buildIntentExplicit || undefined,
         // The mail link's chosen parts, saved as page suggestions (ägarbeslut 2026-12-10).
         ...(params.parsedMeta.pageTopics?.length && { pageTopics: params.parsedMeta.pageTopics }),
+        // Samordnarbeslut 2026-12-10: a site analysis plans its pages as before
+        // the one-page default, also when it is built after an approved plan.
+        ...(params.parsedMeta.buildMethod === "audit" && { firstBuildPageCount: null }),
       };
 
   const commonInput: OrchestrationInput = {

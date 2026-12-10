@@ -3,14 +3,17 @@ import { getScaffoldById } from "../scaffolds/registry";
 import { renderRoutePlanBlock } from "../system-prompt/sections/routing-and-tooling";
 import { buildTurnSummaryReceipt } from "../stream/turn-summary";
 import { buildPersistedOrchestrationSnapshot } from "../orchestration-snapshot";
-import { alinaPlanPageTopics } from "@/lib/kostnadsfri/alina-plan";
+import { ALINA_PLAN_KEYS, alinaPlanPageTopics, buildAlinaPlan } from "@/lib/kostnadsfri/alina-plan";
 import { buildSuggestedPagesContext } from "@/lib/openclaw/suggested-pages-context";
 import { linkSuggestedPagesToAnchors, scopeOnePageDelivery } from "./one-page-delivery";
-import { DEFAULT_FIRST_BUILD_PAGE_COUNT } from "./page-ceiling";
+import { DEFAULT_FIRST_BUILD_PAGE_COUNT, MAX_ROUTES_PER_GENERATION } from "./page-ceiling";
 import { scopeBriefToPlannedPages, suggestedPageBuildPrompt } from "./page-suggestions";
+import { detectExplicitPageCount } from "./planning-helpers";
 import { planRoutesWithShadow } from "./route-interpretation";
 import { buildRoutePlan } from "./route-plan-builder";
 import { isExplicitOnePagePlan } from "./route-plan-types";
+import { isPageTopic } from "./first-build-page-scope";
+import { WEBSITE_ROUTE_PATTERNS } from "./route-patterns";
 
 // Ägarbeslut 2026-12-10: a website's first build is one page; the plan's other
 // pages become home page sections and saved suggestions.
@@ -135,6 +138,28 @@ describe("first build: one page by default", () => {
     expect(paths(followUp)).toEqual(["/", "/om-oss"]);
   });
 
+  it("builds exactly one page for every part of every mail-link theme, «Boka en tid» included (N5)", () => {
+    const extra: string[] = [];
+    for (const template of ALINA_PLAN_KEYS) {
+      const [theme, variant] = template.split("/");
+      const site = { template: theme!, ...(variant ? { variant } : {}) };
+      const ids = buildAlinaPlan(site).map(({ id }) => id);
+      for (const suggestion of alinaPlanPageTopics(site, [], ids)) {
+        const followUp = buildRoutePlan({
+          prompt: suggestedPageBuildPrompt(suggestion),
+          buildIntent: "website",
+          brief: null,
+          resolvedScaffold: getScaffoldById("landing-page") ?? null,
+          generationMode: "followUp",
+          existingRoutePaths: ["/"],
+        });
+        const built = paths(followUp).filter((path) => path !== "/");
+        if (built.length !== 1 || built[0] !== suggestion.path) extra.push(`${template} «${suggestion.name}» → ${built.join(", ")}`);
+      }
+    }
+    expect(extra).toEqual([]);
+  });
+
   it("never sets the default on a neutral follow-up (F10)", () => {
     const neutral = { ...BASE, prompt: "Gör färgerna varmare.", originalCustomerPrompt: "Gör färgerna varmare.", generationMode: "followUp" as const };
     const kept = buildRoutePlan({ ...neutral, existingRoutePaths: ["/", "/om", "/kontakt"] });
@@ -151,9 +176,14 @@ describe("first build: one page by default", () => {
 // F1 and F2 on #2165: one rule, two ways. A choice in the customer's own words
 // turns the default off and is never dropped; ordinary sentences leave it on.
 // The topic test reads only the route plan's `WEBSITE_ROUTE_PATTERNS` (plan
-// §4 rad 26); a phrase it misses keeps the default and becomes a suggestion.
+// §4 rad 26); a phrase it misses keeps the default and, with a brief, becomes
+// a suggestion. A page count in the text is read exactly as on `preview` (N1).
 const TURNS_DEFAULT_OFF = [
   "Vi vill ha en sida för priser och en sida för kontakt.",
+  "Vi vill ha en sida om oss och en sida med galleri.",
+  // N3: the first frame («sida för vårt bageri») must not swallow the second («sida om oss»).
+  "Vi vill ha en sida för vårt bageri och en sida om oss.",
+  "Jag vill ha en kontakt sida.",
   "Lägg gärna till en undersida om priser.",
   "Sidan Om oss ska berätta vår historia.",
   "Vi behöver en kontaktsida.",
@@ -170,10 +200,10 @@ const TURNS_DEFAULT_OFF = [
   "Vi vill ha en separat sida för bokning.",
   "I want a pricing page.",
 ];
-/** Phrases the patterns miss («priserna» is not «priser»; «oss» alone is no topic): the page becomes a suggestion. */
+/** Phrases the patterns miss («priserna» is not «priser», «bokning» is not «boka»): with a brief the page becomes a suggestion. */
 const FALLS_TO_SUGGESTION: Array<[phrase: string, path: string]> = [
-  ["Om oss-sidan ska ha bilder på personalen.", "/om-oss"],
   ["Sidan för priserna ska vara tydlig.", "/priser"],
+  ["En sida för bokning ska finnas.", "/boka"],
 ];
 /** The four that fell when the topic test lost its own word list (question B): all fall under `interpretation`. */
 const FELL_IN_B: Array<[phrase: string, path: string]> = [
@@ -182,6 +212,30 @@ const FELL_IN_B: Array<[phrase: string, path: string]> = [
   ["Vi vill ha en bokningssida.", "/boka"],
   ["Sidan för priserna ska vara tydlig.", "/priser"],
 ];
+/** Granskning 2 (N1): the reviewer's count phrases and the count `preview` reads. */
+const COUNT_PHRASES: Array<[phrase: string, count: number]> = [
+  ["Gör en hemsida på 3 sidor åt min målerifirma.", 3],
+  ["Jag behöver 3 sidor åt min hundfrisering", 3],
+  ["Hemsida 4 sidor tack.", 4],
+  ["2 sidor typ", 2],
+  ["En hemsida med tre sidor, start om oss och kontakt", 3],
+  ["fyra sidor räcker", 4],
+  ["Bygg 3 sidor: start, tjänster, kontakt", 3],
+  ["3 sidor start tjänster kontakt", 3],
+  ["Jag vill ha 5 sidor ungefär", 5],
+  ["3 sidor bara", 3],
+  ["Vi vill ha tre sidor till att börja med", 3],
+  ["Hemsidan ska ha 4 sidor/undersidor", 4],
+  ["4 sidor (start, om, tjänster, kontakt)", 4],
+  ["three pages please", 3],
+  ["a site with 3 pages for my bakery", 3],
+  ["5 routes", 5],
+];
+const COUNT_BRIEF = {
+  pages: ["/", "/tjanster", "/om-oss", "/kontakt", "/priser", "/galleri"].map((path) => ({
+    name: path === "/" ? "Start" : path.slice(1), path, purpose: "Sida.", sections: [],
+  })),
+};
 const BRIEF_WITH_TOPICS = {
   pages: [
     ...BRIEF.pages,
@@ -209,8 +263,6 @@ function expectSuggestionReachesCustomerAndAlina(plan: ReturnType<typeof buildRo
 const LEAVES_DEFAULT_ON = [
   "Skapa en sida för Kalles VVS i Borås.",
   "Gör en ny sida för Bageriet Linnea.",
-  "Vi har 5 sidor erfarenhet av brandskydd.",
-  "Lunchen får plats på en meny på två sidor.",
   "Hjälp mig skapa en sida för min frisörsalong.",
   "En snygg sida för vår restaurang i Malmö.",
   "Sidan ska kännas modern och trygg.",
@@ -254,17 +306,27 @@ describe("first build: the customer's own words choose the pages", () => {
     expect(paths(plan)).toEqual(paths(before));
   });
 
-  it("does not let a document's page count or a counted noun stand for the site's pages", () => {
+  // N1 on #2165 (review 2): the reviewer's count phrases. A count in the text
+  // is read exactly as on `preview` and turns the default off, in every mode.
+  it.each(COUNT_PHRASES)("«%s» plans %s pages, as on preview", (phrase, count) => {
+    expect(detectExplicitPageCount(phrase)).toBe(count);
+    for (const mode of ["keyword", "interpretation"] as const) {
+      const params = { ...BASE, prompt: phrase, originalCustomerPrompt: phrase, brief: COUNT_BRIEF };
+      const plan = planRoutesWithShadow(params, { mode: () => mode }).plan;
+      const asOnPreview = planRoutesWithShadow({ ...params, firstBuildPageCount: null }, { mode: () => mode }).plan;
+      expect(plan.pageCountSource).not.toBe("default");
+      expect(paths(plan)).toHaveLength(Math.min(count, MAX_ROUTES_PER_GENERATION));
+      expect(paths(plan)).toEqual(paths(asOnPreview));
+    }
+  });
+
+  it("reads a counted noun or a document's pages as a count, as on preview (known limitation until PR-6/PR-11)", () => {
     for (const phrase of ["Vi har 5 sidor erfarenhet.", "En meny på två sidor."]) {
       const order = `${ORDER} ${phrase}`;
       const plan = buildRoutePlan({ ...BASE, prompt: order, originalCustomerPrompt: order });
-      expect(plan).toMatchObject({ pageCountSource: "default", explicitPageCount: 1 });
+      expect(plan.pageCountSource).not.toBe("default");
+      expect(paths(plan)).toEqual(paths(buildRoutePlan({ ...BASE, prompt: order, originalCustomerPrompt: order, firstBuildPageCount: null })));
     }
-    const counted = `${ORDER} Sajten ska ha tre sidor.`;
-    expect(buildRoutePlan({ ...BASE, prompt: counted, originalCustomerPrompt: counted })).toMatchObject({
-      pageCountSource: "customer",
-      explicitPageCount: 3,
-    });
   });
 });
 
@@ -311,6 +373,24 @@ describe("first build: the page words follow `matching.routePlan` (plan §4 rad 
     expect(logged).toHaveLength(1);
     expect(logged[0]).toMatchObject({ point: "routePlan", agreed: ["route:/"], interpretationOnly: [], same: false });
     expect((logged[0] as { keywordOnly: string[] }).keywordOnly.length).toBeGreaterThan(0);
+  });
+});
+
+// The topic test has no word list of its own: it is exactly the route plan's
+// `WEBSITE_ROUTE_PATTERNS` (M07). The corpus is the word list round 1 had.
+const TOPIC_CORPUS = [
+  "kontakt", "pris", "priser", "boka", "bokning", "galleri", "bild", "bilder", "tjänst", "tjänster", "meny",
+  "team", "personal", "medarbetare", "faq", "frågor", "nyhet", "nyheter", "blogg", "jobb", "karriär", "event",
+  "evenemang", "kurs", "kurser", "utbildning", "referens", "referenser", "produkt", "produkter", "sortiment",
+  "recension", "omdöme", "portfolio", "öppettid", "öppettider", "hitta hit", "offert", "statistik", "inloggning",
+  "medlem", "oss", "om oss", "historik", "historia", "erbjudande", "behandling", "behandlingar", "nyhetsbrev",
+  "villkor", "integritet", "kategori", "anmälan", "lediga", "arbetssätt", "erfarenhet", "bra", "ljus", "pricing",
+  "about", "contact", "services", "gallery", "booking", "menu", "careers",
+];
+
+describe("first build: the topic test is the route plan's patterns (M07)", () => {
+  it.each(TOPIC_CORPUS)("%s", (word) => {
+    expect(isPageTopic(word)).toBe(WEBSITE_ROUTE_PATTERNS.some(({ match }) => match.test(word)));
   });
 });
 
@@ -371,6 +451,32 @@ describe("first build: the mail link's chosen parts are the suggestions (F6)", (
     const followUp = buildRoutePlan({ ...BASE, prompt: "Gör rubrikerna större.", generationMode: "followUp", existingRoutePaths: ["/"], pageTopics: topics });
     expect(followUp.suggestedPages).toBeUndefined();
   });
+
+  it("makes the chosen parts full sections: no short-section line and no duplicate teaser sections (N2)", () => {
+    const topics = alinaPlanPageTopics(site, [], chosen);
+    const render = (plan: ReturnType<typeof buildRoutePlan>) => renderRoutePlanBlock({
+      routePlan: plan, buildSpec: null, isFollowUp: false, chatId: null, userPrompt: order, resolvedScaffold: null,
+    }).join("\n");
+    // The mail link: the parts get their ids and the link rule, nothing that shortens them.
+    const parts = buildRoutePlan({ ...BASE, prompt: order, originalCustomerPrompt: order, pageTopics: topics });
+    expect(parts.suggestedPagesSource).toBe("customer-parts");
+    const partsBlock = render(parts);
+    expect(partsBlock).toContain("### The chosen parts are sections on `/` now (pages later)");
+    expect(partsBlock).toContain('id="kontakt"');
+    expect(partsBlock).toContain("Never link to `/kontakt`");
+    expect(partsBlock).not.toContain("Keep each of these sections short");
+    expect(partsBlock).not.toContain("Topics left for later pages");
+    const scopedParts = scopeBriefToPlannedPages(BRIEF, parts) as typeof BRIEF;
+    expect(scopedParts.pages[0]!.sections).toEqual(BRIEF.pages[0]!.sections);
+    // Every other path keeps the short teaser sections and the line.
+    const guessed = buildRoutePlan(BASE);
+    expect(guessed.suggestedPagesSource).toBeUndefined();
+    const guessedBlock = render(guessed);
+    expect(guessedBlock).toContain("Keep each of these sections short");
+    expect(guessedBlock).toContain("### Topics left for later pages (sections on `/` now)");
+    const scopedGuessed = scopeBriefToPlannedPages(BRIEF, guessed) as typeof BRIEF;
+    expect(scopedGuessed.pages[0]!.sections.length).toBeGreaterThan(BRIEF.pages[0]!.sections.length);
+  });
 });
 
 describe("first build: no dead menu links", () => {
@@ -408,6 +514,23 @@ describe("first build: no dead menu links", () => {
     // A page the model made anyway keeps its link.
     const kept = linkSuggestedPagesToAnchors([header, { path: "app/tjanster/page.tsx", language: "tsx", content: "export default function P() { return null; }" }], plan);
     expect(kept[0]!.content).toContain('href: "/tjanster"');
+  });
+
+  it("points a link to the suggestion's locale twin at the same section (N7)", () => {
+    const topics = alinaPlanPageTopics({ template: "it" }, [], ["start", "tjanster", "kontakt"]);
+    const plan = buildRoutePlan({ ...BASE, brief: null, pageTopics: topics });
+    expect(plan.suggestedPages?.map(({ path }) => path)).toEqual(["/tjanster", "/kontakt"]);
+    const header = {
+      path: "components/site-header.tsx", language: "tsx",
+      content: 'const nav = [{ label: "Contact", href: "/contact" }, { label: "Services", href: "/services" }];\n',
+    };
+    const home = { path: "app/page.tsx", language: "tsx", content: "export default function Page() { return <main />; }" };
+    const [rewritten] = linkSuggestedPagesToAnchors([header, home], plan);
+    expect(rewritten!.content).toContain('href: "/#kontakt"');
+    expect(rewritten!.content).toContain('href: "/#tjanster"');
+    // A page the model made under the twin's path keeps its link.
+    const twinPage = { path: "app/contact/page.tsx", language: "tsx", content: "export default function P() { return null; }" };
+    expect(linkSuggestedPagesToAnchors([header, twinPage], plan)[0]!.content).toContain('href: "/contact"');
   });
 
   it("rewrites the links in the delivery step finalize runs (F10)", () => {
@@ -457,7 +580,7 @@ describe("first build: the suggestions reach the customer and Alina", () => {
     const context = buildSuggestedPagesContext(snapshot, ["/", "/boka"])!;
     expect(context).toContain("start_build");
     expect(context).toContain("Tjänster och utrustning");
-    expect(context).toContain("Bygg en ny sida på /utbildningar för «Utbildningar».");
+    expect(context).toContain("Bygg en ny sida på /utbildningar. Flytta innehållet från avsnittet #utbildningar");
     // A page the site already has is not offered again.
     expect(context).not.toContain('"path":"/boka"');
     expect(buildSuggestedPagesContext({}, ["/"])).toBeNull();
