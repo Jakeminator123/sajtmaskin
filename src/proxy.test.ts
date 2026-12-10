@@ -180,7 +180,7 @@ describe("proxy auth gate — customer portal routes", () => {
     expect(location.searchParams.get("returnTo")).toBe("/buy-credits?package=starter");
   });
 
-  it.each(["/admin", "/admin/alina"])(
+  it.each(["/admin", "/admin/alina", "/admin/promptatlas?scaffold=landing-page"])(
     "still sends anonymous visitors of admin-only %s to the plain home page",
     async (path) => {
       const res = await proxy(new NextRequest(new URL(`https://sajtmaskin.example${path}`)));
