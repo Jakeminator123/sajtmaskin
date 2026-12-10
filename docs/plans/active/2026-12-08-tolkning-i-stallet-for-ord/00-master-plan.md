@@ -132,26 +132,31 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
 - Rad 26, tillägg 2026-12-10 (#2165, första bygget en sida): en hemsidas
   första bygge gör en sida när kunden inte valt antal, och övriga sidor sparas
   som förslag. Ett sidantal ur texten läses exakt som förut
-  (`detectExplicitPageCount`) och stänger av standarden.
+  (`detectExplicitPageCount`) och stänger av standarden i alla lägen.
   `route-plan/first-build-page-scope.ts` avgör bara om kundens ord ändå ber om
   sidor (`customerAskedForPages`). Ramarna: «flera/fler/separata/egna sidor»,
   «flersidig», «undersida», «egen/separat sida», «lägg till … sida», «add …
   page», och en sida om ett ämne: «sida för/om/med/till X», «sidan X»,
   «X-sida»/«kontaktsidan» och «X sida»/«X page». X är högst tre ord, så en ram
-  når aldrig in i nästa. Filen har ingen egen ordlista: ämnet prövas bara mot
-  `WEBSITE_ROUTE_PATTERNS` på den här raden. `customerAskedForPages` läses
-  bara där sidorden läses (`promptPages`, alltså `keyword` och `shadow`). I
-  `interpretation` är den förbigången, och standarden gäller där också.
-  Skuggans `route:`-diff visar skillnaden. En fras som ramarna eller mönstren
-  missar («Sidan för priserna», «en sida för bokning») behåller standarden:
-  med en brief sparas sidan som förslag, utan brief planeras den inte, som på
-  `preview`. Kända begränsningar, som på `preview`: ett antal som inte gäller
-  sajten («vi har 5 sidor erfarenhet») läses som sidantal, och «en enkel sida
-  med våra tjänster och priser» stänger av standarden och ger tre till fyra
+  når aldrig in i nästa. Ramarna är cirka 41 ramord (mängdord, «egen»-ord,
+  «lägg till», prepositioner och sidformer); någon ämneslista utöver
+  `WEBSITE_ROUTE_PATTERNS` på den här raden finns inte, och ämnet prövas bara
+  mot dem. `customerAskedForPages` läses bara där sidorden läses
+  (`promptPages`, alltså `keyword` och `shadow`). I `interpretation` är den
+  förbigången, och standarden gäller där också. Skuggans `route:`-diff visar
+  skillnaden. En fras som ramarna eller mönstren missar («Sidan för
+  priserna», «en sida för bokning», «sidorna ska vara: Start, Schema, Priser,
+  Kontakt») behåller standarden: med en brief sparas sidan som förslag, utan
+  brief planeras den inte, som på `preview`. Kända begränsningar, som på
+  `preview`: ett antal som inte gäller sajten («vi har 5 sidor erfarenhet»)
+  läses som sidantal i alla lägen, och i `keyword` och `shadow` stänger «en
+  enkel sida med våra tjänster och priser» av standarden och ger tre till fyra
   sidor. Båda löses av tolkaren. Mejllänkens valda delar blir hela avsnitt på
-  startsidan; raden om korta avsnitt och briefens korta extra avsnitt gäller
-  bara övriga vägar. Kundens sidönskemål och sidantal i fri text ska komma ur
-  tolkarens fält i PR-6 eller PR-11, och då tas filen bort.
+  startsidan: ruttplanens Why-rad, rubriken och raden per del säger hela
+  avsnitt. Raden om korta avsnitt, Why-radens «short sections» och briefens
+  korta extra avsnitt gäller bara byggarens eget första bygge, där ruttplanen
+  själv valde sidorna. Kundens sidönskemål och sidantal i fri text ska komma
+  ur tolkarens fält i PR-6 eller PR-11, och då tas filen bort.
 - Rad 28: `QUALITY_PREMIUM_KEYWORDS` läses inte; `qualityBar` och Byggvals
   komplexitet styr som i dag.
 - Rad 45: prompt-orkestreringens strategi (komprimering av långa prompter)

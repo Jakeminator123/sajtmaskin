@@ -836,7 +836,10 @@ export function buildRoutePlan(params: {
 
   const defaultCountReason = firstBuildDefault
     ? `First build default: ${requestedExplicitPageCount} page(s) unless the customer chose a count. ` +
-      (suggestedPages.length > 0
+      (suggestedPages.length > 0 && savesTopics
+        // The mail link's chosen parts: full sections, as the campaign context describes them.
+        ? `The chosen parts (${suggestedPages.map((page) => page.name).join(", ")}) become full sections on / with in-page anchors; they are suggestions for later pages, not pages now.`
+        : suggestedPages.length > 0
         ? `Other planned topics (${suggestedPages.map((page) => page.name).join(", ")}) become short sections on / with in-page anchors; they are suggestions for later rounds, not pages now.`
         : "Build the requested content as sections on / with in-page anchors.")
     : null;
