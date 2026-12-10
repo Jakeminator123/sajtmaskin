@@ -185,6 +185,9 @@ export const serverSchema = z.object({
   /** Server-only organization Admin key. Used exclusively by the admin-gated
    *  Costs API reconciliation; never sent to the browser or generation path. */
   OPENAI_ADMIN_KEY: z.string().optional(),
+  /** OpenAI service tier for every text call: default | auto | flex | priority.
+   *  Unset or invalid → default. Owner: `src/lib/openai/service-tier.ts`. */
+  OPENAI_SERVICE_TIER: z.string().optional(),
   /** Standard Webhooks-signeringssecret (whsec_…) för inkommande OpenAI
    *  plattforms-webhooks på POST /api/webhooks/openai (kvitton för
    *  background-/batch-jobb — inte pipelines synkrona anrop). */

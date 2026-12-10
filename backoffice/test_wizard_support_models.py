@@ -18,9 +18,11 @@ Tre saker som går sönder tyst utan tester:
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from backoffice import REPO_ROOT
 from backoffice import ai_workloads as aw
@@ -530,6 +532,34 @@ class PersonaContractTests(unittest.TestCase):
         contract = wiz._OUTPUT_CONTRACT.lower()
         for word in ("modern", "minimalistisk", "elegant", "professionell"):
             self.assertIn(word, contract, f"kontraktet nämner inte värdeordet {word!r}")
+
+
+class ServiceTierTests(unittest.TestCase):
+    """Utan `service_tier` går anropet på OpenAI-projektets inställning, som har
+    kört Fast till dubbelt pris (#2105). Wizardens anrop följer appens regel."""
+
+    def _tier(self, env_value: str | None) -> str:
+        env = {k: v for k, v in os.environ.items() if k != "OPENAI_SERVICE_TIER"}
+        if env_value is not None:
+            env["OPENAI_SERVICE_TIER"] = env_value
+        with mock.patch.dict(os.environ, env, clear=True):
+            payload = wiz._chat_payload(
+                model="gpt-4o",
+                messages=[{"role": "user", "content": "x"}],
+                max_tokens=10,
+                temperature=0.2,
+                workload_id=aw.WORKLOAD_SCAFFOLD_WIZARD_GUIDE,
+            )
+        return payload["service_tier"]
+
+    def test_missing_env_sends_the_standard_tier(self) -> None:
+        self.assertEqual(self._tier(None), "default")
+
+    def test_env_picks_a_known_tier(self) -> None:
+        self.assertEqual(self._tier(" Flex "), "flex")
+
+    def test_unknown_value_falls_back_to_standard(self) -> None:
+        self.assertEqual(self._tier("fast"), "default")
 
 
 if __name__ == "__main__":

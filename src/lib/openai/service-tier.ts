@@ -1,0 +1,84 @@
+/**
+ * The OpenAI service tier every text call is sent on.
+ *
+ * A request without `service_tier` is processed on the OpenAI project's own
+ * setting (`auto`). That setting is outside the code: it has run on Fast, and
+ * Fast costs twice the standard price that `llm_usage.cost_microusd` and the
+ * customer markup are built on. So the app always says which tier it wants.
+ *
+ * `OPENAI_SERVICE_TIER` picks it: `default` (standard), `auto` (the project
+ * setting), `flex` or `priority` (Fast). Missing or anything else → `default`.
+ *
+ * Both SDKs get the tier through one fetch wrapper: the AI SDK provider in
+ * `createProviderLanguageModel` (`@/lib/gen/models`) and the raw OpenAI
+ * client in `@/lib/openai/client`. It touches only JSON POST bodies for
+ * Responses and Chat Completions; embeddings and audio have no tier. A
+ * `service_tier` the caller set itself is kept.
+ */
+
+export const OPENAI_SERVICE_TIERS = ["default", "auto", "flex", "priority"] as const;
+export type OpenAIServiceTier = (typeof OPENAI_SERVICE_TIERS)[number];
+
+export const DEFAULT_OPENAI_SERVICE_TIER: OpenAIServiceTier = "default";
+
+export function resolveOpenAIServiceTier(
+  env: Record<string, string | undefined> = process.env,
+): OpenAIServiceTier {
+  const raw = env.OPENAI_SERVICE_TIER?.trim().toLowerCase();
+  return (OPENAI_SERVICE_TIERS as readonly string[]).includes(raw ?? "")
+    ? (raw as OpenAIServiceTier)
+    : DEFAULT_OPENAI_SERVICE_TIER;
+}
+
+const TIERED_PATH_RE = /\/(?:responses|chat\/completions)$/;
+
+function requestPath(input: string | URL | Request): string | null {
+  if (typeof input !== "string" && !(input instanceof URL)) return null;
+  try {
+    return new URL(String(input)).pathname.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+}
+
+/** The JSON body with `service_tier` added, or null when it should go as is. */
+export function withServiceTierInBody(
+  body: string,
+  tier: OpenAIServiceTier = resolveOpenAIServiceTier(),
+): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  if ("service_tier" in parsed && (parsed as { service_tier?: unknown }).service_tier != null) {
+    return null;
+  }
+  return JSON.stringify({ ...parsed, service_tier: tier });
+}
+
+type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
+/**
+ * Wraps a fetch so POSTs to `/responses` and `/chat/completions` carry the
+ * service tier. Pass it as `fetch` to `createOpenAI` or `new OpenAI`.
+ */
+export function withOpenAIServiceTier(baseFetch?: FetchLike): FetchLike {
+  return (input, init) => {
+    const doFetch = baseFetch ?? globalThis.fetch;
+    const path = requestPath(input);
+    if (
+      !init ||
+      typeof init.body !== "string" ||
+      (init.method ?? "GET").toUpperCase() !== "POST" ||
+      !path ||
+      !TIERED_PATH_RE.test(path)
+    ) {
+      return doFetch(input, init);
+    }
+    const body = withServiceTierInBody(init.body);
+    return doFetch(input, body === null ? init : { ...init, body });
+  };
+}

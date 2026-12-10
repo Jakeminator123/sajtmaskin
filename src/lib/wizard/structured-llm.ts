@@ -1,5 +1,5 @@
 import { generateText } from "ai";
-import OpenAI from "openai";
+import { newOpenAIClient } from "@/lib/openai/client";
 import {
   workloadOpenAIProviderOptions,
   workloadResponsesReasoning,
@@ -42,7 +42,7 @@ export async function runWizardJsonCall(input: WizardJsonCallInput): Promise<unk
   const { label, workloadId, signal, responses, fallback } = input;
 
   if (FEATURES.useResponsesApi) {
-    const openai = new OpenAI({ apiKey: SECRETS.openaiApiKey });
+    const openai = newOpenAIClient({ apiKey: SECRETS.openaiApiKey });
     const response = await raceWizardDeadline(signal, () =>
       openai.responses.create(
         {
