@@ -1283,6 +1283,13 @@ export function ChatInterface({
         readTask: sourceSelection || hasAgentReadableAttachments ? {
           ...(sourceSelection ? { source: sourceSelection.source } : {}),
           ...(hasAgentReadableAttachments ? { attachmentIds: agentAttachmentIds } : {}),
+          // Samma uppgifter om markeringen som byggmotorn får, utan bildens pixlar.
+          ...(inspectPoints.length > 0 ? {
+            focusPoints: inspectPoints.map(({ demoUrl, capturedUrl, xPercent, yPercent, viewportWidth,
+              viewportHeight, pointSummary, element, clip, source }) => ({
+              demoUrl, capturedUrl, xPercent, yPercent, viewportWidth, viewportHeight, pointSummary, element, clip, source,
+            })),
+          } : {}),
         } : undefined,
         proposalReference,
         onDispatchAccepted: () => {
