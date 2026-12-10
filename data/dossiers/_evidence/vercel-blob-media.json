@@ -1,9 +1,9 @@
 {
   "id": "vercel-blob-media",
   "date": "2026-12-10",
-  "commit": "f81d48dd224d19be82ce51f5f06a33938b44d50b",
-  "contentHash": "sha256:e3de335f8e1eebba724b1d7e5485e615c66110da1e8b51376de21f1570478649",
+  "commit": "423947738ce69f70448368227a84af7a66009e7e",
+  "contentHash": "sha256:0709a67b283fd59c9806e80c7a9dc46c104ad09cec58b12a3dfc437db15cde9f",
   "levels": ["build", "demo", "config"],
-  "runUrl": "https://github.com/Jakeminator123/sajtmaskin/actions/runs/48569278785",
+  "runUrl": "https://github.com/Jakeminator123/sajtmaskin/actions/runs/48580055897",
   "notes": "Kontolöst prov i dossier-acceptance med påhittade värden, ingen hemlighet. ok build: projektet byggdes med next build; ok demo: utan nyckel: exempelbilder med demo=true; ok demo: /dossier-acceptance svarar utan 5xx och stannar på sajten; ok wrong-key: falsk nyckel: 502 media-list-failed; ok wrong-key: falsk nyckel: 502 media-list-failed: demolägets svar underkänns av samma kontroll (värdet lästes); ok wrong-key: /dossier-acceptance svarar utan 5xx och stannar på sajten; ok wrong-key: inget svar visar de falska nycklarna"
 }

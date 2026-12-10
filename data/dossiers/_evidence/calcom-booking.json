@@ -1,9 +1,9 @@
 {
   "id": "calcom-booking",
   "date": "2026-12-10",
-  "commit": "f81d48dd224d19be82ce51f5f06a33938b44d50b",
-  "contentHash": "sha256:e0caaa7426ecb50800c54c4483c30726935fd48280de3d166246091ec434f5af",
+  "commit": "423947738ce69f70448368227a84af7a66009e7e",
+  "contentHash": "sha256:d967ad3c76040687cb179f98723942d0af9d59349972fa7a412db771c00e861e",
   "levels": ["build", "demo", "config"],
-  "runUrl": "https://github.com/Jakeminator123/sajtmaskin/actions/runs/48569278785",
-  "notes": "Kontolöst prov i dossier-acceptance med påhittade värden, ingen hemlighet. ok build: projektet byggdes med next build; ok demo: /dossier-acceptance svarar utan 5xx och stannar på sajten; ok demo: utan länk: demoläget syns på sidan; ok wrong-key: projektet byggdes om med de falska publika värdena; ok wrong-key: /dossier-acceptance svarar utan 5xx och stannar på sajten; ok wrong-key: påhittad länk: sidan lämnar demoläget och länkar till just den länken; ok wrong-key: påhittad länk: sidan lämnar demoläget och länkar till just den länken: demolägets svar underkänns av samma kontroll (värdet lästes); ok wrong-key: inget svar visar de falska nycklarna"
+  "runUrl": "https://github.com/Jakeminator123/sajtmaskin/actions/runs/48580055897",
+  "notes": "Kontolöst prov i dossier-acceptance med påhittade värden, ingen hemlighet. ok build: projektet byggdes med next build; ok demo: /dossier-acceptance svarar utan 5xx och stannar på sajten; ok demo: utan länk: demonotisen syns på sidan, utan variabelnamn; ok wrong-key: projektet byggdes om med de falska publika värdena; ok wrong-key: /dossier-acceptance svarar utan 5xx och stannar på sajten; ok wrong-key: påhittad länk: sidan lämnar demoläget och länkar till just den länken; ok wrong-key: påhittad länk: sidan lämnar demoläget och länkar till just den länken: demolägets svar underkänns av samma kontroll (värdet lästes); ok wrong-key: inget svar visar de falska nycklarna"
 }

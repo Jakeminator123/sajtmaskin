@@ -813,7 +813,11 @@ also reject the demo-mode answer (`configDistinctFromDemo`), so it cannot
 turn green without the value being read, and the level `config` counts only
 when at least one such check ran for the block (`provenLevels`; a block with
 values but no runnable check is a setup failure); Cal.com uses a made-up link that the
-block accepts and that must appear in the rendered page. `vercel-analytics`
+block accepts and that must appear in the rendered page. A demo notice on the
+page carries `data-demo-notice="<id>"`, which is how the probe recognises
+demo mode; its text is plain for the visitor and names no env var (the demo
+check fails if one shows), while the owner sees what to connect in the
+builder panel and the block's instructions. `vercel-analytics`
 has no values, and its demo check requires that the page's own Next scripts
 inject both analytics scripts. The step reads no secret
 and uses no GitHub environment. Build and demo failures are red for every hard

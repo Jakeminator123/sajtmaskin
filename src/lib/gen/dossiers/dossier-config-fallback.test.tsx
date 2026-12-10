@@ -161,9 +161,10 @@ describe("AuthButtons — demo-mode fallback (clerk-auth, mock: visual)", () => 
     const dialog = await screen.findByRole("dialog");
     expect(dialog.getAttribute("aria-labelledby")).toBe("auth-demo-title");
     expect(screen.getByText("Inloggning i demoläge")).toBeTruthy();
-    // The dialog names the env keys needed for real accounts (never values).
-    expect(screen.getByText("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY")).toBeTruthy();
-    expect(screen.getByText("CLERK_SECRET_KEY")).toBeTruthy();
+    // The visitor reads plain text; the keys the owner must connect are shown
+    // in the builder panel, never in the dialog.
+    expect(screen.getByText(/Inloggningen är inte öppen ännu/)).toBeTruthy();
+    expect(dialog.textContent).not.toMatch(/NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY|CLERK_SECRET_KEY|\.env/);
 
     fireEvent.click(screen.getByRole("button", { name: "Stäng" }));
     await waitFor(() => {

@@ -1,6 +1,6 @@
 {
   "$comment": "Generated tooling projection from the validated runtime registry: dossier facts, capability → dossier ids, presentation groups from src/lib/builder/dossier-groups.ts, Swedish labels from src/lib/builder/dossier-axes.ts, the key-less description policy from validate-manifest.ts, and the F2 integration-mute from src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities. Regenerated automatically by backoffice/pages/dossiers.py on source drift, explicitly with `npm run dossiers:capability-map:write`, and CI-gated by `npm run dossiers:capability-map:check`. Runtime walks data/dossiers/{hard,soft}/ directly; this file is not a runtime owner. Do not hand-edit.",
-  "generatedAt": "2026-12-10T14:44:03.693Z",
+  "generatedAt": "2026-12-10T15:20:20.038Z",
   "capabilities": {
     "ai-chat": [
       "openai-chat"
@@ -1856,16 +1856,16 @@
     ]
   },
   "sourceFiles": {
-    "data/dossiers/hard/calcom-booking/manifest.json": "3b36772ad5ec413e80c0fe3c4daf73d840593aa790f5f1a49fa90e11bcf0e1f6",
+    "data/dossiers/hard/calcom-booking/manifest.json": "f02d62b9569d773329ed8d77f2a5b9979ea68f120cecd3cc7b94cc7415fc5582",
     "data/dossiers/hard/clerk-auth/manifest.json": "600131dea8c15f277a692b823221714abe81aeafd2a3c93f427306ac56ef3995",
     "data/dossiers/hard/mailchimp-newsletter/manifest.json": "7ad1c3cdd2cdedd780314d7906f68da67259ab49bbddbfc84514c8256d589e74",
     "data/dossiers/hard/openai-chat/manifest.json": "c28308ad78d2fa26506b49d89cf71c34f2947d489eb8594754a7afe62d4e23b5",
-    "data/dossiers/hard/postgres-drizzle/manifest.json": "d267edfa0abbf73bffd351dd24e0e5c075fb0740f13475d5298efd32ae9a511b",
+    "data/dossiers/hard/postgres-drizzle/manifest.json": "aa243dc81cccd902e9f3a6c9c96ae05733da74736020abcbb1c95fe619e19d49",
     "data/dossiers/hard/resend-contact-form/manifest.json": "79622c651c3ecc512f6e7d23c0bcd53fdcc3bc16fc95c061e59d7e965c2518c3",
     "data/dossiers/hard/stripe-checkout/manifest.json": "f90aa1e167c62eb5a125c796f02d33c62078199669efdd95d096047e3db3ba28",
-    "data/dossiers/hard/supabase-auth/manifest.json": "0f93227801a47994fe9956d4647d602c93c30b3ded192936d7513ee079ac44c8",
+    "data/dossiers/hard/supabase-auth/manifest.json": "d73f5a49584d0c764db23d798e4e73b98791ebdc2ba0943150bb62724aa90780",
     "data/dossiers/hard/vercel-analytics/manifest.json": "70edf033eca0ab2c6bcbeb198312085acbbaee3417a3a9fbf596fe72e91bceab",
-    "data/dossiers/hard/vercel-blob-media/manifest.json": "e1170f90994f1fb2fec8b749e4b82d562fd975932f9d351bdbd2020595dbb1e6",
+    "data/dossiers/hard/vercel-blob-media/manifest.json": "2cce20231ff271709c20d600f0800acede8f4d4b31e216525ddbe73a7e270eca",
     "data/dossiers/hard/visitor-counter/manifest.json": "3527abce7081efa55e664f4d54433f96182b9f49a879c21d63dcfc4989912684",
     "data/dossiers/soft/animated-logo-lottie/manifest.json": "67434ad12fddddcab044e26a672c133dbeb72e2af5802fb523051f2955960f31",
     "data/dossiers/soft/animated-logo-rive/manifest.json": "ac409a665d5d208d93a80a056b64d0570a853ff657e5e71d35f6ba0398cad25e",
