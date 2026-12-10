@@ -331,6 +331,15 @@ it("stops the image call and the upload when the build is stopped", async () => 
   warn.mockRestore();
 });
 
+it("reads no budget and orders nothing once the build is stopped", async () => {
+  const build = new AbortController();
+  build.abort();
+  const session = newSession(build.signal);
+  await expect(session.generate(prefetchRequest)).resolves.toBeNull();
+  expect(mocks.spent).not.toHaveBeenCalled();
+  expect(mocks.generate).not.toHaveBeenCalled();
+});
+
 // The run releases its lock without waiting for the image, so a prefetch nobody
 // took stops when the run ends: no image keeps running outside the site's cap
 // while the customer's next build reads it.
