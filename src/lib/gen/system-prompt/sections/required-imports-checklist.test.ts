@@ -180,4 +180,11 @@ describe("renderLucideIconsReminderBlock", () => {
       'Example: import { Menu, X, ArrowRight, Sparkles } from "lucide-react";',
     );
   });
+
+  it("does not list an AI-flavoured Brands/Tech row (A10)", () => {
+    const joined = renderLucideIconsReminderBlock().join("\n");
+    expect(joined).not.toContain("Brands/Tech");
+    expect(joined).not.toMatch(/^- .*\b(Bot|Brain|Cpu|Wand)\b/m);
+    expect(Object.keys(__testing.COMMON_LUCIDE_ICONS)).not.toContain("Brands/Tech");
+  });
 });

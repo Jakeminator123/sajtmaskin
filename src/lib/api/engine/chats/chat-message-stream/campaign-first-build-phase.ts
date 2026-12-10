@@ -47,14 +47,17 @@ export interface CampaignFirstBuildPhaseResult {
  * - `infrastructure`: our database or network otherwise
  *   (`isInfrastructureError`).
  * - `unexpected`: anything else in the read, such as a query bug.
+ * - `unreadable`: the invitation's builder points at this chat, but the stored
+ *   draft's shape cannot be read (`readCampaignFirstBuildInput` answers
+ *   `"unreadable_draft"`).
  * - `undescribable`: the stored draft was read, but this code cannot describe it.
  */
-export type CampaignDraftFailureClass = "transient" | "infrastructure" | "unexpected" | "undescribable";
+export type CampaignDraftFailureClass = "transient" | "infrastructure" | "unexpected" | "unreadable" | "undescribable";
 
 /** The response's `code`, so a client and a log search can tell this stop apart. */
 export const CAMPAIGN_DRAFT_UNAVAILABLE_CODE = "campaign_draft_unavailable";
 
-export function classifyCampaignDraftReadError(error: unknown): Exclude<CampaignDraftFailureClass, "undescribable"> {
+export function classifyCampaignDraftReadError(error: unknown): Exclude<CampaignDraftFailureClass, "unreadable" | "undescribable"> {
   if (isTransientDbError(error)) return "transient";
   if (isInfrastructureError(error)) return "infrastructure";
   return "unexpected";
@@ -91,7 +94,8 @@ function campaignDraftUnavailable(failure: CampaignDraftFailureClass, chatId: st
 /**
  * `null` when the chat is not the one an invitation's builder points at: the
  * turn then runs as an ordinary first code generation on the message alone.
- * A `Response` when it is, but the draft could not be read or described: the
+ * A `Response` when it is, but the draft could not be read, has a shape that
+ * cannot be read, or could not be described: the
  * handler returns it and the turn stops (`campaignDraftUnavailable`).
  * A failed brief pass still returns the context, so the build keeps the
  * company's facts and answers.
@@ -116,6 +120,11 @@ export async function runCampaignFirstBuildPhase(params: {
   }
   // Not an invitation's builder chat: the phase does not apply.
   if (!input) return null;
+  // The invitation's builder chat, but its stored draft cannot be read: ours,
+  // and trying again does not help. Building anyway would drop the company's choices.
+  if (input === "unreadable_draft") {
+    return campaignDraftUnavailable("unreadable", chatId, new Error("The stored draft's shape cannot be read"));
+  }
   // The plan's tick «Bara en sida, som utkastet» is the builder's own strict page
   // count 1, read by the brief and the route plan. Without it the builder's Auto holds.
   // The tick wins over a count the request carries, because the build text below

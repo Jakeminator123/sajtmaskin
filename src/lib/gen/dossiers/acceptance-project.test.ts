@@ -10,7 +10,11 @@ import { getBaselinePackagePins } from "@/lib/gen/export/project-scaffold";
 import { getAllDossiers, getDossierFileContent } from "./registry";
 import * as registry from "./registry";
 import { mapDossierPathToOutput } from "./output-path";
-import { buildDossierAcceptanceProject } from "./acceptance-project";
+import { ACCEPTANCE_MOUNT_PATH, buildDossierAcceptanceProject } from "./acceptance-project";
+import {
+  ACCEPTANCE_MOUNT_BY_DOSSIER_ID,
+  ACCEPTANCE_UNMOUNTED_DOSSIERS,
+} from "./acceptance-mounts";
 import type { DossierEntry } from "./types";
 
 function mockAcceptanceDossier(paths: string[], id = "synthetic-acceptance"): void {
@@ -83,6 +87,58 @@ describe("keyless dossier acceptance project", () => {
       }
     }
   });
+
+  it("mounts every file-shipping dossier on the acceptance page, or names why not", () => {
+    const fileShipping = getAllDossiers()
+      .filter((dossier) => (dossier.files ?? []).length > 0)
+      .map((dossier) => dossier.id)
+      .sort();
+    const mounted = Object.keys(ACCEPTANCE_MOUNT_BY_DOSSIER_ID);
+    const unmounted = Object.keys(ACCEPTANCE_UNMOUNTED_DOSSIERS);
+
+    expect(
+      fileShipping.filter((id) => !mounted.includes(id) && !unmounted.includes(id)),
+      "file-shipping dossier without an acceptance page: add it to acceptance-mounts.ts",
+    ).toEqual([]);
+    expect(mounted.filter((id) => unmounted.includes(id)), "mounted and unmounted").toEqual([]);
+    expect(
+      [...mounted, ...unmounted].filter((id) => !fileShipping.includes(id)),
+      "stale entry for a dossier that no longer ships files",
+    ).toEqual([]);
+    for (const [id, reason] of Object.entries(ACCEPTANCE_UNMOUNTED_DOSSIERS)) {
+      expect(reason.trim().length, `${id}: unmounted without a reason`).toBeGreaterThan(20);
+    }
+  });
+
+  it.each(Object.keys(ACCEPTANCE_MOUNT_BY_DOSSIER_ID))(
+    "mount page for %s imports the dossier's own files and only materialized modules",
+    (dossierId) => {
+      const dossier = getAllDossiers().find((entry) => entry.id === dossierId)!;
+      const project = buildDossierAcceptanceProject(dossierId);
+      const paths = new Set(project.files.map((file) => file.path));
+      const page = project.files.find((file) => file.path === ACCEPTANCE_MOUNT_PATH);
+      expect(page?.content, `${dossierId}: mount page`).toBe(
+        ACCEPTANCE_MOUNT_BY_DOSSIER_ID[dossierId],
+      );
+      expect(page!.content).toMatch(/export default function \w+/);
+
+      const aliasImports = [...page!.content.matchAll(/from "@\/([^"]+)"/g)].map((m) => m[1]);
+      const resolved = aliasImports.map((specifier) =>
+        ["ts", "tsx"].map((ext) => `${specifier}.${ext}`).find((path) => paths.has(path)),
+      );
+      expect(
+        aliasImports.filter((_, index) => resolved[index] === undefined),
+        `${dossierId}: mount imports a module the project does not contain`,
+      ).toEqual([]);
+      const dossierOutputs = new Set(
+        (dossier.files ?? []).map((file) => mapDossierPathToOutput(file.path)),
+      );
+      expect(
+        resolved.some((path) => path !== undefined && dossierOutputs.has(path)),
+        `${dossierId}: mount must use at least one file the dossier ships`,
+      ).toBe(true);
+    },
+  );
 
   it.each([
     {

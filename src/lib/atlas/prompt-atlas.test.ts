@@ -6,7 +6,7 @@ import { getVariantsForScaffold } from "@/lib/gen/scaffold-variants";
 import { getAllScaffolds } from "@/lib/gen/scaffolds/registry";
 import { getStaticCoreFromWorkspace } from "@/lib/gen/static-core-loader";
 import type { BuildSpec } from "@/lib/gen/build-spec";
-import { inferCapabilities } from "@/lib/gen/capability-inference";
+import { buildCapabilityHints, inferCapabilities } from "@/lib/gen/capability-inference";
 import { inferPreGenerationContracts } from "@/lib/gen/contract/pre-generation-contracts";
 import { selectDossiersForRequest } from "@/lib/gen/dossiers/select";
 import { buildDynamicContext, type Brief } from "@/lib/gen/system-prompt";
@@ -103,6 +103,17 @@ describe("prompt atlas", () => {
   it("sends the variant template inspiration like production does", () => {
     const withTemplate = preview("landing-page", "editorial-lux", NO_LOOK, "frisor");
     expect(withTemplate.blocks.find(({ entry }) => entry?.id === "variant-template")?.kept).toBe(true);
+  });
+
+  // Follow-up to the #2123 review: production passes the design-stage capability
+  // hints and lets a website's first build browse UI recipes.
+  it("passes the capability hints and UI recipe browsing like production does", () => {
+    const result = preview("landing-page", "", NO_LOOK, "frisor");
+    const hints = buildCapabilityHints(inferCapabilities(PROMPT_ATLAS_EXAMPLES[0]!.prompt), { lifecycleStage: "design" });
+    const firstHint = hints?.split("\n").find((line) => line.startsWith("- "));
+    expect(firstHint).toBeTruthy();
+    expect(result.blocks.find(({ entry }) => entry?.id === "toolkit")?.text).toContain(firstHint!.trim());
+    expect(result.blocks.find(({ entry }) => entry?.id === "ui-recipes")?.kept).toBe(true);
   });
 
   it("falls back to valid choices for unknown query values", () => {

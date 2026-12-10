@@ -330,6 +330,43 @@ describe("GET readiness — ReleaseGate paritet (A#25 / A#12)", () => {
     );
   });
 
+  // Granskningen av #2114 (N10–N12): readiness skickar versionens aktuella
+  // filrevision till verdiktläsningen. Utan den spärrar en bakgrundsrad för
+  // äldre filer en version som redan är rättad.
+  it.each([
+    ["rev_old", true],
+    ["rev_current", false],
+  ])("a background typecheck advisory stamped %s locks canDeploy only for the current files", async (rowRevision, stale) => {
+    getPreferredVersion.mockResolvedValue({
+      id: "ver_1",
+      chat_id: "chat_1",
+      lifecycle_stage: "design",
+      verification_state: "pending",
+      release_state: "draft",
+      verification_summary: null,
+      files_revision: "rev_current",
+    });
+    getEngineVersionErrorLogs.mockResolvedValue([
+      {
+        id: "log_bg",
+        version_id: "ver_1",
+        chat_id: "chat_1",
+        level: "warning",
+        category: "quality-gate:typecheck-advisory",
+        message: "Typkontroll i bakgrunden hittade typfel.",
+        meta: { background: true, advisory: true, advisoryChecks: ["typecheck"], filesRevision: rowRevision },
+        created_at: new Date("2026-12-10T05:00:00Z"),
+      },
+    ]);
+
+    const { req, ctx } = readinessRequest();
+    const json = (await (await GET(req, ctx)).json()) as ReadinessBody;
+    const blockerIds = json.readiness?.blockers.map((b) => b.id) ?? [];
+
+    if (stale) expect(blockerIds).not.toContain("typecheck-advisory-blocks-publish");
+    else expect(blockerIds).toContain("typecheck-advisory-blocks-publish");
+  });
+
   // Ö4a: `hasRealBuildIntegrations` styr vad "Bygg integrationer" LOVAR om
   // kostnad. En spec som inte går att härleda är samma `null` som får den
   // delade gaten att svara `version_files_unavailable` → 409 från

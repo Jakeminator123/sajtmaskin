@@ -767,18 +767,25 @@ The [dossier-acceptance workflow](../../.github/workflows/dossier-acceptance.yml
 automates the first, keyless layer for **every dossier that ships files —
 hard AND soft** (instructions-only dossiers have nothing to build and are
 skipped). It installs, typechecks and production-builds the full catalog on
-every PR to `master` (promote), weekly and on manual runs. PRs and pushes to
-`preview` never run the matrix (owner decision 2026-10-22): they still classify
-the diff against the materialization contract
-(`scripts/dossiers/acceptance-paths.mjs`), log which dossiers promote will
-build, and publish the required `dossier-acceptance` aggregate as green with
-reason `deferred-to-promote`. A dossier change is therefore first proven in
-the promote PR, not in its own preview PR. The same workflow materializes
+every PR to `master` (promote), weekly and on manual runs. Pushes to
+`preview` and unlabelled PRs to `preview` never run the matrix (owner
+decisions 2026-10-22 and 2026-12-08): they still classify the diff against the
+materialization contract (`scripts/dossiers/acceptance-paths.mjs`), log which
+dossiers promote will build, and publish the required `dossier-acceptance`
+aggregate as green with reason `deferred-to-promote`. A `preview` PR with the
+`ci-tung` label builds the dossiers its diff touches (the full catalog when the
+diff touches shared materializer inputs). Without the label a dossier change is
+first proven in the promote PR. The same workflow materializes
 the exact dossier files on the selected existing acceptance scaffold
 (`landing-page` by default; `ecommerce` for Stripe, `dashboard` for Postgres,
-and `blog` for Mailchimp), merges the canonical export baseline and manifest
+and `blog` for Mailchimp), mounts the dossier's components on a real page
+(`app/dossier-acceptance/page.tsx`, owned by
+[`acceptance-mounts.ts`](../../src/lib/gen/dossiers/acceptance-mounts.ts); hard
+dossiers in their demo mode), merges the canonical export baseline and manifest
 dependency ranges, then runs `tsc --noEmit`
 and a production build with only the pipeline's harmless preview placeholders.
+Every file-shipping dossier has a page there or an entry with its reason in
+`ACCEPTANCE_UNMOUNTED_DOSSIERS`; `acceptance-project.test.ts` enforces it.
 The same workflow checks every
 resolved dependency range against npm and runs the evidence/freshness gate.
 

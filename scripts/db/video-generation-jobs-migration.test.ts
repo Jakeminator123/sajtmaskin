@@ -22,3 +22,16 @@ it("keeps video order inputs and provider references out of the public Data API"
   expect(sql).toContain("REVOKE ALL ON TABLE video_generation_jobs FROM authenticated");
   expect(sql).toContain("GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE video_generation_jobs TO service_role");
 });
+
+it("lets a text-to-video order omit the start image and records the paid Runway model", () => {
+  const alter = "alter-video-generation-jobs-text-to-video.sql";
+  const text = readFileSync(new URL("../../src/lib/db/migrations/" + alter, import.meta.url), "utf8");
+  expect(MIGRATION_ORDER.indexOf(alter)).toBeGreaterThan(MIGRATION_ORDER.indexOf(name));
+  expect(text).toContain("ADD COLUMN IF NOT EXISTS model TEXT NOT NULL DEFAULT 'gen4_turbo'");
+  expect(text).toContain("ALTER COLUMN source_media_id DROP NOT NULL");
+  expect(text).toContain("ALTER COLUMN source_url DROP NOT NULL");
+  // A start image is either fully present or fully absent, never half a row.
+  expect(text).toContain("CHECK ((source_media_id IS NULL) = (source_url IS NULL))");
+  expect(text).toMatch(/IF NOT EXISTS \(\s*SELECT 1 FROM pg_constraint\s+WHERE conname = 'video_generation_jobs_source_check'/);
+  expect(text).not.toMatch(/\bDROP\s+(TABLE|COLUMN)\b/i);
+});

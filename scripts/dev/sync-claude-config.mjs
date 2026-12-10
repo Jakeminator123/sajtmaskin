@@ -10,6 +10,7 @@
  *
  * Hela .claude/settings.json ägs av det här skriptet. `permissions.ask`, `env`
  * och `hooks` är konstanter nedan, så att en borttagen grind syns som drift.
+ * Frågan för `db:*` byggs ur package.json och allowlisten (`buildDbAskRules`).
  *
  *   npm run claude:sync            skriv projektionen
  *   npm run claude:sync -- --check  rapportera drift (check:agent-context gör samma)
@@ -85,9 +86,11 @@ const bothShells = (pattern) => [`Bash(${pattern})`, `PowerShell(${pattern})`];
  * Ägarbeslut 2026-12-09 (Jakob, cirka 04:10, «Ang ja/nej: = ja» på frågan om
  * att lägga tillbaka frågan för commands, skills och agents): de tre frågar
  * igen. Groks buggranskning på #2050 visade att de kan köra kod.
+ *
+ * Frågan för databaskommandon står inte här utan byggs av `buildDbAskRules`
+ * (ägarbeslut 2026-12-10).
  */
 export const CLAUDE_ASK_RULES = Object.freeze([
-  ...bothShells("npm run db:*"),
   "Edit(/.cursor/mcp.json)",
   "Edit(/.mcp.json)",
   "Edit(~/.cursor/*.json)",
@@ -107,6 +110,42 @@ export const CLAUDE_ASK_RULES = Object.freeze([
   "Edit(~/.claude/shell-snapshots/**)",
   "Edit(~/.claude/ide/**)",
 ]);
+
+/**
+ * Ägarbeslut 2026-12-10 (Jakob): «LÄSNING AV DB SKA ALDRIG HINDRAS». Läsande
+ * `db:*`-skript är de som `.cursor/permissions.json` allowlistar (källan, samma
+ * prefixmatch som Cursor). Alla andra `db:*`-skript i package.json frågar, även
+ * ett nytt, eftersom listan byggs ur package.json.
+ */
+export function dbScripts(root = REPO_ROOT) {
+  const { scripts = {} } = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
+  const permissions = parseJsonc(readFileSync(resolve(root, ".cursor/permissions.json"), "utf8"));
+  const prefixes = permissions.terminalAllowlist ?? [];
+  const read = [];
+  const write = [];
+  for (const name of Object.keys(scripts)
+    .filter((n) => n.startsWith("db:"))
+    .sort()) {
+    const command = `npm run ${name}`;
+    (prefixes.some((prefix) => command.startsWith(prefix)) ? read : write).push(name);
+  }
+  return { read, write };
+}
+
+/**
+ * Ett mönster per skript och skal. Ett avslutande ` *` träffar enligt Claude
+ * Codes regelsyntax även kommandot utan argument, men inte `db:migrate:check`
+ * för `db:migrate`. `Bash(npm run db:*)` betyder `npm run db *` (`:*` är bara
+ * ett annat sätt att skriva ett avslutande ` *`) och träffade därför inget
+ * `npm run db:<namn>`.
+ */
+export function buildDbAskRules(root = REPO_ROOT) {
+  return dbScripts(root).write.flatMap((name) => bothShells(`npm run ${name} *`));
+}
+
+export function buildAskRules(root = REPO_ROOT) {
+  return [...buildDbAskRules(root), ...CLAUDE_ASK_RULES];
+}
 
 export const CLAUDE_ENV = Object.freeze({ CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" });
 
@@ -347,7 +386,7 @@ export function buildSettings(root = REPO_ROOT) {
   const settings = {
     permissions: {
       allow: buildAllowRules(root),
-      ask: [...CLAUDE_ASK_RULES],
+      ask: buildAskRules(root),
       deny: buildDenyRules(root),
     },
     env: { ...CLAUDE_ENV },
