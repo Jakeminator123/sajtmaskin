@@ -63,6 +63,8 @@ export interface GenerationInputPackage extends OrchestrationBase {
   confirmedHeroOrder?: import("@/lib/builder/init-build-choices").ConfirmedHeroOrder;
   /** Post-processing policy, not prompt/hash input. Legacy packages omit it (= off). */
   materializeImages?: boolean;
+  /** The customer's «AI-bilder» switch. Post-processing policy, not prompt/hash input. Absent = off. */
+  imageGenerations?: boolean;
   /** User-turn text that shaped orchestration/system assembly for this run. */
   userPrompt: string;
   /** User's original message before prompt-assist wrapping/optimization. */
@@ -118,6 +120,7 @@ export type GenerationFinalizeInput = Pick<
   | "resolvedScaffold"
   | "lineageHash"
   | "materializeImages"
+  | "imageGenerations"
   | "confirmedHeroOrder"
   | "acceptedRegistryBlock"
   | "variantId"
@@ -193,6 +196,7 @@ export function computeLineageHash(pkg: {
 export function serializePackageForDump(pkg: GenerationInputPackage): Record<string, unknown> {
   return {
     materializeImages: pkg.materializeImages === true,
+    imageGenerations: pkg.imageGenerations === true,
     lineageHash: pkg.lineageHash,
     userPrompt: pkg.userPrompt,
     rawPrompt: pkg.rawPrompt,

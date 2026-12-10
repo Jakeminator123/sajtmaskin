@@ -1151,7 +1151,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           }
           const generationInputPackage = buildGenerationInputPackage(
             orchestrationBase,
-            { ...orchestrationInput, materializeImages },
+            { ...orchestrationInput, materializeImages, imageGenerations: resolvedImageGenerations },
             finalized,
           );
           writeOrchestrationDynamicDump(generationInputPackage);

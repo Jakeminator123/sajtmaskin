@@ -50,6 +50,7 @@ KNOWN_LLM_PHASES: tuple[dict[str, Any], ...] = (
     {"phase": "verifier", "label": "verifier", "owner": "src/lib/gen/verify/verifier-pass.ts", "logged_today": True},
     {"phase": "fixer", "label": "RepairGate (LLM-fixer)", "owner": "src/lib/gen/autofix/llm-fixer.ts", "logged_today": True},
     {"phase": "prompt_assist", "label": "Prompt assist (heuristik, ingen LLM idag)", "owner": "src/lib/builder/prompt-assist/", "logged_today": False},
+    {"phase": "image", "label": "AI-bild i öppningen (gpt-image-2, bakom flagga)", "owner": "src/lib/gen/post-process/ai-opening-image.ts", "logged_today": True},
     {"phase": "embeddings", "label": "Embeddings (scaffold/template)", "owner": "src/lib/gen/scaffolds/scaffold-search.ts", "logged_today": True},
     {"phase": "classifier", "label": "Intent-/match-klassificerare", "owner": "src/lib/providers/own-engine/", "logged_today": True},
     {"phase": "qa", "label": "QA-kortslutning i chatten", "owner": "src/lib/api/engine/chats/chat-message-stream/qa-short-circuit.ts", "logged_today": True},

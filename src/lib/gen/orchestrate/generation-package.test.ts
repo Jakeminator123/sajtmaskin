@@ -140,6 +140,14 @@ describe("buildGenerationInputPackage — source receipt", () => {
       .not.toHaveProperty("businessFacts");
   });
 
+  it.each([true, false, undefined])("carries the «AI-bilder» switch %s as post-processing policy (B1)", (imageGenerations) => {
+    const base = makePkg();
+    const finalized = { ...base, variantTemplateReferenceAttachments: [] };
+    const pkg = buildGenerationInputPackage(base, { prompt: "prompt", imageGenerations }, finalized as never);
+    expect(pkg.imageGenerations).toBe(imageGenerations === true);
+    expect(pkg.buildSpec).not.toHaveProperty("imageGenerations");
+  });
+
   it("forces imported lineage off despite an explicit image choice", () => {
     const base = makePkg();
     const pkg = buildGenerationInputPackage(base, { prompt: "prompt", importedRepoMode: true, materializeImages: true }, base as never);
