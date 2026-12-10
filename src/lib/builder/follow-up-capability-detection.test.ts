@@ -260,6 +260,48 @@ describe("detectFollowUpCapabilities — booking", () => {
       expect(detectFollowUpCapabilities(prompt).capabilityIds).toContain("booking");
     }
   });
+
+  // The kube's own «Boka»-buttons (`kostnadsfri/alina-questions.ts`), judged
+  // against `config/capability-policy.json` → `booking`. Staging 2026-12-10:
+  // «Boka en tid» hit the keyword path, «Boka ett möte» did not ("ett" was
+  // missing from the determiners).
+  it("detects the kube's appointment buttons with the neuter article", () => {
+    for (const prompt of [
+      "Boka ett möte",
+      "Anmäla sig eller boka ett möte",
+      "Boka ett första samtal",
+      "Boka en tid",
+      "Boka en tid eller transport",
+    ]) {
+      expect(detectFollowUpCapabilities(prompt).capabilityIds).toContain("booking");
+      expect(
+        detectFollowUpCapabilities(prompt, { mode: "init" }).capabilityIds,
+      ).toContain("booking");
+    }
+  });
+
+  it("keeps the resource veto and the bare «Boka» button out of booking", () => {
+    for (const prompt of [
+      "Boka",
+      "Boka ett bord",
+      "Boka ett rum",
+      "boka ett mötesrum",
+      "Boka bord",
+      "Boka rum",
+      "lägg till Cal.com så kunder kan boka ett bord",
+      "lägg till Cal.com så kunder kan boka ett rum",
+    ]) {
+      expect(detectFollowUpCapabilities(prompt).capabilityIds).not.toContain("booking");
+      expect(
+        detectFollowUpCapabilities(prompt, { mode: "init" }).capabilityIds,
+      ).not.toContain("booking");
+    }
+  });
+
+  it("leaves «Boka en visning» unmatched until the owner decides", () => {
+    // A property viewing is not named by the booking policy; open owner question.
+    expect(detectFollowUpCapabilities("Boka en visning").capabilityIds).not.toContain("booking");
+  });
 });
 
 describe("detectFollowUpCapabilities — payments", () => {

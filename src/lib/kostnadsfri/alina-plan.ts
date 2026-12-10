@@ -13,13 +13,14 @@
  * Planen behöver bara temats id, så panelen får den utan att hela utkastet
  * följer med till webbläsaren.
  *
- * Delarna blir egna sidor eller avsnitt på startsidan. Första bygget gör högst
- * så många sidor som ruttplanens tak per runda (`MAX_ROUTES_PER_GENERATION`),
- * startsidan inräknad. Har kunden valt fler delar än så säger planen det
- * (`alinaPlanLine`) och bygget lägger resten på startsidan
- * (`campaign-first-build.ts`), så ingen del försvinner när taket skär.
+ * Delarna blir egna sidor eller avsnitt på startsidan. Första bygget gör så
+ * många sidor som första byggets standard (`DEFAULT_FIRST_BUILD_PAGE_COUNT`,
+ * ägarbeslut 2026-12-10: en sida), startsidan inräknad. Har kunden valt fler
+ * delar än så säger planen det (`alinaPlanLine`) och bygget lägger resten på
+ * startsidan (`campaign-first-build.ts`), så ingen del försvinner. Resten sparas
+ * som förslag på egna sidor.
  */
-import { MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/page-ceiling";
+import { DEFAULT_FIRST_BUILD_PAGE_COUNT } from "@/lib/gen/route-plan/page-ceiling";
 
 /** The draft's template id and, for a theme with subtypes, its variant (`ThemedQuickSite.variant`). */
 export type AlinaPlanSite = { template: string; variant?: string };
@@ -42,70 +43,106 @@ type CatalogEntry = {
 
 const NO_INVENTION = "Never invent company-specific facts; where the company must fill something in, show a clearly marked placeholder.";
 
+/**
+ * Each part's instruction says what the section is built of (ägarbeslut
+ * 2026-12-10, SKISSGOLV: far deeper than the sketch): a component with real
+ * structure, never one or two sentences. The depth comes from structure and
+ * function; each part's rule against invented facts stands as before.
+ */
 const CATALOG = {
   start: {
     label: "Startsida",
-    hint: "A hero that says in one glance what the company does and where, with the primary call to action.",
+    hint: "A hero that says in one glance what the company does and where, with the primary call to action and a quieter second action, and below it a row of three or four short facts from the register or the company's answers (trade, place, registration year).",
   },
   tjanster: {
     label: "Tjänster",
-    hint: `A services section with one item per registered activity, each described in one or two plain sentences. ${NO_INVENTION}`,
+    hint: `A services section with one card per registered activity (each offer the draft shows). Each card has a title, two or three sentences and a list of what such a job usually includes that opens on a click, marked as an example the company adjusts. ${NO_INVENTION}`,
   },
   utbud: {
     label: "Meny och utbud",
-    hint: "A menu or offer section with clearly marked placeholders for items and prices. Never invent dishes, products or prices.",
+    hint: "A menu or offer section grouped into categories the visitor switches between (tabs or a filter), with clearly marked placeholders for items and prices. Never invent dishes, products or prices.",
   },
   sortiment: {
     label: "Sortiment",
-    hint: "A product range section grouped by category, with clearly marked placeholders for products and photos. Never invent products, brands or prices.",
+    hint: "A product range section grouped by category, with a filter or tabs between the categories and clearly marked placeholders for products and photos. Never invent products, brands or prices.",
   },
   lediga: {
     label: "Ledigt just nu",
-    hint: "A listing section for available premises or homes, with clearly marked placeholder cards. Never invent objects, sizes or rents.",
+    hint: "A listing section for available premises or homes, with clearly marked placeholder cards (type, size and access as fields the company fills in), a filter by type and a way to ask about an object. Never invent objects, sizes or rents.",
   },
   projekt: {
     label: "Tidigare jobb",
-    hint: "A reference gallery with clearly marked placeholders where the company adds its own photos and short descriptions. Never invent projects, customers or results.",
+    hint: "A reference gallery with clearly marked placeholders where the company adds its own photos and short descriptions, in a grid with a filter by kind of job and a larger view on click. Never invent projects, customers or results.",
   },
   kunder: {
     label: "Kunder och uppdrag",
-    hint: "A section about who the company helps and typical assignments, written in general terms. Never invent customer names, logos or quotes.",
+    hint: "A section about who the company helps and typical assignments, written in general terms, as tabs or cards per kind of customer with what they usually need. Never invent customer names, logos or quotes.",
   },
   arbetssatt: {
     label: "Så arbetar vi",
-    hint: "A short process section in three or four steps, from first contact to finished delivery.",
+    hint: "A process section in four or five numbered steps, from first contact to finished delivery, shown as a timeline or stepper where each step says what happens and what the customer does. No promised times.",
   },
   offert: {
     label: "Offertförfrågan",
-    hint: "A quote request form: what the job is, where, when, and the visitor's contact details. In the design stage the form is a demo and must say so discreetly.",
+    hint: "A quote request form: what the job is (a choice of kind of job), where, when, a free-text description and the visitor's contact details, with validation and a clear confirmation, next to a checklist of what is good to have ready. In the design stage the form is a demo and must say so discreetly.",
   },
   bokning: {
     label: "Bokning",
-    hint: "A booking request section with a clear call to action and a short form. In the design stage it is a demo. Never invent times, prices or availability.",
+    hint: "A booking request section with a clear call to action and a short form with choices (what, preferred day, time of day), validation and a confirmation. In the design stage it is a demo. Never invent times, prices or availability.",
   },
   omrade: {
     label: "Var vi arbetar",
-    hint: "A service area section built on the registered place. Other towns are placeholders for the company to fill in, never stated as facts.",
+    hint: "A service area section built on the registered place, with the area shown as a list or a simple drawn map. Other towns are placeholders for the company to fill in, never stated as facts.",
   },
   hitta: {
     label: "Hitta hit och öppettider",
-    hint: "A find-us section with clearly marked placeholders for address, map and opening hours. Never invent an address or opening hours.",
+    hint: "A find-us section with clearly marked placeholders for address, map and opening hours, and practical points (parking, accessibility, how to get there) as placeholders. Never invent an address or opening hours.",
   },
   "om-oss": {
     label: "Om oss",
-    hint: `An about section built on the registered facts (industry, place, registration year), with placeholders for people and photos. ${NO_INVENTION}`,
+    hint: `An about section built on the registered facts (industry, place, registration year): a short text, a fact box with those facts, and placeholders for people and photos. ${NO_INVENTION}`,
   },
   faq: {
     label: "Vanliga frågor",
-    hint: "An FAQ with questions typical for the industry. Answers stay general and are marked for the company to adjust; no invented prices, times or guarantees.",
+    hint: "An FAQ with five to seven questions typical for the industry, in an accordion. Answers stay general and are marked for the company to adjust; no invented prices, times or guarantees.",
   },
   kontakt: {
     label: "Kontakt",
-    hint: "A contact section with clearly marked placeholders for phone, e-mail and address, and a simple contact form (a demo in the design stage).",
+    hint: "A contact section with clearly marked placeholders for phone, e-mail and address, and a contact form with a choice of subject, validation and a confirmation (a demo in the design stage).",
   },
 } as const satisfies Record<string, CatalogEntry>;
 
 type SectionId = keyof typeof CATALOG;
+
+/** A part of Alina's plan: the server's own ids. */
+export type AlinaPlanPartId = SectionId;
+
+/** The generation's instruction for a part, also where the plan of this theme lacks it (`draft-floor.ts`). */
+export function alinaPlanPartHint(id: AlinaPlanPartId): string {
+  return CATALOG[id].hint;
+}
+
+/**
+ * What each part holds, in the customer's words: the description of a page
+ * suggestion for a part the first build made a start page section of.
+ */
+const PAGE_ABOUT: Record<SectionId, string> = {
+  start: "Vad företaget gör och var, med den viktigaste knappen.",
+  tjanster: "Tjänsterna, ett kort per verksamhet, med vad som brukar ingå.",
+  utbud: "Meny och utbud, med platser för rätter, varor och priser som ni fyller i.",
+  sortiment: "Sortimentet per kategori, med platser för produkter och bilder.",
+  lediga: "Lediga lokaler eller bostäder, som kort som ni fyller i.",
+  projekt: "Tidigare jobb, med plats för era egna bilder och korta beskrivningar.",
+  kunder: "Vilka ni hjälper och typiska uppdrag.",
+  arbetssatt: "Så arbetar ni, steg för steg från första kontakt till färdigt jobb.",
+  offert: "Ett formulär för offertförfrågan: vad jobbet gäller, var, när och kontaktuppgifter.",
+  bokning: "Bokning, med en tydlig knapp och ett kort formulär.",
+  omrade: "Orterna ni arbetar på, med den registrerade orten som utgångspunkt.",
+  hitta: "Adress, karta och öppettider.",
+  "om-oss": "Om företaget: bransch, ort och historia, med plats för personer och bilder.",
+  faq: "Vanliga frågor för branschen, med svar som ni justerar.",
+  kontakt: "Telefon, e-post, adress och ett enkelt kontaktformulär.",
+};
 /** A section, optionally with the theme's own label; `true` means preselected. */
 type ThemeRow = readonly [SectionId, boolean, string?];
 
@@ -243,55 +280,66 @@ export function alinaPlanBuildHints(
     .map((section) => ({ id: section.id, label: section.label, hint: CATALOG[section.id as SectionId].hint }));
 }
 
+/**
+ * The chosen parts except the start page, as the first build's page
+ * suggestions (ägarbeslut 2026-12-10): the route plan saves them, so what the
+ * plan promises («Övriga delar … sparas som förslag på egna sidor») holds for
+ * every part. Name and description are Swedish, for the customer and Alina;
+ * the anchor is the part's id, the start page section's id.
+ */
+export function alinaPlanPageTopics(
+  site: AlinaPlanSite,
+  answers: ReadonlyArray<AlinaPlanAnswer>,
+  ids: ReadonlyArray<string>,
+): Array<{ path: string; name: string; summary: string; anchor: string }> {
+  return alinaPlanBuildHints(site, answers, ids)
+    .filter((section) => section.id !== "start")
+    .map((section) => ({
+      path: `/${section.id}`,
+      name: section.label,
+      summary: `${PAGE_ABOUT[section.id as SectionId]} Byggs som ett följdbygge: avsnittet på startsidan blir en egen sida och menyn länkar dit.`,
+      anchor: section.id,
+    }));
+}
+
 /** «Startsida, Tjänster, Tidigare jobb och Kontakt». */
 export function alinaPlanLabels(site: AlinaPlanSite, answers: ReadonlyArray<AlinaPlanAnswer>, ids: ReadonlyArray<string>): string {
   const labels = alinaPlanBuildHints(site, answers, ids).map((section) => section.label);
   return labels.length > 1 ? `${labels.slice(0, -1).join(", ")} och ${labels.at(-1)}` : (labels[0] ?? "");
 }
 
-/** How many of the parts the first build can make into pages, the start page included: the route plan's ceiling per round. */
-export const ALINA_PLAN_PAGE_LIMIT = MAX_ROUTES_PER_GENERATION;
+/** How many of the parts the first build makes into pages, the start page included: the route plan's first-build default. */
+export const ALINA_PLAN_PAGE_LIMIT = DEFAULT_FIRST_BUILD_PAGE_COUNT;
 
 const NUMBER_WORDS: Record<number, string> = { 2: "två", 3: "tre", 4: "fyra", 5: "fem", 6: "sex", 7: "sju", 8: "åtta" };
 const PAGE_LIMIT_WORD = NUMBER_WORDS[ALINA_PLAN_PAGE_LIMIT] ?? String(ALINA_PLAN_PAGE_LIMIT);
 
 /**
- * The plan's promise about pages: one page when the visitor ticked it,
- * otherwise a line only when the visitor has chosen more parts than the first
- * build can make into pages. The number is the ceiling's own, so the line
- * follows the ceiling if the owner changes it.
+ * The plan's promise about pages: a line only when the visitor has chosen more
+ * parts than the first build can make into pages. The number is the ceiling's
+ * own, so the line follows the ceiling if the owner changes it. The card has no
+ * tick for one page: one page is the default (ägarbeslut 2026-12-10), and the
+ * server still takes `start.onePage` from older clients.
  */
-export function alinaPlanPagesLine(chosenCount: number, onePage = false): string {
-  if (onePage) return ALINA_ONE_PAGE_PLAN_LINE;
+export function alinaPlanPagesLine(chosenCount: number): string {
   if (chosenCount <= ALINA_PLAN_PAGE_LIMIT) return "";
+  if (ALINA_PLAN_PAGE_LIMIT === 1) {
+    return "Första bygget gör startsidan. Övriga delar blir avsnitt på den och sparas som förslag på egna sidor, som ni kan bygga efteråt.";
+  }
   return `Första bygget gör högst ${PAGE_LIMIT_WORD} av delarna till egna sidor, startsidan inräknad. Resten blir avsnitt på startsidan, och ni kan göra dem till egna sidor efteråt.`;
 }
-
-/**
- * The plan's choice of one page (Jakob 2026-12-10, the coordinator's default):
- * unticked, the first build follows the builder's Auto (up to the ceiling's
- * pages, the draft as inspiration); ticked, it makes one page like the draft.
- * The choice travels as `start.onePage` and reaches the build as the builder's
- * own strict page count, `pageCountHint` 1 (`campaign-first-build-phase.ts`).
- */
-export const ALINA_ONE_PAGE_LABEL = "Bara en sida, som utkastet";
-export const ALINA_ONE_PAGE_HINT = `Annars bygger Alina upp till ${PAGE_LIMIT_WORD} sidor, plus de sidor en funktion kräver, och använder utkastet som inspiration.`;
-/** What the plan says when the visitor has ticked one page. */
-export const ALINA_ONE_PAGE_PLAN_LINE = "Första bygget gör en sida, som utkastet. Alla delar blir avsnitt på den, och ni kan göra dem till egna sidor efteråt. Kräver en funktion en egen sida, till exempel inloggning, byggs den också.";
 
 /**
  * Alina's line above the plan. It says why a section is in when the visitor's
  * own answer put it there, and stops saying so once the visitor has taken the
  * section out (`chosen`: the ids now selected). It ends with what the first
- * build does with the parts: one page when `onePage` is ticked, or what happens
- * to more parts than it can make into pages. Shown in the panel, never said
+ * build does with more parts than it can make into pages. Shown in the panel, never said
  * aloud.
  */
 export function alinaPlanLine(
   site: AlinaPlanSite,
   answers: ReadonlyArray<AlinaPlanAnswer>,
   chosen?: ReadonlyArray<string>,
-  onePage = false,
 ): string {
   const plan = buildAlinaPlan(site, answers);
   const action = answers.find((answer) => answer.questionId === "action")?.choiceId;
@@ -303,7 +351,7 @@ export function alinaPlanLine(
   const lines = [
     "Så här tänker jag lägga upp sajten. Tryck på en del för att ta bort eller lägga till den.",
     section ? `«${section.label}» är med eftersom ni vill att besökarna ska kunna det.` : "",
-    alinaPlanPagesLine(picked.length, onePage),
+    alinaPlanPagesLine(picked.length),
   ];
   return lines.filter(Boolean).join(" ");
 }

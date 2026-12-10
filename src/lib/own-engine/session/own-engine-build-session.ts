@@ -181,6 +181,10 @@ export function buildOwnEngineGenerationStreamMeta(
   if (input.sources && input.sources.length > 0) {
     meta.sources = input.sources;
   }
+  // Only a first build plans suggestions. A follow-up omits the key, so the
+  // shallow snapshot merge keeps the first build's list.
+  const suggestedPages = orch.routePlan?.suggestedPages;
+  if (suggestedPages && suggestedPages.length > 0) meta.suggestedPages = suggestedPages;
   if (input.dynamicContextPruning) {
     meta.dynamicContextPruning = input.dynamicContextPruning;
   }

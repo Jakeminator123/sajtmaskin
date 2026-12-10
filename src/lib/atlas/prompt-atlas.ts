@@ -7,6 +7,7 @@
  * and is held to the code by `prompt-atlas.test.ts`.
  */
 import { applyBriefColorPalette, applyBriefTypography } from "@/lib/builder/brief-build-choices";
+import { scopeBriefToPlannedPages } from "@/lib/gen/route-plan/page-suggestions";
 import { resolveBuildIntentWithScaffold } from "@/lib/builder/build-intent";
 import { DESIGN_LOOK_IDS, getDesignLook } from "@/lib/builder/design-looks";
 import { getDesignThemeLabel, getThemeColors, resolveThemePalette, type DesignTheme } from "@/lib/builder/theme-presets";
@@ -192,7 +193,9 @@ export function buildPromptAtlasPreview(selection: PromptAtlasSelection): Prompt
   const lookFonts = designLook && !customerDirectedTypography({ userPrompt: example.prompt, buildSpec })
     ? designLook.fonts
     : null;
-  const effectiveBrief = applyBriefTypography(applyBriefColorPalette(brief, colorThemeOverride), lookFonts);
+  // Like `resolve-base.ts`: the first build's left-out pages become home page sections.
+  const plannedBrief = (scopeBriefToPlannedPages(brief, routePlan) ?? brief) as Brief & Record<string, unknown>;
+  const effectiveBrief = applyBriefTypography(applyBriefColorPalette(plannedBrief, colorThemeOverride), lookFonts);
   const { inspiration: variantTemplateInspiration } = resolveTemplateForGeneration(
     { resolvedMode: generationMode, scaffoldId: scaffold?.id ?? null, searchCatalog: true },
     variant,

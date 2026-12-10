@@ -23,7 +23,10 @@ describe("init-canvasens lokala provplan", () => {
     const plan = await inspectInit({ prompt: EXAMPLE_PROMPT, example: true });
     expect(plan.briefSource).toBe("example");
     expect(plan.scaffold?.files).toContain("app/page.tsx");
-    expect(plan.routes.routes.map((r) => r.path)).toContain("/kontakt");
+    // Ägarbeslut 2026-12-10: the first build is the start page; the brief's
+    // other pages are saved as suggestions, as in the real build.
+    expect(plan.routes.routes.map((r) => r.path)).toEqual(["/"]);
+    expect(plan.routes.suggestedPages?.map((p) => p.path)).toContain("/kontakt");
     expect(plan.dossiers.selected.some((d) => d.id === "gallery-lightbox")).toBe(true);
     expect(plan.dossiers.deferred).toContain("contact-form");
     expect(plan.reference?.id).toBeTruthy();
@@ -61,7 +64,9 @@ describe("init-canvasens lokala provplan", () => {
     expect(plan.brief?.pages?.[0].sections[0].heading).toBe("I ateljén");
     expect(plan.scaffold?.id).toBe("ecommerce");
     expect(plan.scaffold?.files).toContain("app/cart/page.tsx");
-    expect(plan.routes.routes.some(({ path }) => path === "/atelje")).toBe(true);
+    // The shop's product list comes on top of the one-page default; the brief's page is a suggestion.
+    expect(plan.routes.routes.map(({ path }) => path)).toEqual(["/", "/products"]);
+    expect(plan.routes.suggestedPages?.some(({ path }) => path === "/atelje")).toBe(true);
     const chosen = plan.variantOptions.find((v) => v.id !== plan.variant?.id)!;
     const changed = await inspectInit({
       prompt: EXAMPLE_PROMPT,

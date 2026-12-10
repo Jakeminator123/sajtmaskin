@@ -11,6 +11,7 @@ import { filterProvidersForRemovedCapabilities } from "./capability-removal";
 import { getDossierById, getInstructionOnlyCapabilities } from "./dossiers/registry";
 import { normalizeCapabilityId } from "./dossiers/select";
 import { PROMPT_WRAPPER_HEADINGS, wrapWithSection } from "./prompt-wrapper-contract";
+import { readSuggestedPages } from "./route-plan/page-suggestions";
 import {
   normalizePlanIntegrationContract,
   type PlanIntegrationContract,
@@ -153,13 +154,23 @@ export function sanitizeOrchestrationSnapshotForStorage(
       const contracts = sanitizeProtectedIntegrationContracts(input.contractIntegrations);
       if (contracts) out.contractIntegrations = contracts;
     }
+    // The first build's suggested pages sit late in the stream meta, after the
+    // large payloads; protect them from the shared key budget, like the signals above.
+    if ("suggestedPages" in input) {
+      const pages = readSuggestedPages(input.suggestedPages).map((page) => ({
+        ...page,
+        name: truncateString(page.name),
+        summary: truncateString(page.summary),
+      }));
+      if (pages.length > 0) out.suggestedPages = pages;
+    }
   }
   if (keyCount.n > MAX_KEYS) return out;
   for (const [k, v] of Object.entries(input)) {
     // Per-run block decisions live in version telemetry. The continuity snapshot caps arrays.
     if (depth === 0 && (k === "dynamicContextPruning" || k === "customerIntent" || k === "customerIntentVersionId")) continue;
     if (depth === 0 && PROTECTED_TOP_LEVEL_KEY_SET.has(k)) continue;
-    if (depth === 0 && (capabilitySignalsWritten.has(k) || k === "contractIntegrations")) continue;
+    if (depth === 0 && (capabilitySignalsWritten.has(k) || k === "contractIntegrations" || k === "suggestedPages")) continue;
     if (keyCount.n > MAX_KEYS) break;
     if (!SAFE_KEY_ALLOWLIST.has(k) && SENSITIVE_KEY_SUBSTR.test(k)) continue;
     keyCount.n += 1;

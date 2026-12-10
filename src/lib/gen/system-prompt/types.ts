@@ -127,6 +127,8 @@ export interface DynamicContextOptions {
   /** One allowlisted complete-project reference selected from the variant. */
   variantTemplateInspiration?: VariantTemplateInspiration | null;
   routePlan?: RoutePlan | null;
+  /** The campaign's first build, init only (SKISSGOLV): the campaign's own file surface. */
+  campaignFirstBuild?: boolean;
   preGenerationContracts?: PreGenerationContractContext | null;
   /** File-derived F3 build plan from the selected parent version. */
   tier3BuildSpec?: Tier3BuildSpec | null;

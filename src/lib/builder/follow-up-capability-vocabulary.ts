@@ -83,8 +83,11 @@ const BOOKING_INVENTORY_RESOURCE_SOURCE = String.raw`(?:(?:konferens|mötes|beha
 /**
  * Genuine appointment objects. Both the vocabulary and the detector's
  * capability-add gate build their action pattern from this exact source.
+ * "ett" and `samtal` (2026-12-10) cover the kube's own buttons «Boka ett möte»
+ * and «Boka ett första samtal»; a first advisory call is a consultation in
+ * `config/capability-policy.json` → `booking`.
  */
-export const BOOKING_APPOINTMENT_OBJECT_SOURCE = String.raw`(?:(?:(?:an?|the|their|our|your|his|her)\s+)?appointments?|(?:(?:a|the|their|our|your)\s+)?(?:consultations?|meetings?|services?)|(?:(?:en|sin|sina|vår|våra|er|era|deras)\s+)?(?:(?:nästa|första)\s+)?(?:ledig(?:a)?\s+)?(?:tid(?:en|er|erna)?|konsultation(?:en|er|erna)?|möte(?:t|n)?|möten(?:a)?|behandling(?:en|ar|arna)?))`;
+export const BOOKING_APPOINTMENT_OBJECT_SOURCE = String.raw`(?:(?:(?:an?|the|their|our|your|his|her)\s+)?appointments?|(?:(?:a|the|their|our|your)\s+)?(?:consultations?|meetings?|services?)|(?:(?:en|ett|sin|sina|vår|våra|er|era|deras)\s+)?(?:(?:nästa|första)\s+)?(?:ledig(?:a)?\s+)?(?:tid(?:en|er|erna)?|konsultation(?:en|er|erna)?|möte(?:t|n)?|möten(?:a)?|samtal(?:et|en)?|behandling(?:en|ar|arna)?))`;
 
 const BOOKING_APPOINTMENT_NOUN_PATTERN =
   /(?<![\p{L}\p{N}_])(?:tidsbokning(?:en)?|appointment[-\s]?(?:booking|scheduling))(?![\p{L}\p{N}_])/iu;

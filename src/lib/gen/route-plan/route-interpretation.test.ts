@@ -10,6 +10,9 @@ const BASE = {
   buildIntent: "website" as const,
   resolvedScaffold: getScaffoldById("landing-page") ?? null,
   generationMode: "init" as const,
+  // Page-word semantics under the per-round ceiling. The first build's default
+  // of one page has its own tests (route-plan-first-build.test.ts).
+  firstBuildPageCount: null,
   brief: { pages: [{ path: "/", name: "Start" }, { path: "/tjanster", name: "Tjänster" }] },
 };
 

@@ -19,6 +19,7 @@ import type {
 } from "../system-prompt";
 import type { InferredCapabilities } from "../capability-inference";
 import type { RoutePlan } from "../route-plan";
+import type { SuggestedPage } from "../route-plan/route-plan-types";
 import type { PreGenerationContractContext } from "../contract/pre-generation-contracts";
 import type { OrchestrationContract } from "../orchestration-contract";
 import type { BuildSpec, BuildSpecComplexityHint, BuildSpecQualityTarget } from "../build-spec";
@@ -146,6 +147,17 @@ export interface OrchestrationInput {
    */
   pageCountHint?: number | null;
   /**
+   * The website first build's page count when the customer chose none
+   * (`buildRoutePlan`). Unset: `DEFAULT_FIRST_BUILD_PAGE_COUNT`. `null`: no
+   * default, as for a site analysis, whose site already has its pages.
+   */
+  firstBuildPageCount?: number | null;
+  /**
+   * The parts the customer chose (the mail link's plan) as page suggestions,
+   * so every chosen part that is not a page of the first build is saved.
+   */
+  pageTopics?: SuggestedPage[] | null;
+  /**
    * Byggval (init controls): structured style keywords merged with the
    * brief-derived keywords in scaffold-variant matching. Init / first
    * codegen after plan-contract only.
@@ -202,6 +214,14 @@ export interface OrchestrationInput {
    * `global-styles` excerpt (`subordinateTemplateToCampaignDraft`).
    */
   campaignDraftLeads?: boolean;
+  /**
+   * The campaign's first build, whatever the style (SKISSGOLV, ägarbeslut
+   * 2026-12-10). Init only: the start page carries the draft's sections and
+   * more, each in a component of its own, so the file surface budget is the
+   * campaign's own (`renderFileSurfaceBudgetBlock`). Every other build keeps
+   * its surface.
+   */
+  campaignFirstBuild?: boolean;
   /**
    * Optional alias catalog for `## Media Catalog`. Callers that already
    * compressed uploads/URLs into aliases pass them here so the receipt

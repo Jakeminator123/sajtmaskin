@@ -745,6 +745,20 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
       });
     });
 
+    it("gives the campaign's first build its larger file surface, and a follow-up today's (SKISSGOLV)", async () => {
+      const campaign = await finalizeOrchestrationPrompts(
+        await resolveOrchestrationBase({ ...input, campaignFirstBuild: true }),
+        { ...input, campaignFirstBuild: true },
+      );
+      expect(campaign.dynamicContext).toContain("aim for <= 20 app-surface files");
+      const plain = await finalizeOrchestrationPrompts(await resolveOrchestrationBase(input), input);
+      expect(plain.dynamicContext).not.toContain("aim for <= 20");
+
+      const followUp = await finalizeFollowUp({ campaignFirstBuild: true });
+      expect(followUp.dynamicContext).not.toContain("aim for <= 20");
+      expect(followUp.dynamicContext).toBe((await finalizeFollowUp()).dynamicContext);
+    });
+
     it("keeps an abstention unchanged", () => {
       const abstained = { status: "abstained" as const, templateId: null, reason: "Ingen positiv träff." };
       expect(subordinateTemplateToCampaignDraft(null, abstained)).toEqual({ inspiration: null, decision: abstained });

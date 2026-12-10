@@ -3,7 +3,9 @@ import { outsidePageSubject } from "@/lib/builder/page-subject";
 import { stripFocusPointAppendix } from "@/lib/builder/focus-point-prompt";
 import type { ScaffoldContractRoute, ScaffoldManifest } from "../scaffolds/types";
 import { dedupePlannedRoutesInPlaceByLocale, localeAlternatePath } from "./locale-dedupe";
-import { MAX_ROUTES_PER_GENERATION } from "./page-ceiling";
+import { DEFAULT_FIRST_BUILD_PAGE_COUNT, MAX_ROUTES_PER_GENERATION } from "./page-ceiling";
+import { customerAskedForPages } from "./first-build-page-scope";
+import { describeSuggestedPages } from "./page-suggestions";
 import { countsTowardPageCeiling, normalizeRoutePath } from "./path-utils";
 import {
   applyPromptPatterns,
@@ -24,7 +26,7 @@ import {
   upsertRoute,
 } from "./planning-helpers";
 import { APP_ROUTE_PATTERNS, WEBSITE_ROUTE_PATTERNS } from "./route-patterns";
-import type { PlannedRoute, RoutePlan, RoutePlanSiteType, RoutePlanSource } from "./route-plan-types";
+import type { PlannedRoute, RoutePlan, RoutePlanSiteType, RoutePlanSource, SuggestedPage } from "./route-plan-types";
 
 /** The per-round page ceiling; it lives in `page-ceiling.ts` so client code can read it. */
 export { MAX_ROUTES_PER_GENERATION };
@@ -262,6 +264,19 @@ export function buildRoutePlan(params: {
    * defaults.
    */
   promptPages?: boolean;
+  /**
+   * A website's first-build page count when the customer chose none
+   * (`DEFAULT_FIRST_BUILD_PAGE_COUNT` when omitted). `null` turns the default
+   * off, so the per-round ceiling alone applies as before 2026-12-10.
+   */
+  firstBuildPageCount?: number | null;
+  /**
+   * The parts the customer chose for the site (the mail link's plan), as
+   * suggestions. On a first website build with a page count they replace the
+   * suggestions from the left-out routes, so every chosen part that is not a
+   * kept page is saved.
+   */
+  pageTopics?: readonly SuggestedPage[] | null;
 }): RoutePlan {
   const { prompt: rawPrompt, buildIntent, brief, resolvedScaffold, generationMode, existingRoutePaths = [], locale = "sv", pageCountHint = null } = params;
   // Focus-point appendix identifies *which element* was marked (e.g. link text
@@ -476,7 +491,40 @@ export function buildRoutePlan(params: {
       ? pageCountHint
       : null;
   const pageCount = structuredPageCount ?? detectExplicitPageCount(prompt);
-  const requestedExplicitPageCount = pageCount === 1 && explicitPathPages.length > 0 ? null : pageCount;
+  const customerPageCount = pageCount === 1 && explicitPathPages.length > 0 ? null : pageCount;
+  // Ägarbeslut 2026-12-10: a website's first build without a chosen count makes
+  // DEFAULT_FIRST_BUILD_PAGE_COUNT pages. It then runs the same trim as a chosen
+  // count, so pages the site's function requires come on top, and the planned
+  // pages it leaves out become `suggestedPages`. Apps and follow-ups keep the ceiling.
+  // A choice in the customer's own words is never dropped: pages they named
+  // ("Sidor: Start, Historik, …", "/legal"), asked for ("en sida för priser",
+  // "flera sidor", "kontaktsidan"; `customerAskedForPages`) or counted ("3
+  // sidor", read exactly as before the default) turn the default off, and the
+  // order is planned as before.
+  // `customerAskedForPages` reads page words (plan §4 rad 26), so it follows
+  // `promptPages`: under `matching.routePlan: interpretation` only the brief,
+  // Byggval's count, the text's count, literal `/paths` and brief pages the
+  // order names decide.
+  const firstBuildPageCount = params.firstBuildPageCount === undefined
+    ? DEFAULT_FIRST_BUILD_PAGE_COUNT
+    : params.firstBuildPageCount;
+  const customerWords = stripFocusPointAppendix(params.originalCustomerPrompt ?? prompt);
+  const customerChoseCount = customerPageCount !== null;
+  const customerNamedPages =
+    explicitNamedPages.some(({ path }) => normalizeRoutePath(path) !== "/") ||
+    (readsPromptPages && customerAskedForPages(customerWords));
+  const firstBuildDefault =
+    typeof firstBuildPageCount === "number" &&
+    Number.isInteger(firstBuildPageCount) &&
+    firstBuildPageCount >= 1 &&
+    !customerChoseCount &&
+    !customerNamedPages &&
+    // "one-page site plus a separate contact page": the customer scoped the pages.
+    !hasOriginalPageScope &&
+    buildIntent === "website" &&
+    generationMode === "init" &&
+    normalizedExistingPaths.length === 0;
+  const requestedExplicitPageCount = firstBuildDefault ? firstBuildPageCount : customerPageCount;
   // Clamp to the per-round ceiling before anything reads the value, so neither
   // `reason` nor `siteType` can promise more pages than the cap below allows.
   // Follow-ups keep the raw number: their ceiling counts new routes only, and
@@ -536,6 +584,7 @@ export function buildRoutePlan(params: {
   // Brief-origin routes are exempt here, but no longer survive the run: the
   // per-round ceiling below trims whatever is still over the stricter of the cap
   // and the ceiling, brief or not.
+  const routesBeforeTrim = useFollowUpFreeze ? [] : [...routes];
   let trimmedRouteCount = 0;
   const explicitCountScore = (): number => countCeilingRoutes(routes, countsTowardExplicitCount);
   if (
@@ -744,11 +793,62 @@ export function buildRoutePlan(params: {
     explicitPageCount > countCeilingRoutes(routes, countsTowardExplicitCount) &&
     !useFollowUpFreeze;
   const explicitPageCountTrimmed = trimmedRouteCount > 0;
+  // Planned level-1/2 routes this first round left out (count trim or ceiling),
+  // minus the locale twins the dedupe merged into a kept route. With a brief
+  // page plan, only its pages and pages the customer named are suggestions;
+  // keyword guesses ("boka" → /booking) would repeat them under other paths.
+  const keptPaths = new Set(routes.map((route) => normalizeRoutePath(route.path)));
+  const leftOutRoutes = routesBeforeTrim.filter((route) => {
+    const path = normalizeRoutePath(route.path);
+    if (keptPaths.has(path) || !countsTowardPageCeiling(path)) return false;
+    const briefOrNamed = briefRoutePaths.has(path) || namedPaths.has(path);
+    if (briefRoutePaths.size > 0 && !briefOrNamed) return false;
+    // The scaffold's own function routes that no brief page asked for (the
+    // shop's /cart, served by its cart drawer) are not content topics. A brief
+    // page the scaffold also declares (the shop's /categories) is one.
+    if (!briefOrNamed && resolvedScaffold?.routeContract?.declaredRoutePaths?.some((declared) => normalizeRoutePath(declared) === path)) return false;
+    const alternate = localeAlternatePath(path);
+    return !(alternate && keptPaths.has(normalizeRoutePath(alternate)));
+  });
+  // Brief paths the plan renamed to the scaffold's own route (the shop's
+  // `/produkter` is `/products`), so the brief's page for a planned route is found.
+  const briefPathAliases: Record<string, string> = {};
+  rawBriefRoutes.forEach((route, index) => {
+    const from = normalizeRoutePath(route.path);
+    const to = normalizeRoutePath(briefRoutes[index]?.path ?? route.path);
+    if (from !== to) briefPathAliases[from] = to;
+  });
+  // The parts the customer chose (the mail link's plan) are the suggestions
+  // when given: each part that is not on a kept page. Otherwise the pages this
+  // round left out. Only the default count and a first build's chosen count
+  // with parts save suggestions; other counts keep today's behaviour.
+  const topicSuggestions = (params.pageTopics ?? [])
+    .filter(({ path }) => {
+      const normalized = normalizeRoutePath(path);
+      return normalized !== "/" && !keptPaths.has(normalized);
+    });
+  const savesTopics = topicSuggestions.length > 0 &&
+    buildIntent === "website" && generationMode === "init" && normalizedExistingPaths.length === 0 &&
+    earlyExplicitPageCount !== null;
+  const suggestedPages = savesTopics
+    ? topicSuggestions.map((page) => ({ ...page, path: normalizeRoutePath(page.path) }))
+    : firstBuildDefault ? describeSuggestedPages(leftOutRoutes, brief, briefPathAliases) : [];
 
+  const defaultCountReason = firstBuildDefault
+    ? `First build default: ${requestedExplicitPageCount} page(s) unless the customer chose a count. ` +
+      (suggestedPages.length > 0 && savesTopics
+        // The mail link's chosen parts: full sections, as the campaign context describes them.
+        ? `The chosen parts (${suggestedPages.map((page) => page.name).join(", ")}) become full sections on / with in-page anchors; they are suggestions for later pages, not pages now.`
+        : suggestedPages.length > 0
+        ? `Other planned topics (${suggestedPages.map((page) => page.name).join(", ")}) become short sections on / with in-page anchors; they are suggestions for later rounds, not pages now.`
+        : "Build the requested content as sections on / with in-page anchors.")
+    : null;
   const baseReason = useFollowUpFreeze
     ? explicitRouteRemovals.size > 0
       ? "Follow-up mode preserves existing App Router routes by default, while explicit route-removal intent can remove selected pages."
       : "Follow-up mode preserves existing App Router routes by default; only explicit user intent should add new pages."
+    : defaultCountReason
+      ? defaultCountReason
     : explicitPageCountTrimmed
       ? `User explicitly requested ${explicitPageCount} pages — trimmed ${trimmedRouteCount} optional route(s) to honor the cap. Generate real App Router pages for the remaining entries.`
     : hasBriefRoutes && promptAddedRoutes
@@ -766,7 +866,7 @@ export function buildRoutePlan(params: {
       : "Prompt analysis suggests a compact default route structure unless the model has strong evidence to add more pages.";
 
   const functionPageReason = functionPageCount > 0
-    ? ` Kept ${functionPageCount} route(s) on top of the chosen ${explicitPageCount} page(s) because the site's function requires them; build them as focused function pages and put all other requested content on the chosen page(s).`
+    ? ` Kept ${functionPageCount} route(s) on top of the ${firstBuildDefault ? "default" : "chosen"} ${explicitPageCount} page(s) because the site's function requires them; build them as focused function pages and put all other requested content on the chosen page(s).`
     : "";
   const reason = (() => {
     if (functionPageReason) {
@@ -798,8 +898,11 @@ export function buildRoutePlan(params: {
     siteType: inferSiteType(buildIntent, effectiveRouteCount, productWorkspace),
     reason,
     routes,
-    ...(explicitPageCount !== null && (explicitPageCountActive || explicitPageCountTrimmed || functionPageCount > 0)
-      ? { explicitPageCount }
+    ...(explicitPageCount !== null && (firstBuildDefault || explicitPageCountActive || explicitPageCountTrimmed || functionPageCount > 0)
+      ? { explicitPageCount, pageCountSource: firstBuildDefault ? "default" as const : "customer" as const }
       : {}),
+    ...(suggestedPages.length > 0 ? { suggestedPages } : {}),
+    ...(suggestedPages.length > 0 && savesTopics ? { suggestedPagesSource: "customer-parts" as const } : {}),
+    ...(suggestedPages.length > 0 && Object.keys(briefPathAliases).length > 0 ? { briefPathAliases } : {}),
   };
 }

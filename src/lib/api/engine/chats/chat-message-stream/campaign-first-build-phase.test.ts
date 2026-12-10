@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isAppScaffold } from "@/lib/builder/build-intent";
 import { TRANSIENT_DB_RETRY_AFTER_SECONDS } from "@/lib/db/transient-error";
 import { resolveOrchestrationBase } from "@/lib/gen/orchestrate/resolve-base";
-import { buildRoutePlan, MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/route-plan-builder";
+import { DEFAULT_FIRST_BUILD_PAGE_COUNT } from "@/lib/gen/route-plan/page-ceiling";
+import { buildRoutePlan } from "@/lib/gen/route-plan/route-plan-builder";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
 import { ALINA_PLAN_PAGE_LIMIT } from "@/lib/kostnadsfri/alina-plan";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
@@ -253,11 +254,12 @@ describe("runCampaignFirstBuildPhase", () => {
     expect(parsedMeta.styleKeywordsHint).toEqual(["minimal"]);
   });
 
-  it("leaves the page count on Auto, so a scaffold's required page is built above the four parts", async () => {
-    // Ägarbeslut 2026-12-10 (ersätter 2026-09-14): kampanjsajter följer byggarens
-    // Auto. The chat already has the draft as its version and the client sends no
-    // page count; the phase adds none, so the route plan's soft ceiling of four
-    // holds and a scaffold's required route (here /login) stays.
+  it("leaves the page count on Auto, so the first build is the start page plus a scaffold's required page", async () => {
+    // Ägarbeslut 2026-12-10: kampanjsajter följer byggarens Auto, och Auto i ett
+    // första bygge är en sida. The chat already has the draft as its version and the
+    // client sends no page count; the phase adds none, so the route plan's first-build
+    // default holds, a scaffold's required route (here /login) stays on top and the
+    // other parts are saved as suggestions.
     const { parsedMeta } = await run();
     expect(parsedMeta.pageCountHint).toBeNull();
     expect(briefMock.mock.calls[0][0].variantHints ?? "").not.toContain("Page count ceiling");
@@ -269,9 +271,12 @@ describe("runCampaignFirstBuildPhase", () => {
       brief: brief as never,
       resolvedScaffold: getScaffoldById("auth-pages") ?? null,
       pageCountHint: parsedMeta.pageCountHint,
+      generationMode: "init",
     });
-    expect(plan.routes.map((route) => route.path)).toEqual(["/", "/tjanster", "/offert", "/kontakt", "/login"]);
-    expect(ALINA_PLAN_PAGE_LIMIT).toBe(MAX_ROUTES_PER_GENERATION);
+    expect(plan.routes.map((route) => route.path)).toEqual(["/", "/login"]);
+    expect(plan.pageCountSource).toBe("default");
+    expect(plan.suggestedPages?.map((page) => page.path)).toEqual(["/tjanster", "/offert", "/kontakt"]);
+    expect(ALINA_PLAN_PAGE_LIMIT).toBe(DEFAULT_FIRST_BUILD_PAGE_COUNT);
 
     // A count the request already carries still reaches the route plan.
     const explicit = await run(parseChatRequestMeta({ buildIntent: "website", pageCountHint: 1 }));
@@ -351,6 +356,8 @@ describe("runCampaignFirstBuildPhase", () => {
       expect(isAppScaffold(base.resolvedScaffold?.id)).toBe(false);
       expect(parsedMeta.buildMethod).toBe("kostnadsfri");
       expect(parsedMeta.buildIntent).toBe("website");
+      // Its own file surface (SKISSGOLV): only this phase sets the flag.
+      expect(parsedMeta.campaignFirstBuild).toBe(true);
     });
 
     it("holds against a request that asks for an app", async () => {
@@ -367,9 +374,31 @@ describe("runCampaignFirstBuildPhase", () => {
       const parsedMeta = await phase(parseChatRequestMeta({}));
 
       expect(parsedMeta.buildMethod).toBeNull();
+      expect(parsedMeta.campaignFirstBuild).toBeUndefined();
       const base = await orchestrate(parsedMeta);
       expect(base.buildSpec.buildIntent).toBe("app");
       expect(isAppScaffold(base.resolvedScaffold?.id)).toBe(true);
+    });
+
+    it("saves every chosen part except the start page as a Swedish page suggestion, through to the route plan (F6)", async () => {
+      const parsedMeta = await phase(parseChatRequestMeta({}));
+      expect(parsedMeta.pageTopics?.map(({ name, path }) => `${name} ${path}`)).toEqual([
+        "Tjänster /tjanster", "Offertförfrågan /offert", "Kontakt /kontakt",
+      ]);
+
+      const base = await orchestrate(parsedMeta);
+      expect(base.routePlan.suggestedPages?.map(({ name, path }) => `${name} ${path}`)).toEqual([
+        "Tjänster /tjanster", "Offertförfrågan /offert", "Kontakt /kontakt",
+      ]);
+      // SKISSGOLV: the route plan's reason, shown to the code generation, never asks the floor for short sections.
+      expect(base.routePlan.reason).not.toMatch(/short sections?/);
+
+      // Ticked one page: the same suggestions. Outside the campaign: none from the phase.
+      inputMock.mockResolvedValue({ ...stored, onePage: true });
+      const ticked = await phase(parseChatRequestMeta({}));
+      expect(ticked.pageTopics?.map(({ path }) => path)).toEqual(["/tjanster", "/offert", "/kontakt"]);
+      inputMock.mockResolvedValue(null);
+      expect((await phase(parseChatRequestMeta({}))).pageTopics).toBeUndefined();
     });
 
     it("keeps the /kostnadsfri page's own lock, which needs no campaign phase", async () => {

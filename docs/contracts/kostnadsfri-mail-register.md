@@ -183,21 +183,42 @@ Det står i kundens första meddelande («Stil: …»), blir byggets
 `styleChoiceHint` (som väljer designvariant, som i byggaren) och en regel i
 underlaget. Utan val («Som skissen») är utkastet förlagan för utseendet
 (`campaignDraftLeads`): underlaget beskriver dess färger, typsnitt (med
-närmaste webbtypsnitt), toppens upplägg, sektionernas ordning med rubriker och
-bilder. Regeln delar upp ansvaret (ägarbeslut 2026-12-10): UTSEENDET följer
-utkastet där kundens svar och valda delar inte säger annat; DJUPET följer
-katalogens mall och briefen, så sajten blir betydligt mer genomarbetad än
-utkastet; vid krock vinner utkastet om utseende och mallen om uppbyggnad. De
-valda delarna avgör vilka delar som finns och deras ordning. Kodgenereringen
+närmaste webbtypsnitt), huvudknappens färg (accenten, på den mörka layouten
+den ljusa accenten), toppens upplägg, sektionernas ordning med rubriker och
+bilder. UTSEENDET följer skissen där kundens svar inte säger annat; mallens
+kodutdrag får forma komponenterna i sektionerna; vid krock vinner skissen om
+utseende, sektioner och ordning. Kodgenereringen
 får då också mejlets bild av utkastets första skärm (760×600, samma bild som
 mejlet, `renderQuickDraftJpeg`) som referensbild, inbäddad som data och märkt
 «do not embed». Mallen ur katalogen väljs som vanligt och dess kodutdrag går
 med, men inte mallens bild och inte utdraget med globala stilar
 (`subordinateTemplateToCampaignDraft`). Med en vald
-stil leder stilen, utkastets sektionsordning behålls där delarna tillåter, och
-ingen utkastbild skickas. Stilen visas inte när ingen fri ändring finns kvar,
+stil leder stilen utseendet, ingen skissbild skickas, och skissens sektioner
+och ordning gäller ändå (golvet nedan). Stilen visas inte när ingen fri ändring finns kvar,
 eftersom inget bygge då startar. Källa: `src/lib/kostnadsfri/alina-style.ts`
 och `src/lib/kostnadsfri/campaign-first-build.ts`.
+
+Skissen är golvet för startsidan (ägarbeslut 2026-12-10: «Även då ska skissen
+vara just en skiss. Den sajt som byggs ska likna den mycket, men vara betydligt
+mer avancerad och djupgående än skissen.»). Underlaget räknar upp startsidans
+sektioner i skissens ordning, oavsett stil: varje sektion i skissen blir kvar,
+utom den vars del kunden kryssade ur på kuben (en del som var förvald men inte
+valdes; underlaget nämner de urkryssade delarna). Valda delar som skissen
+saknar blir egna sektioner där de hör hemma (efter erbjudandet, arbetssättet,
+platsen eller före kontakten). Kopplingen mellan skissens sektion och planens
+del är en fast tabell per tema i kod, utan ordlistor och utan textmatchning
+(`src/lib/kostnadsfri/draft-floor.ts`). Bygget lägger till minst tre sektioner
+utöver skissens (valda delar som skissen saknar räknas in) och minst två
+interaktiva delar utöver kontaktformuläret, och startsidan bär minst 400 ord.
+Varje sektion får rubrik, inledning och en egen komponent med verklig
+uppbyggnad, och varje dels instruktion säger vilken. Djupet kommer från
+uppbyggnad och funktion, aldrig från påhittade uppgifter: reglerna mot
+påhittade fakta står kvar ordagrant, och en saknad uppgift blir en tydligt
+märkt platshållare eller text som är sann utan företagsuppgifter. Första
+bygget i kampanjen får en egen filyta, cirka 20 filer med en komponentfil per
+sektion (`CAMPAIGN_FIRST_BUILD_SURFACE_FILES`, `parsedMeta.campaignFirstBuild`
+som bara fasen sätter); alla andra byggen, uppföljningar och reparationer har
+dagens filyta.
 
 Utkastets utseende (arbetslistans rad 11, steg 1): ett tema-utkast har sex
 utseenden, tre layouter (ljus, mörk, bred) gånger temats två färgsättningar.
@@ -277,21 +298,21 @@ bygger samma plan igen och behåller bara dess egna id:n; ett val med okänt id
 släpps helt och bygget går utan plan; detsamma gäller ett sparat val som
 namnger en del planen inte längre har. Etiketterna står i kundens första
 meddelande («Sajten ska ha: …») och delarnas instruktioner i byggets underlag.
-En del blir en egen sida eller ett avsnitt på startsidan. Väljer kunden fler
-delar än ruttplanens tak per runda (`MAX_ROUTES_PER_GENERATION`, i dag 4,
-`src/lib/gen/route-plan/page-ceiling.ts`) säger planen att första bygget gör
-högst så många av delarna till egna sidor och resten till avsnitt på
-startsidan, och byggets underlag säger samma sak, så att taket inte skär bort
-en vald del. Första bygget följer byggarens Auto (ägarbeslut 2026-12-10): inget
-sidantal skickas, så scaffoldens obligatoriska sidor (till exempel `/login`)
-får byggas över taket.
-Under delarna finns rutan «Bara en sida, som utkastet» (2026-12-10, Jakobs idé
-med koordinatorns förval): urkryssad gäller byggarens Auto. Ikryssad skickas
-`start.onePage: true`, sparas i `extra_data.quickStart.onePage` och når första
-bygget som byggarens eget strikta sidantal 1 (`pageCountHint`), med ruttplanens
-regler för strikt sidantal; rutan vinner över ett sidantal som begäran redan
-har med sig; planen säger då att alla delar blir avsnitt på en
-sida.
+En del blir ett avsnitt på startsidan. Första bygget gör en sida som standard
+(`DEFAULT_FIRST_BUILD_PAGE_COUNT`, ägarbeslut 2026-12-10,
+`src/lib/gen/route-plan/page-ceiling.ts`): väljer kunden fler delar än så säger
+planen att första bygget gör startsidan och att övriga delar blir avsnitt på
+den och sparas som förslag på egna sidor, och byggets underlag säger samma sak,
+så att ingen vald del faller bort. Varje vald del utom startsidan sparas som
+sidförslag med planens svenska namn och beskrivning (`alinaPlanPageTopics`,
+`parsedMeta.pageTopics`). Inget sidantal skickas, så scaffoldens obligatoriska
+sidor (till exempel `/login`) läggs ovanpå den enda sidan.
+De valda delarna blir hela avsnitt på startsidan, inte korta. Kortet har ingen
+ruta för en sida längre: med en sida som standard ändrade den inget kunden
+kunde märka (#2165, 2026-12-10). Servern tar fortfarande emot
+`start.onePage: true` från äldre klienter, sparar den i
+`extra_data.quickStart.onePage` och bygger den som strikt sidantal 1
+(`pageCountHint`), vilket ger samma plan som standarden.
 Medan byggaren öppnas visar sidan en överlämning med planen och att första
 versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.
 Alinas bild på kuben är en liten stillbild (`public/images/alina-portratt.webp`),

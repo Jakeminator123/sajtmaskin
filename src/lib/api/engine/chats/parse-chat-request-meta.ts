@@ -12,6 +12,7 @@ import {
   extractToneKeywordsHintFromMeta,
   type RequestAttachment,
 } from "@/lib/gen/request-metadata";
+import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { ScaffoldMode } from "@/lib/gen/scaffolds/types";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
 import { parseAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
@@ -81,11 +82,22 @@ export interface ParsedChatRequestMeta {
   /** Set internally by the redesign brief phase after it offers design options. */
   variantBriefCandidateIds?: string[];
   /**
+   * Set internally by the campaign's first build phase: the parts the customer
+   * chose in the mail link's plan, as page suggestions. Never read from the request.
+   */
+  pageTopics?: SuggestedPage[];
+  /**
    * Set internally by the campaign's first-build phase when the draft leads the
    * look (`campaignDraftLeads`), never parsed from the request. `image` is the
    * draft's picture for the code generation, `null` when it could not be made.
    */
   campaignDraftLead?: { image: RequestAttachment | null };
+  /**
+   * Set internally by the campaign's first-build phase, whatever the style,
+   * never parsed from the request: the build's file surface is the campaign's
+   * own (`renderFileSurfaceBudgetBlock`, SKISSGOLV).
+   */
+  campaignFirstBuild?: true;
   designThemePreset: string | null;
   promptAssistModel: string | null;
   promptAssistDeep: boolean | null;

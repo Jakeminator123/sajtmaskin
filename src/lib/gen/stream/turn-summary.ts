@@ -1,6 +1,8 @@
 import { appendStreamWarning, splitTrailingStreamWarning } from "@/lib/builder/stream-warning";
 import { extractAppRoutePathsFromFilePaths, normalizeRoutePath } from "../route-plan/path-utils";
-import type { PlannedRoute } from "../route-plan/route-plan-types";
+import { formatSuggestedPagesForCustomer } from "../route-plan/page-suggestions";
+import { swedishRouteName } from "../route-plan/swedish-route-names";
+import type { PlannedRoute, SuggestedPage } from "../route-plan/route-plan-types";
 
 /**
  * Deterministic end-of-turn summary for the builder chat.
@@ -92,6 +94,8 @@ export type TurnSummaryInput = {
   previousFiles?: ReadonlyArray<TurnSummaryFile> | null;
   /** Optional display names for saved page paths (init). */
   plannedRoutes?: ReadonlyArray<Pick<PlannedRoute, "path" | "name">> | null;
+  /** First build: planned pages left for later (`RoutePlan.suggestedPages`). */
+  suggestedPages?: ReadonlyArray<SuggestedPage> | null;
   /** Human labels of building blocks (dossiers) selected for this turn. */
   dossierLabels?: ReadonlyArray<string> | null;
   /** Deterministic autofix count (mechanical repairs such as missing imports). */
@@ -362,47 +366,6 @@ function describeSiteAreas(paths: ReadonlyArray<string>, kind: "modified" | "cre
   return areas;
 }
 
-/**
- * Vanliga engelska sidnamn från ruttplanen, på svenska i kvittot (V-12,
- * 2026-11-11). Bara exakta träffar; ett eget namn står kvar som det är.
- */
-const SWEDISH_ROUTE_NAMES: Record<string, string> = {
-  home: "Startsida",
-  "home page": "Startsida",
-  homepage: "Startsida",
-  about: "Om oss",
-  "about us": "Om oss",
-  pricing: "Priser",
-  prices: "Priser",
-  contact: "Kontakt",
-  "contact us": "Kontakt",
-  menu: "Meny",
-  services: "Tjänster",
-  blog: "Blogg",
-  news: "Nyheter",
-  gallery: "Galleri",
-  faq: "Vanliga frågor",
-  careers: "Jobb",
-  jobs: "Jobb",
-  products: "Produkter",
-  shop: "Butik",
-  store: "Butik",
-  projects: "Projekt",
-  testimonials: "Omdömen",
-  reviews: "Omdömen",
-  booking: "Bokning",
-  "opening hours": "Öppettider",
-  hours: "Öppettider",
-  location: "Hitta hit",
-  features: "Funktioner",
-  privacy: "Integritet",
-  terms: "Villkor",
-};
-
-function swedishRouteName(name: string): string {
-  return SWEDISH_ROUTE_NAMES[name.trim().toLowerCase()] ?? name;
-}
-
 function smallFixesSentence(count: number): string {
   return `Jag rättade ${count === 1 ? "ett småfel" : `${count} småfel`} i koden automatiskt (sådant som saknade importer).`;
 }
@@ -479,6 +442,7 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     files,
     previousFiles,
     plannedRoutes,
+    suggestedPages,
     dossierLabels,
     autofixFixCount = 0,
     rejectedShrinks,
@@ -526,7 +490,8 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
       [normalizeRoutePath(path), swedishRouteName(name.trim())]));
     const pageFiles = files.map(({ path }) => normalizePath(path))
       .filter((path) => PAGE_FILE_RE.test(path.replace(/^src\//, "")));
-    const routes = extractAppRoutePathsFromFilePaths(pageFiles)
+    const routePaths = extractAppRoutePathsFromFilePaths(pageFiles);
+    const routes = routePaths
       .map((path) => plannedNames.get(path) || (path === "/" ? "Startsida" : path));
     const authored = files.filter((file) => !HOUSEKEEPING_FILE_RE.test(normalizePath(file.path)));
     sentences.push("Klart — jag har byggt en första version av sajten och sparat den.");
@@ -536,6 +501,20 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
       );
     }
     if (dossiers.length > 0) sentences.push(`Den använder ${dossierPhrase}.`);
+    // Ägarbeslut 2026-12-10: also after the model's own prose, so the customer
+    // always sees which pages can be built next.
+    // A page guessed from keywords keeps the route plan's English name; the
+    // customer reads it in Swedish, like the page list above.
+    const suggestions = formatSuggestedPagesForCustomer(
+      suggestedPages
+        ?.filter(({ path }) => !routePaths.includes(normalizeRoutePath(path)))
+        .map((page) => ({ ...page, name: swedishRouteName(page.name) })),
+    );
+    if (suggestions) {
+      addOutcome(suggestions.sentence);
+      technical.push(suggestions.details);
+      outcomeTechnical.push(suggestions.details);
+    }
     sentences.push(EXAMPLE_FACTS_NOTE);
     // Hela projektet, inte bara filerna i svaret: kortet räknar «N filer i
     // svaret», och de två siffrorna får inte läsas som samma sak (V-12).
