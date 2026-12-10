@@ -53,12 +53,15 @@ export async function submitRunwayVideo(
     throw new Error("Runway model requires a start image");
   }
   // A start image goes to image_to_video, otherwise text_to_video. Veo would
-  // add paid audio by default; the quoted price is the silent rate.
+  // add paid audio by default; the quoted price is the silent rate. Grok Lite's
+  // image_to_video keeps the image's aspect and takes only a resolution tier;
+  // 720p is the quoted rate.
+  const ratio = input.sourceUrl && input.model === "grok_imagine_1_5_lite" ? "auto_720p" : "1280:720";
   const body = {
     model: input.model,
     ...(input.sourceUrl ? { promptImage: input.sourceUrl } : {}),
     promptText: input.prompt,
-    ratio: "1280:720",
+    ratio,
     duration: option.durationSeconds,
     ...(input.model === "veo3.1_fast" ? { audio: false } : {}),
   };

@@ -94,6 +94,23 @@ describe("Runway video provider", () => {
     );
   });
 
+  it("sends Grok Imagine 1.5 Lite at 720p with and without a start image, in Runway's own field shapes", async () => {
+    const request = vi.fn().mockImplementation(async () => Response.json({ id: taskId }));
+    vi.stubGlobal("fetch", request);
+    await submitRunwayVideo("test-secret", { model: "grok_imagine_1_5_lite", sourceUrl: null, prompt: "En fjälldal" });
+    const sourceUrl = "https://store.public.blob.vercel-storage.com/source.png";
+    await submitRunwayVideo("test-secret", { model: "grok_imagine_1_5_lite", sourceUrl, prompt: "Molnen drar" });
+    expect(request).toHaveBeenNthCalledWith(1, "https://api.dev.runwayml.com/v1/text_to_video", expect.objectContaining({
+      body: JSON.stringify({ model: "grok_imagine_1_5_lite", promptText: "En fjälldal", ratio: "1280:720", duration: 5 }),
+    }));
+    // image_to_video for this model keeps the image's aspect: only a tier.
+    expect(request).toHaveBeenNthCalledWith(2, "https://api.dev.runwayml.com/v1/image_to_video", expect.objectContaining({
+      body: JSON.stringify({
+        model: "grok_imagine_1_5_lite", promptImage: sourceUrl, promptText: "Molnen drar", ratio: "auto_720p", duration: 5,
+      }),
+    }));
+  });
+
   it("never sends Gen-4 Turbo to text to video, which Runway does not offer", async () => {
     const request = vi.fn();
     vi.stubGlobal("fetch", request);

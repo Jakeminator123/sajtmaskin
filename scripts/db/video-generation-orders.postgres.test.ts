@@ -39,6 +39,7 @@ const price = {
   ...charge,
   quote: {
     credits: charge.credits,
+    creditsWithSourceImage: charge.credits,
     durationSeconds: 5,
     model: "gen4_turbo",
     requiresSourceImage: true,
@@ -379,7 +380,8 @@ describe.skipIf(!target)("paid video orders in isolated Postgres", () => {
     const textPrice = {
       ...price,
       quote: {
-        credits: price.credits, durationSeconds: 4, model: "veo3.1_fast", requiresSourceImage: false,
+        credits: price.credits, creditsWithSourceImage: price.credits, durationSeconds: 4,
+        model: "veo3.1_fast", requiresSourceImage: false,
       } satisfies VideoGenerationQuote,
     };
     const id = await video.orderVideoGeneration(userId, textOnly, textPrice, true);

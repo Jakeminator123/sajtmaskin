@@ -470,7 +470,8 @@ function extraTasks(root: string, workloads: Workload[]): Task[] {
       route: route(
         sourceLiteral(root, video, "VIDEO_GENERATION_TEXT_MODEL"),
         undefined,
-        [sourceLiteral(root, video, "VIDEO_GENERATION_IMAGE_MODEL"), "gen4.5"].filter((id): id is string => Boolean(id)),
+        [sourceLiteral(root, video, "VIDEO_GENERATION_IMAGE_MODEL"), "gen4.5", "grok_imagine_1_5_lite"]
+          .filter((id): id is string => Boolean(id)),
       ),
     });
   const operations: [string, Layer, string, string, string][] = [
