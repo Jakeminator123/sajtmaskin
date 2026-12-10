@@ -234,9 +234,11 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
         collectionTitle: "Tre exempelbanker – så når du kundservice",
         items: [
           { name: "Exempelbank A – i appen", detail: "Ställ din fråga i appens chatt." },
+          // «Boka ett möte» is an appointment keyword since 2026-12-10, so it
+          // is the keyword case; a bare «Boka» names no appointment object.
           { name: "Exempelbank B – på kontoret", detail: sketchBookingKeyword
-            ? "Boka tid på kontoret hos banken eller ring kundservice."
-            : "Boka ett möte på ett kontor eller ring kundservice." },
+            ? "Boka ett möte på kontoret hos banken eller ring kundservice."
+            : "Boka på ett kontor eller ring kundservice." },
           { name: "Exempelbank C – på distans", detail: "Välj chatt eller ett bokat videomöte med en rådgivare." },
         ],
       };
