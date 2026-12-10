@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DrizzleQueryError } from "drizzle-orm/errors";
+import { APIConnectionError, APIConnectionTimeoutError } from "openai";
+import { DatabaseError } from "pg";
 import { runWithGenerationWork } from "@/lib/gen/stream/generation-work";
 import { parseSSEBuffer } from "@/lib/gen/stream/sse-parser";
 import { formatSSEEvent } from "@/lib/streaming";
@@ -1304,25 +1307,27 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect(ourFaultRows()[0]?.[0]).toBe("chat_ours");
     });
 
-    /** A Postgres error as node-postgres throws it: a SQLSTATE `code` and a `severity`. */
-    const dbError = () => Object.assign(new Error("terminating connection due to administrator command"), {
-      code: "57P01",
-      severity: "FATAL",
-    });
+    // Real error objects as the libraries throw them (granskningsfynd F5):
+    // node-postgres sets `code` and `severity` on a `DatabaseError`, Drizzle
+    // wraps it in `DrizzleQueryError` (`.name` is "Error"), and pg-pool's
+    // connect timeout is a plain `Error` without a code.
+    const pgError = (code: string, message: string) =>
+      Object.assign(new DatabaseError(message, 0, "error"), { code, severity: "ERROR" });
+    const query = (cause: Error) => new DrizzleQueryError("insert into engine_versions ...", [], cause);
+    const dbError = () => query(pgError("57P01", "terminating connection due to administrator command"));
+    const poolTimeout = () => query(new Error("timeout exceeded when trying to connect"));
+    const uniqueViolation = () => query(pgError("23505", "duplicate key value violates unique constraint"));
     /** Undici's network failure: `fetch failed` with the socket error as `cause`. */
-    const networkError = () => Object.assign(new TypeError("fetch failed"), {
+    const networkError = () => new TypeError("fetch failed", {
       cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
-    });
-    /** Drizzle's wrapper around the driver's error. */
-    const drizzleError = () => Object.assign(new Error("Failed query: insert into engine_versions"), {
-      name: "DrizzleQueryError",
-      cause: dbError(),
     });
 
     it.each([
-      ["a database error", dbError],
+      ["an admin shutdown in a failed query", dbError],
+      ["the pool's connect timeout in a failed query", poolTimeout],
       ["a network error", networkError],
-      ["a failed query", drizzleError],
+      ["OpenAI's connection error", () => new APIConnectionError({ message: "Connection error." })],
+      ["OpenAI's connection timeout", () => new APIConnectionTimeoutError({ message: "Request timed out." })],
     ])("%s thrown in the stream", async (_label, makeError) => {
       const error = makeError();
       await collectSseEvents(createOwnEngineGenerationStream({
@@ -1332,6 +1337,15 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect(ourFaultRows()).toHaveLength(1);
       expect(String(ourFaultRows()[0]?.[5])).toBe(`${OUR_FAULT_LOG_PREFIX}Engine streaming failed`);
       expect(String(ourFaultRows()[0]?.[5])).not.toMatch(/Failed query|57P01|ECONNRESET/);
+    });
+
+    it("not for a data error (unique violation) thrown in the stream", async () => {
+      const error = uniqueViolation();
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams("chat_data_error", {}),
+        pipelineStream: new ReadableStream({ start(controller) { controller.error(error); } }),
+      }));
+      expect(ourFaultRows()).toHaveLength(0);
     });
 
     /** The model answered and finalize threw; the fallback flush runs finalize once more. */
@@ -1367,6 +1381,36 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       finalizeAndSaveVersionMock.mockRejectedValueOnce(refusal()).mockRejectedValueOnce(refusal());
       await collectSseEvents(createOwnEngineGenerationStream(finalizeParams("chat_finalize_refused")));
       expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(2);
+      expect(ourFaultRows()).toHaveLength(0);
+    });
+
+    /** The stream ended without `done`: only the fallback flush runs finalize. */
+    function fallbackOnlyParams(chatId: string) {
+      return {
+        ...providerFaultParams(chatId, {}),
+        pipelineStream: pipelineStreamFromSsePayload(formatSSEEvent("content", { text: "generated output" })),
+      };
+    }
+
+    // Granskningsfynd F7: the fallback flush's own error was never classified.
+    it("a database error thrown only by the fallback finalize", async () => {
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(poolTimeout());
+      await collectSseEvents(createOwnEngineGenerationStream(fallbackOnlyParams("chat_fallback_db")));
+      expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(1);
+      expect(ourFaultRows()).toHaveLength(1);
+    });
+
+    it("a database error in the fallback after finalize refused the model's answer", async () => {
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(registryRefusal()).mockRejectedValueOnce(dbError());
+      await collectSseEvents(createOwnEngineGenerationStream(finalizeParams("chat_refused_then_db")));
+      expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(2);
+      expect(ourFaultRows()).toHaveLength(1);
+    });
+
+    it("not for a data error thrown only by the fallback finalize", async () => {
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(uniqueViolation());
+      await collectSseEvents(createOwnEngineGenerationStream(fallbackOnlyParams("chat_fallback_data")));
+      expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(1);
       expect(ourFaultRows()).toHaveLength(0);
     });
 
