@@ -991,6 +991,25 @@ describe("Alinas kostnadsskydd (H04, ägarbeslut 2026-12-06)", () => {
     expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ smallSiteFullCode: false }));
   });
 
+  it("ALINABILD: promises view_page only to a signed-in owner outside the voice track", async () => {
+    await POST(ownedRequest("Hur ser om oss-sidan ut?"));
+    expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ navigate: true, pageViews: true }));
+
+    vi.mocked(getCurrentUser).mockResolvedValueOnce(null);
+    await POST(ownedRequest("Hur ser om oss-sidan ut?"));
+    expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ navigate: true, pageViews: false }));
+
+    mocks.studio.mockReturnValue(true);
+    mocks.admin.mockResolvedValue({ ok: true, user: { id: "owner-1", name: "Eva" } });
+    mocks.lookupChat.mockResolvedValueOnce({ id: "my-chat", project_id: "p1" });
+    mocks.lookupProject.mockResolvedValueOnce({ name: "Kunduppdrag" });
+    const calls = mocks.buildContext.mock.calls.length;
+    const voice = await POST(ownedRequest("Hur ser om oss-sidan ut?", { alinaVoice: true }));
+    expect(voice.status).toBe(200);
+    expect(mocks.buildContext).toHaveBeenCalledTimes(calls + 1);
+    expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ navigate: true, pageViews: false }));
+  });
+
   it("H23: sends no read result next to the whole code and logs the turn's code context", async () => {
     mocks.buildContext.mockResolvedValueOnce({
       content: "[GENERERADE FILER — hela koden]", codeContextMode: "manifest", fullCode: "small_site",

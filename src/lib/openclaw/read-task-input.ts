@@ -1,5 +1,6 @@
 import { isExplicitOpenClawSiteReview } from "@/lib/builder/composer-route";
 import type { FocusPointPromptInput } from "@/lib/builder/focus-point-prompt";
+import type { PageViewTask } from "./page-view";
 import { isExplicitOpenClawWebSearch, type SelectedSourcePage } from "./source-page";
 
 export interface OpenClawReadTask {
@@ -9,6 +10,8 @@ export interface OpenClawReadTask {
   source?: SelectedSourcePage;
   /** Markerade element i förhandsvisningen: samma uppgifter som byggmotorn får. */
   focusPoints?: FocusPointPromptInput[];
+  /** ALINABILD: bilderna av en sida som Alina själv bad om (`view_page`). */
+  pageView?: PageViewTask;
 }
 
 export function resolveOpenClawReadTask(text: string, task?: OpenClawReadTask): OpenClawReadTask | undefined {

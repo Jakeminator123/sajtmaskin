@@ -41,6 +41,13 @@ describe("describeInternalAgentTurn", () => {
     );
     expect(describeInternalAgentTurn("något annat")).toBe("Alina arbetar vidare");
   });
+
+  it("visar Alinas sidbild som en statusrad och räknar den som ett uppslag i rundan", () => {
+    const turn = { role: "user" as const, content: "[Sidbild] Alina bad att få se /om-oss (dator)." };
+    expect(classifyAgentMessage(turn)).toBe("internal");
+    expect(describeInternalAgentTurn(turn.content)).toBe("Alina tittar på sidan");
+    expect(hasOpenClawLookupSinceCustomerTurn([{ role: "user", content: "Hur ser kontaktsidan ut?" }, turn])).toBe(true);
+  });
 });
 
 describe("hasOpenClawLookupSinceCustomerTurn (#2112 F3)", () => {

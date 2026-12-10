@@ -12,6 +12,7 @@ import { parseSearchComponentsAction, type OpenClawSearchComponentsAction } from
 import { parseSearchRegistriesAction, type OpenClawSearchRegistriesAction } from "./registry-directory-search";
 import { isWebLookupActionType, parseWebLookupAction, type OpenClawWebLookupAction } from "./web-lookup";
 import { parseViewComponentAction, type OpenClawViewComponentAction } from "./component-source";
+import { normalizePageViewRoute, parsePageViewport, type PageViewport } from "./page-view";
 
 const OPENCLAW_ACTION_OPEN_TAG = "<openclaw-action>";
 const OPENCLAW_ACTION_CLOSE_TAG = "</openclaw-action>";
@@ -123,7 +124,20 @@ export interface OpenClawSearchCodeAction {
   reason?: string;
 }
 
+/**
+ * ALINABILD: Alina ber om en bild av en sida i kundens sajt (hela sidan).
+ * Ren läsning — klienten låter `/api/inspector-capture` ta bilden och skickar
+ * den som en intern `[Sidbild]`-tur (`page-view.ts`).
+ */
+export interface OpenClawViewPageAction {
+  type: "view_page";
+  route: string;
+  viewport: PageViewport;
+  reason?: string;
+}
+
 export type OpenClawAction =
+  | OpenClawViewPageAction
   | OpenClawFillTextFieldAction
   | OpenClawRequestRepairAction
   | OpenClawStartBugHuntAction
@@ -352,6 +366,15 @@ function parseOpenClawAction(value: unknown): OpenClawActionParseResult {
     return parsed
       ? { action: parsed, error: null }
       : { action: null, error: "Läsförfrågan saknar giltiga filsökvägar." };
+  }
+  if (type === "view_page") {
+    const candidate = value as Record<string, unknown>;
+    const route = normalizePageViewRoute(candidate.route);
+    const viewport = parsePageViewport(candidate.viewport);
+    const reason = typeof candidate.reason === "string" ? candidate.reason.trim().slice(0, 400) : "";
+    return route && viewport
+      ? { action: { type: "view_page", route, viewport, ...(reason ? { reason } : {}) }, error: null }
+      : { action: null, error: "Sidbilden saknar en giltig sida i sajten (till exempel /om-oss) eller vy (desktop eller mobile)." };
   }
   if (type === "search_code") {
     const parsed = parseOpenClawSearchCodeAction(value);

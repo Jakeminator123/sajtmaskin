@@ -63,6 +63,7 @@ import {
   type ReadableFile,
 } from "@/lib/openclaw/read-files";
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
+import { buildPageViewLimitTurn, buildPageViewTurn, requestPageViewTask, type PageViewTask } from "@/lib/openclaw/page-view";
 import { buildComponentSearchLimitTurn, buildComponentSearchUnavailableTurn } from "@/lib/openclaw/component-search";
 import {
   buildRegistryDirectoryLimitTurn,
@@ -458,7 +459,7 @@ export function SajtagentProvider({
       action && isWebLookupActionType(action.type) ? action as OpenClawWebLookupAction : null;
     if (!action || (action.type !== "read_files" && action.type !== "search_code" &&
         action.type !== "search_components" && action.type !== "search_registries" &&
-        action.type !== "view_component" && !webAction)) return;
+        action.type !== "view_component" && action.type !== "view_page" && !webAction)) return;
     const agentMessages = agentMessagesNow;
 
     // Rundräknare nollställs vid varje riktig användarfråga.
@@ -507,6 +508,7 @@ export function SajtagentProvider({
         readRoundsRef.current.limitSent = true;
         void sendRef.current(
           webAction ? buildWebLookupLimitTurn(webAction.type)
+            : action.type === "view_page" ? buildPageViewLimitTurn()
             : action.type === "search_registries" ? buildRegistryDirectoryLimitTurn()
               : action.type === "search_components" || action.type === "view_component"
                 ? buildComponentSearchLimitTurn() : buildReadFilesLimitTurn(),
@@ -522,9 +524,14 @@ export function SajtagentProvider({
       let files: ReadableFile[] = [];
       let filesLoaded = false;
       let searchTurn: string | null = null;
+      let pageView: PageViewTask | null = null;
       let awaitsApproval = false;
       try {
-        if (webAction) {
+        if (action.type === "view_page") {
+          // ALINABILD: bildtagningen sker i inspektörens Chromium-rutt, bilderna
+          // följer med den interna turen som läsuppdrag. Ett fel blir ett besked.
+          pageView = await requestPageViewTask(chatId, versionId, action);
+        } else if (webAction) {
           const outcome = await requestWebLookupTurn(chatId, webAction, { approved: sourcePageApproved });
           if ("needsApproval" in outcome) awaitsApproval = true;
           else searchTurn = outcome.turn;
@@ -574,7 +581,8 @@ export function SajtagentProvider({
         markSourcePageApprovalPending(last.id);
         return;
       }
-      const turn = webAction ? searchTurn ?? buildWebLookupUnavailableTurn(webAction.type)
+      const turn = pageView ? buildPageViewTurn(pageView)
+        : webAction ? searchTurn ?? buildWebLookupUnavailableTurn(webAction.type)
         : action.type === "search_registries" ? searchTurn ?? buildRegistryDirectoryUnavailableTurn()
         : action.type === "search_components" || action.type === "view_component"
           ? searchTurn ?? buildComponentSearchUnavailableTurn()
@@ -586,6 +594,7 @@ export function SajtagentProvider({
       // obehandlat så nästa effekt kan försöka om.
       void sendRef.current(turn, {
         ...internalOptions,
+        ...(pageView ? { readTask: { pageView } } : {}),
         onDispatchOutcome: (outcome) => {
           if (outcome === "not-started") return;
           handledReadIdsRef.current.add(last.id);

@@ -504,6 +504,13 @@ async function handlePOST(req: Request) {
   }
 
   const json = await req.json().catch(() => null);
+  // ALINABILD: Alinas bild av en hel sida. Samma inloggning, Chromium och
+  // allowlist som punktbilden; ägarskap, sidlista och förhandsvisningens
+  // version kontrolleras i `page-view.server.ts`.
+  if (json && typeof json === "object" && (json as Record<string, unknown>).mode === "page") {
+    const { respondWithPageView } = await import("@/lib/openclaw/page-view.server");
+    return respondWithPageView(req, json as Record<string, unknown>);
+  }
   const parsed = parseBody(json);
   if (!parsed) {
     return NextResponse.json(
