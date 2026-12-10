@@ -176,6 +176,19 @@ describe("AI image for the opening when the photo search misses", () => {
     });
   });
 
+  it.each([["an ordinary subject", undefined], ["a drawn subject", "Tecknad hamn med båtar"]] as const)(
+    "never replaces a photo the code names by a trusted source URL, for %s",
+    async (_label, subject) => {
+      stubSearch([]);
+      const aiOpeningImage = vi.fn<OpeningAiImage>(async () => ({ url: aiUrl, query: "x" }));
+      const source = encodeURIComponent("https://images.unsplash.com/photo-chosen?ixid=sample");
+      await materializeImages(slot.replace("&avoid=people", `&source=${source}`), {
+        openingImage: opening(subject), aiOpeningImage,
+      });
+      expect(aiOpeningImage).not.toHaveBeenCalled();
+    },
+  );
+
   it("does nothing for a hero slot outside the opening", async () => {
     stubSearch([]);
     const aiOpeningImage = vi.fn<OpeningAiImage>(async () => ({ url: aiUrl, query: "x" }));

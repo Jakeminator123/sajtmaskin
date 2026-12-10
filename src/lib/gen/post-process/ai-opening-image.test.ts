@@ -148,6 +148,18 @@ it("stops at the site's budget in our cost before markup, counted from earlier i
   warn.mockRestore();
 });
 
+it("converts the budget at the billing settings' exchange rate", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  // 15 kr at 10,50 kr/USD = floor(1 500 × 1 000 000 / 1 050) = 1 428 571 µUSD.
+  mocks.billing.mockResolvedValue({ usdToSekOre: 1_050 });
+  mocks.spent.mockResolvedValue(1_428_571 - 42_000);
+  await expect(createOpeningAiImage({ chatId: "c", imageGenerations: true })!(request)).resolves.not.toBeNull();
+  mocks.spent.mockResolvedValue(1_428_571 - 41_999);
+  await expect(createOpeningAiImage({ chatId: "c", imageGenerations: true })!(request)).resolves.toBeNull();
+  expect(mocks.generate).toHaveBeenCalledOnce();
+  warn.mockRestore();
+});
+
 it("counts the build's own first image against the budget before a second", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   mocks.spent.mockResolvedValue(1_500_000 - 60_000);
@@ -179,6 +191,15 @@ it.each([
   ["Bilverkstad med verktygsvagn", false, "photo"],
   ["3D-skrivare i en verkstad", false, "photo"],
   ["Målerifirma som målar ett hus", false, "photo"],
+  // The verb is not a style (review of #2126, finding 1).
+  ["En bild som illustrerar vår frisörsalong", false, "photo"],
+  ["Hero image illustrating a cozy cafe", false, "photo"],
+  ["Illustration av en frisörsalong i pastell", true, "illustrated"],
+  ["Illustrerad karta över skärgården", true, "illustrated"],
+  ["Hus i 3D-illustration vid en sjö", true, "illustrated"],
+  // Word boundaries: a style word inside another word is not a style.
+  ["Bokhandel med animeserier", false, "photo"],
+  ["Thai bilder på maten från köket", false, "photo"],
 ] as const)("decides from the subject alone whether a stock photo will do: %s", (subject, preferred, style) => {
   expect(openingImagePreference(subject)).toEqual({ preferred, style });
 });

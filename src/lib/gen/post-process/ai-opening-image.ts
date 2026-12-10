@@ -67,12 +67,17 @@ const NOT_A_LETTER_BEFORE = "(?<![\\p{L}\\p{N}])";
 const NOT_A_LETTER_AFTER = "(?![\\p{L}\\p{N}])";
 const words = (pattern: string) => new RegExp(NOT_A_LETTER_BEFORE + "(?:" + pattern + ")" + NOT_A_LETTER_AFTER, "iu");
 
-/** Stilar ett stockfoto inte ger. «3D» bara som stil, inte en 3D-skrivare. */
+/**
+ * Stilar ett stockfoto inte ger. Bara stilformer: «illustration»,
+ * «illustrerad», «illustrated», aldrig verbet («illustrerar», «illustrating»).
+ * «3D» bara som stil, inte en 3D-skrivare.
+ */
+const ILLUSTRATION = "illustration(?:s|en|er|erna|sstil)?|illustrerad(?:e|t)?|illustrated";
 const ILLUSTRATED_STYLE = words([
-  "illustr\\p{L}*", "tecknad\\p{L}*", "tecknat", "cartoon\\p{L}*", "animerad\\p{L}*", "animerat", "animated", "anime",
+  ILLUSTRATION, "tecknad\\p{L}*", "tecknat", "cartoon\\p{L}*", "animerad\\p{L}*", "animerat", "animated", "anime",
   "akvarell\\p{L}*", "watercolou?r\\p{L}*", "vektorgrafik", "vector (?:art|style|illustration)", "isometri\\p{L}*",
   "pixel ?art", "claymation", "seriestil", "serieteckning\\p{L}*", "comic(?: book)? style",
-  "3d[- ](?:stil|style|render\\p{L}*|grafik|illustr\\p{L}*|animer\\p{L}*|figur\\p{L}*)", "(?:rendered in|rendrad i) 3d",
+  `3d[- ](?:stil|style|render\\p{L}*|grafik|${ILLUSTRATION}|animer\\p{L}*|figur\\p{L}*)`, "(?:rendered in|rendrad i) 3d",
 ].join("|"));
 /** Motiv som inte finns som foto, eller en uttrycklig beställning av en AI-bild. */
 const NOT_STOCKABLE = words([
