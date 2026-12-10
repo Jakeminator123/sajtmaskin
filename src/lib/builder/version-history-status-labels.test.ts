@@ -42,7 +42,8 @@ describe("versionHistoryStatusBadge — label/variant mapping", () => {
     ["retrying", "Ersatt", "outline"],
     ["blocked", "Blockerad", "outline"],
     ["failed", "Fel", "destructive"],
-    ["idle", "Utkast", "secondary"],
+    // Not «Utkast»: that read like the sketch's badge «Skiss» in the same list (felsyftning 5, 2026-12-10).
+    ["idle", "Ej kontrollerad", "secondary"],
   ];
 
   it.each(cases)("maps %s → %s (%s)", (status, label, variant) => {

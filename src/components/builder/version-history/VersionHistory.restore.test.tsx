@@ -252,3 +252,34 @@ describe("VersionHistory — kortet på begriplig svenska", () => {
     }
   });
 });
+
+// Ägarbeslut 2026-12-10: HTML-sidan före bygget heter «skiss» överallt. Version 1
+// från mejllänken bär märket «Skiss», och inget i listan heter «Utkast» längre.
+describe("VersionHistory — skissens version", () => {
+  it("märker mejllänkens version 1 «Skiss» och visar inget «Utkast» bredvid", () => {
+    render(
+      <VersionHistory
+        chatId="chat_1"
+        selectedVersionId={null}
+        onVersionSelect={vi.fn()}
+        versions={[
+          {
+            id: "ver_sketch",
+            versionId: "ver_sketch",
+            canPin: false,
+            versionNumber: 1,
+            createdAt: new Date("2026-12-10T10:00:00Z").toISOString(),
+            releaseState: "draft",
+            verificationState: "pending",
+            editKind: "kostnadsfri_draft",
+          } as never,
+        ]}
+        mutateVersions={vi.fn(async () => undefined)}
+      />,
+    );
+
+    const badge = screen.getByText("Skiss");
+    expect(badge.getAttribute("title")).toContain("förlaga");
+    expect(screen.queryByText("Utkast")).toBeNull();
+  });
+});

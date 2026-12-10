@@ -109,9 +109,16 @@ sidladdning), så samma mejl kan ge flera rader.
 Det första byggmeddelandet sätts ihop på servern när starten förbrukas och blir
 kundens eget första meddelande i chatten, på nivån Hög. Det innehåller företagets
 namn, bransch och ort och mottagarens svar (under en egen rubrik, citerade som
-data; överhoppade frågor utelämnas). Meddelandet innehåller aldrig registrets
-verksamhetstext, org.nr, e-post, telefon, kontaktperson eller adress.
+data; överhoppade frågor utelämnas). Meddelandet ber om en första version med
+skissen som förlaga, inte om att bygga vidare på den.
+Meddelandet innehåller aldrig registrets verksamhetstext, org.nr, e-post,
+telefon, kontaktperson eller adress.
 Källa: `src/lib/kostnadsfri/alina-start-prompt.ts`.
+
+Ordet (ägarbeslut 2026-12-10): i kundens texter heter HTML-sidan före bygget
+«skiss». Kontraktet säger på sina ställen «utkastet» om samma sida, och koden
+behåller `draft`, `quickDemo` och `kostnadsfri_draft`
+([glossaryn](../architecture/glossary.md), «Skiss»).
 
 Första bygget är en riktig första generering (ägarbeslut 2026-12-08). Utkastet
 sparas som chattens första version med `edit_kind = "kostnadsfri_draft"` och är
@@ -399,7 +406,7 @@ slutade», utan start och med samma kontroller, och ersätter sig själv i
 historiken. Nekar servern visar sidan samma besked som förut. En start som väntar
 (taket nåddes, eller byggarens första sändning lämnades tillbaka) är inget bygge:
 då visar sidan «Fortsätt där ni slutade» som förut, och starten körs i byggaren.
-Skissen finns kvar som version 1, märkt «Utkast», i byggarens versionshistorik.
+Skissen finns kvar som version 1, märkt «Skiss», i byggarens versionshistorik.
 Den långa reservadressen och länken med kod visar förslaget som förut.
 
 ### Stegen i registret (sedan 2026-12-07)

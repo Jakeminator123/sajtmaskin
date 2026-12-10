@@ -712,7 +712,8 @@ describe("ChatInterface — Alina i samma input", () => {
     await act(async () => { fireEvent.keyDown(textarea, { key: "Enter" }); });
 
     expect(textarea.value).toBe(text);
-    expect(vi.mocked(toast)).toHaveBeenCalledWith(expect.stringContaining("Utkastet finns kvar"));
+    // The customer's own text, never the sketch's phrase «Skissen finns kvar» (felsyftning 4, 2026-12-10).
+    expect(vi.mocked(toast)).toHaveBeenCalledWith(expect.stringContaining("Din text finns kvar"));
     expect(agent.send).not.toHaveBeenCalled();
     expect(build).not.toHaveBeenCalled();
   });

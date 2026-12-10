@@ -203,13 +203,13 @@ describe("AlinaBuildGuideCard", () => {
     expect(within(card).getByText(guide.tips[0].title)).toBeTruthy();
   });
 
-  it("säger under bygget att förhandsvisningen är utkastet och hur länge bygget brukar ta", () => {
+  it("säger under bygget att förhandsvisningen är skissen och hur länge bygget brukar ta", () => {
     renderCard({ startCollapsed: true });
     show();
     const card = screen.getByTestId("alina-build-guide");
     // Också i den hopfällda listen på mobil.
     expect(within(card).getByText(ALINA_BUILD_WAIT_NOTE)).toBeTruthy();
-    expect(ALINA_BUILD_WAIT_NOTE).toContain("utkastet");
+    expect(ALINA_BUILD_WAIT_NOTE).toContain("skissen");
     expect(ALINA_BUILD_WAIT_NOTE).toContain("6–8 minuter");
     // Högst två rader i huvudet, så att målfrågans val får plats under bygget.
     expect(ALINA_BUILD_WAIT_NOTE.length).toBeLessThanOrEqual(64);

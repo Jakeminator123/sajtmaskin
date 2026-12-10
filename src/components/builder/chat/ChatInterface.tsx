@@ -1027,7 +1027,7 @@ export function ChatInterface({
       const queued = chatId && options.mayQueue && !preparedSource &&
         queueUserBuild?.(chatId, payload.finalMessage, msgOpts);
       if (!queued && builderLocked) {
-        toast("Byggkön kunde inte ta emot ändringen. Ditt utkast finns kvar.");
+        toast("Byggkön kunde inte ta emot ändringen. Din text finns kvar.");
         return;
       }
       if (options.userBuild && !queued) clearMissionAwaitingResult();
@@ -1254,7 +1254,7 @@ export function ChatInterface({
     }
     if (route === "blocked") {
       // Samma text som etiketten vid Skicka: vad som hände och vad man kan göra.
-      toast(`${describeDecision(decision).hint} Utkastet finns kvar.`);
+      toast(`${describeDecision(decision).hint} Din text finns kvar.`);
       // «Försök igen om en stund» ska gå att göra: fråga health på nytt, så
       // nästa klick på Skicka når agenten om den har kommit tillbaka.
       if (decision.blockReason === "agent-unavailable") agent?.recheckHealth?.();
@@ -1316,7 +1316,7 @@ export function ChatInterface({
             onTurnSent?.();
           }
         },
-      }).catch(() => toast("Alina kunde inte ta emot frågan. Ditt utkast finns kvar."))
+      }).catch(() => toast("Alina kunde inte ta emot frågan. Din text finns kvar."))
         // Aldrig mottagen (eller klar): utkastet är ett vanligt utkast igen.
         .finally(settleAgentDispatch);
       return;
