@@ -36,7 +36,7 @@ describe("matchCapturedElement", () => {
   const registry = buildJsxElementRegistry(files);
   const button = {
     tag: "a", id: null, text: "Se lediga lektionstider",
-    className: "inline-flex rounded-lg bg-primary px-[23px] font-semibold text-primary-foreground",
+    className: "inline-flex mt-6 rounded-lg bg-primary px-[23px] font-semibold text-primary-foreground",
   };
 
   // ALINAPEK4: `<Link>` räknas nu som `a`, så knappen hittas i sin egen fil.
@@ -193,7 +193,16 @@ describe("komponenter som blir en känd tagg i sidan", () => {
     "  Hoppa till innehållet",
     "</a>",
   ]);
-  const registry = buildJsxElementRegistry([calendar, layout, page]);
+  // KM Tennis sidfot (BYGGEN-10): samma fasta text som menyn och remsan.
+  const footer = file("components/site-footer.tsx", [
+    '<nav aria-label="Sidfotsmeny" className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">',
+    '  <Link className="focus-link inline-flex min-h-10 items-center gap-1 font-semibold hover:underline" href="/boka">',
+    '    Boka lektion <ArrowUpRight aria-hidden="true" className="size-3.5" />',
+    "  </Link>",
+    '  <Link className="focus-link inline-flex min-h-10 items-center hover:underline" href="/turneringar">Turneringar</Link>',
+    "</nav>",
+  ]);
+  const registry = buildJsxElementRegistry([calendar, layout, page, footer]);
   // Som sidan ritar `<Button asChild>`: knappens grundklasser plus mallens.
   const heroButton = {
     tag: "a", id: null, text: "Boka en provlektion",
@@ -214,6 +223,16 @@ describe("komponenter som blir en känd tagg i sidan", () => {
   it("(a) en `<a>` vars text har ord som sidan inte visar vinner inte på ett gemensamt ord", () => {
     const withoutPage = buildJsxElementRegistry([calendar, layout]);
     expect(matchCapturedElement(withoutPage, heroButton)).toBeNull();
+  });
+
+  it("(b) sidfotslänken med samma fasta text vinner inte över menylänken vars klasser stämmer", () => {
+    const footerLink = registry.find((item) => item.filePath === "components/site-footer.tsx" && item.text === "Turneringar");
+    expect(footerLink).toBeDefined();
+    const match = matchCapturedElement(registry, {
+      tag: "a", id: null, text: "Turneringar",
+      className: "group relative flex min-h-12 items-center justify-center gap-2.5 text-[13px]",
+    });
+    expect(match?.item).toMatchObject({ filePath: "app/page.tsx", lineNumber: 16 });
   });
 
   it("(b) en span med bara {label} förlorar inte mot en span med fast, liknande text: ingen säker träff", () => {
@@ -264,5 +283,66 @@ describe("komponenter som blir en känd tagg i sidan", () => {
     const hint = long.slice(0, 80);
     expect(hint.length).toBe(80);
     expect(matchCapturedElement(own, { tag: "p", text: hint, className: "lead" })?.item.filePath).toBe("app/page.tsx");
+  });
+
+  it("tål att registret har kortat källans text mitt i ett ord", () => {
+    const long = "Vi erbjuder privatlektioner för alla nivåer, från nybörjare till tävlingsspelare, på banor i hela Stockholm " +
+      "och Solna under hela utomhussäsongen";
+    expect(long.length).toBeGreaterThan(140);
+    const own = buildJsxElementRegistry([file("app/page.tsx", [`<p className="lead">${long}</p>`])]);
+    expect(own[0]?.text?.length).toBe(140);
+    // Sidan visar också barnets text («Läs mer»), så sidans text är längre än källans.
+    expect(matchCapturedElement(own, { tag: "p", text: `${long} Läs mer`, className: "lead" })?.item.filePath)
+      .toBe("app/page.tsx");
+  });
+
+  it("ett gemensamt ord räcker inte när klasserna stämmer men texten har andra ord", () => {
+    const links = buildJsxElementRegistry([file("components/cta.tsx", ['<a href="/boka" className="btn">Boka direkt</a>'])]);
+    expect(matchCapturedElement(links, { tag: "a", text: "Boka en provlektion", className: "btn" })).toBeNull();
+  });
+
+  // Granskningen av #2164, F2: Asperös knapp på startsidan har ikonen före texten.
+  it("(a) en ikon före texten i `<Button asChild><Link>` gör inte att en kortare länk vinner", () => {
+    const aspero = buildJsxElementRegistry([
+      file("app/page.tsx", [
+        '<div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 sm:mt-8">',
+        '  <Button asChild className="action-button h-auto shadow-none">',
+        '    <Link href="/boka">',
+        '      <CalendarDays className="size-[17px]" strokeWidth={1.7} aria-hidden="true" />',
+        "      Boka service eller upptagning",
+        "    </Link>",
+        "  </Button>",
+        '  <Link href="/batstatus" className="text-link link-focus">Följ din båt</Link>',
+        "</div>",
+      ]),
+      file("app/tjanster/page.tsx", [
+        '<Link href="/boka?tjanst=upptagning" className="text-link link-focus mt-5">Boka upptagning <ArrowRight className="size-4" /></Link>',
+      ]),
+    ]);
+    expect(aspero.find((item) => item.filePath === "app/page.tsx" && item.lineNumber === 3)?.text)
+      .toBe("Boka service eller upptagning");
+    const match = matchCapturedElement(aspero, {
+      tag: "a", text: "Boka service eller upptagning",
+      className: "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium bg-primary " +
+        "text-primary-foreground h-9 px-4 py-2 action-button h-auto shadow-none",
+    });
+    expect(match?.item).toMatchObject({ filePath: "app/page.tsx", lineNumber: 3 });
+  });
+
+  it("flera element med samma poäng i toppen ger ingen säker träff", () => {
+    const images = buildJsxElementRegistry([
+      file("app/page.tsx", ['<Image src="/a.svg" alt="Bana" className="h-full w-full object-cover" />']),
+      file("components/product-card.tsx", ['<Image src="/b.svg" alt="Skål" className="h-full w-full object-cover" />']),
+    ]);
+    expect(matchCapturedElement(images, { tag: "img", text: null, className: "h-full w-full object-cover" })).toBeNull();
+  });
+
+  it("`asChild={false}` ritar komponenten själv, och knappens klasser läcker inte förbi barnet", () => {
+    const own = buildJsxElementRegistry([file("components/x.tsx", [
+      '<Button asChild={false} className="send">Skicka</Button>',
+      '<Button asChild className="btn"><Link href="/">Hem</Link></Button>',
+      '<a href="/om" className="plain">Om oss</a>',
+    ])]);
+    expect(own.map((item) => [item.tag, item.className])).toEqual([["button", "send"], ["a", "btn"], ["a", "plain"]]);
   });
 });

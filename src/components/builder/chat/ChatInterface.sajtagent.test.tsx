@@ -1875,6 +1875,34 @@ describe("en punkt från inspektörsbron, utan bild", () => {
     expect(build).not.toHaveBeenCalled();
   });
 
+  it("Enter med tom ruta och en punkt skickar standardfrågan i Fråga", async () => {
+    const agent = makeAgent(); sajtagent.value = agent;
+    render(<ComposerUnderTest chatId="chat_1" projectId="project_1" onSendMessage={vi.fn()} />);
+    fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
+    bridgePoint();
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("textbox", { name: "Skriv en uppdatering" }), { key: "Enter" });
+    });
+    expect(agent.send).toHaveBeenCalledExactlyOnceWith("Vad är det jag har markerat?", expect.anything());
+  });
+
+  // Tom text släpps bara när standardfrågan når Alina. När hon inte nås ska
+  // Enter inte heller göra något (förut gick turen till spärren och ett besked).
+  it("släpper inte tom text när Alina inte nås", async () => {
+    const { toast } = await import("sonner");
+    vi.mocked(toast).mockClear();
+    const agent = makeAgent({ available: false, configured: true }); sajtagent.value = agent;
+    render(<ComposerUnderTest chatId="chat_1" projectId="project_1" onSendMessage={vi.fn()} />);
+    fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
+    bridgePoint();
+    expect((screen.getByRole("button", { name: "Skicka" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("textbox", { name: "Skriv en uppdatering" }), { key: "Enter" });
+    });
+    expect(agent.send).not.toHaveBeenCalled();
+    expect(vi.mocked(toast)).not.toHaveBeenCalled();
+  });
+
   it("Bygg-läget spärrar tom text med en punkt, och knappen ser avstängd ut", async () => {
     const agent = makeAgent(); sajtagent.value = agent;
     const build = vi.fn();

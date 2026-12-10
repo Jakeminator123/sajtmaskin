@@ -85,7 +85,27 @@ function getStaticAttribute(attrs: string, name: "className" | "class" | "id"): 
   );
   const match = attrs.match(attrRegex);
   if (!match?.[2]) return null;
-  return match[2].trim() || null;
+  // I en mall (`…${villkor ? "a" : ""}`) är bara texten utanför `${…}` säker.
+  const value = match[1] === "`" ? withoutTemplateExpressions(match[2]) : match[2];
+  return value.replace(/\s+/g, " ").trim() || null;
+}
+
+function withoutTemplateExpressions(value: string): string {
+  let out = "";
+  let depth = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    if (depth === 0 && value[i] === "$" && value[i + 1] === "{") {
+      depth = 1;
+      i += 1;
+      out += " ";
+    } else if (depth > 0) {
+      if (value[i] === "{") depth += 1;
+      else if (value[i] === "}") depth -= 1;
+    } else {
+      out += value[i];
+    }
+  }
+  return out;
 }
 
 function getLineNumber(content: string, index: number): number {
@@ -96,9 +116,19 @@ function getLineNumber(content: string, index: number): number {
   return line;
 }
 
+// Självstängande taggar först i innehållet (`<Icon … />`, `<br />`).
+const LEADING_SELF_CLOSING_RE = /^(?:\s*<[A-Za-z][\w.-]*\b(?:[^<>{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\/>)+/;
+
+/**
+ * Texten före elementets första barn. En ikon före texten
+ * (`<Link><CalendarPlus /> Boka tid</Link>`) hoppas över; förut blev texten
+ * null och en kortare länk vars ord fanns i sidans text vann (granskningen av
+ * #2164, F2).
+ */
 function extractPossibleText(content: string, fromIndex: number): string | null {
-  const nextChunk = content.slice(fromIndex, fromIndex + 220);
-  const beforeNextTag = nextChunk.split("<")[0] || "";
+  const rest = content.slice(fromIndex, fromIndex + 600);
+  const afterIcons = rest.slice(rest.match(LEADING_SELF_CLOSING_RE)?.[0].length ?? 0);
+  const beforeNextTag = afterIcons.slice(0, 220).split("<")[0] || "";
   return normalizeText(beforeNextTag);
 }
 
@@ -129,7 +159,8 @@ export function buildJsxElementRegistry(files: FileNode[]): JsxElementRegistryIt
       const ownClassName = getStaticAttribute(attrs, "className") || getStaticAttribute(attrs, "class");
       const inheritedClassName: string | null = slotClassName;
       slotClassName = null;
-      if (/^[A-Z]/.test(name) && !wholeTag.endsWith("/>") && /(?:^|\s)asChild(?=[\s=/]|$)/.test(attrs)) {
+      if (/^[A-Z]/.test(name) && !wholeTag.endsWith("/>") &&
+        /(?:^|\s)asChild(?:\s*=\s*\{\s*true\s*\})?(?=[\s/]|$)/.test(attrs)) {
         slotClassName = [inheritedClassName, ownClassName].filter(Boolean).join(" ") || null;
         continue;
       }
@@ -204,6 +235,13 @@ function classOverlap(a: string, b: string): number {
   return hits / Math.max(setA.size, setB.size);
 }
 
+function classesShown(hintClassName: string, sourceClassName: string): boolean {
+  const shown = new Set(hintClassName.split(/\s+/).filter(Boolean));
+  return sourceClassName.split(/\s+/).filter(Boolean).every((cls) => shown.has(cls));
+}
+
+const SCORE_EPSILON = 1e-9;
+
 // Bryggan kortar sidans text till 80 eller 160 tecken (inspect-bridge-script).
 const HINT_TEXT_MAX = 80;
 
@@ -245,6 +283,7 @@ export function matchCapturedElement(
   if (registry.length === 0) return null;
 
   let best: RegistryMatch | null = null;
+  let tied = false;
 
   for (const item of registry) {
     let score = 0;
@@ -261,6 +300,11 @@ export function matchCapturedElement(
     }
 
     if (hint.className && item.className) {
+      // Samma princip som för texten: källans fasta klasser står alltid i
+      // sidan. En klass som sidan saknar betyder ett annat element. Utan
+      // regeln vann sidfotslänken «Turneringar» på texten över menylänken
+      // `<Link>{label}</Link>` vars klasser stämde (granskningen av #2164, F1).
+      if (!idMatches && !classesShown(hint.className, item.className)) continue;
       score += classOverlap(hint.className, item.className) * 40;
     }
 
@@ -277,10 +321,15 @@ export function matchCapturedElement(
 
     if (score <= 30) continue;
 
-    if (!best || score > best.score) {
+    if (!best || score > best.score + SCORE_EPSILON) {
       best = { item, score };
+      tied = false;
+    } else if (Math.abs(score - best.score) <= SCORE_EPSILON) {
+      tied = true;
     }
   }
 
-  return best;
+  // Två element med samma poäng i toppen (bilder med samma klasser) går inte
+  // att skilja: hellre ingen säker träff än det första i sorteringen.
+  return tied ? null : best;
 }
