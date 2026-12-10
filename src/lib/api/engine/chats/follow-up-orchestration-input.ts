@@ -46,7 +46,7 @@ export interface BuildFollowUpOrchestrationInputParams {
     | "complexityHint"
     | "buildIntentExplicit"
   > &
-    Partial<Pick<ParsedChatRequestMeta, "buildMethod" | "initBuildChoices" | "variantBriefCandidateIds" | "buildOrder">>;
+    Partial<Pick<ParsedChatRequestMeta, "buildMethod" | "initBuildChoices" | "variantBriefCandidateIds" | "buildOrder" | "campaignDraftLead">>;
   resolvedImageGenerations: boolean;
   designReferences: OrchestrationInput["designReferences"];
   /**
@@ -252,6 +252,8 @@ export function buildFollowUpOrchestrationInput(
     designThemePreset: params.parsedMeta.designThemePreset,
     designReferences: params.designReferences,
     requestAttachments: params.requestAttachments,
+    // Set only by the campaign's first-build phase (`parsedMeta.campaignDraftLead`).
+    ...(params.parsedMeta.campaignDraftLead && { campaignDraftLeads: true }),
     persistedScaffoldId: params.persistedScaffoldId,
     previousFilesCount: params.previousFilesCount,
     generationMode: params.hasFollowUpBase ? "followUp" : undefined,
