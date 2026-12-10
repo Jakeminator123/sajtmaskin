@@ -569,10 +569,16 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
     window.addEventListener("sajtmaskin:builder-version-saved", saved);
     try {
       const { result } = createHarness({ activeVersionId: "base" });
-      const changeNotApplied = { reason: "Ändringsskyddet stoppade den eftersom den tog bort ett formulär, och jag kunde inte bekräfta att du bad om det." };
-      handleSseStream.mockResolvedValue({ versionIdFromStream: "copy", savedVersionId: "copy", changeNotApplied });
-      await send(result, "Ta bort alla rader där det står «anges senare».");
-      expect(saved.mock.calls[0]?.[0].detail).toMatchObject({ chatId: "chat_1", versionId: "copy", baseVersionId: "base", changeNotApplied });
+      // Ägarbeslut 2026-12-10: no version is created, so the result names the base.
+      const reason = "Ändringsskyddet stoppade den eftersom den tog bort ett formulär, och jag kunde inte bekräfta att du bad om det.";
+      handleSseStream.mockResolvedValue({ versionIdFromStream: null, changeNotApplied: { reason, baseVersionId: "base" } });
+      const outcome = await send(result, "Ta bort alla rader där det står «anges senare».");
+      expect(outcome).not.toHaveProperty("versionId");
+      expect(saved).toHaveBeenCalledOnce();
+      const detail = saved.mock.calls[0]?.[0].detail;
+      expect(detail).toMatchObject({ chatId: "chat_1", versionId: "base", baseVersionId: "base", changeNotApplied: { reason } });
+      expect(detail.changeNotApplied).toEqual({ reason });
+      expect(typeof detail.outcomeId).toBe("string");
     } finally {
       window.removeEventListener("sajtmaskin:builder-version-saved", saved);
     }
