@@ -30,9 +30,14 @@ Purpose and architecture
   without service_tier would run on the OpenAI project's setting, which has
   served Fast at twice the standard price. OpenClaw treats serviceTier as an
   inherited default: the Fast route's per-run fastMode still sends priority.
-  The app only uses the Fast route for turns on the light lane
-  (openClawRouteAllowsFast); balanced, strong and alina-init turns go to the
-  standard route. The boot log line "Config written" shows openaiServiceTier.
+  The app only uses the Fast route for questions and small talk
+  (openClawRouteAllowsFast): the light lane, and balanced turns that carry
+  only the file manifest. Strong-lane turns, alina-init, turns with code in
+  the context (the page's excerpt or the whole code), rounds with a lookup
+  (files, web, register, domain, block source), turns with an attachment and
+  every turn while routing is off go to the standard route on the same agent. The app offers
+  the Fast setting only while routing is on. The boot log line
+  "Config written" shows openaiServiceTier.
 - The image build verifies the original module hashes before applying the
   version-specific patch. Recheck these routes and the outbound OpenAI
   service_tier on each OpenClaw upgrade.
@@ -83,14 +88,14 @@ Committed safe defaults in render.yaml:
 - OPENCLAW_GATEWAY_PORT=10000
 - OPENCLAW_GATEWAY_BIND=loopback (also enforced for existing Render services)
 - OPENCLAW_HEARTBEAT_EVERY=0m
-
-Optional, not in the Blueprint: OPENAI_SERVICE_TIER (unset = default).
 - OPENCLAW_MODEL_PRIMARY=openai/gpt-6.2-astra
 - OPENCLAW_MODEL_FALLBACK=openai/gpt-6.2-sol
 - OPENCLAW_MODEL_BALANCED=openai/gpt-6.2-sol
 - OPENCLAW_MODEL_BALANCED_FALLBACK=openai/gpt-6.2-astra
 - OPENCLAW_MODEL_FAST=openai/gpt-6.2-sol
 - OPENCLAW_MODEL_FAST_FALLBACK=openai/gpt-6.1-terra
+
+Optional, not in the Blueprint: OPENAI_SERVICE_TIER (unset = default).
 
 The config generator validates URL/model envs, JSON-serializes all values and
 writes /root/.openclaw/openclaw.json with mode 0600. Never build JSON via shell
