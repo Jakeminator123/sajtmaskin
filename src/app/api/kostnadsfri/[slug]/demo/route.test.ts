@@ -79,6 +79,26 @@ describe("private demo endpoint", () => {
     expect(await (await send({ kind: "state" })).json()).toMatchObject({ verifying: 0, inBuilder: false });
   });
 
+  // A D5 cost guard withholds the free build while slots are still open: the
+  // builder's credit gate refuses it, so the page must not count those slots.
+  it("shows no free change left when a cost guard blocks the free build", async () => {
+    draft.demoUserId = "synthetic";
+    row.extra_data = { quickDemo: draft, quickBuilder: {
+      version: 1, projectId: "demo-project", chatId: "demo-chat", initialVersionId: "v1",
+      priorTextEdits: 0, expiresAt: draft.expiresAt, origin: "mail",
+    } };
+    for (const quickBlocked of ["failed_attempts", "daily_cap", "disabled"] as const) {
+      api.policy.mockResolvedValue({ quickRemaining: 2, quickVerifying: 0, benefit: null, quickBlocked });
+      for (const kind of ["state", "view"] as const) {
+        const state = await (await send({ kind, editKey })).json();
+        expect(state).toMatchObject({ remaining: 0, verifying: 0, inBuilder: true });
+      }
+    }
+    // A slot still being verified keeps its own count; only the open slots are withheld.
+    api.policy.mockResolvedValue({ quickRemaining: 3, quickVerifying: 1, benefit: null, quickBlocked: "daily_cap" });
+    expect(await (await send({ kind: "state", editKey })).json()).toMatchObject({ remaining: 0, verifying: 1 });
+  });
+
   // Återinträde (ägarbeslut 2026-12-07): after the proposal's time limit or the
   // invitation's end date, an opened builder is still reachable, nothing else is.
   it("only shows the state and opens the builder of an opened proposal after its time limit and the end date", async () => {
