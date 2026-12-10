@@ -109,6 +109,12 @@ export interface OpenClawSendOptions {
   proposalReference?: AgentProposalReference;
   /** Positive transport acceptance, independent of the eventual model reply. */
   onDispatchAccepted?: () => void;
+  /**
+   * The caller's composer keeps text, markings and attachments until
+   * `onDispatchAccepted` (the builder). Only then may a refused turn say they
+   * are still there.
+   */
+  keepsDraftUntilAccepted?: boolean;
   /** Keep rejected automatic digests out of the conversation while their receipt is retried. */
   hideUnacceptedResponse?: boolean;
   /**
@@ -540,6 +546,7 @@ export function useOpenClawChat() {
             updateAssistantMessage(placeholderId, openClawRateLimitAnswer({
               readTaskLimit: parsedCode === OPENCLAW_READ_TASK_LIMIT,
               retryAfterSeconds: retryAfterSeconds(res.headers.get("Retry-After"), parsedRetryAfter),
+              draftKept: options?.keepsDraftUntilAccepted === true,
             }));
             return;
           }

@@ -11,6 +11,8 @@ export type JsxElementRegistryItem = {
   src?: string | null;
   filePath: string;
   lineNumber: number;
+  /** 1-baserad kolumn för taggens `<` på raden. Elementmenyn tar exakt den taggen. */
+  column?: number;
 };
 
 // Attributen får innehålla `{…}` med `>` i (`onClick={() => välj(dag)}`,
@@ -105,17 +107,18 @@ function getStaticAttribute(attrs: string, name: "className" | "class" | "id"): 
 }
 
 /**
- * Ett fast `alt` eller `src`: `alt="…"`, `alt='…'` eller `alt={"…"}`. Ett
- * uttryck (`src={bild.url}`, en mall med `${…}`) räknas inte: värdet i sidan
- * går inte att veta. Attributet måste stå för sig självt, så `data-src` räknas
- * inte som `src`.
+ * Ett fast `alt` eller `src`: `alt="…"`, `alt='…'` eller `alt={"…"}`; `alt=""`
+ * ger `""`. `null` betyder okänt: ett uttryck (`src={bild.url}`, en mall med
+ * `${…}`), inget attribut, eller spridda attribut (`{...bild}`) som kan sätta
+ * värdet. Attributet måste stå för sig självt, så `data-src` räknas inte.
  */
 function getFixedImageAttribute(attrs: string, name: "alt" | "src"): string | null {
+  if (/\{\s*\.\.\./.test(attrs)) return null;
   const match = attrs.match(
     new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|\\{\\s*(?:"([^"]*)"|'([^']*)')\\s*\\})`),
   );
-  const value = match ? (match[1] ?? match[2] ?? match[3] ?? match[4] ?? "") : "";
-  return value.replace(/\s+/g, " ").trim() || null;
+  if (!match) return null;
+  return (match[1] ?? match[2] ?? match[3] ?? match[4] ?? "").replace(/\s+/g, " ").trim();
 }
 
 /**
@@ -221,6 +224,7 @@ export function buildJsxElementRegistry(files: FileNode[]): JsxElementRegistryIt
         ...(image && { alt: getFixedImageAttribute(attrs, "alt"), src: getFixedImageAttribute(attrs, "src") }),
         filePath: file.path,
         lineNumber,
+        column: index - (content.lastIndexOf("\n", index - 1) + 1) + 1,
       });
     }
   }
@@ -343,21 +347,63 @@ function textSimilarity(hintText: string, sourceText: string): number {
 // Bryggan kortar `alt` och `src` till 160 tecken (inspect-bridge-script).
 const HINT_ATTRIBUTE_MAX = 160;
 
+type ImageValueCheck = "same" | "different" | "unknown";
+
 /**
- * Sidans `alt` eller `src` är källans fasta värde. Next.js kan skriva om en
- * bilds `src` till `/_next/image?url=…`; då jämförs adressen i `url`.
+ * Jämför sidans `alt` eller `src` med källans fasta värde. `unknown` när
+ * något av dem saknas: källan har ett uttryck eller spridda attribut, eller
+ * bryggan skickade inget. Next.js kan skriva om `src` till
+ * `/_next/image?url=…`; då gäller adressen i `url`, och en adress som inte
+ * går att avkoda är okänd. Bryggan kortar värden till 160 tecken: ett kortat
+ * värde jämförs som början av källans.
  */
-function fixedImageValueShown(shown: string | null | undefined, source: string | null | undefined): boolean {
-  if (!shown || !source) return false;
-  const value = shown.replace(/\s+/g, " ").trim();
-  const values = [value];
-  const optimized = URL.parse(value, "http://sidan.invalid");
-  if (optimized?.pathname.endsWith("/_next/image")) {
-    const inner = optimized.searchParams.get("url");
-    if (inner) values.push(inner);
+function compareImageValue(
+  name: "alt" | "src",
+  shown: string | null | undefined,
+  source: string | null | undefined,
+): ImageValueCheck {
+  if (shown === undefined || source === null || source === undefined) return "unknown";
+  // Bryggan skickar `null` för ett tomt eller saknat attribut. Ett tomt `alt`
+  // är ett värde; en bild utan `src` i sidan säger inget om källan.
+  if (shown === null && name === "src") return "unknown";
+  // Kortat före trimningen: bryggans 160 tecken kan sluta med ett mellanslag.
+  const truncated = (shown ?? "").length >= HINT_ATTRIBUTE_MAX;
+  const value = (shown ?? "").replace(/\s+/g, " ").trim();
+  let page = value;
+  if (name === "src") {
+    let optimized: URL | null = null;
+    try {
+      optimized = new URL(value, "http://sidan.invalid");
+    } catch {
+      optimized = null;
+    }
+    if (optimized?.pathname.endsWith("/_next/image")) {
+      const inner = optimized.searchParams.get("url");
+      if (!inner || inner.includes("\uFFFD")) return "unknown";
+      // En kortad adress kan sluta mitt i en `%xx`; den kom då inte med.
+      page = truncated ? inner.replace(/%[0-9a-f]?$/i, "") : inner;
+    }
   }
-  return values.some((entry) => entry === source ||
-    (entry.length >= HINT_ATTRIBUTE_MAX && source.startsWith(entry)));
+  if (page === source || (truncated && source.startsWith(page))) return "same";
+  return "different";
+}
+
+/**
+ * Delad topp bland bilder: ta bort toppkandidater vars FASTA `alt` eller
+ * `src` skiljer sig från sidans. Okända värden stannar. `confirmed` räknar
+ * hur många fasta värden som stämmer.
+ */
+function imageTwinsLeft(hint: CapturedElementHint, tops: RegistryMatch[]) {
+  const left: { entry: RegistryMatch; confirmed: number }[] = [];
+  for (const entry of tops) {
+    const checks = [
+      compareImageValue("alt", hint.alt, entry.item.alt),
+      compareImageValue("src", hint.src, entry.item.src),
+    ];
+    if (checks.includes("different")) continue;
+    left.push({ entry, confirmed: checks.filter((check) => check === "same").length });
+  }
+  return left;
 }
 
 const NO_MATCH: RegistryMatchResult = { match: null, candidates: null };
@@ -417,14 +463,6 @@ export function matchCapturedElementWithCandidates(
       score += 50;
     }
 
-    // Som `id`: ett fast `alt` eller `src` som stämmer skiljer bilder med
-    // samma klasser åt (fel 15: tre `Image` med samma klasser gav alltid
-    // ingen träff). Värden ur uttryck finns inte i registret och räknas inte.
-    if (item.tag === "img" &&
-      (fixedImageValueShown(hint.alt, item.alt) || fixedImageValueShown(hint.src, item.src))) {
-      score += 50;
-    }
-
     if (hint.className && item.className) {
       // Samma princip som för texten: källans fasta klasser står alltid i
       // sidan. En klass som sidan saknar betyder ett annat element. Utan
@@ -455,16 +493,27 @@ export function matchCapturedElementWithCandidates(
   if (scored.length === 0) return NO_MATCH;
   const top = Math.max(...scored.map((entry) => entry.score));
   const tops = scored.filter((entry) => top - entry.score <= SCORE_EPSILON);
-  const [first] = tops;
-  if (!first) return NO_MATCH;
-  const lineNumbers = [...new Set(tops.map((entry) => entry.item.lineNumber))].sort((a, b) => a - b);
-  const oneFile = tops.every((entry) => entry.item.filePath === first.item.filePath);
-  // En ensam topp, eller flera element på samma rad i samma fil: fil och rad är säkra.
-  if (tops.length === 1 || (oneFile && lineNumbers.length === 1)) return { match: first, candidates: null };
+  if (tops.length === 1) return { match: tops[0] ?? null, candidates: null };
 
-  // Två element med samma poäng i toppen (bilder med samma klasser) går inte
-  // att skilja: hellre ingen säker rad än den första i sorteringen. Filen ges
-  // bara när den är entydig.
-  if (!oneFile || lineNumbers.length > SOURCE_LINE_CANDIDATES_MAX) return NO_MATCH;
+  // Delad topp. Bilder med samma klasser (fel 15) skiljs åt av fasta `alt`
+  // och `src`, aldrig av poäng: en kandidat vars fasta värde skiljer sig från
+  // sidans är en annan bild. Står exakt en kvar och den har ett fast värde
+  // som stämmer är den säker.
+  let left = tops;
+  if (hint.tag === "img") {
+    const twins = imageTwinsLeft(hint, tops);
+    const [only] = twins;
+    if (twins.length === 1 && only && only.confirmed > 0) return { match: only.entry, candidates: null };
+    left = twins.map((twin) => twin.entry);
+  }
+  const [first] = left;
+  if (!first) return NO_MATCH;
+  const lineNumbers = [...new Set(left.map((entry) => entry.item.lineNumber))].sort((a, b) => a - b);
+  const oneFile = left.every((entry) => entry.item.filePath === first.item.filePath);
+  if (left.length === 1 || !oneFile || lineNumbers.length > SOURCE_LINE_CANDIDATES_MAX) return NO_MATCH;
+  // Flera element på samma rad i samma fil: fil och rad är säkra.
+  if (lineNumbers.length === 1) return { match: first, candidates: null };
+  // Annars går de inte att skilja: hellre rätt fil och kandidatraderna än
+  // den första i sorteringen. Filen ges bara när den är entydig.
   return { match: null, candidates: { filePath: first.item.filePath, lineNumbers } };
 }

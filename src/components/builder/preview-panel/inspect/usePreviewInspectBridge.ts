@@ -1,6 +1,7 @@
 "use client";
 
 import { INSPECT_BRIDGE_MESSAGE } from "@/lib/builder/inspect-bridge-feature";
+import type { InspectCodeLocation } from "@/lib/builder/inspect-element-actions";
 import { dispatchInspectCaptureEvent } from "@/lib/builder/inspect-events";
 import { readInspectSvgTarget, type InspectSvgTarget } from "@/lib/builder/inspect-svg-target";
 import type { BridgeSectionCandidate } from "@/lib/builder/section-analyzer";
@@ -122,7 +123,18 @@ function originForUrl(url: string | null): string | null {
   }
 }
 
-function matchForElement(
+/**
+ * Var elementmenyn ska leta: registrets fil, rad och kolumn. Kolumnen pekar
+ * ut exakt taggen när raden har flera (granskningen av #2176, F2).
+ */
+export function bridgePickLocation(pick: Pick<BridgePick, "match">): InspectCodeLocation | null {
+  if (!pick.match) return null;
+  const { filePath, lineNumber, column } = pick.match.item;
+  return { filePath, lineNumber, ...(column !== undefined && { column }) };
+}
+
+/** Bryggans element mot registret; `alt` och `src` skiljer bildtvillingar åt. */
+export function matchForElement(
   registry: JsxElementRegistryItem[],
   element: BridgeElement,
 ): RegistryMatchResult {

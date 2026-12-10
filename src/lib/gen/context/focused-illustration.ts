@@ -23,7 +23,7 @@ export function readFocusedIllustration(prompt: string): FocusedIllustration | u
   const svgSelectors = selectors.filter((selector) => SVG_SELECTOR.test(selector));
   if (!svgSelectors.length) return;
   const anchors = [...new Set(svgSelectors.flatMap((selector) => /(?:^|[\s>+~])#([a-z][\w-]{0,100})(?=[\s>+~.:\[]|$)/i.exec(selector)?.[1] ?? []))];
-  const paths = Array.from(prompt.slice(marker).matchAll(/^\s*(?:-\s*)?Källfil:\s*((?:[\w@.()-]+\/)+[\w.-]+\.[jt]sx)(?::\d+)?\s*$/gim), ([, path]) => path);
+  const paths = Array.from(prompt.slice(marker).matchAll(/^\s*(?:-\s*)?Källfil:\s*((?:[\w@.()-]+\/)+[\w.-]+\.[jt]sx)(?::\d+| \(osäker rad: en av raderna [\d, ]+\))?\s*$/gim), ([, path]) => path);
   const requestedText = /(?:står|stå|read|say|text|(?:titel(?:n)?|rubrik(?:en)?|tryck(?:et)?|title|heading)\b[^.\n]{0,80}?\b(?:till|to))\s+["“”«'’]([^"“”»'’\n]{1,100})["“”»'’]/iu.exec(request)?.[1]?.trim();
   return {
     ...(anchors.length === 1 && svgSelectors.length === 1 && { anchor: anchors[0] }),

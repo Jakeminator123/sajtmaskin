@@ -1005,6 +1005,8 @@ describe("ChatInterface — Alina i samma input", () => {
     const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;
     expect(input.value).toBe("Vad tycker du om startsidan?");
     expect(useOpenClawStore.getState().preparedFill).toBe(fill);
+    // Bara därför får ett 429 säga att texten ligger kvar i rutan (granskningen av #2176, F3).
+    expect(agent.send).toHaveBeenCalledWith(fill.value, expect.objectContaining({ keepsDraftUntilAccepted: true }));
     act(() => accepted?.());
     expect(input.value).toBe("");
     expect(useOpenClawStore.getState().preparedFill).toBeNull();

@@ -193,6 +193,12 @@ describe("källfil utan säker rad", () => {
     expect(buildInspectPointsDataBlock([withSource("app/page.tsx", null, [72])])).toContain("  - Källfil: app/page.tsx\n");
   });
 
+  it("kandidatraderna är heltal över noll, högst tio", () => {
+    const many = withSource("app/page.tsx", null, [2.5, 0, -3, ...Array.from({ length: 12 }, (_, index) => index + 1)]);
+    expect(buildInspectPointsDataBlock([many]))
+      .toContain("  - Källfil: app/page.tsx (osäker rad: en av raderna 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)\n");
+  });
+
   it("fel 13: utan träff säger Alinas block det, byggmotorns prompt är oförändrad", () => {
     const point = withSource(null, null);
     expect(buildInspectPointsDataBlock([point])).toContain("  - Källfil: ingen säker träff i koden för det här elementet");

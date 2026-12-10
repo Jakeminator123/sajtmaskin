@@ -305,6 +305,9 @@ describe("Alina ber själv om en bild av en sida (ALINABILD)", () => {
     ownedSite();
     await answerOpenClawReadTask(request, { pageView }, "[Sidbild] Alina bad att få se /om-oss (mobil).", { context });
     expect(withRateLimit).toHaveBeenLastCalledWith(request, "openclaw:page-view", expect.any(Function), expect.objectContaining({ failClosedOnTimeout: true }));
+    // Alinas egna sidbilder är inte kundens gräns: deras 429 får inte säga
+    // «gränsen för frågor med markering …» (granskningen av #2176, M19).
+    expect(withRateLimit.mock.lastCall?.[3]?.rateLimitErrorCode).toBeUndefined();
     getMediaLibraryItemById.mockResolvedValue({ blob_url: "https://files.public.blob.vercel-storage.com/owner/media/a.png", mime_type: "image/png" });
     await answerOpenClawReadTask(request, { attachmentIds: [42], pageView }, "Vad är det här?", { context });
     expect(withRateLimit).toHaveBeenLastCalledWith(request, "openclaw:read-task", expect.any(Function), expect.objectContaining({ failClosedOnTimeout: true }));
@@ -546,6 +549,17 @@ describe("markerat element i förhandsvisningen (ALINAPEK)", () => {
     expect(block).toContain("  - Källfil: app/page.tsx (osäker rad: en av raderna 72, 88, 104)");
     expect(block).toContain("Står det «osäker rad» är filen säker men raden en av de uppräknade");
     expect(block).not.toContain("ingen säker träff i koden");
+  });
+
+  it("servern kortar kandidatraderna till de tio första som skickats, och en punkt med decimalrader släpps", async () => {
+    // Bryggan skickar högst tio; servern tar de tio första innan prompten sorterar.
+    const { payload } = await ask({ focusPoints: [point({ tag: "img", sourceLine: null,
+      sourceLineCandidates: [20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 1, 2] })] });
+    expect(blockOf(textOf(payload)))
+      .toContain("  - Källfil: app/page.tsx (osäker rad: en av raderna 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)\n");
+    create.mockClear();
+    const decimals = await ask({ focusPoints: [point({ tag: "img", sourceLine: null, sourceLineCandidates: [2.5, 3] })] });
+    expect(textOf(decimals.payload)).not.toContain("[MARKERAT ELEMENT]");
   });
 
   // F5 (Jakob 2026-12-10): Alina läser inte markeringen dubbelt.

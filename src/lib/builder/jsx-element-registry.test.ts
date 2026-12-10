@@ -558,11 +558,17 @@ describe("ALINAPEK5: alt och src, och rätt fil med osäker rad", () => {
     expect(matchCapturedElement(registry, { tag: "img", className: cover, text: null, alt: "Racket vid baslinjen", src: optimized })
       ?.item.lineNumber).toBe(17);
     expect(matchCapturedElement(registry, {
-      tag: "img", className: cover, text: null, src: "https://images.unsplash.com/photo-1554068865?w=850&h=490&fit=crop&q=80",
+      tag: "img", className: cover, text: null,
+      alt: "En tennisspelare tränar sin forehand på en utomhusbana.",
+      src: "https://images.unsplash.com/photo-1554068865?w=850&h=490&fit=crop&q=80",
     })?.item.lineNumber).toBe(10);
+    // Utan sidans alt är rad 2 okänd (src ur ett uttryck): rätt fil, osäker rad.
+    expect(matchCapturedElementWithCandidates(registry, {
+      tag: "img", className: cover, text: null, src: "https://images.unsplash.com/photo-1554068865?w=850&h=490&fit=crop&q=80",
+    })).toEqual({ match: null, candidates: { filePath: "app/page.tsx", lineNumbers: [2, 10] } });
   });
 
-  it("fel 15: värden ur uttryck och andra attribut räknas inte, och bryggans kortade värde räcker", () => {
+  it("fel 15: värden ur uttryck och andra attribut är okända, och bryggans kortade värde räcker", () => {
     const registry = buildJsxElementRegistry([file("app/galleri.tsx", [
       '<img data-src="/a.jpg" alt={rubrik} className="bild" />',
       '<img src="/b.jpg" data-alt="Skål" className="bild" />',
@@ -571,11 +577,18 @@ describe("ALINAPEK5: alt och src, och rätt fil med osäker rad", () => {
     expect(registry.map((item) => [item.alt, item.src])).toEqual([
       [null, null], [null, "/b.jpg"], ["Lång beskrivning ".repeat(12).trim(), null],
     ]);
-    // `data-src` är inte `src`: ingen bild får extra poäng, toppen är delad.
-    expect(matchCapturedElement(registry, { tag: "img", className: "bild", src: "/a.jpg", alt: "Skål" })).toBeNull();
-    expect(matchCapturedElement(registry, {
+    // `data-src` är inte `src`: rad 1 är okänd och står ensam kvar utan ett
+    // fast värde som stämmer. Ingen träff.
+    expect(matchCapturedElementWithCandidates(registry, { tag: "img", className: "bild", src: "/a.jpg", alt: "Skål" }))
+      .toEqual({ match: null, candidates: null });
+    // Sidans alt är kortat till 160 tecken men stämmer med rad 3. Rad 1 och 2
+    // har inget fast alt, och sidans src saknas: de är okända och stannar.
+    expect(matchCapturedElementWithCandidates(registry, {
       tag: "img", className: "bild", alt: "Lång beskrivning ".repeat(12).trim().slice(0, 160),
-    })?.item.lineNumber).toBe(3);
+    })).toEqual({ match: null, candidates: { filePath: "app/galleri.tsx", lineNumbers: [1, 2, 3] } });
+    expect(matchCapturedElement(registry, {
+      tag: "img", className: "bild", alt: "Lång beskrivning ".repeat(12).trim().slice(0, 160), src: "/c.jpg",
+    })).toBeNull();
   });
 
   it("rätt fil, osäker rad: lika toppkandidater i samma fil ger filen och raderna, ingen säker träff", () => {
@@ -621,5 +634,164 @@ describe("ALINAPEK5: alt och src, och rätt fil med osäker rad", () => {
     expect(sourceTagNames("IMG")).toEqual(["img", "Image"]);
     expect(sourceTagNames("button")).toEqual(["button", "Button"]);
     expect(sourceTagNames("h1")).toEqual(["h1"]);
+  });
+});
+
+// Granskningen av #2176 (F1): alt och src skiljer tvillingar åt, de ger inga
+// poäng. Bara när toppen är delad tas kandidater med ett FAST värde som
+// skiljer sig från sidans bort; uttryck, mallar och spridda attribut är
+// okända och stannar. Exakt en kvar med ett fast värde som stämmer: säker.
+// Flera kvar i samma fil: rätt fil, osäker rad. Annars ingen träff.
+// Förväntningarna är satta från regeln innan testerna kördes.
+describe("bildtvillingar: alt och src som skiljare (granskningen av #2176)", () => {
+  type Hint = Parameters<typeof matchCapturedElementWithCandidates>[1];
+  const f = (path: string, lines: string[]) => ({
+    name: path.split("/").pop()!, path, type: "file" as const, content: lines.join("\n"),
+  });
+  const enc = (url: string) => `/_next/image?url=${encodeURIComponent(url)}&w=3840&q=75`;
+  const outcome = (files: ReturnType<typeof f>[], hint: Hint): string => {
+    const result = matchCapturedElementWithCandidates(buildJsxElementRegistry(files), hint);
+    if (result.match) return `${result.match.item.filePath}:${result.match.item.lineNumber}`;
+    if (result.candidates) return `osäker ${result.candidates.filePath}:[${result.candidates.lineNumbers.join(",")}]`;
+    return "ingen";
+  };
+
+  const trio = f("app/page.tsx", [
+    '<Image src="/a.jpg" alt="Hamnen" className="object-cover" />',
+    '<Image src="/b.jpg" alt="Båten" className="object-cover" />',
+    '<Image src="/c.jpg" alt="Fyren" className="object-cover" />',
+  ]);
+  const img = (alt: string | null | undefined, src: string | null | undefined, className: string | null = "object-cover"): Hint =>
+    ({ tag: "img", className, text: null, ...(alt !== undefined && { alt }), ...(src !== undefined && { src }) });
+  const header = (line: string) => f("components/site-header.tsx", ["<header>", line, "</header>"]);
+  const footer = (line: string) => f("components/site-footer.tsx", ["<footer>", line, "</footer>"]);
+  const mapAndFixed = f("app/om/page.tsx", [
+    "<section>",
+    '{team.map((m) => (<Image key={m.namn} src={m.bild} alt={m.namn} className="rounded-full" />))}',
+    '<Image src="/team/vd.jpg" alt="Vd:n" className="rounded-full" />',
+    "</section>",
+  ]);
+  const spread = f("app/page.tsx", [
+    '<Image {...hero} className="object-cover" />',
+    '<Image src="/b.jpg" alt="B" className="object-cover" />',
+  ]);
+  const longId = (digit: string) => `https://images.unsplash.com/photo-${digit.repeat(150)}?w=800&q=80`;
+  const deep = (name: string) => `/${"a".repeat(138)}/${name}.jpg`;
+  const logos = [
+    header('<Image src="/logo.svg" alt="Koiko" className="h-8" />'),
+    footer('<Image src="/logo-vit.svg" alt="Koiko" className="h-8" />'),
+  ];
+  const fixedAndUnknown = [
+    header('<Image src="/a.jpg" alt="A" className="h-8" />'),
+    footer('<Image src={bild} alt={text} className="h-8" />'),
+  ];
+  const queries = f("app/page.tsx", [
+    '<img src="/a.jpg?v=1" alt={a} className="h-8" />',
+    '<img src="/a.jpg?v=2" alt={b} className="h-8" />',
+  ]);
+  const emptyOrFixed = f("app/page.tsx", [
+    '<img src={a} alt="" className="w-full" />',
+    '<img src={b} alt="Logga" className="w-full" />',
+  ]);
+  const twoFixedSrc = f("app/page.tsx", [
+    '<Image src="/a.jpg" alt={a} className="h-8" />',
+    '<Image src="/b.jpg" alt={b} className="h-8" />',
+  ]);
+  const classless = f("app/page.tsx", ['<img src="/a.jpg" alt="A" />', '<img src="/b.jpg" alt="B" />']);
+
+  const cases: [string, ReturnType<typeof f>[], Hint, string][] = [
+    // Tvillingar i samma fil med fasta värden.
+    ["samma fil: alt och omskriven src stämmer", [trio], img("Båten", enc("/b.jpg")), "app/page.tsx:2"],
+    ["samma fil: alt och rå src stämmer", [trio], img("Båten", "/b.jpg"), "app/page.tsx:2"],
+    ["samma fil: bara alt skickat", [trio], img("Båten", undefined), "app/page.tsx:2"],
+    ["samma fil: bara src skickat", [trio], img(undefined, "/c.jpg"), "app/page.tsx:3"],
+    ["samma fil: ingen stämmer", [trio], img("Okänd", "/x.jpg"), "ingen"],
+    ["samma fil: inga värden skickade", [trio], img(undefined, undefined), "osäker app/page.tsx:[1,2,3]"],
+    ["samma fil: alt och src pekar på olika bilder", [trio], img("Båten", "/a.jpg"), "ingen"],
+    ["samma fil: sidan saknar alt men källan har det", [trio], img(null, enc("/b.jpg")), "ingen"],
+    ["samma fil: sidans bild utan src avgörs av alt", [trio], img("Båten", null), "app/page.tsx:2"],
+    // Tvillingar i olika filer.
+    ["olika filer: src skiljer", logos, img("Koiko", enc("/logo-vit.svg"), "h-8"), "components/site-footer.tsx:2"],
+    ["olika filer: bara lika alt skickat", logos, img("Koiko", undefined, "h-8"), "ingen"],
+    ["olika filer: src stämmer med sidhuvudet", logos, img("Koiko", "/logo.svg", "h-8"), "components/site-header.tsx:2"],
+    ["olika filer: fast bild skiljer, okänd står ensam utan stöd", fixedAndUnknown, img("B", "/b.jpg", "h-8"), "ingen"],
+    ["olika filer: fast bild stämmer men okänd i annan fil stannar", fixedAndUnknown, img("A", "/a.jpg", "h-8"), "ingen"],
+    // .map med uttryck.
+    [".map: sidans bild är inte den fasta", [mapAndFixed], img("Anna", enc("/team/anna.jpg"), "rounded-full"), "ingen"],
+    [".map: den fasta stämmer men .map kan också vara den", [mapAndFixed], img("Vd:n", enc("/team/vd.jpg"), "rounded-full"), "osäker app/om/page.tsx:[2,3]"],
+    [".map: två listor i samma fil", [f("app/page.tsx", ['{a.map((x) => (<img src={x.src} alt={x.alt} className="kort" />))}', '{b.map((x) => (<img src={x.src} alt={x.alt} className="kort" />))}'])], img("X", "/x.jpg", "kort"), "osäker app/page.tsx:[1,2]"],
+    [".map: ensam topp ändras inte", [f("app/page.tsx", ['{a.map((x) => (<img src={x.src} alt={x.alt} className="kort" />))}'])], img("X", "/x.jpg", "kort"), "app/page.tsx:1"],
+    ["B8: .map i en fil och fast bild med samma värden i en annan", [f("app/om/page.tsx", ["const team = [];", '{team.map((m) => (<Image key={m.namn} src={m.bild} alt={m.namn} className="rounded-full object-cover" />))}']), f("app/page.tsx", ["<main>", '<Image src="/team/anna.jpg" alt="Anna Svensson" className="rounded-full object-cover" />'])], img("Anna Svensson", enc("/team/anna.jpg"), "rounded-full object-cover"), "ingen"],
+    ["B9: .map med fler klasser vinner på klasserna, inte den fasta bilden", [f("components/galleri.tsx", ["<div>", '{bilder.map((b) => (<Image key={b.src} src={b.src} alt={b.alt} className="aspect-square rounded-lg object-cover" />))}']), f("app/page.tsx", ["<main>", '<Image src="/verkstad.jpg" alt="Verkstaden i Asperö" className="object-cover" />'])], img("Verkstaden i Asperö", enc("/verkstad.jpg"), "aspect-square rounded-lg object-cover"), "components/galleri.tsx:2"],
+    // Spridda attribut.
+    ["spridda attribut: okänd står ensam utan stöd", [spread], img("Hero", "/hero.jpg"), "ingen"],
+    ["spridda attribut: den fasta stämmer men spridningen kan också vara den", [spread], img("B", "/b.jpg"), "osäker app/page.tsx:[1,2]"],
+    ["spridda attribut före ett fast alt räknas som okänt", [f("app/page.tsx", ['<Image {...bild} alt="Fast" className="x" />', '<Image src="/b.jpg" alt="Fast" className="x" />'])], img("Fast", "/a.jpg", "x"), "ingen"],
+    // Samma logga i sidhuvud och sidfot.
+    ["B1: samma logga och klasser i sidhuvud och sidfot", [header('<Image src="/logo.svg" alt="Koiko" className="h-8 w-auto" />'), footer('<Image src="/logo.svg" alt="Koiko" className="h-8 w-auto" />')], img("Koiko", "/logo.svg", "h-8 w-auto"), "ingen"],
+    ["B2: samma logga med olika klasser avgörs av klasserna", [header('<Image src="/logo.svg" alt="Koiko" className="h-8 w-auto" />'), footer('<Image src="/logo.svg" alt="Koiko" className="h-10 w-auto invert" />')], img("Koiko", "/logo.svg", "h-10 w-auto invert"), "components/site-footer.tsx:2"],
+    // alt="".
+    ["B5: tomt alt i båda, src skiljer", [f("app/page.tsx", ["<main>", '<img src="/a.jpg" alt="" className="w-full" />', '<img src="/b.jpg" alt="" className="w-full" />'])], img(null, "/b.jpg", "w-full"), "app/page.tsx:3"],
+    ["B6: tomt alt och samma src i två filer", [header('<img src="/a.jpg" alt="" className="w-full" />'), footer('<img src="/a.jpg" alt="" className="w-full" />')], img(null, "/a.jpg", "w-full"), "ingen"],
+    ["tomt alt och samma src på två rader i samma fil", [f("app/page.tsx", ['<img src="/a.jpg" alt="" className="w-full" />', '<img src="/a.jpg" alt="" className="w-full" />'])], img(null, "/a.jpg", "w-full"), "osäker app/page.tsx:[1,2]"],
+    ["tomt alt mot fast alt: sidan utan alt", [emptyOrFixed], img(null, "/x.svg", "w-full"), "app/page.tsx:1"],
+    ["tomt alt mot fast alt: sidan med alt", [emptyOrFixed], img("Logga", "/x.svg", "w-full"), "app/page.tsx:2"],
+    // src som skiljer bara i frågesträngen.
+    ["B7: frågesträngen skiljer, alt lika", [header('<img src="/logo.png?v=1" alt="Logga" className="h-8" />'), footer('<img src="/logo.png?v=2" alt="Logga" className="h-8" />')], img("Logga", "/logo.png?v=2", "h-8"), "components/site-footer.tsx:2"],
+    ["frågesträngen skiljer i samma fil", [queries], img("X", "/a.jpg?v=2", "h-8"), "app/page.tsx:2"],
+    ["sidans src utan frågesträng stämmer med ingen", [queries], img("X", "/a.jpg", "h-8"), "ingen"],
+    ["frågesträng inuti Next.js omskrivna adress", [f("app/page.tsx", ['<Image src="/a.jpg?v=1" alt={a} className="h-8" />', '<Image src="/a.jpg?v=2" alt={b} className="h-8" />'])], img("X", enc("/a.jpg?v=1"), "h-8"), "app/page.tsx:1"],
+    // next/image med fill.
+    ["B10: next/image fill", [f("app/page.tsx", ["<main>", '<div className="relative h-64"><Image src="/hero.jpg" alt="Hamnen" fill className="object-cover" /></div>', '<div className="relative h-64"><Image src="/b.jpg" alt="Båten" fill className="object-cover" /></div>'])], img("Båten", enc("/b.jpg")), "app/page.tsx:3"],
+    ["next/image fill med uttryck", [f("app/page.tsx", ['<Image src={a.src} alt={a.alt} fill className="object-cover" />', '<Image src={b.src} alt={b.alt} fill className="object-cover" />'])], img("Båten", enc("/b.jpg")), "osäker app/page.tsx:[1,2]"],
+    // Trasig eller ofullständig /_next/image.
+    ["B12: trasigt kodad adress, ensam topp", [header('<Image src="/logo.svg" alt="Koiko" className="h-8" />')], img(null, "/_next/image?url=%E0%A4%A&w=64", "h-8"), "components/site-header.tsx:2"],
+    ["trasigt kodad adress är okänd", [twoFixedSrc], img(undefined, "/_next/image?url=%E0%A4%A&w=64", "h-8"), "osäker app/page.tsx:[1,2]"],
+    ["B13: /_next/image utan url-parameter är okänd", [header('<Image src="/logo.svg" alt={x} className="h-8" />'), footer('<Image src="/logo2.svg" alt={y} className="h-8" />')], img("x", "/_next/image?w=64", "h-8"), "ingen"],
+    ["ogiltig adress i sidan kastar inte", [twoFixedSrc], img(undefined, "http://[", "h-8"), "ingen"],
+    // Tredjepartsbild utan källrad.
+    ["B11: AvatarImage saknar rad, klasslös img i annan fil lyfts inte", [f("components/recension.tsx", ["<div>", '<Avatar><AvatarImage src="/anna.jpg" alt="Anna" /></Avatar>']), f("app/om/page.tsx", ["<main>", '<img src="/anna.jpg" alt="Anna" />'])], img("Anna", "/anna.jpg", "aspect-square size-full"), "ingen"],
+    // Fast <img> utan klasser.
+    ["fasta img utan klasser under tröskeln lyfts inte", [classless], img("B", "/b.jpg", null), "ingen"],
+    ["fasta img utan klasser, sidan har klasser", [classless], img("B", "/b.jpg", "rund"), "ingen"],
+    // En ensam topp ändras aldrig.
+    ["ensam topp med alt som skiljer är kvar som preview", [f("app/page.tsx", ['<img src="/a.jpg" alt="A" className="x" />'])], img("Z", "/z.jpg", "x"), "app/page.tsx:1"],
+    ["klasserna avgör toppen, alt flyttar den inte", [f("app/page.tsx", ['<img src="/a.jpg" alt="A" className="x" />', '<img src="/b.jpg" alt="B" className="x y" />'])], img("A", "/a.jpg", "x y"), "app/page.tsx:2"],
+    // Samma rad.
+    ["B17: två bilder på samma rad, alt skiljer", [f("app/page.tsx", ["<main>", '<img src="/a.jpg" alt="A" className="w-8" /><img src="/b.jpg" alt="B" className="w-8" />'])], img("B", "/b.jpg", "w-8"), "app/page.tsx:2"],
+    ["två okända bilder på samma rad ger raden", [f("app/page.tsx", ['<img src={a} alt={a} className="w-8" /><img src={b} alt={b} className="w-8" />'])], img("B", "/b.jpg", "w-8"), "app/page.tsx:1"],
+    // Bryggans kortade värden.
+    ["B15: lång src, kortad lika för båda filerna", [header(`<img src="${longId("1")}" alt={a} className="h-8" />`), footer(`<img src="${longId("1").replace("w=800", "w=900")}" alt={b} className="h-8" />`)], img("x", longId("1").replace("w=800", "w=900").slice(0, 160), "h-8"), "ingen"],
+    ["lång src som skiljer före 160 tecken", [f("app/page.tsx", [`<img src="${longId("1")}" alt={a} className="h-8" />`, `<img src="${longId("2")}" alt={b} className="h-8" />`])], img("x", longId("2").slice(0, 160), "h-8"), "app/page.tsx:2"],
+    ["kortad omskriven adress som skiljer före 160 tecken", [f("app/page.tsx", [`<Image src="${longId("1")}" alt={a} className="h-8" />`, `<Image src="${longId("2")}" alt={b} className="h-8" />`])], img("x", enc(longId("2")).slice(0, 160), "h-8"), "app/page.tsx:2"],
+    ["kortad omskriven adress som slutar mitt i %xx", [f("app/page.tsx", [`<Image src="${deep("b")}" alt={a} className="h-8" />`, `<Image src="${deep("c")}" alt={b} className="h-8" />`])], img(undefined, enc(deep("c")).slice(0, 160), "h-8"), "osäker app/page.tsx:[1,2]"],
+    ["långt alt som skiljer efter 160 tecken", [f("app/page.tsx", [`<img src={a} alt="${"Lång text ".repeat(20)}A" className="h-8" />`, `<img src={b} alt="${"Lång text ".repeat(20)}B" className="h-8" />`])], img(`${"Lång text ".repeat(20)}B`.slice(0, 160), "/x.jpg", "h-8"), "osäker app/page.tsx:[1,2]"],
+  ];
+
+  it("kandidatraderna sorteras också när registret inte är sorterat", () => {
+    const registry = buildJsxElementRegistry([trio]).reverse();
+    expect(matchCapturedElementWithCandidates(registry, img(undefined, undefined)).candidates?.lineNumbers).toEqual([1, 2, 3]);
+  });
+
+  it("korpusen har minst 40 bildfall", () => {
+    expect(cases.length).toBeGreaterThanOrEqual(40);
+  });
+
+  it.each(cases)("%s", (_name, files, hint, expected) => {
+    expect(outcome(files, hint)).toBe(expected);
+  });
+
+  it("fel 15 med hela bryggans fakta: alla tre bilderna är säkra", () => {
+    const tennis = f("app/page.tsx", [
+      "<figure>",
+      '  <Image src={`${base}/court-study.svg`} alt="Racket och bollar på banan." className="h-full w-full object-cover" />',
+      "</figure>",
+      '  <Image src="https://images.unsplash.com/photo-1?w=850" alt="Forehand på utomhusbana." className="h-full w-full object-cover" />',
+      '  <Image src="https://images.unsplash.com/photo-2?w=850" alt={bild.alt} className="h-full w-full object-cover" />',
+    ]);
+    const cover = "h-full w-full object-cover";
+    expect(outcome([tennis], img("Racket och bollar på banan.", enc("/court-study.svg"), cover))).toBe("app/page.tsx:2");
+    expect(outcome([tennis], img("Forehand på utomhusbana.", enc("https://images.unsplash.com/photo-1?w=850"), cover))).toBe("app/page.tsx:4");
+    expect(outcome([tennis], img("Baslinjen", enc("https://images.unsplash.com/photo-2?w=850"), cover))).toBe("app/page.tsx:5");
   });
 });

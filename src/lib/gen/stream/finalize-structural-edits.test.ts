@@ -729,3 +729,13 @@ describe("a follow-up the guard reverts completely", () => {
     expect(receipt.fallbackSummary).toContain("Jag utelämnade ändringarna i page.tsx");
   });
 });
+
+// Granskningen av #2176 (F5): en punkt med «rätt fil, osäker rad» har en säker fil.
+it("readFocusedIllustration tar filen ur en Källfil med osäker rad", () => {
+  const order = (source: string) => 'Gör om denna bild så det står "Ny hamn".\n\n' +
+    "Användarens markerade fokuspunkter i preview:\n- CSS-selector: #tryck > svg:nth-of-type(1)\n  - Källfil: " + source;
+  expect(readFocusedIllustration(order("components/gallery.tsx:12"))?.path).toBe("components/gallery.tsx");
+  expect(readFocusedIllustration(order("components/gallery.tsx (osäker rad: en av raderna 12, 30)"))?.path)
+    .toBe("components/gallery.tsx");
+  expect(readFocusedIllustration(order("components/gallery.tsx (något annat)"))?.path).toBeUndefined();
+});

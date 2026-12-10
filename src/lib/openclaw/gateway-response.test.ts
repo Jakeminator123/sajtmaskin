@@ -313,20 +313,41 @@ describe("formatOpenClawChatStreamEndLog", () => {
 describe("openClawRateLimitAnswer och retryAfterSeconds", () => {
   const now = new Date(2026, 11, 10, 20, 37, 10);
 
-  it("säger att gränsen för markerade frågor är nådd, när kunden kan fråga igen och att inget försvinner", () => {
+  it("säger att gränsen är nådd och när kunden kan fråga igen; att utkastet ligger kvar bara där det gör det", () => {
+    expect(openClawRateLimitAnswer({ readTaskLimit: true, retryAfterSeconds: 1370, draftKept: true, now })).toBe(
+      "Du har nått gränsen för frågor med markering, bilaga, källa, sökning eller granskning. " +
+      "Du kan fråga igen om 23 minuter, kl. 21.00. Din text och det du har markerat eller bifogat ligger kvar i rutan.");
     expect(openClawRateLimitAnswer({ readTaskLimit: true, retryAfterSeconds: 1370, now })).toBe(
-      "Du har nått gränsen för frågor med markering, bilaga eller källa. Du kan fråga igen om 23 minuter, kl. 21.00. " +
-      "Din text och det du har markerat eller bifogat ligger kvar i rutan.");
+      "Du har nått gränsen för frågor med markering, bilaga, källa, sökning eller granskning. " +
+      "Du kan fråga igen om 23 minuter, kl. 21.00.");
     expect(openClawRateLimitAnswer({ readTaskLimit: true, retryAfterSeconds: null, now })).toContain("Du kan fråga igen om en stund.");
-    expect(openClawRateLimitAnswer({ readTaskLimit: false, retryAfterSeconds: 12, now })).toBe(
+    expect(openClawRateLimitAnswer({ readTaskLimit: false, retryAfterSeconds: 12, draftKept: true, now })).toBe(
       "Du har skickat många frågor på kort tid. Du kan fråga igen om en minut. Din text ligger kvar i rutan.");
+    expect(openClawRateLimitAnswer({ readTaskLimit: false, retryAfterSeconds: 12, now })).toBe(
+      "Du har skickat många frågor på kort tid. Du kan fråga igen om en minut.");
+  });
+
+  it("minuter och klockslag avrundas båda uppåt, och en minut gäller till och med 60 sekunder", () => {
+    // 20.37.10 + 1330 s = 20.59.20: 22,2 minuter blir 23 och klockan 21.00, inte 22 och 20.59.
+    expect(openClawRateLimitAnswer({ readTaskLimit: false, retryAfterSeconds: 1330, now }))
+      .toContain("Du kan fråga igen om 23 minuter, kl. 21.00.");
+    expect(openClawRateLimitAnswer({ readTaskLimit: false, retryAfterSeconds: 60, now })).toContain("om en minut.");
+    expect(openClawRateLimitAnswer({ readTaskLimit: false, retryAfterSeconds: 61, now }))
+      .toContain("om 2 minuter, kl. 20.39.");
+    // Ett jämnt klockslag stannar.
+    expect(openClawRateLimitAnswer({ readTaskLimit: false, retryAfterSeconds: 1370, now })).toContain("kl. 21.00.");
   });
 
   it("läser Retry-After som sekunder eller datum, annars svarets retryAfter", () => {
     const at = Date.UTC(2026, 11, 10, 20, 0, 0);
     expect(retryAfterSeconds("1380", 5)).toBe(1380);
+    expect(retryAfterSeconds("900", null)).toBe(900);
     expect(retryAfterSeconds("Thu, 10 Dec 2026 20:10:00 GMT", null, at)).toBe(600);
+    expect(retryAfterSeconds("Thu, 10 Dec 2026 20:09:59 GMT", null, at + 600)).toBe(599);
+    // Ett passerat datum är noll sekunder, aldrig negativt.
+    expect(retryAfterSeconds("Thu, 10 Dec 2026 19:00:00 GMT", 300, at)).toBe(0);
     expect(retryAfterSeconds(null, 61.2)).toBe(62);
+    expect(retryAfterSeconds(null, -5)).toBeNull();
     expect(retryAfterSeconds("snart", "60")).toBeNull();
   });
 });

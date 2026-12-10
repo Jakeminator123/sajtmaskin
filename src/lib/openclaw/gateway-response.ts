@@ -33,13 +33,17 @@ export function retryAfterSeconds(header: string | null, bodyValue: unknown, now
 }
 
 /**
- * The chat's answer to a 429 (fel 12): Swedish, says the limit is reached,
- * when the customer can ask again and that nothing they wrote is lost (the
- * composer keeps text, markings and attachments when a turn is refused).
+ * The chat's answer to a 429 (fel 12): Swedish, says the limit is reached
+ * and when the customer can ask again. The read-task limit covers every read
+ * task except page-view: markings, attachments, a source, web search and the
+ * site review. `draftKept` only where the composer really keeps the draft
+ * until the turn is accepted (the builder); the floating panel and
+ * `/alina/chatt` clear the text on send. Minutes and clock both round up.
  */
 export function openClawRateLimitAnswer(options: {
   readTaskLimit: boolean;
   retryAfterSeconds: number | null;
+  draftKept?: boolean;
   now?: Date;
 }): string {
   const seconds = options.retryAfterSeconds;
@@ -47,13 +51,15 @@ export function openClawRateLimitAnswer(options: {
   if (seconds !== null && seconds <= 60) {
     when = "Du kan fråga igen om en minut.";
   } else if (seconds !== null) {
-    const at = new Date((options.now ?? new Date()).getTime() + seconds * 1000);
+    const at = new Date(Math.ceil(((options.now ?? new Date()).getTime() + seconds * 1000) / 60_000) * 60_000);
     const clock = `${String(at.getHours()).padStart(2, "0")}.${String(at.getMinutes()).padStart(2, "0")}`;
     when = `Du kan fråga igen om ${Math.ceil(seconds / 60)} minuter, kl. ${clock}.`;
   }
-  return options.readTaskLimit
-    ? `Du har nått gränsen för frågor med markering, bilaga eller källa. ${when} Din text och det du har markerat eller bifogat ligger kvar i rutan.`
-    : `Du har skickat många frågor på kort tid. ${when} Din text ligger kvar i rutan.`;
+  if (options.readTaskLimit) {
+    const kept = options.draftKept ? " Din text och det du har markerat eller bifogat ligger kvar i rutan." : "";
+    return `Du har nått gränsen för frågor med markering, bilaga, källa, sökning eller granskning. ${when}${kept}`;
+  }
+  return `Du har skickat många frågor på kort tid. ${when}${options.draftKept ? " Din text ligger kvar i rutan." : ""}`;
 }
 export type OpenClawDispatchOutcome = "not-started" | "started" | "uncertain";
 

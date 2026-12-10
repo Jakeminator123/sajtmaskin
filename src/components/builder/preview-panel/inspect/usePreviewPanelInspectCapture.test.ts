@@ -11,6 +11,7 @@ vi.mock("sonner", () => ({
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
 }));
 
+import { buildJsxElementRegistry } from "@/lib/builder/jsx-element-registry";
 import { usePreviewPanelInspectCapture } from "./usePreviewPanelInspectCapture";
 
 function clickEvent() {
@@ -184,5 +185,92 @@ describe("usePreviewPanelInspectCapture — preview identity fence", () => {
     });
 
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+// Granskningen av #2176 (M35): kartläget skickar också «rätt fil, osäker rad».
+describe("usePreviewPanelInspectCapture — kartläget", () => {
+  it("skickar filen och kandidatraderna när toppen är delad i en fil", async () => {
+    dispatchInspectCaptureEvent.mockClear();
+    const registry = buildJsxElementRegistry([{ name: "page.tsx", path: "app/page.tsx", type: "file", content: [
+      '<Image src={a} alt={a} className="kort" />',
+      '<Image src={b} alt={b} className="kort" />',
+    ].join("\n") }]);
+    const rendered = renderHook(() =>
+      usePreviewPanelInspectCapture({
+        inspectorEnabled: true,
+        previewUrl: "https://vm.fly.dev/chat_1",
+        inspectMode: true,
+        iframeLoading: false,
+        externalLoading: false,
+        inspectEngine: "map",
+        hoveredMapElement: {
+          tag: "img", id: null, className: "kort", text: null, selector: "main > img:nth-of-type(2)",
+          rect: { x: 0, y: 0, width: 10, height: 10 }, vpPercent: { x: 0, y: 0, w: 1, h: 1 },
+        },
+        chatId: "chat_1",
+        versionId: "ver_1",
+        previewSessionId: "ps_1",
+        lifecycleToken: "life_1",
+        identityReady: true,
+        flatFilesForAi: [],
+        elementRegistryRef: { current: registry } as MutableRefObject<JsxElementRegistryItem[]>,
+        setFiles: vi.fn() as unknown as Dispatch<SetStateAction<FileNode[]>>,
+        setInspectStatus: vi.fn(),
+        setLastCodeMatch: vi.fn(),
+        setLastAiCostDisplay: vi.fn(),
+        setTotalAiCostUsd: vi.fn(),
+      }),
+    );
+    await act(async () => {
+      await rendered.result.current.handleCaptureClick(clickEvent());
+    });
+    expect(dispatchInspectCaptureEvent).toHaveBeenCalledTimes(1);
+    expect(dispatchInspectCaptureEvent.mock.calls[0]?.[0]?.element).toMatchObject({
+      sourcePath: "app/page.tsx", sourceLine: null, sourceLineCandidates: [1, 2],
+    });
+  });
+
+  it("punktbilden (Playwright) skickar också filen och kandidatraderna", async () => {
+    dispatchInspectCaptureEvent.mockClear();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true, capturedUrl: "https://vm.fly.dev/chat_1",
+      element: { tag: "img", className: "kort", text: null, selector: "main > img:nth-of-type(2)" },
+    }), { status: 200, headers: { "Content-Type": "application/json" } })));
+    const registry = buildJsxElementRegistry([{ name: "page.tsx", path: "app/page.tsx", type: "file", content: [
+      '<Image src={a} alt={a} className="kort" />',
+      '<Image src={b} alt={b} className="kort" />',
+    ].join("\n") }]);
+    const rendered = renderHook(() =>
+      usePreviewPanelInspectCapture({
+        inspectorEnabled: true,
+        previewUrl: "https://vm.fly.dev/chat_1",
+        inspectMode: true,
+        iframeLoading: false,
+        externalLoading: false,
+        inspectEngine: "playwright",
+        hoveredMapElement: null,
+        chatId: "chat_1",
+        versionId: "ver_1",
+        previewSessionId: "ps_1",
+        lifecycleToken: "life_1",
+        identityReady: true,
+        flatFilesForAi: [],
+        elementRegistryRef: { current: registry } as MutableRefObject<JsxElementRegistryItem[]>,
+        setFiles: vi.fn() as unknown as Dispatch<SetStateAction<FileNode[]>>,
+        setInspectStatus: vi.fn(),
+        setLastCodeMatch: vi.fn(),
+        setLastAiCostDisplay: vi.fn(),
+        setTotalAiCostUsd: vi.fn(),
+      }),
+    );
+    await act(async () => {
+      await rendered.result.current.handleCaptureClick(clickEvent());
+    });
+    expect(dispatchInspectCaptureEvent).toHaveBeenCalledTimes(1);
+    expect(dispatchInspectCaptureEvent.mock.calls[0]?.[0]?.element).toMatchObject({
+      sourcePath: "app/page.tsx", sourceLine: null, sourceLineCandidates: [1, 2],
+    });
+    vi.unstubAllGlobals();
   });
 });

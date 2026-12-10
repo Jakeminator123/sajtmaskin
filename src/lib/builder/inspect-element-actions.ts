@@ -28,6 +28,8 @@ export type InspectedElement = {
 export type InspectCodeLocation = {
   filePath: string;
   lineNumber: number;
+  /** 1-baserad kolumn för starttaggens `<` (registret). Då tas exakt den taggen. */
+  column?: number;
 };
 
 export type TextEditTarget = {
@@ -73,6 +75,8 @@ const JSX_CAPABLE_EXT_RE = /\.(?:[mc]?jsx?|tsx)$/i;
 const NO_CODE_MATCH = "Vi hittade inte elementet i sidans kod.";
 const FILE_NOT_LOADED = "Sidans kod är inte inläst ännu.";
 const TAG_NOT_ON_LINE = "Vi hittade inte elementet i sidans kod.";
+const SEVERAL_ON_LINE =
+  "Raden har flera element av samma slag, så vi vet inte vilket du menar. Ändra det i kodvyn i stället.";
 
 const ENTITIES: Array<[RegExp, string]> = [
   [/&nbsp;/g, " "],
@@ -172,26 +176,50 @@ function scanOpeningTag(content: string, tagStart: number, tag: string): Opening
  * (`a` står som `<Link>`, `img` som `<Image>`), och attributen kan stå på
  * nästa rad (`<button` ensamt på raden). Båda gav «Vi hittade inte elementet»
  * fast punkten till Alina hade rätt fil och rad (staging 2026-12-10, fel 14).
+ *
+ * Menyns åtgärder skriver kod och får aldrig gissa (granskningen av #2176,
+ * F2). Med registrets kolumn tas exakt taggen där. Utan kolumn måste taggen
+ * vara ensam bland de godtagna namnen på raden; annars `several`. Namnen
+ * jämförs med skiftläge: `<link>` i `<head>` är inte `<Link>`.
  */
 function findOpeningTagOnLine(
   content: string,
-  lineNumber: number,
+  location: InspectCodeLocation,
   tag: string,
-): OpeningTag | null {
-  const start = lineStartIndex(content, lineNumber);
-  if (start < 0) return null;
+): { opening: OpeningTag | null; several: boolean; line: string } {
+  const start = lineStartIndex(content, location.lineNumber);
+  if (start < 0) return { opening: null, several: false, line: "" };
   const lineEndRaw = content.indexOf("\n", start);
   const lineEnd = lineEndRaw === -1 ? content.length : lineEndRaw;
   const line = content.slice(start, lineEnd);
   const names = sourceTagNames(tag).map(escapeRegExp).join("|");
-  const pattern = new RegExp(`<(${names})(?=[\\s/>]|$)`, "gi");
-  let match = pattern.exec(line);
-  while (match) {
+  const pattern = new RegExp(`<(${names})(?=[\\s/>]|$)`, "g");
+  const openings: OpeningTag[] = [];
+  for (const match of line.matchAll(pattern)) {
     const scanned = scanOpeningTag(content, start + match.index, match[1] ?? tag);
-    if (scanned) return scanned;
-    match = pattern.exec(line);
+    if (!scanned) continue;
+    if (location.column !== undefined) {
+      if (match.index + 1 === location.column) return { opening: scanned, several: false, line };
+      continue;
+    }
+    openings.push(scanned);
   }
-  return null;
+  if (openings.length > 1) return { opening: null, several: true, line };
+  return { opening: openings[0] ?? null, several: false, line };
+}
+
+/**
+ * Borttagningen på servern tar den minsta noden på raden vars namn är lika
+ * utan hänsyn till skiftläge, och den kan inte ta en kolumn. Står fler
+ * sådana starttaggar på raden kan den ta fel element.
+ */
+function deleteTargetIsAlone(line: string, name: string): boolean {
+  const wanted = name.toLowerCase();
+  let count = 0;
+  for (const match of line.matchAll(/<([A-Za-z][\w.-]*)(?=[\s/>]|$)/g)) {
+    if ((match[1] ?? "").toLowerCase() === wanted) count += 1;
+  }
+  return count === 1;
 }
 
 /** 1-baserad förekomst av `needle` i `content` med start på `index`. */
@@ -259,42 +287,33 @@ export function classifyInspectedElement(params: {
     };
   }
 
-  const jsxCapable = JSX_CAPABLE_EXT_RE.test(location.filePath);
-  const deleteElement: InspectAction<DeleteElementTarget> = jsxCapable
-    ? {
-        available: true,
-        target: {
-          filePath: location.filePath,
-          lineNumber: location.lineNumber,
-          tagName: element.tag,
-        },
-      }
-    : unavailable("Elementet ligger i en fil där det inte går att ta bort delar.");
+  const allUnavailable = (reason: string): InspectElementActions => ({
+    editText: unavailable(reason),
+    replaceImage: unavailable(reason),
+    deleteElement: unavailable(reason),
+  });
 
-  if (!fileContent) {
-    return {
-      editText: unavailable(FILE_NOT_LOADED),
-      replaceImage: unavailable(FILE_NOT_LOADED),
-      deleteElement,
-    };
-  }
+  // Utan filens innehåll går det inte att se vilken tagg på raden som avses.
+  if (!fileContent) return allUnavailable(FILE_NOT_LOADED);
 
-  const opening = findOpeningTagOnLine(fileContent, location.lineNumber, element.tag);
-  if (!opening) {
-    return {
-      editText: unavailable(TAG_NOT_ON_LINE),
-      replaceImage: unavailable(TAG_NOT_ON_LINE),
-      deleteElement,
-    };
-  }
+  const { opening, several, line } = findOpeningTagOnLine(fileContent, location, element.tag);
+  if (several) return allUnavailable(SEVERAL_ON_LINE);
+  if (!opening) return allUnavailable(TAG_NOT_ON_LINE);
+
+  const deleteElement: InspectAction<DeleteElementTarget> = !JSX_CAPABLE_EXT_RE.test(location.filePath)
+    ? unavailable("Elementet ligger i en fil där det inte går att ta bort delar.")
+    : !deleteTargetIsAlone(line, opening.name)
+      ? unavailable(SEVERAL_ON_LINE)
+      : {
+          available: true,
+          // Borttagningen letar efter taggen som den står i källan (`Link`, inte `a`).
+          target: { filePath: location.filePath, lineNumber: location.lineNumber, tagName: opening.name },
+        };
 
   return {
     editText: classifyText(element, location, fileContent, opening),
     replaceImage: classifyImage(element, location, fileContent, opening),
-    // Borttagningen letar efter taggen som den står i källan (`Link`, inte `a`).
-    deleteElement: deleteElement.available
-      ? { available: true, target: { ...deleteElement.target, tagName: opening.name } }
-      : deleteElement,
+    deleteElement,
   };
 }
 

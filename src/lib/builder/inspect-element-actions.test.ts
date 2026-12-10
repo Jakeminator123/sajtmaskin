@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildJsxElementRegistry, matchCapturedElement } from "./jsx-element-registry";
 import {
   buildDeleteElementOps,
   buildImageEditOps,
@@ -253,6 +254,110 @@ describe("classifyInspectedElement — samma koppling som punkten till Alina", (
     });
     expect(actions.editText).toEqual(notFound);
     expect(actions.replaceImage).toEqual(notFound);
+    expect(actions.deleteElement).toEqual(notFound);
+  });
+});
+
+// Granskningen av #2176 (F2): menyns åtgärder skriver kod och får aldrig
+// gissa vilken tagg på raden som avses. Registrets kolumn pekar ut taggen;
+// utan kolumn måste den vara ensam. `Link` är inte `link`.
+describe("classifyInspectedElement — gissar aldrig på en rad med flera taggar", () => {
+  const several = {
+    available: false,
+    reason: "Raden har flera element av samma slag, så vi vet inte vilket du menar. Ändra det i kodvyn i stället.",
+  };
+  const notFound = { available: false, reason: "Vi hittade inte elementet i sidans kod." };
+  const link = (text: string) => element({ tag: "a", ownText: text, text });
+  const twoLinks = '<nav><Link href="/">Hem</Link> · <Link href="/om">Om oss</Link></nav>';
+
+  it("två `<Link>` på en rad utan kolumn: inga åtgärder", () => {
+    const actions = classifyInspectedElement({
+      element: link("Om oss"),
+      location: { filePath: FILE, lineNumber: 1 },
+      fileContent: twoLinks,
+    });
+    expect(actions).toEqual({ editText: several, replaceImage: several, deleteElement: several });
+  });
+
+  it("två `<Link>` på en rad med kolumn: texten i exakt den taggen, men ingen borttagning", () => {
+    const actions = classifyInspectedElement({
+      element: link("Om oss"),
+      location: { filePath: FILE, lineNumber: 1, column: twoLinks.indexOf('<Link href="/om"') + 1 },
+      fileContent: twoLinks,
+    });
+    expect(actions.editText).toMatchObject({ available: true, target: { find: "Om oss", occurrence: 1 } });
+    // Servern tar den minsta `<Link>` på raden och kan inte ta en kolumn.
+    expect(actions.deleteElement).toEqual(several);
+  });
+
+  it("`<Link>` före `<a>`: utan kolumn inga åtgärder, med kolumn exakt `<a>`", () => {
+    const content = '<p><Link href="/">Hem</Link> eller <a href="tel:1">Ring</a></p>';
+    const guessed = classifyInspectedElement({
+      element: link("Ring"),
+      location: { filePath: FILE, lineNumber: 1 },
+      fileContent: content,
+    });
+    expect(guessed).toEqual({ editText: several, replaceImage: several, deleteElement: several });
+    const exact = classifyInspectedElement({
+      element: link("Ring"),
+      location: { filePath: FILE, lineNumber: 1, column: content.indexOf("<a ") + 1 },
+      fileContent: content,
+    });
+    expect(exact.editText).toMatchObject({ available: true, target: { find: "Ring" } });
+    expect(exact.deleteElement).toEqual({ available: true, target: { filePath: FILE, lineNumber: 1, tagName: "a" } });
+  });
+
+  it("`<link>` i `<head>` är inte sidans länk", () => {
+    const head = classifyInspectedElement({
+      element: link("Hem"),
+      location: { filePath: "app/layout.tsx", lineNumber: 1 },
+      fileContent: '<head><link rel="icon" href="/favicon.svg" /></head>',
+    });
+    expect(head).toEqual({ editText: notFound, replaceImage: notFound, deleteElement: notFound });
+
+    // `<link>` och `<Link>` på samma rad: texten är säker, borttagningen inte
+    // (servern jämför namnen utan skiftläge).
+    const content = '<link rel="icon" href="/favicon.svg" /><Link href="/">Hem</Link>';
+    const mixed = classifyInspectedElement({
+      element: link("Hem"),
+      location: { filePath: "app/layout.tsx", lineNumber: 1 },
+      fileContent: content,
+    });
+    expect(mixed.editText).toMatchObject({ available: true, target: { find: "Hem" } });
+    expect(mixed.deleteElement).toEqual(several);
+  });
+
+  it("registrets kolumn pekar på samma tagg som menyn tar", () => {
+    const content = `<header>\n  ${twoLinks}\n</header>`;
+    const match = matchCapturedElement(
+      buildJsxElementRegistry([{ name: "page.tsx", path: FILE, type: "file", content }]),
+      { tag: "a", text: "Om oss" },
+    );
+    expect(match?.item).toMatchObject({ lineNumber: 2, column: content.split("\n")[1]!.indexOf('<Link href="/om"') + 1 });
+    const actions = classifyInspectedElement({
+      element: link("Om oss"),
+      location: { filePath: FILE, lineNumber: 2, column: match?.item.column },
+      fileContent: content,
+    });
+    expect(actions.editText).toMatchObject({ available: true, target: { find: "Om oss", lineNumber: 2 } });
+  });
+
+  it("en kolumn som inte pekar på en godtagen tagg ger ingen åtgärd", () => {
+    const actions = classifyInspectedElement({
+      element: link("Hem"),
+      location: { filePath: FILE, lineNumber: 1, column: 2 },
+      fileContent: twoLinks,
+    });
+    expect(actions).toEqual({ editText: notFound, replaceImage: notFound, deleteElement: notFound });
+  });
+
+  it("utan filens innehåll erbjuds ingen borttagning", () => {
+    const actions = classifyInspectedElement({
+      element: element({ tag: "section" }),
+      location: { filePath: FILE, lineNumber: 1 },
+      fileContent: null,
+    });
+    expect(actions.deleteElement).toEqual({ available: false, reason: "Sidans kod är inte inläst ännu." });
   });
 });
 
