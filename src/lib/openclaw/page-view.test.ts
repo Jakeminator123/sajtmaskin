@@ -39,9 +39,11 @@ import {
   PAGE_VIEW_PART_MAX_HEIGHT,
   PAGE_VIEW_ROUTES_LISTED_MAX,
   PAGE_VIEW_TURN_PREFIX,
+  pageViewImageUrl,
   pageViewRouteOf,
   pageViewRoutesFromFilesJson,
   pageViewRoutesFromPaths,
+  parsePageViewTask,
   planPageViewParts,
 } from "./page-view";
 import { resolveOpenClawPageView, respondWithPageView } from "./page-view.server";
@@ -436,8 +438,78 @@ describe("resolveOpenClawPageView: one test per security check", () => {
     expect(pageViewRouteOf("https://chat-own.preview.example/", "https://chat-own.preview.example/om-oss")).toBe("/om-oss");
     expect(pageViewRouteOf("https://chat-own.preview.example/", "https://evil.example/om-oss")).toBeNull();
     expect(pageViewRouteOf("https://chat-own.preview.example/", "http://chat-own.preview.example/om-oss")).toBeNull();
-    expect(pageViewRouteOf("https://host.example/chat-own/", "https://host.example/chat-own/om-oss")).toBe("/om-oss");
-    expect(pageViewRouteOf("https://host.example/chat-own/", "https://host.example/chat-other/om-oss")).toBeNull();
+  });
+
+  it("the chat prefix alone keeps another chat on a shared host apart (equally long real ids)", () => {
+    // Shared host mode: `<origin>/<chatId>`, and real chat ids are 36-character UUIDs.
+    const own = "3f2b9c1e-8a4d-4f6b-9c2e-1d7a5b3c9e01";
+    const other = "7c1d4e2f-5b6a-4c8d-8e9f-0a1b2c3d4e5f";
+    expect(own).toHaveLength(36);
+    expect(other).toHaveLength(own.length);
+    const base = `https://preview-host.example/${own}/`;
+    expect(pageViewRouteOf(base, `https://preview-host.example/${own}/om-oss`)).toBe("/om-oss");
+    expect(pageViewRouteOf(base, `https://preview-host.example/${own}`)).toBe("/");
+    expect(pageViewRouteOf(base, `https://preview-host.example/${other}/om-oss`)).toBeNull();
+    expect(pageViewRouteOf(base, `https://preview-host.example/${other}`)).toBeNull();
+  });
+
+  it("sends no picture when the page ends on another chat's path on the same shared host", async () => {
+    const own = "3f2b9c1e-8a4d-4f6b-9c2e-1d7a5b3c9e01";
+    const other = "7c1d4e2f-5b6a-4c8d-8e9f-0a1b2c3d4e5f";
+    liveSession({ previewUrl: `https://chat-own.preview.example/${own}/` });
+    getReview.mockResolvedValue(null);
+    const { page } = fakeBrowser(1_000, () => `https://chat-own.preview.example/${other}/om-oss`);
+    const view = await ask();
+    expect(page.goto).toHaveBeenCalledWith(`https://chat-own.preview.example/${own}/om-oss`, expect.any(Object));
+    expect(view.images).toEqual([]);
+    expect(page.screenshot).not.toHaveBeenCalled();
+  });
+
+  it("compares the page exactly, never by prefix (G3)", async () => {
+    liveSession();
+    getReview.mockResolvedValue(null);
+    const ended = fakeBrowser(1_000, () => "https://chat-own.preview.example/om-oss").page;
+    const asked = await ask("/");
+    expect(ended.screenshot).not.toHaveBeenCalled();
+    expect(asked.images).toEqual([]);
+    expect(asked.note).toContain("annan sida");
+
+    const during = fakeBrowser(4_000).page;
+    during.screenshot.mockImplementationOnce(async () => {
+      during.setUrl("https://chat-own.preview.example/om-oss");
+      return Buffer.from("jpeg-bytes");
+    });
+    const view = await ask("/");
+    expect(during.screenshot).toHaveBeenCalled();
+    expect(view.images).toEqual([]);
+
+    // A page whose name is the start of another page's name: /om is not /om-oss.
+    const shared = { ...VERSION, files_json: JSON.stringify([{ path: "app/om/page.tsx" }, { path: "app/om-oss/page.tsx" }]) };
+    const prefixed = fakeBrowser(1_000, () => "https://chat-own.preview.example/om-oss").page;
+    const om = await resolveOpenClawPageView({ chatId: "chat-own", version: shared, request: { route: "/om", viewport: "desktop" } });
+    expect(prefixed.screenshot).not.toHaveBeenCalled();
+    expect(om.images).toEqual([]);
+  });
+
+  it("checks the address that is actually opened when the host names another URL than the session (G2)", async () => {
+    // The host's own answer gives the URL; the stored session still has the old form.
+    liveSession({ previewUrl: "https://chat-own.preview.example/" }, { previewUrl: "https://elsewhere.example.net/" });
+    assertPreviewUrlAllowed.mockImplementation((url: URL) =>
+      url.hostname === "chat-own.preview.example" ? { ok: true } : { ok: false, status: 403, error: "nej" });
+    isAllowedCaptureUrl.mockReturnValue(true);
+    getReview.mockResolvedValue(null);
+    fakeBrowser(1_000);
+    const view = await ask();
+    expect(assertPreviewUrlAllowed).toHaveBeenCalledWith(new URL("https://elsewhere.example.net/om-oss"), "Sidbild");
+    expect(view.images).toEqual([]);
+    expect(launchCaptureBrowser).not.toHaveBeenCalled();
+
+    // And the host's URL is the one that is opened when it is allowed.
+    liveSession({ previewUrl: "https://chat-own.preview.example/" }, { previewUrl: "https://chat-own.preview.example/v2/" });
+    getReview.mockResolvedValue(null);
+    const { page } = fakeBrowser(1_000);
+    await ask();
+    expect(page.goto).toHaveBeenCalledWith("https://chat-own.preview.example/v2/om-oss", expect.any(Object));
   });
 
   it("the second route check alone discards pictures when the page navigates during the capture", async () => {
@@ -512,6 +584,20 @@ describe("resolveOpenClawPageView: a preview that is not ready", () => {
     expect(launchCaptureBrowser).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["the process is not running", { running: false, readinessState: "ready", httpReady: true }],
+    ["readiness is not ready", { running: true, readinessState: "starting", httpReady: true }],
+    ["the page does not answer over HTTP", { running: true, readinessState: "ready", httpReady: false }],
+  ])("each readiness condition alone stops the capture: %s (G4)", async (_case, verdict) => {
+    liveSession({}, verdict);
+    getReview.mockResolvedValue(null);
+    fakeBrowser(1_000);
+    const view = await ask();
+    expect(view.images).toEqual([]);
+    expect(view.note).toContain("Ingen bild: förhandsvisningen är inte igång");
+    expect(launchCaptureBrowser).not.toHaveBeenCalled();
+  });
+
   it.each(["starting", "recovering", "error"] as const)(
     "never photographs the host's real %s placeholder, even when the status said ready",
     async (variant) => {
@@ -568,6 +654,21 @@ describe("resolveOpenClawPageView: the preview changes version during the captur
     expect(getSession).toHaveBeenCalledTimes(2);
     expect(view.images).toEqual([]);
     expect(view.note).toContain("bytte version");
+  });
+});
+
+/** G5: the server checks the size of the client's pictures again before the model sees them. */
+describe("serverns bytetak för klientens bilder", () => {
+  it("refuses a data URL over the cap and accepts one at the cap", () => {
+    const prefix = "data:image/jpeg;base64,";
+    const atCap = prefix + "A".repeat(PAGE_VIEW_IMAGE_MAX_CHARS - prefix.length);
+    const overCap = prefix + "A".repeat(PAGE_VIEW_IMAGE_MAX_CHARS - prefix.length + 4);
+    expect(atCap).toHaveLength(PAGE_VIEW_IMAGE_MAX_CHARS);
+    expect(pageViewImageUrl(atCap)).toBe(atCap);
+    expect(pageViewImageUrl(overCap)).toBeNull();
+    expect(parsePageViewTask({ route: "/", viewport: "desktop", images: [{ label: "Del 1", url: overCap }], note: "" })).toBeNull();
+    expect(parsePageViewTask({ route: "/", viewport: "desktop", images: [{ label: "Del 1", url: atCap }], note: "" })?.images)
+      .toHaveLength(1);
   });
 });
 
