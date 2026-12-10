@@ -151,6 +151,15 @@ describe("deriveAuditInitHints", () => {
     ["Galleriet visar våra projekt.", "gallery-lightbox"],
     ["Två gallerier med äldre arbeten.", "gallery-lightbox"],
     ["Bilderna öppnas i lightboxen.", "gallery-lightbox"],
+    // The last part of a Swedish compound is its head word.
+    ["Boka bord hos oss.", "booking"],
+    ["Boka tid hos oss.", "booking"],
+    ["Bordsbokning sker dygnet runt.", "booking"],
+    ["Tidsbokning i appen.", "booking"],
+    ["Onlinebokning finns.", "booking"],
+    ["En vägkarta visar vägen.", "map-display"],
+    ["Ett bildgalleri från bröllopet.", "gallery-lightbox"],
+    ["Fotogalleriet visar våra projekt.", "gallery-lightbox"],
   ] as const)("ORDTRUBB: the inflected form in %s still seeds %s", (content, id) => {
     const result = sampleResult();
     result.site_content!.description = "Vi säljer böcker.";
@@ -161,7 +170,25 @@ describe("deriveAuditInitHints", () => {
     expect(deriveAuditInitHints(extractAuditHandoffPayload(result)).requestedCapabilities).toEqual([id]);
   });
 
-  it("ORDTRUBB: matches whole words, so sitemap and bokaffär seed nothing", () => {
+  it.each([
+    "Sajten saknar sitemap.",
+    "Vår roadmap för nästa år.",
+    "Vi är en bokaffär i centrum.",
+    "Vi driver en bokhandel.",
+    "Vi hjälper till med bokföring.",
+    "Vi gör bokslut åt småföretag.",
+    "Vi säljer kartong och emballage.",
+  ])("ORDTRUBB: a keyword only as the first part of a word, or an excepted English map word, seeds nothing in %s", (content) => {
+    const result = sampleResult();
+    result.site_content!.description = "Vi säljer böcker.";
+    result.site_content!.services = ["Bokförsäljning"];
+    result.site_content!.sections = [{ name: "Om oss", content, type: "about" }];
+    result.content_strategy!.key_pages = ["Startsida", "Om oss"];
+    result.template_data!.must_have_sections = ["hero", "about"];
+    expect(deriveAuditInitHints(extractAuditHandoffPayload(result)).requestedCapabilities).toEqual([]);
+  });
+
+  it("ORDTRUBB: a word must end with the keyword, so sitemap and bokaffär seed nothing", () => {
     const withSection = (content: string) => {
       const result = sampleResult();
       result.site_content!.description = "Vi säljer böcker.";
