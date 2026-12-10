@@ -218,6 +218,7 @@ export function createOpeningAiImageSession(input: {
     const prompt = buildOpeningImagePrompt(request);
     const owner = getLlmUsageContext().userId ?? chatId;
     const startedAt = Date.now();
+    let imageReturned = false;
     try {
       const image = await generateOpenAiImage(credentials.apiKey, {
         prompt,
@@ -226,6 +227,7 @@ export function createOpeningAiImageSession(input: {
         userId: owner,
         signal: withBuild(AbortSignal.timeout(AI_OPENING_IMAGE_TIMEOUT_MS)),
       });
+      imageReturned = true;
       const durationMs = Date.now() - startedAt;
       // OpenAI har tagit betalt nu, så raden skrivs även om uppladdningen
       // fallerar eller bilden aldrig används: den behövs för avstämningen mot
@@ -278,6 +280,11 @@ export function createOpeningAiImageSession(input: {
         },
       };
     } catch (error) {
+      // No image came back, so no cost row will be written: the estimate goes
+      // back to the site's budget for the build's other image. An image that
+      // came back has its row (`blob_put_failed`, or later in `settle`) and
+      // keeps its reservation.
+      if (!imageReturned) reservedMicroUsd -= estimate;
       warnLog("images", "AI opening image unavailable, keeping the fallback", {
         reason: buildSignal?.aborted ? "build_aborted" : error instanceof ImageModerationError ? "moderation_blocked" : "failed",
       });

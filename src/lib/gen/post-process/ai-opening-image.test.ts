@@ -255,6 +255,44 @@ it("reserves the prefetched image in the site's budget before finalize asks for 
   warn.mockRestore();
 });
 
+it("gives a failed prefetch's reservation back, so finalize can still make its own image", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const square = { ...prefetchRequest, width: 800, height: 800 };
+  // Budget left for exactly one square image; the failed landscape prefetch must not hold any of it.
+  mocks.spent.mockResolvedValue(1_500_000 - estimateOpeningImageCostMicroUsd("medium", "square"));
+  mocks.generate.mockRejectedValueOnce(new Error("provider timeout"));
+  const session = newSession();
+  session.prefetch(Promise.resolve(prefetchRequest));
+  await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
+  await expect(session.generate(square)).resolves.not.toBeNull();
+  expect(mocks.generate).toHaveBeenCalledTimes(2);
+  expect(mocks.generate.mock.calls[1][1].format).toBe("square");
+  await session.settle();
+  expect(mocks.record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ meta: expect.objectContaining({ delivered: true }) }));
+  warn.mockRestore();
+});
+
+it("keeps the reservation of an image that was paid for but never uploaded", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  mocks.spent.mockResolvedValue(1_500_000 - estimateOpeningImageCostMicroUsd("medium", "square"));
+  mocks.put.mockRejectedValueOnce(new Error("blob timeout"));
+  const session = newSession();
+  session.prefetch(Promise.resolve(prefetchRequest));
+  await vi.waitFor(() => expect(mocks.record).toHaveBeenCalledOnce());
+  await expect(session.generate({ ...prefetchRequest, width: 800, height: 800 })).resolves.toBeNull();
+  expect(mocks.generate).toHaveBeenCalledOnce();
+  warn.mockRestore();
+});
+
+it("treats a prefetch decision that fails as no prefetch", async () => {
+  const session = newSession();
+  session.prefetch(Promise.reject(new Error("search crashed")));
+  await expect(session.generate(prefetchRequest)).resolves.not.toBeNull();
+  await expect(session.settle()).resolves.toBeUndefined();
+  expect(mocks.generate).toHaveBeenCalledOnce();
+  expect(mocks.record.mock.calls[0][0].meta).not.toHaveProperty("prefetched");
+});
+
 it("lets a finalize that comes before the prefetch's decision wait for it instead of ordering its own", async () => {
   let decide!: (next: typeof prefetchRequest | null) => void;
   const session = newSession();
