@@ -6,7 +6,7 @@
 > Source: `src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities`
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
-<!-- source-fingerprint: validated dossier registry sha256:eef126977e325dac -->
+<!-- source-fingerprint: validated dossier registry sha256:004fd0a8c75bf554 -->
 <!-- source-fingerprint: src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities sha256:4c270839b579be81 -->
 <!-- source-fingerprint: src/lib/builder/dossier-groups.ts#resolveDossierGroup sha256:61aafab60ace49cd -->
 
