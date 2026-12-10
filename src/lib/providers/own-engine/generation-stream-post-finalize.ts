@@ -399,6 +399,10 @@ export async function runOwnEngineStreamPostFinalize(params: {
   // One server-owned promise. SSE delivery is an observer, never a continuation trigger.
   if (previewWillRun) safeEnqueue(enc.encode(formatSSEEvent("progress", { step: "preview", phase: "starting" })));
   let deferredSkipReason: string | null = null;
+  // Work that outlives the chain (log-only background typecheck). Kept alive
+  // with the chain, but the chain's outcome (and the status it settles) never
+  // waits for it.
+  const backgroundJobs: Promise<unknown>[] = [];
   const pending = runVersionPostchecks({
     chatId, versionId: finalized.version.id, entry: "initial", deadlineEpochMs: params.requestDeadlineEpochMs,
     notifications: {
@@ -443,6 +447,7 @@ export async function runOwnEngineStreamPostFinalize(params: {
       repairAvailable: payload => safeEnqueue(enc.encode(formatSSEEvent("version-repair-available", {
         versionId: payload.versionId, summary: payload.summary, repairAvailableAt: payload.repairAvailableAt,
       }))),
+      backgroundJob: job => { backgroundJobs.push(job); },
     },
   }).then((outcome) => {
     if (deferredSkipReason && postchecksSettled(outcome)) {
@@ -453,5 +458,8 @@ export async function runOwnEngineStreamPostFinalize(params: {
   }).catch(error => warnLog("engine", "Server postchecks stopped", {
     chatId, versionId: finalized.version.id, message: error instanceof Error ? error.message : "unknown",
   }));
-  keepJobAlive(pending);
+  keepJobAlive(pending.then(async (outcome) => {
+    await Promise.allSettled(backgroundJobs);
+    return outcome;
+  }));
 }
