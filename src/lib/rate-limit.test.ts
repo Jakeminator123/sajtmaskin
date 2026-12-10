@@ -30,11 +30,21 @@ vi.mock("@upstash/redis", () => ({
 import {
   RATE_LIMITS,
   checkRateLimit,
+  consumeRateLimit,
   getClientId,
   memoryRateLimitEntryCountForTests,
   resetMemoryRateLimitStoreForTests,
   withRateLimit,
 } from "./rate-limit";
+import {
+  REDIS_QUOTA_BREAKER_MS,
+  redisBreakerOpen,
+  resetRedisQuotaBreakerForTests,
+} from "./redis-quota-breaker";
+
+// The production log line of 2026-12-10 23:01:43 UTC, as @upstash/redis throws it.
+const quotaError = () =>
+  new Error("Command failed: ERR max requests limit exceeded. Limit: 500000, Usage: 500000");
 
 const originalUpstashUrl = process.env.UPSTASH_REDIS_REST_URL;
 const originalUpstashToken = process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -45,8 +55,11 @@ const originalTrustForwardedFor = process.env.SAJTMASKIN_TRUST_X_FORWARDED_FOR;
 
 afterEach(() => {
   resetMemoryRateLimitStoreForTests();
+  resetRedisQuotaBreakerForTests();
   ratelimitControl.throwOnConstruct = false;
+  vi.restoreAllMocks();
   vi.clearAllMocks();
+  distributedLimit.mockReset();
   vi.unstubAllEnvs();
   if (originalUpstashUrl) process.env.UPSTASH_REDIS_REST_URL = originalUpstashUrl;
   else delete process.env.UPSTASH_REDIS_REST_URL;
@@ -470,17 +483,148 @@ describe("rateLimit", () => {
     expect(response.headers.get("X-RateLimit-Mode")).toBe("unavailable");
   });
 
-  it("preserves the default exception behavior for other endpoints", async () => {
+});
+
+// REDISTÅL 2026-12-11: Upstash's monthly quota ran out and every limiter
+// without failClosedOnTimeout threw, so the mail link's routes answered 500.
+describe("rateLimit when Upstash refuses (quota exceeded)", () => {
+  function useUpstash() {
     process.env.UPSTASH_REDIS_REST_URL = "https://redis.example";
     process.env.UPSTASH_REDIS_REST_TOKEN = "secret";
-    distributedLimit.mockRejectedValue(new Error("redis unavailable"));
+  }
+  const request = (ip: string) => new Request("https://example.com", { headers: { "x-real-ip": ip } });
 
-    await expect(
-      withRateLimit(
-        new Request("https://example.com", { headers: { "x-real-ip": "203.0.113.4" } }),
-        `unit:exception-default:${Date.now()}`,
-        async () => new Response("should-not-run"),
-      ),
-    ).rejects.toThrow("redis unavailable");
+  it("admits through this instance's memory counter, marked degraded, instead of a 500", async () => {
+    useUpstash();
+    distributedLimit.mockRejectedValue(quotaError());
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const handler = vi.fn(async () => new Response("ok"));
+
+    const response = await withRateLimit(request("203.0.113.4"), `unit:degraded:${Date.now()}`, handler);
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("ok");
+    expect(handler).toHaveBeenCalledOnce();
+    expect(response.headers.get("X-RateLimit-Mode")).toBe("degraded");
+    expect(response.headers.get("X-RateLimit-Remaining")).not.toBeNull();
+  });
+
+  it("still limits in memory while degraded: the bucket's own cap answers 429", async () => {
+    useUpstash();
+    distributedLimit.mockRejectedValue(quotaError());
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const endpoint = `unit:degraded-cap:${Date.now()}`;
+    RATE_LIMITS[endpoint] = { maxRequests: 2, windowMs: 60_000 };
+    const handler = vi.fn(async () => new Response("ok"));
+
+    expect((await withRateLimit(request("203.0.113.6"), endpoint, handler)).status).toBe(200);
+    expect((await withRateLimit(request("203.0.113.6"), endpoint, handler)).status).toBe(200);
+    const blocked = await withRateLimit(request("203.0.113.6"), endpoint, handler);
+
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("X-RateLimit-Mode")).toBe("degraded");
+    expect(handler).toHaveBeenCalledTimes(2);
+    // Another client keeps its own bucket.
+    expect((await withRateLimit(request("203.0.113.7"), endpoint, handler)).status).toBe(200);
+  });
+
+  it("degrades on any limiter error, not only the quota error", async () => {
+    useUpstash();
+    distributedLimit.mockRejectedValue(new Error("fetch failed"));
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const response = await withRateLimit(request("203.0.113.8"), `unit:degraded-any:${Date.now()}`,
+      async () => new Response("ok"));
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("X-RateLimit-Mode")).toBe("degraded");
+    // Only the quota error opens the breaker.
+    expect(redisBreakerOpen("rest")).toBe(false);
+  });
+
+  it("degrades when the limiter cannot be built", async () => {
+    useUpstash();
+    ratelimitControl.throwOnConstruct = true;
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const response = await withRateLimit(request("203.0.113.9"), `unit:degraded-construct:${Date.now()}`,
+      async () => new Response("ok"));
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("X-RateLimit-Mode")).toBe("degraded");
+  });
+
+  it("keeps failClosedOnTimeout closed on the quota error: 503 and the handler never runs", async () => {
+    useUpstash();
+    distributedLimit.mockRejectedValue(quotaError());
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const handler = vi.fn(async () => new Response("should-not-run"));
+
+    const response = await withRateLimit(request("203.0.113.10"), `unit:closed-quota:${Date.now()}`, handler, {
+      failClosedOnTimeout: true,
+    });
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get("X-RateLimit-Mode")).toBe("upstash");
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("opens the breaker on the quota error and skips Upstash until it closes", async () => {
+    useUpstash();
+    distributedLimit.mockRejectedValue(quotaError());
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    const endpoint = `unit:breaker:${Date.now()}`;
+    const handler = async () => new Response("ok");
+
+    await withRateLimit(request("203.0.113.11"), endpoint, handler);
+    expect(distributedLimit).toHaveBeenCalledTimes(1);
+    expect(redisBreakerOpen("rest")).toBe(true);
+
+    // Open: neither the admitting nor the closing limiter asks Upstash.
+    expect((await withRateLimit(request("203.0.113.11"), endpoint, handler)).status).toBe(200);
+    const closed = await withRateLimit(request("203.0.113.11"), `${endpoint}:closed`, handler, {
+      failClosedOnTimeout: true,
+    });
+    expect(closed.status).toBe(503);
+    expect(distributedLimit).toHaveBeenCalledTimes(1);
+
+    // After the window the next request asks Upstash again.
+    distributedLimit.mockResolvedValue({ success: true, remaining: 5, reset: 1_060_000 });
+    now.mockReturnValue(1_000_000 + REDIS_QUOTA_BREAKER_MS + 1);
+    const recovered = await withRateLimit(request("203.0.113.11"), endpoint, handler);
+    expect(distributedLimit).toHaveBeenCalledTimes(2);
+    expect(recovered.headers.get("X-RateLimit-Mode")).toBe("upstash");
+    expect(redisBreakerOpen("rest")).toBe(false);
+  });
+
+  it("logs one line per breaker window, not one per request", async () => {
+    useUpstash();
+    distributedLimit.mockRejectedValue(new Error("fetch failed"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const endpoint = `unit:log-once:${Date.now()}`;
+
+    for (let index = 0; index < 5; index += 1) {
+      await withRateLimit(request(`203.0.113.${20 + index}`), endpoint, async () => new Response("ok"));
+    }
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain("fetch failed");
+  });
+
+  it("consumeRateLimit keeps its decisions: failClosed is unavailable, the rest admits", async () => {
+    useUpstash();
+    distributedLimit.mockRejectedValue(quotaError());
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    expect(await consumeRateLimit(`unit:consume-closed:${Date.now()}`, "ip:1", { failClosed: true }))
+      .toBe("unavailable");
+    expect(redisBreakerOpen("rest")).toBe(true);
+    // Open breaker: same answers, without asking Upstash.
+    expect(await consumeRateLimit(`unit:consume-open:${Date.now()}`, "ip:1")).toBe("allowed");
+    expect(await consumeRateLimit(`unit:consume-closed2:${Date.now()}`, "ip:1", { failClosed: true }))
+      .toBe("unavailable");
+    expect(distributedLimit).toHaveBeenCalledTimes(1);
   });
 });

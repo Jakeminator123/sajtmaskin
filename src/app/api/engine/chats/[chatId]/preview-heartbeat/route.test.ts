@@ -93,6 +93,8 @@ async function runAfterCallbacks(): Promise<void> {
 }
 
 import { POST } from "./route";
+import { PreviewSessionStoreUnavailableError } from "@/lib/gen/preview/session-store";
+import { redisBreakerOpen, resetRedisQuotaBreakerForTests } from "@/lib/redis-quota-breaker";
 
 describe("POST preview-heartbeat", () => {
   it("does not expose unexpected internal errors", async () => {
@@ -385,5 +387,77 @@ describe("POST preview-heartbeat — readiness-failure utan levande process", ()
 
     expect(fetchPreviewHostReadinessVerdict).not.toHaveBeenCalled();
     expect(recordPreviewRuntimeOutcomeForVersion).toHaveBeenCalledWith("v1", true);
+  });
+});
+
+// REDISTÅL 2026-12-11: with Upstash over its quota the session store cannot be
+// read or written. The preview still runs; the heartbeat must neither 500 nor
+// say `no_session` (which makes the builder restart a working preview).
+describe("POST preview-heartbeat — sessionslagret går inte att nå", () => {
+  const quotaError = () =>
+    new Error("ERR max requests limit exceeded. Limit: 500000, Usage: 500000");
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetRedisQuotaBreakerForTests();
+    afterCallbacks.value = [];
+    isTier2PreviewConfigured.mockReturnValue(true);
+    getEngineChatByIdForRequest.mockResolvedValue({ id: "c1" });
+    touchPreviewSessionAsync.mockResolvedValue(true);
+    getActivePreviewSessionAsync.mockResolvedValue({
+      previewSessionId: "ps1",
+      previewUrl: "https://x.example",
+      versionId: "v1",
+      createdAt: Date.now(),
+      lastUsedAt: Date.now(),
+    });
+  });
+
+  async function heartbeat() {
+    return POST(
+      new Request("http://localhost/api", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ versionId: "v1", previewSessionId: "ps1", viewerId: "tab1" }),
+      }),
+      { params: Promise.resolve({ chatId: "c1" }) },
+    );
+  }
+
+  it("läser sessionen strikt, så att ett lagerfel inte blir no_session", async () => {
+    await heartbeat();
+    expect(getActivePreviewSessionAsync).toHaveBeenCalledWith("c1", { strictStore: true });
+  });
+
+  it("svarar session_store_unavailable (503) när sessionen inte går att läsa", async () => {
+    getActivePreviewSessionAsync.mockRejectedValue(new PreviewSessionStoreUnavailableError(quotaError()));
+
+    const res = await heartbeat();
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ ok: false, reason: "session_store_unavailable" });
+    expect(touchPreviewSessionAsync).not.toHaveBeenCalled();
+    expect(afterCallbacks.value.length).toBe(0);
+  });
+
+  it("svarar session_store_unavailable (503) och öppnar brytaren när touch inte går att skriva", async () => {
+    touchPreviewSessionAsync.mockRejectedValue(quotaError());
+
+    const res = await heartbeat();
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ ok: false, reason: "session_store_unavailable" });
+    expect(afterCallbacks.value.length).toBe(0);
+    expect(redisBreakerOpen("tcp")).toBe(true);
+  });
+
+  it("andra fel än lagret ger fortfarande heartbeat_failed", async () => {
+    getActivePreviewSessionAsync.mockRejectedValue(new Error("unexpected"));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const res = await heartbeat();
+
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ ok: false, reason: "heartbeat_failed" });
   });
 });
