@@ -74,8 +74,16 @@ describe("contract docs source coverage", () => {
       ?.split("\n")
       .find((line: string) => line.includes("| `calcom-booking` "));
 
+    // The manifest's own values, not frozen ones: an acceptance run changes them (#2157).
+    const calcom = inputs.dossiers.find((dossier: { id: string }) => dossier.id === "calcom-booking") as
+      | { verificationStatus?: string; lastVerified: string }
+      | undefined;
+    if (!calcom) throw new Error("expected the calcom-booking dossier");
+
     expect(generated).toContain("| Verification status | Last verified |");
-    expect(calcomRow).toMatch(/\|\s*`unverified`\s*\|\s*`2026-08-24`\s*\|/u);
+    expect(calcomRow).toMatch(
+      new RegExp(`\\|\\s*\`${calcom.verificationStatus ?? "unverified"}\`\\s*\\|\\s*\`${calcom.lastVerified}\`\\s*\\|`, "u"),
+    );
   });
 
   // The env table read a manifest field that no longer exists and printed
