@@ -25,8 +25,9 @@ export type AlinaBuildVoiceLine = { id: string; text: string };
 /**
  * Så länge efter byggstarten får kampanjsidans pass säga guidens rader: lika
  * länge som kortet själv lever i fliken (två timmar) och som passet gäller.
- * Kortare skulle neka en sen klar-rad, och ett nekat tal stänger scenen för
- * resten av besöket.
+ * Kortare skulle neka en sen klar-rad: efter fönstret har sidan inget manus
+ * kvar, och då går scenen till text för resten av besöket. Ett chattsvar
+ * utanför manuset nekas bara för sig (`reason: "script"`); scenen står kvar.
  */
 export const ALINA_BUILD_GUIDE_VOICE_MS = 2 * 60 * 60 * 1000;
 

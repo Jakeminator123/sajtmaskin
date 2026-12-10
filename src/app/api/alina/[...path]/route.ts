@@ -93,7 +93,9 @@ function firstBuildGuide(page: KostnadsfriPage, now = Date.now()): AlinaBuildGui
  * opened (the demo route offers the voice on the same terms). Once the builder
  * has opened, only the build guide's lines for the page's own first build
  * (`alina-build-voice.ts`, J2), never the customer's own answers. Anything else
- * is refused before a charge. The reply is charged to the page's bucket and
+ * is refused before a charge; a line outside a script the page still has is
+ * refused with `reason: "script"`, and the scene skips only that line (studio.js
+ * `queueSpeech`). The reply is charged to the page's bucket and
  * spoken as `campaign-<slug>` with timed visemes.
  */
 async function campaignSpeech(request: NextRequest, visitor: AlinaCampaignVisitor, input: Record<string, unknown>) {
@@ -114,13 +116,19 @@ async function campaignSpeech(request: NextRequest, visitor: AlinaCampaignVisito
   // Before the builder: the page's own script. In the builder: only the build
   // guide's script for the page's own first build, while it is fresh (J2).
   const guide = page && !live ? firstBuildGuide(page) : null;
-  const allowed = !page
-    ? false
-    : live
-      ? isAlinaVoiceScriptPart(buildPersonalAlinaStart(live.site, page), text)
-      : guide !== null && isAlinaBuildVoicePart(guide, text);
-  if (!allowed)
+  // No script at all (no live proposal, no fresh first build): the scene goes
+  // back to text, as before.
+  if (!page || (!live && guide === null))
     return NextResponse.json({ error: ALINA_VOICE_UNAVAILABLE_COPY }, { status: 403, headers: privateHeaders });
+  const allowed = live
+    ? isAlinaVoiceScriptPart(buildPersonalAlinaStart(live.site, page), text)
+    : guide !== null && isAlinaBuildVoicePart(guide, text);
+  // A line outside a script the page still has (an ordinary chat reply, a
+  // completion message): only this line is refused. `reason: "script"` tells
+  // the scene to skip it and stay, so the next line of the script is still said.
+  if (!allowed)
+    return NextResponse.json({ error: ALINA_VOICE_UNAVAILABLE_COPY, reason: "script" },
+      { status: 403, headers: privateHeaders });
   const charged = await chargeAlinaCampaignSpeech(visitor.slug, alinaSpeechCostCents(text));
   if (!charged.ok) {
     return NextResponse.json({ error: ALINA_VOICE_UNAVAILABLE_COPY, reason: charged.reason },
