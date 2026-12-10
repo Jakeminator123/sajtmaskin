@@ -75,6 +75,10 @@ export const ecommerceManifest: ScaffoldManifest = {
         path: "/products",
         name: "Products",
         planIntent: "Keep a storefront route for the product catalog.",
+        // A brief that names the catalog in Swedish gets the scaffold's own
+        // /products, which the header, footer and hero already link, instead of
+        // a second product list (granskningen av #2108, F3).
+        initEquivalentPaths: ["/produkter", "/butik", "/sortiment"],
       },
     ],
     optionalRoutes: [],
