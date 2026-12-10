@@ -264,9 +264,17 @@ alltså ta slut på gratisändringarna tidigare, men det stoppar aldrig ett beta
 bygge. En version som väntar på verifiering håller sin plats och räknas inte.
 En tur som misslyckades på grund av oss räknas varken mot de tre försöken eller
 mot dygnstaket (Jakobs beslut 2026-12-10). Det gäller leverantörsfel, slut
-kvot, timeout och kapacitetssvar (`providerFault`) och fel i vår infrastruktur:
-databas- och nätverksfel (`isOurFault` och `isInfrastructureError` i
-`provider-error-messages.ts`). Strömmen märker en sådan tur
+kvot, timeout och kapacitetssvar (`providerFault`) och ett undantag som kastas i
+strömmen eller i finalize, också i reservförsöket, från vår infrastruktur
+(`isOurFault` och `isInfrastructureError` i `provider-error-messages.ts`):
+databasens anslutning eller trängsel enligt `isTransientDbError` (klass 08,
+deadlock, för många anslutningar, avstängning, pg-poolens timeout, tappad
+anslutning), en databas som saknar konfiguration, eller nätet (OpenAI:s
+`APIConnectionError`/`APIConnectionTimeoutError`, `fetch failed`, socketkoder).
+Klasser och koder avgör, aldrig ett felnamn. Ett nätverksavbrott som pipelinen
+rapporterar som en `error`-händelse räknas inte, och inte heller databasens
+data- och schemafel (till exempel 22021, 22P05, 23505, 23514 och 42703), som
+kommer ur det modellen skrev. Strömmen märker en sådan tur
 med en misslyckad rad i `engine_generation_logs` som börjar med
 `OUR_FAULT_LOG_PREFIX`, och båda räknarna drar av de raderna. Kundens egna
 misslyckanden räknas som förut: för lång beställning, avklippt svar, en modell
