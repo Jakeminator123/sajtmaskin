@@ -183,7 +183,10 @@ export async function checkOpenClawGatewayHealth(
       readiness: "ready",
       requiredAgentIds,
       missingAgentIds: [],
-      fastModeSupported: modelsRes.headers.get(OPENCLAW_FAST_MODE_HEADER) === "1",
+      // Without model routing every turn runs on the strong lane, which never
+      // gets Fast (`openClawRouteAllowsFast`), so the setting is not offered.
+      fastModeSupported: OPENCLAW.modelRoutingEnabled &&
+        modelsRes.headers.get(OPENCLAW_FAST_MODE_HEADER) === "1",
     };
   } catch (error) {
     return {

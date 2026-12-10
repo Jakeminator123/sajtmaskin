@@ -7,7 +7,10 @@
  */
 import { generateObject } from "ai";
 import { createDirectModel } from "@/lib/builder/direct-model";
-import { resolveWorkloadReasoningEffort } from "@/lib/ai-models/workload-reasoning";
+import {
+  resolveWorkloadReasoningEffort,
+  workloadOpenAIServiceTierOption,
+} from "@/lib/ai-models/workload-reasoning";
 import {
   getAiModelsManifest,
   getWorkloadDefaultModelFromManifest,
@@ -618,6 +621,7 @@ async function reviewWithModel(
         openai: {
           strictJsonSchema: false,
           ...(reasoningEffort ? { reasoningEffort } : {}),
+          ...workloadOpenAIServiceTierOption(LIVE_REVIEW_WORKLOAD_ID),
         },
       },
     });

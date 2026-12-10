@@ -20,7 +20,8 @@
  */
 
 import { APIConnectionError } from "openai";
-import { isTransientDbError } from "@/lib/db/transient-error";
+import { DrizzleQueryError } from "drizzle-orm/errors";
+import { TRANSIENT_PG_CODES, TRANSIENT_SOCKET_CODES } from "@/lib/db/transient-error";
 
 export type ProviderErrorClassification = {
   /** User-facing Swedish message. Always set. */
@@ -251,42 +252,87 @@ const NETWORK_ERROR_CODES = new Set([
   "UND_ERR_BODY_TIMEOUT",
 ]);
 
-function isNetworkFailure(node: object): boolean {
-  // The OpenAI SDK's transport failure; `.name` is "Error", so test the class.
-  if (node instanceof APIConnectionError) return true;
+const SQLSTATE = /^[0-9A-Z]{5}$/;
+
+/**
+ * SQLSTATE classes the model's text cannot cause (granskningsfynd F12 på
+ * #2110): no SQL identifier in the generation's writes is dynamic, so a schema
+ * or privilege error (42) is our drift; resources (53), operator intervention
+ * such as a statement timeout or shutdown (57), system I/O (58) and internal
+ * errors (XX) are the database's. Class 08 and the contention codes come from
+ * `TRANSIENT_PG_CODES`.
+ */
+const OUR_SQLSTATE_CLASSES = new Set(["08", "42", "53", "57", "58", "XX"]);
+
+/**
+ * 23505 is ours too: every unique key the generation writes holds a value we
+ * choose (`engine_versions` (chat_id, version_number) with the number
+ * computed in SQL and `ON CONFLICT DO NOTHING` plus retries in
+ * `versions.ts`, uuid ids, `generation_billings` version and campaign slot,
+ * job leases and claim keys), never the model's content. A unique violation is
+ * our own race.
+ */
+const OUR_SQLSTATE_CODES = new Set(["23505"]);
+
+/**
+ * The exact openings of the errors pg and pg-pool throw without a code
+ * (`pg/lib/client.js`, `pg-pool/index.js`). Matched with `startsWith`, only
+ * on an error without a code that is not Drizzle's query wrapper, whose
+ * message carries the query's parameters.
+ */
+const PG_CONNECTION_MESSAGE_STARTS = [
+  "timeout exceeded when trying to connect",
+  "timeout expired",
+  "Connection terminated",
+  "Client has encountered a connection error",
+  "Client was closed and is not queryable",
+  "Query read timeout",
+  "Database not configured.",
+];
+
+/** `true`/`false` when the code decides; `null` when the node has no code. */
+function oursByCode(node: object): boolean | null {
   const code = (node as { code?: unknown }).code;
-  if (typeof code === "string" && NETWORK_ERROR_CODES.has(code)) return true;
-  // Undici's fetch: `TypeError("fetch failed")` with the socket error as `cause`.
-  return node instanceof TypeError && node.message === "fetch failed";
+  if (typeof code !== "string" || !code) return null;
+  const upper = code.toUpperCase();
+  if (TRANSIENT_SOCKET_CODES.has(upper) || NETWORK_ERROR_CODES.has(upper)) return true;
+  if (!SQLSTATE.test(upper)) return false;
+  return TRANSIENT_PG_CODES.has(upper) || OUR_SQLSTATE_CODES.has(upper) ||
+    OUR_SQLSTATE_CLASSES.has(upper.slice(0, 2));
 }
 
-function isUnconfiguredDatabase(node: object): boolean {
+function isOurInfrastructureNode(node: object): boolean {
+  // The OpenAI SDK's transport failure; `.name` is "Error", so test the class.
+  if (node instanceof APIConnectionError) return true;
+  const byCode = oursByCode(node);
+  if (byCode !== null) return byCode;
+  // Undici's fetch: `TypeError("fetch failed")` with the socket error as `cause`.
+  if (node instanceof TypeError && node.message === "fetch failed") return true;
+  if (node instanceof DrizzleQueryError) return false;
   const message = (node as { message?: unknown }).message;
-  return typeof message === "string" && message.startsWith("Database not configured.");
+  return typeof message === "string" && PG_CONNECTION_MESSAGE_STARTS.some((start) => message.startsWith(start));
 }
 
 /**
- * True when the error, or one of its causes, comes from our infrastructure:
- * - the database's connection or contention (`isTransientDbError`: class 08,
- *   deadlock, too many connections, shutdown, pg-pool's connect timeout, a
- *   dropped connection, socket codes), or an unconfigured database;
- * - the network (OpenAI's `APIConnectionError`/`APIConnectionTimeoutError`,
- *   undici's `fetch failed` and socket codes).
- * A data or schema error from Postgres (22021, 22P05, 23505, 23514, 42703 …) is
- * not ours: it comes from what the model produced. Neither is a plain `Error`:
- * finalize throws those when it refuses the model's answer (`runner.ts`,
- * `finalize-merge.ts`). Names are never trusted, only classes and codes.
+ * True when the error, or one of its causes, comes from our infrastructure.
+ * The code decides when a link in the chain has one: socket and network codes
+ * and the SQLSTATEs above are ours, every other code is not (data errors such
+ * as 22021, 22P05, 23514 and 54000 can come from what the model wrote). Text
+ * decides only for a link without a code, never for Drizzle's wrapper, and
+ * only by the exact opening of pg's and pg-pool's own messages. OpenAI's
+ * `APIConnectionError` and undici's `fetch failed` are recognised by class.
+ * A plain `Error` from finalize refusing the model's answer is never ours.
+ * `isTransientDbError` stays the read routes' 503 rule.
  */
 export function isInfrastructureError(err: unknown): boolean {
-  if (isTransientDbError(err)) return true;
-  return errorChain(err).some((node) => isNetworkFailure(node) || isUnconfiguredDatabase(node));
+  return errorChain(err).some(isOurInfrastructureNode);
 }
 
 /**
  * A turn that failed because of us, not the customer (Jakobs beslut
  * 2026-12-10): a provider fault in the catalog (`providerFault`: our account,
  * quota, a capacity or timeout response) or an infrastructure error
- * ({@link isInfrastructureError}: database connection, network). Everything else is the
+ * ({@link isInfrastructureError}: database, network). Everything else is the
  * customer's turn, like a silent model: catalog rows without `providerFault`
  * (too long a prompt, a truncated answer, too large an upload) and errors where
  * finalize refuses the model's answer, which cost a whole generation.

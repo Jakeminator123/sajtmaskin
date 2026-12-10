@@ -226,6 +226,27 @@ export function priceServiceTier(
   };
 }
 
+/**
+ * What a tier costs against standard for one model, from `pricing.json`
+ * (100k input + 100k output tokens, under every long-context threshold).
+ * `default` is 1. Null for `auto` (OpenAI decides) and for a tier without rates.
+ */
+export function serviceTierPriceFactor(rawModel: string, tier: string): number | null {
+  const priceTier = normalizeServiceTier(tier);
+  if (priceTier === "standard") return 1;
+  if (!priceTier) return null;
+  const usage: BillableTokenUsage = {
+    inputTokens: 100_000,
+    cachedInputTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 100_000,
+  };
+  const standard = calculateModelCost(rawModel, usage);
+  const priced = calculateModelCost(rawModel, usage, { tier: priceTier });
+  if (!standard || !priced || standard.costUsd <= 0) return null;
+  return Math.round((priced.costUsd / standard.costUsd) * 100) / 100;
+}
+
 export function calculateCustomerCharge(input: {
   providerCostMicroUsd: number;
   usdToSekOre: number;

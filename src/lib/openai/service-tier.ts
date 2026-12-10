@@ -6,8 +6,15 @@
  * Fast costs twice the standard price that `llm_usage.cost_microusd` and the
  * customer markup are built on. So the app always says which tier it wants.
  *
- * `OPENAI_SERVICE_TIER` picks it: `default` (standard), `auto` (the project
- * setting), `flex` or `priority` (Fast). Missing or anything else → `default`.
+ * The tier comes from, in order: `OPENAI_SERVICE_TIER` when it holds a valid
+ * value (an override for every call), the workload's `serviceTier` in
+ * `config/ai_models/manifest.json`, then `default`. Values: `default`
+ * (standard), `auto` (the project setting), `flex` or `priority` (Fast, about
+ * twice the standard price). Anything else counts as missing.
+ *
+ * The fetch wrapper below knows no workload, so it adds the env tier (or
+ * `default`). A call that belongs to a manifest workload sets its own tier
+ * through `@/lib/ai-models/workload-reasoning`, and the wrapper keeps it.
  *
  * Both SDKs get the tier through one fetch wrapper: the AI SDK provider in
  * `createProviderLanguageModel` (`@/lib/gen/models`) and the raw OpenAI
@@ -21,13 +28,27 @@ export type OpenAIServiceTier = (typeof OPENAI_SERVICE_TIERS)[number];
 
 export const DEFAULT_OPENAI_SERVICE_TIER: OpenAIServiceTier = "default";
 
+export function parseOpenAIServiceTier(value: unknown): OpenAIServiceTier | null {
+  if (typeof value !== "string") return null;
+  const raw = value.trim().toLowerCase();
+  return (OPENAI_SERVICE_TIERS as readonly string[]).includes(raw)
+    ? (raw as OpenAIServiceTier)
+    : null;
+}
+
+/**
+ * The tier to send: a valid `OPENAI_SERVICE_TIER` wins, then `workloadTier`
+ * (the manifest's `serviceTier` for the call's workload), then `default`.
+ */
 export function resolveOpenAIServiceTier(
   env: Record<string, string | undefined> = process.env,
+  workloadTier?: string | null,
 ): OpenAIServiceTier {
-  const raw = env.OPENAI_SERVICE_TIER?.trim().toLowerCase();
-  return (OPENAI_SERVICE_TIERS as readonly string[]).includes(raw ?? "")
-    ? (raw as OpenAIServiceTier)
-    : DEFAULT_OPENAI_SERVICE_TIER;
+  return (
+    parseOpenAIServiceTier(env.OPENAI_SERVICE_TIER) ??
+    parseOpenAIServiceTier(workloadTier) ??
+    DEFAULT_OPENAI_SERVICE_TIER
+  );
 }
 
 const TIERED_PATH_RE = /\/(?:responses|chat\/completions)$/;
