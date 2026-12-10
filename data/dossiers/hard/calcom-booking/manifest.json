@@ -36,7 +36,7 @@
   ],
   "lastVerified": "2026-12-10",
   "verificationStatus": "accepted",
-  "notes": "Keyless Next.js typecheck/build and the visual demo interaction are verified. A live booking completion against a dedicated Cal.com test event is still required before changing verificationStatus to accepted.",
+  "notes": "Accepted without a provider account (owner decision 2026-12-10): dossier-acceptance proves the keyless build, the visual demo and the config probe (a made-up link leaves demo mode and the page links to exactly that link); the record is data/dossiers/_evidence/calcom-booking.json. A booking completed against a real Cal.com event is the separate live badge, not a condition for accepted.",
   "sourceRepoUrl": "https://github.com/calcom/cal.com/tree/main/packages/embeds/embed-react",
   "promptInstructionMode": "selected-sections"
 }

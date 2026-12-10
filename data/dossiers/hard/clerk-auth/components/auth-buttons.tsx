@@ -85,17 +85,10 @@ export function AuthButtons({
               <p id="auth-demo-title" className="text-base font-semibold text-foreground">
                 Inloggning i demoläge
               </p>
+              {/* Plain text for the visitor; the owner sees which keys to
+                  connect in the builder panel and in the instructions. */}
               <p className="mt-1 text-sm text-muted-foreground">
-                Så här ser inloggningen ut för besökare. Ingen riktig inloggning sker i
-                demoläget. Koppla Clerk (env-nycklarna{" "}
-                <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
-                  NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
-                </code>{" "}
-                och{" "}
-                <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
-                  CLERK_SECRET_KEY
-                </code>
-                ) för riktiga konton.
+                Inloggningen är inte öppen ännu. Ingen riktig inloggning sker i demoläget.
               </p>
               <button
                 ref={closeButtonRef}

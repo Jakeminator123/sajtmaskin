@@ -48,14 +48,18 @@ export function ClerkProviderShell({
   const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
   if (!isLikelyValidClerkPublishableKey(publishableKey)) {
+    // The visitor reads plain text only. What the owner must connect
+    // (NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY) lives in the
+    // builder panel and in this block's instructions. `data-demo-notice` is
+    // how the keyless probe recognises demo mode.
     return (
       <>
         <div
           role="status"
+          data-demo-notice="clerk-auth"
           className="border-b border-border bg-muted/60 px-4 py-2 text-center text-xs text-muted-foreground"
         >
-          Inloggning i demoläge — sätt <code>NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY</code> och{" "}
-          <code>CLERK_SECRET_KEY</code> för riktiga konton.
+          Inloggning i demoläge – inga riktiga konton skapas här ännu.
         </div>
         {children}
       </>

@@ -224,6 +224,17 @@ const SAFE_CHAT_ERROR = "The assistant could not answer. Try again.";
 export const ANALYTICS_SCRIPT_MARKERS = Object.freeze(["/_vercel/insights/script.js", "/_vercel/speed-insights/script.js"]);
 
 const outcome = (name, ok) => Object.freeze({ name, ok });
+/**
+ * Markören som ett blocks demonotis bär på sidan. Provet känner igen
+ * demoläget på den, inte på notisens text, så att besökaren läser klartext
+ * utan variabelnamn; vad ägaren ska koppla står i byggarens panel.
+ */
+export const demoNotice = (dossierId) => `data-demo-notice="${dossierId}"`;
+/** Om sidan visar något av blockets variabelnamn för besökaren. */
+export const showsEnvName = (text, dossierId) =>
+  Object.keys(KEYLESS_CONFIG_ENV[dossierId] ?? {}).some((name) => String(text).includes(name));
+/** Demonotisen syns, och besökaren ser inget av blockets variabelnamn. */
+const showsDemoNotice = (r, dossierId) => r.status === 200 && r.text.includes(demoNotice(dossierId)) && !showsEnvName(r.text, dossierId);
 const isRedirect = (r) => r.status >= 300 && r.status < 400;
 const redirectPath = (r) => {
   try {
@@ -266,11 +277,11 @@ export const KEYLESS_PROBES = Object.freeze({
   },
   "calcom-booking": {
     page: {
-      demo: outcome("utan länk: demoläget syns på sidan", (r) => r.status === 200 && r.text.includes("Demoläge") && r.text.includes("NEXT_PUBLIC_CALCOM_LINK")),
+      demo: outcome("utan länk: demonotisen syns på sidan, utan variabelnamn", (r) => showsDemoNotice(r, "calcom-booking")),
       // Reservlänken till just den påhittade länken finns bara om blocket läste värdet.
       config: outcome(
         "påhittad länk: sidan lämnar demoläget och länkar till just den länken",
-        (r) => r.status === 200 && !r.text.includes("NEXT_PUBLIC_CALCOM_LINK") && r.text.includes(`href="https://cal.com/${CALCOM_PROBE_LINK}"`),
+        (r) => r.status === 200 && !r.text.includes(demoNotice("calcom-booking")) && r.text.includes(`href="https://cal.com/${CALCOM_PROBE_LINK}"`),
       ),
     },
   },
@@ -312,14 +323,14 @@ export const KEYLESS_PROBES = Object.freeze({
     demo: outcome("utan nycklar: inloggningen hoppas över, vidare till /konto", (r) => isRedirect(r) && redirectPath(r) === "/konto"),
     config: outcome("falsk adress: inloggningen misslyckas lugnt, tillbaka till /", (r) => isRedirect(r) && redirectPath(r) === "/"),
     page: {
-      demo: outcome("utan nycklar: notisen om demoläge syns", (r) => r.status === 200 && r.text.includes("Auth ej konfigurerat")),
-      config: outcome("med falska nycklar: sidan svarar utan notis", (r) => r.status === 200 && !r.text.includes("Auth ej konfigurerat")),
+      demo: outcome("utan nycklar: demonotisen syns, utan variabelnamn", (r) => showsDemoNotice(r, "supabase-auth")),
+      config: outcome("med falska nycklar: sidan svarar utan notis", (r) => r.status === 200 && !r.text.includes(demoNotice("supabase-auth"))),
     },
   },
   "clerk-auth": {
     page: {
-      demo: outcome("utan nycklar: inloggning i demoläge syns", (r) => r.status === 200 && r.text.includes("Inloggning i demoläge")),
-      config: outcome("med falska nycklar: sidan svarar utan demonotis", (r) => r.status === 200 && !r.text.includes("Inloggning i demoläge")),
+      demo: outcome("utan nycklar: demonotisen för inloggning syns, utan variabelnamn", (r) => showsDemoNotice(r, "clerk-auth")),
+      config: outcome("med falska nycklar: sidan svarar utan demonotis", (r) => r.status === 200 && !r.text.includes(demoNotice("clerk-auth"))),
     },
   },
   // Komponenterna lägger in skripten i webbläsaren, så serverns HTML har ingen
