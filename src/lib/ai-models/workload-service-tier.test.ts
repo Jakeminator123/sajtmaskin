@@ -142,6 +142,17 @@ describe("service tier wiring", () => {
     }
   });
 
+  it("runs only the owner-approved short workloads on Fast (decision 2026-12-10)", () => {
+    // Fast costs about twice the standard price. Another workload on a
+    // non-default tier needs its own owner decision in docs/decisions/README.md.
+    const tiered = Object.fromEntries(
+      manifest.workloads
+        .filter((workload) => workload.serviceTier !== undefined)
+        .map((workload) => [workload.id, workload.serviceTier]),
+    );
+    expect(tiered).toEqual({ prompt_rewrite: "priority", qa_short_circuit: "priority" });
+  });
+
   it("no call site passes the AI SDK spread as the providerOptions value", () => {
     const files = manifest.workloads.flatMap((workload) => workload.codeEntry);
     const misuse = [...new Set(files)].filter((file) => {

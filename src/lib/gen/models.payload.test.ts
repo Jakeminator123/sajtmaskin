@@ -230,9 +230,10 @@ describe("OpenAI request payloads for the GPT-6 models", () => {
     expect(captured[0].body).not.toHaveProperty("temperature");
   });
 
-  it("serializes prompt-assist as Sol 6.2 low with an 8192 cap and no sampling", async () => {
+  it("serializes prompt-assist as Sol 6.2 low on Fast with an 8192 cap and no sampling", async () => {
     const previous = process.env.SAJTMASKIN_PROMPT_REWRITE_MODEL;
     delete process.env.SAJTMASKIN_PROMPT_REWRITE_MODEL;
+    vi.stubEnv("OPENAI_SERVICE_TIER", "");
     const captured = captureOpenAIRequests();
     try {
       const modelId = resolvePromptRewriteModel();
@@ -252,10 +253,13 @@ describe("OpenAI request payloads for the GPT-6 models", () => {
       expect(captured[0].body.model).toBe("gpt-6.2-sol");
       expect(captured[0].body.reasoning).toEqual({ effort: "low" });
       expect(captured[0].body.max_output_tokens).toBe(8192);
+      // Owner decision 2026-12-10: the pre-send rewrite runs on Fast.
+      expect(captured[0].body.service_tier).toBe("priority");
       expect(captured[0].body).not.toHaveProperty("temperature");
       expect(captured[0].body).not.toHaveProperty("top_p");
       expect(captured[0].body.reasoning).not.toEqual({ effort: "none" });
     } finally {
+      vi.unstubAllEnvs();
       if (previous === undefined) delete process.env.SAJTMASKIN_PROMPT_REWRITE_MODEL;
       else process.env.SAJTMASKIN_PROMPT_REWRITE_MODEL = previous;
     }
