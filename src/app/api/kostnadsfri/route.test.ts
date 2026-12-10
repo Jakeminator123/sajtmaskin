@@ -22,6 +22,8 @@ vi.mock("@/lib/db/services/kostnadsfri-quick-mail-link", () => ({ registerQuickM
 const ensureQuickDemo = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db/services/kostnadsfri-quick", () => ({ ensureQuickDemo }));
 vi.mock("@/lib/kostnadsfri/quick-email-image", () => ({ prepareQuickEmailImage }));
+const hasQuickPageGif = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/kostnadsfri/quick-email-gif-store", () => ({ hasQuickPageGif }));
 // Passes through to the real stored-site reader unless a test makes it reject.
 const quickSiteGuard = vi.hoisted(() => ({ reject: false, calls: [] as unknown[] }));
 vi.mock("@/lib/kostnadsfri/quick-site", async (original) => {
@@ -111,6 +113,7 @@ beforeEach(() => {
     new Map(rows.map(({ slug }) => [slug, { activated: false, completedEdits: 0, mailMessageId: null }])));
   getKostnadsfriRegisterSteps.mockResolvedValue({ bySlug: new Map(), complete: true });
   getKostnadsfriAccountSavedBySlug.mockResolvedValue(new Map());
+  hasQuickPageGif.mockResolvedValue(false);
 });
 
 afterEach(() => {
@@ -169,6 +172,25 @@ describe("POST /api/kostnadsfri", () => {
       const revoked = await POST(postRequest(input));
       expect(revoked.status).toBe(409);
       expect(await revoked.text()).not.toContain("quickMailUrl");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("hands out the image URL without a ready screenshot when the page has an uploaded GIF", async () => {
+    vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    try {
+      const input = { companyName: "Kafé Exempel AB", industry: "Restaurang/Café", contactEmail: "test@example.com", quickPreview: true, quickMailTrace: { mailId: "c".repeat(32), variant: "animated" } };
+      const image = "c".repeat(27);
+      insertQuickInvitation.mockImplementationOnce(async (data) => {
+        const page = pageRow({ id: 7, slug: data.slug, company_name: input.companyName, contact_email: input.contactEmail, extra_data: data.extraData });
+        registerQuickMailLink.mockResolvedValue({ page, draft: data.extraData.quickDemo, view: "d".repeat(27), image });
+        return page;
+      });
+      prepareQuickEmailImage.mockResolvedValueOnce("pending");
+      hasQuickPageGif.mockResolvedValueOnce(true);
+      const body = await (await POST(postRequest(input))).json();
+      expect(new URL(body.quickPreviewImageUrl).pathname).toBe(`/q-image/${image}`);
+      expect(body.quickPreviewImagePending).toBeUndefined();
+      expect(hasQuickPageGif).toHaveBeenCalledWith(7);
     } finally { vi.unstubAllEnvs(); }
   });
 
