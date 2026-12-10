@@ -1,20 +1,51 @@
-import { load } from "cheerio";
+import { load, type CheerioAPI } from "cheerio";
 import { buildCompleteProject } from "@/lib/gen/export/project-scaffold";
 import type { CodeFile } from "@/lib/gen/parser";
 import { renderQuickSiteHtml, type QuickSite } from "./quick-site";
 
-/** Materialize the reviewed page as editable JSX, CSS and ordinary image files. */
-export function buildQuickBuilderFiles(site: QuickSite): CodeFile[] {
-  const $ = load(renderQuickSiteHtml(site));
-  const files: CodeFile[] = [];
+/** One of the draft's photographs as the builder's version stores it. */
+export type QuickDraftPhoto = {
+  /** The address the page uses, such as `/bilder/foto-1.webp`. */
+  src: string;
+  alt: string;
+  /** The ordinary image file under `public/`. */
+  file: CodeFile;
+};
+
+/**
+ * The page's photographs in the page's order (the hero's first, then the
+ * offer's) as files, with each `<img>` pointed at its file. Themed drafts have none.
+ */
+function takeDraftPhotos($: CheerioAPI): QuickDraftPhoto[] {
+  const photos: QuickDraftPhoto[] = [];
   $("body img").each((index, element) => {
     const photo = $(element);
     const data = /^data:image\/webp;base64,([A-Za-z0-9+/=]+)$/.exec(photo.attr("src") ?? "");
     if (!data) throw new Error("Bilden saknas i det förberedda sajtförslaget.");
-    const path = `/bilder/foto-${index + 1}.webp`;
-    files.push({ path: `public${path}`, language: "binary", content: `base64:${data[1]}` });
-    photo.attr("src", path);
+    const src = `/bilder/foto-${index + 1}.webp`;
+    photos.push({
+      src,
+      alt: photo.attr("alt") ?? "",
+      file: { path: `public${src}`, language: "binary", content: `base64:${data[1]}` },
+    });
+    photo.attr("src", src);
   });
+  return photos;
+}
+
+/**
+ * The draft's photographs exactly as `buildQuickBuilderFiles` stores them in
+ * the chat's first version. The campaign's first build carries the same files
+ * (`campaign-first-build-phase.ts`).
+ */
+export function quickDraftPhotos(site: QuickSite): QuickDraftPhoto[] {
+  return takeDraftPhotos(load(renderQuickSiteHtml(site)));
+}
+
+/** Materialize the reviewed page as editable JSX, CSS and ordinary image files. */
+export function buildQuickBuilderFiles(site: QuickSite): CodeFile[] {
+  const $ = load(renderQuickSiteHtml(site));
+  const files: CodeFile[] = takeDraftPhotos($).map(({ file }) => file);
   $("body [class]").each((_index, element) => {
     element.attribs.className = element.attribs.class;
     delete element.attribs.class;

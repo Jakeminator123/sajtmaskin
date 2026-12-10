@@ -23,8 +23,9 @@ import {
   withDraftLook,
   type DraftLookId,
 } from "./draft-look";
+import { buildQuickBuilderFiles, quickDraftPhotos } from "./quick-builder-files";
 import { quickSiteStyles } from "./quick-site-styles";
-import { prepareQuickSite } from "./quick-site";
+import { prepareQuickSite, QUICK_PHOTO_NOTE, renderQuickSiteHtml } from "./quick-site";
 import { isThemedQuickSite, QUICK_LOOK_COUNT, quickDraftSections, quickRenderContext, renderThemedQuickSiteHtml } from "./quick-site-themed";
 import { QUICK_THEMES } from "./quick-site-themes";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
@@ -534,5 +535,94 @@ describe("the draft's sections as the start page's floor, in the context", () =>
     const answer = text.split("\n").find((line) => line.includes("Comic Sans")) ?? "";
     expect(answer.startsWith("- Lyft fram först: «x ### The draft")).toBe(true);
     expect(text.indexOf(answer)).toBeGreaterThan(text.indexOf("- Section order:"));
+  });
+});
+
+// FOTO (ägarbeslut 2026-12-10): the photo draft's photographs go into the first
+// build's project as files, and the text names them where the draft shows them.
+describe("the draft's photographs (FOTO)", () => {
+  const cafe = prepareQuickSite({
+    companyName: "Provkaféet Kvarnsten AB", industry: "Kafé", city: "Exempelstad",
+    businessDescription: "Bolaget ska bedriva kaféverksamhet med kaffe, bakverk och lättare måltider.",
+  })!;
+  const barber = prepareQuickSite({
+    companyName: "Provsalongen Saxen AB", industry: "Barberare", city: "Exempelstad",
+    businessDescription: "Bolaget ska bedriva barbering och herrfrisering med klippning, skäggvård och rakning.",
+  })!;
+  const facts = (photoSite: typeof cafe) => alinaCompanyFacts({ ...page, extra_data: {} } as KostnadsfriPage, photoSite);
+  const refs = (photoSite: typeof cafe) => quickDraftPhotos(photoSite).map(({ src, alt }) => ({ src, alt }));
+  const photoContext = (photoSite: typeof cafe, sections: string[] = []) => buildCampaignFirstBuildContext(
+    { site: photoSite, facts: facts(photoSite), activity: null, answers: [], sections },
+    { photos: refs(photoSite) },
+  );
+
+  it("are the draft version's own photo files, byte for byte, in the page's order", () => {
+    for (const photoSite of [cafe, barber]) {
+      expect(isThemedQuickSite(photoSite)).toBe(false);
+      const photos = quickDraftPhotos(photoSite);
+      const version = buildQuickBuilderFiles(photoSite);
+      expect(photos.map(({ file }) => file)).toEqual(version.filter(({ language }) => language === "binary"));
+      expect(photos.map(({ src }) => src)).toEqual(["/bilder/foto-1.webp", "/bilder/foto-2.webp"]);
+      // The version's page shows the hero's photograph first, then the offer's, with these alt texts.
+      const markup = version.find(({ path }) => path === "app/page.tsx")!.content;
+      for (const { src, alt } of photos) expect(markup).toContain(`src="${src}" alt="${alt}"`);
+      expect(markup.indexOf("foto-1.webp")).toBeLessThan(markup.indexOf("offer-photo"));
+      expect(markup.indexOf("foto-2.webp")).toBeGreaterThan(markup.indexOf("offer-photo"));
+    }
+    // A themed draft draws its hero: it has no photographs.
+    expect(quickDraftPhotos(site)).toEqual([]);
+  });
+
+  it("are named by path and alt where the draft shows them, right after the draft, whatever the style", () => {
+    const text = photoContext(cafe);
+    expect(text).toContain("### The draft's photographs (image files in this project)");
+    expect(text).toContain('- Hero, as its large photograph: src "/bilder/foto-1.webp", alt «Kaffe bryggs för hand genom ett filter.»');
+    expect(text).toContain('- Beside the offer\'s list: src "/bilder/foto-2.webp", alt «Genrebild av ett gyllene bakverk.»');
+    expect(text).toContain("in the same places as in the draft, whatever the style");
+    expect(text).toContain("Put no placeholder, stock photo, AI image, illustration or SVG artwork in their places");
+    // The company's own pictures first.
+    expect(text).toContain("A picture the company supplied itself for this build comes first");
+    expect(text.indexOf("### The draft's photographs")).toBeGreaterThan(text.indexOf("### The draft the company saw"));
+    expect(text.indexOf("### The draft's photographs")).toBeLessThan(text.indexOf("### Company"));
+    // A chosen style keeps the same photographs.
+    const styled = buildCampaignFirstBuildContext(
+      { site: cafe, facts: facts(cafe), activity: null, answers: [], sections: [], style: "bold" },
+      { photos: refs(cafe) },
+    );
+    expect(styled).toContain('- Hero, as its large photograph: src "/bilder/foto-1.webp"');
+  });
+
+  it("carries the draft's line about its photographs, word for word, and no more", () => {
+    expect(renderQuickSiteHtml(cafe)).toContain(`Kafé · ${QUICK_PHOTO_NOTE}</p>`);
+    expect(QUICK_PHOTO_NOTE).toBe("Fotografierna är genrebilder.");
+    expect(photoContext(cafe)).toContain(`- Name no photographer and add no photo credit. The footer carries the draft's line «${QUICK_PHOTO_NOTE}».`);
+    // The demo's footer says nothing about its photographs: neither does the build.
+    const demo = { ...cafe, isDemo: true };
+    expect(renderQuickSiteHtml(demo)).not.toContain(QUICK_PHOTO_NOTE);
+    const demoText = photoContext(demo);
+    expect(demoText).toContain("- Name no photographer and add no photo credit.\n");
+    expect(demoText).not.toContain(QUICK_PHOTO_NOTE);
+  });
+
+  it("names no files without photographs: a themed draft, or a call without them", () => {
+    expect(context()).not.toContain("### The draft's photographs");
+    expect(buildCampaignFirstBuildContext({ site: cafe, facts: facts(cafe), activity: null, answers: [], sections: [] }))
+      .not.toContain("### The draft's photographs");
+  });
+
+  it("stays whole under the cap with every part chosen", () => {
+    const sections = buildAlinaPlan(cafe).map((part) => part.id);
+    const long = "Kaffe, bakverk och lättare måltider ".repeat(40);
+    const text = buildCampaignFirstBuildContext(
+      {
+        site: { ...cafe, introduction: long }, facts: { companyName: "Provkaféet Kvarnsten ".repeat(10), industryLabel: long, place: long },
+        activity: long, answers: normalizeAlinaAnswers(cafe, buildAlinaQuestions(cafe).map((question) => ({ questionId: question.id, text: long.slice(0, 200) })) as never),
+        sections,
+      },
+      { photos: refs(cafe) },
+    );
+    expect(text.endsWith("…")).toBe(false);
+    expect(text.trimEnd().split("\n").at(-1)).toMatch(/^(Then add at least|The start page has at least|The company took these parts out)/);
+    expect(text).toContain('- Beside the offer\'s list: src "/bilder/foto-2.webp"');
   });
 });

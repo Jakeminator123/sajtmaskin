@@ -1418,6 +1418,52 @@ describe("complete candidate before semantic verification", () => {
     expect(outcome.verifierBlockingFindings).toEqual([]);
   });
 
+  // FOTO: a campaign first build's version carries the draft's photo files,
+  // and the models in finalize see their paths only.
+  describe("the campaign draft's photos", () => {
+    const photos = [
+      { path: "public/bilder/foto-1.webp", language: "binary", content: "base64:UklGRmhlcm8=" },
+      { path: "public/bilder/foto-2.webp", language: "binary", content: "base64:UklGRm9mZmVy" },
+    ];
+
+    it("persists them in a first build, shows the verifier and its repair their paths only, and keeps them through the repair", async () => {
+      const images = vi.spyOn(imagePhase, "runDeepImageMaterialization");
+      runVerifierPass.mockResolvedValueOnce({
+        blocking: [{ id: "semantic-fixture", detail: "lib/base.ts should say Repaired candidate." }], quality: [], llmAvailability: "completed",
+      });
+      runLlmRepairGate.mockImplementationOnce(async ({ content }) => {
+        expect(content).not.toContain("UklGR");
+        // The model echoes each photo's line with its repair: no edit of the photo.
+        return { result: { success: true, fixedContent: content.replace("A complete candidate", "Repaired candidate"), partial: false }, fixerModel: "offline" };
+      });
+      try {
+        const outcome = await runFinalizeFastPath({ ...params("init"), campaignFirstBuild: true, campaignDraftPhotos: photos });
+        const persisted = JSON.parse(outcome.filesJson) as CodeFile[];
+        for (const photo of photos) expect(persisted.filter((item) => item.path === photo.path)).toEqual([photo]);
+        expect(persisted.find((item) => item.path === "lib/base.ts")?.content).toContain("Repaired candidate");
+        expect(runVerifierPass).toHaveBeenCalledTimes(2);
+        for (const [content] of runVerifierPass.mock.calls) {
+          expect(String(content)).not.toContain("UklGR");
+          expect(String(content)).toContain('file="public/bilder/foto-1.webp"');
+        }
+        expect(images.mock.calls[0]?.[0]).toMatchObject({ campaignDraftOpening: { photoUrls: ["/bilder/foto-1.webp", "/bilder/foto-2.webp"] } });
+      } finally {
+        images.mockRestore();
+      }
+    });
+
+    it("leaves a follow-up as before: no photos added, no campaign opening", async () => {
+      const images = vi.spyOn(imagePhase, "runDeepImageMaterialization");
+      try {
+        const outcome = await runFinalizeFastPath({ ...params("followup"), campaignFirstBuild: true, campaignDraftPhotos: photos });
+        expect((JSON.parse(outcome.filesJson) as CodeFile[]).some((item) => item.path.startsWith("public/bilder/"))).toBe(false);
+        expect(images.mock.calls[0]?.[0]).not.toHaveProperty("campaignDraftOpening");
+      } finally {
+        images.mockRestore();
+      }
+    });
+  });
+
   it.each(["worse", "unavailable", "new-build-blocker"] as const)(
     "keeps the previous candidate and its findings when a partial repair is %s",
     async (outcomeKind) => {

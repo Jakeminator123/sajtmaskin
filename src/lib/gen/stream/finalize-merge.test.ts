@@ -20,6 +20,7 @@ import type { RoutePlan } from "@/lib/gen/route-plan";
 import { parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import {
+  DRAFT_PHOTO_VIEW,
   mergeGeneratedProjectFiles,
   prepareGeneratedProjectCandidate,
   serializeProjectCandidateForVerifier,
@@ -303,6 +304,66 @@ describe("shared project candidate preparation", () => {
     expect(parseCodeProject(serialized).files).toContainEqual(files[1]);
     expect(serializeProjectCandidateForVerifier(files)).not.toContain("fixture-secret");
     expect(files[0]?.content).toContain("fixture-secret-value");
+  });
+
+  // FOTO: the campaign draft's photo files join a first build's version, the
+  // draft version's own bytes, after every merge branch.
+  describe("the campaign draft's photos", () => {
+    const photos = [
+      { path: "public/bilder/foto-1.webp", language: "binary", content: "base64:UklGRmhlcm8=" },
+      { path: "public/bilder/foto-2.webp", language: "binary", content: "base64:UklGRm9mZmVy" },
+    ];
+    const page = { path: "app/page.tsx", language: "tsx", content: 'export default function Page(){ return <main><img src="/bilder/foto-1.webp" alt="Kaffe" /><img src="/bilder/foto-2.webp" alt="Bakverk" /></main>; }' };
+    const filesOf = (filesJson: string) => JSON.parse(filesJson) as Array<{ path: string; language: string; content: string }>;
+
+    it("carries them in a first build on a scaffold, and they win over a file the model wrote at their path", () => {
+      const forged = { path: "public/bilder/foto-1.webp", language: "binary", content: "base64:QU5OQU4=" };
+      const result = prepareGeneratedProjectCandidate({
+        chatId: "draft-photos", resolvedScaffold: makeScaffold(),
+        contentForVersion: serializeCodeProject([page, forged]), campaignDraftPhotos: photos,
+      });
+      const files = filesOf(result.filesJson);
+      for (const photo of photos) expect(files.filter((file) => file.path === photo.path)).toEqual([photo]);
+      expect(files.find((file) => file.path === "app/layout.tsx")).toBeDefined();
+      expect(result.missingEmittedEssentials).toEqual([]);
+    });
+
+    it("carries them without a scaffold, also where the merge would hand back the model's own files", () => {
+      const result = prepareGeneratedProjectCandidate({
+        chatId: "draft-photos-no-scaffold", resolvedScaffold: null,
+        contentForVersion: serializeCodeProject([page]), campaignDraftPhotos: photos,
+      });
+      expect(filesOf(result.filesJson)).toEqual([page, ...photos]);
+    });
+
+    it("leaves a follow-up on its base: the base already has its photos, and a swapped one stays swapped", () => {
+      const swapped = { path: "public/bilder/foto-1.webp", language: "binary", content: "base64:Q1VTVE9NRVI=" };
+      const result = prepareGeneratedProjectCandidate({
+        chatId: "draft-photos-follow-up", resolvedScaffold: makeScaffold(),
+        previousFiles: [page, swapped, photos[1]!],
+        contentForVersion: serializeCodeProject([page]), campaignDraftPhotos: photos,
+      });
+      const files = filesOf(result.filesJson);
+      expect(files.find((file) => file.path === swapped.path)).toEqual(swapped);
+      expect(files.filter((file) => file.path === swapped.path)).toHaveLength(1);
+    });
+
+    it("leaves every other build as before", () => {
+      const params = { chatId: "no-draft-photos", resolvedScaffold: makeScaffold(), contentForVersion: serializeCodeProject([page]) };
+      const before = prepareGeneratedProjectCandidate(params);
+      expect(prepareGeneratedProjectCandidate({ ...params, campaignDraftPhotos: [] }).filesJson).toBe(before.filesJson);
+      expect(filesOf(before.filesJson).some((file) => file.path.startsWith("public/bilder/"))).toBe(false);
+    });
+
+    it("shows a model their paths only, never their bytes", () => {
+      const paths = new Set(photos.map(({ path }) => path));
+      const view = serializeProjectCandidateForVerifier([page, ...photos], paths);
+      expect(view).not.toContain("UklGR");
+      expect(parseCodeProject(view).files.map(({ path }) => path)).toEqual([page.path, ...paths]);
+      expect(view).toContain(DRAFT_PHOTO_VIEW);
+      // Without the paths the view is as before.
+      expect(serializeProjectCandidateForVerifier([page, ...photos])).toContain("base64:UklGRmhlcm8=");
+    });
   });
 
   it("preserves a scaffold-less imported base and unions dependencies without mutating inputs", () => {

@@ -15,6 +15,10 @@
  * med för djupet, men mallens bild och globala stilar skickas inte
  * (`campaignDraftLead` på `parsedMeta`, läst av orkestreringen och kodturen;
  * `subordinateTemplateToCampaignDraft`).
+ *
+ * Har utkastet foton (fotomallarna) får första byggets version samma fotofiler
+ * som utkastets version, och koden får deras sökvägar och platser
+ * (`campaignDraftPhotos` på `parsedMeta`, läst av kodturen och finaliseringen).
  */
 import { NextResponse } from "next/server";
 import {
@@ -31,6 +35,7 @@ import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
 import { alinaPlanPageTopics } from "@/lib/kostnadsfri/alina-plan";
 import { buildCampaignFirstBuildContext, campaignDraftLeads } from "@/lib/kostnadsfri/campaign-first-build";
 import { withDraftLook } from "@/lib/kostnadsfri/draft-look";
+import { quickDraftPhotos, type QuickDraftPhoto } from "@/lib/kostnadsfri/quick-builder-files";
 import { renderQuickDraftJpeg } from "@/lib/kostnadsfri/quick-email-image";
 import { MAX_QUICK_EMAIL_IMAGE_BYTES } from "@/lib/kostnadsfri/quick-email-image-store";
 import type { QuickSite } from "@/lib/kostnadsfri/quick-site";
@@ -208,12 +213,18 @@ export async function runCampaignFirstBuildPhase(params: {
   // so the draft leads only when neither the cube nor the request chose one.
   const draftLeads = campaignDraftLeads(input) && !parsedMeta.styleChoiceHint;
   let context: string;
+  let photos: QuickDraftPhoto[];
   try {
-    context = buildCampaignFirstBuildContext(input, { draftLeads });
+    // FOTO (ägarbeslut 2026-12-10): a photo draft's photographs, made from the
+    // stored draft exactly as its version stores them, whatever the style. Only
+    // the server sets them, so no request can name a file or its bytes.
+    photos = quickDraftPhotos(withDraftLook(input.site, input.look));
+    context = buildCampaignFirstBuildContext(input, { draftLeads, photos });
   } catch (error) {
     // A stored draft this code cannot describe: ours, and trying again does not help.
     return campaignDraftUnavailable("undescribable", chatId, error);
   }
+  if (photos.length > 0) parsedMeta.campaignDraftPhotos = photos.map(({ file }) => file);
   // Ägarbeslut 2026-12-10: every chosen part that is not a page of the first
   // build is saved as a page suggestion, in the plan's own Swedish words, as the
   // plan promises. The route plan reads them in place of its own guesses. After

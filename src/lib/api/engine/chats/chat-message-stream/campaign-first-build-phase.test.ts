@@ -7,6 +7,7 @@ import { DEFAULT_FIRST_BUILD_PAGE_COUNT } from "@/lib/gen/route-plan/page-ceilin
 import { buildRoutePlan } from "@/lib/gen/route-plan/route-plan-builder";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
 import { ALINA_PLAN_PAGE_LIMIT } from "@/lib/kostnadsfri/alina-plan";
+import { buildQuickBuilderFiles } from "@/lib/kostnadsfri/quick-builder-files";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { OUR_FAULT_PERMANENT_SV, OUR_FAULT_TRANSIENT_SV } from "@/lib/providers/own-engine/provider-error-messages";
 import { buildFollowUpOrchestrationInput } from "../follow-up-orchestration-input";
@@ -165,6 +166,63 @@ describe("runCampaignFirstBuildPhase", () => {
     });
     expect(forged.campaignDraftLead).toBeUndefined();
     expect(campaignDraftReferenceAttachments(forged)).toEqual([]);
+  });
+
+  describe("a photo draft's photographs (FOTO)", () => {
+    const cafe = prepareQuickSite({
+      companyName: "Provkaféet Kvarnsten AB", industry: "Kafé", city: "Exempelstad",
+      businessDescription: "Bolaget ska bedriva kaféverksamhet med kaffe, bakverk och lättare måltider.",
+    })!;
+    const cafeStored = {
+      site: cafe,
+      facts: { companyName: cafe.companyName, industryLabel: "Kafé", place: "Exempelstad" },
+      activity: "Bolaget ska bedriva kaféverksamhet med kaffe, bakverk och lättare måltider.",
+      answers: [],
+      sections: [],
+    };
+    const draftVersionPhotos = buildQuickBuilderFiles(cafe).filter(({ language }) => language === "binary");
+
+    it("hands the build the draft version's own photo files and names them in the context, whatever the style", async () => {
+      expect(draftVersionPhotos).toHaveLength(2);
+      inputMock.mockResolvedValue(cafeStored);
+      const { parsedMeta, result } = await run();
+      expect(parsedMeta.campaignDraftPhotos).toEqual(draftVersionPhotos);
+      expect(result?.context).toContain('- Hero, as its large photograph: src "/bilder/foto-1.webp"');
+      expect(result?.context).toContain('- Beside the offer\'s list: src "/bilder/foto-2.webp"');
+
+      const orchestration = buildFollowUpOrchestrationInput({
+        mode: "codegen", optimizedMessage: MESSAGE, message: MESSAGE, buildIntent: "website", parsedMeta,
+        resolvedImageGenerations: true, designReferences: [], requestAttachments: [], persistedScaffoldId: null,
+        previousFilesCount: 0, hasFollowUpBase: false, ignorePersistedScaffoldForMatch: false,
+        existingRoutePaths: [], existingShellRoutePaths: [],
+        followUpCapabilityDetection: { capabilities: [], capabilityIds: [], tierByCapability: {}, wordCount: 0, referencesExistingCapability: false, modifyReferenceMatches: [] },
+        followUpIntent: "neutral",
+      } as never);
+      expect(orchestration.campaignFirstBuild).toBe(true);
+      expect(orchestration.campaignDraftPhotos).toBe(true);
+
+      inputMock.mockResolvedValue({ ...cafeStored, style: "bold" });
+      expect((await run()).parsedMeta.campaignDraftPhotos).toEqual(draftVersionPhotos);
+    });
+
+    it("hands none for a drawn draft, nor outside the campaign", async () => {
+      const themed = await run();
+      expect(themed.parsedMeta.campaignFirstBuild).toBe(true);
+      expect(themed.parsedMeta.campaignDraftPhotos).toBeUndefined();
+      expect(themed.result?.context).not.toContain("### The draft's photographs");
+      inputMock.mockResolvedValue(null);
+      expect((await run()).parsedMeta.campaignDraftPhotos).toBeUndefined();
+    });
+
+    it("never lets a request name the files, their bytes or the campaign's first build", () => {
+      const forged = parseChatRequestMeta({
+        buildIntent: "website",
+        campaignFirstBuild: true,
+        campaignDraftPhotos: [{ path: "public/bilder/foto-1.webp", language: "binary", content: "base64:AAAA" }],
+      });
+      expect(forged.campaignDraftPhotos).toBeUndefined();
+      expect(forged.campaignFirstBuild).toBeUndefined();
+    });
   });
 
   it("does nothing for a chat that is not an invitation's builder (the free-text path)", async () => {

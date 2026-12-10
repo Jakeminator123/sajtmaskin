@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { serializeCodeProject } from "@/lib/gen/parser";
 
 const mocks = vi.hoisted(() => ({
   materializeImages: vi.fn(),
@@ -51,4 +52,57 @@ it("hands the image step the build's prefetching creator when there is one", asy
 it("never uses the prefetching creator when the switch is off", async () => {
   await runDeepImageMaterialization({ content: "<main />", maxReplacements: 4, chatId: "c", imageGenerations: false, openingAiImage: vi.fn() });
   expect(mocks.materializeImages.mock.calls[0][1]).not.toHaveProperty("aiOpeningImage");
+});
+
+// FOTO (samordnarbeslut 2026-12-10): in the campaign's first build the draft's
+// opening leads. No AI image is ordered, and no requested subject replaces the
+// draft's photograph; the company's own opening photo still comes first.
+describe("the campaign's first build", () => {
+  const ownPhoto = {
+    source: "customer-upload" as const, url: "https://blob.example/eget-kafe.jpg",
+    desktop: { width: 1440, height: 900, position: "center" }, mobile: { width: 375, height: 500, position: "center" },
+  };
+  const imageLed = (selected: typeof ownPhoto | null = null) => ({
+    designPlan: {
+      composition: { direction: "image-led" }, sectionDecisions: [], assets: [],
+      imagery: { opening: { route: "/", section: "hero", requestedSubject: "Kafé med nybryggt kaffe", selected, fallback: "graphic" } },
+    },
+  }) as never;
+  const heroPhoto = serializeCodeProject([{
+    path: "app/page.tsx", language: "tsx",
+    content: 'export default function Page(){ return <main><section><h1>Kafé</h1><img src="/bilder/foto-1.webp" alt="Kaffe bryggs för hand genom ett filter." data-stock-photo-role="hero" /></section></main>; }',
+  }]);
+  const draftOpening = { photoUrls: ["/bilder/foto-1.webp", "/bilder/foto-2.webp"] };
+
+  it("orders no AI image, even with the switch on and a prefetching creator", async () => {
+    await runDeepImageMaterialization({
+      content: "<main />", maxReplacements: 4, chatId: "c", imageGenerations: true, openingAiImage: vi.fn(),
+      campaignDraftOpening: { photoUrls: [] },
+    });
+    expect(mocks.materializeImages.mock.calls[0][1]).not.toHaveProperty("aiOpeningImage");
+  });
+
+  it("keeps the draft's hero photograph where an image-led plan asks for its subject", async () => {
+    // Any other build: the requested subject takes the hero's place.
+    await runDeepImageMaterialization({ content: heroPhoto, buildSpec: imageLed(), maxReplacements: 4, chatId: "c", imageGenerations: true });
+    expect(mocks.materializeImages.mock.calls[0][0]).toContain("/placeholder.svg?role=hero");
+
+    await runDeepImageMaterialization({
+      content: heroPhoto, buildSpec: imageLed(), maxReplacements: 4, chatId: "c", imageGenerations: true, campaignDraftOpening: draftOpening,
+    });
+    const [content, options] = mocks.materializeImages.mock.calls[1];
+    expect(content).toBe(heroPhoto);
+    expect(options.openingImage.requestedSubject).toBeNull();
+    expect(options).not.toHaveProperty("aiOpeningImage");
+  });
+
+  it("still puts the company's own opening photo first", async () => {
+    await runDeepImageMaterialization({
+      content: heroPhoto, buildSpec: imageLed(ownPhoto), maxReplacements: 4, chatId: "c", imageGenerations: true, campaignDraftOpening: draftOpening,
+    });
+    const [content, options] = mocks.materializeImages.mock.calls[0];
+    expect(content).not.toContain('src="/bilder/foto-1.webp"');
+    expect(content).toContain("/placeholder.svg?role=hero");
+    expect(options.openingImage.selected.url).toBe(ownPhoto.url);
+  });
 });

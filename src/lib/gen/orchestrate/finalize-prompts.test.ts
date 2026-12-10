@@ -74,7 +74,10 @@ import {
 } from "./finalize-prompts";
 import { resolveOrchestrationBase } from "./resolve-base";
 import { buildGenerationInputPackage } from "./generation-package";
-import { OPENING_PHOTO_SLOT_INSTRUCTION, OPENING_PHOTO_SLOT_URL, resolveBuildDesignPlan } from "../build-spec/design-plan";
+import {
+  DRAFT_OPENING_PHOTO_INSTRUCTION, OPENING_PHOTO_SLOT_INSTRUCTION, OPENING_PHOTO_SLOT_URL, resolveBuildDesignPlan,
+} from "../build-spec/design-plan";
+import { plansOpeningImagePrefetch, startOpeningImagePrefetch } from "../post-process/opening-image-prefetch";
 import { FEATURES } from "@/lib/config";
 
 const noCapabilities: InferredCapabilities = {
@@ -173,14 +176,16 @@ describe("the opening's photo slot in the code prompt", () => {
       ...overrides,
     };
     const base = await resolveOrchestrationBase(input);
-    const designPlan = resolveBuildDesignPlan({
+    return finalizeOrchestrationPrompts({ ...base, buildSpec: { ...base.buildSpec, designPlan: imageLedPlan() } }, input);
+  }
+  function imageLedPlan() {
+    return resolveBuildDesignPlan({
       brief: {
         brandName: "Verkstaden", primaryCallToAction: "Boka service", designCompositions: [composition],
         imagery: { needsImages: true, suggestedSubjects: ["Bilverkstad med verktygsvagn"] },
       },
       decisions: [], excludedCapabilities: [], assets: [], routes: ["/"], mode: "init", considerCompositions: true,
     });
-    return finalizeOrchestrationPrompts({ ...base, buildSpec: { ...base.buildSpec, designPlan } }, input);
   }
 
   beforeEach(() => {
@@ -214,6 +219,43 @@ describe("the opening's photo slot in the code prompt", () => {
       expect(engineSystemPrompt).toContain(FALLBACK_LINE);
       expect(engineSystemPrompt).not.toContain(OPENING_PHOTO_SLOT_URL);
     }
+  });
+
+  // FOTO (samordnarbeslut 2026-12-10): the campaign's first build keeps the
+  // draft's opening, so it orders no AI image, even with the flag, the switch and the keys on.
+  it("asks for no slot in the campaign's first build, so the opening's AI image never starts", async () => {
+    const drawn = await finalizeImageLed({ campaignFirstBuild: true });
+    expect(drawn.engineSystemPrompt).not.toContain(OPENING_PHOTO_SLOT_URL);
+    // A drawn draft keeps the plan's graphic fallback, which the draft's text describes.
+    expect(drawn.engineSystemPrompt).toContain(FALLBACK_LINE);
+    expect(drawn.engineSystemPrompt).not.toContain(DRAFT_OPENING_PHOTO_INSTRUCTION);
+
+    const photo = await finalizeImageLed({ campaignFirstBuild: true, campaignDraftPhotos: true });
+    expect(photo.engineSystemPrompt).toContain(DRAFT_OPENING_PHOTO_INSTRUCTION);
+    expect(photo.engineSystemPrompt).not.toContain(OPENING_PHOTO_SLOT_URL);
+    expect(photo.engineSystemPrompt).not.toContain(FALLBACK_LINE);
+
+    // The prefetch reads the same prompt: the plan alone would order the
+    // image, but without the slot it starts none.
+    const base = await resolveOrchestrationBase({ ...followUpInput({ previousFilesCount: 0 }), generationMode: "init" as const, prompt: "En hemsida för vår bilverkstad" });
+    const prefetch = {
+      chatId: "chat", imageGenerations: true, isFollowUp: false, isRepair: false,
+      buildSpec: { ...base.buildSpec, designPlan: imageLedPlan() }, originalPrompt: "En hemsida för vår bilverkstad",
+    };
+    expect(plansOpeningImagePrefetch(prefetch)).toBe(true);
+    for (const { engineSystemPrompt } of [drawn, photo]) {
+      expect(startOpeningImagePrefetch({ ...prefetch, systemPrompt: engineSystemPrompt, signal: new AbortController().signal })).toBeUndefined();
+    }
+  });
+
+  it("keeps the slot for every other first build, and the photo line out of a follow-up", async () => {
+    const { engineSystemPrompt } = await finalizeImageLed({ campaignDraftPhotos: true });
+    expect(engineSystemPrompt).toContain(OPENING_PHOTO_SLOT_INSTRUCTION);
+    expect(engineSystemPrompt).not.toContain(DRAFT_OPENING_PHOTO_INSTRUCTION);
+    const followUp = await finalizeImageLed({
+      ...followUpInput({}), prompt: "Byt färg på knapparna", campaignFirstBuild: true, campaignDraftPhotos: true,
+    });
+    expect(followUp.engineSystemPrompt).not.toContain(DRAFT_OPENING_PHOTO_INSTRUCTION);
   });
 
   // An image-led follow-up keeps its opening, so the prefetch never starts there.

@@ -531,6 +531,13 @@ export async function runCodegenTurn(params: {
     finalized,
   );
   if (params.acceptedRegistryBlock) generationInputPackage.acceptedRegistryBlock = params.acceptedRegistryBlock;
+  // FOTO: only the campaign's first-build phase sets these (server-only meta).
+  // Its draft's opening leads, so finalize orders no AI image for it, and the
+  // version carries a photo draft's photo files.
+  if (!hasFollowUpBase && parsedMeta.campaignFirstBuild) {
+    generationInputPackage.campaignFirstBuild = true;
+    if (parsedMeta.campaignDraftPhotos?.length) generationInputPackage.campaignDraftPhotos = parsedMeta.campaignDraftPhotos;
+  }
   writeOrchestrationDynamicDump(generationInputPackage);
   dumpOwnEngineCodegenFromFullSystem(engineSystemPrompt, {
     route: "POST /api/engine/chats/[chatId]/stream",

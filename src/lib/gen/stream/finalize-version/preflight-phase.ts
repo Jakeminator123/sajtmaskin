@@ -197,6 +197,8 @@ export async function runPreflightPhase(params: {
    * booleans are latched so verifier and persistence cannot disagree.
    */
   importedRepoModeHint?: boolean | null;
+  /** FOTO: the campaign draft's photo files, added to a first build's merge (`mergeGeneratedProjectFiles`). */
+  campaignDraftPhotos?: CodeFile[];
 }): Promise<PreflightPhaseResult> {
   const {
     chatId,
@@ -220,7 +222,10 @@ export async function runPreflightPhase(params: {
     repairLedger,
     repairScopeId,
     importedRepoModeHint,
+    campaignDraftPhotos,
   } = params;
+  // The repair models see each draft photo as one line, and an echo is no edit.
+  const draftPhotoPaths = new Set((campaignDraftPhotos ?? []).map(({ path }) => path));
   const canonicalForm = params.formReplacement?.canonicalFile;
   let contentForVersion = canonicalForm
     ? serializeCodeProject([canonicalForm])
@@ -244,6 +249,7 @@ export async function runPreflightPhase(params: {
     preservedDossiers,
     removedDossiers,
     routePlan,
+    ...(campaignDraftPhotos?.length && { campaignDraftPhotos }),
   };
   const inputCandidateForVerification = serializeProjectCandidateForVerifier(parseCodeProject(contentForVersion).files);
   let mergeResult = prepareGeneratedProjectCandidate({ ...mergeParams, contentForVersion, emittedFiles });
@@ -252,7 +258,7 @@ export async function runPreflightPhase(params: {
     const issues = mergeResult.incompleteFiles.map(({ path, reason }) => `${path}: ${reason}`);
     const tentativeFiles = JSON.parse(mergeResult.filesJson) as CodeFile[];
     const repair = await tryRepairPartialFileOutput({
-      contentForVersion: serializeProjectCandidateForVerifier(tentativeFiles),
+      contentForVersion: serializeProjectCandidateForVerifier(tentativeFiles, draftPhotoPaths),
       chatId,
       resolvedTier,
       partialFileIssues: issues,
@@ -263,7 +269,7 @@ export async function runPreflightPhase(params: {
       ...(importedRepoMode ? { verbatimRepo: true } : {}),
     });
     const repairedFiles = parseCodeProject(repair.repairedContent ?? "").files.filter(
-      (file) => !isEnvArtifactPath(file.path),
+      (file) => !isEnvArtifactPath(file.path) && !draftPhotoPaths.has(file.path),
     );
     const repairByPath = new Map(repairedFiles.map((file) => [file.path, file.content]));
     const previousByPath = new Map(previousFiles?.map((file) => [file.path, file.content]));
@@ -464,7 +470,7 @@ export async function runPreflightPhase(params: {
     });
 
     const partialRepair = await tryRepairPartialFileOutput({
-      contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(filesJson) as CodeFile[]),
+      contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(filesJson) as CodeFile[], draftPhotoPaths),
       chatId,
       resolvedTier,
       partialFileIssues,
@@ -480,7 +486,8 @@ export async function runPreflightPhase(params: {
       const currentFiles = JSON.parse(filesJson) as CodeFile[];
       // The model sees requirement keys, never persisted values. Its env echo
       // is not an edit; preserve those bytes while applying only code repairs.
-      const repairedFiles = parseCodeProject(repairedContent).files.filter((file) => !isEnvArtifactPath(file.path));
+      const repairedFiles = parseCodeProject(repairedContent).files
+        .filter((file) => !isEnvArtifactPath(file.path) && !draftPhotoPaths.has(file.path));
       emittedFiles = updateEmittedFilesAfterRepair(
         emittedFiles,
         currentFiles,
@@ -498,6 +505,7 @@ export async function runPreflightPhase(params: {
         preservedDossiers,
         removedDossiers,
         routePlan,
+        ...(campaignDraftPhotos?.length && { campaignDraftPhotos }),
       });
       if (remergeResult.incompleteFiles?.length) {
         throw new PartialFileOutputError(chatId, resolvedScaffold?.id ?? null,

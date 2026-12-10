@@ -123,6 +123,12 @@ export interface MergeGeneratedProjectFilesParams {
    * still has the scaffold `{ label, href, icon }` form. Ignored on follow-up.
    */
   routePlan?: RoutePlan | null;
+  /**
+   * FOTO: the campaign draft's photo files, made on the server from the stored
+   * draft. Init only (ignored with `previousFiles`): they join the merged
+   * files and win over a file the model wrote at the same path.
+   */
+  campaignDraftPhotos?: readonly CodeFile[];
 }
 
 export interface MergeGeneratedProjectFilesResult {
@@ -228,9 +234,23 @@ export function updateEmittedFilesAfterRepair(
   return [...emitted.values()];
 }
 
-/** Env requirements may be judged, but stored values must never reach a model. */
-export function serializeProjectCandidateForVerifier(files: CodeFile[]): string {
-  return serializeCodeProject(files.map((file) => !isEnvArtifactPath(file.path) ? file : {
+/**
+ * A campaign draft photo's stand-in in a model's view: the file is there, its
+ * bytes are not (FOTO). Callers drop an echo of it from the model's answer.
+ */
+export const DRAFT_PHOTO_VIEW = "[image file from the draft; its bytes are left out here and stay as they are]";
+
+/**
+ * Env requirements may be judged, but stored values must never reach a model.
+ * `draftPhotoPaths` (FOTO): the campaign draft's photo files, shown by path only.
+ */
+export function serializeProjectCandidateForVerifier(
+  files: CodeFile[],
+  draftPhotoPaths: ReadonlySet<string> = new Set(),
+): string {
+  return serializeCodeProject(files.map((file) => draftPhotoPaths.has(file.path)
+    ? { ...file, content: DRAFT_PHOTO_VIEW }
+    : !isEnvArtifactPath(file.path) ? file : {
     ...file,
     content: file.content.split(/\r?\n/).flatMap((line) => {
       const key = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)?.[1];
@@ -333,7 +353,23 @@ function applyNavPlanSync(
  * why the set is shared with server-verify and the manual repair route.
  */
 
-export function mergeGeneratedProjectFiles({
+/**
+ * FOTO: a campaign first build's version carries the draft's photo files, the
+ * same bytes as the draft's version. Added after every merge branch, so no
+ * scaffold, model or repair file can take their place; a follow-up merges on
+ * its base, which already has them.
+ */
+export function mergeGeneratedProjectFiles(params: MergeGeneratedProjectFilesParams): MergeGeneratedProjectFilesResult {
+  const result = mergeProjectFiles(params);
+  const photos = params.previousFiles?.length ? [] : params.campaignDraftPhotos ?? [];
+  if (photos.length === 0) return result;
+  const photoPaths = new Set(photos.map(({ path }) => path));
+  const merged = (JSON.parse(result.filesJson) as CodeFile[])
+    .filter((file) => !photoPaths.has(file.path.replace(/\\/g, "/")));
+  return { ...result, filesJson: JSON.stringify([...merged, ...photos]) };
+}
+
+function mergeProjectFiles({
   chatId,
   originalFilesJson,
   generatedFiles: rawGeneratedFiles,

@@ -10,7 +10,7 @@ import {
 import { withoutContacts } from "./contact-details";
 import { startPageFloor } from "./draft-floor";
 import { DRAFT_LAYOUTS, draftLookLayout, withDraftLook, type DraftLookId } from "./draft-look";
-import type { QuickSite } from "./quick-site";
+import { quickSitePhotoNote, type QuickSite } from "./quick-site";
 import { QUICK_THEMES } from "./quick-site-themes";
 import { quickDraftHasDrawnHero, quickDraftSections, type QuickDraftSection, type ThemedQuickSite } from "./quick-site-themed";
 import { grotesk, humanist, mono, poster, rounded, serif } from "./quick-themes/fonts";
@@ -243,6 +243,31 @@ export const FIRST_BUILD_DEPTH_RULES = [
 /** How many sections beyond the draft's the start page gets at least (SKISSGOLV). */
 export const SECTIONS_BEYOND_DRAFT = 3;
 
+/** A photo draft's photograph as the build gets it: the address of its file in the project, and the draft's alt text. */
+export type CampaignDraftPhotoRef = { src: string; alt: string };
+
+/** Where the photo draft shows its photographs, in the draft's order (`quick-site.ts`). */
+const DRAFT_PHOTO_PLACES = ["Hero, as its large photograph", "Beside the offer's list"] as const;
+
+/**
+ * FOTO (ägarbeslut 2026-12-10): the photo draft's photographs are files in the
+ * first build's project (`campaignDraftPhotos`), so the site uses them where
+ * the draft does. The company's own pictures come first. No photographer is
+ * named, as in the draft; the draft's line about its photographs goes along.
+ */
+function draftPhotoLines(site: QuickSite, photos: readonly CampaignDraftPhotoRef[]): string[] {
+  const note = quickSitePhotoNote(site);
+  return [
+    "### The draft's photographs (image files in this project)",
+    "The draft's photographs are image files in this project. Use them on the site in the same places as in the draft, whatever the style, with exactly these src and alt values:",
+    ...photos.map((photo, index) =>
+      `- ${DRAFT_PHOTO_PLACES[index] ?? "Elsewhere on the start page"}: src "${photo.src}", alt ${quoted(photo.alt, 160)}`),
+    "- Show them with <img> or next/image as they are. Put no placeholder, stock photo, AI image, illustration or SVG artwork in their places, and do not write, rename or replace the files.",
+    "- A picture the company supplied itself for this build comes first: where it has one for a place, its picture goes there. These photographs keep the places it leaves.",
+    `- Name no photographer and add no photo credit.${note ? ` The footer carries the draft's line ${quoted(note, 80)}.` : ""}`,
+  ];
+}
+
 /** «1. «Det här gör vi.» (the draft's offer; the part «Tjänster», id "tjanster"): …» */
 function floorLines(input: CampaignFirstBuildInput, site: QuickSite): string[] {
   const { sections, removed } = startPageFloor(site, input.answers, input.sections);
@@ -281,10 +306,15 @@ function floorLines(input: CampaignFirstBuildInput, site: QuickSite): string[] {
  *
  * `draftLeads` is the send path's own decision (the cube's style, or a style the
  * request carries, takes the lead from the draft); it defaults to the cube alone.
+ * `photos` are the draft's photographs that the build's project carries as
+ * files (`quickDraftPhotos`); without them the text names no files.
  */
 export function buildCampaignFirstBuildContext(
   input: CampaignFirstBuildInput,
-  { draftLeads = campaignDraftLeads(input) }: { draftLeads?: boolean } = {},
+  { draftLeads = campaignDraftLeads(input), photos = [] }: {
+    draftLeads?: boolean;
+    photos?: readonly CampaignDraftPhotoRef[];
+  } = {},
 ): string {
   const { facts } = input;
   // The reference shows the look the company chose; a photo template has only its own.
@@ -338,6 +368,8 @@ export function buildCampaignFirstBuildContext(
     // Right after the rules: the company's and the customer's text below can
     // never push it out under the cap, and it is the server's own description.
     ["### The draft the company saw (design reference, not code)", ...draftLines(site, lookChosen)].join("\n"),
+    // Right after the draft: the server's own text, which the cap never reaches.
+    photos.length > 0 ? draftPhotoLines(site, photos).join("\n") : null,
     ["### Company (public register)", ...company].join("\n"),
     answers.length > 0 ? ["### The company's answers", ...answers].join("\n") : null,
     [

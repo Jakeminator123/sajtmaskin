@@ -188,6 +188,16 @@ export async function runFinalizeFastPath(params: {
    * contact scan reads their phone and e-mail as a confirmed source.
    */
   businessFacts?: BusinessFactsPersisted | null;
+  /**
+   * FOTO: the campaign's first build (`runner.ts` passes it only without a
+   * base). The draft's opening leads, so the image phase orders no AI image.
+   */
+  campaignFirstBuild?: boolean;
+  /**
+   * FOTO: the campaign draft's photo files, made on the server from the
+   * stored draft. The version carries them; models see their paths only.
+   */
+  campaignDraftPhotos?: CodeFile[];
 }): Promise<FinalizeFastPathResult> {
   const {
     chatId,
@@ -220,7 +230,11 @@ export async function runFinalizeFastPath(params: {
     repairScopeId,
     importedRepoModeHint,
     businessFacts,
+    campaignDraftPhotos,
   } = params;
+  // A first build only: with a base, the photos are already the base's files.
+  const draftPhotos = previousFiles?.length ? [] : campaignDraftPhotos ?? [];
+  const draftPhotoPaths = new Set(draftPhotos.map(({ path }) => path));
   let contentForVersion = params.contentForVersion;
   const stepTelemetry: FinalizeStepTelemetryMap = {};
   const repairLedger = new RepairLedger();
@@ -364,6 +378,9 @@ export async function runFinalizeFastPath(params: {
         content: contentForVersion, previousFiles, buildSpec, originalPrompt, maxReplacements,
         chatId, imageGenerations: params.imageGenerations === true,
         ...(params.openingAiImage && { openingAiImage: params.openingAiImage }),
+        ...(params.campaignFirstBuild && !previousFiles?.length && {
+          campaignDraftOpening: { photoUrls: draftPhotos.map(({ path }) => path.slice("public".length)) },
+        }),
       });
       const imageCounts = {
         replacedCount: imgResult.replacedCount,
@@ -439,6 +456,7 @@ export async function runFinalizeFastPath(params: {
     previousVersionId, previousSelectedDossierEnvKeys, onProgress,
     selectedDossiers, preservedDossiers, removedDossiers, repairLedger, repairScopeId,
     ...(importedRepoModeHint !== undefined ? { importedRepoModeHint } : {}),
+    ...(draftPhotos.length > 0 && { campaignDraftPhotos: draftPhotos }),
   };
   let preflightOutcome = await runPreflightPhase({ ...preflightParams, contentForVersion });
   let generationContentForVersion = preflightOutcome.contentForVersion;
@@ -484,7 +502,7 @@ export async function runFinalizeFastPath(params: {
         }
       : {}),
     repairPassIndex, onProgress, repairLedger, repairScopeId,
-    contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(preflightOutcome.filesJson) as CodeFile[]),
+    contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(preflightOutcome.filesJson) as CodeFile[], draftPhotoPaths),
     // The verifier judges the whole prepared project. For an imported repo that
     // includes the repo's own package.json, which must stay verbatim.
     runAutoFix: (content) =>
@@ -503,8 +521,9 @@ export async function runFinalizeFastPath(params: {
         : repairedContent;
       const healedRepair = applyKnownImageReplacementsToContent(repairWithSavedPhotos, knownImageReplacements);
       const credited = applyMaterializedPhotoCredits(healedRepair.content, photoCredits);
+      // The draft's photos reach the model as a line each: an echo is no edit.
       const repairedFiles = parseCodeProject(credited).files
-        .filter((file) => !isEnvArtifactPath(file.path));
+        .filter((file) => !isEnvArtifactPath(file.path) && !draftPhotoPaths.has(file.path));
       const emittedFiles = updateEmittedFilesAfterRepair(
         preflightOutcome.emittedFiles, currentFiles, repairedFiles, source,
       );
@@ -516,7 +535,7 @@ export async function runFinalizeFastPath(params: {
         importedRepoModeHint: preflightOutcome.importedRepoMode,
       });
       const preparedFiles = JSON.parse(prepared.filesJson) as CodeFile[];
-      const content = serializeProjectCandidateForVerifier(preparedFiles);
+      const content = serializeProjectCandidateForVerifier(preparedFiles, draftPhotoPaths);
       return {
         content,
         preflightRegressed: Boolean(prepared.previewBlockingReason && prepared.previewBlockingReason !== preflightOutcome.previewBlockingReason) ||

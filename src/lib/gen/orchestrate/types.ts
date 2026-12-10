@@ -223,6 +223,13 @@ export interface OrchestrationInput {
    */
   campaignFirstBuild?: boolean;
   /**
+   * The campaign's first build when the draft has photographs (FOTO). Init
+   * only: the draft's photo files go into the version and its hero photograph
+   * is the opening's bound source, so the design plan names it in place of
+   * the graphic fallback and the opening gets no AI photo slot.
+   */
+  campaignDraftPhotos?: boolean;
+  /**
    * Optional alias catalog for `## Media Catalog`. Callers that already
    * compressed uploads/URLs into aliases pass them here so the receipt
    * matches the prompt. Empty/omitted is the normal path today.

@@ -14,6 +14,7 @@ import type { BuildSpec } from "./build-spec";
 import type { LookFontPair } from "@/lib/builder/design-looks";
 import type { RequestAttachment } from "./request-metadata";
 import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
+import type { CodeFile } from "./parser";
 import type { DynamicContextBlockTrace, DynamicContextPruning } from "./system-prompt";
 import { buildPromptSizeMetrics, type PromptSizeMetrics } from "./prompt-size-metrics";
 
@@ -104,6 +105,19 @@ export interface GenerationInputPackage extends OrchestrationBase {
    * phone and e-mail as confirmed, like the order itself.
    */
   businessFacts?: BusinessFactsPersisted | null;
+  /**
+   * FOTO: the campaign's first build (`campaignFirstBuild` on the request's
+   * server-only meta). The draft's opening leads, so finalize orders no AI
+   * image for it. Post-processing policy, not prompt/hash input.
+   */
+  campaignFirstBuild?: true;
+  /**
+   * FOTO: the campaign draft's photo files, made on the server from the stored
+   * draft (`campaignDraftPhotos` on the request's server-only meta). The first
+   * build's version carries them. Post-processing input, not prompt/hash input,
+   * and never in a dump.
+   */
+  campaignDraftPhotos?: CodeFile[];
   /** Imported repos remain scaffold-less; these hashes bind the prompt to its structural map. */
   importedRepoMode: boolean;
   importedRepoContractHashes: { baseline: string | null; current: string } | null;
@@ -131,6 +145,8 @@ export type GenerationFinalizeInput = Pick<
   | "removedCapabilities"
   | "removedDossierIds"
   | "businessFacts"
+  | "campaignFirstBuild"
+  | "campaignDraftPhotos"
 >;
 
 /**

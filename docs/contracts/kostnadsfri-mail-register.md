@@ -220,6 +220,32 @@ sektion (`CAMPAIGN_FIRST_BUILD_SURFACE_FILES`, `parsedMeta.campaignFirstBuild`
 som bara fasen sätter); alla andra byggen, uppföljningar och reparationer har
 dagens filyta.
 
+Skissens öppning leder första bygget (FOTO, ägarbeslut och samordnarbeslut
+2026-12-10). Har skissen foton (fotomallarna kafé, barber och vildmark) får
+första byggets version samma fotofiler som utkastets version
+(`public/bilder/foto-1.webp` i öppningen, `foto-2.webp` bredvid erbjudandet,
+samma byte). Servern gör dem ur det sparade utkastet (`quickDraftPhotos`,
+`parsedMeta.campaignDraftPhotos` som bara fasen sätter; en begäran kan inte
+ange filer eller innehåll), och underlaget ger kodgenereringen deras sökvägar,
+platser och alt-texter. Ordningen för bilder: kundens egna bilder först
+(designreferenser och valt öppningsfoto), sedan skissens foton; ingen
+AI-bild, ingen platshållare och inget stockfoto i deras ställe. Skissen anger
+ingen fotograf; bygget får samma rad om fotona som skissens sidfot («Fotografierna
+är genrebilder.», ingen rad för demobolaget) och ingen fotografrad. Enligt
+källkommentaren i `src/lib/kostnadsfri/quick-site.ts` kommer fotona från
+Unsplash (vanliga foto-id, inte Unsplash+), och Unsplash-licensen kräver ingen
+källhänvisning. Har skissen en ritad öppning ritas den om som i skissen. I båda
+fallen beställs ingen AI-bild för öppningen i kampanjens första bygge
+(`campaignFirstBuild`): prompten får ingen fotoplats, så förhandsbilden startar
+inte, och finaliseringens bildsteg får ingen AI-bild och begär inget motiv för
+öppningen. Modellerna i finaliseringen (granskning och reparation) ser fotona
+som en rad med sökvägen, aldrig deras innehåll. Uppföljningar, byggarens egna
+första byggen, appar, importer och reparationer är oförändrade; i en
+uppföljning är fotona vanliga filer i basversionen och kan bytas som andra
+bilder. Källa: `src/lib/kostnadsfri/quick-builder-files.ts`,
+`src/lib/kostnadsfri/campaign-first-build.ts` och
+`src/lib/gen/stream/finalize-merge.ts`.
+
 Utkastets utseende (arbetslistans rad 11, steg 1): ett tema-utkast har sex
 utseenden, tre layouter (ljus, mörk, bred) gånger temats två färgsättningar.
 Stilsidan visar dem under stilvalet, och när kunden tittar på utkastet står de
