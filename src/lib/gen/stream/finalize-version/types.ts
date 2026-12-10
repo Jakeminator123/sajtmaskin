@@ -9,6 +9,7 @@
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { BuildSpec } from "@/lib/gen/build-spec";
 import type { GenerationFinalizeInput } from "@/lib/gen/generation-input-package";
+import type { OpeningAiImage } from "@/lib/gen/post-process/ai-opening-image";
 import type { CodeFile } from "@/lib/gen/parser";
 import type { OrchestrationContract } from "@/lib/gen/orchestration-contract";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
@@ -67,6 +68,12 @@ export interface FinalizeParams {
   buildIntent?: BuildIntent;
   /** Decided orchestration inputs; older saved/repair calls may omit this. */
   generationInput?: GenerationFinalizeInput;
+  /**
+   * BILD 2 B: the build's image creator when its opening image was started
+   * with the code generation (`opening-image-prefetch.ts`). Absent: the image
+   * step makes its own creator, as before.
+   */
+  openingAiImage?: OpeningAiImage;
   buildSpec?: BuildSpec | null;
   routePlan?: RoutePlan | null;
   orchestrationContract?: OrchestrationContract | null;

@@ -1,4 +1,4 @@
-import { trackGenerationWork } from "@/lib/gen/stream/generation-work";
+import { keepGenerationCleanupAlive, trackGenerationWork } from "@/lib/gen/stream/generation-work";
 import { BUILDER_STREAM_PING_INTERVAL_MS, CHANGE_NOT_APPLIED_REASON } from "@/lib/gen/stream/builder-stream-contract";
 import { previewUrlField } from "@/lib/api/preview-url-contract";
 import { formatSSEEvent } from "@/lib/streaming";
@@ -10,6 +10,7 @@ import {
 } from "@/lib/gen/stream/finalize-version";
 import type { BuildSpec } from "@/lib/gen/build-spec";
 import type { GenerationFinalizeInput } from "@/lib/gen/generation-input-package";
+import type { OpeningAiImageSession } from "@/lib/gen/post-process/ai-opening-image";
 import type { OrchestrationContract } from "@/lib/gen/orchestration-contract";
 import { finalizeOrHandleEmptyGeneration } from "@/lib/gen/stream/shared-own-engine-helpers";
 import type { ChangeNotAppliedError, CustomerFormReplacementScopeError } from "@/lib/gen/stream/finalize-version/errors";
@@ -203,6 +204,11 @@ export interface GenerationStreamParams {
    * the assistant message so the chain-of-thought survives a page refresh.
    */
   accumulatedThinkingRef?: { current: string | null };
+  /**
+   * BILD 2 B: the opening image started with the code generation. Finalize
+   * takes it; at the end of the run an image nobody took is logged unused.
+   */
+  openingAiImageSession?: OpeningAiImageSession;
 }
 
 export function createOwnEngineGenerationStream(
@@ -236,6 +242,7 @@ export function createOwnEngineGenerationStream(
     f3PriorRequestedEnvKeys,
     accumulatedThinkingRef,
     requestDeadlineEpochMs,
+    openingAiImageSession,
   } = params;
 
   const engineStartedAt = Date.now();
@@ -256,7 +263,7 @@ export function createOwnEngineGenerationStream(
       pipelineReader.cancel().catch(() => {});
     },
     async start(controller) {
-      return trackGenerationWork(async () => {
+      const run = trackGenerationWork(async () => {
       const enc = new TextEncoder();
       let sseBuffer = "";
       let accumulatedContent = "";
@@ -811,6 +818,7 @@ export function createOwnEngineGenerationStream(
         originalPrompt: rawPrompt ?? optimizedMessage,
         buildIntent: engineIntent,
         generationInput,
+        ...(openingAiImageSession && { openingAiImage: openingAiImageSession.generate }),
         buildSpec,
         routePlan,
         orchestrationContract,
@@ -1240,6 +1248,15 @@ export function createOwnEngineGenerationStream(
         safeClose();
       }
       });
+      // BILD 2 B: whatever way the run ends, a prefetched opening image that
+      // finalize did not take is stopped and settled. Not tracked: the user's
+      // build lock and the build receipt wait for tracked work, and must not
+      // wait for the image. The platform keeps the invocation alive
+      // (`waitUntil`) until its cost row is written.
+      if (openingAiImageSession) {
+        keepGenerationCleanupAlive(run.catch(() => {}).then(() => openingAiImageSession.settle()));
+      }
+      return run;
     },
   });
 }
