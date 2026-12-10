@@ -378,9 +378,7 @@ export async function runFinalizeFastPath(params: {
         content: contentForVersion, previousFiles, buildSpec, originalPrompt, maxReplacements,
         chatId, imageGenerations: params.imageGenerations === true,
         ...(params.openingAiImage && { openingAiImage: params.openingAiImage }),
-        ...(params.campaignFirstBuild && !previousFiles?.length && {
-          campaignDraftOpening: { photoUrls: draftPhotos.map(({ path }) => path.slice("public".length)) },
-        }),
+        ...(params.campaignFirstBuild && !previousFiles?.length && { campaignDraftOpening: true }),
       });
       const imageCounts = {
         replacedCount: imgResult.replacedCount,

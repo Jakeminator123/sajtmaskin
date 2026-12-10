@@ -42,10 +42,9 @@ export async function runDeepImageMaterialization(params: {
    * FOTO (samordnarbeslut 2026-12-10): the campaign's first build, where the
    * draft's opening leads. No AI image is ordered and no opening subject is
    * requested, so neither replaces the draft's photograph or drawn opening.
-   * `photoUrls` are the draft's photo files, kept like the company's own
-   * photos; the company's own opening photo still comes first.
+   * The company's own opening photo still comes first.
    */
-  campaignDraftOpening?: { photoUrls: readonly string[] };
+  campaignDraftOpening?: boolean;
 }) {
   const { content, buildSpec, previousFiles, originalPrompt, maxReplacements, campaignDraftOpening } = params;
   const aiOpeningImage = campaignDraftOpening ? undefined
@@ -55,10 +54,7 @@ export async function runDeepImageMaterialization(params: {
   const homepageFiles = homepagePhotoScope(content, previousFiles);
   const requestOpening = !campaignDraftOpening && openingSubjectSource(buildSpec, originalPrompt) !== null;
   const activeOpening = openingImage && (requestOpening ? openingImage : { ...openingImage, requestedSubject: null });
-  const customerPhotoUrls = new Set([
-    ...(buildSpec?.designPlan?.assets.flatMap(({ url }) => url ? [url] : []) ?? []),
-    ...(campaignDraftOpening?.photoUrls ?? []),
-  ]);
+  const customerPhotoUrls = new Set(buildSpec?.designPlan?.assets.flatMap(({ url }) => url ? [url] : []));
   const candidates = ensureRequestedOpeningPhoto(
     markDirectPriorityStockPhotos(content, previousFiles, originalPrompt, activeOpening, homepageFiles, customerPhotoUrls),
     requestOpening ? activeOpening : undefined,

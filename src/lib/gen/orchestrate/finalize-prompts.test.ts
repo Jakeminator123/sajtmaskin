@@ -167,7 +167,7 @@ describe("the opening's photo slot in the code prompt", () => {
   const flagBefore = features.aiOpeningImage;
   // Like the first build's caller (`create-chat-stream-post.ts`), the input
   // carries no chat id: the chat is created after the prompt is written.
-  async function finalizeImageLed(overrides: Record<string, unknown> = {}) {
+  async function finalizeImageLed(overrides: Record<string, unknown> = {}, designPlan = imageLedPlan()) {
     const input = {
       ...followUpInput({ previousFilesCount: 0 }),
       generationMode: "init" as const,
@@ -176,7 +176,7 @@ describe("the opening's photo slot in the code prompt", () => {
       ...overrides,
     };
     const base = await resolveOrchestrationBase(input);
-    return finalizeOrchestrationPrompts({ ...base, buildSpec: { ...base.buildSpec, designPlan: imageLedPlan() } }, input);
+    return finalizeOrchestrationPrompts({ ...base, buildSpec: { ...base.buildSpec, designPlan } }, input);
   }
   function imageLedPlan() {
     return resolveBuildDesignPlan({
@@ -256,6 +256,33 @@ describe("the opening's photo slot in the code prompt", () => {
       ...followUpInput({}), prompt: "Byt färg på knapparna", campaignFirstBuild: true, campaignDraftPhotos: true,
     });
     expect(followUp.engineSystemPrompt).not.toContain(DRAFT_OPENING_PHOTO_INSTRUCTION);
+  });
+
+  it("puts the company's own chosen opening photo before the draft's", async () => {
+    const plan = imageLedPlan()!;
+    const own = {
+      source: "customer-upload" as const, url: "https://blob.example/eget-foto.jpg",
+      desktop: { width: 1440, height: 900, position: "center" }, mobile: { width: 375, height: 500, position: "center" },
+    };
+    const chosen = { ...plan, imagery: { ...plan.imagery!, opening: { ...plan.imagery!.opening, selected: own } } } as typeof plan;
+    const { engineSystemPrompt } = await finalizeImageLed({ campaignFirstBuild: true, campaignDraftPhotos: true }, chosen);
+    expect(engineSystemPrompt).not.toContain(DRAFT_OPENING_PHOTO_INSTRUCTION);
+    expect(engineSystemPrompt).toContain(own.url);
+  });
+
+  // The campaign flag belongs to the first build: a follow-up that orders a
+  // new opening photo gets the same prompt with the flag as without it.
+  it("leaves a follow-up's ordered opening photo as it is, flag or not", async () => {
+    const plan = imageLedPlan()!;
+    const ordered = { ...plan, sectionDecisions: [...plan.sectionDecisions, {
+      action: "change", aspect: "imagery", route: "/", section: null, direction: null,
+      description: plan.imagery!.opening.requestedSubject, evidence: "Byt öppningsbilden",
+    }] } as typeof plan;
+    const prompt = "Byt öppningsbilden mot verkstaden";
+    const plain = await finalizeImageLed({ ...followUpInput({}), prompt }, ordered);
+    expect(plain.engineSystemPrompt).toContain(OPENING_PHOTO_SLOT_INSTRUCTION);
+    const flagged = await finalizeImageLed({ ...followUpInput({}), prompt, campaignFirstBuild: true, campaignDraftPhotos: true }, ordered);
+    expect(flagged.engineSystemPrompt).toBe(plain.engineSystemPrompt);
   });
 
   // An image-led follow-up keeps its opening, so the prefetch never starts there.

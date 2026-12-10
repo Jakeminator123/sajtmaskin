@@ -72,12 +72,11 @@ describe("the campaign's first build", () => {
     path: "app/page.tsx", language: "tsx",
     content: 'export default function Page(){ return <main><section><h1>Kafé</h1><img src="/bilder/foto-1.webp" alt="Kaffe bryggs för hand genom ett filter." data-stock-photo-role="hero" /></section></main>; }',
   }]);
-  const draftOpening = { photoUrls: ["/bilder/foto-1.webp", "/bilder/foto-2.webp"] };
 
   it("orders no AI image, even with the switch on and a prefetching creator", async () => {
     await runDeepImageMaterialization({
       content: "<main />", maxReplacements: 4, chatId: "c", imageGenerations: true, openingAiImage: vi.fn(),
-      campaignDraftOpening: { photoUrls: [] },
+      campaignDraftOpening: true,
     });
     expect(mocks.materializeImages.mock.calls[0][1]).not.toHaveProperty("aiOpeningImage");
   });
@@ -88,7 +87,7 @@ describe("the campaign's first build", () => {
     expect(mocks.materializeImages.mock.calls[0][0]).toContain("/placeholder.svg?role=hero");
 
     await runDeepImageMaterialization({
-      content: heroPhoto, buildSpec: imageLed(), maxReplacements: 4, chatId: "c", imageGenerations: true, campaignDraftOpening: draftOpening,
+      content: heroPhoto, buildSpec: imageLed(), maxReplacements: 4, chatId: "c", imageGenerations: true, campaignDraftOpening: true,
     });
     const [content, options] = mocks.materializeImages.mock.calls[1];
     expect(content).toBe(heroPhoto);
@@ -98,7 +97,7 @@ describe("the campaign's first build", () => {
 
   it("still puts the company's own opening photo first", async () => {
     await runDeepImageMaterialization({
-      content: heroPhoto, buildSpec: imageLed(ownPhoto), maxReplacements: 4, chatId: "c", imageGenerations: true, campaignDraftOpening: draftOpening,
+      content: heroPhoto, buildSpec: imageLed(ownPhoto), maxReplacements: 4, chatId: "c", imageGenerations: true, campaignDraftOpening: true,
     });
     const [content, options] = mocks.materializeImages.mock.calls[0];
     expect(content).not.toContain('src="/bilder/foto-1.webp"');

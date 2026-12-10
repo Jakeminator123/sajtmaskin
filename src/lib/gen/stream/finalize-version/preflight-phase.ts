@@ -505,7 +505,6 @@ export async function runPreflightPhase(params: {
         preservedDossiers,
         removedDossiers,
         routePlan,
-        ...(campaignDraftPhotos?.length && { campaignDraftPhotos }),
       });
       if (remergeResult.incompleteFiles?.length) {
         throw new PartialFileOutputError(chatId, resolvedScaffold?.id ?? null,
