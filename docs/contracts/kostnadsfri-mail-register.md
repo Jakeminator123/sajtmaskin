@@ -272,15 +272,34 @@ En tur som misslyckades på grund av oss räknas varken mot de tre försöken el
 mot dygnstaket (Jakobs beslut 2026-12-10). Det gäller leverantörsfel, slut
 kvot, timeout och kapacitetssvar (`providerFault`) och ett undantag som kastas i
 strömmen eller i finalize, också i reservförsöket, från vår infrastruktur
-(`isOurFault` och `isInfrastructureError` i `provider-error-messages.ts`):
-databasens anslutning eller trängsel enligt `isTransientDbError` (klass 08,
-deadlock, för många anslutningar, avstängning, pg-poolens timeout, tappad
-anslutning), en databas som saknar konfiguration, eller nätet (OpenAI:s
-`APIConnectionError`/`APIConnectionTimeoutError`, `fetch failed`, socketkoder).
-Klasser och koder avgör, aldrig ett felnamn. Ett nätverksavbrott som pipelinen
-rapporterar som en `error`-händelse räknas inte, och inte heller databasens
-data- och schemafel (till exempel 22021, 22P05, 23505, 23514 och 42703), som
-kommer ur det modellen skrev. Strömmen märker en sådan tur
+(`isOurFault` och `isInfrastructureError` i `provider-error-messages.ts`).
+Varje länk i felkedjan prövas så här:
+1. OpenAI:s `APIConnectionError` (och `APIConnectionTimeoutError`) känns igen på
+   klassen.
+2. Har länken en kod avgör koden, aldrig texten. Socket- och nätverkskoder är
+   våra. Av Postgres felkoder (SQLSTATE) är anslutning och trängsel
+   (`TRANSIENT_PG_CODES` i `transient-error.ts`: klass 08, deadlock, för många
+   anslutningar, avstängning, låstimeout) våra, liksom klasserna 42 (schema och
+   behörighet, till exempel 42703 och 42P01), 53 (resurser), 57 (till exempel
+   statement timeout), 58 (I/O) och XX (internt fel). Ingen SQL-identifierare i
+   genereringens skrivningar kommer ur modellens text, så schemafel är vår drift.
+   23505 (unik krock) är också vår: varje unik nyckel som genereringen skriver
+   bär ett värde vi väljer, till exempel versionsnumret i `engine_versions` som
+   räknas i SQL med `ON CONFLICT DO NOTHING` och omförsök (`versions.ts`),
+   uuid-id:n, `generation_billings` per version och kampanjplats, och jobbens
+   lås- och claim-nycklar. Modellens innehåll ligger aldrig i en unik kolumn, så
+   en unik krock är vårt eget lopp. Övriga koder är inte våra: datafel som
+   22021, 22P05, 23514 och 54000 kan komma ur det modellen skrev.
+3. Undicis `TypeError("fetch failed")` känns igen på klass och exakt text.
+4. Bara en länk utan kod, och aldrig Drizzles `DrizzleQueryError` (vars text bär
+   frågans parametrar, alltså modellens innehåll), prövas mot texten. Det sker
+   med `startsWith` på de exakta början av pg:s och pg-pools egna fel
+   (`timeout exceeded when trying to connect`, `Connection terminated` med
+   flera) och «Database not configured.».
+
+Ett nätverksavbrott som pipelinen rapporterar som en `error`-händelse räknas
+inte. `isTransientDbError` är oförändrad och styr bara läsroutrarnas 503.
+Strömmen märker en sådan tur
 med en misslyckad rad i `engine_generation_logs` som börjar med
 `OUR_FAULT_LOG_PREFIX`, och båda räknarna drar av de raderna. Kundens egna
 misslyckanden räknas som förut: för lång beställning, avklippt svar, en modell
