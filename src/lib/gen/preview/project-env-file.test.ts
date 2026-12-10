@@ -54,6 +54,47 @@ describe("buildProjectEnvFileContents", () => {
     // ...while non-email custom keys stay in the generic bucket.
     expect(body).toContain("# MY_RANDOM_KEY=");
   });
+
+  // STRIPEFALSKT (PR #2162, fynd F10): bygget av version 1ef2c02d listade
+  // Stripe-nycklar bara för att skissens varningsrand heter `drawing-stripe`.
+  it("lists no Stripe keys when 'stripe' only appears in a class name and a CSS rule", async () => {
+    const body = await buildProjectEnvFileContents({
+      appProjectId: "proj_test",
+      generatedEnvLocal: null,
+      dossierEnvScope: { envVars: [] },
+      lifecycleStage: "design",
+      projectFiles: [
+        {
+          path: "app/page.tsx",
+          content: `export default function Page() { return <div className="drawing-stripe" aria-hidden />; }`,
+        },
+        {
+          path: "app/globals.css",
+          content: `.drawing-stripe { height: 6px; background: repeating-linear-gradient(45deg, #111 0 6px, #fc0 6px 12px); }`,
+        },
+      ],
+    });
+    // The F2 header names STRIPE_SECRET_KEY as an example; only key lines count.
+    expect(body).not.toMatch(/^#?\s*(?:NEXT_PUBLIC_)?STRIPE_[A-Z0-9_]+=/m);
+    expect(body).not.toContain("# Stripe (stripe)");
+  });
+
+  it("still lists Stripe keys when the code imports Stripe", async () => {
+    const body = await buildProjectEnvFileContents({
+      appProjectId: "proj_test",
+      generatedEnvLocal: null,
+      dossierEnvScope: { envVars: [] },
+      lifecycleStage: "design",
+      projectFiles: [
+        {
+          path: "app/api/checkout/route.ts",
+          content: `import Stripe from "stripe";\nexport async function POST() { return new Response(null); }`,
+        },
+      ],
+    });
+    expect(body).toContain("# Stripe (stripe)");
+    expect(body).toContain("# STRIPE_SECRET_KEY=");
+  });
 });
 
 describe("injectProjectEnvFileIntoFilesJson", () => {

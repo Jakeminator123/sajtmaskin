@@ -309,3 +309,30 @@ describe("generateCode providerOptions", () => {
     expect(streamTextMock.mock.calls[2][0].abortSignal).toBeInstanceOf(AbortSignal);
   });
 });
+
+describe("generateCode reference pictures", () => {
+  it("puts the campaign draft's picture into the user message the code model gets", async () => {
+    await loadEngineModule();
+    // The real vision formatting this time, with every other stub kept.
+    vi.doMock("./request-metadata", async (importOriginal) => importOriginal<typeof import("./request-metadata")>());
+    vi.resetModules();
+    const { generateCode } = await import("./engine");
+    const { CAMPAIGN_DRAFT_REFERENCE_PURPOSE } = await import("./request-metadata");
+    const url = "data:image/jpeg;base64,RFJBRlQ=";
+
+    generateCode({
+      prompt: "Bygg sajten",
+      systemPrompt: "System",
+      model: "gpt-6-astra",
+      referenceAttachments: [{ type: "image", url, filename: "draft-first-screen.jpg", mimeType: "image/jpeg", purpose: CAMPAIGN_DRAFT_REFERENCE_PURPOSE }],
+    });
+
+    const messages = streamTextMock.mock.calls[0][0].messages as Array<{ role: string; content: unknown }>;
+    const user = messages.at(-1);
+    expect(user?.role).toBe("user");
+    const parts = user?.content as Array<{ type: string; image?: unknown; text?: string }>;
+    expect(parts.filter((part) => part.type === "image")).toHaveLength(1);
+    expect(String(parts.find((part) => part.type === "image")?.image)).toContain("RFJBRlQ=");
+    expect(parts.some((part) => part.type === "text" && part.text?.includes("The draft the company saw"))).toBe(true);
+  });
+});
