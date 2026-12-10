@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import unittest
 
+import re
+
+from backoffice import REPO_ROOT
 from backoffice.pages import log_export as le
 
 
@@ -33,6 +36,17 @@ class SkippedWarningsTests(unittest.TestCase):
         self.assertEqual(le._skipped_warnings({}), [])
         self.assertEqual(le._skipped_warnings({"skipped": None}), [])
         self.assertEqual(le._skipped_warnings({"skipped": ["bad-shape"]}), [])
+
+
+class KindParityTests(unittest.TestCase):
+    """Sidans val ska vara exakt de typer `dump-logs.mjs` kan hämta."""
+
+    def test_labels_match_kind_specs(self) -> None:
+        source = (REPO_ROOT / "scripts" / "db" / "dump-logs.mjs").read_text(encoding="utf-8")
+        block = source.split("const KIND_SPECS = {", 1)[1].split("\n};", 1)[0]
+        kinds = set(re.findall(r"^  ([a-z]+): \{", block, flags=re.MULTILINE))
+        self.assertIn("defects", kinds)
+        self.assertEqual(set(le._KIND_LABELS), kinds)
 
 
 if __name__ == "__main__":
