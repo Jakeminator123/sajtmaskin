@@ -9,6 +9,7 @@ import {
 import { alinaPlanLabels } from "./alina-plan";
 import { ALINA_STYLE_ID_PATTERN, readAlinaStyle, type AlinaStyleId } from "./alina-style";
 import { withoutContacts } from "./contact-details";
+import { DRAFT_LOOK_COUNT } from "./draft-look";
 import type { QuickSite } from "./quick-site";
 
 /**
@@ -33,13 +34,16 @@ export const alinaAnswerInputSchema = z
 /**
  * `sections` is the visitor's choice in Alina's plan (`alina-plan.ts`) and
  * `style` the one on the cube's style side (`alina-style.ts`); the server keeps
- * only its own ids. `onePage` is the plan's tick «Bara en sida, som utkastet»:
- * only `true` is a choice, absent means the builder's Auto.
+ * only its own ids. `look` is the draft's look picked on the same side
+ * (`draft-look.ts`); the server keeps it only for a themed draft and only when
+ * it is not the draft's own. `onePage` is the plan's tick «Bara en sida, som
+ * utkastet»: only `true` is a choice, absent means the builder's Auto.
  */
 export const alinaStartInputSchema = z.object({
   answers: z.array(alinaAnswerInputSchema).max(3),
   sections: z.array(z.string().regex(/^[a-z-]{1,24}$/)).max(20).optional(),
   style: z.string().regex(ALINA_STYLE_ID_PATTERN).optional(),
+  look: z.number().int().min(0).max(DRAFT_LOOK_COUNT - 1).optional(),
   onePage: z.literal(true).optional(),
 }).strict();
 

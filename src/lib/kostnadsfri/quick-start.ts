@@ -9,6 +9,7 @@ import type { AlinaBuildGuide } from "./alina-build-guide";
 import type { AlinaQuestionId } from "./alina-questions";
 import type { NormalizedAlinaAnswer } from "./alina-start-prompt";
 import { readAlinaStyle, type AlinaStyleId } from "./alina-style";
+import { readDraftLook, type DraftLookId } from "./draft-look";
 
 export const QUICK_START_PARAM = "quickStart";
 export const QUICK_START_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -41,6 +42,8 @@ export type QuickStartRecord = {
   sections?: string[];
   /** The style chosen on the cube (`alina-style.ts`). Absent when the draft's look leads. */
   style?: AlinaStyleId;
+  /** The draft's look chosen on the cube (`draft-look.ts`). Absent: the draft's own look. */
+  look?: DraftLookId;
   /** The plan's tick «Bara en sida, som utkastet». Absent: the builder's Auto. */
   onePage?: true;
   /** Referrer form `kostnadsfri-klick/<variant>/<mailId>`. */
@@ -99,6 +102,7 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
       (record.sections !== undefined && (!Array.isArray(record.sections) || record.sections.length > 20 ||
         record.sections.some((id) => typeof id !== "string" || !SECTION_ID.test(id)))) ||
       (record.style !== undefined && !readAlinaStyle(record.style)) ||
+      (record.look !== undefined && readDraftLook(record.look) === undefined) ||
       (record.onePage !== undefined && record.onePage !== true)) return null;
   const answers = record.answers.map(readAnswer);
   if (answers.some((answer) => answer === null)) return null;
@@ -115,6 +119,7 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
     answers: read,
     ...(record.sections !== undefined ? { sections: record.sections } : {}),
     ...(record.style !== undefined ? { style: record.style } : {}),
+    ...(record.look !== undefined ? { look: record.look } : {}),
     ...(record.onePage === true ? { onePage: true as const } : {}),
     ...(record.correlation !== undefined ? { correlation: record.correlation } : {}),
     createdAt: record.createdAt,

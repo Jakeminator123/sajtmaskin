@@ -2,8 +2,20 @@ import { describe, expect, it } from "vitest";
 import { buildAlinaQuestions } from "./alina-questions";
 import { alinaCompanyFacts, normalizeAlinaAnswers } from "./alina-start-prompt";
 import { buildCampaignFirstBuildContext, PHOTO_LOOK } from "./campaign-first-build";
+import {
+  DRAFT_LAYOUTS,
+  DRAFT_LOOK_COUNT,
+  draftLookLayout,
+  draftLookOptions,
+  draftLookPalette,
+  normalizeDraftLook,
+  withDraftLook,
+  type DraftLookId,
+} from "./draft-look";
 import { quickSiteStyles } from "./quick-site-styles";
 import { prepareQuickSite } from "./quick-site";
+import { isThemedQuickSite, QUICK_LOOK_COUNT, quickRenderContext } from "./quick-site-themed";
+import { QUICK_THEMES } from "./quick-site-themes";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
 import { MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/route-plan-builder";
 
@@ -137,6 +149,55 @@ describe("buildCampaignFirstBuildContext", () => {
     }
   });
 
+  it("shows the look the company picked on the cube as the reference: its colours and its hero", () => {
+    if (!isThemedQuickSite(site)) throw new Error("the fixture is a themed draft");
+    const own = site.look as DraftLookId;
+    // Another palette and another layout than the draft's own.
+    const picked = ((own < 3 ? 3 : 0) + ((own + 1) % 3)) as DraftLookId;
+    const input = { site, facts: alinaCompanyFacts(page, site), activity: null, answers: [], sections: [] };
+    const palettes = QUICK_THEMES.bygg.palettes;
+    const chosen = buildCampaignFirstBuildContext({ ...input, look: picked });
+    expect(chosen).toContain(`- Colours: background ${palettes[draftLookPalette(picked)][0]}, text ${palettes[draftLookPalette(picked)][1]}`);
+    expect(chosen).toContain(`- Look chosen by the company: ${DRAFT_LAYOUTS[draftLookLayout(picked)].cue}, in the colours above`);
+    expect(chosen).toContain("- Keep the draft's colour family and tone so the company recognises its site");
+
+    // Without a choice the reference reads exactly as before: the draft's own colours, no look line.
+    const plain = buildCampaignFirstBuildContext(input);
+    expect(plain).toContain(`- Colours: background ${palettes[draftLookPalette(own)][0]}, text ${palettes[draftLookPalette(own)][1]}`);
+    expect(plain).not.toContain("Look chosen");
+    expect(plain).toBe(buildCampaignFirstBuildContext({ ...input, look: undefined }));
+  });
+
+  it("keeps the photo template's one look whatever look a start carries", () => {
+    const cafe = prepareQuickSite({ companyName: "A&M Café AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
+    const input = { site: cafe, facts: alinaCompanyFacts({ ...page, extra_data: {} } as KostnadsfriPage, cafe), activity: null, answers: [], sections: [] };
+    expect(buildCampaignFirstBuildContext({ ...input, look: 4 })).toBe(buildCampaignFirstBuildContext(input));
+  });
+
+  it("keeps a look only for a themed draft, only one of the six and only when it is not the draft's own", () => {
+    expect(DRAFT_LOOK_COUNT).toBe(QUICK_LOOK_COUNT);
+    if (!isThemedQuickSite(site)) throw new Error("the fixture is a themed draft");
+    const other = ((site.look + 1) % DRAFT_LOOK_COUNT) as DraftLookId;
+    expect(normalizeDraftLook(site, other)).toBe(other);
+    expect(normalizeDraftLook(site, site.look)).toBeUndefined();
+    for (const forged of [6, -1, 1.5, "2", null, undefined]) expect(normalizeDraftLook(site, forged)).toBeUndefined();
+    const cafe = prepareQuickSite({ companyName: "A&M Café AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
+    expect(normalizeDraftLook(cafe, other)).toBeUndefined();
+    expect(withDraftLook(cafe, other)).toBe(cafe);
+  });
+
+  it("offers the six looks in the theme's own colours, three layouts in each palette", () => {
+    const options = draftLookOptions(QUICK_THEMES.bygg.palettes);
+    expect(options.map((option) => option.look)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(options[0].colours).toEqual({ paper: "#f6f1e7", deep: "#1d1a16", accent: "#ac4e0c", soft: "#f2b33d" });
+    expect(options[4].colours.paper).toBe(QUICK_THEMES.bygg.palettes[1][0]);
+    // The renderer draws the same split: `look % 3` is the layout, `floor(look / 3)` the palette.
+    if (!isThemedQuickSite(site)) throw new Error("the fixture is a themed draft");
+    for (const look of [0, 1, 2, 3, 4, 5] as const) {
+      expect(quickRenderContext({ ...site, look })).toMatchObject({ layout: draftLookLayout(look), palette: draftLookPalette(look) });
+    }
+  });
+
   it("works for a photo template, which has no theme palette", () => {
     const cafe = prepareQuickSite({ companyName: "A&M Café AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
     const text = buildCampaignFirstBuildContext({
@@ -227,8 +288,11 @@ describe("buildCampaignFirstBuildContext", () => {
       activity: long,
       answers: normalizeAlinaAnswers(site, questions.map((question) => ({ questionId: question.id, text: long.slice(0, 200) })) as never),
       sections: ["start", "tjanster", "projekt", "offert", "omrade", "om-oss", "faq", "kontakt"],
+      // The longest hero line, so the look the company picked is never what gets cut.
+      look: 2,
     });
     expect(every.endsWith("…")).toBe(false);
+    expect(every).toContain(`- Look chosen by the company: ${DRAFT_LAYOUTS[2].cue}, in the colours above`);
     expect(every.indexOf("### Rules")).toBeLessThan(every.indexOf("### Company"));
     expect(every).toContain("street addresses. Where the company must fill something in, show a clearly marked placeholder.");
     expect(every).toContain("build proper sections, real layout depth and imagery from the scaffold.");
