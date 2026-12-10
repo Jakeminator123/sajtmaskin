@@ -9,7 +9,11 @@
 import { isOpenAIReasoningModelId } from "@/lib/models/openai-capabilities";
 import type { OpenAIReasoningEffort } from "@/lib/models/openai-capabilities";
 import { getWorkloadDefaultModelFromManifest } from "@/lib/ai-models/load-manifest";
-import { resolveWorkloadReasoningEffort } from "@/lib/ai-models/workload-reasoning";
+import {
+  resolveWorkloadReasoningEffort,
+  workloadOpenAIServiceTierOption,
+} from "@/lib/ai-models/workload-reasoning";
+import type { OpenAIServiceTier } from "@/lib/openai/service-tier";
 
 export const BRIEF_REASONING_SUMMARY_KEY = "reasoningSummary";
 
@@ -25,14 +29,20 @@ export function supportsOpenAIReasoningSummary(modelId: string): boolean {
 export function openaiBriefReasoningProviderOptions(
   modelId = getWorkloadDefaultModelFromManifest("brief_structured") ?? "",
 ): {
-  openai: { reasoningSummary?: "detailed"; reasoningEffort?: OpenAIReasoningEffort };
+  openai: {
+    reasoningSummary?: "detailed";
+    reasoningEffort?: OpenAIReasoningEffort;
+    serviceTier?: OpenAIServiceTier;
+  };
 } {
-  if (!supportsOpenAIReasoningSummary(modelId)) return { openai: {} };
+  const serviceTier = workloadOpenAIServiceTierOption("brief_structured");
+  if (!supportsOpenAIReasoningSummary(modelId)) return { openai: { ...serviceTier } };
   const reasoningEffort = resolveWorkloadReasoningEffort("brief_structured", modelId);
   return {
     openai: {
       reasoningSummary: OPENAI_REASONING_SUMMARY_DETAILED,
       ...(reasoningEffort ? { reasoningEffort } : {}),
+      ...serviceTier,
     },
   };
 }

@@ -42,6 +42,7 @@ import {
   TechnicalDetails,
 } from "../ui-bits";
 import { EnvCompare } from "../env-compare";
+import { ServiceTierCard } from "./service-tier-card";
 import type {
   EnvStatusPayload,
   IntegrationStatus,
@@ -193,6 +194,8 @@ export function MiljoSection() {
           )}
         </DataState>
       </SectionCard>
+
+      <ServiceTierCard />
 
       <SectionCard
         title="Nycklar"
