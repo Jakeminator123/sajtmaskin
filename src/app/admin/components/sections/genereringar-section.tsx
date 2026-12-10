@@ -368,7 +368,7 @@ export function GenereringarSection() {
           isEmpty={!data?.generations.length}
           onRetry={() => void resource.reload()}
           emptyTitle="Inga generationsrader ännu"
-          emptyDescription="Nya own-engine-genereringar fyller tabellen efter att databasmigreringen är körd."
+          emptyDescription="Nya own-engine-genereringar fyller tabellen."
         >
           <div className="space-y-3">
             {(data?.generations ?? []).map((row) => (

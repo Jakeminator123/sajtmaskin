@@ -107,12 +107,19 @@ describe("OpenClaw surface status", () => {
     ]);
   });
 
-  it.each([false, true])("reports ready and negotiates Fast support (%s)", async (supported) => {
+  it.each([
+    [false, true, false],
+    [true, true, true],
+    // Without model routing every turn runs on the strong lane, which never
+    // gets Fast, so the setting is not offered.
+    [true, false, false],
+  ])("reports ready and negotiates Fast support (header %s, routing %s → %s)", async (header, routing, supported) => {
+    OPENCLAW.modelRoutingEnabled = routing;
     vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(new Response("ok", { status: 200 }))
       .mockResolvedValueOnce(Response.json(
-        { data: [{ id: "openclaw/sajtagenten" }] },
-        { headers: supported ? { "x-sajtmaskin-fast-mode": "1" } : {} },
+        { data: ["sajtagenten", "sajtagenten-balanced", "sajtagenten-fast"].map((id) => ({ id: `openclaw/${id}` })) },
+        { headers: header ? { "x-sajtmaskin-fast-mode": "1" } : {} },
       ));
 
     const health = await checkOpenClawGatewayHealth();

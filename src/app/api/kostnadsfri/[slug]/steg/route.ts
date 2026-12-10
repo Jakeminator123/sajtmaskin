@@ -15,8 +15,9 @@ import { withRateLimit } from "@/lib/rate-limit";
  * för ett mejl till just den här inbjudan. Mejl-id:t tas ur den tokenen, aldrig
  * ur något annat webbläsaren skickar. Den klassiska vägen (lång nyckel) får 403.
  *
- * Svarar 204 utan kropp. Statistik: ett fel här får aldrig påverka sidan, och
- * raderna styr ingenting.
+ * Svarar 204 utan kropp, 503 när inbjudan inte kan läsas eller loggen inte kan
+ * skrivas. Statistik: ett fel här får aldrig påverka sidan, och raderna styr
+ * ingenting.
  */
 
 const headers = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow" };
@@ -42,7 +43,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const parsed = pageFunnelBatchSchema.safeParse(json);
     if (!parsed.success) return status(400);
 
-    const page = await getKostnadsfriPageBySlug(slug).catch(() => null);
+    let page: Awaited<ReturnType<typeof getKostnadsfriPageBySlug>>;
+    try {
+      page = await getKostnadsfriPageBySlug(slug);
+    } catch {
+      console.error("[kostnadsfri/steg] Kunde inte läsa inbjudan");
+      return status(503);
+    }
     // Same reach as the page itself: past the proposal's time limit a page that
     // opened the builder still shows (återinträde), so its events still count.
     const draft = page ? readQuickDemoForReentry(page) : null;

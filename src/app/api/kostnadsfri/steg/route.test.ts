@@ -76,6 +76,17 @@ describe("POST /api/kostnadsfri/steg (byggaren)", () => {
     expect(api.record).not.toHaveBeenCalled();
   });
 
+  // Kontraktet: «Ett DB-fel ger 503». Ett fel när kontot eller inbjudan läses är inte ett nekat bevis.
+  it("answers 503, not 403, when the account or the invitation cannot be read", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    api.user.mockRejectedValueOnce(new Error("connection terminated"));
+    expect((await send(batch)).status).toBe(503);
+    api.page.mockRejectedValueOnce(new Error("connection terminated"));
+    expect((await send(batch)).status).toBe(503);
+    error.mockRestore();
+    expect(api.record).not.toHaveBeenCalled();
+  });
+
   it("accepts only the builder's own events", async () => {
     expect((await send({ visitId: VISIT, events: [{ event: "sidvisning" }] })).status).toBe(400);
     expect((await send({ visitId: VISIT, events: [{ event: "klick" }] })).status).toBe(400);
