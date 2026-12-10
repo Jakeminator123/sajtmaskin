@@ -158,9 +158,12 @@ export type OpeningAiImageSession = {
    */
   prefetch: (planned: Promise<OpeningAiImageRequest | null>) => void;
   /**
-   * Byggets slut. En förhandsbild som ingen tog loggas `ok: false`,
-   * `opening_image_unused`: den räknas i taket men inte i kundens pris.
-   * Kastar aldrig.
+   * Körningens slut. En förhandsbild som ingen tog stoppas om den ännu inte
+   * är klar: körningen släpper sin spärr utan att vänta på bilden, och nästa
+   * bygge ska inte kunna läsa taket medan en oräknad bild fortfarande skapas.
+   * En bild som hann landa loggas `ok: false`, `opening_image_unused`, och en
+   * stoppad uppladdning `blob_put_failed`: båda räknas i taket men inte i
+   * kundens pris. Kastar aldrig.
    */
   settle: () => Promise<void>;
 };
@@ -194,7 +197,14 @@ export function createOpeningAiImageSession(input: {
   if (!credentials) return undefined;
   const chatId = input.chatId;
   const buildSignal = input.signal;
-  const withBuild = (timeout: AbortSignal) => buildSignal ? AbortSignal.any([timeout, buildSignal]) : timeout;
+  // `settle` stops a prefetch nobody took; finalize's own image never outlives finalize.
+  const prefetchStop = new AbortController();
+  const stopped = (prefetch: boolean) => buildSignal?.aborted === true || (prefetch && prefetchStop.signal.aborted);
+  const withBuild = (timeout: AbortSignal, prefetch: boolean) => {
+    const stops = [buildSignal, prefetch ? prefetchStop.signal : undefined]
+      .filter((signal): signal is AbortSignal => signal !== undefined);
+    return stops.length ? AbortSignal.any([timeout, ...stops]) : timeout;
+  };
   const quality = AI_OPENING_IMAGE_SETTINGS.quality;
   let used = 0;
   let reservedMicroUsd = 0;
@@ -202,12 +212,13 @@ export function createOpeningAiImageSession(input: {
   let prefetched: { request: Promise<OpeningAiImageRequest | null>; image: Promise<StoredImage | null>; taken: boolean } | undefined;
 
   const produce = async (request: OpeningAiImageRequest, prefetch: boolean): Promise<StoredImage | null> => {
-    if (used >= MAX_AI_OPENING_IMAGES_PER_BUILD || !request.subject.trim() || buildSignal?.aborted) return null;
+    if (used >= MAX_AI_OPENING_IMAGES_PER_BUILD || !request.subject.trim() || stopped(prefetch)) return null;
     used += 1;
     const format = openingImageFormat(request.width, request.height);
     const estimate = estimateOpeningImageCostMicroUsd(quality, format);
     budgetLeft ??= readBudgetLeftMicroUsd(chatId);
     const left = await budgetLeft;
+    if (stopped(prefetch)) return null;
     if (left === null || left - reservedMicroUsd < estimate) {
       warnLog("images", "AI opening image skipped, the site's image budget is used up or unreadable", {
         reason: left === null ? "budget_unreadable" : "budget_reached",
@@ -225,7 +236,7 @@ export function createOpeningAiImageSession(input: {
         format,
         quality,
         userId: owner,
-        signal: withBuild(AbortSignal.timeout(AI_OPENING_IMAGE_TIMEOUT_MS)),
+        signal: withBuild(AbortSignal.timeout(AI_OPENING_IMAGE_TIMEOUT_MS), prefetch),
       });
       imageReturned = true;
       const durationMs = Date.now() - startedAt;
@@ -263,7 +274,7 @@ export function createOpeningAiImageSession(input: {
           contentType: IMAGE_GENERATION_MIME_TYPE,
           addRandomSuffix: false,
           allowOverwrite: true,
-          abortSignal: withBuild(AbortSignal.timeout(AI_OPENING_IMAGE_UPLOAD_TIMEOUT_MS)),
+          abortSignal: withBuild(AbortSignal.timeout(AI_OPENING_IMAGE_UPLOAD_TIMEOUT_MS), prefetch),
         });
       } catch (error) {
         recordCost("blob_put_failed");
@@ -286,7 +297,8 @@ export function createOpeningAiImageSession(input: {
       // keeps its reservation.
       if (!imageReturned) reservedMicroUsd -= estimate;
       warnLog("images", "AI opening image unavailable, keeping the fallback", {
-        reason: buildSignal?.aborted ? "build_aborted" : error instanceof ImageModerationError ? "moderation_blocked" : "failed",
+        reason: buildSignal?.aborted ? "build_aborted" : stopped(prefetch) ? "run_ended"
+          : error instanceof ImageModerationError ? "moderation_blocked" : "failed",
       });
       return null;
     }
@@ -321,6 +333,7 @@ export function createOpeningAiImageSession(input: {
     settle: async () => {
       if (!prefetched || prefetched.taken) return;
       prefetched.taken = true;
+      prefetchStop.abort();
       (await prefetched.image)?.settle(false);
     },
   };

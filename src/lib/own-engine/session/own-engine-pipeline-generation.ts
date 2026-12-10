@@ -9,7 +9,7 @@ import type { CodeFile } from "@/lib/gen/parser";
 import { createGenerationPipeline, type PipelineOptions } from "@/lib/gen/engine";
 import { getAgentTools } from "@/lib/gen/agent-tools";
 import { startOpeningImagePrefetch } from "@/lib/gen/post-process/opening-image-prefetch";
-import { trackGenerationWork } from "@/lib/gen/stream/generation-work";
+import { keepGenerationCleanupAlive } from "@/lib/gen/stream/generation-work";
 import { resolvePhaseThinking } from "@/lib/models/phase-routing";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import {
@@ -150,8 +150,9 @@ export function createOwnEnginePipelineAndGenerationStream(
   } catch (error) {
     // The stream settles the image when its run ends. A build that never got
     // that far would leave a paid image without a cost row, outside the cap:
-    // it is logged unused once it lands, and the build stays alive until then.
-    if (openingAiImageSession) void trackGenerationWork(() => openingAiImageSession.settle());
+    // it is stopped and settled here. Kept alive like the stream's settle,
+    // outside the work the build's lock waits for.
+    if (openingAiImageSession) keepGenerationCleanupAlive(openingAiImageSession.settle());
     throw error;
   }
 }

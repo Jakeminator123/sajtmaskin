@@ -17,6 +17,11 @@ const failVersionVerificationMock = vi.hoisted(() => vi.fn());
 const logGenerationMock = vi.hoisted(() => vi.fn());
 const establishGenerationBillingMock = vi.hoisted(() => vi.fn());
 const settleGenerationBillingMock = vi.hoisted(() => vi.fn());
+const keepGenerationCleanupAliveMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/gen/stream/generation-work", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/gen/stream/generation-work")>(),
+  keepGenerationCleanupAlive: keepGenerationCleanupAliveMock,
+}));
 vi.mock("@/lib/db/services/generation-billing", () => ({
   establishGenerationBilling: establishGenerationBillingMock,
   reattributeGenerationBillingUsage: vi.fn(),
@@ -469,22 +474,40 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     const done = formatSSEEvent("content", { text: "code" }) + formatSSEEvent("done", { promptTokens: 1, completionTokens: 1 });
 
     it("hands finalize the build's creator and settles the image once the run has ended", async () => {
-      let finishSettle!: () => void;
-      const settle = vi.fn(() => new Promise<void>((resolve) => { finishSettle = resolve; }));
+      const session = { generate: vi.fn(), prefetch: vi.fn(), settle: vi.fn(async () => {}) };
+      await collectSseEvents(createOwnEngineGenerationStream({ ...streamParams("chat_prefetch", done), openingAiImageSession: session }));
+      expect(finalizeAndSaveVersionMock.mock.calls[0]?.[0].openingAiImage).toBe(session.generate);
+      await vi.waitFor(() => expect(session.settle).toHaveBeenCalledOnce());
+    });
+
+    // The user's build lock and the build receipt are released when the
+    // build's tracked work has settled. An image still on its way must not
+    // hold them: the customer answering a question or pressing «Försök igen»
+    // would get «bygge pågår» for up to a minute.
+    it("releases the build when a run without a version ends, before the image has landed, and settles it after", async () => {
+      let landImage!: () => void;
+      const imageRow = vi.fn();
+      const settle = vi.fn(() => new Promise<void>((resolve) => { landImage = () => { imageRow(); resolve(); }; }));
       const session = { generate: vi.fn(), prefetch: vi.fn(), settle };
-      const executionFinished = vi.fn();
+      const released = vi.fn();
       await runWithGenerationWork(async (completion) => {
-        const out = createOwnEngineGenerationStream({ ...streamParams("chat_prefetch", done), openingAiImageSession: session });
-        await collectSseEvents(out);
-        expect(finalizeAndSaveVersionMock.mock.calls[0]?.[0].openingAiImage).toBe(session.generate);
+        const out = createOwnEngineGenerationStream({ ...streamParams("chat_prefetch_early_end", ""), openingAiImageSession: session });
+        const events = await collectSseEvents(out);
+        expect(events.find((event) => event.event === "done")?.data).toMatchObject({ versionId: null });
         await vi.waitFor(() => expect(settle).toHaveBeenCalledOnce());
-        const execution = completion()!.then(executionFinished);
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(executionFinished).not.toHaveBeenCalled();
-        finishSettle();
-        await execution;
-        expect(executionFinished).toHaveBeenCalledOnce();
+        void completion()?.then(released);
+        await vi.waitFor(() => expect(released).toHaveBeenCalledOnce());
+        expect(imageRow).not.toHaveBeenCalled();
       });
+      // The platform keeps the invocation alive until the image has settled.
+      expect(keepGenerationCleanupAliveMock).toHaveBeenCalledOnce();
+      const kept = vi.fn();
+      void keepGenerationCleanupAliveMock.mock.calls[0][0].then(kept);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(kept).not.toHaveBeenCalled();
+      landImage();
+      await vi.waitFor(() => expect(kept).toHaveBeenCalledOnce());
+      expect(imageRow).toHaveBeenCalledOnce();
     });
 
     it("settles the image also when finalize fails", async () => {

@@ -1,4 +1,4 @@
-import { trackGenerationWork } from "@/lib/gen/stream/generation-work";
+import { keepGenerationCleanupAlive, trackGenerationWork } from "@/lib/gen/stream/generation-work";
 import { BUILDER_STREAM_PING_INTERVAL_MS, CHANGE_NOT_APPLIED_REASON } from "@/lib/gen/stream/builder-stream-contract";
 import { previewUrlField } from "@/lib/api/preview-url-contract";
 import { formatSSEEvent } from "@/lib/streaming";
@@ -1249,10 +1249,12 @@ export function createOwnEngineGenerationStream(
       }
       });
       // BILD 2 B: whatever way the run ends, a prefetched opening image that
-      // finalize did not take is logged unused. Tracked, so the platform keeps
-      // the invocation alive until the image has settled.
+      // finalize did not take is stopped and settled. Not tracked: the user's
+      // build lock and the build receipt wait for tracked work, and must not
+      // wait for the image. The platform keeps the invocation alive
+      // (`waitUntil`) until its cost row is written.
       if (openingAiImageSession) {
-        void trackGenerationWork(() => run.catch(() => {}).then(() => openingAiImageSession.settle()));
+        keepGenerationCleanupAlive(run.catch(() => {}).then(() => openingAiImageSession.settle()));
       }
       return run;
     },

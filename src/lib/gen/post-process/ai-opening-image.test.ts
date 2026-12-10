@@ -212,6 +212,7 @@ it("hands finalize the prefetched image for the same subject and format, made on
 it("logs a prefetched image finalize never took as unused: in the site's cap, not in the price", async () => {
   const session = newSession();
   session.prefetch(Promise.resolve(prefetchRequest));
+  await vi.waitFor(() => expect(mocks.put).toHaveBeenCalledOnce());
   await session.settle();
   expect(mocks.generate).toHaveBeenCalledOnce();
   expect(mocks.record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -318,7 +319,7 @@ it("stops the image call and the upload when the build is stopped", async () => 
   const build = new AbortController();
   const session = newSession(build.signal);
   session.prefetch(Promise.resolve(prefetchRequest));
-  await session.settle();
+  await vi.waitFor(() => expect(mocks.put).toHaveBeenCalledOnce());
   const imageSignal = mocks.generate.mock.calls[0][1].signal as AbortSignal;
   const uploadSignal = mocks.put.mock.calls[0][2].abortSignal as AbortSignal;
   expect([imageSignal.aborted, uploadSignal.aborted]).toEqual([false, false]);
@@ -328,6 +329,73 @@ it("stops the image call and the upload when the build is stopped", async () => 
   await expect(session.generate({ ...prefetchRequest, width: 375, height: 500 })).resolves.toBeNull();
   expect(mocks.generate).toHaveBeenCalledOnce();
   warn.mockRestore();
+});
+
+// The run releases its lock without waiting for the image, so a prefetch nobody
+// took stops when the run ends: no image keeps running outside the site's cap
+// while the customer's next build reads it.
+const untilStopped = (signal: AbortSignal) =>
+  new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+
+it("stops a prefetched image still being made when the run ends", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  mocks.generate.mockImplementation((_key: string, call: { signal: AbortSignal }) => untilStopped(call.signal));
+  const session = newSession();
+  session.prefetch(Promise.resolve(prefetchRequest));
+  await vi.waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
+  await session.settle();
+  expect(mocks.generate.mock.calls[0][1].signal.aborted).toBe(true);
+  expect(mocks.put).not.toHaveBeenCalled();
+  expect(mocks.record).not.toHaveBeenCalled();
+  expect(warn).toHaveBeenCalledWith(expect.any(String), { reason: "run_ended" });
+  warn.mockRestore();
+});
+
+it("stops a prefetched upload when the run ends, and logs the paid image outside the price", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  mocks.put.mockImplementation((_path: string, _bytes: Buffer, options: { abortSignal: AbortSignal }) => untilStopped(options.abortSignal));
+  const session = newSession();
+  session.prefetch(Promise.resolve(prefetchRequest));
+  await vi.waitFor(() => expect(mocks.put).toHaveBeenCalledOnce());
+  await session.settle();
+  expect(mocks.record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    ok: false, errorCode: "blob_put_failed", meta: expect.objectContaining({ prefetched: true }),
+  }));
+  warn.mockRestore();
+});
+
+it("orders no prefetched image when the run ended while the search still ran", async () => {
+  let decide!: (next: typeof prefetchRequest | null) => void;
+  const session = newSession();
+  session.prefetch(new Promise((resolve) => { decide = resolve; }));
+  const settled = session.settle();
+  decide(prefetchRequest);
+  await settled;
+  expect(mocks.generate).not.toHaveBeenCalled();
+  expect(mocks.record).not.toHaveBeenCalled();
+});
+
+it("orders no prefetched image when the run ended while the site's budget was being read", async () => {
+  let readBudget!: (spent: number) => void;
+  mocks.spent.mockReturnValue(new Promise((resolve) => { readBudget = resolve; }));
+  const session = newSession();
+  session.prefetch(Promise.resolve(prefetchRequest));
+  await vi.waitFor(() => expect(mocks.spent).toHaveBeenCalledOnce());
+  const settled = session.settle();
+  readBudget(0);
+  await settled;
+  expect(mocks.generate).not.toHaveBeenCalled();
+  expect(mocks.record).not.toHaveBeenCalled();
+});
+
+it("never stops finalize's own image at the end of the run", async () => {
+  const session = newSession();
+  session.prefetch(Promise.resolve(prefetchRequest));
+  await expect(session.generate({ ...prefetchRequest, width: 375, height: 500 })).resolves.not.toBeNull();
+  await session.settle();
+  // The prefetch's signals stop with the run; finalize's own stay untouched.
+  expect(mocks.generate.mock.calls.map(([, call]) => [call.format, call.signal.aborted])).toEqual([["landscape", true], ["portrait", false]]);
+  expect(mocks.put.mock.calls.map(([, , options]) => options.abortSignal.aborted).sort()).toEqual([false, true]);
 });
 
 it.each([

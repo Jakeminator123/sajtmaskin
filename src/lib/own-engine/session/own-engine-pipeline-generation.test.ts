@@ -5,6 +5,11 @@ const mocks = vi.hoisted(() => ({
   pipeline: vi.fn(),
   stream: vi.fn(),
   prefetch: vi.fn(),
+  keepAlive: vi.fn(),
+}));
+vi.mock("@/lib/gen/stream/generation-work", async (original) => ({
+  ...await original<typeof import("@/lib/gen/stream/generation-work")>(),
+  keepGenerationCleanupAlive: mocks.keepAlive,
 }));
 vi.mock("@/lib/gen/engine", () => ({ createGenerationPipeline: mocks.pipeline }));
 vi.mock("@/lib/providers/own-engine/generation-stream", () => ({ createOwnEngineGenerationStream: mocks.stream }));
@@ -79,29 +84,30 @@ it("passes no image session to the stream when nothing was started", () => {
 });
 
 // The stream settles the image when its run ends. A build that never reaches
-// its stream would leave a paid image without a cost row, outside the cap.
+// its stream would leave a paid image without a cost row, outside the cap: it
+// is settled here, outside the work the build's lock and receipt wait for, and
+// the platform keeps the invocation alive until the image's row is written.
 it.each([
   ["the code generation", mocks.pipeline],
   ["the stream", mocks.stream],
-])("logs a started image unused when %s cannot start, and keeps the build alive until it has", async (_name, broken) => {
-  let finishSettle!: () => void;
-  const settle = vi.fn(() => new Promise<void>((resolve) => { finishSettle = resolve; }));
+])("settles a started image when %s cannot start, without holding the build's lock", async (_name, broken) => {
+  let landImage!: () => void;
+  const settle = vi.fn(() => new Promise<void>((resolve) => { landImage = resolve; }));
   mocks.prefetch.mockReturnValue({ generate: vi.fn(), prefetch: vi.fn(), settle });
   const failure = new Error("cannot start");
   broken.mockImplementation(() => { throw failure; });
   await runWithGenerationWork(async (completion) => {
     expect(() => createOwnEnginePipelineAndGenerationStream(input())).toThrow(failure);
     expect(settle).toHaveBeenCalledOnce();
-    const execution = completion();
-    expect(execution).toBeDefined();
-    const finished = vi.fn();
-    void execution!.then(finished);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(finished).not.toHaveBeenCalled();
-    finishSettle();
-    await execution;
-    expect(finished).toHaveBeenCalledOnce();
+    expect(completion()).toBeUndefined();
   });
+  expect(mocks.keepAlive).toHaveBeenCalledOnce();
+  const kept = vi.fn();
+  void mocks.keepAlive.mock.calls[0][0].then(kept);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(kept).not.toHaveBeenCalled();
+  landImage();
+  await vi.waitFor(() => expect(kept).toHaveBeenCalledOnce());
 });
 
 it("rethrows a start failure untouched when no image was started", () => {
