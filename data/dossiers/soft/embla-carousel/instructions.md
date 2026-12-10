@@ -16,7 +16,7 @@ Do not use for:
 
 # How to integrate
 
-Mount `<Carousel>` with any number of children. Each child is one slide; the wrapper handles the viewport, container, snap, and a11y. Pass `autoplay` (boolean or millisecond delay) for auto-advance and `slidesPerView` to show 1, 2, or 3 slides at once.
+Mount `<Carousel>` with any number of children. Each child is one slide; the wrapper handles the viewport, container, snap, and a11y. Pass `autoplay` (a delay in milliseconds) for auto-advance and `slidesPerView` to show 1, 2, or 3 slides at once. `className` is added to the wrapper's own `relative` class, which keeps the prev/next arrows inside the carousel; do not override it with `static` or another position.
 
 ```tsx
 import { Carousel } from "@/components/carousel";

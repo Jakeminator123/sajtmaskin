@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,6 +30,33 @@ function Site() {
   );
 }
 
+/**
+ * Innehållet mellan `<ConsentGate …>` och `</ConsentGate>` i instruktionens
+ * kodexempel. Öppningstaggen slutar vid första `>` utanför `{…}`, så JSX i
+ * `fallback` räknas inte som grindat innehåll.
+ */
+function consentGateBodies(markdown: string): string[] {
+  const code = [...markdown.matchAll(/```[a-z]*\n([\s\S]*?)```/gu)].map((match) => match[1]).join("\n");
+  const bodies: string[] = [];
+  let from = 0;
+  for (;;) {
+    const start = code.indexOf("<ConsentGate", from);
+    if (start < 0) return bodies;
+    let depth = 0;
+    let index = start;
+    for (; index < code.length; index += 1) {
+      const char = code[index];
+      if (char === "{") depth += 1;
+      else if (char === "}") depth -= 1;
+      else if (char === ">" && depth === 0) break;
+    }
+    const end = code.indexOf("</ConsentGate>", index);
+    if (end < 0) return bodies;
+    bodies.push(code.slice(index + 1, end).trim());
+    from = end;
+  }
+}
+
 function storedChoices(): unknown {
   const raw = window.localStorage.getItem(CONSENT_STORAGE_KEY);
   return raw ? (JSON.parse(raw) as { choices: unknown }).choices : null;
@@ -39,6 +69,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("CookieConsent — cookie-samtycke (cookie-consent)", () => {
@@ -123,6 +154,60 @@ describe("CookieConsent — cookie-samtycke (cookie-consent)", () => {
 
     expect(screen.getByRole("region", { name: "Vi använder cookies" })).toBeTruthy();
     expect(screen.queryByText("Statistik laddad")).toBeNull();
+  });
+
+  it("hämtar inget grindat innehåll före samtycke, varken på servern eller i webbläsaren", () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    // Rätt mönster enligt instruktionen: det grindade innehållet är en egen klientkomponent.
+    function TrackingPixel() {
+      return (
+        <>
+          <img src="/prov/gated-analytics.svg?gate=analytics" alt="" />
+          <iframe src="https://www.youtube-nocookie.com/embed/prov" title="Presentationsfilm" />
+          <script src="https://example.test/pixel.js" />
+        </>
+      );
+    }
+    const page = (
+      <>
+        <ConsentGate category="analytics">
+          <TrackingPixel />
+        </ConsentGate>
+        <CookieConsent />
+      </>
+    );
+
+    const html = renderToString(page);
+    expect(html).not.toContain("gated-analytics.svg");
+    expect(html).not.toContain("youtube-nocookie.com");
+    expect(html).not.toContain("pixel.js");
+    expect(html).not.toMatch(/rel="preload"/u);
+
+    const { container } = render(page);
+    expect(container.querySelector("img, iframe, script")).toBeNull();
+    expect(document.head.querySelector('link[rel="preload"]')).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Godkänn alla" }));
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("/prov/gated-analytics.svg?gate=analytics");
+  });
+
+  it("lär modellen att lägga grindat innehåll i en klientkomponent, inte som HTML-element i grinden", () => {
+    const dir = path.resolve(__dirname, "../../../../data/dossiers/soft/cookie-consent");
+    const instructions = fs.readFileSync(path.join(dir, "instructions.md"), "utf8");
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")) as { summary: string };
+
+    // En <img> som en serverkomponent lägger i grinden förladdas av webbläsaren före samtycke.
+    const gateBodies = consentGateBodies(instructions);
+    expect(gateBodies.length).toBeGreaterThan(0);
+    for (const body of gateBodies) {
+      expect(body, `HTML-element direkt i ConsentGate i instructions.md:\n${body}`).not.toMatch(/<[a-z]/u);
+    }
+    expect(instructions).toMatch(/"use client"/u);
+    // Kompakt läge: bara sammanfattningen når modellen, så regeln måste stå där.
+    expect(manifest.summary).toMatch(/"use client"/u);
+    expect(manifest.summary).toMatch(/preloaded before consent/u);
   });
 
   it("håller svaret under sidvisningen när webbläsaren blockerar lagring", () => {

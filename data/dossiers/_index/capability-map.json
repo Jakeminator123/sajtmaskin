@@ -1,6 +1,6 @@
 {
   "$comment": "Generated tooling projection from the validated runtime registry: dossier facts, capability → dossier ids, presentation groups from src/lib/builder/dossier-groups.ts, Swedish labels from src/lib/builder/dossier-axes.ts, the key-less description policy from validate-manifest.ts, and the F2 integration-mute from src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities. Regenerated automatically by backoffice/pages/dossiers.py on source drift, explicitly with `npm run dossiers:capability-map:write`, and CI-gated by `npm run dossiers:capability-map:check`. Runtime walks data/dossiers/{hard,soft}/ directly; this file is not a runtime owner. Do not hand-edit.",
-  "generatedAt": "2026-12-09T06:49:42.093Z",
+  "generatedAt": "2026-12-10T06:33:40.366Z",
   "capabilities": {
     "ai-chat": [
       "openai-chat"
@@ -1873,7 +1873,7 @@
     "data/dossiers/soft/before-after-slider/manifest.json": "a177f576e75238f1f7c914e0ea4e6054661f0159fb4df9e0b912ec738908c270",
     "data/dossiers/soft/cmdk-command-palette/manifest.json": "4041a30457ec6c3fca526fe7d3b268043a56e2037d4e7ee9a580e3a1919f42c7",
     "data/dossiers/soft/content-comparison/manifest.json": "ade592f2421d1d32aad4c2240f55f1279674b0dcfc0e4da0882761323a6c5929",
-    "data/dossiers/soft/cookie-consent/manifest.json": "7aaa6f1fc630545ecf92c31263ef3f1bbc70587570960a05b166e3e1b2b0b8a0",
+    "data/dossiers/soft/cookie-consent/manifest.json": "a8f5778e5bad445ac1b2e6bdb2d8cd52740480131d5a78e1a1e08c394532bd2c",
     "data/dossiers/soft/dashboard-charts/manifest.json": "e4a52a0afe54b4b032cbd88fd1583402867f8063b5d47dfdb214c23f5fa48eda",
     "data/dossiers/soft/data-table/manifest.json": "b604a8819071411f39b45bf3e9fdfac5005541e35d20663f812475d08aea6c1c",
     "data/dossiers/soft/embla-carousel/manifest.json": "140d29828eb81d516854fb63f57f083799b51ecc04ce1ed690036d9256ce8798",

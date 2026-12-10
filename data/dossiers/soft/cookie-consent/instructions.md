@@ -14,7 +14,7 @@ Do not use it for:
 
 # How to integrate
 
-No packages. Create exactly these files and wire them as shown.
+No packages. Create these two files from the dossier and wire them as shown.
 
 1. `components/cookie-consent-store.ts` (verbatim) and `components/cookie-consent.tsx` from this dossier.
 2. Mount the banner once in `app/layout.tsx`, after `{children}`:
@@ -29,10 +29,20 @@ import { CookieConsent } from "@/components/cookie-consent";
 ```
 
 3. Put `<CookieSettingsButton />` in the site footer so the visitor can reopen the banner.
-4. Wrap everything that needs consent in `ConsentGate`. It renders nothing until the visitor has said yes:
+4. Wrap everything that needs consent in `ConsentGate`. It renders nothing until the visitor has said yes. Put the gated content in its own client component (a file that starts with `"use client"`) and pass only that component to the gate. An `<img>`, `<iframe>`, `<script>`, `<link>` or `next/image` written directly inside the gate in a server component (for example `page.tsx`) is sent to the browser as a preload hint and fetched before consent; inside a client component it is not:
+
+```tsx
+// components/presentation-video.tsx
+"use client";
+
+export function PresentationVideo() {
+  return <iframe src="https://www.youtube-nocookie.com/embed/..." title="Presentationsfilm" />;
+}
+```
 
 ```tsx
 import { ConsentGate, CookieSettingsButton } from "@/components/cookie-consent";
+import { PresentationVideo } from "@/components/presentation-video";
 
 <ConsentGate category="analytics">
   <AnalyticsProviders />
@@ -42,7 +52,7 @@ import { ConsentGate, CookieSettingsButton } from "@/components/cookie-consent";
   category="marketing"
   fallback={<p className="text-sm text-muted-foreground">Filmen visas när du har godkänt cookies för marknadsföring. <CookieSettingsButton /></p>}
 >
-  <iframe src="https://www.youtube-nocookie.com/embed/..." title="Presentationsfilm" />
+  <PresentationVideo />
 </ConsentGate>
 ```
 
@@ -62,6 +72,7 @@ When the project also has the analytics capability (`AnalyticsProviders`) or the
 # Avoid
 
 - Do not load any optional script, pixel, iframe or font from a third party outside a `ConsentGate`.
+- Do not write `<img>`, `<iframe>`, `<script>`, `<link>` or `next/image` directly inside a `ConsentGate` in a server component; the browser fetches them before consent. Move them into a client component (step 4). A tracking pixel is usually an `<img>`.
 - Do not set a cookie for the answer; `cookie-consent-store.ts` already stores it in localStorage.
 - Do not read `localStorage` directly in components; use `useConsent` / `useConsentState` (hydration-safe).
 - Do not auto-accept on scroll, on navigation or after a timeout.
@@ -70,7 +81,7 @@ When the project also has the analytics capability (`AnalyticsProviders`) or the
 
 # Verification
 
-- First visit: the banner appears after load; nothing inside a `ConsentGate` is in the DOM and the Network tab shows no request from gated content.
+- First visit: the banner appears after load; nothing inside a `ConsentGate` is in the DOM and the Network tab shows no request from gated content, images included, also after a reload. The page HTML has no `<link rel="preload">` for gated content.
 - "Bara nödvändiga": the banner closes, gated content stays out, and a reload does not show the banner again.
 - "Godkänn alla": gated content mounts without a reload.
 - "Cookieinställningar" in the footer reopens the banner with the stored answer; unticking a category and saving removes that content again.

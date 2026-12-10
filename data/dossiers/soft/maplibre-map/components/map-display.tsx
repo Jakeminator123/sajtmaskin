@@ -33,6 +33,28 @@ export interface MapDisplayProps {
 const INITIAL_LOAD_TIMEOUT_MS = 12_000;
 const DEFAULT_MARKERS: MapLocation[] = [];
 
+/** Swedish texts for MapLibre's own controls and the scroll hint. */
+const SWEDISH_LOCALE: Record<string, string> = {
+  "AttributionControl.ToggleAttribution": "Visa eller dölj källor",
+  "AttributionControl.MapFeedback": "Lämna synpunkter på kartan",
+  "Map.Title": "Karta",
+  "Marker.Title": "Kartmarkör",
+  "NavigationControl.ResetBearing": "Dra för att vrida kartan, klicka för att återställa norr",
+  "NavigationControl.ZoomIn": "Zooma in",
+  "NavigationControl.ZoomOut": "Zooma ut",
+  "Popup.Close": "Stäng",
+  "CooperativeGesturesHandler.WindowsHelpText": "Håll Ctrl och scrolla för att zooma kartan",
+  "CooperativeGesturesHandler.MacHelpText": "Håll ⌘ och scrolla för att zooma kartan",
+  "CooperativeGesturesHandler.MobileHelpText": "Använd två fingrar för att flytta kartan",
+};
+
+/** MapLibre tags the errors and data events that belong to one tile with `tile`. */
+function tileOf(event: unknown): { state?: unknown } | null {
+  if (!event || typeof event !== "object" || !("tile" in event)) return null;
+  const { tile } = event as { tile?: unknown };
+  return tile && typeof tile === "object" ? (tile as { state?: unknown }) : null;
+}
+
 function hasCoordinates(location: MapLocation): location is MapLocation & { lng: number; lat: number } {
   const { lng, lat } = location;
   return typeof lng === "number" && Number.isFinite(lng) && Math.abs(lng) <= 180
@@ -71,6 +93,8 @@ export function MapDisplay({
     if (!mapCenter) return;
     let cancelled = false;
     let initialLoadSettled = false;
+    let tilesLoaded = 0;
+    let tilesFailed = 0;
     let map: import("maplibre-gl").Map | null = null;
     const showAddressFallback = () => {
       if (cancelled || initialLoadSettled) return;
@@ -108,6 +132,7 @@ export function MapDisplay({
           // map never hijacks page scrolling.
           cooperativeGestures: true,
           attributionControl: { compact: true },
+          locale: SWEDISH_LOCALE,
         });
         map = mapInstance;
         mapInstance.addControl(
@@ -135,14 +160,30 @@ export function MapDisplay({
           pin.addTo(mapInstance);
         }
 
+        mapInstance.on("data", (event: unknown) => {
+          if (tileOf(event)?.state === "loaded") tilesLoaded += 1;
+        });
         mapInstance.on("load", () => {
           if (cancelled || initialLoadSettled) return;
+          // A failed tile counts as done for `load`; if not one tile loaded, the map is empty.
+          if (tilesFailed > 0 && tilesLoaded === 0) {
+            showAddressFallback();
+            return;
+          }
           initialLoadSettled = true;
           window.clearTimeout(initialLoadTimeout);
           setStatus("ready");
         });
-        // A map that already rendered stays usable on later tile errors.
-        mapInstance.on("error", showAddressFallback);
+        // One failed tile leaves a gap, not a broken map: wait for `load`. Errors
+        // without a tile (style, worker, WebGL) show the address list at once. A
+        // map that already rendered stays usable on later errors.
+        mapInstance.on("error", (event: unknown) => {
+          if (tileOf(event)) {
+            tilesFailed += 1;
+            return;
+          }
+          showAddressFallback();
+        });
       } catch {
         showAddressFallback();
       }

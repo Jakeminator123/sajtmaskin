@@ -30,7 +30,7 @@ import { MapDisplay } from "@/components/map-display";
 # UX rules
 
 - Place the map in context (address, opening hours, contact details next to it) — never as a lonely full-page iframe-lookalike.
-- The component uses cooperative gestures (ctrl/cmd + scroll to zoom) so the page never loses scroll — do not disable this.
+- The component uses cooperative gestures (ctrl/cmd + scroll to zoom) so the page never loses scroll — do not disable this. Its hint and control labels are Swedish through the `locale` option; keep them.
 - Keep marker count modest (1-10). For many locations, pair the map with a text list.
 - The default height (360-420px) suits most sections; override with `className` on the wrapper if the layout needs it.
 
@@ -39,7 +39,7 @@ import { MapDisplay } from "@/components/map-display";
 - Do not import `maplibre-gl` at module scope in OTHER files or render it during SSR — the library needs `window`; only this component's lazy init pattern is safe.
 - Do not remove or rewrite the version-matched `setWorkerUrl()` call. Next.js otherwise mounts MapLibre v6 without starting its ESM worker: controls and markers appear over a gray surface, but no vector tiles are requested.
 - Do not swap the OpenFreeMap style URL for a provider that requires an API key (Mapbox, Google) — that breaks the key-free contract of this capability.
-- Do not remove the error fallback or the cleanup (`map.remove()`) — leaking GL contexts crashes long-lived previews.
+- Do not remove the error fallback or the cleanup (`map.remove()`) — leaking GL contexts crashes long-lived previews. The fallback waits out single tile errors on purpose; do not wire `error` straight to it.
 - Do not use this component for geocoding/search — it displays fixed coordinates only.
 
 # Verification
@@ -50,4 +50,6 @@ import { MapDisplay } from "@/components/map-display";
 - Click a marker. Its popup shows the supplied name, address and description when present.
 - Pass a confirmed address without coordinates. The address remains visible as text.
 - Simulate offline tiles (devtools network block) — the location list fallback renders instead of a broken gray box.
+- Block a single `.pbf` tile request — the map still loads, with one gap, instead of switching to the list.
+- Hover the map and scroll — the hint is Swedish ("Håll Ctrl och scrolla för att zooma kartan").
 - No console errors about `window is not defined` during SSR/build.

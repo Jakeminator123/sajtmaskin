@@ -5,7 +5,7 @@ export const mapTest = {
   setLngLat: vi.fn(),
   setDOMContent: vi.fn(),
   remove: vi.fn(),
-  handlers: new globalThis.Map<string, () => void>(),
+  handlers: new globalThis.Map<string, (event?: unknown) => void>(),
 };
 
 export const getVersion = () => "6";
@@ -18,7 +18,7 @@ export class Map {
 
   addControl(_control: NavigationControl, _position: string) {}
 
-  on(name: string, handler: () => void) {
+  on(name: string, handler: (event?: unknown) => void) {
     mapTest.handlers.set(name, handler);
   }
 

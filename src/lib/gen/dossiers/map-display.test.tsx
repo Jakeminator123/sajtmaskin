@@ -64,4 +64,48 @@ describe("MapDisplay customer locations", () => {
     expect(screen.getByText("Kartan kunde inte laddas just nu.")).toBeTruthy();
     expect(map.remove).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps the map when a single tile fails before load", async () => {
+    render(<MapDisplay markers={[legacyMarker]} />);
+    await waitFor(() => expect(map.handlers.has("load")).toBe(true));
+
+    act(() => {
+      map.handlers.get("data")?.({ dataType: "source", tile: { state: "loaded" } });
+      map.handlers.get("error")?.({ error: new Error("503"), tile: { state: "errored" } });
+      map.handlers.get("data")?.({ dataType: "source", tile: { state: "loaded" } });
+    });
+    expect(screen.queryByText("Kartan kunde inte laddas just nu.")).toBeNull();
+    act(() => map.handlers.get("load")?.());
+
+    expect(screen.queryByText("Kartan kunde inte laddas just nu.")).toBeNull();
+    expect(screen.queryByRole("listitem")).toBeNull();
+    expect(map.remove).not.toHaveBeenCalled();
+  });
+
+  it("shows the addresses when every tile failed by the time the map loads", async () => {
+    render(<MapDisplay markers={[legacyMarker]} />);
+    await waitFor(() => expect(map.handlers.has("load")).toBe(true));
+
+    act(() => {
+      map.handlers.get("error")?.({ error: new Error("blocked"), tile: { state: "errored" } });
+      map.handlers.get("error")?.({ error: new Error("blocked"), tile: { state: "errored" } });
+    });
+    expect(screen.queryByText("Kartan kunde inte laddas just nu.")).toBeNull();
+    act(() => map.handlers.get("load")?.());
+
+    expect(screen.getByText("Kartan kunde inte laddas just nu.")).toBeTruthy();
+    expect(map.remove).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives MapLibre Swedish texts for the scroll hint and controls", async () => {
+    render(<MapDisplay markers={[legacyMarker]} />);
+    await waitFor(() => expect(map.construct).toHaveBeenCalled());
+
+    const { locale } = map.construct.mock.calls[0][0] as { locale?: Record<string, string> };
+    expect(locale?.["CooperativeGesturesHandler.WindowsHelpText"]).toBe("Håll Ctrl och scrolla för att zooma kartan");
+    expect(locale?.["CooperativeGesturesHandler.MacHelpText"]).toBe("Håll ⌘ och scrolla för att zooma kartan");
+    expect(locale?.["CooperativeGesturesHandler.MobileHelpText"]).toBe("Använd två fingrar för att flytta kartan");
+    expect(locale?.["NavigationControl.ZoomIn"]).toBe("Zooma in");
+    expect(locale?.["NavigationControl.ZoomOut"]).toBe("Zooma ut");
+  });
 });
