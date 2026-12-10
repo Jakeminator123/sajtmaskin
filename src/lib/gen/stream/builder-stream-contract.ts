@@ -27,6 +27,13 @@
  */
 export const BUILDER_STREAM_PING_INTERVAL_MS = 15_000;
 
+/**
+ * `done.reason` when the guards reverted the whole follow-up (ägarbeslut
+ * 2026-12-10): no version was created, the base stays current, nothing was
+ * charged, and `done.changeNotApplied.reason` says why in the owner's words.
+ */
+export const CHANGE_NOT_APPLIED_REASON = "change_not_applied";
+
 export type BuilderMetaPayload = Record<string, unknown>;
 export type BuilderDonePayload = Record<string, unknown> & {
   /** Only the execution owner may attest that a failed order persisted no artefact. */

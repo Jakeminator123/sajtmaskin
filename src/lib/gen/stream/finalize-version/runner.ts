@@ -58,7 +58,7 @@ import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { verifyAcceptedRegistrySource } from "@/lib/gen/orchestrate/source-receipt";
 import { withOpeningImageSelection } from "@/lib/gen/build-spec/design-plan";
 import { materializedOpeningImage } from "@/lib/gen/post-process/stock-photo-sources";
-import { CustomerFormReplacementScopeError, PartialFileOutputError } from "./errors";
+import { ChangeNotAppliedError, CustomerFormReplacementScopeError, PartialFileOutputError } from "./errors";
 import { runFinalizeFastPath } from "./fast-path";
 import { resolveImportedRepoMode } from "./preflight-phase";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
@@ -87,6 +87,7 @@ import { persistTelemetryRecord } from "./persist-telemetry";
 import {
   buildTurnSummaryReceipt,
   composePersistedAssistantContent,
+  describeRevertedChange,
   parseTurnSummaryFiles,
 } from "../turn-summary";
 import { VERIFIER_LLM_UNAVAILABLE_FINDING_ID } from "@/lib/gen/verify/verifier-pass";
@@ -717,6 +718,35 @@ export async function finalizeAndSaveVersion(
       ],
     }),
   });
+  // Ägarbeslut 2026-12-10: when the guards reverted every file of a follow-up,
+  // the version would be a copy of its base. Save only the receipt; no new
+  // version, no charge, no postchecks. Same check as `done`
+  // (`generation-stream-post-finalize.ts`) and the receipt. Never on a repair
+  // of an existing version (`targetVersionId`) or on a first build.
+  const changeNotApplied = !targetVersionId && repairPassIndex === 0 &&
+    buildSpec?.generationMode === "followUp" &&
+    ((rejectedShrinks?.length ?? 0) > 0 || (rejectedStructural?.length ?? 0) > 0)
+    ? describeRevertedChange({ files: turnSummaryFiles, previousFiles, rejectedShrinks, rejectedStructural })
+    : null;
+  if (changeNotApplied) {
+    const receiptMessage = await chatRepo.addMessage(chatId, "assistant", contentForMessage);
+    // The run's LLM calls stay in `llm_usage` with this chat and the run's
+    // claim key, and without a version: tied to the base they would be
+    // settled into the base version's bill.
+    await chatRepo.logGeneration(chatId, model, { prompt: tokenUsage?.prompt, completion: tokenUsage?.completion },
+      Date.now() - startedAt, false, `change_not_applied: ${changeNotApplied.reason}`).catch((error: unknown) => {
+      warnLog("engine", "Could not persist change-not-applied generation log", {
+        chatId, message: error instanceof Error ? error.message : "unknown",
+      });
+    });
+    throw new ChangeNotAppliedError({
+      chatId,
+      messageId: receiptMessage.id,
+      reason: changeNotApplied.reason,
+      turnSummary: turnSummary ?? null,
+      baseVersionId: previousVersionId ?? null,
+    });
+  }
   const { message: assistantMsg, version: initialVersion } = targetVersionId
     ? await chatRepo.addAssistantMessageAndUpdateExistingVersion(
         chatId,
