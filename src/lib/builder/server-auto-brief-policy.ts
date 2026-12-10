@@ -7,11 +7,40 @@ import type { PromptType } from "@/lib/builder/prompt-orchestration";
  */
 export const SERVER_AUTO_BRIEF_TIMEOUT_MS = 70_000;
 
+/**
+ * Own deadline for the brief of the campaign's first build (the mail link,
+ * `campaign-first-build-phase.ts`). That path has no client Deep Brief, so a
+ * brief that runs out means a site built without one. With OpenAI's standard
+ * tier (#2105, 2026-12-10) the campaign brief took 65–70 s, and 3 of 4 first
+ * builds in DEV that day hit 70 s and were built without a brief; with Fast it
+ * took a median 46 s, at most 56 s (DEV, 7–9 December). 150 s is about twice
+ * the slow case, and leaves 800 s of the route's 950 s for the build itself.
+ * Other callers keep `SERVER_AUTO_BRIEF_TIMEOUT_MS`.
+ */
+export const CAMPAIGN_FIRST_BUILD_BRIEF_TIMEOUT_MS = 150_000;
+
 /** Combine the request abort with the Auto Brief budget. */
-export function createServerAutoBriefSignal(parent?: AbortSignal): AbortSignal {
-  const timeout = AbortSignal.timeout(SERVER_AUTO_BRIEF_TIMEOUT_MS);
+export function createServerAutoBriefSignal(
+  parent?: AbortSignal,
+  timeoutMs: number = SERVER_AUTO_BRIEF_TIMEOUT_MS,
+): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
   if (!parent) return timeout;
   return AbortSignal.any([parent, timeout]);
+}
+
+/** Why a brief pass gave nothing: the customer's abort, the deadline, or anything else. */
+export type ServerAutoBriefMissing = "aborted" | "timeout" | "error";
+
+/**
+ * Read after the pass returned `null`. `parent` is the request's own signal and
+ * `signal` the one `createServerAutoBriefSignal` made from it; the customer's
+ * abort wins, because it also aborts `signal`.
+ */
+export function serverAutoBriefMissing(parent: AbortSignal | undefined, signal: AbortSignal): ServerAutoBriefMissing {
+  if (parent?.aborted) return "aborted";
+  if (signal.aborted) return "timeout";
+  return "error";
 }
 
 /**
