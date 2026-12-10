@@ -243,6 +243,20 @@ describe("the customer's «AI-bilder» switch (B1)", () => {
       await runFinalizeFastPath({ ...params("init"), imageGenerations });
       expect(images).toHaveBeenCalledOnce();
       expect(images.mock.calls[0][0]).toMatchObject({ chatId: "candidate-init", imageGenerations: imageGenerations === true });
+      expect(images.mock.calls[0][0]).not.toHaveProperty("openingAiImage");
+    } finally {
+      images.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it("hands the image step the build's prefetching creator (BILD 2 B)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const images = vi.spyOn(imagePhase, "runDeepImageMaterialization").mockRejectedValue(new Error("captured"));
+    const openingAiImage = vi.fn();
+    try {
+      await runFinalizeFastPath({ ...params("init"), imageGenerations: true, openingAiImage });
+      expect(images.mock.calls[0][0].openingAiImage).toBe(openingAiImage);
     } finally {
       images.mockRestore();
       warn.mockRestore();
