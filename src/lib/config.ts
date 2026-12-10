@@ -422,6 +422,14 @@ export const FEATURES = {
   refuseDossierStubs: isAffirmativeEnvValue(env.SAJTMASKIN_REFUSE_DOSSIER_STUBS),
 
   /**
+   * Etapp B1: en enkel AI-bild (`gpt-image-2`, low) i öppningen när
+   * fotosökningen inte gav något foto. Gäller bara byggen där kunden har
+   * «AI-bilder» påslaget. Default OFF; slås på per miljö i Vercel.
+   * Se `src/lib/gen/post-process/ai-opening-image.ts`.
+   */
+  aiOpeningImage: isAffirmativeEnvValue(env.SAJTMASKIN_AI_OPENING_IMAGE),
+
+  /**
    * Preview prewarm (host wake-up + install overlap). When ON, a NEW
    * chat's generation fires a fire-and-forget preview-host boot with the
    * baseline scaffold skeleton at generation start (see

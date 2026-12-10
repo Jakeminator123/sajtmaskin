@@ -389,7 +389,8 @@ export function materializedOpeningImage(
     const refs = collectJsxImageSources({ name: path, content }, { includeStockSlots: true });
     for (const { url, stockSlot } of refs) {
       const [role, source, width, height, mobileWidth, mobileHeight] = stockSlot?.crop?.split(":") ?? [];
-      if (role === "hero" && (source === "customer-choice" || source === "customer-upload" || source === "unsplash" || source === "open-photo") &&
+      if (role === "hero" && (source === "customer-choice" || source === "customer-upload" || source === "unsplash" ||
+          source === "open-photo" || source === "ai-generated") &&
           /^https:\/\/[^\s<>"`\\]+$/u.test(url) && [width, height, mobileWidth, mobileHeight].every((n) => /^[1-9]\d{0,3}$/.test(n) && Number(n) <= 4096)) {
         selections.set(url, {
           source,

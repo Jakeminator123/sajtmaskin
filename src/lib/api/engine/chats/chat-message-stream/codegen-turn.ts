@@ -522,7 +522,12 @@ export async function runCodegenTurn(params: {
   }
   const generationInputPackage = buildGenerationInputPackage(
     orchestrationBase,
-    { ...orchestrationInput, confirmedHeroOrder: order, materializeImages: params.materializeImages === true && versionsQuerySucceeded && !importedRepoMode },
+    {
+      ...orchestrationInput,
+      confirmedHeroOrder: order,
+      materializeImages: params.materializeImages === true && versionsQuerySucceeded && !importedRepoMode,
+      imageGenerations: resolvedImageGenerations,
+    },
     finalized,
   );
   if (params.acceptedRegistryBlock) generationInputPackage.acceptedRegistryBlock = params.acceptedRegistryBlock;

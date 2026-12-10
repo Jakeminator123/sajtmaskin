@@ -94,7 +94,8 @@ const openingImageSchema = z.object({
   /** Only a value `readOpeningPhotoQuery` accepted; absent on plans that predate it. */
   searchQuery: z.string().trim().min(3).max(80).optional(),
   selected: z.object({
-    source: z.enum(["customer-choice", "customer-upload", "unsplash", "open-photo"]),
+    /** `ai-generated`: etapp B1, en AI-bild när fotosökningen missade. */
+    source: z.enum(["customer-choice", "customer-upload", "unsplash", "open-photo", "ai-generated"]),
     url: designImageUrl,
     desktop: cropSchema,
     mobile: cropSchema,

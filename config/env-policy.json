@@ -52,6 +52,7 @@
     "SAJTMASKIN_DISABLE_QUALITY_GATE",
     "SAJTMASKIN_F2_PRODUCT_POSTCHECK",
     "SAJTMASKIN_REFUSE_DOSSIER_STUBS",
+    "SAJTMASKIN_AI_OPENING_IMAGE",
     "SAJTMASKIN_PREVIEW_PREWARM",
     "SAJTMASKIN_POSTCHECKS_SCHEDULE_ENABLED",
     "SAJTMASKIN_RATE_LIMIT_ALLOW_MEMORY_IN_PROD",
@@ -250,6 +251,7 @@
     "SAJTMASKIN_DISABLE_QUALITY_GATE",
     "SAJTMASKIN_F2_PRODUCT_POSTCHECK",
     "SAJTMASKIN_REFUSE_DOSSIER_STUBS",
+    "SAJTMASKIN_AI_OPENING_IMAGE",
     "SAJTMASKIN_PREVIEW_PREWARM",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_MS",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS",
@@ -541,6 +543,12 @@
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "Opt-in (grandmaster A7-2 false-green hardening). When true/1, autofix refuses to fabricate a silent null-render stub for a dossier-exposed import the LLM did not emit; the unresolved import then degrades/blocks the preview honestly (preview blocked with reason via runProjectSanityChecks code_structure_failure) instead of shipping a hollow false-green page. Default off. Reversible: set false/unset to restore the silent-stub behavior. Recommended rollout: enable on preview first and watch how often legitimate builds get blocked (frequency is LLM-runtime dependent) before production. Source: src/lib/gen/autofix/rules/cross-file-import-checker.ts (FEATURES.refuseDossierStubs)."
+    },
+    {
+      "key": "SAJTMASKIN_AI_OPENING_IMAGE",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["development", "preview", "production"],
+      "notes": "Etapp B1, default off. When true/1, a build whose opening has a photo slot and whose stock-photo search found nothing gets one simple AI image (OpenAI gpt-image-2, quality low, about $0.005) instead of the striped fallback, at most 2 per finalize. Only for builds with the customer's 'AI-bilder' switch on; needs OPENAI_API_KEY and BLOB_READ_WRITE_TOKEN. The cost is logged in llm_usage (phase image) and so is part of the build price. Enable on preview first. Source: src/lib/gen/post-process/ai-opening-image.ts (FEATURES.aiOpeningImage)."
     },
     {
       "key": "SAJTMASKIN_PREVIEW_PREWARM",

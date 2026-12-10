@@ -2,6 +2,7 @@ import type { BuildSpec } from "@/lib/gen/build-spec";
 import type { CodeFile } from "@/lib/gen/parser";
 import { homepagePhotoScope } from "@/lib/gen/post-process/homepage-photo-scope";
 import { materializeImages, type MaterializeResult } from "@/lib/gen/post-process/image-materializer";
+import { createOpeningAiImage } from "@/lib/gen/post-process/ai-opening-image";
 import { addGalleryPhotoCredits } from "@/lib/gen/post-process/gallery-photo-literals";
 import {
   addStockPhotoCredits,
@@ -28,8 +29,12 @@ export async function runDeepImageMaterialization(params: {
   previousFiles?: CodeFile[];
   originalPrompt?: string;
   maxReplacements: number;
+  /** The customer's «AI-bilder» switch for this build. Absent means off. */
+  imageGenerations?: boolean;
+  chatId?: string;
 }) {
   const { content, buildSpec, previousFiles, originalPrompt, maxReplacements } = params;
+  const aiOpeningImage = createOpeningAiImage({ chatId: params.chatId, imageGenerations: params.imageGenerations });
   const openingImage = buildSpec?.designPlan?.imagery?.opening;
   const homepageFiles = homepagePhotoScope(content, previousFiles);
   const requestOpening = (buildSpec?.changeScope !== "copy" && buildSpec?.designPlan?.composition?.direction === "image-led") ||
@@ -49,6 +54,7 @@ export async function runDeepImageMaterialization(params: {
     originalPrompt,
     ...(activeOpening && { openingImage: activeOpening }),
     ...(homepageFiles && openingImage && { homepageFiles }),
+    ...(aiOpeningImage && { aiOpeningImage }),
   });
   return {
     ...image,

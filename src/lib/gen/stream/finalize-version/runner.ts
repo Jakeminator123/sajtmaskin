@@ -554,6 +554,7 @@ export async function finalizeAndSaveVersion(
     stepTelemetry: fastPathStepTelemetry,
   } = await runFinalizeFastPath({
     chatId,
+    imageGenerations: generationInput?.imageGenerations === true,
     model,
     resolvedTier,
     originalPrompt,
