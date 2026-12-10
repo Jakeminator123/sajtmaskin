@@ -2,11 +2,10 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { listDossiers } from "@/../scripts/dossiers/check-verification-freshness.mjs";
 import { acceptanceCatalog } from "@/../scripts/dossiers/list-acceptance-matrix.mjs";
-import { EVIDENCE_LEVELS } from "@/../scripts/dossiers/verification-evidence.mjs";
 import { ACCEPTANCE_MOUNT_BY_DOSSIER_ID } from "@/lib/gen/dossiers/acceptance-mounts";
 import { buildDossierAcceptanceProject } from "@/lib/gen/dossiers/acceptance-project";
+import { EVIDENCE_LEVELS, listDossiers } from "@/lib/gen/dossiers/verification-evidence.mjs";
 import {
   BUILDING_BLOCK_COMMANDS,
   EVIDENCE_LEVEL_LABEL,

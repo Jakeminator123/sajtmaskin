@@ -723,7 +723,9 @@ dossiers because provider APIs, SDKs and webhook contracts drift faster.
 
 **Evidence is bound to the dossier's content** (H14, 2026-12-06). `accepted`
 requires `data/dossiers/_evidence/<id>.json`, owned by
-[`verification-evidence.mjs`](../../scripts/dossiers/verification-evidence.mjs):
+[`verification-evidence.mjs`](../../src/lib/gen/dossiers/verification-evidence.mjs)
+(shared by the CI scripts and `/admin/byggblock`; code under `src/` never
+imports from `scripts/`, `src/import-boundary.test.ts`):
 
 ```json
 {

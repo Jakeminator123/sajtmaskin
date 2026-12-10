@@ -7,147 +7,25 @@
  * webhook contracts drift faster than self-contained UI building blocks.
  *
  * An accepted dossier also needs an evidence record whose content hash matches
- * the dossier today (verification-evidence.mjs). A later manifest or file change
- * reports `changed-after-verification` regardless of the date.
+ * the dossier today. A later manifest or file change reports
+ * `changed-after-verification` regardless of the date.
+ *
+ * The rule itself (`evaluateVerificationFreshness`, `listDossiers`) lives in
+ * src/lib/gen/dossiers/verification-evidence.mjs, which `/admin/byggblock`
+ * reads too; this file is only the CLI.
  */
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import {
   computeDossierContentHashFromDir,
-  manifestHasEnvVars,
-  readEvidenceRecord,
-  validateEvidenceRecord,
-} from "./verification-evidence.mjs";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-function parseIsoDate(value) {
-  if (typeof value !== "string" || !ISO_DATE_RE.test(value)) return null;
-  const date = new Date(`${value}T00:00:00.000Z`);
-  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) return null;
-  return date;
-}
-
-function utcDay(date) {
-  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
-}
-
-/**
- * Pure policy evaluation for tests and the CLI.
- *
- * `evidence` is the parsed `_evidence/<id>.json` record (null when absent) and
- * `contentHash` the dossier's current hash; both only matter for `accepted`.
- * `hasEnvVars` (default true) says whether a hard dossier needs `config` or
- * `live` (verification-evidence.mjs `requiredEvidenceLevels`).
- *
- * @param {{ dossiers: Array<{ id: string, class: "hard" | "soft", lastVerified: unknown, verificationStatus?: unknown, evidence?: unknown, evidenceError?: string, contentHash?: string, hasEnvVars?: boolean }>, policy: { hardMaxAgeDays: number, softMaxAgeDays: number, warningWindowDays: number }, now?: Date }} input
- */
-export function evaluateVerificationFreshness({ dossiers, policy, now = new Date() }) {
-  const current = [];
-  const warnings = [];
-  const stale = [];
-  const invalid = [];
-  const future = [];
-  const unverified = [];
-  const changed = [];
-  const today = utcDay(now);
-
-  for (const dossier of dossiers) {
-    if (dossier.verificationStatus === "unverified") {
-      unverified.push({ ...dossier, reason: "acceptance-not-completed" });
-      continue;
-    }
-    if (dossier.verificationStatus === undefined) {
-      invalid.push({ ...dossier, reason: "missing-verification-status" });
-      continue;
-    }
-    if (dossier.verificationStatus !== "accepted") {
-      invalid.push({ ...dossier, reason: "invalid-verification-status" });
-      continue;
-    }
-    if (dossier.evidenceError) {
-      invalid.push({ ...dossier, reason: "unreadable-evidence" });
-      continue;
-    }
-    if (!dossier.evidence) {
-      invalid.push({ ...dossier, reason: "missing-evidence" });
-      continue;
-    }
-    const evidenceProblems = validateEvidenceRecord(dossier.evidence, {
-      id: dossier.id,
-      dossierClass: dossier.class,
-      lastVerified: dossier.lastVerified,
-      hasEnvVars: dossier.hasEnvVars,
-    });
-    if (evidenceProblems.length > 0) {
-      invalid.push({ ...dossier, reason: "invalid-evidence", problems: evidenceProblems });
-      continue;
-    }
-    if (dossier.evidence.contentHash !== dossier.contentHash) {
-      changed.push({ ...dossier, reason: "changed-after-verification" });
-      continue;
-    }
-    const verifiedAt = parseIsoDate(dossier.lastVerified);
-    if (!verifiedAt) {
-      invalid.push({ ...dossier, reason: "invalid-date" });
-      continue;
-    }
-    const ageDays = Math.floor((today - verifiedAt.getTime()) / DAY_MS);
-    if (ageDays < 0) {
-      future.push({ ...dossier, ageDays });
-      continue;
-    }
-    const maxAgeDays =
-      dossier.class === "hard" ? policy.hardMaxAgeDays : policy.softMaxAgeDays;
-    const row = {
-      id: dossier.id,
-      class: dossier.class,
-      lastVerified: dossier.lastVerified,
-      ageDays,
-      maxAgeDays,
-      daysRemaining: maxAgeDays - ageDays,
-    };
-    if (ageDays > maxAgeDays) stale.push(row);
-    else if (row.daysRemaining <= policy.warningWindowDays) warnings.push(row);
-    else current.push(row);
-  }
-
-  return { current, warnings, stale, invalid, future, unverified, changed };
-}
+  evaluateVerificationFreshness,
+  listDossiers,
+} from "../../src/lib/gen/dossiers/verification-evidence.mjs";
 
 function readJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
-}
-
-/** Input to `evaluateVerificationFreshness`; also read by `/admin/byggblock`. */
-export function listDossiers(root) {
-  const dossiers = [];
-  for (const klass of ["hard", "soft"]) {
-    const classRoot = join(root, "data", "dossiers", klass);
-    if (!existsSync(classRoot)) continue;
-    for (const entry of readdirSync(classRoot, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name.startsWith("_")) continue;
-      const dossierDir = join(classRoot, entry.name);
-      const manifestPath = join(dossierDir, "manifest.json");
-      if (!existsSync(manifestPath)) continue;
-      const manifest = readJson(manifestPath);
-      const { record, error } = readEvidenceRecord(root, entry.name);
-      dossiers.push({
-        id: entry.name,
-        class: klass,
-        lastVerified: manifest.lastVerified,
-        verificationStatus: manifest.verificationStatus,
-        hasEnvVars: manifestHasEnvVars(manifest),
-        evidence: record,
-        ...(error ? { evidenceError: error } : {}),
-        contentHash: computeDossierContentHashFromDir(dossierDir, manifest),
-      });
-    }
-  }
-  return dossiers;
 }
 
 function findDossierDir(root, id) {

@@ -6,18 +6,14 @@
  * väljarens markörer, acceptansprovets sidor och matris, bevisposterna i
  * `data/dossiers/_evidence/` och färskhetsregeln i
  * `config/dossier-verification-policy.json`. Statusen räknas av samma kod och
- * på samma indata som `npm run dossiers:check-freshness`. Vyn har ingen egen
- * kopia av fakta: ett nytt block i katalogen syns här utan ändring.
+ * på samma indata som `npm run dossiers:check-freshness`
+ * (`verification-evidence.mjs`, som skripten också importerar). Vyn har ingen
+ * egen kopia av fakta: ett nytt block i katalogen syns här utan ändring.
+ * Inget här får importera från `scripts/` (`src/import-boundary.test.ts`).
  */
 import { resolve } from "node:path";
 
 import verificationPolicy from "@/../config/dossier-verification-policy.json";
-import {
-  evaluateVerificationFreshness,
-  listDossiers,
-} from "@/../scripts/dossiers/check-verification-freshness.mjs";
-import { acceptanceCatalog } from "@/../scripts/dossiers/list-acceptance-matrix.mjs";
-import { PROVIDER_LIVE_DOSSIERS } from "@/../scripts/dossiers/provider-live.mjs";
 import { getCapabilityPolicy } from "@/lib/builder/customer-intent-capabilities";
 import { resolveDossierGroup } from "@/lib/builder/dossier-groups";
 import { CAPABILITY_VOCABULARY } from "@/lib/builder/follow-up-capability-vocabulary";
@@ -28,6 +24,12 @@ import { dossierOutputPathIdentity, resolveDossierFilePath } from "@/lib/gen/dos
 import { findDossierPoolOutputConflicts, getAllDossiers, getDossierFileContent } from "@/lib/gen/dossiers/registry";
 import { collectDossierMarkers, matchesRelevanceKeyword } from "@/lib/gen/dossiers/select";
 import { dossierRequiresF3, type DossierEntry } from "@/lib/gen/dossiers/types";
+import {
+  acceptanceCatalog,
+  evaluateVerificationFreshness,
+  listDossiers,
+  PROVIDER_LIVE_DOSSIERS,
+} from "@/lib/gen/dossiers/verification-evidence.mjs";
 import { getVariantsForScaffold } from "@/lib/gen/scaffold-variants/registry";
 import { getAllScaffolds } from "@/lib/gen/scaffolds/registry";
 import { ROSA_ADVICE_OPTIONS } from "@/lib/openclaw/alina-rosa-options";
@@ -125,7 +127,7 @@ export interface BuildingBlockRow {
   };
   proof: BuildingBlockProof;
   ci: {
-    /** Med i den nyckellösa matrisen i «Dossier acceptance» (`list-acceptance-matrix.mjs`). */
+    /** Med i den nyckellösa matrisen i «Dossier acceptance» (`acceptanceCatalog`). */
     keylessBuild: boolean;
     /** Har en provsida i `acceptance-mounts.ts`. */
     acceptancePage: boolean;

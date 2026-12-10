@@ -45,21 +45,20 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { computeDossierContentHashFromDir, manifestHasEnvVars } from "./verification-evidence.mjs";
+import {
+  computeDossierContentHashFromDir,
+  manifestHasEnvVars,
+  PROVIDER_LIVE_DOSSIERS,
+  PROVIDER_LIVE_SECRETS,
+} from "../../src/lib/gen/dossiers/verification-evidence.mjs";
 
 // Samma sökvägsberäkning som check-contract.mjs: den globala URL:en är jsdoms i
 // Vitests standardmiljö och ger ingen file-URL.
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-/** Blocken i fast ordning, med de hemligheter varje provsteg får. */
-export const PROVIDER_LIVE_SECRETS = Object.freeze({
-  "stripe-checkout": Object.freeze(["STRIPE_SECRET_KEY", "STRIPE_TEST_PRICE_ID"]),
-  "resend-contact-form": Object.freeze(["RESEND_API_KEY", "EMAIL_FROM", "CONTACT_EMAIL_TO"]),
-  "calcom-booking": Object.freeze(["NEXT_PUBLIC_CALCOM_LINK"]),
-  "visitor-counter": Object.freeze(["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"]),
-});
-
-export const PROVIDER_LIVE_DOSSIERS = Object.freeze(Object.keys(PROVIDER_LIVE_SECRETS));
+// Blocken i fast ordning med de hemligheter varje provsteg får. Listan bor i
+// verification-evidence.mjs, som `/admin/byggblock` också läser.
+export { PROVIDER_LIVE_DOSSIERS, PROVIDER_LIVE_SECRETS };
 
 /** Alla namn som aldrig får nå installation, bygge eller demoläget. */
 export const ALL_PROVIDER_SECRET_NAMES = Object.freeze([
