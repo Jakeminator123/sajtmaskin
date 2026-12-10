@@ -41,6 +41,8 @@ beforeEach(() => {
     ".cursor/rules",
     ".cursor/permissions.json",
     ".cursor/mcp.json.example",
+    // db:*-skripten som Claude frågar för byggs ur package.json.
+    "package.json",
     ".claude",
     ".mcp.json",
     // Startskript som .mcp.json pekar på direkt (directNodeEntry).
