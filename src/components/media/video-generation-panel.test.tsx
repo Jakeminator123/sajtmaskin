@@ -34,9 +34,10 @@ function quoteFetch({
     return Response.json({
       enabled,
       quotes: [
-        { model: "gen4_turbo", durationSeconds: 5, credits: 18, requiresSourceImage: true },
-        { model: "veo3.1_fast", durationSeconds: 4, credits: 24, requiresSourceImage: false },
-        { model: "gen4.5", durationSeconds: 5, credits: 30, requiresSourceImage: false },
+        { model: "gen4_turbo", durationSeconds: 5, credits: 18, creditsWithSourceImage: 18, requiresSourceImage: true },
+        { model: "veo3.1_fast", durationSeconds: 4, credits: 24, creditsWithSourceImage: 24, requiresSourceImage: false },
+        { model: "gen4.5", durationSeconds: 5, credits: 30, creditsWithSourceImage: 30, requiresSourceImage: false },
+        { model: "grok_imagine_1_5_lite", durationSeconds: 5, credits: 6, creditsWithSourceImage: 7, requiresSourceImage: false },
       ],
       jobs,
     });
@@ -305,5 +306,32 @@ describe("H29: Skapa media", () => {
     const body = JSON.parse(String(posts[0]?.[1]?.body));
     expect(body).toMatchObject({ projectId: "site-a", prompt: "En solnedgång över havet", model: "gen4.5", maxCredits: 30 });
     expect(body).not.toHaveProperty("sourceMediaId");
+  });
+
+  it("offers Grok Imagine 1.5 Lite, and its price follows the start image Runway charges for", async () => {
+    const fetchMock = quoteFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()} />);
+    await screen.findByRole("button", { name: "Beställ video för 24 krediter" });
+    // The standard choice without a start image is still Veo 3.1 Fast.
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: /Veo 3.1 Fast/ }).checked).toBe(true);
+    const lite = screen.getByRole<HTMLInputElement>("radio", { name: /Grok Imagine 1.5 Lite · 5 s · 6 krediter/ });
+    expect(lite.disabled).toBe(false);
+    expect(lite.checked).toBe(false);
+    expect(screen.queryByRole("radio", { name: /Grok Imagine 1.5 ·/ })).toBeNull();
+
+    fireEvent.click(lite);
+    expect(screen.getByRole("button", { name: "Beställ video för 6 krediter" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Startbild (valfri)"), { target: { value: "21" } });
+    expect(lite.checked).toBe(true);
+    expect(screen.getByRole("radio", { name: /Grok Imagine 1.5 Lite · 5 s · 7 krediter/ })).toBe(lite);
+    fireEvent.change(screen.getByLabelText("Beskriv videon"), { target: { value: "Molnen drar över fjällen" } });
+    fireEvent.click(screen.getByRole("button", { name: "Beställ video för 7 krediter" }));
+    await screen.findByRole("link", { name: "Öppna film.mp4" });
+    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(String(posts[0]?.[1]?.body))).toMatchObject({
+      sourceMediaId: "21", model: "grok_imagine_1_5_lite", maxCredits: 7,
+    });
   });
 });

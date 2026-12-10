@@ -35,6 +35,7 @@ describe("admin navigation", () => {
       "/admin/data",
       "/admin/miljo",
       "/admin/loggar",
+      "/admin/byggblock",
       "/admin/promptatlas",
       "/admin/grundval",
     ];

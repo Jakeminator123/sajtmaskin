@@ -156,8 +156,8 @@ export const NEEDS_3D_PATTERNS: RegExp[] = [
 /**
  * Rules whose matching occurrences must lie wholly outside negation windows.
  * A separate positive hit still counts — this is
- * not a prompt-wide veto. Auth is included so a fully negated `konto` (absent
- * from `hasNegatedAuthIntent`) does not light `needsAuth`; the global auth
+ * not a prompt-wide veto. Auth is included so a fully negated auth word (one
+ * absent from `hasNegatedAuthIntent`) does not light `needsAuth`; the global auth
  * veto below is unchanged.
  */
 const NEGATED_OCCURRENCE_KEYS = new Set<keyof InferredCapabilities>([
@@ -357,7 +357,11 @@ const RULES: CapabilityRule[] = [
   {
     key: "needsDatabase",
     patterns: [
-      /\b(database|db|postgres|postgresql|mysql|sqlite|supabase|prisma|drizzle|sql|schema|migration|env\b.*database|databas)\b/i,
+      // ORDTRUBB 2026-12-10: db, sql, schema and migration left — "85 dB",
+      // "schema för gymmet" and "vår migration till nya lokaler" are page
+      // content. The words now follow `database` in
+      // follow-up-capability-vocabulary.ts.
+      /\b(database|postgres|postgresql|mysql|sqlite|supabase|prisma|drizzle|env\b.*database|databas)\b/i,
     ],
   },
   {
@@ -366,7 +370,11 @@ const RULES: CapabilityRule[] = [
       // QW-2: `session` ensamt var för brett (träffar "session at the spa" på
       // hospitality-sajter). Kräv compound-form (session.store/cookie/token)
       // för att undvika false positives.
-      /\b(auth|login|sign.?up|sign.?in|register|password|forgot.?password|reset.?password|inloggning|registrer|logga.?in|lösenord|konto|session.?(store|cookie|token)|oauth|jwt)\b/i,
+      // ORDTRUBB 2026-12-10: konto and register left ("konto på Instagram",
+      // "Bolagsverkets register"); an account ask needs "registrera konto",
+      // as in `auth` in follow-up-capability-vocabulary.ts, plus "registrera
+      // ett konto", which the bare konto used to catch.
+      /\b(auth|login|sign.?up|sign.?in|password|forgot.?password|reset.?password|inloggning|registrer|registrera\s+(?:ett\s+)?konto|logga.?in|lösenord|session.?(store|cookie|token)|oauth|jwt)\b/i,
     ],
   },
   {

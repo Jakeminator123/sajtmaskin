@@ -9,11 +9,13 @@ export const VIDEO_GENERATION_PROMPT_MAX_LENGTH = 1000;
  * beställa utan startbild). Längd och format följer Runways API-referens
  * (docs.dev.runwayml.com/api, `X-Runway-Version: 2024-11-06`):
  * - `gen4_turbo` finns bara för image_to_video och kräver en startbild.
- * - `veo3.1_fast` och `gen4.5` finns för både text_to_video och
- *   image_to_video, så en startbild är valfri.
+ * - `veo3.1_fast`, `gen4.5` och `grok_imagine_1_5_lite` finns för både
+ *   text_to_video och image_to_video, så en startbild är valfri.
  * Priset per sekund ägs av `video-generation-cost.ts`.
  */
-export const VIDEO_GENERATION_MODELS = ["gen4_turbo", "veo3.1_fast", "gen4.5"] as const;
+export const VIDEO_GENERATION_MODELS = [
+  "gen4_turbo", "veo3.1_fast", "gen4.5", "grok_imagine_1_5_lite",
+] as const;
 export type VideoGenerationModel = (typeof VIDEO_GENERATION_MODELS)[number];
 
 export interface VideoGenerationOption {
@@ -26,7 +28,7 @@ export interface VideoGenerationOption {
 export const VIDEO_GENERATION_OPTIONS: Record<VideoGenerationModel, VideoGenerationOption> = {
   gen4_turbo: {
     label: "Gen-4 Turbo",
-    description: "Billigast. Kräver en startbild.",
+    description: "Kräver en startbild.",
     durationSeconds: 5,
     requiresSourceImage: true,
   },
@@ -42,9 +44,18 @@ export const VIDEO_GENERATION_OPTIONS: Record<VideoGenerationModel, VideoGenerat
     durationSeconds: 5,
     requiresSourceImage: false,
   },
+  grok_imagine_1_5_lite: {
+    label: "Grok Imagine 1.5 Lite",
+    description: "Billigast. Fungerar med eller utan startbild.",
+    durationSeconds: 5,
+    requiresSourceImage: false,
+  },
 };
 
-/** Standardvalet: det billigaste alternativet som fungerar med kundens underlag. */
+/**
+ * Standardvalet efter kundens underlag. Det är inte längre det billigaste
+ * alternativet (Grok Imagine 1.5 Lite är billigare); kunden väljer det själv.
+ */
 export const VIDEO_GENERATION_IMAGE_MODEL: VideoGenerationModel = "gen4_turbo";
 export const VIDEO_GENERATION_TEXT_MODEL: VideoGenerationModel = "veo3.1_fast";
 
@@ -63,10 +74,18 @@ export const VIDEO_GENERATION_SOURCE_MIME_TYPES: readonly string[] = [
 export type VideoGenerationStatus = "pending" | "processing" | "succeeded" | "failed";
 
 export interface VideoGenerationQuote {
+  /** Pris utan startbild. För en modell som kräver startbild: priset med den. */
   credits: number;
+  /** Pris med startbild; högre när Runway tar betalt för startbilden. */
+  creditsWithSourceImage: number;
   durationSeconds: number;
   model: VideoGenerationModel;
   requiresSourceImage: boolean;
+}
+
+/** Priset kunden godkänner för en order med eller utan startbild. */
+export function videoQuoteCredits(quote: VideoGenerationQuote, hasSourceImage: boolean): number {
+  return hasSourceImage ? quote.creditsWithSourceImage : quote.credits;
 }
 
 export interface VideoGenerationMedia {

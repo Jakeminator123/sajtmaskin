@@ -195,7 +195,7 @@ function escapeRegExp(value: string): string {
  * `relevanceKeywords`, and `providers` (clerk-auth has no keywords, so
  * «inte Clerk» / «jämför clerk och …» resolve via `providers: ["clerk"]`).
  */
-function collectDossierMarkers(entry: DossierEntry): string[] {
+export function collectDossierMarkers(entry: DossierEntry): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of [entry.id, ...(entry.relevanceKeywords ?? []), ...(entry.providers ?? [])]) {
@@ -238,7 +238,7 @@ function matchesMarker(promptText: string, marker: string): boolean {
  * even when its manifest keywords don't appear in the label. Ids are unique
  * slugs, so a verbatim id in the prompt is always explicit intent.
  */
-function matchesRelevanceKeyword(entry: DossierEntry, promptText: string): boolean {
+export function matchesRelevanceKeyword(entry: DossierEntry, promptText: string): boolean {
   if (entry.capability === "auth" && entry.providers?.some((provider) => provider.toLowerCase() === "supabase")) {
     // Supabase also supplies databases/storage. A bare mention is not an
     // authentication choice; dedicated auth providers keep their markers.
