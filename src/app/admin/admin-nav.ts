@@ -1,5 +1,6 @@
 import {
   Activity,
+  Blocks,
   CircleDollarSign,
   Coins,
   Compass,
@@ -108,6 +109,13 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     label: "Loggar",
     description: "Lokal körningslogg (bara i dev) och sparade promptar.",
     icon: FileText,
+    kind: "read",
+  },
+  {
+    href: "/admin/byggblock",
+    label: "Byggblock",
+    description: "Alla byggblock: vad de levererar, hur de väljs, vilka som utesluter varandra och senaste provet.",
+    icon: Blocks,
     kind: "read",
   },
   {

@@ -11,6 +11,7 @@ import {
   startPreviewSession,
   tryPatchPreviewSession,
 } from "@/lib/gen/preview/preview-session";
+import { withChatWriteLock } from "@/lib/gen/stream/generation-lock";
 import { isStructuralQuickEditPath } from "./guards";
 import { applyQuickEdits } from "./apply";
 import { quickEditDesignPlanProjection } from "./design-plan";
@@ -146,7 +147,10 @@ export async function runQuickEdit(params: {
   let persisted: Awaited<ReturnType<typeof addAssistantMessageAndCreateDraftVersion>>;
   const filesJson = JSON.stringify(applied.files);
   try {
-    persisted = await addAssistantMessageAndCreateDraftVersion(
+    // Same gate as every writer that is not a build: a build running in this
+    // chat saves its version from its old base and would drop this edit. The
+    // chat lock is held around the save only, never the preview work below.
+    const saved = await withChatWriteLock(params.chatId, () => addAssistantMessageAndCreateDraftVersion(
       params.chatId,
       summarizeChange(applied.changedPaths, params.summary),
       filesJson,
@@ -160,7 +164,15 @@ export async function runQuickEdit(params: {
         lifecycleStage,
         selectedDossierEnvKeys,
       },
-    );
+    ));
+    if (saved.status === "held") {
+      return {
+        ok: false,
+        reason: "generation_in_progress",
+        message: "A build is running in this chat. Nothing was saved.",
+      };
+    }
+    persisted = saved.value;
   } catch (error) {
     if (!(error instanceof QuickEditBaseChangedError)) throw error;
     return { ok: false, reason: error.reason, message: error.reason };

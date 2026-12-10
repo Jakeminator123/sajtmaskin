@@ -1,6 +1,7 @@
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import { INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS } from "@/lib/gen/verify/quality-gate-checks";
 import { beginF3Finalize } from "@/lib/builder/repair-blocked";
+import { isBuildInProgressAnswer, WRITE_WAITS_FOR_BUILD_MESSAGE } from "@/lib/builder/build-in-progress";
 
 export type F3RequirementSummary = {
   key: string;
@@ -90,6 +91,13 @@ function errorResult(params: {
   fallback: string;
 }): Extract<F3FinalizeActionResult, { kind: "error" }> {
   const { status, payload, fallback } = params;
+  if (isBuildInProgressAnswer(payload)) {
+    // A build is running in the chat: nothing was forked or approved.
+    return {
+      kind: "error", status, code: "generation_in_progress", reason: "generation_in_progress",
+      message: WRITE_WAITS_FOR_BUILD_MESSAGE, retryable: true,
+    };
+  }
   const raw = (payload ?? {}) as Record<string, unknown>;
   const code =
     typeof raw.code === "string"

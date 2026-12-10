@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // M#qe1 + M#qe2 (bug-swarm batch): runQuickEdit must (a) hold the per-version
 // lease on the BASE version around the minor-version persist so it cannot race
@@ -34,6 +34,11 @@ vi.mock("@/lib/utils/debug", () => ({
 import { runQuickEdit } from "./service";
 import { QuickEditBaseChangedError } from "./types";
 import type { Version } from "@/lib/db/chat-repository-pg";
+import {
+  acquireChatGenerationLock,
+  releaseChatGenerationLock,
+  resetChatGenerationLocksForTests,
+} from "@/lib/gen/stream/generation-lock";
 
 const baseVersion = {
   id: "ver_base",
@@ -129,6 +134,42 @@ describe("runQuickEdit — base-version lease (M#qe1)", () => {
     addAssistantMessageAndCreateDraftVersion.mockRejectedValue(new Error("db down"));
     await expect(runQuickEdit(runParams())).rejects.toThrow("db down");
     expect(releaseVersionLease).toHaveBeenCalledWith("ver_base", "run_1");
+  });
+});
+
+// Samma spärr som alla skrivare som inte är ett bygge (`withChatWriteLock`):
+// ett bygge sparar sin version från sin gamla bas och skulle tappa ändringen.
+describe("runQuickEdit — chattlåset runt sparningen", () => {
+  afterEach(() => resetChatGenerationLocksForTests());
+
+  it("sparar inget och rör inte förhandsvisningen medan ett bygge håller chattlåset, och lämnar tillbaka basens lease", async () => {
+    const build = await acquireChatGenerationLock("chat_1");
+    if (build.status !== "acquired") throw new Error("test setup: lock not acquired");
+    const result = await runQuickEdit(runParams());
+    expect(result).toMatchObject({ ok: false, reason: "generation_in_progress" });
+    expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+    expect(tryPatchPreviewSession).not.toHaveBeenCalled();
+    expect(startPreviewSession).not.toHaveBeenCalled();
+    expect(releaseVersionLease).toHaveBeenCalledWith("ver_base", "run_1");
+    // Refusing leaves the build's lock alone.
+    expect(await acquireChatGenerationLock("chat_1")).toEqual({ status: "held" });
+    await releaseChatGenerationLock(build.lock);
+  });
+
+  it("håller låset under sparningen men inte under förhandsvisningen", async () => {
+    const buildDuring: string[] = [];
+    addAssistantMessageAndCreateDraftVersion.mockImplementationOnce(async () => {
+      buildDuring.push(`save:${(await acquireChatGenerationLock("chat_1")).status}`);
+      return { version: { id: "ver_new", files_revision: "revision_new" }, message: { id: "msg_new" } };
+    });
+    tryPatchPreviewSession.mockImplementationOnce(async () => {
+      const build = await acquireChatGenerationLock("chat_1");
+      buildDuring.push(`preview:${build.status}`);
+      if (build.status === "acquired") await releaseChatGenerationLock(build.lock);
+      return { ok: true, previewUrl: "https://preview.example/chat_1", previewSessionId: "ps_1", lifecycleToken: "life_1", patchMode: "patched" };
+    });
+    expect(await runQuickEdit(runParams())).toMatchObject({ ok: true, versionId: "ver_new" });
+    expect(buildDuring).toEqual(["save:held", "preview:acquired"]);
   });
 });
 
