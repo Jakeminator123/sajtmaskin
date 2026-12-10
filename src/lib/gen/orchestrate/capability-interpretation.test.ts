@@ -223,6 +223,75 @@ describe("safe default without an interpretation (§5.6, D2, F14)", () => {
   });
 });
 
+// D2: the safe default reaches the customer and the build keeps why.
+describe("the safe default's reason (D2)", () => {
+  const intentLogs = () => info.mock.calls.filter(([message]) => message === "[orchestrate] capability_intent").map(([, payload]) => payload);
+  const failed = (failure: "timeout" | "error" | "unparsed", value: unknown = null) =>
+    ({ interpretationCandidate: { value, source: "intent" as const, failure } });
+
+  it.each(["timeout", "error", "unparsed"] as const)("keeps a reported %s", async (failure) => {
+    const base = await resolve({ ...followUp("Lägg till en karta."), ...failed(failure) });
+    expect(base.interpretationDecision).toMatchObject({ source: "fallback", add: [] });
+    expect(base.interpretationFallback).toEqual({ reason: failure });
+    expect(intentLogs()).toEqual([expect.objectContaining({ intent: "safe-default", fallbackReason: failure })]);
+  });
+
+  it("the call's failure wins over an earlier unreadable candidate", async () => {
+    const base = await resolve({ ...followUp("Lägg till en karta."), ...failed("timeout", { nonsense: true }) });
+    expect(base.interpretationFallback).toEqual({ reason: "timeout" });
+  });
+
+  it("an unreadable answer without a reported failure is unparsed, no answer at all is an error", async () => {
+    const unreadable = await resolve({ ...followUp("Lägg till en karta."), ...candidate({ nonsense: true }) });
+    expect(unreadable.interpretationFallback).toEqual({ reason: "unparsed" });
+    const silent = await resolve({ ...followUp("Lägg till en karta.") });
+    expect(silent.interpretationFallback).toEqual({ reason: "error" });
+  });
+
+  it("a first build with clicks still gets the reason", async () => {
+    const base = await resolve({
+      originalCustomerPrompt: "En sajt för vår yogastudio med bokning.", generationMode: "init",
+      initBuildChoices: { dossierIds: ["embla-carousel"] }, ...failed("timeout"),
+    });
+    expect(base.interpretationDecision).toMatchObject({ source: "fallback", add: ["carousel"] });
+    expect(base.interpretationFallback).toEqual({ reason: "timeout" });
+  });
+
+  it("a working interpretation carries no reason, even after a failed second call", async () => {
+    const prompt = "Lägg till en karta.";
+    const base = await resolve({
+      ...followUp(prompt),
+      interpretationCandidate: {
+        value: answer({ requested: [claim("map-display", "Lägg till en karta")] }), source: "brief", failure: "timeout",
+      },
+    });
+    expect(base.interpretationDecision).toMatchObject({ source: "brief", add: ["map-display"] });
+    expect(base.interpretationFallback).toBeUndefined();
+    expect(intentLogs()).toEqual([expect.not.objectContaining({ fallbackReason: expect.anything() })]);
+  });
+
+  it("an exempt turn gets no reason", async () => {
+    const base = await resolve({ ...followUp("Lägg till en karta."), interpretationExempt: true, ...failed("timeout") });
+    expect(base.interpretationFallback).toBeUndefined();
+  });
+
+  it("keyword and shadow give the same result as without a failure, and no reason", async () => {
+    const strip = (value: unknown) => JSON.parse(JSON.stringify(value, (key, v) =>
+      key === "interpretationCandidate" ? undefined : v));
+    for (const mode of ["keyword", "shadow"]) {
+      vi.stubEnv(ENV_KEY, mode);
+      info.mockClear();
+      const plain = await resolve({ ...followUp("Lägg till en karta och bokning.", "calcom-booking") });
+      const plainLogs = intentLogs();
+      info.mockClear();
+      const withFailure = await resolve({ ...followUp("Lägg till en karta och bokning.", "calcom-booking"), ...failed("timeout") });
+      expect(withFailure.interpretationFallback).toBeUndefined();
+      expect(strip(withFailure)).toEqual(strip(plain));
+      expect(intentLogs()).toEqual(plainLogs);
+    }
+  });
+});
+
 // Finding F1 on #2068: a turn that skips the customer interpretation on purpose
 // (approved plan, plan continuation, preserved payload, hero, Byggblock, site
 // analysis) is exempt and keeps today's capabilities; D2 is for a failed one.

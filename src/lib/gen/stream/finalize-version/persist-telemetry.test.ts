@@ -126,6 +126,14 @@ describe("persistTelemetryRecord — dossier-val (Fas 0)", () => {
     const arg = createGenerationTelemetryRecord.mock.calls[0][0];
     expect(arg.meta).not.toHaveProperty("selectedDossierIds");
   });
+
+  // Plan 2026-12-08 §5.6, D2: säker standard och varför, bara när den gällde.
+  it("skriver meta.interpretationFallback bara när orkestreringen föll till säker standard", async () => {
+    await persistTelemetryRecord(makeParams({ orchestrationStreamMeta: { interpretationFallback: { reason: "timeout" } } }));
+    expect(createGenerationTelemetryRecord.mock.calls[0][0].meta.interpretationFallback).toEqual({ reason: "timeout" });
+    await persistTelemetryRecord(makeParams({ orchestrationStreamMeta: { variantId: "corporate-grid" } }));
+    expect(createGenerationTelemetryRecord.mock.calls[1][0].meta).not.toHaveProperty("interpretationFallback");
+  });
 });
 
 // Prod chat 92c84c88: sammanfogningen behöll gamla startsidan två gånger, och

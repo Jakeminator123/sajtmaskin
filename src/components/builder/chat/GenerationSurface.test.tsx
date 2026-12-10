@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { toAIElementsFormat } from "@/lib/builder/message-adapter";
 import type { UiMessagePart } from "@/lib/builder/types";
 import type { ToolPart } from "./tooling/types";
+import { DOSSIERS_PANEL_OPEN_EVENT } from "@/lib/builder/project-env-events";
+import { CAPABILITIES_NOT_ADDED_NOTE } from "@/lib/gen/stream/turn-summary";
 import { GenerationSurface } from "./GenerationSurface";
 import {
   hasGenerationWarnings,
@@ -644,5 +646,30 @@ describe("generation review presentation", () => {
     ];
     expect(hasPendingVerification(repairDuringVerify)).toBe(true);
     expect(hasRepairAwaitingAccept(repairDuringVerify)).toBe(true);
+  });
+});
+
+// Plan 2026-12-08 §5.6, D2: the receipt's note gets one button that opens Byggblock.
+describe("GenerationSurface — inga nya funktioner (D2)", () => {
+  const done = { ...base, isStreaming: false, isActive: false, showInternalDetails: false };
+
+  it.each(Object.entries(CAPABILITIES_NOT_ADDED_NOTE))("visar en «Välj block» som öppnar Byggblock (%s)", (_turn, note) => {
+    const opened = vi.fn();
+    window.addEventListener(DOSSIERS_PANEL_OPEN_EVENT, opened);
+    render(<GenerationSurface {...done} content={`${code}\n\nKlart — jag har sparat en ny version av sajten. ${note}\n`} />);
+    expect(screen.getByText(new RegExp(note.slice(0, 30)))).toBeTruthy();
+    const buttons = screen.getAllByRole("button", { name: "Välj block" });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    expect(opened).toHaveBeenCalledOnce();
+    window.removeEventListener(DOSSIERS_PANEL_OPEN_EVENT, opened);
+  });
+
+  it("visar ingen knapp utan kortet, och inte medan svaret strömmar", () => {
+    const { unmount } = render(<GenerationSurface {...done} content={`${code}\n\nKlart — jag har sparat en ny version av sajten.\n`} />);
+    expect(screen.queryByRole("button", { name: "Välj block" })).toBeNull();
+    unmount();
+    render(<GenerationSurface {...done} isStreaming content={`${code}\n\n${CAPABILITIES_NOT_ADDED_NOTE.followUp}\n`} />);
+    expect(screen.queryByRole("button", { name: "Välj block" })).toBeNull();
   });
 });

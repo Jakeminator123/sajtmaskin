@@ -4,8 +4,10 @@ import {
   appendTurnSummary,
   buildTurnSummary,
   buildTurnSummaryReceipt,
+  CAPABILITIES_NOT_ADDED_NOTE,
   composePersistedAssistantContent,
   extractUsefulModelProse,
+  hasCapabilitiesNotAddedNote,
   hasModelProseSummary,
   summarizeVersionChanges,
   TURN_SUMMARY_TECHNICAL_PREFIX,
@@ -532,5 +534,58 @@ describe("composePersistedAssistantContent", () => {
     expect(content).toContain("REPAIRED_FINAL_HERO");
     expect(content).not.toContain("BARE_STREAM_TAIL");
     expect(hasModelProseSummary(raw)).toBe(false);
+  });
+});
+
+// Plan 2026-12-08 §5.6, D2: the safe default's card is a sentence in the receipt.
+describe("capabilities not added (D2)", () => {
+  const pages = [file("app/page.tsx", "<main>Hej</main>")];
+  const previous = [file("app/page.tsx", "<main>Hej</main>")];
+  const changed = [file("app/page.tsx", "<main>Hej igen</main>")];
+  const count = (text: string | null, note: string) => (text ?? "").split(note).length - 1;
+
+  it("says the first build is the base, once, and the follow-up that nothing new was added", () => {
+    const init = buildTurnSummaryReceipt({ generationMode: "init", files: pages, capabilitiesNotAdded: true });
+    expect(count(init.fallbackSummary, CAPABILITIES_NOT_ADDED_NOTE.init)).toBe(1);
+    expect(init.fallbackSummary).not.toContain(CAPABILITIES_NOT_ADDED_NOTE.followUp);
+    expect(count(init.outcomeSummary, CAPABILITIES_NOT_ADDED_NOTE.init)).toBe(1);
+
+    const followUp = buildTurnSummaryReceipt({
+      generationMode: "followUp", files: changed, previousFiles: previous, capabilitiesNotAdded: true,
+    });
+    expect(count(followUp.fallbackSummary, CAPABILITIES_NOT_ADDED_NOTE.followUp)).toBe(1);
+    expect(followUp.fallbackSummary).not.toContain(CAPABILITIES_NOT_ADDED_NOTE.init);
+    expect(count(followUp.outcomeSummary, CAPABILITIES_NOT_ADDED_NOTE.followUp)).toBe(1);
+  });
+
+  it("keeps the note next to the model's own explanation, once", () => {
+    const receipt = buildTurnSummaryReceipt({
+      generationMode: "followUp", files: changed, previousFiles: previous, capabilitiesNotAdded: true,
+    });
+    const { content } = composePersistedAssistantContent({
+      rawContent: "", rebuiltContent: "Jag gjorde rubriken större och bytte färg på knappen.\n\n```tsx file=\"app/page.tsx\"\nx\n```\n",
+      ...receipt,
+    });
+    expect(count(content, CAPABILITIES_NOT_ADDED_NOTE.followUp)).toBe(1);
+    expect(hasCapabilitiesNotAddedNote(content)).toBe(true);
+  });
+
+  it("leaves the receipt exactly as before without the flag, and on a repair pass", () => {
+    const without = buildTurnSummaryReceipt({ generationMode: "followUp", files: changed, previousFiles: previous });
+    const flagFalse = buildTurnSummaryReceipt({
+      generationMode: "followUp", files: changed, previousFiles: previous, capabilitiesNotAdded: false,
+    });
+    expect(flagFalse).toEqual(without);
+    expect(hasCapabilitiesNotAddedNote(without.fallbackSummary ?? "")).toBe(false);
+    const repair = buildTurnSummaryReceipt({
+      generationMode: "followUp", repairPassIndex: 1, files: changed, previousFiles: previous, capabilitiesNotAdded: true,
+    });
+    expect(hasCapabilitiesNotAddedNote(repair.fallbackSummary ?? "")).toBe(false);
+  });
+
+  it("uses no internal words", () => {
+    for (const note of Object.values(CAPABILITIES_NOT_ADDED_NOTE)) {
+      expect(note).not.toMatch(/tolk|interpret|capabilit|förmåg|dossier/i);
+    }
   });
 });
