@@ -15,6 +15,14 @@ const LOCALE_ROUTE_PAIRS: Array<{ en: string; sv: string }> = [
   { en: "/blog", sv: "/blogg" },
 ];
 
+/** The other-language path for the same destination (`/blog` ↔ `/blogg`), if any. */
+export function localeAlternatePath(path: string): string | undefined {
+  const normalized = normalizeRoutePath(path);
+  const pair = LOCALE_ROUTE_PAIRS.find(({ en, sv }) => en === normalized || sv === normalized);
+  if (!pair) return undefined;
+  return pair.en === normalized ? pair.sv : pair.en;
+}
+
 /**
  * In-place dedupe of locale-alternate routes (e.g. `/blog` vs `/blogg`)
  * before the route plan is sent to the LLM.
