@@ -276,11 +276,11 @@ const SQLSTATE = /^[0-9A-Z]{5}$/;
  * or privilege error (42) is our drift; resources (53), operator intervention
  * such as a statement timeout or shutdown (57), system I/O (58) and internal
  * errors (XX) are the database's. Rejected credentials (28, a rotated
- * password) and a missing schema (3F) are our configuration (granskningsfynd
- * N5 på #2115). Class 08 and the contention codes come from
+ * password), a missing database (3D, granskningsfynd P5 på #2120) and a
+ * missing schema (3F) are our configuration (granskningsfynd N5 på #2115). Class 08 and the contention codes come from
  * `TRANSIENT_PG_CODES`.
  */
-const OUR_SQLSTATE_CLASSES = new Set(["08", "28", "3F", "42", "53", "57", "58", "XX"]);
+const OUR_SQLSTATE_CLASSES = new Set(["08", "28", "3D", "3F", "42", "53", "57", "58", "XX"]);
 
 /**
  * 23505 is ours too: every unique key the generation writes holds a value we

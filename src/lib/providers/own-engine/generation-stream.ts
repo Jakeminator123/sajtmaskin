@@ -366,11 +366,19 @@ export function createOwnEngineGenerationStream(
       let internalFault: { message: string; code: string | null } | null = null;
       const noteStreamFault = (
         classified: ReturnType<typeof classifyProviderError>,
-        options: { forcedProviderFault?: boolean; thrown?: { error: unknown } } = {},
+        options: {
+          forcedProviderFault?: boolean;
+          thrown?: { error: unknown };
+          /** The pipeline's verdict on an `error` event: our network or database. */
+          infrastructureFault?: boolean;
+        } = {},
       ) => {
         if (classified.providerFault || options.forcedProviderFault) {
           providerFault = { message: classified.userMessage, code: classified.code };
-        } else if (options.thrown && isOurFault(options.thrown.error, classified) && !postFinalizeError) {
+        } else if (
+          (options.infrastructureFault || (options.thrown && isOurFault(options.thrown.error, classified))) &&
+          !postFinalizeError
+        ) {
           // A post-finalize failure is the campaign's own refusal of an
           // ineligible version (`credits-handler.ts`) or a billing write; we
           // cannot tell them apart here, so it keeps counting as before.
@@ -1029,8 +1037,13 @@ export function createOwnEngineGenerationStream(
                 );
                 errorLog("engine", "Pipeline stream failed", data);
                 // The pipeline already classified this once; trust its verdict
-                // when present so a fault cannot be lost in re-wrapping.
-                noteStreamFault(classified, { forcedProviderFault: data?.providerFault === true });
+                // when present so a fault cannot be lost in re-wrapping. Our
+                // network in the model call is ours for the campaign guard,
+                // never a provider fault, so the charge stays as it was.
+                noteStreamFault(classified, {
+                  forcedProviderFault: data?.providerFault === true,
+                  infrastructureFault: data?.infrastructureFault === true,
+                });
                 fallbackVerificationSummary = `Återställd ofullständig version efter streamfel: ${classified.userMessage}`;
                 safeEnqueue(
                   enc.encode(

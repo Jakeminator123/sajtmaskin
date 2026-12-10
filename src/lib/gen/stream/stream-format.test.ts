@@ -887,3 +887,41 @@ describe("createCodeGenSSEStream with a real streamText that exhausts its retrie
     expect(String((faults[0].data as Record<string, unknown>).message)).toMatch(/hos Sajtmaskin, inte hos dig/);
   });
 });
+
+// Granskningsfynd P1 på #2120: the formatter tells our network apart from the
+// customer's turn with its own flag; `providerFault` (and so the credits) is
+// unchanged.
+describe("createCodeGenSSEStream flags our network on an error event", () => {
+  it("fetch failed as the stream starts carries infrastructureFault, not providerFault", async () => {
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        throw new APICallError({
+          message: "Cannot connect to API: fetch failed", url: "https://api.openai.com/v1/responses",
+          requestBodyValues: {}, isRetryable: true,
+          cause: new TypeError("fetch failed", {
+            cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
+          }),
+          responseHeaders: { "retry-after-ms": "1" },
+        });
+      },
+    });
+    const result = streamText({ model, prompt: "x", onError: () => {} });
+    const events = await collectFromReadableStream(
+      createCodeGenSSEStream(result, { meta: { chatId: "chat_test" } }),
+    );
+    const errors = events.filter((event) => event.event === "error").map((event) => event.data as Record<string, unknown>);
+    expect(errors.some((data) => data.infrastructureFault === true)).toBe(true);
+    expect(errors.some((data) => data.providerFault === true)).toBe(false);
+  });
+
+  it("a refused request carries neither flag", async () => {
+    const events = await collectEvents([
+      { type: "start" },
+      { type: "error", error: Object.assign(new Error("Invalid value"), { statusCode: 400 }) },
+      { type: "finish" },
+    ]);
+    const errors = events.filter((event) => event.event === "error").map((event) => event.data as Record<string, unknown>);
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors.some((data) => "infrastructureFault" in data)).toBe(false);
+  });
+});

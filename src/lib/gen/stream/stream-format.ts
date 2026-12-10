@@ -10,6 +10,7 @@ import { recordLlmUsage } from "@/lib/observability/llm-usage";
 import { debugLog, errorLog } from "@/lib/utils/debug";
 import {
   classifyProviderError,
+  isInfrastructureError,
   OUTPUT_TRUNCATED_SV,
 } from "@/lib/providers/own-engine/provider-error-messages";
 
@@ -27,6 +28,12 @@ export interface StreamMeta {
  * bare message is what lets the outer engine stream tell an account problem
  * (revoked key, spent quota) apart from the model simply answering nothing —
  * a distinction the credit charge depends on.
+ *
+ * `infrastructureFault` marks our own network or database failing inside the
+ * model call (undici's `fetch failed` on every attempt, a socket dropped in
+ * the middle of the stream). It is not a provider fault and does not change
+ * the charge; the engine stream reads it only to keep the turn out of the
+ * campaign guard (granskningsfynd P1 på #2120).
  */
 function providerErrorPayload(
   err: unknown,
@@ -39,6 +46,7 @@ function providerErrorPayload(
     ...(classified.code ? { code: classified.code } : {}),
     ...(classified.permanent ? { permanent: true } : {}),
     ...(classified.providerFault ? { providerFault: true } : {}),
+    ...(!classified.providerFault && isInfrastructureError(err) ? { infrastructureFault: true } : {}),
   };
 }
 
