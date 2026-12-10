@@ -155,6 +155,13 @@ function Row({
       )}
       {editable && <span className="text-[11px] font-medium">Ändra här:</span>}
       <Sources refs={row.sources} revision={revision} />
+      {row.siblings && (
+        <p className="text-[11px]" data-testid={`siblings-${row.id}`}>
+          <span className="font-medium">{`Samma slags fil för andra ${row.siblings.noun}:`}</span>{" "}
+          <code className="break-all">{row.siblings.pattern}</code>{" "}
+          <span className="text-muted-foreground">{row.siblings.choose}</span>
+        </p>
+      )}
       {row.context && (
         <>
           <span className="text-[11px] font-medium">Läs, ändra inte:</span>

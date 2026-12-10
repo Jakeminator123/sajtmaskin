@@ -1,7 +1,9 @@
 /**
- * A copyable change order for an editable control-map row: what the owner
- * wants, the row's reason and limits, where to change and what only to read,
- * the rules written inside the targets that must stay, which environment
+ * A copyable change order for an editable control-map row: the ground rule
+ * every order opens with, what the owner wants, the row's reason and limits,
+ * where to change, the same kind of file for other variants, themes or
+ * scaffolds, what only to read, the rules written inside the targets that
+ * must stay, which environment
  * variables outrank the default and what each decides, the source at the
  * deployed commit, the tests that touch the row, and how to undo it. Nothing
  * is stored; the order is pasted to an agent, who opens a PR.
@@ -16,6 +18,17 @@ import { CONTROL_AREAS, CONTROL_KIND_LABEL, isEditable, type ControlRow, type So
 const REPO_BLOB = "https://github.com/Jakeminator123/sajtmaskin/blob/";
 
 export const EMPTY_WISH = "(skriv vad som ska ändras)";
+
+/**
+ * The first rule of every order, the same for every row and written only here.
+ * A row's `mustKeep` is the explicit list on top of it; this covers the
+ * protective rules no row lists.
+ */
+export const ORDER_GROUND_RULE =
+  "Grundregel för varje ändring härifrån: ändra bara det värde eller den formulering som önskan gäller. " +
+  "Andra regler i målfilerna som skyddar mot påhitt, hemligheter, personuppgifter, extra leverantörer eller paket, " +
+  "eller som sätter tak, tas inte bort och försvagas inte, även om de inte räknas upp under «Måste stå kvar». " +
+  "Är du osäker på om en rad är en sådan regel: fråga i stället för att ändra.";
 
 export const MUST_KEEP_HEADING = "Måste stå kvar (regler i texten, ta inte bort dem):";
 
@@ -54,8 +67,11 @@ export function buildChangeOrder(
   const exact = isCommitSha(revision);
   const context = row.context ?? [];
   const keep = row.mustKeep ?? [];
+  const siblings = row.siblings;
   const lines: string[] = [
     "Ändringsorder från Styrkartan (/admin/atlas)",
+    "",
+    ORDER_GROUND_RULE,
     "",
     `Rad: ${row.id} · ${row.label}`,
     `Område: ${CONTROL_AREAS[row.area]}`,
@@ -71,6 +87,9 @@ export function buildChangeOrder(
     "Ändra här:",
     ...refLines(row.sources, revision),
   );
+  if (siblings) {
+    lines.push("", `Samma slags fil för andra ${siblings.noun} (samma fält, samma regler):`, `- ${siblings.pattern}`, `  ${siblings.choose}`);
+  }
   if (context.length) lines.push("", "Läs, ändra inte:", ...refLines(context, revision));
   if (keep.length) {
     lines.push("", MUST_KEEP_HEADING, ...keep.flatMap(({ file, text, why }) => [`- ${file} · ${text}`, `  ${why}`]));
@@ -93,7 +112,7 @@ export function buildChangeOrder(
   lines.push(
     "",
     "Så här:",
-    `1. Ändra bara det som står under «Ändra här», i en PR mot preview.${context.length ? " Rör inte det som står under «Läs, ändra inte»." : ""}${keep.length ? " Det som står under «Måste stå kvar» finns kvar efteråt." : ""}`,
+    `1. Ändra bara det som står under «Ändra här»${siblings ? ", eller samma fält i den fil under «Samma slags fil» som önskan gäller" : ""}, i en PR mot preview.${context.length ? " Rör inte det som står under «Läs, ändra inte»." : ""}${keep.length ? " Det som står under «Måste stå kvar» finns kvar efteråt; gäller önskan någon av dem, fråga först." : ""}`,
     `2. Kör \`npm run verify:pr -- --plan\`${row.guards?.length ? " och testerna ovan" : " och riktade tester"}.`,
     exact
       ? `3. Återställning: reverta PR:n, eller ta tillbaka filerna från commit ${revision} (det kartan visade).`

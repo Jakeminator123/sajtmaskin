@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { getAiModelsManifest, getBriefingEnvKeysFromManifest } from "@/lib/ai-models/load-manifest";
 import { AI_OPENING_IMAGE_ENV_KEYS } from "@/lib/config";
@@ -11,18 +11,115 @@ const key = ({ file, symbol }: SourceRef) => `${file} · ${symbol}`;
 
 const envKeyNames = (id: string) => getControlRow(id)?.envKeys?.map(({ key: name }) => name);
 
+const read = (file: string) => readFileSync(join(ROOT, file), "utf8");
+
+interface CodeFile {
+  /** Repo path with forward slashes. */
+  path: string;
+  /** Without comments: a path or a key named in a comment is neither a load nor a read. */
+  code: string;
+}
+
+function withoutComments(code: string): string {
+  return code.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
+}
+
 /** Runtime code under src/: no tests and not the map itself, which names every target. */
-function runtimeSources(dir = join(ROOT, "src")): string[] {
+function runtimeSources(dir = join(ROOT, "src")): CodeFile[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) return path === join(ROOT, "src/lib/atlas") ? [] : runtimeSources(path);
-    return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [readFileSync(path, "utf8")] : [];
+    if (!/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name)) return [];
+    return [{ path: relative(ROOT, path).split(sep).join("/"), code: withoutComments(readFileSync(path, "utf8")) }];
   });
+}
+
+/** Quoted paths in the code, from the repo root: `@/x` is src/x, `./x` sits next to the file, `"config", "x"` joins to config/x. */
+function quotedPaths({ path, code }: CodeFile): string[] {
+  const single = [...code.matchAll(/["'`]([\w@./-]+)["'`]/g)].map(([, spec]) => spec);
+  const joined = [...code.matchAll(/["'][\w.-]+["'](?:\s*,\s*["'][\w.-]+["'])+/g)].map(([run]) => run.replace(/["'\s]/g, "").split(",").join("/"));
+  return [...single, ...joined].map((spec) => {
+    if (spec.startsWith("@/")) return posix.normalize(`src/${spec.slice(2)}`);
+    if (spec.startsWith(".")) return posix.normalize(posix.join(posix.dirname(path), spec));
+    return posix.normalize(spec);
+  });
+}
+
+/**
+ * The runtime files that load a JSON file: those that name it (an import or a
+ * path). When none does, those that name a folder above it outside src/, as
+ * code that reads every file in a folder does (`"config", "scaffold-variants"`).
+ */
+function jsonLoaders(code: readonly CodeFile[], file: string): CodeFile[] {
+  const named = code.filter((entry) => quotedPaths(entry).includes(file));
+  if (named.length) return named;
+  return code.filter((entry) =>
+    quotedPaths(entry).some((folder) => !folder.startsWith("src/") && folder.split("/").length >= 2 && file.startsWith(`${folder}/`)),
+  );
 }
 
 /** A read of a JSON key: `.key`, `?.key`, `["key"]` or the key as a string. A type member alone (`key: string`) is no read. */
 function readsJsonKey(code: string, name: string): boolean {
   return new RegExp(`[.?]${name}\\b|["'\`]${name}["'\`]`).test(code);
+}
+
+/** Repo files matching a pattern where `*` stands for one path segment or part of one. */
+function expandPattern(pattern: string): string[] {
+  const walk = (dir: string, parts: readonly string[]): string[] => {
+    const [part, ...rest] = parts;
+    const name = new RegExp(`^${part.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*")}$`);
+    const abs = join(ROOT, dir);
+    if (!existsSync(abs)) return [];
+    return readdirSync(abs, { withFileTypes: true })
+      .filter((entry) => name.test(entry.name) && (rest.length ? entry.isDirectory() : entry.isFile()))
+      .flatMap((entry) => {
+        const path = dir ? `${dir}/${entry.name}` : entry.name;
+        return rest.length ? walk(path, rest) : [path];
+      });
+  };
+  return walk("", pattern.split("/"));
+}
+
+/** Where a key first sits in a JSON value, depth first. */
+function jsonKeyPath(value: unknown, name: string, path: readonly string[] = []): string[] | null {
+  if (!value || typeof value !== "object") return null;
+  if (Object.hasOwn(value, name)) return [...path, name];
+  for (const [child, inner] of Object.entries(value)) {
+    const found = jsonKeyPath(inner, name, [...path, child]);
+    if (found) return found;
+  }
+  return null;
+}
+
+function hasJsonPath(value: unknown, path: readonly string[]): boolean {
+  let node = value;
+  for (const name of path) {
+    if (!node || typeof node !== "object" || !Object.hasOwn(node, name)) return false;
+    node = (node as Record<string, unknown>)[name];
+  }
+  return true;
+}
+
+/**
+ * Other files of the same kind as a target, which an order naming only the
+ * target would keep the agent out of: the same file name in a neighbouring
+ * folder that holds the same symbol, or, for a data key (`"key"` or `key:`),
+ * a neighbouring file with the same extension that holds the key in the same place.
+ */
+function sameKindFiles({ file, symbol }: SourceRef): string[] {
+  const parts = file.split("/");
+  const holds = (path: string) => read(path).includes(symbol);
+  const found = parts.slice(0, -1).flatMap((_, index) =>
+    expandPattern(parts.map((part, at) => (at === index ? "*" : part)).join("/")).filter(holds),
+  );
+  if (/^"\w+"$/.test(symbol) && file.endsWith(".json")) {
+    const keyPath = jsonKeyPath(JSON.parse(read(file)), symbol.slice(1, -1));
+    const neighbours = expandPattern([...parts.slice(0, -1), "*.json"].join("/"));
+    found.push(...neighbours.filter((path) => keyPath && hasJsonPath(JSON.parse(read(path)), keyPath)));
+  } else if (/^\w+:$/.test(symbol)) {
+    found.push(...expandPattern([...parts.slice(0, -1), `*${posix.extname(file)}`].join("/")).filter(holds));
+  }
+  return [...new Set(found)].filter((path) => path !== file && !/\.test\.tsx?$/.test(path));
 }
 
 describe("control map (/admin/atlas)", () => {
@@ -76,15 +173,51 @@ describe("control map (/admin/atlas)", () => {
     expect(getControlRow("L6")?.context?.map(key)).toContain("src/lib/kostnadsfri/alina-plan.ts · NO_INVENTION");
   });
 
-  it("never points a change at a JSON key that no runtime code under src/ reads", () => {
+  it("never points a change at a JSON key that the code loading that JSON file does not read", () => {
+    // A key read only by code that never loads the file does not count: «notes» is read
+    // elsewhere under src/, but not by the manifest's loader, so it is no target on J3.
     const code = runtimeSources();
     const unread = CONTROL_MAP.filter(isEditable).flatMap(({ id, sources }) =>
       sources
         .filter(({ file, symbol }) => file.endsWith(".json") && /^"\w+"$/.test(symbol))
-        .filter(({ symbol }) => !code.some((text) => readsJsonKey(text, symbol.slice(1, -1))))
+        .filter(({ file, symbol }) => !jsonLoaders(code, file).some((loader) => readsJsonKey(loader.code, symbol.slice(1, -1))))
         .map((ref) => `${id}: ${key(ref)}`),
     );
     expect(unread).toEqual([]);
+  });
+
+  it("lets a row whose target is one file among several of the same kind reach the others, never a locked source", () => {
+    const locked = new Set(
+      CONTROL_MAP.filter((row) => row.kind === "låst").flatMap(({ sources, context = [] }) => [...sources, ...context].map(({ file }) => file)),
+    );
+    const problems = CONTROL_MAP.filter(isEditable).flatMap(({ id, sources, siblings }) => {
+      const own = sources.map(({ file }) => file);
+      const reached = siblings ? expandPattern(siblings.pattern) : [];
+      const unreached = sources.flatMap(sameKindFiles).filter((path) => !own.includes(path) && !reached.includes(path));
+      return [
+        ...[...new Set(unreached)].map((path) => `${id}: ${path} is the same kind of file, but no siblings pattern reaches it`),
+        ...(siblings && !own.some((path) => reached.includes(path)) ? [`${id}: ${siblings.pattern} misses the row's own target`] : []),
+        ...(siblings && reached.every((path) => own.includes(path)) ? [`${id}: ${siblings.pattern} reaches no other file`] : []),
+        ...reached.filter((path) => locked.has(path)).map((path) => `${id}: ${path} is a locked row's source`),
+        ...(siblings && (!siblings.choose.trim() || !siblings.noun.trim()) ? [`${id}: siblings without a noun or a way to choose`] : []),
+      ];
+    });
+    expect(problems).toEqual([]);
+  });
+
+  it("keeps the protective rules the third review found in A4, A5a, B9, D3, H3, H4 and M7", () => {
+    const texts = (id: string) => getControlRow(id)?.mustKeep?.map(({ text }) => text) ?? [];
+    expect(texts("A4")).toContain("Button and badge text must reach WCAG AA, 4.5:1");
+    expect(texts("A5a")).toContain("Never present an invented review, reviewer, phone number or address as real.");
+    expect(texts("B9")).toContain(
+      "Do not introduce cart, checkout, product catalog, inventory, or payment-provider flows unless the user explicitly asks for online ordering.",
+    );
+    expect(texts("D3")).toContain("only with numbers supplied by the brief or verified sources");
+    expect(texts("H3")).toContain("Never name or imply a specific person, brand, place or the company itself.");
+    expect(texts("H4")).toContain("Add no `requestedCapabilities`, providers or packages because of this expansion.");
+    expect(texts("M7")).toEqual(
+      expect.arrayContaining(["Hitta ALDRIG på UI-ytor som inte uttryckligen finns i kontexten.", "Nämn aldrig intern infrastruktur eller leverantörer."]),
+    );
   });
 
   it("keeps every must-keep text inside the row's own targets, where it still stands", () => {
@@ -94,7 +227,7 @@ describe("control map (/admin/atlas)", () => {
           !isEditable({ kind }) ||
           !why.trim() ||
           !sources.some((ref) => ref.file === file) ||
-          !readFileSync(join(ROOT, file), "utf8").includes(text),
+          !read(file).includes(text),
         )
         .map(({ file, text }) => `${id}: ${file} · ${text}`),
     );

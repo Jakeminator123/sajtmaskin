@@ -85,6 +85,16 @@ describe("/admin/atlas", () => {
     expect(env).toContain(`Styr: ${assist?.scope ?? "missing scope"}`);
   });
 
+  it("shows the same kind of file for other variants, and the ground rule in the order", async () => {
+    const { ORDER_GROUND_RULE } = await import("@/lib/atlas/change-order");
+    const area = await render({ omrade: "E" });
+    const e1 = area.slice(area.indexOf('data-testid="row-E1"'), area.indexOf('data-testid="row-E2"'));
+    const siblings = e1.slice(e1.indexOf('data-testid="siblings-E1"'), e1.indexOf('data-testid="change-order-E1"'));
+    expect(siblings).toContain("Samma slags fil för andra varianter:");
+    expect(siblings).toContain(getControlRow("E1")?.siblings?.pattern ?? "missing pattern");
+    expect(e1.slice(e1.indexOf('data-testid="change-order-E1"'))).toContain(ORDER_GROUND_RULE);
+  });
+
   it("shows current values with colour swatches and the model's origin", async () => {
     const html = await render({ omrade: "J" });
     expect(html).toMatch(/data-testid="row-J1"[\s\S]*data-testid="control-values"/);

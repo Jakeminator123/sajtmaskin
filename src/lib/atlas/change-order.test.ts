@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChangeOrder, EMPTY_WISH, githubBlobUrl } from "./change-order";
+import { buildChangeOrder, EMPTY_WISH, githubBlobUrl, ORDER_GROUND_RULE } from "./change-order";
 import { CONTROL_MAP, getControlRow, isEditable } from "./control-map";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -93,11 +93,43 @@ describe("change order", () => {
         expect(keep, entry.id).toContain(`- ${file} · ${text}`);
         expect(keep, entry.id).toContain(`  ${why}`);
       }
-      expect(order, entry.id).toContain("Det som står under «Måste stå kvar» finns kvar efteråt.");
+      expect(order, entry.id).toContain("Det som står under «Måste stå kvar» finns kvar efteråt; gäller önskan någon av dem, fråga först.");
     }
     const l6 = block(buildChangeOrder(row("L6"), { revision: SHA }) ?? "", heading).join("\n");
     expect(l6).toContain("src/lib/kostnadsfri/alina-plan.ts · ${NO_INVENTION}");
     expect(l6).toContain("src/lib/kostnadsfri/alina-plan.ts · Never invent");
+  });
+
+  it("opens every order with the same ground rule, before any target", () => {
+    // The rule covers what no row lists: «Måste stå kvar» is the explicit list on top of it.
+    for (const pattern of [/påhitt/, /hemligheter/, /personuppgifter/, /leverantörer eller paket/, /sätter tak/, /även om de inte räknas upp/, /fråga i stället för att ändra/]) {
+      expect(ORDER_GROUND_RULE).toMatch(pattern);
+    }
+    for (const entry of CONTROL_MAP.filter(isEditable)) {
+      const order = buildChangeOrder(entry, { revision: SHA, wish: "Kortare text" }) ?? "";
+      const lines = order.split("\n");
+      expect(lines.filter((line) => line === ORDER_GROUND_RULE), entry.id).toHaveLength(1);
+      expect(lines.indexOf(ORDER_GROUND_RULE), entry.id).toBeLessThan(lines.indexOf(`Rad: ${entry.id} · ${entry.label}`));
+    }
+  });
+
+  it("names the same kind of file for other variants, themes and scaffolds, and only on those rows", () => {
+    for (const entry of CONTROL_MAP.filter(isEditable)) {
+      const order = buildChangeOrder(entry, { revision: SHA }) ?? "";
+      if (!entry.siblings) {
+        expect(order, entry.id).not.toContain("Samma slags fil");
+        continue;
+      }
+      const { noun, pattern, choose } = entry.siblings;
+      const lines = order.split("\n");
+      const heading = `Samma slags fil för andra ${noun} (samma fält, samma regler):`;
+      expect(block(order, heading), entry.id).toEqual([`- ${pattern}`, `  ${choose}`]);
+      // Right after the targets, so the agent reads the two together.
+      expect(lines.indexOf(heading), entry.id).toBeGreaterThan(lines.indexOf("Ändra här:"));
+      expect(lines.indexOf(heading), entry.id).toBeLessThan(lines.indexOf("Så här:"));
+      expect(order, entry.id).toContain("1. Ändra bara det som står under «Ändra här», eller samma fält i den fil under «Samma slags fil» som önskan gäller,");
+    }
+    expect(CONTROL_MAP.filter(({ siblings }) => siblings).map(({ id }) => id)).toEqual(["D3", "E1", "L2"]);
   });
 
   it("warns that a scaffold's hints feed its embeddings, which a PR does not rebuild", () => {
