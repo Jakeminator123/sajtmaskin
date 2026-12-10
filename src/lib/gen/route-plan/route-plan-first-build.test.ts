@@ -8,6 +8,7 @@ import { buildSuggestedPagesContext } from "@/lib/openclaw/suggested-pages-conte
 import { linkSuggestedPagesToAnchors, scopeOnePageDelivery } from "./one-page-delivery";
 import { DEFAULT_FIRST_BUILD_PAGE_COUNT } from "./page-ceiling";
 import { scopeBriefToPlannedPages, suggestedPageBuildPrompt } from "./page-suggestions";
+import { planRoutesWithShadow } from "./route-interpretation";
 import { buildRoutePlan } from "./route-plan-builder";
 import { isExplicitOnePagePlan } from "./route-plan-types";
 
@@ -149,11 +150,12 @@ describe("first build: one page by default", () => {
 
 // F1 and F2 on #2165: one rule, two ways. A choice in the customer's own words
 // turns the default off and is never dropped; ordinary sentences leave it on.
+// The topic test reads only the route plan's `WEBSITE_ROUTE_PATTERNS` (plan
+// §4 rad 26); a phrase it misses keeps the default and becomes a suggestion.
 const TURNS_DEFAULT_OFF = [
   "Vi vill ha en sida för priser och en sida för kontakt.",
   "Lägg gärna till en undersida om priser.",
   "Sidan Om oss ska berätta vår historia.",
-  "Om oss-sidan ska ha bilder på personalen.",
   "Vi behöver en kontaktsida.",
   "Kontaktsidan ska ha en karta.",
   "Prislistan ska ligga på en egen sida.",
@@ -165,10 +167,45 @@ const TURNS_DEFAULT_OFF = [
   "Vi vill ha en bokningssida.",
   "Bygg en hemsida med fyra sidor.",
   "Skapa en ny sida med galleri.",
-  "Sidan för priserna ska vara tydlig.",
   "Vi vill ha en separat sida för bokning.",
   "I want a pricing page.",
 ];
+/** Phrases the patterns miss («priserna» is not «priser»; «oss» alone is no topic): the page becomes a suggestion. */
+const FALLS_TO_SUGGESTION: Array<[phrase: string, path: string]> = [
+  ["Om oss-sidan ska ha bilder på personalen.", "/om-oss"],
+  ["Sidan för priserna ska vara tydlig.", "/priser"],
+];
+/** The four that fell when the topic test lost its own word list (question B): all fall under `interpretation`. */
+const FELL_IN_B: Array<[phrase: string, path: string]> = [
+  ["Sidan Om oss ska berätta vår historia.", "/om-oss"],
+  ["Om oss-sidan ska ha bilder på personalen.", "/om-oss"],
+  ["Vi vill ha en bokningssida.", "/boka"],
+  ["Sidan för priserna ska vara tydlig.", "/priser"],
+];
+const BRIEF_WITH_TOPICS = {
+  pages: [
+    ...BRIEF.pages,
+    { name: "Om oss", path: "/om-oss", purpose: "Berätta om företaget.", sections: [] },
+    { name: "Priser", path: "/priser", purpose: "Visa priserna.", sections: [] },
+  ],
+};
+
+/** The page is a suggestion, and the customer's summary and Alina's context name it. */
+function expectSuggestionReachesCustomerAndAlina(plan: ReturnType<typeof buildRoutePlan>, path: string) {
+  expect(plan.pageCountSource).toBe("default");
+  expect(paths(plan)).not.toContain(path);
+  const suggestion = plan.suggestedPages?.find((page) => page.path === path);
+  expect(suggestion).toBeDefined();
+  const receipt = buildTurnSummaryReceipt({
+    generationMode: "init",
+    files: [{ path: "app/page.tsx", content: "x" }],
+    plannedRoutes: plan.routes,
+    suggestedPages: plan.suggestedPages,
+  });
+  expect(receipt.fallbackSummary).toContain(`(${path})`);
+  const snapshot = buildPersistedOrchestrationSnapshot({ streamMeta: { suggestedPages: plan.suggestedPages }, versionId: "v1", chatId: "c1" });
+  expect(buildSuggestedPagesContext(snapshot, ["/"])).toContain(`Bygg en ny sida på ${path}`);
+}
 const LEAVES_DEFAULT_ON = [
   "Skapa en sida för Kalles VVS i Borås.",
   "Gör en ny sida för Bageriet Linnea.",
@@ -203,6 +240,12 @@ describe("first build: the customer's own words choose the pages", () => {
     expect(paths(plan)).toEqual(["/"]);
   });
 
+  it.each(FALLS_TO_SUGGESTION)("«%s» is not recognised, and its page %s is saved as a suggestion, never dropped", (phrase, path) => {
+    const order = `${ORDER} ${phrase}`;
+    const plan = buildRoutePlan({ ...BASE, prompt: order, originalCustomerPrompt: order, brief: BRIEF_WITH_TOPICS });
+    expectSuggestionReachesCustomerAndAlina(plan, path);
+  });
+
   it("keeps the pages the customer asked for in plain Swedish, as before the default", () => {
     const order = "Bygg en sajt för Snickeri Berg. Vi vill ha en sida för priser och en sida för kontakt.";
     const plan = buildRoutePlan({ ...BASE, prompt: order, originalCustomerPrompt: order, brief: null });
@@ -222,6 +265,52 @@ describe("first build: the customer's own words choose the pages", () => {
       pageCountSource: "customer",
       explicitPageCount: 3,
     });
+  });
+});
+
+describe("first build: the page words follow `matching.routePlan` (plan §4 rad 26)", () => {
+  const withMode = (mode: "keyword" | "shadow" | "interpretation", log?: (message: string, payload: unknown) => void) =>
+    ({ mode: () => mode, log: log ?? (() => {}) });
+  const ASKED = `${ORDER} Vi vill ha en sida för priser och en sida för kontakt.`;
+  const asked = { ...BASE, prompt: ASKED, originalCustomerPrompt: ASKED, brief: BRIEF_WITH_TOPICS };
+
+  it("keyword: the customer's words turn the default off", () => {
+    const { plan } = planRoutesWithShadow(asked, withMode("keyword"));
+    expect(plan.pageCountSource).not.toBe("default");
+    expect(paths(plan).length).toBeGreaterThan(1);
+  });
+
+  it("interpretation: the words are not read; the brief decides, the default holds and the pages are suggestions", () => {
+    const { plan } = planRoutesWithShadow(asked, withMode("interpretation"));
+    expect(paths(plan)).toEqual(["/"]);
+    expect(plan.pageCountSource).toBe("default");
+    expect(plan.suggestedPages?.map(({ path }) => path)).toEqual(expect.arrayContaining(["/priser", "/om-oss", "/tjanster"]));
+    // Byggval's count and a literal path still decide there.
+    const counted = planRoutesWithShadow({ ...asked, pageCountHint: 3 }, withMode("interpretation")).plan;
+    expect(counted.pageCountSource).not.toBe("default");
+    expect(paths(counted)).toHaveLength(3);
+    const literal = `${ORDER} Lägg till en sida på /priser.`;
+    expect(paths(planRoutesWithShadow({ ...asked, prompt: literal, originalCustomerPrompt: literal }, withMode("interpretation")).plan))
+      .toContain("/priser");
+  });
+
+  it.each(FELL_IN_B)("interpretation: «%s» keeps the default, and %s is a suggestion for the customer and Alina", (phrase, path) => {
+    const order = `${ORDER} ${phrase}`;
+    const { plan } = planRoutesWithShadow(
+      { ...BASE, prompt: order, originalCustomerPrompt: order, brief: BRIEF_WITH_TOPICS },
+      withMode("interpretation"),
+    );
+    expectSuggestionReachesCustomerAndAlina(plan, path);
+  });
+
+  it("shadow: today's plan decides, and the difference is logged without steering", () => {
+    const logged: unknown[] = [];
+    const { plan, shadowPlan } = planRoutesWithShadow(asked, withMode("shadow", (_message, payload) => logged.push(payload)));
+    expect(plan).toEqual(planRoutesWithShadow(asked, withMode("keyword")).plan);
+    expect(paths(shadowPlan!)).toEqual(["/"]);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({ point: "routePlan", agreed: ["route:/"], interpretationOnly: [], same: false });
+    expect((logged[0] as { keywordOnly: string[] }).keywordOnly.length).toBeGreaterThan(0);
   });
 });
 

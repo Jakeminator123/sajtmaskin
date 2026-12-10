@@ -129,6 +129,21 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
   ensidesorden ligger kvar oförändrade (ett uttryckligt antal, ingen
   sidordlista); de tas med i PR-6 eller PR-11. Utan briefsidor blir planen
   startsidan plus mallens standardsidor.
+- Rad 26, tillägg 2026-12-10 (#2165, första bygget en sida): en hemsidas
+  första bygge gör en sida när kunden inte valt antal, och övriga sidor sparas
+  som förslag. `route-plan/first-build-page-scope.ts` avgör om kundens ord
+  ändå ber om sidor (`customerAskedForPages`: satsramar som «sida för/om/med
+  X», «sidan X», «X-sida», «flera/separata sidor», «undersida», «lägg till en
+  sida») och om ett sidantal i texten gäller sajten (`isSitePageCount`, en
+  skärpning av det uttryckliga antalet). Filen har ingen egen ordlista: ämnet
+  prövas bara mot `WEBSITE_ROUTE_PATTERNS` på den här raden.
+  `customerAskedForPages` läses bara där sidorden läses (`promptPages`, alltså
+  `keyword` och `shadow`). I `interpretation` är den förbigången, och
+  standarden gäller där också. En fras som ramarna eller mönstren missar
+  tappas inte: sidan blir ett förslag. Skuggans `route:`-diff visar
+  skillnaden. Kundens sidönskemål i fri text ska komma ur tolkarens fält i
+  PR-6 eller PR-11, och då tas filen bort (`isSitePageCount` följer
+  sidantalet ur texten dit).
 - Rad 28: `QUALITY_PREMIUM_KEYWORDS` läses inte; `qualityBar` och Byggvals
   komplexitet styr som i dag.
 - Rad 45: prompt-orkestreringens strategi (komprimering av långa prompter)
@@ -295,7 +310,7 @@ Tolkningsfälten (`requested[]`, `turn`, `starter` m.fl.) beskrivs i §5.3. "Sä
 | 23 | `pre-generation-contracts.ts:54-71, 443-518` + `manifest.json:484-721` `matchPatterns` (t.ex. `"\\bcheckout\\b"` → Stripe, `:650`) | Integrationskontrakt (nycklar, integrationsscope) ur kundtext **och briefens prosa** | A | "Invariant (preview-first)" | del. (PR-0: `checkout` borttaget ur Stripe-regeln; PR-2: böjd kassa bara som "gå/fortsätt (vidare) till kassan") | Ingen F3-kontraktsplan när kunden ber om Stripe | `requested[]` med `capability: payments` och `provider: stripe` → kontrakt. Aldrig ur briefens prosa. Öppet till PR-4 (granskningen av #2035): imperativet "Gå till kassan och betala" om en fysisk kassa ger Stripe (N2), och presens ("Kunden lägger varor i varukorgen och går till kassan") ger ingen betalning på ordvägen sedan PR-0. Tolkningen avgör båda | 0 | O, S |
 | 24 | `pre-generation-contracts.ts:313-343, 925` | `dataMode = persisted` på "save", "portal", "crm" → databasstandard | B | Datapersistens | orörd | – | `interpretation.dataMode` med citat | 0 | O, S |
 | 25 | `audit-handoff.ts:599-622` | Sajtanalysen: formulär → `contact-form`; galleri; **en adress ensam → karta**; `includes("boka")` → bokning | A | H05 (formulär) | del. (H05; PR-0: adressen ger ingen karta och läses inte som ord) | Analyserade funktioner följer inte med | Analysfakta går in i briefen (`auditContext`), som avgör. Hårda integrationer ur en analys blir bara förslag | 0 | O, S |
-| 26 | `route-plan/route-patterns.ts:30-90` → `planning-helpers.ts:1073-1087`, namngivna sidor `:596-690`, sidantal `:891-936`, lägg till sida `:314-316` (borttagning `:274-310` = V) | Obligatoriska sidor (`/booking`, `/work`, `/login` …), ASCII `\b` | A | Union med briefen | orörd | Sidor saknas | `brief.pages` (finns), `turn.pages.add/remove` | 0 | O, E |
+| 26 | `route-plan/route-patterns.ts:30-90` → `planning-helpers.ts:1073-1087`, namngivna sidor `:596-690`, sidantal `:891-936`, lägg till sida `:314-316` (borttagning `:274-310` = V); `route-plan/first-build-page-scope.ts` (#2165: ber kundens ord om sidor trots första byggets en sida, ämnet bara ur `WEBSITE_ROUTE_PATTERNS`; förbigången i `interpretation`, tas bort i PR-6/PR-11) | Obligatoriska sidor (`/booking`, `/work`, `/login` …), ASCII `\b` | A | Union med briefen | orörd | Sidor saknas | `brief.pages` (finns), `turn.pages.add/remove` | 0 | O, E |
 | 27 | `build-spec/policy-inference.ts:134-188` `inferChangeScope` + `prompt-patterns.ts:22-150` | `changeScope` → snabb verifiering (`:322-327`), lätt kontext (`:332-365`), recept, finalize-policy | B | Kostnad och fart | orörd | Lätt kontext eller snabb verifiering på fel tur | `turn.kind` | 0 | O, E, S |
 | 28 | `policy-inference.ts:120-132, 290` `QUALITY_PREMIUM_KEYWORDS` | `qualityTarget = premium` (större budget) | C | Kvalitet | orörd | – | `brief.qualityBar` (finns) + Byggval `complexityHint` (klick) | 0 | O |
 | 29 | `prompt-patterns.ts:106, 156` `TARGETED_REPAIR_PATTERNS` (`resolve-base.ts:72, 920`) | Riktad reparation: frys recept, normal kontext | B | A4 | orörd | – | Maskinturer bär redan meta; kundtur → `turn.kind = "repair"` | 0 | O |

@@ -500,6 +500,9 @@ export function buildRoutePlan(params: {
   // ("Sidor: Start, Historik, …", "/legal"), asked for ("en sida för priser",
   // "flera sidor", "kontaktsidan"; `customerAskedForPages`) or counted as the
   // site's structure turn the default off, and the order is planned as before.
+  // `customerAskedForPages` reads page words (plan §4 rad 26), so it follows
+  // `promptPages`: under `matching.routePlan: interpretation` only the brief,
+  // Byggval's count, literal `/paths` and brief pages the order names decide.
   const firstBuildPageCount = params.firstBuildPageCount === undefined
     ? DEFAULT_FIRST_BUILD_PAGE_COUNT
     : params.firstBuildPageCount;
@@ -508,7 +511,8 @@ export function buildRoutePlan(params: {
     customerPageCount !== null &&
     (structuredPageCount !== null || customerPageCount === 1 || isSitePageCount(customerWords) || isSitePageCount(prompt));
   const customerNamedPages =
-    explicitNamedPages.some(({ path }) => normalizeRoutePath(path) !== "/") || customerAskedForPages(customerWords);
+    explicitNamedPages.some(({ path }) => normalizeRoutePath(path) !== "/") ||
+    (readsPromptPages && customerAskedForPages(customerWords));
   const firstBuildDefault =
     typeof firstBuildPageCount === "number" &&
     Number.isInteger(firstBuildPageCount) &&
