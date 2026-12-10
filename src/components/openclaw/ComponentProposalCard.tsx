@@ -68,6 +68,7 @@ export function ComponentProposalCard({ action, messageId, target }: {
   const [route, setRoute] = useState(action.route);
   const [pendingItemId, setPendingItemId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [afterSend, setAfterSend] = useState<string | null>(null);
   const enabled = isLive && !disposition;
 
   useEffect(() => {
@@ -98,9 +99,12 @@ export function ComponentProposalCard({ action, messageId, target }: {
 
   if (disposition) {
     return (
-      <p role="status" className={STATUS_CLASS}>
-        {disposition === "sent" ? "Blockvalet skickades till byggmotorn." : "Du avstod från förslagen. Inget ändrades."}
-      </p>
+      <>
+        <p role="status" className={STATUS_CLASS}>
+          {disposition === "sent" ? "Blockvalet skickades till byggmotorn." : "Du avstod från förslagen. Inget ändrades."}
+        </p>
+        {afterSend ? <p role="alert" className={STATUS_CLASS}>{afterSend}</p> : null}
+      </>
     );
   }
   if (!isLive) {
@@ -152,6 +156,16 @@ export function ComponentProposalCard({ action, messageId, target }: {
     proposalsInFlight.add(key);
     setPendingItemId(item.id);
     setError(null);
+    let accepted = false;
+    // Kortet släpps när buildern har tagit emot valet, inte när bygget är klart
+    // minuter senare. Valet räknas då som skickat och går inte att göra om.
+    const markSent = () => {
+      accepted = true;
+      resolvedProposals.set(key, "sent");
+      setDisposition("sent");
+      setOpen(false);
+      setPendingItemId(null);
+    };
     try {
       const result = await acceptComponentProposalItem({
         proposal, item, route, adjustments, base, target, order, customerRequest,
@@ -160,17 +174,19 @@ export function ComponentProposalCard({ action, messageId, target }: {
           return current.scopeKey !== scopeKey || current.messages.findLast((message) =>
             message.role === "user" && classifyAgentMessage(message) === "chat")?.id !== lastCustomerId;
         },
+        onAccepted: markSent,
       });
-      if (result.ok) {
-        resolvedProposals.set(key, "sent");
-        setDisposition("sent");
-        setOpen(false);
+      if (accepted) {
+        // Bygget startade men avbröts eller misslyckades; byggloggen äger resten.
+        if (!result.ok) setAfterSend(result.error);
+      } else if (result.ok) {
+        markSent();
       } else {
         setError(result.error);
       }
     } finally {
       proposalsInFlight.delete(key);
-      setPendingItemId(null);
+      if (!accepted) setPendingItemId(null);
     }
   };
 
@@ -198,10 +214,13 @@ export function ComponentProposalCard({ action, messageId, target }: {
         </Button>
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={decline}>Avstå</Button>
       </div>
+      {busy && !open ? <p role="status" className={STATUS_CLASS}>Skickar blockvalet till byggmotorn…</p> : null}
       {error && !open ? <p role="alert" className="text-destructive text-xs">{error}</p> : null}
       <ComponentProposalSurface
         open={open}
-        onOpenChange={(next) => { if (!busy) setOpen(next); }}
+        // Ytan går att stänga under utskicket: valet fortsätter i kortet, och
+        // ett nej syns här under med beskedet.
+        onOpenChange={setOpen}
         proposal={proposal}
         routes={routes}
         route={route}
