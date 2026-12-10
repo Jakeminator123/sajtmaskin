@@ -114,7 +114,7 @@ function Row({
   envStatus: Readonly<Record<string, EnvStatus>>;
 }) {
   const editable = isEditable(row);
-  const rowEnv = Object.fromEntries((row.envKeys ?? []).map((key) => [key, envStatus[key] ?? "inte satt"])) as Record<
+  const rowEnv = Object.fromEntries((row.envKeys ?? []).map(({ key }) => [key, envStatus[key] ?? "inte satt"])) as Record<
     string,
     EnvStatus
   >;
@@ -139,12 +139,15 @@ function Row({
         <div className="flex flex-col gap-0.5 text-[11px]" data-testid={`env-${row.id}`}>
           <span className="font-medium">Miljövariabler som går före koden:</span>
           <ul className="flex flex-col gap-0.5">
-            {row.envKeys.map((key) => (
-              <li key={key} className="flex flex-wrap items-center gap-1.5">
-                <code className="break-all">{key}</code>
-                <Badge variant="outline" className={ENV_STATUS_CLASS[rowEnv[key] ?? "inte satt"]}>
-                  {ENV_STATUS_LABEL[rowEnv[key] ?? "inte satt"]}
-                </Badge>
+            {row.envKeys.map(({ key, scope }) => (
+              <li key={key} className="flex flex-col gap-0.5">
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <code className="break-all">{key}</code>
+                  <Badge variant="outline" className={ENV_STATUS_CLASS[rowEnv[key] ?? "inte satt"]}>
+                    {ENV_STATUS_LABEL[rowEnv[key] ?? "inte satt"]}
+                  </Badge>
+                </span>
+                <span className="text-muted-foreground">Styr: {scope}</span>
               </li>
             ))}
           </ul>
@@ -157,6 +160,18 @@ function Row({
           <span className="text-[11px] font-medium">Läs, ändra inte:</span>
           <Sources refs={row.context} revision={revision} />
         </>
+      )}
+      {row.mustKeep && (
+        <div className="flex flex-col gap-0.5 text-[11px]" data-testid={`keep-${row.id}`}>
+          <span className="font-medium">Måste stå kvar:</span>
+          <ul className="flex flex-col gap-0.5">
+            {row.mustKeep.map(({ file, text, why }) => (
+              <li key={`${file}-${text}`}>
+                <code className="break-all">{text}</code> <span className="text-muted-foreground">i {file.split("/").pop()}: {why}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {row.view && (
         <Link href={CONTROL_VIEWS[row.view].href} className="text-xs underline">

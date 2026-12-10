@@ -48,7 +48,8 @@ const FOLLOWS_TIER = "selected_build_model";
 /**
  * A trimmed, non-empty value wins: the rule `canonicalModelIdToOwnModelId`
  * (models per tier) and `readStringEnv` in `gen/defaults.ts` (briefing models)
- * apply. Neither rejects a value, so set means used.
+ * apply. Neither rejects a value; what a set variable reaches is the row's
+ * `envKeys[].scope`.
  */
 function envIsSet(key: string): boolean {
   return Boolean(process.env[key]?.trim());
@@ -65,7 +66,7 @@ const STATUS_BY_SOURCE: Record<EnvSettingSource, EnvStatus> = { env: "satt", uns
 
 /** Every variable a row names (`envKeys`): set, unset or rejected where the page runs. Status words only. */
 export function readEnvStatus(): Record<string, EnvStatus> {
-  const keys = new Set(CONTROL_MAP.flatMap(({ envKeys = [] }) => envKeys));
+  const keys = new Set(CONTROL_MAP.flatMap(({ envKeys = [] }) => envKeys.map(({ key }) => key)));
   return Object.fromEntries(
     [...keys].map((key) => [key, STATUS_BY_SOURCE[AI_OPENING_IMAGE_SOURCES[key] ?? (envIsSet(key) ? "env" : "unset")]]),
   );

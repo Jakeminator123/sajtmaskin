@@ -77,7 +77,7 @@ describe("control map values", () => {
       SAJTMASKIN_BRIEF_MODEL: "satt",
       SAJTMASKIN_ASSIST_MODEL: "inte satt",
     });
-    const keys = new Set(CONTROL_MAP.flatMap(({ envKeys = [] }) => envKeys));
+    const keys = new Set(CONTROL_MAP.flatMap(({ envKeys = [] }) => envKeys.map(({ key }) => key)));
     expect(new Set(Object.keys(readEnvStatus()))).toEqual(keys);
   });
 

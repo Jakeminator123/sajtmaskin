@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { getAiModelsManifest, getBriefingEnvKeysFromManifest } from "@/lib/ai-models/load-manifest";
@@ -8,6 +8,22 @@ import { CONTROL_AREAS, CONTROL_MAP, CONTROL_VIEWS, getControlRow, isEditable, t
 const ROOT = join(__dirname, "../../..");
 
 const key = ({ file, symbol }: SourceRef) => `${file} · ${symbol}`;
+
+const envKeyNames = (id: string) => getControlRow(id)?.envKeys?.map(({ key: name }) => name);
+
+/** Runtime code under src/: no tests and not the map itself, which names every target. */
+function runtimeSources(dir = join(ROOT, "src")): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return path === join(ROOT, "src/lib/atlas") ? [] : runtimeSources(path);
+    return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [readFileSync(path, "utf8")] : [];
+  });
+}
+
+/** A read of a JSON key: `.key`, `?.key`, `["key"]` or the key as a string. A type member alone (`key: string`) is no read. */
+function readsJsonKey(code: string, name: string): boolean {
+  return new RegExp(`[.?]${name}\\b|["'\`]${name}["'\`]`).test(code);
+}
 
 describe("control map (/admin/atlas)", () => {
   it("has 113 rows with unique ids", () => {
@@ -60,15 +76,89 @@ describe("control map (/admin/atlas)", () => {
     expect(getControlRow("L6")?.context?.map(key)).toContain("src/lib/kostnadsfri/alina-plan.ts · NO_INVENTION");
   });
 
+  it("never points a change at a JSON key that no runtime code under src/ reads", () => {
+    const code = runtimeSources();
+    const unread = CONTROL_MAP.filter(isEditable).flatMap(({ id, sources }) =>
+      sources
+        .filter(({ file, symbol }) => file.endsWith(".json") && /^"\w+"$/.test(symbol))
+        .filter(({ symbol }) => !code.some((text) => readsJsonKey(text, symbol.slice(1, -1))))
+        .map((ref) => `${id}: ${key(ref)}`),
+    );
+    expect(unread).toEqual([]);
+  });
+
+  it("keeps every must-keep text inside the row's own targets, where it still stands", () => {
+    const wrong = CONTROL_MAP.flatMap(({ id, kind, sources, mustKeep = [] }) =>
+      mustKeep
+        .filter(({ file, text, why }) =>
+          !isEditable({ kind }) ||
+          !why.trim() ||
+          !sources.some((ref) => ref.file === file) ||
+          !readFileSync(join(ROOT, file), "utf8").includes(text),
+        )
+        .map(({ file, text }) => `${id}: ${file} · ${text}`),
+    );
+    expect(wrong).toEqual([]);
+    // L6's catalogue carries the rule against invented facts itself: the reference and its own bans.
+    expect(getControlRow("L6")?.mustKeep?.map(({ text }) => text)).toEqual(
+      expect.arrayContaining(["${NO_INVENTION}", "Never invent"]),
+    );
+  });
+
+  it("points B9 at the texts that drive its guidance", () => {
+    const b9 = getControlRow("B9");
+    expect(b9?.sources.every(({ file }) => file === "src/lib/gen/guidance-resolvers.ts")).toBe(true);
+    expect(b9?.sources.map(({ symbol }) => symbol)).toEqual(
+      expect.arrayContaining(["buildDomainStructureHints", "resolveMotionGuidance", "resolveQualityBarGuidance", "resolveSeasonalPaletteGuidance"]),
+    );
+  });
+
+  it("never offers C1's rule for customer design decisions through H2", () => {
+    // DESIGN_DECISION_GUIDANCE is sent only inside the customer-intent rules (C1, locked).
+    const h2 = getControlRow("H2");
+    expect(h2?.sources.map(({ symbol }) => symbol)).not.toContain("DESIGN_DECISION_GUIDANCE");
+    expect(h2?.context?.map(({ symbol }) => symbol)).toContain("DESIGN_DECISION_GUIDANCE");
+  });
+
+  it("says K5's prompt only runs when the AI image is switched on", () => {
+    const k5 = getControlRow("K5");
+    expect(k5?.reason).toContain(AI_OPENING_IMAGE_ENV_KEYS.enabled);
+    expect(k5?.context?.map(({ symbol }) => symbol)).toContain("createOpeningAiImageSession");
+  });
+
+  it("names the chat's fallback texts on L11 and keeps it view only", () => {
+    const l11 = getControlRow("L11");
+    expect(l11?.kind).toBe("visa");
+    expect(l11?.sources.map(key)).toContain("src/components/openclaw/OpenClawChat.tsx · getKostnadsfriSurfaceContent");
+    expect(l11?.reason).not.toMatch(/inga standardvärden/);
+  });
+
   it("names the environment variables that outrank a default, from the code that reads them", () => {
-    expect(getControlRow("K4")?.envKeys).toEqual(Object.values(AI_OPENING_IMAGE_ENV_KEYS));
-    expect(getControlRow("J4")?.envKeys).toEqual(Object.values(getBriefingEnvKeysFromManifest()));
-    expect(getControlRow("J1")?.envKeys).toEqual(Object.values(getAiModelsManifest().buildProfiles.envKeys));
+    expect(envKeyNames("K4")).toEqual(Object.values(AI_OPENING_IMAGE_ENV_KEYS));
+    expect(envKeyNames("J4")).toEqual(Object.values(getBriefingEnvKeysFromManifest()));
+    expect(envKeyNames("J1")).toEqual(Object.values(getAiModelsManifest().buildProfiles.envKeys));
     const policy = readFileSync(join(ROOT, "config/env-policy.json"), "utf8");
     const unknown = CONTROL_MAP.flatMap(({ id, envKeys = [] }) =>
-      envKeys.filter((envKey) => !policy.includes(`"${envKey}"`)).map((envKey) => `${id}: ${envKey}`),
+      envKeys.filter(({ key: name }) => !policy.includes(`"${name}"`)).map(({ key: name }) => `${id}: ${name}`),
     );
     expect(unknown).toEqual([]);
+    // «Set» must not read as «decides everything»: every variable says what it reaches.
+    const unscoped = CONTROL_MAP.flatMap(({ id, envKeys = [] }) =>
+      envKeys.filter(({ scope }) => !scope?.trim()).map(({ key: name }) => `${id}: ${name}`),
+    );
+    expect(unscoped).toEqual([]);
+  });
+
+  it("lets J4 change the per-tier brief models, and says the builder's default never reads the assist variable", () => {
+    const j4 = getControlRow("J4");
+    // The server auto-brief takes perTierBriefing[tier].briefingModel before briefing.defaults.
+    expect(getAiModelsManifest().perTierBriefing).toBeTruthy();
+    expect(j4?.sources.map(key)).toEqual([
+      'config/ai_models/manifest.json · "briefing"',
+      'config/ai_models/manifest.json · "perTierBriefing"',
+    ]);
+    const assist = j4?.envKeys?.find(({ key: name }) => name === "SAJTMASKIN_ASSIST_MODEL");
+    expect(assist?.scope).toMatch(/Når inte byggarens förval/);
   });
 
   it("never offers a row with risk 4–5 for change", () => {

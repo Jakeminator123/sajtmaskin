@@ -70,8 +70,38 @@ describe("change order", () => {
     expect(env.join("\n")).toContain("SAJTMASKIN_AI_OPENING_IMAGE_BUDGET_SEK: satt i miljön där kartan visades, men värdet avvisas");
     expect(env.join("\n")).toContain("En PR ändrar bara standardvärdet");
     const j4 = buildChangeOrder(row("J4"), { revision: SHA }) ?? "";
-    expect(block(j4, "Miljövariabler som går före koden:")).toContain("- SAJTMASKIN_BRIEF_MODEL: okänt om den är satt");
+    const j4Env = block(j4, "Miljövariabler som går före koden:");
+    expect(j4Env).toContain("- SAJTMASKIN_BRIEF_MODEL: okänt om den är satt");
     expect(buildChangeOrder(row("F3"), { revision: SHA })).not.toContain("Miljövariabler");
+    // Each variable says what it decides, so «satt» is not read as «decides everything».
+    for (const { key, scope } of row("J4").envKeys ?? []) {
+      expect(j4Env[j4Env.findIndex((line) => line.startsWith(`- ${key}:`)) + 1], key).toBe(`  Styr: ${scope}`);
+    }
+    expect(j4Env.join("\n")).toMatch(/SAJTMASKIN_ASSIST_MODEL[^\n]*\n {2}Styr: [^\n]*Når inte byggarens förval/);
+  });
+
+  it("lists the texts that must stay, for every row that names them", () => {
+    const heading = "Måste stå kvar (regler i texten, ta inte bort dem):";
+    for (const entry of CONTROL_MAP.filter(isEditable)) {
+      const order = buildChangeOrder(entry, { revision: SHA }) ?? "";
+      const keep = block(order, heading);
+      if (!entry.mustKeep?.length) {
+        expect(order, entry.id).not.toContain(heading);
+        continue;
+      }
+      for (const { file, text, why } of entry.mustKeep) {
+        expect(keep, entry.id).toContain(`- ${file} · ${text}`);
+        expect(keep, entry.id).toContain(`  ${why}`);
+      }
+      expect(order, entry.id).toContain("Det som står under «Måste stå kvar» finns kvar efteråt.");
+    }
+    const l6 = block(buildChangeOrder(row("L6"), { revision: SHA }) ?? "", heading).join("\n");
+    expect(l6).toContain("src/lib/kostnadsfri/alina-plan.ts · ${NO_INVENTION}");
+    expect(l6).toContain("src/lib/kostnadsfri/alina-plan.ts · Never invent");
+  });
+
+  it("warns that a scaffold's hints feed its embeddings, which a PR does not rebuild", () => {
+    expect(buildChangeOrder(row("D3"), { revision: SHA })).toMatch(/Varning: [^\n]*embedding/);
   });
 
   it("gives no order for locked or view-only rows", () => {

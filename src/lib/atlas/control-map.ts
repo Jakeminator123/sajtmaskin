@@ -12,8 +12,9 @@
  * for an agent (`change-order.ts`); the edit itself is a PR. On an editable
  * row, `sources` are the only places the order says to change; loaders,
  * schemas and rules owned by a locked row go in `context`, which the order
- * lists as read-only. `control-map.test.ts` holds that no change target is a
- * locked row's source.
+ * lists as read-only, and a rule written inside a target goes in `mustKeep`.
+ * `control-map.test.ts` holds that no change target is a locked row's source
+ * and that no target is a JSON key the running code never reads.
  */
 
 import type { SourceRef } from "./prompt-atlas-registry";
@@ -73,6 +74,22 @@ export type ControlViewId = keyof typeof CONTROL_VIEWS;
 
 export type Risk = 1 | 2 | 3 | 4 | 5;
 
+/** Text inside one of an editable row's targets that carries a rule, so every change keeps it. */
+export interface KeepRef {
+  file: string;
+  /** The exact text, as it stands in the file. */
+  text: string;
+  /** What the text protects, for the page and the order. */
+  why: string;
+}
+
+/** An environment variable that outranks a default, with what it decides where it is set. */
+export interface EnvKeyRef {
+  key: string;
+  /** What the variable reaches and what it does not, so «set» is not read as «decides everything». */
+  scope: string;
+}
+
 export interface ControlRow {
   /** Inventory id (A1–N4). */
   id: string;
@@ -83,12 +100,14 @@ export interface ControlRow {
   sources: readonly SourceRef[];
   /** Read for context, never changed by the row's order: loaders, schemas, rules owned by a locked row. */
   context?: readonly SourceRef[];
+  /** Rules written inside the targets: the order says they stay. Each file is one of `sources`. */
+  mustKeep?: readonly KeepRef[];
   /**
    * Environment variables that outrank the default in `sources`, as the code
    * that reads them names them. A PR changes only that default; where a
    * variable is set, it wins and is changed in Vercel.
    */
-  envKeys?: readonly string[];
+  envKeys?: readonly EnvKeyRef[];
   kind: ControlKind;
   /** Why the row has its kind, with its limits. Required for every row; shown on the page and in the order. */
   reason: string;
@@ -120,6 +139,16 @@ const VARIANT_PROSE_WARNING =
 
 const MODEL_LOCK_REASON =
   "Risk 4: ett modell-id utan nyckel eller kvot i miljön stoppar alla byggen på nivån. Ändras med ett kostnadsbeslut, inte med en order härifrån.";
+
+const GUIDANCE = "src/lib/gen/guidance-resolvers.ts";
+const AI_IMAGE = "src/lib/gen/post-process/ai-opening-image.ts";
+const LANDING_MANIFEST = "src/lib/gen/scaffolds/landing-page/manifest.ts";
+
+/** J1: a tier's own build model, which phases that follow the tier use. */
+const tierModelEnv = (tier: string, key: string): EnvKeyRef => ({
+  key,
+  scope: `Nivån ${tier}s egen kodmodell, för de steg som phaseRouting låter följa nivåns modell. Inte steg med egen modell (J2) och inte briefen.`,
+});
 
 export const CONTROL_MAP: readonly ControlRow[] = [
   // A. prompt-core
@@ -180,9 +209,15 @@ export const CONTROL_MAP: readonly ControlRow[] = [
     reason: "Kontrakt med kompilatorn och förhandsvisningen.", riskNote: "Kompilerings- och hydreringsfel.",
     sources: [s("src/lib/gen/system-prompt/build-dynamic-context.ts", "renderScaffoldProtectedPathsBlock"), s(`${SECTIONS}/routing-and-tooling.ts`, "renderHydrationDeterminismBlock"), s(`${SECTIONS}/routing-and-tooling.ts`, "renderAppRouterModuleContractBlock"), s(`${SECTIONS}/routing-and-tooling.ts`, "renderRequiredImportsChecklistBlock")] },
   { id: "B9", area: "B", label: "Vägledning: bransch, struktur, rörelse, kvalitetsnivå, säsongsfärger", kind: "pr", risk: 3, view: "promptatlas",
-    reason: "Branschtexterna är innehåll. Branschernas id (DOMAIN_PROFILES) bär briefens schema och valideringen och byts inte.", riskNote: "En frisör får restaurangsidor.",
-    sources: [s("src/lib/gen/guidance-resolvers.ts", "buildDomainStructureHints"), s("src/lib/gen/guidance-resolvers.ts", "resolveSeasonalPaletteGuidance"), s("config/domain-rules.json", "\"briefHint\"")],
-    context: [s("src/lib/builder/domain-inference.ts", "DOMAIN_PROFILES")],
+    reason: "Texterna i guidance-resolvers.ts är innehåll. Urvalet mellan briefens värden och ordlistorna (resolveGuidanceBlocks), kontraktsraderna mot betalning och databas och branschernas id (DOMAIN_PROFILES) rörs inte. Kundens bortval stryker hela meningar som föreslår kontaktformulär, bokning eller butik, så sådana förslag står i egna meningar. Fältet briefHint i config/domain-rules.json läses inte av någon kod.", riskNote: "En frisör får restaurangsidor.",
+    proseWarning: "Två meningar står på två ställen. «Go bold: …» finns i både resolveQualityBarGuidance och resolveQualityBarFromBrief. «Use a subject-led palette …» finns i resolveSeasonalPaletteGuidance och i briefens säsongsgren i resolveGuidanceBlocks: ändra den meningen likadant där, men inte logiken runt den.",
+    sources: [s(GUIDANCE, "buildDomainStructureHints"), s(GUIDANCE, "MOTION_GUIDANCE"), s(GUIDANCE, "resolveMotionGuidance"), s(GUIDANCE, "QUALITY_BAR_GUIDANCE"), s(GUIDANCE, "CLEAN_QUALITY_GUIDANCE"), s(GUIDANCE, "resolveQualityBarGuidance"), s(GUIDANCE, "resolveQualityBarFromBrief"), s(GUIDANCE, "resolveSeasonalPaletteGuidance")],
+    context: [s(GUIDANCE, "resolveGuidanceBlocks"), s(GUIDANCE, "buildDomainContractHints"), s(`${SECTIONS}/brief-visual-media.ts`, "renderGuidanceBlocks"), s("src/lib/builder/domain-inference.ts", "DOMAIN_PROFILES")],
+    mustKeep: [
+      { file: GUIDANCE, text: "only when confirmed.", why: "Inga påhittade kontaktuppgifter, priser eller öppettider; testet kräver meningen per bransch." },
+      { file: GUIDANCE, text: "only when the order has images", why: "Foton föreslås bara när beställningen har bilder." },
+      { file: GUIDANCE, text: "prefers-reduced-motion", why: "Sajten ska fungera utan animation." },
+    ],
     guards: ["src/lib/gen/guidance-resolvers.test.ts"] },
   { id: "B10", area: "B", label: "Briefens innehåll i prompten (sidor, måsten, undvik, identitet, bilder, SEO)", kind: "visa", risk: 2, view: "promptatlas",
     reason: "Skrivs av briefen per bygge.",
@@ -240,8 +275,14 @@ export const CONTROL_MAP: readonly ControlRow[] = [
     reason: "Startkoden bär alla byggen på scaffolden.",
     sources: [s("src/lib/gen/scaffolds/landing-page/files/app/layout.tsx", "Inter")] },
   { id: "D3", area: "D", label: "Scaffoldens prompttips och kvalitetslista", kind: "pr", risk: 3, view: "promptatlas",
-    reason: "Korta textlistor, en per scaffold (manifest.ts i scaffoldens mapp).",
-    sources: [s("src/lib/gen/scaffolds/landing-page/manifest.ts", "promptHints"), s("src/lib/gen/scaffolds/landing-page/manifest.ts", "qualityChecklist")],
+    reason: "Korta textlistor, en per scaffold (manifest.ts i scaffoldens mapp). Kvalitetslistan slås ihop med en genererad forskningsfil som inte ändras för hand.",
+    proseWarning: "promptHints och kvalitetslistan ingår också i scaffoldens embeddingtext. En PR bygger inte om indexet: scaffoldvalet jämför med den gamla texten tills embeddings byggs om och läggs i Blob, och det kräver ett eget uppdrag.",
+    sources: [s(LANDING_MANIFEST, "promptHints"), s(LANDING_MANIFEST, "qualityChecklist")],
+    context: [s("src/lib/gen/scaffolds/scaffold-embeddings-core.ts", "buildEmbeddingText"), s("src/lib/gen/scaffolds/scaffold-research.ts", "scaffold-research.generated.json")],
+    mustKeep: [
+      { file: LANDING_MANIFEST, text: "never invent customer identities or quotes", why: "Inga påhittade kunder, omdömen eller citat." },
+      { file: LANDING_MANIFEST, text: "never auto-redirect from a sub-route", why: "Undersidor står på egna ben; en omdirigering till startsidan bryter rutterna." },
+    ],
     guards: ["src/lib/gen/scaffolds/scaffold-manifest-validation.test.ts"] },
   { id: "D4", area: "D", label: "Serialiseringsläge (inspiration eller struktur)", kind: "visa", risk: 3, view: "promptatlas",
     reason: "Logik.",
@@ -325,9 +366,14 @@ export const CONTROL_MAP: readonly ControlRow[] = [
   { id: "H1", area: "H", label: "Briefens systemprompt med kapabilitetsregler", kind: "låst", risk: 4,
     reason: "Kopplad till schema och policy.", riskNote: "Schemafel, eller fel kapabiliteter på alla byggen.",
     sources: [s("src/lib/builder/site-brief-generation.ts", "BRIEF_SYSTEM_PROMPT")] },
-  { id: "H2", area: "H", label: "Kompositionsval (bildledd, typledd, innehållsledd) och designbeslut", kind: "pr", risk: 3,
-    reason: "Designvägledning. Fältnamnen (designCompositions, designDecisions) hör till briefens schema och byts inte.",
-    sources: [s("src/lib/builder/design-plan.ts", "COMPOSITION_OPTIONS_GUIDANCE"), s("src/lib/builder/design-plan.ts", "DESIGN_DECISION_GUIDANCE")] },
+  { id: "H2", area: "H", label: "Kompositionsval (bildledd, typledd, innehållsledd)", kind: "pr", risk: 3,
+    reason: "Designvägledning till briefen. Fältnamnen (designCompositions, sectionNeeds) hör till briefens schema och byts inte. Regeln för designDecisions skickas bara med kundtolkningens regler (C1, låst) och ändras inte härifrån.",
+    sources: [s("src/lib/builder/design-plan.ts", "COMPOSITION_OPTIONS_GUIDANCE")],
+    context: [s("src/lib/builder/design-plan.ts", "DESIGN_DECISION_GUIDANCE"), s("src/lib/builder/customer-intent.ts", "buildCustomerIntentGuidance")],
+    mustKeep: [
+      { file: "src/lib/builder/design-plan.ts", text: "Keep customer facts, choices, exclusions", why: "Kundens fakta, val och bortval står fast i varje förslag." },
+      { file: "src/lib/builder/design-plan.ts", text: "Never invent assets", why: "Inga påhittade bilder, siffror, påståenden, tjänster eller sektioner." },
+    ] },
   { id: "H3", area: "H", label: "Vägledning för öppningsbildens sökfråga", kind: "pr", risk: 3,
     reason: "Vägledning. Formatet kontrolleras av ett mönster i koden (OPENING_PHOTO_QUERY) som inte ändras; vägledningen får inte be om något mönstret avvisar.", riskNote: "Sämre fototräffar.",
     sources: [s("src/lib/builder/site-brief-generation.ts", "OPENING_PHOTO_QUERY_GUIDANCE")],
@@ -383,7 +429,12 @@ export const CONTROL_MAP: readonly ControlRow[] = [
   { id: "J1", area: "J", label: "Kodmodell per kvalitetsnivå", kind: "låst", risk: 4, view: "grundval",
     reason: MODEL_LOCK_REASON, riskNote: "Fel id: bygget faller. Fel val: dyrare modell.",
     sources: [s(MANIFEST, "\"buildProfiles\""), s("config/env-policy.json", "SAJTMASKIN_MODEL_PREMIUM"), s("src/lib/models/catalog.ts", "canonicalModelIdToOwnModelId")],
-    envKeys: ["SAJTMASKIN_MODEL_PREMIUM", "SAJTMASKIN_MODEL_PRO", "SAJTMASKIN_MODEL_MAX", "SAJTMASKIN_MODEL_CODEX", "SAJTMASKIN_MODEL_ANTHROPIC", "SAJTMASKIN_MODEL_ULTRA", "SAJTMASKIN_MODEL_ULTRA_OPUS", "SAJTMASKIN_MODEL_SUPER"],
+    envKeys: [
+      tierModelEnv("premium", "SAJTMASKIN_MODEL_PREMIUM"), tierModelEnv("pro", "SAJTMASKIN_MODEL_PRO"),
+      tierModelEnv("max", "SAJTMASKIN_MODEL_MAX"), tierModelEnv("codex", "SAJTMASKIN_MODEL_CODEX"),
+      tierModelEnv("anthropic", "SAJTMASKIN_MODEL_ANTHROPIC"), tierModelEnv("ultra", "SAJTMASKIN_MODEL_ULTRA"),
+      tierModelEnv("ultra-opus", "SAJTMASKIN_MODEL_ULTRA_OPUS"), tierModelEnv("super", "SAJTMASKIN_MODEL_SUPER"),
+    ],
     guards: ["src/lib/ai-models/manifest-parity.test.ts"] },
   { id: "J2", area: "J", label: "Modell per steg (planerare, generator, fixer, verifierare) och nivå", kind: "låst", risk: 4,
     reason: MODEL_LOCK_REASON,
@@ -394,10 +445,15 @@ export const CONTROL_MAP: readonly ControlRow[] = [
     sources: [s(MANIFEST, "\"thinkingByTier\"")],
     guards: ["src/lib/models/phase-routing.test.ts"] },
   { id: "J4", area: "J", label: "Briefmodell", kind: "reglage-senare", risk: 3,
-    reason: "Val ur en lista: standardmodellerna under briefing.defaults, och modellen måste stå i briefing.allowed i samma avsnitt.",
-    sources: [s(MANIFEST, "\"briefing\"")],
-    context: [s("src/lib/gen/defaults.ts", "BRIEF_MODEL")],
-    envKeys: ["SAJTMASKIN_ASSIST_MODEL", "SAJTMASKIN_BRIEF_MODEL", "SAJTMASKIN_AUTO_BRIEF_MODEL_OPENAI", "SAJTMASKIN_AUTO_BRIEF_MODEL_ANTHROPIC"] },
+    reason: "Val ur en lista i manifestet; en modell som inte står i briefing.allowed byts mot reserven. Byggarens förval är briefing.defaults.assist och skickas med bygget. Skickar bygget ingen briefmodell väljer servern perTierBriefing för nivån, och sist briefing.defaults.serverAutoOpenAI (serverAutoAnthropic när OpenAI-nyckeln saknas).",
+    sources: [s(MANIFEST, "\"briefing\""), s(MANIFEST, "\"perTierBriefing\"")],
+    context: [s("src/lib/gen/defaults.ts", "ASSIST_MODEL"), s("src/lib/builder/site-brief-generation.ts", "resolveServerAutoBriefPreferredModel")],
+    envKeys: [
+      { key: "SAJTMASKIN_ASSIST_MODEL", scope: "Briefmodellen när servern själv tar fram förvalet, till exempel i modellspårningen. Når inte byggarens förval i webbläsaren, eftersom variabeln inte är NEXT_PUBLIC_: där gäller briefing.defaults.assist." },
+      { key: "SAJTMASKIN_BRIEF_MODEL", scope: "Modellen i /api/ai/brief när anropet inte anger någon. Inte serverns auto-brief och inte byggarens förval." },
+      { key: "SAJTMASKIN_AUTO_BRIEF_MODEL_OPENAI", scope: "Serverns auto-brief: går före perTierBriefing på nivåer med en OpenAI-modell när bygget inte skickar någon briefmodell, och ersätter en otillåten modell. Går inte före en tillåten briefmodell som bygget skickar." },
+      { key: "SAJTMASKIN_AUTO_BRIEF_MODEL_ANTHROPIC", scope: "Serverns auto-brief: går före perTierBriefing på nivåer med en Anthropic-modell när bygget inte skickar någon briefmodell, och tar över när OpenAI-nyckeln saknas. Går inte före en tillåten briefmodell som bygget skickar." },
+    ] },
   { id: "J5", area: "J", label: "Övriga arbetslaster (kampanjtext, SEO-text med flera)", kind: "visa", risk: 3,
     reason: "Många små val; visas här.",
     sources: [s(MANIFEST, "\"workloads\"")] },
@@ -425,12 +481,20 @@ export const CONTROL_MAP: readonly ControlRow[] = [
     reason: "Kvalitet och tak har standardvärden i koden och valideras. På/av finns bara som miljövariabel (standard av) och ändras i Vercel, inte i en PR.", riskNote: "Kostnad; taket är högst 1 000 kr.",
     sources: [s("src/lib/config.ts", "AI_OPENING_IMAGE_DEFAULT_QUALITY"), s("src/lib/config.ts", "AI_OPENING_IMAGE_DEFAULT_BUDGET_SEK")],
     context: [s("src/lib/config.ts", "AI_OPENING_IMAGE_MAX_BUDGET_SEK"), s("src/lib/config.ts", "resolveAiOpeningImageEnabled"), s("config/env-policy.json", "SAJTMASKIN_AI_OPENING_IMAGE")],
-    envKeys: ["SAJTMASKIN_AI_OPENING_IMAGE", "SAJTMASKIN_AI_OPENING_IMAGE_QUALITY", "SAJTMASKIN_AI_OPENING_IMAGE_BUDGET_SEK"],
+    envKeys: [
+      { key: "SAJTMASKIN_AI_OPENING_IMAGE", scope: "Slår på AI-bilden. Utan variabeln, eller med ett okänt ord, är den av; koden har ingen på/av-standard att ändra." },
+      { key: "SAJTMASKIN_AI_OPENING_IMAGE_QUALITY", scope: "Kvaliteten, low eller medium. Ett annat värde avvisas och kodens standard gäller." },
+      { key: "SAJTMASKIN_AI_OPENING_IMAGE_BUDGET_SEK", scope: "Taket per sajt i kronor, 0 till 1 000 (0 stänger av bilderna). Ett annat värde avvisas och kodens standard gäller." },
+    ],
     guards: ["src/lib/config-ai-opening-image.test.ts"] },
   { id: "K5", area: "K", label: "AI-bildens prompt (foto eller illustration)", kind: "pr", risk: 2,
-    reason: "Prosa till bildmodellen. Reglerna om inga ansikten, ingen text och inga märken står kvar. Valet mellan foto och AI-bild (openingImagePreference) styr kostnaden och rörs inte.",
-    sources: [s("src/lib/gen/post-process/ai-opening-image.ts", "buildOpeningImagePrompt")],
-    context: [s("src/lib/gen/post-process/ai-opening-image.ts", "openingImagePreference")],
+    reason: "Prosa till bildmodellen. Används bara när AI-bilden är på (K4: SAJTMASKIN_AI_OPENING_IMAGE, av som standard); är den av har en ändring ingen verkan. Valet mellan foto och AI-bild (openingImagePreference) styr kostnaden och rörs inte.",
+    sources: [s(AI_IMAGE, "buildOpeningImagePrompt")],
+    context: [s(AI_IMAGE, "openingImagePreference"), s(AI_IMAGE, "createOpeningAiImageSession")],
+    mustKeep: [
+      { file: AI_IMAGE, text: "No faces, no portraits", why: "Inga ansikten och ingen person i fokus." },
+      { file: AI_IMAGE, text: "No text, letters, signs, logos or brand names", why: "Ingen text och inga märken i bilden." },
+    ],
     guards: ["src/lib/gen/post-process/ai-opening-image.test.ts"] },
   { id: "K6", area: "K", label: "Verifierade och prioriterade foton", kind: "visa", risk: 2,
     reason: "Logik.",
@@ -461,9 +525,15 @@ export const CONTROL_MAP: readonly ControlRow[] = [
     sources: [s(`${KF}/alina-questions.ts`, "ALINA_MAX_QUESTIONS"), s(`${KF}/alina-questions.ts`, "const BANKS")],
     guards: [`${KF}/alina-questions.test.ts`] },
   { id: "L6", area: "L", label: "Alinas byggplan: sektioner per tema och förval", kind: "reglage-senare", risk: 3,
-    reason: "Texterna och förvalen kan ändras. Sektionernas id sparas i besökarens val och byts inte; regeln mot påhitt (NO_INVENTION) är låst (L7).", riskNote: "Texterna blir bygginstruktioner.",
+    reason: "Texterna och förvalen kan ändras. Sektionernas id sparas i besökarens val och byts inte. Regeln mot påhitt (NO_INVENTION) är låst (L7), men katalogens hintar bär den själva: referensen och deras egna förbud står kvar.", riskNote: "Texterna blir bygginstruktioner.",
     sources: [s(`${KF}/alina-plan.ts`, "const CATALOG"), s(`${KF}/alina-plan.ts`, "const THEMES")],
     context: [s(`${KF}/alina-plan.ts`, "NO_INVENTION")],
+    mustKeep: [
+      { file: `${KF}/alina-plan.ts`, text: "${NO_INVENTION}", why: "Regeln mot påhitt (L7) kommer in i tjänster och om oss genom referensen." },
+      { file: `${KF}/alina-plan.ts`, text: "Never invent", why: "Förbuden mot påhittade rätter, produkter, priser, objekt, projekt, kunder, tider och adresser." },
+      { file: `${KF}/alina-plan.ts`, text: "clearly marked placeholder", why: "Platshållare där företaget själv fyller i." },
+      { file: `${KF}/alina-plan.ts`, text: "a demo", why: "Formulären är en demo i designläget (B3)." },
+    ],
     guards: [`${KF}/alina-plan.test.ts`] },
   { id: "L7", area: "L", label: "Första byggprompten, regeln mot påhitt och företagsdatans vitlista", kind: "låst", risk: 4,
     reason: "Integritet: inga personuppgifter och inga påhittade fakta om företaget i prompten.", riskNote: "Personuppgifter i prompten.",
@@ -482,8 +552,8 @@ export const CONTROL_MAP: readonly ControlRow[] = [
     reason: "Delmängd av panelens text.",
     sources: [s(`${KF}/alina-voice-lines.ts`, "alinaVoiceScript"), s(`${KF}/alina-build-voice.ts`, "alinaBuildVoiceScript")] },
   { id: "L11", area: "L", label: "Alinas konfiguration per kampanjsida (roll, intro, startfrågor)", kind: "visa", risk: 2,
-    reason: "Värdet ligger i databasen (kostnadsfri_pages.extra_data) per kampanjsida och skrivs av utskicksverktyget. Koden har inga standardvärden att ändra, så en PR här ändrar ingenting.",
-    sources: [s("src/lib/db/schema.ts", "pgTable(\"kostnadsfri_pages\""), s(`${KF}/openclaw-config.ts`, "KostnadsfriOpenClawConfig")] },
+    reason: "Varje kampanjsidas roll, intro och startfrågor ligger i databasen (kostnadsfri_pages.extra_data) och skrivs av utskicksverktyget, så en PR ändrar ingen sidas konfiguration. Chattpanelen har reservtexter för roll, introrubrik och introtext (getKostnadsfriSurfaceContent) som bara syns när en sida saknar egna värden.",
+    sources: [s("src/lib/db/schema.ts", "pgTable(\"kostnadsfri_pages\""), s(`${KF}/openclaw-config.ts`, "KostnadsfriOpenClawConfig"), s("src/components/openclaw/OpenClawChat.tsx", "getKostnadsfriSurfaceContent")] },
   { id: "L12", area: "L", label: "Bolagsprofilens vitlista", kind: "låst", risk: 4,
     reason: "Skydd mot personuppgifter.",
     sources: [s(`${KF}/company-profile.ts`, "findPersonalIdentityViolations")] },
@@ -496,8 +566,9 @@ export const CONTROL_MAP: readonly ControlRow[] = [
 
   // M. Alina in the builder
   { id: "M1", area: "M", label: "Alinas persona (identitet och ton)", kind: "pr", risk: 3,
-    reason: "Prosa.",
-    sources: [s("src/lib/openclaw/persona.ts", "OPENCLAW_PERSONA")] },
+    reason: "Prosa. Texten står först i chattens låsta systemprompt (M2) och i Alinas lästurer.",
+    sources: [s("src/lib/openclaw/persona.ts", "OPENCLAW_PERSONA")],
+    mustKeep: [{ file: "src/lib/openclaw/persona.ts", text: "ärlig om vad du faktiskt har läst eller gjort", why: "Alina påstår inte att hon har läst eller gjort något hon inte har gjort." }] },
   { id: "M2", area: "M", label: "Alinas chattregler och action-format", kind: "låst", risk: 4,
     reason: "Action-blocken läses av koden.", riskNote: "Action-blocken går inte att läsa.",
     sources: [s("src/app/api/openclaw/chat/route.ts", "const SYSTEM_PROMPT")] },
@@ -589,7 +660,7 @@ export function filterControlRows(rows: readonly ControlRow[], filter: ControlFi
       row.riskNote ?? "",
       CONTROL_AREAS[row.area],
       ...[...row.sources, ...(row.context ?? [])].flatMap(({ file, symbol }) => [file, symbol]),
-      ...(row.envKeys ?? []),
+      ...(row.envKeys ?? []).map(({ key }) => key),
     ].join("\n").toLocaleLowerCase("sv-SE");
     return haystack.includes(query);
   });

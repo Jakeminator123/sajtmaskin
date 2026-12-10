@@ -1,9 +1,10 @@
 /**
  * A copyable change order for an editable control-map row: what the owner
  * wants, the row's reason and limits, where to change and what only to read,
- * which environment variables outrank the default, the source at the deployed
- * commit, the tests that touch the row, and how to undo it. Nothing is
- * stored; the order is pasted to an agent, who opens a PR.
+ * the rules written inside the targets that must stay, which environment
+ * variables outrank the default and what each decides, the source at the
+ * deployed commit, the tests that touch the row, and how to undo it. Nothing
+ * is stored; the order is pasted to an agent, who opens a PR.
  *
  * Pure and client-safe: the page's copy button builds the order in the browser
  * with the owner's own words. Whether a variable is set comes from the server
@@ -15,6 +16,8 @@ import { CONTROL_AREAS, CONTROL_KIND_LABEL, isEditable, type ControlRow, type So
 const REPO_BLOB = "https://github.com/Jakeminator123/sajtmaskin/blob/";
 
 export const EMPTY_WISH = "(skriv vad som ska ändras)";
+
+export const MUST_KEEP_HEADING = "Måste stå kvar (regler i texten, ta inte bort dem):";
 
 /** Whether an environment variable decides the value where the map runs. */
 export type EnvStatus = "satt" | "inte satt" | "avvisad";
@@ -50,6 +53,7 @@ export function buildChangeOrder(
   if (!isEditable(row)) return null;
   const exact = isCommitSha(revision);
   const context = row.context ?? [];
+  const keep = row.mustKeep ?? [];
   const lines: string[] = [
     "Ändringsorder från Styrkartan (/admin/atlas)",
     "",
@@ -68,13 +72,16 @@ export function buildChangeOrder(
     ...refLines(row.sources, revision),
   );
   if (context.length) lines.push("", "Läs, ändra inte:", ...refLines(context, revision));
+  if (keep.length) {
+    lines.push("", MUST_KEEP_HEADING, ...keep.flatMap(({ file, text, why }) => [`- ${file} · ${text}`, `  ${why}`]));
+  }
   if (row.envKeys?.length) {
     lines.push(
       "",
       "Miljövariabler som går före koden:",
-      ...row.envKeys.map((key) => {
+      ...row.envKeys.flatMap(({ key, scope }) => {
         const status = envStatus[key];
-        return `- ${key}: ${status ? ENV_STATUS_TEXT[status] : "okänt om den är satt"}`;
+        return [`- ${key}: ${status ? ENV_STATUS_TEXT[status] : "okänt om den är satt"}`, `  Styr: ${scope}`];
       }),
       "En PR ändrar bara standardvärdet. Där en variabel är satt gäller den i stället, och den ändras i Vercel: det kräver ett eget uppdrag och ingår inte i den här ordern.",
     );
@@ -86,7 +93,7 @@ export function buildChangeOrder(
   lines.push(
     "",
     "Så här:",
-    `1. Ändra bara det som står under «Ändra här», i en PR mot preview.${context.length ? " Rör inte det som står under «Läs, ändra inte»." : ""}`,
+    `1. Ändra bara det som står under «Ändra här», i en PR mot preview.${context.length ? " Rör inte det som står under «Läs, ändra inte»." : ""}${keep.length ? " Det som står under «Måste stå kvar» finns kvar efteråt." : ""}`,
     `2. Kör \`npm run verify:pr -- --plan\`${row.guards?.length ? " och testerna ovan" : " och riktade tester"}.`,
     exact
       ? `3. Återställning: reverta PR:n, eller ta tillbaka filerna från commit ${revision} (det kartan visade).`

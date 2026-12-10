@@ -70,6 +70,21 @@ describe("/admin/atlas", () => {
     expect(k4).toMatch(/data-testid="env-K4"[\s\S]*SAJTMASKIN_AI_OPENING_IMAGE_QUALITY[\s\S]*(satt här|inte satt här|satt men avvisad)/);
   });
 
+  it("shows what must stay in a row's targets, and what each variable decides", async () => {
+    const area = await render({ omrade: "L" });
+    const l6 = area.slice(area.indexOf('data-testid="row-L6"'), area.indexOf('data-testid="row-L7"'));
+    const keep = l6.slice(l6.indexOf('data-testid="keep-L6"'), l6.indexOf('data-testid="change-order-L6"'));
+    expect(keep).toContain("Måste stå kvar:");
+    expect(keep).toContain("${NO_INVENTION}");
+    expect(keep).toContain("Never invent");
+    const j4 = await render({ q: "Briefmodell" });
+    // The row's own block, not the order text the copy button also renders.
+    const env = j4.slice(j4.indexOf('data-testid="env-J4"'), j4.indexOf("Ändra här:"));
+    const assist = getControlRow("J4")?.envKeys?.find(({ key }) => key === "SAJTMASKIN_ASSIST_MODEL");
+    expect(env).toContain("SAJTMASKIN_ASSIST_MODEL");
+    expect(env).toContain(`Styr: ${assist?.scope ?? "missing scope"}`);
+  });
+
   it("shows current values with colour swatches and the model's origin", async () => {
     const html = await render({ omrade: "J" });
     expect(html).toMatch(/data-testid="row-J1"[\s\S]*data-testid="control-values"/);
