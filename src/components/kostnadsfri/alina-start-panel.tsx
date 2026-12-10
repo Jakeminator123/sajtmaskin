@@ -41,12 +41,15 @@ function AlinaSheet({ children }: { children: ReactNode }) {
   );
 }
 
-/** Innan sidans tillstånd har kommit: inget blinkar, Alina skriver. */
-export function AlinaWaiting() {
+/**
+ * Innan sidans tillstånd har kommit: inget blinkar, Alina skriver. Vid återbesök
+ * när bygget redan finns står byggarens egen text här medan sidan går vidare dit.
+ */
+export function AlinaWaiting({ text = "Alina skriver …" }: { text?: string }) {
   return (
     <AlinaSheet>
       <p role="status" className="fx-shimmer-text text-sm">
-        Alina skriver …
+        {text}
       </p>
     </AlinaSheet>
   );

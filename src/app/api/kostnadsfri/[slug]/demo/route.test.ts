@@ -11,14 +11,14 @@ import { POST } from "./route";
 
 const api = vi.hoisted(() => ({
   get: vi.fn(), user: vi.fn(), lookup: vi.fn(), tx: vi.fn(), rewrite: vi.fn(), metric: vi.fn(), committedMetric: vi.fn(),
-  current: vi.fn(), setAuth: vi.fn(), builder: vi.fn(), policy: vi.fn(), alinaAvailable: vi.fn(),
+  current: vi.fn(), setAuth: vi.fn(), builder: vi.fn(), policy: vi.fn(), alinaAvailable: vi.fn(), hasBuild: vi.fn(),
 }));
 vi.mock("next/server", async original => ({ ...await original<typeof import("next/server")>(), after: (fn: () => void) => fn() }));
 vi.mock("@/lib/rate-limit", () => ({ withRateLimit: (_req: unknown, _bucket: string, fn: () => unknown) => fn() }));
 vi.mock("@/lib/auth/session", () => ({ ensureSessionIdFromRequest: () => ({ sessionId: "sid", setCookies: [] }) }));
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser: api.current, createToken: () => "test-login", setAuthCookie: api.setAuth }));
 vi.mock("@/lib/db/services/kostnadsfri-builder", () => ({ openQuickBuilder: api.builder, QuickBuilderUnavailable: class extends Error {} }));
-vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({ getKostnadsfriCampaignPolicy: api.policy }));
+vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({ getKostnadsfriCampaignPolicy: api.policy, hasKostnadsfriQuickBuild: api.hasBuild }));
 vi.mock("@/lib/db/services/kostnadsfri", () => ({ getKostnadsfriPageBySlug: api.get }));
 vi.mock("@/lib/db/services/kostnadsfri-quick", () => ({ withQuickDemo: api.tx }));
 vi.mock("@/lib/db/services/analytics", () => ({ recordPageView: api.metric }));
@@ -29,18 +29,18 @@ vi.mock("@/lib/avatar/alina-local", () => ({ alinaAvailable: api.alinaAvailable 
 
 const host = "https://demo.example";
 const slug = "fika-ab";
-const path = "/api/kostnadsfri/" + slug + "/demo";
 let row: KostnadsfriPage;
 let draft: QuickDemo;
 let key: string;
 let editKey: string;
-function send(body: object, options: { origin?: string; key?: string; cookie?: string; cookies?: string } = {}) {
+function send(body: object, options: { origin?: string; key?: string; cookie?: string; cookies?: string; slug?: string } = {}) {
   const cookies = [options.cookie ? "sajtmaskin_quick_demo=" + options.cookie : "", options.cookies ?? ""].filter(Boolean).join("; ");
-  const req = new NextRequest(host + path, { method: "POST", headers: {
+  const target = options.slug ?? slug;
+  const req = new NextRequest(host + "/api/kostnadsfri/" + target + "/demo", { method: "POST", headers: {
     origin: options.origin ?? host, "x-quick-view": options.key ?? key, "Content-Type": "application/json",
     ...(cookies ? { cookie: cookies } : {}),
   }, body: JSON.stringify(body) });
-  return POST(req, { params: Promise.resolve({ slug }) });
+  return POST(req, { params: Promise.resolve({ slug: target }) });
 }
 beforeEach(() => {
   vi.clearAllMocks();
@@ -52,6 +52,7 @@ beforeEach(() => {
   api.get.mockResolvedValue(row);
   const user = { id: "synthetic", provider: "kostnadsfri", email: "fika-ab@kampanj.sajtmaskin.invalid" };
   api.current.mockResolvedValue(null);
+  api.hasBuild.mockResolvedValue(false);
   api.builder.mockImplementation(async () => ({ marker: { projectId: "demo-project", chatId: "demo-chat" }, draft }));
   api.user.mockResolvedValue(user); api.lookup.mockResolvedValue(user);
   api.tx.mockImplementation(async (_slug, change, ownerId) => {
@@ -472,6 +473,101 @@ describe("private demo endpoint", () => {
         } finally {
           vi.useRealTimers();
         }
+      });
+    });
+
+    // Återbesök (ägarbeslut 2026-12-10): a link whose first build has begun or is done
+    // goes on to the builder. The state says so only where the link already opens it.
+    describe("återbesök", () => {
+      const builderMarker = (projectId: string, chatId: string, expiresAt: number) =>
+        ({ version: 1, projectId, chatId, initialVersionId: "v1", priorTextEdits: 0, expiresAt });
+      beforeEach(() => {
+        draft.demoUserId = "synthetic";
+        row.extra_data = { quickDemo: draft, quickBuilder: builderMarker("demo-project", "demo-chat", draft.expiresAt) };
+        api.policy.mockResolvedValue({ quickRemaining: 2, quickVerifying: 0 });
+      });
+
+      it("tells the mail token's page that the build exists, read from this invitation's own row", async () => {
+        api.hasBuild.mockResolvedValue(true);
+        expect(await (await send({ kind: "state", firstLoad: true }, { key: mailToken })).json())
+          .toMatchObject({ canStart: true, inBuilder: true, built: true });
+        expect(api.hasBuild).toHaveBeenCalledTimes(1);
+        expect(api.hasBuild).toHaveBeenCalledWith(row);
+      });
+
+      it("says no build while none has begun, and the page stays as before", async () => {
+        expect(await (await send({ kind: "state", firstLoad: true }, { key: mailToken })).json())
+          .toMatchObject({ canStart: true, inBuilder: true, built: false });
+        // No builder project yet: nothing is read and Alina's questions show as before.
+        row.extra_data = { quickDemo: draft };
+        api.hasBuild.mockClear();
+        expect(await (await send({ kind: "state" }, { key: mailToken })).json())
+          .toMatchObject({ canStart: true, inBuilder: false, built: false });
+        expect(api.hasBuild).not.toHaveBeenCalled();
+      });
+
+      it("keeps the page as before when the read fails", async () => {
+        api.hasBuild.mockRejectedValue(new Error("db down"));
+        const state = await send({ kind: "state" }, { key: mailToken });
+        expect(state.status).toBe(200);
+        expect(await state.json()).toMatchObject({ inBuilder: true, built: false });
+      });
+
+      // A running build: the page's call carries no start, so the existing builder opens and nothing new starts.
+      it("opens the existing builder without a start while the build runs", async () => {
+        api.hasBuild.mockResolvedValue(true);
+        api.builder.mockImplementationOnce(async () => ({ marker: { projectId: "demo-project", chatId: "demo-chat" }, draft, quickStartId: null }));
+        const opened = await send({ kind: "builder" }, { key: mailToken });
+        expect(await opened.json()).toEqual({ url: "/builder?project=demo-project&chatId=demo-chat" });
+        expect(api.builder).toHaveBeenCalledTimes(1);
+        expect(api.builder).toHaveBeenLastCalledWith(expect.objectContaining({ slug, viewKey: mailToken, start: undefined }));
+      });
+
+      it("gives a link that does not pass today's checks the same answer as before", async () => {
+        api.hasBuild.mockResolvedValue(true);
+        // The long view key and the edit key: the proposal as before, no build signal.
+        expect(await (await send({ kind: "state", editKey })).json()).toMatchObject({ inBuilder: true, built: false });
+        expect(await (await send({ kind: "state" })).json()).toMatchObject({ canStart: false, inBuilder: false, built: false });
+        // A forged short token and another origin.
+        expect((await send({ kind: "state" }, { key: "x".repeat(27) })).status).toBe(403);
+        expect((await send({ kind: "state" }, { key: mailToken, origin: "https://other.example" })).status).toBe(403);
+        // A campaign account saved to an own account.
+        api.lookup.mockResolvedValue({ id: "synthetic", provider: "kostnadsfri_claimed" });
+        expect(await (await send({ kind: "state" }, { key: mailToken })).json())
+          .toMatchObject({ canStart: false, inBuilder: false, built: false });
+        // An invitation the owner closed by hand.
+        row.status = "expired";
+        expect((await send({ kind: "state" }, { key: mailToken })).status).toBe(403);
+        expect(api.hasBuild).not.toHaveBeenCalled();
+      });
+
+      // Two links: A's token reads A's row only and never opens B's page.
+      it("never gives link A the build or the builder of link B", async () => {
+        const otherSlug = "annan-ab";
+        let otherDraft = newQuickDemo(prepareQuickSite({ companyName: "Annan AB", industry: "Restaurang/Café", businessDescription: "Bageri med bröd." })!);
+        const other = { slug: otherSlug, id: 6, company_name: "Annan AB", status: "active", expires_at: null,
+          extra_data: { quickDemo: otherDraft } } as unknown as KostnadsfriPage;
+        const prepared = prepareQuickMailTokens(other, otherDraft, { mailId: "d".repeat(32), variant: "rent" });
+        otherDraft = { ...prepared.next!, demoUserId: "other-synthetic" };
+        other.extra_data = { quickDemo: otherDraft, quickBuilder: builderMarker("other-project", "other-chat", otherDraft.expiresAt) };
+        api.get.mockImplementation(async (wanted: string) => (wanted === slug ? row : wanted === otherSlug ? other : null));
+        api.lookup.mockImplementation(async (email: string) => email.includes(otherSlug)
+          ? { id: "other-synthetic", provider: "kostnadsfri", email }
+          : { id: "synthetic", provider: "kostnadsfri", email });
+        // Only B has a build.
+        api.hasBuild.mockImplementation(async (page: KostnadsfriPage) => page.slug === otherSlug);
+
+        expect(await (await send({ kind: "state" }, { key: mailToken })).json()).toMatchObject({ inBuilder: true, built: false });
+        expect(await (await send({ kind: "state" }, { key: prepared.view, slug: otherSlug })).json())
+          .toMatchObject({ inBuilder: true, built: true });
+        expect(api.hasBuild.mock.calls.map(([page]) => page.slug)).toEqual([slug, otherSlug]);
+        // A's token on B's page, and B's token on A's page, are refused before anything is read.
+        for (const [target, token] of [[otherSlug, mailToken], [slug, prepared.view]] as const) {
+          expect((await send({ kind: "state" }, { key: token, slug: target })).status).toBe(403);
+          expect((await send({ kind: "builder" }, { key: token, slug: target })).status).toBe(403);
+        }
+        expect(api.hasBuild).toHaveBeenCalledTimes(2);
+        expect(api.builder).not.toHaveBeenCalled();
       });
     });
 
