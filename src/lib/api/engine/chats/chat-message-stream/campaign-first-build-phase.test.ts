@@ -390,6 +390,9 @@ describe("runCampaignFirstBuildPhase", () => {
       expect(base.routePlan.suggestedPages?.map(({ name, path }) => `${name} ${path}`)).toEqual([
         "Tjänster /tjanster", "Offertförfrågan /offert", "Kontakt /kontakt",
       ]);
+      // SKISSGOLV: the route plan's reason, shown to the code generation, never asks for short sections.
+      expect(base.routePlan.reason).toContain("The chosen parts (Tjänster, Offertförfrågan, Kontakt) become full sections on /");
+      expect(base.routePlan.reason).not.toMatch(/short sections?/);
 
       // Ticked one page: the same suggestions. Outside the campaign: none from the phase.
       inputMock.mockResolvedValue({ ...stored, onePage: true });
