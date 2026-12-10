@@ -28,7 +28,15 @@ function quoteFetch({
       });
     }
     if (init?.method === "POST") return Response.json({ job: outcome });
-    return Response.json({ enabled, quote: { model: "gen4_turbo", durationSeconds: 5, credits: 18 }, jobs });
+    return Response.json({
+      enabled,
+      quotes: [
+        { model: "gen4_turbo", durationSeconds: 5, credits: 18, requiresSourceImage: true },
+        { model: "veo3.1_fast", durationSeconds: 4, credits: 24, requiresSourceImage: false },
+        { model: "gen4.5", durationSeconds: 5, credits: 30, requiresSourceImage: false },
+      ],
+      jobs,
+    });
   });
 }
 
@@ -53,13 +61,15 @@ it.each(["21", "12", "9007199254740993"])("quotes and orders using exact media-b
   const onSaved = vi.fn();
   render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()} onSaved={onSaved} />);
 
-  const button = await screen.findByRole("button", { name: "Beställ video för 18 krediter" });
+  await screen.findByRole("button", { name: "Beställ video för 24 krediter" });
   expect(fetchMock.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
   expect(screen.queryByRole("option", { name: "annan-sajt.png" })).toBeNull();
   expect(screen.queryByRole("option", { name: "ogiltig.png" })).toBeNull();
   expect(screen.getByRole("option", { name: "personlig.png" })).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Startbild från mediebanken"), { target: { value: imageId } });
-  fireEvent.change(screen.getByLabelText("Beskriv hur videon ska röra sig"), { target: { value: "Låt löven röra sig" } });
+  fireEvent.change(screen.getByLabelText("Startbild (valfri)"), { target: { value: imageId } });
+  // With a start image the cheapest option is the image-only Gen-4 Turbo.
+  const button = screen.getByRole("button", { name: "Beställ video för 18 krediter" });
+  fireEvent.change(screen.getByLabelText("Beskriv videon"), { target: { value: "Låt löven röra sig" } });
   fireEvent.click(button);
   fireEvent.click(button);
   const video = await screen.findByRole("link", { name: "Öppna film.mp4" });
@@ -68,7 +78,7 @@ it.each(["21", "12", "9007199254740993"])("quotes and orders using exact media-b
   const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
   expect(posts).toHaveLength(1);
   expect(JSON.parse(String(posts[0]?.[1]?.body))).toEqual({
-    projectId: "site-a", sourceMediaId: imageId, prompt: "Låt löven röra sig", maxCredits: 18,
+    projectId: "site-a", sourceMediaId: imageId, model: "gen4_turbo", prompt: "Låt löven röra sig", maxCredits: 18,
     requestId: expect.stringMatching(/^[0-9a-f-]{36}$/i),
   });
 });
@@ -125,10 +135,10 @@ it("offers a picker and keeps an over-budget start uncharged", async () => {
   render(<VideoGenerationPanel chatId="chat-a" onClose={vi.fn()}
     intent={{ prompt: "Löv i vinden", insert: false, approvedCredits: 10 }} />);
   await screen.findByText(/Videopriset överstiger ditt budgettak/);
-  const submit = screen.getByRole<HTMLButtonElement>("button", { name: "Beställ video för 18 krediter" });
-  expect(submit.disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText("Startbild från mediebanken"), { target: { value: "21" } });
-  expect(submit.disabled).toBe(false);
+  expect(screen.getByRole("button", { name: "Beställ video för 24 krediter" })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Startbild (valfri)"), { target: { value: "21" } });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Beställ video för 18 krediter" }).disabled).toBe(false);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
   expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
 });
 
@@ -183,7 +193,7 @@ describe("H29: Skapa media", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()} />);
     expect(screen.getByRole("region", { name: "Skapa media" })).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "Beställ video för 18 krediter" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Beställ video för 24 krediter" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Video" }).getAttribute("aria-pressed")).toBe("true");
 
     fireEvent.click(screen.getByRole("button", { name: "Bild" }));
@@ -191,34 +201,44 @@ describe("H29: Skapa media", () => {
     expect(screen.queryByRole("button", { name: /Beställ video/ })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Video" }));
-    expect(screen.getByRole("button", { name: "Beställ video för 18 krediter" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Beställ video för 24 krediter" })).toBeTruthy();
     expect(fetchMock.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
   });
 
-  it("still needs a start image while video from text is switched off", async () => {
+  it("shows every option's price and keeps the image-only model unavailable without a start image", async () => {
     vi.stubGlobal("fetch", quoteFetch());
     render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()} />);
-    const order = await screen.findByRole<HTMLButtonElement>("button", { name: "Beställ video för 18 krediter" });
-    fireEvent.change(screen.getByLabelText("Beskriv hur videon ska röra sig"), { target: { value: "En solnedgång över havet" } });
-    expect(order.disabled).toBe(true);
-    expect(screen.getByLabelText("Startbild från mediebanken")).toBeTruthy();
+    await screen.findByRole("button", { name: "Beställ video för 24 krediter" });
+    const turbo = screen.getByRole<HTMLInputElement>("radio", { name: /Gen-4 Turbo · 5 s · 18 krediter/ });
+    const fast = screen.getByRole<HTMLInputElement>("radio", { name: /Veo 3.1 Fast · 4 s · 24 krediter/ });
+    const quality = screen.getByRole<HTMLInputElement>("radio", { name: /Gen-4.5 · 5 s · 30 krediter/ });
+    expect(turbo.disabled).toBe(true);
+    expect(fast.checked).toBe(true);
+    expect(quality.disabled).toBe(false);
+
+    fireEvent.change(screen.getByLabelText("Startbild (valfri)"), { target: { value: "21" } });
+    expect(turbo.disabled).toBe(false);
+    expect(turbo.checked).toBe(true);
+    fireEvent.click(quality);
+    expect(screen.getByRole("button", { name: "Beställ video för 30 krediter" })).toBeTruthy();
+    // Removing the start image keeps a choice that works without one.
+    fireEvent.change(screen.getByLabelText("Startbild (valfri)"), { target: { value: "" } });
+    expect(quality.checked).toBe(true);
   });
 
   // Buggjakten på H29: menyn «Skapa media» öppnar panelen tom. Ingenting
-  // beställs förrän både startbild och beskrivning finns, inte heller om
-  // formuläret skickas förbi den avstängda knappen.
-  it("opens empty from the menu and sends no order without a start image, even past the disabled button", async () => {
+  // beställs förrän en beskrivning finns, inte heller om formuläret skickas
+  // förbi den avstängda knappen.
+  it("opens empty from the menu and sends no order without a description, even past the disabled button", async () => {
     const fetchMock = quoteFetch();
     vi.stubGlobal("fetch", fetchMock);
     render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()} intent={{ prompt: "", insert: false }} />);
-    const order = await screen.findByRole<HTMLButtonElement>("button", { name: "Beställ video för 18 krediter" });
-    expect(order.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Beskriv hur videon ska röra sig"), { target: { value: "En solnedgång över havet" } });
+    const order = await screen.findByRole<HTMLButtonElement>("button", { name: "Beställ video för 24 krediter" });
     expect(order.disabled).toBe(true);
     await act(async () => { fireEvent.submit(order.closest("form") as HTMLFormElement); });
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
 
-    fireEvent.change(screen.getByLabelText("Startbild från mediebanken"), { target: { value: "21" } });
+    fireEvent.change(screen.getByLabelText("Beskriv videon"), { target: { value: "En solnedgång över havet" } });
     expect(order.disabled).toBe(false);
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
   });
@@ -254,20 +274,22 @@ describe("H29: Skapa media", () => {
     expect(video.className).not.toContain("bg-primary/15");
   });
 
-  it("orders from only the description, at the shown price, when video from text is switched on", async () => {
+  it("orders from only the description at the chosen option's shown price", async () => {
     const fetchMock = quoteFetch();
     vi.stubGlobal("fetch", fetchMock);
-    render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()} allowTextOnly />);
-    const order = await screen.findByRole<HTMLButtonElement>("button", { name: "Beställ video för 18 krediter" });
+    render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()} />);
+    await screen.findByRole("button", { name: "Beställ video för 24 krediter" });
     expect(screen.getByRole("option", { name: "Ingen startbild, bara beskrivningen" })).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Beskriv hur videon ska röra sig"), { target: { value: "En solnedgång över havet" } });
+    fireEvent.change(screen.getByLabelText("Beskriv videon"), { target: { value: "En solnedgång över havet" } });
+    fireEvent.click(screen.getByRole("radio", { name: /Gen-4.5/ }));
+    const order = screen.getByRole<HTMLButtonElement>("button", { name: "Beställ video för 30 krediter" });
     expect(order.disabled).toBe(false);
     fireEvent.click(order);
     await screen.findByRole("link", { name: "Öppna film.mp4" });
     const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
     expect(posts).toHaveLength(1);
     const body = JSON.parse(String(posts[0]?.[1]?.body));
-    expect(body).toMatchObject({ projectId: "site-a", prompt: "En solnedgång över havet", maxCredits: 18 });
+    expect(body).toMatchObject({ projectId: "site-a", prompt: "En solnedgång över havet", model: "gen4.5", maxCredits: 30 });
     expect(body).not.toHaveProperty("sourceMediaId");
   });
 });

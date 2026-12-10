@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
   requireMediaUploadProject: vi.fn(),
   getVideoGenerationPrice: vi.fn(),
+  getVideoGenerationQuotes: vi.fn(),
   getVideoGenerationCredentials: vi.fn(),
   getVideoGenerationJob: vi.fn(),
   listVideoGenerationJobs: vi.fn(),
@@ -26,7 +27,10 @@ vi.mock("@/lib/db/services/media", () => ({
   requireMediaUploadProject: mocks.requireMediaUploadProject,
 }));
 vi.mock("@/lib/db/services/transactions", () => ({ InsufficientCreditsError: class extends Error {} }));
-vi.mock("@/lib/media/video-generation-cost", () => ({ getVideoGenerationPrice: mocks.getVideoGenerationPrice }));
+vi.mock("@/lib/media/video-generation-cost", () => ({
+  getVideoGenerationPrice: mocks.getVideoGenerationPrice,
+  getVideoGenerationQuotes: mocks.getVideoGenerationQuotes,
+}));
 vi.mock("@/lib/media/video-generation-provider", () => ({
   getVideoGenerationCredentials: mocks.getVideoGenerationCredentials,
 }));
@@ -54,7 +58,12 @@ const id = "ed18f13e-422c-4e4d-9c56-76fe6f8a2550";
 const requestId = "17f20503-6c24-4c16-946b-35dbbce2af2f";
 const base = "http://localhost/api/media/video-generations";
 const job = { id, projectId: "site", status: "pending", credits: 2 };
-const quote = { credits: 2, durationSeconds: 5, model: "gen4_turbo" };
+const quote = { credits: 2, durationSeconds: 5, model: "gen4_turbo", requiresSourceImage: true };
+const quotes = [
+  quote,
+  { credits: 4, durationSeconds: 4, model: "veo3.1_fast", requiresSourceImage: false },
+  { credits: 6, durationSeconds: 5, model: "gen4.5", requiresSourceImage: false },
+];
 const order = { projectId: "site", sourceMediaId: "1", prompt: "Camera moves", maxCredits: 2, requestId };
 
 function create(data: object, contentType = "application/json") {
@@ -69,6 +78,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.getCurrentUser.mockResolvedValue({ id: "owner" });
   mocks.getVideoGenerationPrice.mockResolvedValue({ quote, credits: 2, providerCostOre: 250, billableOre: 500 });
+  mocks.getVideoGenerationQuotes.mockResolvedValue(quotes);
   mocks.getVideoGenerationCredentials.mockReturnValue({ apiKey: "test", blobToken: "test" });
   mocks.getVideoGenerationJob.mockResolvedValue(job);
   mocks.listVideoGenerationJobs.mockResolvedValue([job]);
@@ -89,7 +99,7 @@ describe("video generation API", () => {
       mocks.getVideoGenerationCredentials.mockImplementation(readCredentials);
       mocks.listVideoGenerationJobs.mockResolvedValue([]);
       const response = await GET(new NextRequest(base + "?projectId=site"));
-      await expect(response.json()).resolves.toEqual({ enabled: missing === null, quote, jobs: [] });
+      await expect(response.json()).resolves.toEqual({ enabled: missing === null, quotes, jobs: [] });
       if (missing) {
         expect(warn).toHaveBeenCalledExactlyOnceWith("[VideoGeneration] disabled", { missing });
       } else {
@@ -105,7 +115,7 @@ describe("video generation API", () => {
     mocks.getVideoGenerationCredentials.mockReturnValue(null);
     mocks.hasVideoGenerationStorage.mockResolvedValue(true);
     const response = await GET(new NextRequest(base + "?projectId=site"));
-    await expect(response.json()).resolves.toEqual({ enabled: false, quote, jobs: [job] });
+    await expect(response.json()).resolves.toEqual({ enabled: false, quotes, jobs: [job] });
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(mocks.requireMediaUploadProject).toHaveBeenCalledExactlyOnceWith("owner", "site");
     expect(mocks.listVideoGenerationJobs).toHaveBeenCalledExactlyOnceWith("owner", "site");
@@ -130,15 +140,38 @@ describe("video generation API", () => {
     expect(mocks.orderVideoGeneration).not.toHaveBeenCalled();
   });
 
-  // H29: video från text är avstängd (`VIDEO_FROM_TEXT_ENABLED`). Servern är
-  // spärren, inte panelen: en order utan startbild avvisas före debitering.
-  it("refuses an order without a start image before anything is charged", async () => {
+  it("refuses an invalid start image, an unknown model and an image-only model without a start image", async () => {
     const { sourceMediaId: _omitted, ...textOnly } = order;
-    for (const body of [textOnly, { ...order, sourceMediaId: "" }, { ...order, sourceMediaId: null }]) {
+    for (const body of [
+      { ...order, sourceMediaId: "" },
+      { ...order, sourceMediaId: null },
+      { ...order, model: "gen3a_turbo" },
+      { ...textOnly, model: "gen4_turbo" },
+    ]) {
       expect((await create(body)).status).toBe(400);
     }
+    expect(mocks.getVideoGenerationPrice).not.toHaveBeenCalled();
     expect(mocks.orderVideoGeneration).not.toHaveBeenCalled();
     expect(mocks.after).not.toHaveBeenCalled();
+  });
+
+  it("orders text to video without a start image at the chosen model's price", async () => {
+    const { sourceMediaId: _omitted, ...textOnly } = order;
+    const textPrice = { quote: quotes[1], credits: 4, providerCostOre: 400, billableOre: 800 };
+    mocks.getVideoGenerationPrice.mockResolvedValue(textPrice);
+    const response = await create({ ...textOnly, maxCredits: 4 });
+    expect(response.status).toBe(202);
+    expect(mocks.getVideoGenerationPrice).toHaveBeenCalledExactlyOnceWith("veo3.1_fast");
+    expect(mocks.orderVideoGeneration).toHaveBeenCalledExactlyOnceWith(
+      "owner", { ...textOnly, maxCredits: 4, model: "veo3.1_fast" }, textPrice, true,
+    );
+
+    mocks.orderVideoGeneration.mockClear();
+    expect((await create({ ...textOnly, maxCredits: 4, model: "gen4.5" })).status).toBe(202);
+    expect(mocks.getVideoGenerationPrice).toHaveBeenLastCalledWith("gen4.5");
+    expect(mocks.orderVideoGeneration).toHaveBeenCalledExactlyOnceWith(
+      "owner", { ...textOnly, maxCredits: 4, model: "gen4.5" }, textPrice, true,
+    );
   });
 
   it("authorizes one stored order and starts a background worker after responding", async () => {
@@ -146,8 +179,9 @@ describe("video generation API", () => {
     expect(response.status).toBe(202);
     await expect(response.json()).resolves.toEqual({ job });
     expect(mocks.orderVideoGeneration).toHaveBeenCalledExactlyOnceWith(
-      "owner", order, expect.objectContaining({ credits: 2 }), true,
+      "owner", { ...order, model: "gen4_turbo" }, expect.objectContaining({ credits: 2 }), true,
     );
+    expect(mocks.getVideoGenerationPrice).toHaveBeenCalledExactlyOnceWith("gen4_turbo");
     expect(mocks.getVideoGenerationJob).toHaveBeenCalledExactlyOnceWith("owner", "site", id);
     expect(mocks.startVideoGenerationWorker).not.toHaveBeenCalled();
     await mocks.after.mock.calls[0][0]();
@@ -158,7 +192,7 @@ describe("video generation API", () => {
     const largest = "9223372036854775807";
     expect((await create({ ...order, sourceMediaId: largest })).status).toBe(202);
     expect(mocks.orderVideoGeneration).toHaveBeenCalledExactlyOnceWith(
-      "owner", { ...order, sourceMediaId: largest }, expect.objectContaining({ credits: 2 }), true,
+      "owner", { ...order, sourceMediaId: largest, model: "gen4_turbo" }, expect.objectContaining({ credits: 2 }), true,
     );
 
     for (const invalid of [
@@ -175,7 +209,7 @@ describe("video generation API", () => {
 
     const response = await GET(new NextRequest(base + "?projectId=site"));
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ enabled: false, quote, jobs: [] });
+    await expect(response.json()).resolves.toEqual({ enabled: false, quotes, jobs: [] });
     expect(mocks.listVideoGenerationJobs).not.toHaveBeenCalled();
 
     expect((await create(order)).status).toBe(503);

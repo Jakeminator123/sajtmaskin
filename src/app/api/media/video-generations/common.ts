@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth/auth";
 import { InsufficientCreditsError } from "@/lib/db/services/transactions";
 import {
   parseVideoGenerationMediaId,
+  VIDEO_GENERATION_MODELS,
   VIDEO_GENERATION_PROMPT_MAX_LENGTH,
   type VideoGenerationJob,
 } from "@/lib/media/video-generation-contract";
@@ -14,7 +15,10 @@ import { MediaUploadPolicyError } from "@/lib/media/upload-policy-error";
 export const projectIdSchema = z.string().trim().min(1).max(200);
 export const videoOrderSchema = z.object({
   projectId: projectIdSchema,
-  sourceMediaId: z.preprocess(parseVideoGenerationMediaId, z.string()),
+  // Absent: text to video. Present: an exact media library ID.
+  sourceMediaId: z.preprocess(parseVideoGenerationMediaId, z.string()).optional(),
+  // Absent: the cheapest option for the given input (older clients).
+  model: z.enum(VIDEO_GENERATION_MODELS).optional(),
   prompt: z.string().trim().min(1).max(VIDEO_GENERATION_PROMPT_MAX_LENGTH),
   requestId: z.uuid().transform((value) => value.toLowerCase()),
   maxCredits: z.number().int().positive().max(2_147_483_647),

@@ -178,6 +178,9 @@ export const MIGRATION_ORDER = [
   // kolumner på kostnadsfri_mail_events, som måste finnas före (ovan).
   // Ingen historik fylls i.
   "add-kostnadsfri-funnel-events.sql",
+  // Video utan startbild (2026-12-10): source_media_id/source_url blir
+  // nullbara och ordern sparar vald Runway-modell. Kräver tabellen ovan.
+  "alter-video-generation-jobs-text-to-video.sql",
 ];
 
 /**
