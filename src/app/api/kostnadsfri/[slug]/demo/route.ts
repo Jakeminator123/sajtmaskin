@@ -120,7 +120,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       let verifying = 0;
       if (marker && (canEdit || canStart) && draft.demoUserId) {
         const policy = await getKostnadsfriCampaignPolicy({ projectId: marker.projectId, chatId: marker.chatId, userId: draft.demoUserId, phase: "continuation" });
-        remaining = policy?.quickRemaining ?? 0;
+        // A cost guard (D5) that withholds the free build leaves no free change to
+        // promise: the builder's credit gate refuses it, so the counter shows 0.
+        remaining = policy?.quickBlocked ? 0 : policy?.quickRemaining ?? 0;
         verifying = policy?.quickVerifying ?? 0;
       }
       // D6: the mail token page's first state call counts the view without consent.
