@@ -27,11 +27,12 @@ permissions:
   contents: read
 
 jobs:
-  # Always-on classifier. Preview PRs and pushes publish run_matrix=false
-  # (deferred-to-promote, owner decisions 2026-10-22 and 2026-12-08) so the
-  # required aggregate stays green; a preview PR with the `ci-tung` label runs
-  # the dossiers its diff affects. Promote PRs, schedule and manual runs always
-  # get the full matrix.
+  # Always-on classifier. Preview pushes and most preview PRs publish
+  # run_matrix=false (deferred-to-promote, owner decisions 2026-10-22 and
+  # 2026-12-08) so the required aggregate stays green. A preview PR with the
+  # `ci-tung` label runs the dossiers its diff affects, and a preview PR that
+  # edits at most eight dossiers runs exactly those (owner decision 2026-12-10).
+  # Promote PRs, schedule and manual runs always get the full matrix.
   scope:
     runs-on: ubuntu-slim
     timeout-minutes: 10
@@ -249,6 +250,32 @@ jobs:
           ACCEPTANCE_ROOT: ${{ runner.temp }}/dossier-${{ matrix.dossier }}
           NEXT_TELEMETRY_DISABLED: "1"
         run: npm --prefix "$ACCEPTANCE_ROOT" run build
+
+      # Owner decision 2026-12-10: a hard dossier is proven without a provider
+      # account, right after its build: demo mode without keys, then made-up
+      # values that must give the block's calm error or configured path, in a
+      # way the demo answer cannot (provider-live.mjs KEYLESS_CONFIG_ENV,
+      # KEYLESS_PROBES). No secret and no environment reach this step; a
+      # soft dossier exits at once. A failing config probe only blocks a dossier
+      # that is already accepted.
+      - name: Keyless config probe for hard dossiers (made-up values, no secrets)
+        env:
+          ACCEPTANCE_ROOT: ${{ runner.temp }}/dossier-${{ matrix.dossier }}
+          DOSSIER_ID: ${{ matrix.dossier }}
+          PROVIDER_LIVE_ROOT: ${{ runner.temp }}/keyless-probe
+          PROVIDER_LIVE_RESULT: ${{ runner.temp }}/keyless-probe/evidence-draft.json
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: node scripts/dossiers/provider-live.mjs keyless "$DOSSIER_ID" "$ACCEPTANCE_ROOT"
+
+      # Draft evidence and server logs for review; a record is committed by hand.
+      - name: Share the keyless evidence draft
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: keyless-evidence-${{ matrix.dossier }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/keyless-probe/
+          if-no-files-found: ignore
+          retention-days: 14
 
   # Required aggregate. Green when the matrix is green, or when a successful
   # scope decision legitimately skipped it. Red if scope failed, the matrix

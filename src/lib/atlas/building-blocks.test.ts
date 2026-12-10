@@ -4,10 +4,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { listDossiers } from "@/../scripts/dossiers/check-verification-freshness.mjs";
 import { acceptanceCatalog } from "@/../scripts/dossiers/list-acceptance-matrix.mjs";
+import { EVIDENCE_LEVELS } from "@/../scripts/dossiers/verification-evidence.mjs";
 import { ACCEPTANCE_MOUNT_BY_DOSSIER_ID } from "@/lib/gen/dossiers/acceptance-mounts";
 import { buildDossierAcceptanceProject } from "@/lib/gen/dossiers/acceptance-project";
 import {
   BUILDING_BLOCK_COMMANDS,
+  EVIDENCE_LEVEL_LABEL,
   PROOF_STATE_LABEL,
   UNRESOLVED_PROOF_DETAIL,
   buildBuildingBlockAtlas,
@@ -247,7 +249,13 @@ describe("resolveBuildingBlockProofs", () => {
       "hard-utan-live": "Ogiltigt bevis",
     });
     expect(proofs.get("saknas")?.detail).toContain("bevisposten saknas");
-    expect(proofs.get("hard-utan-live")?.detail).toContain("levels saknar live");
+    expect(proofs.get("hard-utan-live")?.detail).toContain("levels saknar config eller live");
+  });
+
+  it("har en svensk etikett för varje bevisnivå, också konfigurationsprovet", () => {
+    expect(Object.keys(EVIDENCE_LEVEL_LABEL).sort()).toEqual([...EVIDENCE_LEVELS].sort());
+    expect(EVIDENCE_LEVEL_LABEL.config).toBe("konfigurationsprov");
+    for (const level of EVIDENCE_LEVELS) expect(EVIDENCE_LEVEL_LABEL[level], level).not.toBe("");
   });
 });
 

@@ -52,7 +52,7 @@ push-CI efter merge och av promote-PR:ns fulla CI.
 | `backoffice-tests`            | Ja                                                                                   | **Ja**                                                       |
 | `schema-drift`                | Ja                                                                                   | **Ja**                                                       |
 | `build`                       | Ja                                                                                   | **Ja** — tillagd i rulesetet 2026-07-30 (#660)               |
-| `dossier-acceptance`          | Ja; mot `preview` alltid grönt `deferred-to-promote`-kvitto, full matris mot `master` | **Ja**                                                       |
+| `dossier-acceptance`          | Ja; mot `preview` grönt `deferred-to-promote`-kvitto utom för en PR som ändrar en dossier eller har `ci-tung`, full matris mot `master` | **Ja**                                                       |
 | `preview-host-guards`         | Ja                                                                                   | **Ja, via `quality`-aggregatet**                             |
 | `dead-code` (orphan-filgrind) | Ja                                                                                   | **Ja, via `quality`-aggregatet**                             |
 

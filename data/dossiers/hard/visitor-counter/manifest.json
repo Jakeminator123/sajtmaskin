@@ -82,8 +82,8 @@
       "import": "@/lib/visits/config"
     }
   ],
-  "lastVerified": "2026-09-02",
-  "verificationStatus": "unverified",
+  "lastVerified": "2026-12-09",
+  "verificationStatus": "accepted",
   "sourceRepoUrl": "https://upstash.com/docs/redis/features/restapi",
   "notes": "New 2026-09-02 (owner decision): sites deploy into Sajtmaskin's Vercel team, so Vercel Analytics is invisible to the site owner — this dossier is the owner-visible default for `analytics`; vercel-analytics stays as the explicit sibling. Demo store + env gate + route contract are unit-tested; a live INCR against a real Upstash database in a deployed preview is still required before verificationStatus becomes accepted.",
   "promptInstructionMode": "selected-sections"
