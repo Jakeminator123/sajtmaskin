@@ -22,8 +22,13 @@
  */
 import { DEFAULT_FIRST_BUILD_PAGE_COUNT } from "@/lib/gen/route-plan/page-ceiling";
 
-/** The draft's template id and, for a theme with subtypes, its variant (`ThemedQuickSite.variant`). */
-export type AlinaPlanSite = { template: string; variant?: string };
+/**
+ * The draft's template id and, for a theme with subtypes, its variant
+ * (`ThemedQuickSite.variant`). `draftParts`: the parts the sketch has a section
+ * for (`draft-floor.ts`); the plan preselects them, so the cube shows what the
+ * build makes. Which parts are chosen never depends on it, only the defaults.
+ */
+export type AlinaPlanSite = { template: string; variant?: string; draftParts?: ReadonlyArray<string> };
 
 export type AlinaPlanSection = {
   id: string;
@@ -52,7 +57,7 @@ const NO_INVENTION = "Never invent company-specific facts; where the company mus
 const CATALOG = {
   start: {
     label: "Startsida",
-    hint: "A hero that says in one glance what the company does and where, with the primary call to action and a quieter second action, and below it a row of three or four short facts from the register or the company's answers (trade, place, registration year).",
+    hint: "A hero that says in one glance what the company does, and where when the place is known, with the primary call to action and a quieter second action. Below it, a row of only the short facts the context gives (trade, place, registration year): fewer when fewer are known, none when none are, never a filler fact.",
   },
   tjanster: {
     label: "Tjänster",
@@ -219,11 +224,14 @@ function rowsFor(site: AlinaPlanSite): ReadonlyArray<ThemeRow> {
 
 /**
  * The plan Alina proposes: the start page, the theme's sections and the
- * contact section. The visitor's answer about what visitors should do turns
- * its section on, and adds it when the theme does not have it.
+ * contact section. A section the sketch shows is preselected. The visitor's
+ * answer about what visitors should do turns its section on, and adds it when
+ * the theme does not have it.
  */
 export function buildAlinaPlan(site: AlinaPlanSite, answers: ReadonlyArray<AlinaPlanAnswer> = []): AlinaPlanSection[] {
-  const rows: Array<[SectionId, boolean, string?]> = rowsFor(site).map(([id, selected, label]) => [id, selected, label]);
+  const shown = new Set(Array.isArray(site.draftParts) ? site.draftParts : []);
+  const rows: Array<[SectionId, boolean, string?]> = rowsFor(site)
+    .map(([id, selected, label]) => [id, selected || shown.has(id), label]);
   const action = answers.find((answer) => answer.questionId === "action")?.choiceId;
   const wanted = action && Object.hasOwn(ACTION_SECTION, action) ? ACTION_SECTION[action] : undefined;
   if (wanted) {

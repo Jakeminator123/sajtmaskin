@@ -89,6 +89,23 @@ describe("effective request build intent before briefing and generation", () => 
   });
 });
 
+describe("server-only campaign fields in request meta (SKISSGOLV, M27)", () => {
+  it("never takes the campaign's first-build flag, the draft's lead or the page topics from the client", () => {
+    const parsed = parseChatRequestMeta({
+      buildIntent: "website",
+      engineOperation: "build",
+      campaignFirstBuild: true,
+      campaignDraftLead: { image: null },
+      pageTopics: [{ path: "/tjanster", name: "Tjänster", summary: "x", anchor: "tjanster" }],
+    });
+    expect(parsed.engineOperation).toBe("build");
+    // Only the campaign's first-build phase sets these, on the server.
+    expect("campaignFirstBuild" in parsed).toBe(false);
+    expect("campaignDraftLead" in parsed).toBe(false);
+    expect("pageTopics" in parsed).toBe(false);
+  });
+});
+
 describe("legacy palette payload in request meta", () => {
   it("ignores meta.palette from older clients instead of failing or exposing it", () => {
     const parsed = parseChatRequestMeta({

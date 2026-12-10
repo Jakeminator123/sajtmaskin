@@ -32,6 +32,7 @@ import { ALINA_STYLES, readAlinaStyle, type AlinaStyleId } from "@/lib/kostnadsf
 import { KOSTNADSFRI_STEP_EVENTS, kostnadsfriStepEventPath, type KostnadsfriStepEvent } from "@/lib/kostnadsfri/analytics-paths";
 import { CAMPAIGN_REGISTER_INTENTS } from "@/lib/kostnadsfri/campaign-account";
 import { buildCampaignFirstBuildContext } from "@/lib/kostnadsfri/campaign-first-build";
+import { alinaPlanSiteFor } from "@/lib/kostnadsfri/draft-floor";
 import {
   funnelEventValue,
   KOSTNADSFRI_BUILDER_FUNNEL_EVENTS,
@@ -298,7 +299,9 @@ export function buildAlinaPathSheet(input: AlinaPathInput = {}): AlinaPathSheet 
     chosenId: question.id === "action" ? action : question.choices[0].id,
   }));
   const planAnswers = questions.map((question) => ({ questionId: question.id, choiceId: question.chosenId }));
-  const plannedIds = alinaPlanDefaults(site, planAnswers);
+  // The plan as the cube shows it: the parts the sketch has are preselected (SKISSGOLV2).
+  const planSite = alinaPlanSiteFor(site);
+  const plannedIds = alinaPlanDefaults(planSite, planAnswers);
 
   // «Bygg vår sajt»: kroppen som `quick-demo-page.tsx` skickar, och det servern behåller.
   const startBody = {
@@ -327,7 +330,7 @@ export function buildAlinaPathSheet(input: AlinaPathInput = {}): AlinaPathSheet 
     toneKeywordsHint: [],
   });
 
-  const guide = buildAlinaBuildGuide({ site, answers, sections: sections ?? undefined });
+  const guide = buildAlinaBuildGuide({ site: planSite, answers, sections: sections ?? undefined });
   const planKey = variant && ALINA_PLAN_KEYS.includes(`${theme}/${variant}`)
     ? `${theme}/${variant}`
     : ALINA_PLAN_KEYS.includes(theme) ? theme : "allmän plan";
@@ -368,8 +371,8 @@ export function buildAlinaPathSheet(input: AlinaPathInput = {}): AlinaPathSheet 
       countLine: alinaQuestionCountText(start.questions.length, true),
       questions,
       planKey,
-      planLine: alinaPlanLine(site, planAnswers, plannedIds),
-      plan: buildAlinaPlan(site, planAnswers),
+      planLine: alinaPlanLine(planSite, planAnswers, plannedIds),
+      plan: buildAlinaPlan(planSite, planAnswers),
       cleanStartLine: ALINA_CLEAN_START_LINE,
       styles: [
         { id: "", label: "Som utkastet", about: "Utkastets färger och ton leder", selected: !style },

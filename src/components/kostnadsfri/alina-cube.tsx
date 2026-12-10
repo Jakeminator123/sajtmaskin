@@ -92,14 +92,14 @@ function planAnswers(answers: ReadonlyArray<AlinaAnswerDraft>) {
   return answers.map((answer) => ({ questionId: answer.questionId, choiceId: answer.choiceId }));
 }
 
-/** What Alina's plan is chosen from: the draft's theme and its subtype. */
-function alinaPlanSite(start: Pick<AlinaStart, "planTheme" | "planVariant">) {
-  return { template: start.planTheme, variant: start.planVariant };
+/** What Alina's plan is chosen from: the draft's theme, its subtype and the parts the sketch shows. */
+function alinaPlanSite(start: Pick<AlinaStart, "planTheme" | "planVariant" | "planDraftParts">) {
+  return { template: start.planTheme, variant: start.planVariant, draftParts: start.planDraftParts };
 }
 
 /** The plan's sections as they stand after the visitor's changes. */
 export function alinaChosenSections(
-  start: Pick<AlinaStart, "planTheme" | "planVariant">,
+  start: Pick<AlinaStart, "planTheme" | "planVariant" | "planDraftParts">,
   answers: ReadonlyArray<AlinaAnswerDraft>,
   toggles: AlinaPlanToggles,
 ): AlinaPlanSection[] {

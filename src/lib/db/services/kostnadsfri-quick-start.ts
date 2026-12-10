@@ -8,6 +8,7 @@ import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
 import { sameKostnadsfriPageId } from "@/lib/kostnadsfri/page-id";
 import type { CampaignFirstBuildInput } from "@/lib/kostnadsfri/campaign-first-build";
+import { alinaPlanSiteFor } from "@/lib/kostnadsfri/draft-floor";
 import { hasUnreadableQuickDemo, readQuickDemo, readQuickDemoForReentry } from "@/lib/kostnadsfri/quick-access";
 import { readQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
 import {
@@ -160,7 +161,8 @@ export async function consumeQuickStart(input: {
       style: current.style,
     });
     // Fixed script from the theme, the answers' ids and the chosen sections: no model call, no register text.
-    const guide = buildAlinaBuildGuide({ site: draft.site, answers: current.answers, sections: current.sections });
+    // Without a stored choice the guide names the cube's defaults, the sketch's parts among them.
+    const guide = buildAlinaBuildGuide({ site: alinaPlanSiteFor(draft.site), answers: current.answers, sections: current.sections });
     // The first build runs on the new-build default, Mellan (owner decision 2026-12-10, which changed D4's Hög).
     return { status: "started", prompt, modelTier: DEFAULT_MODEL_ID, baseVersionId: marker.initialVersionId, guide, httpStatus: 200 };
   });

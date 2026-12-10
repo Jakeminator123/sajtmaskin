@@ -6,6 +6,7 @@ import { KostnadsfriPage } from "@/components/kostnadsfri/kostnadsfri-page";
 import { QuickDemoPage } from "@/components/kostnadsfri/quick-demo-page";
 import { buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { draftLookOptions, type DraftLooks } from "@/lib/kostnadsfri/draft-look";
+import { draftPlanParts } from "@/lib/kostnadsfri/draft-floor";
 import { isThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
 import { QUICK_THEMES } from "@/lib/kostnadsfri/quick-site-themes";
 import { prepareQuickMailTokens } from "@/lib/kostnadsfri/quick-mail-link";
@@ -117,7 +118,7 @@ describe("/kostnadsfri/[slug] med mejlets korta länk och Alinas hälsning", () 
   it.each([undefined, "accounts", "admin"])("visar dagens hälsning utan campaign (%s)", async (audience) => {
     if (audience) vi.stubEnv("ALINA_AVATAR_AUDIENCE", audience);
     const alina = await mailPage();
-    expect(alina).toEqual(buildAlinaStart(draft.site));
+    expect(alina).toEqual({ ...buildAlinaStart(draft.site), planDraftParts: draftPlanParts(draft.site) });
     expect(alina.intro.lines[0]).toBe("Hej Fika, jag är Alina.");
     expect(JSON.stringify(alina)).not.toContain("Jakob");
   });
@@ -135,6 +136,19 @@ describe("/kostnadsfri/[slug] med mejlets korta länk och Alinas hälsning", () 
     (row as { contact_name?: string | null }).contact_name = "Fika AB";
     const alina = await mailPage();
     expect(alina.intro.lines[0]).toBe("Hej Fika, jag är Alina.");
+  });
+
+  it("ger kuben skissens delar, så att den förväljer det som byggs (SKISSGOLV2)", async () => {
+    row = { ...row, company_name: "Exempelkrogen AB" } as KostnadsfriPageRow;
+    for (const audience of [undefined, "campaign"]) {
+      if (audience) vi.stubEnv("ALINA_AVATAR_AUDIENCE", audience);
+      draft = newQuickDemo(prepareQuickSite({ companyName: "Exempelkrogen AB", industry: "Restaurang", businessDescription: "Restaurang med lunch och middag.", city: "Exempelstad" })!);
+      expect(draft.site).toMatchObject({ template: "mat" });
+      const alina = await mailPage();
+      expect(alina.planDraftParts).toEqual(draftPlanParts(draft.site));
+      // Mat förväljer inte «Om oss», men skissen har en om-sektion.
+      expect(alina.planDraftParts).toContain("om-oss");
+    }
   });
 
   it("ger den långa nyckeln inga frågor, med eller utan campaign", async () => {
