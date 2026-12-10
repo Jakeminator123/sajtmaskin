@@ -109,9 +109,10 @@ export default function PrivacyPage() {
                 Uppgifterna kopplas till er inbjudan och mejlet ni fick och sparas inte i er
                 webbläsare. Klick, tider, röst och knapptryck sparas utan IP-adress och utan
                 webbläsarens kännetecken, och de raderas automatiskt efter två år. Frågornas utfall
-                (besvarad eller hoppad över), byggstarten och registreringen i byggverktyget sparas
-                i vår besöksstatistik tillsammans med en sessionskod och oftast webbläsarens
-                versionsuppgift (user agent). Era svar på frågorna sparas med ert förslag. Varken
+                (besvarad eller hoppad över), trycket på Bygg vår sajt, byggstarten och
+                registreringen i byggverktyget sparas i vår besöksstatistik tillsammans med en
+                sessionskod och oftast webbläsarens versionsuppgift (user agent). Era svar på
+                frågorna sparas med ert förslag. Varken
                 besöksstatistiken eller svaren raderas i dag automatiskt. Uppgifterna används bara
                 för att utvärdera och förbättra testet.
               </p>

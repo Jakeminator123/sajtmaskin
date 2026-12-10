@@ -384,8 +384,9 @@ Jobbet raderar som tabellägaren (`postgres`, samma roll som appen och
 migreringarna ansluter som); `service_role` har fortfarande bara `SELECT` och
 `INSERT`. Ett DB-fel loggas med felets namn och SQLSTATE och ger 503. Inga aggregat sparas: detaljtratten i adminen (klick, tider, röst
 och knapptryck) täcker därför högst de senaste 730 dagarna, även när perioden är
-Allt, och sidan säger det. Stegen i `page_views` (frågornas utfall, byggstarten,
-registreringen, med sessionskod och oftast user agent), svaren i
+Allt, och sidan säger det. Stegen i `page_views` (frågornas utfall, trycket på
+Bygg vår sajt (`bygge`), byggstarten, registreringen, med sessionskod och oftast
+user agent), svaren i
 `kostnadsfri_pages.extra_data.quickStart` och mejlregistret berörs inte och
 raderas inte automatiskt. Vercel kör schemalagda jobb bara på
 produktionsdeploymenten, så raderingen börjar när koden släpps till `master`.
