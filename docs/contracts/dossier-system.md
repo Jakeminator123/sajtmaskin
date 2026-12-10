@@ -808,7 +808,9 @@ answer in demo mode, then with the made-up values in `KEYLESS_CONFIG_ENV`
 build) it must give the answer in `KEYLESS_PROBES`, keep the page on the
 site without a 5xx, and echo no made-up server key. Every config check must
 also reject the demo-mode answer (`configDistinctFromDemo`), so it cannot
-turn green without the value being read; Cal.com uses a made-up link that the
+turn green without the value being read, and the level `config` counts only
+when at least one such check ran for the block (`provenLevels`; a block with
+values but no runnable check is a setup failure); Cal.com uses a made-up link that the
 block accepts and that must appear in the rendered page. `vercel-analytics`
 has no values, and its demo check requires that the page's own Next scripts
 inject both analytics scripts. The step reads no secret
