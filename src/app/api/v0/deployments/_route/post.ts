@@ -188,7 +188,9 @@ export async function POST(req: Request) {
       }
       const typecheckGate = resolveDeployTypecheckAdvisoryGate({
         version: engineVersion,
-        latestGateAdvisoryChecks: resolveLatestGateAdvisoryChecks(versionErrorLogs),
+        latestGateAdvisoryChecks: resolveLatestGateAdvisoryChecks(versionErrorLogs, {
+          currentFilesRevision: engineVersion.files_revision ?? null,
+        }),
       });
       if (!typecheckGate.allowed && !precheckOnly) {
         return NextResponse.json(
@@ -432,7 +434,7 @@ export async function POST(req: Request) {
       } = runPreDeployFixPipeline(textFiles, skipPreDeployAutoFix);
       const packageTreeGate = resolvePackageTreePublishGate({
         files: fixedFiles.map((file) => ({ path: file.name, content: file.content })),
-        latestGateAdvisoryChecks: resolveLatestGateAdvisoryChecks(versionErrorLogs),
+        latestGateAdvisoryChecks: resolveLatestGateAdvisoryChecks(versionErrorLogs, { currentFilesRevision: publishedFilesRevision }),
         errorLogs: versionErrorLogs,
         // H01: revisionen för exakt de filer som kontrolleras här.
         filesRevision: publishedFilesRevision,

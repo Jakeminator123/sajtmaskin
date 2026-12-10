@@ -88,6 +88,7 @@ import {
 } from "./gate-steps";
 import { qualityGateHttpResponse } from "./quality-gate-http";
 import { verificationOutcomeFromQualityGate } from "./quality-gate-outcome";
+import { runBackgroundDesignTypecheck } from "./background-typecheck";
 import { runVersionQualityGateUnderLease } from "./quality-gate-run";
 
 const REVERIFY_CURRENT_CONTEXT = Symbol("reverify-current-context");
@@ -221,6 +222,8 @@ export type VersionPostchecksInput = {
     previewReady?: (receipt: VersionPreviewReceipt) => void;
     buildError?: (error: PreviewSessionError) => void;
     repairAvailable?: ServerVerificationInput["onRepairAvailable"];
+    /** Work that outlives the chain (the log-only background typecheck); the caller keeps it alive. */
+    backgroundJob?: (job: Promise<unknown>) => void;
   };
 };
 
@@ -239,6 +242,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
   let quickBillingOwner: string | undefined;
   const quickVerification: { terminalRevision?: string } = {};
   let failedProductClaim: Parameters<typeof reopenFailedProductPostcheckRun>[0] | null = null;
+  const backgroundTypecheck: { pending: { snapshot: VersionFilesSnapshot; imported: boolean } | null } = { pending: null };
   let revision: string | null = null;
   const budgetTarget = () => ({ chatId: input.chatId, versionId: input.versionId, runId, filesRevision: revision! });
   const observeResumeBudget = (snapshot?: ServerResumeControlSnapshot) => {
@@ -470,8 +474,10 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
               outcome = stop("diagnostic_only_policy", false);
             } else if (policy.postChecks.willRunQualityGate || policy.postChecks.qualityGatePlanned) {
               const gate = await runVersionQualityGateUnderLease({ chatId: input.chatId, versionId: input.versionId,
-                holderRunId: runId, snapshot, verifyDeadlineEpochMs: input.deadlineEpochMs,
-                backgroundTypecheckWhenDisabled: true });
+                holderRunId: runId, snapshot, verifyDeadlineEpochMs: input.deadlineEpochMs });
+              // Gate switched off: the version's one typecheck runs after the
+              // lease is released (see the outer `finally`).
+              backgroundTypecheck.pending = gate.kind === "disabled_by_env" ? { snapshot, imported: target.imported === true } : null;
               // The HTTP projection rides along unread: `GET /api/engine/postchecks`
               // serializes this object into `results[].outcome` and that shape is
               // kept as is until its removal is decided (postchecks.test.ts).
@@ -523,6 +529,17 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
         quickVerificationRevision: quickVerification.terminalRevision }).catch(error => {
         warnLog("engine", "Quick verification billing settlement deferred", { error: String(error) });
       });
+      const background = backgroundTypecheck.pending;
+      if (background) {
+        // Outside the lease, log-only, never throws. With a `backgroundJob`
+        // observer the chain resolves first, so the builder's postcheck status
+        // is not held for the typecheck; otherwise (resume/cron) it is awaited.
+        const job = runBackgroundDesignTypecheck({ chatId: input.chatId, versionId: input.versionId,
+          snapshot: background.snapshot, verifyDeadlineEpochMs: input.deadlineEpochMs,
+          imported: background.imported }).catch(() => undefined);
+        if (input.notifications?.backgroundJob) notify(input.notifications.backgroundJob, job);
+        else await job;
+      }
     }
   }
 }
