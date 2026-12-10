@@ -4,12 +4,15 @@ import type { MouseEvent } from "react";
 import type { VersionSummary } from "./types";
 import { useVersionHistoryActions } from "./use-version-history-actions";
 import { useCampaignRegisterGate } from "@/lib/kostnadsfri/campaign-register-gate";
+import { WRITE_WAITS_FOR_BUILD_MESSAGE } from "@/lib/builder/build-in-progress";
 
 const swr = vi.hoisted(() => vi.fn((_key: unknown, _fetcher: unknown, _config: unknown) => ({ data: undefined })));
 vi.mock("swr", () => ({ default: swr }));
 vi.mock("@/lib/hooks/useVersions", () => ({
   useVersions: () => ({ versions: [], isLoading: false, mutate: vi.fn() }),
 }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
+vi.mock("sonner", () => ({ toast }));
 const auth = vi.hoisted(() => ({ user: null as unknown }));
 vi.mock("@/lib/auth/auth-store", () => ({
   useAuth: () => ({ user: null, isAuthenticated: true, hasGitHub: false, isInitialized: true, fetchUser: vi.fn() }),
@@ -71,6 +74,36 @@ describe("manual server repair acceptance", () => {
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "POST", body: '{"versionId":"v1"}' });
     expect(mutateVersions).toHaveBeenCalledOnce();
     expect(onVersionSelect).toHaveBeenCalledWith("v_repaired", "https://preview.example/repaired");
+    expect(result.current.acceptingRepairVersionId).toBeNull();
+  });
+
+  it("säger lugnt att bygget pågår när servern svarar 409 generation_in_progress, och byter ingen version", async () => {
+    toast.info.mockClear();
+    toast.error.mockClear();
+    toast.success.mockClear();
+    // The chat lock's own 409 body (`chatGenerationLockFailureResponse("held")`).
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => Response.json({
+      error: "generation_in_progress", reason: "generation_in_progress",
+      message: "En generation pågår redan för den här sajten. Vänta tills den är klar.", chatId: "c1",
+    }, { status: 409 })));
+    const onVersionSelect = vi.fn();
+    const mutateVersions = vi.fn();
+    const version = {
+      id: "v1", versionId: "v1", canPin: false, verificationState: "repair_available",
+      hasPendingRepair: true,
+    } as VersionSummary;
+    const { result } = renderHook(() => useVersionHistoryActions({
+      chatId: "c1", selectedVersionId: "v1", versions: [version],
+      onVersionSelect, mutateVersions,
+    }));
+    await act(async () => {
+      await result.current.handleAcceptRepair({ stopPropagation: vi.fn() } as unknown as MouseEvent, version);
+    });
+    expect(toast.info).toHaveBeenCalledWith(WRITE_WAITS_FOR_BUILD_MESSAGE);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(mutateVersions).not.toHaveBeenCalled();
+    expect(onVersionSelect).not.toHaveBeenCalled();
     expect(result.current.acceptingRepairVersionId).toBeNull();
   });
 });

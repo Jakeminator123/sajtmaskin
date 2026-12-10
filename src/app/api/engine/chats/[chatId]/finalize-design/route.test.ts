@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getEngineChatByIdForRequest = vi.hoisted(() => vi.fn());
 const getEngineVersionForChatByIdForRequest = vi.hoisted(() => vi.fn());
@@ -37,6 +37,11 @@ vi.mock("@/lib/integrations/log-tier3-missing-env", () => ({
 }));
 
 import { POST } from "./route";
+import {
+  acquireChatGenerationLock,
+  releaseChatGenerationLock,
+  resetChatGenerationLocksForTests,
+} from "@/lib/gen/stream/generation-lock";
 
 function request(body: Record<string, unknown>) {
   return new Request("http://localhost/api/engine/chats/chat_1/finalize-design", {
@@ -997,5 +1002,78 @@ describe("POST finalize-design", () => {
       parentVersionId: "ver_current",
     });
     expect(createDraftVersion).not.toHaveBeenCalled();
+  });
+
+  describe("during a build (chat lock)", () => {
+    const send = () => POST(request({ versionId: "ver_current" }), {
+      params: Promise.resolve({ chatId: "chat_1" }),
+    });
+    beforeEach(() => resetChatGenerationLocksForTests());
+    afterEach(() => resetChatGenerationLocksForTests());
+
+    it("answers the build's 409 and forks no F3 version while a build holds the chat lock, and forks once it is free", async () => {
+      const build = await acquireChatGenerationLock("chat_1");
+      if (build.status !== "acquired") throw new Error("test setup: lock not acquired");
+      const refused = await send();
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({
+        error: "generation_in_progress", reason: "generation_in_progress", chatId: "chat_1",
+      });
+      expect(createDraftVersion).not.toHaveBeenCalled();
+
+      await releaseChatGenerationLock(build.lock);
+      const forked = await send();
+      expect(forked.status).toBe(200);
+      expect(await forked.json()).toMatchObject({ action: "deterministic_release", versionId: "ver_f3_exact" });
+      expect(createDraftVersion).toHaveBeenCalledOnce();
+      expect((await acquireChatGenerationLock("chat_1")).status).toBe("acquired");
+    });
+
+    it("answers the build's 409 and records no F3 approval while a build holds the chat lock, and records it once it is free", async () => {
+      getEngineChatByIdForRequest.mockResolvedValue({
+        id: "chat_1",
+        project_id: null,
+        orchestration_snapshot: {
+          mutedCapabilities: ["database"],
+          contractIntegrations: [{
+            kind: "database", providerKey: "mongodb", dossierCapability: "database",
+            selectionSource: "explicit", provider: "MongoDB", name: "MongoDB",
+            reason: "Explicit provider", status: "chosen",
+          }],
+        },
+      });
+      checkTier3ReadinessForVersion.mockResolvedValue({
+        ok: true,
+        spec: { requirements: [{ key: "mongodb", requiredRealEnvKeys: [] }] },
+      });
+      const build = await acquireChatGenerationLock("chat_1");
+      if (build.status !== "acquired") throw new Error("test setup: lock not acquired");
+      const refused = await send();
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({ reason: "generation_in_progress" });
+      expect(appendF3ApprovedToSnapshot).not.toHaveBeenCalled();
+
+      await releaseChatGenerationLock(build.lock);
+      const approved = await send();
+      expect(approved.status).toBe(200);
+      expect(await approved.json()).toMatchObject({ ready: true, plannedProviderKeys: ["mongodb"] });
+      expect(appendF3ApprovedToSnapshot).toHaveBeenCalledOnce();
+    });
+
+    it("does not hand an existing fork to ReleaseGate while a build runs either, and reuses it once it is free", async () => {
+      getVersionsByChat.mockResolvedValue([{
+        id: "ver_f3_existing", chat_id: "chat_1", lifecycle_stage: "integrations",
+        parent_version_id: "ver_current", files_json: '[{"path":"app/page.tsx","content":"F2 exact"}]',
+        release_state: "draft", verification_state: "pending",
+      }]);
+      const build = await acquireChatGenerationLock("chat_1");
+      if (build.status !== "acquired") throw new Error("test setup: lock not acquired");
+      expect((await send()).status).toBe(409);
+      await releaseChatGenerationLock(build.lock);
+      const res = await send();
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ versionId: "ver_f3_existing", reused: true });
+      expect(createDraftVersion).not.toHaveBeenCalled();
+    });
   });
 });

@@ -52,6 +52,10 @@ import {
 import { hasRequiredRealBuildKeys } from "@/lib/integrations/tier3-build-spec";
 import { pendingMarketDataOrder } from "@/lib/gen/verify/market-data-order";
 import { logTier3MissingEnvBlockedDetached } from "@/lib/integrations/log-tier3-missing-env";
+import {
+  chatGenerationLockFailureResponse,
+  withChatWriteLock,
+} from "@/lib/gen/stream/generation-lock";
 
 export const runtime = "nodejs";
 
@@ -377,13 +381,18 @@ export async function POST(
           .filter((id) => !approvedIds.has(id)),
       );
       try {
-        const persisted = await appendF3ApprovedToSnapshot(
+        // A build running in this chat replaces the snapshot when it finishes
+        // and would drop this approval: same gate and 409 as the F3 fork below.
+        const persisted = await withChatWriteLock(chat.id, () => appendF3ApprovedToSnapshot(
           chat.id,
           pendingCapabilities,
           [...pendingDossierIds, ...genericProviderKeys],
           supersededDossierIds,
-        );
-        if (!persisted) throw new Error("approval snapshot was not updated");
+        ));
+        if (persisted.status === "held") {
+          return chatGenerationLockFailureResponse("held", { chatId: chat.id });
+        }
+        if (!persisted.value) throw new Error("approval snapshot was not updated");
       } catch (error) {
         console.warn("[finalize-design] planned dossier approval unavailable:", error);
         return NextResponse.json(
@@ -436,38 +445,52 @@ export async function POST(
         ReturnType<typeof getVersionsByChat>
       >[number] | undefined;
       try {
-        const exactForks = (await getVersionsByChat(chat.id)).filter(
-          (version) =>
-            version.lifecycle_stage === "integrations" &&
-            version.parent_version_id === baseVersion.id &&
-            version.files_json === baseVersion.files_json,
-        );
-        existingFork =
-          exactForks.find(
+        // The fork is the chat's newest version and ReleaseGate runs on it
+        // next. A build running in this chat would save its own version after
+        // it, from its old base: same gate and 409 as every writer that is not
+        // a build, around the lookup and the fork together.
+        const forked = await withChatWriteLock(chat.id, async () => {
+          const exactForks = (await getVersionsByChat(chat.id)).filter(
             (version) =>
-              version.release_state === "promoted" &&
-              version.verification_state === "passed",
-          ) ?? exactForks[0];
-        f3Version =
-          existingFork ??
-          (await createDraftVersion(
-            chat.id,
-            null,
-            baseVersion.files_json,
-            undefined,
-            {
-              stage: "integrations",
-              parentVersionId: baseVersion.id,
-              // Copy the F2 base's persisted dossier env keys for consistency
-              // with the exact-file fork. Harmless on an F3 row: the mock-seed
-              // only runs for design-stage previews.
-              selectedDossierEnvKeys:
-                Array.isArray(baseVersion.selected_dossier_env_keys) &&
-                baseVersion.selected_dossier_env_keys.length > 0
-                  ? baseVersion.selected_dossier_env_keys
-                  : null,
-            },
-          ));
+              version.lifecycle_stage === "integrations" &&
+              version.parent_version_id === baseVersion.id &&
+              version.files_json === baseVersion.files_json,
+          );
+          const reused =
+            exactForks.find(
+              (version) =>
+                version.release_state === "promoted" &&
+                version.verification_state === "passed",
+            ) ?? exactForks[0];
+          return {
+            reused,
+            version:
+              reused ??
+              (await createDraftVersion(
+                chat.id,
+                null,
+                baseVersion.files_json,
+                undefined,
+                {
+                  stage: "integrations",
+                  parentVersionId: baseVersion.id,
+                  // Copy the F2 base's persisted dossier env keys for consistency
+                  // with the exact-file fork. Harmless on an F3 row: the mock-seed
+                  // only runs for design-stage previews.
+                  selectedDossierEnvKeys:
+                    Array.isArray(baseVersion.selected_dossier_env_keys) &&
+                    baseVersion.selected_dossier_env_keys.length > 0
+                      ? baseVersion.selected_dossier_env_keys
+                      : null,
+                },
+              )),
+          };
+        });
+        if (forked.status === "held") {
+          return chatGenerationLockFailureResponse("held", { chatId: chat.id });
+        }
+        existingFork = forked.value.reused;
+        f3Version = forked.value.version;
       } catch (error) {
         console.warn("[finalize-design] deterministic F3 fork unavailable:", error);
         return NextResponse.json(

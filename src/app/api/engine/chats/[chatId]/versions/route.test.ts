@@ -108,6 +108,11 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 import { GET, PATCH, POST } from "./route";
+import {
+  acquireChatGenerationLock,
+  releaseChatGenerationLock,
+  resetChatGenerationLocksForTests,
+} from "@/lib/gen/stream/generation-lock";
 
 const REVISION_N = "1".repeat(32);
 const REVISION_N_PLUS_1 = "2".repeat(32);
@@ -198,6 +203,91 @@ describe("GET /api/engine/chats/[chatId]/versions", () => {
       "[]",
       { editKind: "restore", sourceVersionId: "source", sourceFilesRevision: REVISION_N, selectedDossierEnvKeys: ["PUBLIC_SETTING"] },
     );
+  });
+
+  describe("restore during a build (chat lock)", () => {
+    const restore = () => POST(
+      new Request("https://example.com/api/engine/chats/chat_1/versions", {
+        method: "POST",
+        body: JSON.stringify({ action: "restore", versionId: "source" }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+    beforeEach(() => {
+      resetChatGenerationLocksForTests();
+      getEngineChatByIdForRequest.mockResolvedValue({ id: "chat_1" });
+      getVersionsByChat.mockResolvedValue([{
+        id: "source", version_number: 2, files_json: "[]", files_revision: REVISION_N,
+      }]);
+      addAssistantMessageAndCreateDraftVersion.mockReset();
+    });
+    afterEach(() => {
+      resetChatGenerationLocksForTests();
+      addAssistantMessageAndCreateDraftVersion.mockReset();
+    });
+
+    it("answers the build's 409 and saves nothing while a build holds the chat lock, and restores once it is free", async () => {
+      const build = await acquireChatGenerationLock("chat_1");
+      if (build.status !== "acquired") throw new Error("test setup: lock not acquired");
+      const refused = await restore();
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({
+        error: "generation_in_progress", reason: "generation_in_progress", chatId: "chat_1",
+      });
+      expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+
+      await releaseChatGenerationLock(build.lock);
+      addAssistantMessageAndCreateDraftVersion.mockResolvedValueOnce({ version: { id: "created" } });
+      const accepted = await restore();
+      expect(accepted.status).toBe(200);
+      expect(await accepted.json()).toMatchObject({ success: true, versionId: "created" });
+      expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledOnce();
+      // The restore only held the lock for its save.
+      expect((await acquireChatGenerationLock("chat_1")).status).toBe("acquired");
+    });
+
+    it("closes the gap: a build that starts while the restore is saving is refused, and the restore is the newest version it reads", async () => {
+      let finishSave!: () => void;
+      addAssistantMessageAndCreateDraftVersion.mockImplementationOnce(
+        () => new Promise((resolve) => { finishSave = () => resolve({ version: { id: "created" } }); }),
+      );
+      const restoring = restore();
+      await vi.waitFor(() => expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledOnce());
+      // A build arriving between the check and the save would read the old
+      // base and later save over the restore. It must not get the lock.
+      expect(await acquireChatGenerationLock("chat_1")).toEqual({ status: "held" });
+      finishSave();
+      expect((await restoring).status).toBe(200);
+      expect((await acquireChatGenerationLock("chat_1")).status).toBe("acquired");
+    });
+
+    it("two restores at the same moment: exactly one is saved", async () => {
+      let finishSave!: () => void;
+      addAssistantMessageAndCreateDraftVersion.mockImplementationOnce(
+        () => new Promise((resolve) => { finishSave = () => resolve({ version: { id: "created" } }); }),
+      );
+      const both = Promise.all([restore(), restore()]);
+      await vi.waitFor(() => expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledOnce());
+      finishSave();
+      const statuses = (await both).map((response) => response.status).sort();
+      expect(statuses).toEqual([200, 409]);
+      expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledOnce();
+    });
+
+    it("a second restore sent while the first is being saved is refused, and only the first is saved", async () => {
+      let finishSave!: () => void;
+      addAssistantMessageAndCreateDraftVersion.mockImplementationOnce(
+        () => new Promise((resolve) => { finishSave = () => resolve({ version: { id: "created" } }); }),
+      );
+      const first = restore();
+      await vi.waitFor(() => expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledOnce());
+      const second = await restore();
+      expect(second.status).toBe(409);
+      expect(await second.json()).toMatchObject({ reason: "generation_in_progress" });
+      finishSave();
+      expect((await first).status).toBe(200);
+      expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledOnce();
+    });
   });
 
   it("waits for the durable diagnosis after the verifier has emitted a failed result", async () => {

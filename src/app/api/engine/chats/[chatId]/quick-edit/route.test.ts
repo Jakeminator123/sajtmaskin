@@ -45,20 +45,26 @@ describe("POST quick-edit", () => {
     resetChatGenerationLocksForTests();
   });
 
-  it("refuses a quick edit with the build's 409 while the chat's build holds the lock, and never takes the lock itself", async () => {
+  it("refuses a quick edit with the build's 409 and saves nothing while the chat's build holds the lock, and saves it once the build is done", async () => {
     const revision = "1".repeat(32);
-    const base = { id: "v1", files_revision: revision } as Version;
+    const base = { id: "v1", lifecycle_stage: "design", files_revision: revision } as Version;
     const files = [{ path: "app/page.tsx", content: "<main>Current</main>", language: "tsx" }];
     getEngineChatByIdForRequest.mockResolvedValue({ id: "chat-1", project_id: null });
     vi.mocked(getPreferredVersion).mockResolvedValue(base);
     vi.mocked(getVersionFilesSnapshot).mockResolvedValue({
       files, filesRevision: revision,
     } as NonNullable<Awaited<ReturnType<typeof getVersionFilesSnapshot>>>);
-    vi.mocked(runQuickEdit).mockResolvedValue({
-      ok: true, versionId: "v2", filesRevision: "2".repeat(32), messageId: "m2",
-      changedPaths: ["app/page.tsx"], structuralChange: false, previewUrl: null,
-      previewSessionId: null, lifecycleToken: null, previewMode: null,
-    } as unknown as Awaited<ReturnType<typeof runQuickEdit>>);
+    vi.mocked(getEngineVersionForChatByIdForRequest).mockResolvedValue({ version: base } as NonNullable<Awaited<ReturnType<typeof getEngineVersionForChatByIdForRequest>>>);
+    // The real lane: the chat lock is taken around its save.
+    vi.mocked(runQuickEdit).mockImplementation(runRealQuickEdit);
+    vi.mocked(acquireVersionLease).mockResolvedValue({ runId: "quick-edit" } as Awaited<ReturnType<typeof acquireVersionLease>>);
+    vi.mocked(releaseVersionLease).mockResolvedValue(undefined as unknown as Awaited<ReturnType<typeof releaseVersionLease>>);
+    vi.mocked(addAssistantMessageAndCreateDraftVersion).mockResolvedValue({
+      version: { id: "v2", files_revision: "2".repeat(32) }, message: { id: "m2" },
+    } as Awaited<ReturnType<typeof addAssistantMessageAndCreateDraftVersion>>);
+    vi.mocked(tryPatchPreviewSession).mockResolvedValue({
+      ok: true, patchMode: "patched", previewUrl: "", previewSessionId: "s2", lifecycleToken: "l2",
+    });
     const send = () => POST(
       new Request("http://localhost/api/engine/chats/chat-1/quick-edit", {
         method: "POST",
@@ -70,24 +76,37 @@ describe("POST quick-edit", () => {
       }),
       { params: Promise.resolve({ chatId: "chat-1" }) },
     );
-    vi.mocked(getEngineVersionForChatByIdForRequest).mockResolvedValue({ version: base } as NonNullable<Awaited<ReturnType<typeof getEngineVersionForChatByIdForRequest>>>);
 
-    // A build is streaming in this chat: it will save its version from its old
-    // base, so an edit saved now would be missing from the newest version.
-    const build = await acquireChatGenerationLock("chat-1");
-    if (build.status !== "acquired") throw new Error("test setup: lock not acquired");
-    const refused = await send();
-    expect(refused.status).toBe(409);
-    expect(await refused.json()).toMatchObject({ reason: "generation_in_progress" });
-    expect(runQuickEdit).not.toHaveBeenCalled();
+    try {
+      // A build is streaming in this chat: it will save its version from its old
+      // base, so an edit saved now would be missing from the newest version.
+      const build = await acquireChatGenerationLock("chat-1");
+      if (build.status !== "acquired") throw new Error("test setup: lock not acquired");
+      const refused = await send();
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({
+        error: "generation_in_progress", reason: "generation_in_progress", chatId: "chat-1",
+      });
+      expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+      expect(tryPatchPreviewSession).not.toHaveBeenCalled();
+      // The base lease taken before the refusal is given back.
+      expect(releaseVersionLease).toHaveBeenCalledWith("v1", "quick-edit");
 
-    // Once the build is done the same edit goes through, and the check only
-    // read the lock: a new build can still take it afterwards.
-    await releaseChatGenerationLock(build.lock);
-    const accepted = await send();
-    expect(accepted.status).toBe(200);
-    expect(runQuickEdit).toHaveBeenCalledOnce();
-    expect((await acquireChatGenerationLock("chat-1")).status).toBe("acquired");
+      // Once the build is done the same edit is saved, and the lane held the
+      // lock for its save only: a new build can take it afterwards.
+      await releaseChatGenerationLock(build.lock);
+      const accepted = await send();
+      expect(accepted.status).toBe(200);
+      expect(await accepted.json()).toMatchObject({ ok: true, versionId: "v2" });
+      expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledOnce();
+      expect((await acquireChatGenerationLock("chat-1")).status).toBe("acquired");
+    } finally {
+      vi.mocked(runQuickEdit).mockReset();
+      vi.mocked(acquireVersionLease).mockReset();
+      vi.mocked(releaseVersionLease).mockReset();
+      vi.mocked(addAssistantMessageAndCreateDraftVersion).mockReset();
+      vi.mocked(tryPatchPreviewSession).mockReset();
+    }
   });
 
   it("does not expose unexpected internal errors", async () => {

@@ -122,7 +122,8 @@ function readJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-function listDossiers(root) {
+/** Input to `evaluateVerificationFreshness`; also read by `/admin/byggblock`. */
+export function listDossiers(root) {
   const dossiers = [];
   for (const klass of ["hard", "soft"]) {
     const classRoot = join(root, "data", "dossiers", klass);
