@@ -390,6 +390,109 @@ describe("detectIntegrationsFromVersionFiles + env stub filter", () => {
   });
 });
 
+// STRIPEFALSKT (PR #2162, fynd F10): skissens varningsrand har klassen
+// `drawing-stripe`. Ett vanligt ord i klassnamn, CSS, kommentarer eller text
+// är inte bevis för en leverantör; bara import, leverantörens adress eller
+// leverantörens miljövariabel är det.
+describe("detectIntegrationsFromVersionFiles — ord är inte leverantörer (STRIPEFALSKT)", () => {
+  const providersFor = (files: Array<{ name: string; content: string }>) =>
+    detectIntegrationsFromVersionFiles(files).map((d) => d.provider);
+
+  describe("Stripe", () => {
+    it.each([
+      [
+        "klassnamn",
+        { name: "app/page.tsx", content: `export default () => <div className="drawing-stripe" />;` },
+      ],
+      [
+        "CSS-regel",
+        {
+          name: "app/globals.css",
+          content: `.drawing-stripe { background: repeating-linear-gradient(45deg, #000 0 4px, #ff0 4px 8px); }`,
+        },
+      ],
+      ["kommentar", { name: "app/page.tsx", content: `// stripe pattern behind the hero\nexport const x = 1;` }],
+      [
+        "löpande text",
+        { name: "app/page.tsx", content: `export default () => <p>Betala med Stripe, Klarna eller Swish.</p>;` },
+      ],
+      ["filnamn", { name: "components/stripe-banner.tsx", content: `export const Banner = () => null;` }],
+      ["gemen nyckelliknande", { name: "lib/theme.ts", content: `export const stripe_width = 4;` }],
+      ["annan konstant", { name: "lib/theme.ts", content: `export const DRAWING_STRIPE_COLOR = "#ff0";` }],
+    ])("ger ingen Stripe-träff från %s", (_label, file) => {
+      expect(providersFor([file])).not.toContain("stripe");
+    });
+
+    it.each([
+      ["import", `import Stripe from "stripe";`],
+      ["require", `const Stripe = require("stripe");`],
+      ["dynamisk import", `const { default: Stripe } = await import("stripe");`],
+      ["@stripe-paket", `import { loadStripe } from "@stripe/stripe-js";`],
+      ["package.json", `{ "dependencies": { "stripe": "^14.21.0" } }`],
+      ["Stripes adress", `await fetch("https://api.stripe.com/v1/checkout/sessions");`],
+      ["miljövariabel", `const key = process.env.STRIPE_SECRET_KEY;`],
+      ["publik miljövariabel", `const pk = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;`],
+    ])("känner igen Stripe från %s", (_label, content) => {
+      expect(providersFor([{ name: "lib/pay.ts", content }])).toContain("stripe");
+    });
+  });
+
+  describe("Resend", () => {
+    it.each([
+      ["knapptext", `export default () => <button>Resend code</button>;`],
+      ["funktionsnamn", `function handleResend() { return null; }`],
+      ["klassnamn", `export default () => <a className="resend-link">Skicka igen</a>;`],
+    ])("ger ingen Resend-träff från %s", (_label, content) => {
+      expect(providersFor([{ name: "app/verify/page.tsx", content }])).not.toContain("resend");
+    });
+
+    it.each([
+      ["import", `import { Resend } from "resend";`],
+      ["Resends adress", `await fetch("https://api.resend.com/emails", { method: "POST" });`],
+      ["miljövariabel", `const key = process.env.RESEND_API_KEY;`],
+    ])("känner igen Resend från %s", (_label, content) => {
+      expect(providersFor([{ name: "app/api/contact/route.ts", content }])).toContain("resend");
+    });
+  });
+
+  describe("Plausible", () => {
+    it.each([
+      ["löpande text", `export default () => <p>En plausible förklaring.</p>;`],
+      ["sammansatt ord", `export default () => <p>That claim is implausible.</p>;`],
+    ])("ger ingen Plausible-träff från %s", (_label, content) => {
+      expect(providersFor([{ name: "app/page.tsx", content }])).not.toContain("plausible");
+    });
+
+    it.each([
+      ["skriptadress", `<Script defer data-domain="example.se" src="https://plausible.io/js/script.js" />`],
+      ["next-plausible", `import PlausibleProvider from "next-plausible";`],
+      ["miljövariabel", `const d = process.env.NEXT_PUBLIC_PLAUSIBLE_DOMAIN;`],
+    ])("känner igen Plausible från %s", (_label, content) => {
+      expect(providersFor([{ name: "app/layout.tsx", content }])).toContain("plausible");
+    });
+  });
+
+  describe("Google APIs", () => {
+    it.each([
+      [
+        "Google Fonts i CSS",
+        `@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap");`,
+      ],
+      ["gemen nyckelliknande", `export const google_maps_url = "https://maps.app.goo.gl/x";`],
+    ])("ger ingen Google APIs-träff från %s", (_label, content) => {
+      expect(providersFor([{ name: "app/globals.css", content }])).not.toContain("google");
+    });
+
+    it.each([
+      ["import", `import { google } from "googleapis";`],
+      ["Googles API-adress", `const src = "https://maps.googleapis.com/maps/api/js?key=" + key;`],
+      ["miljövariabel", `const id = process.env.GOOGLE_CLIENT_ID;`],
+    ])("känner igen Google APIs från %s", (_label, content) => {
+      expect(providersFor([{ name: "lib/google.ts", content }])).toContain("google");
+    });
+  });
+});
+
 describe("detectIntegrationsFromVersionFiles — Auth0 registry detection", () => {
   it.each([
     [
