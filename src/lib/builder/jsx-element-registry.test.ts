@@ -39,8 +39,13 @@ describe("matchCapturedElement", () => {
     className: "inline-flex rounded-lg bg-primary px-[23px] font-semibold text-primary-foreground",
   };
 
+  // ALINAPEK4: `<Link>` räknas nu som `a`, så knappen hittas i sin egen fil.
+  it("pekar på knappens `<Link>` i app/page.tsx, inte skiplänken i app/layout.tsx", () => {
+    expect(matchCapturedElement(registry, button)?.item).toMatchObject({ filePath: "app/page.tsx", lineNumber: 2 });
+  });
+
   it("pekar inte på ett element med annan synlig text, hellre ingen källfil än fel", () => {
-    expect(matchCapturedElement(registry, button)).toBeNull();
+    expect(matchCapturedElement(registry, { ...button, text: "Boka en provlektion" })).toBeNull();
   });
 
   it("hittar fortfarande elementet när texten stämmer", () => {
@@ -107,6 +112,15 @@ describe("matchCapturedElement med uttryck, id och entiteter", () => {
     expect(match?.item.filePath).toBe("components/hours.tsx");
   });
 
+  // MERGEVAKT-2161 N2: undantaget gäller bara ett id som faktiskt stämmer.
+  it("ger inte undantaget för id när markeringens id inte stämmer med elementets", () => {
+    const registry = buildJsxElementRegistry([
+      file("components/hours.tsx", ['<span id="oppettider" className="badge">Laddar…</span>']),
+    ]);
+    expect(matchCapturedElement(registry, { tag: "span", id: "kampanj", text: "Öppet nu", className: "badge" })).toBeNull();
+    expect(matchCapturedElement(registry, { tag: "span", id: null, text: "Öppet nu", className: "badge" })).toBeNull();
+  });
+
   it("läser &nbsp; som mellanslag", () => {
     const registry = buildJsxElementRegistry([
       file("app/page.tsx", ['<a href="/boka" className="btn">Boka&nbsp;nu</a>']),
@@ -114,5 +128,141 @@ describe("matchCapturedElement med uttryck, id och entiteter", () => {
     ]);
     const match = matchCapturedElement(registry, { tag: "a", text: "Boka nu", className: "btn" });
     expect(match?.item.filePath).toBe("app/page.tsx");
+  });
+});
+
+// ALINAPEK4 (staging 2026-12-10, del E). Källorna liknar KM Tennis version 2.
+describe("komponenter som blir en känd tagg i sidan", () => {
+  const file = (path: string, content: string[]) => ({
+    name: path.split("/").pop()!, path, type: "file" as const, content: content.join("\n"),
+  });
+  const page = file("app/page.tsx", [
+    '<section aria-labelledby="hero-rubrik" className="shell py-9">',
+    '  <h1 id="hero-rubrik" className="mt-5 text-[3rem]">',
+    "    Privatlektioner",
+    "    <br />",
+    '    i tennis i <em className="font-normal text-primary">Stockholm.</em>',
+    "  </h1>",
+    '  <Button asChild className="mt-6 h-[51px] gap-5 rounded-lg px-[23px] text-[15px] font-semibold shadow-none">',
+    '    <Link href="/boka">',
+    '      Boka en provlektion <ArrowRight aria-hidden="true" className="size-[18px]" />',
+    "    </Link>",
+    "  </Button>",
+    "</section>",
+    '<nav aria-label="Upptäck vårt utbud" className="bg-primary text-primary-foreground">',
+    '  <div className="shell grid grid-cols-2 py-2 md:grid-cols-4">',
+    "    {shortcuts.map(({ label, href, icon: Icon }, index) => (",
+    "      <Link",
+    "        key={label}",
+    "        href={href}",
+    "        className={`group relative flex min-h-12 items-center justify-center gap-2.5 text-[13px] ${",
+    '          index > 0 ? "md:before:absolute md:before:left-0" : ""',
+    "        }`}",
+    "      >",
+    '        <Icon aria-hidden="true" className="size-[18px]" />',
+    "        <span>{label}</span>",
+    "      </Link>",
+    "    ))}",
+    "  </div>",
+    "</nav>",
+    '<Link href="/turneringar" className="focus-link group grid items-center gap-3 border-y py-6">',
+    "  <div>",
+    '    <span className="text-[10px] font-semibold tracking-[0.15em]">01 / MATCHSPEL</span>',
+    '    <h3 className="mt-2 text-3xl">Turneringar</h3>',
+    "  </div>",
+    '  <span className="flex items-center gap-2 text-sm font-semibold text-primary">',
+    '    <span className="sm:sr-only">Till turneringarna</span>',
+    "  </span>",
+    "</Link>",
+  ]);
+  const calendar = file("components/booking-calendar.tsx", [
+    '<p className="border-t px-5 py-3 text-xs">',
+    '  Om kalendern inte visas kan du{" "}',
+    "  <a",
+    "    href={hostedUrl}",
+    '    target="_blank"',
+    '    rel="noreferrer"',
+    '    className="text-foreground font-medium underline underline-offset-4"',
+    "  >",
+    "    boka direkt hos Cal.com",
+    "  </a>",
+    "</p>",
+  ]);
+  const layout = file("app/layout.tsx", [
+    '<a href="#innehall" className="fixed top-2 left-4 rounded-md bg-primary px-4 py-3 font-semibold">',
+    "  Hoppa till innehållet",
+    "</a>",
+  ]);
+  const registry = buildJsxElementRegistry([calendar, layout, page]);
+  // Som sidan ritar `<Button asChild>`: knappens grundklasser plus mallens.
+  const heroButton = {
+    tag: "a", id: null, text: "Boka en provlektion",
+    className: "inline-flex items-center justify-center whitespace-nowrap font-medium bg-primary text-primary-foreground " +
+      "mt-6 h-[51px] gap-5 rounded-lg px-[23px] text-[15px] font-semibold shadow-none",
+  };
+
+  it("(a) knappen `<Button asChild><Link>` pekar på app/page.tsx, inte en annan `<a>` som delar ordet «boka»", () => {
+    expect(matchCapturedElement(registry, heroButton)?.item).toMatchObject({ filePath: "app/page.tsx", lineNumber: 8, tag: "a" });
+  });
+
+  it("(a) `<Link>` under `asChild` får knappens klasser", () => {
+    const link = registry.find((item) => item.filePath === "app/page.tsx" && item.lineNumber === 8);
+    expect(link?.className).toContain("px-[23px]");
+    expect(registry.some((item) => item.filePath === "app/page.tsx" && item.lineNumber === 7)).toBe(false);
+  });
+
+  it("(a) en `<a>` vars text har ord som sidan inte visar vinner inte på ett gemensamt ord", () => {
+    const withoutPage = buildJsxElementRegistry([calendar, layout]);
+    expect(matchCapturedElement(withoutPage, heroButton)).toBeNull();
+  });
+
+  it("(b) en span med bara {label} förlorar inte mot en span med fast, liknande text: ingen säker träff", () => {
+    expect(matchCapturedElement(registry, { tag: "span", id: null, text: "Turneringar", className: null })).toBeNull();
+  });
+
+  it("(b) länken i remsan pekar på `<Link>` i .map, med klasser i en mall med `>` i", () => {
+    const match = matchCapturedElement(registry, {
+      tag: "a", id: null, text: "Turneringar",
+      className: "group relative flex min-h-12 items-center justify-center gap-2.5 text-[13px] md:before:absolute md:before:left-0",
+    });
+    expect(match?.item).toMatchObject({ filePath: "app/page.tsx", lineNumber: 16 });
+  });
+
+  it("(c) h1 med id ger rätt fil och rad", () => {
+    const match = matchCapturedElement(registry, {
+      tag: "h1", id: "hero-rubrik", text: "Privatlektioner i tennis i Stockholm.", className: "mt-5 text-[3rem]",
+    });
+    expect(match?.item).toMatchObject({ filePath: "app/page.tsx", lineNumber: 2 });
+  });
+
+  it("en okänd egen komponent vinner inte över ett element med rätt tagg och rätt text", () => {
+    const own = buildJsxElementRegistry([
+      file("app/cta.tsx", ['<CtaLink href="/boka" className="btn btn-primary btn-lg">Boka en provlektion</CtaLink>']),
+      file("app/page.tsx", ['<a href="/boka" className="btn">Boka en provlektion</a>']),
+    ]);
+    expect(own.map((item) => item.tag)).toEqual(["a"]);
+    const match = matchCapturedElement(own, { tag: "a", text: "Boka en provlektion", className: "btn btn-primary btn-lg" });
+    expect(match?.item.filePath).toBe("app/page.tsx");
+  });
+
+  it("`<Button>` utan asChild är en `button`, också med en pil i onClick", () => {
+    const buttons = buildJsxElementRegistry([file("components/booking.tsx", [
+      '<Button variant="outline" onClick={() => chooseDate(following)} className="mt-4 h-11 rounded-lg">',
+      '  Nästa dag med tider <ArrowRight aria-hidden="true" className="size-4" />',
+      "</Button>",
+      '<Image src="/court.svg" alt="Bana" width={760} height={590} className="h-full w-full object-cover" />',
+    ])]);
+    expect(matchCapturedElement(buttons, { tag: "button", text: "Nästa dag med tider", className: "mt-4 h-11 rounded-lg" })?.item)
+      .toMatchObject({ lineNumber: 1, text: "Nästa dag med tider" });
+    expect(matchCapturedElement(buttons, { tag: "img", text: null, className: "h-full w-full object-cover" })?.item.lineNumber)
+      .toBe(4);
+  });
+
+  it("tål att bryggan har kortat sidans text", () => {
+    const long = "Vi erbjuder privatlektioner för alla nivåer, från nybörjare till tävlingsspelare, på banor i hela Stockholm";
+    const own = buildJsxElementRegistry([file("app/page.tsx", [`<p className="lead">${long}</p>`])]);
+    const hint = long.slice(0, 80);
+    expect(hint.length).toBe(80);
+    expect(matchCapturedElement(own, { tag: "p", text: hint, className: "lead" })?.item.filePath).toBe("app/page.tsx");
   });
 });
