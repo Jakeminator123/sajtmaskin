@@ -82,6 +82,39 @@ type DetectionRule =
       setupGuide: string;
     };
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+}
+
+/**
+ * Regex source that matches real use of an npm package: an import, require or
+ * dynamic import of it (or a subpath), or a versioned `package.json` entry.
+ * The bare word is not evidence: a class like `drawing-stripe`, a «Resend
+ * code» button or the word «plausible» in body text must not pull in a
+ * provider's env keys (STRIPEFALSKT, PR #2162 fynd F10).
+ */
+function packageUseSource(pkg: string): string {
+  const name = escapeRegExp(pkg);
+  return [
+    String.raw`(?:\bfrom|\bimport|\brequire)\s*\(?\s*["']${name}(?:\/[^"'\s]*)?["']`,
+    String.raw`["']${name}["']\s*:\s*["'](?:[\^~>=<]*\d|latest|\*)`,
+  ].join("|");
+}
+
+/**
+ * Regex source for an upper-case env key with the given prefix, optionally
+ * `NEXT_PUBLIC_`-prefixed. Case-sensitive and anchored on the key start, so
+ * `stripe_width` or `DRAWING_STRIPE_COLOR` are not provider keys.
+ */
+function envKeySource(prefix: string): string {
+  return String.raw`(?<![A-Za-z0-9_])(?:NEXT_PUBLIC_)?${prefix}_[A-Z0-9]`;
+}
+
+/** Case-sensitive provider pattern from regex-source alternatives. */
+function providerPattern(...sources: string[]): RegExp {
+  return new RegExp(sources.map((source) => `(?:${source})`).join("|"));
+}
+
 /**
  * Ordered detection rules: registry-backed rows pull name/envVars/setupGuide
  * from `integrationRegistry`; inline rows keep local metadata (patterns only
@@ -95,7 +128,12 @@ const DETECTION_PIPELINE: DetectionRule[] = [
   },
   {
     source: "registry",
-    pattern: /(?:stripe|STRIPE_)/i,
+    pattern: providerPattern(
+      packageUseSource("stripe"),
+      String.raw`@stripe\/[a-z0-9-]+`,
+      String.raw`\b(?:api|js|checkout|buy)\.stripe\.com\b`,
+      envKeySource("STRIPE"),
+    ),
     registryProvider: "stripe",
   },
   {
@@ -115,7 +153,11 @@ const DETECTION_PIPELINE: DetectionRule[] = [
   },
   {
     source: "registry",
-    pattern: /(?:resend|RESEND_)/i,
+    pattern: providerPattern(
+      packageUseSource("resend"),
+      String.raw`\bapi\.resend\.com\b`,
+      envKeySource("RESEND"),
+    ),
     registryProvider: "resend",
   },
   {
@@ -187,7 +229,11 @@ const DETECTION_PIPELINE: DetectionRule[] = [
   },
   {
     source: "registry",
-    pattern: /(?:googleapis|GOOGLE_)/i,
+    // Google Fonts (`fonts.googleapis.com`) needs no OAuth client.
+    pattern: providerPattern(
+      String.raw`(?<!fonts\.)\bgoogleapis\b`,
+      envKeySource("GOOGLE"),
+    ),
     registryProvider: "google",
   },
   {
@@ -207,7 +253,13 @@ const DETECTION_PIPELINE: DetectionRule[] = [
   },
   {
     source: "registry",
-    pattern: /(?:plausible|NEXT_PUBLIC_PLAUSIBLE_DOMAIN)/i,
+    pattern: providerPattern(
+      packageUseSource("next-plausible"),
+      packageUseSource("plausible-tracker"),
+      String.raw`\bplausible\.io\b`,
+      String.raw`\bwindow\.plausible\b`,
+      envKeySource("PLAUSIBLE"),
+    ),
     registryProvider: "plausible",
   },
   {
