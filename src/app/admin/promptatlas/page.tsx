@@ -44,9 +44,8 @@ function Select({ name, value, options }: { name: string; value: string; options
       className="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
     >
       {options.map(({ id, label }) => (
-        <option key={id} value={id}>
+        <option key={id} value={id} title={id}>
           {label}
-          {id && label !== id ? ` (${id})` : ""}
         </option>
       ))}
     </select>
@@ -101,7 +100,7 @@ export default async function PromptAtlasPage({
           </form>
           <p className="text-muted-foreground mt-2 text-xs">
             Byter du scaffold väljs scaffoldens standardvariant. Scaffolden skickas i läget{" "}
-            <code>{preview.serializeMode}</code>. Dossierer (integrationer), kundtolkning och designplan kräver
+            <code className="text-xs">{preview.serializeMode}</code>. Dossierer (integrationer), kundtolkning och designplan kräver
             modellsvar och ingår inte i förhandsvisningen.
           </p>
         </CardContent>
@@ -135,15 +134,15 @@ export default async function PromptAtlasPage({
         <CardHeader>
           <CardTitle>1. Statisk del: prompt-core</CardTitle>
           <CardDescription>
-            Samma text vid varje generering. Ändras i <code>config/prompt-core/*.md</code> (backoffice: Core Rules),
-            ordningen i <code>config/codegen-core-manifest.json</code>.
+            Samma text vid varje generering. Ändras i <code className="text-xs">config/prompt-core/*.md</code> (backoffice: Core Rules),
+            ordningen i <code className="text-xs">config/codegen-core-manifest.json</code>.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
           {preview.staticFragments.map((fragment) => (
             <details key={fragment.path} className="rounded-md border px-3 py-2">
               <summary className="cursor-pointer text-sm">
-                <code>{fragment.path}</code>{" "}
+                <code className="text-xs">{fragment.path}</code>{" "}
                 <span className="text-muted-foreground text-xs">{fragment.chars.toLocaleString("sv-SE")} tecken</span>
               </summary>
               <pre className="bg-muted/40 mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded p-2 text-xs">
@@ -158,7 +157,7 @@ export default async function PromptAtlasPage({
         <CardHeader>
           <CardTitle>2. Dynamisk del: sektion för sektion</CardTitle>
           <CardDescription>
-            Efter <code>{preview.separator.trim().replace(/\n+/g, " ")}</code>. Markerade sektioner påverkas av
+            Efter <code className="text-xs">{preview.separator.trim().replace(/\n+/g, " ")}</code>. Markerade sektioner påverkas av
             scaffold, variant eller look.
           </CardDescription>
         </CardHeader>
@@ -240,7 +239,7 @@ export default async function PromptAtlasPage({
                   <td className="py-1 pr-2">{reader.core ? "Ja" : "Nej"}</td>
                   <td className="py-1 pr-2">{reader.dynamic ? "Ja" : "Nej"}</td>
                   <td className="py-1 pr-2">
-                    <code>{reader.own}</code>
+                    <code className="text-xs">{reader.own}</code>
                   </td>
                   <td className="py-1">
                     <Source source={reader.source} />

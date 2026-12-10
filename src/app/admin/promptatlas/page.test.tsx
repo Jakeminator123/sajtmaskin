@@ -14,6 +14,6 @@ describe("/admin/promptatlas", () => {
     expect(html).toContain("## Locked Look");
     expect(html).toContain("Integrationer: vem bestämmer");
     expect(html).toContain("Herobild");
-    expect(html).toContain('value="hero-fullbleed-bg" selected=""');
+    expect(html).toMatch(/<option value="hero-fullbleed-bg"[^>]*selected=""/);
   });
 });
