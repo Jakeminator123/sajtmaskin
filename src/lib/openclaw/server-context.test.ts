@@ -195,6 +195,38 @@ describe("H23: hela koden för en liten sajt", () => {
   });
 });
 
+describe("ALINABILD: sidorna och hur Alina ber om en bild", () => {
+  const files = [
+    { path: "app/page.tsx", content: "export default function Page(){return null;}", language: "tsx" },
+    { path: "app/om-oss/page.tsx", content: "x", language: "tsx" },
+    { path: "app/blogg/[slug]/page.tsx", content: "x", language: "tsx" },
+  ];
+  const ask = (pageViews: boolean | undefined, owned = true) => {
+    if (owned) getVersionFiles.mockResolvedValueOnce(files);
+    return buildOpenClawContextSystemMessage({
+      messages: [{ role: "user", content: "Hur ser om oss-sidan ut?" }],
+      context: { page: "builder", chatId: "owned-chat", activeVersionId: "owned-version" },
+      navigate: true,
+      smallSiteFullCode: true,
+      pageViews,
+      verifyOwnership: vi.fn(async () => owned ? { chatId: "owned-chat", versionId: "owned-version" } : null),
+    });
+  };
+
+  it("lägger en rad med versionens sidor och view_page i det hon får om sajten", async () => {
+    const { content } = await ask(true);
+    const line = content.split("\n").find((value) => value.startsWith("Sidor i versionen"));
+    expect(line).toContain("/, /om-oss");
+    expect(line).not.toContain("[slug]");
+    expect(line).toContain('"type":"view_page"');
+  });
+
+  it("utelämnar raden utan påslaget och för en chatt som inte är ägarverifierad", async () => {
+    expect((await ask(undefined)).content).not.toContain("view_page");
+    expect((await ask(true, false)).content).not.toContain("view_page");
+  });
+});
+
 describe("OC-1: tak på kontextobjektet", () => {
   it("kortar fält och webbadresser, behåller de nio senaste raderna och hoppar över trasiga poster", () => {
     const demoUrl = `https://preview.example/${"a".repeat(3_000)}`;

@@ -437,6 +437,122 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     expect(chatCalls).toHaveLength(1);
   });
 
+  it.each([
+    ["bilder", 200, { success: true, images: [{ label: "Del 1 av 1", url: "data:image/jpeg;base64,c2lkYQ==" }], note: "Hela sidan." },
+      { route: "/om-oss", viewport: "mobile", images: [{ label: "Del 1 av 1", url: "data:image/jpeg;base64,c2lkYQ==" }], note: "Hela sidan." }],
+    ["ett fel", 503, { success: false, error: "Inspektorn är av." },
+      { route: "/om-oss", viewport: "mobile", images: [], note: "Ingen bild: bildtagningen svarade inte (Inspektorn är av.)." }],
+  ])("ALINABILD: view_page låter inspektörens rutt ta bilden och skickar en intern sidbildstur (%s), en gång och utan filhämtning", async (_case, status, captureAnswer, expectedTask) => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    const captureBodies: string[] = [];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/openclaw/health")) {
+        return new Response(
+          JSON.stringify({ status: "ok", readiness: "ready", surfaceEnabled: true, editEnabled: false, debugEnabled: false }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/agent-messages")) return new Response(JSON.stringify({ messages: [] }), { status: 200 });
+      if (url === "/api/inspector-capture") {
+        captureBodies.push(String(init?.body ?? ""));
+        return new Response(JSON.stringify(captureAnswer), { status });
+      }
+      if (url === "/api/openclaw/chat") {
+        chatCalls.push(String(init?.body ?? ""));
+        return new Response("", { status: 503 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const { seen } = renderProvider();
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+    act(() => {
+      useOpenClawStore.getState().addMessage({
+        id: "u1", role: "user", content: "Hur ser om oss-sidan ut i mobilen?", timestamp: Date.now(), kind: "chat",
+      });
+      useOpenClawStore.getState().addMessage({
+        id: "a1", role: "assistant", timestamp: Date.now(), kind: "chat",
+        content: [
+          "Jag tittar på sidan.",
+          "<openclaw-action>",
+          JSON.stringify({ type: "view_page", route: "/om-oss", viewport: "mobile" }),
+          "</openclaw-action>",
+        ].join("\n"),
+      });
+    });
+
+    await waitFor(() => expect(chatCalls.length).toBe(1));
+    expect(captureBodies.map((value) => JSON.parse(value))).toEqual([
+      { mode: "page", chatId: "chat_1", versionId: "v1", route: "/om-oss", viewport: "mobile" },
+    ]);
+    const body = JSON.parse(chatCalls[0]);
+    // Bara sidbilden: markeringens bild och bilagor följer inte med den interna turen.
+    expect(body.readTask).toEqual({ pageView: expectedTask });
+    expect(body.context).toMatchObject({ chatId: "chat_1", activeVersionId: "v1" });
+    const turn = useOpenClawStore.getState().messages.find((message) => message.content.startsWith("[Sidbild]"));
+    expect(turn?.kind).toBe("internal");
+    expect(turn?.content).toContain("/om-oss");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(chatCalls).toHaveLength(1);
+    expect(captureBodies).toHaveLength(1);
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/files"))).toBe(false);
+  });
+
+  it("ALINABILD: view_page vid taket får sidbildens eget besked, inte filläsningens, och ingen bild tas", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    let captures = 0;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/openclaw/health")) {
+        return new Response(
+          JSON.stringify({ status: "ok", readiness: "ready", surfaceEnabled: true, editEnabled: false, debugEnabled: false }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/agent-messages")) return new Response(JSON.stringify({ messages: [] }), { status: 200 });
+      if (url === "/api/inspector-capture") {
+        captures += 1;
+        return new Response(JSON.stringify({ success: true, images: [], note: "Ingen bild." }), { status: 200 });
+      }
+      if (url === "/api/openclaw/chat") {
+        chatCalls.push(String(init?.body ?? ""));
+        return new Response("", { status: 503 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const { seen } = renderProvider();
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+    act(() => {
+      useOpenClawStore.getState().addMessage({
+        id: "u1", role: "user", content: "Hur ser sidorna ut?", timestamp: Date.now(), kind: "chat",
+      });
+    });
+    const askForPage = (id: string) => act(() => {
+      useOpenClawStore.getState().addMessage({
+        id, role: "assistant", timestamp: Date.now(), kind: "chat",
+        content: ["Jag tittar.", "<openclaw-action>", JSON.stringify({ type: "view_page", route: "/om-oss" }), "</openclaw-action>"].join("\n"),
+      });
+    });
+    for (const [index, id] of ["a1", "a2", "a3"].entries()) {
+      askForPage(id);
+      await waitFor(() => expect(chatCalls.length).toBe(index + 1));
+    }
+    askForPage("a4");
+    await waitFor(() => expect(chatCalls.length).toBe(4));
+    expect(captures).toBe(3);
+    const limit = JSON.parse(chatCalls[3]).messages.at(-1) as { content: string };
+    expect(limit.content.startsWith("[Sidbild]")).toBe(true);
+    expect(limit.content).toContain("ingen ny bild togs");
+    expect(limit.content).not.toContain("läsrundor");
+    expect(JSON.parse(chatCalls[3]).readTask).toBeUndefined();
+  });
+
   it("H11: search_code söker i samma ägarverifierade filer som read_files och svarar med sökväg:rad", async () => {
     document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
     const chatCalls: string[] = [];

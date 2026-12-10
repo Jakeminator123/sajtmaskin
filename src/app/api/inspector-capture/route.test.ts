@@ -35,7 +35,33 @@ vi.mock("@/lib/capture/browser", () => ({
   assertFinalUrlAllowed: vi.fn(),
 }));
 
+const respondWithPageView = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/openclaw/page-view.server", () => ({ respondWithPageView }));
+
 const { POST } = await import("./route");
+
+describe("POST /api/inspector-capture, läget page (ALINABILD)", () => {
+  const pageRequest = () => new Request("http://localhost/api/inspector-capture", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ mode: "page", chatId: "chat_1", versionId: "v1", route: "/om-oss", viewport: "mobile" }),
+  });
+  beforeEach(() => vi.clearAllMocks());
+
+  it("kräver inloggning innan sidbilden tas", async () => {
+    getCurrentUser.mockResolvedValue(null);
+    expect((await POST(pageRequest())).status).toBe(401);
+    expect(respondWithPageView).not.toHaveBeenCalled();
+  });
+
+  it("lämnar en inloggad begäran till sidbilden, som kontrollerar ägarskapet", async () => {
+    getCurrentUser.mockResolvedValue({ id: "user-1" });
+    respondWithPageView.mockResolvedValue(Response.json({ success: true, images: [], note: "x" }));
+    const req = pageRequest();
+    expect((await POST(req)).status).toBe(200);
+    expect(respondWithPageView).toHaveBeenCalledWith(req, expect.objectContaining({ route: "/om-oss", viewport: "mobile" }));
+  });
+});
 
 const currentIdentity = {
   chatId: "chat_1",

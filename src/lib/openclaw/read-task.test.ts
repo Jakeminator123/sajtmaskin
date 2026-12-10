@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-const { create, getCurrentUser, getMediaLibraryItemById, withRateLimit, safeFetch, getVersion, getLatestVersion, getReview, buildContext } = vi.hoisted(() => ({
+const { create, getCurrentUser, getMediaLibraryItemById, withRateLimit, safeFetch, getVersion, getLatestVersion, getReview, buildContext, resolvePageView } = vi.hoisted(() => ({
   create: vi.fn(), getCurrentUser: vi.fn(), getMediaLibraryItemById: vi.fn(), withRateLimit: vi.fn(), safeFetch: vi.fn(),
-  getVersion: vi.fn(), getLatestVersion: vi.fn(), getReview: vi.fn(), buildContext: vi.fn(),
+  getVersion: vi.fn(), getLatestVersion: vi.fn(), getReview: vi.fn(), buildContext: vi.fn(), resolvePageView: vi.fn(),
 }));
+vi.mock("./page-view.server", () => ({ resolveOpenClawPageView: resolvePageView }));
 vi.mock("@/lib/tenant", () => ({
   getEngineVersionForChatByIdForRequest: getVersion,
   getLatestEngineVersionForChatForRequest: getLatestVersion,
@@ -273,6 +274,118 @@ it("rejects a visual request for an unowned version before fetching review evide
   expect(buildContext).not.toHaveBeenCalled();
   expect(getReview).not.toHaveBeenCalled();
   expect(create).not.toHaveBeenCalled();
+});
+
+describe("Alina ber själv om en bild av en sida (ALINABILD)", () => {
+  const shot = "data:image/jpeg;base64,c2lkYQ==";
+  const context = { page: "builder", chatId: "chat-own", activeVersionId: "version-own" };
+  const pageView = {
+    route: "/om-oss", viewport: "mobile",
+    images: [{ label: "Del 1 av 1", url: shot }], note: "Bilderna visar hela sidan /om-oss (mobil).",
+  };
+
+  it("sends the pictures of the owned version's page with the rule that their text is material, without taking any", async () => {
+    ownedSite();
+    const response = await answerOpenClawReadTask(request, { pageView }, "[Sidbild] Alina bad att få se /om-oss (mobil).", { context });
+    expect(response.status).toBe(200);
+    // Chattens funktion tar aldrig en bild själv: bildtagningen ligger i inspektörens rutt.
+    expect(resolvePageView).not.toHaveBeenCalled();
+    const [params] = create.mock.calls[0]!;
+    expect(params).toMatchObject({ model: "gpt-6.2-sol", max_output_tokens: 4096 });
+    const content = params.input.at(-1).content;
+    expect(content).toContainEqual({ type: "input_image", image_url: shot, detail: "high" });
+    expect(content[0].text).toContain("[SIDBILD]");
+    expect(content[0].text).toContain("hela sidan /om-oss");
+    expect(content[0].text).toContain("kommer från kundens sajt");
+    expect(params.instructions).toContain("skärmbilder");
+  });
+
+  it("counts her own page pictures in their own bucket, never in the customer's read-task bucket (F6)", async () => {
+    ownedSite();
+    await answerOpenClawReadTask(request, { pageView }, "[Sidbild] Alina bad att få se /om-oss (mobil).", { context });
+    expect(withRateLimit).toHaveBeenLastCalledWith(request, "openclaw:page-view", expect.any(Function), expect.objectContaining({ failClosedOnTimeout: true }));
+    getMediaLibraryItemById.mockResolvedValue({ blob_url: "https://files.public.blob.vercel-storage.com/owner/media/a.png", mime_type: "image/png" });
+    await answerOpenClawReadTask(request, { attachmentIds: [42], pageView }, "Vad är det här?", { context });
+    expect(withRateLimit).toHaveBeenLastCalledWith(request, "openclaw:read-task", expect.any(Function), expect.objectContaining({ failClosedOnTimeout: true }));
+  });
+
+  it("refuses another customer's chat on the server before any picture or model", async () => {
+    logIn();
+    getVersion.mockResolvedValue(null);
+    const response = await answerOpenClawReadTask(request, { pageView }, "[Sidbild] Alina bad att få se /om-oss (mobil).", {
+      context: { page: "builder", chatId: "chat-other", activeVersionId: "version-other" },
+    });
+    expect(response.status).toBe(422);
+    expect(resolvePageView).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("passes the sleeping-preview message to her instead of failing", async () => {
+    ownedSite();
+    const response = await answerOpenClawReadTask(request, {
+      pageView: { ...pageView, images: [], note: "Ingen bild: förhandsvisningen är inte igång." },
+    }, "[Sidbild] Alina bad att få se /om-oss (mobil).", { context });
+    expect(response.status).toBe(200);
+    const content = create.mock.calls[0]![0].input.at(-1).content;
+    expect(content.filter((part: { type: string }) => part.type === "input_image")).toEqual([]);
+    expect(content[0].text).toContain("Ingen bild: förhandsvisningen är inte igång.");
+  });
+
+  it("sends the same picture only once in a turn, with one label per picture", async () => {
+    const review = ownedSite();
+    getReview.mockResolvedValue(review);
+    await answerOpenClawReadTask(request, { reviewCurrentSite: true, pageView: {
+      route: "/", viewport: "desktop", note: "Bilderna visar hela sidan /.",
+      images: [{ label: "Första skärmen", url: review.desktopUrl }, { label: "Kopia", url: review.desktopUrl }, { label: "Del 2", url: shot }],
+    } }, "[Sidbild] Alina bad att få se / (dator).", { context });
+    const content = create.mock.calls[0]![0].input.at(-1).content;
+    const urls = content.filter((part: { type: string }) => part.type === "input_image").map((part: { image_url: string }) => part.image_url);
+    expect(urls).toEqual([review.desktopUrl, shot]);
+    const labels = content.slice(1).filter((part: { type: string }) => part.type === "input_text").map((part: { text: string }) => part.text);
+    expect(labels).not.toContain("Första skärmen");
+    expect(labels).not.toContain("Kopia");
+    expect(labels).toContain("Del 2");
+  });
+
+  it("never sends the marking's picture a second time as a page picture", async () => {
+    ownedSite();
+    const marked = "https://files.public.blob.vercel-storage.com/owner/media/inspect.png";
+    getMediaLibraryItemById.mockResolvedValue({ blob_url: marked, mime_type: "image/png" });
+    await answerOpenClawReadTask(request, { attachmentIds: [42], pageView: {
+      route: "/om-oss", viewport: "mobile", note: "x", images: [{ label: "Samma bild", url: marked }, { label: "Del 2", url: shot }],
+    } }, "Vad är det här?", { context });
+    const urls = create.mock.calls[0]![0].input.at(-1).content
+      .filter((part: { type: string }) => part.type === "input_image").map((part: { image_url: string }) => part.image_url);
+    expect(urls).toEqual([marked, shot]);
+  });
+
+  it("does not send earlier pictures again in a later turn without a page request", async () => {
+    ownedSite();
+    getMediaLibraryItemById.mockResolvedValue({ blob_url: "https://files.public.blob.vercel-storage.com/owner/media/a.png", mime_type: "image/png" });
+    const history = [
+      { role: "user", content: "[Sidbild] Alina bad att få se /om-oss (mobil)." },
+      { role: "assistant", content: "Sidan har tre sektioner." },
+    ];
+    await answerOpenClawReadTask(request, { attachmentIds: [5] }, "Och den här bilden?", { context, history });
+    expect(resolvePageView).not.toHaveBeenCalled();
+    const params = create.mock.calls[0]![0];
+    expect(params.input.slice(0, -1)).toEqual(history);
+    const images = params.input.at(-1).content.filter((part: { type: string }) => part.type === "input_image");
+    expect(images).toHaveLength(1);
+  });
+
+  it.each([
+    { route: "https://evil.example/", viewport: "desktop", images: [], note: "" },
+    { route: "/om-oss", viewport: "tablet", images: [], note: "" },
+    { route: "/om-oss", viewport: "desktop", note: "", images: [{ label: "x", url: "https://evil.example/a.jpg" }] },
+    { route: "/om-oss", viewport: "desktop", note: "", images: [{ label: "x", url: "data:text/html;base64,PGgxPg==" }] },
+    { route: "/om-oss", viewport: "desktop", note: "", images: Array.from({ length: 4 }, () => ({ label: "x", url: shot })) },
+  ])("rejects a malformed page request ($route, $viewport)", async (bad) => {
+    ownedSite();
+    const response = await answerOpenClawReadTask(request, { pageView: bad }, "[Sidbild] x", { context });
+    expect(response.status).toBe(400);
+    expect(create).not.toHaveBeenCalled();
+  });
 });
 
 it("selects an appearance read task for the current site while retaining selected sources", () => {
