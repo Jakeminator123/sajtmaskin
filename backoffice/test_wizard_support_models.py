@@ -561,6 +561,54 @@ class ServiceTierTests(unittest.TestCase):
     def test_unknown_value_falls_back_to_standard(self) -> None:
         self.assertEqual(self._tier("fast"), "default")
 
+    def test_manifest_tier_applies_when_env_is_missing(self) -> None:
+        guide = {"id": aw.WORKLOAD_SCAFFOLD_WIZARD_GUIDE, "serviceTier": "priority"}
+        with mock.patch.object(aw, "load_workload", return_value=guide):
+            self.assertEqual(self._tier(None), "priority")
+            self.assertEqual(self._tier("default"), "default")
+
+
+class WorkloadServiceTierTests(unittest.TestCase):
+    """Nivåreglaget per workload: env överstyr, sedan manifestet, sedan default."""
+
+    def _root(self, workload: dict) -> Path:
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "config" / "ai_models").mkdir(parents=True)
+        (tmp / "config" / "ai_models" / "manifest.json").write_text(
+            json.dumps({"workloads": [workload]}), encoding="utf-8"
+        )
+        return tmp
+
+    def test_manifest_tier_env_override_and_default(self) -> None:
+        root = self._root({"id": "w", "serviceTier": "priority"})
+        self.assertEqual(aw.resolve_service_tier(root, "w", env={}), "priority")
+        self.assertEqual(aw.resolve_service_tier(root, "w", env={"OPENAI_SERVICE_TIER": "default"}), "default")
+        self.assertEqual(aw.resolve_service_tier(root, "w", env={"OPENAI_SERVICE_TIER": "fast"}), "priority")
+        self.assertEqual(aw.resolve_service_tier(root, "missing", env={}), "default")
+        bad = self._root({"id": "w", "serviceTier": "fast"})
+        self.assertEqual(aw.resolve_service_tier(bad, "w", env={}), "default")
+
+    def test_wiring_scan_reads_code_entry(self) -> None:
+        root = self._root({"id": "w"})
+        (root / "wired.ts").write_text("...workloadOpenAIProviderOptions(id, model)", encoding="utf-8")
+        (root / "plain.ts").write_text("generateText({ model })", encoding="utf-8")
+        self.assertTrue(aw.service_tier_wired(root, {"codeEntry": ["plain.ts", "wired.ts"]}))
+        self.assertFalse(aw.service_tier_wired(root, {"codeEntry": ["plain.ts", "gone.ts"]}))
+
+    def test_committed_manifest_sets_tiers_only_on_wired_workloads(self) -> None:
+        manifest = json.loads((REPO_ROOT / aw.MANIFEST_REL).read_text(encoding="utf-8"))
+        wizard = [w for w in manifest["workloads"] if w["id"] == aw.WORKLOAD_SCAFFOLD_WIZARD_GUIDE]
+        self.assertTrue(aw.service_tier_wired(REPO_ROOT, wizard[0]))
+        for workload in manifest["workloads"]:
+            if "serviceTier" in workload:
+                self.assertTrue(aw.service_tier_wired(REPO_ROOT, workload), workload["id"])
+
+    def test_price_factor_follows_pricing_json(self) -> None:
+        self.assertEqual(aw.service_tier_price_factor(REPO_ROOT, "openai/gpt-6.2-sol", "priority"), 2.0)
+        self.assertEqual(aw.service_tier_price_factor(REPO_ROOT, "gpt-6.2-sol", "default"), 1.0)
+        self.assertIsNone(aw.service_tier_price_factor(REPO_ROOT, "gpt-6.2-sol", "auto"))
+        self.assertIsNone(aw.service_tier_price_factor(REPO_ROOT, "okand-modell", "priority"))
+
 
 if __name__ == "__main__":
     unittest.main()

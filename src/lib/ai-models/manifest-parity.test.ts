@@ -273,7 +273,10 @@ describe("config/ai_models/manifest.json parity", () => {
     expect(pub?.defaultModel).toBe("openai/gpt-6.2-sol");
     expect(pub?.reasoningEffort).toBe("medium");
     expect(pub?.fallbackModels).toBeUndefined();
-    expect(pub?.codeEntry).toEqual(["src/app/api/analys/route.ts"]);
+    expect(pub?.codeEntry).toEqual([
+      "src/app/api/analys/route.ts",
+      "src/lib/audit/run-website-audit.ts",
+    ]);
   });
 
   it("documents prompt_rewrite as its own pre-send step, not Deep Brief", () => {

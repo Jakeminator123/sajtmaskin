@@ -1317,6 +1317,8 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     const dbError = () => query(pgError("57P01", "terminating connection due to administrator command"));
     const poolTimeout = () => query(new Error("timeout exceeded when trying to connect"));
     const uniqueViolation = () => query(pgError("23505", "duplicate key value violates unique constraint"));
+    const nulByte = () => query(pgError("22021", 'invalid byte sequence for encoding "UTF8": 0x00'));
+    const undefinedColumn = () => query(pgError("42703", 'column "x" does not exist'));
     /** Undici's network failure: `fetch failed` with the socket error as `cause`. */
     const networkError = () => new TypeError("fetch failed", {
       cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
@@ -1339,10 +1341,40 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect(String(ourFaultRows()[0]?.[5])).not.toMatch(/Failed query|57P01|ECONNRESET/);
     });
 
-    it("not for a data error (unique violation) thrown in the stream", async () => {
-      const error = uniqueViolation();
+    it("not for a data error (NUL byte) thrown in the stream", async () => {
+      const error = nulByte();
       await collectSseEvents(createOwnEngineGenerationStream({
         ...providerFaultParams("chat_data_error", {}),
+        pipelineStream: new ReadableStream({ start(controller) { controller.error(error); } }),
+      }));
+      expect(ourFaultRows()).toHaveLength(0);
+    });
+
+    // Granskningsfynd F12 på #2110: no SQL identifier and no unique key in the
+    // generation's writes comes from the model, so these are ours.
+    it.each([
+      ["an undefined column (42703)", undefinedColumn],
+      ["our own unique race (23505)", uniqueViolation],
+    ])("%s thrown in the stream", async (_label, makeError) => {
+      const error = makeError();
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams("chat_schema_error", {}),
+        pipelineStream: new ReadableStream({ start(controller) { controller.error(error); } }),
+      }));
+      expect(ourFaultRows()).toHaveLength(1);
+    });
+
+    // Granskningsfynd F9 på #2110: the model's text never decides.
+    it.each([
+      ["a finalize refusal quoting the model's text", () =>
+        new Error('Dossier path conflict: "app/connection terminated unexpectedly/page.tsx"')],
+      ["a failed query whose params carry the model's text", () =>
+        new DrizzleQueryError("insert into engine_messages ...", ["Connection terminated unexpectedly"],
+          pgError("22021", 'invalid byte sequence for encoding "UTF8": 0x00'))],
+    ])("not for %s", async (_label, makeError) => {
+      const error = makeError();
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams("chat_model_text", {}),
         pipelineStream: new ReadableStream({ start(controller) { controller.error(error); } }),
       }));
       expect(ourFaultRows()).toHaveLength(0);
@@ -1408,7 +1440,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     });
 
     it("not for a data error thrown only by the fallback finalize", async () => {
-      finalizeAndSaveVersionMock.mockRejectedValueOnce(uniqueViolation());
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(nulByte());
       await collectSseEvents(createOwnEngineGenerationStream(fallbackOnlyParams("chat_fallback_data")));
       expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(1);
       expect(ourFaultRows()).toHaveLength(0);
