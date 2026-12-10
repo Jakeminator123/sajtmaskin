@@ -362,7 +362,8 @@ describe("runVerifierPass LLM availability receipt", () => {
     expect(result.llmAvailability).toBe("completed");
     expect(generateObject).toHaveBeenCalledWith(
       expect.objectContaining({
-        providerOptions: { openai: { reasoningEffort: "low" } },
+        // Fast for the verifier (manifest serviceTier, owner decision 2026-12-10).
+        providerOptions: { openai: { reasoningEffort: "low", serviceTier: "priority" } },
       }),
     );
     expect(recordLlmUsage).toHaveBeenCalledWith(

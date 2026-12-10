@@ -301,6 +301,7 @@ export async function runLlmRepairGate(params: {
       requiredFiles: params.requiredFiles,
       recurringPatterns,
       abortSignal: abort.signal,
+      workload: params.phase === "repair-loop" ? "server_verify_repair_llm" : "autofix_llm",
       });
     } catch (err) {
       if (ledger && ledgerKey) ledger.markError(ledgerKey);
