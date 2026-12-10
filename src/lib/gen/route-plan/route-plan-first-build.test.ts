@@ -376,7 +376,7 @@ describe("first build: the page words follow `matching.routePlan` (plan §4 rad 
   });
 });
 
-// The topic test has no word list of its own: it is exactly the route plan's
+// The topic test has no topic list of its own (the frames have frame words): it is exactly the route plan's
 // `WEBSITE_ROUTE_PATTERNS` (M07). The corpus is the word list round 1 had.
 const TOPIC_CORPUS = [
   "kontakt", "pris", "priser", "boka", "bokning", "galleri", "bild", "bilder", "tjänst", "tjänster", "meny",
@@ -466,6 +466,11 @@ describe("first build: the mail link's chosen parts are the suggestions (F6)", (
     expect(partsBlock).toContain("Never link to `/kontakt`");
     expect(partsBlock).not.toContain("Keep each of these sections short");
     expect(partsBlock).not.toContain("Topics left for later pages");
+    // Everything the mail link gets from the route plan says full sections, never
+    // short ones (R3-1): the Why line, the heading and the line per part.
+    expect(parts.reason).toContain("become full sections on /");
+    expect(partsBlock).toContain(parts.reason);
+    expect(partsBlock).not.toMatch(/\bshort\b/i);
     const scopedParts = scopeBriefToPlannedPages(BRIEF, parts) as typeof BRIEF;
     expect(scopedParts.pages[0]!.sections).toEqual(BRIEF.pages[0]!.sections);
     // Every other path keeps the short teaser sections and the line.
@@ -473,6 +478,9 @@ describe("first build: the mail link's chosen parts are the suggestions (F6)", (
     expect(guessed.suggestedPagesSource).toBeUndefined();
     const guessedBlock = render(guessed);
     expect(guessedBlock).toContain("Keep each of these sections short");
+    // The builder's own first build keeps the teaser design, in its exact words.
+    expect(guessed.reason).toContain("become short sections on / with in-page anchors; they are suggestions for later rounds, not pages now.");
+    expect(guessedBlock).toContain(guessed.reason);
     expect(guessedBlock).toContain("### Topics left for later pages (sections on `/` now)");
     const scopedGuessed = scopeBriefToPlannedPages(BRIEF, guessed) as typeof BRIEF;
     expect(scopedGuessed.pages[0]!.sections.length).toBeGreaterThan(BRIEF.pages[0]!.sections.length);

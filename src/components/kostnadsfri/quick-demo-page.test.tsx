@@ -398,6 +398,21 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     await within(panel).findByRole("alert");
   });
 
+  it("låter planens rad följa kundens val av delar, inte bara förvalen", async () => {
+    answerFlow({ remaining: 3, canStart: true, inBuilder: false });
+    render(<QuickDemoPage {...mailProps} />);
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    const actionQ = alina.questions[1];
+    const boka = actionQ.choices.find((choice) => choice.id === "boka")!;
+    fireEvent.click(within(sideOf(panel, "action")).getByRole("button", { name: new RegExp(boka.label) }));
+    const blueprint = () => sideOf(panel, "blueprint").textContent ?? "";
+    await waitFor(() => expect(blueprint()).toContain("«Boka tid eller transport» är med eftersom ni vill att besökarna ska kunna det."));
+    const plan = within(panel).getByRole("group", { name: "Sajtens delar" });
+    fireEvent.click(within(plan).getByRole("button", { name: "Boka tid eller transport" }));
+    expect(blueprint()).not.toContain("är med eftersom");
+  });
+
   it("visar en sida i taget på mobil, med en väg till nästa", async () => {
     answerFlow({ remaining: 3, canStart: true, inBuilder: false });
     render(<QuickDemoPage {...mailProps} />);
