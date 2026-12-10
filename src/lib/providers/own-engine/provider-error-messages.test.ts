@@ -359,6 +359,19 @@ describe("isOurFault", () => {
     ["a read-only database after failover (25006)", query(pgError("25006", "cannot execute INSERT in a read-only transaction")), true],
     ["a rotated database password (28P01)", query(pgError("28P01", 'password authentication failed for user "postgres"')), true],
     ["a missing schema (3F000)", query(pgError("3F000", 'schema "x" does not exist')), true],
+    // Granskningsfynd P5 på #2120.
+    ["a missing database (3D000)", query(pgError("3D000", 'database "x" does not exist')), true],
+    // Granskningsfynd P3 på #2120: `errors` is followed only for Error
+    // instances, never for a list of validation issues that carry a code.
+    ["a validation error whose issues carry a socket code", Object.assign(new Error("Invalid input"), {
+      errors: [{ code: "ECONNRESET", message: "Expected string" }],
+    }), false],
+    // Granskningsfynd P4 på #2120: Drizzle's wrapper never decides by text,
+    // also if its message stops opening with "Failed query:".
+    ["a failed query whose message opens with a pg phrase", Object.assign(
+      new DrizzleQueryError("insert into engine_messages ...", [], pgError("22021", "invalid byte sequence")),
+      { message: "Connection terminated unexpectedly" },
+    ), false],
     ["a pool used after end", new Error("Cannot use a pool after calling end on the pool"), true],
     ["pg's SSL handshake failure", new Error("There was an error establishing an SSL connection"), true],
     ["a server without SSL", new Error("The server does not support SSL connections"), true],
