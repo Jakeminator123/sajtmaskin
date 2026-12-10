@@ -555,6 +555,7 @@ export async function finalizeAndSaveVersion(
   } = await runFinalizeFastPath({
     chatId,
     imageGenerations: generationInput?.imageGenerations === true,
+    ...(params.openingAiImage && { openingAiImage: params.openingAiImage }),
     model,
     resolvedTier,
     originalPrompt,
