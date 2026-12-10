@@ -586,6 +586,9 @@ export async function POST(req: NextRequest) {
         debug: debugOwned,
         edit: editOwned,
         navigate: navigateOwned,
+        // ALINABILD: the builder client answers `view_page` through the
+        // inspector's capture route; this function never takes a picture.
+        pageViews: navigateOwned,
         // H23: a small site goes whole to a signed-in owner, behind the same
         // ownership gate as «läs koden»; guests keep the manifest-free path.
         smallSiteFullCode: !guest,

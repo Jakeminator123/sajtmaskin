@@ -278,18 +278,17 @@ it("rejects a visual request for an unowned version before fetching review evide
 describe("Alina ber själv om en bild av en sida (ALINABILD)", () => {
   const shot = "data:image/jpeg;base64,c2lkYQ==";
   const context = { page: "builder", chatId: "chat-own", activeVersionId: "version-own" };
-  const pageView = { route: "/om-oss", viewport: "mobile" };
+  const pageView = {
+    route: "/om-oss", viewport: "mobile",
+    images: [{ label: "Del 1 av 1", url: shot }], note: "Bilderna visar hela sidan /om-oss (mobil).",
+  };
 
-  it("sends the pictures of the owned version's page with the rule that their text is material", async () => {
+  it("sends the pictures of the owned version's page with the rule that their text is material, without taking any", async () => {
     ownedSite();
-    resolvePageView.mockResolvedValue({
-      images: [{ label: "Del 1 av 1", url: shot }], note: "Bilderna visar hela sidan /om-oss (mobil).",
-    });
     const response = await answerOpenClawReadTask(request, { pageView }, "[Sidbild] Alina bad att få se /om-oss (mobil).", { context });
     expect(response.status).toBe(200);
-    expect(resolvePageView).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      chatId: "chat-own", version: expect.objectContaining({ id: "version-own" }), request: pageView,
-    }));
+    // Chattens funktion tar aldrig en bild själv: bildtagningen ligger i inspektörens rutt.
+    expect(resolvePageView).not.toHaveBeenCalled();
     const [params] = create.mock.calls[0]!;
     expect(params).toMatchObject({ model: "gpt-6.2-sol", max_output_tokens: 4096 });
     const content = params.input.at(-1).content;
@@ -313,26 +312,41 @@ describe("Alina ber själv om en bild av en sida (ALINABILD)", () => {
 
   it("passes the sleeping-preview message to her instead of failing", async () => {
     ownedSite();
-    resolvePageView.mockResolvedValue({ images: [], note: "Ingen bild: förhandsvisningen är inte igång." });
-    const response = await answerOpenClawReadTask(request, { pageView }, "[Sidbild] Alina bad att få se /om-oss (mobil).", { context });
+    const response = await answerOpenClawReadTask(request, {
+      pageView: { ...pageView, images: [], note: "Ingen bild: förhandsvisningen är inte igång." },
+    }, "[Sidbild] Alina bad att få se /om-oss (mobil).", { context });
     expect(response.status).toBe(200);
     const content = create.mock.calls[0]![0].input.at(-1).content;
     expect(content.filter((part: { type: string }) => part.type === "input_image")).toEqual([]);
     expect(content[0].text).toContain("Ingen bild: förhandsvisningen är inte igång.");
   });
 
-  it("sends the same picture only once in a turn", async () => {
+  it("sends the same picture only once in a turn, with one label per picture", async () => {
     const review = ownedSite();
     getReview.mockResolvedValue(review);
-    resolvePageView.mockResolvedValue({
+    await answerOpenClawReadTask(request, { reviewCurrentSite: true, pageView: {
+      route: "/", viewport: "desktop", note: "Bilderna visar hela sidan /.",
       images: [{ label: "Första skärmen", url: review.desktopUrl }, { label: "Kopia", url: review.desktopUrl }, { label: "Del 2", url: shot }],
-      note: "Bilderna visar hela sidan /.",
-    });
-    await answerOpenClawReadTask(request, { pageView: { route: "/", viewport: "desktop" }, reviewCurrentSite: true },
-      "[Sidbild] Alina bad att få se / (dator).", { context });
+    } }, "[Sidbild] Alina bad att få se / (dator).", { context });
+    const content = create.mock.calls[0]![0].input.at(-1).content;
+    const urls = content.filter((part: { type: string }) => part.type === "input_image").map((part: { image_url: string }) => part.image_url);
+    expect(urls).toEqual([review.desktopUrl, shot]);
+    const labels = content.slice(1).filter((part: { type: string }) => part.type === "input_text").map((part: { text: string }) => part.text);
+    expect(labels).not.toContain("Första skärmen");
+    expect(labels).not.toContain("Kopia");
+    expect(labels).toContain("Del 2");
+  });
+
+  it("never sends the marking's picture a second time as a page picture", async () => {
+    ownedSite();
+    const marked = "https://files.public.blob.vercel-storage.com/owner/media/inspect.png";
+    getMediaLibraryItemById.mockResolvedValue({ blob_url: marked, mime_type: "image/png" });
+    await answerOpenClawReadTask(request, { attachmentIds: [42], pageView: {
+      route: "/om-oss", viewport: "mobile", note: "x", images: [{ label: "Samma bild", url: marked }, { label: "Del 2", url: shot }],
+    } }, "Vad är det här?", { context });
     const urls = create.mock.calls[0]![0].input.at(-1).content
       .filter((part: { type: string }) => part.type === "input_image").map((part: { image_url: string }) => part.image_url);
-    expect(urls).toEqual([review.desktopUrl, shot]);
+    expect(urls).toEqual([marked, shot]);
   });
 
   it("does not send earlier pictures again in a later turn without a page request", async () => {
@@ -351,8 +365,11 @@ describe("Alina ber själv om en bild av en sida (ALINABILD)", () => {
   });
 
   it.each([
-    { route: "https://evil.example/", viewport: "desktop" },
-    { route: "/om-oss", viewport: "tablet" },
+    { route: "https://evil.example/", viewport: "desktop", images: [], note: "" },
+    { route: "/om-oss", viewport: "tablet", images: [], note: "" },
+    { route: "/om-oss", viewport: "desktop", note: "", images: [{ label: "x", url: "https://evil.example/a.jpg" }] },
+    { route: "/om-oss", viewport: "desktop", note: "", images: [{ label: "x", url: "data:text/html;base64,PGgxPg==" }] },
+    { route: "/om-oss", viewport: "desktop", note: "", images: Array.from({ length: 4 }, () => ({ label: "x", url: shot })) },
   ])("rejects a malformed page request ($route, $viewport)", async (bad) => {
     ownedSite();
     const response = await answerOpenClawReadTask(request, { pageView: bad }, "[Sidbild] x", { context });

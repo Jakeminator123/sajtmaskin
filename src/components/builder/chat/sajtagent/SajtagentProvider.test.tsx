@@ -437,9 +437,15 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     expect(chatCalls).toHaveLength(1);
   });
 
-  it("ALINABILD: view_page skickar en intern sidbildstur med läsuppdraget, en gång och utan filhämtning", async () => {
+  it.each([
+    ["bilder", 200, { success: true, images: [{ label: "Del 1 av 1", url: "data:image/jpeg;base64,c2lkYQ==" }], note: "Hela sidan." },
+      { route: "/om-oss", viewport: "mobile", images: [{ label: "Del 1 av 1", url: "data:image/jpeg;base64,c2lkYQ==" }], note: "Hela sidan." }],
+    ["ett fel", 503, { success: false, error: "Inspektorn är av." },
+      { route: "/om-oss", viewport: "mobile", images: [], note: "Ingen bild: bildtagningen svarade inte (Inspektorn är av.)." }],
+  ])("ALINABILD: view_page låter inspektörens rutt ta bilden och skickar en intern sidbildstur (%s), en gång och utan filhämtning", async (_case, status, captureAnswer, expectedTask) => {
     document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
     const chatCalls: string[] = [];
+    const captureBodies: string[] = [];
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/api/openclaw/health")) {
@@ -449,6 +455,10 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
         );
       }
       if (url.includes("/agent-messages")) return new Response(JSON.stringify({ messages: [] }), { status: 200 });
+      if (url === "/api/inspector-capture") {
+        captureBodies.push(String(init?.body ?? ""));
+        return new Response(JSON.stringify(captureAnswer), { status });
+      }
       if (url === "/api/openclaw/chat") {
         chatCalls.push(String(init?.body ?? ""));
         return new Response("", { status: 503 });
@@ -474,8 +484,12 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     });
 
     await waitFor(() => expect(chatCalls.length).toBe(1));
+    expect(captureBodies.map((value) => JSON.parse(value))).toEqual([
+      { mode: "page", chatId: "chat_1", versionId: "v1", route: "/om-oss", viewport: "mobile" },
+    ]);
     const body = JSON.parse(chatCalls[0]);
-    expect(body.readTask).toEqual({ pageView: { route: "/om-oss", viewport: "mobile" } });
+    // Bara sidbilden: markeringens bild och bilagor följer inte med den interna turen.
+    expect(body.readTask).toEqual({ pageView: expectedTask });
     expect(body.context).toMatchObject({ chatId: "chat_1", activeVersionId: "v1" });
     const turn = useOpenClawStore.getState().messages.find((message) => message.content.startsWith("[Sidbild]"));
     expect(turn?.kind).toBe("internal");
@@ -484,6 +498,7 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
     expect(chatCalls).toHaveLength(1);
+    expect(captureBodies).toHaveLength(1);
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/files"))).toBe(false);
   });
 

@@ -29,6 +29,7 @@ import {
 import { COMPONENT_SEARCH_MAX_QUERIES } from "../../src/lib/openclaw/component-search";
 import { REGISTRY_DIRECTORY_MAX_QUERIES } from "../../src/lib/openclaw/registry-directory-search";
 import { MAX_FOLLOWUP_COUNT } from "../../src/lib/openclaw/debug/armed-mandate";
+import { PAGE_VIEW_MAX_IMAGES, PAGE_VIEW_PART_MAX_HEIGHT } from "../../src/lib/openclaw/page-view";
 import {
   OPENCLAW_CHAT_MAX_CONTENT_CHARS,
   OPENCLAW_CHAT_MAX_MESSAGES,
@@ -213,6 +214,18 @@ const TOOLS = {
     limit: () => "Delar rundtaket",
     sources: ["src/lib/openclaw/component-source.ts"],
     decisions: [DECISION.blockkalla],
+  },
+  view_page: {
+    group: "Läsa och söka i sajten",
+    what:
+      "Ser en sida i kundens sajt som bild: hela sidan, dator eller mobil. Inspektörens bildtagning fotograferar förhandsvisningen av den aktiva versionen; " +
+      "en färsk bild av första skärmen från efterkontrollen används först. Sidan måste finnas i versionens filer. Sover förhandsvisningen får hon beskedet i stället.",
+    power: null,
+    direct: "Alltid för inloggad ägare i egen chatt.",
+    cost: "Ingen för kunden; Sajtmaskin betalar läsuppdragets modellanrop med bilderna",
+    limit: () => `${PAGE_VIEW_MAX_IMAGES} bilder per sida, högst ${PAGE_VIEW_PART_MAX_HEIGHT} px per del, delar rundtaket och avslutar rundan`,
+    sources: ["src/lib/openclaw/page-view.ts", "src/lib/openclaw/page-view.server.ts", "src/app/api/inspector-capture/route.ts"],
+    decisions: [],
   },
   search_web: {
     group: "Söka på webben",

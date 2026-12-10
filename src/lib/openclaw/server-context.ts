@@ -13,6 +13,7 @@ import {
 } from "@/lib/openclaw/chat-context-policy";
 import { resolveFileContext } from "@/lib/openclaw/resolve-file-context";
 import { getDesignThemeLabel, normalizeDesignTheme } from "@/lib/builder/theme-presets";
+import { buildPageViewContextLine, pageViewRoutesFromPaths } from "@/lib/openclaw/page-view";
 
 /**
  * H23 (ägarbeslut 2026-12-07): en liten sajt skickas hel, automatiskt, till en
@@ -104,6 +105,11 @@ type BuildOpenClawContextSystemMessageParams = {
   smallSiteFullCode?: boolean;
   /** OC-1: a signed-out visitor gets the smaller context budget. */
   guest?: boolean;
+  /**
+   * ALINABILD: en rad med versionens sidor och hur Alina ber om en bild
+   * (`view_page`). Bara där klienten kan svara på begäran (byggchatten).
+   */
+  pageViews?: boolean;
   /**
    * Ownership gate for generated file/code context. Generated files are fetched
    * ONLY for ids this verifier confirms the caller owns. Fail-closed: when it is
@@ -276,6 +282,7 @@ export async function buildOpenClawContextSystemMessage(
     manifestOtherPaths = navigate,
     smallSiteFullCode = false,
     guest = false,
+    pageViews = false,
     verifyOwnership,
   } = params;
 
@@ -329,6 +336,10 @@ export async function buildOpenClawContextSystemMessage(
       } else {
         fileBlock = `[FILMANIFEST — visar ${fileContext.manifestListed ?? fileContext.files.length} av ${fileContext.files.length} filer, viktigast först]\n${fileContext.manifest}\n[/FILMANIFEST]`;
       }
+      const pageLine = pageViews
+        ? buildPageViewContextLine(pageViewRoutesFromPaths(fileContext.files.map((file) => file.name)))
+        : null;
+      if (fileBlock && pageLine) fileBlock = `${fileBlock}\n${pageLine}`;
     }
   }
 

@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { launchCaptureBrowser, applyCaptureRequestGate, getSession, getReview, assertPreviewUrlAllowed, hostResolvesToPrivate } = vi.hoisted(() => ({
+const { launchCaptureBrowser, applyCaptureRequestGate, getSession, getReview, assertPreviewUrlAllowed, hostResolvesToPrivate, getOwnedVersion } = vi.hoisted(() => ({
   launchCaptureBrowser: vi.fn(), applyCaptureRequestGate: vi.fn(), getSession: vi.fn(), getReview: vi.fn(),
-  assertPreviewUrlAllowed: vi.fn(), hostResolvesToPrivate: vi.fn(),
+  assertPreviewUrlAllowed: vi.fn(), hostResolvesToPrivate: vi.fn(), getOwnedVersion: vi.fn(),
 }));
+vi.mock("@/lib/tenant", () => ({ getEngineVersionForChatByIdForRequest: getOwnedVersion }));
 vi.mock("@/lib/capture/browser", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/capture/browser")>()), launchCaptureBrowser, applyCaptureRequestGate,
 }));
@@ -28,7 +29,7 @@ import {
   pageViewRoutesFromFilesJson,
   planPageViewParts,
 } from "./page-view";
-import { resolveOpenClawPageView } from "./page-view.server";
+import { resolveOpenClawPageView, respondWithPageView } from "./page-view.server";
 
 afterEach(() => vi.resetAllMocks());
 
@@ -59,7 +60,7 @@ function fakeBrowser(height: number, finalUrl?: (url: string) => string) {
     waitForLoadState: vi.fn(async () => undefined),
     waitForTimeout: vi.fn(async () => undefined),
     evaluate: vi.fn(async (_fn: unknown, arg?: unknown) => arg === undefined ? height : undefined),
-    screenshot: vi.fn(async () => Buffer.from("jpeg-bytes")),
+    screenshot: vi.fn(async (_options: unknown) => Buffer.from("jpeg-bytes")),
     url: () => current,
   };
   const browser = { newPage: vi.fn(async () => page), close: vi.fn(async () => undefined) };
@@ -97,6 +98,54 @@ describe("view_page action", () => {
     expect(turn.startsWith(PAGE_VIEW_TURN_PREFIX)).toBe(true);
     expect(turn).toContain("/om-oss");
     expect(turn).toContain("mobil");
+  });
+});
+
+describe("respondWithPageView (inspektörens rutt, läget page)", () => {
+  const request = new Request("https://app.example/api/inspector-capture", { method: "POST" });
+  const body = { mode: "page", chatId: "chat-own", versionId: "version-own", route: "/om-oss", viewport: "desktop" };
+
+  it("refuses another customer's chat on the server before any preview lookup or browser", async () => {
+    getOwnedVersion.mockResolvedValue(null);
+    fakeBrowser(1_000);
+    const response = await respondWithPageView(request, { ...body, chatId: "chat-other" });
+    expect(response.status).toBe(404);
+    expect(getOwnedVersion).toHaveBeenCalledWith(request, "chat-other", "version-own");
+    expect(getSession).not.toHaveBeenCalled();
+    expect(launchCaptureBrowser).not.toHaveBeenCalled();
+  });
+
+  it("rejects a free address or an unknown viewport before the ownership check", async () => {
+    for (const bad of [{ route: "https://evil.example/" }, { route: "//evil.example/x" }, { viewport: "tablet" }, { versionId: "" }]) {
+      const response = await respondWithPageView(request, { ...body, ...bad });
+      expect(response.status, JSON.stringify(bad)).toBe(400);
+    }
+    expect(getOwnedVersion).not.toHaveBeenCalled();
+  });
+
+  it("answers with the owned version's pictures", async () => {
+    getOwnedVersion.mockResolvedValue({ version: VERSION });
+    liveSession();
+    getReview.mockResolvedValue(null);
+    fakeBrowser(1_000);
+    const response = await respondWithPageView(request, body);
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data).toMatchObject({ success: true, route: "/om-oss", viewport: "desktop" });
+    expect(data.images).toHaveLength(1);
+    expect(data.note).toContain("hela sidan /om-oss");
+  });
+});
+
+describe("chattens funktion bär ingen webbläsare", () => {
+  it("låter bara inspektörens rutt nå bildtagningen", async () => {
+    const { readFileSync } = await import("node:fs");
+    const read = (path: string) => readFileSync(`${process.cwd()}/${path}`, "utf8");
+    for (const path of ["src/app/api/openclaw/chat/route.ts", "src/lib/openclaw/read-task.ts", "src/lib/openclaw/page-view.ts"]) {
+      expect(read(path), path).not.toMatch(/["'][^"'\n]*(?:page-view\.server|@\/lib\/capture\/browser|playwright)[^"'\n]*["']/);
+    }
+    expect(read("src/app/api/inspector-capture/route.ts")).toContain("@/lib/openclaw/page-view.server");
+    expect(read("next.config.ts")).not.toMatch(/"\/api\/openclaw\/chat": \[[^\]]*chromium/);
   });
 });
 
