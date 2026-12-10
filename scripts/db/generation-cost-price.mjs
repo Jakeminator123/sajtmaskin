@@ -209,6 +209,80 @@ export function groupCostUsd(group, basis) {
   );
 }
 
+/**
+ * SQL aggregates for the tier OpenAI served each call on (`llm_usage.meta`).
+ *
+ * `cost_microusd` is always at the standard price, because customer billing
+ * reads it. `meta.tierCostMicroUsd` is our cost at the served tier. A row with
+ * no tier in the response (`unknown`, and every OpenAI row from before the tier
+ * was stored) or a tier without a price (`unpriced`) is counted at standard and
+ * may be too low.
+ */
+const BILLABLE_TOKENS = "COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) > 0";
+// An older row is OpenAI's when it was priced as an OpenAI model. Alina's
+// gateway rows have another `provider` but are priced as GPT-6.2
+// (`cost_breakdown.provider = 'openai'`), and they can run on Fast too.
+export const TIER_UNKNOWN = `(meta->>'priceTierStatus' = 'unknown'
+                OR (meta->>'priceTierStatus' IS NULL
+                  AND (provider = 'openai' OR cost_breakdown->>'provider' = 'openai')
+                  AND phase <> 'embeddings'))
+              AND ${BILLABLE_TOKENS}`;
+const TIER_UNPRICED = `meta->>'priceTierStatus' = 'unpriced'`;
+export const SERVICE_TIER_SELECT = `COALESCE(SUM(COALESCE((meta->>'tierCostMicroUsd')::bigint, cost_microusd)) FILTER (WHERE cost_microusd IS NOT NULL), 0)::bigint AS tier_cost_microusd,
+            COUNT(*) FILTER (WHERE meta->>'priceTierStatus' = 'priced' AND meta->>'priceTier' <> 'standard')::int AS non_standard_tier_rows,
+            COUNT(*) FILTER (WHERE ${TIER_UNPRICED})::int AS unpriced_tier_rows,
+            COUNT(*) FILTER (WHERE ${TIER_UNKNOWN})::int AS unknown_tier_rows,
+            COALESCE(SUM(cost_microusd) FILTER (WHERE ${TIER_UNPRICED} OR (${TIER_UNKNOWN})), 0)::bigint AS uncertain_tier_microusd`;
+
+/**
+ * Period totals for the served tier, from rows of {@link SERVICE_TIER_SELECT}.
+ *
+ * @param {Array<{tier_cost_microusd?: unknown, non_standard_tier_rows?: unknown, unpriced_tier_rows?: unknown, unknown_tier_rows?: unknown, uncertain_tier_microusd?: unknown}>} rows
+ */
+export function summarizeServiceTiers(rows) {
+  let tierMicroUsd = 0;
+  let nonStandardRows = 0;
+  let unpricedRows = 0;
+  let unknownRows = 0;
+  let uncertainMicroUsd = 0;
+  for (const row of rows ?? []) {
+    tierMicroUsd += Number(row.tier_cost_microusd) || 0;
+    nonStandardRows += tokens(row.non_standard_tier_rows);
+    unpricedRows += tokens(row.unpriced_tier_rows);
+    unknownRows += tokens(row.unknown_tier_rows);
+    uncertainMicroUsd += Number(row.uncertain_tier_microusd) || 0;
+  }
+  return {
+    tierLedgerUsd: usd(tierMicroUsd / 1e6),
+    nonStandardRows,
+    unpricedRows,
+    unknownRows,
+    uncertainUsd: usd(uncertainMicroUsd / 1e6),
+  };
+}
+
+/**
+ * Caveats that keep a total from passing as complete when some calls ran on
+ * another tier than standard, or on a tier we cannot price or do not know.
+ *
+ * @param {ReturnType<typeof summarizeServiceTiers>} tiers
+ * @param {{ledgerUsd: number}} totals
+ */
+export function serviceTierCaveats(tiers, totals) {
+  const caveats = [];
+  if (tiers.nonStandardRows > 0) {
+    caveats.push(
+      `NIVÅ: ${tiers.nonStandardRows} anrop gick på en annan nivå än standard (t.ex. Fast). Med den nivåns pris blir ledgern $${tiers.tierLedgerUsd} i stället för $${totals.ledgerUsd} (standardpris, som kunddebiteringen använder).`,
+    );
+  }
+  if (tiers.unpricedRows > 0 || tiers.unknownRows > 0) {
+    caveats.push(
+      `UNDERSKATTNING MÖJLIG: ${tiers.unknownRows} anrop saknar känd nivå och ${tiers.unpricedRows} gick på en nivå utan pris i pricing.json. De räknas med standardpris ($${tiers.uncertainUsd}); gick de på Fast kostar GPT-6.2 Sol och Astra dubbelt så mycket.`,
+    );
+  }
+  return caveats;
+}
+
 export function resolveCostSource(raw) {
   const value = String(raw ?? "usage").trim().toLowerCase();
   if (value === "telemetry") return "telemetry";

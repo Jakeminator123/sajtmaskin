@@ -1,6 +1,14 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { buildAlinaBuildGuide } from "@/lib/kostnadsfri/alina-build-guide";
+import {
+  clearAlinaBuildGuide,
+  setAlinaBuildVoiceLine,
+  showAlinaBuildGuide,
+  useAlinaBuildGuideStore,
+} from "@/lib/kostnadsfri/alina-build-guide-store";
+import { alinaBuildQuestionLine } from "@/lib/kostnadsfri/alina-build-voice";
 import type { OpenClawMessage } from "@/lib/openclaw/openclaw-store";
 import { SajtagentAvatar, type SajtagentAvatarCube } from "./SajtagentAvatar";
 
@@ -208,6 +216,7 @@ describe("SajtagentAvatar — kuben äger scenen (ägarbeslut 2026-12-09)", () =
     voice: false,
     onVoiceChange: vi.fn(),
     speech: "off",
+    seen: true,
     stopped: false,
     onUnavailable: vi.fn(),
     ...extra,
@@ -337,5 +346,120 @@ describe("SajtagentAvatar — kuben äger scenen (ägarbeslut 2026-12-09)", () =
     render(<SajtagentAvatar variant="stage" cube={cube({ stopped: true })} />);
     expect(screen.getByRole("status").textContent).toContain("Hon svarar som vanligt i text");
     expect(state.mounts).toBe(0);
+  });
+});
+
+describe("SajtagentAvatar — byggguidens frågor genom kubens scen (J2)", () => {
+  const guide = buildAlinaBuildGuide({ site: { template: "bygg" }, answers: [{ questionId: "action", choiceId: "offert" }] });
+  const cube = (extra: Partial<SajtagentAvatarCube> = {}): SajtagentAvatarCube => ({
+    shown: true,
+    onShownChange: vi.fn(),
+    host: true,
+    busy: false,
+    onBusyChange: vi.fn(),
+    voice: true,
+    onVoiceChange: vi.fn(),
+    speech: "on",
+    seen: true,
+    stopped: false,
+    onUnavailable: vi.fn(),
+    ...extra,
+  });
+  const say = (step: number) => act(() => setAlinaBuildVoiceLine("chat_1", alinaBuildQuestionLine(guide, step)));
+
+  beforeEach(() => {
+    useAlinaBuildGuideStore.setState({ current: null, voiceLine: null, scenes: 0 });
+    act(() => showAlinaBuildGuide({ chatId: "chat_1", baseVersionId: "version_1", guide }));
+  });
+
+  it("säger inte frågan som stod i kortet när scenen startade, men nästa fråga", () => {
+    say(0);
+    const { rerender } = render(<SajtagentAvatar variant="top" cube={cube()} />);
+    // Kundens historik står kvar på scenen; `AlinaStage` läser aldrig upp det som fanns vid start.
+    expect(state.stage?.reply?.id).toBe("old");
+    say(1);
+    rerender(<SajtagentAvatar variant="top" cube={cube()} />);
+    expect(state.stage?.reply).toEqual({ id: "alina-build-guide-1", text: guide.questions[0].prompt, summary: false });
+    expect(state.stage?.userTurn).toBe("alina-build-guide-1");
+    expect(state.stage?.speech).toBe("on");
+  });
+
+  it("följer kubens röstläge: med rösten av eller dold scen blir frågan inget tal", () => {
+    const { rerender } = render(<SajtagentAvatar variant="top" cube={cube({ voice: false, speech: "off" })} />);
+    say(1);
+    rerender(<SajtagentAvatar variant="top" cube={cube({ voice: false, speech: "off" })} />);
+    expect(state.stage?.reply?.text).toBe(guide.questions[0].prompt);
+    expect(state.stage?.speech).toBe("off");
+  });
+
+  it("tar aldrig tillbaka ett gammalt svar när kortet försvinner, och kundens nya tur går före kortet", () => {
+    const { rerender } = render(<SajtagentAvatar variant="top" cube={cube()} />);
+    say(1);
+    rerender(<SajtagentAvatar variant="top" cube={cube()} />);
+    act(() => clearAlinaBuildGuide("chat_1"));
+    rerender(<SajtagentAvatar variant="top" cube={cube()} />);
+    // Inte tillbaka till «old»: det skulle läsas upp en gång till.
+    expect(state.stage?.reply?.id).toBe("alina-build-guide-1");
+
+    state.agent.messages = [...state.agent.messages, message("u-new", "user", "Vad kostar det?")];
+    rerender(<SajtagentAvatar variant="top" cube={cube()} />);
+    expect(state.stage?.userTurn).toBe("u-new");
+    expect(state.stage?.reply).toBeNull();
+    state.agent.messages = [...state.agent.messages, message("new", "assistant", "Inget extra.")];
+    rerender(<SajtagentAvatar variant="top" cube={cube()} />);
+    expect(state.stage?.reply?.id).toBe("new");
+  });
+
+  it("räknar bara byggkubens scen som Alina på skärmen, och komposerns remsa säger inga frågor", () => {
+    const { unmount } = render(<SajtagentAvatar variant="top" cube={cube()} />);
+    expect(useAlinaBuildGuideStore.getState().scenes).toBe(1);
+    unmount();
+    expect(useAlinaBuildGuideStore.getState().scenes).toBe(0);
+
+    const { rerender } = render(<SajtagentAvatar />);
+    fireEvent.click(screen.getByRole("button", { name: "Visa Alina" }));
+    expect(useAlinaBuildGuideStore.getState().scenes).toBe(0);
+    say(1);
+    rerender(<SajtagentAvatar />);
+    expect(state.stage?.reply?.id).toBe("old");
+  });
+
+  it("räknar en monterad scen som inte syns (bortvriden sida, dold kub, hopfälld) som ingen Alina på skärmen, röst eller inte", () => {
+    const { rerender, unmount } = render(<SajtagentAvatar variant="top" cube={cube({ seen: false, speech: "finish" })} />);
+    expect(useAlinaBuildGuideStore.getState().scenes).toBe(0);
+    rerender(<SajtagentAvatar variant="top" cube={cube({ seen: true, voice: false, speech: "off" })} />);
+    expect(useAlinaBuildGuideStore.getState().scenes).toBe(1);
+    rerender(<SajtagentAvatar variant="stage" cube={cube({ seen: false, speech: "off" })} />);
+    expect(useAlinaBuildGuideStore.getState().scenes).toBe(0);
+    // Raden följer ändå scenen, och talet följer `speech` som förut.
+    say(1);
+    rerender(<SajtagentAvatar variant="stage" cube={cube({ seen: false, speech: "off" })} />);
+    expect(state.stage?.reply?.text).toBe(guide.questions[0].prompt);
+    expect(state.stage?.speech).toBe("off");
+    unmount();
+    expect(useAlinaBuildGuideStore.getState().scenes).toBe(0);
+  });
+
+  it("säger inte samma fråga en gång till när kortet fälls ihop och upp: varje rad är ett betalt taljobb", () => {
+    const { rerender } = render(<SajtagentAvatar variant="top" cube={cube()} />);
+    say(1);
+    rerender(<SajtagentAvatar variant="top" cube={cube()} />);
+    expect(state.stage?.reply?.id).toBe("alina-build-guide-1");
+    act(() => setAlinaBuildVoiceLine("chat_1", null));
+    rerender(<SajtagentAvatar variant="top" cube={cube()} />);
+    say(1);
+    rerender(<SajtagentAvatar variant="top" cube={cube()} />);
+    expect(state.stage?.reply?.id).toBe("alina-build-guide-1");
+    // En annan fråga är ny.
+    say(2);
+    rerender(<SajtagentAvatar variant="top" cube={cube()} />);
+    expect(state.stage?.reply).toEqual({ id: "alina-build-guide-2", text: guide.questions[1].prompt, summary: false });
+  });
+
+  it("säger ingen fråga från en guide som inte visas", () => {
+    const { rerender } = render(<SajtagentAvatar variant="top" cube={cube()} />);
+    act(() => setAlinaBuildVoiceLine("chat_2", alinaBuildQuestionLine(guide, 1)));
+    rerender(<SajtagentAvatar variant="top" cube={cube()} />);
+    expect(state.stage?.reply?.id).toBe("old");
   });
 });

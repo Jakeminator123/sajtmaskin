@@ -234,7 +234,68 @@ describe("buildLlmUsageRecord", () => {
         usage: { inputTokens: 1 },
         meta: { schema: "full" },
       });
-      expect(record?.meta).toEqual({ schema: "full", claimKey: key });
+      expect(record?.meta).toEqual({
+        schema: "full",
+        claimKey: key,
+        priceTier: "unknown",
+        priceTierStatus: "unknown",
+        tierCostMicroUsd: expect.any(Number),
+      });
+    });
+  });
+
+  describe("served service tier", () => {
+    const usage = { inputTokens: 100_000, outputTokens: 10_000 };
+
+    it("prices the row at the tier in providerMetadata, in meta only", () => {
+      const record = buildLlmUsageRecord({
+        phase: "codegen",
+        model: "gpt-6.2-astra",
+        usage,
+        providerMetadata: { openai: { responseId: "resp_1", serviceTier: "priority" } },
+      });
+      // Fast: 100k × $16 + 10k × $80 = $2.40 (standard would be $1.20).
+      expect(record?.meta).toMatchObject({
+        serviceTier: "priority",
+        priceTier: "priority",
+        priceTierStatus: "priced",
+        tierCostMicroUsd: 2_400_000,
+      });
+      // The standard ledger columns, which customer billing reads, are left to the DB layer.
+      expect(record).not.toHaveProperty("costMicroUsd");
+      expect(record).not.toHaveProperty("costBreakdown");
+    });
+
+    it("takes the raw service_tier from an OpenAI SDK response", () => {
+      const record = buildLlmUsageRecord({
+        phase: "openclaw", model: "gpt-6.2-sol", usage, serviceTier: "default",
+      });
+      expect(record?.meta).toMatchObject({ priceTier: "standard", priceTierStatus: "priced", tierCostMicroUsd: 300_000 });
+    });
+
+    it("marks a response without a tier as unknown, at the standard price", () => {
+      const record = buildLlmUsageRecord({ phase: "verifier", model: "gpt-6.2-sol", usage, providerMetadata: {} });
+      expect(record?.meta).toMatchObject({ priceTier: "unknown", priceTierStatus: "unknown", tierCostMicroUsd: 300_000 });
+      expect(record?.meta).not.toHaveProperty("serviceTier");
+    });
+
+    it("marks a tier without a price as unpriced, at the standard price", () => {
+      const record = buildLlmUsageRecord({
+        phase: "fixer", model: "gpt-6.2-sol", usage, providerMetadata: { openai: { serviceTier: "ultrafast" } },
+      });
+      expect(record?.meta).toMatchObject({
+        serviceTier: "ultrafast", priceTier: "ultrafast", priceTierStatus: "unpriced", tierCostMicroUsd: 300_000,
+      });
+    });
+
+    it("adds no tier to embeddings, other providers or a cost the caller already knows", () => {
+      for (const input of [
+        { phase: "embeddings", model: "text-embedding-3-small", usage: { tokens: 5 } },
+        { phase: "brief", model: "claude-haiku-4-5", usage },
+        { phase: "openclaw", model: "gpt-6.2-sol", usage, costMicroUsd: 7 },
+      ]) {
+        expect(buildLlmUsageRecord(input)?.meta ?? {}).not.toHaveProperty("priceTier");
+      }
     });
   });
 

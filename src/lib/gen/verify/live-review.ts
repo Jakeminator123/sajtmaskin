@@ -545,6 +545,7 @@ export function reviewScreenshotContentParts(
 function recordReviewUsage(params: {
   modelId: string;
   usage: unknown;
+  providerMetadata?: unknown;
   durationMs: number;
   ok: boolean;
   errorCode?: string | null;
@@ -554,6 +555,7 @@ function recordReviewUsage(params: {
     workload: LIVE_REVIEW_WORKLOAD_ID,
     model: params.modelId,
     usage: params.usage,
+    providerMetadata: params.providerMetadata,
     durationMs: params.durationMs,
     ok: params.ok,
     errorCode: params.errorCode ?? null,
@@ -624,6 +626,7 @@ async function reviewWithModel(
       recordReviewUsage({
         modelId,
         usage: result.usage,
+        providerMetadata: result.providerMetadata,
         durationMs: Date.now() - startedAt,
         ok: false,
         errorCode: "invalid_model_output",
@@ -633,6 +636,7 @@ async function reviewWithModel(
     recordReviewUsage({
       modelId,
       usage: result.usage,
+      providerMetadata: result.providerMetadata,
       durationMs: Date.now() - startedAt,
       ok: true,
     });

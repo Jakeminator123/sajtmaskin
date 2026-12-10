@@ -18,10 +18,14 @@ import {
 } from "@/lib/avatar/alina-speech-budget";
 import { requireAdminAccess } from "@/lib/auth/admin";
 import { getKostnadsfriPageBySlug } from "@/lib/db/services/kostnadsfri";
+import type { KostnadsfriPage } from "@/lib/db/services/shared";
+import { buildAlinaBuildGuide, type AlinaBuildGuide } from "@/lib/kostnadsfri/alina-build-guide";
+import { ALINA_BUILD_GUIDE_VOICE_MS, isAlinaBuildVoicePart } from "@/lib/kostnadsfri/alina-build-voice";
 import { buildPersonalAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { isAlinaVoiceScriptPart } from "@/lib/kostnadsfri/alina-voice-lines";
 import { readQuickDemo } from "@/lib/kostnadsfri/quick-access";
-import { hasQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
+import { hasQuickBuilderCampaignMarker, readQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
+import { readQuickStartRecord } from "@/lib/kostnadsfri/quick-start";
 
 type Context = { params: Promise<{ path: string[] }> };
 
@@ -65,12 +69,32 @@ async function customerConfig(request: NextRequest, visitor: AlinaVisitor, budge
 }
 
 /**
+ * The build guide of the page's own first campaign build, rebuilt here from
+ * what the server stored (`extra_data.quickStart`: the answers' ids and the
+ * chosen sections) and the draft, never from the request. Only while the page
+ * is in the builder with a valid marker and the start that runs now (a start
+ * handed back and taken again counts from the new start) is at most
+ * `ALINA_BUILD_GUIDE_VOICE_MS` old.
+ */
+function firstBuildGuide(page: KostnadsfriPage, now = Date.now()): AlinaBuildGuide | null {
+  const marker = readQuickBuilderCampaignMarker(page.extra_data);
+  const record = readQuickStartRecord(page.extra_data);
+  const draft = readQuickDemo(page);
+  const started = record?.consumedAt ?? null;
+  if (!marker || marker.expiresAt <= now || !record || !draft || started === null) return null;
+  if (now < started || now - started > ALINA_BUILD_GUIDE_VOICE_MS) return null;
+  return buildAlinaBuildGuide({ site: draft.site, answers: record.answers, sections: record.sections });
+}
+
+/**
  * The campaign page's pass may say only the page's own script (H30 PR B): a
  * reply that is exactly one of the scene's speech requests for a line of the
  * start the page shows, while the proposal is live and the builder has not
- * opened (the demo route offers the voice on the same terms). Anything else is
- * refused before a charge. The reply is charged to the page's bucket and spoken as
- * `campaign-<slug>` with timed visemes.
+ * opened (the demo route offers the voice on the same terms). Once the builder
+ * has opened, only the build guide's lines for the page's own first build
+ * (`alina-build-voice.ts`, J2), never the customer's own answers. Anything else
+ * is refused before a charge. The reply is charged to the page's bucket and
+ * spoken as `campaign-<slug>` with timed visemes.
  */
 async function campaignSpeech(request: NextRequest, visitor: AlinaCampaignVisitor, input: Record<string, unknown>) {
   const scriptOnly = input.kind === "reply" && input.voice === undefined && input.tempo === undefined &&
@@ -87,7 +111,15 @@ async function campaignSpeech(request: NextRequest, visitor: AlinaCampaignVisito
     return NextResponse.json({ error: ALINA_VOICE_UNAVAILABLE_COPY }, { status: 503, headers: privateHeaders });
   }
   const live = page && !hasQuickBuilderCampaignMarker(page.extra_data) && readQuickDemo(page);
-  if (!page || !live || !isAlinaVoiceScriptPart(buildPersonalAlinaStart(live.site, page), text))
+  // Before the builder: the page's own script. In the builder: only the build
+  // guide's script for the page's own first build, while it is fresh (J2).
+  const guide = page && !live ? firstBuildGuide(page) : null;
+  const allowed = !page
+    ? false
+    : live
+      ? isAlinaVoiceScriptPart(buildPersonalAlinaStart(live.site, page), text)
+      : guide !== null && isAlinaBuildVoicePart(guide, text);
+  if (!allowed)
     return NextResponse.json({ error: ALINA_VOICE_UNAVAILABLE_COPY }, { status: 403, headers: privateHeaders });
   const charged = await chargeAlinaCampaignSpeech(visitor.slug, alinaSpeechCostCents(text));
   if (!charged.ok) {

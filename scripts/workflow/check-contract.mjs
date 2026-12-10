@@ -1020,7 +1020,7 @@ export function evaluateCiScopeWorkflow(source, packageScripts) {
   ) {
     errors.push("quality-tests must run all four blocking native Vitest shards on heavy scope");
   }
-  if (packageScripts?.["test:workflow"] !== "vitest run scripts/workflow scripts/dev/install-git-hooks.test.ts scripts/dossiers/dossier-acceptance-workflow.test.ts --environment node --maxWorkers=4 --bail=1") {
+  if (packageScripts?.["test:workflow"] !== "vitest run scripts/workflow scripts/dev/install-git-hooks.test.ts scripts/dossiers/dossier-acceptance-workflow.test.ts scripts/dossiers/provider-live.test.ts --environment node --maxWorkers=4 --bail=1") {
     errors.push("test:workflow must execute the complete targeted Node workflow lane with four workers");
   }
   if (qualityCore?.steps?.some((step) => step.run === "npm run test:ci")) {

@@ -318,7 +318,7 @@ describe("createCodeGenSSEStream", () => {
 
     expect(errorEvent).toBeDefined();
     const data = errorEvent?.data as Record<string, unknown>;
-    expect(String(data.message)).toMatch(/Ogiltig API-nyckel/);
+    expect(String(data.message)).toMatch(/hos Sajtmaskin, inte hos dig/);
     expect(data.permanent).toBe(true);
     // The raw provider text echoes the key's tail — it must not reach the chat.
     expect(String(data.message)).not.toMatch(/sk-proj/);
@@ -341,7 +341,7 @@ describe("createCodeGenSSEStream", () => {
     expect(errorEvents).toHaveLength(1);
 
     const last = errorEvents.at(-1)?.data as Record<string, unknown>;
-    expect(String(last.message)).toMatch(/Ogiltig API-nyckel/);
+    expect(String(last.message)).toMatch(/hos Sajtmaskin, inte hos dig/);
     expect(String(last.message)).not.toMatch(/no text events/i);
 
     // The phase itself is still reported — only the competing error is gone.

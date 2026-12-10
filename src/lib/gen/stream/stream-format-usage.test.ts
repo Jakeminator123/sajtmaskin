@@ -21,6 +21,7 @@ type StreamPart = {
   error?: unknown;
   usage?: { inputTokens: number; outputTokens: number };
   response?: { modelId: string };
+  providerMetadata?: unknown;
 };
 
 type StreamResultLike = Parameters<typeof createCodeGenSSEStream>[0];
@@ -101,6 +102,53 @@ describe("codegen-strömmens tokenloggning", () => {
     expect(recordLlmUsage.mock.calls.map(([row]) => [row.model, row.usage, row.ok])).toEqual([
       [response.modelId, first, true], [response.modelId, second, true],
     ]);
+  });
+
+  it("skickar varje stegs providerMetadata vidare så raden får den nivå OpenAI körde på", async () => {
+    const usage = { inputTokens: 1_000, outputTokens: 100 };
+    const fast = { openai: { responseId: "resp_1", serviceTier: "priority" } };
+    await drain(createResult([
+      { type: "start-step" }, { type: "finish-step", usage, providerMetadata: fast },
+      { type: "start-step" }, { type: "finish-step", usage },
+      { type: "finish", finishReason: "stop" },
+    ], usage));
+    expect(recordLlmUsage.mock.calls.map(([row]) => row.providerMetadata)).toEqual([fast, undefined]);
+  });
+
+  it("tar nivån från resultatet när strömmen saknar finish-step", async () => {
+    const fast = { openai: { serviceTier: "priority" } };
+    await drain({
+      ...createResult([{ type: "text-delta", text: "hej" }, { type: "finish" }]),
+      providerMetadata: Promise.resolve(fast),
+    });
+    expect(recordLlmUsage).toHaveBeenCalledTimes(1);
+    expect(recordLlmUsage.mock.calls[0][0]).toMatchObject({ providerMetadata: fast, ok: true });
+  });
+
+  it("läser nivån en gång och fångar avvisningen när strömmen avbryts", async () => {
+    // AI SDK:s getter ger ett nytt löfte vid varje läsning, och det avvisas
+    // vid avbrott. Två läsningar lämnade ett av dem ohanterat (CI 48382558597).
+    let reads = 0;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const result = createResult([{ type: "text-delta", text: "delvis" }, { type: "abort" }]);
+      Object.defineProperty(result, "providerMetadata", {
+        get() {
+          reads += 1;
+          return Promise.reject(new Error("No output generated."));
+        },
+      });
+      await drain(result);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+    expect(reads).toBe(1);
+    expect(unhandled).toEqual([]);
+    expect(recordLlmUsage).toHaveBeenCalledTimes(1);
+    expect(recordLlmUsage.mock.calls[0][0]).toMatchObject({ providerMetadata: null });
   });
 
   it("bevarar ett färdigt stegs kostnad när nästa steg avbryts utan tokenkvitto", async () => {

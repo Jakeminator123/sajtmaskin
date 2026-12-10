@@ -17,7 +17,7 @@ type PriceModel = {
     inputTokens: number;
     aboveMultiplier: { input: number; output: number };
   };
-  tiers: { standard: TokenRates };
+  tiers: { standard: TokenRates } & Partial<Record<string, TokenRates>>;
 };
 
 const models = priceTable.models as Record<string, PriceModel>;
@@ -89,11 +89,18 @@ function tokens(value: number | null | undefined): number {
  * dras cachekategorierna av innan ordinarie input prissätts. Reasoning-tokens
  * ingår redan i output-totalen och ska inte läggas på en gång till.
  */
-export function calculateModelCost(rawModel: string, usage: BillableTokenUsage): ModelCost | null {
+export function calculateModelCost(
+  rawModel: string,
+  usage: BillableTokenUsage,
+  options?: { tier?: string },
+): ModelCost | null {
   const resolved = resolvePriceModel(rawModel);
   if (!resolved) return null;
 
-  const base = resolved.value.tiers.standard;
+  // Standard unless a caller asks for another tier. Customer billing never
+  // passes a tier, so its prices stay where they were.
+  const base = resolved.value.tiers[options?.tier ?? "standard"];
+  if (!base) return null;
   if (base.input === null && base.output === null) return null;
 
   const cachedInputTokens = tokens(usage.cachedInputTokens);
@@ -153,6 +160,70 @@ export function calculateModelCost(rawModel: string, usage: BillableTokenUsage):
 
 export function costUsdToMicroUsd(costUsd: number): number {
   return Math.max(0, Math.round(costUsd * 1_000_000));
+}
+
+/**
+ * The tier OpenAI says it served a call on, as a key in `pricing.json`.
+ *
+ * The response carries `service_tier`; the AI SDK passes it on as
+ * `providerMetadata.openai.serviceTier`. OpenAI renamed Priority to Fast and
+ * reports either word, so both map to the `priority` rates. `auto` is what we
+ * would have asked for, not what was served, so it says nothing.
+ */
+export function normalizeServiceTier(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const value = raw.trim().toLowerCase();
+  if (!value || value === "auto") return null;
+  if (value === "default" || value === "standard") return "standard";
+  if (value === "fast" || value === "priority") return "priority";
+  return value;
+}
+
+export type ServiceTierPricing = {
+  /** What the response said, unchanged. Null when it said nothing. */
+  serviceTier: string | null;
+  /** The price tier used, or `unknown`. */
+  priceTier: string;
+  /**
+   * `priced`: the cost follows the served tier. `unpriced`: the tier is known
+   * but `pricing.json` has no rates for it. `unknown`: the response did not say.
+   * The last two are counted at the standard price and so may be too low.
+   */
+  status: "priced" | "unpriced" | "unknown";
+  costMicroUsd: number;
+};
+
+/**
+ * Our own cost of one OpenAI call at the tier it was served on.
+ *
+ * Returns null for models without a price and for other providers, where the
+ * tier does not exist. Never changes `calculateModelCost` without a tier, which
+ * is what customer billing uses.
+ */
+export function priceServiceTier(
+  rawModel: string,
+  usage: BillableTokenUsage,
+  rawServiceTier: unknown,
+): ServiceTierPricing | null {
+  const standard = calculateModelCost(rawModel, usage);
+  if (!standard || standard.provider !== "openai") return null;
+  const standardMicroUsd = costUsdToMicroUsd(standard.costUsd);
+  const serviceTier =
+    typeof rawServiceTier === "string" && rawServiceTier.trim() ? rawServiceTier.trim() : null;
+  const tier = normalizeServiceTier(rawServiceTier);
+  if (!tier) {
+    return { serviceTier, priceTier: "unknown", status: "unknown", costMicroUsd: standardMicroUsd };
+  }
+  const priced = tier === "standard" ? standard : calculateModelCost(rawModel, usage, { tier });
+  if (!priced) {
+    return { serviceTier, priceTier: tier, status: "unpriced", costMicroUsd: standardMicroUsd };
+  }
+  return {
+    serviceTier,
+    priceTier: tier,
+    status: "priced",
+    costMicroUsd: costUsdToMicroUsd(priced.costUsd),
+  };
 }
 
 export function calculateCustomerCharge(input: {

@@ -9,9 +9,17 @@
  * kundens första meddelande som en rad med etiketter och bygget som
  * instruktioner per del (`alinaPlanBuildHints`).
  *
- * Klientsäker: inga importer. Planen behöver bara temats id, så panelen får
- * den utan att hela utkastet följer med till webbläsaren.
+ * Klientsäker: den enda importen är sidtaket, en konstant utan egna importer.
+ * Planen behöver bara temats id, så panelen får den utan att hela utkastet
+ * följer med till webbläsaren.
+ *
+ * Delarna blir egna sidor eller avsnitt på startsidan. Första bygget gör högst
+ * så många sidor som ruttplanens tak per runda (`MAX_ROUTES_PER_GENERATION`),
+ * startsidan inräknad. Har kunden valt fler delar än så säger planen det
+ * (`alinaPlanLine`) och bygget lägger resten på startsidan
+ * (`campaign-first-build.ts`), så ingen del försvinner när taket skär.
  */
+import { MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/page-ceiling";
 
 /** The draft's template id and, for a theme with subtypes, its variant (`ThemedQuickSite.variant`). */
 export type AlinaPlanSite = { template: string; variant?: string };
@@ -241,23 +249,47 @@ export function alinaPlanLabels(site: AlinaPlanSite, answers: ReadonlyArray<Alin
   return labels.length > 1 ? `${labels.slice(0, -1).join(", ")} och ${labels.at(-1)}` : (labels[0] ?? "");
 }
 
+/** How many of the parts the first build can make into pages, the start page included: the route plan's ceiling per round. */
+export const ALINA_PLAN_PAGE_LIMIT = MAX_ROUTES_PER_GENERATION;
+
+const NUMBER_WORDS: Record<number, string> = { 2: "två", 3: "tre", 4: "fyra", 5: "fem", 6: "sex", 7: "sju", 8: "åtta" };
+
+/**
+ * The plan's promise about pages, when the visitor has chosen more parts than
+ * the first build can make into pages. Empty otherwise. The number is the
+ * ceiling's own, so the line follows the ceiling if the owner changes it.
+ */
+export function alinaPlanPagesLine(chosenCount: number): string {
+  if (chosenCount <= ALINA_PLAN_PAGE_LIMIT) return "";
+  const limit = NUMBER_WORDS[ALINA_PLAN_PAGE_LIMIT] ?? String(ALINA_PLAN_PAGE_LIMIT);
+  return `Första bygget gör högst ${limit} av delarna till egna sidor, startsidan inräknad. Resten blir avsnitt på startsidan, och ni kan göra dem till egna sidor efteråt.`;
+}
+
 /**
  * Alina's line above the plan. It says why a section is in when the visitor's
  * own answer put it there, and stops saying so once the visitor has taken the
- * section out (`chosen`: the ids now selected). Shown in the panel, never said aloud.
+ * section out (`chosen`: the ids now selected). It ends with what the first
+ * build does with more parts than it can make into pages. Shown in the panel,
+ * never said aloud.
  */
 export function alinaPlanLine(
   site: AlinaPlanSite,
   answers: ReadonlyArray<AlinaPlanAnswer>,
   chosen?: ReadonlyArray<string>,
 ): string {
+  const plan = buildAlinaPlan(site, answers);
   const action = answers.find((answer) => answer.questionId === "action")?.choiceId;
   const wanted = action && Object.hasOwn(ACTION_SECTION, action) ? ACTION_SECTION[action] : undefined;
   const section = wanted && (!chosen || chosen.includes(wanted))
-    ? buildAlinaPlan(site, answers).find((item) => item.id === wanted)
+    ? plan.find((item) => item.id === wanted)
     : undefined;
-  const base = "Så här tänker jag lägga upp sajten. Tryck på en del för att ta bort eller lägga till den.";
-  return section ? `${base} «${section.label}» är med eftersom ni vill att besökarna ska kunna det.` : base;
+  const picked = plan.filter((item) => item.locked || (chosen ? chosen.includes(item.id) : item.selected));
+  const lines = [
+    "Så här tänker jag lägga upp sajten. Tryck på en del för att ta bort eller lägga till den.",
+    section ? `«${section.label}» är med eftersom ni vill att besökarna ska kunna det.` : "",
+    alinaPlanPagesLine(picked.length),
+  ];
+  return lines.filter(Boolean).join(" ");
 }
 
 /** What the first build is, in the words the visitor meets before pressing the button. */

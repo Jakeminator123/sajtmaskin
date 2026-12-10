@@ -1732,6 +1732,7 @@ export async function runVerifierPass(
       phase: "verifier",
       model: modelId,
       usage: result.usage,
+      providerMetadata: result.providerMetadata,
       durationMs: Date.now() - llmCallStartedAt,
     });
     usageRecorded = true;
