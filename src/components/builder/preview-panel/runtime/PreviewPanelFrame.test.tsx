@@ -17,6 +17,8 @@ function renderFrame(props: Partial<React.ComponentProps<typeof PreviewPanelFram
       handleIframeLoad={props.handleIframeLoad ?? vi.fn()}
       handleIframeError={props.handleIframeError ?? vi.fn()}
       bypassLoadingHardCap={props.bypassLoadingHardCap}
+      isGenerating={props.isGenerating}
+      generationLabel={props.generationLabel}
     />,
   );
 }
@@ -234,6 +236,44 @@ describe("PreviewPanelFrame — loading-overlayens debounce och hard-cap", () =>
       const surface = chip.closest('[aria-hidden="true"]');
       expect(surface).not.toBeNull();
       expect(surface!.className.split(/\s+/)).toContain("pointer-events-none");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // MATBYGGE 2026-12-10: direkt efter klicket på byggknappen startar skissens
+  // förhandsvisning fortfarande, och chippet sa «Verifierar preview…» fast det
+  // som hände var att bygget startade.
+  it("visar byggpillret, inte Verifierar preview, medan ett bygge pågår över ett laddat dokument", () => {
+    vi.useFakeTimers();
+    try {
+      const view = renderFrame({ bypassLoadingHardCap: true, isGenerating: true, generationLabel: "Arbetar…" });
+      fireEvent.load(screen.getByTitle("Preview"));
+      act(() => vi.advanceTimersByTime(400));
+
+      expect(screen.queryByText("Verifierar preview…")).toBeNull();
+      expect(screen.queryByText("Laddar...")).toBeNull();
+      expect(screen.getByTestId("preview-generation-pill").textContent).toContain("Arbetar…");
+
+      // Bygget är klart men förhandsvisningen verifieras fortfarande: då stämmer chippet.
+      view.rerender(
+        <PreviewPanelFrame
+          isLoading
+          iframeError={false}
+          iframeErrorMessage={null}
+          iframeDiagnosticCode={null}
+          iframeRunbookLines={[]}
+          handleOpenInNewTab={vi.fn()}
+          previewSrc="https://preview.example/ver_1"
+          iframeRef={{ current: null }}
+          handleIframeLoad={vi.fn()}
+          handleIframeError={vi.fn()}
+          bypassLoadingHardCap
+          isGenerating={false}
+        />,
+      );
+      expect(screen.getByText("Verifierar preview…")).toBeTruthy();
+      expect(screen.queryByTestId("preview-generation-pill")).toBeNull();
     } finally {
       vi.useRealTimers();
     }

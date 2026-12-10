@@ -102,6 +102,14 @@ interface PreviewPanelEmptyStateProps {
    * waits for Byggval before the first build (no auto-start).
    */
   hasPrefilledPrompt?: boolean;
+  /**
+   * The builder opened a saved chat (a return visit, e.g. via the mail link)
+   * and is still reading the chat and its versions. Until then nothing is
+   * known to be missing: a calm loading state, never the «Ingen
+   * förhandsvisning ännu» card or «Försök reparera preview» (MATBYGGE
+   * 2026-12-10, about 3 s on every return visit).
+   */
+  openingChat?: boolean;
 }
 
 export function PreviewPanelEmptyState({
@@ -129,6 +137,7 @@ export function PreviewPanelEmptyState({
   templateInitError = null,
   onRetryTemplateInit = null,
   hasPrefilledPrompt = false,
+  openingChat = false,
 }: PreviewPanelEmptyStateProps) {
   const [buildChoicesOpen, setBuildChoicesOpen] = useState(false);
 
@@ -182,6 +191,12 @@ export function PreviewPanelEmptyState({
     previewLifecycle !== "recovering" && !activeStatusTitle &&
     !previewPending && !awaitingInput && !externalLoading && !repairBlocked,
   );
+  // A saved chat that is still being read: nothing is missing yet. A real
+  // error, an aborted stream or a question from the builder still wins.
+  const showOpeningChat = Boolean(
+    openingChat && chatId && !previewBuildError && !versionlessAborted &&
+    !awaitingInput && !showPlanApproval,
+  );
   const title = previewBuildError
     ? previewBuildErrorTitle(previewBuildError)
     : templateInitFailed
@@ -205,7 +220,9 @@ export function PreviewPanelEmptyState({
                 ? "Välkommen"
                 : externalLoading
                   ? "Genererar kod"
-                  : "Ingen förhandsvisning ännu");
+                  : showOpeningChat
+                    ? "Läser in sajten"
+                    : "Ingen förhandsvisning ännu");
   // Plain-language body only — the stage id and any host log tail belong in
   // the chrome banner's collapsed detail, not in the empty-state headline.
   const subtitle = previewBuildError
@@ -231,7 +248,9 @@ export function PreviewPanelEmptyState({
                 ? "AI tänker... preview kommer strax."
                 : isInitialEmpty
                   ? "Skriv en prompt till vänster så genererar vi första preview."
-                  : "Preview saknas för senaste versionen. Testa att generera igen eller reparera.");
+                  : showOpeningChat
+                    ? "Chatten och den senaste versionen hämtas."
+                    : "Preview saknas för senaste versionen. Testa att generera igen eller reparera.");
   // P0 stream-abort recovery (2026-04-26). When the chat is versionless +
   // aborted, the only valid action is "restart generation" (which the
   // parent maps to a fresh chat). The "repair preview" button is
@@ -253,6 +272,7 @@ export function PreviewPanelEmptyState({
       !pendingTemplateInit &&
       !awaitingInput &&
       !showPlanApproval &&
+      !showOpeningChat &&
       !previewPending,
   );
   // Ikonen följer samma gren som rubriken. Alla arbetslägen ("Genererar kod",
@@ -267,6 +287,7 @@ export function PreviewPanelEmptyState({
       Boolean(activeStatusTitle) ||
       previewPending ||
       pendingTemplateInit ||
+      showOpeningChat ||
       (externalLoading && !awaitingInput));
   const emptyIconKind = previewBuildError
     ? previewBuildError.severity === "info"

@@ -1516,6 +1516,38 @@ describe("ChatInterface — Alina i samma input", () => {
     expect(onSendMessage).toHaveBeenCalledTimes(2);
   });
 
+  // MATBYGGE 2026-12-10: vid återbesöket stod «Fråga – Alina finns inte här» i
+  // cirka 3 s, innan svaret från health hade kommit.
+  it.each([
+    ["innan sidan vet om ytan finns", { configured: false }],
+    ["medan första health-kollen pågår", { configured: true }],
+  ])("säger att Alina ansluter, inte att hon saknas, %s", async (_when, state) => {
+    sajtagent.value = makeAgent({ available: false, healthStatus: "pending", ...state });
+    const onSendMessage = vi.fn(async (_m: string, _o?: MessageOptions) => ({
+      status: "started" as const,
+      via: "stream" as const,
+    }));
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} />);
+
+    const hint = screen.getByTestId("composer-route-hint");
+    expect(hint.textContent).toContain("Alina ansluter");
+    expect(hint.textContent).not.toContain("finns inte här");
+    expect(hint.textContent).not.toContain("svarar inte just nu");
+    expect(hint.dataset.routeTone).toBe("neutral");
+
+    // En fråga går ändå inte till byggmotorn medan Alina ansluter.
+    await typeAndSend("Vad tycker du om startsidan?");
+    expect(onSendMessage).not.toHaveBeenCalled();
+    expect(screen.getByTestId("composer-route-hint").textContent).toContain("Alina ansluter");
+
+    // Svaret kom: ytan finns inte, och då stämmer det gamla beskedet.
+    sajtagent.value = makeAgent({ available: false, configured: false, healthStatus: "disabled" });
+    await act(async () => {
+      fireEvent.change(screen.getByRole("textbox", { name: "Skriv en uppdatering" }), { target: { value: "Vad tycker du?" } });
+    });
+    expect(screen.getByTestId("composer-route-hint").textContent).toContain("Alina finns inte här");
+  });
+
   it("utan Alina och utan chatt: första bygget går som förut", async () => {
     const onCreateChat = vi.fn(async () => true);
     render(<ComposerUnderTest chatId={null} onCreateChat={onCreateChat} />);
