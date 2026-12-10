@@ -148,7 +148,7 @@
       "rules": ["R7-cost"]
     },
     "map-display": {
-      "whenToUse": "En karta med markörer (hitta hit, butiker, lokal).",
+      "whenToUse": "En karta med markörer som kunden ber om (butiker, lokal).",
       "notWhen": ["en adress ensam", "rubriken Hitta hit utan karta", "geokodning, vägbeskrivning eller nära mig"],
       "defaultAlternative": "Adress med länk till en extern karta",
       "requiresExplicitAsk": true,

@@ -309,6 +309,30 @@ describe("inferCapabilities", () => {
     expect(caps.needsDataUI).toBe(false);
   });
 
+  // ORDTRUBB 2026-12-10: the broad words db, sql, schema, migration, konto and
+  // register are gone; the narrow auth and database words stay.
+  it.each([
+    ["Ett lugnt café där ljudnivån håller sig under 85 dB.", "needsDatabase"],
+    ["Visa vårt schema för gymmet med pass varje vecka.", "needsDatabase"],
+    ["Länka till vårt konto på Instagram i sidfoten.", "needsAuth"],
+    ["Vi står i Bolagsverkets register sedan 1998.", "needsAuth"],
+    ["Berätta att vår migration till nya lokaler är klar i vår.", "needsDatabase"],
+    ["Visa SQL som ett ämne på kurssidan.", "needsDatabase"],
+  ] as const)("does not read a broad word in %s as %s", (prompt, key) => {
+    expect(inferCapabilities(prompt)[key]).toBe(false);
+  });
+
+  it.each([
+    ["Kunderna ska kunna logga in och se sina bokningar.", "needsAuth"],
+    ["Besökare ska kunna registrera konto på sajten.", "needsAuth"],
+    ["Besökare ska kunna registrera ett konto på sajten.", "needsAuth"],
+    ["Lägg till en återställning av lösenord.", "needsAuth"],
+    ["Spara alla beställningar i Postgres.", "needsDatabase"],
+    ["Spara inskicken i en databas.", "needsDatabase"],
+  ] as const)("keeps the narrow word in %s as %s", (prompt, key) => {
+    expect(inferCapabilities(prompt)[key]).toBe(true);
+  });
+
   it("suppresses needsEcommerce when ecommerce is explicitly negated", () => {
     const caps = inferCapabilities(
       "Bygg en storefront som visar produkter, men utan varukorg och utan checkout.",
